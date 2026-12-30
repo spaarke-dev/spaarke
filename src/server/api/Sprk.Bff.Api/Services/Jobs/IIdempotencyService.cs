@@ -28,15 +28,18 @@ public interface IIdempotencyService
 
     /// <summary>
     /// Attempts to acquire the processing lock for an event on behalf of <paramref name="ownerId"/>. The lock is held
-    /// by its owner, so the same owner may take back a lock it left behind once that lock is old enough to be a dead
-    /// attempt's: a Service Bus redelivery carries the same job and arrives only after the earlier delivery's message
-    /// lock expired. Returns false while a DIFFERENT owner holds the lock, or the same owner took it recently (a
-    /// duplicate delivery still running).
+    /// by its owner, so the same owner may take over a lock it took or renewed a minute or more ago: a redelivery
+    /// carries the same job, and that is how it gets past a dead attempt. Returns false while a DIFFERENT owner holds
+    /// the lock, or the same owner took or renewed it more recently (a duplicate delivery still running).
     /// </summary>
     /// <exception cref="ProcessingLockUnavailableException">The lock's store gave no answer (#4300, #984): the lock is neither taken nor known to
     /// be another's. The caller must not go on as if it held the lock, and must not drop the work as another's.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled before the lock was asked for.</exception>
-    /// <remarks>Task 068 (#1086).</remarks>
+    /// <remarks>
+    /// Task 068 (#1086). A caller whose owner id is shared by several deliveries (a job id) and whose work can last a minute must renew the
+    /// lock while it works (<see cref="ProcessingLockHeartbeat"/>, #4300); otherwise its own second delivery takes the lock while the first
+    /// still runs. An owner id made for one call or delivery alone is never taken over.
+    /// </remarks>
     Task<bool> TryAcquireProcessingLockAsync(
         string eventId,
         string ownerId,

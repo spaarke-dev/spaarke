@@ -370,7 +370,9 @@ public sealed class InvoiceSubmissionProcessingJobHandlerTests
             .Where(w => w.ContainsKey("sprk_processingstatus"))
             .Select(w => (((OptionSetValue)w["sprk_processingstatus"]).Value, w.TryGetValue("sprk_outcomereasoncode", out var r) ? (string?)r : null));
 
-        public InvoiceSubmissionProcessingJobHandler Build()
+        /// <param name="locks">The lock service (#4300); <see cref="Locks"/> when not given.</param>
+        /// <param name="time">The clock of the lock's heartbeat.</param>
+        public InvoiceSubmissionProcessingJobHandler Build(IIdempotencyService? locks = null, TimeProvider? time = null)
         {
             var entities = new Mock<IGenericEntityService>(MockBehavior.Strict);
             entities.Setup(e => e.RetrieveAsync(FinanceBaseValues.SubmissionEntity, SubmissionId, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
@@ -468,11 +470,12 @@ public sealed class InvoiceSubmissionProcessingJobHandlerTests
                 After,
                 sink.Object,
                 Bell.Build(),
-                Locks,
+                locks ?? Locks,
                 Mock.Of<IOptionsMonitor<EbillingOptions>>(m => m.CurrentValue == new EbillingOptions { Enabled = Enabled, MaxSubmissionFileSizeMb = MaxFileSizeMb }),
                 Files.Service,
                 Gate,
-                Log)
+                Log,
+                time)
             {
                 // 092 review F1: the scan wait is recorded, never slept.
                 ScanDelay = (delay, _) =>

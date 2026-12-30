@@ -1,7 +1,7 @@
 # Spaarke MCP r2: Ask tool parity and retiring the Spaarke AI agent (`spaarkeai-mcp-bff-api-r2`)
 
 > **Portfolio**: [Project #3150](https://github.com/spaarke-dev/spaarke/issues/3150) · Epic: [#421](https://github.com/spaarke-dev/spaarke/issues/421) · [Portfolio board view](https://github.com/users/spaarke-dev/projects/2)
-> **Status:** Ready for execution (2026-11-25). Spec done; 35 tasks planned; Phase 0 next. Phase 0 code complete; Phase 1 r1 gate released 2026-11-25 (notes/decisions.md D-r1-gate).
+> **Status:** Complete (2026-12-30). Built 2026-11-25 to 2026-12-10; live checks and fixes to 2026-12-30. Live on dev; production is the owner's go.
 > **Branch:** `work/spaarkeai-mcp-bff-api-r2` · **Worktree:** `C:/code_files/spaarke-wt-spaarkeai-mcp-bff-api-r2`
 > **Builds on:** `spaarkeai-mcp-bff-api-r1` (the MCP server in the BFF).
 
@@ -41,12 +41,14 @@ Copilot users reach Spaarke today only through r1's five decision tools, or thro
 
 ## Graduation Criteria
 
-- [ ] `git grep -i "api/agent\|AgentModule\|AgentTokenService\|CopilotAgent"` returns no code hits outside history notes; BFF builds with 0 warnings; ArchTests, unit and contract suites pass; `/api/agent/message` returns 404 on dev.
-- [ ] Each FR-02..FR-12 tool returns REST-equal results for the same caller and refuses what REST refuses (parity and must-not-leak tests; dev E2E as the test user).
-- [ ] A playbook run's status survives a BFF restart (FR-13 test and dev restart).
-- [ ] The model cannot send email; the user can from the widget, and the email is archived to the matter with its attachments.
-- [ ] Daily Briefing, search results and email compose widgets render in Chat and Cowork, light and dark; the Console's own uses pass their tests unchanged.
-- [ ] Routing eval: each tool's positive prompts pick it at ≥ 80%; unrelated prompts invoke a Spaarke tool at ≤ 10%, at ≈10, ≈15 and all tools.
-- [ ] NFR-01 latency (reads p95 ≤ 3 s, search/start ≤ 5 s, send ≤ 15 s, all < 30 s) and NFR-02 size (< 64 KiB) hold over 50 calls per tool on dev.
-- [ ] The MCP conformance suite passes in CI with every tool registered.
-- [ ] The Dataverse MCP admin paragraph is merged and the platform facts are re-verified with dated sources.
+Checked at close, 2026-12-30.
+
+- [x] The legacy agent's code, gateway, bot infrastructure, CI, tests and docs are gone. The remaining text matches are history notes and the control plane's own app id ([#3173](https://github.com/spaarke-dev/spaarke/issues/3173)). *Not as written:* the dev probe of `/api/agent/message` answers 401 without a token, because sign-in is checked before the route.
+- [x] Each FR-02 to FR-12 tool returns REST-equal results and refuses what REST refuses (parity and must-not-leak tests). *Not as written:* the dev end-to-end run used the owner's account, not the test user (`notes/e2e-dev.md`).
+- [x] A playbook run's status survives a BFF restart (dev restart check, `notes/deploy-dev-049.md`).
+- [x] The model cannot send email; the user can from the widget, and the email is archived to the matter with its attachments.
+- [x] The briefing, search results and email compose widgets, and the playbook run widget added later, render in Chat and Cowork, light and dark. The Console's own uses pass their tests.
+- [x] Routing: no false call in 12 control prompts. Every tool reaches 80% or has an owner-recorded limit: `compose_email`, `get_briefing`, `list_tasks` and `search_documents` when the prompt does not say Spaarke, and `run_playbook` when it names no playbook. *Not as written:* the 10-tool and 15-tool runs were not done separately; the runs covered all tools (`notes/routing-eval-summary.md`).
+- [ ] **Partly met:** latency and size. Every result is under 64 KiB. Latency was read from real dev calls, not 50 calls per tool, and four tools had no calls in that window. The owner set the briefing its own bound of 20 s. Document search was under 5 s in the last 12-call check (2026-12-06), but one later call with 46 hits took 7.2 s. One bound is still open: the first `spaarke_run_playbook` start after an idle period takes about 6.6 s against 5 s ([#3716](https://github.com/spaarke-dev/spaarke/issues/3716); 2.9 s warm).
+- [x] The MCP conformance suite passes in CI with every tool registered.
+- [x] The Dataverse MCP admin paragraph is merged and the platform facts are re-verified with dated sources.

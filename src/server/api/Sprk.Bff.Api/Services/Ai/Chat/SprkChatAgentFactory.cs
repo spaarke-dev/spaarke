@@ -1229,8 +1229,9 @@ public class SprkChatAgentFactory
     /// deleted; capability tools carry the file-id vocabulary via their input schemas):
     /// <code>
     /// Session Files: This chat session has {N} uploaded file(s) available for tool calls:
-    /// {comma-separated fileNames}. When a capability needs these files (e.g. summarize),
-    /// pass their file IDs in the tool call's fileIds argument: {comma-separated fileIds}.
+    /// {name} [fileId {id}], ... When a tool needs a file, pass its fileId in the tool's fileId or fileIds argument, never its name.
+    /// Their text is not in this prompt: unless it is in the conversation, read a file with a tool
+    /// before you say what it contains.
     /// </code>
     /// </para>
     /// <para>
@@ -1277,9 +1278,9 @@ public class SprkChatAgentFactory
             ? null
             : usable.FirstOrDefault(f => string.Equals(f.FileId, activeSessionFileId, StringComparison.Ordinal));
 
-        var fileNames = string.Join(", ", usable.Select(f =>
-            ReferenceEquals(f, activeFile) ? $"{f.FileName} (active)" : f.FileName));
-        var fileIds = string.Join(", ", usable.Select(f => f.FileId));
+        // Each name stands with its own id (#470): from two separate lists the model passed the name as the id.
+        var fileList = string.Join(", ", usable.Select(f =>
+            $"{f.FileName}{(ReferenceEquals(f, activeFile) ? " (active)" : string.Empty)} [fileId {f.FileId}]"));
         var pluralSuffix = usable.Count == 1 ? string.Empty : "s";
 
         // Two leading newlines isolate the suffix as its own paragraph so the LLM does
@@ -1287,8 +1288,9 @@ public class SprkChatAgentFactory
         // Task 044: tool-agnostic wording — the deleted generic playbook dispatcher is no
         // longer named; capability tools accept the session file IDs via their declared
         // fileIds argument.
-        var suffix = $"\n\nSession Files: This chat session has {usable.Count} uploaded file{pluralSuffix} available for tool calls: {fileNames}. " +
-               $"When a capability needs these files (e.g. summarize), pass their file IDs in the tool call's fileIds argument: {fileIds}.";
+        var suffix = $"\n\nSession Files: This chat session has {usable.Count} uploaded file{pluralSuffix} available for tool calls: {fileList}. " +
+               "When a tool needs a file, pass its fileId in the tool's fileId or fileIds argument, never its name. Their text is not in this prompt: unless it is in the conversation, " +
+               "read a file with a tool before you say what it contains.";
 
         // spaarkeai-compose-r2: when an active document is set, tell the LLM it is the default
         // target for "this/the document" (omitting fileIds), and that targeting other or ALL

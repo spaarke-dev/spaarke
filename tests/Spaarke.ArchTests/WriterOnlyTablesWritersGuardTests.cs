@@ -100,7 +100,7 @@ public class WriterOnlyTablesWritersGuardTests
 
     /// <summary>
     /// The typed writers of <c>sprk_processingjob</c>, which is writer-only (uac-r2 access review of spaarke-rules-engine-r1 task 401): the Office
-    /// job store and its workers (through <c>IProcessingJobService</c>), the intake run store (job type 7) and the rules run recorder (job type 9)
+    /// job store and its workers (through <c>IProcessingJobService</c>), the intake run store and the runner core's row store it calls (job type 7) and the rules run recorder (job type 9)
     /// (through <c>IGenericEntityService</c>), and the onboarding stage-run creator (job type 8, spaarke-data-onboarding-r1 task 036b: the only
     /// create of a stage run, through <c>IGenericEntityService</c>; added at the data-onboarding master merge). None may reach a generic create or
     /// update path: the refusal would stop its writes. <c>OfficeService</c> is not listed: it names <c>RecordCreationService</c> for the quick
@@ -112,6 +112,7 @@ public class WriterOnlyTablesWritersGuardTests
     [
         "Sprk.Bff.Api.Services.Office.OfficeJobStatusService",
         "Sprk.Bff.Api.Services.Intake.IntakeRunStore",
+        "Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner.DurableRunRowStore`1",
         "Sprk.Bff.Api.Services.Onboarding.OnboardingStageRunCreator",
         "Sprk.Bff.Api.Services.Rules.Evaluation.RunRecorder",
         "Sprk.Bff.Api.Services.Ip.IpProcessingJobStore",

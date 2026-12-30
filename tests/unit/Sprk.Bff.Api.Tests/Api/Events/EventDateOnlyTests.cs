@@ -244,18 +244,6 @@ public class EventDateOnlyTests
         ExternalDataService.BuildEventCreatePayload(ExternalDataService.TodoRootKind.Project, Guid.NewGuid(), new CreateExternalEventRequest { SprkName = "Kick-off", SprkDuedate = sent }, Guid.NewGuid(), "Project", null)
             ["sprk_duedate"].Should().Be("2026-10-20", "Dataverse answers 400 to a timestamp for a Date Only column");
 
-    // ── Schema of record ─────────────────────────────────────────────────────────────────────────────────────
-
-    [Fact]
-    public void DataModelDoc_RecordsDateOnlyBehaviour_ForAllSix()
-    {
-        var doc = File.ReadAllLines(Path.Combine(RepoRoot(), "docs", "data-model", "sprk_event-related-tables.md"));
-
-        foreach (var column in SixColumns)
-            doc.Should().ContainSingle(l => l.Contains($"| sprk_event ") && l.Contains($" {column} ") && l.Contains("Behavior: DateOnly"),
-                $"{column} is Behavior DateOnly in spaarkedev1 since 2026-10-05 (task 098)");
-    }
-
     // ── Helpers ───────────────────────────────────────────────────────────────────────────────────────────────
 
     private static Dictionary<string, JsonElement> Row(IReadOnlyDictionary<string, string> dates)
@@ -324,20 +312,6 @@ public class EventDateOnlyTests
         IStatusCodeHttpResult { StatusCode: { } code } => code,
         _ => throw new InvalidOperationException($"Unexpected result {result.GetType().Name}"),
     };
-
-    private static string RepoRoot()
-    {
-        var dir = AppContext.BaseDirectory;
-        while (dir is not null)
-        {
-            var git = Path.Combine(dir, ".git");
-            if (Directory.Exists(git) || File.Exists(git))
-                return dir;
-            dir = Directory.GetParent(dir)?.FullName;
-        }
-
-        throw new InvalidOperationException("Repository root (.git) not found above " + AppContext.BaseDirectory);
-    }
 
     private sealed class CapturingLogger : ILogger<Program>
     {

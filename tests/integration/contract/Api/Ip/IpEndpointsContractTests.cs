@@ -503,6 +503,9 @@ public partial class IpEndpointsContractTests
             .ReturnsAsync([AccessRights.Read | AccessRights.Write | AccessRights.Append]);
         var application = new Mock<IGenericEntityService>(MockBehavior.Strict);
         IpKeyFieldChangeTests.ApplicationReadsTheStoredStatus(application, caller, Right);
+        var onRenewals = new RenewalRowRights();
+        onRenewals.On(application);
+        onRenewals.On(probe);
         application.Setup(a => a.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(app);
         // The right has no statement that a period was closed by mistake.
         application.Setup(a => a.RetrieveMultipleAsync(It.Is<Microsoft.Xrm.Sdk.Query.QueryExpression>(q => q.EntityName == "sprk_decisionrecord"), It.IsAny<CancellationToken>()))
@@ -574,6 +577,9 @@ public partial class IpEndpointsContractTests
         // The application finds no renewal and no earlier record of this reinstatement.
         var application = new Mock<IGenericEntityService>(MockBehavior.Strict);
         IpKeyFieldChangeTests.ApplicationReadsTheStoredStatus(application, caller, Right);
+        var onRenewals = new RenewalRowRights();
+        onRenewals.On(application);
+        onRenewals.On(probe);
         application.Setup(a => a.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(app);
         application.Setup(a => a.RetrieveMultipleAsync(It.IsAny<Microsoft.Xrm.Sdk.Query.QueryExpression>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new Microsoft.Xrm.Sdk.EntityCollection());

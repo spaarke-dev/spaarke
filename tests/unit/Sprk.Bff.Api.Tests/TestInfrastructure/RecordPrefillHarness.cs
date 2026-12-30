@@ -44,9 +44,9 @@ internal sealed class RecordPrefillHarness
 
     private readonly Mock<ITextExtractor> _extractor = new();
 
-    public RecordPrefillHarness()
+    public RecordPrefillHarness(FakeTimeProvider? time = null)
     {
-        Time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 13, 9, 0, 0, TimeSpan.Zero));
+        Time = time ?? new FakeTimeProvider(new DateTimeOffset(2026, 12, 13, 9, 0, 0, TimeSpan.Zero));
         Cache = new RecordingTenantCache();
         Stages = new StageHistoryCache(Cache);
         Store = new RecordDraftStore(Stages, Log<RecordDraftStore>(), Time);
@@ -152,7 +152,7 @@ internal sealed class RecordPrefillHarness
 
     public ProjectPreFillService Project() => new(Extractor, Routing.Object, Log<ProjectPreFillService>(), PrefillAi);
 
-    public RecordPrefillJobHandler Handler() => new(Store, Matter(), Project(), Idempotency, Log<RecordPrefillJobHandler>());
+    public RecordPrefillJobHandler Handler() => new(Store, Matter(), Project(), Idempotency, Log<RecordPrefillJobHandler>(), Time);
 
     public Mock<JobSubmissionService> Jobs(List<JobContract> submitted)
     {

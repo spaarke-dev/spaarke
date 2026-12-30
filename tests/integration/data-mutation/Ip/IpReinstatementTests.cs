@@ -67,6 +67,9 @@ public sealed partial class IpReinstatementTests
         MockBehavior.Strict, new HttpClient(), new ConfigurationBuilder().Build(), NullLogger<CallerRecordAccessProbe>.Instance, null!, null!);
     private readonly Mock<IIpRulesEngineGateway> _gateway = new(MockBehavior.Strict);
 
+    /// <summary>The caller's rights on the renewal rows.</summary>
+    private readonly RenewalRowRights _onRenewals = new();
+
     /// <summary>Whether the rules engine takes a reinstatement: true for the routes as they are once it does (<c>IpReinstatementTests.Availability.cs</c> has the other
     /// half).</summary>
     private bool _engineTakesIt = true;
@@ -78,6 +81,9 @@ public sealed partial class IpReinstatementTests
     private readonly List<Entity> _renewals = [];
     private readonly List<Entity> _records = [];
     private readonly List<string> _applicationQueries = [];
+
+    /// <summary>The query that only finds which renewal rows the right has (<see cref="RenewalRowRights.IsWhichRows"/>).</summary>
+    private const string WhichRows = "which renewal rows";
     private string? _faultedTable;
     private bool _statementsFail;
 
@@ -137,6 +143,8 @@ public sealed partial class IpReinstatementTests
             .Returns(Task.CompletedTask);
         IpKeyFieldChangeTests.ApplicationReadsTheStoredStatus(_appOnly, _caller, RightId);
         Rights(AccessRights.Read | AccessRights.Write | AccessRights.Append);
+        _onRenewals.On(_appOnly);
+        _onRenewals.On(_probe);
 
         _gateway.Setup(g => g.RaiseReinstatementAsync(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
             .Callback<Guid, Guid, Guid, CancellationToken>((record, right, person, _) => _raises.Add((record, right, person)))
@@ -213,12 +221,13 @@ public sealed partial class IpReinstatementTests
 
     private EntityCollection Answer(QueryExpression query)
     {
-        _applicationQueries.Add(query.EntityName);
+        _applicationQueries.Add(RenewalRowRights.IsWhichRows(query) ? WhichRows : query.EntityName);
         if (query.EntityName == _faultedTable)
             throw new HttpRequestException("scripted: the read failed");
         return query.EntityName switch
         {
             "sprk_iprenewal" => QueriedColumns.Of(query, new EntityCollection(_renewals)),
+            "role" or "fieldpermission" when _onRenewals.Secured.Count > 0 => new EntityCollection(),
             "systemuser" when _bffUsersAreAbsent => new EntityCollection(),
             "systemuser" => QueriedColumns.Of(query, new EntityCollection(
                 _bffUsers.Where(u => u.Key.Equals(query.Criteria.Conditions.Single(c => c.AttributeName == "applicationid").Values.Single()))
@@ -453,7 +462,7 @@ public sealed partial class IpReinstatementTests
         StoreRight(ClosedStage, Closed, Abandoned, version: 7);
 
         Problem(await Preview(), StatusCodes.Status400BadRequest, IpErrorCodes.ReinstatementNotLapsed);
-        _applicationQueries.Should().BeEmpty();
+        _applicationQueries.Should().Equal(WhichRows);
     }
 
     [Fact]

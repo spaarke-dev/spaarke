@@ -78,6 +78,10 @@ public sealed class InsightsIngestJobHandler : IJobHandler
     private readonly IInsightsAi _insightsAi;
     private readonly IIdempotencyService _idempotencyService;
     private readonly ILogger<InsightsIngestJobHandler> _logger;
+    private readonly TimeProvider _time;
+
+    /// <summary>How long the processing lock lasts from its take and from each renewal.</summary>
+    private static readonly TimeSpan LockDuration = TimeSpan.FromMinutes(10);
 
     /// <summary>
     /// Job type constant — MUST match the JobType used when enqueuing ingest jobs in
@@ -96,11 +100,13 @@ public sealed class InsightsIngestJobHandler : IJobHandler
     public InsightsIngestJobHandler(
         IInsightsAi insightsAi,
         IIdempotencyService idempotencyService,
-        ILogger<InsightsIngestJobHandler> logger)
+        ILogger<InsightsIngestJobHandler> logger,
+        TimeProvider? time = null)
     {
         _insightsAi = insightsAi ?? throw new ArgumentNullException(nameof(insightsAi));
         _idempotencyService = idempotencyService ?? throw new ArgumentNullException(nameof(idempotencyService));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _time = time ?? TimeProvider.System;
     }
 
     /// <inheritdoc />
@@ -156,7 +162,7 @@ public sealed class InsightsIngestJobHandler : IJobHandler
             // Acquire processing lock to prevent concurrent runs for the same document. It is held under this job's own id, so its
             // redelivery takes over what a dead attempt left behind (#1086, #4300).
             var lockOwner = job.JobId.ToString("N");
-            if (!await _idempotencyService.TryAcquireProcessingLockAsync(idempotencyKey, lockOwner, TimeSpan.FromMinutes(10), ct).ConfigureAwait(false))
+            if (!await _idempotencyService.TryAcquireProcessingLockAsync(idempotencyKey, lockOwner, LockDuration, ct).ConfigureAwait(false))
             {
                 // Never done (#4300): the holder may be a dead attempt or this job's own faulted take, and the document would not be ingested.
                 // When the holder finishes, the retry meets the processed marker and ends as done.
@@ -168,6 +174,10 @@ public sealed class InsightsIngestJobHandler : IJobHandler
 
             try
             {
+                // Only a dead attempt's lock gets old enough for this job's next delivery to take over (#4300).
+                await using var heartbeat = ProcessingLockHeartbeat.StartForJob(
+                    _idempotencyService, idempotencyKey, lockOwner, LockDuration, _time, _logger, ct);
+
                 // Dispatch through the §3.5 facade. All AI internals stay in Zone A.
                 var request = new InsightsIngestRequest(
                     DocumentId: payload.DocumentId!,

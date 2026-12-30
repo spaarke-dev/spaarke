@@ -99,7 +99,7 @@ internal sealed class RecordPrefillJobHandler : IJobHandler
         public const string UnknownOutcome = "unknown_outcome";
     }
 
-    // Longer than a pre-fill (45 s cap plus extraction), shorter than the lock a dead delivery would hold the draft for.
+    // From the take and from each renewal: a running pre-fill renews it, a dead delivery's is taken over by the job's next one.
     private static readonly TimeSpan LockDuration = TimeSpan.FromMinutes(10);
 
     // The processed marker outlives the draft (4 h) and every retry of the job (about 15 min).
@@ -112,19 +112,22 @@ internal sealed class RecordPrefillJobHandler : IJobHandler
     private readonly ProjectPreFillService _projectPreFill;
     private readonly IIdempotencyService _idempotency;
     private readonly ILogger<RecordPrefillJobHandler> _logger;
+    private readonly TimeProvider _time;
 
     public RecordPrefillJobHandler(
         RecordDraftStore drafts,
         MatterPreFillService matterPreFill,
         ProjectPreFillService projectPreFill,
         IIdempotencyService idempotency,
-        ILogger<RecordPrefillJobHandler> logger)
+        ILogger<RecordPrefillJobHandler> logger,
+        TimeProvider? time = null)
     {
         _drafts = drafts ?? throw new ArgumentNullException(nameof(drafts));
         _matterPreFill = matterPreFill ?? throw new ArgumentNullException(nameof(matterPreFill));
         _projectPreFill = projectPreFill ?? throw new ArgumentNullException(nameof(projectPreFill));
         _idempotency = idempotency ?? throw new ArgumentNullException(nameof(idempotency));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _time = time ?? TimeProvider.System;
     }
 
     public string JobType => JobTypeName;
@@ -166,10 +169,11 @@ internal sealed class RecordPrefillJobHandler : IJobHandler
                 return JobOutcome.Success(job.JobId, JobType, stopwatch.Elapsed);
             }
 
-            // The lock is held under this job's own id: a redelivery is the same job and arrives only after the earlier delivery's
-            // message lock expired, so an old lock under its own id is a dead attempt's and is taken over; a recent one is a
-            // duplicate copy still running and stays refused (same rule as AppOnlyDocumentAnalysisJobHandler).
-            if (!await _idempotency.TryAcquireProcessingLockAsync(key, job.JobId.ToString("N"), LockDuration, ct))
+            // The lock is held under this job's own id, and a running copy renews it (the heartbeat below): an old lock under its own id
+            // is a dead attempt's and is taken over; a recent one is a copy still running and stays refused (same rule as
+            // AppOnlyDocumentAnalysisJobHandler).
+            var lockOwner = job.JobId.ToString("N");
+            if (!await _idempotency.TryAcquireProcessingLockAsync(key, lockOwner, LockDuration, ct))
             {
                 _logger.LogWarning(
                     "RecordPrefill job {JobId}: the lock of draft {DraftId} is held by another delivery (final delivery {Final}).",
@@ -179,12 +183,13 @@ internal sealed class RecordPrefillJobHandler : IJobHandler
 
             try
             {
+                await using var heartbeat = ProcessingLockHeartbeat.StartForJob(_idempotency, key, lockOwner, LockDuration, _time, _logger, ct);
                 return await RunAsync(job, owner, payload, key, stopwatch, ct);
             }
             finally
             {
                 // Not with ct: on a graceful stop ct is cancelled and the cache refuses a cancelled token, which left the key locked.
-                await _idempotency.ReleaseProcessingLockAsync(key, job.JobId.ToString("N"), CancellationToken.None);
+                await _idempotency.ReleaseProcessingLockAsync(key, lockOwner, CancellationToken.None);
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
