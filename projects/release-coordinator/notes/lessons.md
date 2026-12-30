@@ -104,3 +104,7 @@ Reading CI logs for "Failed!", `grep -P` refused the locale in Git Bash, no log 
 ## 2026-12-28: a wizard page does not build in a fresh checkout with its own install only
 
 The build stops at `@lexical/react/LexicalComposer`: the page bundles the shared library's source, whose own packages must be installed. **Next time:** `npm install --legacy-peer-deps` and `npm run build` in `Spaarke.Auth`, then `Spaarke.UI.Components`, before the pages (the same order as for a PCF).
+
+## 2026-12-30: a PowerShell helper called `H` runs Get-History
+
+A built-in alias wins over a function of the same name, without a warning, so a hash check silently did nothing. **Next time:** give helpers a Verb-Noun name (`Get-Sha12`) and run the guard once with a wrong value first.

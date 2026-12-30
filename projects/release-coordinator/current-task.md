@@ -7,8 +7,8 @@
 
 | Field | Value |
 |---|---|
-| **Active** | **Build 112 being prepared: server `5c23b8f816a6f68bf5a329bcf06571a756d86d80`** (master; has #4888, #4928, #4935, #4841). Worktree `C:/wtbffe-5c23b8f816`, build running since 03:52Z (scratch `build112.ps1`). Full unit tests: run 52674176060. LIVE on dev is still 111 |
-| **Next action** | Collect the open answers and builds listed under "Build 112", then run its order. LIVE on dev is still 111 |
+| **Active** | **Build 112 is LIVE on dev** since 05:09:20Z 2026-12-30 (server `5c23b8f816`, Console `79d4084b32`, six more files). Watch until 05:40Z |
+| **Next action** | Finish the watch (`gate-bff-dev.ps1`, `extra109.sh`), open one ordinary event in the side pane and save a test record, log it, then the two-hourly session check that was put off at 05:08Z. After the watch: go to specialist-legal-agents and mcp-r3; after the memory test: intake's NDA and ai-consolidation's chat delete |
 | **Expect** | mcp-r3 asks before its memory test (#4242), window offered 06:00Z to 07:00Z 2026-12-30: allow it only if no ebilling publish test, intake or contract run or deploy is going on. |
 | **Not to do** | Nothing at ACME, no cut commit yet. No build with #4841 to an environment without its nine columns (dev has them). No antivirus change. No Console or IP page from `973580ff5c` or later before its server |
 | **Background** | Two-hourly session check (this session's CronList, `17 */2 * * *`). The PC is loaded, `az` is slow: run Azure commands in parallel with timeouts. Tell system-monitor if a program hangs at start |
