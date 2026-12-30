@@ -715,6 +715,124 @@ public sealed class OfficeSavePickPathSecureOwnerContainerTests
         worker.Uploads.Should().BeEmpty();
     }
 
+    // ── #4868: a first save's attachments ask the same question on the first try ─────────────────────────────────────────
+
+    [Theory]
+    [InlineData("unchanged", true)]
+    [InlineData("secure", false)]
+    [InlineData("fault", false)]
+    public async Task T4868_AFirstSave_IsCheckedRightBeforeTheStore_LikeAnAdd(string change, bool stored)
+    {
+        using var host = PickPathEmail(OrdinaryMatterZ, "sprk_matter");
+        using var archive = new ConfiguredArchive(Fixture);
+        var payload = await FirstSavePayloadAsync(host);
+        if (change == "secure")
+            host.World.SecureRecords[("sprk_matter", EmailFilingSaveHost.Y)] = SecurePickContainer;
+        if (change == "fault")
+            host.World.FaultingRecordReads.Add(("sprk_matter", EmailFilingSaveHost.Y));
+
+        await FirstSaveShouldStoreAsync(host, payload, stored ? EmailFilingSaveHost.DefaultContainer : null);
+    }
+
+    [Fact]
+    public async Task T4868_AFirstSave_FiledLikeItsResolvedCommunication_WithASecurePick_StoresInTheCommunicationsContainer()
+    {
+        // The children are filed to X, never to the pick, so the pick's own container does not decide.
+        using var host = PickPathEmail(EmailFilingSaveHost.X, "sprk_project", AssociationStatusCodes.Resolved);
+        host.World.SecureRecords[("sprk_matter", EmailFilingSaveHost.Y)] = SecurePickContainer;
+        var payload = await FirstSavePayloadAsync(host);
+
+        await FirstSaveShouldStoreAsync(host, payload, EmailFilingSaveHost.XContainer);
+    }
+
+    [Theory]
+    [InlineData("unchanged", true)]
+    [InlineData("secure", false)]
+    [InlineData("fault", false)]
+    public async Task T4868_AFirstSave_WhoseEmailIsFiledToAServiceRequest_TheRequestDecides(string change, bool stored)
+    {
+        using var host = PickPathEmail(ServiceRequest, "sprk_servicerequest", AssociationStatusCodes.Resolved);
+        host.KnownNonSecurableTables.Add("sprk_servicerequest");
+        using var archive = new ConfiguredArchive(Fixture);
+        var payload = await FirstSavePayloadAsync(host);
+        if (change == "secure")
+            host.World.SecureRecords[("sprk_servicerequest", ServiceRequest)] = SecurePickContainer;
+        if (change == "fault")
+            host.World.FaultingRecordReads.Add(("sprk_servicerequest", ServiceRequest));
+
+        await FirstSaveShouldStoreAsync(host, payload, stored ? EmailFilingSaveHost.DefaultContainer : null);
+    }
+
+    [Fact]
+    public async Task T4868_AFirstSave_WhoseEmailIsFiledToAnOrganizationOnly_StillStores()
+    {
+        using var host = PickPathEmail(Organization, "sprk_organization", AssociationStatusCodes.Resolved);
+        host.KnownNonSecurableTables.Add("sprk_organization");
+        using var archive = new ConfiguredArchive(Fixture);
+        var payload = await FirstSavePayloadAsync(host);
+
+        await FirstSaveShouldStoreAsync(host, payload, EmailFilingSaveHost.DefaultContainer);
+    }
+
+    [Fact]
+    public async Task T4868_AFirstSave_ToNoRecord_StillStores()
+    {
+        using var host = PickPathEmail(OrdinaryMatterZ, "sprk_matter");
+        using var archive = new ConfiguredArchive(Fixture);
+        var payload = await FirstSavePayloadAsync(host, toNoRecord: true);
+
+        await FirstSaveShouldStoreAsync(
+            host, payload, OfficeVersionSaveWorld.PayloadValue(payload, "ContainerId")!.ToString()!);
+    }
+
+    [Fact]
+    public async Task T4868_AFirstSave_ToASecureRecord_StoresInItsOwnContainer()
+    {
+        using var host = PickPathEmail(EmailFilingSaveHost.Y, "sprk_matter");
+        host.World.SecureRecords[("sprk_matter", EmailFilingSaveHost.Y)] = SecurePickContainer;
+        host.DocumentOwnership.AnswerFor = _ => SecureOwner();
+        var payload = await FirstSavePayloadAsync(host);
+
+        await FirstSaveShouldStoreAsync(host, payload, SecurePickContainer);
+    }
+
+    [Fact]
+    public async Task T4868_AFirstSave_WithASecureOwner_PlacedInTheCommunicationsContainer_StoresThere()
+    {
+        using var host = PickPathEmail(EmailFilingSaveHost.X, "sprk_project");
+        host.DocumentOwnership.AnswerFor = _ => SecureOwner();
+        var payload = await FirstSavePayloadAsync(host);
+
+        await FirstSaveShouldStoreAsync(host, payload, EmailFilingSaveHost.XContainer);
+    }
+
+    /// <summary>The message a first save with A and B queued.</summary>
+    private static async Task<JsonElement> FirstSavePayloadAsync(EmailFilingSaveHost host, bool toNoRecord = false)
+    {
+        var request = EmailWithAttachments(new List<string> { A, B });
+        var response = await host.SendAsync(Post(toNoRecord ? request with { TargetEntity = null } : request));
+        response.StatusCode.Should().Be(HttpStatusCode.Accepted, await response.Content.ReadAsStringAsync());
+        return host.World.FinalizationPayloads.Should().ContainSingle().Subject;
+    }
+
+    /// <summary>The first try stores A and B in <paramref name="container"/>, or (null) stores nothing and is retried.</summary>
+    private static async Task FirstSaveShouldStoreAsync(EmailFilingSaveHost host, JsonElement payload, string? container)
+    {
+        var (worker, outcome) = await ProcessedAsync(host, payload);
+
+        outcome.IsSuccess.Should().Be(container is not null, outcome.ErrorMessage);
+        if (container is null)
+        {
+            outcome.Retryable.Should().BeTrue();
+            worker.Uploads.Should().BeEmpty("no file reaches a shared container");
+            worker.Created.Should().BeEmpty();
+            return;
+        }
+
+        worker.Created.Select(c => c.Request.Name).Should().BeEquivalentTo(A, B);
+        worker.Created.Should().OnlyContain(c => c.Request.ContainerId == container);
+    }
+
     /// <summary>The communication, filed (Resolved) to other records after the add was accepted.</summary>
     private static void RefileCommunication(EmailFilingSaveHost host, EntityReference primary, params EntityReference[] also) =>
         host.World.EmailFiling.SeedCommunication(
@@ -1100,6 +1218,13 @@ public sealed class OfficeSavePickPathSecureOwnerContainerTests
     /// <summary>The REAL worker after it ran the add's message, over the host's own container resolver.</summary>
     private static async Task<CarriedFilingWorker> RanWorkerAsync(EmailFilingSaveHost host, JsonElement payload)
     {
+        var (worker, outcome) = await ProcessedAsync(host, payload);
+        outcome.IsSuccess.Should().BeTrue();
+        return worker;
+    }
+
+    private static async Task<(CarriedFilingWorker Worker, Sprk.Bff.Api.Workers.Office.JobOutcome Outcome)> ProcessedAsync(EmailFilingSaveHost host, JsonElement payload)
+    {
         var node = JsonNode.Parse(payload.GetRawText())!.AsObject();
         node["TriggerAiProcessing"] = false;
         // The worker's .eml converter double makes its own parts, so the add's content picks are left out and the names select.
@@ -1107,9 +1232,8 @@ public sealed class OfficeSavePickPathSecureOwnerContainerTests
         using var scope = host.Services.CreateScope();
         var worker = new CarriedFilingWorker(
             id => host.World.EmailFiling.CommunicationRow(id), scope.ServiceProvider.GetRequiredService<RecordContainerResolver>());
-        (await worker.Worker.ProcessAsync(CarriedFilingWorker.Message(JsonSerializer.SerializeToElement(node)), CancellationToken.None))
-            .IsSuccess.Should().BeTrue();
-        return worker;
+        return (worker, await worker.Worker.ProcessAsync(
+            CarriedFilingWorker.Message(JsonSerializer.SerializeToElement(node)), CancellationToken.None));
     }
 
     private static JsonElement Property(JsonElement element, string name) =>

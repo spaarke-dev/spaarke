@@ -315,6 +315,39 @@ public class UploadFinalizationAttachmentsNotSavedTests
 
     private static Entity Row(S.World world) => world.Pointers.Rows[("sprk_document", S.EmlDocumentId)];
 
+    [Fact(DisplayName = "#4868: a message delivered again follows the email as it is now, like a retry")]
+    public async Task ASecondDelivery_AfterTheRecordBecameSecure_StoresNothingInTheOldContainer()
+    {
+        var (world, retry) = await FailedOnceAsync();
+        var matter = world.Pointers.Rows.Single(r => r.Key.Item1 == "sprk_matter");
+        matter.Value["sprk_issecure"] = true;
+        matter.Value["sprk_containerid"] = "b!secure";
+        world.Pointers.SecureClaims["b!secure"] = matter.Key;
+
+        (await world.Worker.ProcessAsync(retry with { Attempt = 1, DeliveryCount = 2 }, CancellationToken.None)).Retryable.Should().BeTrue();
+
+        world.Created.Should().HaveCount(1);
+        world.Drive.Paths.Should().HaveCount(1);
+    }
+
+    [Theory(DisplayName = "#4868: the delivery count is the broker's: the body cannot set it, and no message carries it")]
+    [InlineData(1, false)]
+    [InlineData(2, true)]
+    public void TheDeliveryCount_IsTheBrokers(int delivered, bool mayHaveRunBefore)
+    {
+        var world = TwoAttachments();
+        var body = System.Text.Json.Nodes.JsonNode.Parse(JsonSerializer.Serialize(world.Message(world.Payload(selection: null))))!.AsObject();
+        body.ContainsKey("DeliveryCount").Should().BeFalse("a retry's message starts again");
+        body["DeliveryCount"] = 7;
+        body["deliveryCount"] = 7;
+
+        var message = UploadFinalizationWorker.ReadMessage(Azure.Messaging.ServiceBus.ServiceBusModelFactory.ServiceBusReceivedMessage(
+            BinaryData.FromString(body.ToJsonString()), deliveryCount: delivered))!;
+
+        message.DeliveryCount.Should().Be(delivered);
+        message.MayHaveRunBefore.Should().Be(mayHaveRunBefore);
+    }
+
     [Fact(DisplayName = "#4848: an attachments-only add keeps its outcome: recorded as incomplete with the names, not retried")]
     public async Task AnAdd_IsNotRetried()
     {

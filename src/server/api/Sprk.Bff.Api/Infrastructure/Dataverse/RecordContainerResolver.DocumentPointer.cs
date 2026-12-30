@@ -805,7 +805,8 @@ public sealed partial class RecordContainerResolver
 
     /// <summary>
     /// Tasks 171 and 172 (word-add-in-r1; uac-r2's conditions 2026-12-26/27): whether attachments may still be stored beside
-    /// <paramref name="emlDocumentId"/> in <paramref name="driveId"/>, asked right before the write of every attachments-only add.
+    /// <paramref name="emlDocumentId"/> in <paramref name="driveId"/>, asked right before the write of every attachments-only add and
+    /// of every first save's attachments (#4868).
     /// The <c>.eml</c>'s records are read now, its communication and what that is filed under included.
     /// <list type="bullet">
     /// <item>One of them is secure: only that secure record's own container.</item>
@@ -823,7 +824,7 @@ public sealed partial class RecordContainerResolver
     /// </list>
     /// The children are filed to the picked record (<paramref name="pickEntity"/> / <paramref name="pickId"/>, as the save named it),
     /// which the <c>.eml</c> may no longer be filed to: it is resolved last, live, and when it is secure only its own container is
-    /// allowed. An add with no picked record passes none.
+    /// allowed. An add with no picked record, and a first save filed like its communication, pass none.
     /// </summary>
     internal async Task<bool> MayStillStoreBesideEmlAsync(
         Guid emlDocumentId, string driveId, bool besideArchivedEml, string? pickEntity, Guid? pickId, CancellationToken ct = default)
