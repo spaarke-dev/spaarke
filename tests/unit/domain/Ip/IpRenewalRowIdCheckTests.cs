@@ -20,6 +20,10 @@ public class IpRenewalRowIdCheckTests
     private const string PeriodColumn = IpRenewalRowIdCheck.PeriodColumn;
     private const string IdColumn = IpRenewalRowIdCheck.IdColumn;
 
+    [Fact(DisplayName = "The period writer writes the table whose row id this check reads")]
+    public void ThePeriodWritersTable_IsTheTableOfThisCheck()
+        => Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalPeriodWriter.Table.Should().Be(Table);
+
     private static readonly Guid Right = Guid.Parse("11111111-2222-4333-8444-555555555555");
     private static readonly Guid Design = Guid.Parse("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee");
     private static readonly Guid Other = Guid.Parse("a0420000-0000-4000-8000-000000000001");

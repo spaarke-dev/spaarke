@@ -21,7 +21,7 @@ public class IpRenewalWriterConstructionGuardTests
     internal const string W5 = "Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalDecisionWriter";
 
     /// <summary>Task 064 slice R1b: the reader of a right's reinstatement takes the record writer's identity too, so it is constructed in one place as well.</summary>
-    internal const string ReinstatementReader = "Sprk.Bff.Api.Services.Ip.IpReinstatementReader";
+    internal const string ReinstatementReader = "Spaarke.Rules.Data.IpReinstatementReader";
 
     internal static readonly MemberSig AddIpModule =
         Sig("Sprk.Bff.Api.Infrastructure.DI.IpModule", "AddIpModule", "Microsoft.Extensions.DependencyInjection.IServiceCollection");
@@ -118,15 +118,15 @@ internal static class IpRenewalWriterConstructionFixtures
     internal static IpRenewalPeriodWriter SecondW3(
         Spaarke.Dataverse.IGenericEntityService entities, Sprk.Bff.Api.Services.Dataverse.IRecordOwnershipResolver ownership,
         Spaarke.Scheduling.IScheduledJobLease lease, IpRenewalDecisionWriter decisions,
-        Sprk.Bff.Api.Services.Ip.IpReinstatementReader reinstatements) =>
+        Spaarke.Rules.Data.IpReinstatementReader reinstatements) =>
         new(entities, ownership, lease, decisions, reinstatements, Microsoft.Extensions.Logging.Abstractions.NullLogger<IpRenewalPeriodWriter>.Instance);
 
-    internal static Sprk.Bff.Api.Services.Ip.IpReinstatementReader ForgedReinstatementReader(Spaarke.Dataverse.IGenericEntityService entities) =>
+    internal static Spaarke.Rules.Data.IpReinstatementReader ForgedReinstatementReader(Spaarke.Dataverse.IGenericEntityService entities) =>
         new(entities, _ => Task.FromResult(Forged), new HashSet<Guid>(),
-            Microsoft.Extensions.Logging.Abstractions.NullLogger<Sprk.Bff.Api.Services.Ip.IpReinstatementReader>.Instance);
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<Spaarke.Rules.Data.IpReinstatementReader>.Instance);
 
     private static Sprk.Bff.Api.Services.Ip.IpClosedByMistakeReader ForgedMistakeReader(Spaarke.Dataverse.IGenericEntityService entities) =>
         new(entities, ForgedReinstatementReader(entities), Microsoft.Extensions.Logging.Abstractions.NullLogger<Sprk.Bff.Api.Services.Ip.IpClosedByMistakeReader>.Instance);
 
-    internal static string NameOnly() => typeof(IpRenewalPeriodWriter).FullName + nameof(IpRenewalDecisionWriter) + nameof(Sprk.Bff.Api.Services.Ip.IpReinstatementReader);
+    internal static string NameOnly() => typeof(IpRenewalPeriodWriter).FullName + nameof(IpRenewalDecisionWriter) + nameof(Spaarke.Rules.Data.IpReinstatementReader);
 }

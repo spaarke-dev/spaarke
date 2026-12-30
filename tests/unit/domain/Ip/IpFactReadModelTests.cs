@@ -1456,16 +1456,16 @@ public class IpFactReadModelTests
         internal static IpFactRenewal AppRow(IpFactRenewal row) =>
             row with { Id = IpRenewalRowId.RowIdOf(row.RightId!.Value, null, row.PeriodNumber!.Value), CreatedBy = AppIdentity };
 
-        private static List<IpPartyRules.OwnershipRow> OwnershipOf(
+        private static List<IpOwnership.OwnershipRow> OwnershipOf(
             JsonElement root, string familyKey, (bool IsRight, long Role, string Org, string From, string? To)[]? extra)
         {
-            var rows = root.GetProperty("ownership").EnumerateArray().Where(o => Str(o, "target") == familyKey).Select(o => new IpPartyRules.OwnershipRow(
+            var rows = root.GetProperty("ownership").EnumerateArray().Where(o => Str(o, "target") == familyKey).Select(o => new IpOwnership.OwnershipRow(
                 Stable(Str(o, "key")!), Stable("party:" + Str(o, "party")), null, Str(o, "role") == "owner" ? 100000001 : 100000000,
                 o.GetProperty("share").GetDecimal(), DateOnly.Parse(Str(o, "from")!), Str(o, "to") is { } to ? DateOnly.Parse(to) : null, null,
                 Stable(familyKey), null)).ToList();
             foreach (var e in extra ?? [])
             {
-                rows.Add(new IpPartyRules.OwnershipRow(
+                rows.Add(new IpOwnership.OwnershipRow(
                     Stable("extra:" + e.Org), Stable(e.Org), null, e.Role, 100m, DateOnly.Parse(e.From), e.To is null ? null : DateOnly.Parse(e.To), null,
                     e.IsRight ? null : Stable(familyKey), e.IsRight ? Stable("pat-us-ns") : null));
             }

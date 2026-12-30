@@ -1,8 +1,7 @@
+using Microsoft.Extensions.Logging;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
-using Sprk.Bff.Api.Services.Ip.Renewals;
-using Sprk.Bff.Api.Services.Signals;
 
 namespace Spaarke.Rules.Data;
 
@@ -175,7 +174,7 @@ internal sealed class IpReinstatementReader
         var code = reinstatement switch
         {
             IpLastingReinstatement.NotTrusted notTrusted => notTrusted.Code,
-            IpLastingReinstatement.Unavailable => IpRenewalPeriodRules.ReinstatementUnavailableCode,
+            IpLastingReinstatement.Unavailable => IpRenewalCodes.ReinstatementUnavailableCode,
             _ => null,
         };
         if (code is not null)

@@ -4,7 +4,6 @@ using System.Text.Json.Nodes;
 using NodaTime;
 using Spaarke.Dataverse.Ip;
 using Spaarke.Rules.Evaluation.Cycles;
-using Sprk.Bff.Api.Services.Ip.Renewals;
 
 namespace Spaarke.Rules.Data;
 
@@ -24,7 +23,7 @@ namespace Spaarke.Rules.Data;
 /// <para><b>Rules fixed here.</b> <c>dates.earliestPriority</c> is the earliest date over the right's OUTGOING claimed priority and benefit
 /// links, null with no claim (never the filing date). <c>dates.nationalPhaseEntry</c> is null on every route except
 /// <c>PCT_NATIONAL_PHASE</c> and <c>REGIONAL_PCT_PHASE</c> and never falls back to the filing date (1.4.0). <c>status.closedReasonContinued</c>
-/// is null unless the right is Closed. Owners come from the effective rows (<see cref="IpPartyRules.CurrentOwners"/>: a right's own rows of a
+/// is null unless the right is Closed. Owners come from the effective rows (<see cref="IpOwnership.CurrentOwners"/>: a right's own rows of a
 /// role override the family's). <c>renewalInstruction</c> resolves right, procedural parent, family, then <c>ASK</c> (<c>DEFAULT</c>), by <see cref="IpFactCodes.InstructionChain"/> (1.6.0, task 064c-1: the resolver W5 also uses; <c>belowFromPeriod</c> is what resolves before the from-period; <c>endedBy</c>, 1.13.0, is the parent or family level that ends the look-up). <c>renewalScope</c>
 /// (1.5.0, task 064h) resolves right, then family, then <c>ENGINE_MANAGED</c> (<c>DEFAULT</c>), by the helper W3 and W5 use; an unknown value is <c>OFF</c>.</para>
 /// <para><b>Filing dates (1.11.0, 1.12.0).</b> Every filing date of the document (<c>dates.filing</c>, <c>parent.dates.filing</c>, <c>parentChain[].filingDate</c>, a
@@ -44,7 +43,7 @@ namespace Spaarke.Rules.Data;
 /// <para><b>Next renewal date.</b> For a person, <c>dates.nextRenewal</c> follows the right's renewal facts (<see cref="IpFactWorld.NextRenewalUnavailable"/>): it is then
 /// null and named in <c>unavailableFacts</c>, whether or not the right has a date, beside <c>renewal</c> when that is named.</para>
 /// <para><b><c>unavailableFacts</c></b> lists all of these, and is absent when it would be empty.</para>
-/// <para><b>Component justification (CLAUDE.md §11).</b> (1) Existing: <see cref="IpPartyRules"/> (effective owners, reused) and the engine's
+/// <para><b>Component justification (CLAUDE.md §11).</b> (1) Existing: <see cref="IpOwnership"/> (effective owners, reused) and the engine's
 /// <c>IpFactDocument</c> (the one reader, not changed); no producer of the document exists. (2) Extension: neither can build the document
 /// from the IP tables. (3) Cost of doing nothing: the rules engine has no facts to evaluate (contract 1.4.0, FR-21).</para>
 /// </remarks>
@@ -417,7 +416,7 @@ internal static class IpFactReadModel
 
     private static JsonArray Owners(IpFactWorld world, DateOnly asOf)
     {
-        var effective = IpPartyRules.CurrentOwners(world.FamilyOwnership, world.RightOwnership, asOf);
+        var effective = IpOwnership.CurrentOwners(world.FamilyOwnership, world.RightOwnership, asOf);
         return new JsonArray(effective.Select(e => (JsonNode)new JsonObject
         {
             ["ownershipId"] = Id(e.Row.Id),
@@ -720,9 +719,9 @@ internal sealed class IpFactWorld
     /// <summary>The lasting reinstatement (<see cref="IpReinstatementReader"/>) of the same rights.</summary>
     public required IReadOnlyDictionary<Guid, IpLastingReinstatement> Reinstatements { get; init; }
 
-    public IReadOnlyList<IpPartyRules.OwnershipRow> FamilyOwnership { get; init; } = [];
+    public IReadOnlyList<IpOwnership.OwnershipRow> FamilyOwnership { get; init; } = [];
 
-    public IReadOnlyList<IpPartyRules.OwnershipRow> RightOwnership { get; init; } = [];
+    public IReadOnlyList<IpOwnership.OwnershipRow> RightOwnership { get; init; } = [];
 
     /// <summary>Whether the wizard run that created the subject has not completed its links (task 037b run row).</summary>
     public bool LinksPending { get; init; }

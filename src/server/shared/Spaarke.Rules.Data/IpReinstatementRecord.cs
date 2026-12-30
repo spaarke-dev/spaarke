@@ -3,9 +3,6 @@ using System.Text.Json;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
-using Sprk.Bff.Api.Services.Ip.Renewals;
-using Sprk.Bff.Api.Services.Signals;
-using Sprk.Bff.Api.Services.Signals.Actions;
 
 namespace Spaarke.Rules.Data;
 
@@ -46,7 +43,7 @@ internal sealed record IpReinstatementAnswers(
 /// </summary>
 /// <param name="RightId">The right reinstated.</param>
 /// <param name="RowVersion">Its row version when it was still lapsed; with the right, the record's id (<see cref="IpReinstateDecisionKey"/>).</param>
-/// <param name="ClosedReasonBefore">The closed reason it had: always <see cref="IpRenewalDecisionWriter.LapsedClosedReasonCode"/>.</param>
+/// <param name="ClosedReasonBefore">The closed reason it had: always <see cref="IpRenewalCodes.LapsedClosedReasonCode"/>.</param>
 /// <param name="StageCode">The code of the stage it went to.</param>
 /// <param name="Answers">What the person stated.</param>
 /// <param name="LapsedPeriodOpen">Whether the lapsed period's row was still open; null when none was found.</param>
@@ -60,7 +57,7 @@ internal sealed record IpReinstatementFacts(
     /// <summary>Whether every fact is there and they fit together.</summary>
     internal bool IsComplete() =>
         RightId != Guid.Empty && !string.IsNullOrWhiteSpace(RowVersion) && !string.IsNullOrWhiteSpace(StageCode)
-        && ClosedReasonBefore == IpRenewalDecisionWriter.LapsedClosedReasonCode
+        && ClosedReasonBefore == IpRenewalCodes.LapsedClosedReasonCode
         && Answers.Problem() is null && (Answers.LapsedPeriod is null) == (LapsedPeriodOpen is null);
 
     internal static string Text(DateOnly date) => date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
@@ -86,7 +83,7 @@ internal sealed record IpReinstatementFacts(
     /// not, is not the fact. Read as text, so a snapshot that <see cref="Parse"/> cannot read still counts. It says nothing about trust:
     /// <see cref="IpReinstatementRecord.CheckAsync"/> judges every candidate. A record with neither is another decision.</summary>
     internal static bool IsCandidate(string? actionCode, string? snapshot) =>
-        string.Equals(actionCode, DecisionActionCatalog.IpReinstateCode, StringComparison.Ordinal)
+        string.Equals(actionCode, DecisionRecordRow.IpReinstateCode, StringComparison.Ordinal)
         || snapshot?.Contains($"\"{ReinstatedOnFact}\"", StringComparison.Ordinal) == true;
 
     /// <summary>The facts in a stored snapshot; null when it is not one this module writes (a fact left out, of another shape, or not fitting).</summary>
@@ -256,7 +253,7 @@ internal static class IpReinstatementRecord
         Guid? Reference(string column) => row.GetAttributeValue<EntityReference>(column)?.Id;
         IpReinstatementTrust No(string code) => new IpReinstatementTrust.NotTrusted(code);
 
-        if (!string.Equals(row.GetAttributeValue<string>(ActionColumn), DecisionActionCatalog.IpReinstateCode, StringComparison.Ordinal))
+        if (!string.Equals(row.GetAttributeValue<string>(ActionColumn), DecisionRecordRow.IpReinstateCode, StringComparison.Ordinal))
             return No(OtherActionCode);
         if (rightId == Guid.Empty || Reference(RightColumn) != rightId)
             return No(OtherRightCode);

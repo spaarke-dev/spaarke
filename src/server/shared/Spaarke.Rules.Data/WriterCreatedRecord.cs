@@ -8,7 +8,7 @@
 //   (3) Cost of doing nothing — each reader would spell its own copy of the rule, and a copy that drops createdonbehalfby counts a row created
 //       on the writer's behalf by another identity as the server's.
 //
-// Placement (bff-extensions.md): BFF, Services/Signals, next to DecisionRecordWriter.CreatedByColumn. Pure (no I/O, no DI registration).
+// Placement: Spaarke.Rules.Data, next to DecisionRecordRow.CreatedByColumn (moved from the BFF, spaarke-rules-engine-r1 task 414c). Pure (no I/O, no DI registration).
 
 using System.Globalization;
 using System.Xml.Linq;
@@ -40,7 +40,7 @@ public static class WriterCreatedRecord
     {
         ArgumentNullException.ThrowIfNull(criteria);
         var writer = Allowed(writerUserId);
-        criteria.AddCondition(DecisionRecordWriter.CreatedByColumn, ConditionOperator.Equal, writer);
+        criteria.AddCondition(DecisionRecordRow.CreatedByColumn, ConditionOperator.Equal, writer);
         criteria.AddCondition(CreatedOnBehalfByColumn, ConditionOperator.Null);
     }
 
@@ -56,7 +56,7 @@ public static class WriterCreatedRecord
     {
         var writer = Allowed(writerUserId);
         return new XElement("filter", new XAttribute("type", "and"),
-            new XElement("condition", new XAttribute("attribute", DecisionRecordWriter.CreatedByColumn), new XAttribute("operator", "eq"),
+            new XElement("condition", new XAttribute("attribute", DecisionRecordRow.CreatedByColumn), new XAttribute("operator", "eq"),
                 new XAttribute("value", writer.ToString("D", CultureInfo.InvariantCulture))),
             new XElement("condition", new XAttribute("attribute", CreatedOnBehalfByColumn), new XAttribute("operator", "null")));
     }

@@ -1,7 +1,6 @@
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
-using Sprk.Bff.Api.Infrastructure.Dataverse;
 
 namespace Spaarke.Rules.Data;
 
@@ -111,7 +110,7 @@ internal static class ApplicationDecisionRecord
     /// <summary>The columns the check reads; a reader adds them to its query.</summary>
     internal static readonly string[] Columns =
     [
-        DecisionRecordWriter.CreatedByColumn, WriterCreatedRecord.CreatedOnBehalfByColumn, ModifiedByColumn, ModifiedOnBehalfByColumn,
+        DecisionRecordRow.CreatedByColumn, WriterCreatedRecord.CreatedOnBehalfByColumn, ModifiedByColumn, ModifiedOnBehalfByColumn,
     ];
 
     /// <summary>Checks <paramref name="record"/>, read with <see cref="Columns"/>. Throws only for the caller's own cancellation.</summary>
@@ -137,7 +136,7 @@ internal static class ApplicationDecisionRecord
         // What the row itself decides, whoever the identities are.
         if (record.GetAttributeValue<EntityReference>(WriterCreatedRecord.CreatedOnBehalfByColumn) is not null)
             return ApplicationDecisionRecordAnswer.CreatedOnBehalf;
-        if (UserIn(record, DecisionRecordWriter.CreatedByColumn) is not { } creator)
+        if (UserIn(record, DecisionRecordRow.CreatedByColumn) is not { } creator)
             return ApplicationDecisionRecordAnswer.OtherCreator;
         if (record.GetAttributeValue<EntityReference>(ModifiedOnBehalfByColumn) is not null || UserIn(record, ModifiedByColumn) is not { } changer)
             return ApplicationDecisionRecordAnswer.ChangedByAnother;
@@ -186,7 +185,7 @@ internal static class ApplicationDecisionRecord
         try
         {
             var query = new QueryExpression(UserTable) { ColumnSet = new ColumnSet(UserIdColumn), TopCount = 2, NoLock = true };
-            query.Criteria.AddCondition(RecordContainerResolver.ApplicationIdColumn, ConditionOperator.Equal, applicationId);
+            query.Criteria.AddCondition(ApplicationUserRow.ApplicationIdAttribute, ConditionOperator.Equal, applicationId);
             return (await entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false))?.Entities switch
             {
                 { Count: 0 } => (true, null),

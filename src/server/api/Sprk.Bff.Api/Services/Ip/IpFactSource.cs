@@ -514,8 +514,8 @@ internal sealed class IpFactSource : IIpFactSource
         var nextRenewalUnavailable = reader is not null
             && (histories[subject.Id] is not IpRenewalJudgedHistory<IpFactRenewal>.Readable || !await reader.NextRenewalDate.GetAsync(ct).ConfigureAwait(false));
 
-        IReadOnlyList<IpPartyRules.OwnershipRow> familyOwners = [];
-        IReadOnlyList<IpPartyRules.OwnershipRow> rightOwners = [];
+        IReadOnlyList<IpOwnership.OwnershipRow> familyOwners = [];
+        IReadOnlyList<IpOwnership.OwnershipRow> rightOwners = [];
         var ownershipColumns = new[]
         {
             "sprk_familyid", "sprk_rightid", "sprk_organizationid", "sprk_contactid", "sprk_ownershiprole", "sprk_sharepercent", "sprk_fromdate",
@@ -754,7 +754,7 @@ internal sealed class IpFactSource : IIpFactSource
         e.Id, Ref(e, "sprk_fromrightid"), Ref(e, "sprk_torightid"), Ref(e, "sprk_linktypeid"), e.GetAttributeValue<bool?>("sprk_claimed") ?? false,
         Ref(e, "sprk_outsideofficeid"), Str(e, "sprk_outsidenumbernorm"), Date(e, "sprk_outsidedate"));
 
-    private static IpPartyRules.OwnershipRow OwnershipOf(Entity e) => new(
+    private static IpOwnership.OwnershipRow OwnershipOf(Entity e) => new(
         e.Id, Ref(e, "sprk_organizationid"), Ref(e, "sprk_contactid"), Opt(e, "sprk_ownershiprole"), e.GetAttributeValue<decimal?>("sprk_sharepercent"),
         Date(e, "sprk_fromdate"), Date(e, "sprk_todate"), Date(e, "sprk_recordedatofficedate"), Ref(e, "sprk_familyid"), Ref(e, "sprk_rightid"),
         e.GetAttributeValue<bool?>("sprk_inheritedfromfamily") ?? false);

@@ -1,8 +1,8 @@
+using Microsoft.Extensions.Logging;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
-using Sprk.Bff.Api.Infrastructure.Dataverse;
-using Sprk.Bff.Api.Services.Ai.Membership;
+using Spaarke.Dataverse.Ip;
 
 namespace Spaarke.Rules.Data;
 
@@ -12,7 +12,7 @@ namespace Spaarke.Rules.Data;
 /// </summary>
 /// <remarks>
 /// <para><b>Component justification (CLAUDE.md §11).</b> (1) Existing: the fact source's and W3's own queries, which this replaces, and
-/// <see cref="ApplicationUserCheck"/>, whose reading of the row it uses. (2) Extension: <see cref="IpRenewalHistory"/> stays pure, so its reads need a second
+/// <see cref="ApplicationUserRow"/>, whose reading of the row it uses. (2) Extension: <see cref="IpRenewalHistory"/> stays pure, so its reads need a second
 /// place, and two callers share them. (3) Cost of doing nothing: two queries that must agree could differ, and the engine would plan from another
 /// history than W3 enforces. Static: no registration.</para>
 /// </remarks>
@@ -27,9 +27,9 @@ internal static class IpRenewalHistorySource
     /// <summary>The columns the judge needs, in every reader's list (<c>IpRenewalHistoryReadersTests</c>). A reader adds its own.</summary>
     internal static readonly IReadOnlyList<string> Columns =
     [
-        IpRenewalPeriodWriter.RightColumn, IpRenewalPeriodWriter.DesignItemColumn, IpRenewalPeriodWriter.PeriodColumn,
-        IpRenewalPeriodWriter.PeriodsCoveredColumn, IpRenewalPeriodWriter.OutcomeColumn, IpRenewalPeriodWriter.CreatedByColumn,
-        IpRenewalPeriodWriter.CreatedOnBehalfByColumn,
+        IpRenewalRowColumns.RightColumn, IpRenewalRowColumns.DesignItemColumn, IpRenewalRowColumns.PeriodColumn,
+        IpRenewalRowColumns.PeriodsCoveredColumn, IpRenewalRowColumns.OutcomeColumn, IpRenewalRowColumns.CreatedByColumn,
+        IpRenewalRowColumns.CreatedOnBehalfByColumn,
     ];
 
     /// <summary>
@@ -45,11 +45,11 @@ internal static class IpRenewalHistorySource
         ArgumentNullException.ThrowIfNull(entities);
         ArgumentNullException.ThrowIfNull(rightIds);
         ArgumentNullException.ThrowIfNull(columns);
-        var query = new QueryExpression(IpRenewalPeriodWriter.Table) { ColumnSet = new ColumnSet([.. columns]) };
+        var query = new QueryExpression(IpRenewalRowIdCheck.Table) { ColumnSet = new ColumnSet([.. columns]) };
         var either = new FilterExpression(LogicalOperator.Or);
-        either.AddCondition(IpRenewalPeriodWriter.RightColumn, ConditionOperator.In, rightIds.Cast<object>().ToArray());
-        foreach (var chunk in rightIds.SelectMany(r => IpRenewalPeriodRules.PeriodsById(r, designItemId: null).Keys).Chunk(InChunk))
-            either.AddCondition(IpRenewalPeriodWriter.IdColumn, ConditionOperator.In, chunk.Cast<object>().ToArray());
+        either.AddCondition(IpRenewalRowColumns.RightColumn, ConditionOperator.In, rightIds.Cast<object>().ToArray());
+        foreach (var chunk in rightIds.SelectMany(r => IpRenewalPeriodIds.PeriodsById(r, designItemId: null).Keys).Chunk(InChunk))
+            either.AddCondition(IpRenewalRowColumns.IdColumn, ConditionOperator.In, chunk.Cast<object>().ToArray());
         query.Criteria.AddFilter(either);
 
         var answer = await entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)
@@ -69,8 +69,8 @@ internal static class IpRenewalHistorySource
     {
         ArgumentNullException.ThrowIfNull(entities);
         ArgumentNullException.ThrowIfNull(columns);
-        var query = new QueryExpression(IpRenewalPeriodWriter.Table) { ColumnSet = new ColumnSet([.. Columns.Union(columns)]), TopCount = 1 };
-        query.Criteria.AddCondition(IpRenewalPeriodWriter.IdColumn, ConditionOperator.Equal, rowId);
+        var query = new QueryExpression(IpRenewalRowIdCheck.Table) { ColumnSet = new ColumnSet([.. Columns.Union(columns)]), TopCount = 1 };
+        query.Criteria.AddCondition(IpRenewalRowColumns.IdColumn, ConditionOperator.Equal, rowId);
         var answer = await entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)
                      ?? throw new InvalidOperationException("The renewal row was not answered.");
         return answer.Entities.FirstOrDefault();
@@ -88,10 +88,10 @@ internal static class IpRenewalHistorySource
         ArgumentNullException.ThrowIfNull(columns);
         if (rowIds.Count == 0)
             return [];
-        var query = new QueryExpression(IpRenewalPeriodWriter.Table) { ColumnSet = new ColumnSet([.. Columns.Union(columns)]) };
+        var query = new QueryExpression(IpRenewalRowIdCheck.Table) { ColumnSet = new ColumnSet([.. Columns.Union(columns)]) };
         var either = new FilterExpression(LogicalOperator.Or);
         foreach (var chunk in rowIds.Chunk(InChunk))
-            either.AddCondition(IpRenewalPeriodWriter.IdColumn, ConditionOperator.In, chunk.Cast<object>().ToArray());
+            either.AddCondition(IpRenewalRowColumns.IdColumn, ConditionOperator.In, chunk.Cast<object>().ToArray());
         query.Criteria.AddFilter(either);
 
         var answer = await entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)
@@ -104,10 +104,10 @@ internal static class IpRenewalHistorySource
     internal static async Task<Guid?> ReadRightOfAsync(IGenericEntityService entities, Guid rowId, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(entities);
-        var query = new QueryExpression(IpRenewalPeriodWriter.Table) { ColumnSet = new ColumnSet(IpRenewalPeriodWriter.RightColumn), TopCount = 1 };
-        query.Criteria.AddCondition(IpRenewalPeriodWriter.IdColumn, ConditionOperator.Equal, rowId);
+        var query = new QueryExpression(IpRenewalRowIdCheck.Table) { ColumnSet = new ColumnSet(IpRenewalRowColumns.RightColumn), TopCount = 1 };
+        query.Criteria.AddCondition(IpRenewalRowColumns.IdColumn, ConditionOperator.Equal, rowId);
         var answer = await entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false) ?? throw new InvalidOperationException("The renewal row was not answered.");
-        return answer.Entities.FirstOrDefault()?.GetAttributeValue<EntityReference>(IpRenewalPeriodWriter.RightColumn)?.Id;
+        return answer.Entities.FirstOrDefault()?.GetAttributeValue<EntityReference>(IpRenewalRowColumns.RightColumn)?.Id;
     }
 
     /// <summary>
@@ -161,12 +161,12 @@ internal static class IpRenewalHistorySource
     {
         try
         {
-            var row = await entities.RetrieveAsync("systemuser", user, [ApplicationUserCheck.ApplicationIdAttribute], ct).ConfigureAwait(false);
+            var row = await entities.RetrieveAsync("systemuser", user, [ApplicationUserRow.ApplicationIdAttribute], ct).ConfigureAwait(false);
             return row is null ? IpRenewalCreatorKind.NotKnown
-                : ApplicationUserCheck.IsApplicationUser(row) ? IpRenewalCreatorKind.Application
+                : ApplicationUserRow.IsApplicationUser(row) ? IpRenewalCreatorKind.Application
                 : IpRenewalCreatorKind.Person;
         }
-        catch (Exception ex) when (RecordContainerResolver.IsRecordNotFoundInChain(ex))
+        catch (Exception ex) when (DataverseRecordFault.IsRecordNotFoundInChain(ex))
         {
             return IpRenewalCreatorKind.NotKnown;
         }
@@ -178,7 +178,7 @@ internal static class IpRenewalHistorySource
     {
         ArgumentNullException.ThrowIfNull(history);
         logger.LogWarning("[IP-RENEWAL] history unreadable | RightId: {RightId} | Code: {Code} | Rows: {Rows}",
-            rightId, IpRenewalPeriodRules.HistoryUnreadableCode, string.Join(", ", history.Rows.Select(r => $"{r.RowId:D}={r.Reason}")));
+            rightId, IpRenewalCodes.HistoryUnreadableCode, string.Join(", ", history.Rows.Select(r => $"{r.RowId:D}={r.Reason}")));
     }
 
     /// <summary>The one Warning of a judged right that has rows a person created with an application, or a user that is not known, in

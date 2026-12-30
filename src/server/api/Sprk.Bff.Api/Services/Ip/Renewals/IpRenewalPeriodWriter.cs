@@ -207,12 +207,12 @@ internal sealed class IpRenewalPeriodWriter
 {
     // A literal: the create censuses read the table from the source text.
     internal const string Table = "sprk_iprenewal";
-    internal const string IdColumn = "sprk_iprenewalid";
+    internal const string IdColumn = IpRenewalRowColumns.IdColumn;
     internal const string NameColumn = "sprk_name";
-    internal const string RightColumn = "sprk_rightid";
-    internal const string DesignItemColumn = "sprk_designitemid";
-    internal const string PeriodColumn = "sprk_periodnumber";
-    internal const string PeriodsCoveredColumn = "sprk_periodscovered";
+    internal const string RightColumn = IpRenewalRowColumns.RightColumn;
+    internal const string DesignItemColumn = IpRenewalRowColumns.DesignItemColumn;
+    internal const string PeriodColumn = IpRenewalRowColumns.PeriodColumn;
+    internal const string PeriodsCoveredColumn = IpRenewalRowColumns.PeriodsCoveredColumn;
     internal const string BasisDateColumn = "sprk_basisdate";
     internal const string BasisKindColumn = "sprk_basiskind";
     internal const string DueDateColumn = "sprk_duedate";
@@ -222,10 +222,10 @@ internal sealed class IpRenewalPeriodWriter
     internal const string RuleRefColumn = "sprk_engineruleref";
     internal const string RuleVersionColumn = "sprk_engineruleversion";
     internal const string OfficeZoneColumn = "sprk_officetimezone";
-    internal const string OutcomeColumn = "sprk_outcome";
+    internal const string OutcomeColumn = IpRenewalRowColumns.OutcomeColumn;
     internal const string FamilyStampColumn = IpFamilyInvariant.StampColumn;
-    internal const string CreatedByColumn = "createdby";
-    internal const string CreatedOnBehalfByColumn = "createdonbehalfby";
+    internal const string CreatedByColumn = IpRenewalRowColumns.CreatedByColumn;
+    internal const string CreatedOnBehalfByColumn = IpRenewalRowColumns.CreatedOnBehalfByColumn;
     internal const string ModifiedByColumn = "modifiedby";
     internal const string ModifiedOnBehalfByColumn = "modifiedonbehalfby";
     internal const string VersionColumn = "versionnumber";

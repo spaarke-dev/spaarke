@@ -33,7 +33,7 @@ public class IpRenewalSettledColumnsFieldSecurityGuardTests
     private const string FactsType = "Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalStandingFacts";
 
     /// <summary>The trust check reads the row through this interface: those reads are the row's.</summary>
-    private const string RowInterface = "Sprk.Bff.Api.Services.Ip.Renewals.IIpRenewalHistoryRow";
+    private const string RowInterface = "Spaarke.Rules.Data.IIpRenewalHistoryRow";
 
     /// <summary>The stored values the Settled test may read, and the column(s) each comes from (W5's row and right-status reads).</summary>
     private static readonly IReadOnlyDictionary<string, string[]> ColumnsOfProperty = new Dictionary<string, string[]>(StringComparer.Ordinal)

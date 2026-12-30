@@ -25,6 +25,8 @@
     <InternalsVisibleTo Include="Sprk.Bff.Api" />
     <InternalsVisibleTo Include="Sprk.Bff.Api.Tests" />
     <InternalsVisibleTo Include="Spaarke.ArchTests" />
+    <!-- The assembly the mocks of the BFF tests are made in, as in the BFF. -->
+    <InternalsVisibleTo Include="DynamicProxyGenAssembly2" />
   </ItemGroup>
 
 </Project>

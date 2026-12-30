@@ -195,7 +195,7 @@ internal static class IpRenewalHistory
         where T : IIpRenewalHistoryRow
     {
         ArgumentNullException.ThrowIfNull(rows);
-        var ids = IpRenewalPeriodRules.PeriodsById(rightId, designItemId: null);
+        var ids = IpRenewalPeriodIds.PeriodsById(rightId, designItemId: null);
         return rows.Where(r => r.RightId == rightId || ids.ContainsKey(r.Id));
     }
 
