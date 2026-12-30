@@ -25,6 +25,7 @@ vi.mock('../src/auth/bff-client', async () => {
   return { ...actual, bffApiCall: h.bffApiCall, getExternalUserContext: h.getExternalUserContext };
 });
 
+import { forgetCallerContext } from '../src/auth/recentCallerContext';
 import { RECORD_DETAIL_ENTITIES } from '../src/components/detail/RecordDetailFields';
 import { RECORD_TEMPLATES } from '../src/components/record/recordTemplates';
 import { RecordTemplateModal } from '../src/components/record/RecordTemplateModal';
@@ -185,6 +186,7 @@ describe('the collapsed state is remembered per user, record type and section', 
     fireEvent.click(toggleOf('documents'));
     expect(isCollapsed('documents')).toBe(true);
     cleanup();
+    forgetCallerContext(); // another sign-in reloads the page, which drops the kept /me answer
 
     me = { contactId: BOB, email: 'bob@other.test' };
     await openRecord('sprk_matter', MATTER_B);
@@ -193,6 +195,7 @@ describe('the collapsed state is remembered per user, record type and section', 
 
     // And the first user still sees theirs collapsed.
     cleanup();
+    forgetCallerContext();
     me = { contactId: ALICE, email: ALICE_EMAIL };
     await openRecord('sprk_matter', MATTER_B);
     expect(isCollapsed('documents')).toBe(true);

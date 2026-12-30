@@ -195,6 +195,7 @@ interface CreateSurfaceProps {
 
 function CreateSurface({ draft, initialFormValues, transport, pollOptions }: CreateSurfaceProps) {
   const styles = useStyles();
+  const { updateModelContext } = useMcpHost();
   const progress = usePrefillProgress(draft, transport, pollOptions);
   const [phase, setPhase] = React.useState<Phase>('open');
   const [committed, setCommitted] = React.useState<CommitResult | null>(null);
@@ -203,9 +204,14 @@ function CreateSurface({ draft, initialFormValues, transport, pollOptions }: Cre
   const commitRunningRef = React.useRef(false);
   const phaseRef = React.useRef<Phase>('open');
   phaseRef.current = phase;
+  // The model cannot see this form (#4850): tell it how the create ended, or it goes on saying that the draft is waiting. Through a ref, so a new host
+  // connection object never rebuilds the memoized fetch below.
+  const tellModelRef = React.useRef(updateModelContext);
+  tellModelRef.current = updateModelContext;
 
   const { awaitAnswer } = progress;
   const { recordType, draftId } = draft;
+  const draftTitle = draft.hints.title;
 
   // Memoized adapters: a new identity each render would rebuild the wizard's config every render (task 030 review).
   const dataService = React.useMemo(() => createMcpDataService(transport, recordType), [transport, recordType]);
@@ -234,9 +240,24 @@ function CreateSurface({ draft, initialFormValues, transport, pollOptions }: Cre
         onCommitted: result => {
           committedRef.current = true;
           setCommitted(result);
+          const name = [result.number, result.title].filter(Boolean).join(' ');
+          void tellModelRef.current?.(
+            [
+              `The user pressed Finish and the ${recordType} is created in Spaarke${name ? `: ${name}` : ''} (record id ${result.id}).`,
+              ...result.warnings,
+              'That draft is finished; do not start it again.',
+              'Spaarke confirmed this, so it needs no check. Spaarke search may not list the new record for a while; spaarke_show_record opens it.',
+            ].join(' ')
+          );
         },
         onCommitEnd: () => {
           commitRunningRef.current = false;
+          // Refused, or no answer: the form says which; the model is only told not to claim either. Search lags behind a create, so an empty search must
+          // never read as "not created" (it would start a second one).
+          if (!committedRef.current)
+            void tellModelRef.current?.(
+              `The user pressed Finish, but Spaarke did not confirm that the ${recordType} was created. Do not say that it was or was not created, and do not start another create until the user has checked. Spaarke search may not list a new record for a while, so an empty search proves nothing; spaarke_show_record opens it by its exact title if it exists.`
+            );
         },
       }),
     [transport, draftId, recordType, awaitAnswer]
@@ -257,16 +278,19 @@ function CreateSurface({ draft, initialFormValues, transport, pollOptions }: Cre
     phaseRef.current = 'cancelling';
     setPhase('cancelling');
     void transport.callTool(COMMIT_TOOL, { draftId, action: 'discard' }).then(result => {
-      if (!result.isError) {
-        setCancelOutcome({ intent: 'info', text: MESSAGES.cancelled });
-      } else {
-        // No tool answer at all (the host did not answer): the outcome is unknown, so say that rather than the transport's own line.
-        const text = result.structuredContent ? failureText(result, MESSAGES.cancelUnknown) : MESSAGES.cancelUnknown;
-        setCancelOutcome({ intent: 'warning', text });
-      }
+      // No tool answer at all (the host did not answer): the outcome is unknown, so say that rather than the transport's own line.
+      const text = !result.isError
+        ? MESSAGES.cancelled
+        : result.structuredContent
+          ? failureText(result, MESSAGES.cancelUnknown)
+          : MESSAGES.cancelUnknown;
+      setCancelOutcome({ intent: result.isError ? 'warning' : 'info', text });
+      void tellModelRef.current?.(
+        `The user pressed Cancel on the form to create the ${recordType}${draftTitle ? ` "${draftTitle}"` : ''}. ${text}`
+      );
       setPhase('cancelled');
     });
-  }, [transport, draftId]);
+  }, [transport, draftId, recordType, draftTitle]);
 
   const handleComplete = React.useCallback(() => setPhase('closed'), []);
 

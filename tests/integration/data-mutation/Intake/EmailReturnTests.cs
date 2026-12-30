@@ -76,6 +76,9 @@ public class EmailReturnTests
     private static readonly Guid Clean1 = NdaIntakeHarness.OutputDocumentIdFor(RunId, NdaIntakeHarness.CleanRole, 1);
     private static readonly Guid Redline1 = NdaIntakeHarness.OutputDocumentIdFor(RunId, NdaIntakeHarness.RedlineRole, 1);
 
+    /// <summary>The document the run reviewed.</summary>
+    private static readonly Guid Source = Guid.Parse("04300000-0000-4000-8000-0000000000d1");
+
     private readonly SecureChildShareWorld _world = SecureChildShareWorld.Standard();
     private readonly CapturingLoggerProvider _logs = new();
     private readonly Dictionary<string, string> _markers = new(StringComparer.Ordinal);
@@ -143,6 +146,8 @@ public class EmailReturnTests
         _world.OrdinaryRoot(Matter, RestrictedMatter);
         _world.Set(Matter, RestrictedMatter, InheritedAccessPermission.Column, new OptionSetValue(InheritedAccessPermission.Restricted));
         _world.OrdinaryRoot(Matter, UnreadableMatter).FailingRowReadsOf(Matter, UnreadableMatter).FailingIdListReadsOf(Matter, UnreadableMatter);
+        _world.OrdinaryChild(Document, Source);
+        _world.OrdinaryChild(Document, IntakeRunTestBed.DocumentId); // the document a run through the job reviewed
         foreach (var output in new[] { External, Clean, Redline })
             PlantOutput(output);
     }
@@ -843,13 +848,47 @@ public class EmailReturnTests
     [MemberData(nameof(NotReturnedFilings))]
     public async Task AFilingThatIsNotOrdinaryOrCannotBeTold_Holds_AndReleasesAndSendsNothing(Asked asked, string shape, string detail)
     {
+        _world.Set(Document, Source, IntakeRunStore.DocumentRequest, new EntityReference(IntakeRunStore.RequestEntity, RequestId));
         Refile(asked, shape);
 
         var outcome = await Door().ReturnAsync(Context(), default);
 
+        // The request and its first email are above the subject document too, so what cannot be told there stops the release before the email.
+        var stopsTheRelease = asked != Asked.TheRunsEmail && shape.StartsWith("under a matter that", StringComparison.Ordinal);
+        outcome.HoldCode.Should().Be(stopsTheRelease ? IntakeRunCodes.ReturnReleaseFailed : IntakeRunCodes.ReturnMessageFailed);
+        outcome.Detail.Should().Be(stopsTheRelease ? CoreAncestorResolver.ReturnReleaseHoldCodes.SubjectLevelUnknown : detail);
+        NothingReleasedOrSent();
+    }
+
+    [Theory]
+    [InlineData(Asked.TheRequest, null, EmailReturn.Holds.FilingUnknown)]
+    [InlineData(Asked.TheRunsEmail, null, EmailReturn.Holds.FilingUnknown)]
+    [InlineData(Asked.TheFirstEmail, null, EmailReturn.Holds.FilingUnknown)]
+    [InlineData(Asked.TheRunsEmail, Asked.TheFirstEmail, EmailReturn.Holds.FilingNotOrdinary)]
+    [InlineData(Asked.TheFirstEmail, Asked.TheRunsEmail, EmailReturn.Holds.FilingNotOrdinary)]
+    [InlineData(Asked.TheRunsEmail, Asked.TheRequest, EmailReturn.Holds.FilingNotOrdinary)]
+    [InlineData(Asked.TheRequest, Asked.TheRunsEmail, EmailReturn.Holds.FilingNotOrdinary)]
+    [InlineData(Asked.TheFirstEmail, Asked.TheRequest, EmailReturn.Holds.FilingNotOrdinary)]
+    public async Task ARegardingTypeWithoutARecord_Holds_AndARestrictedRecordComesFirst(Asked broken, Asked? restricted, string detail)
+    {
+        // The emails do not name the request, so each record is reached only by being asked itself.
+        File(Asked.TheRunsEmail, "sprk_regardingservicerequest", IntakeRunStore.RequestEntity, null);
+        File(Asked.TheFirstEmail, "sprk_regardingservicerequest", IntakeRunStore.RequestEntity, null);
+        _world.Set(RowOf(broken).Table, RowOf(broken).Id, "sprk_regardingrecordtype", new EntityReference("sprk_recordtype_ref", Guid.NewGuid()));
+        if (restricted is { } asked)
+            Refile(asked, "restricted itself");
+
+        // The outputs are filed on the request, so with them the release can stop first. Without them only the filing is asked.
+        (await Door().ReturnAsync(Context(), default)).HoldCode.Should().NotBeNull();
+        var outcome = await Door().ReturnAsync(Context() with { WithoutDocuments = true }, default);
+
         outcome.HoldCode.Should().Be(IntakeRunCodes.ReturnMessageFailed);
         outcome.Detail.Should().Be(detail);
         NothingReleasedOrSent();
+
+        _world.Set(RowOf(broken).Table, RowOf(broken).Id, "sprk_regardingrecordtype", null);
+        if (restricted is null)
+            (await Door().ReturnAsync(Context() with { WithoutDocuments = true }, default)).Should().Be(IntakeDoorReturnOutcome.Returned, "the pair was cleared");
     }
 
     [Theory]
@@ -944,7 +983,7 @@ public class EmailReturnTests
         }
 
         var door = Door();
-        var plan = await door.Release.PlanReturnReleaseAsync([Clean], default);
+        var plan = await door.Release.PlanReturnReleaseAsync([Clean], [Source], default);
         plan.Rows.Should().ContainSingle().Which.Kind.Should().Be(alreadyReleased
             ? CoreAncestorResolver.ReturnReleaseKind.AlreadyReleased
             : CoreAncestorResolver.ReturnReleaseKind.Release);
@@ -955,6 +994,126 @@ public class EmailReturnTests
         outcome.Detail.Should().Be(EmailReturn.Holds.OutputKeptRestricted);
         _events.Should().BeEmpty("no transaction, no marker and no send");
         StoredLevel(External).Should().Be(InheritedAccessPermission.Restricted);
+    }
+
+    // ── The outputs take over the Access Permission of the reviewed documents ───────────────────────────────────
+
+    private void NarrowSource(int level)
+    {
+        _world.Set(Document, Source, InheritedAccessPermission.Column, new OptionSetValue(level));
+        _world.Set(Document, Source, AccessInheritance.Column,
+            level == InheritedAccessPermission.Standard ? null : AccessInheritance.OwnNarrowing(level).Serialize());
+    }
+
+    [Theory]
+    [InlineData(InheritedAccessPermission.Limited, IntakeRunCodes.ReturnMessageFailed, EmailReturn.Holds.OutputKeptRestricted)]
+    [InlineData(InheritedAccessPermission.Restricted, IntakeRunCodes.ReturnReleaseFailed, CoreAncestorResolver.ReturnReleaseHoldCodes.SubjectRestricted)]
+    public async Task ANarrowedSubject_Holds_AndTheReDriveSendsOnceItIsStandard(int level, string code, string detail)
+    {
+        NarrowSource(level);
+        var door = Door();
+
+        var outcome = await DeliverAsync(door);
+
+        outcome.HoldCode.Should().Be(code);
+        outcome.Detail.Should().Be(detail);
+        NothingReleasedOrSent();
+
+        NarrowSource(InheritedAccessPermission.Standard);
+        (await DeliverAsync(door)).Should().Be(IntakeDoorReturnOutcome.Returned);
+        _sent.Should().ContainSingle();
+    }
+
+    [Theory]
+    [InlineData(InheritedAccessPermission.Limited, false)]
+    [InlineData(InheritedAccessPermission.Restricted, true)]
+    public async Task ASubjectLinkedToAStricterMatterThanTheRequest_Holds_AndEndsEitherWay(int level, bool withoutDocuments)
+    {
+        var matter = Guid.NewGuid();
+        _world.OrdinaryRoot(Matter, matter);
+        _world.Set(Matter, matter, InheritedAccessPermission.Column, new OptionSetValue(level));
+        _world.Set(Document, Source, "sprk_matter", new EntityReference(Matter, matter));
+        var door = Door();
+
+        var outcome = await DeliverAsync(door);
+
+        outcome.HoldCode.Should().Be(IntakeRunCodes.ReturnReleaseFailed);
+        outcome.Detail.Should().Be(CoreAncestorResolver.ReturnReleaseHoldCodes.LooserWhereFiled);
+        NothingReleasedOrSent();
+
+        if (!withoutDocuments)
+            _world.Set(Matter, matter, InheritedAccessPermission.Column, new OptionSetValue(InheritedAccessPermission.Standard));
+        (await DeliverAsync(door, Context() with { WithoutDocuments = withoutDocuments })).Should().Be(IntakeDoorReturnOutcome.Returned);
+
+        (_sent.Should().ContainSingle().Subject.AttachmentDocumentIds is null).Should().Be(withoutDocuments);
+        StoredLevel(External).Should().Be(withoutDocuments ? InheritedAccessPermission.Restricted : InheritedAccessPermission.Standard);
+    }
+
+    [Theory]
+    [InlineData(InheritedAccessPermission.Limited)]
+    [InlineData(InheritedAccessPermission.Restricted)]
+    public async Task WithoutDocuments_SendsOneReplyWithoutAttachments_AndReleasesNothing(int level)
+    {
+        NarrowSource(level);
+        var door = Door();
+
+        (await DeliverAsync(door, Context() with { WithoutDocuments = true })).Should().Be(IntakeDoorReturnOutcome.Returned);
+        (await DeliverAsync(door, Context() with { WithoutDocuments = true })).Should().Be(IntakeDoorReturnOutcome.Returned);
+
+        var email = _sent.Should().ContainSingle().Subject;
+        email.To.Should().Equal(Requester);
+        email.Cc.Should().Equal(Attorney);
+        email.InReplyToMessageId.Should().Be(ParentMessageId);
+        email.Subject.Should().Be($"Request {RequestNumber}: reviewed");
+        email.Body.Should().Be("<p>Your request has been reviewed. No documents are returned with it.</p>"
+            + $"<p>Request: {RequestNumber}</p><p>Reviewed by {System.Text.Encodings.Web.HtmlEncoder.Default.Encode(AttorneyName)}</p>");
+        email.AttachmentDocumentIds.Should().BeNull();
+        email.PinnedAttachments.Should().BeNull();
+        _events.Take(2).Should().Equal($"marker:{EmailReturn.EmailMarker}={EmailReturn.EmailKey(RunId)}", "send");
+        _events.Should().NotContain("transaction");
+        foreach (var output in new[] { External, Clean, Redline })
+            StoredLevel(output).Should().Be(InheritedAccessPermission.Restricted);
+    }
+
+    [Fact]
+    public async Task WithoutDocuments_IsNotSentWhereTheRequestMayNotBeAnsweredNow()
+    {
+        NarrowSource(InheritedAccessPermission.Restricted);
+        Refile(Asked.TheRequest, "under a secure matter");
+
+        var outcome = await DeliverAsync(Door(), Context() with { WithoutDocuments = true });
+
+        outcome.Detail.Should().Be(EmailReturn.Holds.FilingNotOrdinary);
+        NothingReleasedOrSent();
+    }
+
+    [Fact]
+    public async Task ASubjectWhoseLevelCannotBeTold_Holds_AndReleasesAndSendsNothing()
+    {
+        _world.Set(Document, Source, InheritedAccessPermission.Column, new OptionSetValue(42));
+
+        var outcome = await DeliverAsync(Door());
+
+        outcome.HoldCode.Should().Be(IntakeRunCodes.ReturnReleaseFailed);
+        outcome.Detail.Should().Be(CoreAncestorResolver.ReturnReleaseHoldCodes.SubjectLevelUnknown);
+        NothingReleasedOrSent();
+    }
+
+    [Fact]
+    public async Task ASubjectNarrowedAfterTheRelease_KeepsTheReDriveFromSending()
+    {
+        var door = Door();
+        door.SendFault = Problem("DAILY_SEND_LIMIT_REACHED", null);
+        (await DeliverAsync(door)).Detail.Should().Be(EmailReturn.Holds.NotSent);
+        StoredLevel(External).Should().Be(InheritedAccessPermission.Standard);
+        door.SendFault = null;
+        NarrowSource(InheritedAccessPermission.Limited);
+
+        var outcome = await DeliverAsync(door);
+
+        outcome.HoldCode.Should().Be(IntakeRunCodes.ReturnReleaseFailed);
+        outcome.Detail.Should().Be(CoreAncestorResolver.ReturnReleaseHoldCodes.LooserThanSubject);
+        _sent.Should().BeEmpty();
     }
 
     // ── The requester's No Access entries ───────────────────────────────────────────────────────────────────────
@@ -1284,6 +1443,76 @@ public class EmailReturnTests
         _sent.Should().ContainSingle();
     }
 
+    // ── An administrator's decision ─────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>The run held because the document it reviewed is Restricted.</summary>
+    private async Task<(IntakeRunTestBed Bed, TestDoor Door)> HeldForADecisionAsync()
+    {
+        var bed = await ApprovedBedAsync();
+        _world.Set(Document, IntakeRunTestBed.DocumentId, InheritedAccessPermission.Column, new OptionSetValue(InheritedAccessPermission.Restricted));
+        var door = Door(store: bed.Store);
+        (await DeliverAsync(bed, door)).Status.Should().Be(JobStatus.Poisoned);
+        bed.Run(RunId).State.Held!.AwaitsDecision.Should().BeTrue();
+        NothingReleasedOrSent();
+        return (bed, door);
+    }
+
+    [Fact]
+    public async Task ThroughTheJob_FinishedWithoutDocuments_CompletesOnce_OverARefusedSend_AndKeepsWhoDecided()
+    {
+        var (bed, door) = await HeldForADecisionAsync();
+        (await bed.Store.RecordRedriveAsync(RunId, CancellationToken.None, requireHeld: true, "admin-1", withoutDocuments: true))
+            .Outcome.Should().Be(IntakeRedriveMarkOutcome.Marked);
+        var decidedAt = bed.Time.GetUtcNow();
+        door.SendFault = Problem("DAILY_SEND_LIMIT_REACHED", null);
+        (await DeliverAsync(bed, door)).Status.Should().Be(JobStatus.Poisoned);
+        door.SendFault = null;
+
+        // The next re-drive says nothing about documents: the decision is the run's.
+        (await bed.Store.RecordRedriveAsync(RunId, CancellationToken.None, requireHeld: true, "admin-2")).Outcome.Should().Be(IntakeRedriveMarkOutcome.Marked);
+        (await DeliverAsync(bed, door)).Status.Should().Be(JobStatus.Completed);
+        await DeliverAsync(bed, door);
+
+        bed.RequestStage().Should().Be(IntakeRequestStages.Returned);
+        _sent.Should().ContainSingle().Which.AttachmentDocumentIds.Should().BeNull();
+        _events.Should().NotContain("transaction");
+        bed.Run(RunId).State.WithoutDocuments.Should().Be(new IntakeWithoutDocuments("admin-1", decidedAt));
+    }
+
+    [Fact]
+    public async Task ThroughTheJob_ReturnedAgain_HoldsWhileNothingChanged_AndReturnsOnceTheLevelIsStandard()
+    {
+        var (bed, door) = await HeldForADecisionAsync();
+        await bed.Store.RecordRedriveAsync(RunId, CancellationToken.None, requireHeld: true, "admin-1");
+        (await DeliverAsync(bed, door)).Status.Should().Be(JobStatus.Poisoned);
+        bed.Run(RunId).State.Held.Should().Match<IntakeRunHold>(h => h.AwaitsDecision && h.DecidedAt == null, "the next decision is open");
+        NothingReleasedOrSent();
+
+        _world.Set(Document, IntakeRunTestBed.DocumentId, InheritedAccessPermission.Column, new OptionSetValue(InheritedAccessPermission.Standard));
+        await bed.Store.RecordRedriveAsync(RunId, CancellationToken.None, requireHeld: true, "admin-1");
+        (await DeliverAsync(bed, door)).Status.Should().Be(JobStatus.Completed);
+        await DeliverAsync(bed, door);
+
+        _sent.Should().ContainSingle().Which.AttachmentDocumentIds.Should().BeEquivalentTo(new[] { External, Clean }.Select(id => id.ToString()));
+        StoredLevel(External).Should().Be(InheritedAccessPermission.Standard);
+        bed.Run(RunId).State.WithoutDocuments.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task ThroughTheJob_FinishedWithoutDocuments_WithAnOutputAlreadyOpen_Holds_AndTheDecisionEnds()
+    {
+        var (bed, door) = await HeldForADecisionAsync();
+        _world.Set(Document, External, InheritedAccessPermission.Column, new OptionSetValue(InheritedAccessPermission.Standard));
+        await bed.Store.RecordRedriveAsync(RunId, CancellationToken.None, requireHeld: true, "admin-1", withoutDocuments: true);
+
+        (await DeliverAsync(bed, door)).Status.Should().Be(JobStatus.Poisoned);
+
+        var state = bed.Run(RunId).State;
+        state.WithoutDocuments.Should().BeNull();
+        state.Held!.AwaitsDecision.Should().BeFalse();
+        _sent.Should().BeEmpty();
+    }
+
     // ── The hold text ───────────────────────────────────────────────────────────────────────────────────────────
 
     [Fact]
@@ -1304,6 +1533,24 @@ public class EmailReturnTests
         IntakeRunJobHandler.AttentionText(RunId, IntakeRunStage.Return, IntakeRunCodes.ReturnMessageFailed, detail)
             .Should().Be($"Intake run {RunId:D} stopped at Return ({IntakeRunCodes.ReturnMessageFailed}{shown}). "
                 + "Fix the cause, then re-drive the run; it resumes from its stored state.");
+    }
+
+    [Theory]
+    [InlineData(CoreAncestorResolver.ReturnReleaseHoldCodes.SubjectRestricted, true)]
+    [InlineData(CoreAncestorResolver.ReturnReleaseHoldCodes.SubjectLevelUnknown, true)]
+    [InlineData(CoreAncestorResolver.ReturnReleaseHoldCodes.KeptByHand, true)]
+    [InlineData(CoreAncestorResolver.ReturnReleaseHoldCodes.LooserWhereFiled, true)]
+    [InlineData(EmailReturn.Holds.OutputKeptRestricted, true)]
+    [InlineData(CoreAncestorResolver.ReturnReleaseHoldCodes.LooserThanSubject, false)]
+    [InlineData(CoreAncestorResolver.ReturnReleaseHoldCodes.AlreadyReturned, false)]
+    public void TheHoldText_NamesTheAccessPermission_AndTheDecisionOnlyWhereThereIsOne(string detail, bool decision)
+    {
+        IntakeRunJobHandler.AttentionText(RunId, IntakeRunStage.Return, IntakeRunCodes.ReturnReleaseFailed, detail)
+            .Should().Be($"Intake run {RunId:D} stopped at Return ({IntakeRunCodes.ReturnReleaseFailed}: {detail}). " + (decision
+                ? "The run waits for an administrator's decision: the Access Permission of the documents keeps the result from being returned. "
+                    + "Re-drive the run after an Access Permission was changed, or re-drive it with withoutDocuments=true to finish it without documents."
+                : "The Access Permission of the documents is the reason: a result is already open on the request. "
+                    + "Set the right Access Permission, then re-drive the run."));
     }
 
     // ── Through the real send ───────────────────────────────────────────────────────────────────────────────────
@@ -1594,6 +1841,7 @@ public class EmailReturnTests
             [NdaIntakeHarness.CleanRole] = Clean,
         },
         ReturnDocumentRoles = NdaIntakeHarness.ReturnRoles,
+        SubjectDocumentIds = [Source],
         ApprovedVersions = new Dictionary<Guid, string> { [Redline] = Approved, [External] = Approved, [Clean] = Approved },
         ApprovedByContactId = AttorneyContact,
         ApprovedFiles = IntakeOutputFiles.Approved(Redline, External, Clean),

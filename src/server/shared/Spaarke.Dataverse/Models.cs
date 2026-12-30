@@ -1374,11 +1374,22 @@ public record LookupNavigationMetadata
 /// not stated, which a reader treats as "not audited" (fail closed): the core-pair report reads no change history of a column
 /// that is not audited and would otherwise report "no change".</param>
 /// <param name="IsValidForCreate">Whether a create may set the column; <c>null</c> when not stated, which counts as not.</param>
+/// <param name="DateTimeBehavior">How a date column stores a date (<c>DateOnly</c>, <c>UserLocal</c>, <c>TimeZoneIndependent</c>);
+/// <c>null</c> for any other column, or when not stated.</param>
+/// <param name="SourceType">Where the value comes from: 0 it is written, <see cref="Calculated"/>, <see cref="Rollup"/>, 3 a formula;
+/// <c>null</c> when not stated.</param>
 public sealed record ColumnMetadata(
     string LogicalName, string? AttributeType, bool? IsValidForUpdate, bool? IsSecured, int? MaxLength,
     decimal? MinValue = null, decimal? MaxValue = null, IReadOnlyList<string>? Targets = null,
     IReadOnlyList<int>? OptionValues = null, int? ColumnNumber = null, bool? IsAuditEnabled = null,
-    bool? IsValidForCreate = null);
+    bool? IsValidForCreate = null, string? DateTimeBehavior = null, int? SourceType = null)
+{
+    /// <summary>The <see cref="SourceType"/> of a calculated column.</summary>
+    public const int Calculated = 1;
+
+    /// <summary>The <see cref="SourceType"/> of a rollup column.</summary>
+    public const int Rollup = 2;
+}
 
 /// <summary>
 /// A table's audit facts as its metadata declares them (<see cref="IGenericEntityService.GetTableAuditMetadataAsync"/>). A
@@ -1388,6 +1399,20 @@ public sealed record ColumnMetadata(
 /// filtered by (a custom table's code differs per environment, so it is read, never written into code).</param>
 /// <param name="IsAuditEnabled">Whether auditing is on for the table itself.</param>
 public sealed record TableAuditMetadata(int? ObjectTypeCode, bool? IsAuditEnabled);
+
+/// <summary>One privilege of a table, as the table's metadata names it (<see cref="IGenericEntityService.GetTablePrivilegesAsync"/>).</summary>
+/// <param name="Id">The privilege's id.</param>
+/// <param name="Name">The privilege's name, in the case the platform asks for it.</param>
+/// <param name="Right">What it allows: <c>Create</c>, <c>Read</c>, <c>Write</c>, <c>Delete</c>, <c>Assign</c>, <c>Share</c>,
+/// <c>Append</c> or <c>AppendTo</c>.</param>
+public sealed record TablePrivilege(Guid Id, string Name, string Right);
+
+/// <summary>A privilege that a role or a user holds.</summary>
+/// <param name="Id">The privilege's id.</param>
+/// <param name="Depth">How far it reaches.</param>
+/// <param name="IsFiltered">True when it reaches the records of a filter only, so its depth does not say what it reaches.</param>
+/// <param name="Unit">For a user, the business unit from which the depth counts; empty when Dataverse names none.</param>
+public sealed record HeldPrivilege(Guid Id, Microsoft.Crm.Sdk.Messages.PrivilegeDepth Depth, bool IsFiltered, Guid Unit);
 
 /// <summary>
 /// A one-to-many relationship of a table along which an Assign (an <c>ownerid</c> write) cascades to the child rows

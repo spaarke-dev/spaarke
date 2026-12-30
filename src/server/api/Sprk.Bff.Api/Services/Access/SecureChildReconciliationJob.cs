@@ -366,19 +366,10 @@ public sealed class SecureChildReconciliationJob : IScheduledJob
         // whether the listing found them or a changed related record led to them (uac-r2 pass 1, F1: SecureRootsAboveAsync
         // also answers such a root). Once per run per table, with a coded Warning that counts both routes, each record once.
         // Not an error: the run goes on with every other secure record.
-        var notDescribed = listing.NotDescribed.ToDictionary(
-            n => n.Key, n => new HashSet<Guid>(n.Value), StringComparer.Ordinal);
-        foreach (var (notDescribedTable, notDescribedId) in recent.Roots.Where(r => !AssignCascadeChildOwners.Describes(r.Table)))
-        {
-            if (!notDescribed.TryGetValue(notDescribedTable, out var notDescribedIds))
-                notDescribed[notDescribedTable] = notDescribedIds = new HashSet<Guid>();
-            notDescribedIds.Add(notDescribedId);
-        }
+        var notDescribed = NotDescribedRoots(listing.NotDescribed, recent.Roots);
+        recent = recent with { Roots = recent.Roots.Where(r => AssignCascadeChildOwners.Describes(r.Table)).ToList() };
 
-        if (notDescribed.Count > 0)
-            recent = recent with { Roots = recent.Roots.Where(r => AssignCascadeChildOwners.Describes(r.Table)).ToList() };
-
-        foreach (var (notDescribedTable, notDescribedIds) in notDescribed.OrderBy(n => n.Key, StringComparer.Ordinal))
+        foreach (var (notDescribedTable, notDescribedIds) in notDescribed)
         {
             _logger.LogWarning(
                 "[SECURE-CHILD-RECONCILE] {Code} run={RunId} table={Table} count={Count}: records of this table are flagged " +
@@ -1883,7 +1874,8 @@ public sealed class SecureChildReconciliationJob : IScheduledJob
             files.Unresolvable, passComplete);
         return new MakeSecureRelocationRun(mode, owing.Count, stranded.Count, files, passComplete, null)
         {
-            Taken = outcomes.Where(o => DocumentRelocationBatchResult.IsSettled(o)
+            // Task 172: "in place" here is only "in an allowed container"; the re-file pass also asks which of them.
+            Taken = outcomes.Where(o => (DocumentRelocationBatchResult.IsSettled(o) && o.State != RelocationState.InPlace)
                                         || o.State is RelocationState.HeldIsolated or RelocationState.CheckedOut
                                         || terminal.ContainsKey(o.DocumentId))
                 .Select(o => o.DocumentId).ToHashSet(),
@@ -2226,7 +2218,18 @@ public sealed class SecureChildReconciliationJob : IScheduledJob
                     continue;
                 }
 
-                if (derivation.Allows(candidates[documentId]))
+                // word-add-in-r1 task 172: a filed email's file whose Access Permission could not be told is asked for again.
+                if (derivation.IsPlaceUnknown)
+                {
+                    _logger.LogWarning(
+                        "[SECURE-CHILD-RECONCILE] refile run={RunId}: where the file of document {DocumentId} belongs is not known: {Reason}. "
+                        + "Nothing was moved.", runId, documentId, derivation.Reason);
+                    Undecidable(documentId);
+                    Handled(documentId, inWindow);
+                    continue;
+                }
+
+                if (derivation.Allows(candidates[documentId]) && !derivation.MovesFrom(candidates[documentId]))
                 {
                     inPlace++;
                     Handled(documentId, inWindow);
@@ -2681,6 +2684,22 @@ public sealed class SecureChildReconciliationJob : IScheduledJob
                 "placed since {Since:o}; that window is looked at again next run.", since);
             return FailedRecentChanges("the recently changed related records could not be listed or placed");
         }
+    }
+
+    /// <summary>#4398: the records of a table whose Assign cascade is not described, by table in ordinal order: those the listing
+    /// left out and those a changed related record led to, each once.</summary>
+    internal static IReadOnlyList<KeyValuePair<string, HashSet<Guid>>> NotDescribedRoots(
+        IReadOnlyDictionary<string, IReadOnlyCollection<Guid>> listed, IEnumerable<(string Table, Guid Id)> recent)
+    {
+        var notDescribed = listed.ToDictionary(n => n.Key, n => new HashSet<Guid>(n.Value), StringComparer.Ordinal);
+        foreach (var (table, id) in recent.Where(r => !AssignCascadeChildOwners.Describes(r.Table)))
+        {
+            if (!notDescribed.TryGetValue(table, out var ids))
+                notDescribed[table] = ids = new HashSet<Guid>();
+            ids.Add(id);
+        }
+
+        return notDescribed.OrderBy(n => n.Key, StringComparer.Ordinal).ToList();
     }
 
     /// <summary>

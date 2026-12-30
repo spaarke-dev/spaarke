@@ -316,10 +316,22 @@ public partial class RecordOwnerAssignmentCensusTests
             "spaarke-rules-engine-r1 task 401: StartAsync, the run record of one rules evaluation (job type RulesEvaluation, deterministic id). "
             + "Owned through RecordOwnershipContext.ContentOf over its source Action (sprk_event): the Action's team, the teams of the records it is filed under, or the "
             + "creator only while the Action is unfiled; a refusal throws RulesRunOwnerRefusedException and creates nothing. No person asked (the engine)."),
+        new CensusEntry("IpProcessingJobStore.cs", "sprk_processingjob", 2, Disposition.Waived,
+            "spaarke-ip-module-r1 (PCT filing date, slice 3): the change request of a right's filing date, parent or filing type (job type 10), owned by the "
+            + "Secure Record owner team. KeepBeforeChangeAsync: a row of the application's own store, the second change request of a parent change whose owner was not settled. "
+            + "RowForTransaction: in the transaction of the change it is about (the base-date change, a key-field change with another "
+            + "parent, filing type or filing date, a late move of a creating Action). Without exactly one team nothing is written.",
+            WaiverKind.Permanent),
         new CensusEntry("RunRecorder.Candidate.cs", "sprk_processingjob", 1, Disposition.Waived,
             "spaarke-rules-engine-r1 task 500b: OpenCandidateAsync, the register entry of a docket candidate (job type RulesEvaluation, deterministic id): "
             + "a row of the application's own store, created before the candidate it is about. It holds ids, codes and states only and names no person. "
             + "Its shape: RunRowLines.",
+            WaiverKind.Permanent),
+        new CensusEntry("RunRecorder.Deletion.cs", "sprk_processingjob", 1, Disposition.Waived,
+            "spaarke-rules-engine-r1 task 405an (uac-r2 2026-12-26): DeletionMarkRequest, the mark that a person deleted an Action or the Action of a "
+            + "renewal period (job type RulesEvaluation, fixed id), created in the delete's own transaction and so not through RecordCreationService. It "
+            + "holds ids, a period, the key of an outcome and a moment, no name and no business text. Its owner is the Secure Record owner team (SecureTeamRunRow, RunRowLines); "
+            + "without that one team nothing is prepared, so nothing is written or deleted.",
             WaiverKind.Permanent),
         new CensusEntry("InquiryReplyTodoCreator.cs", "sprk_todo", 1, Disposition.Routed,
             "Ontology task 071 (D-111): the \"Record the outcome of the budget inquiry\" To Do raised when a reply arrives: ForChild "
@@ -607,6 +619,12 @@ public partial class RecordOwnerAssignmentCensusTests
             + "(RuleSetService.ContentOwnerContext, EB-D-168a: the restricted-content owner team); a refusal of either writes nothing. "
             + "A Procedure rule set names no core record, so it is not a secure child (model 5.2) and falls under the RuleSetService "
             + "waiver's conditions (WaivedRuleFamilyWritersNameNoRecordScope scans this file too)."),
+        // ── ebilling-r1 #4482: sprk_ratecard is registered (its publish stamp), so the typed writer that always created it is named here ──
+        new UnscannedWriter("RateCardImportService.cs",
+            "creates of a Draft sprk_ratecard with its rates (the import), and the copy planned for a Procedure's next version (PlanCopyForwardAsync)",
+            "ImportAsync asks IRecordOwnershipResolver with no parents (CardOwnerContext: a card is reusable, not a core record's child) and "
+            + "refuses before anything is written when no owner resolves; the copy takes the owner its caller resolved the same way. The card "
+            + "names no core record, so it is not a secure child."),
         // ── spaarke-ontology-platform-r1 task 042b (D-169): the gate Decision Record follows its communication's filing ──────
         new UnscannedWriter("GateDecisionRecordSharing.cs", "AssignRequest re-own of a filed communication's gate Decision Record",
             "Called once per communication re-file from SecureChildReconciler.AfterRefileAsync (after UAC's own steps; 042b round 2). "
@@ -702,6 +720,10 @@ public partial class RecordOwnerAssignmentCensusTests
         /// <summary>An owner set only on a row filed under NOTHING — asserted: the member checks the filing first.</summary>
         UnfiledOnly,
 
+        /// <summary>An owner on a row that rules judge and that is never sent — asserted: the file is in
+        /// <see cref="JudgedAndNeverSent"/>, so it calls nothing that writes.</summary>
+        JudgedOnly,
+
         /// <summary>
         /// Task 148 r1: puts a row back on the owner it had when the SAME pass began (read by that pass before its own
         /// write), as a compensation for a later step of the pass that failed — never an owner decided another way. Asserted:
@@ -788,6 +810,9 @@ public partial class RecordOwnerAssignmentCensusTests
 
     private static readonly IReadOnlyList<OwnerWriteEntry> OwnerWrites = new[]
     {
+        new OwnerWriteEntry("InvariantCheck.cs", "BindOwnerToJudge", 1, OwnerWriteKind.JudgedOnly,
+            "The validation of an onboarding batch gives the row that the record rules judge the owner that the load would give it "
+            + "(data-onboarding task 034 slice 8b). The row is not sent; the load asks for the owner anew."),
         new OwnerWriteEntry("RecordOwnershipResolver.cs", "ApplyTo", 1, OwnerWriteKind.Resolver,
             "Writes the resolved team onto a row about to be created; refuses to apply a refusal."),
         new OwnerWriteEntry("RecordOwnershipResolver.cs", "SettleOwnerAsync", 2, OwnerWriteKind.Resolver,
@@ -849,8 +874,15 @@ public partial class RecordOwnerAssignmentCensusTests
             + "rule returned (the configured approver team, by id only); CreateAsync refuses when the resolution is not owned."),
         new OwnerWriteEntry("RunRecorder.cs", "StartAsync", 1, OwnerWriteKind.Routed,
             "spaarke-rules-engine-r1 task 401: a rules run is owned over its source Action (ContentOf sprk_event, asked at write time); a refusal creates nothing."),
+        new OwnerWriteEntry("IpProcessingJobStore.cs", "KeepBeforeChangeAsync", 1, OwnerWriteKind.SecureTeamRunRow,
+            "spaarke-ip-module-r1: the second change request of a parent change, owned by the Secure Record owner team the method asks for; none or several creates nothing."),
+        new OwnerWriteEntry("IpProcessingJobStore.cs", "RowForTransaction", 1, OwnerWriteKind.SecureTeamRunRow,
+            "spaarke-ip-module-r1: the change request of a base-date or key-field change, owned by the Secure Record owner team its caller asked for in the same method."),
         new OwnerWriteEntry("RunRecorder.Candidate.cs", "OpenCandidateAsync", 1, OwnerWriteKind.SecureTeamRunRow,
             "spaarke-rules-engine-r1 task 500b: the register entry of a docket candidate; the Secure Record owner team, asked in the method; none or several creates nothing."),
+        new OwnerWriteEntry("RunRecorder.Deletion.cs", "DeletionMarkRequest", 1, OwnerWriteKind.SecureTeamRunRow,
+            "spaarke-rules-engine-r1 task 405an (uac-r2 2026-12-26): the mark \"deleted by a person\", in the delete's own transaction; its caller asks for the "
+            + "Secure Record owner team and prepares nothing without it."),
         new OwnerWriteEntry("IntakeRequestSubmitService.cs", "CreateRequestAsync", 1, OwnerWriteKind.Routed,
             "spaarke-intake-pipeline-r1 task 022 (FR-14): the Console door's service request is owned by the team the resolver returned for the "
             + "acting user (ActingUserTeam; the caller is an internal user with no contact), and the email door's (task 040) by the team it returned for the mailbox's "
@@ -2356,6 +2388,9 @@ public partial class RecordOwnerAssignmentCensusTests
                 problems.Add($"{entry.FileName}.{entry.Member}: UnfiledOnly, but it does not call {UnfiledGate} before its owner write");
         }
 
+        problems.AddRange(OwnerWrites.Where(e => e.Kind == OwnerWriteKind.JudgedOnly && !JudgedAndNeverSent.ContainsKey(e.FileName))
+            .Select(e => $"{e.FileName}.{e.Member}: JudgedOnly, but the file is not in {nameof(JudgedAndNeverSent)}"));
+
         Assert.True(problems.Count == 0, "Owner writes that no longer keep their kind:\n" + string.Join("\n", problems));
     }
 
@@ -3373,9 +3408,9 @@ public partial class RecordOwnerAssignmentCensusTests
                                           + "It only splits the body its caller built: a re-file's is OwnedChildWrite.RefileAsync's (an "
                                           + "UnscannedWriter, ReparentAsync re-derives the owner after it), and the ordinary updates of "
                                           + "ChildRecordEndpoints and RecordUpdateService (task 041) are PATCHes that file nothing.",
-        ["IpAdminService.cs"] = "spaarke-ip-module-r1 task 027: the caller's own version-conditional PATCHes of a filing type's three firm columns "
-                                + "(a name, a flag, a suffix) and of a family's or right's reference number, key copy and alias (text). No lookup is "
-                                + "written, so the PATCHes file the row under nothing and decide no owner.",
+        ["IpAdminService.cs"] = "spaarke-ip-module-r1 task 027: the caller's own version-conditional PATCH of a family's or right's reference number, key copy and "
+                                + "alias (text), and the application's version-conditional update of a filing type's three firm columns (a name, a flag, a suffix). No lookup is "
+                                + "written, so neither files the row under anything or decides an owner.",
         ["IpPartyChange.cs"] = "spaarke-ip-module-r1 task 035 (DEF-6): the caller's own version-conditional PATCH of an inventor link's or ownership "
                                + "row's order, share, period and owner (an organisation or a contact, a party, not an ownership parent) and its "
                                + "inherited flag. The row's right and family are fixed (ParseChange refuses both; FixedAfterCreateColumns), "
@@ -4387,13 +4422,49 @@ public partial class RecordOwnerAssignmentCensusTests
             + "Tracked by #3934 (ebilling-r1 names the create via an OwnerSeam, then deletes this entry).",
     };
 
+    /// <summary>
+    /// Files that build a row of a computed table which is judged and never sent. Such a file calls nothing that writes to Dataverse
+    /// (<see cref="WriteCall"/>), so its row is no create; one that starts to write fails here. That the row does not leave the file is
+    /// pinned by <see cref="OnboardingRecordRulesGuardTests"/>.
+    /// </summary>
+    private static readonly IReadOnlyDictionary<string, string> JudgedAndNeverSent = new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+        ["InvariantCheck.cs"] =
+            "The validation of an onboarding batch hands each staged row to the record rules (data-onboarding task 034 slice 8b). The load "
+            + "makes the row again with BulkRecordWriter, which is a named writer.",
+    };
+
+    private static readonly Regex WriteCall = new(
+        @"(?<!\bKeyValuePair)\.\s*(?:Create|Upsert|Update|BulkUpdate|Delete|Associate|Execute|Assign|Send|Post|Patch|Put)\w*(?:\s*\(|Async\b)|\b(?:Create|Upsert|Update|Assign)\w*Request\b|\bBulkRecordWriter\b",
+        RegexOptions.CultureInvariant);
+
+    [Fact(DisplayName = "A row that is judged and never sent is built only in a listed file that writes nothing")]
+    public void AJudgedRow_IsBuiltOnlyInAFileThatWritesNothing()
+    {
+        var files = ServerFiles();
+        foreach (var (file, reason) in JudgedAndNeverSent)
+        {
+            Assert.True(reason.Trim().Length >= 60, $"{file} carries its reason");
+            Assert.True(ComputedTableProblems(files, new HashSet<string>()).Any(p => p.StartsWith(file + " line ", StringComparison.Ordinal)),
+                $"{file} builds no row of a computed table any more: remove its entry");
+            Assert.False(WriteCall.IsMatch(files[file]), $"{file} calls '{WriteCall.Match(files[file]).Value}': it is a writer, and belongs in Seams or UnscannedWriters");
+        }
+
+        // Controls: what a write looks like, and what the listed file does say.
+        Assert.All(
+            new[] { "await _s.CreateAsync(row, ct);", "x.UpsertMultipleAsync(rows)", "new CreateRequest { Target = row }", "service.Execute(request)", "new BulkRecordWriter(a)", "Run(dataverse.CreateAsync)" },
+            code => Assert.Matches(WriteCall, code));
+        Assert.DoesNotMatch(WriteCall, "new InvariantRow(entity, InvariantOperation.Create) { MappedCreatorId = id }");
+        Assert.DoesNotMatch(WriteCall, "KeyValuePair.Create(line.Key, line.Value)");
+    }
+
     [Fact(DisplayName = "Task 014: every create of a computed table is in a file named in Seams or UnscannedWriters")]
     public void EveryComputedTableCreateIsInANamedFile()
     {
         var files = ServerFiles();
         var named = Seams.Select(s => s.FileName).Concat(UnscannedWriters.Select(w => w.FileName)).ToHashSet(StringComparer.Ordinal);
         var problems = ComputedTableProblems(files, named)
-            .Where(p => !ComputedTableBaseline.ContainsKey(p[..p.IndexOf(" line ", StringComparison.Ordinal)]))
+            .Where(p => p[..p.IndexOf(" line ", StringComparison.Ordinal)] is var file && !ComputedTableBaseline.ContainsKey(file) && !JudgedAndNeverSent.ContainsKey(file))
             .ToList();
         var stale = ComputedTableBaseline.Keys
             .Where(f => !ComputedTableProblems(files, named).Any(p => p.StartsWith(f + " line ", StringComparison.Ordinal)))

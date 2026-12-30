@@ -136,19 +136,25 @@ public class ProcedureVersionPublishedOnWriterOnlyTests
     {
         var rule = RecordTableRules.Get(Version);
 
-        rule.WriterOnlyColumns.Should().BeEquivalentTo([Stamp, Procedure]);
-        rule.MappingProtectedColumns.Should().BeEquivalentTo([Stamp, Procedure]);
+        // #4482: and who published, re-dated or retired the version, and when.
+        string[] people = ["sprk_publishedby", "sprk_dateschangedby", "sprk_dateschangedon", "sprk_retiredby", "sprk_retiredon"];
+        rule.WriterOnlyColumns.Should().BeEquivalentTo([Stamp, Procedure, .. people]);
+        rule.MappingProtectedColumns.Should().BeEquivalentTo([Stamp, Procedure, .. people]);
         rule.GenericCreateRefused.Should().BeTrue("a Procedure Version is created by ProcedureService alone; registering the stamp must not open a generic create");
         rule.CreatedOnlyByItsWriter.Should().BeFalse("its other columns are as they were: only the stamp and the Procedure are refused");
         DataverseCreateRecordHandler.IsCreatedOnlyByItsWriter(Version).Should().BeTrue("the chat create tool refuses it too");
         DataverseCreateRecordHandler.CreatedOnlyByItsWriterCreateBlockedMessage(Version)
             .Should().Contain("Procedure versions are created and published only from the Procedure's versions page")
             .And.NotContain("signal").And.NotContain("decision");
+        DataverseCreateRecordHandler.CreatedOnlyByItsWriterCreateBlockedMessage("sprk_procedure")
+            .Should().Contain("Procedures are created only from the Procedures page").And.NotContain("signal").And.NotContain("decision");
+        DataverseCreateRecordHandler.CreatedOnlyByItsWriterCreateBlockedMessage("sprk_ratecard")
+            .Should().Contain("Rate cards are created only by importing").And.NotContain("signal").And.NotContain("decision");
         rule.TableServerOwnedColumns.Should().BeEmpty();
         // sprk_event: spaarke-rules-engine-r1 task 305; the policy pair: task 418 (uac-r2 pass 1 item 2); sprk_communication: #4311.
         // spaarke-ip-module-r1 tasks 021/030: + the IP family's and right's writer-only reference number and lifecycle.
         RecordTableRules.All.Where(r => r.WriterOnlyColumns.Count > 0).Select(r => r.Table)
-            .Should().BeEquivalentTo(["sprk_event", "sprk_invoice", Version, "sprk_playbookrun", "sprk_communication", "sprk_policy", "sprk_policyversion",
+            .Should().BeEquivalentTo(["sprk_event", "sprk_invoice", Version, "sprk_procedure", "sprk_ratecard", "sprk_playbookrun", "sprk_communication", "sprk_policy", "sprk_policyversion",
                 "sprk_ipfamily", "sprk_ipright",
                 // spaarke-ip-module-r1 task 029d: onboarding's landing columns are writer-only on every IP record table.
                 "sprk_iprightlink", "sprk_ipinventor", "sprk_ipinventorlink", "sprk_ipownership",

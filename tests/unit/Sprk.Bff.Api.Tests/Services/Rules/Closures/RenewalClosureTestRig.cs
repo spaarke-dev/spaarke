@@ -19,6 +19,7 @@ using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
 using Sprk.Bff.Api.Tests.Services.Rules.Execution.Outcomes.Events;
+using Sprk.Bff.Api.Tests.Services.Rules.Execution.Outcomes.Ip;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
 
 namespace Sprk.Bff.Api.Tests.Services.Rules.Closures;
@@ -48,6 +49,7 @@ internal sealed class RenewalClosureTestRig
     public RenewalClosureTestRig(bool enabled = true)
     {
         Enabled = enabled;
+        Mistakes = new MistakeRecords(() => RenewalRow is { } row ? [row] : []);
         Rig.OtherTables = query =>
         {
             if (query.EntityName != IpRenewalPeriodWriter.Table)
@@ -106,6 +108,7 @@ internal sealed class RenewalClosureTestRig
         Rig.Register = services => services
             .AddSingleton<IOptions<IpRenewalsOptions>>(_ => Switch)
             .AddSingleton<TimeProvider>(Clock)
+            .AddSingleton(_ => Mistakes.Statements())
             .AddTransient(_ => // transient, so that each ask of one close is counted
             {
                 WriterAsked++;
@@ -114,6 +117,9 @@ internal sealed class RenewalClosureTestRig
     }
 
     public ClosureTestRig Rig { get; } = new();
+
+    /// <summary>Task 405ad: what people stated about the period (nothing, unless the test states it).</summary>
+    public MistakeRecords Mistakes { get; }
 
     private readonly IpRenewalsOptions _switch = new();
 
@@ -180,10 +186,10 @@ internal sealed class RenewalClosureTestRig
         RowVersion = "1",
     };
 
-    /// <summary>Makes the due Task and IP's row those of another period.</summary>
-    public void UsePeriod(int period)
+    /// <summary>Makes the due Task and IP's row those of another period, or of one whose keys have a mark.</summary>
+    public void UsePeriod(int period, string? mark = null)
     {
-        var member = $"period:{period}/due";
+        var member = Spaarke.Rules.Evaluation.Cycles.CycleMemberKeys.Of(period, "due", mark);
         Rig.Rows[DueTask] = ClosureTestRig.RenewalTask(DueTask, member);
         Rig.LoneRules[(EventOutcomeTestData.RuleKey, 3, member)] = new ClosureLoneRule(ContentCloseMode.Quick, ContentTaskClass.Recommended);
         RenewalRow = RowOf(period);

@@ -113,6 +113,7 @@ if ($RemovePeriodKey -and ($Verify -or $Probe)) { throw '-RemovePeriodKey is its
 if ($CheckRowIds -and ($Apply -or $Verify -or $Probe -or $RemovePeriodKey)) { throw '-CheckRowIds is its own mode: pass it alone.' }
 $EnvironmentUrl = $EnvironmentUrl.TrimEnd('/')
 $DryRun = -not $Apply
+. (Join-Path $PSScriptRoot 'common/IpSchemaChecks.ps1')
 $Renewal = 'sprk_iprenewal'
 $Right = 'sprk_ipright'
 $Family = 'sprk_ipfamily'
@@ -286,8 +287,8 @@ function Set-TableAudit([string]$Table) {
         Invoke-WhilePropagating { Invoke-Dv -Path $path -Method PUT -Body $e -ExtraHeaders @{ 'MSCRM.MergeLabels' = 'true' } | Out-Null }
         $State.Changed.Add("$Table audit"); Write-Host "  CHANGED  audit enabled on $Table" -ForegroundColor Green
     } catch {
-        $State.Deferred.Add("$Table audit (could not enable: $($_.Exception.Message))")
-        Write-Host "  WARNING: could not enable audit on $Table ($($_.Exception.Message)); reported as deferred" -ForegroundColor DarkYellow
+        $State.Deferred.Add("$Table audit (could not enable: $(Get-DvFailure $_))")
+        Write-Host "  WARNING: could not enable audit on $Table ($(Get-DvFailure $_)); reported as deferred" -ForegroundColor DarkYellow
     }
 }
 
@@ -364,11 +365,13 @@ function Get-MoneyBaseColumns($Columns) { @($Columns | Where-Object { $_.K -eq '
 function Read-TableChecks($t) {
     $table = $t.Name
     Write-Host "  -- $table" -ForegroundColor White
+    $script:Step = "checking table $table"
     $ent = Get-DvOrNull "EntityDefinitions(LogicalName='$table')?`$select=MetadataId,LogicalName,OwnershipType,PrimaryNameAttribute,IsAuditEnabled" -Retries 2
     if (-not $ent) { Report 'MISSING' "table $table"; return $null }
     if ($ent.OwnershipType -ne $t.Ownership) { Report 'FAIL' "$table is $($ent.OwnershipType), expected $($t.Ownership)" } else { Report 'OK' "table $table ($($t.Ownership), primary name $($ent.PrimaryNameAttribute))" }
     if ($ent.IsAuditEnabled.Value -ne $true) { Report 'FAIL' "$table audit is not enabled" } else { Report 'OK' "$table audit enabled" }
     foreach ($c in $t.Columns) {
+        $script:Step = "checking $table.$($c.N)"
         $a = Get-Attr $table $c.N 'LogicalName,AttributeType,MetadataId,RequiredLevel'
         if (-not $a) { Report 'MISSING' "$table.$($c.N) ($($c.K))"; continue }
         if ("$($a.AttributeType)" -ne $AttrType[$c.K]) { Report 'FAIL' "$table.$($c.N) is $($a.AttributeType), expected $($AttrType[$c.K])"; continue }
@@ -403,22 +406,24 @@ function Read-Checks {
 
     if ($hasTable) {
         Write-Host '  -- relationships' -ForegroundColor White
-        $h = Get-DvOrNull "EntityDefinitions(LogicalName='$Renewal')/OneToManyRelationships?`$filter=IsHierarchical eq true&`$select=SchemaName"
-        if (@($h.value).Count -ne 0) { Report 'FAIL' "$Renewal has a hierarchical relationship; expected none" } else { Report 'OK' "$Renewal has no hierarchical relationship" }
+        $h = Get-IpList "EntityDefinitions(LogicalName='$Renewal')/OneToManyRelationships?`$filter=IsHierarchical eq true&`$select=SchemaName" "the hierarchical relationships of $Renewal"
+        if ($h -and @($h.Rows).Count -ne 0) { Report 'FAIL' "$Renewal has a hierarchical relationship; expected none" } elseif ($h) { Report 'OK' "$Renewal has no hierarchical relationship" }
+        $gapsBefore = $script:Gaps.Count
         foreach ($c in @($RenewalColumns | Where-Object { $_.K -eq 'Lookup' })) {
-            $rels = Get-DvOrNull "EntityDefinitions(LogicalName='$Renewal')/ManyToOneRelationships?`$filter=ReferencingAttribute eq '$($c.N)'&`$select=SchemaName,CascadeConfiguration" -Retries 1
-            $r = @($rels.value) | Select-Object -First 1
-            if (-not $r) { continue }
-            if ($c.Delete -and $r.CascadeConfiguration.Delete -ne $c.Delete) { Report 'FAIL' "$Renewal.$($c.N) delete behaviour is $($r.CascadeConfiguration.Delete), expected $($c.Delete)" }
+            if (-not $c.Delete) { continue }
+            $script:Step = "checking the delete behaviour of $Renewal.$($c.N)"
+            $gap = Get-LookupDeleteGap $Renewal $c.N $c.Delete
+            if ($gap) { Report 'FAIL' $gap }
         }
-        Report 'INFO' 'relationship delete behaviours match the specification (Restrict on the right, design item and family lookups, RemoveLink on the deciding user, the invoice and the creator person)'
+        if ($script:Gaps.Count -eq $gapsBefore) { Report 'INFO' 'relationship delete behaviours match the specification (Restrict on the right, design item and family lookups, RemoveLink on the deciding user, the invoice and the creator person)' }
 
         Write-Host '  -- currency' -ForegroundColor White
         if (Get-Attr $Renewal 'transactioncurrencyid') { Report 'OK' "$Renewal.transactioncurrencyid (the row's currency; the three money columns share it)" }
         else { Report 'MISSING' "$Renewal.transactioncurrencyid (created by the platform with the first money column)" }
 
         Write-Host '  -- alternate keys' -ForegroundColor White
-        $keys = Get-Keys $Renewal
+        $keyList = Get-IpList "EntityDefinitions(LogicalName='$Renewal')/Keys?`$select=SchemaName,KeyAttributes,EntityKeyIndexStatus" "the alternate keys of $Renewal"
+        $keys = @($keyList.Rows)
         foreach ($want in $Tables[0].Keys) {
             $k = $keys | Where-Object { $_.SchemaName -eq $want.Schema } | Select-Object -First 1
             if (-not $k) { Report 'MISSING' "key $($want.Schema)"; continue }
@@ -427,7 +432,7 @@ function Read-Checks {
             Report 'OK' "key $($want.Schema) on ($($want.Attrs -join ' + ')), index Active"
         }
         if ($keys | Where-Object { $_.SchemaName -eq $RetiredPeriodKey }) { Report 'FAIL' "key $RetiredPeriodKey exists; it must be removed (-RemovePeriodKey -Apply)" }
-        else { Report 'OK' "key $RetiredPeriodKey is absent" }
+        elseif ($keyList) { Report 'OK' "key $RetiredPeriodKey is absent" }
         foreach ($name in $PeriodColumns) {
             $a = Get-Attr $Renewal $name 'LogicalName,IsSecured'
             if ($a) { Report 'INFO' "$Renewal.$name field-secured: $(if ($a.IsSecured) { 'yes' } else { 'no' }) (information only; securing is a separate step)" }
@@ -436,35 +441,38 @@ function Read-Checks {
 
     Write-Host '  -- negative checks (FR-21: no renewal or annuity rule, schedule or future-period column or table; no plugin)' -ForegroundColor White
     if ($hasTable) {
-        $labelled = @((Get-DvOrNull "EntityDefinitions(LogicalName='$Renewal')/Attributes?`$select=LogicalName,DisplayName,AttributeOf" -Retries 2).value | Where-Object { $_.LogicalName -like 'sprk_*' -and -not $_.AttributeOf })
-        $hits = @($labelled | Where-Object { Test-RuleColumn -LogicalName $_.LogicalName -Label $_.DisplayName.UserLocalizedLabel.Label -Allowed $RenewalEngineRefAllowed })
-        if ($hits.Count -gt 0) { Report 'FAIL' "$Renewal has rule-, schedule- or future-period-named column(s): $(($hits | ForEach-Object { $_.LogicalName }) -join ', ') (FR-21)" }
-        else { Report 'OK' "$Renewal`: no rule, schedule or future-period column (only the two engine output reference columns)" }
-        $spec = @($RenewalColumns | ForEach-Object { $_.N }) + @(Get-MoneyBaseColumns $RenewalColumns)
-        $extra = @($labelled | Where-Object { $_.LogicalName -notin $spec -and $_.LogicalName -ne 'sprk_name' -and $_.LogicalName -ne 'sprk_iprenewalid' -and $_.LogicalName -ne 'sprk_importbatchid' })
-        if ($extra.Count -gt 0) { Report 'FAIL' "$Renewal has custom column(s) the specification does not list: $(($extra | ForEach-Object { $_.LogicalName }) -join ', ')" }
-        else { Report 'OK' "$Renewal`: no custom column outside the specification" }
-        try {
-            $steps = Get-DvOrNull "sdkmessageprocessingsteps?`$select=name&`$expand=plugintypeid(`$select=assemblyname)&`$filter=sdkmessagefilterid/primaryobjecttypecode eq '$Renewal'" -Retries 1
-            $custom = @($steps.value | Where-Object { "$($_.plugintypeid.assemblyname)" -notlike 'Microsoft.*' })
-            if ($custom.Count -gt 0) { Report 'FAIL' "$Renewal has $($custom.Count) non-platform plugin step(s) registered (ADR-002)" } else { Report 'OK' "$Renewal`: no plugin step registered (only the $(@($steps.value).Count) platform steps)" }
-        } catch { Report 'INFO' "$Renewal`: plugin-step query not available ($($_.Exception.Message))" }
+        $columns = Get-IpList "EntityDefinitions(LogicalName='$Renewal')/Attributes?`$select=LogicalName,DisplayName,AttributeOf" "the columns of $Renewal"
+        if ($columns) {
+            $labelled = @($columns.Rows | Where-Object { $_.LogicalName -like 'sprk_*' -and -not $_.AttributeOf })
+            $hits = @($labelled | Where-Object { Test-RuleColumn -LogicalName $_.LogicalName -Label $_.DisplayName.UserLocalizedLabel.Label -Allowed $RenewalEngineRefAllowed })
+            if ($hits.Count -gt 0) { Report 'FAIL' "$Renewal has rule-, schedule- or future-period-named column(s): $(($hits | ForEach-Object { $_.LogicalName }) -join ', ') (FR-21)" }
+            else { Report 'OK' "$Renewal`: no rule, schedule or future-period column (only the two engine output reference columns)" }
+            $spec = @($RenewalColumns | ForEach-Object { $_.N }) + @(Get-MoneyBaseColumns $RenewalColumns)
+            $extra = @($labelled | Where-Object { $_.LogicalName -notin $spec -and $_.LogicalName -ne 'sprk_name' -and $_.LogicalName -ne 'sprk_iprenewalid' -and $_.LogicalName -ne 'sprk_importbatchid' })
+            if ($extra.Count -gt 0) { Report 'FAIL' "$Renewal has custom column(s) the specification does not list: $(($extra | ForEach-Object { $_.LogicalName }) -join ', ')" }
+            else { Report 'OK' "$Renewal`: no custom column outside the specification" }
+        }
+        Test-IpPluginSteps $Renewal
     }
     foreach ($name in @($Right, $Family, $Office)) {
-        $attrs = Get-DvOrNull "EntityDefinitions(LogicalName='$name')/Attributes?`$select=LogicalName,DisplayName,AttributeOf" -Retries 2
-        if (-not $attrs) { Report 'INFO' "$name not readable; skipped"; continue }
-        $hits = @($attrs.value | Where-Object { $_.LogicalName -like 'sprk_*' -and -not $_.AttributeOf } |
+        $attrs = Get-IpList "EntityDefinitions(LogicalName='$name')/Attributes?`$select=LogicalName,DisplayName,AttributeOf" "the columns of $name"
+        if (-not $attrs) { continue }
+        $hits = @($attrs.Rows | Where-Object { $_.LogicalName -like 'sprk_*' -and -not $_.AttributeOf } |
             Where-Object { Test-RuleColumn -LogicalName $_.LogicalName -Label $_.DisplayName.UserLocalizedLabel.Label -Allowed $RightRenewalAllowed -AlsoRenewalNamed })
         if ($hits.Count -gt 0) { Report 'FAIL' "$name has renewal rule, annuity or future-period column(s) outside the allowed list: $(($hits | ForEach-Object { $_.LogicalName }) -join ', ') (FR-21)" }
         else { Report 'OK' "$name`: no renewal rule, annuity or future-period column" }
     }
     # Not `$tables`: PowerShell names are case-insensitive, so that would shadow `$Tables` (the specification) for the membership step below.
-    $ipTables = @((Get-DvOrNull 'EntityDefinitions?$select=LogicalName' -Retries 1).value | Where-Object { $_.LogicalName -like 'sprk_ip*' -or $_.LogicalName -match 'annuit|renewal' })
-    $badTables = @($ipTables | Where-Object { $_.LogicalName -match 'annuit|renewalrule|ipschedule|cycleschedule|feetable|termlength' })
-    if ($badTables.Count -gt 0) { Report 'FAIL' "table(s) that hold renewal or annuity rules: $(($badTables | ForEach-Object { $_.LogicalName }) -join ', ') (FR-21)" }
-    else { Report 'OK' "no annuity, renewal-rule, schedule or fee-table table exists ($(@($ipTables).Count) sprk_ip* / renewal-named tables checked)" }
+    $allTables = Get-IpList 'EntityDefinitions?$select=LogicalName' 'the list of tables'
+    if ($allTables) {
+        $ipTables = @($allTables.Rows | Where-Object { $_.LogicalName -like 'sprk_ip*' -or $_.LogicalName -match 'annuit|renewal' })
+        $badTables = @($ipTables | Where-Object { $_.LogicalName -match 'annuit|renewalrule|ipschedule|cycleschedule|feetable|termlength' })
+        if ($badTables.Count -gt 0) { Report 'FAIL' "table(s) that hold renewal or annuity rules: $(($badTables | ForEach-Object { $_.LogicalName }) -join ', ') (FR-21)" }
+        else { Report 'OK' "no annuity, renewal-rule, schedule or fee-table table exists ($(@($ipTables).Count) sprk_ip* / renewal-named tables checked)" }
+    }
 
     Write-Host '  -- onboarding lookup' -ForegroundColor White
+    $script:Step = "checking table $ImportBatchTable"
     $ib = Get-DvOrNull "EntityDefinitions(LogicalName='$ImportBatchTable')?`$select=LogicalName" -Retries 1
     if (-not $ib) { Report 'DEFERRED' "$ImportBatchTable does not exist in this environment: $Renewal.sprk_importbatchid not added (notes/defer-issues.md; later column-only change)" }
     elseif ($hasTable) {
@@ -477,6 +485,7 @@ function Read-Checks {
 
     if (-not $hasTable) { return }
     Write-Host '  -- solution membership' -ForegroundColor White
+    $script:Step = 'checking the solution membership'
     . (Join-Path $PSScriptRoot 'common/DataverseSolutionMembership.ps1')
     $api = "$EnvironmentUrl/api/data/v9.2"
     $headers = @{ Authorization = "Bearer $(Get-DataverseToken)"; Accept = 'application/json'; 'OData-MaxVersion' = '4.0'; 'OData-Version' = '4.0'; Consistency = 'Strong' }
@@ -499,9 +508,11 @@ function Read-Checks {
 function Invoke-Probe {
     $set = @{}
     foreach ($n in @($Renewal, $Right, $Family, $DesignItem)) {
+        $script:Step = "-Probe: reading table $n"
         $set[$n] = (Get-DvOrNull "EntityDefinitions(LogicalName='$n')?`$select=EntitySetName" -Retries 2).EntitySetName
         if (-not $set[$n]) { throw "Table $n does not exist yet; run -Apply (and tasks 012 and 050) first." }
     }
+    $script:Step = '-Probe: reading the option sets'
     $optValue = { param($column, $label) foreach ($o in ((Get-DvOrNull "EntityDefinitions(LogicalName='$Renewal')/Attributes(LogicalName='$column')/Microsoft.Dynamics.CRM.PicklistAttributeMetadata?`$select=LogicalName&`$expand=OptionSet(`$select=Options)").OptionSet.Options)) { if ($o.Label.UserLocalizedLabel.Label -eq $label) { return $o.Value } } }
     $ipPatent = ((Get-DvOrNull "GlobalOptionSetDefinitions(Name='sprk_iptype')/Microsoft.Dynamics.CRM.OptionSetMetadata?`$select=Options").Options | Where-Object { $_.Label.UserLocalizedLabel.Label -eq 'Patent' } | Select-Object -First 1).Value
     $ipDesign = ((Get-DvOrNull "GlobalOptionSetDefinitions(Name='sprk_iptype')/Microsoft.Dynamics.CRM.OptionSetMetadata?`$select=Options").Options | Where-Object { $_.Label.UserLocalizedLabel.Label -eq 'Design' } | Select-Object -First 1).Value
@@ -509,11 +520,15 @@ function Invoke-Probe {
     $results = [System.Collections.Generic.List[string]]::new()
     $failed = $false
     function Add-ProbeRow([string]$Table, $Body) {
+        $script:Step = "-Probe: writing a test row in $Table"
         $r = Invoke-Dv -Path $set[$Table] -Method POST -Body $Body -ExtraHeaders @{ Prefer = 'return=representation' } -NoRetry
         $id = $r."${Table}id"
-        $created.Add("$($set[$Table])($id)"); return $id
+        $created.Add("$($set[$Table])($id)")
+        if (-not $id) { throw "the write of a test row in $Table returned no id" }
+        return $id
     }
-    function Test-Refused([scriptblock]$Action) { try { & $Action | Out-Null; return $null } catch { return $_.Exception.Message } }
+    # Returns the failed write's own text, which the checks read and never print; $script:RefusalStatus is its HTTP status.
+    function Test-Refused([scriptblock]$Action) { try { & $Action | Out-Null; return $null } catch { $script:RefusalStatus = $_.Exception.Data['Status']; return $_.Exception.Message } }
     try {
         $famP = Add-ProbeRow $Family @{ sprk_name = 'IP060 PROBE patent family'; sprk_iptype = $ipPatent }
         $rP = Add-ProbeRow $Right @{ sprk_name = 'IP060 PROBE patent right'; 'sprk_FamilyId@odata.bind' = "/$($set[$Family])($famP)"; sprk_iptype = $ipPatent }
@@ -524,6 +539,7 @@ function Invoke-Probe {
         $i2 = Add-ProbeRow $DesignItem @{ sprk_name = 'IP060 PROBE design 2'; sprk_itemnumber = 2; 'sprk_RightId@odata.bind' = "/$($set[$Right])($rD)" }
 
         # A: a full period row reads back as written (dates, choices, bools, money, R-07 fields, engine reference).
+        $script:Step = '-Probe: reading the option sets'
         $body = @{
             sprk_name = 'IP060 PROBE period 4'; sprk_periodnumber = 4; 'sprk_RightId@odata.bind' = "/$($set[$Right])($rP)"; 'sprk_RegardingIPFamily@odata.bind' = "/$($set[$Family])($famP)"
             sprk_basisdate = '2024-03-01'; sprk_basiskind = (& $optValue 'sprk_basiskind' 'Grant date'); sprk_duedate = '2028-03-31'; sprk_graceperiodend = '2028-09-30'; sprk_instructiondeadline = '2028-02-15'
@@ -537,6 +553,7 @@ function Invoke-Probe {
             sprk_engineruleref = 'PROBE.RULE'; sprk_engineruleversion = '0.0.1'; sprk_classesrenewed = '9, 35'
         }
         $p4 = Add-ProbeRow $Renewal $body
+        $script:Step = "-Probe: reading back the test row of $Renewal"
         $r4 = Invoke-Dv "$($set[$Renewal])($p4)?`$select=sprk_periodnumber,sprk_duedate,sprk_manuallypinned,sprk_duewithgrantfee,sprk_periodscovered,sprk_decisionactor,sprk_outcome,sprk_officialfee,sprk_paidon,sprk_engineruleref,sprk_classesrenewed,_transactioncurrencyid_value"
         if ($r4.sprk_periodnumber -eq 4 -and $r4.sprk_duedate -eq '2028-03-31' -and $r4.sprk_manuallypinned -eq $true -and $r4.sprk_duewithgrantfee -eq $false -and $r4.sprk_periodscovered -eq 2 -and
             $r4.sprk_decisionactor -eq (& $optValue 'sprk_decisionactor' 'Standing instruction') -and $r4.sprk_outcome -eq (& $optValue 'sprk_outcome' 'Paid by another channel') -and [decimal]$r4.sprk_officialfee -eq 123.45 -and $r4.sprk_paidon -eq '2028-03-01' -and
@@ -548,7 +565,7 @@ function Invoke-Probe {
 
         # B: period numbers are per right.
         $other = Test-Refused { Add-ProbeRow $Renewal @{ sprk_name = 'IP060 PROBE period 4 on another right'; sprk_periodnumber = 4; 'sprk_RightId@odata.bind' = "/$($set[$Right])($rP2)" } }
-        if (-not $other) { $results.Add('PASS  the same period number on another right was written') } else { $failed = $true; $results.Add("FAIL  period 4 on another right was refused: $other") }
+        if (-not $other) { $results.Add('PASS  the same period number on another right was written') } else { $failed = $true; $results.Add("FAIL  period 4 on another right was refused (message: $(Get-IpStatusText $script:RefusalStatus))") }
         $p5 = Add-ProbeRow $Renewal @{ sprk_name = 'IP060 PROBE period 5'; sprk_periodnumber = 5; 'sprk_RightId@odata.bind' = "/$($set[$Right])($rP)" }
         $results.Add('PASS  a different period number on the same right was written')
 
@@ -558,38 +575,43 @@ function Invoke-Probe {
         $results.Add('PASS  period 1 of two different design items of one right was written (per-design renewals)')
 
         # D: required members and ranges.
+        # The platform refuses a missing required value with HTTP 400; a failure of any other kind shows nothing about the column.
         $noRight = Test-Refused { Add-ProbeRow $Renewal @{ sprk_name = 'IP060 PROBE no right'; sprk_periodnumber = 1 } }
-        if ($noRight) { $results.Add('PASS  a renewal row with no right was refused') } else { $failed = $true; $results.Add('FAIL  a renewal row with no right was accepted') }
+        if ($noRight -and $script:RefusalStatus -eq 400) { $results.Add('PASS  a renewal row with no right was refused') }
+        elseif ($noRight) { $failed = $true; $results.Add("FAIL  a renewal row with no right was not shown to be refused (message: $(Get-IpStatusText $script:RefusalStatus))") }
+        else { $failed = $true; $results.Add('FAIL  a renewal row with no right was accepted') }
         $noPeriod = Test-Refused { Add-ProbeRow $Renewal @{ sprk_name = 'IP060 PROBE no period'; 'sprk_RightId@odata.bind' = "/$($set[$Right])($rP)" } }
-        if ($noPeriod) { $results.Add('PASS  a renewal row with no period number was refused') } else { $failed = $true; $results.Add('FAIL  a renewal row with no period number was accepted') }
+        if ($noPeriod -and $script:RefusalStatus -eq 400) { $results.Add('PASS  a renewal row with no period number was refused') }
+        elseif ($noPeriod) { $failed = $true; $results.Add("FAIL  a renewal row with no period number was not shown to be refused (message: $(Get-IpStatusText $script:RefusalStatus))") }
+        else { $failed = $true; $results.Add('FAIL  a renewal row with no period number was accepted') }
         $zero = Test-Refused { Add-ProbeRow $Renewal @{ sprk_name = 'IP060 PROBE period 0'; sprk_periodnumber = 0; 'sprk_RightId@odata.bind' = "/$($set[$Right])($rP)" } }
-        if ($zero) { $results.Add('PASS  period number 0 (outside 1-200) was refused') } else { $failed = $true; $results.Add('FAIL  period number 0 was accepted') }
+        if ($zero -and $script:RefusalStatus -eq 400) { $results.Add('PASS  period number 0 (outside 1-200) was refused') }
+        elseif ($zero) { $failed = $true; $results.Add("FAIL  period number 0 was not shown to be refused (message: $(Get-IpStatusText $script:RefusalStatus))") }
+        else { $failed = $true; $results.Add('FAIL  period number 0 was accepted') }
 
         # E: the source key (landing contract).
         $b1 = @{ sprk_name = 'IP060 PROBE source 1'; sprk_periodnumber = 11; sprk_sourcesystem = 'IP060PROBE'; sprk_sourceid = 'S1'; 'sprk_RightId@odata.bind' = "/$($set[$Right])($rP2)" }
         $b2 = @{ sprk_name = 'IP060 PROBE source 2'; sprk_periodnumber = 12; sprk_sourcesystem = 'IP060PROBE'; sprk_sourceid = 'S1'; 'sprk_RightId@odata.bind' = "/$($set[$Right])($rP2)" }
         Add-ProbeRow $Renewal $b1 | Out-Null
         $dupS = Test-Refused { Add-ProbeRow $Renewal $b2 }
-        if ($dupS -and $dupS -match '0x80060892|412|duplicate') { $results.Add('PASS  a second row with the same source system and id was refused (alternate key)') }
-        else { $failed = $true; $results.Add("FAIL  a duplicate source key was not refused (message: $dupS)") }
+        if (Test-IpKeyRefusal $script:RefusalStatus $dupS) { $results.Add('PASS  a second row with the same source system and id was refused (alternate key)') }
+        else { $failed = $true; $results.Add("FAIL  a duplicate source key was not refused (message: $(if ($dupS) { Get-IpStatusText $script:RefusalStatus }))") }
         $bySrc = Test-Refused { Invoke-Dv -Path "$($set[$Renewal])(sprk_sourcesystem='IP060PROBE',sprk_sourceid='S1')?`$select=sprk_name" -NoRetry }
-        if (-not $bySrc) { $results.Add('PASS  retrieve by the source key works') } else { $failed = $true; $results.Add("FAIL  retrieve by the source key failed: $bySrc") }
+        if (-not $bySrc) { $results.Add('PASS  retrieve by the source key works') } else { $failed = $true; $results.Add("FAIL  retrieve by the source key failed: $(Get-IpStatusText $script:RefusalStatus)") }
     }
-    catch { $failed = $true; $results.Add("FAIL  probe stopped: $($_.Exception.Message)") }
+    catch { $failed = $true; $results.Add("FAIL  probe stopped: $(Get-DvFailure $_ $script:Step)") }
     finally {
         # Delete in reverse creation order: renewals, design items, rights, families (Restrict relationships).
         $order = @($created); [array]::Reverse($order)
         foreach ($ref in $order) {
-            try { Invoke-Dv -Path $ref -Method DELETE -NoRetry | Out-Null } catch { $failed = $true; $results.Add("FAIL  could not delete test row $ref : $($_.Exception.Message)") }
+            try { Invoke-Dv -Path $ref -Method DELETE -NoRetry | Out-Null } catch { $failed = $true; $results.Add("FAIL  could not delete test row $ref : $(Get-DvFailure $_)") }
         }
         $left = 0
         foreach ($ref in $created) {
-            $gone = $false
-            try { Invoke-Dv -Path "$ref`?`$select=createdon" -NoRetry | Out-Null } catch { $gone = $true }
-            if (-not $gone) { $left++ }
+            if (-not (Test-IpRowGone $ref)) { $left++ }
         }
         if ($left -eq 0) { $results.Add("PASS  every test row this probe wrote ($($created.Count)) was deleted and reads as gone") }
-        else { $failed = $true; $results.Add("FAIL  $left test row(s) still exist after cleanup") }
+        else { $failed = $true; $results.Add("FAIL  $left test row(s) are not shown to be gone after cleanup") }
     }
     Write-Host ''
     Write-Host 'Probe results' -ForegroundColor Cyan
@@ -599,10 +621,13 @@ function Invoke-Probe {
 }
 
 # ── Main ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+# Where the run is, for the message of a failed call.
+$Step = 'reading Dataverse'
 try {
     if ($Probe) { Invoke-Probe; exit 0 }
 
     if ($CheckRowIds) {
+        $Step = "reading the rows of $Renewal"
         $counts = Read-RowIdCounts
         Write-Host "Renewal rows: $($counts.Rows). With another id than the computed one: $($counts.Other)."
         if ($counts.Other -gt 0) { Write-Host 'FAIL: every renewal row must have its computed id.' -ForegroundColor Red; exit 1 }
@@ -613,8 +638,10 @@ try {
     if ($RemovePeriodKey) {
         Write-Host ''
         Write-Host "Remove the retired alternate key $RetiredPeriodKey" -ForegroundColor Cyan
+        $Step = "removing the alternate key $RetiredPeriodKey"
         Remove-RetiredPeriodKey
         if ($DryRun) { Write-Host 'DRY RUN: nothing was written. Re-run with -RemovePeriodKey -Apply.' -ForegroundColor Cyan; exit 0 }
+        $Step = "publishing $Renewal"
         # Always: a run that stopped between the delete and the publish is completed by running it again.
         Invoke-Dv -Path 'PublishXml' -Method POST -Body @{ ParameterXml = "<importexportxml><entities><entity>$Renewal</entity></entities></importexportxml>" } | Out-Null
         Write-Host '  customizations published' -ForegroundColor Green
@@ -626,6 +653,7 @@ try {
         Write-Host ''
         Write-Host '1. Prerequisites' -ForegroundColor Cyan
         foreach ($need in @($Right, $Family, $DesignItem, $Invoice, 'systemuser')) {
+            $Step = "reading table $need"
             if (-not (Test-TableKnown $need)) { throw "Table $need does not exist in $EnvironmentUrl (task 012 creates the right and the family, task 050 the design item)." }
             Write-Host "  found    table $need" -ForegroundColor Yellow
         }
@@ -633,6 +661,7 @@ try {
         Write-Host ''
         Write-Host '2. Table' -ForegroundColor Cyan
         foreach ($t in $Tables) {
+            $Step = "table $($t.Name)"
             Add-Table -Table $t.Name -Display $t.Display -Plural $t.Plural -Description $t.Desc -PrimaryColumn 'sprk_name' -PrimaryDisplay 'Name' `
                 -PrimaryDescription $t.Primary -PrimaryLength $t.PrimaryLen -Ownership $t.Ownership -PrimarySchema 'sprk_name'
             Set-PrimaryNameLength -Table $t.Name -Column 'sprk_name' -Wanted $t.PrimaryLen
@@ -642,6 +671,7 @@ try {
 
         Write-Host ''
         Write-Host '3. Columns and lookups' -ForegroundColor Cyan
+        $Step = "reading table $ImportBatchTable"
         $importBatchKnown = Test-TableKnown $ImportBatchTable
         foreach ($t in $Tables) {
             Write-Host "  -- $($t.Name)" -ForegroundColor White
@@ -653,7 +683,8 @@ try {
                 else { Write-Host "  DEFERRED $($t.Name).sprk_importbatchid: $ImportBatchTable does not exist yet (notes/defer-issues.md)" -ForegroundColor DarkYellow }
                 continue
             }
-            foreach ($c in $t.Columns) { Add-SpecColumn $t.Name $c }
+            foreach ($c in $t.Columns) { $Step = "column $($t.Name).$($c.N)"; Add-SpecColumn $t.Name $c }
+            $Step = "column $($t.Name).sprk_importbatchid"
             if ($importBatchKnown) {
                 Add-Lookup -Column 'sprk_importbatchid' -SchemaName 'sprk_ImportBatchId' -RelSchema "sprk_importbatch_$($t.Name)_importbatchid" -Target $ImportBatchTable `
                     -Display 'Import Batch' -Description 'Landing contract: the onboarding import batch that created the record.' -MenuBehavior DoNotDisplay -DeleteBehavior 'Restrict' -EnforceDelete
@@ -665,7 +696,7 @@ try {
         Write-Host '4. Alternate keys' -ForegroundColor Cyan
         foreach ($t in $Tables) {
             Write-Host "  -- $($t.Name)" -ForegroundColor White
-            foreach ($k in $t.Keys) { Add-AlternateKey -Table $t.Name -Schema $k.Schema -Display $k.Display -Attributes $k.Attrs }
+            foreach ($k in $t.Keys) { $Step = "alternate key $($k.Schema) of $($t.Name)"; Add-AlternateKey -Table $t.Name -Schema $k.Schema -Display $k.Display -Attributes $k.Attrs }
         }
 
         Write-Host ''
@@ -673,6 +704,7 @@ try {
         if ($DryRun) { Write-Host '  dry run: publish skipped' -ForegroundColor Cyan }
         elseif (($State.Created.Count + $State.Changed.Count) -eq 0) { Write-Host '  nothing changed - no publish' -ForegroundColor Yellow }
         else {
+            $Step = "publishing $(($Tables | ForEach-Object { $_.Name }) -join ', ')"
             $entities = ($Tables | ForEach-Object { "<entity>$($_.Name)</entity>" }) -join ''
             Invoke-Dv -Path 'PublishXml' -Method POST -Body @{ ParameterXml = "<importexportxml><entities>$entities</entities></importexportxml>" } | Out-Null
             Write-Host '  customizations published' -ForegroundColor Green
@@ -695,12 +727,12 @@ try {
 }
 catch [EscalationException] {
     Write-Host ''
-    Write-Host "ESCALATION - STOPPED, nothing further was changed: $($_.Exception.Message)" -ForegroundColor Red
+    Write-Host "ESCALATION - STOPPED, nothing further was changed: $(Get-DvFailure $_)" -ForegroundColor Red
     exit 2
 }
 catch {
     Write-Host ''
-    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
+    Write-Host "ERROR: $(Get-DvFailure $_ $Step)" -ForegroundColor Red
     if ($Apply) {
         if ($_.Exception.Message -match '(?i)alternate key|EntityKey|/Keys|hierarch') { Write-Host 'ESCALATION: Dataverse refused or failed a key; do not change the key design. Report to the owner.' -ForegroundColor Red; exit 2 }
         Write-Host 'Items already created stay (the script is re-runnable).' -ForegroundColor Red

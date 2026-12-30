@@ -9,6 +9,7 @@ export * from './openAiSchemaValidator';
 export * from './openInDesktopApp';
 export * from './lookupMatching';
 export * from './parseDataParams';
+export * from './personalStorage';
 export * from './quoteBody';
 export * from './recordSummary';
 export * from './relativeTime';

@@ -1,5 +1,6 @@
 using System.Globalization;
 using NodaTime;
+using Spaarke.Rules.Evaluation.Cycles;
 using Spaarke.Rules.Model;
 using Spaarke.Rules.Plans;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
@@ -75,8 +76,10 @@ internal sealed partial class PlanExecutor
     /// <para><b>An item that a person closed</b> without confirming it is no outcome of the period, but it keeps its key. When it has the plan's own key, no Task can be
     /// created for that key, so the period is shown as blocked by it, whatever the item was planned from, and never answered as "already applied" (uac-r2,
     /// 2026-12-24). Only when the period has its Task under another key does that Task answer.</para>
-    /// <para><b>A standing abandonment</b> is an outcome here when <see cref="EndedForHeldItem"/> says so: then an open item is left, and shown as no longer needed, and a
-    /// closed one blocks nothing. When the open side of the period's two alternatives runs, a held item is judged and updated like any other.</para>
+    /// <para><b>A standing abandonment</b> is an outcome here when <see cref="EndedForHeldItem"/> says so: then an open item is left and shown, and a closed one blocks nothing. A
+    /// plan with the period's two alternatives comes here only with its open side: IP did not confirm the abandonment, and a held item is judged and updated like any other; or the
+    /// open side has a Task of its own, and an item beside it is open work of the period (task 405ap). Items without such a Task give neither side, and <see cref="ChooseSideAsync"/>
+    /// shows them, closed ones too.</para>
     /// </remarks>
     private async Task<IntentRun?> HeldItemAsync(
         PlanExecutionRequest request, EngineRunRoute route, CreateTaskIntent task, ContentGate gate, RenewalRightGuard.Session renewals, int period,
@@ -121,10 +124,16 @@ internal sealed partial class PlanExecutor
         // The pass's row, then the one of each later read that judged an item: a period that ended in between is ended for its items too.
         if (open.Select(i => i.Row).OfType<IpRenewalPeriodRowState>().Prepend(now.Row)
                 .Select(row => EndedForHeldItem(request, task.Rule.RuleKey, PeriodOf(task.MemberKey)!, choice, row)).FirstOrDefault(code => code is not null) is { } ended)
+        {
+            // Task 405ap: beside a Task of the open side, which keeps the do-not-pay record from being made, an open item is shown in every run. A check pass does it after the plan.
+            if (request.CheckPeriod is null && ended == ExecutorCodes.PeriodStandingAbandoned && choice is { Code: ExecutorCodes.PeriodOpenSideKept })
+                open.ForEach(i => AddOnce(reviews, Shown(i.Item.Own, ExecutorCodes.PeriodOpenSideKept)));
             return (false, Outcome(task, gate, IntentState.NotChosen, ended));
+        }
+
         if (open.Count == 0)
         {
-            return EndOf(request, task, gate, (null, null, there), reviews)
+            return EndOf(request, task, gate, (null, null, there, null), decidedOn: null, reviews)
                    ?? (withoutRight is { } left
                        ? (false, Outcome(task, gate, IntentState.NotChosen, ExecutorCodes.ActionWithoutRight, left.Own.EventId))
                        : Left(request, task, gate, closed!.Value, ExecutorCodes.PeriodBlockedByClosedItem, reviews));
@@ -169,7 +178,7 @@ internal sealed partial class PlanExecutor
             return NotNow(request, task, gate, ExecutorCodes.PeriodTasksUnread);
         }
 
-        return EndBesideItem(request, task, gate, item, (null, null, there), reviews)
+        return EndBesideItem(request, task, gate, item, (null, null, there, null), reviews)
                ?? (code is null ? (false, Outcome(task, gate, state, null, item.Own.EventId)) : Left(request, task, gate, item, code, reviews));
     }
 
@@ -178,10 +187,10 @@ internal sealed partial class PlanExecutor
     /// and a person is shown the item, with the code a confirmation of it would answer.
     /// </summary>
     private IntentRun? EndBesideItem(
-        PlanExecutionRequest request, CreateTaskIntent task, ContentGate gate, HeldPeriodItem item, (string? Code, string? NotCreated, PeriodTaskLookup Found) before,
-        List<RunDiagnostic> reviews)
+        PlanExecutionRequest request, CreateTaskIntent task, ContentGate gate, HeldPeriodItem item,
+        (string? Code, string? NotCreated, PeriodTaskLookup Found, PeriodChoice? ChosenAgain) before, List<RunDiagnostic> reviews)
     {
-        if (EndOf(request, task, gate, before, reviews) is not { } done)
+        if (EndOf(request, task, gate, before, decidedOn: null, reviews) is not { } done)
             return null;
         if ((before.Found.ExistingId ?? before.Found.OtherTypeId) is not null)
             reviews.Add(Shown(item.Own, RenewalItemCodes.PeriodTaskExists));
@@ -210,7 +219,7 @@ internal sealed partial class PlanExecutor
     /// The period of <paramref name="task"/> with the rules of its slot: a check pass names them; any other run has them in what it recorded about its own plan
     /// (<see cref="PlanExecutionRequest.RenewalInputs"/>), and without that only the Task's own rule counts.
     /// </summary>
-    private static RenewalCheckPeriod SlotOf(PlanExecutionRequest request, CreateTaskIntent task, int period)
+    internal static RenewalCheckPeriod SlotOf(PlanExecutionRequest request, CreateTaskIntent task, int period)
     {
         if (request.CheckPeriod is { } check)
             return check;
@@ -219,6 +228,22 @@ internal sealed partial class PlanExecutor
         return new RenewalCheckPeriod(PeriodOf(task.MemberKey)!,
             [task.Rule.RuleKey, .. periods.Where(p => slot is not null && string.Equals(p.Slot, slot, StringComparison.Ordinal)).Select(p => p.RuleKey)]);
     }
+
+    /// <summary>
+    /// The code of an open item with the key of a Task of the plan's open side, when IP confirmed that the period stands abandoned (task 405ap): the one it has among the rows that gave a
+    /// rule neither side (<see cref="PeriodOpenRow.Code"/>), or else what follows from the side <see cref="ChooseSideAsync"/> chose for the Task's own rule: neither, so the item is one to
+    /// delete, or the open one, because of a Task the item is beside. Null: the item has no such key, or the side was chosen for another reason.
+    /// </summary>
+    private static string? CodeByOwnKey(
+        PlanExecutionRequest request, IReadOnlyDictionary<(string RuleKey, string Period), PeriodChoice> choices, VerifiedEngineRow item) =>
+        request.Plan.Intents.FirstOrDefault(i => SideOf(i) == PlanAlternative.OpenTasks && string.Equals(i.IntentId, item.IntentKey, StringComparison.Ordinal)) is not { } task ? null
+        : choices.Values.SelectMany(c => c.Open ?? []).Where(r => r.Id == item.EventId).Select(r => r.Code).FirstOrDefault()
+          ?? choices.GetValueOrDefault((task.Rule.RuleKey, PeriodOf(task.MemberKey)!)) switch
+          {
+              { Side: null, Open: not null } => ExecutorCodes.HeldItemKeepsKey,
+              { Side: PlanAlternative.OpenTasks, Code: ExecutorCodes.PeriodOpenSideKept } => ExecutorCodes.PeriodOpenSideKept,
+              _ => null,
+          };
 
     /// <summary>Whether <paramref name="item"/> is of another rule than <paramref name="task"/>'s and the plan holds that rule's Task for the same member.</summary>
     private static bool HasItsOwnTurn(PlanExecutionRequest request, CreateTaskIntent task, VerifiedEngineRow item) =>
@@ -332,7 +357,7 @@ internal sealed partial class PlanExecutor
         RenewalPass pass;
         try
         {
-            pass = await renewals.PassAsync(task.Rule.RuleKey, period, [id], ct).ConfigureAwait(false);
+            pass = await renewals.PassAsync(task.Rule.RuleKey, period, [id], raises: false, ct).ConfigureAwait(false);
         }
         catch (RenewalGuardUnavailableException unavailable)
         {
@@ -356,7 +381,8 @@ internal sealed partial class PlanExecutor
         try
         {
             written = await _writer.PlanHeldItemAgainAsync(route, new EngineEventHeldPlan(
-                id, StampOf(request, task), item.Own.SourceActionId!.Value, request.RightId, task.MemberKey, proof.VersionOf(id), item.RunId, lines), ct).ConfigureAwait(false);
+                id, StampOf(request, task), item.Own.SourceActionId!.Value, request.RightId, task.MemberKey, proof.VersionOf(id), item.RunId, lines,
+                NotApplied: NotAppliedTextOf(request.Plan, task) is not null), ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
@@ -374,11 +400,12 @@ internal sealed partial class PlanExecutor
     }
 
     /// <summary>
-    /// After a check pass that owes nothing: shows every held item whose Task the pass did not plan. The period has an outcome: the item is not needed. The plan does
-    /// not hold the period, which has none: it is not planned now. Nothing is written. An item whose Task alone is gone from the period, whose rules did not finish
+    /// After a check pass that owes nothing: shows every held item whose Task the pass did not plan. The period has an outcome: the item is not needed. The period stands abandoned
+    /// and the plan holds no Task of the item's member, or its Task with the item's own key: the item is one to delete, or open work (beside the period's Task, or the instruction's own
+    /// item), unless the period has its do-not-pay record already: then the item is not needed (task 405ap). The plan does not hold the period, which has none: it is not planned now. Nothing is written. An item whose Task alone is gone from the period, whose rules did not finish
     /// planning (a diagnostic a person must look at; an earlier period that is passed over says nothing about that), or whose period's row does not say what became of it,
     /// is shown as not updated, because then nobody can say either. An item whose own Action is about another right now, or about none, is shown for that (<see cref="ShowActionElsewhere"/>), whatever became of the period.
-    /// Returns the code when the items or that row could not be read: the run is retried. While the renewal switch is off a row that cannot be read says nothing
+    /// Returns the code when the items, that record or that row could not be read: the run is retried. While the renewal switch is off a row that cannot be read says nothing
     /// about the period. In both positions (task 405d) a period the right's reinstatements leave behind has an outcome without its row, and reinstatements that
     /// cannot be read are a retry.
     /// </summary>
@@ -401,6 +428,7 @@ internal sealed partial class PlanExecutor
         var covered = request.Plan.Intents.Select((intent, index) => (Intent: intent, outcomes[index].Code)).Where(i => only.Covers(i.Intent)).ToList();
         var unfinished = request.Plan.Diagnostics.Any(d => d.IsAboutTheOutcome() && (d.RuleKey is null || only.CoversRule(d.RuleKey)) && RunDiagnostics.SeverityOf(d.Kind) == RunDiagnosticSeverity.Review);
         IpRenewalPeriodRowState? row = null;
+        bool? hasRecord = null;
         foreach (var item in items.Where(i => i.IsOpen))
         {
             if (item.ActionMoved || item.ActionWithoutRight)
@@ -410,7 +438,8 @@ internal sealed partial class PlanExecutor
             }
 
             var tasks = covered.Where(i => i.Intent is CreateTaskIntent && string.Equals(i.Intent.MemberKey, item.Own.MemberKey, StringComparison.Ordinal)).ToList();
-            var settled = tasks.Exists(t => t.Code is ExecutorCodes.PeriodSettled or ExecutorCodes.PeriodStandingAbandoned or ExecutorCodes.PeriodAbandoned);
+            var settled = tasks.Exists(t => t.Code is ExecutorCodes.PeriodSettled or ExecutorCodes.PeriodStandingAbandoned or ExecutorCodes.PeriodAbandoned)
+                          || choices.Any(c => c.Value.Open is not null && only.CoversMember(c.Key.Period)); // Task 405ap: IP confirmed the abandonment, and open work gave neither side.
             if (tasks.Count > 0 && !settled)
                 continue; // The Task's own turn said what became of the item.
 
@@ -428,12 +457,37 @@ internal sealed partial class PlanExecutor
             // The alternatives are of the item's own rule, or of the rule of its slot that plans the period now.
             var period = PeriodOf(item.Own.MemberKey!)!;
             var rule = covered.Select(i => i.Intent.Rule.RuleKey).Prepend(item.Own.RuleKey!).FirstOrDefault(r => CarriesAlternatives(request.Plan, r, period)) ?? item.Own.RuleKey!;
-            var ended = settled || EndedForHeldItem(request, rule, period, choices.GetValueOrDefault((rule, period)), row!.Value)
-                is ExecutorCodes.PeriodSettled or ExecutorCodes.PeriodStandingAbandoned;
-            reviews.Add(Shown(item.Own,
-                ended ? RenewalItemCodes.NotNeeded
+            var choice = choices.GetValueOrDefault((rule, period));
+            var ended = settled ? null : EndedForHeldItem(request, rule, period, choice, row!.Value);
+            // Task 405ap: without a Task of its member in the plan, settled means that IP confirmed the abandonment. Such an item is one to delete, unless the open side has its own Task or
+            // it is the instruction's, whose key is not one of the open side: closing it is enough, as an ordinary run says.
+            var standing = tasks.Count == 0 && (settled || ended == ExecutorCodes.PeriodStandingAbandoned);
+            var code = CodeByOwnKey(request, choices, item.Own) is { } byKey ? byKey
+                : standing ? choice is { Side: PlanAlternative.OpenTasks, Code: ExecutorCodes.PeriodOpenSideKept } || CycleMemberKeys.Read(item.Own.MemberKey) is { Part: CycleMemberKeys.InstructionPart }
+                    ? ExecutorCodes.PeriodOpenSideKept : ExecutorCodes.HeldItemKeepsKey
+                : settled || ended is ExecutorCodes.PeriodSettled ? RenewalItemCodes.NotNeeded
                 : covered.Count == 0 && !unfinished && row is IpRenewalPeriodRowState.NoRow or IpRenewalPeriodRowState.Open ? RenewalItemCodes.NotPlanned
-                : ExecutorCodes.HeldItemNotUpdated));
+                : ExecutorCodes.HeldItemNotUpdated;
+
+            // Both codes say that the item keeps the do-not-pay record from being made, so they are only said when the period has none.
+            if (code is ExecutorCodes.HeldItemKeepsKey or ExecutorCodes.PeriodOpenSideKept)
+            {
+                try
+                {
+                    hasRecord ??= await _periodTasks.HasRecordAsync(request, only, ct).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+                {
+                    _logger.LogWarning("[RULES-EXEC] run {RunId}: it could not be read after the plan whether the period has its do-not-pay record ({ExceptionType}).",
+                        request.RunId, ex.GetType().Name);
+                    return ExecutorCodes.PeriodTasksUnread;
+                }
+
+                if (hasRecord.Value)
+                    code = RenewalItemCodes.NotNeeded;
+            }
+
+            AddOnce(reviews, Shown(item.Own, code));
         }
 
         return null;

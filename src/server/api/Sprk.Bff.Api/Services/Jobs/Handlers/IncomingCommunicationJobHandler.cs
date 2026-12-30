@@ -68,10 +68,10 @@ public class IncomingCommunicationJobHandler : IJobHandler
                 _logger.LogError(
                     "Invalid payload for incoming communication job {JobId}",
                     job.JobId);
-                return JobOutcome.Poisoned(
-                    job.JobId, JobType,
+                return Held(
+                    job,
                     "Invalid job payload: could not extract MessageId or Resource",
-                    job.Attempt, stopwatch.Elapsed);
+                    stopwatch.Elapsed, HeldEmail.InvalidPayloadReason);
             }
 
             var messageId = payload.MessageId;
@@ -82,10 +82,10 @@ public class IncomingCommunicationJobHandler : IJobHandler
                 _logger.LogError(
                     "Missing MessageId in incoming communication job {JobId} payload",
                     job.JobId);
-                return JobOutcome.Poisoned(
-                    job.JobId, JobType,
+                return Held(
+                    job,
                     "Missing MessageId in job payload",
-                    job.Attempt, stopwatch.Elapsed);
+                    stopwatch.Elapsed, HeldEmail.InvalidPayloadReason);
             }
 
             if (string.IsNullOrEmpty(mailboxIdentifier))
@@ -93,10 +93,10 @@ public class IncomingCommunicationJobHandler : IJobHandler
                 _logger.LogError(
                     "Could not extract mailbox email from Resource '{Resource}' in job {JobId}",
                     payload.Resource, job.JobId);
-                return JobOutcome.Poisoned(
-                    job.JobId, JobType,
+                return Held(
+                    job,
                     $"Could not extract mailbox email from Resource: {payload.Resource}",
-                    job.Attempt, stopwatch.Elapsed);
+                    stopwatch.Elapsed, HeldEmail.InvalidPayloadReason);
             }
 
             _logger.LogInformation(
@@ -106,7 +106,8 @@ public class IncomingCommunicationJobHandler : IJobHandler
 
             // Delegate to processor — GUID-to-email resolution is handled inside the processor
             // via subscription-based matching (shared mailboxes can't be resolved via Graph Users API)
-            await _processor.ProcessAsync(mailboxIdentifier, messageId, payload.SubscriptionId, ct, job.JobId, isRetry: job.DeliveryCount > 1);
+            await _processor.ProcessAsync(mailboxIdentifier, messageId, payload.SubscriptionId, ct, job.JobId, isRetry: job.DeliveryCount > 1,
+                jobCreatedAt: job.CreatedAt);
 
             stopwatch.Stop();
             _logger.LogInformation(
@@ -154,13 +155,15 @@ public class IncomingCommunicationJobHandler : IJobHandler
     /// one before it stopped. At the last delivery the email stays as it is filed, its job is dead-lettered and the administrators are
     /// told once, so a file that can never be stored ends as a visible gap and never as success. Another run holding the lock is no
     /// failure of the email, so nobody is told. A message that is gone from the mailbox is not retried (#4717);
-    /// the administrators are told only when an earlier delivery failed, so the email may be lost through a fault of this side.
+    /// the administrators are told only when an earlier delivery failed, so the email may be lost through a fault of this side. Nor is an
+    /// email whose markers expired (#4825): no delivery can tell what it lacks, so its job goes back to the dead-letter at once.
     /// </summary>
     private async Task<JobOutcome> UnfinishedAsync(
         JobContract job, InboundEmailUnfinishedException unfinished, TimeSpan elapsed, CancellationToken ct)
     {
         // The exception itself is not logged: what it wraps can carry a name.
-        if (!job.IsFinalDelivery && unfinished.Reason != InboundEmailUnfinishedReason.MessageGone)
+        if (!job.IsFinalDelivery
+            && unfinished.Reason is not (InboundEmailUnfinishedReason.MessageGone or InboundEmailUnfinishedReason.TooOldToResume))
         {
             _logger.LogWarning(
                 "Incoming communication job {JobId} unfinished ({Reason}, {Cause}) on attempt {Attempt}/{MaxAttempts} (delivery "
@@ -189,7 +192,7 @@ public class IncomingCommunicationJobHandler : IJobHandler
                     await _processor.AlertIntakeRefusedAsync(
                         graphMessageId, unfinished.CommunicationId, unfinished.SenderHash, unfinished.MissingFiles, ct,
                         unfinished.LeftRequestId);
-                    return JobOutcome.Poisoned(job.JobId, JobType, unfinished.Message, job.Attempt, elapsed);
+                    return Held(job, unfinished.Message, elapsed, unfinished.Reason.ToString(), unfinished.CommunicationId);
                 }
 
                 await _processor.AlertAdministratorsAsync(
@@ -201,6 +204,7 @@ public class IncomingCommunicationJobHandler : IJobHandler
                         InboundEmailUnfinishedReason.NotCreated => IncomingCommunicationProcessor.InboundAlert.NotCreated,
                         InboundEmailUnfinishedReason.MessageGone => IncomingCommunicationProcessor.InboundAlert.MessageGoneUnprocessed,
                         InboundEmailUnfinishedReason.StateUnknown => IncomingCommunicationProcessor.InboundAlert.StateUnknown,
+                        InboundEmailUnfinishedReason.TooOldToResume => IncomingCommunicationProcessor.InboundAlert.TooOldToResume,
                         InboundEmailUnfinishedReason.IntakeIncomplete => IncomingCommunicationProcessor.InboundAlert.IntakeIncomplete,
                         _ => IncomingCommunicationProcessor.InboundAlert.NotFinished,
                     },
@@ -212,7 +216,9 @@ public class IncomingCommunicationJobHandler : IJobHandler
             }
         }
 
-        return JobOutcome.Poisoned(job.JobId, JobType, unfinished.Message, job.Attempt, elapsed);
+        var outcome = Held(job, unfinished.Message, elapsed, unfinished.Reason.ToString(), unfinished.CommunicationId);
+        outcome.DeadLetterReason = goneAtFirstSight ? DeadLetterQueueService.LeftMailboxReason : null;
+        return outcome;
     }
 
     /// <summary>
@@ -243,7 +249,16 @@ public class IncomingCommunicationJobHandler : IJobHandler
             + "and resubmit the dead-lettered message. CorrelationId {CorrelationId}",
             job.JobId, job.Attempt, hold.Message, hold.RefusalCode, job.CorrelationId);
         await AlertAdministratorsAsync(job, hold, ct);
-        return JobOutcome.Poisoned(job.JobId, JobType, hold.Message, job.Attempt, elapsed);
+        return Held(job, hold.Message, elapsed, HeldEmail.RecordOwnerUnresolvedReason);
+    }
+
+    /// <summary>The job is dead-lettered, with the code (and the communication, when the e-mail is filed) that the list of held e-mails shows.</summary>
+    private JobOutcome Held(JobContract job, string error, TimeSpan elapsed, string reason, Guid? communicationId = null)
+    {
+        var outcome = JobOutcome.Poisoned(job.JobId, JobType, error, job.Attempt, elapsed);
+        outcome.HeldReason = reason;
+        outcome.HeldCommunicationId = communicationId;
+        return outcome;
     }
 
     /// <summary>

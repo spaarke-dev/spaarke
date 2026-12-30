@@ -89,7 +89,8 @@ public class CoreRecordPairUpdateCheckGuardTests
         // The typed writer of fixed-after-create columns (spaarke-ip-module-r1 task 021; owner 2026-12-08, E1).
         (typeof(Sprk.Bff.Api.Services.Ip.IpKeyFieldChange), "ApplyAsync",
             "The ONE typed change of an IP right's or family's key fields, which every generic update refuses: a closed column set " +
-            "(ParseChange refuses any other column), written as the caller after the IP checks, version-conditional. Not a generic update."),
+            "(ParseChange refuses any other column), written as the caller after the IP checks, or, with another parent, filing type or filing date, by the application after " +
+            "the caller's rights were asked (IpKeyFieldChange.ApplicationColumns), version-conditional. Not a generic update."),
         (typeof(Sprk.Bff.Api.Services.Ip.IpPartyChange), "ApplyAsync",
             "spaarke-ip-module-r1 task 035 (DEF-6; owner E1): the ONE typed change of an inventor link's or ownership row's rule columns (order, " +
             "share, owner, period), which every generic update refuses (RecordTableRule.FixedAfterCreateColumns); a closed column set " +
@@ -98,9 +99,6 @@ public class CoreRecordPairUpdateCheckGuardTests
         (typeof(Sprk.Bff.Api.Services.Ip.IpKeyFieldChange), "MoveFamilyAsync",
             "Task 030: the same typed change's family move, the caller's write run inside the ONE reparent; the body is the one " +
             "ApplyAsync built (its closed key-field set plus the family stamp). Not a generic update."),
-        (typeof(Sprk.Bff.Api.Services.Ip.IpAdminService), "ChangeFilingTypeAsync",
-            "spaarke-ip-module-r1 task 027: PATCHes a sprk_ipfilingtype_ref row's three firm columns only (ParseFilingTypeChange refuses any other " +
-            "column as ip_reference_row_protected before any read), as the caller, version-conditional. A reference row, not a core record pair."),
         (typeof(Sprk.Bff.Api.Services.Ip.IpAdminService), "RenumberAsync",
             "spaarke-ip-module-r1 task 027: the ONE audited writer of a family's or right's reference number, key copy and alias, the columns every " +
             "generic update refuses; a fixed three-column body, as the caller, version-conditional. Not a generic update."),

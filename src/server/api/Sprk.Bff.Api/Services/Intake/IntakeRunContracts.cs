@@ -3,6 +3,7 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
+using Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner;
 using Sprk.Bff.Api.Services.Intake.Harnesses;
 
 namespace Sprk.Bff.Api.Services.Intake;
@@ -223,7 +224,18 @@ public sealed record IntakePersistedOutputs(
 }
 
 /// <summary>Why a run stopped for an administrator.</summary>
-public sealed record IntakeRunHold(string Stage, string Code, DateTimeOffset At);
+/// <param name="AwaitsDecision">The run is held at Return and waits for a decision
+/// (<see cref="IntakeDoorReturnBase.DecisionHolds"/>): return again, or finish without documents.</param>
+/// <param name="DecidedBy">Who decided, until a delivery takes the run up and the hold ends.</param>
+/// <param name="DecidedAt">When.</param>
+public sealed record IntakeRunHold(
+    string Stage, string Code, DateTimeOffset At,
+    [property: JsonPropertyName("ad"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool AwaitsDecision = false,
+    [property: JsonPropertyName("db")] string? DecidedBy = null,
+    [property: JsonPropertyName("da")] DateTimeOffset? DecidedAt = null);
+
+/// <summary>An administrator's decision to finish a run without documents: who (the Entra object id) and when.</summary>
+public sealed record IntakeWithoutDocuments(string By, DateTimeOffset At);
 
 /// <summary>
 /// Task 021c-5: what a door that lets the requester pick the documents writes into a new run's state at create
@@ -294,7 +306,11 @@ public sealed record IntakeRunClaim(string Owner, DateTimeOffset At);
 /// The run's stored state (<c>sprk_stagestatus</c>). Stage results are written here BEFORE the run advances, so a
 /// resumed run reads them instead of computing them again (FR-07a).
 /// </summary>
-public sealed class IntakeRunState
+/// <remarks>
+/// The runner core reads and writes it through <see cref="IDurableRunState"/> (task 063c). That interface is implemented EXPLICITLY, so the
+/// serializer never sees those members and the stored form is unchanged.
+/// </remarks>
+public sealed class IntakeRunState : IDurableRunState
 {
     public int Version { get; set; } = 1;
 
@@ -454,6 +470,11 @@ public sealed class IntakeRunState
 
     public IntakeRunHold? Held { get; set; }
 
+    /// <summary>Set by an administrator's re-drive of a run that waits for this decision (<see cref="IntakeRunHold.AwaitsDecision"/>): Return
+    /// releases nothing and tells the requester so. Kept with the run, over every retry.</summary>
+    [JsonPropertyName("wd")]
+    public IntakeWithoutDocuments? WithoutDocuments { get; set; }
+
     /// <summary>
     /// Task 020 (FR-12): the status emails that could not be sent, keyed <c>status-email-failed:{stage}</c> (the request stage the email
     /// was for), valued with the closed failure code. A run-state entry, not <c>sprk_errorcode</c>: the terminal write of a run clears
@@ -546,6 +567,36 @@ public sealed class IntakeRunState
             Completed.Add(stage.ToString());
         }
     }
+
+    // ── The runner core's view (explicit, over the members above) ─────────────────────────────────────────────────
+
+    DurableRunClaim? IDurableRunState.Claim
+    {
+        get => Claim is { } claim ? new DurableRunClaim(claim.Owner, claim.At) : null;
+        set => Claim = value is null ? null : new IntakeRunClaim(value.Owner, value.At);
+    }
+
+    DurableRunHold? IDurableRunState.Held
+    {
+        get => Held is { } held ? new DurableRunHold(held.Stage, held.Code, held.At) : null;
+        set => Held = value is null ? null : new IntakeRunHold(value.Stage, value.Code, value.At);
+    }
+
+    DurableRunAwaiting? IDurableRunState.Awaiting
+    {
+        get => Awaiting is { } awaiting ? new DurableRunAwaiting(awaiting.Step, awaiting.Since, awaiting.Dispatched) : null;
+        set => Awaiting = value is null ? null : new IntakeAwaitingStep(value.Step, value.Since, value.Dispatched);
+    }
+
+    IDictionary<string, string> IDurableRunState.Markers => Markers;
+
+    IReadOnlyList<string> IDurableRunState.Completed => Completed;
+
+    IReadOnlyCollection<string> IDurableRunState.Steps => Steps.Keys;
+
+    IReadOnlyDictionary<string, int> IDurableRunState.DispatchAttempts => DispatchAttempts;
+
+    bool IDurableRunState.HasStepResult(string step) => Steps.ContainsKey(step);
 
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
@@ -894,6 +945,9 @@ public enum IntakeRedriveMarkOutcome
 
     /// <summary>The marker was asked for a held run only, and the run is not held (it is running, waiting or was resumed): nothing was written.</summary>
     NotHeld = 4,
+
+    /// <summary>The run was to finish without documents, but its hold does not wait for that decision: nothing was written.</summary>
+    NotAwaitingDecision = 5,
 }
 
 /// <summary>The answer of <c>IntakeRunStore.RecordRedriveAsync</c>; <see cref="RedriveCount"/> is the count after a <see cref="IntakeRedriveMarkOutcome.Marked"/>.</summary>
@@ -974,6 +1028,14 @@ public sealed record IntakeReturnContext
     /// none). The door returns the outputs of subjects 0 to N-1, so a subject with no stored output holds the run instead of being missed.
     /// </summary>
     public int SubjectCount { get; init; } = 1;
+
+    /// <summary>The documents the run reviewed: its subjects, or all its content documents when its state names no subject. The returned
+    /// outputs are never looser than the strictest of them; with none here nothing is released.</summary>
+    public IReadOnlyList<Guid> SubjectDocumentIds { get; init; } = Array.Empty<Guid>();
+
+    /// <summary>An administrator decided to finish the run without documents (<see cref="IntakeRunState.WithoutDocuments"/>): the door
+    /// releases nothing and tells the requester that none are returned.</summary>
+    public bool WithoutDocuments { get; init; }
 
     /// <summary>Task 021b: the SPE version id of each output document when it was approved (<see cref="IntakeRunState.ApprovedVersions"/>,
     /// document id → version id). A document with no entry was not approved.</summary>

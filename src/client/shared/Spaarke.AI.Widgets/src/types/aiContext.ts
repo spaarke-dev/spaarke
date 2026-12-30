@@ -25,9 +25,8 @@ export type EntityType = 'matter' | 'project' | 'document' | 'account' | 'contac
 
 /**
  * The host entity context describing WHERE an AI surface is embedded.
- * Enables entity-scoped search, playbook discovery, and context mapping
- * (GET /api/ai/chat/context-mappings/standalone) without coupling AI components
- * to any specific workspace.
+ * Enables entity-scoped search and playbook discovery without coupling AI
+ * components to any specific workspace.
  *
  * Resolved from URL parameters by the host shell (standalone mode) or
  * from the Xrm form context by the host workspace.

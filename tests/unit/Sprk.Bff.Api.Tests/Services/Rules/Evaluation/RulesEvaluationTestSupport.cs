@@ -330,6 +330,9 @@ internal sealed class EvaluationRig
 
     public IFactResolver Facts { get; set; } = new FixtureFactResolver(RulesFactTestSupport.Options(), RulesFactTestSupport.Environment());
 
+    /// <summary>More services for the handler of <see cref="Handler"/>, beside the rig's own.</summary>
+    public Action<IServiceCollection>? MoreServices { get; set; }
+
     public static async Task<EvaluationRig> CreateAsync(bool importRelease = true, (byte[] Bundle, byte[] Manifest)? release = null)
     {
         var rig = new EvaluationRig(new RulesStoreRig());
@@ -345,15 +348,15 @@ internal sealed class EvaluationRig
 
     public EvaluateActionJobHandler Handler(IServiceProvider? services = null, ILogger<EvaluateActionJobHandler>? logger = null)
     {
-        var provider = services ?? new ServiceCollection()
+        var own = new ServiceCollection()
             .AddSingleton(Rows.Service)
             .AddSingleton<RenewalInputsReader>(new RenewalInputsDouble(Rows.Service))
             .AddSingleton(Recorder)
             .AddSingleton(Store.Store)
             .AddSingleton(Facts)
-            .AddSingleton<IPlanExecutor>(Executor)
-            .BuildServiceProvider();
-        return new EvaluateActionJobHandler(provider, Time, logger ?? NullLogger<EvaluateActionJobHandler>.Instance);
+            .AddSingleton<IPlanExecutor>(Executor);
+        MoreServices?.Invoke(own);
+        return new EvaluateActionJobHandler(services ?? own.BuildServiceProvider(), Time, logger ?? NullLogger<EvaluateActionJobHandler>.Instance);
     }
 
     public static JobContract Job(EvaluateActionPayload payload, int deliveryCount = 1)

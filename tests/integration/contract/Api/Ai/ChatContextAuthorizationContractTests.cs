@@ -10,7 +10,9 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.Azure.Cosmos;
 using Microsoft.Extensions.AI;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -696,6 +698,79 @@ public class ChatContextAuthorizationContractTests
         host.Access.Calls.Should().BeEmpty();
     }
 
+    /// <summary>
+    /// #4893: the drop is made to the session as it is stored when the checks have passed, so what was saved while they ran stays.
+    /// MUTATION: saving the session read before the checks loses the file.
+    /// </summary>
+    [Fact]
+    public async Task Messages_DroppingTheStoredHost_KeepsWhatWasSavedWhileTheChecksRan()
+    {
+        await using var host = await ChatAuthHost.StartAsync();
+        var file = new ChatSessionFile("file-1", "saved.pdf", "application/pdf", 1, "", DateTimeOffset.UnixEpoch);
+        var session = UnauthorizableHostSession(host, id => host.ChangeSessionAsync(id, s => s with { UploadedFiles = [file] }));
+
+        var response = await host.SendAsync(Message(session), HttpCompletionOption.ResponseHeadersRead);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var stored = (await host.ReadSessionAsync(session))!;
+        stored.HostContext.Should().BeNull();
+        stored.UploadedFiles.Should().ContainSingle().Which.FileId.Should().Be("file-1");
+    }
+
+    /// <summary>
+    /// #4893: a host set while the checks ran was not checked by this request: the turn is refused and that host stays.
+    /// MUTATION: without the look at the stored host, the new host is dropped and the turn runs.
+    /// </summary>
+    [Fact]
+    public async Task Messages_WhenAnotherHostWasSetWhileTheChecksRan_IsTheUniform403_AndThatHostStays()
+    {
+        await using var host = await ChatAuthHost.StartAsync();
+        var matter = host.Readable(Matters).ToString();
+        var session = UnauthorizableHostSession(
+            host, id => host.ChangeSessionAsync(id, s => s with { HostContext = new ChatHostContext("sprk_matter", matter) }));
+        var denied = host.SeedSession(hostContext: Host("sprk_matter", Guid.NewGuid()));
+
+        var response = await host.SendAsync(Message(session));
+        var plainDenial = await host.SendAsync(Message(denied));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        Normalize(await response.Content.ReadAsStringAsync()).Should().Be(Normalize(await plainDenial.Content.ReadAsStringAsync()));
+        host.VerifyNoTurnRan();
+        (await host.ReadSessionAsync(session))!.HostContext!.EntityId.Should().Be(matter);
+    }
+
+    /// <summary>#4893: another request of the session dropped the host first: nothing is left to drop, and the turn proceeds.</summary>
+    [Fact]
+    public async Task Messages_WhenTheHostWasAlreadyDroppedWhileTheChecksRan_TheTurnProceeds()
+    {
+        await using var host = await ChatAuthHost.StartAsync();
+        var session = UnauthorizableHostSession(host, id => host.ChangeSessionAsync(id, s => s with { HostContext = null }));
+
+        (await host.SendAsync(Message(session), HttpCompletionOption.ResponseHeadersRead)).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await host.ReadSessionAsync(session))!.HostContext.Should().BeNull();
+    }
+
+    /// <summary>
+    /// #4893: a session that can no longer be found when the checks have passed is not written back.
+    /// MUTATION: saving the session read before the checks brings it back.
+    /// </summary>
+    [Fact]
+    public async Task Messages_WhenTheSessionIsGoneAfterTheChecks_Is403_AndItIsNotWrittenBack()
+    {
+        await using var host = await ChatAuthHost.StartAsync();
+        var session = UnauthorizableHostSession(host, id =>
+        {
+            host.Repo.Setup(r => r.GetSessionAsync(Tenant, id, It.IsAny<CancellationToken>())).ReturnsAsync((ChatSession?)null);
+            return host.WithServicesAsync(services => services.GetRequiredService<ITenantCache>()
+                .RemoveAsync(Tenant, ChatSessionManager.CacheResource, id, ChatSessionManager.CacheVersion));
+        });
+
+        (await host.SendAsync(Message(session))).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+
+        host.VerifyNoTurnRan();
+        (await host.ReadSessionAsync(session)).Should().BeNull();
+    }
+
     [Fact]
     public async Task Messages_AReaderOfEverythingTheSessionCarries_GetsTheSseStream()
     {
@@ -882,6 +957,26 @@ public class ChatContextAuthorizationContractTests
     // Helpers
     // =========================================================================================
 
+    /// <summary>A session with a host of an unauthorizable type; <paramref name="whileChecked"/> runs once, while its playbook is checked.</summary>
+    private static string UnauthorizableHostSession(ChatAuthHost host, Func<string, Task> whileChecked)
+    {
+        var playbook = Guid.NewGuid();
+        var session = host.SeedSession(hostContext: Host("contact", Guid.NewGuid()), playbookId: playbook);
+        var ran = false;
+        host.Playbooks.Setup(p => p.GetPlaybookAsync(playbook, It.IsAny<CancellationToken>()))
+            .Returns(async () =>
+            {
+                if (!ran)
+                {
+                    ran = true;
+                    await whileChecked(session);
+                }
+
+                return new PlaybookResponse { Id = playbook, Name = "Playbook", IsPublic = true, OwnerId = Guid.NewGuid() };
+            });
+        return session;
+    }
+
     private static object Host(string entityType, Guid entityId) => new { entityType, entityId = entityId.ToString() };
 
     private static HttpRequestMessage Create(Guid? documentId = null, object? hostContext = null, Guid? playbookId = null) =>
@@ -975,22 +1070,39 @@ public class ChatContextAuthorizationContractTests
         public Mock<IChatContextProvider> ContextProvider { get; } = new(MockBehavior.Loose);
         public Mock<ISessionPersistenceService> Persistence { get; } = new(MockBehavior.Loose);
 
+        /// <summary>
+        /// The Cosmos container behind the REAL session persistence service, for a host started with <c>sessionStore: true</c>
+        /// (the session manager then reads it, as in production; <see cref="Persistence"/> is not used).
+        /// </summary>
+        public Mock<Container> SessionStore { get; } = new();
+
         /// <summary>The app-only analysis anchor read of task 162's analysis-read rule (ids only).</summary>
         public Mock<IGenericEntityService> AnalysisRows { get; } = new(MockBehavior.Loose);
         public RecordingDispatchOrchestrator Dispatch { get; } = new();
         private InMemoryTenantCache Cache { get; } = new();
 
-        public static async Task<ChatAuthHost> StartAsync()
+        /// <param name="logs">Receives the host's log lines, for a test that states what an operator sees.</param>
+        /// <param name="sessionStore">Wires the real session persistence service over <see cref="SessionStore"/>.</param>
+        /// <param name="tenantCache">The cache in place of the in-memory one, for a test that states a Redis fault.</param>
+        /// <param name="services">Adds or replaces services of the host, for a test that needs one of the real ones.</param>
+        public static async Task<ChatAuthHost> StartAsync(
+            ILoggerProvider? logs = null, bool sessionStore = false, ITenantCache? tenantCache = null,
+            Action<ChatAuthHost, IServiceCollection>? services = null)
         {
             var host = new ChatAuthHost();
-            await host.InitializeAsync();
+            await host.InitializeAsync(logs, sessionStore, tenantCache, services);
             return host;
         }
 
-        private async Task InitializeAsync()
+        private async Task InitializeAsync(
+            ILoggerProvider? logs, bool sessionStore, ITenantCache? tenantCache, Action<ChatAuthHost, IServiceCollection>? services)
         {
             var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Testing" });
             builder.Logging.ClearProviders();
+            if (logs is not null)
+            {
+                builder.Logging.AddProvider(logs);
+            }
 
             builder.Services
                 .AddAuthentication(o =>
@@ -1024,11 +1136,27 @@ public class ChatContextAuthorizationContractTests
             builder.Services.AddSingleton(AnalysisRows.Object);
 
             // The REAL session stack over an in-memory tenant cache and a substituted repository.
-            builder.Services.AddSingleton<ITenantCache>(Cache);
+            builder.Services.AddSingleton<ITenantCache>(tenantCache ?? Cache);
             builder.Services.AddSingleton(Repo.Object);
-            builder.Services.AddSingleton(Persistence.Object);
+            if (sessionStore)
+            {
+                var cosmos = new Mock<CosmosClient>();
+                cosmos.Setup(c => c.GetContainer("test", "sessions")).Returns(SessionStore.Object);
+                var configuration = new ConfigurationBuilder()
+                    .AddInMemoryCollection(new Dictionary<string, string?> { ["CosmosPersistence:DatabaseName"] = "test" })
+                    .Build();
+                builder.Services.AddScoped<ISessionPersistenceService>(sp => new SessionPersistenceService(
+                    sp.GetRequiredService<ITenantCache>(), cosmos.Object, configuration,
+                    NullLogger<SessionPersistenceService>.Instance, Mock.Of<Sprk.Bff.Api.Services.Ai.Telemetry.IContextEventEmitter>()));
+            }
+            else
+            {
+                builder.Services.AddSingleton(Persistence.Object);
+            }
+
             builder.Services.AddScoped(sp => new ChatSessionManager(
-                sp.GetRequiredService<ITenantCache>(), Repo.Object, NullLogger<ChatSessionManager>.Instance));
+                sp.GetRequiredService<ITenantCache>(), Repo.Object, NullLogger<ChatSessionManager>.Instance,
+                persistence: sessionStore ? sp.GetRequiredService<ISessionPersistenceService>() : null));
             builder.Services.AddScoped(sp => new ChatHistoryManager(
                 sp.GetRequiredService<ChatSessionManager>(), Repo.Object, NullLogger<ChatHistoryManager>.Instance));
             builder.Services.AddScoped(sp => new PendingPlanManager(
@@ -1054,6 +1182,7 @@ public class ChatContextAuthorizationContractTests
             builder.Services.AddSingleton((ChatContextMappingService)RuntimeHelpers.GetUninitializedObject(typeof(ChatContextMappingService)));
             builder.Services.AddSingleton(new Mock<IPlaybookOrchestrationService>(MockBehavior.Strict).Object);
 
+            services?.Invoke(this, builder.Services);
             builder.WebHost.UseTestServer();
             _app = builder.Build();
             _app.UseRouting();
@@ -1130,7 +1259,7 @@ public class ChatContextAuthorizationContractTests
             Guid? playbookId = null,
             IReadOnlyList<string>? additionalDocumentIds = null,
             string? documentDriveId = null,
-            string ownerOid = CallerOid)
+            string? ownerOid = CallerOid)
         {
             var sessionId = Guid.NewGuid().ToString("N");
             ChatHostContext? host = null;
@@ -1159,6 +1288,20 @@ public class ChatContextAuthorizationContractTests
         {
             using var scope = _app!.Services.CreateScope();
             return await scope.ServiceProvider.GetRequiredService<ChatSessionManager>().GetSessionAsync(Tenant, sessionId);
+        }
+
+        /// <summary>Changes the stored session the way the server's own writers do.</summary>
+        public async Task ChangeSessionAsync(string sessionId, Func<ChatSession, ChatSession> change)
+        {
+            using var scope = _app!.Services.CreateScope();
+            var sessions = scope.ServiceProvider.GetRequiredService<ChatSessionManager>();
+            await sessions.UpdateSessionCacheAsync(change((await sessions.GetSessionAsync(Tenant, sessionId))!), CancellationToken.None);
+        }
+
+        public async Task WithServicesAsync(Func<IServiceProvider, Task> action)
+        {
+            using var scope = _app!.Services.CreateScope();
+            await action(scope.ServiceProvider);
         }
 
         public void VerifyNoSessionCreated() =>

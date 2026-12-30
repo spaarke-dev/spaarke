@@ -249,7 +249,7 @@ public partial class IpStageChangeTests
     {
         _writeFault = new InvalidOperationException(because);
 
-        Problem(await ChangeLogged(To(Filed)), StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed).ProblemDetails.Detail.Should().Be(
+        Problem(await ChangeLogged(To(Filed)), StatusCodes.Status500InternalServerError, IpErrorCodes.SaveNotConfirmed).ProblemDetails.Detail.Should().Be(
             "The change could not be confirmed. Reload the record to see whether it was saved before trying again.");
 
         _log.Messages.Should().Contain(m => m.Contains(nameof(InvalidOperationException))).And.NotContain(m => m.Contains(because));

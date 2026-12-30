@@ -2,6 +2,7 @@ using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.Options;
+using Sprk.Bff.Api.Api.Ai;
 using Sprk.Bff.Api.Models.Ai;
 using Sprk.Bff.Api.Models.Ai.Chat;
 using Sprk.Bff.Api.Services.Ai.Context;
@@ -10,6 +11,7 @@ using Sprk.Bff.Api.Services.Ai.Handlers;
 using Sprk.Bff.Api.Services.Ai.LinearConsumers;
 using Sprk.Bff.Api.Services.Ai.PlaybookRuns;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
+using Sprk.Bff.Api.Services.Ai.Sessions;
 
 namespace Sprk.Bff.Api.Services.Ai.Chat;
 
@@ -78,6 +80,12 @@ namespace Sprk.Bff.Api.Services.Ai.Chat;
 /// </remarks>
 public class SessionDispatchOrchestrator
 {
+    private const string InputsNotResolvedMessage = "The AI action could not resolve its inputs. Please check the request and try again.";
+
+    // CONTRACT strings of the error chunk: the Console chooses its text by them (useConsumerChips.tsx).
+    internal const string FilesRequiredErrorCode = "dispatch.files-required";
+    internal const string FilesWithoutTextErrorCode = "dispatch.files-without-text";
+
     private readonly ChatSessionManager _sessionManager;
     private readonly IConsumerRoutingService _consumerRouting;
     private readonly IScopeResolverService _scopeResolver;
@@ -113,6 +121,7 @@ public class SessionDispatchOrchestrator
     // constructions omit them and nothing is recorded. The row's starter is the request's signed-in caller, never a request value.
     private readonly PlaybookRunRecordStore? _runRecords;
     private readonly ICallerSystemUserResolver? _callerResolver;
+    // The request whose person a referenced draft is decided for. Without one a referenced draft is not used.
     private readonly IHttpContextAccessor? _httpContextAccessor;
 
     public SessionDispatchOrchestrator(
@@ -262,8 +271,7 @@ public class SessionDispatchOrchestrator
             .ConfigureAwait(false);
         if (session is null)
         {
-            throw new InvalidOperationException(
-                $"Chat session '{request.SessionId}' not found for tenant '{request.TenantId}'.");
+            throw SessionNotFound(request);
         }
 
         // ── ADR-039: resolve the Binding BY ID — the chip's binding_id IS the routing
@@ -296,7 +304,7 @@ public class SessionDispatchOrchestrator
         // engine internals stay behind ICodedWorkflow.ExecuteAsync), and ANY other/undefined kind →
         // the same loud 422 as before (no silent fallback, no second dispatch protocol — ADR-039).
         // The kind decision lives ONLY here; the two executor legs below join the SAME
-        // store-before-render tail (OutputRouter.RouteAsync), so there is one ledger write and one
+        // store-before-render tail (OutputRouter.RouteToStoredSessionAsync), so there is one ledger write and one
         // render boundary regardless of kind.
         if (binding.ActionKind is not (ActionKind.Prompted or ActionKind.Coded))
         {
@@ -340,6 +348,14 @@ public class SessionDispatchOrchestrator
             binding.BindingId, binding.Ucid, binding.ConsumerType, action.Id, action.Name,
             binding.Disposition, request.TenantId, request.SessionId, requestedFileIds?.Count ?? 0);
 
+        // The arguments can complete a call of this Binding that waits for them, and then they hold what that call already had.
+        if (PendingPlanManager.FindPendingGate(session.Gates, PendingPlanManager.GateKindElicitation, binding.BindingId.ToString()) is { } waiting
+            && await _pendingPlanManager.GetInvocationAsync(request.TenantId, request.SessionId, waiting.GateId, cancellationToken).ConfigureAwait(false)
+                is { DocumentRef: { } madeFrom })
+        {
+            SessionContentRestore.UseSources(_httpContextAccessor?.HttpContext, [madeFrom]);
+        }
+
         // ── Task 021 (FR-D1) — sprk_risk confirmation gate ══════════════════════════════════════
         // The resolved Binding's DECLARED risk posture (sprk_risk) feeds the ONE metadata-driven gate
         // decision (PendingPlanManager.RequiresConfirmation — ADR-041 tier × risk × origin, the
@@ -370,6 +386,10 @@ public class SessionDispatchOrchestrator
                 .ConfigureAwait(false);
             gateAlreadyConfirmed = resumed is not null
                 && string.Equals(resumed.BindingId, binding.BindingId.ToString(), StringComparison.OrdinalIgnoreCase);
+            if (resumed?.DocumentRef is { } confirmedRef)
+            {
+                SessionContentRestore.UseSources(_httpContextAccessor?.HttpContext, [confirmedRef]);
+            }
         }
 
         if (!gateAlreadyConfirmed
@@ -397,6 +417,7 @@ public class SessionDispatchOrchestrator
                         ArgsJson = request.Args is { ValueKind: not JsonValueKind.Undefined and not JsonValueKind.Null } a
                             ? a.GetRawText()
                             : "{}",
+                        DocumentRef = SessionContentRestore.UsedSourcesOf(_httpContextAccessor?.HttpContext),
                         Title = binding.Ucid ?? binding.ConsumerType,
                     },
                     cancellationToken)
@@ -414,7 +435,7 @@ public class SessionDispatchOrchestrator
         }
 
         // Both executor legs (prompted / coded) produce the output JsonElement + its grounding source
-        // refs, then join the SAME store-before-render tail (OutputRouter.RouteAsync) below — one ledger
+        // refs, then join the SAME store-before-render tail (OutputRouter.RouteToStoredSessionAsync) below — one ledger
         // write, one render boundary, regardless of ActionKind (ADR-039 / ADR-040).
         JsonElement output;
         IReadOnlyList<string> sourceRefs = Array.Empty<string>();
@@ -553,8 +574,8 @@ public class SessionDispatchOrchestrator
             };
 
             // The context fingerprint + the output entry share the turn ordinal (max prior output turn + 1),
-            // so the "context selected" leg is anchored to the turn it grounds (OutputRouter allocates the
-            // SAME ordinal for the SessionOutput below — no output is appended between).
+            // so the "context selected" leg is anchored to the turn it grounds. The ordinal of the SessionOutput below is
+            // allocated when it is stored.
             var contextTurn = (session.Outputs is { Count: > 0 } ? session.Outputs.Max(o => o.Turn) : 0) + 1;
             var conversationTail = ConversationContextProducer.BuildConversationTail(session);
 
@@ -565,6 +586,15 @@ public class SessionDispatchOrchestrator
                 // ── Structured-operand path (args-text / ledger_resolution — the compose-B2 shape). No
                 // session files are required; the no-file hard stop is relaxed. ContextBinder resolves the
                 // declared operand (and, for ledger_resolution, a prior SessionOutput by reference — ADR-040).
+                if (await IsReferencedRowHeldBackAsync(session, request.Args, cancellationToken).ConfigureAwait(false))
+                {
+                    _logger.LogInformation(
+                        "SessionDispatchOrchestrator: the referenced output is held back; binding {BindingId} action {ActionId} not run. TenantId={TenantId} SessionId={SessionId}",
+                        binding.BindingId, action.Id, request.TenantId, request.SessionId);
+                    yield return AnalysisChunk.FromError(InputsNotResolvedMessage);
+                    yield break;
+                }
+
                 BoundInputs? bound = null;
                 string? bindError = null;
                 try
@@ -602,7 +632,7 @@ public class SessionDispatchOrchestrator
                     _logger.LogError(ex,
                         "SessionDispatchOrchestrator: input resolution failed for binding {BindingId} action {ActionId}. TenantId={TenantId} SessionId={SessionId}",
                         binding.BindingId, action.Id, request.TenantId, request.SessionId);
-                    bindError = "The AI action could not resolve its inputs. Please check the request and try again.";
+                    bindError = InputsNotResolvedMessage;
                 }
 
                 if (bindError is not null)
@@ -624,22 +654,17 @@ public class SessionDispatchOrchestrator
 
                 if (fileBind.Error is not null)
                 {
-                    yield return AnalysisChunk.FromError(fileBind.Error);
+                    yield return AnalysisChunk.FromError(fileBind.Error, fileBind.ErrorCode);
                     yield break;
                 }
 
                 boundInputs = fileBind.Inputs!;
-                // The manifest readiness probe may have refreshed the session — carry the refreshed instance
-                // to the ledger write (preserves the pre-E-10 behavior where the probe's session flowed to RouteAsync).
+                // The manifest readiness probe may have refreshed the session: the run is made from the one its files were
+                // resolved in. The result belongs to the session it started from too.
+                SessionContentRestore.UseSources(_httpContextAccessor?.HttpContext, [SessionLedger.DocumentRefOf(session)]);
                 session = fileBind.Session;
                 sourceRefs = fileBind.SourceRefs;
             }
-
-            // Route the output write on top of the fingerprint-inclusive session ContextBinder returned, so the
-            // output write (read-modify-write) does not clobber the context fingerprint just written (ADR-040
-            // append-only; both writes mutate the session). Falls back to the current session when no fingerprint
-            // was written (e.g. the session vanished from the store mid-turn).
-            session = boundInputs.UpdatedSession ?? session;
 
             // ai-advanced-capabilities-nda-r1 task 011 (corrected by the task-011 quality-gate fix bundle):
             // compose the per-request tier override (if any) OVER the resolved Binding's STORED override,
@@ -747,14 +772,25 @@ public class SessionDispatchOrchestrator
         // the addressable SessionOutput ({bindingId}@t{n}) through the session store FIRST, then routes
         // by disposition; the terminal chunk below renders FROM the stored entry's payload (render
         // follows store). SourceRefs carry the grounding file ids (identifiers only, NFR-07).
-        var routed = await _outputRouter
-            .RouteAsync(
-                session,
-                binding,
-                output,
-                sourceRefs: sourceRefs,
-                cancellationToken: cancellationToken)
-            .ConfigureAwait(false);
+        // `session` is the one the run was made from: the entry belongs to what that session is about, and is added to the
+        // session as it is stored now.
+        RoutedOutput routed;
+        try
+        {
+            routed = await _outputRouter
+                .RouteToStoredSessionAsync(
+                    session,
+                    binding,
+                    output,
+                    sourceRefs: sourceRefs,
+                    cancellationToken: cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (Exception ex) when (DeletedSessionMarker.IsSessionDeleted(ex))
+        {
+            throw SessionNotFound(request, ex);
+        }
+
         run.Stored(_timeProvider.GetUtcNow());
 
         // ── FR-P2-03: a successful dispatch of this Binding resolves any pending elicitation gate
@@ -791,6 +827,29 @@ public class SessionDispatchOrchestrator
         {
             yield return AnalysisChunk.FromChips(transitionChips);
         }
+    }
+
+    /// <summary>The session is not there, at the start or when the result is saved: the endpoints answer it with 404.</summary>
+    private static InvalidOperationException SessionNotFound(SessionDispatchRequest request, Exception? inner = null) =>
+        new($"Chat session '{request.SessionId}' not found for tenant '{request.TenantId}'.", inner);
+
+    /// <summary>
+    /// Whether <paramref name="args"/> name an output of the session ledger that the person may not have now, by the same
+    /// decision as the turn's prompt and <c>GET /compose-outputs</c>. Only the named row is checked.
+    /// </summary>
+    private async Task<bool> IsReferencedRowHeldBackAsync(ChatSession session, JsonElement? args, CancellationToken cancellationToken)
+    {
+        if (args is not { ValueKind: JsonValueKind.Object } members
+            || !ContextBinder.TryReadLedgerResolutionKey(members, out var key)
+            || session.Outputs?.FirstOrDefault(output => string.Equals(output.Key, key, StringComparison.Ordinal)) is not { } row)
+        {
+            return false;
+        }
+
+        var heldBack = await SessionContentRestore
+            .HeldBackRowsAsync(_httpContextAccessor?.HttpContext, session, [row], _logger, cancellationToken)
+            .ConfigureAwait(false);
+        return heldBack.Count > 0;
     }
 
     /// <summary>
@@ -1018,6 +1077,7 @@ public class SessionDispatchOrchestrator
             {
                 Session = session,
                 Error = "No session files were available for this action. Upload a file first, or pass a valid fileId subset.",
+                ErrorCode = FilesRequiredErrorCode,
             };
         }
 
@@ -1053,6 +1113,7 @@ public class SessionDispatchOrchestrator
             {
                 Session = session,
                 Error = "Session files contained no text to analyze. The RAG index may still be catching up — try again in a few seconds.",
+                ErrorCode = FilesWithoutTextErrorCode,
             };
         }
 
@@ -1107,6 +1168,9 @@ public class SessionDispatchOrchestrator
 
         /// <summary>A user-facing error to stream as an <c>AnalysisChunk.FromError</c>; null on success.</summary>
         public string? Error { get; init; }
+
+        /// <summary>The code of <see cref="Error"/>, when the person can do something about it.</summary>
+        public string? ErrorCode { get; init; }
 
         /// <summary>Grounding file ids for the ledger <c>SourceRefs</c> (identifiers only, NFR-07).</summary>
         public IReadOnlyList<string> SourceRefs { get; init; } = Array.Empty<string>();

@@ -282,8 +282,9 @@ public sealed class MembershipOptionsDefaults : Microsoft.Extensions.Options.IPo
 
     /// <summary>
     /// The field exclusions ADR-034 marks <b>MUST</b> — the ONE place that list lives. Today it is the
-    /// standard Dataverse audit lookups (4 entries): they point to <c>systemuser</c> but record who
-    /// created/modified a row (touch-history), not who is associated with it.
+    /// standard Dataverse audit lookups (4 entries) and the billing lookups that record who published, re-dated or retired a
+    /// Procedure or a rate card (3 entries, ebilling-r1 #4482): they point to <c>systemuser</c> but record who
+    /// changed a row (touch-history), not who is associated with it.
     /// <para>
     /// <see cref="PostConfigure"/> ALWAYS unions these into
     /// <see cref="MembershipOptions.GlobalFieldExclusions"/> (an operator list adds exclusions, it never
@@ -302,6 +303,9 @@ public sealed class MembershipOptionsDefaults : Microsoft.Extensions.Options.IPo
         "modifiedby",
         "createdonbehalfby",
         "modifiedonbehalfby",
+        "sprk_publishedby",
+        "sprk_dateschangedby",
+        "sprk_retiredby",
     };
 
     /// <summary>

@@ -2,7 +2,7 @@
  * RecordMessages — the Messages section of the record detail view
  * (R3 task 051, FR-04 read thread / FR-11 post; spec "message send = thread post, no email, no attachments").
  *
- * WHAT IT DOES. Shows the record's thread oldest-to-newest (sender and time on each message) from
+ * WHAT IT DOES. Shows the record's threads, newest first (sender and time on each message) from
  * `GET /api/v1/external/{root}/{id}/messages`, and lets the caller post a plain-text message with
  * `POST` to the same route (`messages-client.ts` holds the contract). It is shown only for the entities the server
  * exposes a thread for (`MESSAGE_ROOTS`: project, matter, work assignment, invoice, service request); a document has
@@ -52,9 +52,10 @@
  * failure, or `MAX_BACKGROUND_FAILURES` failures in a row, stops the checks until a read the user asked for succeeds. The
  * indicator clears on a successful read, on a successful send and on a record change.
  *
- * THREADS (R4 task 035, FR-22). Messages that share the server's `threadId` are shown together as one conversation
- * (`groupMessagesByThread`, by that key only: never the subject, sender or time); a message with no thread stands alone. The
- * list keeps its orientation (oldest to newest), a conversation sitting where its latest message is. Every HTML body still goes
+ * THREADS (R4 task 035, FR-22; #4236). Messages that share the server's `threadId` are shown together as one conversation
+ * (`groupMessagesByThread`, by that key only: never the subject, sender or time); a message with no thread stands alone. As in
+ * the model-driven app's panel, every thread has a heading with its message count, opens and closes, and the most recently
+ * active one is first. The newest starts open, and a thread that gets a new message opens (`threadsToOpen`). Every HTML body still goes
  * through `sanitizeEmailHtml` with no options, so remote images are never loaded (`allowRemoteImages` is never passed).
  *
  * ADR-021: Fluent UI v9 semantic tokens only (no hard-coded colours) — the section inherits the host FluentProvider, so
@@ -66,6 +67,7 @@ import {
   makeStyles,
   mergeClasses,
   tokens,
+  Badge,
   Button,
   MessageBar,
   MessageBarActions,
@@ -73,8 +75,9 @@ import {
   Spinner,
   Text,
   Textarea,
+  useId,
 } from '@fluentui/react-components';
-import { SendRegular } from '@fluentui/react-icons';
+import { ChevronDownRegular, ChevronUpRegular, SendRegular } from '@fluentui/react-icons';
 import { EmptyState } from '@spaarke/ui-components/components/EmptyState';
 import { FormModal } from '@spaarke/ui-components/components/SprkModal';
 import { sanitizeEmailHtml } from '@spaarke/ui-components/utils/sanitizeEmailHtml';
@@ -93,7 +96,7 @@ import { BffAccessState, accessFailureOf, type BffAccessFailure } from '../auth/
 import { TruncatedListNotice } from '../TruncatedListNotice';
 import { useChildDialog, useOfferCreateAction, type CreateActionReporter } from '../createAction';
 import { createRightOf } from '../record/recordAccess';
-import { groupMessagesByThread, type MessageGroup } from './groupMessagesByThread';
+import { groupMessagesByThread, threadsToOpen, type MessageGroup } from './groupMessagesByThread';
 
 // ---------------------------------------------------------------------------
 // Copy
@@ -125,8 +128,8 @@ const SHOW_NEW_MESSAGES = 'Show new messages';
 
 /**
  * R4 task 034 (FR-21). The gap between two reads of the thread of any kind, and so the period of the background new-message
- * check: at most ONE request a minute for an open, visible Messages section (the same budget as the notification bell, whose
- * poll shares the BFF's 50/min `dataverse-query` limit with these reads). One named value; the notes record why 60 s.
+ * check: at most ONE request a minute for an open, visible Messages section (the notification bell's slower poll shares the
+ * BFF's 50/min `dataverse-query` limit with these reads). One named value; the notes record why 60 s.
  */
 export const NEW_MESSAGE_CHECK_INTERVAL_MS = 60_000;
 /** Background checks in a row that may fail before they stop (a sign-in or access failure stops them at once). */
@@ -241,14 +244,29 @@ const useStyles = makeStyles({
     display: 'flex',
     flexDirection: 'column',
     gap: tokens.spacingVerticalXS,
-    paddingBlock: tokens.spacingVerticalXS,
-    paddingInlineStart: tokens.spacingHorizontalS,
     borderInlineStartWidth: tokens.strokeWidthThick,
     borderInlineStartStyle: 'solid',
     borderInlineStartColor: tokens.colorBrandStroke1,
   },
-  threadCount: {
-    color: tokens.colorNeutralForeground3,
+  // The whole heading row is the open/close button, as in the shared ThreadGroup.
+  threadHeader: {
+    width: '100%',
+    minWidth: 0,
+    justifyContent: 'flex-start',
+    gap: tokens.spacingHorizontalS,
+    paddingInline: tokens.spacingHorizontalS,
+  },
+  threadHeading: {
+    flexGrow: 1,
+    minWidth: 0,
+    textAlign: 'start',
+    fontWeight: tokens.fontWeightSemibold,
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    whiteSpace: 'nowrap',
+  },
+  threadBody: {
+    paddingInlineStart: tokens.spacingHorizontalS,
   },
   threadList: {
     listStyleType: 'none',
@@ -297,7 +315,7 @@ const useStyles = makeStyles({
     flexShrink: 0,
   },
   // The live region is mounted with the thread and empty until something is announced (a region added with its text is not
-  // reliably announced); empty, it has no height, and the indicator sits UNDER the thread, so nothing the reader is looking at moves.
+  // reliably announced); empty, it has no height, and the indicator sits ABOVE the list, where the newest thread is.
   newMessagesRegion: {
     minWidth: 0,
   },
@@ -307,7 +325,7 @@ const useStyles = makeStyles({
     justifyContent: 'space-between',
     flexWrap: 'wrap',
     gap: tokens.spacingHorizontalS,
-    marginTop: tokens.spacingVerticalS,
+    marginBottom: tokens.spacingVerticalS,
     paddingBlock: tokens.spacingVerticalXS,
     paddingInline: tokens.spacingHorizontalM,
     borderRadius: tokens.borderRadiusMedium,
@@ -398,23 +416,44 @@ const MessageItem: React.FC<{ message: ExternalMessage }> = ({ message }) => {
 };
 
 /**
- * Task 035 (FR-22): two or more messages the server says share a thread, shown together as one bordered conversation with its
- * reply count, oldest first (the read's order). A message with no thread, or alone in its thread, is a plain `MessageItem`.
+ * Task 035 (FR-22; #4236): the messages the server says share a thread (one or more) under a heading that opens and closes them,
+ * oldest first (the read's order). A message with no thread is a plain `MessageItem`.
  */
-const MessageThreadGroup: React.FC<{ group: MessageGroup }> = ({ group }) => {
+const MessageThreadGroup: React.FC<{ group: MessageGroup; open: boolean; onToggle: () => void }> = ({
+  group,
+  open,
+  onToggle,
+}) => {
   const styles = useStyles();
+  const bodyId = useId('message-thread-');
   const count = group.messages.length;
   return (
     <li className={styles.threadItem} data-testid="record-message-thread" data-thread-size={count}>
-      <div role="group" aria-label={`Conversation, ${count} messages`} className={styles.thread}>
-        <Text size={200} className={styles.threadCount} data-testid="record-message-thread-count">
-          {`${count} messages in this conversation`}
-        </Text>
-        <ul className={styles.threadList}>
-          {group.messages.map((m, i) => (
-            <MessageItem key={m.sprk_communicationid || i} message={m} />
-          ))}
-        </ul>
+      <div className={styles.thread}>
+        <Button
+          appearance="subtle"
+          className={styles.threadHeader}
+          aria-expanded={open}
+          aria-controls={open ? bodyId : undefined}
+          aria-label={`${group.heading}, ${count} ${count === 1 ? 'message' : 'messages'}`}
+          title={group.heading}
+          onClick={onToggle}
+        >
+          <span className={styles.threadHeading} data-testid="record-message-thread-heading">
+            {group.heading}
+          </span>
+          <Badge appearance="tint" color="informative" size="small" data-testid="record-message-thread-count">
+            {count}
+          </Badge>
+          {open ? <ChevronUpRegular aria-hidden="true" /> : <ChevronDownRegular aria-hidden="true" />}
+        </Button>
+        {open && (
+          <ul id={bodyId} aria-label={group.heading} className={mergeClasses(styles.threadList, styles.threadBody)}>
+            {group.messages.map((m, i) => (
+              <MessageItem key={m.sprk_communicationid || i} message={m} />
+            ))}
+          </ul>
+        )}
       </div>
     </li>
   );
@@ -457,6 +496,8 @@ const MessageThread: React.FC<MessageThreadProps> = ({
   // Task 034: a background read found messages newer than the ones shown (the indicator), and a read for the user is in flight.
   const [newAvailable, setNewAvailable] = React.useState(false);
   const [refreshing, setRefreshing] = React.useState(false);
+  // #4236: the open threads, by `threadId`.
+  const [openThreads, setOpenThreads] = React.useState<ReadonlySet<string>>(new Set<string>());
 
   // Only the latest read may update the thread, and none may once this record is left (stale / out-of-order reads).
   const readSeq = React.useRef(0);
@@ -498,7 +539,9 @@ const MessageThread: React.FC<MessageThreadProps> = ({
         const result = await listMessages(root, recordId);
         if (seq !== readSeq.current) return;
         const messages = result.value ?? [];
+        const toOpen = threadsToOpen(messages, shownRef.current);
         shownRef.current = messages;
+        setOpenThreads(prev => new Set([...prev, ...toOpen]));
         setThread({
           status: 'ready',
           messages,
@@ -551,6 +594,7 @@ const MessageThread: React.FC<MessageThreadProps> = ({
     setNewAvailable(false);
     setRefreshing(false);
     shownRef.current = [];
+    setOpenThreads(new Set<string>());
     backgroundFailures.current = 0;
     void read('initial');
     return dropPendingReads;
@@ -690,6 +734,13 @@ const MessageThread: React.FC<MessageThreadProps> = ({
     [thread]
   );
 
+  const toggleThread = (threadId: string): void =>
+    setOpenThreads(prev => {
+      const next = new Set(prev);
+      if (!next.delete(threadId)) next.add(threadId);
+      return next;
+    });
+
   const showCompose = thread.status !== 'access' && thread.status !== 'unavailable';
   const overBy = text.length - MAX_MESSAGE_BODY_LENGTH;
 
@@ -802,26 +853,7 @@ const MessageThread: React.FC<MessageThreadProps> = ({
         <>
           <TruncatedListNotice truncated={thread.truncated} shown={thread.messages.length} noun="messages" />
           <div>
-            {thread.messages.length === 0 && !thread.truncated ? (
-              <div data-testid="record-messages-empty">
-                <EmptyState
-                  size="compact"
-                  heading={EMPTY_HEADING}
-                  description={composeInDialog ? (offered ? EMPTY_HINT_DIALOG : undefined) : EMPTY_HINT}
-                />
-              </div>
-            ) : (
-              <ul className={styles.list} aria-label="Message thread" data-testid="record-messages-list">
-                {groups.map((g, i) =>
-                  g.messages.length > 1 ? (
-                    <MessageThreadGroup key={g.threadId ?? i} group={g} />
-                  ) : (
-                    <MessageItem key={g.messages[0].sprk_communicationid || i} message={g.messages[0]} />
-                  )
-                )}
-              </ul>
-            )}
-            {/* Task 034: under the thread, in a polite live region that is mounted with it (so the text is announced when it
+            {/* Task 034: above the list (newest first), in a polite live region that is mounted with it (so the text is announced when it
                 appears). It never replaces the list; "Show new messages" runs the same refresh. Focus moves to the region first, so
                 the button going away does not drop focus to the page. */}
             <div
@@ -850,6 +882,30 @@ const MessageThread: React.FC<MessageThreadProps> = ({
                 </div>
               )}
             </div>
+            {thread.messages.length === 0 && !thread.truncated ? (
+              <div data-testid="record-messages-empty">
+                <EmptyState
+                  size="compact"
+                  heading={EMPTY_HEADING}
+                  description={composeInDialog ? (offered ? EMPTY_HINT_DIALOG : undefined) : EMPTY_HINT}
+                />
+              </div>
+            ) : (
+              <ul className={styles.list} aria-label="Message thread" data-testid="record-messages-list">
+                {groups.map((g, i) =>
+                  g.threadId !== null ? (
+                    <MessageThreadGroup
+                      key={g.threadId}
+                      group={g}
+                      open={openThreads.has(g.threadId)}
+                      onToggle={() => toggleThread(g.threadId as string)}
+                    />
+                  ) : (
+                    <MessageItem key={g.messages[0].sprk_communicationid || i} message={g.messages[0]} />
+                  )
+                )}
+              </ul>
+            )}
           </div>
         </>
       )}

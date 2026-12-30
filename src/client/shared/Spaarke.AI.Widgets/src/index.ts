@@ -315,6 +315,11 @@ export {
 export type { WorklistLookupDataSource } from './widgets/workspace/worklistLookup';
 
 // ---------------------------------------------------------------------------
+// Docketing (rules-engine task 609): what the host needs for its `rules-notice` handler.
+// ---------------------------------------------------------------------------
+export { announceNoticesArrived } from './widgets/workspace/noticesChanged';
+
+// ---------------------------------------------------------------------------
 // Ontology admin gate (ontology task 104, D-22): the host starts it after sign-in; it registers the
 // 'ontology-admin' tab only when the BFF capability probe says the caller can author policies.
 // registerOntologyAdminWidget is deliberately NOT exported: the gate is its only caller.
@@ -574,7 +579,7 @@ export type {
 
 // AiSessionProvider — replaces the deleted R1 standalone provider; routes SSE events to PaneEventBus
 export { AiSessionProvider } from './providers/AiSessionProvider';
-export type { AiSessionContextValue, AiSessionProviderProps, AiContextMapping } from './providers/AiSessionProvider';
+export type { AiSessionContextValue, AiSessionProviderProps } from './providers/AiSessionProvider';
 export { AI_SESSION_CHAT_SESSION_KEY, AI_SESSION_PLAYBOOK_KEY } from './providers/AiSessionProvider';
 
 // useAiSession — consumer hook for AiSessionContext (replaces the deleted R1 standalone hook)

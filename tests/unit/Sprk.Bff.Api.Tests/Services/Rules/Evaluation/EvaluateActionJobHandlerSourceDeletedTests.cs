@@ -117,6 +117,23 @@ public sealed class EvaluateActionJobHandlerSourceDeletedTests
         rig.Rows.Runs.Should().BeEmpty();
     }
 
+    [Fact(DisplayName = "405an must-fire: such an Action that was filed under its own right since is evaluated for that right as before, and left as it is")]
+    public async Task ASourceDeletedAction_FiledUnderItsOwnRight_IsEvaluated()
+    {
+        var rig = await EvaluationRig.CreateAsync();
+        var action = CompletionAction(rig);
+        action[EngineEventRegardingLock.RightColumn] = new EntityReference(EngineEventColumns.EngineRightTable, Right);
+        var before = action.Attributes.ToDictionary(a => a.Key, a => a.Value);
+
+        var outcome = await DeliverAsync(rig);
+
+        outcome.Status.Should().Be(JobStatus.Completed, outcome.ErrorMessage);
+        var state = rig.StoredState(RunId);
+        state.RightId.Should().Be(Right);
+        state.Plan.Should().NotBeNull();
+        rig.Rows.Rows[EvaluationRig.ActionId].Attributes.ToDictionary(a => a.Key, a => a.Value).Should().BeEquivalentTo(before);
+    }
+
     // ── Refused, with one review item ──
 
     private static readonly Dictionary<string, (Action<EvaluationRig, Entity> Change, string Reason)> Refusals = new()
@@ -125,6 +142,7 @@ public sealed class EvaluateActionJobHandlerSourceDeletedTests
         ["the base date changed as well"] = ((_, row) => row[EngineEventColumns.BaseDate] = new DateTime(2026, 12, 9), SourceDeletedAction.NoMatch),
         ["the rule version changed as well"] = ((_, row) => row[EngineEventColumns.RuleVersion] = "4", SourceDeletedAction.NoMatch),
         ["the engine right changed as well"] = ((_, row) => row[EngineEventColumns.EngineRight] = new EntityReference("sprk_ipright", OtherRight), SourceDeletedAction.NoMatch),
+        ["it was filed under another right"] = ((_, row) => row[EngineEventRegardingLock.RightColumn] = new EntityReference("sprk_ipright", OtherRight), SourceDeletedAction.NoMatch),
         ["the seal is gone as well"] = ((_, row) => row[EngineEventColumns.EngineSeal] = null, SourceDeletedAction.NoMatch),
         ["the entry names another Action"] = ((_, row) => row[EngineEventColumns.FieldProvenance] = Text($"\"sprk_sourceaction\":{Entry(AnotherAction)}"), SourceDeletedAction.NoMatch),
         ["there is no text"] = ((_, row) => row[EngineEventColumns.FieldProvenance] = null, SourceDeletedAction.NoId),

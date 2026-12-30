@@ -1,4 +1,3 @@
-using System.Globalization;
 using Microsoft.Xrm.Sdk;
 using Spaarke.Rules.Evaluation.Cycles;
 using Spaarke.Rules.Plans;
@@ -9,7 +8,8 @@ namespace Sprk.Bff.Api.Services.Rules.Execution;
 /// spaarke-rules-engine-r1 task 405b: which engine Task is a renewal period's due or grace Task, and for which period. The one reading of the member
 /// keys <c>CycleScheduleEvaluator</c> plans, <c>period:{n}/due</c> and <c>period:{n}/grace</c>; <c>period:{n}/instruction</c> is not one (it asks
 /// for a decision, never says a period was paid). Part 2 also reads the period's own key, <c>period:{n}</c> (its claim row), and any of its three
-/// Tasks, for the completion intake.
+/// Tasks, for the completion intake. Task 405ah: the text itself is read by <see cref="CycleMemberKeys.Read"/>, so a period with a mark
+/// (<c>period:{n}~{mark}/due</c>) is read as the same period without one, and a key with a mark that is not one is no period's.
 /// </summary>
 /// <remarks>
 /// <para><b>Trust.</b> A member key is only as good as what binds it. A caller that acts on the period (the close, IP's Task confirmation) asks
@@ -21,19 +21,17 @@ namespace Sprk.Bff.Api.Services.Rules.Execution;
 /// </remarks>
 internal static class RenewalTaskMember
 {
-    private const string Prefix = "period:";
-
-    /// <summary>The <c>LIKE</c> pattern that covers every member key of every period (a query's filter; the exact reading is this class's).</summary>
-    internal const string AnyPeriodPattern = Prefix + "%";
+    /// <summary>The <c>LIKE</c> pattern that covers every member key of every period, with a mark or without (a query's filter; the exact reading is this class's).</summary>
+    internal const string AnyPeriodPattern = CycleMemberKeys.PeriodPrefix + "%";
 
     /// <summary>
     /// The period of a due or grace member key, or null for any other key. Exact: digits only, no sign, space or leading zero, period 1 or later,
     /// so one period has one spelling.
     /// </summary>
-    internal static int? DueOrGracePeriodOf(string? memberKey) => Read(memberKey) is { Part: "due" or "grace" } key ? key.Period : null;
+    internal static int? DueOrGracePeriodOf(string? memberKey) => Read(memberKey) is { Part: CycleMemberKeys.DuePart or CycleMemberKeys.GracePart } key ? key.Period : null;
 
     /// <summary>The period of any of a period's Tasks (instruction, due, grace), or null for any other key, read as exactly as <see cref="DueOrGracePeriodOf"/>.</summary>
-    internal static int? TaskPeriodOf(string? memberKey) => Read(memberKey) is { Part: "instruction" or "due" or "grace" } key ? key.Period : null;
+    internal static int? TaskPeriodOf(string? memberKey) => Read(memberKey) is { Part: CycleMemberKeys.InstructionPart or CycleMemberKeys.DuePart or CycleMemberKeys.GracePart } key ? key.Period : null;
 
     /// <summary>
     /// Task 405n (slice 2b): the period of a Task's member key, whatever part of the period it names (<c>period:{n}</c> alone included), or null for a key of
@@ -64,16 +62,22 @@ internal static class RenewalTaskMember
     internal static int? GuardedTaskPeriodOf(string? memberKey) =>
         TaskPeriodOf(memberKey) ?? (CycleMemberKeys.IsDoNotPayRecord(memberKey) ? Read(memberKey)?.Period : null);
 
-    private static (int Period, string? Part)? Read(string? memberKey)
-    {
-        if (memberKey is null || !memberKey.StartsWith(Prefix, StringComparison.Ordinal))
-            return null;
-        var slash = memberKey.IndexOf('/', StringComparison.Ordinal);
-        var digits = slash < 0 ? memberKey[Prefix.Length..] : memberKey[Prefix.Length..slash];
-        return digits.Length > 0 && digits[0] != '0' && int.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out var period)
-            ? (period, slash < 0 ? null : memberKey[(slash + 1)..])
-            : null;
-    }
+    /// <summary>
+    /// Task 405ah (D6): whether both keys name one part of one period, whatever mark each has. The same key is not asked about here: a caller compares it first.
+    /// </summary>
+    internal static bool IsSamePart(string? memberKey, string? other) =>
+        Read(memberKey) is { } a && Read(other) is { } b && a.Period == b.Period && string.Equals(a.Part, b.Part, StringComparison.Ordinal);
+
+    /// <summary>
+    /// Task 405ah (D9): the keys under which a Task of <paramref name="memberKey"/>'s part and period may be stored, as far as the key itself says: its own, and for a period
+    /// with a mark the one without.
+    /// </summary>
+    internal static IReadOnlyList<string> BothForms(string memberKey) =>
+        Read(memberKey) is { Mark: not null } key ? [memberKey, CycleMemberKeys.Of(key.Period, key.Part)] : [memberKey];
+
+    /// <summary>The key, read; null as well for a period below 1 and for a number with a leading zero: one period has one spelling.</summary>
+    private static CycleMemberKey? Read(string? memberKey) =>
+        CycleMemberKeys.Read(memberKey) is { Period: >= 1 } key && memberKey![CycleMemberKeys.PeriodPrefix.Length] != '0' ? key : null;
 
     /// <summary>Whether <paramref name="row"/> (read with <see cref="StampColumns"/>) carries the engine's stamps and a due or grace member key.</summary>
     internal static bool IsDueOrGraceTask(Entity row) =>

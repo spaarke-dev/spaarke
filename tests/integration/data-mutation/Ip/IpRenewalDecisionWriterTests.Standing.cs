@@ -147,7 +147,7 @@ public sealed partial class IpRenewalDecisionWriterTests
     {
         _rights[Right][IpRenewalDecisionWriter.ParentColumn] = new EntityReference("sprk_ipright", Parent);
         _rights[Parent] = new Entity(IpRenewalPeriodWriter.RightTable, Parent) { ["statecode"] = new OptionSetValue(0) };
-        Instruct(_rights[Parent], PayAuto, fromPeriod: 3);
+        Instruct(_rights[Parent], PayAuto, fromPeriod: 1);
         Instruct(FamilyRow(), DoNotRenew);
 
         (await Standing()).Outcome.Should().Be(IpRenewalWriteOutcome.Written);
@@ -230,7 +230,8 @@ public sealed partial class IpRenewalDecisionWriterTests
 
         var repeat = await Standing();
         repeat.Should().Be(new IpRenewalWriteResult(
-            IpRenewalWriteOutcome.AlreadyWritten, Renewal, IpRenewalDecisionRules.AlreadyWrittenCode, IpRenewalPeriodStanding.StandingAbandoned));
+            IpRenewalWriteOutcome.AlreadyWritten, Renewal, IpRenewalDecisionRules.AlreadyWrittenCode, IpRenewalPeriodStanding.StandingAbandoned,
+            DecidedOnOfTheRecordIn(_records)));
         _standingRecords.Requests.Should().HaveCount(2, "the repeat judges the row first and writes no record");
         _standingRecords.Creates.Should().Be(1);
         _transactions.Should().HaveCount(2, "the crashed attempt and the resume; the repeat writes nothing");
@@ -435,10 +436,14 @@ public sealed partial class IpRenewalDecisionWriterTests
             Requests.Add(request);
             if (FaultBeforeCreate)
                 throw new DecisionRecordRefusedException(DecisionRecordRefusalReason.CreateFailed, "fault");
-            var id = IpRenewalDecisionKey.StandingRecordIdOf(request.RenewalId, request.PriorDecision, request.PriorDecidedOn, request.StandingDecision);
+            var id = request.StandingDecision is { } decision
+                ? IpRenewalDecisionKey.StandingRecordIdOf(request.RenewalId, request.PriorDecision, request.PriorDecidedOn, decision)
+                : IpRenewalDecisionKey.WithdrawalRecordIdOf(request.RenewalId, request.PriorDecision, request.PriorDecidedOn);
             if (!records.ContainsKey(id))
             {
-                var record = RecordFor(id, request.RightId, request.StandingDecision, writer);
+                var record = request.StandingDecision is { } decided
+                    ? RecordFor(id, request.RightId, decided, writer)
+                    : WithdrawalRecordFor(id, request.RightId, writer);
                 record["sprk_decidedon"] = StoredAsDataverse(request.DecidedOn.UtcDateTime);
                 record["sprk_factsnapshot"] = FactsSnapshot(request.RenewalId, request.PriorDecision, request.PriorDecidedOn);
                 records[id] = record;
@@ -449,6 +454,13 @@ public sealed partial class IpRenewalDecisionWriterTests
             if (FaultAfterCreate)
                 throw new TimeoutException("the create landed, the answer did not");
             return Task.CompletedTask;
+        }
+
+        public static Entity WithdrawalRecordFor(Guid id, Guid right, Guid writer)
+        {
+            var record = RecordFor(id, right, IpRenewalDecisionKey.DoNotRenew, writer);
+            record["sprk_actioncode"] = IpRenewalDecisionKey.WithdrawalActionCode();
+            return record;
         }
 
         public static Entity RecordFor(Guid id, Guid right, string decision, Guid writer) => new(IpRenewalDecisionWriter.RecordTable, id)

@@ -125,6 +125,8 @@ public sealed class HeldChangeAcceptRenewalTests
     [InlineData("release", false)]
     [InlineData("paid", true)]
     [InlineData("paid", false)]
+    [InlineData("not paid", true)]
+    [InlineData("not paid", false)]
     public async Task Changed_IsOutOfDate_OrNoted(string change, bool switchedOn)
     {
         var (world, held) = await HeldAsync(switchedOn);
@@ -133,7 +135,7 @@ public sealed class HeldChangeAcceptRenewalTests
         else if (change == "release")
             world.InForce = W.Release1;
         else
-            world.AddPeriod(4, outcome: 100000001);
+            world.AddPeriod(4, outcome: change == "paid" ? 100000001 : 100000006);
 
         var result = await AcceptAsync(world, held);
 
@@ -147,7 +149,7 @@ public sealed class HeldChangeAcceptRenewalTests
     public static TheoryData<string, bool> Sets()
     {
         var data = new TheoryData<string, bool>();
-        foreach (var set in new[] { "no set (a rollback's run)", "another date", "another Task", "another field", "another Action", "nothing recorded", "an earlier planner's", "a later planner's" })
+        foreach (var set in new[] { "no set (a rollback's run)", "another date", "another Task", "another field", "another Action", "nothing recorded", "an earlier planner's", "a later planner's", "planner 5's", "planner 6's" })
         {
             data.Add(set, true);
             data.Add(set, false);
@@ -164,9 +166,9 @@ public sealed class HeldChangeAcceptRenewalTests
         {
             "no set (a rollback's run)" => null,
             "nothing recorded" => set with { Origin = null, Renewals = [] },
-            "an earlier planner's" or "a later planner's" => set with
+            "an earlier planner's" or "a later planner's" or "planner 5's" or "planner 6's" => set with
             {
-                Renewals = set.Renewals.Select(r => r with { Inputs = r.Inputs! with { PlannerNumber = r.Inputs.PlannerNumber + (kind == "a later planner's" ? 1 : -1) } }).ToList(),
+                Renewals = set.Renewals.Select(r => r with { Inputs = r.Inputs! with { PlannerNumber = kind switch { "planner 5's" => 5, "planner 6's" => 6, _ => r.Inputs.PlannerNumber + (kind == "a later planner's" ? 1 : -1) } } }).ToList(),
             },
             _ => set with
             {

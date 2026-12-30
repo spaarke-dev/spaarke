@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using System.Security.Cryptography;
 using System.Text;
 using FluentAssertions;
 using Sprk.Onboarding.Job.Staging;
@@ -26,6 +27,12 @@ public abstract class StagingStoreContractTests
 
     /// <summary>Everything the store under test logged (may stay empty for a store that logs nothing).</summary>
     protected abstract TestLogs Logs { get; }
+
+    /// <summary>The bytes the store under test holds under a whole name, or null.</summary>
+    protected abstract Task<byte[]?> StoredAsync(string name);
+
+    /// <summary>Stores bytes under a whole name, past the store under test.</summary>
+    protected abstract Task PlantAsync(string name, byte[] content);
 
     // ---- rows ----
 
@@ -170,14 +177,14 @@ public abstract class StagingStoreContractTests
         await Store.WriteRowsAsync(BatchA, StagingArea.Raw, "sprk_matter", 1, Rows(0, 3));
         await Store.WriteRowsAsync(BatchA, StagingArea.Mapped, "sprk_matter", 1, Rows(0, 3));
         await Store.AppendLedgerEntryAsync(BatchA, "sprk_matter", "chunk-1", Json("{\"done\":true}"));
-        await Store.PutReportAsync(BatchA, StagingReportName.Validation, Json("{\"ok\":true}"));
+        await Store.PutReportAsync(BatchA, StagingReportName.Load, Json("{\"ok\":true}"));
 
         (await ToListAsync(Store.ReadRowsAsync(BatchB, StagingArea.Raw, "sprk_matter"))).Should().BeEmpty();
         (await ToListAsync(Store.ReadRowsAsync(BatchB, StagingArea.Mapped, "sprk_matter"))).Should().BeEmpty();
         (await Store.ListTablesAsync(BatchB, StagingArea.Raw)).Should().BeEmpty();
         (await Store.ListTablesAsync(BatchB, StagingArea.Mapped)).Should().BeEmpty();
         (await ToListAsync(Store.ReadLedgerAsync(BatchB, "sprk_matter"))).Should().BeEmpty();
-        (await Store.GetReportAsync(BatchB, StagingReportName.Validation)).Should().BeNull();
+        (await Store.GetReportAsync(BatchB, StagingReportName.Load)).Should().BeNull();
         (await ToListAsync(Store.ReadRowsAsync(BatchA, StagingArea.Raw, "sprk_matter"))).Should().HaveCount(3);
     }
 
@@ -218,30 +225,32 @@ public abstract class StagingStoreContractTests
     [SkippableFact]
     public async Task Report_PutThenGet_ReturnsTheSameBytes_AndAbsentIsNull()
     {
-        (await Store.GetReportAsync(BatchA, StagingReportName.Validation)).Should().BeNull();
-
-        await Store.PutReportAsync(BatchA, StagingReportName.Validation, Json("{\"rows\":10}"));
-
-        (await Store.GetReportAsync(BatchA, StagingReportName.Validation))!.ToString().Should().Be("{\"rows\":10}");
         (await Store.GetReportAsync(BatchA, StagingReportName.Load)).Should().BeNull();
+
+        await Store.PutReportAsync(BatchA, StagingReportName.Load, Json("{\"rows\":10}"));
+
+        (await Store.GetReportAsync(BatchA, StagingReportName.Load))!.ToString().Should().Be("{\"rows\":10}");
+        (await Store.GetReportAsync(BatchA, StagingReportName.Reconciliation)).Should().BeNull();
     }
 
     [SkippableFact]
     public async Task Report_IsCreateOnly_SameContentIsANoOp_DifferentContentFails_AndTheFirstStays()
     {
-        await Store.PutReportAsync(BatchA, StagingReportName.Validation, Json("{\"v\":1}"));
+        await Store.PutReportAsync(BatchA, StagingReportName.Load, Json("{\"v\":1}"));
 
-        await Store.PutReportAsync(BatchA, StagingReportName.Validation, Json("{\"v\":1}"));
-        var act = () => Store.PutReportAsync(BatchA, StagingReportName.Validation, Json("{\"v\":2}"));
+        await Store.PutReportAsync(BatchA, StagingReportName.Load, Json("{\"v\":1}"));
+        var act = () => Store.PutReportAsync(BatchA, StagingReportName.Load, Json("{\"v\":2}"));
 
         (await act.Should().ThrowAsync<StagingException>()).Which.Code.Should().Be(StagingErrorCodes.ReportExists);
-        (await Store.GetReportAsync(BatchA, StagingReportName.Validation))!.ToString().Should().Be("{\"v\":1}");
+        (await Store.GetReportAsync(BatchA, StagingReportName.Load))!.ToString().Should().Be("{\"v\":1}");
     }
 
     [SkippableTheory]
     [InlineData(StagingReportName.ExtractSummary)]
     [InlineData(StagingReportName.Profile)]
-    public async Task Report_OfTheRawRows_IsReplaced_WithOverwriteOnly(StagingReportName name)
+    [InlineData(StagingReportName.MappingSummary)]
+    [InlineData(StagingReportName.ValidationLatest)]
+    public async Task Report_OfTheLastRunsRows_IsReplaced_WithOverwriteOnly(StagingReportName name)
     {
         await Store.PutReportAsync(BatchA, name, Json("{\"v\":1}"), overwrite: true);
         await Store.PutReportAsync(BatchA, name, Json("{\"v\":2}"), overwrite: true);
@@ -254,7 +263,9 @@ public abstract class StagingStoreContractTests
     }
 
     public static IEnumerable<object[]> LastingReports() =>
-        Enum.GetValues<StagingReportName>().Except([StagingReportName.ExtractSummary, StagingReportName.Profile]).Select(name => new object[] { name });
+        Enum.GetValues<StagingReportName>()
+            .Except([StagingReportName.ExtractSummary, StagingReportName.Profile, StagingReportName.MappingSummary, StagingReportName.ValidationLatest])
+            .Select(name => new object[] { name });
 
     [SkippableTheory]
     [MemberData(nameof(LastingReports))]
@@ -269,6 +280,122 @@ public abstract class StagingStoreContractTests
 
         await second.Should().ThrowAsync<ArgumentException>();
         (await Store.GetReportAsync(BatchA, name))!.ToString().Should().Be("{\"v\":1}");
+    }
+
+    // ---- a report and a text file under the hash of their bytes ----
+
+    private static string HashOf(byte[] content) => Convert.ToHexStringLower(SHA256.HashData(content));
+
+    private Task<StagedTextFile> PutTextAsync(byte[] content) =>
+        Store.PutTextFileAsync(BatchA, async (stream, ct) =>
+        {
+            foreach (var chunk in content.Chunk(70_000))
+            {
+                await stream.WriteAsync(chunk, ct);
+            }
+        });
+
+    [SkippableFact]
+    public async Task ValidationReport_StandsUnderTheHashOfItsBytes_AndAnotherOneReplacesNothing()
+    {
+        var first = Json("{\"v\":1}");
+        var second = Json("{\"v\":2}");
+
+        var firstHash = await Store.PutValidationReportAsync(BatchA, first);
+        var secondHash = await Store.PutValidationReportAsync(BatchA, second);
+
+        (firstHash, secondHash).Should().Be((HashOf(first.ToArray()), HashOf(second.ToArray())));
+        (await StoredAsync($"{BatchA:D}/reports/validation-{firstHash}.json")).Should().Equal(first.ToArray());
+        (await StoredAsync($"{BatchA:D}/reports/validation-{secondHash}.json")).Should().Equal(second.ToArray());
+        (await StoredAsync($"{BatchB:D}/reports/validation-{firstHash}.json")).Should().BeNull();
+    }
+
+    [SkippableFact]
+    public async Task PairsFile_StandsUnderTheHashOfItsBytes_AndOtherBytesUnderItsNameFail()
+    {
+        var pairs = Json("{\"pairs\":[]}");
+
+        var hash = await Store.PutPairsFileAsync(BatchA, pairs);
+
+        hash.Should().Be(HashOf(pairs.ToArray()));
+        (await Store.PutPairsFileAsync(BatchA, pairs)).Should().Be(hash, "the same bytes again are a no-op");
+        (await StoredAsync(StagingPaths.PairsFile(BatchA, hash))).Should().Equal(pairs.ToArray());
+        var other = Json("{\"pairs\":[1]}");
+        await PlantAsync(StagingPaths.PairsFile(BatchA, HashOf(other.ToArray())), [1, 2, 3]);
+        (await FluentActions.Awaiting(() => Store.PutPairsFileAsync(BatchA, other)).Should().ThrowAsync<StagingException>())
+            .Which.Code.Should().Be(StagingErrorCodes.ReportExists);
+    }
+
+    [SkippableFact]
+    public async Task ValidationReport_TheSameBytesAgain_AreANoOp()
+    {
+        var first = await Store.PutValidationReportAsync(BatchA, Json("{\"v\":1}"));
+
+        (await Store.PutValidationReportAsync(BatchA, Json("{\"v\":1}"))).Should().Be(first);
+    }
+
+    [SkippableFact]
+    public async Task ValidationReport_WhereOtherBytesHaveItsName_Fails_AndTheyStay()
+    {
+        var report = Json("{\"v\":1}");
+        var name = StagingPaths.ValidationReport(BatchA, HashOf(report.ToArray()));
+        await PlantAsync(name, [1, 2, 3]);
+
+        var act = () => Store.PutValidationReportAsync(BatchA, report);
+
+        (await act.Should().ThrowAsync<StagingException>()).Which.Code.Should().Be(StagingErrorCodes.ReportExists);
+        (await StoredAsync(name)).Should().Equal(1, 2, 3);
+    }
+
+    [SkippableTheory]
+    [InlineData(0)]
+    [InlineData(3_000_000)]
+    public async Task TextFile_StandsUnderTheHashOfItsBytes_AndTheSameAgainIsANoOp(int length)
+    {
+        var content = new byte[length];
+        new Random(4).NextBytes(content);
+
+        var file = await PutTextAsync(content);
+        var again = await PutTextAsync(content);
+
+        file.Should().Be(new StagedTextFile($"rows-{HashOf(content)}.csv", HashOf(content)));
+        again.Should().Be(file);
+        (await StoredAsync($"{BatchA:D}/reports/{file.Name}")).Should().Equal(content);
+    }
+
+    [SkippableFact]
+    public async Task TextFile_AnotherOne_ReplacesNothing()
+    {
+        var first = await PutTextAsync([1]);
+        var second = await PutTextAsync([2]);
+
+        (await StoredAsync(StagingPaths.RowsFile(BatchA, first.Sha256))).Should().Equal(1);
+        (await StoredAsync(StagingPaths.RowsFile(BatchA, second.Sha256))).Should().Equal(2);
+    }
+
+    [SkippableFact]
+    public async Task TextFile_WhereOtherBytesHaveItsName_Fails_AndTheyStay()
+    {
+        var name = StagingPaths.RowsFile(BatchA, HashOf([1]));
+        await PlantAsync(name, [9]);
+
+        var act = () => PutTextAsync([1]);
+
+        (await act.Should().ThrowAsync<StagingException>()).Which.Code.Should().Be(StagingErrorCodes.ReportExists);
+        (await StoredAsync(name)).Should().Equal(9);
+    }
+
+    [SkippableFact]
+    public async Task TextFile_AWriterThatFailsMidway_LeavesNothing()
+    {
+        var act = () => Store.PutTextFileAsync(BatchA, async (stream, ct) =>
+        {
+            await stream.WriteAsync(new byte[] { 1 }, ct);
+            throw new InvalidOperationException("the writer failed");
+        });
+
+        await act.Should().ThrowAsync<InvalidOperationException>();
+        (await StoredAsync(StagingPaths.RowsFile(BatchA, HashOf([1])))).Should().BeNull();
     }
 
     // ---- removal of a raw table ----
@@ -383,11 +510,13 @@ public abstract class StagingStoreContractTests
         var tables = () => Store.ListTablesAsync(Guid.Empty, StagingArea.Raw);
         var put = () => Store.PutReportAsync(Guid.Empty, StagingReportName.Load, Json("{}"));
         var get = () => Store.GetReportAsync(Guid.Empty, StagingReportName.Load);
+        var validation = () => Store.PutValidationReportAsync(Guid.Empty, Json("{}"));
+        var textFile = () => Store.PutTextFileAsync(Guid.Empty, (_, _) => Task.CompletedTask);
         var remove = () => Store.RemoveRawTableAsync(Guid.Empty, RunTable);
         var append = () => Store.AppendLedgerEntryAsync(Guid.Empty, "t", "c", Json("{}"));
         var ledger = () => ToListAsync(Store.ReadLedgerAsync(Guid.Empty, "t"));
 
-        foreach (var call in new Func<Task>[] { rows, read, tables, put, get, remove, append, ledger })
+        foreach (var call in new Func<Task>[] { rows, read, tables, put, get, validation, textFile, remove, append, ledger })
         {
             await call.Should().ThrowAsync<ArgumentException>();
         }
@@ -420,16 +549,22 @@ public abstract class StagingStoreContractTests
         await Store.WriteRowsAsync(BatchA, StagingArea.Raw, "t", 1, Rows(row));
         await ToListAsync(Store.ReadRowsAsync(BatchA, StagingArea.Raw, "t"));
         await Store.ListTablesAsync(BatchA, StagingArea.Raw);
-        await Store.PutReportAsync(BatchA, StagingReportName.Validation, Json($"{{\"note\":\"{SentinelReport}\"}}"));
+        await Store.PutReportAsync(BatchA, StagingReportName.Load, Json($"{{\"note\":\"{SentinelReport}\"}}"));
         await Store.AppendLedgerEntryAsync(BatchA, "t", "chunk-1", Json($"{{\"note\":\"{SentinelValue}\"}}"));
         await Store.AppendLedgerEntryAsync(BatchA, "t", "chunk-1", Json($"{{\"note\":\"{SentinelValue}\"}}"));
         await ToListAsync(Store.ReadLedgerAsync(BatchA, "t"));
-        await Store.GetReportAsync(BatchA, StagingReportName.Validation);
+        await Store.GetReportAsync(BatchA, StagingReportName.Load);
+        await Store.PutValidationReportAsync(BatchA, Json($"{{\"note\":\"{SentinelReport}\"}}"));
+        await PutTextAsync(Encoding.UTF8.GetBytes(SentinelValue));
 
         // The refusals' exception messages too: they are logged by callers.
         messages.Add((await Record(() => Store.WriteRowsAsync(BatchA, StagingArea.Raw, "t", 1, Rows(row)))).Message);
         messages.Add((await Record(() => Store.AppendLedgerEntryAsync(BatchA, "t", "chunk-1", Json($"{{\"note\":\"{SentinelValue}-other\"}}")))).Message);
-        messages.Add((await Record(() => Store.PutReportAsync(BatchA, StagingReportName.Validation, Json($"{{\"note\":\"{SentinelReport}-other\"}}")))).Message);
+        messages.Add((await Record(() => Store.PutReportAsync(BatchA, StagingReportName.Load, Json($"{{\"note\":\"{SentinelReport}-other\"}}")))).Message);
+        await PlantAsync(StagingPaths.ValidationReport(BatchA, HashOf(Encoding.UTF8.GetBytes($"\"{SentinelReport}\""))), [1]);
+        await PlantAsync(StagingPaths.RowsFile(BatchA, HashOf(Encoding.UTF8.GetBytes(SentinelReport))), [1]);
+        messages.Add((await Record(() => Store.PutValidationReportAsync(BatchA, Json($"\"{SentinelReport}\"")))).Message);
+        messages.Add((await Record(() => PutTextAsync(Encoding.UTF8.GetBytes(SentinelReport)))).Message);
         messages.Add((await Record(() => Store.WriteRowsAsync(BatchA, StagingArea.Raw, "t", 2, Rows(new Dictionary<string, object?> { [SentinelColumn] = Guid.NewGuid() })))).Message);
 
         var everything = Logs.Lines.Concat(messages).ToList();

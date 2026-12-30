@@ -731,6 +731,7 @@ jobs:
             src/dataverse/solutions/SpaarkeMaster/WebResources
             src/dataverse/solutions/SpaarkeMaster/Other
             src/client/webresources/js
+            src/server/api/Sprk.Bff.Api/Models
             src/server/api/Sprk.Bff.Api/Services/RecordCreation
             src/server/api/Sprk.Bff.Api/Services/Ip
             src/server/shared/Spaarke.Dataverse/Ip
@@ -755,6 +756,7 @@ jobs:
             src/client/webresources/js                                  # ribbon web resource scripts
             src/server/api/Sprk.Bff.Api/Services/RecordCreation         # RecordTableRules.cs
             src/server/api/Sprk.Bff.Api/Services/Ip                     # IP code the IP script suites read
+            src/server/api/Sprk.Bff.Api/Models                          # ProcessingJob.cs: the job type the IP option script adds
             src/server/shared/Spaarke.Dataverse/Ip                      # IP column names the IP script suites read
             docs/data-model                                             # IP table documents the IP script suites read
             projects/spaarke-mda-darkmode-theme-r3/notes/ribbon-review  # the approved command-bar review
@@ -776,7 +778,7 @@ jobs:
         run: |
           Install-Module Pester -RequiredVersion 5.7.1 -Scope CurrentUser -Force -SkipPublisherCheck
           Import-Module Pester -RequiredVersion 5.7.1
-          $r = Invoke-Pester -Path tests/scripts/Set-CustomerOwnerTeams.Tests.ps1, tests/scripts/Set-ExternalCollaboratorRole.Tests.ps1, tests/scripts/Set-AccessMarkerFieldSecurity.Tests.ps1, tests/scripts/Set-ThreadFlagFieldSecurity.Tests.ps1, tests/scripts/Set-PrivateContextSchema.Tests.ps1, tests/scripts/Set-DocumentFilingMarkerSchema.Tests.ps1, tests/scripts/Migrate-DirectMessagesToOwnerTeam.Tests.ps1, tests/scripts/Test-NativeCreateSurfaces.Tests.ps1, tests/scripts/Set-ThemeSwitchRibbon.Tests.ps1, tests/scripts/Publish-SolutionComponents.Tests.ps1, tests/scripts/Set-IpPartySchema.Tests.ps1, tests/scripts/IpOwnerTeamPlacement.Tests.ps1, tests/scripts/Set-IpRenewalSchema.Tests.ps1, tests/scripts/Set-IpWizardRunSchema.Tests.ps1, tests/scripts/Deploy-IpMatterManagementUi.Tests.ps1, tests/scripts/Merge-IpCreateRibbon.Tests.ps1, tests/scripts/Set-IpImportBatchDelete.Tests.ps1, tests/scripts/Set-IpFieldSecurity.Tests.ps1, tests/scripts/Set-InvoiceFamilyFieldSecurity.Tests.ps1, tests/scripts/Deploy-ControlPlane.Tests.ps1 -Output Detailed -PassThru
+          $r = Invoke-Pester -Path tests/scripts/Set-CustomerOwnerTeams.Tests.ps1, tests/scripts/Set-ExternalCollaboratorRole.Tests.ps1, tests/scripts/Set-AccessMarkerFieldSecurity.Tests.ps1, tests/scripts/Set-ThreadFlagFieldSecurity.Tests.ps1, tests/scripts/Set-PrivateContextSchema.Tests.ps1, tests/scripts/Set-DocumentFilingMarkerSchema.Tests.ps1, tests/scripts/Migrate-DirectMessagesToOwnerTeam.Tests.ps1, tests/scripts/Test-NativeCreateSurfaces.Tests.ps1, tests/scripts/Set-ThemeSwitchRibbon.Tests.ps1, tests/scripts/Publish-SolutionComponents.Tests.ps1, tests/scripts/Set-IpPartySchema.Tests.ps1, tests/scripts/IpOwnerTeamPlacement.Tests.ps1, tests/scripts/Set-IpRenewalSchema.Tests.ps1, tests/scripts/Set-IpWizardRunSchema.Tests.ps1, tests/scripts/Deploy-IpMatterManagementUi.Tests.ps1, tests/scripts/Merge-IpCreateRibbon.Tests.ps1, tests/scripts/Set-IpImportBatchDelete.Tests.ps1, tests/scripts/Set-IpFieldSecurity.Tests.ps1, tests/scripts/Set-InvoiceFamilyFieldSecurity.Tests.ps1, tests/scripts/Deploy-ControlPlane.Tests.ps1, tests/scripts/Set-IpFactsChangedJobType.Tests.ps1, tests/scripts/Set-IpFilingTypeCreatingActions.Tests.ps1, tests/scripts/IpSchemaChecks.Tests.ps1 -Output Detailed -PassThru
           if ($r.FailedCount -gt 0 -or $r.TotalCount -eq 0) { exit 1 }
 
   # --------------------------------------------------------------------------
@@ -824,8 +826,20 @@ jobs:
         shell: pwsh
         run: |
           Import-Module Pester -RequiredVersion 5.7.1
-          $r = Invoke-Pester -Path tests/scripts/Set-EbillingFinancialsSection.Tests.ps1, tests/scripts/Deploy-EbillingFormsViews.Tests.ps1 -Output Detailed -PassThru
+          $r = Invoke-Pester -Path tests/scripts/Set-EbillingFinancialsSection.Tests.ps1, tests/scripts/Deploy-EbillingFormsViews.Tests.ps1, tests/scripts/Deploy-EbillingProcedurePersonColumns.Tests.ps1 -Output Detailed -PassThru
           if ($r.FailedCount -gt 0 -or $r.FailedContainersCount -gt 0 -or $r.TotalCount -eq 0) { exit 1 }
+
+      # ebilling-r1: the procedure schema, stored file schema and file store role scripts (#4913). Pester 4.10.1: it reads the suites'
+      # 3.4 syntax and, unlike 3.4, runs on Linux. A suite that does not load counts as a failed test.
+      - name: Pester (eBilling schema and file store scripts)
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          Install-Module Pester -RequiredVersion 4.10.1 -Scope CurrentUser -Force -SkipPublisherCheck
+          Import-Module Pester -RequiredVersion 4.10.1
+          $r = Invoke-Pester -Script tests/scripts/Deploy-EbillingProcedureSchema.Tests.ps1, tests/scripts/Deploy-EbillingStoredFileSchema.Tests.ps1, tests/scripts/Test-EbillingFileStoreRole.Tests.ps1 -PassThru
+          if ($r.FailedCount -gt 0 -or $r.PassedCount -eq 0) { exit 1 }
+          exit 0   # some tests expect a child process to fail; its exit code must not become the step's
 
   # --------------------------------------------------------------------------
   # onboarding-script-tests: the Pester controls for the data onboarding scripts (spaarke-data-onboarding-r1): the batch
@@ -880,7 +894,7 @@ jobs:
             src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/CustomerOwnerTeams/CustomerOwnerTeamsProcedure.cs
             src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/SecureRecordSetup/SecureRecordSetupProcedure.cs
             src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/DataverseAppUserGraphParity/DataverseWebApiAppUserCreator.cs
-            config/secure-record-owner-role.json config/external-collaborator-role.json
+            config/secure-record-owner-role.json config/external-collaborator-role.json config/onboarding-migration-role.json
             .github/workflows/ci-standalone-checks.yml
           )
           if [ -n "$base" ] && git diff --quiet "$base" HEAD -- "${paths[@]}"; then

@@ -22,11 +22,11 @@ internal sealed record IpRenewalDecisionRow : IIpRenewalHistoryRow
     public DateOnly? GraceEnd { get; init; }
     public string? RowVersion { get; init; }
 
-    /// <summary><c>createdon</c>, which Dataverse sets. Read for a person's close, a statement "closed by mistake" and its true outcome only
-    /// (<see cref="IpRenewalDecisionWriter.PersonCloseRowColumns"/>); null in every other read.</summary>
+    /// <summary><c>createdon</c>, which Dataverse sets. Read for a person's close, a statement "closed by mistake" and its true outcome
+    /// (<see cref="IpRenewalDecisionWriter.PersonCloseRowColumns"/>), and for a reinstatement's lapsed period; null in every other read.</summary>
     public DateTime? CreatedOn { get; init; }
 
-    /// <summary>The stored decision reason. Read with <see cref="CreatedOn"/> only, to tell two true outcomes Abandoned of one second apart; never logged.</summary>
+    /// <summary>The stored decision reason. Read with <see cref="IpRenewalDecisionWriter.PersonCloseRowColumns"/> only, to tell two true outcomes Abandoned of one second apart; never logged.</summary>
     public string? DecisionReason { get; init; }
 
     /// <summary>The stored <c>sprk_pipeline</c> option value (task 064g: Lapsed closes the period's decision).</summary>
@@ -77,6 +77,15 @@ internal sealed record IpRenewalStandingFacts(
     public DateOnly? ParentServiceStart { get; init; }
     public DateOnly? FamilyServiceStart { get; init; }
 
+    /// <summary>The right names a parent whose row was not found: whether that level holds an instruction is not known.</summary>
+    public bool ParentUnread { get; init; }
+
+    /// <summary>The right names a family whose row was not found: neither its instruction nor its scope is known.</summary>
+    public bool FamilyUnread { get; init; }
+
+    /// <summary>The provider scope is not known: the right has none of its own, and the family that would give it was not found. W3 and W5 both ask this.</summary>
+    public bool ScopeUnread => FamilyUnread && RightScope is null;
+
     /// <summary>The three levels in resolution order, for <see cref="IpFactCodes.InstructionFor"/> (task 064c-1): the ONE resolver.</summary>
     internal IReadOnlyList<IpInstructionLevel> InstructionLevels =>
     [
@@ -87,7 +96,16 @@ internal sealed record IpRenewalStandingFacts(
 }
 
 /// <summary>What the stored data decides for one period: a standing decision (PAY_AUTO or DO_NOT_RENEW) and where it came from, or none and why.</summary>
-internal sealed record IpRenewalStandingDerivation(string? Decision, string? Source, string Code);
+internal sealed record IpRenewalStandingDerivation(string? Decision, string? Source, string Code)
+{
+    /// <summary>The kind of level (<see cref="IpRenewalDecisionKey.LevelKinds"/>) at which the look-up ends for the period (fact contract 1.13.0), when that
+    /// is why there is no decision. Null for every other reason: the scope, Monitor only, ASK, a service that starts later.</summary>
+    public string? EndedBy { get; init; }
+
+    /// <summary>A level that this answer rests on was not found: any level when the look-up ends, and for a decision a parent in front of the family that
+    /// decides, or a family that would give the scope. Nothing is decided and no earlier decision is taken back on such data.</summary>
+    public bool LevelUnread { get; init; }
+}
 
 /// <summary>The Decision Record W5's closure entry checks, read as the application by its recomputed id.</summary>
 /// <param name="WrittenByTheApplication">The shared check trusts it (<c>ApplicationDecisionRecord</c>): the Decision Record writer created it on no
@@ -157,6 +175,8 @@ internal sealed record IpRenewalDecisionVerdict(
 /// to Will lapse (owner 2026-12-19; a seam until 064f seeds the stage).</item>
 /// <item>HOLD: decision Hold, actor User, decided by and on, the reason (or cleared), outcome On hold; pipeline untouched.</item>
 /// <item>The due-date outcome: outcome Paid, pipeline Paid, awaiting receipt, paid on; the decision columns untouched.</item>
+/// <item>The withdrawal of a standing decision: decision, actor, decided by, reason and pipeline cleared, and the outcome when it is Abandoned; decided on is
+/// the withdrawal's own, because the next decision's record is keyed on it.</item>
 /// <item>A person's close: the outcome (Paid by another channel or Not payable), decided by and on; pipeline cleared; decision, actor and reason
 /// untouched.</item>
 /// <item>The true outcome of a period closed by mistake: the outcome, decided by and on, always, also for the outcome the row already has; paid on for Paid,
@@ -233,6 +253,21 @@ internal static class IpRenewalDecisionRules
     /// Nothing is written.</summary>
     internal const string NoStandingDecisionCode = "ip_renewal.no_standing_decision";
 
+    /// <summary>The standing entry's Written answer when it took an earlier standing decision back. The period is open and undecided.</summary>
+    internal const string StandingWithdrawnCode = "ip_renewal.standing_withdrawn";
+
+    /// <summary>Not an error (standing path): the look-up ends for a period that holds a standing Pay, and its payment is under way. The decision stays and
+    /// the period stays open.</summary>
+    internal const string StandingPayKeptCode = "ip_renewal.standing_pay_kept";
+
+    /// <summary>Not an error (standing path): the look-up ends for a period that holds a standing Abandon, and it can no longer be opened again: its lapse date
+    /// has passed, or the series went on. The decision stays and the period is settled.</summary>
+    internal const string StandingAbandonKeptCode = "ip_renewal.standing_abandon_kept";
+
+    /// <summary>Final until the row has a date: the look-up ends for a period that holds a standing Abandon, and the row has neither a grace end nor a due date.
+    /// Whether the lapse date has passed cannot be told, so the period is neither opened again nor called settled.</summary>
+    internal const string LapseDateMissingCode = "ip_renewal.lapse_date_missing";
+
     /// <summary>
     /// Not an error (standing path; task 064g, uac-r2 ruling on 064g's shape): the period's current decision is a person's, so a standing
     /// instruction never re-decides it, in either direction. Nothing is written, no record; the skip is logged and counted
@@ -242,7 +277,7 @@ internal static class IpRenewalDecisionRules
 
     /// <summary>The standing path's attempts under one trigger (task 064g, uac-r2: standing retries are capped): a version mismatch is re-read
     /// and judged again at most this many times in all; then Unavailable <see cref="ChangedCode"/>, and W3's hand-off answers
-    /// <see cref="IpRenewalPeriodRules.StandingPendingCode"/>.</summary>
+    /// <see cref="IpRenewalPeriodRules.StandingPendingCode"/>. A person's entries for a period closed by hand have the same limit.</summary>
     internal const int StandingMaxAttempts = 2;
 
     /// <summary>
@@ -276,6 +311,12 @@ internal static class IpRenewalDecisionRules
 
     /// <summary>Final (correction): the statement's Decision Record is not trusted, so nothing is written on the strength of it.</summary>
     internal const string StatementNotTrustedCode = "ip_renewal.statement_not_trusted";
+
+    /// <summary>Final (an administrator's true outcome): the statement's Decision Record is trusted, so its true outcome goes the ordinary way.</summary>
+    internal const string StatementTrustedCode = "ip_renewal.statement_trusted";
+
+    /// <summary>Final (correction): the date the fee was paid is in the future (<see cref="IpOfficeLocalDate.LatestToday"/>).</summary>
+    internal const string PaidDateInFutureCode = "ip_renewal.paid_date_in_future";
 
     /// <summary>Final (correction): two trusted answers to the statement state the time the row holds and do not agree
     /// (<see cref="IpMistakeAnswerClash"/>). Neither is "already written": a person has to settle which one is right.</summary>
@@ -328,11 +369,51 @@ internal static class IpRenewalDecisionRules
     ];
 
     /// <summary>
+    /// The stored columns of the period and its series that decide whether a standing Abandon whose look-up ends is Settled
+    /// (<see cref="HoldsEndedStandingDecision"/>, <see cref="LapseDateMissing"/>, <see cref="AbandonStays"/>, and the judgement of the series,
+    /// <see cref="IpRenewalHistory.Judge"/>), and those of its right behind <see cref="IpRenewalDecisionRow.RightLapsed"/>. Each has to be field-secured before
+    /// the engine is switched on, as <see cref="SettledColumns"/>; Dataverse itself sets the two creators. Pinned by the same guard to what the judgement
+    /// reads and to the required list.
+    /// </summary>
+    internal static readonly IReadOnlyList<string> KeptAbandonColumns =
+    [
+        "sprk_iprenewal.sprk_decision", "sprk_iprenewal.sprk_decisionactor", "sprk_iprenewal.sprk_decidedon", "sprk_iprenewal.sprk_outcome",
+        "sprk_iprenewal.sprk_pipeline", "sprk_iprenewal.sprk_duedate", "sprk_iprenewal.sprk_graceperiodend", "sprk_iprenewal.sprk_officetimezone",
+        "sprk_iprenewal.sprk_periodnumber", "sprk_iprenewal.sprk_periodscovered", "sprk_iprenewal.sprk_designitemid", "sprk_iprenewal.sprk_rightid",
+        "sprk_iprenewal.createdby", "sprk_iprenewal.createdonbehalfby",
+        "sprk_ipright.sprk_lifecycle", "sprk_ipright.sprk_closedreasonid", "sprk_ipclosedreason_ref.sprk_code",
+    ];
+
+    /// <summary>
+    /// The stored columns a standing decision is derived from, and with them the level that ends the look-up (<see cref="StandingDecisionOf"/>,
+    /// <see cref="IpRenewalStandingDerivation.EndedBy"/>): each level's instruction, from-period and service start date, the two scopes, and the right's two
+    /// look-ups that say which rows the levels are. Pinned by the same guard to what the derivation reads and, but for the two look-ups, to the required list.
+    /// </summary>
+    internal static readonly IReadOnlyList<string> StandingDerivationColumns =
+    [
+        "sprk_ipright.sprk_renewalinstruction", "sprk_ipright.sprk_renewalinstructionfromperiod", "sprk_ipright.sprk_renewalservicestartdate",
+        "sprk_ipright.sprk_renewalscope", "sprk_ipright.sprk_parentrightid", "sprk_ipright.sprk_familyid",
+        "sprk_ipfamily.sprk_renewalinstruction", "sprk_ipfamily.sprk_renewalinstructionfromperiod", "sprk_ipfamily.sprk_renewalservicestartdate",
+        "sprk_ipfamily.sprk_renewalscope",
+    ];
+
+    /// <summary>The kind of <paramref name="level"/>, one of <see cref="IpRenewalDecisionKey.LevelKinds"/>.</summary>
+    internal static string LevelKindOf(IpInstructionLevel level)
+    {
+        ArgumentNullException.ThrowIfNull(level);
+        return level.Source is { } source && IpRenewalDecisionKey.LevelKinds.Contains(source, StringComparer.Ordinal) ? source : IpRenewalDecisionKey.OtherLevelKind;
+    }
+
+    /// <summary>
     /// Whether the period is finished another way than a standing instruction (agreed with rules-engine-r1): paid, paid by another channel, not
     /// payable or cancelled; a person's own Abandon (actor User); or a lapse positively read (the row's pipeline Lapsed, or the right Closed
     /// with a closed reason read as LAPSED). A standing instruction's Abandon is never Settled merely because it is abandoned. Every column it
     /// reads is in <see cref="SettledColumns"/>.
     /// </summary>
+    /// <remarks>It answers for the row alone. While a statement says that the period was closed by mistake (<see cref="IpClosedByMistakeReader"/>), the row
+    /// still holds the mistake and this still says settled: the period is not open again, and only the true outcome is written to it. A new use has to judge
+    /// what that means for it, and whether it asks the statements. Enforced by: <c>IpRenewalDecisionWriterCallerGuardTests</c>, the list of judged uses.
+    /// </remarks>
     internal static bool IsSettled(IpRenewalDecisionRow row, IpRenewalRightStatus right)
     {
         ArgumentNullException.ThrowIfNull(row);
@@ -371,6 +452,21 @@ internal static class IpRenewalDecisionRules
                && recordIntact
             ? IpRenewalPeriodStanding.StandingAbandoned
             : IpRenewalPeriodStanding.Open;
+    }
+
+    /// <summary>
+    /// <paramref name="decidedOn"/>, when it is what goes with <paramref name="standing"/>: for <see cref="IpRenewalPeriodStanding.StandingAbandoned"/> the moment
+    /// of the decision, in UTC at the stored second (<see cref="IpRenewalDecisionKey.ToStoredSecond"/>); for every other standing none.
+    /// </summary>
+    /// <exception cref="ArgumentException">Anything else.</exception>
+    internal static DateTime? StandingDecidedOn(IpRenewalPeriodStanding standing, DateTime? decidedOn)
+    {
+        var fits = standing == IpRenewalPeriodStanding.StandingAbandoned
+            ? decidedOn is { Kind: DateTimeKind.Utc } on && on == IpRenewalDecisionKey.ToStoredSecond(on)
+            : decidedOn is null;
+        return fits
+            ? decidedOn
+            : throw new ArgumentException("A standing abandoned period, and no other, has the moment of its decision, in UTC at the stored second.", nameof(decidedOn));
     }
 
     /// <summary>
@@ -444,6 +540,17 @@ internal static class IpRenewalDecisionRules
             IpRenewalDecisionKey.StandingActionCodeOf(decision),
             personDecides: false, rightId);
 
+    /// <summary>
+    /// The check of a withdrawal's Decision Record: the standing record's, with the id and the action code of a withdrawal
+    /// (<see cref="IpRenewalDecisionKey.WithdrawalRecordIdOf"/>). It shares its decided-on with the row, but neither its id nor its code with any decision's
+    /// record, so neither passes for the other.
+    /// </summary>
+    internal static string? WithdrawalRecordProblem(
+        Guid renewalId, long? priorDecision, DateTime? priorDecidedOn, IpRenewalDecisionRecordFacts? record, Guid rightId) =>
+        RecordFactsProblem(
+            record, IpRenewalDecisionKey.WithdrawalRecordIdOf(renewalId, priorDecision, priorDecidedOn), IpRenewalDecisionKey.WithdrawalActionCode(),
+            personDecides: false, rightId);
+
     private static string? RecordFactsProblem(
         IpRenewalDecisionRecordFacts? record, Guid expectedId, string expectedCode, bool personDecides, Guid rightId)
     {
@@ -478,7 +585,7 @@ internal static class IpRenewalDecisionRules
     /// first (<see cref="IpFactCodes.ResolveRenewalScope"/>: Off and an unknown value refuse, each with its own code; Monitor only decides nothing), then the instruction resolved right,
     /// procedural parent, family, by <see cref="IpFactCodes.InstructionFor"/> (task 064c-1: the one resolver the fact document uses): the first
     /// level whose instruction applies to the period. Before a level's from-period the period is the next level up's (contract 1.6.0, §1.12),
-    /// and ASK when no level above holds an instruction. Only PAY_AUTO and DO_NOT_RENEW decide; ASK, PAID_OTHER_CHANNEL (owner O2)
+    /// and ASK when no level above holds an instruction, or when a level reached ends the look-up (contract 1.13.0). Only PAY_AUTO and DO_NOT_RENEW decide; ASK, PAID_OTHER_CHANNEL (owner O2)
     /// and an option value this code does not know (<see cref="IpFactCodes.InstructionUnknownCode"/>) decide nothing.
     /// PAY_AUTO decides only a period due on or after the covering level's service start date (<see cref="IpFactCodes.IsBeforeServiceStart"/>):
     /// before it, or with no <paramref name="dueDate"/> on the row, a person decides.
@@ -498,9 +605,90 @@ internal static class IpRenewalDecisionRules
             "DO_NOT_RENEW" => IpRenewalDecisionKey.DoNotRenew,
             _ => null,
         };
-        return decision is null || (decision == IpRenewalDecisionKey.PayAuto && IpFactCodes.IsBeforeServiceStart(resolved, dueDate))
-            ? new(null, null, NoStandingDecisionCode)
-            : new(decision, resolved.Source, WrittenCode);
+        if (decision is null || (decision == IpRenewalDecisionKey.PayAuto && IpFactCodes.IsBeforeServiceStart(resolved, dueDate)))
+        {
+            return IpFactCodes.InstructionEnd(facts.InstructionLevels, period) is { } end
+                ? new(null, null, NoStandingDecisionCode) { EndedBy = LevelKindOf(end), LevelUnread = facts.ParentUnread || facts.FamilyUnread }
+                : new(null, null, NoStandingDecisionCode);
+        }
+
+        return new(decision, resolved.Source, WrittenCode)
+        {
+            LevelUnread = (facts.ParentUnread && resolved.Source == IpFactCodes.InstructionSourceFamily)
+                          || facts.ScopeUnread,
+        };
+    }
+
+    /// <summary>
+    /// Whether the trusted <paramref name="row"/> holds an earlier standing decision, still open to change, for a period whose look-up now ends
+    /// (<see cref="IpRenewalStandingDerivation.EndedBy"/>). A person's decision, one with no actor and a closed period (<see cref="IsDecisionClosed"/>) do not
+    /// count, so nothing changes for them.
+    /// </summary>
+    internal static bool HoldsEndedStandingDecision(IpRenewalDecisionRow row, IpRenewalStandingDerivation derived)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        ArgumentNullException.ThrowIfNull(derived);
+        return derived.EndedBy is not null && HoldsOpenStandingDecision(row);
+    }
+
+    /// <summary>Whether the trusted <paramref name="row"/> holds a decision that a standing instruction made and that is still open to change.</summary>
+    internal static bool HoldsOpenStandingDecision(IpRenewalDecisionRow row)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        return row.DecisionActor == ActorStanding
+               && row.Decision is DecisionPay or DecisionAbandon
+               && row.DecidedOn is not null
+               && !IsDecisionClosed(row);
+    }
+
+    /// <summary>Whether <paramref name="row"/> has no date to tell its lapse date by. <see cref="LapseDatePassed"/> calls such a date passed, which is the safe
+    /// answer for a person's change of a decision, and not one to call a period settled by.</summary>
+    internal static bool LapseDateMissing(IpRenewalDecisionRow row)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        return row.GraceEnd is null && row.DueDate is null;
+    }
+
+    /// <summary>
+    /// Whether a standing Abandon whose look-up ends stays, for a row that has a date (<see cref="LapseDateMissing"/>) and a series that could be judged: its
+    /// lapse date has passed, the series has a later period, which a second open one must not stand beside, or a reinstatement left the period behind.
+    /// </summary>
+    internal static bool AbandonStays(IpRenewalDecisionRow row, DateTime nowUtc, bool hasLaterPeriod, int? skippedThroughPeriod) =>
+        hasLaterPeriod || LapseDatePassed(row, nowUtc) || IpRenewalHistory.IsSkipped(row, skippedThroughPeriod);
+
+    /// <summary>
+    /// The verdict for a row that <see cref="HoldsEndedStandingDecision"/>, withdrawn at <paramref name="now"/> (<see cref="IpRenewalDecisionKey.NextDecidedOn"/>):
+    /// a Pay is withdrawn while its pipeline is still Instructed to pay, because any later step means that somebody acted on it; an Abandon unless it
+    /// <paramref name="abandonStays"/> (<see cref="AbandonStays"/>). What stays is not written. Every cleared column is named, so
+    /// <see cref="AfterWrite"/> sees the row as it will be.
+    /// </summary>
+    internal static IpRenewalDecisionVerdict DecideWithdrawal(IpRenewalDecisionRow row, bool abandonStays, DateTimeOffset now)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        var isAbandon = row.Decision == DecisionAbandon;
+        if (isAbandon ? abandonStays : row.Pipeline != PipelineInstructedToPay || !IpFactCodes.IsOpenOutcome(row.Outcome))
+        {
+            return new IpRenewalDecisionVerdict(
+                IpRenewalDecisionVerdictKind.NothingToDecide, isAbandon ? StandingAbandonKeptCode : StandingPayKeptCode, new Dictionary<string, object?>());
+        }
+
+        var columns = new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            [DecisionColumn] = null,
+            [DecisionActorColumn] = null,
+            [DecidedByColumn] = null,
+            // Not cleared: without it, a later standing decision would get the id of the first one's record.
+            [DecidedOnColumn] = IpRenewalDecisionKey.ToStoredSecond(now.UtcDateTime),
+            [DecisionReasonColumn] = null,
+            [PipelineColumn] = null,
+        };
+        if (row.Outcome == IpFactCodes.OutcomeAbandoned)
+            columns[OutcomeColumn] = null;
+
+        return new IpRenewalDecisionVerdict(IpRenewalDecisionVerdictKind.Write, StandingWithdrawnCode, columns)
+        {
+            LapseDateNoZone = isAbandon && !IpOfficeLocalDate.HasZone(row.OfficeZoneId),
+        };
     }
 
     /// <summary>
@@ -703,14 +891,16 @@ internal static class IpRenewalDecisionRules
     }
 
     /// <summary>Whether <paramref name="facts"/>, of a trusted record, are those of <paramref name="input"/>: a person's close or a true outcome of this
-    /// renewal, with this outcome and, for a true outcome, this statement and this reason.</summary>
+    /// renewal, with this outcome and, for a true outcome, this statement and this reason. A record that says the statement was not trusted is for the
+    /// administrator's entry alone, and that entry takes no other.</summary>
     internal static bool IsThisCallsRecord(IpRenewalDecisionInput input, IpPeriodRecordFacts facts)
     {
         ArgumentNullException.ThrowIfNull(input);
         return facts.RenewalId == input.RenewalId && facts switch
         {
             IpPeriodCloseFacts close => input.Entry == IpRenewalDecisionEntry.PersonClose && close.Outcome == input.Outcome,
-            IpTrueOutcomeFacts answer => input.Entry == IpRenewalDecisionEntry.Correction && answer.TrueOutcome == input.Outcome
+            IpTrueOutcomeFacts answer => input.Entry == (answer.StatementNotTrustedCode is null ? IpRenewalDecisionEntry.Correction : IpRenewalDecisionEntry.UntrustedCorrection)
+                                         && answer.TrueOutcome == input.Outcome
                                          && answer.StatementId == input.StatementId
                                          && input.Reason is { } reason && answer.ReasonHash == IpPeriodCloseRecords.HashOf(reason),
             _ => false,
@@ -768,6 +958,36 @@ internal static class IpRenewalDecisionRules
         };
     }
 
+    /// <summary>
+    /// Why an administrator's true outcome cannot answer a statement that is not trusted; null when it can. Nothing that statement's record says is used: its id
+    /// must be the one computed from <paramref name="row"/> as it was read here, which a person can have closed. It is still not trusted, for the same reason as
+    /// when the answer was recorded.
+    /// </summary>
+    internal static string? UntrustedStatementProblem(IpMistakeStatements statements, IpTrueOutcomeFacts answer, IpRenewalDecisionRow row, int period)
+    {
+        ArgumentNullException.ThrowIfNull(statements);
+        ArgumentNullException.ThrowIfNull(answer);
+        ArgumentNullException.ThrowIfNull(row);
+        if (statements.InForce.FirstOrDefault(s => s.StatementId == answer.StatementId) is not { } stated)
+            return StatementNotInForceCode;
+        if (stated.Trusted)
+            return StatementTrustedCode;
+        if (StatementIdOf(row, answer.RightId, period) != answer.StatementId)
+            return StatementNotTrustedCode;
+        return stated.NotTrustedCode == answer.StatementNotTrustedCode ? null : ChangedCode;
+    }
+
+    /// <summary>The Decision Record id of a statement "closed by mistake" about <paramref name="row"/> as it is now, computed from the row alone; null when the row
+    /// holds no outcome that a person can close with, or was read without its <c>createdon</c>.</summary>
+    internal static Guid? StatementIdOf(IpRenewalDecisionRow row, Guid rightId, int period)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        var outcome = IpRenewalDecisionKey.OutcomeText(row.Outcome);
+        return row.CreatedOn is { } created && IpRenewalDecisionKey.PersonCloseOutcomes.Contains(outcome)
+            ? new IpMistakeStatementFacts(row.Id, rightId, row.DesignItemId, period, IpRenewalDecisionKey.ToStoredSecond(created), outcome, row.DecidedOn).RecordId
+            : null;
+    }
+
     /// <summary>Whether a series has a period after <paramref name="period"/>: another row that covers a higher one, a block through its last period. Its
     /// outcome does not matter.</summary>
     internal static bool HasLaterPeriod(IReadOnlyList<(int Period, IpRenewalDecisionRow Row)> series, Guid renewalId, int period) =>
@@ -787,7 +1007,7 @@ internal static class IpRenewalDecisionRules
     /// verified record's confirmed-by (never a payload value), as for a person's close and a true outcome; the outcome entry takes none.
     /// <paramref name="nowUtc"/> is W5's clock (the
     /// lapse-date close, task 064g, judged office-local). <paramref name="skippedThroughPeriod"/> is the skip limit of the right's reinstatements, for the
-    /// outcome entry (<see cref="AsksSkipLimit"/>) and a person's close. <paramref name="record"/> is the trusted record's facts, for a person's close and a
+    /// outcome entry (<see cref="AsksSkipLimit"/>), a person's close and a true outcome Abandoned. <paramref name="record"/> is the trusted record's facts, for a person's close and a
     /// true outcome.
     /// </summary>
     internal static IpRenewalDecisionVerdict Decide(
@@ -803,7 +1023,8 @@ internal static class IpRenewalDecisionRules
             IpRenewalDecisionEntry.Outcome => DecideOutcome(input, row, skippedThroughPeriod),
             IpRenewalDecisionEntry.PersonClose when record is IpPeriodCloseFacts close && decider is { } by =>
                 DecidePersonClose(close, row, by, skippedThroughPeriod),
-            IpRenewalDecisionEntry.Correction when record is IpTrueOutcomeFacts answer && decider is { } by => DecideCorrection(input, answer, row, by),
+            IpRenewalDecisionEntry.Correction or IpRenewalDecisionEntry.UntrustedCorrection when record is IpTrueOutcomeFacts answer && decider is { } by =>
+                DecideCorrection(input, answer, row, by, nowUtc, skippedThroughPeriod),
             _ => IpRenewalDecisionVerdict.Refuse(PayloadInvalidCode),
         };
     }
@@ -911,14 +1132,21 @@ internal static class IpRenewalDecisionRules
         });
     }
 
+    /// <summary>Whether a person can close the period: no outcome or on hold, no Abandon as its current decision, no lapse, and not left behind by a
+    /// reinstatement (<see cref="IpRenewalHistory.IsSkipped"/>).</summary>
+    internal static bool TakesPersonClose(IpRenewalDecisionRow row, int? skippedThroughPeriod)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        return !IsAbandoned(row) && !IsDecisionClosed(row) && !IpRenewalHistory.IsSkipped(row, skippedThroughPeriod);
+    }
+
     /// <summary>
-    /// A person's close. Only an open period takes one: no outcome or on hold, no Abandon as its current decision, no lapse, and not left behind by a
-    /// reinstatement (<see cref="IpRenewalHistory.IsSkipped"/>). The record must be of the row as it stands, else the row moved after the record was made:
+    /// A person's close. Only a period that <see cref="TakesPersonClose"/> takes one. The record must be of the row as it stands, else the row moved after the record was made:
     /// <see cref="ChangedCode"/>.
     /// </summary>
     private static IpRenewalDecisionVerdict DecidePersonClose(IpPeriodCloseFacts close, IpRenewalDecisionRow row, Guid by, int? skippedThroughPeriod)
     {
-        if (IsAbandoned(row) || IsDecisionClosed(row) || IpRenewalHistory.IsSkipped(row, skippedThroughPeriod))
+        if (!TakesPersonClose(row, skippedThroughPeriod))
             return IpRenewalDecisionVerdict.Refuse(DecisionClosedCode);
         if (close.PriorOutcome != IpRenewalDecisionKey.OutcomeText(row.Outcome) || close.PriorDecision != IpRenewalDecisionKey.PriorText(row.Decision)
             || StoredOn(close.PriorDecidedOn) != StoredOn(row.DecidedOn) || close.DueDate != row.DueDate
@@ -931,13 +1159,18 @@ internal static class IpRenewalDecisionRules
     }
 
     /// <summary>
-    /// The true outcome of a period stated as closed by mistake, the statement's own checks done (<see cref="StatementProblem"/>). It is written whatever the
-    /// row's outcome is, the same one included: the later decided-on is what ends the statement (<see cref="IpClosedByMistakeRules"/>).
+    /// The true outcome of a period stated as closed by mistake, the statement's own checks done (<see cref="StatementProblem"/>,
+    /// <see cref="UntrustedStatementProblem"/>). It is written whatever the
+    /// row's outcome is, the same one included: the later decided-on is what ends the statement (<see cref="IpClosedByMistakeRules"/>). Abandoned moves the right
+    /// to "Will lapse", but not for a period that a reinstatement left behind (<see cref="IpRenewalHistory.IsSkipped"/>): the right was reinstated after it.
     /// </summary>
-    private static IpRenewalDecisionVerdict DecideCorrection(IpRenewalDecisionInput input, IpTrueOutcomeFacts answer, IpRenewalDecisionRow row, Guid by)
+    private static IpRenewalDecisionVerdict DecideCorrection(
+        IpRenewalDecisionInput input, IpTrueOutcomeFacts answer, IpRenewalDecisionRow row, Guid by, DateTime nowUtc, int? skippedThroughPeriod)
     {
         if (input.Reason is { Length: > IpRenewalDecisionInput.ReasonMaxLength })
             return IpRenewalDecisionVerdict.Refuse(PayloadInvalidCode);
+        if (answer.PaidOn > IpOfficeLocalDate.LatestToday(new DateTimeOffset(nowUtc, TimeSpan.Zero)))
+            return IpRenewalDecisionVerdict.Refuse(PaidDateInFutureCode);
         if (!IsAfterRow(answer.DecidedOnToWrite, row))
             return IpRenewalDecisionVerdict.Refuse(ChangedCode);
 
@@ -954,7 +1187,8 @@ internal static class IpRenewalDecisionRules
             columns[PipelineColumn] = new OptionSetValue((int)PipelineAbandoned);
         }
 
-        return new IpRenewalDecisionVerdict(IpRenewalDecisionVerdictKind.Write, WrittenCode, columns, WillLapse: abandoned);
+        return new IpRenewalDecisionVerdict(
+            IpRenewalDecisionVerdictKind.Write, WrittenCode, columns, WillLapse: abandoned && !IpRenewalHistory.IsSkipped(row, skippedThroughPeriod));
     }
 
     /// <summary>What a person's close and a true outcome both write.</summary>

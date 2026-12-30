@@ -48,9 +48,16 @@ public static class RuleExplainer
     /// <param name="intent">The intent.</param>
     /// <param name="assurance">The assurance tier of the rule version that produced the intent.</param>
     /// <param name="release">The release the plan was evaluated against; null when none.</param>
+    /// <param name="notShown">
+    /// The names of the facts whose value is not written (<see cref="ValueNotShown"/> stands in its place, whatever the value is, also none); the
+    /// names stay. Null: every value is written.
+    /// </param>
     /// <exception cref="ExplanationException"><paramref name="assurance"/> is null or not one of the three draft tiers.</exception>
-    public static string ExplainIntent(PlanIntent intent, ContentAssurance? assurance, string? release) =>
-        IntentText.Render(intent, assurance, release);
+    public static string ExplainIntent(PlanIntent intent, ContentAssurance? assurance, string? release, IReadOnlySet<string>? notShown = null) =>
+        IntentText.Render(intent, assurance, release, notShown);
+
+    /// <summary>What stands in the place of a value that is not written: one text for every fact and every value.</summary>
+    public const string ValueNotShown = "(value not shown)";
 
     /// <summary>
     /// A whole outcome plan: its header, each intent explained in the order they are applied, and the reasons nothing was decided.

@@ -37,8 +37,15 @@ internal abstract record IpPeriodRecordFacts(Guid RenewalId, Guid RightId, Guid?
     private const string MistakeFact = "mistakenOutcome";
     private const string TrueOutcomeFact = "mistakeStatementId";
 
+    /// <summary>The facts that tell a statement "closed by mistake" and a true outcome.</summary>
+    internal static readonly IReadOnlyList<string> TellingFactsOfMistakes = [MistakeFact, TrueOutcomeFact];
+
     private const string DecidedOnToWriteFact = "decidedOnToWrite";
     private const string RowCreatedOnFact = "rowCreatedOn";
+
+    // Two facts of a true outcome that an administrator recorded for a statement whose own record is not trusted; no other record has them.
+    private protected const string StatementNotTrustedFact = "statementNotTrusted";
+    private protected const string StatementNotTrustedCodeFact = "statementNotTrustedCode";
 
     /// <summary>What the record is.</summary>
     internal abstract IpPeriodRecordKind Kind { get; }
@@ -124,6 +131,14 @@ internal abstract record IpPeriodRecordFacts(Guid RenewalId, Guid RightId, Guid?
             DateOnly Date(string name) => DateOnly.ParseExact(Required(name), "yyyy-MM-dd", CultureInfo.InvariantCulture);
             DateTime? Stamp(string name) =>
                 Str(name) is { } text ? IpRenewalDecisionKey.DecidedOnOfFact(text) ?? throw new FormatException($"{name} is not a date-time") : null;
+            string? NotTrustedStatement()
+            {
+                var (stated, code) = (facts.TryGetProperty(StatementNotTrustedFact, out var flag), facts.TryGetProperty(StatementNotTrustedCodeFact, out var why));
+                if (!stated && !code)
+                    return null;
+                return stated && code && flag.GetBoolean() && why.GetString() is { } known ? known : throw new FormatException("half a statement not trusted");
+            }
+
             DateTime RowCreated() => Stamp(RowCreatedOnFact) ?? throw new FormatException($"no {RowCreatedOnFact}");
 
             var (renewal, right, item, period) =
@@ -140,7 +155,7 @@ internal abstract record IpPeriodRecordFacts(Guid RenewalId, Guid RightId, Guid?
                 _ => new IpTrueOutcomeFacts(
                     renewal, right, item, period, Id(TrueOutcomeFact), Required("trueOutcome"), Str("paidOn") is null ? null : Date("paidOn"), Str("referenceHash"),
                     Id("recordedBy"), Required("reasonHash"))
-                { DecidedOnToWrite = Stamp(DecidedOnToWriteFact) },
+                { DecidedOnToWrite = Stamp(DecidedOnToWriteFact), StatementNotTrustedCode = NotTrustedStatement() },
             };
             return read.IsComplete() && (read.DecidedOnToWrite is null) == (kind == IpPeriodRecordKind.Mistake) ? read : null;
         }
@@ -256,6 +271,10 @@ internal sealed record IpTrueOutcomeFacts(
 {
     internal override IpPeriodRecordKind Kind => IpPeriodRecordKind.TrueOutcome;
 
+    /// <summary>Why the statement's own record was not trusted, when an administrator recorded this outcome all the same (one of
+    /// <see cref="IpPeriodCloseRecords.NotTrustedCodes"/>); null for an answer to a trusted statement. It is in the record's facts and in its key.</summary>
+    internal string? StatementNotTrustedCode { get; init; }
+
     internal override string ActionCode => IpRenewalDecisionKey.TrueOutcomeActionCode();
 
     internal override Guid KeyId => IpRenewalDecisionKey.KeyIdOf(IpRenewalDecisionKey.TrueOutcomeKeyOf(this));
@@ -267,7 +286,8 @@ internal sealed record IpTrueOutcomeFacts(
         var paid = TrueOutcome == IpRenewalDecisionKey.OutcomePaid;
         return base.IsComplete() && StatementId != Guid.Empty && IpRenewalDecisionKey.TrueOutcomes.Contains(TrueOutcome) && RecordedBy != Guid.Empty
                && IpPeriodCloseRecords.IsHash(ReasonHash) && PaidOn is not null == paid
-               && (paid ? IpPeriodCloseRecords.IsHash(ReferenceHash) : ReferenceHash is null);
+               && (paid ? IpPeriodCloseRecords.IsHash(ReferenceHash) : ReferenceHash is null)
+               && (StatementNotTrustedCode is null || IpPeriodCloseRecords.NotTrustedCodes.Contains(StatementNotTrustedCode));
     }
 
     internal override bool ComesAfter(IpPeriodRecordFacts earlier) => earlier is IpTrueOutcomeFacts answer && answer.StatementId == StatementId;
@@ -276,6 +296,9 @@ internal sealed record IpTrueOutcomeFacts(
     [
         new(TellingFactOf(Kind), Text(StatementId)), new("trueOutcome", TrueOutcome), new("paidOn", PaidOn is { } paid ? Text(paid) : null),
         new("referenceHash", ReferenceHash), new("recordedBy", Text(RecordedBy)), new("reasonHash", ReasonHash),
+        .. StatementNotTrustedCode is { } code
+            ? new KeyValuePair<string, object?>[] { new(StatementNotTrustedFact, true), new(StatementNotTrustedCodeFact, code) }
+            : [],
     ];
 }
 
@@ -359,6 +382,10 @@ internal static class IpPeriodCloseRecords
     internal const string OnBehalfCode = "ip_period_record.on_behalf";
     internal const string ChangedCode = "ip_period_record.changed";
 
+    /// <summary>Every reason a record is not trusted for.</summary>
+    internal static readonly IReadOnlyList<string> NotTrustedCodes =
+        [OtherActionCode, OtherRightCode, UnreadableFactsCode, OtherPersonCode, OtherIdCode, NotTheWriterCode, OnBehalfCode, ChangedCode];
+
     /// <summary>The longest reference a true outcome takes, as <c>sprk_payerreference</c>.</summary>
     internal const int ReferenceMaxLength = 100;
 
@@ -384,6 +411,50 @@ internal static class IpPeriodCloseRecords
     {
         var query = new QueryExpression(IpReinstatementRecord.Table) { ColumnSet = CheckedColumns(), TopCount = 1 };
         query.Criteria.AddCondition(IpRenewalDecisionWriter.RecordIdColumn, ConditionOperator.Equal, recordId);
+        return query;
+    }
+
+    /// <summary>The Decision Records at <paramref name="recordIds"/>, as <see cref="QueryOfRecord"/> reads one.</summary>
+    internal static QueryExpression QueryOfRecords(IReadOnlyCollection<Guid> recordIds)
+    {
+        ArgumentNullException.ThrowIfNull(recordIds);
+        var query = new QueryExpression(IpReinstatementRecord.Table) { ColumnSet = CheckedColumns() };
+        query.Criteria.AddCondition(IpRenewalDecisionWriter.RecordIdColumn, ConditionOperator.In, recordIds.Cast<object>().ToArray());
+        return query;
+    }
+
+    /// <summary>The newest <paramref name="top"/> records that say by their action code that they are a statement "closed by mistake" or a true outcome, of every right
+    /// and whoever wrote them.</summary>
+    internal static QueryExpression QueryOfMistakes(int top)
+    {
+        var query = NewestFirst(top);
+        query.Criteria.AddCondition(ActionColumn, ConditionOperator.In, IpRenewalDecisionKey.MistakeActionCode(), IpRenewalDecisionKey.TrueOutcomeActionCode());
+        return query;
+    }
+
+    /// <summary>The newest <paramref name="top"/> records of the Ontology writer that are such a record by their facts (<see cref="KindOf"/>) under another action code.
+    /// Only somebody else's change does that, so only records that were changed by somebody else are asked for.</summary>
+    internal static QueryExpression QueryOfMistakesUnderAnotherCode(Guid ontologyWriter, int top)
+    {
+        var query = NewestFirst(top);
+        WriterCreatedRecord.AddConditions(query.Criteria, ontologyWriter);
+        var changed = query.Criteria.AddFilter(LogicalOperator.Or);
+        changed.AddCondition(ApplicationDecisionRecord.ModifiedByColumn, ConditionOperator.NotEqual, ontologyWriter);
+        changed.AddCondition(ApplicationDecisionRecord.ModifiedOnBehalfByColumn, ConditionOperator.NotNull);
+        var code = query.Criteria.AddFilter(LogicalOperator.Or);
+        code.AddCondition(ActionColumn, ConditionOperator.NotIn, IpRenewalDecisionKey.MistakeActionCode(), IpRenewalDecisionKey.TrueOutcomeActionCode());
+        code.AddCondition(ActionColumn, ConditionOperator.Null);
+        var facts = query.Criteria.AddFilter(LogicalOperator.Or);
+        foreach (var fact in IpPeriodRecordFacts.TellingFactsOfMistakes)
+            facts.AddCondition(SnapshotColumn, ConditionOperator.Like, $"%\"{fact}\"%");
+        return query;
+    }
+
+    private static QueryExpression NewestFirst(int top)
+    {
+        var query = new QueryExpression(IpReinstatementRecord.Table) { ColumnSet = CheckedColumns(), TopCount = top };
+        query.AddOrder(CreatedOnColumn, OrderType.Descending);
+        query.AddOrder(IpRenewalDecisionWriter.RecordIdColumn, OrderType.Ascending);
         return query;
     }
 

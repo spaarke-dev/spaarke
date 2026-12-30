@@ -168,6 +168,8 @@ public sealed partial class DoNotRenewExecutionTests
     /// <summary>IP's stored rows of the plan's right, read by the real source. The renewal rows are the class's world's, so what W3 wrote is read again.</summary>
     private sealed class IpFacts
     {
+        private readonly IpFactsScenario _scenario;
+        private bool _hasParent;
         private int _failing;
         private int _failingFrom = int.MaxValue;
         private readonly InMemoryEntityWorld _rows;
@@ -177,7 +179,7 @@ public sealed partial class DoNotRenewExecutionTests
 
         public IpFacts(World world)
         {
-            var scenario = new IpFactsScenario();
+            var scenario = _scenario = new IpFactsScenario();
             var rows = _rows = scenario.World;
             var filingType = Guid.NewGuid();
             var stage = Guid.NewGuid();
@@ -197,9 +199,11 @@ public sealed partial class DoNotRenewExecutionTests
             entities.Setup(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == IpRenewalPeriodWriter.Table), It.IsAny<CancellationToken>()))
                 .Returns((QueryExpression q, CancellationToken ct) => world.Entities.Object.RetrieveMultipleAsync(q, ct));
             entities.Setup(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == IpRenewalDecisionWriter.RecordTable), It.IsAny<CancellationToken>()))
-                .Returns((QueryExpression _, CancellationToken _) => ++Reads == _failing || Reads >= _failingFrom
+                .Returns((QueryExpression q, CancellationToken _) => ++Reads == _failing || Reads >= _failingFrom
                     ? Task.FromException<EntityCollection>(new TimeoutException("dataverse"))
-                    : Task.FromResult(new EntityCollection()));
+                    : Task.FromResult(LapsedPeriod is { } lapsed && IpReinstatementSamples.IsSearch(q)
+                        ? new EntityCollection([IpReinstatementSamples.Record(IpReinstatementSamples.Facts(Right, lapsed))])
+                        : new EntityCollection()));
             entities.Setup(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "sprk_ipfamily" && ReadsTheFamily()), It.IsAny<CancellationToken>()))
                 .Returns(() => _familyFaults ? Task.FromException<EntityCollection>(new TimeoutException("dataverse")) : Task.FromResult(new EntityCollection()));
             var runs = new IpWizardRunWriter(entities.Object, new RecordOwnershipResolverDouble(), TimeProvider.System, NullLogger<IpWizardRunWriter>.Instance);
@@ -209,6 +213,9 @@ public sealed partial class DoNotRenewExecutionTests
         }
 
         public IpFactResolver Resolver { get; }
+
+        /// <summary>The right is reinstated, and this period is the one that had lapsed: the skip limit. Null: no reinstatement.</summary>
+        public int? LapsedPeriod { get; init; }
 
         /// <summary>How often the right's Decision Records were asked for: once for each read of its facts.</summary>
         public int Reads { get; private set; }
@@ -230,6 +237,23 @@ public sealed partial class DoNotRenewExecutionTests
             var family = Guid.NewGuid();
             _rows.Add("sprk_ipfamily", family, ("sprk_iptype", InMemoryEntityWorld.Opt(659490000)));
             _rows.Row("sprk_ipright", Right)["sprk_familyid"] = InMemoryEntityWorld.Ref("sprk_ipfamily", family);
+        }
+
+        /// <summary>The instruction and the scope of the right, its parent and its family are what <paramref name="world"/>'s rows hold now: the rows that IP's writers read.</summary>
+        public void Follow(World world)
+        {
+            foreach (var row in world.InstructionRows)
+            {
+                if (row.Id == Parent && !_hasParent)
+                {
+                    _hasParent = true;
+                    _scenario.AddRight(Parent, Family, "2020-01-15");
+                }
+
+                var stored = _rows.Row(row.LogicalName, row.Id);
+                foreach (var column in new[] { IpRenewalDecisionWriter.InstructionColumn, IpRenewalDecisionWriter.FromPeriodColumn, IpRenewalDecisionWriter.ParentColumn, IpRenewalDecisionWriter.ScopeColumn })
+                    stored[column] = row.GetAttributeValue<object>(column);
+            }
         }
 
         /// <summary>The query fails from the given time it is sent on.</summary>

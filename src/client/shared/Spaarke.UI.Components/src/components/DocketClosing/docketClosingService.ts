@@ -11,6 +11,7 @@
  *   - `{ ok: true, value }` when the server answered 200;
  *   - `{ ok: false, status, errorCode, message }` for everything else, where `message` is one of the fixed plain sentences below,
  *     chosen from the status and the problem's `errorCode` / `reasonCode`, never the server's own `detail` (ADR-015: it may name a record).
+ *     The code decides before the reason, except where a reason has a sentence of its own for that code (`REASONS_OF_CODE`).
  *     One code differs, `rules.closure.right_link_mismatch`: the server words it per case, so its `detail` is shown when it sent one.
  *
  * A failure reaches here two ways and both are handled (`utils/thrownFetchError.ts`): the injected `@spaarke/auth` fetch THROWS an
@@ -80,6 +81,8 @@ export interface DocketBulkItemResult {
   result: DocketBulkItemOutcome;
   status: number;
   errorCode?: string | null;
+  /** Why, beside the code of a `failed` item, as the single close's `reasonCode`. */
+  reasonCode?: string | null;
   close?: DocketCloseResult | null;
 }
 
@@ -225,6 +228,11 @@ const CODE_MESSAGES: Readonly<Record<string, string>> = {
     "The renewal of this Task's period has ended without a payment, so nothing was closed. Close the Task with another outcome, or ask an administrator to check the renewal.",
   'rules.closure.renewal_not_recorded':
     "The Task was closed, but the renewal isn't recorded as paid yet. Close it again with the same outcome to retry.",
+  // A renewal period that somebody stated was closed by mistake (task 405ad). Answered after the close too: `STATUSES_OF_CODE`.
+  'rules.closure.closed_by_mistake':
+    'This Task ends when the true outcome is recorded on the renewal. Record it there. Nothing was closed.',
+  'rules.closure.renewal_mistake_stated':
+    'Somebody stated that this renewal period was closed by mistake. Record the true outcome on the renewal first. Nothing was closed.',
   'rules.closure.finish_changed':
     "The Task may be closed, but its next steps aren't confirmed. Close it again with the same outcome to retry.",
   'rules.closure.renewal_refused':
@@ -265,6 +273,11 @@ const CODE_MESSAGES: Readonly<Record<string, string>> = {
   [RENEWAL_PERIOD_TASK_EXISTS]: 'This renewal period already has this Task, so nothing was written.',
   [RENEWAL_PERIOD_TASK_UNPROVEN]:
     'This renewal period has another item or Task whose rules marking could not be verified, so nothing was written. Ask an administrator to check it.',
+  // Of a held date (task 405ad)
+  'rules.renewal.outcome_cannot_tell':
+    "It cannot be checked which outcome of the earlier renewal period holds, so nothing was written. Ask an administrator to check the renewal's records. Until then you can enter the date by hand.",
+  'rules.renewal.source_action_deleted':
+    'The Action this date follows from is not calculated any more, because the Action it came from was deleted. Nothing was written. You can enter the date by hand.',
   'rules.renewal.unavailable':
     'Whether this item is still up to date could not be checked now, so nothing was written. Try again.',
   // The refusal's sentence (task 405d). A run's review item with this code has the server's own words for a settled period.
@@ -303,8 +316,36 @@ const REASON_MESSAGES: Readonly<Record<string, string>> = {
   'sdap.access.error.system_failure': "Your permission to do this couldn't be checked, so it was not done. Try again.",
 };
 
-/** The sentence for a failed answer: the code first, then the status. Never the server's own text. */
+/** A reason that needs another sentence than its code has: by code, then by reason. */
+const REASONS_OF_CODE: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  'rules.closure.completion_refused': {
+    'rules.completion.deleted_by_person':
+      "The Task is closed. The Action that recorded its outcome was deleted by a person, so no next steps start from it. Closing it again won't help; create the Tasks that are still needed by hand.",
+  },
+};
+
+/** A code that says something else with one status: 422 `renewal_mistake_stated` was found after the Task was closed. */
+const STATUSES_OF_CODE: Readonly<Record<string, Readonly<Record<number, string>>>> = {
+  'rules.closure.renewal_mistake_stated': {
+    422: 'The Task was closed. Somebody stated that this renewal period was closed by mistake, so its next step was not planned. Record the true outcome on the renewal.',
+  },
+};
+
+/** The sentence of a code that depends on the status, or null when the code has none for it. */
+function sentenceOfStatus(status: number | null, code: string | null): string | null {
+  if (status === null || code === null || !Object.prototype.hasOwnProperty.call(STATUSES_OF_CODE, code)) return null;
+  return STATUSES_OF_CODE[code][status] ?? null;
+}
+
+/** The sentence for a failed answer: the reason or status of that code when it has its own, then the code, the reason and the status. Never the server's own text. */
 export function messageForFailure(status: number | null, errorCode: string | null, reasonCode: string | null): string {
+  const ofCode =
+    errorCode !== null && Object.prototype.hasOwnProperty.call(REASONS_OF_CODE, errorCode)
+      ? REASONS_OF_CODE[errorCode]
+      : {};
+  if (reasonCode !== null && Object.prototype.hasOwnProperty.call(ofCode, reasonCode)) return ofCode[reasonCode];
+  const ofStatus = sentenceOfStatus(status, errorCode);
+  if (ofStatus !== null) return ofStatus;
   if (errorCode !== null && Object.prototype.hasOwnProperty.call(CODE_MESSAGES, errorCode))
     return CODE_MESSAGES[errorCode];
   if (reasonCode !== null && Object.prototype.hasOwnProperty.call(REASON_MESSAGES, reasonCode))
@@ -548,16 +589,18 @@ export function bulkItemState(item: DocketBulkItemResult): {
   const code = item.errorCode ?? '';
   if (ALREADY_CLOSED.indexOf(code) >= 0) return { state: 'alreadyClosed', retry: false };
   if (NOT_CONFIRMED.indexOf(code) >= 0) return { state: 'unconfirmed', retry: true };
+  // The one code with a sentence for a status: the Task is closed then, and its next step is not planned.
+  if (sentenceOfStatus(item.status, code) !== null) return { state: 'unfinished', retry: false };
   return Object.prototype.hasOwnProperty.call(CLOSED_NOT_FINISHED, code)
     ? { state: 'unfinished', retry: CLOSED_NOT_FINISHED[code] }
     : { state: 'notClosed', retry: false };
 }
 
-/** The sentence for one failed item of a bulk close, from its stable code and status. */
+/** The sentence for one failed item of a bulk close, from its stable code, reason and status. */
 export function messageForBulkItem(item: DocketBulkItemResult): string {
   const code = item.errorCode ?? null;
-  // The route filters answer an item's `forbidden` with a reason code in `errorCode`; a service refusal uses an errorCode: try both.
-  return messageForFailure(item.status, code, code);
+  // The route filters answer an item's `forbidden` with a reason code in `errorCode`; a service refusal uses an errorCode, with its reason beside it.
+  return messageForFailure(item.status, code, item.reasonCode ?? code);
 }
 
 /**

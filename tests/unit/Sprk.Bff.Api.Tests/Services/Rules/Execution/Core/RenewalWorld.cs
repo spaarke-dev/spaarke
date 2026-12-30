@@ -88,7 +88,8 @@ internal sealed class RenewalWorld : IEngineEventCreator
                 if (BeforeRead is { } hook)
                     await hook(q);
                 return new EntityCollection(Table(q.EntityName).Values.Where(r => Matches(r, q.Criteria))
-                    .Select(r => Projected(r, q.ColumnSet)).ToList());
+                    .Select(r => Projected(r, q.ColumnSet)).ToList())
+                { MoreRecords = HasMore?.Invoke(q) == true };
             });
         Entities.Setup(e => e.RetrieveAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
             .Returns(async (string table, Guid id, string[] columns, CancellationToken _) =>
@@ -156,8 +157,14 @@ internal sealed class RenewalWorld : IEngineEventCreator
     /// <summary>Runs before a query answers: another run, or a fault.</summary>
     public Func<QueryExpression, Task>? BeforeRead { get; set; }
 
+    /// <summary>Whether a query answers that there are more rows than it gives.</summary>
+    public Func<QueryExpression, bool>? HasMore { get; set; }
+
     /// <summary>Runs before one row is read by its id (the table and the id): a fault.</summary>
     public Func<string, Guid, Task>? BeforeRow { get; set; }
+
+    /// <summary>Runs before the row that holds an intent's claim is read by its key: a fault.</summary>
+    public Func<string, Task>? BeforeClaimRead { get; set; }
 
     /// <summary>Runs before an engine row is created.</summary>
     public Func<EngineEventCreate, Task>? BeforeCreate { get; set; }
@@ -173,6 +180,15 @@ internal sealed class RenewalWorld : IEngineEventCreator
 
     /// <summary>The content hash of the release in force, for the inputs of a plan and for a read of them alike.</summary>
     public string ReleaseHash { get; set; } = RenewalInputsDouble.Now(Guid.Empty).ReleaseContentHash;
+
+    /// <summary>The rules of the release in force, by key, with the slot each is in.</summary>
+    public Dictionary<string, string> RuleSlots { get; } = new(StringComparer.Ordinal) { [RuleKey] = "RENEWAL" };
+
+    /// <summary>The fault of a read of <see cref="RuleSlots"/>.</summary>
+    public Exception? RuleSlotsFault { get; set; }
+
+    /// <summary>The store of the release in force; null: <see cref="RuleSlots"/> answers in its place.</summary>
+    public RuleStore? Rules { get; set; }
 
     /// <summary>The faults of the inputs read.</summary>
     public Exception? InputsFault { get; set; }
@@ -207,11 +223,12 @@ internal sealed class RenewalWorld : IEngineEventCreator
     public IpReinstatementReader ReinstatementReader() => RenewalGuards.Reinstatements(() => ReinstatementsFault is { } fault ? throw fault : Reinstatements);
 
     public RaiseRenewalHandler Raise(bool switchedOn = true) => new(
-        Entities.Object, Writer(), Completions(),
+        Entities.Object, Writer(), Completions(), MistakeRecords.None(),
         Microsoft.Extensions.Options.Options.Create(new IpRenewalsOptions { Enabled = switchedOn }), NullLogger<RaiseRenewalHandler>.Instance);
 
     public IpRenewalPeriodWriter Writer() => new(
-        Entities.Object, new RecordOwnershipResolverDouble(), Lease, Decisions(), ReinstatementReader(), NullLogger<IpRenewalPeriodWriter>.Instance);
+        Entities.Object, new RecordOwnershipResolverDouble(), Lease, Decisions(), ReinstatementReader(),
+        new Integration.DataMutation.CoreAncestorStamping.StampWorld().Restamper, NullLogger<IpRenewalPeriodWriter>.Instance);
 
     /// <summary>IP's writer of a period's decision, and its answer about how a period stands, over the same rows and lease.</summary>
     public IpRenewalDecisionWriter Decisions() => new(
@@ -269,21 +286,43 @@ internal sealed class RenewalWorld : IEngineEventCreator
     /// <summary>A plan and what it was made from.</summary>
     public sealed record MadePlan(OutcomePlan Plan, RenewalInputs? Inputs)
     {
+        /// <summary>The same plan, whose walk through the standing instruction ended at the parent's level from a later period, as the raise's trace says it.</summary>
+        public MadePlan WhoseWalkEnded() => this with
+        {
+            Plan = Plan with
+            {
+                Intents = Plan.Intents.Select(i => i is RaiseRenewalIntent raise
+                    ? raise with
+                    {
+                        Trace = raise.Trace with
+                        {
+                            Facts =
+                            [
+                                new TraceFact { Name = "asset.renewalInstruction.code", Value = "PAY_AUTO" },
+                                new TraceFact { Name = "asset.renewalInstruction.source", Value = "PARENT" },
+                                new TraceFact { Name = "asset.renewalInstruction.fromPeriod", Value = "9" },
+                            ],
+                        },
+                    }
+                    : i).ToList(),
+            },
+        };
+
         public MadePlan Only(params string[] members) => this with { Plan = Plan with { Intents = Plan.Intents.Where(i => members.Contains(i.MemberKey)).ToList() } };
     }
 
     /// <summary>
     /// The plan for period 4 made from the world as it is now: the raise, its instruction, due and grace Tasks (all dates follow from the grant), and,
-    /// with <paramref name="other"/>, a Task of another rule that belongs to no period.
+    /// with <paramref name="other"/>, a Task of another rule that belongs to no period. With <paramref name="mark"/>, as a plan of a right with a closing has it.
     /// </summary>
-    public MadePlan Make(int version = 3, Guid? action = null, bool other = false, LocalDate? grant = null, int period = Period)
+    public MadePlan Make(int version = 3, Guid? action = null, bool other = false, LocalDate? grant = null, int period = Period, string? mark = null)
     {
         var from = grant ?? Grant;
         var source = action ?? ActionId;
         var rule = RuleOf(RuleKey, version);
         var due = from.PlusYears(period);
         var trace = new DerivationTrace { Rule = rule, EffectiveDate = from, Steps = [new TraceStep { Operator = "anchor", Value = due }], Facts = [], Authorities = [] };
-        var key = $"period:{period}";
+        var key = Spaarke.Rules.Evaluation.Cycles.CycleMemberKeys.Of(period, mark: mark);
         var intents = new List<PlanIntent>
         {
             new RaiseRenewalIntent
@@ -360,8 +399,12 @@ internal sealed class RenewalWorld : IEngineEventCreator
 
     /// <summary>The inputs as they are now, from the world: the run's Action by the real reader, the real rows, and the fact these tests change.</summary>
     private sealed class Inputs(RenewalWorld world) : RenewalInputsReader(
-        world.Entities.Object, new ServiceCollection().BuildServiceProvider(), TimeProvider.System, RenewalGuards.Switch(world.SwitchedOn), NullLogger<RenewalInputsReader>.Instance)
+        world.Entities.Object, (world.Rules is { } rules ? new ServiceCollection().AddSingleton(rules) : new ServiceCollection()).BuildServiceProvider(), TimeProvider.System, RenewalGuards.Switch(world.SwitchedOn), NullLogger<RenewalInputsReader>.Instance)
     {
+        public override Task<ILookup<string, string>> ReadRuleSlotsAsync(CancellationToken ct) =>
+            world.Rules is not null ? base.ReadRuleSlotsAsync(ct)
+            : world.RuleSlotsFault is { } unread ? Task.FromException<ILookup<string, string>>(unread) : Task.FromResult(world.RuleSlots.ToLookup(r => r.Key, r => r.Value, StringComparer.Ordinal));
+
         protected override async Task<RenewalInputsRead?> ReadAsAsync(PlanExecutionRequest request, Sprk.Bff.Api.Services.Rules.Facts.FactCaller caller, RunActionNow? action, CancellationToken ct)
         {
             _ = action ?? await ReadRunActionAsync(request, ct); // As the real reader: read here only when the caller has not just read it.
@@ -452,8 +495,12 @@ internal sealed class RenewalWorld : IEngineEventCreator
         return new EngineEventCreateResult(EngineEventCreateOutcome.Created, row.Id);
     }
 
-    public Task<EngineClaimHolder?> FindClaimAsync(string intentKey, CancellationToken ct) => Task.FromResult(
-        Events.Values.FirstOrDefault(r => r.GetAttributeValue<string>(EngineEventColumns.IntentKey) == intentKey) is { } row ? EngineEventCreator.HolderOf(row, App) : null);
+    public async Task<EngineClaimHolder?> FindClaimAsync(string intentKey, CancellationToken ct)
+    {
+        if (BeforeClaimRead is { } hook)
+            await hook(intentKey);
+        return Events.Values.FirstOrDefault(r => r.GetAttributeValue<string>(EngineEventColumns.IntentKey) == intentKey) is { } row ? EngineEventCreator.HolderOf(row, App) : null;
+    }
 
     public Task<bool> ReleaseClaimAsync(EngineRunRoute route, Guid eventId, string intentKey, CancellationToken ct) => Task.FromResult(Events.Remove(eventId));
 
@@ -476,7 +523,7 @@ internal sealed class RenewalWorld : IEngineEventCreator
         IpRenewalPeriodWriter.RightTable => Rights,
         IpRenewalPeriodWriter.Table => Renewals,
         IpRenewalDecisionWriter.RecordTable => Records,
-        "sprk_ipfamily" => [],
+        "sprk_ipfamily" => new Dictionary<Guid, Entity> { [Family] = new Entity("sprk_ipfamily", Family) },
         IpStatusRules.ClosedReasonTable => ClosedReasons,
         RunRecorder.RunEntity => Runs,
         _ => throw new InvalidOperationException($"Unexpected table {name}"),

@@ -368,6 +368,17 @@ internal sealed class UpdateRecordActionCore
                 throw DataverseUpdateHandler.RecordNotFoundRefusal(
                     input.EntityLogicalName, input.ImpersonateSystemUserId, DataverseUpdateHandler.CarriesLookupBind(updatePayload.Keys));
             }
+            finally
+            {
+                // #4817: a contact or an organization carries a standing grant, so the request (if any) forgets what it read of it.
+                // This core's constructor is frozen (task 031), so the accessor comes from a scope.
+                if (Sprk.Bff.Api.Infrastructure.ExternalAccess.RequestAccessMemo.CarriesStandingGrant(input.EntityLogicalName))
+                {
+                    using var requestScope = _scopeFactory.CreateScope();
+                    Sprk.Bff.Api.Infrastructure.ExternalAccess.RequestAccessMemo.ForgetAfterRecordWrite(
+                        requestScope.ServiceProvider.GetService<IHttpContextAccessor>()?.HttpContext, input.EntityLogicalName);
+                }
+            }
 
             Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.SignalAfterWrite(acceptedChange, _logger);
         }
@@ -841,8 +852,8 @@ internal sealed class UpdateRecordActionCore
     /// Task 156 (owner round 4 item 5, option b): an UpdateRecord node can write ANY column — including what a to-do /
     /// event / communication / analysis is filed under, or the matter / project of a record others are filed under. Such a
     /// write re-stamps the affected copies in the same operation (<see cref="CoreAncestorRestamper"/>). A write that cannot
-    /// move a stamp resolves nothing. Never thrown: a child that fails is logged and the reconciliation job repairs it;
-    /// this record's own update stands. Runs to completion once the record is written (no caller token).
+    /// move a stamp resolves nothing. Never thrown: a child that fails is logged and the reconciliation job repairs it,
+    /// unless its table is held back there; this record's own update stands. Runs to completion once the record is written (no caller token).
     /// </summary>
     private async Task RestampAfterWriteAsync(string entityLogicalName, Guid recordId, IEnumerable<string> writtenKeys)
     {

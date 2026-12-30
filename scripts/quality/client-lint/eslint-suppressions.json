@@ -139,11 +139,8 @@
     }
   },
   "src/client/shared/Spaarke.AI.Widgets/src/providers/AiSessionProvider.tsx": {
-    "@typescript-eslint/no-unnecessary-condition": {
-      "count": 1
-    },
     "no-restricted-syntax": {
-      "count": 4
+      "count": 3
     }
   },
   "src/client/shared/Spaarke.AI.Widgets/src/registry/WorkspaceWidgetRegistry.ts": {
@@ -481,7 +478,7 @@
       "count": 4
     },
     "@typescript-eslint/no-unnecessary-condition": {
-      "count": 35
+      "count": 32
     },
     "no-restricted-syntax": {
       "count": 6
@@ -508,19 +505,13 @@
     }
   },
   "src/client/shared/Spaarke.Compose.Components/src/widgets/composeDraftStore.ts": {
-    "@typescript-eslint/no-unnecessary-condition": {
-      "count": 1
-    },
     "no-restricted-syntax": {
       "count": 5
     }
   },
   "src/client/shared/Spaarke.Compose.Components/src/widgets/composeIdentity.ts": {
-    "@typescript-eslint/no-unnecessary-condition": {
-      "count": 1
-    },
     "no-restricted-syntax": {
-      "count": 2
+      "count": 1
     }
   },
   "src/client/shared/Spaarke.Compose.Components/src/widgets/composeNumberAtomExtension.ts": {
@@ -2511,7 +2502,7 @@
   },
   "src/solutions/SpaarkeAi/src/components/workspace/ComposeDirectWidget.tsx": {
     "@typescript-eslint/no-unnecessary-condition": {
-      "count": 3
+      "count": 2
     }
   },
   "src/solutions/SpaarkeAi/src/components/workspace/ManageWorkspacesPane.tsx": {
@@ -2524,13 +2515,10 @@
   },
   "src/solutions/SpaarkeAi/src/components/workspace/WorkspacePane.tsx": {
     "@typescript-eslint/no-floating-promises": {
-      "count": 4
-    },
-    "@typescript-eslint/no-misused-promises": {
-      "count": 1
+      "count": 3
     },
     "@typescript-eslint/no-unnecessary-condition": {
-      "count": 19
+      "count": 14
     },
     "no-restricted-syntax": {
       "count": 4
@@ -2546,7 +2534,7 @@
       "count": 1
     },
     "no-restricted-syntax": {
-      "count": 2
+      "count": 1
     }
   },
   "src/solutions/SpaarkeAi/src/components/workspace/useReviewedDocumentAnalysis.ts": {
@@ -2555,11 +2543,6 @@
     },
     "no-restricted-syntax": {
       "count": 1
-    }
-  },
-  "src/solutions/SpaarkeAi/src/hooks/useAuthProbe.ts": {
-    "@typescript-eslint/no-unnecessary-condition": {
-      "count": 2
     }
   },
   "src/solutions/SpaarkeAi/src/hooks/useContextTool.ts": {
@@ -2588,11 +2571,6 @@
   "src/solutions/SpaarkeAi/src/services/contextToolPin.ts": {
     "no-restricted-syntax": {
       "count": 2
-    }
-  },
-  "src/solutions/SpaarkeAi/src/services/notificationsBootstrap.ts": {
-    "no-restricted-syntax": {
-      "count": 1
     }
   },
   "src/solutions/SpaarkeAi/src/services/pinnedWorkspaces.ts": {

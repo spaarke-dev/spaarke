@@ -300,6 +300,8 @@ internal sealed class KeylessProofFakeAuthHandler : AuthenticationHandler<Authen
     public const string IdtypHeader = "X-Test-Idtyp";
     public const string AudienceHeader = "X-Test-Aud";
     public const string TenantHeader = "X-Test-Tid";
+    public const string ApplicationHeader = "X-Test-Appid";
+    public const string ObjectIdHeader = "X-Test-Oid";
 
     public KeylessProofFakeAuthHandler(IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder)
         : base(options, logger, encoder)
@@ -314,8 +316,8 @@ internal sealed class KeylessProofFakeAuthHandler : AuthenticationHandler<Authen
         var claims = new List<Claim>
         {
             new("tid", Request.Headers.TryGetValue(TenantHeader, out var tid) ? tid.ToString() : "test-tenant-id"),
-            new("oid", "230b0000-0000-0000-0000-000000000001"),
-            new("appid", "l2-worker-app-id"),
+            new("oid", Request.Headers.TryGetValue(ObjectIdHeader, out var oid) ? oid.ToString() : "230b0000-0000-0000-0000-000000000001"),
+            new("appid", Request.Headers.TryGetValue(ApplicationHeader, out var appid) ? appid.ToString() : "l2-worker-app-id"),
             // The fixture's AzureAd:ClientId — the audience the filter pins (or the override header).
             new("aud", Request.Headers.TryGetValue(AudienceHeader, out var aud) ? aud.ToString() : "api://test-app-id"),
         };

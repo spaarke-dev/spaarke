@@ -284,6 +284,8 @@ public static partial class ProblemDetailsHelper
         // rules-engine task 405b: nor is the renewal-task check.
         Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.UseClosureRouteCode =>
             Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.UseClosureRouteTitle,
+        Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.UseClosureRouteNoticeCode =>
+            Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.UseClosureRouteNoticeTitle,
         Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.CheckUnavailableCode =>
             Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.CheckUnavailableTitle,
         _ => "Record owner unresolved",
@@ -385,7 +387,8 @@ public static partial class ProblemDetailsHelper
     /// <param name="traceId">Optional correlation id for support.</param>
     /// <param name="traceIdExtension">The extension the id is carried under: <c>traceId</c> by default; a route whose other
     /// problems carry <c>correlationId</c> (Finance) passes that, so its 409 matches them (#2143 round 3).</param>
-    public static IResult RecordOwnerUnsettled(string noun, string? traceId = null, string traceIdExtension = "traceId")
+    /// <param name="detail">The words of a route that wrote more than the filing, in place of the ones about the re-file; <c>null</c>: those.</param>
+    public static IResult RecordOwnerUnsettled(string noun, string? traceId = null, string traceIdExtension = "traceId", string? detail = null)
     {
         var extensions = new Dictionary<string, object?>
         {
@@ -399,7 +402,7 @@ public static partial class ProblemDetailsHelper
         return Results.Problem(
             title: "Record changed concurrently",
             statusCode: StatusCodes.Status409Conflict,
-            detail: $"The {noun} was changed by someone else while it was being re-filed, so where it is filed and who owns it "
+            detail: detail ?? $"The {noun} was changed by someone else while it was being re-filed, so where it is filed and who owns it "
                 + "could not be settled. Reload it and try again.",
             extensions: extensions);
     }

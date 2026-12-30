@@ -119,7 +119,7 @@ public class OnboardingApprovalService
     private const int ObjectDoesNotExistErrorCode = -2147220969;
 
     /// <summary>The most stage runs read for the four-eyes check; a batch with more refuses (the check cannot be complete).</summary>
-    internal const int MaxStageRuns = 500;
+    internal const int MaxStageRuns = ImportBatchPeople.MaxStageRuns;
 
     private readonly ImportBatchStore _store = null!;
     private readonly IGenericEntityService _entities = null!;
@@ -174,7 +174,7 @@ public class OnboardingApprovalService
         // (1) The caller's own Read on the batch FIRST, then the batch: one answer for "no such batch" and "you may not read it". The
         // rights question is asked in both cases, and the probe answers a missing and an unreadable record on the same schedule, so the
         // two take the same time; nothing is read app-only for a batch the caller cannot read.
-        if (!await CallerMayReadAsync(callerBearerToken, batchId, ct).ConfigureAwait(false))
+        if (!await ImportBatchPeople.CallerMayReadAsync(_probe, callerBearerToken, batchId, ct).ConfigureAwait(false))
         {
             // Operator-facing only (ids, no content; the HTTP answer is the same 404 as a missing batch): an approver team whose role
             // grants no Read on sprk_importbatch gets this for every batch (deployment guide §7.6, approver-role prerequisites).
@@ -236,7 +236,7 @@ public class OnboardingApprovalService
         }
 
         // (4) The record names the batch's creator whatever the four-eyes setting is (uac-r2 DEF-45), so an unknown creator refuses first.
-        var creator = PersonOf(batch, ImportBatchStore.CreatedByPersonColumn);
+        var creator = ImportBatchPeople.PersonOf(batch, ImportBatchStore.CreatedByPersonColumn);
         if (creator is null)
         {
             _logger.LogWarning("Import batch {BatchId}: the person who created it is unknown; not approved", batchId);
@@ -246,14 +246,14 @@ public class OnboardingApprovalService
 
         // Four-eyes.
         var options = _options.Value;
-        var runPersons = await StageRunPersonsAsync(batchId, ct).ConfigureAwait(false);
+        var runPersons = await ImportBatchPeople.StageRunPersonsAsync(_entities, batchId, ct).ConfigureAwait(false);
         if (options.RequireFourEyes)
         {
             // Task 048 (uac-r2 2026-12-09, answer d): the batch's creator chose content the approval covers (the trigger policy request,
             // the source system), so the creator is barred as the stager and the runs' persons are.
             // uac-r2 F1(A): the author of the request in force; a stage start never overwrites it, so it is barred however often the batch
             // was staged after the change.
-            var requester = PersonOf(batch, ImportBatchStore.TriggerPolicyRequestedByColumn);
+            var requester = ImportBatchPeople.PersonOf(batch, ImportBatchStore.TriggerPolicyRequestedByColumn);
             if (runPersons is null || batch.StagedById is not { } stager || stager == Guid.Empty || runPersons.Count == 0
                 || runPersons.Any(p => p is null || p == Guid.Empty) || requester is null
                 || (batch.FallbackTeamId is not null && batch.FallbackTeamById is null))
@@ -280,6 +280,7 @@ public class OnboardingApprovalService
         {
             case OnboardingStagedReportStatus.NotConfigured:
                 return Unavailable("The onboarding staging store is not configured.");
+            case OnboardingStagedReportStatus.HashInvalid:
             case OnboardingStagedReportStatus.Missing:
             case OnboardingStagedReportStatus.TooLarge:
             case OnboardingStagedReportStatus.HashMismatch:
@@ -331,7 +332,7 @@ public class OnboardingApprovalService
                 batchId, approverSystemUserId, batch.ReportHash!, batch.MappingVersion!.Value, input.TriggerPolicyHash.Trim().ToLowerInvariant(),
                 batch.StagedById, runPersons ?? [], options.RequireFourEyes, fileId, validatedOn,
                 CreatedBy: creator,
-                PolicyRequestedBy: PersonOf(batch, ImportBatchStore.TriggerPolicyRequestedByColumn),
+                PolicyRequestedBy: ImportBatchPeople.PersonOf(batch, ImportBatchStore.TriggerPolicyRequestedByColumn),
                 FallbackTeamId: batch.FallbackTeamId,
                 FallbackTeamBy: batch.FallbackTeamById),
                 ct).ConfigureAwait(false);
@@ -433,53 +434,6 @@ public class OnboardingApprovalService
         && string.Equals(batch.ReportHash, input.ReportHash.Trim(), StringComparison.OrdinalIgnoreCase)
         && !string.IsNullOrEmpty(batch.TriggerPolicy)
         && string.Equals(ImportBatchStateMachine.PolicyHashOf(batch.TriggerPolicy), input.TriggerPolicyHash.Trim(), StringComparison.OrdinalIgnoreCase);
-
-    /// <summary>The caller's own Read on the batch (their token). No Read, or an access refusal, is "not readable"; another fault propagates.</summary>
-    private async Task<bool> CallerMayReadAsync(string? callerBearerToken, Guid batchId, CancellationToken ct)
-    {
-        try
-        {
-            var rights = await _probe.GetCallerRightsForAuthorizationGateAsync(
-                callerBearerToken, StoredFileSchema.EntitySetOf(StoredFileParentKind.ImportBatch), batchId, ct).ConfigureAwait(false);
-            return rights.HasFlag(AccessRights.Read);
-        }
-        catch (UnauthorizedAccessException)
-        {
-            return false;
-        }
-    }
-
-    /// <summary>
-    /// The <c>sprk_createdbyperson</c> of every stage run of the batch (job type 8), null for a run that names nobody; null for the whole
-    /// list when there are more than <see cref="MaxStageRuns"/> (the four-eyes check could not be complete). A batch signal claim
-    /// (<see cref="ImportBatchStageRuns.IsSignalClaim"/>) is a job type 8 row of the batch but not a stage run: it names nobody, so counting
-    /// it would make the check fail on a batch whose runs all name a person, and would spend the <see cref="MaxStageRuns"/> allowance.
-    /// </summary>
-    private async Task<IReadOnlyList<Guid?>?> StageRunPersonsAsync(Guid batchId, CancellationToken ct)
-    {
-        var query = new QueryExpression(ImportBatchStageRuns.RunEntity)
-        {
-            ColumnSet = new ColumnSet(RecordCreatorPerson.Column, ImportBatchStageRuns.IdempotencyKeyColumn),
-            TopCount = MaxStageRuns + 1,
-            NoLock = true,
-        };
-        query.Criteria.AddCondition(ImportBatchStageRuns.BatchColumn, ConditionOperator.Equal, batchId);
-        query.Criteria.AddCondition(ImportBatchStageRuns.JobTypeColumn, ConditionOperator.Equal, ImportBatchStageRuns.JobType);
-        query.Criteria.AddFilter(ImportBatchStageRuns.NotASignalClaimFilter());
-        var rows = ((IReadOnlyList<Entity>?)(await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false))?.Entities ?? [])
-            .Where(r => !ImportBatchStageRuns.IsSignalClaim(r)) // the query already excludes them; this keeps the rule true of any substitute
-            .ToList();
-        if (rows.Count > MaxStageRuns)
-        {
-            return null;
-        }
-
-        return rows.Select(r => r.GetAttributeValue<EntityReference>(RecordCreatorPerson.Column)?.Id).ToList();
-    }
-
-    /// <summary>A person lookup read into the snapshot's extras; null when absent or empty.</summary>
-    private static Guid? PersonOf(ImportBatchSnapshot batch, string column) =>
-        batch.Extra.TryGetValue(column, out var value) && value is Guid id && id != Guid.Empty ? id : null;
 
     /// <summary>The trigger policy hash the report states (<see cref="ReportPolicyHashProperty"/>); null when it states none or is not JSON.</summary>
     internal static string? PolicyHashStatedBy(byte[] report)

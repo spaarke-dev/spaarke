@@ -1396,24 +1396,25 @@ public class ExternalDocumentNarrowingGuardTests
             "Writes sprk_event only (EngineEventColumns.Table): a docket candidate's payload, state, band and finished columns (four fixed keys built in the method; spaarke-rules-engine-r1 task 500b); no document column.",
         ["Sprk.Bff.Api.Services.Rules.Admin.DocketingSettingsStore::MovePointerAsync"] =
             "Writes sprk_policy only (PolicyTable): the conditional move of the docketing settings policy's sprk_currentversion pointer (one literal key built in the method; spaarke-rules-engine-r1 task 418); no document column.",
-        ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::TryClaimAsync"] = "Writes sprk_processingjob only (RunEntity): the run state and its error columns.",
-        ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::WriteRunAsync"] =
-            "Writes sprk_processingjob only (RunEntity): the run state plus run columns its handler passes (status, stage, dates, codes, harness key, output-document lookup).",
-        ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::ReleaseClaimAsync"] = "Writes sprk_processingjob only (RunEntity): the run state.",
-        ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::RecordExternalStepResultAsync"] = "Writes sprk_processingjob only (RunEntity): the run state.",
+        // The other run writes of IntakeRunStore are the row store's (Runner.DurableRunRowStore`1 below); this one also stores intake's decision at Return.
         ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::RecordRedriveAsync"] =
-            "Writes sprk_processingjob only (RunEntity), two literal keys: the re-drive count and the last re-drive time (task 023), under the row version read.",
-        // Task 014: the engine plumbing's two further run writes - the end of a wait (hold or fail) and the continuation marker.
-        ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::StopAwaitedStepAsync"] =
-            "Writes sprk_processingjob only (RunEntity): the run state, current stage and error columns (the hold that fences the stop).",
-        ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::FailHeldRunAsync"] =
-            "Writes sprk_processingjob only (RunEntity): the terminal status, completion date and run state of a stopped run.",
-        ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::MarkContinuationEnqueuedAsync"] = "Writes sprk_processingjob only (RunEntity): the run state's markers.",
+            "Writes sprk_processingjob only (RunEntity), three keys: the re-drive count, the last re-drive time (task 023) and, for an administrator's decision at Return, the run state, under the row version read.",
         ["Sprk.Bff.Api.Services.Ip.IpStageChange::WriteStageAsync"] =
             "spaarke-ip-module-r1 DEF-40 (c): writes a sprk_ipright's 8 stage-change columns only (IpStageChange.StageChangeColumns: stage, closed reason, derived status, approval; ParseChange refuses any other column), after the caller's rights are checked; never a document.",
         ["Sprk.Bff.Api.Services.Ip.IpBaseDateChange::ApplyAsync"] =
             "spaarke-ip-module-r1 B4: writes a sprk_ipright's two base dates only (sprk_filingdate, sprk_nationalphaseentrydate; ParseChange refuses any other column) and, in the same transaction, its creating Action's sprk_basedate only (sprk_event, IpCreatingActionWriter.BaseDateUpdate); never a document.",
-        // Task 063b (spaarke-ai-platform-consolidation-r1): the runner core's row store, extracted from IntakeRunStore byte for byte. Every
+        ["Sprk.Bff.Api.Services.Ip.IpAdminService::ChangeFilingTypeAsync"] =
+            "spaarke-ip-module-r1 (target IpRightTypeAndParent): writes a sprk_ipfilingtype_ref's three firm columns only (display name, hidden flag, number suffix), under the row version read, once the administrator's permission is checked; never a document.",
+        ["Sprk.Bff.Api.Services.Ip.IpProcessingJobStore::MoveOnAsync"] =
+            "spaarke-ip-module-r1 (PCT filing date): writes a sprk_processingjob's sprk_payload and sprk_status only (Table, two literal keys), under the row version read; never a document.",
+        ["Sprk.Bff.Api.Services.Ip.IpPctFilingDateCorrection::CopyAsync"] =
+            "spaarke-ip-module-r1 (PCT filing date): writes a sprk_ipright's sprk_filingdate and sprk_keychangebyid only (IpFamilyInvariant.RightTable, two literal keys), under the row version read, and, in the same transaction, its creating Action's sprk_basedate only (sprk_event, IpCreatingActionWriter.BaseDateUpdate); never a document.",
+        ["Sprk.Bff.Api.Services.Communication.CommunicationAccountService::IncrementSendCountAsync"] =
+            "Writes sprk_communicationaccount only: the daily send count sprk_sendstoday (one literal key built in the method), under the row version read (#4834); no document column.",
+        // admin-monitoring-list-r1 task 012: the table is a constant, and the columns come from SystemAlertState only.
+        ["Sprk.Bff.Api.Services.SystemAlerts.SystemAlertService::WriteRowAsync"] =
+            "Writes sprk_systemalert only (EntityLogicalName, a constant): the alert columns SystemAlertState gives, conditional on the row version; never a document.",
+        // Task 063b (spaarke-ai-platform-consolidation-r1): the runner core's row store, extracted from IntakeRunStore, which calls it since 063c. Every
         // write goes to the RunEntity constant (sprk_processingjob, the durable run row) under the row version read; never a document.
         ["Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner.DurableRunRowStore`1::TryClaimAsync"] = "Writes sprk_processingjob only (RunEntity): the run state and its error columns.",
         ["Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner.DurableRunRowStore`1::WriteFencedAsync"] =
@@ -1499,6 +1500,10 @@ public class ExternalDocumentNarrowingGuardTests
         ["Sprk.Bff.Api.Services.Rules.Execution.EngineEventWriter::PlanHeldItemAgainAsync"] =
             "Writes only sprk_event's run and rule stamps, its seal (EngineEventColumns constants) and its description on a held renewal Task that verifies, " +
             "under the version the caller read (UpdateIfRowVersionMatchesAsync); never a document.",
+        // Task 405ap: the same writer's write of one sentence on an open renewal Task. RenewalWriteProofGuardTests pins its one caller.
+        ["Sprk.Bff.Api.Services.Rules.Execution.EngineEventWriter::SetNotAppliedTextAsync"] =
+            "Writes only sprk_event's description, on an open renewal Task that verifies, under the version the caller read " +
+            "(UpdateIfRowVersionMatchesAsync); never a document.",
         // spaarke-rules-engine-r1 #4473: the reminder table's one conditional write. sprk_docketreminder is writer-only, and this is its writer.
         ["Sprk.Bff.Api.Services.Rules.Sweeps.Reminder.ReminderStore::UpdateIfUnchangedAsync"] =
             "Writes only sprk_docketreminder (Table, a constant), columns that ReminderStore's own three callers build from its constants, under the " +
@@ -1553,6 +1558,9 @@ public class ExternalDocumentNarrowingGuardTests
             "Writes only ownerid (the team the row's parents resolve to), conditioned on the row version.",
         ["Sprk.Bff.Api.Services.Dataverse.RecordOwnershipResolver::ReleaseOwnSecureWriteAsync"] =
             "Writes only ownerid (the ordinary team the fresh parents give), conditioned on the row version.",
+        ["Sprk.Bff.Api.Services.Dataverse.CoreAncestorRestamper::TryWriteAsync"] =
+            "Writes only the core record columns (PlanStamp / PlanOrphanClear; DecisionRecordUpdateGuardTests holds that), " +
+            "on the stamped tables only (CoreAncestorTaxonomy.StampSourceColumns, never sprk_document), conditioned on the row version.",
         ["Sprk.Bff.Api.Services.Communication.Access.DirectMessageOwnerStep::WriteDirectTeamOwnerAsync"] =
             "fm 054 piece 3a: writes only ownerid (a typed reference to the resolved Direct message owner team), built in this " +
             "member, conditioned on the row version; never a link value.",
@@ -2013,8 +2021,11 @@ public class ExternalDocumentNarrowingGuardTests
                 ["sprk_ipdesignitem", "sprk_ipinventorlink", "sprk_ipownership", "sprk_ipright", "sprk_iprightlink", "sprk_iptrademarkclass"],
                 "The columns on each intermediate that name its root, which a child's stamp is derived from; not an external-visibility map."),
             ["Spaarke.Dataverse.CoreAncestorTaxonomy::StampSourceColumns"] = new(
-                ["sprk_ipdesignitem", "sprk_ipinventorlink", "sprk_ipownership", "sprk_ipright", "sprk_iprightlink", "sprk_iptrademarkclass"],
+                ["sprk_ipdesignitem", "sprk_ipinventorlink", "sprk_ipownership", "sprk_iprenewal", "sprk_ipright", "sprk_iprightlink", "sprk_iptrademarkclass"],
                 "The lookups on each stamped table that name the record its stamp is copied from; a stamp source, not an external-visibility map."),
+            ["Spaarke.Dataverse.CoreAncestorTaxonomy::StampedOutsideAccessTaxonomy"] = new(
+                ["sprk_iprenewal"],
+                "The stamped tables outside the access taxonomy; a stamp list, not an external-visibility map."),
             ["Spaarke.Dataverse.CoreAncestorTaxonomy::RootRequiredIntermediates"] = new(
                 ["sprk_ipright"],
                 "The intermediates that always name a root (a right always has its family), so a create under one without it is refused; a stamp rule, not an external-visibility map."),

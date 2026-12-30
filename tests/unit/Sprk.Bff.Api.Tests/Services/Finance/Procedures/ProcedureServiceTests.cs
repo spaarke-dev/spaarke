@@ -34,6 +34,9 @@ public sealed class ProcedureServiceTests
     private static readonly Guid TeamId = Guid.NewGuid();
     private static readonly Guid CallerOid = Guid.NewGuid();
     private static readonly Guid CallerUserId = Guid.NewGuid();
+
+    /// <summary>#4482: the systemuser a publish, date change or retire is asked by.</summary>
+    private static readonly Guid Person = Guid.NewGuid();
     private static readonly Guid FirmId = Guid.NewGuid();
     private static readonly Guid OtherFirmId = Guid.NewGuid();
     private const string Token = "caller-token";
@@ -909,7 +912,7 @@ public sealed class ProcedureServiceTests
             }
         }
 
-        var outcome = await w.Service().PublishVersionAsync(p, v, Mar1, default);
+        var outcome = await w.Service().PublishVersionAsync(p, v, Mar1, Person, default);
 
         outcome.StatusCode.Should().Be(409);
         outcome.ErrorCode.Should().Be("procedure.rates_missing");
@@ -926,7 +929,7 @@ public sealed class ProcedureServiceTests
         RateOf(w, CardOf(w, v, CardPublished, "one"), 500m);
         RateOf(w, CardOf(w, v, CardPublished, "two"), 450m)["sprk_effectivefrom"] = DateTime.Parse(secondFrom, System.Globalization.CultureInfo.InvariantCulture);
 
-        var outcome = await w.Service().PublishVersionAsync(p, v, Mar1, default);
+        var outcome = await w.Service().PublishVersionAsync(p, v, Mar1, Person, default);
 
         outcome.StatusCode.Should().Be(409);
         outcome.ErrorCode.Should().Be("procedure.rates_conflict");
@@ -943,7 +946,7 @@ public sealed class ProcedureServiceTests
             if (q.EntityName == "sprk_ratecardrate") throw new InvalidOperationException("simulated Dataverse 429");
         };
 
-        var outcome = await w.Service().PublishVersionAsync(p, v, Mar1, default);
+        var outcome = await w.Service().PublishVersionAsync(p, v, Mar1, Person, default);
 
         outcome.StatusCode.Should().Be(503);
         outcome.ErrorCode.Should().Be("procedure.rates_unknown");
@@ -977,7 +980,7 @@ public sealed class ProcedureServiceTests
                 break;
         }
 
-        var outcome = await w.Service().PublishVersionAsync(p, v, Mar1, default);
+        var outcome = await w.Service().PublishVersionAsync(p, v, Mar1, Person, default);
 
         outcome.Kind.Should().Be(RuleSetOutcomeKind.Done, outcome.Detail);
         w.StatusOf("sprk_procedureversion", v).Should().Be(ProcedureEntity.VersionStatusActive);
@@ -988,7 +991,7 @@ public sealed class ProcedureServiceTests
     {
         var s = ScenePublish();
 
-        (await s.W.Service().PublishVersionAsync(s.Procedure, s.V2, Mar1, default)).Kind.Should().Be(RuleSetOutcomeKind.Done);
+        (await s.W.Service().PublishVersionAsync(s.Procedure, s.V2, Mar1, Person, default)).Kind.Should().Be(RuleSetOutcomeKind.Done);
 
         s.W.H.Queries.Should().NotContain(q => q.EntityName == "sprk_ratecardrate" || q.EntityName == "sprk_ratecard");
     }
@@ -1221,7 +1224,7 @@ public sealed class ProcedureServiceTests
     {
         var s = ScenePublish();
 
-        var outcome = await s.W.Service().PublishVersionAsync(s.Procedure, s.V2, Mar1, default);
+        var outcome = await s.W.Service().PublishVersionAsync(s.Procedure, s.V2, Mar1, Person, default);
 
         outcome.Kind.Should().Be(RuleSetOutcomeKind.Done, outcome.Detail);
         outcome.Value!.SupersededVersionId.Should().Be(s.V1);
@@ -1254,7 +1257,7 @@ public sealed class ProcedureServiceTests
         var s = ScenePublish();
         s.W.Clock = new FakeTimeProvider(PublishInstant);
 
-        var outcome = await s.W.Service().PublishVersionAsync(s.Procedure, s.V2, Mar1, default);
+        var outcome = await s.W.Service().PublishVersionAsync(s.Procedure, s.V2, Mar1, Person, default);
 
         outcome.Kind.Should().Be(RuleSetOutcomeKind.Done, outcome.Detail);
         StampOf(s.W, s.V2).Should().Be(PublishInstant.UtcDateTime);
@@ -1266,13 +1269,108 @@ public sealed class ProcedureServiceTests
             .Should().Be(ProcedureEntity.VersionStatusActive, "the stamp rides the very write that makes the version Active");
     }
 
+    // ── #4482: who and when, in the write that makes the change ──
+
+    /// <summary>The one update of the row in the one transaction, which must carry who and when beside the change itself.</summary>
+    private static void AssertRecorded(World w, string table, Guid id, string changeColumn, string byColumn, string onColumn)
+    {
+        var update = w.H.Transactions.Should().ContainSingle("one BFF operation").Subject.OfType<UpdateRequest>()
+            .Should().ContainSingle(u => u.Target.LogicalName == table && u.Target.Id == id && u.Target.Contains(changeColumn)).Subject.Target;
+        var by = update.GetAttributeValue<EntityReference>(byColumn);
+        by.Should().NotBeNull("the person is saved with the change, not after it");
+        by.LogicalName.Should().Be("systemuser");
+        by.Id.Should().Be(Person);
+        update.GetAttributeValue<DateTime>(onColumn).Should().Be(PublishInstant.UtcDateTime);
+    }
+
+    [Fact(DisplayName = "#4482: publishing a version records who published it and when, on that version alone")]
+    public async Task Publish_RecordsWhoAndWhen()
+    {
+        var s = ScenePublish();
+        s.W.Clock = new FakeTimeProvider(PublishInstant);
+
+        (await s.W.Service().PublishVersionAsync(s.Procedure, s.V2, Mar1, Person, default)).Kind.Should().Be(RuleSetOutcomeKind.Done);
+
+        AssertRecorded(s.W, "sprk_procedureversion", s.V2, ProcedureEntity.VersionStatusColumn,
+            ProcedureEntity.VersionPublishedByColumn, ProcedureEntity.VersionPublishedOnColumn);
+        s.W.H.Row("sprk_procedureversion", s.V1).Contains(ProcedureEntity.VersionPublishedByColumn).Should().BeFalse("the predecessor was not published here");
+    }
+
+    [Fact(DisplayName = "#4482: changing a version's dates records who changed them and when")]
+    public async Task ChangeDates_RecordsWhoAndWhen()
+    {
+        var w = new World { Clock = new FakeTimeProvider(PublishInstant) };
+        var p = w.Procedure();
+        var draft = w.Version(p, 1, ProcedureEntity.VersionStatusDraft, Jan1);
+
+        (await w.Service().ChangeDatesAsync(p, draft, Mar1, null, false, Person, default)).Kind.Should().Be(RuleSetOutcomeKind.Done);
+
+        AssertRecorded(w, "sprk_procedureversion", draft, ProcedureEntity.VersionEffectiveFromColumn,
+            ProcedureEntity.VersionDatesChangedByColumn, ProcedureEntity.VersionDatesChangedOnColumn);
+    }
+
+    [Fact(DisplayName = "#4482: retiring a version records who retired it and when; retiring it again as someone else changes nothing")]
+    public async Task RetireVersion_RecordsWhoAndWhen_Once()
+    {
+        var w = new World { Clock = new FakeTimeProvider(PublishInstant) };
+        var p = w.Procedure();
+        w.RuleSetOf(p);
+        var v1 = w.Version(p, 1, ProcedureEntity.VersionStatusActive, Jan1);
+
+        (await w.Service().RetireVersionAsync(p, v1, Person, default)).Kind.Should().Be(RuleSetOutcomeKind.Done);
+        w.Clock = new FakeTimeProvider(PublishInstant.AddDays(1));
+        (await w.Service().RetireVersionAsync(p, v1, Guid.NewGuid(), default)).Kind.Should().Be(RuleSetOutcomeKind.Done);
+
+        AssertRecorded(w, "sprk_procedureversion", v1, ProcedureEntity.VersionStatusColumn, ProcedureEntity.RetiredByColumn, ProcedureEntity.RetiredOnColumn);
+        w.H.Row("sprk_procedureversion", v1).GetAttributeValue<EntityReference>(ProcedureEntity.RetiredByColumn).Id.Should().Be(Person);
+    }
+
+    [Fact(DisplayName = "#4482: retiring a Procedure records who retired it and when; a second run by someone else that finishes the close keeps them")]
+    public async Task Retire_RecordsWhoAndWhen_Once()
+    {
+        var s = SceneRetire();
+        s.W.Clock = new FakeTimeProvider(PublishInstant);
+        s.W.CloseFailsFor = id => id == s.PolicyB;
+        (await s.W.Service().RetireAsync(s.Procedure, Token, Person, default)).Kind.Should().Be(RuleSetOutcomeKind.Done);
+
+        s.W.CloseFailsFor = null;
+        s.W.Clock = new FakeTimeProvider(PublishInstant.AddDays(1));
+        (await s.W.Service().RetireAsync(s.Procedure, Token, Guid.NewGuid(), default)).Value!.CloseComplete.Should().BeTrue();
+
+        AssertRecorded(s.W, "sprk_procedure", s.Procedure, ProcedureEntity.StatusColumn, ProcedureEntity.RetiredByColumn, ProcedureEntity.RetiredOnColumn);
+        s.W.H.Row("sprk_procedure", s.Procedure).GetAttributeValue<EntityReference>(ProcedureEntity.RetiredByColumn).Id.Should().Be(Person);
+    }
+
+    [Theory(DisplayName = "#4482: without a person each action throws and writes nothing")]
+    [InlineData("publish")]
+    [InlineData("dates")]
+    [InlineData("retire-version")]
+    [InlineData("retire")]
+    public async Task WithoutAPerson_NothingIsWritten(string action)
+    {
+        var s = ScenePublish();
+        var service = s.W.Service();
+
+        Func<Task> act = action switch
+        {
+            "publish" => () => service.PublishVersionAsync(s.Procedure, s.V2, Mar1, Guid.Empty, default),
+            "dates" => () => service.ChangeDatesAsync(s.Procedure, s.V2, Mar1, null, false, Guid.Empty, default),
+            "retire-version" => () => service.RetireVersionAsync(s.Procedure, s.V2, Guid.Empty, default),
+            _ => () => service.RetireAsync(s.Procedure, Token, Guid.Empty, default),
+        };
+
+        await act.Should().ThrowAsync<ArgumentException>();
+        s.W.H.Transactions.Should().BeEmpty();
+        s.W.H.Writes.Should().BeEmpty();
+    }
+
     [Fact(DisplayName = "DEF-061: the stamp is all or nothing with the publish: a publish whose transaction fails leaves the version a Draft with no stamp")]
     public async Task Publish_WhenTheTransactionFails_LeavesNoStamp()
     {
         var s = ScenePublish();
         s.W.H.FailTransactionRequest = r => r is UpdateRequest u && u.Target.Id == s.V1;
 
-        var outcome = await s.W.Service().PublishVersionAsync(s.Procedure, s.V2, Mar1, default);
+        var outcome = await s.W.Service().PublishVersionAsync(s.Procedure, s.V2, Mar1, Person, default);
 
         outcome.ErrorCode.Should().Be("procedure.write_failed");
         StampOf(s.W, s.V2).Should().BeNull();
@@ -1292,7 +1390,7 @@ public sealed class ProcedureServiceTests
         w.SourceFile(v1);
         w.Clock = new FakeTimeProvider(PublishInstant);
 
-        var outcome = await w.Service().PublishVersionAsync(p, v1, Mar1, default);
+        var outcome = await w.Service().PublishVersionAsync(p, v1, Mar1, Person, default);
 
         outcome.StatusCode.Should().Be(409);
         outcome.ErrorCode.Should().Be("procedure.version_not_draft");
@@ -1306,10 +1404,10 @@ public sealed class ProcedureServiceTests
         var s = ScenePublish();
         s.W.Clock = new FakeTimeProvider(PublishInstant);
         var service = s.W.Service();
-        (await service.PublishVersionAsync(s.Procedure, s.V2, Mar1, default)).Kind.Should().Be(RuleSetOutcomeKind.Done);
+        (await service.PublishVersionAsync(s.Procedure, s.V2, Mar1, Person, default)).Kind.Should().Be(RuleSetOutcomeKind.Done);
 
         s.W.Clock = new FakeTimeProvider(PublishInstant.AddDays(30));
-        var again = await s.W.Service().PublishVersionAsync(s.Procedure, s.V2, Mar1, default);
+        var again = await s.W.Service().PublishVersionAsync(s.Procedure, s.V2, Mar1, Person, default);
 
         again.ErrorCode.Should().Be("procedure.version_not_draft");
         StampOf(s.W, s.V2).Should().Be(PublishInstant.UtcDateTime);
@@ -1328,7 +1426,7 @@ public sealed class ProcedureServiceTests
         w.SourceFile(v1);
         w.Clock = new FakeTimeProvider(PublishInstant);
 
-        var outcome = await w.Service().PublishVersionAsync(p, v1, null, default);
+        var outcome = await w.Service().PublishVersionAsync(p, v1, null, Person, default);
 
         outcome.Kind.Should().Be(RuleSetOutcomeKind.Done, outcome.Detail);
         StampOf(w, v1).Should().Be(earlier);
@@ -1347,9 +1445,9 @@ public sealed class ProcedureServiceTests
         w.Clock = new FakeTimeProvider(PublishInstant);
         var service = w.Service();
 
-        (await service.ChangeDatesAsync(p, draft, Mar1, null, false, default)).Kind.Should().Be(RuleSetOutcomeKind.Done);
-        (await service.RetireVersionAsync(p, draft, default)).Kind.Should().Be(RuleSetOutcomeKind.Done);
-        (await service.RetireVersionAsync(p, active, default)).Kind.Should().Be(RuleSetOutcomeKind.Done);
+        (await service.ChangeDatesAsync(p, draft, Mar1, null, false, Person, default)).Kind.Should().Be(RuleSetOutcomeKind.Done);
+        (await service.RetireVersionAsync(p, draft, Person, default)).Kind.Should().Be(RuleSetOutcomeKind.Done);
+        (await service.RetireVersionAsync(p, active, Person, default)).Kind.Should().Be(RuleSetOutcomeKind.Done);
 
         StampOf(w, draft).Should().BeNull("a Draft is never stamped by anything but its publish");
         StampOf(w, active).Should().Be(stamped, "retiring a published version leaves its stamp");
@@ -1419,7 +1517,7 @@ public sealed class ProcedureServiceTests
             case "inactive": w.SourceFile(v1, statecode: 1); break;
         }
 
-        var outcome = await w.Service().PublishVersionAsync(p, v1, null, default);
+        var outcome = await w.Service().PublishVersionAsync(p, v1, null, Person, default);
 
         outcome.Kind.Should().Be(RuleSetOutcomeKind.Invalid);
         outcome.ErrorCode.Should().Be("procedure.publish_invalid");
@@ -1437,7 +1535,7 @@ public sealed class ProcedureServiceTests
         var v1 = w.Version(p, 1, ProcedureEntity.VersionStatusDraft);
         w.SourceFile(v1);
 
-        var outcome = await w.Service().PublishVersionAsync(p, v1, null, default);
+        var outcome = await w.Service().PublishVersionAsync(p, v1, null, Person, default);
 
         outcome.Errors.Should().ContainSingle(e => e.Field == "effectiveFrom");
         w.H.Transactions.Should().BeEmpty();
@@ -1455,7 +1553,7 @@ public sealed class ProcedureServiceTests
         var v3 = w.Version(p, 3, ProcedureEntity.VersionStatusDraft);
         w.SourceFile(v3);
 
-        var outcome = await w.Service().PublishVersionAsync(p, v3, new DateOnly(2027, 2, 1), default);
+        var outcome = await w.Service().PublishVersionAsync(p, v3, new DateOnly(2027, 2, 1), Person, default);
 
         outcome.StatusCode.Should().Be(409);
         outcome.ErrorCode.Should().Be("procedure.version_overlap");
@@ -1475,7 +1573,7 @@ public sealed class ProcedureServiceTests
         var v3 = w.Version(p, 3, ProcedureEntity.VersionStatusDraft, new DateOnly(2027, 2, 1), Jun1);
         w.SourceFile(v3);
 
-        var outcome = await w.Service().PublishVersionAsync(p, v3, null, default);
+        var outcome = await w.Service().PublishVersionAsync(p, v3, null, Person, default);
 
         outcome.ErrorCode.Should().Be("procedure.version_overlap");
         w.H.Transactions.Should().BeEmpty();
@@ -1487,7 +1585,7 @@ public sealed class ProcedureServiceTests
         var s = ScenePublish();
         s.W.H.FailTransactionRequest = r => r is UpdateRequest u && u.Target.Id == s.V1;
 
-        var outcome = await s.W.Service().PublishVersionAsync(s.Procedure, s.V2, Mar1, default);
+        var outcome = await s.W.Service().PublishVersionAsync(s.Procedure, s.V2, Mar1, Person, default);
 
         outcome.ErrorCode.Should().Be("procedure.write_failed");
         s.W.StatusOf("sprk_procedureversion", s.V2).Should().Be(ProcedureEntity.VersionStatusDraft, "the earlier write in the transaction was undone");
@@ -1503,7 +1601,7 @@ public sealed class ProcedureServiceTests
         var s = ScenePublish();
         s.W.H.Row("sprk_policyversion", s.A2)["sprk_proposalstatus"] = new OptionSetValue((int)ProposalState.Proposed);
 
-        var outcome = await s.W.Service().PublishVersionAsync(s.Procedure, s.V2, Mar1, default);
+        var outcome = await s.W.Service().PublishVersionAsync(s.Procedure, s.V2, Mar1, Person, default);
 
         outcome.ErrorCode.Should().Be("procedure.publish_invalid");
         outcome.Errors.Should().ContainSingle(e => e.Field == "state" && e.PolicyId == s.PolicyA);
@@ -1516,7 +1614,7 @@ public sealed class ProcedureServiceTests
         var s = ScenePublish();
         s.W.ChangeProcedureAfterEveryRead(s.Procedure);
 
-        var outcome = await s.W.Service().PublishVersionAsync(s.Procedure, s.V2, Mar1, default);
+        var outcome = await s.W.Service().PublishVersionAsync(s.Procedure, s.V2, Mar1, Person, default);
 
         outcome.ErrorCode.Should().Be("procedure.concurrent_edit");
         s.W.StatusOf("sprk_procedureversion", s.V2).Should().Be(ProcedureEntity.VersionStatusDraft);
@@ -1541,9 +1639,9 @@ public sealed class ProcedureServiceTests
 
         var outcome = operation switch
         {
-            "publish" => (await service.PublishVersionAsync(p, v1, null, default)).ErrorCode,
-            "dates" => (await service.ChangeDatesAsync(p, v1, Mar1, null, false, default)).ErrorCode,
-            _ => (await service.RetireVersionAsync(p, v1, default)).ErrorCode,
+            "publish" => (await service.PublishVersionAsync(p, v1, null, Person, default)).ErrorCode,
+            "dates" => (await service.ChangeDatesAsync(p, v1, Mar1, null, false, Person, default)).ErrorCode,
+            _ => (await service.RetireVersionAsync(p, v1, Person, default)).ErrorCode,
         };
 
         outcome.Should().Be("procedure.concurrent_edit");
@@ -1559,7 +1657,7 @@ public sealed class ProcedureServiceTests
         var s = ScenePublish();
         var other = s.W.Procedure();
 
-        var outcome = await s.W.Service().PublishVersionAsync(other, s.V2, Mar1, default);
+        var outcome = await s.W.Service().PublishVersionAsync(other, s.V2, Mar1, Person, default);
 
         outcome.StatusCode.Should().Be(404);
         outcome.ErrorCode.Should().Be("procedure.version_not_found");
@@ -1572,7 +1670,7 @@ public sealed class ProcedureServiceTests
         var s = ScenePublish();
         s.W.H.Row("sprk_procedure", s.Procedure)["sprk_status"] = new OptionSetValue(ProcedureEntity.StatusRetired);
 
-        var outcome = await s.W.Service().PublishVersionAsync(s.Procedure, s.V2, Mar1, default);
+        var outcome = await s.W.Service().PublishVersionAsync(s.Procedure, s.V2, Mar1, Person, default);
 
         outcome.ErrorCode.Should().Be("procedure.retired");
     }
@@ -1595,7 +1693,7 @@ public sealed class ProcedureServiceTests
 
         var decided = await w.H.Service().DecideAsync(set, b, accept: false, w.H.RowVersions[b2], default, "Not in the 2027 guidelines");
         decided.Kind.Should().Be(RuleSetOutcomeKind.Done, decided.Detail);
-        var outcome = await w.Service().PublishVersionAsync(p, v2, Mar1, default);
+        var outcome = await w.Service().PublishVersionAsync(p, v2, Mar1, Person, default);
 
         outcome.Kind.Should().Be(RuleSetOutcomeKind.Done, outcome.Detail);
         outcome.Value!.RulesRejected.Should().Be(1);
@@ -1620,7 +1718,7 @@ public sealed class ProcedureServiceTests
         w.Version(p, 1, ProcedureEntity.VersionStatusSuperseded, Jan1, Mar1);
         var v2 = w.Version(p, 2, ProcedureEntity.VersionStatusActive, Mar1);
 
-        var outcome = await w.Service().ChangeDatesAsync(p, v2, new DateOnly(2027, 2, 1), null, false, default);
+        var outcome = await w.Service().ChangeDatesAsync(p, v2, new DateOnly(2027, 2, 1), null, false, Person, default);
 
         outcome.ErrorCode.Should().Be("procedure.version_overlap");
         w.H.Transactions.Should().BeEmpty();
@@ -1635,8 +1733,8 @@ public sealed class ProcedureServiceTests
         w.RuleSetOf(p);
         var v1 = w.Version(p, 1, ProcedureEntity.VersionStatusDraft);
 
-        var ok = await w.Service().ChangeDatesAsync(p, v1, Mar1, Jun1, false, default);
-        var inverted = await w.Service().ChangeDatesAsync(p, v1, Jun1, Mar1, false, default);
+        var ok = await w.Service().ChangeDatesAsync(p, v1, Mar1, Jun1, false, Person, default);
+        var inverted = await w.Service().ChangeDatesAsync(p, v1, Jun1, Mar1, false, Person, default);
 
         ok.Kind.Should().Be(RuleSetOutcomeKind.Done);
         w.DateOf(v1, "sprk_effectivefrom").Should().Be(Mar1);
@@ -1652,7 +1750,7 @@ public sealed class ProcedureServiceTests
         w.RuleSetOf(p);
         var v1 = w.Version(p, 1, ProcedureEntity.VersionStatusSuperseded, Jan1, Mar1);
 
-        var outcome = await w.Service().ChangeDatesAsync(p, v1, null, Jun1, false, default);
+        var outcome = await w.Service().ChangeDatesAsync(p, v1, null, Jun1, false, Person, default);
 
         outcome.ErrorCode.Should().Be("procedure.version_not_editable");
     }
@@ -1671,7 +1769,7 @@ public sealed class ProcedureServiceTests
         var (a, _) = w.Rule(set, "BILL-A", v1);
         var signal = w.Signal(a, w.Invoice());
 
-        var outcome = await w.Service().RetireVersionAsync(p, v1, default);
+        var outcome = await w.Service().RetireVersionAsync(p, v1, Person, default);
 
         outcome.Kind.Should().Be(RuleSetOutcomeKind.Done);
         w.StatusOf("sprk_procedureversion", v1).Should().Be(ProcedureEntity.VersionStatusRetired);
@@ -1816,7 +1914,7 @@ public sealed class ProcedureServiceTests
     {
         var s = SceneRetire();
 
-        var outcome = await s.W.Service().RetireAsync(s.Procedure, Token, default);
+        var outcome = await s.W.Service().RetireAsync(s.Procedure, Token, Person, default);
 
         outcome.Kind.Should().Be(RuleSetOutcomeKind.Done);
         outcome.Value!.CloseComplete.Should().BeTrue();
@@ -1841,7 +1939,7 @@ public sealed class ProcedureServiceTests
         var s = SceneRetire();
         s.W.CloseFailsFor = id => id == s.PolicyB;
 
-        var outcome = await s.W.Service().RetireAsync(s.Procedure, Token, default);
+        var outcome = await s.W.Service().RetireAsync(s.Procedure, Token, Person, default);
 
         outcome.Kind.Should().Be(RuleSetOutcomeKind.Done);
         outcome.Value!.CloseComplete.Should().BeFalse();
@@ -1857,7 +1955,7 @@ public sealed class ProcedureServiceTests
         s.W.CloseFailsFor = id => id == s.PolicyA;
         s.W.CloseFault = new TaskCanceledException("simulated HttpClient timeout");
 
-        var outcome = await s.W.Service().RetireAsync(s.Procedure, Token, default);
+        var outcome = await s.W.Service().RetireAsync(s.Procedure, Token, Person, default);
 
         outcome.Kind.Should().Be(RuleSetOutcomeKind.Done);
         outcome.Value!.CloseComplete.Should().BeFalse();
@@ -1872,10 +1970,10 @@ public sealed class ProcedureServiceTests
     {
         var s = SceneRetire();
         s.W.CloseFailsFor = id => id == s.PolicyB;
-        await s.W.Service().RetireAsync(s.Procedure, Token, default);
+        await s.W.Service().RetireAsync(s.Procedure, Token, Person, default);
         s.W.CloseFailsFor = null;
 
-        var again = await s.W.Service().RetireAsync(s.Procedure, Token, default);
+        var again = await s.W.Service().RetireAsync(s.Procedure, Token, Person, default);
 
         again.Value!.CloseComplete.Should().BeTrue();
         s.W.H.Row("sprk_signal", s.Signals[3]).GetAttributeValue<OptionSetValue>("sprk_resolutiontype").Value.Should().Be(SignalWriter.ResolutionPolicyRetired);
@@ -1888,7 +1986,7 @@ public sealed class ProcedureServiceTests
         var s = SceneRetire();
         s.W.ChangeProcedureAfterEveryRead(s.Procedure);
 
-        var outcome = await s.W.Service().RetireAsync(s.Procedure, Token, default);
+        var outcome = await s.W.Service().RetireAsync(s.Procedure, Token, Person, default);
 
         outcome.ErrorCode.Should().Be("procedure.concurrent_edit");
         s.W.ClosedPolicies.Should().BeEmpty();
@@ -1901,7 +1999,7 @@ public sealed class ProcedureServiceTests
         var s = SceneRetire();
         s.W.RightsFault = true;
 
-        var outcome = await s.W.Service().RetireAsync(s.Procedure, Token, default);
+        var outcome = await s.W.Service().RetireAsync(s.Procedure, Token, Person, default);
 
         outcome.Value!.CloseComplete.Should().BeTrue();
         outcome.Value.VisibleOpenInvoices.Should().BeNull();
@@ -1914,7 +2012,7 @@ public sealed class ProcedureServiceTests
         var s = SceneRetire();
         s.W.CallerFault = true; // throws out of the counter (the caller lookup is outside its own catch)
 
-        var outcome = await s.W.Service().RetireAsync(s.Procedure, Token, default);
+        var outcome = await s.W.Service().RetireAsync(s.Procedure, Token, Person, default);
 
         outcome.Kind.Should().Be(RuleSetOutcomeKind.Done, "the Procedure is Retired and its findings closed; a failed count must not read as a failed retire");
         outcome.Value!.CloseComplete.Should().BeTrue();

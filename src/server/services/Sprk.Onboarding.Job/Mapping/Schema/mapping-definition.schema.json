@@ -38,11 +38,38 @@
           "description": "By entity.",
           "type": "object",
           "additionalProperties": { "$ref": "#/$defs/quality" }
-        }
+        },
+        "automations": { "$ref": "#/$defs/automations" }
       }
     }
   },
   "$defs": {
+    "automations": {
+      "description": "What becomes of the environment's automations during the load.",
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "cloudFlows": { "description": "All cloud flows together.", "enum": ["suppressed"] },
+        "items": {
+          "description": "By the id that the validation report gives.",
+          "type": "object",
+          "propertyNames": { "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$" },
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["fingerprint", "disposition", "reason"],
+            "properties": {
+              "fingerprint": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+              "disposition": { "enum": ["deferred", "harmless"] },
+              "reason": { "$ref": "#/$defs/text" },
+              "later": { "description": "What is done after the load.", "$ref": "#/$defs/text" },
+              "step": { "description": "The step that does it.", "$ref": "#/$defs/text" }
+            }
+          }
+        }
+      }
+    },
     "text": { "type": "string", "minLength": 1 },
     "name": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$" },
     "scalar": { "type": ["string", "number", "boolean"] },

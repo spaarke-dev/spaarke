@@ -534,6 +534,10 @@ public static class EndpointMappingExtensions
         // DeadLetterQueueService are registered unconditionally (JobProcessingModule, WorkersModule).
         app.MapAdminIntakeRunsEndpoints();
 
+        // admin-monitoring-list-r1 task 023b (FR-22): /api/admin/communications/held, the held inbound e-mails: list, send again, remove.
+        // Behind RequireAuthorization("SystemAdmin"). UNCONDITIONAL: DeadLetterQueueService is registered unconditionally.
+        app.MapHeldEmailAdminEndpoints();
+
         // spaarke-data-onboarding-r1 task 036c (FR-03) — POST /api/admin/onboarding/batches/{batchId}/approve. Authenticated group;
         // the route's ImportBatchAuthorizationFilter admits only members of the configured batch approver team (ADR-008).
         app.MapOnboardingAdminEndpoints();

@@ -15,9 +15,10 @@ namespace Sprk.Bff.Api.Services.Jobs;
 /// <remarks>
 /// <para><b>Which queue.</b> Every operation takes an optional trailing <c>queueName</c>; omitted, it is the BFF jobs queue
 /// (<c>ServiceBus:QueueName</c>), exactly as before. A name is accepted only when it is on the closed allow-list
-/// (<see cref="AllowedQueueNames"/>: the jobs queue and, for the intake pipeline, the engine request queue and the engine
-/// completion queue, all read from configuration); any other name throws <see cref="ArgumentException"/> before a receiver is
-/// opened, so the service never reads or writes an arbitrary queue (spaarke-intake-pipeline-r1 task 023, ADR-004).</para>
+/// (<see cref="AllowedQueueNames"/>: the jobs queue, for the intake pipeline the engine request queue and the engine
+/// completion queue, and the communication queue, all read from configuration); any other name throws <see cref="ArgumentException"/>
+/// before a receiver is opened, so the service never reads or writes an arbitrary queue (spaarke-intake-pipeline-r1 task 023, ADR-004).
+/// The intake admin routes have their own closed list and do not offer the communication queue.</para>
 /// <para><b>Never re-driven.</b> A message dead-lettered <c>WrongQueue</c> was judged by its consumer not to belong on that
 /// queue; re-sending it would put it back on the same queue, so it is refused on every queue and stays in the DLQ.</para>
 /// </remarks>
@@ -25,6 +26,21 @@ public class DeadLetterQueueService
 {
     /// <summary>The dead-letter reason of a message that does not belong on the queue it was found on.</summary>
     public const string WrongQueueReason = "WrongQueue";
+
+    /// <summary>
+    /// The dead-letter reason of an inbound e-mail that had left the mailbox before its first delivery. Nobody has to do anything, so it
+    /// does not count as held (<see cref="CountHeldEmailsAsync"/>).
+    /// </summary>
+    public const string LeftMailboxReason = "LeftMailbox";
+
+    /// <summary>The application property that marks a message sent again from a DLQ.</summary>
+    public const string RedriveTimestampProperty = "RedriveTimestamp";
+
+    /// <summary>The highest number <see cref="CountHeldEmailsAsync"/> gives: 100 means 100 or more.</summary>
+    public const int MaxHeldEmailCount = 100;
+
+    /// <summary>The most messages <see cref="CountHeldEmailsAsync"/> reads.</summary>
+    public const int MaxHeldEmailMessages = 1000;
 
     /// <summary>Messages received per batch when scanning a DLQ for one sequence number.</summary>
     public const int ScanBatchSize = 50;
@@ -81,8 +97,19 @@ public class DeadLetterQueueService
     /// <summary>The intake engine's completion queue (<c>ServiceBus:IntakeEngineCompletionQueueName</c>), or null on a stamp with no engine.</summary>
     public string? EngineCompletionQueueName => Configured(_serviceBusOptions.IntakeEngineCompletionQueueName);
 
-    /// <summary>The closed set of queues whose dead-letter queue this service reads and re-drives: the three above, as configured.</summary>
+    /// <summary>
+    /// The queue of the inbound e-mails (<c>ServiceBus:CommunicationQueueName</c>). Null when it is not configured, and when it has the
+    /// name of a queue above: a shared queue also holds other jobs, so its messages cannot be counted as e-mails.
+    /// </summary>
+    public string? CommunicationQueueName =>
+        Configured(_serviceBusOptions.CommunicationQueueName) is { } name
+        && !JobQueueNames.Contains(name, StringComparer.OrdinalIgnoreCase) ? name : null;
+
+    /// <summary>The closed set of queues whose dead-letter queue this service reads and re-drives: the four above, as configured.</summary>
     public IReadOnlyList<string> AllowedQueueNames =>
+        CommunicationQueueName is { } communication ? [.. JobQueueNames, communication] : JobQueueNames;
+
+    private List<string> JobQueueNames =>
         new[] { _queueName, EngineRequestQueueName, EngineCompletionQueueName }
             .Where(name => !string.IsNullOrWhiteSpace(name))
             .Select(name => name!)
@@ -159,6 +186,154 @@ public class DeadLetterQueueService
             OldestMessageTimestamp = oldestTimestamp,
             ReasonCounts = reasonCounts
         };
+    }
+
+    /// <summary>
+    /// How many different inbound e-mails are held in the DLQ of <see cref="CommunicationQueueName"/> (admin-monitoring-list-r1 FR-22), at
+    /// most <see cref="MaxHeldEmailCount"/>. Two messages about one e-mail have the same subject id, the mailbox message id, and count
+    /// once. A message without a readable id counts as one e-mail. A message with <see cref="LeftMailboxReason"/> does not count.
+    /// </summary>
+    /// <returns>Zero only when the queue was read to its end, that is, until a page came back empty.</returns>
+    /// <exception cref="InvalidOperationException">
+    /// There is no communication queue, or no held e-mail was among the first <see cref="MaxHeldEmailMessages"/> messages, so nothing is
+    /// known about the rest. A read that fails throws as well.
+    /// </exception>
+    public async Task<int> CountHeldEmailsAsync(CancellationToken ct = default)
+    {
+        var (emails, complete) = await ReadHeldEmailsAsync(ct, enough: MaxHeldEmailCount);
+        return emails.Count > 0 || complete
+            ? Math.Min(emails.Count, MaxHeldEmailCount)
+            : throw new InvalidOperationException($"No held e-mail among the first {MaxHeldEmailMessages} messages; the rest was not read.");
+    }
+
+    /// <summary>
+    /// The held e-mails, oldest first, each once however many messages are about it (admin-monitoring-list-r1 FR-22, FR-27): what
+    /// <see cref="CountHeldEmailsAsync"/> counts. A read that fails throws.
+    /// </summary>
+    /// <param name="enough">Reads no further page once this many e-mails are found. Null to read on.</param>
+    /// <returns>
+    /// The e-mails among the first <see cref="MaxHeldEmailMessages"/> messages, and whether the queue was read to its end, that is, until a
+    /// page came back empty. Only then is an e-mail that is not among them no longer held.
+    /// </returns>
+    public async Task<(IReadOnlyList<HeldEmailMessages> Emails, bool Complete)> ReadHeldEmailsAsync(
+        CancellationToken ct = default, int? enough = null)
+    {
+        var queue = CommunicationQueueName ?? throw new InvalidOperationException("There is no separate communication queue.");
+        await using var receiver = _serviceBusClient.CreateReceiver(
+            queue,
+            new ServiceBusReceiverOptions
+            {
+                SubQueue = SubQueue.DeadLetter,
+                ReceiveMode = ServiceBusReceiveMode.PeekLock
+            });
+
+        var held = new List<(string? MailboxMessageId, ServiceBusReceivedMessage Message)>();
+        long? from = null;
+        var complete = false;
+        for (var read = 0; read < MaxHeldEmailMessages && !(enough <= held.Select(KeyOf).Distinct(StringComparer.Ordinal).Count());)
+        {
+            // A page can hold fewer messages than asked for; only an empty one is the end.
+            var page = await receiver.PeekMessagesAsync(Math.Min(100, MaxHeldEmailMessages - read), from, ct);
+            if (page.Count == 0)
+            {
+                complete = true;
+                break;
+            }
+
+            held.AddRange(page.Where(message => message.DeadLetterReason != LeftMailboxReason).Select(message => (SubjectIdOf(message), message)));
+            read += page.Count;
+            from = page[^1].SequenceNumber + 1;
+        }
+
+        var emails = held
+            .GroupBy(KeyOf, StringComparer.Ordinal) // upper and lower case are different in a mailbox message id
+            .Select(same => (same.First().MailboxMessageId, First: same.MinBy(item => item.Message.SequenceNumber).Message, Count: same.Count()))
+            .OrderBy(email => email.First.SequenceNumber)
+            .Select(email => new HeldEmailMessages(email.MailboxMessageId, MapToDlqMessage(email.First), email.Count))
+            .ToList();
+        return (emails, complete);
+
+        static string KeyOf((string? MailboxMessageId, ServiceBusReceivedMessage Message) item) =>
+            item.MailboxMessageId ?? $"message {item.Message.SequenceNumber}";
+    }
+
+    /// <summary>The subject id of a job message, or null when the message is not a job or has none.</summary>
+    private static string? SubjectIdOf(ServiceBusReceivedMessage message)
+    {
+        try
+        {
+            using var body = JsonDocument.Parse(message.Body.ToMemory());
+            return body.RootElement.ValueKind == JsonValueKind.Object
+                && body.RootElement.TryGetProperty("subjectId", out var id)
+                && id.ValueKind == JsonValueKind.String
+                && id.GetString() is { } text
+                && !string.IsNullOrWhiteSpace(text) ? text : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Every message in the DLQ of <see cref="CommunicationQueueName"/>, oldest first, <paramref name="max"/> at a time (admin-monitoring-list-r1
+    /// FR-22), those with <see cref="LeftMailboxReason"/> included.
+    /// </summary>
+    /// <returns>The messages, and the sequence number to go on from: null only when the queue was read to its end.</returns>
+    public async Task<(IReadOnlyList<DlqMessage> Messages, long? NextFromSequenceNumber)> ListCommunicationMessagesAsync(
+        int max, long fromSequenceNumber = 0, CancellationToken ct = default)
+    {
+        var queue = CommunicationQueueName ?? throw new ArgumentException("There is no separate communication queue.");
+        await using var receiver = _serviceBusClient.CreateReceiver(
+            queue,
+            new ServiceBusReceiverOptions
+            {
+                SubQueue = SubQueue.DeadLetter,
+                ReceiveMode = ServiceBusReceiveMode.PeekLock
+            });
+
+        var messages = new List<DlqMessage>();
+        long? from = fromSequenceNumber > 0 ? fromSequenceNumber : null;
+        while (messages.Count < max)
+        {
+            // A page can hold fewer messages than asked for; only an empty one is the end.
+            var page = await receiver.PeekMessagesAsync(max - messages.Count, from, ct);
+            if (page.Count == 0)
+            {
+                return (messages, null);
+            }
+
+            messages.AddRange(page.Select(MapToDlqMessage));
+            from = page[^1].SequenceNumber + 1;
+        }
+
+        return (messages, from);
+    }
+
+    /// <summary>
+    /// Deletes one message from a DLQ. It cannot be brought back.
+    /// </summary>
+    /// <returns>
+    /// False when the message could not be received, so nothing was deleted: it is gone, another receiver holds it, or it is deeper than
+    /// <see cref="MaxScanMessages"/> messages into the DLQ.
+    /// </returns>
+    public async Task<bool> RemoveMessageAsync(long sequenceNumber, string queueName, CancellationToken ct = default)
+    {
+        await using var receiver = _serviceBusClient.CreateReceiver(
+            ResolveQueue(queueName),
+            new ServiceBusReceiverOptions
+            {
+                SubQueue = SubQueue.DeadLetter,
+                ReceiveMode = ServiceBusReceiveMode.PeekLock
+            });
+
+        if (await ReceiveBySequenceNumberAsync(receiver, sequenceNumber, ct) is not { } message)
+        {
+            return false;
+        }
+
+        await receiver.CompleteMessageAsync(message, ct);
+        return true;
     }
 
     /// <summary>
@@ -441,7 +616,7 @@ public class DeadLetterQueueService
                     // Copy application properties
                     newMessage.ApplicationProperties["OriginalMessageId"] = message.MessageId;
                     newMessage.ApplicationProperties["OriginalSequenceNumber"] = message.SequenceNumber;
-                    newMessage.ApplicationProperties["RedriveTimestamp"] = DateTime.UtcNow.ToString("O");
+                    newMessage.ApplicationProperties[RedriveTimestampProperty] = DateTime.UtcNow.ToString("O");
                     newMessage.ApplicationProperties["OriginalDeadLetterReason"] = message.DeadLetterReason ?? "";
 
                     await sender.SendMessageAsync(newMessage, ct);
@@ -570,6 +745,7 @@ public class DeadLetterQueueService
             {
                 jobInfo = new DlqJobInfo
                 {
+                    CreatedAt = job.CreatedAt,
                     JobId = job.JobId,
                     JobType = job.JobType,
                     SubjectId = job.SubjectId,
@@ -609,3 +785,9 @@ public class DeadLetterQueueService
         };
     }
 }
+
+/// <summary>One held e-mail and the messages about it.</summary>
+/// <param name="MailboxMessageId">The id of the e-mail in its mailbox. Null when the message is not a job or names none: it then stands for itself.</param>
+/// <param name="First">The message with the lowest sequence number.</param>
+/// <param name="Count">How many messages are about this e-mail.</param>
+public sealed record HeldEmailMessages(string? MailboxMessageId, DlqMessage First, int Count);

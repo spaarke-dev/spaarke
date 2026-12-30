@@ -69,8 +69,42 @@ public sealed class MappingDefinitionLoader(TableDescriptorRegistry tables, Tran
                 CodeLists = codeLists,
                 Users = node.Get("users") is { IsMissing: false } users ? Users(users, entities) : null,
                 QualityRules = node.Get("qualityRules").MembersOrNone
-                    .ToDictionary(member => member.Key, member => Quality(member.Key, member.Value, entities), StringComparer.Ordinal),
+                    .ToDictionary(member => member.Key, member => Quality(member.Key, member.Value, entities, node.Get("relationships")), StringComparer.Ordinal),
+                Automations = node.Get("automations") is { IsMissing: false } automations ? Automations(automations) : AutomationDispositions.None,
             };
+        }
+
+        private AutomationDispositions Automations(MarkedNode node)
+        {
+            var items = new Dictionary<Guid, AutomationDisposition>();
+            foreach (var (id, item) in node.Get("items").MembersOrNone)
+            {
+                var disposition = Automation(item);
+                if (Guid.TryParseExact(id, "D", out var known)) // the schema has refused any other
+                {
+                    items[known] = disposition;
+                }
+            }
+
+            return new(node.Get("cloudFlows").Text == "suppressed", items);
+        }
+
+        private AutomationDisposition Automation(MarkedNode node)
+        {
+            var isDeferred = Text(node.Get("disposition")) == "deferred";
+            foreach (var name in new[] { "reason", "later", "step" }.Where(name => node.Get(name) is { IsMissing: false, Text: { } text } && string.IsNullOrWhiteSpace(text)))
+            {
+                Error(node.Get(name), $"'{name}' is blank.");
+            }
+
+            foreach (var name in new[] { "later", "step" }.Where(name => node.Get(name).IsMissing == isDeferred))
+            {
+                Error(node, isDeferred
+                    ? $"A deferred automation says with 'later' what is done after the load, and with 'step' where; '{name}' is missing."
+                    : $"Only a deferred automation has '{name}'.");
+            }
+
+            return new(Text(node.Get("fingerprint")), isDeferred, Text(node.Get("reason")), node.Get("later").Text, node.Get("step").Text);
         }
 
         private MappingSource Source(MarkedNode node)
@@ -515,9 +549,16 @@ public sealed class MappingDefinitionLoader(TableDescriptorRegistry tables, Tran
             return new(kind, key);
         }
 
-        private EntityQuality Quality(string entityName, MarkedNode node, Dictionary<string, MappingEntity> entities)
+        private EntityQuality Quality(string entityName, MarkedNode node, Dictionary<string, MappingEntity> entities, MarkedNode relationships)
         {
-            var descriptor = Named(node, entityName, entities) is { } entity ? tables.Find(entity.Table) : null;
+            var entity = Named(node, entityName, entities);
+            var descriptor = entity is null ? null : tables.Find(entity.Table);
+            // A mapped row has these columns and no other: what the load sets itself is in no descriptor.
+            HashSet<string> filled =
+            [
+                .. entity?.Fields.Select(field => field.Column) ?? [],
+                .. relationships.Get(entityName).MembersOrNone.Select(member => member.Key),
+            ];
             var checks = node.Get("rules").MembersOrNone
                 .Select(check => new QualityCheck(check.Key, Text(check.Value.Get("rule")), Texts(check.Value.Get("args")) ?? [])).ToList();
             foreach (var check in checks.Where(check => check.Rule.Length > 0))
@@ -532,6 +573,11 @@ public sealed class MappingDefinitionLoader(TableDescriptorRegistry tables, Tran
                     foreach (var reason in rule.CheckArguments(descriptor, check.Arguments))
                     {
                         Error(at.Get("args"), $"The quality rule '{check.Rule}': {reason}.");
+                    }
+
+                    foreach (var column in rule.ColumnsOf(check.Arguments).Where(column => descriptor.Holds(column) && !filled.Contains(column)))
+                    {
+                        Error(at.Get("args"), $"The quality rule '{check.Rule}': the entity '{entityName}' fills no column '{column}'.");
                     }
                 }
             }

@@ -9,7 +9,7 @@ using Xunit;
 namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Ip;
 
 /// <summary>
-/// spaarke-ip-module-r1 task 064c-1 (fact contract 1.7.0, §1.12): what the standing path writes for the shared cases
+/// spaarke-ip-module-r1 task 064c-1 (fact contract 1.13.0, §1.12): what the standing path writes for the shared cases
 /// (<see cref="IpRenewalInstructionLevelCases"/>), and the renewal service start date, which belongs to the level that covers the period.
 /// </summary>
 public sealed partial class IpRenewalDecisionWriterTests
@@ -41,10 +41,12 @@ public sealed partial class IpRenewalDecisionWriterTests
 
         var result = await Writer().RecordStandingDecisionAsync(IpRenewalDecisionInput.ForStanding(renewal), CancellationToken.None);
 
-        // One line, only when the period's level holds an unknown value: the right, the code and the level's source.
+        // One line, only when the period's level holds an unknown value or a level ends the look-up for the period: the right, the code and the level's source.
         string[] warnings = p.Expected.Code == IpRenewalInstructionLevelCases.Unknown
             ? [$"[IP-RENEWAL-DECISION] renewal instruction | RightId: {Right} | Code: UNKNOWN | Source: {p.Expected.Source}"]
-            : [];
+            : p.Expected.Source == "DEFAULT" && IpRenewalInstructionLevelCases.EndOf(c) is { } end
+                ? [$"[IP-RENEWAL-DECISION] renewal instruction | RightId: {Right} | Code: LOOKUP_ENDED | Source: {end}"]
+                : [];
         _log.Entries.Where(e => e.Level >= LogLevel.Warning).Select(e => e.Message).Should().Equal(warnings);
 
         if (p.Expected.Standing == IpRenewalInstructionLevelCases.Undecided)
@@ -55,12 +57,31 @@ public sealed partial class IpRenewalDecisionWriterTests
             return;
         }
 
+        var abandoned = p.Expected.Standing == "DO_NOT_RENEW";
         result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Written, renewal, IpRenewalDecisionRules.WrittenCode,
-            p.Expected.Standing == "DO_NOT_RENEW" ? IpRenewalPeriodStanding.StandingAbandoned : IpRenewalPeriodStanding.Open));
+            abandoned ? IpRenewalPeriodStanding.StandingAbandoned : IpRenewalPeriodStanding.Open, abandoned ? DecidedOnOfTheRecordIn(_records) : null));
         var request = _standingRecords.Requests.Should().ContainSingle().Subject;
         (request.StandingDecision, request.InstructionSource).Should().Be((p.Expected.Standing, p.Expected.Source));
         Option(row, "sprk_decision").Should()
             .Be(p.Expected.Standing == "PAY_AUTO" ? IpRenewalDecisionRules.DecisionPay : IpRenewalDecisionRules.DecisionAbandon);
+    }
+
+    [Theory]
+    [InlineData(PayAuto, 3)]
+    [InlineData(DoNotRenew, 3)]
+    [InlineData(1L, 3)] // a value the BFF does not know
+    [InlineData(PayAuto, 0)]
+    public async Task AParentLevelThatEndsTheLookUp_WritesNothing_AndIsLoggedOnce(long instruction, int fromPeriod)
+    {
+        Instruct(ParentRow(), instruction, fromPeriod);
+        Instruct(FamilyRow(), PayAuto);
+
+        (await Standing()).Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.NotDecided, Renewal, IpRenewalDecisionRules.NoStandingDecisionCode, IpRenewalPeriodStanding.Open));
+
+        _standingRecords.Requests.Should().BeEmpty();
+        _transactions.Should().BeEmpty();
+        _log.Entries.Where(e => e.Level >= LogLevel.Warning).Select(e => e.Message).Should()
+            .Equal($"[IP-RENEWAL-DECISION] renewal instruction | RightId: {Right} | Code: LOOKUP_ENDED | Source: PARENT");
     }
 
     [Fact]

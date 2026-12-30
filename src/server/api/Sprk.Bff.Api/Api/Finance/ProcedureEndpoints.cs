@@ -513,11 +513,18 @@ public static class ProcedureEndpoints
     }
 
     private static async Task<IResult> ChangeVersionDates(
-        Guid procedureId, Guid versionId, ProcedureVersionDatesBody body, ProcedureService service, HttpContext http, CancellationToken ct) =>
-        Map(await service.ChangeDatesAsync(procedureId, versionId, body.EffectiveFrom, body.EffectiveTo, body.ClearEffectiveTo, ct), http);
+        Guid procedureId, Guid versionId, ProcedureVersionDatesBody body, ProcedureService service, HttpContext http, CancellationToken ct)
+    {
+        var (person, refusal) = await CallerPersonAsync(http, ct);
+        return refusal
+            ?? Map(await service.ChangeDatesAsync(procedureId, versionId, body.EffectiveFrom, body.EffectiveTo, body.ClearEffectiveTo, person, ct), http);
+    }
 
-    private static async Task<IResult> RetireVersion(Guid procedureId, Guid versionId, ProcedureService service, HttpContext http, CancellationToken ct) =>
-        Map(await service.RetireVersionAsync(procedureId, versionId, ct), http);
+    private static async Task<IResult> RetireVersion(Guid procedureId, Guid versionId, ProcedureService service, HttpContext http, CancellationToken ct)
+    {
+        var (person, refusal) = await CallerPersonAsync(http, ct);
+        return refusal ?? Map(await service.RetireVersionAsync(procedureId, versionId, person, ct), http);
+    }
 
     internal static async Task<IResult> DraftVersionRules(
         Guid procedureId, Guid versionId, RuleSetService ruleSets, JobSubmissionService jobs, StoredFileService files,
@@ -710,6 +717,12 @@ public static class ProcedureEndpoints
             return Map(member, http);
         }
 
+        var (person, refusal) = await CallerPersonAsync(http, ct);
+        if (refusal is not null)
+        {
+            return refusal;
+        }
+
         var owner = $"publish:{Guid.NewGuid():N}";
         var runKey = BillingRuleDraftJobHandler.LockKeyFor(versionId);
         var runLockTaken = false;
@@ -744,7 +757,7 @@ public static class ProcedureEndpoints
                 return DraftingStateUnknown("Whether rules are still being drafted for this Procedure Version could not be checked. Nothing was published; try again shortly.");
             }
 
-            var published = await service.PublishVersionAsync(procedureId, versionId, body?.EffectiveFrom, ct);
+            var published = await service.PublishVersionAsync(procedureId, versionId, body?.EffectiveFrom, person, ct);
             if (published.CardDetail is { } fromCards)
             {
                 return Results.Problem(
@@ -1115,8 +1128,11 @@ public static class ProcedureEndpoints
     private static async Task<IResult> PreviewRetire(Guid procedureId, ProcedureService service, HttpContext http, CancellationToken ct) =>
         Map(await service.PreviewRetireAsync(procedureId, TokenHelper.ExtractBearerTokenOrNull(http), ct), http);
 
-    private static async Task<IResult> RetireProcedure(Guid procedureId, ProcedureService service, HttpContext http, CancellationToken ct) =>
-        Map(await service.RetireAsync(procedureId, TokenHelper.ExtractBearerTokenOrNull(http), ct), http);
+    private static async Task<IResult> RetireProcedure(Guid procedureId, ProcedureService service, HttpContext http, CancellationToken ct)
+    {
+        var (person, refusal) = await CallerPersonAsync(http, ct);
+        return refusal ?? Map(await service.RetireAsync(procedureId, TokenHelper.ExtractBearerTokenOrNull(http), person, ct), http);
+    }
 
     // ═══════════════════════════════════════════════════════════════════════════
     // Responses (ADR-019: ProblemDetails with a stable errorCode)
@@ -1161,4 +1177,19 @@ public static class ProcedureEndpoints
 
     private static Guid? CallerOid(HttpContext http) =>
         Guid.TryParse(CallerResolution.ResolveObjectId(http.User), out var oid) ? oid : null;
+
+    /// <summary>
+    /// #4482: the signed-in person (their <c>systemuserid</c>) a publish, date change or retire is recorded under. The filter's own step 0 answers it
+    /// (<see cref="FinanceAuthorizationFilter.EvaluateStepZeroAsync"/>), from the token, never from the request. A caller it cannot name is refused with
+    /// the filter's own 403 before anything is written, so none of these changes is ever saved without its person.
+    /// </summary>
+    internal static async Task<(Guid Person, IResult? Refusal)> CallerPersonAsync(HttpContext http, CancellationToken ct)
+    {
+        var caller = await FinanceAuthorizationFilter.EvaluateStepZeroAsync(
+            http.User, http.RequestServices, http.RequestServices.GetService<ILogger<ProcedureService>>(), ct);
+        return caller.SystemUserId is { } person && person != Guid.Empty
+            ? (person, null)
+            : (Guid.Empty, ProblemDetailsHelper.Forbidden(
+                caller.RefusalReasonCode ?? FinanceAuthorizationFilter.SystemFailureReasonCode, traceId: http.TraceIdentifier));
+    }
 }

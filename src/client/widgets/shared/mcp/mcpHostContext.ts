@@ -35,6 +35,12 @@ export interface McpHostConnection {
    * which may differ from the one asked for, or `null` when the host is not connected or refused the request outright. Never rejects.
    */
   requestDisplayMode: (mode: DisplayMode) => Promise<DisplayMode | null>;
+  /**
+   * Tells the model what happened in the widget (`ui/update-model-context`), as context for the user's next turn; it starts no turn. An app-only tool's
+   * result never reaches the model, so without this it goes on believing that a saved change is waiting. Best effort: never rejects, and a host that
+   * does not support it changes nothing for the user. Each call replaces the previous text. Optional so a connection built without it (a test double) stays valid.
+   */
+  updateModelContext?: (text: string) => Promise<void>;
 }
 
 /** The display modes of the MCP Apps spec. */

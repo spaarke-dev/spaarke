@@ -105,6 +105,8 @@ public class ExternalInvoiceVisibilityGuardTests
             "Derives, once at type load, which tables are filed under an invoice-linked row but carry no link of their own (ebilling-r1 task 130-0 F3b); uses the family test only to leave the invoice family to its own (a') step; reads no row.",
         [$"{typeof(ExternalInvoiceReviewDetail).FullName}::Applies"] =
             "Decides whether a module is the invoice module for the review-detail projection (082c-2 fix round 3, U1); reads no row. The projection runs on rows the route already hid.",
+        [$"{typeof(ExternalModuleRegistry).FullName}::ValidateStatedRootTypes"] =
+            "Refuses, at startup, an invoice module registered with fewer than all three root types (#4817); reads no row. The module's rows are decided on the fetch and record routes.",
         ["Sprk.Bff.Api.Infrastructure.ExternalAccess.ExternalVisibility::.cctor"] =
             "uac-r2 191b: RuleTables names the table the InvoiceSource rule reads (configuration; reads no row). The predicate asks "
             + "(a') through its InvoiceDecider input (bound by its caller to ExternalInvoiceVisibility.DecideAsync) and returns "

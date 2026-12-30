@@ -15,7 +15,7 @@ using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Services.Onboarding;
 
-/// <summary>spaarke-data-onboarding-r1 task 036c: the staged-report reader (path from the batch id, size cap before the read, hash before
+/// <summary>spaarke-data-onboarding-r1 task 036c: the staged-report reader (path from the batch id and its report hash, size cap before the read, hash before
 /// return) and the onboarding admin options' start-up validation.</summary>
 public sealed class OnboardingStagedReportReaderTests
 {
@@ -23,31 +23,65 @@ public sealed class OnboardingStagedReportReaderTests
     private const string Container = "onboarding-staging";
     private static readonly byte[] Report = Encoding.UTF8.GetBytes("{\"triggerPolicyHash\":\"x\"}");
     private static readonly string Hash = Convert.ToHexStringLower(SHA256.HashData(Report));
+    private static readonly string ReportPath = $"{Batch:D}/reports/validation-{Hash}.json";
+
+    /// <summary>What is no report hash: another case, another length, other characters, a path, and a hash with something beside it.</summary>
+    public static TheoryData<string?> NoReportHashes() => new()
+    {
+        null, "", Hash.ToUpperInvariant(), Hash[..63], Hash + "0", Hash[..63] + "g", $" {Hash}", $"{Hash}\n", Hash[..61] + "../", $"../{Hash}", $"{Hash}/../x",
+    };
 
     private static (OnboardingStagedReportReader Reader, InMemoryBlobGateway Gateway) Reader(int cap = 1024, bool seed = true)
     {
         var gateway = new InMemoryBlobGateway();
         if (seed)
         {
-            gateway.Seed(Container, $"{Batch:D}/reports/validation.json", Report);
+            gateway.Seed(Container, ReportPath, Report);
         }
 
         return (new OnboardingStagedReportReader(gateway, Container, cap, NullLogger.Instance), gateway);
     }
 
-    [Fact(DisplayName = "036c: the report's path is built from the batch id only")]
-    public void ThePath_IsBuiltFromTheBatchId()
+    [Fact(DisplayName = "036c: the report's path is built from the batch id and its report hash only")]
+    public void ThePath_IsBuiltFromTheBatchIdAndItsReportHash()
     {
-        OnboardingStagedReportReader.PathOf(Batch).Should().Be($"{Batch:D}/reports/validation.json");
-        FluentActions.Invoking(() => OnboardingStagedReportReader.PathOf(Guid.Empty)).Should().Throw<ArgumentException>();
+        OnboardingStagedReportReader.PathOf(Batch, Hash).Should().Be(ReportPath);
+        FluentActions.Invoking(() => OnboardingStagedReportReader.PathOf(Guid.Empty, Hash)).Should().Throw<ArgumentException>();
     }
 
-    [Fact(DisplayName = "036c must-not-fire: a report whose SHA-256 equals the batch's hash is returned (hash case ignored)")]
+    [Theory(DisplayName = "034 must-fire: a value that is no report hash gives no path and asks storage nothing")]
+    [MemberData(nameof(NoReportHashes))]
+    public async Task AValueThatIsNoReportHash_IsRefusedBeforeStorage(string? hash)
+    {
+        var (reader, gateway) = Reader();
+
+        var result = await reader.ReadVerifiedAsync(Batch, hash!, CancellationToken.None);
+
+        result.Should().Be(new OnboardingStagedReport(OnboardingStagedReportStatus.HashInvalid));
+        gateway.Calls.Should().BeEmpty();
+        FluentActions.Invoking(() => OnboardingStagedReportReader.PathOf(Batch, hash!)).Should().Throw<ArgumentException>();
+    }
+
+    [Theory(DisplayName = "034 must-fire: a report under a name without its hash is not read")]
+    [InlineData("validation.json")]
+    [InlineData("validation-latest.json")]
+    public async Task AReportUnderAnotherName_IsNotRead(string name)
+    {
+        var (reader, gateway) = Reader(seed: false);
+        gateway.Seed(Container, $"{Batch:D}/reports/{name}", Report);
+
+        var result = await reader.ReadVerifiedAsync(Batch, Hash, CancellationToken.None);
+
+        result.Status.Should().Be(OnboardingStagedReportStatus.Missing);
+        gateway.Calls.Should().OnlyContain(call => call.EndsWith($"{Container}/{ReportPath}", StringComparison.Ordinal));
+    }
+
+    [Fact(DisplayName = "036c must-not-fire: a report whose SHA-256 equals the batch's hash is returned")]
     public async Task AMatchingReport_IsVerified()
     {
         var (reader, _) = Reader();
 
-        var result = await reader.ReadVerifiedAsync(Batch, Hash.ToUpperInvariant(), CancellationToken.None);
+        var result = await reader.ReadVerifiedAsync(Batch, Hash, CancellationToken.None);
 
         result.Status.Should().Be(OnboardingStagedReportStatus.Verified);
         result.Content.Should().Equal(Report);
@@ -56,9 +90,10 @@ public sealed class OnboardingStagedReportReaderTests
     [Fact(DisplayName = "036c must-fire: a report whose SHA-256 differs is refused and its bytes are not returned")]
     public async Task ADifferentReport_IsRefused_AndNotReturned()
     {
-        var (reader, _) = Reader();
+        var (reader, gateway) = Reader();
+        gateway.Overwrite(Container, ReportPath, Encoding.UTF8.GetBytes("{\"triggerPolicyHash\":\"y\"}"), DateTimeOffset.UtcNow);
 
-        var result = await reader.ReadVerifiedAsync(Batch, new string('0', 64), CancellationToken.None);
+        var result = await reader.ReadVerifiedAsync(Batch, Hash, CancellationToken.None);
 
         result.Status.Should().Be(OnboardingStagedReportStatus.HashMismatch);
         result.Content.Should().BeNull();
@@ -87,7 +122,7 @@ public sealed class OnboardingStagedReportReaderTests
     public async Task TheReadBuffer_IsSizedByTheReport_NotByTheCap()
     {
         var inner = new InMemoryBlobGateway();
-        inner.Seed(Container, $"{Batch:D}/reports/validation.json", Report);
+        inner.Seed(Container, ReportPath, Report);
         var gateway = new BufferRecordingGateway(inner);
         var reader = new OnboardingStagedReportReader(gateway, Container, 1024 * 1024, NullLogger.Instance);
 
@@ -106,7 +141,7 @@ public sealed class OnboardingStagedReportReaderTests
             if (op == "open")
             {
                 gateway.BeforeOp = null;
-                gateway.Overwrite(Container, $"{Batch:D}/reports/validation.json", Encoding.UTF8.GetBytes("{}"), DateTimeOffset.UtcNow);
+                gateway.Overwrite(Container, ReportPath, Encoding.UTF8.GetBytes("{}"), DateTimeOffset.UtcNow);
             }
         };
 
@@ -133,6 +168,35 @@ public sealed class OnboardingStagedReportReaderTests
             NullLogger<OnboardingStagedReportReader>.Instance);
 
         (await reader.ReadVerifiedAsync(Batch, Hash, CancellationToken.None)).Status.Should().Be(OnboardingStagedReportStatus.NotConfigured);
+    }
+
+    // ── The pairs (034, slice 10) ──
+
+    [Fact(DisplayName = "034 slice 10: the pairs are read under their own name, with the report's checks")]
+    public async Task ThePairs_AreReadUnderTheirOwnName()
+    {
+        var path = OnboardingStagedReportReader.PairsPathOf(Batch, Hash);
+        path.Should().Be($"{Batch:D}/reports/pairs-{Hash}.json");
+        var (reader, gateway) = Reader();
+
+        (await reader.ReadPairsAsync(Batch, Hash, CancellationToken.None)).Status.Should().Be(OnboardingStagedReportStatus.Missing, "the report is not the pairs");
+        gateway.Seed(Container, path, Report);
+        (await reader.ReadPairsAsync(Batch, Hash, CancellationToken.None)).Content.Should().Equal(Report);
+        gateway.Overwrite(Container, path, Encoding.UTF8.GetBytes("{}"), DateTimeOffset.UtcNow);
+        var changed = await reader.ReadPairsAsync(Batch, Hash, CancellationToken.None);
+        changed.Status.Should().Be(OnboardingStagedReportStatus.HashMismatch);
+        changed.Content.Should().BeNull();
+    }
+
+    [Theory(DisplayName = "034 slice 10 must-fire: a request's value that is no hash asks storage nothing")]
+    [MemberData(nameof(NoReportHashes))]
+    public async Task PairsUnderNoHash_AreRefusedBeforeStorage(string? hash)
+    {
+        var (reader, gateway) = Reader();
+
+        (await reader.ReadPairsAsync(Batch, hash!, CancellationToken.None)).Status.Should().Be(OnboardingStagedReportStatus.HashInvalid);
+        gateway.Calls.Should().BeEmpty();
+        FluentActions.Invoking(() => OnboardingStagedReportReader.PairsPathOf(Batch, hash!)).Should().Throw<ArgumentException>();
     }
 
     // ── Options ─────────────────────────────────────────────────────────────────────────────────────────────────────

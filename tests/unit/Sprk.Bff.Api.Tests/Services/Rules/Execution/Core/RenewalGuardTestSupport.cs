@@ -127,7 +127,8 @@ internal static class RenewalGuards
         return new IpRenewalPeriodWriter(entities, new RecordOwnershipResolverDouble(), lease,
             new IpRenewalDecisionWriter(entities, lease, new NoEngineRenewalTaskConfirmation(), _ => throw new InvalidOperationException("reads only"),
                 (_, _) => throw new InvalidOperationException("reads only"), TimeProvider.System, Shared.Ip.IpReinstatementSamples.NoneReader(), Shared.Ip.IpPeriodCloseSamples.NoStatements(), NullLogger<IpRenewalDecisionWriter>.Instance),
-            Shared.Ip.IpReinstatementSamples.NoneReader(), NullLogger<IpRenewalPeriodWriter>.Instance);
+            Shared.Ip.IpReinstatementSamples.NoneReader(), new Integration.DataMutation.CoreAncestorStamping.StampWorld().Restamper,
+            NullLogger<IpRenewalPeriodWriter>.Instance);
     }
 
     public static RenewalRightGuard Guard(IGenericEntityService? entities = null, RenewalInputsReader? inputs = null, IScheduledJobLease? lease = null, IpReinstatementReader? reinstatements = null)
@@ -157,7 +158,7 @@ internal static class RenewalGuards
         // The comparison is the guard's own subject (RenewalGuardTests, RenewalExecutorGuardTests): here the plan is always the one of now.
         var inputs = new RenewalInputsDouble(entities) { With = n => n with { Rows = [] } };
         await using var session = Guard(entities, inputs).Begin(context.Request);
-        var pass = await session.PassAsync(context.Intent.Rule.RuleKey, ((RaiseRenewalIntent)context.Intent).PeriodNumber, [], ct);
+        var pass = await session.PassAsync(context.Intent.Rule.RuleKey, ((RaiseRenewalIntent)context.Intent).PeriodNumber, [], raises: true, ct);
         return await handler.RaiseAsync(context, pass.Proof!, ct);
     }
 }

@@ -16,6 +16,7 @@
       * adds a Spaarke "New <label>" button: on the form after Refresh (MainTab.ModernClient, Sequence 18), on the home grid first
         (MainTab.Management, Sequence 5) when gridButton, and on the subgrid (MainTab.Management, Sequence 5) when subgridButton.
         Every command carries sprk.CreatePrivilege.<t>.DisplayRule (Create at Basic depth), as every create button does (task 180).
+      * hides the subgrid Add Existing (Mscrm.SubGrid.<t>.AddExistingStandard), with no replacement, when hideAddExisting.
     For -Entity with hideWrites: hides the subgrid Add New / Add Existing / New, the New of the home grid and of the form (New and
     Save & New) and every Delete (Mscrm.Form.<t>.Delete,
     Mscrm.HomepageGrid.<t>.DeleteMenu, Mscrm.SubGrid.<t>.Delete, Mscrm.SubGrid.<t>.BulkDelete), with no replacement.
@@ -104,6 +105,7 @@ $added = @()
 if ($entry.wizardNew) {
     foreach ($location in "Mscrm.HomepageGrid.$t.NewRecord", "Mscrm.Form.$t.NewRecord", "Mscrm.Form.$t.SaveAndNew",
         "Mscrm.SubGrid.$t.AddNewStandard", "Mscrm.SubGrid.$t.NewRecord") { Add-Hide $location }
+    if ($entry.hideAddExisting) { Add-Hide "Mscrm.SubGrid.$t.AddExistingStandard" }
 
     $label = $entry.label
     $ruleId = "sprk.CreatePrivilege.$t.DisplayRule"

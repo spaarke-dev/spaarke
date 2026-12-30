@@ -1,5 +1,15 @@
 namespace Spaarke.Dataverse;
 
+/// <summary>Optional parameters of a Dataverse write request.</summary>
+public static class WriteRequestParameters
+{
+    /// <summary>
+    /// With the value true Dataverse starts no cloud flow for the write. It needs no privilege, skips no plug-in, workflow or business rule,
+    /// and does not reach what a plug-in writes itself.
+    /// </summary>
+    public const string SuppressFlows = "SuppressCallbackRegistrationExpanderJob";
+}
+
 /// <summary>
 /// What became of one input row of a bulk primitive (<see cref="IGenericEntityService.CreateMultipleAsync"/>,
 /// <see cref="IGenericEntityService.UpsertMultipleAsync"/>, <see cref="IGenericEntityService.ExecuteMultipleContinueOnErrorAsync"/>).

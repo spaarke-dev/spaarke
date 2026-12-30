@@ -3,6 +3,7 @@ using Spaarke.Scheduling;
 using Sprk.Bff.Api.Configuration;
 using Sprk.Bff.Api.Infrastructure.Scheduling;
 using Sprk.Bff.Api.Services.Ai;
+using Sprk.Bff.Api.Services.SystemAlerts;
 using StackExchange.Redis;
 
 namespace Sprk.Bff.Api.Infrastructure.DI;
@@ -29,7 +30,9 @@ namespace Sprk.Bff.Api.Infrastructure.DI;
 ///
 /// <para><b>Backing store</b>: <see cref="InMemoryBackgroundJobStore"/> — run history is process-local and definitions
 /// are re-seeded on every start. The Dataverse-backed store (<c>sprk_backgroundjob</c> / <c>sprk_backgroundjobrun</c>)
-/// is the ADR-036 target state.</para>
+/// is the ADR-036 target state. Everything reads and writes it through <see cref="AlertingBackgroundJobStore"/>, which raises and resolves
+/// the system alert of a job after its run is recorded; it is registered without a condition (<c>SystemAlerts:Enabled</c> is read in
+/// <see cref="SystemAlertService"/>, from <see cref="SystemAlertsModule"/>).</para>
 ///
 /// <para><b>Host identity</b>: <see cref="ScheduledJobHost"/> is registered once as a singleton and forwarded to
 /// <c>AddHostedService</c>, so the admin trigger and the cron loop share the same in-flight tracking (NFR-07).</para>
@@ -60,7 +63,10 @@ public static class SchedulingModule
         // Both fill themselves from every AddScheduledJob registration (their DI constructors).
         services.AddSingleton<ScheduledJobRegistry>();
         services.AddSingleton<InMemoryBackgroundJobStore>();
-        services.AddSingleton<IBackgroundJobStore>(sp => sp.GetRequiredService<InMemoryBackgroundJobStore>());
+        services.AddSingleton<IBackgroundJobStore>(sp => new AlertingBackgroundJobStore(
+            sp.GetRequiredService<InMemoryBackgroundJobStore>(),
+            sp.GetRequiredService<SystemAlertService>(),
+            sp.GetRequiredService<ILogger<AlertingBackgroundJobStore>>()));
 
         services.AddSingleton(sp => new ScheduledJobHostOptions
         {

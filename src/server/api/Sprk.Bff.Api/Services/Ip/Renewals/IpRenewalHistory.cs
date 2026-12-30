@@ -84,7 +84,7 @@ internal readonly record struct IpRenewalPersonRow(Guid RowId, IpRenewalCreatorK
 
 /// <summary>
 /// The answer about one right's renewal history: <see cref="Readable"/> (these rows) or <see cref="Unreadable"/> (because of these rows). Made
-/// only by <see cref="IpRenewalHistory.Judge{T}"/>. The history questions take <see cref="Readable"/> alone, so a caller has to say what it does
+/// only by <see cref="IpRenewalHistory"/> (<see cref="IpRenewalHistory.Judge{T}"/>, <see cref="IpRenewalHistory.Withheld{T}"/>). The history questions take <see cref="Readable"/> alone, so a caller has to say what it does
 /// with the other answer.
 /// </summary>
 internal abstract class IpRenewalJudgedHistory<T>
@@ -114,7 +114,8 @@ internal abstract class IpRenewalJudgedHistory<T>
         internal IReadOnlyList<Guid> DesignItemIds => _rows.Select(r => r.Row.DesignItemId).OfType<Guid>().Distinct().ToList();
     }
 
-    /// <summary>The history cannot be read, because of <see cref="Rows"/> (at least one). It is never "no history".</summary>
+    /// <summary>The history cannot be read, because of <see cref="Rows"/> (at least one; none for <see cref="IpRenewalHistory.Withheld{T}"/>). It is never
+    /// "no history".</summary>
     internal sealed class Unreadable : IpRenewalJudgedHistory<T>
     {
         internal Unreadable(IReadOnlyList<IpRenewalUnreadableRow> rows, IReadOnlyList<IpRenewalPersonRow> personRowsWithApplication)
@@ -162,12 +163,10 @@ internal static class IpRenewalHistory
         IEnumerable<T> rows, Guid rightId, Guid me, IReadOnlyDictionary<Guid, IpRenewalCreatorKind> creators, int? skippedThroughPeriod)
         where T : IIpRenewalHistoryRow
     {
-        ArgumentNullException.ThrowIfNull(rows);
-        var ids = IpRenewalPeriodRules.PeriodsById(rightId, designItemId: null);
         var counted = new List<(int Period, T Row)>();
         var unreadable = new List<IpRenewalUnreadableRow>();
         var withApplication = new List<IpRenewalPersonRow>();
-        foreach (var row in rows.Where(r => r.RightId == rightId || ids.ContainsKey(r.Id)))
+        foreach (var row in RowsOf(rows, rightId))
         {
             switch (KindOf(row, me, creators))
             {
@@ -189,6 +188,21 @@ internal static class IpRenewalHistory
             ? new IpRenewalJudgedHistory<T>.Unreadable(unreadable, withApplication)
             : new IpRenewalJudgedHistory<T>.Readable(counted, withApplication, skippedThroughPeriod);
     }
+
+    /// <summary>The rows of <paramref name="rows"/> that the history of right <paramref name="rightId"/> is judged from (<see cref="Judge{T}"/>), those it
+    /// ignores included.</summary>
+    internal static IEnumerable<T> RowsOf<T>(IEnumerable<T> rows, Guid rightId)
+        where T : IIpRenewalHistoryRow
+    {
+        ArgumentNullException.ThrowIfNull(rows);
+        var ids = IpRenewalPeriodRules.PeriodsById(rightId, designItemId: null);
+        return rows.Where(r => r.RightId == rightId || ids.ContainsKey(r.Id));
+    }
+
+    /// <summary>The answer for a person who may not read everything the history is judged from: a history that cannot be read, which names no row.</summary>
+    internal static IpRenewalJudgedHistory<T> Withheld<T>()
+        where T : IIpRenewalHistoryRow =>
+        new IpRenewalJudgedHistory<T>.Unreadable([], []);
 
     /// <summary>The kind of one row, whatever right it is asked about.</summary>
     internal static IpRenewalRowKind KindOf(IIpRenewalHistoryRow row, Guid me, IReadOnlyDictionary<Guid, IpRenewalCreatorKind> creators)
@@ -251,6 +265,17 @@ internal static class IpRenewalHistory
     {
         ArgumentNullException.ThrowIfNull(history);
         return history.Series(designItemId).Where(t => IpFactCodes.IsRecordedOutcome(t.Row.Outcome))
+            .Select(t => (int?)IpFactCodes.LastPeriodCovered(t.Period, t.Row.PeriodsCovered))
+            .Max();
+    }
+
+    /// <summary>The last period of a series that is not payable (contract 1.10.0): the highest last period a row with that outcome covers, or null. Rows that a
+    /// reinstatement left behind count too: the outcome was decided, whatever the right did since.</summary>
+    internal static int? LastNotPayablePeriod<T>(IpRenewalJudgedHistory<T>.Readable history, Guid? designItemId)
+        where T : IIpRenewalHistoryRow
+    {
+        ArgumentNullException.ThrowIfNull(history);
+        return history.Series(designItemId).Where(t => t.Row.Outcome == IpFactCodes.OutcomeNotPayable)
             .Select(t => (int?)IpFactCodes.LastPeriodCovered(t.Period, t.Row.PeriodsCovered))
             .Max();
     }

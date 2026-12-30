@@ -1,0 +1,57 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<savedqueries xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <savedquery>
+    <IsCustomizable>1</IsCustomizable>
+    <CanBeDeleted>0</CanBeDeleted>
+    <isquickfindquery>0</isquickfindquery>
+    <isprivate>0</isprivate>
+    <isdefault>1</isdefault>
+    <savedqueryid>{ad5c0e2a-70f3-41f6-9f04-b5a1defce9a9}</savedqueryid>
+    <layoutxml>
+      <grid name="resultset" jump="sprk_name" select="1" icon="1" preview="1">
+        <row name="result" id="sprk_systemalertid">
+          <cell name="sprk_name" width="260" />
+          <cell name="sprk_area" width="130" />
+          <cell name="sprk_severity" width="100" />
+          <cell name="sprk_alertstatus" width="120" />
+          <cell name="sprk_lastseen" width="140" />
+          <cell name="sprk_timesseen" width="100" />
+          <cell name="sprk_affected" width="100" />
+          <cell name="sprk_handledby" width="160" />
+        </row>
+      </grid>
+    </layoutxml>
+    <querytype>0</querytype>
+    <fetchxml>
+      <fetch version="1.0" mapping="logical" useraworderby="true">
+        <entity name="sprk_systemalert">
+          <attribute name="sprk_systemalertid" />
+          <attribute name="sprk_name" />
+          <attribute name="sprk_area" />
+          <attribute name="sprk_severity" />
+          <attribute name="sprk_alertstatus" />
+          <attribute name="sprk_lastseen" />
+          <attribute name="sprk_timesseen" />
+          <attribute name="sprk_affected" />
+          <attribute name="sprk_handledby" />
+          <order attribute="sprk_severity" descending="false" />
+          <order attribute="sprk_lastseen" descending="true" />
+          <filter type="and">
+            <condition attribute="sprk_alertstatus" operator="in">
+              <value>100000000</value>
+              <value>100000001</value>
+            </condition>
+            <condition attribute="sprk_key" operator="not-like" value="communications:held-email:%" />
+          </filter>
+        </entity>
+      </fetch>
+    </fetchxml>
+    <IntroducedVersion>1.0</IntroducedVersion>
+    <LocalizedNames>
+      <LocalizedName description="Active system alerts" languagecode="1033" />
+    </LocalizedNames>
+    <Descriptions>
+      <Description description="Open and acknowledged system alerts: most severe first, then last seen, newest first. Single held e-mails are in the view &quot;Held e-mails&quot;." languagecode="1033" />
+    </Descriptions>
+  </savedquery>
+</savedqueries>

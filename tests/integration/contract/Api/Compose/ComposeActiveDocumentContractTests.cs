@@ -136,6 +136,171 @@ public sealed class ComposeActiveDocumentContractTests : IClassFixture<ComposeAc
         after.ActiveDocument.FileName.Should().Be("Row Name.docx");
     }
 
+    [Fact]
+    public async Task PostActiveDocument_AStoredDocument_IsRecordedOnItsDocumentSession_AndAnUploadedFileClearsIt()
+    {
+        const string fileId = "uploaded-file-of-the-chat";
+        var sessionId = await SeedOwnedSessionAsync();
+        var chat = await _fixture.Sessions.GetSessionAsync(ComposeActiveDocumentFixture.TenantId, sessionId);
+        await _fixture.Sessions.UpdateSessionCacheAsync(chat! with
+        {
+            UploadedFiles = [new ChatSessionFile(fileId, "browse.docx",
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document", 64, $"{fileId}_s_0", DateTimeOffset.UtcNow)],
+        });
+        var documentSessionId = Guid.NewGuid().ToString("D");
+        var documentId = Guid.NewGuid();
+        CallerReadOf(documentId, DataverseUserResponse.Ok(200, JsonSerializer.SerializeToElement(new
+        {
+            sprk_documentid = documentId.ToString("D"),
+            sprk_graphitemid = "item-of-the-row",
+            sprk_graphdriveid = "drive-of-the-row",
+        })));
+        using var client = _fixture.CreateAuthenticatedClient();
+
+        (await client.PostAsJsonAsync("/api/compose/active-document", new { sessionId, documentId = documentId.ToString("D"), documentSessionId }))
+            .StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var documentSession = await _fixture.Sessions.GetSessionAsync(ComposeActiveDocumentFixture.TenantId, documentSessionId);
+        SessionLedger.DocumentRefOf(documentSession!).Should().Be(documentId.ToString("D"), "its drafts belong to the document just read as the caller");
+
+        (await client.PostAsJsonAsync("/api/compose/active-document", new { sessionId, sessionFileId = fileId, documentSessionId }))
+            .StatusCode.Should().Be(HttpStatusCode.OK);
+
+        documentSession = await _fixture.Sessions.GetSessionAsync(ComposeActiveDocumentFixture.TenantId, documentSessionId);
+        SessionLedger.DocumentRefOf(documentSession!).Should().Be(SessionLedger.NoDocument);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task PostActiveDocument_SaysWhenTheSessionDoesNotListTheSessionFile(bool visible)
+    {
+        var sessionId = await SeedOwnedSessionAsync();
+        var session = await _fixture.Sessions.GetSessionAsync(ComposeActiveDocumentFixture.TenantId, sessionId);
+        await _fixture.Sessions.UpdateSessionCacheAsync(session! with
+        {
+            UploadedFiles = [new ChatSessionFile("listed-file", "browse.docx",
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document", 64, "listed-file_s_0", DateTimeOffset.UtcNow)],
+        });
+        using var client = _fixture.CreateAuthenticatedClient();
+
+        async Task<JsonElement> PostAsync(string sessionFileId)
+        {
+            using var response = await client.PostAsJsonAsync("/api/compose/active-document", new { sessionId, sessionFileId, visible });
+            response.StatusCode.Should().Be(HttpStatusCode.OK);
+            return await response.Content.ReadFromJsonAsync<JsonElement>();
+        }
+
+        (await PostAsync("listed-file")).TryGetProperty("fileNotInSession", out _).Should().BeFalse();
+        (await PostAsync("another-file")).GetProperty("fileNotInSession").GetBoolean().Should().BeTrue();
+
+        var after = await _fixture.Sessions.GetSessionAsync(ComposeActiveDocumentFixture.TenantId, sessionId);
+        after!.ActiveDocument?.SessionFileId.Should().Be(visible ? "another-file" : null, "the pointer is recorded as before");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PostActiveDocument_IsAddedToTheSessionAsItIsStoredWhenTheDocumentIsRead(bool deletedMeanwhile)
+    {
+        var sessionId = await SeedOwnedSessionAsync();
+        var documentId = Guid.NewGuid();
+        _fixture.DataverseUser
+            .Setup(d => d.GetAsync(ComposeActiveDocumentEndpoints.CallerDocumentReadPath(documentId), It.IsAny<CancellationToken>()))
+            .Returns(async () =>
+            {
+                if (deletedMeanwhile)
+                {
+                    await _fixture.Sessions.DeleteSessionAsync(ComposeActiveDocumentFixture.TenantId, sessionId);
+                }
+                else
+                {
+                    var current = (await _fixture.Sessions.GetSessionAsync(ComposeActiveDocumentFixture.TenantId, sessionId))!;
+                    await _fixture.Sessions.UpdateSessionCacheAsync(current with
+                    {
+                        Title = "Acme lease",
+                        Messages = [new ChatMessage("m1", sessionId, ChatMessageRole.User, "And the deposit?", 1, DateTimeOffset.UnixEpoch, 1)],
+                    });
+                }
+
+                return DataverseUserResponse.Ok(200, JsonSerializer.SerializeToElement(new
+                {
+                    sprk_documentid = documentId.ToString("D"),
+                    sprk_graphitemid = "item-of-the-row",
+                    sprk_graphdriveid = "drive-of-the-row",
+                }));
+            });
+        using var client = _fixture.CreateAuthenticatedClient();
+
+        var response = await client.PostAsJsonAsync("/api/compose/active-document", new { sessionId, documentId = documentId.ToString("D") });
+
+        var stored = await _fixture.Sessions.GetSessionAsync(ComposeActiveDocumentFixture.TenantId, sessionId);
+        if (deletedMeanwhile)
+        {
+            response.StatusCode.Should().Be(HttpStatusCode.NotFound);
+            stored.Should().BeNull();
+            return;
+        }
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        stored!.ActiveDocument!.SprkDocumentId.Should().Be(documentId.ToString("D"));
+        stored.Title.Should().Be("Acme lease");
+        stored.Messages.Should().ContainSingle();
+    }
+
+    [Theory]
+    [InlineData("not found")]
+    [InlineData("not readable")]
+    public async Task PostActiveDocument_WhenTheSessionCannotBeReadForTheSave_Is503WithItsErrorCode(string store)
+    {
+        var sessionId = await SeedOwnedSessionAsync();
+        var documentId = Guid.NewGuid();
+        _fixture.DataverseUser
+            .Setup(d => d.GetAsync(ComposeActiveDocumentEndpoints.CallerDocumentReadPath(documentId), It.IsAny<CancellationToken>()))
+            .Returns(async () =>
+            {
+                await _fixture.Cache.RemoveAsync(
+                    ComposeActiveDocumentFixture.TenantId, ChatSessionManager.CacheResource, sessionId, ChatSessionManager.CacheVersion);
+                _fixture.Cache.GetThrows = store == "not readable" ? new TimeoutException() : null;
+                return DataverseUserResponse.Ok(200, JsonSerializer.SerializeToElement(new
+                {
+                    sprk_documentid = documentId.ToString("D"),
+                    sprk_graphitemid = "item-of-the-row",
+                    sprk_graphdriveid = "drive-of-the-row",
+                }));
+            });
+        using var client = _fixture.CreateAuthenticatedClient();
+
+        HttpResponseMessage response;
+        try
+        {
+            response = await client.PostAsJsonAsync("/api/compose/active-document", new { sessionId, documentId = documentId.ToString("D") });
+        }
+        finally
+        {
+            _fixture.Cache.GetThrows = null;
+        }
+
+        response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("errorCode").GetString().Should().Be("session.store-unavailable");
+        (await _fixture.Sessions.GetSessionAsync(ComposeActiveDocumentFixture.TenantId, sessionId)).Should().BeNull("nothing was saved");
+    }
+
+    [Fact]
+    public async Task PostActiveDocument_ForADocumentSessionThatIsDeleted_Is404_AndTheDocumentSessionStaysDeleted()
+    {
+        var sessionId = await SeedOwnedSessionAsync();
+        var documentSessionId = await SeedOwnedSessionAsync();
+        await _fixture.Sessions.DeleteSessionAsync(ComposeActiveDocumentFixture.TenantId, documentSessionId);
+        using var client = _fixture.CreateAuthenticatedClient();
+
+        var response = await client.PostAsJsonAsync("/api/compose/active-document", new { sessionId, sessionFileId = "file", documentSessionId });
+
+        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("errorCode").GetString().Should().Be("session.deleted");
+        (await _fixture.Sessions.GetSessionAsync(ComposeActiveDocumentFixture.TenantId, documentSessionId)).Should().BeNull();
+    }
+
     public static TheoryData<string> UnreadableOutcomes => new() { "not-found", "forbidden", "read-fault", "read-throws" };
 
     [Theory]
@@ -566,11 +731,17 @@ public sealed class ComposeActiveDocumentFixture : WebApplicationFactory<Program
     /// </summary>
     public Mock<IDataverseUserClient> DataverseUser { get; } = new();
 
-    /// <summary>The shared production ChatSessionManager over an in-memory tenant cache.</summary>
-    public ChatSessionManager Sessions { get; } = new(
-        new InMemoryTenantCache(),
-        Mock.Of<IChatDataverseRepository>(),
-        Mock.Of<ILogger<ChatSessionManager>>());
+    /// <summary>The in-memory tenant cache of <see cref="Sessions"/>.</summary>
+    public TrackingTenantCache Cache { get; }
+
+    /// <summary>The shared production ChatSessionManager over <see cref="Cache"/>.</summary>
+    public ChatSessionManager Sessions { get; }
+
+    public ComposeActiveDocumentFixture()
+    {
+        Cache = new TrackingTenantCache();
+        Sessions = new ChatSessionManager(Cache, Mock.Of<IChatDataverseRepository>(), Mock.Of<ILogger<ChatSessionManager>>());
+    }
 
     protected override IHost CreateHost(IHostBuilder builder)
     {

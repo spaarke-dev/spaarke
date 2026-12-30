@@ -52,7 +52,7 @@ export interface IArchiveFailureNotice {
 }
 
 /** The problem's reason code, wherever the server put it (`reasonCode`, `errorCode`, `code`, `extensions.code`, or the type URI). */
-function problemCode(problem: Record<string, unknown>): string | undefined {
+export function problemCode(problem: Record<string, unknown>): string | undefined {
   const extensions = problem.extensions as Record<string, unknown> | undefined;
   for (const value of [problem.reasonCode, problem.errorCode, problem.code, extensions?.code]) {
     if (typeof value === 'string' && value) return value;

@@ -49,6 +49,18 @@ internal sealed class FakeDlqServiceBus
     /// <summary>Returns an exception to throw when this message is sent (a send that fails), or null. Nothing is recorded for a failed send.</summary>
     public Func<ServiceBusMessage, Exception?>? SendFault { get; set; }
 
+    /// <summary>The most messages one peek returns: the broker may return fewer than asked for.</summary>
+    public int PeekPage { get; set; } = int.MaxValue;
+
+    /// <summary>Makes a peek from this sequence number on (null for the first page) fail.</summary>
+    public Func<long?, Exception?>? PeekFault { get; set; }
+
+    /// <summary>Another receiver holds every message: a peek still shows them, a receive returns none.</summary>
+    public bool LockedByAnother { get; set; }
+
+    /// <summary>Thrown after a message is removed: the broker did it, but its answer was lost.</summary>
+    public Exception? AnswerLost { get; set; }
+
     public ServiceBusClient Client { get; }
 
     public FakeDlqServiceBus()
@@ -85,6 +97,10 @@ internal sealed class FakeDlqServiceBus
         ReceiverFault = null;
         MarkerWritten = () => false;
         SendFault = null;
+        PeekPage = int.MaxValue;
+        PeekFault = null;
+        LockedByAnother = false;
+        AnswerLost = null;
     }
 
     public IReadOnlyList<ServiceBusReceivedMessage> DeadLettersOf(string queue) =>
@@ -92,21 +108,24 @@ internal sealed class FakeDlqServiceBus
 
     /// <summary>Dead-letters a job (a JSON Job Contract body). <paramref name="secret"/> is put in the payload, a property and the error text.</summary>
     public ServiceBusReceivedMessage AddDeadLetter(
-        string queue, JobContract job, string reason = "MaxRetriesExceeded", int deliveryCount = 5, string? secret = null)
+        string queue, JobContract job, string reason = "MaxRetriesExceeded", int deliveryCount = 5, string? secret = null,
+        DateTimeOffset? enqueued = null, IReadOnlyDictionary<string, object>? extra = null)
     {
         if (secret is not null)
         {
             job.Payload = JsonDocument.Parse($"{{\"text\":\"{secret}\"}}");
         }
 
-        return Add(queue, JsonSerializer.Serialize(job, Json), reason, deliveryCount, secret);
+        return Add(queue, JsonSerializer.Serialize(job, Json), reason, deliveryCount, secret, enqueued, extra);
     }
 
     /// <summary>Dead-letters a body that is not a Job Contract.</summary>
     public ServiceBusReceivedMessage AddRaw(string queue, string body, string reason, int deliveryCount = 1) =>
         Add(queue, body, reason, deliveryCount, secret: null);
 
-    private ServiceBusReceivedMessage Add(string queue, string body, string reason, int deliveryCount, string? secret)
+    private ServiceBusReceivedMessage Add(
+        string queue, string body, string reason, int deliveryCount, string? secret,
+        DateTimeOffset? enqueued = null, IReadOnlyDictionary<string, object>? extra = null)
     {
         // The broker carries the dead-letter reason and description as application properties (DeadLetterReason, DeadLetterErrorDescription).
         var properties = new Dictionary<string, object> { ["DeadLetterReason"] = reason };
@@ -116,13 +135,18 @@ internal sealed class FakeDlqServiceBus
             properties["note"] = secret;
         }
 
+        foreach (var (name, value) in extra ?? new Dictionary<string, object>())
+        {
+            properties[name] = value;
+        }
+
         var message = ServiceBusModelFactory.ServiceBusReceivedMessage(
             body: BinaryData.FromString(body),
             messageId: Guid.NewGuid().ToString("N"),
             properties: properties,
             sequenceNumber: ++_sequence,
             deliveryCount: deliveryCount,
-            enqueuedTime: new DateTimeOffset(2026, 11, 28, 8, 0, 0, TimeSpan.Zero).AddMinutes(_sequence));
+            enqueuedTime: enqueued ?? new DateTimeOffset(2026, 11, 28, 8, 0, 0, TimeSpan.Zero).AddMinutes(_sequence));
         if (!_deadLetters.TryGetValue(queue, out var list))
         {
             _deadLetters[queue] = list = new List<ServiceBusReceivedMessage>();
@@ -143,8 +167,10 @@ internal sealed class FakeDlqServiceBus
 
         var receiver = new Mock<ServiceBusReceiver>();
         receiver.Setup(r => r.PeekMessagesAsync(It.IsAny<int>(), It.IsAny<long?>(), It.IsAny<CancellationToken>()))
-            .Returns((int max, long? from, CancellationToken _) => Task.FromResult<IReadOnlyList<ServiceBusReceivedMessage>>(
-                Messages().Where(m => m.SequenceNumber >= (from ?? 0)).OrderBy(m => m.SequenceNumber).Take(max).ToList()));
+            .Returns((int max, long? from, CancellationToken _) => PeekFault?.Invoke(from) is { } fault
+                ? Task.FromException<IReadOnlyList<ServiceBusReceivedMessage>>(fault)
+                : Task.FromResult<IReadOnlyList<ServiceBusReceivedMessage>>(
+                Messages().Where(m => m.SequenceNumber >= (from ?? 0)).OrderBy(m => m.SequenceNumber).Take(Math.Min(max, PeekPage)).ToList()));
 
         // A dead-lettered message is not a deferred one: the broker answers MessageNotFound (it does not return null), so a caller that
         // receives by sequence number from a DLQ must handle it and fall back to scanning.
@@ -154,7 +180,7 @@ internal sealed class FakeDlqServiceBus
         receiver.Setup(r => r.ReceiveMessagesAsync(It.IsAny<int>(), It.IsAny<TimeSpan?>(), It.IsAny<CancellationToken>()))
             .Returns((int max, TimeSpan? _, CancellationToken _) =>
             {
-                var batch = Messages().Where(m => !locked.Contains(m.SequenceNumber)).OrderBy(m => m.SequenceNumber).Take(max).ToList();
+                var batch = Messages().Where(m => !LockedByAnother && !locked.Contains(m.SequenceNumber)).OrderBy(m => m.SequenceNumber).Take(max).ToList();
                 locked.UnionWith(batch.Select(m => m.SequenceNumber));
                 ReceiveBatches.Add((queue, batch.Count));
                 return Task.FromResult<IReadOnlyList<ServiceBusReceivedMessage>>(batch);
@@ -165,7 +191,7 @@ internal sealed class FakeDlqServiceBus
                 Messages().Remove(message);
                 locked.Remove(message.SequenceNumber);
                 Completed.Add((queue, message.SequenceNumber));
-                return Task.CompletedTask;
+                return AnswerLost is { } lost ? Task.FromException(lost) : Task.CompletedTask;
             });
         receiver.Setup(r => r.AbandonMessageAsync(It.IsAny<ServiceBusReceivedMessage>(), It.IsAny<IDictionary<string, object>>(), It.IsAny<CancellationToken>()))
             .Returns((ServiceBusReceivedMessage message, IDictionary<string, object>? _, CancellationToken _) =>

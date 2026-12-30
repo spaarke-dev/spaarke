@@ -1,6 +1,7 @@
 # BFF Emergency Deploy Procedure
 
 > **Last Updated**: 2026-12-27
+> **Last Reviewed**: 2026-12-28
 > **Owner**: ralph.schroeder@hotmail.com (project owner; sole approver)
 > **Scope**: Deploying the BFF API (`src/server/api/Sprk.Bff.Api`) to production under a declared emergency, bypassing the standard CI gate (`Build & Test (Debug)`, `Build & Test (Release)`, `Code Quality`).
 >

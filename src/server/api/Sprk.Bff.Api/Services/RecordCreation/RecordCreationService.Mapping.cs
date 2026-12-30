@@ -948,7 +948,7 @@ internal sealed partial class RecordCreationService
 
         if (rule.PreWriteRules.Count > 0)
         {
-            var preWrite = await RunPreWriteRulesAsync(table, rule, user, displaced.Me, stripped, noun, ct).ConfigureAwait(false);
+            var preWrite = await RunPreWriteRulesAsync(table, rule, user, displaced.Me, stripped, noun, displaced.Limits, ct).ConfigureAwait(false);
             if (preWrite.Refusal is { } preWriteRefusal)
                 return (preWriteRefusal, item, mappedValues, defaultColumns);
 
@@ -962,10 +962,10 @@ internal sealed partial class RecordCreationService
     /// <summary>
     /// DI-024 (#2648): what the strip needs to fill again an adapter default that a removed mapped value had displaced at step 3½:
     /// the request's defaults (with the table's copied ones), and step 5's caller and the lookups it asks no AppendTo of, so a
-    /// re-filled default is asked exactly as step 5 asks any adapter default.
+    /// re-filled default is asked exactly as step 5 asks any adapter default. And the time limits the pre-write rules gave, to which their second run adds.
     /// </summary>
     private sealed record DisplacedDefaults(
-        IReadOnlyDictionary<string, PostMappingDefault> Defaults, Guid Me, IReadOnlySet<string>? AppendToSkip);
+        IReadOnlyDictionary<string, PostMappingDefault> Defaults, Guid Me, IReadOnlySet<string>? AppendToSkip, List<PreWriteTimeLimit> Limits);
 
     /// <summary>Why a displaced default is not filled again after the strip: the row's owner and filing were decided without it.</summary>
     private const string WouldFileTheRowAfterTheOwner = "it would file the record after its owner was decided";

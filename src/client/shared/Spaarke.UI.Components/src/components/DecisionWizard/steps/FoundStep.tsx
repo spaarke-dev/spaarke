@@ -40,6 +40,7 @@ import {
 import { cleanGuid } from '../../../utils/guid';
 import { EvidenceLine } from '../../ConsoleKit/EvidenceLine';
 import { composeIssueLine } from '../../Worklist/composeIssueLine';
+import { coreNumberToShow } from '../decisionDisplay';
 import { useDecisionItem } from '../decisionItemContext';
 import { refusedEditLabel } from '../refusedEditLabels';
 import type { DecisionEvidenceRef } from '../decisionWizardTypes';
@@ -172,6 +173,8 @@ export const FoundStep: React.FC = () => {
   const clauses = plan.ruleDescription?.clauses ?? [];
   const clauseWords = new Map(clauses.map(c => [c.clauseId, c.text] as const));
   const coreName = item.core?.name?.trim() || null;
+  const coreNumber = coreNumberToShow(item.core);
+  const numberSuffix = coreNumber ? ` (${coreNumber})` : '';
   const coreLabel = item.core?.typeLabel?.trim() || 'record';
   const coreType = item.core?.recordType.trim() || '';
   const coreId = item.core?.recordId.trim() || '';
@@ -205,9 +208,10 @@ export const FoundStep: React.FC = () => {
       canOpenSubject ? (
         <React.Fragment key="subject">
           {coreLabel}: <Link onClick={openSubject}>{coreName}</Link>
+          {numberSuffix}
         </React.Fragment>
       ) : (
-        `${coreLabel}: ${coreName}`
+        `${coreLabel}: ${coreName}${numberSuffix}`
       )
     ) : (
       'Not filed on a record'

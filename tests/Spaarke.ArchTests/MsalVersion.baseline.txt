@@ -1,0 +1,131 @@
+# Tracked lock files, bundles and pages that are not on the one MSAL version yet (MsalVersionCensusTests.TargetVersion), each with its exact version.
+# Format: repo-relative path | version | reason. W3 to W8 are the waves of the MSAL 5 upgrade (#4082).
+# Ratchet: a changed version fails; delete a line when its file reaches the target. Never edit a version to silence the guard.
+infrastructure/dataverse/ribbon/DocumentRibbons/WebResources/sprk_DocumentOperations.js | 2.38.0 | W6: legacy ribbon script, MSAL from a CDN
+infrastructure/dataverse/ribbon/EmailRibbons/WebResources/sprk_emailactions.js | 2.38.0 | W6: legacy ribbon script, MSAL from a CDN
+src/client/code-pages/DocumentRelationshipViewer/package-lock.json | 3.30.0 | W4: page; ships the library's copy
+src/client/code-pages/PlaybookBuilder/package-lock.json | 4.29.0 | W3: page; ships its own copy
+src/client/code-pages/SemanticSearch/package-lock.json | 3.30.0 | W4: page; ships the library's copy
+src/client/external-spa/package-lock.json | 5.5.0 | W8: external site and Teams
+src/client/external-spa/public/auth-callback.html | 5.5.0 | W8: external site and Teams
+src/client/office-addins/package-lock.json | 3.30.0 | W5: Office add-ins
+src/client/pcf/CommunicationActions/Solution/Controls/sprk_Spaarke.Controls.CommunicationActions/bundle.js | 3.30.0 | W4: form control; ships the library's copy
+src/client/pcf/CommunicationActions/package-lock.json | 3.30.0 | W4: form control; ships the library's copy
+src/client/pcf/CommunicationAttachments/Solution/Controls/sprk_Spaarke.Controls.CommunicationAttachments/bundle.js | 3.30.0 | W4: form control; ships the library's copy
+src/client/pcf/CommunicationConnections/Solution/Controls/sprk_Spaarke.Controls.CommunicationConnections/bundle.js | 3.30.0 | W4: form control; ships the library's copy
+src/client/pcf/CommunicationConversationPanel/Solution/Controls/sprk_Spaarke.Controls.CommunicationConversationPanel/bundle.js | 3.30.0 | W4: form control; ships the library's copy
+src/client/pcf/CommunicationConversationPanel/package-lock.json | 3.30.0 | W4: form control; ships the library's copy
+src/client/pcf/CommunicationMessageActions/Solution/Controls/sprk_Spaarke.Controls.CommunicationMessageActions/bundle.js | 3.30.0 | W4: form control; ships the library's copy
+src/client/pcf/CommunicationMessageActions/package-lock.json | 3.30.0 | W4: form control; ships the library's copy
+src/client/pcf/CommunicationTimeline/Solution/Controls/sprk_Spaarke.Controls.CommunicationTimeline/bundle.js | 3.30.0 | W4: form control; ships the library's copy
+src/client/pcf/CommunicationTimeline/package-lock.json | 3.30.0 | W4: form control; ships the library's copy
+src/client/pcf/DocumentRelationshipViewer/Solution/Controls/sprk_Spaarke.Controls.DocumentRelationshipViewer/bundle.js | 3.30.0 | W4: form control; ships the library's copy
+src/client/pcf/DocumentRelationshipViewer/package-lock.json | 3.30.0 | W4: form control; ships the library's copy
+src/client/pcf/EmailProcessingMonitor/package-lock.json | 4.30.0 | W4: leftover lock file, its control is gone; delete it
+src/client/pcf/RecordSection/Solution/Controls/sprk_Spaarke.Records.RecordSection/bundle.js | 3.30.0 | W4: form control; ships the library's copy
+src/client/pcf/RecordSection/package-lock.json | 3.30.0 | W4: form control; ships the library's copy
+src/client/pcf/RegardingResolver/Solution/Controls/sprk_Spaarke.Controls.RegardingResolver/bundle.js | 3.30.0 | W4: form control; ships the library's copy
+src/client/pcf/RelatedDocumentCount/Solution/Controls/sprk_Spaarke.Pcf.RelatedDocumentCount.RelatedDocumentCount/bundle.js | 3.30.0 | W4: form control; ships the library's copy
+src/client/pcf/SemanticSearchControl/Solution/Controls/sprk_Sprk.SemanticSearchControl/bundle.js | 3.30.0 | W4: form control; ships the library's copy
+src/client/pcf/SemanticSearchControl/package-lock.json | 3.30.0 | W4: form control; ships the library's copy
+src/client/pcf/SpeDocumentViewer/solution/Controls/sprk_Spaarke.SpeDocumentViewer/bundle.js | 3.30.0 | W4: form control; ships the library's copy
+src/client/pcf/TrackingFieldTrio/Solution/Controls/sprk_Spaarke.Controls.TrackingFieldTrio/bundle.js | 3.30.0 | W4: form control; ships the library's copy
+src/client/pcf/TrackingFieldTrio/package-lock.json | 3.30.0 | W4: form control; ships the library's copy
+src/client/pcf/VisualHost/package-lock.json | 3.30.0 | W4: declared but unused, nothing ships; remove the dependency
+src/client/shared/Spaarke.Auth/package-lock.json | 3.30.0 | W4: the PCFs that sign in and 8 pages ship this copy; moves only after W3 is live in every environment
+src/client/webresources/js/sprk_DocumentOperations.js | 2.38.0 | W6: legacy ribbon script, MSAL from a CDN
+src/client/webresources/js/sprk_aichatcontextmap_ribbon.js | 2.38.0 | W6: legacy ribbon script, MSAL from a CDN
+src/client/webresources/js/sprk_emailactions.js | 2.38.0 | W6: legacy ribbon script, MSAL from a CDN
+src/client/webresources/js/sprk_registrationribbon.js | 2.35.0 | W6: legacy ribbon script, MSAL from a CDN
+src/dataverse/solutions/SpaarkeMaster/Controls/sprk_Spaarke.Controls.CommunicationActions/bundle.js | 3.30.0 | W4: form control; ships the library's copy
+src/dataverse/solutions/SpaarkeMaster/Controls/sprk_Spaarke.Controls.CommunicationAttachments/bundle.js | 3.30.0 | W4: form control; ships the library's copy
+src/dataverse/solutions/SpaarkeMaster/Controls/sprk_Spaarke.Controls.CommunicationConnections/bundle.js | 3.30.0 | W4: form control; ships the library's copy
+src/dataverse/solutions/SpaarkeMaster/Controls/sprk_Spaarke.Controls.CommunicationConversationPanel/bundle.js | 3.30.0 | W4: form control; ships the library's copy
+src/dataverse/solutions/SpaarkeMaster/Controls/sprk_Spaarke.Controls.CommunicationMessageActions/bundle.js | 3.30.0 | W4: form control; ships the library's copy
+src/dataverse/solutions/SpaarkeMaster/Controls/sprk_Spaarke.Controls.CommunicationTimeline/bundle.js | 3.30.0 | W4: form control; ships the library's copy
+src/dataverse/solutions/SpaarkeMaster/Controls/sprk_Spaarke.Controls.DocumentRelationshipViewer/bundle.js | 3.30.0 | W4: form control; ships the library's copy
+src/dataverse/solutions/SpaarkeMaster/Controls/sprk_Spaarke.Controls.RegardingResolver/bundle.js | 3.30.0 | W4: form control; ships the library's copy
+src/dataverse/solutions/SpaarkeMaster/Controls/sprk_Spaarke.Controls.TrackingFieldTrio/bundle.js | 3.30.0 | W4: form control; ships the library's copy
+src/dataverse/solutions/SpaarkeMaster/Controls/sprk_Spaarke.Pcf.RelatedDocumentCount.RelatedDocumentCount/bundle.js | 3.30.0 | W4: form control; ships the library's copy
+src/dataverse/solutions/SpaarkeMaster/Controls/sprk_Spaarke.Records.RecordSection/bundle.js | 3.30.0 | W4: form control; ships the library's copy
+src/dataverse/solutions/SpaarkeMaster/Controls/sprk_Spaarke.SpeDocumentViewer/bundle.js | 3.30.0 | W4: form control; ships the library's copy
+src/dataverse/solutions/SpaarkeMaster/Controls/sprk_Spaarke.Wizards.FormWizardHost/bundle.js | 3.30.0 | W4: form control; ships the library's copy
+src/dataverse/solutions/SpaarkeMaster/Controls/sprk_Sprk.SemanticSearchControl/bundle.js | 3.30.0 | W4: form control; ships the library's copy
+src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_/js/registrationribbon.js | 2.35.0 | W6: legacy ribbon script, MSAL from a CDN
+src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_/scripts/bff_auth.js | 3.30.0 | W4: built from the library's copy
+src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_DocumentOperations.js | 2.38.0 | W6: legacy ribbon script, MSAL from a CDN
+src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_aichatcontextmap_ribbon.js | 2.38.0 | W6: legacy ribbon script, MSAL from a CDN
+src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_alldocuments | 3.30.0 | W4: page; ships the library's copy
+src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_analysisworkspace | 4.29.0 | W3: page; its source is not in the repository
+src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_apexport | 5.25.1 | W3: page; ships its own copy
+src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_authbridge.html | 5.31.0 | W3: sign-in redirect page for MSAL 5
+src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_communication_send | 2.38.0 | W6: legacy ribbon script, MSAL from a CDN
+src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_communicationconversationpage.html | 3.30.0 | W4: page; ships the library's copy
+src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_communicationreconciliation | 5.18.0 | W3: page; ships its own copy
+src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_createeventwizard | 4.30.0 | W3: page; ships its own copy
+src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_createinvoicewizard | 4.30.0 | W3: page; ships its own copy
+src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_createiprightwizard | 4.30.0 | W3: page; ships its own copy
+src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_creatematterwizard | 4.30.0 | W3: page; ships its own copy
+src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_createprojectwizard | 4.30.0 | W3: page; ships its own copy
+src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_createreportcardwizard | 4.30.0 | W3: page; ships its own copy
+src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_createtodowizard | 4.30.0 | W3: page; ships its own copy
+src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_createworkassignmentwizard | 4.30.0 | W3: page; ships its own copy
+src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_dailyupdate | 5.6.2 | W3: page; ships its own copy
+src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_documentrelationshipviewer | 3.30.0 | W4: page; ships the library's copy
+src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_documentuploadwizard | 4.30.0 | W3: page; ships its own copy
+src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_emailactions.js | 2.38.0 | W6: legacy ribbon script, MSAL from a CDN
+src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_emailpage | 5.17.1 | W3: page; ships its own copy
+src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_eventdetailsidepane.html | 3.30.0 | W4: page; ships the library's copy
+src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_findsimilar | 3.30.0 | W4: page; ships the library's copy
+src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_invoicefiles | 5.27.0 | W3: page; ships its own copy
+src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_invoicereviewpage | 5.27.0 | W3: page; ships its own copy
+src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_ipadministration | 5.27.0 | W3: page; ships its own copy
+src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_iprightactions | 4.30.0 | W3: page; ships its own copy
+src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_notepad | 3.30.0 | W4: page; ships the library's copy
+src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_playbookbuilder | 4.29.0 | W3: page; ships its own copy
+src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_playbooklibrary | 4.30.0 | W3: page; ships its own copy
+src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_procedurespage | 5.25.1 | W3: page; ships its own copy
+src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_recorddecisions | 4.30.0 | W3: page; ships its own copy
+src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_recordfamily | 4.30.0 | W3: page; ships its own copy
+src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_recordprocedures | 5.27.0 | W3: page; ships its own copy
+src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_reporting | 4.30.0 | W3: page; ships its own copy
+src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_rulereviewpage | 5.25.1 | W3: page; ships its own copy
+src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_semanticsearch | 3.30.0 | W4: page; ships the library's copy
+src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_smarttodo | 5.12.0 | W3: page; ships its own copy
+src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_spaarkeai | 4.30.0 | W3: page; ships its own copy
+src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_speadmin | 3.30.0 | W3: page; ships its own copy
+src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_summarizefileswizard | 4.30.0 | W3: page; ships its own copy
+src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_workspacelayoutwizard | 3.30.0 | W4: page; ships the library's copy
+src/solutions/ApExport/package-lock.json | 5.25.1 | W3: page; ships its own copy
+src/solutions/AuthRedirectBridge/package-lock.json | 5.31.0 | W3: sign-in redirect page for MSAL 5
+src/solutions/CommunicationReconciliation/package-lock.json | 5.18.0 | W3: page; ships its own copy
+src/solutions/CreateEventWizard/package-lock.json | 4.30.0 | W3: page; ships its own copy
+src/solutions/CreateInvoiceWizard/package-lock.json | 4.30.0 | W3: page; ships its own copy
+src/solutions/CreateIpRightWizard/package-lock.json | 4.30.0 | W3: page; ships its own copy
+src/solutions/CreateMatterWizard/package-lock.json | 4.30.0 | W3: page; ships its own copy
+src/solutions/CreateProjectWizard/package-lock.json | 4.30.0 | W3: page; ships its own copy
+src/solutions/CreateReportCardWizard/package-lock.json | 4.30.0 | W3: page; ships its own copy
+src/solutions/CreateTodoWizard/package-lock.json | 4.30.0 | W3: page; ships its own copy
+src/solutions/CreateWorkAssignmentWizard/package-lock.json | 4.30.0 | W3: page; ships its own copy
+src/solutions/DailyBriefing/package-lock.json | 5.6.2 | W3: page; ships its own copy
+src/solutions/DocumentUploadWizard/package-lock.json | 4.30.0 | W3: page; ships its own copy
+src/solutions/EmailPage/package-lock.json | 5.17.1 | W3: page; ships its own copy
+src/solutions/InvoiceFiles/package-lock.json | 5.27.0 | W3: page; ships its own copy
+src/solutions/InvoiceReview/package-lock.json | 5.27.0 | W3: page; ships its own copy
+src/solutions/IpAdministration/package-lock.json | 5.27.0 | W3: page; ships its own copy
+src/solutions/IpRightActions/package-lock.json | 4.30.0 | W3: page; ships its own copy
+src/solutions/LegalWorkspace/package-lock.json | 4.28.2 | W3: page; ships its own copy
+src/solutions/PlaybookLibrary/package-lock.json | 4.30.0 | W3: page; ships its own copy
+src/solutions/ProceduresPage/package-lock.json | 5.25.1 | W3: page; ships its own copy
+src/solutions/RecordDecisions/package-lock.json | 4.30.0 | W3: page; ships its own copy
+src/solutions/RecordFamily/package-lock.json | 4.30.0 | W3: page; ships its own copy
+src/solutions/RecordProcedures/package-lock.json | 5.27.0 | W3: page; ships its own copy
+src/solutions/Reporting/package-lock.json | 4.30.0 | W3: page; ships its own copy
+src/solutions/RuleReview/package-lock.json | 5.25.1 | W3: page; ships its own copy
+src/solutions/RulesBrowser/package-lock.json | 5.27.0 | W3: page; ships its own copy
+src/solutions/SmartTodo/package-lock.json | 5.12.0 | W3: page; ships its own copy
+src/solutions/SpaarkeAi/package-lock.json | 4.30.0 | W3: page; ships its own copy
+src/solutions/SpeAdminApp/package-lock.json | 3.30.0 | W3: page; ships its own copy
+src/solutions/SummarizeFilesWizard/package-lock.json | 4.30.0 | W3: page; ships its own copy
+src/solutions/sprk_communicationconversationpage/package-lock.json | 5.17.1 | W4: page; its own install is not what it ships, the built page carries the library's copy (3.30.0)
+src/solutions/webresources/sprk_bff_auth.js | 3.30.0 | W4: built from the library's copy

@@ -70,7 +70,7 @@ internal sealed class MissWorld
     {
         Dataverse.Setup(d => d.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(() => AppIdentity);
         Dataverse.Setup(d => d.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
-            .Returns<QueryExpression, CancellationToken>((query, _) => Task.FromResult(Query(query)));
+            .Returns<QueryExpression, CancellationToken>((query, ct) => ct.IsCancellationRequested ? Task.FromCanceled<EntityCollection>(ct) : Task.FromResult(Query(query)));
         Dataverse.Setup(d => d.CreateAsync(It.Is<Entity>(e => e.LogicalName == OutboxTable), It.IsAny<CancellationToken>()))
             .Returns<Entity, CancellationToken>((row, _) => CreateOutbox(row));
         Links.UsersByLink[ContactA] = [Candidate(UserA, ContactA)];
@@ -210,6 +210,14 @@ internal sealed class MissWorld
             return Rows.TryGetValue(id, out var stored)
                 ? System.Threading.Tasks.Task.FromResult(Project(Clone(stored), new ColumnSet(columns)))
                 : System.Threading.Tasks.Task.FromException<Entity>(new InvalidOperationException("Does Not Exist"));
+        }
+
+        // Task 405an: a mark "deleted by a person", read by its id. A world holds none unless a test puts it there.
+        if (table == Sprk.Bff.Api.Services.Rules.Evaluation.RunRecorder.RunEntity)
+        {
+            return Rows.TryGetValue(id, out var run)
+                ? System.Threading.Tasks.Task.FromResult(Project(Clone(run), new ColumnSet(columns)))
+                : Execution.SourceDeletedTestData.NotFound();
         }
 
         RoleReads.Add((table, id));
@@ -387,11 +395,18 @@ internal sealed class MissWorld
         /// <summary>The code of <see cref="Answer"/>.</summary>
         public string AnswerCode { get; set; } = "creator.answer";
 
+        /// <summary>Task 405d: runs once, after a row was written and before the caller hears of it (another writer at the same moment).</summary>
+        public Action? AfterCreate { get; set; }
+
+        /// <summary>Task 405d: whether a claim is taken back when its creator asks (its row is deleted). Off: the answer is that it was not.</summary>
+        public bool Releases { get; set; }
+
         /// <summary>Runs after a holder was found (a row deleted before it is read again).</summary>
         public Action? AfterFind { get; set; }
 
         public Task<EngineEventCreateResult> CreateAsync(EngineRunRoute route, EngineEventCreate create, string? correlationId, CancellationToken ct)
         {
+            ct.ThrowIfCancellationRequested();
             var body = EngineEventCreator.BodyOf(route, create);
             if (Answer is { } answer)
                 return System.Threading.Tasks.Task.FromResult(new EngineEventCreateResult(answer, null, AnswerCode));
@@ -421,11 +436,22 @@ internal sealed class MissWorld
                 ["versionnumber"] = 1L,
             };
             foreach (var (column, value) in create.Columns)
-                row[column] = column == EngineEventColumns.BaseDate && value is string day
+                row[column] = column is EngineEventColumns.BaseDate or EventStateColumns.DueDate or EngineEventColumns.FinalDueDate && value is string day
                     ? DateTime.ParseExact(day, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)
                     : value;
+            if (create.MemberKey is not null)
+                row[EngineEventColumns.MemberKey] = create.MemberKey;
+            if (!row.Contains(EventStateColumns.StatusCode) && create.IsTask)
+            {
+                row[EventStateColumns.StatusCode] = new OptionSetValue(EventStatusCode.Open);
+                row[EventStateColumns.StateCode] = new OptionSetValue(EventStatusCode.GetStateCode(EventStatusCode.Open));
+            }
+
             world.Rows[id] = row.Sealed();
             Created.Add(id);
+            var after = AfterCreate;
+            AfterCreate = null;
+            after?.Invoke();
             return System.Threading.Tasks.Task.FromResult(new EngineEventCreateResult(EngineEventCreateOutcome.Created, id));
         }
 
@@ -438,8 +464,11 @@ internal sealed class MissWorld
             return System.Threading.Tasks.Task.FromResult(holder);
         }
 
-        public Task<bool> ReleaseClaimAsync(EngineRunRoute route, Guid eventId, string intentKey, CancellationToken ct) =>
-            System.Threading.Tasks.Task.FromResult(false);
+        public Task<bool> ReleaseClaimAsync(EngineRunRoute route, Guid eventId, string intentKey, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            return System.Threading.Tasks.Task.FromResult(Releases && world.Rows.TryRemove(eventId, out _));
+        }
     }
 
     // ── Task 405h: the run rows, where the review item of an overdue Task that is not verified is kept ──

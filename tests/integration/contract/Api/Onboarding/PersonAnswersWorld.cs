@@ -15,6 +15,7 @@ using Spaarke.Dataverse;
 using Spaarke.Dataverse.Invariants;
 using Spaarke.Dataverse.Onboarding;
 using Sprk.Bff.Api.Api.Onboarding;
+using Sprk.Bff.Api.Infrastructure.DI;
 using Sprk.Bff.Api.Services.Onboarding;
 using Sprk.Bff.Api.Tests.Api.Platform;
 using Sprk.Bff.Api.Tests.Integration.DataMutation.RecordOwnership;
@@ -76,6 +77,19 @@ internal sealed class PersonAnswersWorld
     public List<(string Table, string Column, int Page)> Reads { get; } = [];
 
     public CapturingLog<PersonAnswersService> ServiceLog { get; } = new();
+
+    /// <summary>The answers about matches, which are <c>MatchConfirmationServiceTests</c>' subject: these pairs are confirmed.</summary>
+    public HashSet<Guid> ConfirmedPairs { get; } = [];
+
+    private sealed class FixedMatches(PersonAnswersWorld world)
+        : MatchConfirmationService(null!, null!, null!, null!, null!, null!, null!, null!, null!, NullLogger<MatchConfirmationService>.Instance)
+    {
+        internal override Task<IReadOnlyList<PersonAnswerItem>> AnswerAsync(
+            ImportBatchSnapshot batch, IReadOnlyList<PersonAnswersEntry> asked, CancellationToken ct) =>
+            !batch.Extra.ContainsKey(ImportBatchStore.CreatedByPersonColumn) ? throw new InvalidOperationException("the batch's creator was not read") :
+            Task.FromResult<IReadOnlyList<PersonAnswerItem>>([.. asked.Select(entry =>
+                new PersonAnswerItem(entry.Id, "resolved", MatchConfirmed: world.ConfirmedPairs.Contains(entry.Match!.PairId)))]);
+    }
 
     /// <summary>An enabled person of the customer's child unit, unless told otherwise.</summary>
     public Entity User(
@@ -232,8 +246,12 @@ internal sealed class PersonAnswersWorld
 
     // ---- The route --------------------------------------------------------------------------------------------------------------------
 
-    /// <summary>The real route over this world, beside the owner-answers route, in a host of its own.</summary>
-    public async Task<PersonAnswersHost> StartAsync()
+    /// <summary>A route under the same rate policy that is no answer route; only with the module's policies.</summary>
+    public const string OtherRoute = "/other";
+
+    /// <summary>The real route over this world, beside the owner-answers route, in a host of its own, with no rate limit or with the module's own
+    /// policies.</summary>
+    public async Task<PersonAnswersHost> StartAsync(bool withRatePolicies = false)
     {
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
@@ -243,12 +261,16 @@ internal sealed class PersonAnswersWorld
         builder.Services.AddAuthentication(KeylessProofFakeAuthHandler.SchemeName)
             .AddScheme<AuthenticationSchemeOptions, KeylessProofFakeAuthHandler>(KeylessProofFakeAuthHandler.SchemeName, _ => { });
         builder.Services.AddAuthorization();
-        builder.Services.AddRateLimiter(o => o.AddPolicy("job-submission",
-            _ => System.Threading.RateLimiting.RateLimitPartition.GetNoLimiter("test")));
+        if (withRatePolicies)
+            builder.Services.AddRateLimitingModule();
+        else
+            builder.Services.AddRateLimiter(o => o.AddPolicy("job-submission",
+                _ => System.Threading.RateLimiting.RateLimitPartition.GetNoLimiter("test")));
         builder.Services.AddSingleton(Entities());
         builder.Services.AddSingleton(TimeProvider.System);
         builder.Services.AddTransient<ImportBatchStore>();
         builder.Services.AddScoped<PersonAnswersService>();
+        builder.Services.AddScoped<MatchConfirmationService>(_ => new FixedMatches(this));
         builder.Services.AddScoped(_ => Base.Answers());
         var app = builder.Build();
         app.UseAuthentication();
@@ -256,6 +278,8 @@ internal sealed class PersonAnswersWorld
         app.UseRateLimiter();
         app.MapPersonAnswersEndpoints();
         app.MapOwnerAnswersEndpoints();
+        if (withRatePolicies)
+            app.MapGet(OtherRoute, () => "ok").RequireAuthorization().RequireRateLimiting("job-submission");
         await app.StartAsync();
         return new PersonAnswersHost(app);
     }

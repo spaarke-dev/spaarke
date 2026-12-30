@@ -2013,6 +2013,9 @@ export function ConversationPane(): React.JSX.Element {
   // wins) — reuses the cached sessionFileId and re-POSTs the active-document POINTER only (no duplicate
   // ChatSessionFile, no redundant upload). Cleared per-session by the session-created reset below.
   const activeDocUploadCacheRef = React.useRef<Map<string, string>>(new Map());
+  // Stored document → the session file it was last sent to. The server replaces a document's file when its text
+  // changes, so every cached key that holds the earlier id is dropped and those bytes are sent again if they return.
+  const activeDocFileIdBySourceRef = React.useRef<Map<string, string>>(new Map());
 
   // spaarkeai-compose-r2 (concurrent same-file dedup): `activeDocUploadCacheRef` is written only AFTER
   // the `/documents` upload resolves, so two registrations for the SAME file firing in the SAME tick
@@ -2079,21 +2082,37 @@ export function ConversationPane(): React.JSX.Element {
     return create;
   }, [getSessionId, bffBaseUrl, authenticatedFetch, setChatSessionId]);
 
+  // Drops every cached key that holds a session file id.
+  const forgetCachedFileId = React.useCallback((fileId: string): void => {
+    for (const cache of [activeDocUploadCacheRef.current, promotedFileIdsByNameRef.current]) {
+      cache.forEach((cachedId, key) => {
+        if (cachedId === fileId) cache.delete(key);
+      });
+    }
+  }, []);
+
   const registerComposeActiveDocument = React.useCallback(
-    async ({
-      docxBytes,
-      fileName,
-      documentSessionId,
-      visible,
-    }: {
-      docxBytes: ArrayBuffer;
-      fileName?: string;
-      documentSessionId?: string;
-      // R3 ("Visible to assistant"): omitted / true = register visible (every auto-register path);
-      // false = the toggle turned OFF → withdraw (POST active-document with visible:false so the
-      // sibling server agent clears ChatSession.ActiveDocument).
-      visible?: boolean;
-    }): Promise<void> => {
+    async function register(
+      {
+        docxBytes,
+        fileName,
+        documentSessionId,
+        sourceDocumentId,
+        visible,
+      }: {
+        docxBytes: ArrayBuffer;
+        fileName?: string;
+        documentSessionId?: string;
+        // The stored document the bytes were loaded from; the server keeps one entry per stored document.
+        sourceDocumentId?: string;
+        // R3 ("Visible to assistant"): omitted / true = register visible (every auto-register path);
+        // false = the toggle turned OFF → withdraw (POST active-document with visible:false so the
+        // sibling server agent clears ChatSession.ActiveDocument).
+        visible?: boolean;
+      },
+      // True for the one repeat made when the session does not list a cached id.
+      isResend = false
+    ): Promise<void> {
       if (!bffBaseUrl) return;
       // spaarkeai-compose-r2 (cold Workspaces-menu Compose bug): a Compose tab opened COLD from the
       // Workspaces menu has no chat session yet. Do NOT early-return (that left the Browse-mounted
@@ -2117,9 +2136,10 @@ export function ConversationPane(): React.JSX.Element {
         // ceremony (all already done by the chat path). Falls through to the byte-cache / fresh upload
         // for a genuine Browse-mounted file the Assistant never saw. Seed the byte-cache too so later
         // same-tab re-registrations hit it directly.
-        let sessionFileId =
+        const cachedFileId =
           activeDocUploadCacheRef.current.get(cacheKey) ??
           promotedFileIdsByNameRef.current.get(name);
+        let sessionFileId = cachedFileId;
         if (sessionFileId) {
           activeDocUploadCacheRef.current.set(cacheKey, sessionFileId);
         }
@@ -2140,13 +2160,28 @@ export function ConversationPane(): React.JSX.Element {
                   name
                 );
                 form.append("filename", name);
+                if (sourceDocumentId) form.append("sourceDocumentId", sourceDocumentId);
                 const uploadResp = await authenticatedFetch(
                   `${bffBaseUrl}/api/ai/chat/sessions/${encodeURIComponent(capturedSessionId)}/documents`,
                   { method: "POST", body: form }
                 );
-                const uploaded = (await uploadResp.json()) as { documentId?: string };
+                const uploaded = (await uploadResp.json()) as {
+                  documentId?: string;
+                  alreadyInSession?: boolean;
+                  classified?: boolean;
+                };
                 const id = uploaded?.documentId;
                 if (id) activeDocUploadCacheRef.current.set(cacheKey, id);
+                if (id && sourceDocumentId) {
+                  const earlierId = activeDocFileIdBySourceRef.current.get(sourceDocumentId);
+                  if (earlierId && earlierId !== id) forgetCachedFileId(earlierId);
+                  activeDocFileIdBySourceRef.current.set(sourceDocumentId, id);
+                }
+                // The session already held this document with this text and has classified it: the announcement
+                // and the classification are not repeated. Held but unclassified, it is treated as a first send.
+                if (id && uploaded.alreadyInSession && uploaded.classified) {
+                  composeIngestCeremonyFiredRef.current.add(id);
+                }
                 return id;
               } finally {
                 // Drop the in-flight entry once settled; on failure a later re-register retries fresh.
@@ -2158,9 +2193,9 @@ export function ConversationPane(): React.JSX.Element {
           sessionFileId = await uploadPromise;
           if (!sessionFileId) return;
 
-          // spaarkeai-compose-r2 (manual Browse ingest ceremony): this is the FIRST successful upload
-          // of this file into the session (the cache-miss branch runs once per (session, file)). Bring
-          // the Browse-opened file to the same Assistant ceremony as an Assistant-uploaded file:
+          // spaarkeai-compose-r2 (manual Browse ingest ceremony): these bytes were not cached, so they were
+          // uploaded. Unless the session file is in the ceremony set (announced by this page, or already held
+          // and classified), bring it to the same Assistant ceremony as an Assistant-uploaded file:
           //   (1) the "I have your file: X" loaded message (same helper useAttachments emits on a chip
           //       reaching 'ready'), and
           //   (2) the "Classified 'X' as <type> (N% confidence)" message via the Event path — the file
@@ -2209,7 +2244,7 @@ export function ConversationPane(): React.JSX.Element {
         // Wave 3 Part 2 (DEF-11 TEXT-path close): thread the tab's `documentSessionId` so the server
         // sets ChatSession.ActiveDocument.DocumentSessionId → BindingCapabilityTool routes a typed
         // revise/draft into THIS document session (redline in the open doc), not the chat session.
-        await authenticatedFetch(`${bffBaseUrl}/api/compose/active-document`, {
+        const pointerResp = await authenticatedFetch(`${bffBaseUrl}/api/compose/active-document`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -2230,11 +2265,20 @@ export function ConversationPane(): React.JSX.Element {
         if (documentSessionId) {
           setActiveComposeDocSessionId(documentSessionId);
         }
+        // A cached id can name a file the session has since replaced. For a stored document it is forgotten and
+        // the bytes are sent once more, which points the session at the file it lists.
+        if (cachedFileId && sourceDocumentId && visible !== false && !isResend) {
+          const pointer = (await pointerResp.json()) as { fileNotInSession?: boolean };
+          if (pointer.fileNotInSession) {
+            forgetCachedFileId(cachedFileId);
+            await register({ docxBytes, fileName, documentSessionId, sourceDocumentId, visible }, true);
+          }
+        }
       } catch {
         // Non-fatal: the direct upload just won't be chat-visible; the Compose Save path is unaffected.
       }
     },
-    [getSessionId, bffBaseUrl, authenticatedFetch, ensureChatSession, injection, eventBatch]
+    [getSessionId, bffBaseUrl, authenticatedFetch, ensureChatSession, forgetCachedFileId, injection, eventBatch]
   );
   useRegisterComposeActiveDocumentHandler(registerComposeActiveDocument);
   // ADR-015: structural signal only (queue depth + in-flight correlation id —
@@ -2290,7 +2334,7 @@ export function ConversationPane(): React.JSX.Element {
     inject: injection.inject,
     openLibraryModal: playbookOptions.handleOpenLibraryModal,
   });
-  const selection = useSelectionChip({ noteTabFocus: commands.noteTabFocus });
+  const selection = useSelectionChip();
 
   // Wave 4 (end-to-end revise) — the outbound-body decoration hook. A natural-language "revise this
   // document" about a CHAT-UPLOADED source document must NOT reach the agent turn (that dispatches
@@ -2641,6 +2685,7 @@ export function ConversationPane(): React.JSX.Element {
       activeSourceDocRef.current = null;
       setChatUploadedFile(null);
       activeDocUploadCacheRef.current.clear();
+      activeDocFileIdBySourceRef.current.clear();
       activeDocUploadInFlightRef.current.clear();
       // #2 double-classify fix: the cross-path promoted-id registry is session-scoped.
       promotedFileIdsByNameRef.current.clear();

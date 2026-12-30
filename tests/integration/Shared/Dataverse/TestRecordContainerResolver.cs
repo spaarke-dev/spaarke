@@ -235,7 +235,7 @@ internal static class TestRecordContainerResolver
         public Func<string, IReadOnlySet<string>>? ColumnsOf { get; set; }
 
         /// <summary>Task 172: rows are answered with only the columns the read asks for, as Dataverse does.</summary>
-        public bool OnlyRequestedColumns { get; init; }
+        public bool OnlyRequestedColumns { get; set; }
 
         private Entity Answer(Entity row, IEnumerable<string> columns)
         {
@@ -729,7 +729,7 @@ internal static class TestRecordContainerResolver
         new HashSet<string>(StringComparer.Ordinal)
         {
             "sprk_project", "sprk_matter", "sprk_workassignment", "businessunit", "sprk_document", "sprk_invoice",
-            "sprk_event", "sprk_todo", "sprk_communication",
+            "sprk_event", "sprk_todo", "sprk_communication", "account",
             // spaarke-ip-module-r1 task 032c: the IP family and right, so a document filed under one derives its container
             // (not securable in this world: an ordinary family resolves through its owning business unit).
             "sprk_ipfamily", "sprk_ipright",

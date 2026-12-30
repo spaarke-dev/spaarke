@@ -86,6 +86,9 @@ public sealed partial class RecordCreationServicePipelineSeamTests
     /// <summary>The request the service's create runs in (none by default: a caller's right then raises nothing after its create).</summary>
     private readonly HttpContextAccessor _requests = new();
 
+    /// <summary>The create's clock; it stands still unless a test moves it.</summary>
+    private readonly Microsoft.Extensions.Time.Testing.FakeTimeProvider _createClock = new();
+
     public RecordCreationServicePipelineSeamTests()
     {
         _user = new JournalingUserClient(_scripted, _journal);
@@ -890,10 +893,11 @@ public sealed partial class RecordCreationServicePipelineSeamTests
                 return Journaled("restamp", () => _stamps.Service.RetrieveAsync(t, id, c, ct));
             });
         restampEntities
-            .Setup(e => e.UpdateAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
-            .Returns((string t, Guid id, Dictionary<string, object> f, CancellationToken ct) => Journaled("restamp", async () =>
+            .Setup(e => e.UpdateIfRowVersionMatchesAsync(
+                It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
+            .Returns((string t, Guid id, string v, Dictionary<string, object> f, CancellationToken ct) => Journaled("restamp", async () =>
             {
-                await _stamps.Service.UpdateAsync(t, id, f, ct);
+                await _stamps.Service.UpdateIfRowVersionMatchesAsync(t, id, v, f, ct);
                 ApplyToTheCreatedShareRow(t, id, f); // task 042b: one Dataverse, as the mirror after it reads the row
             }));
         restampEntities
@@ -913,7 +917,7 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         return new RecordCreationService(
             resolver, _appOnly.Object, _readBack.Object, SecureRootFilingGateFixtures.NothingSecure(), restamper, shares,
             new JournalingScopes(new ServiceCollection().AddSingleton(_recordTypes.Object).BuildServiceProvider().GetRequiredService<IServiceScopeFactory>(), _journal),
-            _publisher, _logger, _telemetry, _requests)
+            _publisher, _logger, _telemetry, _requests, _createClock)
         {
             TableRules = t => _tableRules(t),
         };

@@ -156,6 +156,14 @@ public class RateCardImportService
     // import may name up to 5,000 timekeepers or contact emails, so every In read runs in batches of this size.
     internal const int MaxInValues = 500;
 
+    /// <summary>#4482: who published the card (a <c>systemuser</c>) and when (UTC instant). Written only by <see cref="PublishAsync"/>, in the write that
+    /// makes the card Published. Empty on a Draft and on a card published before the columns existed.</summary>
+    internal const string CardPublishedByColumn = "sprk_publishedby";
+    internal const string CardPublishedOnColumn = "sprk_publishedon";
+
+    /// <summary>The clock the publish time reads; a test sets it.</summary>
+    internal TimeProvider Clock { get; init; } = TimeProvider.System;
+
     private readonly IGenericEntityService _entities;
     private readonly StoredFileService _files;
     private readonly IRecordOwnershipResolver _ownership;
@@ -670,10 +678,13 @@ public class RateCardImportService
     /// no rates and no way to give it any. The caller holds Write on the Procedure, the right that puts a version in force. Two Published cards
     /// that disagree are never guessed between (<see cref="Resolution.RateCardResolver"/> answers Ambiguous).</para>
     /// <para><b>The last write is conditional</b> on the card's row version as read here: a card changed in between is refused 409
-    /// <c>ratecard.changed</c> and stays as the other writer left it. Timekeepers already approved stay approved, as after any partial failure.</para>
+    /// <c>ratecard.changed</c> and stays as the other writer left it. Timekeepers already approved stay approved, as after any partial failure. It
+    /// records <paramref name="personId"/> and the time (#4482).</para>
     /// </summary>
-    public virtual async Task<RateCardOutcome<RateCardPublishResult>> PublishAsync(Guid rateCardId, Guid expectedVersionId, CancellationToken ct)
+    public virtual async Task<RateCardOutcome<RateCardPublishResult>> PublishAsync(
+        Guid rateCardId, Guid expectedVersionId, Guid personId, CancellationToken ct)
     {
+        ProcedureService.RequirePerson(personId);
         var cards = await _entities.RetrieveMultipleAsync(new QueryExpression(RateCardEntity)
         {
             ColumnSet = new ColumnSet("statuscode", "sprk_firm", "sprk_procedureversion", "sprk_effectivefrom", "sprk_effectiveto", "versionnumber"),
@@ -826,7 +837,8 @@ public class RateCardImportService
         {
             await _entities.ExecuteTransactionAsync(new OrganizationRequest[]
             {
-                OnRowVersion(RateCardEntity, rateCardId, cardRowVersion, ("statecode", new OptionSetValue(0)), ("statuscode", new OptionSetValue(CardPublished))),
+                OnRowVersion(RateCardEntity, rateCardId, cardRowVersion, ("statecode", new OptionSetValue(0)), ("statuscode", new OptionSetValue(CardPublished)),
+                    (CardPublishedByColumn, ProcedureService.Person(personId)), (CardPublishedOnColumn, Clock.GetUtcNow().UtcDateTime)),
                 OnRowVersion(ProcedureEntity.VersionEntity, expectedVersionId, versionRowVersion,
                     (ProcedureEntity.VersionStatusColumn, new OptionSetValue(versionStatus.Value))),
             }, CancellationToken.None);

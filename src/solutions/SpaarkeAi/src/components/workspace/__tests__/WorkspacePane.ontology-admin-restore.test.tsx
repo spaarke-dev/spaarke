@@ -120,7 +120,7 @@ jest.mock('../../../hooks/useWorkspaceLayouts', () => ({
   useWorkspaceLayouts: () => ({
     layouts: [
       { id: 'layout-default', name: 'Daily Briefing', isSystem: true },
-      { id: 'layout-compose', name: 'Compose', isSystem: true },
+      { id: '55555555-5555-4555-8555-555555555555', name: 'Compose', isSystem: true },
     ],
     activeLayout: { id: 'layout-default', name: 'Daily Briefing', isSystem: true },
     isLoading: false,
@@ -139,6 +139,10 @@ jest.mock('../../../services/pinnedWorkspaces', () => ({
   moveWorkspaceToTop: jest.fn(),
 }));
 
+jest.mock('@spaarke/ui-components/utils/xrmContext', () => ({
+  ...jest.requireActual('@spaarke/ui-components/utils/xrmContext'),
+  getCurrentUserId: () => 'person-1',
+}));
 jest.mock('@spaarke/ui-components', () => {
   // Spread the real module - @spaarke/ai-widgets' widget registry imports safeRegister from here at module-init time.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -161,7 +165,7 @@ import { httpError } from '../../../__tests__/helpers/httpError';
 const COMPOSE_TAB: SavedTab = {
   id: 'wstab-2-workspace',
   widgetType: 'workspace',
-  widgetData: { layoutId: 'layout-compose', layoutName: 'Compose' },
+  widgetData: { layoutId: '55555555-5555-4555-8555-555555555555', layoutName: 'Compose' },
   displayName: 'Compose',
 };
 const ADMIN_TAB: SavedTab = {
@@ -193,7 +197,7 @@ function tabsGetCalls(): number {
 function seedLocalSnapshot(snapshot: SavedSnapshot): void {
   const key = tabAnchorKeyForContext(ANCHOR);
   if (!key) throw new Error('test setup: no anchor key');
-  localStorage.setItem(key, JSON.stringify(snapshot));
+  localStorage.setItem(`${key}__u:person-1`, JSON.stringify(snapshot));
 }
 
 async function pause(ms: number): Promise<void> {

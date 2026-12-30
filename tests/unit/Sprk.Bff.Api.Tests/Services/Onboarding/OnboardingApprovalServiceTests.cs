@@ -153,7 +153,7 @@ public sealed class OnboardingApprovalServiceTests
                 .Returns((QueryExpression query, CancellationToken _) =>
                 {
                     query.Criteria.Conditions.Should().Contain(c => c.AttributeName == "sprk_importbatch" && Equals(c.Values[0], Batch));
-                    query.Criteria.Conditions.Should().Contain(c => c.AttributeName == "sprk_jobtype");
+                    query.Criteria.Conditions.Should().Contain(c => c.AttributeName == "sprk_jobtype" && c.Operator == ConditionOperator.Equal && Equals(c.Values[0], 8), "only a stage run is counted");
                     RunQueries.Add(query);
                     return Task.FromResult(new EntityCollection(Runs.ToList()));
                 });
@@ -199,7 +199,7 @@ public sealed class OnboardingApprovalServiceTests
                 rows = 12,
             }));
             ReportHash = Convert.ToHexStringLower(SHA256.HashData(Report));
-            Staging.Seed(StagingContainer, OnboardingStagedReportReader.PathOf(Batch), Report);
+            Staging.Seed(StagingContainer, OnboardingStagedReportReader.PathOf(Batch, ReportHash), Report);
             if (BatchRow is not null)
             {
                 BatchRow["sprk_reporthash"] = ReportHash;
@@ -1004,7 +1004,7 @@ public sealed class OnboardingApprovalServiceTests
     public async Task AReportThatDiffers_IsChanged_AndNothingIsCopied()
     {
         var world = new World();
-        world.Staging.Overwrite(StagingContainer, OnboardingStagedReportReader.PathOf(Batch), Encoding.UTF8.GetBytes("{\"tampered\":true}"),
+        world.Staging.Overwrite(StagingContainer, OnboardingStagedReportReader.PathOf(Batch, world.ReportHash), Encoding.UTF8.GetBytes("{\"tampered\":true}"),
             DateTimeOffset.UtcNow);
 
         var result = await world.ApproveAsync();
@@ -1017,7 +1017,7 @@ public sealed class OnboardingApprovalServiceTests
     public async Task AMissingReport_IsChanged()
     {
         var world = new World();
-        world.Staging.Remove(StagingContainer, OnboardingStagedReportReader.PathOf(Batch));
+        world.Staging.Remove(StagingContainer, OnboardingStagedReportReader.PathOf(Batch, world.ReportHash));
 
         var result = await world.ApproveAsync();
 
@@ -1049,6 +1049,18 @@ public sealed class OnboardingApprovalServiceTests
         world.NothingWritten();
     }
 
+    [Fact(DisplayName = "034 must-fire: a report that states no trigger policy is CHANGED; nothing is written")]
+    public async Task AReportStatingNoPolicy_IsChanged()
+    {
+        var world = new World();
+        world.SetReport(PolicyHash, "{\"fallbackTeam\":null,\"fallbackTeamPeople\":null}");
+
+        var result = await world.ApproveAsync();
+
+        result.Code.Should().Be(ImportBatchStore.ChangedCode);
+        world.NothingWritten();
+    }
+
     [Fact(DisplayName = "036c: with no staging store configured the approval is unavailable; nothing is written")]
     public async Task NoStaging_IsUnavailable()
     {
@@ -1060,15 +1072,37 @@ public sealed class OnboardingApprovalServiceTests
         world.NothingWritten();
     }
 
-    [Fact(DisplayName = "036c: the BFF reads exactly one staging blob, at the path built from the batch id")]
+    [Fact(DisplayName = "036c: the BFF reads exactly one staging blob, at the path built from the batch id and its report hash")]
     public async Task OnlyTheReportBlob_IsRead()
     {
         var world = new World();
 
         await world.ApproveAsync();
 
-        world.Staging.Calls.Should().OnlyContain(c => c.EndsWith($"{StagingContainer}/{Batch:D}/reports/validation.json", StringComparison.Ordinal));
-        OnboardingStagedReportReader.PathOf(Batch).Should().Be($"{Batch:D}/reports/validation.json");
+        world.Staging.Calls.Should().NotBeEmpty().And.OnlyContain(
+            c => c.EndsWith($"{StagingContainer}/{Batch:D}/reports/validation-{world.ReportHash}.json", StringComparison.Ordinal));
+    }
+
+    [Theory(DisplayName = "034 must-fire: a batch whose own report hash is no hash is CHANGED, whatever the request states; storage is not asked")]
+    [InlineData("upper case")]
+    [InlineData("short")]
+    [InlineData("a path")]
+    public async Task ABatchWhoseReportHashIsNoHash_IsChanged_WithoutAReadOfStorage(string what)
+    {
+        var world = new World();
+        var hash = what switch
+        {
+            "upper case" => world.ReportHash.ToUpperInvariant(),
+            "short" => world.ReportHash[..63],
+            _ => $"{world.ReportHash}/../x",
+        };
+        world.BatchRow["sprk_reporthash"] = hash;
+
+        var result = await world.ApproveAsync(input: world.Input(reportHash: hash));
+
+        result.Code.Should().Be(ImportBatchStore.ChangedCode);
+        world.Staging.Calls.Should().BeEmpty();
+        world.NothingWritten();
     }
 
     // ── Review pass 1, F1: one approval attempt within one validation cycle ─────────────────────────────────────────────

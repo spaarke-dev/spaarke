@@ -50,7 +50,7 @@ describe("MAX_WORKSPACE_TABS", () => {
 describe("WorkspaceTabManager — addTab (normal, under limit)", () => {
   it("adds the first tab and makes it active", () => {
     const mgr = makeManager();
-    const id = mgr.addTab("document-summary", { foo: 1 });
+    const id = mgr.addTab("document-summary", { foo: 1 })!;
 
     const { tabs, activeTabId } = mgr.getSnapshot();
     expect(tabs).toHaveLength(1);
@@ -67,7 +67,7 @@ describe("WorkspaceTabManager — addTab (normal, under limit)", () => {
     const ids: string[] = [];
 
     for (let i = 1; i <= MAX_WORKSPACE_TABS; i++) {
-      ids.push(mgr.addTab(`widget-${i}`, { index: i }));
+      ids.push(mgr.addTab(`widget-${i}`, { index: i })!);
     }
 
     const { tabs } = mgr.getSnapshot();
@@ -99,8 +99,8 @@ describe("WorkspaceTabManager — addTab (normal, under limit)", () => {
   it("makes the newly added tab active each time", () => {
     const mgr = makeManager();
     mgr.addTab("widget-1", null);
-    const id2 = mgr.addTab("widget-2", null);
-    const id3 = mgr.addTab("widget-3", null);
+    const id2 = mgr.addTab("widget-2", null)!;
+    const id3 = mgr.addTab("widget-3", null)!;
 
     expect(mgr.getSnapshot().activeTabId).toBe(id3);
     // Verify id2 was also set active when it was added (by re-checking via close).
@@ -117,7 +117,7 @@ describe("WorkspaceTabManager — addTab (normal, under limit)", () => {
 describe("WorkspaceTabManager — addTab overflow (FIFO at the cap)", () => {
   it("evicts the oldest non-Home tab when a (MAX_WORKSPACE_TABS + 1)th tab is added", () => {
     const mgr = makeManager();
-    const oldestId = mgr.addTab("widget-1", null);
+    const oldestId = mgr.addTab("widget-1", null)!;
     // Fill to capacity.
     for (let i = 2; i <= MAX_WORKSPACE_TABS; i++) {
       mgr.addTab(`widget-${i}`, null);
@@ -130,6 +130,31 @@ describe("WorkspaceTabManager — addTab overflow (FIFO at the cap)", () => {
     expect(tabs.some((t) => t.id === oldestId)).toBe(false);
   });
 
+  it("evicts the oldest tab without unsaved work, and reports it before the snapshot without it", () => {
+    const calls: string[] = [];
+    const mgr = new WorkspaceTabManager({
+      holdsUnsavedWork: (tab) => tab.widgetData === "typed",
+      onTabEvicted: (tab) => calls.push(tab.widgetType),
+      onPersistChange: ({ tabs }) => calls.push(`${tabs.length} tabs`),
+    });
+    mgr.addTab("unsaved", "typed");
+    for (let i = 2; i <= MAX_WORKSPACE_TABS; i++) mgr.addTab(`widget-${i}`, null);
+    calls.length = 0;
+    mgr.addTab("widget-9", null);
+    mgr.prependTab("widget-10", null);
+    expect(calls).toEqual(["widget-2", "8 tabs", "widget-3", "8 tabs"]);
+    expect(mgr.getSnapshot().tabs[1].widgetType).toBe("unsaved");
+  });
+
+  it("adds no tab when every tab holds unsaved work", () => {
+    const mgr = new WorkspaceTabManager({ holdsUnsavedWork: () => true });
+    for (let i = 1; i <= MAX_WORKSPACE_TABS; i++) mgr.addTab(`widget-${i}`, null);
+    const before = mgr.getSnapshot();
+    expect(mgr.addTab("widget-9", null)).toBeNull();
+    expect(mgr.prependTab("widget-9", null)).toBeNull();
+    expect(mgr.getSnapshot()).toEqual(before);
+  });
+
   it("FR-13 boundary: the 9th non-Home widget evicts the oldest non-Home tab", () => {
     // Direct boundary test for FR-13 acceptance using literal 9 to assert the
     // documented threshold — not the constant — so a future change to the
@@ -138,12 +163,12 @@ describe("WorkspaceTabManager — addTab overflow (FIFO at the cap)", () => {
     const widgetIds: string[] = [];
 
     for (let i = 1; i <= 8; i++) {
-      widgetIds.push(mgr.addTab(`widget-${i}`, null));
+      widgetIds.push(mgr.addTab(`widget-${i}`, null)!);
     }
     expect(mgr.getSnapshot().tabs).toHaveLength(8);
 
     // 9th non-Home add — must evict widget-1 (oldest) and keep widgets 2..8 + new one.
-    const ninthId = mgr.addTab("widget-9", null);
+    const ninthId = mgr.addTab("widget-9", null)!;
 
     const { tabs } = mgr.getSnapshot();
     expect(tabs).toHaveLength(8);
@@ -168,7 +193,7 @@ describe("WorkspaceTabManager — addTab overflow (FIFO at the cap)", () => {
     for (let i = 1; i <= MAX_WORKSPACE_TABS; i++) {
       mgr.addTab(`widget-${i}`, null);
     }
-    const newestId = mgr.addTab("widget-overflow", null);
+    const newestId = mgr.addTab("widget-overflow", null)!;
 
     expect(mgr.getSnapshot().activeTabId).toBe(newestId);
   });
@@ -188,9 +213,9 @@ describe("WorkspaceTabManager — addTab overflow (FIFO at the cap)", () => {
     mgr.addTab("widget-evicted", null);
     const survivorIds: string[] = [];
     for (let i = 2; i <= MAX_WORKSPACE_TABS; i++) {
-      survivorIds.push(mgr.addTab(`widget-${i}`, null));
+      survivorIds.push(mgr.addTab(`widget-${i}`, null)!);
     }
-    const newestId = mgr.addTab("widget-newest", null);
+    const newestId = mgr.addTab("widget-newest", null)!;
 
     const { tabs } = mgr.getSnapshot();
     expect(tabs.map((t) => t.id)).toEqual([...survivorIds, newestId]);
@@ -241,13 +266,13 @@ describe("WorkspaceTabManager — Home tab exemption (FR-13)", () => {
   it("FR-13 boundary: 9th non-Home widget evicts the oldest non-Home — Home is preserved", () => {
     const mgr = makeManager();
     const homeId = mgr.ensureHomeTab();
-    const oldestWidgetId = mgr.addTab("widget-1", null);
+    const oldestWidgetId = mgr.addTab("widget-1", null)!;
     for (let i = 2; i <= 8; i++) {
       mgr.addTab(`widget-${i}`, null);
     }
 
     // 9th non-Home add — must evict widget-1 (oldest non-Home), NOT Home.
-    const ninthId = mgr.addTab("widget-9", null);
+    const ninthId = mgr.addTab("widget-9", null)!;
 
     const { tabs } = mgr.getSnapshot();
     expect(tabs).toHaveLength(9); // 8 widgets + Home
@@ -331,7 +356,7 @@ describe("WorkspaceTabManager — Home tab exemption (FR-13)", () => {
 
   it("clearAllTabs preserves a Compose tab when preserveWidgetTypes includes 'compose' (UC-4)", () => {
     const mgr = makeManager();
-    const composeId = mgr.addTab("compose", { compose: { draft: { ledgerRef: "b1@t1" } } });
+    const composeId = mgr.addTab("compose", { compose: { draft: { ledgerRef: "b1@t1" } } })!;
     mgr.addTab("workspace", { layoutId: "daily-briefing" });
     mgr.addTab("document-viewer", null);
 
@@ -367,7 +392,7 @@ describe("WorkspaceTabManager — Home tab exemption (FR-13)", () => {
   it("clearAllTabs preserves Home AND a compose tab together", () => {
     const mgr = makeManager();
     const homeId = mgr.ensureHomeTab();
-    const composeId = mgr.addTab("compose", { compose: {} });
+    const composeId = mgr.addTab("compose", { compose: {} })!;
     mgr.addTab("workspace", null);
 
     const removed = mgr.clearAllTabs({ preserveWidgetTypes: ["compose"] });
@@ -385,9 +410,9 @@ describe("WorkspaceTabManager — Home tab exemption (FR-13)", () => {
 describe("WorkspaceTabManager — closeTab", () => {
   it("removes the correct tab by id", () => {
     const mgr = makeManager();
-    const id1 = mgr.addTab("widget-1", null);
-    const id2 = mgr.addTab("widget-2", null);
-    const id3 = mgr.addTab("widget-3", null);
+    const id1 = mgr.addTab("widget-1", null)!;
+    const id2 = mgr.addTab("widget-2", null)!;
+    const id3 = mgr.addTab("widget-3", null)!;
 
     mgr.closeTab(id2);
 
@@ -400,9 +425,9 @@ describe("WorkspaceTabManager — closeTab", () => {
 
   it("selects the right neighbour when the active tab is closed", () => {
     const mgr = makeManager();
-    const id1 = mgr.addTab("widget-1", null);
-    const id2 = mgr.addTab("widget-2", null);
-    const id3 = mgr.addTab("widget-3", null);
+    const id1 = mgr.addTab("widget-1", null)!;
+    const id2 = mgr.addTab("widget-2", null)!;
+    const id3 = mgr.addTab("widget-3", null)!;
 
     // id3 is active. Close it → id3 has no right neighbour → selects previous (id2).
     void id1; // suppress unused warning
@@ -413,9 +438,9 @@ describe("WorkspaceTabManager — closeTab", () => {
 
   it("selects the right neighbour when a non-last active tab is closed", () => {
     const mgr = makeManager();
-    const id1 = mgr.addTab("widget-1", null);
-    const id2 = mgr.addTab("widget-2", null);
-    const id3 = mgr.addTab("widget-3", null);
+    const id1 = mgr.addTab("widget-1", null)!;
+    const id2 = mgr.addTab("widget-2", null)!;
+    const id3 = mgr.addTab("widget-3", null)!;
 
     // Activate the middle tab.
     mgr.setActiveTab(id2);
@@ -427,7 +452,7 @@ describe("WorkspaceTabManager — closeTab", () => {
 
   it("sets activeTabId to null when the last tab is closed", () => {
     const mgr = makeManager();
-    const id1 = mgr.addTab("widget-1", null);
+    const id1 = mgr.addTab("widget-1", null)!;
 
     mgr.closeTab(id1);
 
@@ -438,9 +463,9 @@ describe("WorkspaceTabManager — closeTab", () => {
 
   it("does not change active tab when a non-active tab is closed", () => {
     const mgr = makeManager();
-    const id1 = mgr.addTab("widget-1", null);
-    const id2 = mgr.addTab("widget-2", null);
-    const id3 = mgr.addTab("widget-3", null);
+    const id1 = mgr.addTab("widget-1", null)!;
+    const id2 = mgr.addTab("widget-2", null)!;
+    const id3 = mgr.addTab("widget-3", null)!;
 
     // id3 is active. Close id1 (not active).
     mgr.closeTab(id1);
@@ -451,7 +476,7 @@ describe("WorkspaceTabManager — closeTab", () => {
 
   it("is a no-op for an unknown tab id", () => {
     const mgr = makeManager();
-    const id1 = mgr.addTab("widget-1", null);
+    const id1 = mgr.addTab("widget-1", null)!;
 
     mgr.closeTab("non-existent-tab-id");
 
@@ -468,8 +493,8 @@ describe("WorkspaceTabManager — closeTab", () => {
 describe("WorkspaceTabManager — updateTab", () => {
   it("updates widgetData without changing the tab's id or order", () => {
     const mgr = makeManager();
-    const id1 = mgr.addTab("widget-1", { v: 1 });
-    const id2 = mgr.addTab("widget-2", { v: 2 });
+    const id1 = mgr.addTab("widget-1", { v: 1 })!;
+    const id2 = mgr.addTab("widget-2", { v: 2 })!;
 
     mgr.updateTab(id1, { v: 99 });
 
@@ -481,7 +506,7 @@ describe("WorkspaceTabManager — updateTab", () => {
 
   it("is a no-op for an unknown tab id", () => {
     const mgr = makeManager();
-    const id1 = mgr.addTab("widget-1", { v: 1 });
+    const id1 = mgr.addTab("widget-1", { v: 1 })!;
 
     mgr.updateTab("ghost-tab", { v: 99 });
 
@@ -496,7 +521,7 @@ describe("WorkspaceTabManager — updateTab", () => {
   it("onPersistChange_calledAfterUpdateTab_carriesUpdatedWidgetData", () => {
     const onPersistChange = jest.fn();
     const mgr = new WorkspaceTabManager({ onPersistChange });
-    const id1 = mgr.addTab("widget-1", { v: 1 });
+    const id1 = mgr.addTab("widget-1", { v: 1 })!;
     onPersistChange.mockClear(); // clear the addTab call
 
     mgr.updateTab(id1, { v: 99 });
@@ -525,7 +550,7 @@ describe("WorkspaceTabManager — updateTab", () => {
 describe("WorkspaceTabManager — resolveTabComponent", () => {
   it("clears isLoading and sets the Component reference", () => {
     const mgr = makeManager();
-    const id1 = mgr.addTab("widget-1", null);
+    const id1 = mgr.addTab("widget-1", null)!;
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const FakeComponent = (): null => null as any;
@@ -538,7 +563,7 @@ describe("WorkspaceTabManager — resolveTabComponent", () => {
 
   it("updates the displayName when provided", () => {
     const mgr = makeManager();
-    const id1 = mgr.addTab("widget-1", null, "widget-1");
+    const id1 = mgr.addTab("widget-1", null, "widget-1")!;
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const FakeComponent = (): null => null as any;
@@ -555,8 +580,8 @@ describe("WorkspaceTabManager — resolveTabComponent", () => {
 describe("WorkspaceTabManager — setActiveTab / getActiveTab", () => {
   it("sets the active tab to the given id", () => {
     const mgr = makeManager();
-    const id1 = mgr.addTab("widget-1", null);
-    const id2 = mgr.addTab("widget-2", null);
+    const id1 = mgr.addTab("widget-1", null)!;
+    const id2 = mgr.addTab("widget-2", null)!;
 
     mgr.setActiveTab(id1);
 
@@ -566,7 +591,7 @@ describe("WorkspaceTabManager — setActiveTab / getActiveTab", () => {
 
   it("is a no-op for an unknown id", () => {
     const mgr = makeManager();
-    const id1 = mgr.addTab("widget-1", null);
+    const id1 = mgr.addTab("widget-1", null)!;
     mgr.addTab("widget-2", null);
 
     mgr.setActiveTab(id1);        // set to id1
@@ -578,7 +603,7 @@ describe("WorkspaceTabManager — setActiveTab / getActiveTab", () => {
   it("getActiveTab returns the active tab record", () => {
     const mgr = makeManager();
     mgr.addTab("widget-1", null);
-    const id2 = mgr.addTab("widget-2", { payload: true });
+    const id2 = mgr.addTab("widget-2", { payload: true })!;
 
     const active = mgr.getActiveTab();
     expect(active?.id).toBe(id2);
@@ -638,9 +663,9 @@ describe("WorkspaceTabManager — serializeForPersistence (NFR-09)", () => {
     const mgr = makeManager();
     mgr.ensureHomeTab(); // Home should still be excluded from the serialized tabs.
 
-    const id1 = mgr.addTab("widget-1", { v: 1 }, "Widget One");
-    const id2 = mgr.addTab("widget-2", { v: 2 }, "Widget Two");
-    const id3 = mgr.addTab("widget-3", { v: 3 }, "Widget Three");
+    const id1 = mgr.addTab("widget-1", { v: 1 }, "Widget One")!;
+    const id2 = mgr.addTab("widget-2", { v: 2 }, "Widget Two")!;
+    const id3 = mgr.addTab("widget-3", { v: 3 }, "Widget Three")!;
 
     // Make the middle tab active to verify activeTabId carries through.
     mgr.setActiveTab(id2);
@@ -754,16 +779,37 @@ describe("WorkspaceTabManager — restoreFromPersistence (NFR-09)", () => {
     };
 
     await mgr.restoreFromPersistence(snap, makeResolveAll());
-    const newId = mgr.addTab("workspace", { layoutId: "layout-default" }, "Daily Briefing");
+    const newId = mgr.addTab("workspace", { layoutId: "layout-default" }, "Daily Briefing")!;
 
     expect(newId).not.toBe("wstab-2-workspace");
     const ids = mgr.getSnapshot().tabs.map((t) => t.id);
     expect(new Set(ids).size).toBe(ids.length); // all ids unique
   });
 
+  it.each([
+    ["a tab that is not restored", "gone"],
+    ["no tab", null],
+  ])("selects the restored tab with unsaved work when the snapshot names %s", async (_name, activeTabId) => {
+    const mgr = new WorkspaceTabManager({ holdsUnsavedWork: (tab) => tab.id === "t1" });
+    const tab = (id: string) => ({ id, widgetType: "widget-a", widgetData: null, displayName: id });
+
+    await mgr.restoreFromPersistence({ tabs: [tab("t1"), tab("t2")], activeTabId }, makeResolveAll());
+
+    expect(mgr.getSnapshot().activeTabId).toBe("t1");
+  });
+
+  it("restoreFromPersistence_selectsTheLastRestoredTab_whenTheNamedOneIsMissing_andNoneHasUnsavedWork", async () => {
+    const mgr = makeManager();
+    const tab = (id: string) => ({ id, widgetType: "widget-a", widgetData: null, displayName: id });
+
+    await mgr.restoreFromPersistence({ tabs: [tab("t1"), tab("t2")], activeTabId: "gone" }, makeResolveAll());
+
+    expect(mgr.getSnapshot().activeTabId).toBe("t2");
+  });
+
   it("restoreFromPersistence_managerWithExistingNonHomeTabs_noOps", async () => {
     const mgr = makeManager();
-    const existingId = mgr.addTab("existing-widget", { v: 1 }, "Existing");
+    const existingId = mgr.addTab("existing-widget", { v: 1 }, "Existing")!;
 
     const snap: WorkspaceTabPersistenceSnapshot = {
       tabs: [
@@ -820,21 +866,6 @@ describe("WorkspaceTabManager — restoreFromPersistence (NFR-09)", () => {
     await mgr.restoreFromPersistence(snap, makeResolveAll());
 
     expect(mgr.getSnapshot().activeTabId).toBe("t2");
-  });
-
-  it("restoreFromPersistence_ignoresActiveTabId_ifNotInRestoredSet", async () => {
-    const mgr = makeManager();
-    const snap: WorkspaceTabPersistenceSnapshot = {
-      tabs: [
-        { id: "t1", widgetType: "widget-a", widgetData: null, displayName: "A" },
-      ],
-      activeTabId: "non-existent-id",
-    };
-
-    await mgr.restoreFromPersistence(snap, makeResolveAll());
-
-    // activeTabId in snapshot does not match a restored tab → no change.
-    expect(mgr.getSnapshot().activeTabId).toBeNull();
   });
 
   it("restoreFromPersistence_invalidWidgetType_gracefullySkips", async () => {
@@ -906,7 +937,7 @@ describe("WorkspaceTabManager — onPersistChange callback (NFR-09)", () => {
     const onPersistChange = jest.fn();
     const mgr = new WorkspaceTabManager({ onPersistChange });
 
-    const id1 = mgr.addTab("widget-a", null, "A");
+    const id1 = mgr.addTab("widget-a", null, "A")!;
     onPersistChange.mockClear(); // clear the addTab call
 
     mgr.closeTab(id1);
@@ -920,7 +951,7 @@ describe("WorkspaceTabManager — onPersistChange callback (NFR-09)", () => {
     const onPersistChange = jest.fn();
     const mgr = new WorkspaceTabManager({ onPersistChange });
 
-    const id1 = mgr.addTab("widget-a", null, "A");
+    const id1 = mgr.addTab("widget-a", null, "A")!;
     mgr.addTab("widget-b", null, "B"); // id2 becomes active
     onPersistChange.mockClear();
 
@@ -936,7 +967,7 @@ describe("WorkspaceTabManager — onPersistChange callback (NFR-09)", () => {
     const onPersistChange = jest.fn();
     const mgr = new WorkspaceTabManager({ onPersistChange });
 
-    const id1 = mgr.addTab("widget-a", null, "A");
+    const id1 = mgr.addTab("widget-a", null, "A")!;
     mgr.addTab("widget-b", null, "B"); // id2 becomes active
     onPersistChange.mockClear();
 
@@ -979,7 +1010,7 @@ describe("WorkspaceTabManager — onPersistChange callback (NFR-09)", () => {
     // The callback is optional — manager must not throw when it's absent.
     const mgr = new WorkspaceTabManager(); // no options
     expect(() => {
-      const id = mgr.addTab("widget-a", null, "A");
+      const id = mgr.addTab("widget-a", null, "A")!;
       mgr.setActiveTab(id);
       mgr.closeTab(id);
       mgr.clearAllTabs();
@@ -994,7 +1025,7 @@ describe("WorkspaceTabManager — onPersistChange callback (NFR-09)", () => {
 describe("WorkspaceTabManager — prependTab (R5 task 038)", () => {
   it("inserts the tab at index 0 when there are no other tabs", () => {
     const mgr = makeManager();
-    const id = mgr.prependTab("structured-output-stream", { foo: 1 }, "Summary");
+    const id = mgr.prependTab("structured-output-stream", { foo: 1 }, "Summary")!;
 
     const { tabs } = mgr.getSnapshot();
     expect(tabs).toHaveLength(1);
@@ -1007,12 +1038,12 @@ describe("WorkspaceTabManager — prependTab (R5 task 038)", () => {
 
   it("inserts the tab BEFORE other widget tabs (leftmost position)", () => {
     const mgr = makeManager();
-    const layoutId = mgr.addTab("workspace", { layoutId: "abc" }, "Layout A");
+    const layoutId = mgr.addTab("workspace", { layoutId: "abc" }, "Layout A")!;
     const summaryId = mgr.prependTab(
       "structured-output-stream",
       { mode: "streaming" },
       "Summary",
-    );
+    )!;
 
     const { tabs } = mgr.getSnapshot();
     expect(tabs).toHaveLength(2);
@@ -1029,7 +1060,7 @@ describe("WorkspaceTabManager — prependTab (R5 task 038)", () => {
       "structured-output-stream",
       null,
       "Summary",
-    );
+    )!;
 
     const { tabs } = mgr.getSnapshot();
     expect(tabs).toHaveLength(2);
@@ -1040,11 +1071,11 @@ describe("WorkspaceTabManager — prependTab (R5 task 038)", () => {
 
   it("does NOT auto-activate the prepended tab (unlike addTab)", () => {
     const mgr = makeManager();
-    const layoutId = mgr.addTab("workspace", null, "Layout");
+    const layoutId = mgr.addTab("workspace", null, "Layout")!;
     // addTab made layoutId active.
     expect(mgr.getSnapshot().activeTabId).toBe(layoutId);
 
-    const summaryId = mgr.prependTab("structured-output-stream", null, "Summary");
+    const summaryId = mgr.prependTab("structured-output-stream", null, "Summary")!;
     expect(summaryId).toBeDefined();
     // Active tab must NOT change just because we prepended.
     expect(mgr.getSnapshot().activeTabId).toBe(layoutId);
@@ -1054,10 +1085,10 @@ describe("WorkspaceTabManager — prependTab (R5 task 038)", () => {
     const mgr = makeManager();
     const widgetIds: string[] = [];
     for (let i = 1; i <= MAX_WORKSPACE_TABS; i++) {
-      widgetIds.push(mgr.addTab(`widget-${i}`, null));
+      widgetIds.push(mgr.addTab(`widget-${i}`, null)!);
     }
     // The cap is hit; prepending should evict widget-1 (the oldest non-Home).
-    const summaryId = mgr.prependTab("structured-output-stream", null, "Summary");
+    const summaryId = mgr.prependTab("structured-output-stream", null, "Summary")!;
 
     const { tabs } = mgr.getSnapshot();
     expect(tabs).toHaveLength(MAX_WORKSPACE_TABS);
@@ -1083,3 +1114,143 @@ describe("WorkspaceTabManager — prependTab (R5 task 038)", () => {
   });
 });
 
+// ---------------------------------------------------------------------------
+// Returned tabs beside open ones, and tabs returned without content
+// ---------------------------------------------------------------------------
+
+describe("restoreFromPersistence with addToOpenTabs", () => {
+  const FakeComponent = (): null => null;
+  const makeResolveAll = () => async () => FakeComponent;
+  const returned = (id: string, extra: object = {}) => ({
+    id,
+    widgetType: "worklist",
+    widgetData: {},
+    displayName: "Worklist",
+    ...extra,
+  });
+
+  it("adds the returned tabs beside the open one, which stays active, with a new id where the id is in use", async () => {
+    const mgr = makeManager();
+    const openId = mgr.addTab("compose", null, "Compose")!;
+
+    await mgr.restoreFromPersistence(
+      { tabs: [returned(openId), returned("wstab-9-worklist")], activeTabId: "wstab-9-worklist" },
+      makeResolveAll(),
+      { addToOpenTabs: true },
+    );
+
+    const { tabs, activeTabId } = mgr.getSnapshot();
+    expect(tabs).toHaveLength(3);
+    expect(new Set(tabs.map((t) => t.id)).size).toBe(3);
+    expect(tabs[0]).toMatchObject({ id: openId, widgetType: "compose" });
+    expect(tabs[2].id).toBe("wstab-9-worklist");
+    expect(activeTabId).toBe(openId);
+  });
+
+  it("leaves out a tab that shows the same as an open one, and every tab once it is cancelled", async () => {
+    const mgr = makeManager();
+    mgr.addTab("compose", null, "Compose");
+    const snapshot = { tabs: [returned("a"), returned("b")], activeTabId: null };
+
+    await mgr.restoreFromPersistence(snapshot, makeResolveAll(), { addToOpenTabs: true, isCancelled: () => true });
+    expect(mgr.getSnapshot().tabs).toHaveLength(1);
+
+    await mgr.restoreFromPersistence(snapshot, makeResolveAll(), {
+      addToOpenTabs: true,
+      isSameTab: (_open, tab) => tab.id === "a",
+    });
+    expect(mgr.getSnapshot().tabs.map((t) => t.id)).toContain("b");
+    expect(mgr.getSnapshot().tabs).toHaveLength(2);
+  });
+
+  it("leaves out a type without a registered widget and restores the others", async () => {
+    const mgr = makeManager();
+    await mgr.restoreFromPersistence(
+      { tabs: [returned("d", { widgetType: "docketing" }), returned("w")], activeTabId: "d" },
+      async (type) => {
+        if (type === "docketing") throw new Error("no widget");
+        return FakeComponent;
+      },
+      { addToOpenTabs: true },
+    );
+    expect(mgr.getSnapshot().tabs.map((t) => t.id)).toEqual(["w"]);
+  });
+
+  it("shows a tab with a state, leaves it out of a save, and takes its content when the server returns it", async () => {
+    const onPersistChange = jest.fn();
+    const mgr = new WorkspaceTabManager({ onPersistChange });
+    await mgr.restoreFromPersistence(
+      { tabs: [returned("w", { widgetData: null, state: "try-again" })], activeTabId: "w" },
+      makeResolveAll(),
+    );
+    expect(mgr.getSnapshot().tabs[0].state).toBe("try-again");
+    expect(mgr.serializeForPersistence().tabs).toEqual([]);
+
+    mgr.replaceStateTab(returned("w", { widgetData: { kind: "Table" } }), FakeComponent);
+    expect(mgr.getSnapshot().tabs[0]).toMatchObject({ state: undefined, widgetData: { kind: "Table" } });
+    expect(mgr.serializeForPersistence().tabs).toHaveLength(1);
+
+    // A late answer does not replace what is open.
+    mgr.replaceStateTab(returned("w", { widgetData: null, state: "unavailable" }), FakeComponent);
+    expect(mgr.getSnapshot().tabs[0].state).toBeUndefined();
+    expect(onPersistChange).not.toHaveBeenCalled();
+  });
+
+  it('keeps "Try again" on a tab whose content came without a component to show it', async () => {
+    const mgr = makeManager();
+    await mgr.restoreFromPersistence(
+      { tabs: [returned("w", { widgetData: null, state: "unavailable" })], activeTabId: "w" },
+      async () => {
+        throw new Error("not loaded");
+      },
+    );
+    mgr.replaceStateTab(returned("w", { widgetData: { kind: "Table" } }), null);
+    expect(mgr.getSnapshot().tabs[0]).toMatchObject({ state: "try-again", widgetData: null, Component: null });
+
+    mgr.replaceStateTab(returned("w", { widgetData: { kind: "Table" } }), FakeComponent);
+    expect(mgr.getSnapshot().tabs[0]).toMatchObject({ state: undefined, widgetData: { kind: "Table" } });
+  });
+
+  it.each([
+    ["lower than the clock", 5_000],
+    ["higher than the clock", 9e15],
+  ])("two windows that restore the same tab, with a number %s, give other ids to their next tabs", async (_name, n) => {
+    const random = jest.spyOn(Math, "random").mockReturnValueOnce(0.1).mockReturnValueOnce(0.2);
+    try {
+      const ids: string[] = [];
+      for (const firstSequence of [1_000, 2_000]) {
+        const mgr = new WorkspaceTabManager({ firstSequence });
+        await mgr.restoreFromPersistence({ tabs: [returned(`wstab-${n}-worklist`)], activeTabId: null }, makeResolveAll());
+        ids.push(mgr.addTab("worklist", {}, "Worklist")!);
+      }
+      expect(new Set([...ids, `wstab-${n}-worklist`]).size).toBe(3);
+    } finally {
+      random.mockRestore();
+    }
+  });
+
+  it("restores a tab once that was returned twice, and selects it, but leaves out none with unsaved work or other data", async () => {
+    const mgr = new WorkspaceTabManager({ holdsUnsavedWork: (tab) => tab.id === "c" });
+    await mgr.restoreFromPersistence(
+      {
+        tabs: [
+          returned("a"),
+          returned("b"),
+          returned("c"),
+          returned("d", { widgetType: "docketing" }),
+          returned("e", { widgetData: { kind: "Table" } }),
+        ],
+        activeTabId: "b",
+      },
+      makeResolveAll(),
+      { isSameTab: (open, tab) => open.widgetType === tab.widgetType },
+    );
+    expect(mgr.getSnapshot().tabs.map((t) => t.id)).toEqual(["a", "c", "d", "e"]);
+    expect(mgr.getSnapshot().activeTabId).toBe("a");
+  });
+
+  it("numbers its tabs from firstSequence, so two windows do not use the same ids", () => {
+    const mgr = new WorkspaceTabManager({ firstSequence: 1_000 });
+    expect(mgr.addTab("compose", null, "Compose")).toBe("wstab-1001-compose");
+  });
+});

@@ -13,6 +13,8 @@
   "modelTier": "Fast",
   "$comment-modelTier": "Maps to sprk_analysisaction.sprk_modeltier = 100000000 (AiModelTier.Fast). Evidence: the probe measured a gpt-4.1-mini-class deployment (the catalog name gpt-4o-mini maps to it on DEV) at 98.3% extraction and 144/144 classification, USD 0.69 per 1,000 items; the Reasoning tier would add cost without measured gain and may not return logprobs. 509 owns any change of tier and the re-calibration that follows.",
   "temperature": 0,
+  "allowsKnowledge": false,
+  "$comment-allowsKnowledge": "Maps to sprk_analysisaction.sprk_allowsknowledge. Keep it off: with reference knowledge the request holds text searched for on the day, so no threshold can hold for it (issue #4774). Read by the interpreter eval; Ensure-ActionRow.ps1 creates the row with it off.",
   "$comment-temperature": "The probe ran at temperature 0 (seed 13); calibration (task 509) must run at the same setting.",
   "$schema": "https://spaarke.com/schemas/prompt/v1",
   "$version": 1,

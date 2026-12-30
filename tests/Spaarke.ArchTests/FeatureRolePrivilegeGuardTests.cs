@@ -45,8 +45,11 @@ namespace Spaarke.ArchTests;
 /// task 046's gaps; <c>scripts/Set-FeatureRolePrivileges.ps1</c> applies it to an environment. The role files hold each change at
 /// its declared depth, and putting any one back to its earlier level fails this guard.</para>
 /// <para><b>Pinned whole sets (ebilling-r1 DEF-059).</b> <see cref="ExactPrivilegeSets"/> lists roles whose entire privilege set is
-/// fixed: Spaarke Decision Record Reader holds Read on <c>sprk_decisionrecord</c> at Global and nothing else. An added privilege, a
-/// depth change or a table change fails.</para>
+/// fixed: Spaarke Decision Record Reader holds Read on <c>sprk_decisionrecord</c> at Global and nothing else, and Spaarke System Alert
+/// Administrator holds the rights to work with <c>sprk_systemalert</c> and nothing else. An added privilege, a depth change or a table
+/// change fails.</para>
+/// <para><b>The System alerts table (admin-monitoring-list-r1 task 002, FR-18).</b> <see cref="SystemAlertRights"/> names the two roles
+/// that hold a right on <c>sprk_systemalert</c>, each with its whole set on that table. Any other role file that names the table fails.</para>
 /// <para><b>Basic User is read-only on Spaarke tables (task 046c; owner, 2026-11-06).</b> Spaarke Basic User holds Read and nothing else on
 /// every <c>sprk_*</c> table; its other privileges are the platform privileges listed by name in
 /// <see cref="BasicUserPlatformPrivileges"/>. <see cref="BasicUserIsReadOnlyOnSpaarkeTables"/> checks the role file against that rule.
@@ -71,6 +74,7 @@ public class FeatureRolePrivilegeGuardTests
     private const string OntologyAdmin = "Spaarke Ontology Administrator";
     private const string AiAdmin = "Spaarke AI Analysis Admin";
     private const string DecisionRecordReader = "Spaarke Decision Record Reader";
+    private const string SystemAlertAdmin = "Spaarke System Alert Administrator";
 
     private const string Bff = "src/server/api/Sprk.Bff.Api/";
     private const string ChildCreate = Bff + "Api/ChildRecordEndpoints.cs:70-85,279-286; " + Bff + "Services/Dataverse/CallerWriteAuthorization.cs:63-90";
@@ -622,6 +626,10 @@ public class FeatureRolePrivilegeGuardTests
         new(DecisionRecordReader, RoleKind.AddOn, [], [],
             NoBffFeature + "the BFF reads Decision Records app-only as its own application identity (counted spend, firm findings), "
             + "not as a caller; this role gives that identity the one read, and ExactPrivilegeSets pins it."),
+        // admin-monitoring-list-r1 task 002 (FR-18): an add-on for administrators. Its whole privilege set is pinned by ExactPrivilegeSets.
+        new(SystemAlertAdmin, RoleKind.AddOn, [], [],
+            NoBffFeature + "the holder reads and edits System Alert rows in the model-driven form, so Dataverse asks each right itself "
+            + "(projects/admin-monitoring-list-r1/design.md section 5); the BFF writes the rows as the application."),
         // spaarke-ip-module-r1 task 046: the two IP roles join SpaarkeMaster. Both are held with Spaarke Core User; their privileges are
         // the IP tables' record rights (task 014), which scripts/Set-IpPartySchema.ps1 -Verify checks on the live roles.
         new("Spaarke IP User", RoleKind.AddOn, [], [],
@@ -630,7 +638,7 @@ public class FeatureRolePrivilegeGuardTests
         new("Spaarke IP Administrator", RoleKind.AddOn, [], [],
             NoBffFeature + "the IP administration routes admit a caller by holding this role itself "
             + "(src/server/api/Sprk.Bff.Api/Api/Filters/IpAdministratorAuthorizationFilter.cs), not by a privilege asked of the caller; "
-            + "its rights are the IP User set plus Write at Global on sprk_ipfilingtype_ref."),
+            + "its rights are the IP User set."),
     ];
 
     private const string ReportingByRole =
@@ -2104,11 +2112,21 @@ public class FeatureRolePrivilegeGuardTests
 
     /// <summary>Roles whose WHOLE privilege set is pinned: the role file holds exactly these entries (privilege and depth), no other
     /// entry, and no entry twice. Spaarke Decision Record Reader gives the BFF application identity organization-wide Decision Record
-    /// read and nothing else; Create stays with the server writer (Spaarke Ontology Service), so write provenance is unchanged.</summary>
+    /// read and nothing else; Create stays with the server writer (Spaarke Ontology Service), so write provenance is unchanged.
+    /// Spaarke System Alert Administrator reads and updates <c>sprk_systemalert</c> and sets its lookup to a user, and nothing else.</summary>
     internal static readonly IReadOnlyDictionary<string, (string Privilege, string Depth)[]> ExactPrivilegeSets =
         new Dictionary<string, (string Privilege, string Depth)[]>(StringComparer.Ordinal)
         {
             [DecisionRecordReader] = [("prvReadsprk_DecisionRecord", "Global")],
+            [SystemAlertAdmin] =
+            [
+                ("prvReadsprk_systemalert", "Global"),
+                ("prvWritesprk_systemalert", "Global"),
+                // The lookup "Handled by" to a user: Append on the row, AppendTo and Read on the user.
+                ("prvAppendsprk_systemalert", "Global"),
+                ("prvAppendToUser", "Global"),
+                ("prvReadUser", "Global"),
+            ],
         };
 
     /// <summary>What differs between a role file's privilege entries and its pinned set: a count that is not the pinned count, an entry
@@ -2128,12 +2146,19 @@ public class FeatureRolePrivilegeGuardTests
         return problems;
     }
 
-    [Fact(DisplayName = "DEF-059: Spaarke Decision Record Reader holds exactly one privilege, Read on sprk_decisionrecord at Global, and stays a person role for the writer-only rules")]
+    [Fact(DisplayName = "DEF-059, FR-18: Spaarke Decision Record Reader (Read on sprk_decisionrecord) and Spaarke System Alert Administrator (sprk_systemalert) hold exactly their pinned sets, and stay person roles for the writer-only rules")]
     public void PinnedRolesHoldExactlyTheirSet()
     {
         // the pin itself is literal
-        Assert.Equal(new[] { DecisionRecordReader }, ExactPrivilegeSets.Keys);
+        Assert.Equal(new[] { DecisionRecordReader, SystemAlertAdmin }, ExactPrivilegeSets.Keys);
         Assert.Equal(new[] { ("prvReadsprk_DecisionRecord", "Global") }, ExactPrivilegeSets[DecisionRecordReader]);
+        Assert.Equal(
+            new[]
+            {
+                ("prvReadsprk_systemalert", "Global"), ("prvWritesprk_systemalert", "Global"), ("prvAppendsprk_systemalert", "Global"),
+                ("prvAppendToUser", "Global"), ("prvReadUser", "Global"),
+            },
+            ExactPrivilegeSets[SystemAlertAdmin]);
 
         foreach (var (role, pinned) in ExactPrivilegeSets)
         {
@@ -2141,13 +2166,18 @@ public class FeatureRolePrivilegeGuardTests
             _ = LoadRoles(RolesDirectory, [role]); // present, parsable, names its own role
             var problems = ExactPrivilegeSetProblems(role, File.ReadAllText(Path.Combine(RolesDirectory, role + ".xml")), pinned);
             Assert.True(problems.Count == 0,
-                "A pinned role's privilege set changed (ebilling-r1 DEF-059). The role exists to give one read and nothing else; a change "
-                + "needs the owner's approval and unified-access-control-r2's review:\n  " + string.Join("\n  ", problems));
+                "A pinned role's privilege set changed (ebilling-r1 DEF-059; admin-monitoring-list-r1 FR-18). The role exists to give its "
+                + "pinned set and nothing else; a change needs the owner's approval and unified-access-control-r2's review:\n  "
+                + string.Join("\n  ", problems));
         }
 
-        // Not exempt: the role is in the person-role set, so no writer-only privilege can be added to it unseen.
-        Assert.Contains(DecisionRecordReader, PersonRoles(SolutionsDirectory).Keys);
-        Assert.DoesNotContain(DecisionRecordReader, ExpectedAppUsersRoles);
+        // Not exempt: each role is in the person-role set, so no writer-only privilege can be added to it unseen.
+        var personRoles = PersonRoles(SolutionsDirectory);
+        Assert.All(ExactPrivilegeSets.Keys, role =>
+        {
+            Assert.Contains(role, personRoles.Keys);
+            Assert.DoesNotContain(role, ExpectedAppUsersRoles);
+        });
     }
 
     [Theory(DisplayName = "DEF-059 must-fire: a seeded copy of Spaarke Decision Record Reader with an added privilege, another depth, another table, another verb, a duplicate or no grant fails the pin")]
@@ -2199,6 +2229,87 @@ public class FeatureRolePrivilegeGuardTests
         };
         Assert.Empty(ForbiddenHeld(real, MustNotHold));
         Assert.Contains(ForbiddenHeld(seeded, MustNotHold), f => f.StartsWith($"{DecisionRecordReader}: prvCreatesprk_DecisionRecord at Global", StringComparison.Ordinal));
+    }
+
+    // ── The System alerts table (admin-monitoring-list-r1 task 002, FR-18) ──────────────────────────────────────────────
+
+    private const string SystemAlertTable = "sprk_systemalert";
+
+    /// <summary>The only roles that hold a right on <c>sprk_systemalert</c>, each with its whole set on that table: the administrators' role,
+    /// and the application's own role, which creates, reads and updates the rows and deletes none
+    /// (<c>projects/admin-monitoring-list-r1/notes/002-role-rights.md</c> names it with the evidence). A change needs the owner's approval
+    /// and unified-access-control-r2's review.</summary>
+    internal static readonly IReadOnlyDictionary<string, (string Privilege, string Depth)[]> SystemAlertRights =
+        new Dictionary<string, (string Privilege, string Depth)[]>(StringComparer.Ordinal)
+        {
+            [SystemAlertAdmin] = [("prvReadsprk_systemalert", "Global"), ("prvWritesprk_systemalert", "Global"), ("prvAppendsprk_systemalert", "Global")],
+            [Writer] =
+            [
+                ("prvCreatesprk_systemalert", "Global"), ("prvReadsprk_systemalert", "Global"),
+                ("prvWritesprk_systemalert", "Global"), ("prvAppendsprk_systemalert", "Global"),
+            ],
+        };
+
+    /// <summary>What differs between one role's privilege entries on <c>sprk_systemalert</c> and its set in <see cref="SystemAlertRights"/>
+    /// (no entry at all for a role that is not listed). An entry names the table when its name ends with it, in any casing.</summary>
+    internal static List<string> SystemAlertRightProblems(string role, string roleXml)
+    {
+        var onTable = XDocument.Parse(roleXml).Descendants()
+            .Where(e => e.Name.LocalName == "RolePrivilege"
+                        && ((string?)e.Attribute("name") ?? string.Empty).Trim().EndsWith(SystemAlertTable, StringComparison.OrdinalIgnoreCase));
+        return ExactPrivilegeSetProblems(role, new XElement("RolePrivileges", onTable).ToString(),
+            SystemAlertRights.TryGetValue(role, out var rights) ? rights : []);
+    }
+
+    [Fact(DisplayName = "FR-18: only Spaarke System Alert Administrator and the application's own role hold rights on sprk_systemalert, each exactly its set; no other role file names the table")]
+    public void SystemAlertTableIsHeldByItsTwoRolesOnly()
+    {
+        // Every role file in any Roles folder, the application's role included (PersonRoles leaves that one out).
+        var files = ProcedureRolePrivilegeGuardTests.RoleFiles(SolutionsDirectory);
+        Assert.All(SystemAlertRights.Keys, role => Assert.Contains(Path.Combine(RolesDirectory, role + ".xml"), files));
+
+        var problems = files.Order(StringComparer.Ordinal)
+            .SelectMany(f => SystemAlertRightProblems(Path.GetFileNameWithoutExtension(f), File.ReadAllText(f))).ToList();
+        Assert.True(problems.Count == 0,
+            "The rights on sprk_systemalert differ from the agreed ones (admin-monitoring-list-r1 FR-18: one role for administrators and the "
+            + "application's own role, no other). Remove the right from the role file, or raise it with unified-access-control-r2:\n  "
+            + string.Join("\n  ", problems));
+    }
+
+    [Fact(DisplayName = "FR-18 controls: Delete added to the administrators' role fails its pin; another role that names sprk_systemalert, or Delete on the application's role, fails; the role files as they are and a role without the table do not")]
+    public void SystemAlertRightsFireOnAnAddedRight()
+    {
+        static string With(string roleXml, string privilege, string level)
+        {
+            var doc = XDocument.Parse(roleXml);
+            doc.Descendants().Single(e => e.Name.LocalName == "RolePrivileges")
+                .Add(new XElement("RolePrivilege", new XAttribute("name", privilege), new XAttribute("level", level)));
+            return doc.ToString();
+        }
+
+        string RoleXml(string role) => File.ReadAllText(Path.Combine(RolesDirectory, role + ".xml"));
+
+        // must-not-fire: the administrators' role as written, against its whole pinned set
+        Assert.Empty(ExactPrivilegeSetProblems(SystemAlertAdmin, RoleXml(SystemAlertAdmin), ExactPrivilegeSets[SystemAlertAdmin]));
+        // must-fire: the same file with one added right
+        Assert.Equal(
+            new[]
+            {
+                $"{SystemAlertAdmin}: holds 6 privilege entries, pinned to exactly 5",
+                $"{SystemAlertAdmin}: holds prvDeletesprk_systemalert at Global, which is not in its pinned set",
+            },
+            ExactPrivilegeSetProblems(SystemAlertAdmin, With(RoleXml(SystemAlertAdmin), "prvDeletesprk_systemalert", "Global"), ExactPrivilegeSets[SystemAlertAdmin]));
+
+        // must-not-fire: another role as it is, which holds rights on other tables only
+        Assert.Empty(SystemAlertRightProblems(Core, RoleXml(Core)));
+        // must-fire: the same role with a right on the table, at any depth and in any casing
+        Assert.Contains($"{Core}: holds PRVREADSPRK_SYSTEMALERT at Basic, which is not in its pinned set",
+            SystemAlertRightProblems(Core, With(RoleXml(Core), "PRVREADSPRK_SYSTEMALERT", "Basic")));
+
+        // must-not-fire and must-fire: the application's own role has the table, without Delete
+        Assert.Empty(SystemAlertRightProblems(Writer, RoleXml(Writer)));
+        Assert.Contains($"{Writer}: holds prvDeletesprk_systemalert at Global, which is not in its pinned set",
+            SystemAlertRightProblems(Writer, With(RoleXml(Writer), "prvDeletesprk_systemalert", "Global")));
     }
 
     // ── The ruled changes (task 046b) ──────────────────────────────────────────────────────────────────────────────────

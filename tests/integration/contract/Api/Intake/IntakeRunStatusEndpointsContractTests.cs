@@ -92,6 +92,22 @@ public sealed class IntakeRunStatusEndpointsContractTests
     private static Guid[] OutputIds(JsonObject run) => run["outputDocumentIds"]!.AsArray().Select(n => n!.GetValue<Guid>()).ToArray();
 
     [Fact]
+    public async Task GetRuns_LeavesOutAnIpChangeRequest_EvenOneThatNamesTheRequest()
+    {
+        var bed = await new IntakeApprovalTestBed().AwaitingApprovalAsync();
+        bed.Rights[Alice.Token] = AccessRights.Read;
+        var ipChange = bed.Run.Dataverse.Get(IntakeRunStore.RunEntity, bed.RunId);
+        ipChange.Id = Guid.NewGuid();
+        ipChange[IntakeRunStore.RunJobType] = new Microsoft.Xrm.Sdk.OptionSetValue((int)ProcessingJobType.IpFactsChanged);
+        bed.Run.Dataverse.Seed(ipChange);
+
+        var (status, body, _) = await GetAsync(bed, Alice);
+
+        status.Should().Be(HttpStatusCode.OK);
+        OnlyRun(body!)["runId"]!.GetValue<Guid>().Should().Be(bed.RunId);
+    }
+
+    [Fact]
     public async Task GetRuns_WithRead_AwaitingApproval_Is200_WithTheStagesAndNoOutputIds()
     {
         var bed = await new IntakeApprovalTestBed().AwaitingApprovalAsync();
@@ -372,6 +388,27 @@ public sealed class IntakeRunStatusEndpointsContractTests
         status.Should().Be(HttpStatusCode.OK);
         OnlyRun(body!)["runId"]!.GetValue<Guid>().Should().Be(bed.RunId);
         text.Should().NotContain(officeJob.ToString());
+    }
+
+    /// <summary>Task 405an: a mark "deleted by a person" of the rules engine, as the application writes it.</summary>
+    private static Entity DeletionMark() => Sprk.Bff.Api.Services.Rules.Evaluation.RunRecorder.DeletionMarkRequest(
+        new Sprk.Bff.Api.Services.Rules.Evaluation.ActionDeletionMark(Guid.NewGuid(), Guid.NewGuid(), 1, [], Guid.NewGuid(), NodaTime.Instant.FromUtc(2026, 12, 26, 9, 0)),
+        ofPeriod: false, Guid.NewGuid()).Target;
+
+    [Fact(DisplayName = "405an (uac-r2 2026-12-26): the run status of a request never shows a mark of the rules engine, not even one that would name the request")]
+    public async Task GetRuns_ADeletionMark_NeverAppears()
+    {
+        var bed = await new IntakeApprovalTestBed().AwaitingApprovalAsync();
+        var mark = DeletionMark();
+        mark[IntakeRunStore.RunRequest] = new EntityReference(IntakeRunStore.RequestEntity, IntakeRunTestBed.RequestId);
+        mark[IntakeRunStore.RunCreatedOn] = DateTime.UtcNow;
+        bed.Run.Dataverse.Seed(mark);
+
+        var (status, body, text) = await GetAsync(bed, Alice);
+
+        status.Should().Be(HttpStatusCode.OK);
+        OnlyRun(body!)["runId"]!.GetValue<Guid>().Should().Be(bed.RunId);
+        text.Should().NotContain(mark.Id.ToString());
     }
 
     [Fact]

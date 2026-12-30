@@ -1,6 +1,7 @@
 using System.Text.Json;
 using FluentAssertions;
 using Spaarke.Dataverse.Invariants;
+using Spaarke.Dataverse.Onboarding;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Domain.Dataverse.Invariants;
@@ -104,6 +105,84 @@ public class PersonAnswersContractTests
         Read(ByKey, Item(ByUpn, "resolved", Contact)).Should().Be(PersonAnswer.Undecided);
         PersonAnswersContract.Read(new PersonAnswersResponse("loading", [good, Item(ByUpn, "resolved", Contact, User)]), [ByKey], OwnerAnswerUse.Write)
             .Keys.Should().Equal(ByKey.Id);
+    }
+
+    private static readonly PersonAnswersEntry ByMatch = new()
+    {
+        Id = Guid.Parse("f8000000-0000-0000-0000-00000000000f"),
+        Match = new MatchQuestion
+        {
+            MapRunId = Contact,
+            MappingVersion = 1,
+            MappingHash = new string('a', 64),
+            Kinds = [MatchPairs.KindRecord],
+            Table = "contact",
+            PairId = User,
+            RecordId = Contact,
+            Hash = new string('b', 64),
+        },
+    };
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void WhetherAMatchIsConfirmed_IsReadFromAPlainAnswer(bool confirmed)
+    {
+        var item = Item(ByMatch, "resolved") with { MatchConfirmed = confirmed };
+
+        Read(ByMatch, item).Should().Be(new PersonAnswer(PersonAnswerState.Resolved, IsMatchConfirmed: confirmed));
+        JsonSerializer.Deserialize<PersonAnswerItem>(JsonSerializer.Serialize(item)).Should().Be(item);
+        Read(ByMatch, Item(ByMatch, "undecided") with { Cause = "read-failed" })
+            .Should().Be(new PersonAnswer(PersonAnswerState.Undecided, Cause: "read-failed"));
+        Read("loaded", OwnerAnswerUse.Write, ByMatch, item).Should().Be(PersonAnswer.Undecided);
+    }
+
+    [Fact]
+    public void AnythingElse_ConfirmsNoMatch()
+    {
+        PersonAnswerItem[] answers =
+        [
+            Item(ByMatch, "resolved"), Item(ByMatch, "undecided") with { MatchConfirmed = true }, Item(ByMatch, "refused") with { MatchConfirmed = true },
+            Item(ByMatch, null) with { MatchConfirmed = true }, Item(ByMatch, "resolved", Contact) with { MatchConfirmed = true },
+            Item(ByMatch, "resolved", user: User) with { MatchConfirmed = true }, Item(ByMatch, "resolved", code: "user-disabled") with { MatchConfirmed = true },
+            Item(ByMatch, "resolved") with { MatchConfirmed = true, Cause = "read-failed" },
+            Item(ByMatch, "resolved") with { MatchConfirmed = true, ExternalAccessRemoved = false },
+        ];
+
+        answers.Should().OnlyContain(answer => Read(ByMatch, answer) == PersonAnswer.Undecided);
+        Read(ByUpn, Item(ByUpn, "resolved", Contact, User) with { MatchConfirmed = true }).Should().Be(PersonAnswer.Undecided, "it answers another question");
+    }
+
+    [Fact]
+    public void AnEntryAboutAMatch_IsWhole_AndAsksNothingElse()
+    {
+        PersonAnswersContract.InvalidMember(ByMatch).Should().BeNull();
+        PersonAnswersContract.InvalidMember(ByMatch with { Id = Guid.Empty }).Should().Be("id");
+        MatchQuestion good = ByMatch.Match!;
+        PersonAnswersEntry[] wrong =
+        [
+            ByMatch with { Upn = "a@example.test" }, ByMatch with { SourceKey = "P-1" }, ByMatch with { Match = good with { MapRunId = Guid.Empty } },
+            ByMatch with { Match = good with { PairId = Guid.Empty } }, ByMatch with { Match = good with { MappingVersion = -1 } },
+            ByMatch with { Match = good with { MappingHash = new string('A', 64) } }, ByMatch with { Match = good with { Hash = "b" } },
+            ByMatch with { Match = good with { Table = "" } }, ByMatch with { Match = good with { Table = "contact'" } },
+            ByMatch with { Match = good with { Kinds = [] } }, ByMatch with { Match = good with { Kinds = [MatchPairs.KindMoved] } },
+            ByMatch with { Match = good with { RecordId = null } }, ByMatch with { Match = good with { RecordId = Guid.Empty } },
+        ];
+        wrong.Should().OnlyContain(entry => PersonAnswersContract.InvalidMember(entry) == "match");
+    }
+
+    [Fact]
+    public void TwoQuestions_AreTheSame_OnlyWhenEveryPartIs()
+    {
+        var good = ByMatch.Match!;
+        good.IsSameAs(good with { Kinds = [MatchPairs.KindRecord] }).Should().BeTrue();
+        MatchQuestion?[] others =
+        [
+            null, good with { MapRunId = User }, good with { MappingVersion = 2 }, good with { MappingHash = new string('c', 64) },
+            good with { Kinds = [MatchPairs.KindMoved] }, good with { Table = "account" }, good with { PairId = Contact }, good with { RecordId = User },
+            good with { Hash = new string('c', 64) },
+        ];
+        others.Should().OnlyContain(other => !good.IsSameAs(other));
     }
 
     [Fact]

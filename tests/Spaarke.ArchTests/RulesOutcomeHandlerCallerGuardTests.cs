@@ -60,7 +60,7 @@ public sealed class RulesOutcomeHandlerCallerGuardTests
 
     /// <summary>The one method that builds (and re-stamps the claim of) an <c>OutcomeContext</c>.</summary>
     internal static readonly MemberSig ExecutorRunIntent = Sig(Executor, "RunIntentAsync", Request, Route, "Spaarke.Rules.Plans.PlanIntent",
-        "Spaarke.Rules.Model.ContentGate", HandlerInterface, Proof,
+        "Spaarke.Rules.Model.ContentGate", HandlerInterface, Proof, "System.Nullable`1<System.DateTime>", "System.Boolean",
         "System.Collections.Generic.List`1<Sprk.Bff.Api.Services.Rules.Evaluation.RunDiagnostic>", Token);
 
     /// <summary>The one caller of <see cref="ExecutorRunIntent"/>.</summary>
@@ -192,7 +192,7 @@ internal static class RaiseRenewalForgedIntentProbes
 
     /// <summary>Constructs a handler over a W3 writer it was given.</summary>
     internal static Task<OutcomeApplyResult> ThroughAConstructedHandler(IpRenewalPeriodWriter writer, OutcomeContext context, CancellationToken ct) =>
-        new RaiseRenewalHandler(null!, writer, null!, Microsoft.Extensions.Options.Options.Create(new IpRenewalsOptions()), NullLogger<RaiseRenewalHandler>.Instance).ApplyAsync(context, OutcomeApplyMode.Apply, ct);
+        new RaiseRenewalHandler(null!, writer, null!, null!, Microsoft.Extensions.Options.Options.Create(new IpRenewalsOptions()), NullLogger<RaiseRenewalHandler>.Instance).ApplyAsync(context, OutcomeApplyMode.Apply, ct);
 }
 
 /// <summary>CONTROL (task 405a F4): two methods of one type call a handler; only <see cref="Allowed"/> is listed. Never called.</summary>

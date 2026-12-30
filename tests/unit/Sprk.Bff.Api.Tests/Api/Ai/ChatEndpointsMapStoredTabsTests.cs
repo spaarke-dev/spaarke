@@ -19,7 +19,7 @@ namespace Sprk.Bff.Api.Tests.Api.Ai;
 /// prompt block. <see cref="ChatEndpoints.MapStoredTabsToWorkspaceTabs"/> is <c>internal</c>
 /// (not <c>private</c>) specifically so this mapping is testable directly via
 /// <c>InternalsVisibleTo</c> (see .csproj) — the same precedent as
-/// <see cref="ChatEndpoints.SelectMostRecentSession"/>
+/// <see cref="ChatEndpoints.OrderMostRecentFirst"/>
 /// (<c>ChatEndpointsSessionByAnalysisTests</c>); tests CLAUDE.md B8 bans reflection into
 /// PRIVATE members, not direct calls to an internal member.
 ///
@@ -30,7 +30,7 @@ namespace Sprk.Bff.Api.Tests.Api.Ai;
 ///     <c>DisplayName</c> — and that mapped tab is then proven, end-to-end, to surface in
 ///     <see cref="SprkChatAgentFactory.BuildWorkspaceStateBlock"/> by its DisplayName
 ///     (the task-010 layout-identity + task-011 re-point seam).
-///   - A typed (Email) tab maps id/widgetType/displayName plus its typed widget data.
+///   - A typed (Email) tab maps id/widgetType and the general title; the message fields are not in it.
 ///   - Mapping preserves the client's left-to-right tab order via descending synthetic
 ///     <c>UpdatedAt</c> timestamps (index 0 = most recent).
 /// </summary>
@@ -93,7 +93,7 @@ public class ChatEndpointsMapStoredTabsTests
         var mapped = result[0];
         mapped.Id.Should().Be("tab-layout-1");
         mapped.WidgetType.Should().Be("workspace");
-        mapped.DisplayName.Should().Be("My Layout");
+        mapped.DisplayName.Should().Be("Workspace", "every reader of stored tabs gets the general title of the type");
         mapped.WidgetData.Should().BeNull();
         mapped.SessionId.Should().Be(SessionId);
         mapped.TenantId.Should().Be(TenantId);
@@ -124,19 +124,19 @@ public class ChatEndpointsMapStoredTabsTests
         var block = factory.BuildWorkspaceStateBlock(mapped, SessionId);
 
         block.Should().Contain("## Workspace State");
-        block.Should().Contain("widgetType=workspace label=\"My Layout\"");
+        block.Should().Contain("widgetType=workspace label=\"Workspace\"");
     }
 
     // ---------------------------------------------------------------------
-    // (b) Typed (Email) tab — id/widgetType/displayName + typed widget data.
+    // (b) Typed (Email) tab — id/widgetType + general title, no message fields.
     // ---------------------------------------------------------------------
 
     [Fact]
-    public void MapStoredTabsToWorkspaceTabs_EmailTab_MapsIdWidgetTypeDisplayNameAndTypedWidgetData()
+    public void MapStoredTabsToWorkspaceTabs_EmailTab_MapsIdWidgetTypeAndGeneralTitle_WithoutMessageFields()
     {
         var stored = MakeStoredTab(
             id: "tab-email-1",
-            widgetType: "Email",
+            widgetType: "email",
             displayName: "Fwd: Contract Review",
             widgetDataJson: """{"kind":"Email","subject":"Contract Review","from":"jane@example.com","date":"2026-08-01T10:00:00Z"}""");
 
@@ -146,11 +146,9 @@ public class ChatEndpointsMapStoredTabsTests
         result.Should().HaveCount(1);
         var mapped = result[0];
         mapped.Id.Should().Be("tab-email-1");
-        mapped.WidgetType.Should().Be("Email");
-        mapped.DisplayName.Should().Be("Fwd: Contract Review");
-        mapped.WidgetData.Should().BeOfType<EmailTabWidgetData>();
-        ((EmailTabWidgetData)mapped.WidgetData).Subject.Should().Be("Contract Review");
-        ((EmailTabWidgetData)mapped.WidgetData).From.Should().Be("jane@example.com");
+        mapped.WidgetType.Should().Be("email");
+        mapped.DisplayName.Should().Be("Email");
+        mapped.WidgetData.Should().BeNull("subject, sender and date are not permitted members of an email tab");
     }
 
     // ---------------------------------------------------------------------
@@ -165,9 +163,9 @@ public class ChatEndpointsMapStoredTabsTests
         // timestamps in list order (earlier index = later timestamp).
         var stored = new[]
         {
-            MakeStoredTab("tab-a", "Summary", "First"),
-            MakeStoredTab("tab-b", "Summary", "Second"),
-            MakeStoredTab("tab-c", "Summary", "Third"),
+            MakeStoredTab("tab-a", "worklist", "First"),
+            MakeStoredTab("tab-b", "matters-list", "Second"),
+            MakeStoredTab("tab-c", "email", "Third"),
         };
 
         var result = ChatEndpoints.MapStoredTabsToWorkspaceTabs(stored, SessionId, TenantId);

@@ -1,0 +1,103 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="023c" project="admin-monitoring-list-r1">
+  <metadata>
+    <title>Held e-mail: clickable list in the app</title>
+    <phase>3 More producers and e-mail</phase>
+    <gate>after 023b; uac-r2 on read rights</gate>
+    <status>completed</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Tag bff-api</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Two places hold the same fact and must agree</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Changes the same files as its neighbours</parallel-reason>
+    <deps>023, 023b</deps>
+    <tags>bff-api, job</tags>
+    <estimated-effort>1-2 days</estimated-effort>
+  </metadata>
+  <prompt>Keep one sprk_systemalert row per held e-mail, with a view "Held e-mails" that opens from the alert row.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in .NET Minimal APIs, scheduled background work and Dataverse.</role>
+  <goal>An administrator clicks the link in the alert and sees every held e-mail.</goal>
+  <context>
+    <background>The owner chose the clickable list on 2026-12-28, in addition to the commands. The queue stays the source of truth; the rows are a copy for reading. Requirements: FR-27.</background>
+    <relevant-files>
+      <file role="modify">scripts/Deploy-SystemAlertUi.ps1</file>
+      <file role="new">tests/integration/data-mutation/SystemAlerts/HeldEmailListTests.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/SystemAlerts/SystemAlertSweepJob.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/SystemAlerts/SystemAlertCodes.cs</file>
+      <file role="modify">scripts/Set-SystemAlertSchema.ps1</file>
+      <file role="modify">src/dataverse/solutions/SpaarkeMaster/Entities/sprk_systemalert/</file>
+      <file role="canonical-reference">projects/admin-monitoring-list-r1/notes/022-held-email.md</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="023" status="pending">Held e-mail: the row in the list</dependency>
+      <dependency task="023b" status="pending">Held e-mail: list, send again, remove</dependency>
+    </dependencies>
+  </context>
+  <constraints>
+    <constraint source="FR-27">No new table, column or role change: one more alert code (severity Information, so it never rings or mails) with a technical message id as subject, and one view. SystemAlertService stays the only writer. The sweep opens a row per held e-mail and resolves it when its message is no longer held; a failed read changes no row. The rows are left out of the default view, where the one row of task 023 stands for them.</constraint>
+    <constraint source="FR-27">A row holds a fixed text per reason, the time, technical ids and, when filed, the communication id. No sender, subject or error text.</constraint>
+    <constraint source="FR-27">Nothing decides from these rows: send again and remove read the queue.</constraint>
+    <constraint source="uac-r2">Before any code: uac-r2 agrees to the short shape of this task (alert code, subject, texts, view).</constraint>
+    <constraint source="CLAUDE.md §10">This task states the placement in the pull request: in the BFF, for the reasons in design.md §9 (.claude/constraints/bff-extensions.md). It measures the publish size against a fresh build of master (limit 60 MB; expected change under 0.1 MB), adds no package and brings no new HIGH vulnerability.</constraint>
+    <constraint source="ADR-015">Every log line, row and message this task writes holds fixed texts, codes, technical ids and totals only. No exception message goes into a row or a message; a log line may carry the exception object, as elsewhere in the BFF.</constraint>
+    <constraint source="project">Code, notes and the pull request of this task use neutral wording: no names of people or members of roles, and nothing about what is missing or unprotected (NFR-07).</constraint>
+  </constraints>
+  <knowledge>
+    <files>
+      <file>projects/admin-monitoring-list-r1/CLAUDE.md</file>
+      <file>projects/admin-monitoring-list-r1/spec.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/patterns/api/service-registration.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/constraints/jobs.md</file>
+      <file>.claude/patterns/api/scheduled-jobs.md</file>
+      <file>.claude/adr/ADR-036-background-job-infrastructure.md</file>
+      <file>.claude/adr/ADR-052-workload-placement.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>tests/CLAUDE.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+    </files>
+    <patterns>
+      <pattern name="022-held-email.md" location="projects/admin-monitoring-list-r1/notes/022-held-email.md">Reference to follow for this task</pattern>
+    </patterns>
+  </knowledge>
+  <steps mode="directional">
+    <step order="1">Send uac-r2 the short shape and wait for its answer.</step>
+    <step order="2">Add the view to the script of the system alert screens; the release coordinator runs it.</step>
+    <step order="3">Add the rows to the sweep and the link to the alert code.</step>
+    <step order="4">Write the tests; measure the publish size.</step>
+    <step order="5">Update this task's status here and in TASK-INDEX.md (`✅ [done]`), and run scripts/check-task-status-drift.ps1.</step>
+    <step order="6">Record deviations from this plan in projects/admin-monitoring-list-r1/notes/.</step>
+  </steps>
+  <escalation>
+    <trigger>Ask for the owner's approval before running the script on any environment, and before widening a role, because both change what is live. Finish the code and the dry run meanwhile.</trigger>
+  </escalation>
+  <justification>
+    <existing>src/dataverse/solutions/SpaarkeMaster/Entities/sprk_systemalert; src/server/api/Sprk.Bff.Api/Services/SystemAlerts/SystemAlertSweepJob.cs</existing>
+    <extension>Yes: the table and the sweep are extended. Only a test file is new.</extension>
+    <cost-of-doing-nothing>An administrator needs a technical tool to see which e-mails are held; the owner asked for a list in the app.</cost-of-doing-nothing>
+  </justification>
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/SystemAlerts/SystemAlertSweepJob.cs</output>
+    <output type="script">scripts/Deploy-SystemAlertUi.ps1</output>
+    <output type="test">tests/integration/data-mutation/SystemAlerts/HeldEmailListTests.cs</output>
+  </outputs>
+  <acceptance-criteria>
+    <criterion testable="true">Tests: a held e-mail gets one row, also after two sweeps; a settled one is resolved; held again opens its row again.</criterion>
+    <criterion testable="true">Negative: an unreadable queue changes no row; no bell and no e-mail is sent for these rows.</criterion>
+    <criterion testable="true">The link of the alert opens the view.</criterion>
+    <criterion testable="true">The dry run of the script writes nothing.</criterion>
+    <criterion testable="true">The pull request states both publish sizes, the change and the zip tool; there is no new HIGH vulnerability.</criterion>
+    <criterion testable="true">Test scope: cover the criteria above and nothing more; anything beyond needs a one-line reason in the task notes.</criterion>
+  </acceptance-criteria>
+  <notes>Shape, choices, known limits and the review result in notes/023c-held-email-list.md. The view, the form and the link are checked on dev after the owner's yes to the two scripts.
+rework: fix-round-1 task 023c</notes>
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute.</protocol>
+  </execution>
+</task>

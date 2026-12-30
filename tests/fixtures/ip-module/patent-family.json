@@ -68,7 +68,8 @@
         "normalised": "18200001"
       },
       "internationalNumber": null,
-      "filingDate": "2026-07-15",
+      "filingDate": "2025-01-10",
+      "nationalPhaseEntryDate": "2026-07-15",
       "priorityDate": "2024-01-15",
       "stage": "Filed",
       "expectedLifecycle": "Pending",
@@ -110,7 +111,8 @@
         "normalised": "EP250001007"
       },
       "internationalNumber": null,
-      "filingDate": "2026-07-10",
+      "filingDate": "2025-01-10",
+      "nationalPhaseEntryDate": "2026-07-10",
       "priorityDate": "2024-01-15",
       "stage": "Granted",
       "expectedLifecycle": "In force",
@@ -126,7 +128,7 @@
       "parent": "pat-ep-epct",
       "applicationNumber": null,
       "internationalNumber": null,
-      "filingDate": "2026-07-10",
+      "filingDate": "2025-01-10",
       "priorityDate": "2024-01-15",
       "stage": "Granted",
       "expectedLifecycle": "In force",
@@ -145,7 +147,7 @@
         "normalised": "EP250001007"
       },
       "internationalNumber": null,
-      "filingDate": "2026-07-10",
+      "filingDate": "2025-01-10",
       "priorityDate": "2024-01-15",
       "stage": "Granted",
       "expectedLifecycle": "In force",
@@ -164,7 +166,8 @@
         "normalised": "20258000012345"
       },
       "internationalNumber": null,
-      "filingDate": "2026-07-20",
+      "filingDate": "2025-01-10",
+      "nationalPhaseEntryDate": "2026-07-20",
       "priorityDate": "2024-01-15",
       "stage": "Filed",
       "expectedLifecycle": "Pending",

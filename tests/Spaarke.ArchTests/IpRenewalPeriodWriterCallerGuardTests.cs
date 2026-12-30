@@ -74,7 +74,7 @@ public class IpRenewalPeriodWriterCallerGuardTests
     internal const string GuardSession = "Sprk.Bff.Api.Services.Rules.Execution.Core.RenewalRightGuard/Session";
 
     internal static readonly MemberSig GuardPass = Sig(GuardSession, "PassAsync",
-        "System.String", "System.Int32", "System.Collections.Generic.IReadOnlyCollection`1<System.Guid>", Ct);
+        "System.String", "System.Int32", "System.Collections.Generic.IReadOnlyCollection`1<System.Guid>", "System.Boolean", Ct);
 
     /// <summary>
     /// The methods allowed to call <c>IpRenewalPeriodWriter.WriteAsync</c>: exactly <see cref="RaiseRenewalRaise"/> (rules task 405a, under uac-r2
@@ -136,7 +136,7 @@ public class IpRenewalPeriodWriterCallerGuardTests
 
     /// <summary>Task 064a (uac-r2 ruling on the 064a stop point, condition 2): W3's post-commit standing hand-off, the ONE caller of W5's
     /// standing entry and of <c>IpRenewalDecisionInput.ForStanding</c> (<see cref="IpRenewalDecisionWriterCallerGuardTests"/>).</summary>
-    internal static readonly MemberSig HandOffStanding = Sig(Writer, "HandOffStandingAsync", Period, Result, Ct);
+    internal static readonly MemberSig HandOffStanding = Sig(Writer, "HandOffStandingAsync", Period, Result, "System.Boolean", Ct);
 
     /// <summary>The <c>IGenericEntityService</c> members the writer may call outside the pinned path: the reads only.</summary>
     private static readonly HashSet<string> EntityReads = new(StringComparer.Ordinal) { "RetrieveMultipleAsync", "GetCurrentIdentityIdAsync" };
@@ -198,6 +198,7 @@ public class IpRenewalPeriodWriterCallerGuardTests
         ["Spaarke.Dataverse/Invariants/OwnershipParents.cs"] = "record relations: the invoice a period names is a citation",
         ["Services/Access/SecureChildLineage.cs"] = "record access",
         ["Services/Signals/Actions/DecisionActionCatalog.cs"] = "a lookup parameter's table",
+        ["Spaarke.Dataverse/CoreAncestorTaxonomy.cs"] = "table registry: a stamped table and the right its stamp comes from",
         ["Spaarke.Dataverse/Ip/IpLanding.cs"] = "table registry",
         ["Spaarke.Dataverse/Ip/IpRenewalRowIdCheck.cs"] = "the computed row id",
         ["Spaarke.Dataverse/Ip/IpInvariants.cs"] = "the registry of that check",
@@ -663,13 +664,13 @@ internal sealed class IpRenewalWriterLookalike(Spaarke.Dataverse.IGenericEntityS
     internal async Task<int> WriteAsync(IpRenewalPeriodLookalike period, IpRenewalExpectedRow expected, CancellationToken ct)
     {
         var written = await WritePeriodAsync(period, expected, ct).ConfigureAwait(false);
-        return await HandOffStandingAsync(period, null!, ct).ConfigureAwait(false) + written;
+        return await HandOffStandingAsync(period, null!, false, ct).ConfigureAwait(false) + written;
     }
 
     private async Task<int> WritePeriodAsync(IpRenewalPeriodLookalike period, IpRenewalExpectedRow expected, CancellationToken ct) =>
         await WriteUnderLeaseAsync(period, Guid.Empty, expected, "t", ct).ConfigureAwait(false);
 
-    private static Task<int> HandOffStandingAsync(IpRenewalPeriodLookalike period, Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalWriteResult result, CancellationToken ct) =>
+    private static Task<int> HandOffStandingAsync(IpRenewalPeriodLookalike period, Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalWriteResult result, bool owesUpdate, CancellationToken ct) =>
         Task.FromResult(period.Number + (result is null ? 0 : 1) + (ct.IsCancellationRequested ? 1 : 0));
 
     // A new member reaching the internal path: no shape check, no lease.

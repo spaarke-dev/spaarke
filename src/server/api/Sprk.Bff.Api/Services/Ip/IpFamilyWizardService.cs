@@ -1456,7 +1456,11 @@ internal sealed class IpFamilyWizardService
     /// <summary>The page size of a reference-data read (one page is the whole list or the read fails closed).</summary>
     private const int ReferencePageSize = 5000;
 
-    /// <summary>The family's rights the caller can read: parent, office, filing type, lifecycle and wizard run columns.</summary>
+    /// <summary>
+    /// The family's rights the caller can read: parent, office, filing type, lifecycle and wizard run columns. The duplicate check decides on the parent and the
+    /// filing type, so for each right the caller opened both must be what the application reads; one that is not, or that the application does not find, is a check
+    /// that could not be completed (500 <see cref="IpErrorCodes.CheckFailed"/>), and nothing is composed. The other rights of the family are neither used nor said.
+    /// </summary>
     private async Task<Read<IReadOnlyList<ExistingRight>>> ReadFamilyRightsAsync(Guid familyId, string traceId, CancellationToken ct)
     {
         string[] columns = [Lookup(IpClassification.ParentColumn), Lookup(IpIdentity.OfficeColumn), Lookup(IpIdentity.FilingTypeColumn),
@@ -1466,6 +1470,25 @@ internal sealed class IpFamilyWizardService
             RightEntitySet, RightTable, RightIdColumn, columns, traceId, ct).ConfigureAwait(false);
         if (read.Failure is not null)
             return new(null, read.Failure);
+
+        if (read.Rows!.Count > 0)
+        {
+            var ofTheFamily = new FilterExpression(LogicalOperator.And);
+            ofTheFamily.AddCondition(IpFamilyInvariant.FamilyColumn, ConditionOperator.Equal, familyId);
+            var stored = await ReadReferenceAsync(RightTable, [IpClassification.ParentColumn, IpIdentity.FilingTypeColumn], ofTheFamily, traceId, ct).ConfigureAwait(false);
+            if (stored.Failure is not null)
+                return new(null, stored.Failure);
+            var storedById = stored.Value!.ToDictionary(r => r.Id);
+            var different = ((string[])[IpClassification.ParentColumn, IpIdentity.FilingTypeColumn])
+                .Where(c => read.Rows!.Any(r => !storedById.TryGetValue(r.Id, out var asApplication)
+                                                || IpFilingTypeReader.LookupOf(r, c) != IpFilingTypeReader.LookupOf(asApplication, c))).ToList();
+            if (different.Count > 0)
+            {
+                _logger.LogError("[IP-WIZARD] the caller's read of the family's rights is not the application's | FamilyId: {FamilyId} | Columns: {Columns} | traceId: {TraceId}",
+                    familyId, string.Join(",", different), traceId);
+                return new(null, IpLookupEndpoints.Unreadable("The rights of the family could not be checked, so the members could not be decided.", traceId, PreviewFailedTitle));
+            }
+        }
 
         return new(read.Rows!.Select(r => new ExistingRight(
             r.Id, IpFilingTypeReader.LookupOf(r, IpClassification.ParentColumn), IpFilingTypeReader.LookupOf(r, IpIdentity.OfficeColumn),

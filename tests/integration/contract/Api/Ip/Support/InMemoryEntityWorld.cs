@@ -2,6 +2,7 @@ using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using Spaarke.Dataverse;
+using Sprk.Bff.Api.Services.Ip;
 
 namespace Sprk.Bff.Api.Tests.Shared.Ip;
 
@@ -9,7 +10,9 @@ namespace Sprk.Bff.Api.Tests.Shared.Ip;
 /// spaarke-ip-module-r1 task 061: the application's Dataverse client (<see cref="IGenericEntityService"/>, the module boundary ADR-038 allows
 /// to mock) over in-memory tables, for the IP fact read. It answers <see cref="QueryExpression"/> reads the way Dataverse does for the shapes the
 /// fact source sends: <c>Equal</c>, <c>In</c> and <c>Null</c> conditions, nested <c>And</c>/<c>Or</c> filters, <c>TopCount</c>, and ONLY the columns the
-/// query's column set names (so a column the code reads but never selected comes back null in the test, as it does in Dataverse).
+/// query's column set names (so a column the code reads but never selected comes back null in the test, as it does in Dataverse). For the administrators'
+/// list also <c>NotEqual</c>, <c>NotIn</c> (neither meets a row without a value, as in Dataverse), <c>NotNull</c>, <c>Like</c>, one inner link with its aliased
+/// columns, orders and pages.
 /// </summary>
 public sealed class InMemoryEntityWorld
 {
@@ -21,6 +24,10 @@ public sealed class InMemoryEntityWorld
         Entities.Setup(e => e.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((QueryExpression query, CancellationToken _) => Run(query));
         Entities.Setup(e => e.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(ApplicationIdentity);
+        Entities.Setup(e => e.GetColumnMetadataAsync("sprk_iprenewal", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => IpFactSource.RenewalColumns.ToDictionary(c => c, c => new ColumnMetadata(c, null, null, SecuredRenewalColumns.Contains(c), null)));
+        Entities.Setup(e => e.GetColumnMetadataAsync("sprk_ipright", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => new Dictionary<string, ColumnMetadata> { ["sprk_nextrenewaldate"] = new("sprk_nextrenewaldate", null, null, NextRenewalDateIsSecured, null) });
         Entities.Setup(e => e.RetrieveAsync("systemuser", It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((string _, Guid id, string[] columns, CancellationToken _) =>
             {
@@ -33,6 +40,18 @@ public sealed class InMemoryEntityWorld
 
     /// <summary>The BFF's own systemuser (WhoAmI): the <c>createdby</c> of a row the application wrote (task 063, renewal history).</summary>
     public static readonly Guid ApplicationIdentity = Guid.Parse("a0630000-0000-4000-8000-0000000000ee");
+
+    /// <summary>The columns of <c>sprk_iprenewal</c> that are field-secured; none by default.</summary>
+    public HashSet<string> SecuredRenewalColumns { get; } = [];
+
+    /// <summary>Whether <c>sprk_ipright.sprk_nextrenewaldate</c> is field-secured; not by default.</summary>
+    public bool NextRenewalDateIsSecured { get; set; }
+
+    /// <summary>The columns a field security profile grants Read on: the user's own profile, or one of a team of theirs.</summary>
+    public List<(Guid User, string Table, string Column, bool ThroughTeam)> ColumnGrants { get; } = [];
+
+    /// <summary>The users who hold the System Administrator role.</summary>
+    public HashSet<Guid> Administrators { get; } = [];
 
     /// <summary>The mock the code under test is given.</summary>
     public Mock<IGenericEntityService> Entities { get; }
@@ -73,6 +92,9 @@ public sealed class InMemoryEntityWorld
     /// <summary>The stored row of <paramref name="table"/> with <paramref name="id"/> (for a test that changes a column after the scenario is built).</summary>
     public Entity Row(string table, Guid id) => _rows.Single(r => r.LogicalName == table && r.Id == id);
 
+    /// <summary>The ids of the stored rows of <paramref name="table"/>.</summary>
+    public IReadOnlyList<Guid> IdsOf(string table) => [.. _rows.Where(r => r.LogicalName == table).Select(r => r.Id)];
+
     /// <summary>Removes the row of <paramref name="table"/> with <paramref name="id"/> (a test builds the world in which a hidden item simply does not exist).</summary>
     public void Remove(string table, Guid id) => _rows.RemoveAll(r => r.LogicalName == table && r.Id == id);
 
@@ -91,15 +113,67 @@ public sealed class InMemoryEntityWorld
     private EntityCollection Run(QueryExpression query)
     {
         Queried.Add(query.EntityName);
-        var matches = _rows.Where(r => r.LogicalName == query.EntityName && Matches(r, query.Criteria)).ToList();
+        QueryFault?.Invoke(query);
+        if (query.EntityName is "fieldpermission" or "role")
+            return Permissions(query);
+        var matches = _rows.Where(r => r.LogicalName == query.EntityName && Matches(r, query.Criteria) && query.LinkEntities.All(l => Linked(r, l) is not null)).ToList();
+        foreach (var order in query.Orders.Reverse())
+        {
+            object? Key(Entity r) => order.AttributeName == r.LogicalName + "id" ? r.Id.ToString("D") : Comparable(r.Contains(order.AttributeName) ? r[order.AttributeName] : null);
+            matches = [.. order.OrderType == OrderType.Ascending ? matches.OrderBy(Key) : matches.OrderByDescending(Key)];
+        }
+
+        var result = new EntityCollection();
+        if (query.PageInfo is { Count: > 0 } page)
+        {
+            var size = Math.Min(PageSize, page.Count);
+            result.MoreRecords = matches.Count > page.PageNumber * size;
+            matches = matches.Skip((page.PageNumber - 1) * size).Take(size).ToList();
+        }
+
         if (query.TopCount is { } top)
             matches = matches.Take(top).ToList();
 
-        var result = new EntityCollection();
         foreach (var row in matches)
-            result.Entities.Add(Select(row, c => query.ColumnSet.AllColumns || query.ColumnSet.Columns.Contains(c)));
+        {
+            var copy = Select(row, c => query.ColumnSet.AllColumns || query.ColumnSet.Columns.Contains(c));
+            foreach (var link in query.LinkEntities)
+            {
+                foreach (var column in link.Columns.Columns.Where(c => Linked(row, link)!.Contains(c)))
+                    copy[$"{link.EntityAlias}.{column}"] = new AliasedValue(link.LinkToEntityName, column, Linked(row, link)![column]);
+            }
+
+            result.Entities.Add(copy);
+        }
 
         return result;
+    }
+
+    /// <summary>The two reads of <see cref="SdkColumnReadPermissionSource"/> about a user's columns, from <see cref="ColumnGrants"/> and <see cref="Administrators"/>.</summary>
+    private EntityCollection Permissions(QueryExpression query)
+    {
+        var throughTeam = query.LinkEntities[0].LinkToEntityName == "teamprofiles";
+        var user = (throughTeam ? query.LinkEntities[0].LinkEntities[0] : query.LinkEntities[0]).LinkCriteria.Conditions.Single(c => c.AttributeName == "systemuserid").Values[0];
+        if (query.EntityName == "role")
+            return new EntityCollection([.. Administrators.Where(a => a.Equals(user)).Select(_ => new Entity("role", Guid.NewGuid()))]);
+        var asked = query.Criteria.Conditions.Single(c => c.AttributeName == "attributelogicalname").Values;
+        return new EntityCollection([.. ColumnGrants.Where(g => g.User.Equals(user) && g.ThroughTeam == throughTeam && asked.Contains(g.Column))
+            .Select(g => new Entity("fieldpermission", Guid.NewGuid()) { ["attributelogicalname"] = g.Column, ["entityname"] = g.Table })]);
+    }
+
+    /// <summary>The most rows of a page, for a query that asks for pages.</summary>
+    public int PageSize { get; set; } = 5000;
+
+    /// <summary>Runs before each query is answered: a test throws here what a read of that table would.</summary>
+    public Action<QueryExpression>? QueryFault { get; set; }
+
+    /// <summary>The row an inner link of <paramref name="row"/> leads to; <c>null</c>: none, so the row is not in the answer.</summary>
+    private Entity? Linked(Entity row, LinkEntity link)
+    {
+        if (link.JoinOperator != JoinOperator.Inner || link.LinkToAttributeName != link.LinkToEntityName + "id" || link.LinkEntities.Count > 0)
+            throw new NotSupportedException("The in-memory world answers one inner link to a table's own id.");
+        return row.GetAttributeValue<EntityReference>(link.LinkFromAttributeName) is { } to
+            ? _rows.SingleOrDefault(r => r.LogicalName == link.LinkToEntityName && r.Id == to.Id && Matches(r, link.LinkCriteria)) : null;
     }
 
     private static Entity Select(Entity row, Func<string, bool> selected)
@@ -129,6 +203,11 @@ public sealed class InMemoryEntityWorld
             ConditionOperator.Equal => stored is not null && Equals(stored, Comparable(condition.Values[0])),
             ConditionOperator.In => stored is not null && condition.Values.Select(Comparable).Any(v => Equals(stored, v)),
             ConditionOperator.Null => stored is null,
+            ConditionOperator.NotNull => stored is not null,
+            ConditionOperator.NotEqual => stored is not null && !Equals(stored, Comparable(condition.Values[0])),
+            ConditionOperator.NotIn => stored is not null && !condition.Values.Select(Comparable).Any(v => Equals(stored, v)),
+            ConditionOperator.Like when condition.Values[0] is string pattern && pattern.Length > 2 && pattern[0] == '%' && pattern[^1] == '%' =>
+                stored is string text && text.Contains(pattern[1..^1], StringComparison.OrdinalIgnoreCase),
             _ => throw new NotSupportedException($"The in-memory world does not answer {condition.Operator}."),
         };
     }

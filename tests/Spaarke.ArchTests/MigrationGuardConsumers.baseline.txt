@@ -41,6 +41,7 @@ EmailDocumentFilingAlignmentJob | not-a-consumer | Acts only on rows the product
 InboundPollingBackupService | not-a-consumer | Polls Graph for new inbound mail; creates new rows, reads no landing row
 CoreAncestorRestampJobHandler | not-a-consumer | Restamp queued by a product write or an interactive read; the scheduled reconcile is the guarded path
 DanglingRegardingPairReportJob | not-a-consumer | Report only; writes nothing
+SystemAlertSweepJob | not-a-consumer | Counts failed queue messages and writes only sprk_systemalert rows; reads no landing row
 DocumentContainerMigrationJob | not-a-consumer | Admin-run container migration of product documents
 RelocationReleaseRetryJobHandler | not-a-consumer | Retries a relocation release the product started
 ExternalAccessReconciliationJob | not-a-consumer | Reconciles sprk_externalrecordaccess grants (not a landing table)
@@ -62,6 +63,7 @@ MissSweepJob | not-a-consumer | Closes only Tasks the rules engine wrote: the qu
 ReminderSweepJob | not-a-consumer | Queues reminders only for Tasks the rules engine wrote: the query needs the engine stamps (contract row 1 refuses them on a load) and the BFF's own app as creator
 CandidateResumeJob | not-a-consumer | Reads docket candidates only, rows this application created with its own seal and payload, and finishes the confirmation a person stored in one; it acts on no landing row. Ships off
 OdpPollerJob | not-a-consumer | Reads IP rights, which are not a landing table (a load of the IP tables is refused), and acts on no landing row; ships off. Judge it again before the IP tables open to loads (slice 4f)
+IpFactsChangedJob | not-a-consumer | Starts only from change request rows this application wrote for a person's change of an IP right (IP rights are not a landing table), and acts on no landing row; ships off
 TsdrPollerJob | not-a-consumer | Reads IP rights, which are not a landing table (a load of the IP tables is refused), and acts on no landing row; ships off. Judge it again before the IP tables open to loads (slice 4f)
 ReminderDeliveryJobHandler | not-a-consumer | Plans the Task again by the same query before it sends, so an imported event is never returned
 RecalculationJobHandler | not-a-consumer | Computes a change set for Actions of Tasks the rules engine wrote (same stamps and creator); writes no landing row

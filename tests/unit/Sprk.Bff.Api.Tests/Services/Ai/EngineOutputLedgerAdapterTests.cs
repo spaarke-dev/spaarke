@@ -97,6 +97,32 @@ public class EngineOutputLedgerAdapterTests
             "sequential engine runs of the same composite must stay uniquely addressable (t{n} monotonic)");
     }
 
+    [Fact]
+    public async Task RecordAsync_WhatIsSavedToTheSessionMeanwhile_Stays()
+    {
+        var sessionManager = new StubSessionManager(BuildSession());
+        var routing = new Mock<IConsumerRoutingService>();
+        routing
+            .Setup(r => r.GetBindingByPlaybookIdAsync(PlaybookId, null, It.IsAny<CancellationToken>()))
+            .Returns(async () =>
+            {
+                var current = (await sessionManager.GetSessionAsync(TenantId, SessionGuid.ToString("N")))!;
+                await sessionManager.UpdateSessionCacheAsync(current with
+                {
+                    Title = "Acme lease",
+                    Messages = [new ChatMessage("m1", current.SessionId, ChatMessageRole.User, "And the deposit?", 1, DateTimeOffset.UnixEpoch, 1)],
+                });
+                return (Binding?)null;
+            });
+
+        var entry = await CreateSut(sessionManager, routing.Object).RecordAsync(TenantId, SessionGuid, PlaybookId, BuildSuccessResult());
+
+        var saved = sessionManager.PersistedSessions[^1];
+        saved.Outputs.Should().ContainSingle(output => output.Key == entry!.Key);
+        saved.Title.Should().Be("Acme lease");
+        saved.Messages.Should().ContainSingle();
+    }
+
     // ─── FR-P3-01 (task 040): registered playbooks key on the REAL reverse-resolved Binding ────
 
     [Fact]
@@ -307,6 +333,10 @@ public class EngineOutputLedgerAdapterTests
                 && string.Equals(sessionId, _current.SessionId, StringComparison.Ordinal)
                     ? _current
                     : null);
+
+        internal override Task<ChatSession?> GetSessionReportingFaultsAsync(
+            string tenantId, string sessionId, CancellationToken ct = default)
+            => GetSessionAsync(tenantId, sessionId, ct);
 
         internal override Task UpdateSessionCacheAsync(ChatSession session, CancellationToken ct = default, bool awaitCosmosWrite = false)
         {

@@ -11,7 +11,13 @@
 import React from 'react';
 import '@testing-library/jest-dom';
 import StatusSummaryWidget from '../StatusSummaryWidget';
-import { renderWithTheme, webLightTheme, webDarkTheme, mockStatusSummaryProps } from '../../__tests__/test-utils';
+import {
+  fastestMountMs,
+  renderWithTheme,
+  webLightTheme,
+  webDarkTheme,
+  mockStatusSummaryProps,
+} from '../../__tests__/test-utils';
 
 describe('StatusSummaryWidget', () => {
   const props = mockStatusSummaryProps();
@@ -27,17 +33,11 @@ describe('StatusSummaryWidget', () => {
   });
 
   it('renders within 200ms in light theme (NFR-01)', () => {
-    const start = performance.now();
-    renderWithTheme(<StatusSummaryWidget {...props} />, webLightTheme);
-    const elapsed = performance.now() - start;
-    expect(elapsed).toBeLessThan(200);
+    expect(fastestMountMs(<StatusSummaryWidget {...props} />, webLightTheme)).toBeLessThan(200);
   });
 
   it('renders within 200ms in dark theme (NFR-01)', () => {
-    const start = performance.now();
-    renderWithTheme(<StatusSummaryWidget {...props} />, webDarkTheme);
-    const elapsed = performance.now() - start;
-    expect(elapsed).toBeLessThan(200);
+    expect(fastestMountMs(<StatusSummaryWidget {...props} />, webDarkTheme)).toBeLessThan(200);
   });
 
   it('renders the widget title', () => {

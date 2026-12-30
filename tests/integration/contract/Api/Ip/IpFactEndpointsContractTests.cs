@@ -181,7 +181,7 @@ public class IpFactEndpointsContractTests
         response.Headers.CacheControl!.NoStore.Should().BeTrue();
         using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         var document = body.RootElement;
-        document.GetProperty("contractVersion").GetString().Should().Be("1.9.0");
+        document.GetProperty("contractVersion").GetString().Should().Be("1.13.0");
         document.GetProperty("rightId").GetString().Should().Be(IpFactsScenario.Open.ToString("D"));
         document.GetProperty("ipType").GetString().Should().Be("PATENT");
         document.GetProperty("filingType").GetProperty("routeCode").GetString().Should().Be("PCT_NATIONAL_PHASE");
@@ -263,6 +263,59 @@ public class IpFactEndpointsContractTests
         raw.Should().NotContain(IpFactsScenario.WalledTarget.ToString("D"));
     }
 
+    /// <summary>The renewal facts follow the caller's rights on the renewal rows: without Read on the table they are unavailable, and the body is the same with and without rows.</summary>
+    [Fact]
+    public async Task GetFacts_WithoutReadOnTheRenewalTable_NamesTheRenewalFactsUnavailable_WithTheSameBody_WithAndWithoutRows()
+    {
+        async Task<string> BodyAsync(bool rows, bool mayReadTheTable)
+        {
+            var scenario = new IpFactsScenario();
+            if (rows)
+            {
+                IpRenewalHistoryCases.Store(scenario.World, IpRenewalHistoryCases.ById("our intact rows"), IpFactsScenario.Open);
+                scenario.World.Row("sprk_ipright", IpFactsScenario.Open)["sprk_nextrenewaldate"] = InMemoryEntityWorld.Day("2027-07-15");
+            }
+
+            var probe = scenario.Insider().Answer(Set, IpFactsScenario.Open, AccessRights.Read);
+            probe.AppOnlyHeldPrivileges[(IpFactsScenario.CallerSystemUser, IpFactsScenario.ReadRenewals)] = mayReadTheTable;
+            var response = await ClientFor(scenario, probe).GetAsync($"/api/ip/rights/{IpFactsScenario.Open:D}/facts");
+            response.StatusCode.Should().Be(HttpStatusCode.OK);
+            // The one part that tells two requests apart is when each was asked.
+            var node = System.Text.Json.Nodes.JsonNode.Parse(await response.Content.ReadAsStringAsync())!.AsObject();
+            node.Remove("asOf").Should().BeTrue();
+            return node.ToJsonString();
+        }
+
+        var body = await BodyAsync(rows: true, mayReadTheTable: false);
+
+        body.Should().Be(await BodyAsync(rows: false, mayReadTheTable: false));
+        using var document = JsonDocument.Parse(body);
+        document.RootElement.TryGetProperty("renewal", out _).Should().BeFalse("left out, never null");
+        document.RootElement.GetProperty("unavailableFacts").EnumerateArray().Select(f => f.GetString()).Should().Equal("renewal", "dates.nextRenewal");
+        document.RootElement.GetProperty("dates").GetProperty("nextRenewal").ValueKind.Should().Be(JsonValueKind.Null);
+        using var allowed = JsonDocument.Parse(await BodyAsync(rows: true, mayReadTheTable: true));
+        allowed.RootElement.GetProperty("renewal").GetProperty("lastPaidPeriod").GetInt32().Should().Be(3, "the control");
+        allowed.RootElement.GetProperty("dates").GetProperty("nextRenewal").GetString().Should().Be("2027-07-15");
+        allowed.RootElement.TryGetProperty("unavailableFacts", out _).Should().BeFalse();
+    }
+
+    /// <summary>A question about the renewal rows that has no answer is the one 404, as for every other question of the read.</summary>
+    [Fact]
+    public async Task GetFacts_WhenAQuestionAboutTheRenewalRowsHasNoAnswer_AnswersTheUniform404()
+    {
+        var deniedScenario = new IpFactsScenario();
+        var denied = await GetAsync(deniedScenario, deniedScenario.Outsider(), IpFactsScenario.Walled);
+        var scenario = new IpFactsScenario();
+        var rows = IpRenewalHistoryCases.Store(scenario.World, IpRenewalHistoryCases.ById("our intact rows"), IpFactsScenario.Open);
+
+        var table = await GetAsync(scenario, scenario.Insider().Answer(Set, IpFactsScenario.Open, AccessRights.Read)
+            .PrivilegeUnansweredAppOnly(IpFactsScenario.CallerSystemUser, IpFactsScenario.ReadRenewals), IpFactsScenario.Open);
+        var row = await GetAsync(scenario, scenario.Insider().Answer(Set, IpFactsScenario.Open, AccessRights.Read)
+            .AnswerAppOnly(IpFactsScenario.CallerSystemUser, "sprk_iprenewals", rows[0].Id, null), IpFactsScenario.Open);
+
+        new[] { table, row }.Should().OnlyContain(r => r.Status == HttpStatusCode.NotFound && r.Body == denied.Body);
+    }
+
     /// <summary>A reinstatement that cannot be checked now answers as a renewal row's creator that cannot be read: the same status and the same body.</summary>
     [Fact]
     public async Task GetFacts_WhenTheReinstatementCannotBeReadNow_AnswersAsAFailedNeighbouringRead()
@@ -323,6 +376,33 @@ public class IpFactEndpointsContractTests
         var body = await response.Content.ReadAsStringAsync();
         body.Should().Contain("server_error").And.NotContain(Message).And.NotContain(nameof(TimeoutException)).And.NotContain(new IpFamilyUnreadException().Message);
         body.Should().NotContainEquivalentOf(IpFactsScenario.FamilyId.ToString("D")).And.NotContainEquivalentOf(IpFactsScenario.FamilyId.ToString("N"));
+    }
+
+    /// <summary>
+    /// Contract 1.11.0: a fault while a filing date's parent is read answers as the same fault of any other read of the document, body and all: nothing says which row, or that there is one.
+    /// </summary>
+    [Fact]
+    public async Task GetFacts_WhenAFilingDatesParentCannotBeReadNow_AnswersAsAnyFailedRead_AndSaysNothingOfThatParent()
+    {
+        var other = new IpFactsScenario();
+        other.World.Entities.Setup(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "sprk_ipownership"), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TimeoutException("the ownership rows"));
+        var expected = await GetAsync(other, other.Insider().Answer(Set, IpFactsScenario.Open, AccessRights.Read), IpFactsScenario.Open);
+
+        var pct = Guid.NewGuid();
+        var scenario = new IpFactsScenario();
+        scenario.World.Row("sprk_ipright", IpFactsScenario.ReadableTarget)["sprk_parentrightid"] = InMemoryEntityWorld.Ref("sprk_ipright", pct);
+        scenario.World.Entities.Setup(e => e.RetrieveMultipleAsync(
+                It.Is<QueryExpression>(q => q.EntityName == "sprk_ipright" && q.Criteria.Conditions.Any(c => c.Values.Contains(pct))), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TimeoutException($"the PCT application {pct:D}"));
+        var probe = scenario.Insider().Answer(Set, IpFactsScenario.Open, AccessRights.Read).AnswerAppOnly(IpFactsScenario.CallerSystemUser, Set, pct, AccessRights.Read);
+
+        var answer = await GetAsync(scenario, probe, IpFactsScenario.Open);
+
+        expected.Status.Should().Be(HttpStatusCode.InternalServerError, "the test's premise");
+        (answer.Status, answer.ContentType, WithoutItsId(answer.Body)).Should().Be((expected.Status, expected.ContentType, WithoutItsId(expected.Body)));
+        answer.Body.Should().NotContain(pct.ToString("D")).And.NotContain("PCT");
+        static string WithoutItsId(string body) => System.Text.RegularExpressions.Regex.Replace(body, "\"correlationId\":\"[^\"]*\"", "");
     }
 
     // =====================================================================================

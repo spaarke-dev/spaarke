@@ -524,7 +524,7 @@ public class ExtractStageTests
         var kept = new[] { new Dictionary<string, object?> { ["id"] = 1 } };
         await fixture.Staging.Inner.WriteRowsAsync(StageFixture.BatchId, StagingArea.Mapped, "sprk_matter", 0, kept.ToAsyncEnumerable());
         await fixture.Staging.Inner.WriteRowsAsync(StageFixture.BatchId, StagingArea.Raw, "other", 0, kept.ToAsyncEnumerable());
-        await fixture.Staging.Inner.PutReportAsync(StageFixture.BatchId, StagingReportName.Validation, BinaryData.FromString("{}"));
+        var report = await fixture.Staging.Inner.PutValidationReportAsync(StageFixture.BatchId, BinaryData.FromString("{}"));
         fixture.Files.Remove("CLIENTS.csv");
         var second = fixture.Queue("extract");
 
@@ -533,7 +533,7 @@ public class ExtractStageTests
         (await fixture.RawTablesAsync()).Should().Equal("other", $"x{second:N}_set_001");
         (await fixture.SummaryAsync())!.Sets.Should().ContainSingle();
         (await fixture.Staging.Inner.ListTablesAsync(StageFixture.BatchId, StagingArea.Mapped)).Should().Equal("sprk_matter");
-        (await fixture.Staging.Inner.GetReportAsync(StageFixture.BatchId, StagingReportName.Validation)).Should().NotBeNull();
+        fixture.Staging.Inner.Stored(StagingPaths.ValidationReport(StageFixture.BatchId, report)).Should().NotBeNull();
     }
 
     [Fact]

@@ -89,7 +89,18 @@ public partial class IpStoredStatusCheckTests
                 _applicationWrites.Add(fields);
                 return Task.CompletedTask;
             });
+        _application.Setup(a => a.ExecuteTransactionAsync(It.IsAny<IReadOnlyList<OrganizationRequest>>(), It.IsAny<CancellationToken>()))
+            .Returns(() =>
+            {
+                _applicationWrites.Add([]);
+                return Task.CompletedTask;
+            });
+        _ = new IpJobRows(_application, Me);
     }
+
+    private const string TypeValue = "_sprk_filingtypeid_value", ParentValue = "_sprk_parentrightid_value";
+
+    private static readonly Guid Parent = Guid.Parse("0d400000-0000-4000-8000-0000000000da");
 
     private static string RightPath => $"sprk_iprights({RightId:D})";
 
@@ -105,13 +116,13 @@ public partial class IpStoredStatusCheckTests
         StageRoute => IpStageChange.ApplyAsync(RightId, Json(new { sprk_stageid = Granted }), _caller, _application.Object,
             new IpBaseDateChange.WriteAccess(_probe.Object, Token), _log, "trace", CancellationToken.None),
         KeyFieldRoute => KeyField(new { sprk_applicationnumber = "17/123,456" }),
-        BaseDateRoute => IpBaseDateChange.ApplyAsync(RightId, Json(new { sprk_filingdate = (string?)null }), _caller, _application.Object,
+        BaseDateRoute => IpBaseDateChange.ApplyAsync(RightId, Json(new { sprk_filingdate = (string?)null }), _caller, _application.Object, IpJobRows.Configuration,
             new IpBaseDateChange.WriteAccess(_probe.Object, Token), _log, "trace", CancellationToken.None),
         _ => throw new ArgumentOutOfRangeException(nameof(route)),
     };
 
     private Task<IResult> KeyField(object body, string table = "sprk_ipright") =>
-        IpKeyFieldChange.ApplyAsync(table, RightId, Json(body), _caller, _application.Object, _log, "trace", CancellationToken.None);
+        IpKeyFieldChange.ApplyAsync(table, RightId, Json(body), _caller, _application.Object, IpJobRows.Configuration, _log, "trace", CancellationToken.None);
 
     private static JsonElement Json(object body) => JsonSerializer.SerializeToElement(body);
 
@@ -126,7 +137,10 @@ public partial class IpStoredStatusCheckTests
                                                || r.StartsWith("sprk_ipstage_refs", StringComparison.Ordinal), "no rule ran");
 
         var said = string.Join("\n", _log.Messages.Append(JsonSerializer.Serialize(problem.ProblemDetails)));
-        foreach (var value in new[] { ClosedStage.ToString("D"), Filed.ToString("D"), NotFiled.ToString("D"), Closed.ToString(), Pending.ToString() })
+        foreach (var value in new[]
+                 {
+                     ClosedStage.ToString("D"), Filed.ToString("D"), NotFiled.ToString("D"), Closed.ToString(), Pending.ToString(), FilingType.ToString("D"), Parent.ToString("D"),
+                 })
             said.Should().NotContain(value, "neither the answer nor the log carries a stored value");
         return problem.ProblemDetails.Detail!;
     }
@@ -134,7 +148,7 @@ public partial class IpStoredStatusCheckTests
     public static TheoryData<string> Routes => new() { StageRoute, KeyFieldRoute, BaseDateRoute };
 
     // =====================================================================================
-    // A difference in any of the three
+    // A difference in any of the five
     // =====================================================================================
 
     public static TheoryData<string, string[], string> RoutesAndHiddenColumns
@@ -146,6 +160,9 @@ public partial class IpStoredStatusCheckTests
             {
                 data.Add(route, [ReasonValue], "sprk_closedreasonid");
                 data.Add(route, [StageValue, LifecycleValue], "sprk_stageid,sprk_lifecycle");
+                data.Add(route, [TypeValue], "sprk_filingtypeid");
+                data.Add(route, [ParentValue], "sprk_parentrightid");
+                data.Add(route, [TypeValue, ParentValue], "sprk_filingtypeid,sprk_parentrightid");
                 data.Add(route, [StageValue, LifecycleValue, ReasonValue], "sprk_stageid,sprk_closedreasonid,sprk_lifecycle");
             }
 
@@ -157,6 +174,7 @@ public partial class IpStoredStatusCheckTests
     [MemberData(nameof(RoutesAndHiddenColumns))]
     public async Task AStoredValueTheCallersReadDoesNotHold_IsCheckFailed_TheAnswerIsNeutral_AndTheLogNamesTheColumns(string route, string[] hidden, string columns)
     {
+        Stored[ParentValue] = Parent.ToString("D");
         _caller.Masked.UnionWith(hidden);
 
         Refused(await Change(route), StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed)
@@ -235,6 +253,30 @@ public partial class IpStoredStatusCheckTests
         Refused(await Change(route), StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed);
 
         _log.Messages.Should().ContainSingle(m => m.Contains("Columns: sprk_lifecycle ", StringComparison.Ordinal));
+    }
+
+    /// <summary>Not empty but different: the two reads hold two filing types, or two parents.</summary>
+    [Theory]
+    [InlineData(StageRoute, "sprk_filingtypeid")]
+    [InlineData(KeyFieldRoute, "sprk_filingtypeid")]
+    [InlineData(BaseDateRoute, "sprk_filingtypeid")]
+    [InlineData(StageRoute, "sprk_parentrightid")]
+    [InlineData(KeyFieldRoute, "sprk_parentrightid")]
+    [InlineData(BaseDateRoute, "sprk_parentrightid")]
+    public async Task AnotherFilingTypeOrParentOfTheSameVersion_IsCheckFailed(string route, string column)
+    {
+        Stored[ParentValue] = Parent.ToString("D");
+        _application.Setup(a => a.RetrieveAsync("sprk_ipright", RightId, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .Returns((string table, Guid id, string[] columns, CancellationToken _) =>
+            {
+                var row = IpKeyFieldChangeTests.StoredAsApplication(_caller, table, id, columns);
+                row[column] = new EntityReference(row.GetAttributeValue<EntityReference>(column).LogicalName, Guid.NewGuid());
+                return Task.FromResult(row);
+            });
+
+        Refused(await Change(route), StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed);
+
+        _log.Messages.Should().ContainSingle(m => m.Contains($"Columns: {column} ", StringComparison.Ordinal));
     }
 
     // =====================================================================================
@@ -386,21 +428,37 @@ public partial class IpStoredStatusCheckTests
     }
 
     [Theory]
-    [InlineData("who: no answer")]
-    [InlineData("rights: no answer")]
-    [InlineData("rights: fault")]
-    public async Task KeyField_RightsThatCannotBeConfirmed_AreTheOne403(string shape)
+    [InlineData("WhoAmI()", 0)]
+    [InlineData("WhoAmI()", 503)]
+    [InlineData("WhoAmI()", null)]
+    [InlineData("RetrievePrincipalAccess", 0)]
+    [InlineData("RetrievePrincipalAccess", 408)]
+    [InlineData("RetrievePrincipalAccess", 429)]
+    [InlineData("RetrievePrincipalAccess", 503)]
+    [InlineData("RetrievePrincipalAccess", null)]
+    public async Task KeyField_AQuestionAboutTheRightsWithoutAnAnswer_Is503_NeverADenial(string question, int? status)
     {
-        if (shape == "who: no answer")
-            _caller.Rows.Remove("WhoAmI()");
-        else
-            _caller.OnGet = path => !path.Contains("RetrievePrincipalAccess", StringComparison.Ordinal) ? null
-                : shape == "rights: fault" ? throw new HttpRequestException("transport detail")
-                : DataverseUserResponse.Fail(503, DataverseUserClientErrorCodes.ServiceError, "Scripted fault.");
+        _caller.OnGet = path => !path.Contains(question, StringComparison.Ordinal) ? null
+            : status is not { } answered ? throw new HttpRequestException("transport detail")
+            : DataverseUserResponse.Fail(answered, DataverseUserClientErrorCodes.ServiceError, "Scripted fault.");
+
+        Refused(await KeyField(new { sprk_applicationnumber = "17/123,456" }), StatusCodes.Status503ServiceUnavailable, RecordCreationRefusal.UpstreamCode)
+            .Should().Be("Dataverse could not be reached, so nothing was changed. Try again in a few minutes.");
+        ApplicationWasAsked.Should().BeFalse();
+        _log.Messages.Should().NotContain(m => m.Contains("transport detail"));
+    }
+
+    [Theory]
+    [InlineData("WhoAmI()")]
+    [InlineData("RetrievePrincipalAccess")]
+    public async Task KeyField_AQuestionAboutTheRightsThatIsRefused_IsThe403(string question)
+    {
+        _caller.OnGet = path => path.Contains(question, StringComparison.Ordinal)
+            ? DataverseUserResponse.Fail(403, DataverseUserClientErrorCodes.AccessDenied, "No.")
+            : null;
 
         Refused(await KeyField(new { sprk_applicationnumber = "17/123,456" }), StatusCodes.Status403Forbidden, RecordCreationRefusal.DeniedCode)
             .Should().Be("Your permission to make this change could not be confirmed, so nothing was changed.");
-        _log.Messages.Should().NotContain(m => m.Contains("transport detail"));
     }
 
     [Fact]

@@ -252,6 +252,45 @@ public sealed class OpenBlockMember
     public LocalDate? CompletionDate { get; init; }
 }
 
+/// <summary>
+/// The Tasks of one block that a person left out when recording an Action, so that they were never created. The dates a run calculated for them
+/// still count for the block's later Tasks. Whether the block is open is not said here: it is open when it is one of
+/// <see cref="EvaluationContext.OpenBlocks"/>.
+/// </summary>
+public sealed class LeftOutBlock
+{
+    /// <summary>The block id (<see cref="BlockKeys.BlockId"/> of the creating Action and rule version).</summary>
+    public required string BlockId { get; init; }
+
+    /// <summary>The rule key that created the block.</summary>
+    public required string RuleKey { get; init; }
+
+    /// <summary>The rule version that created the block: its later Tasks follow that version, not a later one.</summary>
+    public required int RuleVersion { get; init; }
+
+    /// <summary>
+    /// The base date of the Action that created the block; null when the host does not know it. No plan reads it: in an open block
+    /// <see cref="OpenBlock.BaseDate"/> counts, and from a block that is not open nothing is planned.
+    /// </summary>
+    public LocalDate? BaseDate { get; init; }
+
+    /// <summary>The members left out. An entry with none has no effect.</summary>
+    public IReadOnlyList<LeftOutMember> Members { get; init; } = [];
+}
+
+/// <summary>
+/// One left-out member and its due date. It has no computed (unrolled) date, as <see cref="OpenBlockMember.ComputedDue"/> of a member read from the
+/// docket is not set, and no completion date: there is no Task that could be completed. A formula that reads one of them reports the missing fact.
+/// </summary>
+public sealed class LeftOutMember
+{
+    /// <summary>The member key: the bare key or its <see cref="BlockKeys.Remedy"/> form (<see cref="BlockKeys.IsMember"/>).</summary>
+    public required string MemberKey { get; init; }
+
+    /// <summary>The due date (rolled) the Task would show, when the member has one.</summary>
+    public LocalDate? DueDate { get; init; }
+}
+
 /// <summary>A rule version ready to evaluate: the parsed document and its content hash (the stamp on every intent, design 7.3).</summary>
 public sealed class CompiledRule
 {
@@ -295,8 +334,8 @@ public sealed class EvaluationContext
     public required FactSnapshot Facts { get; init; }
 
     /// <summary>
-    /// The compiled rules of the release, every version, or the ones <see cref="ActionRuleLookup.For"/> gives for this Action and these open
-    /// blocks (the same plan; what the hosts pass). Input order does not matter.
+    /// The compiled rules of the release, every version, or the ones <see cref="ActionRuleLookup.For"/> gives for this Action, these open
+    /// blocks and <see cref="LeftOut"/> (the same plan; what the hosts pass). Input order does not matter.
     /// </summary>
     public required IReadOnlyList<CompiledRule> Rules { get; init; }
 
@@ -317,6 +356,18 @@ public sealed class EvaluationContext
 
     /// <summary>The right's open blocks, for remedies and closes by a later Action. Empty when none.</summary>
     public IReadOnlyList<OpenBlock> OpenBlocks { get; init; } = [];
+
+    /// <summary>
+    /// Tasks a person left out when recording an earlier Action of the right, one entry for each block; empty when none, and the plan is then the same as
+    /// without this input. In an open block a left-out member gives its due date to the later Tasks that need it; a miss or an outcome of it adds nothing.
+    /// From a block that is not open nothing is planned, and the plan says so for each member the Action would have activated
+    /// (<see cref="Plans.PlanDiagnosticKind.LeftOutByPerson"/>). An entry whose rule version is not in the release has no effect.
+    /// </summary>
+    /// <remarks>
+    /// An entry does not name the Action a remedy member was left out from. So an Action that activates that member plans it, also when it is the
+    /// same Action evaluated again.
+    /// </remarks>
+    public IReadOnlyList<LeftOutBlock> LeftOut { get; init; } = [];
 
     /// <summary>
     /// The release's catalog. When the Action type is a milestone (catalog <c>recordsFact</c>), the fact it records is the Action's base

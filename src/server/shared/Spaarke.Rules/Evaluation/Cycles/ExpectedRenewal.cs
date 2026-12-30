@@ -25,7 +25,7 @@ public static class ExpectedRenewalCodes
     /// <summary>A period is expected (<see cref="ExpectedRenewalStatus.Planned"/>).</summary>
     public const string Planned = "planned";
 
-    /// <summary>Nothing due: the latest recorded period was abandoned. For a reinstated right that is a period above the limit of its reinstatement.</summary>
+    /// <summary>Nothing due: the latest recorded period was abandoned, or was not paid. For a reinstated right that is a period above the limit of its reinstatement.</summary>
     public const string Abandoned = "abandoned";
 
     /// <summary>Nothing due: every period of the series is recorded or past.</summary>
@@ -122,6 +122,9 @@ public sealed class ExpectedRenewalResult
     /// <summary>The rule that planned the period, or that reads the fact that is not counted. For a person to read: never compare on it (a first rule and its -NEXT rule share one slot).</summary>
     public string? RuleKey { get; init; }
 
+    /// <summary>The rule version the period was planned with, and its content hash; set when planned. The dates of this result are that version's.</summary>
+    public PlanRuleReference? Rule { get; init; }
+
     /// <summary>The expected period (its first term); set when planned.</summary>
     public int? Period { get; init; }
 
@@ -165,6 +168,17 @@ public sealed class ExpectedRenewalResult
     /// </summary>
     public IReadOnlyList<RenewalPeriodPassedOver> PassedOver { get; init; } = [];
 
+    /// <summary>
+    /// The periods of a series whose first period a date decides (<c>firstTermOnOrAfter</c>), whether or not they have a record, each with its last payable day (task
+    /// 405am): from the first one to the expected one, or to the last one of the series when it is complete; when another rule covers the cycle date, those before that
+    /// period. A period of several terms is one entry. Empty for every other rule and when nobody planned the series. The type is that of
+    /// <see cref="PassedOver"/>, but an entry here says nothing about a record: the caller compares it with the rows.
+    /// </summary>
+    public IReadOnlyList<RenewalPeriodPassedOver> Series { get; init; } = [];
+
+    /// <summary>The first period of the series (<see cref="Series"/>); null for a rule whose first period no date decides, and with no planned series.</summary>
+    public int? SeriesFrom => Series.Count > 0 ? Series[0].Period : null;
+
     /// <summary>The period is due before the renewal service start date: the row is raised as paid elsewhere, with no Task.</summary>
     public bool PaidOtherChannel { get; init; }
 
@@ -194,11 +208,14 @@ public static class ExpectedRenewal
     private const string RegistrationFact = "asset.dates.registration";
     private const string FilingFact = "asset.dates.filing";
     private const string NationalPhaseEntryFact = "asset.dates.nationalPhaseEntry";
-    private const string LifecycleFact = "asset.status.lifecycle";
-    private const string InForceCode = "IN_FORCE";
-    private const string PendingCode = "PENDING";
+    internal const string LifecycleFact = "asset.status.lifecycle";
+    internal const string InForceCode = "IN_FORCE";
+    internal const string PendingCode = "PENDING";
 
-    /// <summary>The Action type codes a stand-in is made for, each with the stored date it stands on.</summary>
+    /// <summary>
+    /// The Action type codes a stand-in is made for, each with the stored date it stands on: every milestone a renewal series starts from. The one list, for the daily
+    /// check and for a period a right already has.
+    /// </summary>
     public static IReadOnlyDictionary<string, string> Milestones { get; } = new SortedDictionary<string, string>(StringComparer.Ordinal)
     {
         ["ASSET.FILING.RECORDED"] = FilingFact,
@@ -209,8 +226,28 @@ public static class ExpectedRenewal
     };
 
     /// <summary>
+    /// The patent filing types that owe no renewal fee at all, each with its reason and source (task 405am): for these a missing renewal rule is right, and the
+    /// timeline says nothing. Closed. Another type is added only with a source. A state is never an entry: that no rule covers it says nothing about its fees.
+    /// </summary>
+    public static IReadOnlyDictionary<string, string> FilingTypesWithoutRenewalFee { get; } = new SortedDictionary<string, string>(StringComparer.Ordinal)
+    {
+        ["US-PAT-PLANT"] = "A US plant patent has no maintenance fee: 35 U.S.C. 41(b)(3).",
+        ["US-PAT-PROV"] = "A US provisional application is regarded as abandoned 12 months after its filing, and maintenance fees are for patents: 35 U.S.C. 111(b)(5) and 41(b)(1).",
+        ["WO-PAT-PCT"] = "The fees of an international application are those of the Schedule of Fees of the PCT Regulations (Rule 96), with no yearly fee. A yearly fee is owed for the national or regional right.",
+    };
+
+    /// <summary>
+    /// No renewal rule applies to the right: every result has the code <see cref="ExpectedRenewalCodes.NoRule"/> or <see cref="ExpectedRenewalCodes.RuleNotMatched"/>
+    /// (task 405am). The one test for this, for every reader.
+    /// </summary>
+    /// <param name="results">All the results of one right (<see cref="For"/>): one slot alone does not tell, because a rule of another slot may apply.</param>
+    public static bool NoRuleApplies(IEnumerable<ExpectedRenewalResult> results) =>
+        results.All(result => result.Code is ExpectedRenewalCodes.NoRule or ExpectedRenewalCodes.RuleNotMatched);
+
+    /// <summary>
     /// The expected period, or the reason there is none, once for each renewal slot whose rules cover the right's country and type, slot order
-    /// (ordinal). Never empty: a right no rule covers gives one result with <see cref="ExpectedRenewalCodes.NoRule"/>.
+    /// (ordinal). Never empty: a right no rule covers gives one result with <see cref="ExpectedRenewalCodes.NoRule"/>. For a period the right already has (task 405ah)
+    /// the facts of <paramref name="context"/> name that period as the open one; it is then the period planned, whichever milestone its series started from.
     /// </summary>
     /// <param name="context">
     /// The right's facts, the release (rules, calendars, parameters, catalog, settings) and the as-of date and instant, as the timeline takes
@@ -230,7 +267,7 @@ public static class ExpectedRenewal
         foreach (var slot in slots)
         {
             var answers = new List<ExpectedRenewalResult>();
-            foreach (var code in Milestones.Keys)
+            foreach (var (code, dateFact) in Milestones)
             {
                 var probe = Context(context, code, context.AsOf, []);
                 var starts = new List<CompiledRule>();
@@ -242,14 +279,14 @@ public static class ExpectedRenewal
                         unknown.UnionWith(missing);
                         if (missing.Count > 0)
                         {
-                            asked.Add(Milestones[code]);
+                            asked.Add(dateFact);
                         }
                     }
                 }
 
                 if (starts.Count > 0) // else the slot is another country's or another type's
                 {
-                    answers.Add(OfSlot(context, slot.Key, code, starts, [.. derivations, .. slot]));
+                    answers.Add(OfSlot(context, slot.Key, code, dateFact, starts, [.. derivations, .. slot]));
                 }
             }
 
@@ -307,7 +344,7 @@ public static class ExpectedRenewal
         && facts.TryGet(LifecycleFact, out var lifecycle) && lifecycle.Text is { } state && !string.Equals(state, InForceCode, StringComparison.Ordinal)
         && !(fact is FilingFact or NationalPhaseEntryFact && string.Equals(state, PendingCode, StringComparison.Ordinal));
 
-    private static ExpectedRenewalResult OfSlot(ProjectionContext context, string slot, string code, List<CompiledRule> starts, IReadOnlyList<CompiledRule> rules)
+    private static ExpectedRenewalResult OfSlot(ProjectionContext context, string slot, string code, string fact, List<CompiledRule> starts, IReadOnlyList<CompiledRule> rules)
     {
         if (ByScope(context.Facts, slot) is { } byScope)
         {
@@ -317,7 +354,6 @@ public static class ExpectedRenewal
         // Whether a rule applies is asked before the date: a rule that does not match has nothing to say about a missing date.
         var probe = Context(context, code, context.AsOf, []);
         var applying = starts.Where(rule => RuleMatcher.MayApply(probe, rule)).ToList();
-        var fact = Milestones[code];
         var noDate = !context.Facts.TryGet(fact, out var stored) || stored.Kind == FactKind.Null;
         if (applying.Count == 0)
         {
@@ -376,7 +412,7 @@ public static class ExpectedRenewal
     private static ExpectedRenewalResult Reason(string slot, EvaluationContext evaluation, OutcomePlan plan, List<CompiledRule> applying)
     {
         // Could not plan goes before any "nothing due": an answer that is not certain is not "nothing due".
-        // A period passed over is said beside the answer and is never the reason for it.
+        // A period passed over is said beside the answer and is never the reason for it; nor is a block's Task that a person left out (none is passed here).
         var diagnostics = plan.Diagnostics
             .Where(diagnostic => diagnostic.IsAboutTheOutcome())
             .Select(diagnostic => (Diagnostic: diagnostic, Code: CodeOf(diagnostic.Kind)))
@@ -397,7 +433,8 @@ public static class ExpectedRenewal
                 Code = code,
                 MissingFacts = first.MissingFacts,
                 Review = ReviewOf(plan, first.RuleKey, null),
-                PassedOver = PassedOverBy(plan, first.RuleKey),
+                PassedOver = OfRule(plan.PassedOver, first.RuleKey),
+                Series = OfRule(plan.Series, first.RuleKey),
             };
         }
 
@@ -439,6 +476,7 @@ public static class ExpectedRenewal
                     Code = why,
                     Review = CycleScheduleEvaluator.PassedOverDiagnostics(rule.Document, passedOver, evaluation.AsOf),
                     PassedOver = passedOver,
+                    Series = CycleScheduleEvaluator.Series(rule.Document, cycle),
                 };
             }
         }
@@ -469,6 +507,7 @@ public static class ExpectedRenewal
         Status = ExpectedRenewalStatus.Planned,
         Code = ExpectedRenewalCodes.Planned,
         RuleKey = raise.Rule.RuleKey,
+        Rule = raise.Rule,
         Period = raise.PeriodNumber,
         ThroughPeriod = raise.ThroughPeriodNumber,
         PeriodKind = raise.PeriodKind,
@@ -478,7 +517,8 @@ public static class ExpectedRenewal
         InstructionDeadline = raise.InstructionDeadline,
         StandingDecision = raise.StandingDecision,
         Review = ReviewOf(plan, raise.Rule.RuleKey, raise.MemberKey),
-        PassedOver = PassedOverBy(plan, raise.Rule.RuleKey),
+        PassedOver = OfRule(plan.PassedOver, raise.Rule.RuleKey),
+        Series = OfRule(plan.Series, raise.Rule.RuleKey),
         PaidOtherChannel = raise.PaidOtherChannel == true,
         Tasks = plan.Intents.OfType<CreateTaskIntent>()
             .Where(task => task.DueDate is not null)
@@ -499,8 +539,8 @@ public static class ExpectedRenewal
             && (d.Kind == PlanDiagnosticKind.RenewalPeriodPassedOver || (memberKey is not null && string.Equals(d.MemberKey, memberKey, StringComparison.Ordinal))))
         .ToList();
 
-    private static List<RenewalPeriodPassedOver> PassedOverBy(OutcomePlan plan, string? ruleKey) =>
-        plan.PassedOver.Where(passed => string.Equals(passed.RuleKey, ruleKey, StringComparison.Ordinal)).ToList();
+    private static List<RenewalPeriodPassedOver> OfRule(IReadOnlyList<RenewalPeriodPassedOver> periods, string? ruleKey) =>
+        periods.Where(period => string.Equals(period.RuleKey, ruleKey, StringComparison.Ordinal)).ToList();
 
     private static ExpectedRenewalResult Nothing(string? slot, string code) => new() { Slot = slot, Status = ExpectedRenewalStatus.NothingDue, Code = code };
 

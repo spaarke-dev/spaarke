@@ -32,6 +32,8 @@
 
 Master merged 2026-12-23: `ReminderSweepJob` and `ReminderDeliveryJobHandler` (rules engine task 412) are `not-a-consumer` for the same reason as `MissSweepJob`: both read through `ReminderQuery`, which returns only Tasks with the engine stamps and the BFF's own app as creator.
 
+`IpFactsChangedJob` (spaarke-ip-module-r1, 2026-12-27) is `not-a-consumer`: it starts only from change request rows the application wrote for a person's change of an IP right, IP rights are not a landing table, and it ships off.
+
 PR #4263 is on master. `MissSweepJob` and `RecalculationJobHandler` are `not-a-consumer`: both select only Tasks the rules engine wrote (engine stamps, which contract row 1 refuses on a load, and the BFF's own app as creator); recalculation writes no landing row. **Owed:** `EvaluateActionJobHandler` is now editable here, so its `pending-coordination` line must become a verdict, agreed with spaarke-rules-engine-r1.
 
 ## Guarded consumers
@@ -96,6 +98,7 @@ No guarded consumer is on a hot interactive path: all are jobs or the app-only p
 | EmailDocumentFilingAlignmentJob | Services.Communication | not-a-consumer | rows the product mirror marked |
 | CoreAncestorRestampJobHandler | Services.Dataverse | not-a-consumer | queued by product writes or interactive reads |
 | DanglingRegardingPairReportJob | Services.Dataverse | not-a-consumer | report only |
+| SystemAlertSweepJob | Services.SystemAlerts | not-a-consumer | counts failed queue messages, writes only `sprk_systemalert` |
 | DocumentContainerMigrationJob, RelocationReleaseRetryJobHandler | Services.Documents | not-a-consumer | admin-run, product-started |
 | ExternalAccessReconciliationJob, FlaggedUserPlacementJob, GrantExpiryReminderJob, NoAccessShareReconciliationJob, SecureRecordIsolationCensusJob | Services.ExternalAccess | not-a-consumer | grants, users, census |
 | StoredFileReconcileJob, RecordRuleSetRetireJob | Services.Finance | not-a-consumer | not landing tables |

@@ -145,6 +145,25 @@ public class OfficeEmailSaveMessageKeyTests
     }
 
     [Fact]
+    public async Task SameEmailSavedBySecondRecipient_AsAFileOfItsOwn_IsQueuedUnderAKeyOfItsOwn()
+    {
+        // #4858: the worker skips a message whose key it finished. The second mailbox's copy has other bytes, so it is a document of
+        // its own (identical bytes are a content duplicate, which queues nothing).
+        var world = Fixture.UseNewWorld();
+        var client = Fixture.CreateClient();
+        var record = new SaveEntityReference { EntityType = "matter", EntityId = Guid.NewGuid() };
+        var first = EmailSave(RfcId, ItemId, record);
+        var second = first with { Email = first.Email! with { Body = "<p>The email text</p><p>External sender</p>" } };
+
+        (await client.SendAsync(Post(first))).StatusCode.Should().Be(HttpStatusCode.Accepted);
+        (await client.SendAsync(Post(second, oid: OtherRecipientOid))).StatusCode.Should().Be(HttpStatusCode.Accepted);
+
+        world.Jobs.Should().HaveCount(2);
+        world.Jobs.Select(j => j.IdempotencyKey).Distinct().Should().ContainSingle("precondition: both saves share the server key");
+        world.FinalizationMessageKeys.Should().BeEquivalentTo(world.JobRows.Keys.Select(id => $"office-save|{id:N}"));
+    }
+
+    [Fact]
     public async Task FirstUserSavesAgain_AfterASecondRecipientsNewerSave_IsTheFirstUsersDuplicate()
     {
         // A, then B (a newer job under the same key), then A again: A's own job answers — B's newer row must not hide it.

@@ -78,6 +78,15 @@ public sealed class RenewalWriteProofGuardTests
         Executor + "/JudgedItem", CoreNs + ".RenewalRightGuard/Session", "System.Int32", Executor + "/PeriodChoice",
         "System.Collections.Generic.List`1<Sprk.Bff.Api.Services.Rules.Evaluation.RunDiagnostic>", Token);
 
+    /// <summary>
+    /// Task 405ap: the executor's last step for one open renewal Task that is there already: whether its description says that an instruction was not applied. It takes the proof and the period's
+    /// row itself, and its one write is conditional on the version the pass read.
+    /// </summary>
+    internal static readonly MemberSig TellTask = Sig(Executor, "TellTaskAsync",
+        Request, "Sprk.Bff.Api.Services.Rules.Execution.EngineRunRoute", CoreNs + ".RenewalRightGuard/Session", "Spaarke.Rules.Plans.RaiseRenewalIntent",
+        "Sprk.Bff.Api.Services.Rules.Execution.VerifiedEngineRow", "System.Boolean", Executor + "/PeriodChoice",
+        "System.Collections.Generic.List`1<Sprk.Bff.Api.Services.Rules.Evaluation.RunDiagnostic>", Token);
+
     /// <summary>Task 405n slice 2g: what an evaluation does with the held items of a period's Task; the only way to <see cref="UpdateHeldItem"/>.</summary>
     internal static readonly MemberSig HeldItem = Sig(Executor, "HeldItemAsync",
         Request, "Sprk.Bff.Api.Services.Rules.Execution.EngineRunRoute", "Spaarke.Rules.Plans.CreateTaskIntent", "Spaarke.Rules.Model.ContentGate",
@@ -114,6 +123,7 @@ public sealed class RenewalWriteProofGuardTests
         [IpRenewalPeriodWriterCallerGuardTests.RaiseRenewalRaise] = "the period's row: the one call of W3's write, with the row state the proof carries",
         [BeforePeriodTask] = "the executor's last step before it creates a renewal Task or plans a held one again: the lease, and the period's row once more",
         [RecalculationTurn] = "one try of a recalculation's apply or rollback to write one date of an existing renewal Task, at the version the proof names",
+        [TellTask] = "the executor's one write of an open renewal Task's description (task 405ap): no date, at the version the proof names",
         [HeldItemReady] = "the last step before a person's confirmation of a held renewal Task or acceptance of a held renewal date, at the version the proof names",
     };
 
@@ -137,6 +147,9 @@ public sealed class RenewalWriteProofGuardTests
     /// <summary>The write that plans a held item again.</summary>
     internal static readonly MemberSig PlanHeldItemAgain = Sig(Writer, "PlanHeldItemAgainAsync", Route, ExecutionNs + ".EngineEventHeldPlan", Token);
 
+    /// <summary>The write of the sentence that an instruction was not applied, on an open renewal Task (task 405ap).</summary>
+    internal static readonly MemberSig SetNotAppliedText = Sig(Writer, "SetNotAppliedTextAsync", Route, ExecutionNs + ".EngineEventNotAppliedText", Token);
+
     private const string Completions = ExecutionNs + ".Outcomes.Events.CompletionActionEnqueuer";
 
     /// <summary>Every write that can make a renewal Task or a date of one, and every method that may call it.</summary>
@@ -146,11 +159,15 @@ public sealed class RenewalWriteProofGuardTests
         {
             [RulesOutcomeHandlerCallerGuardTests.ExecutorRunIntent] = new("the executor's claim of an intent, which is the Task itself", BeforePeriodTask),
             [Sig(Completions, "ClaimAndEnqueueAsync", "System.String", "System.String", "System.Guid", "System.Guid", "System.String", "NodaTime.LocalDate",
-                ExecutionNs + ".EngineEventStamp", "System.String", "System.String", Token)] = new("an Action that is recorded, never a Task"),
+                ExecutionNs + ".EngineEventStamp", "System.String", "System.String", Token, "System.Boolean", "System.Nullable`1<NodaTime.Instant>")] =
+                new("an Action that is recorded, never a Task"),
             [Sig(Completions, "RecordMissAsync", ExecutionNs + ".Outcomes.Events.MissedTask", "System.String",
                 "System.Collections.Generic.Dictionary`2<System.Guid,System.Nullable`1<System.Guid>>", Token)] = new("the TaskMissed Action, never a Task"),
             [Sig(ExecutionNs + ".Outcomes.Fields.HeldFieldChange", "RaiseAsync", Route, ExecutionNs + ".Outcomes.Fields.HeldFieldChangeRequest", Token)] =
                 new("a held change: the date is written when a person accepts it, which is a listed way of its own"),
+            [Sig(ExecutionNs + ".Outcomes.Events.RightNotice", "CreateOnceAsync", Route, ExecutionNs + ".Outcomes.Events.RightNoticeRequest",
+                ExecutionNs + ".EngineEventCreate")] =
+                new("a notice on a right (task 405d): its member key is never a renewal period's"),
             [Sig(Recalculation + ".RecalculationService", "ClaimAsync", Route, Recalculation + ".ChangeSetItem", "System.Guid", "System.String", "System.String", Token)] =
                 new("a row that holds a claim, with no member, Task type or date"),
         },
@@ -175,6 +192,10 @@ public sealed class RenewalWriteProofGuardTests
         [PlanHeldItemAgain] = new Dictionary<MemberSig, Way>
         {
             [UpdateHeldItem] = new("an evaluation, ordinary or a check pass, that plans a held renewal Task again", BeforePeriodTask),
+        },
+        [SetNotAppliedText] = new Dictionary<MemberSig, Way>
+        {
+            [TellTask] = new("the description of an open renewal Task that is there already, and no other column", Spend),
         },
     };
 
@@ -226,7 +247,7 @@ public sealed class RenewalWriteProofGuardTests
         var references = References(module);
         var stepped = TaskWriters.Values.SelectMany(w => w).Where(w => w.Value.ProofStep is not null).ToList();
 
-        Assert.Equal(5, stepped.Count);
+        Assert.Equal(6, stepped.Count);
         Assert.All(stepped, way => Assert.Contains(
             Problems(references.Where(r => !(r.Source == way.Key.ToString() && r.Target == way.Value.ProofStep!.ToString())).ToList()),
             p => p.StartsWith($"{way.Key} calls ", StringComparison.Ordinal)));
@@ -264,6 +285,7 @@ public sealed class RenewalWriteProofGuardTests
     [InlineData(nameof(RenewalProofControls.UpdatesAnEventAsync), "EngineEventWriter::UpdateAsync(")]
     [InlineData(nameof(RenewalProofControls.ConfirmsAnItemAsync), "EngineEventWriter::ConfirmAsync(")]
     [InlineData(nameof(RenewalProofControls.PlansAnItemAgainAsync), "EngineEventWriter::PlanHeldItemAgainAsync(")]
+    [InlineData(nameof(RenewalProofControls.SaysItOnATaskAsync), "EngineEventWriter::SetNotAppliedTextAsync(")]
     [InlineData(nameof(RenewalProofControls.ReadsAnItemsPlanAsync), "RunRecorder::ReadPlanOfItemAsync(")]
     [InlineData(nameof(RenewalProofControls.HoldsOne), null)]
     [InlineData(nameof(RenewalProofControls.NamesTheWrites), null)]
@@ -340,6 +362,9 @@ internal static class RenewalProofControls
 
     internal static async Task<object> PlansAnItemAgainAsync(EngineEventWriter writer, EngineRunRoute route, EngineEventHeldPlan again, CancellationToken ct) =>
         await writer.PlanHeldItemAgainAsync(route, again, ct).ConfigureAwait(false);
+
+    internal static async Task<object> SaysItOnATaskAsync(EngineEventWriter writer, EngineRunRoute route, EngineEventNotAppliedText change, CancellationToken ct) =>
+        await writer.SetNotAppliedTextAsync(route, change, ct).ConfigureAwait(false);
 
     internal static async Task<object> ReadsAnItemsPlanAsync(Sprk.Bff.Api.Services.Rules.Evaluation.RunRecorder runs, VerifiedEngineRow item, CancellationToken ct) =>
         await runs.ReadPlanOfItemAsync(item, Guid.Empty, Guid.Empty, ct).ConfigureAwait(false);

@@ -77,6 +77,73 @@ public sealed partial class RecordCreationServicePipelineSeamTests
     }
 
     [Fact]
+    public async Task SecuredBaseDates_ARightWithBothDates_IsCreatedWithThem()
+    {
+        SecuredStageWorld();
+        _scripted.SecuredColumns.UnionWith(["sprk_filingdate", "sprk_nationalphaseentrydate"]);
+
+        var outcome = await CreateRight(IpStageFiled, IpExistingFamily, FilingDate, EntryDate);
+
+        outcome.Succeeded.Should().BeTrue(outcome.Refusal?.Detail);
+        Text(TheRight(), "sprk_filingdate").Should().Be((string)FilingDate.Item2!);
+        Text(TheRight(), "sprk_nationalphaseentrydate").Should().Be((string)EntryDate.Item2!);
+    }
+
+    [Fact]
+    public async Task SecuredBaseDates_AnotherSecuredColumnOfTheRight_IsStillRefused_NamingItAlone()
+    {
+        SecuredStageWorld();
+        _scripted.SecuredColumns.UnionWith(["sprk_filingdate", "sprk_nationalphaseentrydate", "sprk_applicationnumber"]);
+
+        var outcome = await CreateRight(IpStageFiled, IpExistingFamily, FilingDate);
+
+        outcome.Refusal!.Code.Should().Be(RecordCreationRefusal.DeniedCode);
+        outcome.Refusal.Detail.Should().Contain("sprk_applicationnumber").And.NotContain("sprk_filingdate");
+        _creates.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("prvCreatesprk_ipright")]
+    [InlineData("prvAppendsprk_ipright")]
+    [InlineData("prvAppendTosprk_ipstage_ref")]
+    public async Task SecuredBaseDates_ACallerWithoutOneOfTheRights_IsRefused_AndNothingIsWritten(string missing)
+    {
+        SecuredStageWorld();
+        _scripted.SecuredColumns.UnionWith(["sprk_filingdate", "sprk_nationalphaseentrydate"]);
+        _scripted.Held.Remove(missing);
+
+        var outcome = await CreateRight(IpStageFiled, IpExistingFamily, FilingDate);
+
+        outcome.Refusal.Should().NotBeNull();
+        Problem(outcome, IpFamilyInvariant.RightTable).Status.Should().BeOneOf(StatusCodes.Status403Forbidden, StatusCodes.Status404NotFound);
+        _creates.Should().BeEmpty();
+    }
+
+    /// <summary>The filing date of a right that takes it from its parent is the parent's, whatever stage the right starts in.</summary>
+    [Theory]
+    [InlineData("pct", "planned", IpErrorCodes.FilingDateNotPct)]
+    [InlineData("pct", "no_stage", IpErrorCodes.FilingDateNotPct)]
+    [InlineData("european", "planned", IpErrorCodes.FilingDateNotEuropean)]
+    [InlineData("european", "no_stage", IpErrorCodes.FilingDateNotEuropean)]
+    // A right is never created closed: that refusal comes first. The date rule itself does not read the stage (IpInternationalFilingDateTests).
+    [InlineData("pct", "closed", IpErrorCodes.CloseWithoutReason)]
+    [InlineData("european", "closed", IpErrorCodes.CloseWithoutReason)]
+    public async Task SecuredBaseDates_AnotherDateThanTheParents_IsRefusedInEveryStage_AndNothingIsWritten(string parent, string start, string code)
+    {
+        if (parent == "pct")
+            PhaseCreateWorld();
+        else
+            PartCreateWorld();
+        _scripted.SecuredColumns.UnionWith(["sprk_stageid", "sprk_filingdate", "sprk_nationalphaseentrydate"]);
+        Guid? stage = start switch { "planned" => IpStageDraftPlanned, "closed" => IpStageClosed, _ => null };
+
+        var outcome = await CreatePhaseRight(stage, UnderThePct, EntryDate, ("sprk_filingdate", "2023-06-02"));
+
+        outcome.Refusal!.Code.Should().Be(code);
+        _creates.Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task ASecuredStage_AnActiveStageWithoutItsDate_IsBaseDateRequired_AndNothingIsWritten()
     {
         SecuredStageWorld();

@@ -389,6 +389,18 @@ public sealed class NdaIntakeHarnessSubjectTests
             _output.WriteLine($"{write}: {length} characters (budget {LegacyColumnBudget}, column {IntakeRunStore.MaxStateLength})");
         }
 
+        // The same state with an administrator's decision on it: the two decision columns of the hold, who finished it without documents and
+        // the released marker. It fits the column that is not enlarged, without the margin.
+        var decided = IntakeRunState.Parse(heaviest);
+        var by = Guid.Empty.ToString("D");
+        var at = new DateTimeOffset(2026, 12, 28, 15, 58, 32, TimeSpan.Zero).AddTicks(1_234_567);
+        decided.Held = decided.Held! with { AwaitsDecision = true, DecidedBy = by, DecidedAt = at };
+        decided.WithoutDocuments = new IntakeWithoutDocuments(by, at);
+        decided.Markers[IntakeDoorReturnBase.ReleasedMarker] = "1";
+        var decision = decided.Serialize().Length;
+        _output.WriteLine($"decision (hold kept): {decision} characters (column not enlarged {LegacyColumnLength})");
+        decision.Should().BeGreaterThan(heaviest.Length).And.BeLessThan(LegacyColumnLength);
+
         foreach (var (property, value) in recordWithHold)
         {
             _output.WriteLine($"  {property}: {value?.ToJsonString().Length ?? 0}");
