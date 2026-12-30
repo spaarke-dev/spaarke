@@ -308,7 +308,8 @@ internal sealed class ConnectorPoller
                 {
                     _logger.LogWarning("[RULES-CONNECTOR] {Connector}: right {RightId}: its filing could not be read ({ExceptionType}).",
                         connectorId, asset.RightId, ex.GetType().Name);
-                    if (!await FailedAsync(run, asset.RightId, ct).ConfigureAwait(false))
+                    if (!await NotWrittenAsync(run, asset, ct).ConfigureAwait(false)
+                        || !await FailedAsync(run, asset.RightId, ct).ConfigureAwait(false))
                         return;
                     continue;
                 }
@@ -332,7 +333,8 @@ internal sealed class ConnectorPoller
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
                 _logger.LogWarning("[RULES-CONNECTOR] {Connector}: right {RightId} not mapped ({ExceptionType}).", connectorId, asset.RightId, ex.GetType().Name);
-                if (!await FailedAsync(run, asset.RightId, ct).ConfigureAwait(false))
+                if (!await NotWrittenAsync(run, asset, ct).ConfigureAwait(false)
+                    || !await FailedAsync(run, asset.RightId, ct).ConfigureAwait(false))
                     return;
                 continue;
             }

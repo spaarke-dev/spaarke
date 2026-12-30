@@ -700,17 +700,22 @@ public class ConnectorPollerTests
     [Theory]
     [InlineData("cannot be told")]
     [InlineData("not stored")]
+    [InlineData("the question faults")]
+    [InlineData("not mapped")]
     public async Task A_right_with_no_cursor_keeps_the_window_of_the_day_its_answer_first_could_not_be_written(string why)
     {
         var world = new PollerWorld(rights: 1);
         var first = world.Today;
         world.Events[R(1)] = [new OfficeEvent("ABC", first.AddDays(-180)), new OfficeEvent("ABC", first.AddDays(-184))];
-        world.CanBeTold = _ => why != "cannot be told";
+        world.CanBeTold = _ => why == "the question faults" ? throw new InvalidOperationException("no answer") : why != "cannot be told";
+        world.CodeOf = _ => why == "not mapped" ? throw new InvalidOperationException("no map") : PollerWorld.Action;
         world.Store.Refuses = _ => why == "not stored";
         await world.RunAsync();
-        world.Time.Advance(TimeSpan.FromDays(5));
+        world.Time.Advance(TimeSpan.FromDays(8));
         await world.RunAsync();
+        (await world.Unwritten()).Should().Equal([world.Listed(1, first)], "it is listed from the first day, whatever the reason");
         world.CanBeTold = _ => true;
+        world.CodeOf = _ => PollerWorld.Action;
         world.Store.Refuses = _ => false;
 
         (await world.RunAsync()).Created.Should().Be(1, "the event was in the window on the first day");
