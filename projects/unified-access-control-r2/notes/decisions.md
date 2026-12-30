@@ -3981,3 +3981,5 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-30 IP PR 4979: landed c9cbcc2601a84da3b11c6210fb53b83ef7c00c65, tree equals a clean merge of the agreed head 8cf7cf2bca.
 - 2026-12-30 Rules preview: the preview's explanation follows the caller's rights on the status columns; own small PR (rre-408b) before 408b-2, one pass.
 - 2026-12-30 IP DEF-68 (#4948): the after-create stamp step also in TaskActionCore, agreed with conditions; one pass, full SHA.
+- 2026-12-30 IP PR 4983 (lock script slice): AGREE at 678706b43cd7f6079783731a29a840bede3ea382; read-only runs on dev as expected. Follow-up slice before any other environment, one pass.
+- 2026-12-30 Dev build 114 = cd08965c20ef690e28a22b07ab30aaaf20402f0c: AGREE (by reading, tests and CI green first). Way back: server 2e60f20634 with the Console from 79d4084b32; Compose text saved first; to me first when a match confirmation or a renewal row exists.
