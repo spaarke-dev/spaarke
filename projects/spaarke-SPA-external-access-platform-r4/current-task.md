@@ -1,12 +1,14 @@
-# Current task: spa-r4 (state at 2026-12-30 06:20Z)
+# Current task: spa-r4 (state at 2026-12-30 08:20Z)
 
 Session branch: `work/spa-r4-notes-1206` (notes only, no PR). Older narrative is in git history of this file.
 
-## Active: the portal shows a message without its filing reference (asked by uac-r2, 2026-12-30; no issue)
-- Worktree `C:\tmp\wt-msgtext`, branch `fix/portal-message-text` (from master `557da21adf`). Uncommitted at 06:20Z: `Services/Communication/Tracking/PortalMessageText.cs` (new) and its use in `ExternalMessageEndpoints.cs` (message list, answer to a post). These are the only two answers with message text; the notification feed has none and the generic reads do not cover messages.
-- Public wording at most: "the portal shows a message without its filing reference". Keep uac-r2's reasons out of git, PR and issues.
-- uac-r2's conditions: one function; recognised by shape, not by the footer's words; quoted copies too, plain text and HTML; the whole footer goes (the record's name in it does not follow the reader's rights); text that cannot be processed is never returned as it is; stored message, sent email, internal panel and filing of replies unchanged (test that a reply still files); other long strings and links stay. Files are out of scope: tell uac-r2 if a portal reader can open a stored .eml.
-- **Next action:** tests in `tests/unit/Sprk.Bff.Api.Tests/Services/Communication/PortalMessageTextTests.cs` (use the real signer with a fixed key, as TrackingTokenSignerTests); build; must-fire and must-not-fire; publish-size delta and CVE list (`.claude/rules/bff-hygiene.md`); one Opus adversarial review; PR; the full SHA to uac-r2; merge only after its agreement and green checks; then ask the Release coordinator for a dev server deploy.
+## Active: the portal shows a message without its filing reference (asked by uac-r2, 2026-12-30; PR #4963)
+- Final version `c9a1ad1e1b71061fb755684bab247c1f37ecba09`, worktree `C:\tmp\wt-msgtext`, branch `fix/portal-message-text`. One function, `PortalMessageText.WithoutReference`, for the message list and the answer to a post.
+- uac-r2 AGREES at that SHA (a clean master merge keeps it; any other change goes back). Publish size +0.01 MB, no vulnerable packages, 680 related tests, all deliberate breaks caught. CI at 08:20Z: all green but one unit-test shard still running.
+- **Next action:** all checks green on that SHA → `gh pr merge 4963 --merge --match-head-commit c9a1ad1e1b71061fb755684bab247c1f37ecba09`; landed SHA to uac-r2 and the Release coordinator (ask it for a dev server deploy); browser check on dev (PRJ-000046, message text without footer); tell the owner; remove the worktree with the safe script.
+- Public wording at most: "the portal shows a message without its filing reference". uac-r2's reasons stay out of git, PR and issues.
+- With the next change here (uac-r2): a line at the `MessageTemplate` setting or in the deployment guide that an own footer wording gets its own test case first (wrapped, HTML, quoted); a warning with the message id only when the replacement sentence is used.
+- The page keeps its order: the server's text first, `sanitizeEmailHtml` last.
 
 ## #4236 message threads: PR #4947 merged `c6fecc13f0`, issue closed
 - Heading = subject of the thread's oldest message the reader sees, else "Conversation"; newest thread first and open. `sprk_name` stays on the server (uac-r2; a name for outside readers would be a separate design, to it first).
