@@ -184,6 +184,211 @@ public sealed partial class IpBaseDateChangeTests
         NothingStored();
     }
 
+    /// <summary>A change that is stored is answered as saved, with its Action, however its send ended.</summary>
+    [Theory]
+    [InlineData("a conflict")]
+    [InlineData("a taken key")]
+    [InlineData("a refusal")]
+    [InlineData("dropped")]
+    public async Task ChangeRequest_ACommitWhoseSendEndsInAFault_IsSaved(string send)
+    {
+        AddAction(IpCreatingTrigger.Created);
+        _faultAfterTheCommit = FaultOf(send);
+
+        (await Change("""{"sprk_filingdate":"2026-04-01"}""")).Should().BeOfType<NoContent>();
+
+        _committed.Should().ContainSingle();
+        _jobs.Reads.Should().ContainSingle().Which.Id.Should().Be(_jobs.Single().Id);
+    }
+
+    private static Exception FaultOf(string send) => send switch
+    {
+        "a conflict" => new System.Data.DBConcurrencyException("ConcurrencyVersionMismatch"),
+        "a taken key" => IpJobRows.Fault(unchecked((int)0x80060892)),
+        "a refusal" => new Spaarke.Dataverse.DataverseTransactionException("scripted", 1, false, null),
+        "cancelled" => new TaskCanceledException("scripted"),
+        _ => new Spaarke.Dataverse.DataverseTransactionException("dropped", null, true, new TimeoutException()),
+    };
+
+    private Task<IResult> ChangeOf(string json, CancellationToken ct) =>
+        IpBaseDateChange.ApplyAsync(RightId, System.Text.Json.JsonDocument.Parse(json).RootElement.Clone(), _caller, _app.Object, IpJobRows.Configuration,
+            new IpBaseDateChange.WriteAccess(_probe.Object, "caller-token"), _log, "trace-b4", ct, _clock);
+
+    /// <summary>The person is gone while the change is sent: what is stored is judged all the same, not on their token, and what follows a saved date runs.</summary>
+    [Theory]
+    [InlineData("a conflict")]
+    [InlineData("cancelled")]
+    public async Task ChangeRequest_WhosePersonIsGone_IsSaved_AndItsLateActionMoves(string send)
+    {
+        using var request = new CancellationTokenSource();
+        CreatedInBetween();
+        var inBetween = _beforeTransaction!;
+        _beforeTransaction = () =>
+        {
+            inBetween();
+            _faultAfterTheCommit = _transactionsSent == 1 ? FaultOf(send) : null;
+            request.Cancel();
+        };
+
+        (await ChangeOf("""{"sprk_filingdate":"2026-04-01"}""", request.Token)).Should().BeOfType<NoContent>();
+
+        _transactionsSent.Should().Be(2, "the Action that was created in between is moved");
+        var read = _jobs.Reads.Should().ContainSingle().Subject;
+        _jobs.Stored.Should().ContainKey(read.Id);
+        read.Token.Should().NotBe(request.Token);
+    }
+
+    /// <summary>The person is gone before the change is sent: there is nothing to ask about.</summary>
+    [Fact]
+    public async Task ChangeRequest_WhosePersonIsGoneBeforeItIsSent_IsNotSent_AndNotAskedAbout()
+    {
+        using var request = new CancellationTokenSource();
+        _app.Setup(a => a.RetrieveMultipleAsync(Moq.It.Is<Microsoft.Xrm.Sdk.Query.QueryExpression>(q => q.EntityName == "team"), Moq.It.IsAny<CancellationToken>()))
+            .Returns(() =>
+            {
+                request.Cancel();
+                return Task.FromResult(new EntityCollection([new Entity("team", IpJobRows.Team)]));
+            });
+
+        await ((Func<Task>)(() => ChangeOf("""{"sprk_filingdate":"2026-04-01"}""", request.Token))).Should().ThrowAsync<OperationCanceledException>();
+
+        _jobs.Reads.Should().BeEmpty();
+        NothingStored();
+    }
+
+    // ── A write without a change request, because nothing it names changes ─────────────────────────────────────────
+
+    private const string AsStored = """{"sprk_filingdate":"2026-03-14","sprk_nationalphaseentrydate":"2026-05-01"}""";
+
+    /// <summary>The write of the dates as they are stored, with the Action or without, ends in <paramref name="fault"/>, after <paramref name="before"/>.</summary>
+    private void WithoutARequest(bool action, Exception fault, Action? before = null)
+    {
+        if (action)
+            AddAction(IpCreatingTrigger.Created);
+        _rightTransactionFault = fault;
+        _beforeTransaction = before;
+        _app.Setup(a => a.UpdateIfRowVersionMatchesAsync("sprk_ipright", RightId, Moq.It.IsAny<string>(), Moq.It.IsAny<Dictionary<string, object>>(), Moq.It.IsAny<CancellationToken>()))
+            .Returns(() =>
+            {
+                before?.Invoke();
+                return Task.FromException(fault);
+            });
+    }
+
+    /// <summary>The application's reads of the right from here on.</summary>
+    private void RightReads(Func<CancellationToken, Task<Entity>> answer) =>
+        _app.Setup(a => a.RetrieveAsync("sprk_ipright", RightId, Moq.It.IsAny<string[]>(), Moq.It.IsAny<CancellationToken>()))
+            .Returns((string _, Guid _, string[] _, CancellationToken token) => answer(token));
+
+    [Theory]
+    [InlineData(false, "a conflict")]
+    [InlineData(true, "a conflict")]
+    [InlineData(true, "a refusal")]
+    public async Task WithoutARequest_AWriteThatIsRefused_IsSaved_WhenTheRightHoldsWhatItGives(bool action, string send)
+    {
+        using var request = new CancellationTokenSource();
+        WithoutARequest(action, FaultOf(send), () =>
+        {
+            request.Cancel();
+            StoredRight["versionnumber"] = Version + 1;
+        });
+
+        (await ChangeOf(AsStored, request.Token)).Should().BeOfType<NoContent>();
+
+        _jobs.Reads.Should().BeEmpty();
+        Warnings(IpProcessingJobStore.LandedAfterFaultCode).Should().ContainSingle();
+    }
+
+    [Theory]
+    [InlineData(false, "sprk_filingdate", "2026-04-02")]
+    [InlineData(false, "sprk_nationalphaseentrydate", "2026-04-02")]
+    [InlineData(false, "sprk_filingdate", null)]
+    [InlineData(true, "sprk_filingdate", "2026-04-02")]
+    [InlineData(true, "the Action", null)]
+    public async Task WithoutARequest_AConflict_OnARightThatHoldsSomethingElse_IsTheConflict(bool action, string what, string? now)
+    {
+        WithoutARequest(action, FaultOf("a conflict"), () =>
+        {
+            if (what == "the Action")
+                _actionRows.Values.Single()["sprk_basedate"] = CorrectedDate;
+            else
+                StoredRight[what] = now;
+        });
+
+        Problem(await Change(AsStored), StatusCodes.Status409Conflict, IpErrorCodes.ChangeConflict).ProblemDetails.Detail.Should().Contain("nothing was changed");
+    }
+
+    /// <summary>A date the change clears is compared too.</summary>
+    [Theory]
+    [InlineData(null, true)]
+    [InlineData("2026-04-02", false)]
+    public async Task WithoutARequest_AConflict_OnAClearedDate(string? now, bool saved)
+    {
+        StoredRight["sprk_nationalphaseentrydate"] = null;
+        WithoutARequest(action: false, FaultOf("a conflict"), () => StoredRight["sprk_nationalphaseentrydate"] = now);
+
+        var result = await Change("""{"sprk_nationalphaseentrydate":null}""");
+
+        if (saved)
+            result.Should().BeOfType<NoContent>();
+        else
+            Problem(result, StatusCodes.Status409Conflict, IpErrorCodes.ChangeConflict);
+    }
+
+    [Theory]
+    [InlineData(false, "a conflict", true)]
+    [InlineData(false, "a conflict", false)]
+    [InlineData(true, "a conflict", true)]
+    [InlineData(true, "a refusal", true)]
+    public async Task WithoutARequest_ARefusal_OnARightThatCanNotBeRead_IsNotConfirmed(bool action, string send, bool faults)
+    {
+        WithoutARequest(action, FaultOf(send), () => RightReads(_ => faults ? Task.FromException<Entity>(new TimeoutException("down")) : Task.FromResult<Entity>(null!)));
+
+        Problem(await Change(AsStored), StatusCodes.Status500InternalServerError, IpErrorCodes.SaveNotConfirmed).ProblemDetails.Detail.Should().NotContain("othing was changed");
+    }
+
+    /// <summary>A read that never answers, and does not end with its token, is given up at the limit; the token is not the person's.</summary>
+    [Fact]
+    public async Task WithoutARequest_ARightThatIsNotAnswered_IsNotConfirmed_AtTheLimit()
+    {
+        using var request = new CancellationTokenSource();
+        CancellationToken? used = null;
+        WithoutARequest(action: false, FaultOf("a conflict"), () => RightReads(token =>
+        {
+            used = token;
+            return new TaskCompletionSource<Entity>().Task;
+        }));
+
+        var change = ChangeOf(AsStored, request.Token);
+        _clock.Advance(IpProcessingJobStore.MaxLandingRead - TimeSpan.FromSeconds(1));
+        change.IsCompleted.Should().BeFalse();
+        used.Should().NotBeNull().And.NotBe(request.Token);
+        _clock.Advance(TimeSpan.FromSeconds(1));
+
+        Problem(await change.WaitAsync(TimeSpan.FromSeconds(30)), StatusCodes.Status500InternalServerError, IpErrorCodes.SaveNotConfirmed);
+    }
+
+    /// <summary>A refusal whose request can't be read is not confirmed; one whose request is not there changed nothing.</summary>
+    [Theory]
+    [InlineData("a conflict", true)]
+    [InlineData("a conflict", false)]
+    [InlineData("a refusal", true)]
+    [InlineData("a refusal", false)]
+    public async Task ChangeRequest_ARefusal_SaysNothingWasChanged_OnlyWhenItsRequestIsNotThere(string send, bool read)
+    {
+        _rightTransactionFault = FaultOf(send);
+        if (!read)
+            _jobs.ReadAnswer = () => Task.FromException<Entity>(new TimeoutException("down"));
+
+        var result = await Change("""{"sprk_filingdate":"2026-04-01"}""");
+
+        if (read)
+            Problem(result, send == "a conflict" ? StatusCodes.Status409Conflict : StatusCodes.Status500InternalServerError, send == "a conflict" ? IpErrorCodes.ChangeConflict : IpErrorCodes.CheckFailed);
+        else
+            Problem(result, StatusCodes.Status500InternalServerError, IpErrorCodes.SaveNotConfirmed).ProblemDetails.Detail.Should().NotContain("othing was changed");
+        NothingStored();
+    }
+
     /// <summary>Only a fault that names the refused request says that nothing was changed.</summary>
     [Theory]
     [InlineData(null, true)] // no answer
