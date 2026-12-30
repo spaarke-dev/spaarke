@@ -1,7 +1,7 @@
 # Current Task State
 
 > **Auto-updated by task-execute and context-handoff skills**
-> **Last Updated**: 2026-12-30 (PR #5000 merged; fallbacks live on dev; ten-review rerun waits for its window)
+> **Last Updated**: 2026-12-30 (rerun with fallbacks done and recorded; dev window closed)
 > **Protocol**: [Context Recovery](../../docs/procedures/context-recovery.md)
 > **Format**: CURRENT state only. Each checkpoint REWRITES this file; never prepend new blocks above old ones. Target ≤ 10 KB.
 
@@ -14,7 +14,7 @@
 | **Task** | 043 🔄 Golden sets for two profiles, ratchet probes, document checks (`tasks/043-*.poml`). STANDARD; Step 9.5 gates mandatory (testing tags). |
 | **Step** | Engine image, switch, PR #4899 (build 112) and our four restored prompts are LIVE on dev. Ten reviews completed 2026-12-30: 31 of 110 topics differ with Standard, 18 with Reasoning. Results and causes: `notes/verification.md`; raw: `notes/golden-dev-043.json`. |
 | **Status** | 001, 002, 003, 010–014, 020, 021, 030, 032, 033, 040–042 ✅; 022, 023, 025 🔄 (portable parts built; rest waits for the shared runner); 031 🔄 (built, page on dev; full end-to-end checks not done); 043 🔄; 024, 044, 090 🔲 |
-| **Next Action** | (1) Rerun with `Invoke-ContractsGoldenDev.ps1 -Apply` (two at a time; owner go 2026-12-30 "Yes to all"; window from the release coordinator: from 16:40 local, about 45 minutes, no BFF restart); check that the person layer is back to A. Tell the coordinator when it ends. (2) Record results in `notes/verification.md`, compared with the earlier run. (3) The "which document" check (mcp-r2 N2). (4) Step 9.5. |
+| **Next Action** | Rerun with fallbacks done: Standard 34 of 110 topics differ, Reasoning 12, all needless edits (`notes/verification.md`). (1) Owner: firm default tier Reasoning? (2) Owner: does a fallback replace the whole position or only the term it names? (3) Fix: one new attempt when the model's answer contradicts itself (`contract.review_plan_invalid`), inside the 9-minute limit. (4) The "which document" check (mcp-r2 N2). (5) Step 9.5. |
 
 ### Findings of the first live runs (2026-12-29)
 - **Cut plan, stray topic:** fixed in PR #4899, live; did not come back in the 2026-12-30 run.

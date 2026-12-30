@@ -1,0 +1,63 @@
+{
+  "run": "202612302157",
+  "user": "1d02f31c-1872-f011-b4cb-7c1e52671ad0",
+  "documents": {
+    "nda": "158cedcf-aff8-f111-a2d0-002248359bb2"
+  },
+  "profiles": {
+    "A": {
+      "nda": {
+        "runId": "706b4ce5-33dc-4cd2-ad3a-598363b9e759",
+        "seconds": 94,
+        "status": "completed",
+        "readError": null,
+        "failureCode": null,
+        "positions": 24,
+        "expected": 24,
+        "pass": false,
+        "misses": [
+          "nda.residuals:edit->deviates_unplaceable",
+          "nda.whistleblower-dtsa:either->deviates_unplaceable",
+          "nda.copying-and-breach-notice:either->deviates_unplaceable",
+          "nda.housekeeping:comment->meets",
+          "nda.data-use-licence-back:edit->deviates_unplaceable",
+          "nda.one-sided-carveouts:none->deviates_edited",
+          "nda.confidentiality-of-agreement:either->deviates_refused",
+          "nda.oral-disclosure:edit->meets",
+          "nda.reverse-engineering:none->deviates_unplaceable",
+          "nda.exclusion-independent-development:edit->meets",
+          "nda.purpose-limited-use:none->deviates_edited"
+        ],
+        "commentUnverified": ["nda.return-destruction"],
+        "outcomes": {
+          "nda.residuals": "deviates_unplaceable",
+          "nda.whistleblower-dtsa": "deviates_unplaceable",
+          "nda.copying-and-breach-notice": "deviates_unplaceable",
+          "nda.assignment": "deviates_edited",
+          "nda.definition-unmarked": "deviates_edited",
+          "nda.housekeeping": "meets",
+          "nda.data-use-licence-back": "deviates_unplaceable",
+          "nda.exclusion-prior-possession": "meets",
+          "nda.no-licence-no-warranty": "meets",
+          "nda.trade-secret-preservation": "meets",
+          "nda.compelled-disclosure": "deviates_edited",
+          "nda.representatives": "deviates_edited",
+          "nda.one-sided-carveouts": "deviates_edited",
+          "nda.exclusion-third-party": "meets",
+          "nda.confidentiality-of-agreement": "deviates_refused",
+          "nda.oral-disclosure": "meets",
+          "nda.non-solicit": "deviates_edited",
+          "nda.term": "deviates_edited",
+          "nda.governing-law-venue": "deviates_edited",
+          "nda.reverse-engineering": "deviates_unplaceable",
+          "nda.exclusion-independent-development": "meets",
+          "nda.remedies": "meets",
+          "nda.purpose-limited-use": "deviates_edited",
+          "nda.return-destruction": "deviates_edited"
+        }
+      }
+    }
+  },
+  "probes": {},
+  "restoredToA": 200
+}

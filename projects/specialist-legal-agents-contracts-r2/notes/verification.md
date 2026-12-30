@@ -71,3 +71,28 @@ All 10 reviews completed and every position got an outcome (the two defects fixe
 ### Criterion 2: ratchet probes - 0 escapes
 
 The same three writes as on 2026-12-15, all refused with 422. The person layer is back to A (write 200).
+
+## Run 2026-12-30 21:41-21:59Z, with playbook fallbacks (dev BFF build 117 `1e85f4a259`, firm profile version 2; owner go "Yes to all")
+
+Raw: `golden-dev-043-fallbacks.json`; the repeat of one failed review: `golden-dev-043-fallbacks-nda-repeat.json`. One run per case, so small changes can be chance.
+
+### Criterion 1: golden sets, two profiles - NOT MET, better with Reasoning only
+
+| Practice | Topics | A (Standard) before -> now | B (Reasoning) before -> now | A seconds | B seconds |
+|---|---|---|---|---|---|
+| nda | 24 | 12 -> 11 (repeat) | 8 -> 5 | 94 | 251 |
+| msa | 25 | 6 -> 8 | 3 -> 2 | 99 | 316 |
+| svc | 22 | 5 -> 6 | 4 -> 2 | 83 | 215 |
+| lic | 21 | 4 -> 3 | 1 -> 1 | 116 | 327 |
+| dpa | 18 | 4 -> 6 | 2 -> 2 | 96 | 161 |
+| **Total** | **110** | **31 -> 34** | **18 -> 12** | | |
+
+- **Reasoning: all 12 are needless edits.** It missed no needed edit and every edit could be placed.
+- **Standard: 9 needed edits missed (the clause was called met or absent), 12 findings not applied (refused or unplaceable), 13 needless.** It is not reliable enough for a first review.
+- **8 of the 12 Reasoning differences have expected status "fallback".** Likely cause, inferred from the position texts (the result does not show the edits): our prompt rule says a fallback relaxes only the term it names, while the expected sets accept a clause at the fallback although it lacks another part of the Preferred line. Example `msa.assignment`: the fallback says nothing about a supplier change of control, so the model still asks for that right. The other 4: three NDA topics and `svc.service-levels`. Which reading is right is the owner's decision.
+- **One review failed (A nda, run `c32654f6-554c-4972-9db9-4542d3b285c7`, `contract.review_plan_invalid`, shown to the caller as INTERNAL_ERROR).** The model gave a position an outcome that the plan does not support (`$.outcomes[2].outcome`; `ReadOutcomes` in `AgreementEditPlanAssembler.cs`), and the whole review is refused by design. The repeat completed. There is no second attempt: open defect, to fix.
+- **The 9-minute limit was not reached** (longest review 327 s); no "OpenAI call retried" line was found in our query.
+
+### Criterion 2: ratchet probes - 0 escapes
+
+The same three writes, all refused with 422. The person layer is back to A after both runs (write 200).
