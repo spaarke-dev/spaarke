@@ -412,6 +412,94 @@ public sealed class ContractReviewJobTests
         rig.Dataverse.NodeRows(runId).Should().NotContain(r => r.GetAttributeValue<string>("sprk_name").StartsWith("position:", StringComparison.Ordinal));
     }
 
+    // ---- the plan call's total time limit (dev run of 2026-12-30: one call took 516 s, a silent retry included; the job's lock is renewed for 10 minutes) ----
+
+    [Fact]
+    public void ThePlanTimeout_LeavesAtLeastAMinuteOfTheLockTheProcessorRenews()
+    {
+        // The processor's limit is a literal in its StartProcessing call; this reads it, so a change there fails here.
+        var processor = File.ReadAllText(Path.Combine(RepoRoot(), "src/server/api/Sprk.Bff.Api/Services/Jobs/ServiceBusJobProcessor.cs"));
+        var minutes = System.Text.RegularExpressions.Regex.Match(processor, @"MaxAutoLockRenewalDuration = TimeSpan\.FromMinutes\((\d+)\)").Groups[1].Value;
+
+        ContractReviewContinuation.JobLockRenewal.Should().Be(TimeSpan.FromMinutes(int.Parse(minutes, System.Globalization.CultureInfo.InvariantCulture)));
+        ContractReviewContinuation.PlanTimeout.Should().BeLessThanOrEqualTo(ContractReviewContinuation.JobLockRenewal - TimeSpan.FromMinutes(1));
+
+        static string RepoRoot()
+        {
+            var at = new DirectoryInfo(AppContext.BaseDirectory);
+            while (at is not null && !Directory.Exists(Path.Combine(at.FullName, "src", "server", "api")))
+            {
+                at = at.Parent;
+            }
+
+            return at?.FullName ?? throw new DirectoryNotFoundException("The repository root was not found above the test output.");
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)] // a cancel during the library's second attempt reaches us as the facade's CompletionFailed: still the deadline, never a model failure
+    public async Task Job_WhosePlanCallOutlastsTheDeadline_EndsTheRunTimedOut_AndTheMessageIsNotDeliveredAgain(bool failsInstead)
+    {
+        var (rig, runId, asked) = await WaitingForThePlanAsync(failsInstead);
+        var job = rig.RunJobAsync(rig.ReviewJobs.Single());
+        await asked.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        rig.Engine.Bed.Run.Time.Advance(ContractReviewContinuation.PlanTimeout - TimeSpan.FromSeconds(1));
+        await Task.Delay(50);
+        job.IsCompleted.Should().BeFalse("a second before the deadline the call is still waited for");
+        rig.Engine.Bed.Run.Time.Advance(TimeSpan.FromSeconds(1));
+        var outcome = await job.WaitAsync(TimeSpan.FromSeconds(10));
+
+        outcome.Status.Should().Be(JobStatus.Completed, "a second delivery would pay for the model again");
+        rig.StatusOf(runId).Should().Be(3);
+        (await rig.ReadAsync(runId))!.FailureCode.Should().Be(PlaybookRunReasonCodes.TimedOut);
+        rig.Ai.Verify(a => a.BuildPositionPlanAsync(It.IsAny<AgreementPositionPlanRequest>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Job_StoppedByTheHostDuringThePlanCall_IsNeitherTimedOutNorFailed_AndTheRunStaysRunning(bool failsInstead)
+    {
+        var (rig, runId, asked) = await WaitingForThePlanAsync(failsInstead);
+        using var host = new CancellationTokenSource();
+        var job = rig.RunJobAsync(rig.ReviewJobs.Single(), host.Token);
+        await asked.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        await host.CancelAsync();
+
+        await FluentActions.Awaiting(() => job.WaitAsync(TimeSpan.FromSeconds(10))).Should().ThrowAsync<OperationCanceledException>();
+        rig.StatusOf(runId).Should().Be(1, "the next delivery continues it");
+        rig.Engine.Bed.Run.Logs.AllText().Should().NotContain("the position plan failed").And.NotContain("did not finish within");
+    }
+
+    /// <summary>A review whose facade call never answers: it ends only when its token is cancelled.</summary>
+    private static async Task<(ContractReviewRig Rig, Guid RunId, TaskCompletionSource Asked)> WaitingForThePlanAsync(bool failsInstead)
+    {
+        var rig = new ContractReviewRig();
+        var asked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        rig.Ai.Setup(a => a.BuildPositionPlanAsync(It.IsAny<AgreementPositionPlanRequest>(), It.IsAny<CancellationToken>()))
+            .Returns(async (AgreementPositionPlanRequest _, CancellationToken token) =>
+            {
+                asked.TrySetResult();
+                try
+                {
+                    await Task.Delay(Timeout.Infinite, token);
+                }
+                catch (OperationCanceledException) when (failsInstead)
+                {
+                    throw new AgreementAiException(AgreementAiException.CompletionFailed, "agreement-position-plan", "the call failed (test)");
+                }
+
+                throw new InvalidOperationException("unreachable");
+            });
+        var (_, runId) = await rig.StartAsync();
+        rig.StageClauses(runId);
+        await rig.CompleteAsync(runId);
+        return (rig, runId, asked);
+    }
+
     [Fact]
     public async Task Job_WhoseRunIsNotAContractReview_IsPoisoned_AndChangesNothing()
     {

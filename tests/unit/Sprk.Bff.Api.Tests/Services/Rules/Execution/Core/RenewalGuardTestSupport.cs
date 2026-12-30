@@ -157,7 +157,7 @@ internal static class RenewalGuards
         // The comparison is the guard's own subject (RenewalGuardTests, RenewalExecutorGuardTests): here the plan is always the one of now.
         var inputs = new RenewalInputsDouble(entities) { With = n => n with { Rows = [] } };
         await using var session = Guard(entities, inputs).Begin(context.Request);
-        var pass = await session.PassAsync(context.Intent.Rule.RuleKey, ((RaiseRenewalIntent)context.Intent).PeriodNumber, [], ct);
+        var pass = await session.PassAsync(context.Intent.Rule.RuleKey, ((RaiseRenewalIntent)context.Intent).PeriodNumber, [], raises: true, ct);
         return await handler.RaiseAsync(context, pass.Proof!, ct);
     }
 }

@@ -16,8 +16,8 @@ namespace Sprk.Bff.Api.Services.Ai.Chat;
 ///   - History retrieval returns the most recent N messages from Redis (hot path).
 ///
 /// Cosmos durability (FR-D2 / ADR-040, task 030): the Redis-refresh step also write-throughs to
-/// Cosmos DB via <see cref="ChatSessionManager.UpdateSessionCacheAsync"/>. For messages[0] — the
-/// first message of a brand-new session, which also seeds the History title (FR-D4) — that Cosmos
+/// Cosmos DB via <see cref="ChatSessionManager.UpdateSessionCacheAsync"/>. For messages[0] and for the
+/// person's first message, which also seeds the History title (FR-D4), that Cosmos
 /// write is CONFIRMED (awaited) so the transcript survives a Redis eviction; every later turn keeps
 /// the original fire-and-forget write-through (D-06, NFR-03 — no latency regression on turns 2+).
 ///
@@ -142,9 +142,8 @@ public sealed class ChatHistoryManager
                 session.SessionId);
         }
 
-        // FR-D4 (task 032): session.Messages.Count is the PRE-append count — Count == 0 means
-        // `message` is minting messages[0] (the very first message of a brand-new session). When
-        // that first message is from the user, seed the stored, human-readable session title here
+        // FR-D4 (task 032): the person's first message of the session. A system message can come before it: a chat
+        // about a matter starts with one that names the matter. Seed the stored, human-readable session title here
         // — the ONE place a title is ever minted for a new session, so the History list and this
         // write never double-source a title (see StoredSession.Title remarks). Sessions that
         // already carry a title (e.g. restored from an older flow, or renamed before their first
@@ -154,10 +153,10 @@ public sealed class ChatHistoryManager
         // client (see ChatEndpoints.SendMessageAsync) — the stream is over from the caller's
         // perspective, so an awaited cheap completion here adds NO perceived latency to the turn,
         // even though it does extend how long the underlying request handler keeps running.
+        var isFirstOfPerson =
+            message.Role == ChatMessageRole.User && session.Messages.All(m => m.Role != ChatMessageRole.User);
         string? title = null;
-        if (session.Messages.Count == 0 &&
-            message.Role == ChatMessageRole.User &&
-            string.IsNullOrWhiteSpace(session.Title))
+        if (isFirstOfPerson && string.IsNullOrWhiteSpace(session.Title))
         {
             title = await GenerateSessionTitleAsync(message.Content, ct);
         }
@@ -179,11 +178,11 @@ public sealed class ChatHistoryManager
         // will occupy once appended. Count == 0 means this call is minting messages[0] (the very
         // first message of a brand-new session), which also seeds the History title (FR-D4). That
         // ONE write is CONFIRMED (awaitCosmosWrite: true) so the transcript survives a Redis
-        // eviction even if it happens moments after this request completes. Every later turn
-        // (Count > 0) keeps the default fire-and-forget write-through (D-06) — no latency
-        // regression for turns 2+ (NFR-03).
-        var isFirstMessage = session.Messages.Count == 0;
-        await _sessionManager.UpdateSessionCacheAsync(updatedSession, ct, awaitCosmosWrite: isFirstMessage);
+        // eviction even if it happens moments after this request completes. The person's first message
+        // gets the same when a system message came before it. Every later turn keeps the default
+        // fire-and-forget write-through (D-06) — no latency regression for turns 2+ (NFR-03).
+        await _sessionManager.UpdateSessionCacheAsync(
+            updatedSession, ct, awaitCosmosWrite: isFirstOfPerson || session.Messages.Count == 0);
 
         // 4. Update session activity in Dataverse (fire-and-forget acceptable for counters)
         _ = _dataverseRepository.UpdateSessionActivityAsync(

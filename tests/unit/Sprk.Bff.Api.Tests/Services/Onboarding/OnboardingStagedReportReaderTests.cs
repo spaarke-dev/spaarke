@@ -170,6 +170,35 @@ public sealed class OnboardingStagedReportReaderTests
         (await reader.ReadVerifiedAsync(Batch, Hash, CancellationToken.None)).Status.Should().Be(OnboardingStagedReportStatus.NotConfigured);
     }
 
+    // ── The pairs (034, slice 10) ──
+
+    [Fact(DisplayName = "034 slice 10: the pairs are read under their own name, with the report's checks")]
+    public async Task ThePairs_AreReadUnderTheirOwnName()
+    {
+        var path = OnboardingStagedReportReader.PairsPathOf(Batch, Hash);
+        path.Should().Be($"{Batch:D}/reports/pairs-{Hash}.json");
+        var (reader, gateway) = Reader();
+
+        (await reader.ReadPairsAsync(Batch, Hash, CancellationToken.None)).Status.Should().Be(OnboardingStagedReportStatus.Missing, "the report is not the pairs");
+        gateway.Seed(Container, path, Report);
+        (await reader.ReadPairsAsync(Batch, Hash, CancellationToken.None)).Content.Should().Equal(Report);
+        gateway.Overwrite(Container, path, Encoding.UTF8.GetBytes("{}"), DateTimeOffset.UtcNow);
+        var changed = await reader.ReadPairsAsync(Batch, Hash, CancellationToken.None);
+        changed.Status.Should().Be(OnboardingStagedReportStatus.HashMismatch);
+        changed.Content.Should().BeNull();
+    }
+
+    [Theory(DisplayName = "034 slice 10 must-fire: a request's value that is no hash asks storage nothing")]
+    [MemberData(nameof(NoReportHashes))]
+    public async Task PairsUnderNoHash_AreRefusedBeforeStorage(string? hash)
+    {
+        var (reader, gateway) = Reader();
+
+        (await reader.ReadPairsAsync(Batch, hash!, CancellationToken.None)).Status.Should().Be(OnboardingStagedReportStatus.HashInvalid);
+        gateway.Calls.Should().BeEmpty();
+        FluentActions.Invoking(() => OnboardingStagedReportReader.PairsPathOf(Batch, hash!)).Should().Throw<ArgumentException>();
+    }
+
     // ── Options ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
     [Fact(DisplayName = "036c must-not-fire: unset options validate (an unset team or staging is a runtime refusal, not a start failure)")]

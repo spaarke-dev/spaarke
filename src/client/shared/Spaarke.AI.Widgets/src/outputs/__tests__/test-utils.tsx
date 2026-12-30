@@ -3,6 +3,7 @@
  *
  * Provides:
  *   - renderWithTheme: wraps render() in FluentProvider with a given theme.
+ *   - fastestMountMs: how long a widget takes to mount, without the pauses of a busy machine.
  *   - Mock prop factories for each of the 11 output widgets and 6 source widgets.
  *
  * Task: AIPU-051 — Dark Mode and NFR Verification
@@ -29,6 +30,26 @@ export function renderWithTheme(
   theme: typeof webLightTheme | typeof webDarkTheme = webLightTheme
 ): RenderResult {
   return render(<FluentProvider theme={theme}>{ui}</FluentProvider>);
+}
+
+/**
+ * The time of the fastest of several mounts, for the NFR-01 limit. Every sample contains the widget's whole render cost, so a widget
+ * over the limit is over it in all of them. A garbage collection or a busy CI runner only adds time to some: one timed mount measured
+ * that too (#1906: 231 ms for a widget that mounts in about 5 ms).
+ */
+export function fastestMountMs(
+  ui: React.ReactElement,
+  theme: typeof webLightTheme | typeof webDarkTheme,
+  mounts = 5
+): number {
+  let fastest = Infinity;
+  for (let i = 0; i < mounts; i++) {
+    const start = performance.now();
+    const { unmount } = renderWithTheme(ui, theme);
+    fastest = Math.min(fastest, performance.now() - start);
+    unmount();
+  }
+  return fastest;
 }
 
 // ---------------------------------------------------------------------------

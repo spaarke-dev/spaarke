@@ -1,7 +1,7 @@
 /**
  * ComposeTabDraftNotice — says that the tab has more unsaved text than the editor shows, and opens it.
  *
- * A tab that is opened with an uploaded file or another draft shows that; unsaved text the person wrote in the tab before stays
+ * A tab that is opened with an uploaded file or another draft shows that; other unsaved text of the tab, older or newer, stays
  * in the browser (`composeIdentity.ts`) and is one click away here. Changing over keeps what is in the editor as well.
  */
 
@@ -90,7 +90,7 @@ export function ComposeTabDraftNotice({
       <MessageBarBody>
         {isAboutText ? (
           <MessageBarTitle>
-            {openedDraft ? 'This is earlier text of this tab' : 'This tab has earlier unsaved text'}
+            {openedDraft ? 'This is another text of this tab' : 'This tab has more unsaved text'}
           </MessageBarTitle>
         ) : null}
         {problem ? problem : openedDraft ? openedText(openedDraft, isOpenedDraftSaved) : null}

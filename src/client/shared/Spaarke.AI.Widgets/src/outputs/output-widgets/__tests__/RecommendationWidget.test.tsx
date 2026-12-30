@@ -11,7 +11,13 @@
 import React from 'react';
 import '@testing-library/jest-dom';
 import RecommendationWidget from '../RecommendationWidget';
-import { renderWithTheme, webLightTheme, webDarkTheme, mockRecommendationProps } from '../../__tests__/test-utils';
+import {
+  fastestMountMs,
+  renderWithTheme,
+  webLightTheme,
+  webDarkTheme,
+  mockRecommendationProps,
+} from '../../__tests__/test-utils';
 
 describe('RecommendationWidget', () => {
   const props = mockRecommendationProps();
@@ -27,17 +33,11 @@ describe('RecommendationWidget', () => {
   });
 
   it('renders within 200ms in light theme (NFR-01)', () => {
-    const start = performance.now();
-    renderWithTheme(<RecommendationWidget {...props} />, webLightTheme);
-    const elapsed = performance.now() - start;
-    expect(elapsed).toBeLessThan(200);
+    expect(fastestMountMs(<RecommendationWidget {...props} />, webLightTheme)).toBeLessThan(200);
   });
 
   it('renders within 200ms in dark theme (NFR-01)', () => {
-    const start = performance.now();
-    renderWithTheme(<RecommendationWidget {...props} />, webDarkTheme);
-    const elapsed = performance.now() - start;
-    expect(elapsed).toBeLessThan(200);
+    expect(fastestMountMs(<RecommendationWidget {...props} />, webDarkTheme)).toBeLessThan(200);
   });
 
   it('renders recommendation text', () => {

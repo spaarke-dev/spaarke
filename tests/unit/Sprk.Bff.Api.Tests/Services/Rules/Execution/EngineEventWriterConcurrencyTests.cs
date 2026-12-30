@@ -7,7 +7,9 @@ using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using Spaarke.Dataverse;
+using Spaarke.Rules.Evaluation.Cycles;
 using Sprk.Bff.Api.Services.Rules.Execution;
+using Sprk.Bff.Api.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
 using Xunit;
 
@@ -129,6 +131,75 @@ public sealed class EngineEventWriterConcurrencyTests
         foreach (var (column, value) in written!)
             row[column] = value;
         EngineRowSeal.Verify(row, App).Verified.Should().NotBeNull("the stored seal is the one of the stored values");
+    }
+
+    [Theory(DisplayName = "405ap: the sentence on an open Task is written only at the version the caller read, to a proven open Task of a renewal period, by an evaluation; the write holds the description alone")]
+    [InlineData("nothing", "Written", null)]
+    [InlineData("said already", "Written", null)]
+    [InlineData("another version", "Conflict", EngineEventWriter.RowChangedCode)]
+    [InlineData("changed during the write", "Conflict", EngineEventWriter.RowChangedCode)]
+    [InlineData("deleted before the read", "NotFound", null)]
+    [InlineData("deleted during the write", "NotFound", null)]
+    [InlineData("closed", "Refused", EngineEventWriter.NotOpenWorkCode)]
+    [InlineData("inactive", "Refused", EngineEventWriter.NotOpenWorkCode)]
+    [InlineData("still held", "Refused", EngineEventWriter.NotOpenWorkCode)]
+    [InlineData("not proven", "Refused", "rules.exec.seal_refused")]
+    [InlineData("another right", "Refused", EngineEventWriter.MatchKeyChangedCode)]
+    [InlineData("no room", "Refused", EngineEventWriter.DescriptionFullCode)]
+    [InlineData("a do-not-pay record", "Refused", EngineEventWriter.InvalidEventCode)]
+    [InlineData("another route", "Refused", EngineEventWriter.HeldPlanRouteCode)]
+    public async Task TheSentence_IsWrittenOnlyToWhatWasRead(string kind, string outcome, string? code)
+    {
+        var (action, right) = (Guid.NewGuid(), Guid.NewGuid());
+        var member = kind == "a do-not-pay record" ? "period:3/do-not-pay" : "period:3/due";
+        var row = EngineRow();
+        row[EngineEventColumns.MemberKey] = member;
+        row[EngineEventColumns.SourceAction] = new EntityReference(EngineEventColumns.Table, action);
+        row[EngineEventColumns.EngineRight] = new EntityReference(EngineEventColumns.EngineRightTable, right);
+        row[CreateTaskHandler.TypeCodeColumn] = "PAT.RENEWAL.PAY";
+        row[EventStateColumns.StateCode] = new OptionSetValue(kind == "inactive" ? 1 : 0);
+        row[EventStateColumns.StatusCode] = new OptionSetValue(kind == "closed" ? EventStatusCode.Completed : EventStatusCode.Open);
+        row[EngineEventColumns.ConfirmationState] = new OptionSetValue((int)(kind == "still held" ? EngineConfirmationState.Pending : EngineConfirmationState.AutoCreated));
+        var stored = kind switch
+        {
+            "said already" => InstructionWalk.NotAppliedText,
+            "no room" => new string('x', PlanExecutor.DescriptionMaxLength),
+            _ => "a note",
+        };
+        row[PlanExecutor.DescriptionColumn] = stored;
+        row.Sealed();
+        if (kind == "not proven")
+            row[EngineEventColumns.ReleaseId] = "another-release";
+        var writes = new List<Dictionary<string, object>>();
+        var dataverse = new Mock<IGenericEntityService>(MockBehavior.Strict);
+        dataverse.Setup(d => d.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(App);
+        dataverse.Setup(d => d.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new EntityCollection(kind == "deleted before the read" ? [] : [row]));
+        dataverse.Setup(d => d.UpdateIfRowVersionMatchesAsync(EngineEventColumns.Table, Row, "42", It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
+            .Returns((string _, Guid _, string _, Dictionary<string, object> fields, CancellationToken _) =>
+            {
+                if (kind == "changed during the write")
+                    return Task.FromException(new DBConcurrencyException("changed"));
+                if (kind == "deleted during the write")
+                {
+                    return Task.FromException(DataverseServiceClientImpl.MapConditionalUpdateFailure(EngineEventColumns.Table, Row, "42", new FaultException<OrganizationServiceFault>(
+                        new OrganizationServiceFault { ErrorCode = ObjectDoesNotExist, Message = "sprk_event With Id = x Does Not Exist" }, new FaultReason("sprk_event With Id = x Does Not Exist"))));
+                }
+
+                writes.Add(fields);
+                return Task.CompletedTask;
+            });
+        var writer = new EngineEventWriter(dataverse.Object, FailClosedManualValueGuard.Instance, NullLogger<EngineEventWriter>.Instance);
+
+        var result = await writer.SetNotAppliedTextAsync(
+            kind == "another route" ? Route : new EngineRunRoute(EngineRunKind.Evaluation, RunId),
+            new EngineEventNotAppliedText(Row, Stamp.RuleKey, action, kind == "another right" ? Guid.NewGuid() : right, member, kind == "another version" ? "41" : "42", Applies: true), CancellationToken.None);
+
+        (result.Outcome.ToString(), result.ReasonCode).Should().Be((outcome, code));
+        if (kind == "nothing")
+            writes.Should().ContainSingle().Which.Should().Equal(new Dictionary<string, object> { [PlanExecutor.DescriptionColumn] = InstructionWalk.NotAppliedText + Environment.NewLine + "a note" });
+        else
+            writes.Should().BeEmpty();
     }
 
     private static async Task<EngineEventWriteResult> WriteWhenTheUpdateThrows(Exception failure)

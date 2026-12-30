@@ -470,6 +470,8 @@ export type ComposeWorkspaceAction =
       composeLogicalId?: string;
     }
   | { kind: 'saveFailed'; errorMessage: string; isLock?: boolean }
+  /** The text of the unsaved draft `from` goes on as draft `to`. */
+  | { kind: 'draftIdChanged'; from: string; to: string }
   | { kind: 'reset' }
   | { kind: 'importWarnings'; warnings: Array<{ type: string; message: string }> }
   // 026-F5 (task 012, r6): REPLACE the save-time degradation-warning set. Dispatched on EVERY
@@ -854,6 +856,10 @@ export function composeWorkspaceReducer(
         errorMessage: action.errorMessage,
         saveErrorIsLock: action.isLock ?? false,
       };
+    case 'draftIdChanged':
+      return state.documentRef?.composeLogicalId === action.from
+        ? { ...state, documentRef: { ...state.documentRef, composeLogicalId: action.to } }
+        : state;
     case 'reset':
       return INITIAL_STATE;
     case 'importWarnings':
