@@ -39,6 +39,7 @@ import { useMsal } from '@azure/msal-react';
 import { accountsForActivePlane, acquireSpaarkeGuestToken, isWorkforceHomePlaneActive } from '../../auth/msal-auth';
 import { getActiveBackend } from '../../auth/backend-selection';
 import { getExternalUserContext } from '../../auth/bff-client';
+import { freshCallerContext } from '../../auth/recentCallerContext';
 import {
   linkWorkforceAccount,
   parseRegistrationRequired,
@@ -123,7 +124,7 @@ const ActiveGate: React.FC<{
       setState({ kind: 'checking' });
       try {
         // A binder fault (R4 FR-28, #2269) is retried 3x (1 s, 2 s, 4 s) behind the spinner before it surfaces.
-        await withBinderFaultRetry(() => getExternalUserContext());
+        await withBinderFaultRetry(() => freshCallerContext(getExternalUserContext));
         if (current()) setState({ kind: 'ready' });
         return;
       } catch (err) {
