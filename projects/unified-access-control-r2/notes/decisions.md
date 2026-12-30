@@ -4041,3 +4041,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-30 PR 5008: spa-r4's look on dev (build 116) passed; the condition before the portal goes to customers' outside users is met.
 - 2026-12-30 task 038b on dev: uac-r2 and provisioning-r1 agree to the one-file plan from c57f3221a1; the owner is asked in this session.
 - 2026-12-30: IP PR 5024 (#4948), head e3745bbe15: first read without finding; verdict after its complete run and ArchTests. Ruling: the shared after-create step also runs for Signals and Decision Records; the report-only setting is for the reconciliation job only.
+- 2026-12-30: mcp-r3 PR 5025 (#4242, limit on large request bodies on the Copilot route): AGREE at 35c4728d8c on green checks; authorization calls and their order unchanged.
