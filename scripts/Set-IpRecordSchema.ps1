@@ -93,6 +93,7 @@ $ErrorActionPreference = 'Stop'
 if (@($Apply, $Verify, $Probe | Where-Object { $_ }).Count -gt 1) { throw '-Apply, -Verify and -Probe are separate modes; pass at most one.' }
 $EnvironmentUrl = $EnvironmentUrl.TrimEnd('/')
 $DryRun = -not $Apply
+. (Join-Path $PSScriptRoot 'common/IpSchemaChecks.ps1')
 $Family = 'sprk_ipfamily'
 $Right = 'sprk_ipright'
 $OptionBase = 659490000   # Spaarke publisher option-value prefix 65949 (same as task 010)
@@ -527,12 +528,7 @@ function Read-Checks {
         $hits = @($labelled | Where-Object { "$($_.LogicalName) $($_.DisplayName.UserLocalizedLabel.Label)" -match 'renew|annuit' -and $_.LogicalName -notin $RenewalAllowed -and $_.LogicalName -notlike '*_base' })
         if ($hits.Count -gt 0) { Report 'FAIL' "$($t.Name) has renewal- or annuity-named column(s) outside the allowed list: $(($hits | ForEach-Object { $_.LogicalName }) -join ', ') (FR-21)" }
         else { Report 'OK' "$($t.Name): no renewal or annuity rule column (only the allowed standing-instruction, scope and next-renewal-date columns)" }
-        try {
-            # Every user-owned table carries platform steps (Microsoft.Crm.ObjectModel, Microsoft.CDS.DataArchival.Plugins); only a step from another assembly is a plugin.
-            $steps = Get-DvOrNull "sdkmessageprocessingsteps?`$select=name&`$expand=plugintypeid(`$select=assemblyname)&`$filter=sdkmessagefilterid/primaryobjecttypecode eq '$($t.Name)'" -Retries 1
-            $custom = @($steps.value | Where-Object { "$($_.plugintypeid.assemblyname)" -notlike 'Microsoft.*' })
-            if ($custom.Count -gt 0) { Report 'FAIL' "$($t.Name) has $($custom.Count) non-platform plugin step(s) registered (ADR-002)" } else { Report 'OK' "$($t.Name): no plugin step registered (only the $(@($steps.value).Count) platform steps every user-owned table has)" }
-        } catch { Report 'INFO' "$($t.Name): plugin-step query not available ($($_.Exception.Message))" }
+        Test-IpPluginSteps $t.Name
     }
 
     Write-Host '  -- onboarding lookup' -ForegroundColor White
@@ -593,8 +589,9 @@ function Invoke-Probe {
         $idCol = if ($Set -eq $famSet) { "${Family}id" } else { "${Right}id" }
         $created.Add("$Set($($r.$idCol))"); return $r.$idCol
     }
+    # Returns the failed write's own text, which the checks read and never print; $script:RefusalStatus is its HTTP status.
     function Test-Refused([scriptblock]$Action) {
-        try { & $Action | Out-Null; return $null } catch { return $_.Exception.Message }
+        try { & $Action | Out-Null; return $null } catch { $script:RefusalStatus = $_.Exception.Data['Status']; return $_.Exception.Message }
     }
     try {
         $f = Add-ProbeRow $famSet @{ sprk_name = 'IP012 PROBE family'; sprk_iptype = $patent.Value } 'family'
@@ -607,8 +604,8 @@ function Invoke-Probe {
         $b = Add-ProbeRow $rightSet ($base + @{ sprk_name = 'IP012 PROBE up'; sprk_identitydiscriminator = 'UP' }) 'UP'
         $results.Add('PASS  second right with the same office, type and number but discriminator UP also written')
         $dup = Test-Refused { Add-ProbeRow $rightSet ($base + @{ sprk_name = 'IP012 PROBE dup'; sprk_identitydiscriminator = 'BASE' }) 'BASE2' }
-        if ($dup -and $dup -match '0x80060892|412|duplicate') { $results.Add("PASS  third right with discriminator BASE again refused ($($dup.Substring(0, [Math]::Min(120, $dup.Length))))") }
-        else { $failed = $true; $results.Add("FAIL  a duplicate BASE identity was not refused (message: $dup)") }
+        if (Test-IpKeyRefusal $script:RefusalStatus $dup) { $results.Add("PASS  third right with discriminator BASE again refused ($(Get-IpStatusText $script:RefusalStatus))") }
+        else { $failed = $true; $results.Add("FAIL  a duplicate BASE identity was not refused (message: $(if ($dup) { Get-IpStatusText $script:RefusalStatus }))") }
         $nullBase = @{ 'sprk_FamilyId@odata.bind' = "/$famSet($f)"; 'sprk_OfficeId@odata.bind' = "/$officeSet($($office.sprk_countryregion_refid))"; sprk_iptype = $patent.Value; sprk_identitydiscriminator = 'BASE' }
         $n1 = Add-ProbeRow $rightSet ($nullBase + @{ sprk_name = 'IP012 PROBE null 1' }) 'null1'
         $n2 = Add-ProbeRow $rightSet ($nullBase + @{ sprk_name = 'IP012 PROBE null 2' }) 'null2'

@@ -4681,10 +4681,11 @@ function ComposeDocumentView(props: ComposeDocumentViewProps): React.JSX.Element
         docxBytes: state.docxBytes,
         fileName: state.documentRef?.fileName,
         documentSessionId: state.sessionId,
+        sourceDocumentId: state.documentRef?.speDriveItemId || undefined,
         visible,
       });
     },
-    [state.status, state.docxBytes, state.documentRef?.fileName, state.sessionId]
+    [state.status, state.docxBytes, state.documentRef?.fileName, state.documentRef?.speDriveItemId, state.sessionId]
   );
   useRegisterComposeVisibilityHandler(handleComposeVisibilityChange);
 
@@ -4778,6 +4779,7 @@ function ComposeDocumentView(props: ComposeDocumentViewProps): React.JSX.Element
       // Wave 3 Part 2: the stored document's loaded session id IS its document session (keyed
       // DocumentId+MatterId) — register it so a typed revise/draft routes into THIS doc session.
       documentSessionId: state.sessionId,
+      sourceDocumentId: speDriveItemId,
     });
     // registerActiveDocumentRef is a stable ref; excluded from deps intentionally.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -4791,8 +4793,9 @@ function ComposeDocumentView(props: ComposeDocumentViewProps): React.JSX.Element
   // dispatches `tab_change` / `active_widget_changed` on the `workspace` channel), re-register THIS
   // tab's document as the session's active document — most-recent-active-wins — so
   // ChatSession.ActiveDocument.DocumentSessionId re-points to the viewed tab and BindingCapabilityTool
-  // routes a typed revise/draft here. Reuses the Part-2 registration conduit (the host dedups the
-  // upload → pointer-only re-assert; no duplicate ChatSessionFile). NO new bus event (ADR-030): the
+  // routes a typed revise/draft here. Reuses the Part-2 registration conduit (the host sends the bytes
+  // once per page load and only re-points after that; after a reload it sends them again, and the server
+  // keeps one entry for a stored document, named by sourceDocumentId). NO new bus event (ADR-030): the
   // existing tab_change discriminant is the signal. Gated on a loaded document with a real document
   // session id, and only when the newly-active tab is a Compose tab.
   usePaneEvent('workspace', (event: WorkspacePaneEvent): void => {
@@ -4821,6 +4824,7 @@ function ComposeDocumentView(props: ComposeDocumentViewProps): React.JSX.Element
       docxBytes: state.docxBytes,
       fileName: state.documentRef?.fileName,
       documentSessionId: state.sessionId,
+      sourceDocumentId: state.documentRef?.speDriveItemId || undefined,
     });
   });
 
@@ -4965,8 +4969,9 @@ function ComposeDocumentView(props: ComposeDocumentViewProps): React.JSX.Element
         // upload-mount door did NOT, so a chat-uploaded doc auto-mounted for "revise this document"
         // never established the routing target and a subsequent typed/chip revise fell back to the
         // chat session (narrated as prose instead of redlined). `requestUploadMount` already set
-        // state.sessionId to `uploadRef.sessionId`; thread that same id. The host dedups the upload
-        // (pointer-only re-assert; no duplicate ChatSessionFile). No-op on a standalone mount.
+        // state.sessionId to `uploadRef.sessionId`; thread that same id. An upload mount has no stored
+        // document to name, so the host's in-page memory is all that keeps it from being sent again:
+        // after a reload it adds another entry. No-op on a standalone mount.
         // spaarkeai-compose-r2 (multi-Compose-tab): only the ACTIVE tab's instance auto-claims the
         // session's active document — an inactive instance finishing its upload load must not steal
         // active-doc from the viewed tab; it re-registers via the tab_change effect on activation.
