@@ -3988,3 +3988,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-30 Dev build 114 (cd08965c20) LIVE since 14:05:14Z, Console 14:07:56Z, by the Release coordinator.
 - 2026-12-30 Onboarding PR 4988 (034 slice 10b) read at 6ce89edb19: two small fixes asked before AGREE; the caller-guard line and the ninth approver line are agreed.
 - 2026-12-30 Onboarding PR 4988 (034 slice 10b): AGREE at e8445a477e27ce8220730909db1328805777ebf0; merges on Router pass. The contact part is a later slice of its own, shape first.
+- 2026-12-30 IP PR 4990 (lock script, follow-up slice): AGREE at 89a574ba408707681b4f96500b4dc6f85a193d6f. Rule: the IP roles are held directly or through an owner team. Mine: Set-ThreadFlagFieldSecurity.ps1 knows administrators by the root template id too (small script PR).
