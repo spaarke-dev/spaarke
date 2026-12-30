@@ -76,7 +76,8 @@ internal sealed class MigrationRolePlan
     /// <summary>The only roles the identity may hold, each by its one route.</summary>
     public IReadOnlyList<PlannedRole> PlannedRoles { get; }
 
-    /// <summary>The rights a team's role may not add on <see cref="Written"/>, apart from <see cref="TeamRightExceptions"/>.</summary>
+    /// <summary>The rights a team's role may not add on <see cref="Written"/>, apart from <see cref="TeamRightExceptions"/>;
+    /// what the identity can do over all its roles is asked for the same rights.</summary>
     public IReadOnlyList<string> TeamRefusedRights { get; }
 
     /// <summary>The closed list of rights that a team's role may add.</summary>

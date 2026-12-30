@@ -62,7 +62,6 @@ internal sealed class RoleCheck(IGenericEntityService dataverse, SdkColumnReadPe
     private const string UserId = "systemuserid";
     private const string TeamId = "teamid";
     private const string NameColumn = "name";
-    private static readonly string[] WrittenRights = ["Create", "Write", "Assign", "Delete", "Share"];
 
     private readonly MigrationRolePlan _plan = MigrationRolePlan.Embedded();
 
@@ -254,7 +253,7 @@ internal sealed class RoleCheck(IGenericEntityService dataverse, SdkColumnReadPe
     private async Task EffectiveAsync(Identity me, KnownPrivileges known, EnvironmentFindings findings, CancellationToken ct)
     {
         List<(string Table, TablePrivilege Privilege)> written = [.. _plan.Written.SelectMany(table =>
-            known.Tables[table].Where(privilege => WrittenRights.Contains(privilege.Right)).Select(privilege => (table, privilege)))];
+            known.Tables[table].Where(privilege => _plan.TeamRefusedRights.Contains(privilege.Right)).Select(privilege => (table, privilege)))];
         List<(string Table, TablePrivilege Privilege)> whole = [.. _plan.ReadWhole.Select(table => (table, known.Tables[table].First(privilege => privilege.Right == "Read")))];
         List<KeyValuePair<Guid, string>> bypass = [.. known.ByName!.Where(privilege => IsBypass(privilege.Value))];
         if (await findings.AskAsync("what the identity can do", HeldAsync, ct).ConfigureAwait(false) is not { } held)

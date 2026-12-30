@@ -29,6 +29,8 @@ public class LoadWriterCensusTests
         Shared + "ImportBatchStore",
         Shared + "ImportBatchStageRuns",
         Shared + "ImportBatchSignalClaim",
+        "Sprk.Bff.Api.Services.Onboarding.OnboardingBatchCreateService", // the batch
+        "Sprk.Bff.Api.Services.Onboarding.OnboardingStageRunCreator", // a stage run
     }.ToFrozenSet(StringComparer.Ordinal);
 
     /// <summary>The suppressing writers whose every send a rule of this class reads.</summary>
