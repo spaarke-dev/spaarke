@@ -28,6 +28,7 @@ using Sprk.Bff.Api.Services.Rules.Interactive;
 using Sprk.Bff.Api.Services.Rules.Store;
 using Sprk.Bff.Api.Tests.Api.Events;
 using Sprk.Bff.Api.Tests.Services.Rules.Evaluation;
+using Sprk.Bff.Api.Tests.Services.Rules.Interactive;
 using Sprk.Bff.Api.Tests.Shared.RulesFacts;
 using Xunit;
 
@@ -68,6 +69,9 @@ public sealed class InteractiveAuthTests : IAsyncLifetime
 
     /// <summary>The internal caller's systemuserid.</summary>
     private static readonly Guid Person = Guid.Parse("5b1c7a8e-2d4f-4e6a-9b3c-1f0e2d3c4b5a");
+
+    /// <summary>The world whose service answers instead of the default one.</summary>
+    private StatusPreviewWorld? Status { get; set; }
 
     /// <summary>How many times the internal-caller filter asked who the caller is.</summary>
     private int CallerLookups { get; set; }
@@ -133,7 +137,7 @@ public sealed class InteractiveAuthTests : IAsyncLifetime
         builder.Services.RemoveAll<InteractiveRulesService>();
         builder.Services.AddScoped(_ => ServiceBuildFails
             ? throw new InvalidOperationException("the fact source is not configured")
-            : new InteractiveRulesService(
+            : Status?.Service() ?? new InteractiveRulesService(
                 _rig.Rows.Service, new CountingFacts(this), _rig.Store.Store, Executor, _rig.Recorder, _rig.Time,
                 Microsoft.Extensions.Logging.Abstractions.NullLogger<InteractiveRulesService>.Instance)
             {
@@ -368,6 +372,26 @@ public sealed class InteractiveAuthTests : IAsyncLifetime
         Executor.Requests.Should().BeEmpty("nothing is executed");
         FactRequests.Should().ContainSingle("the refused commit reads no fact");
         _rig.Rows.Runs.Should().BeEmpty("no run is recorded");
+    }
+
+    [Theory(DisplayName = "408: the preview's explanation follows the caller's rights on the status columns")]
+    [InlineData(StatusRights.MayRead, true)]
+    [InlineData(StatusRights.MayNotRead, false)]
+    [InlineData(StatusRights.NoGrants, false)]
+    public async Task Preview_FollowsTheRightsOnTheStatusColumns(StatusRights rights, bool shown)
+    {
+        Status = await StatusPreviewWorld.CreateAsync();
+        Status.Rights = rights;
+        Probe.Grant(Set, ActionId, AccessRights.Read | AccessRights.Write);
+
+        var response = await PostAsync(ActionId, "preview", new { rightId = Status.RightId });
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var body = await response.Content.ReadAsStringAsync();
+        body.Should().Contain("asset.status.stageCode");
+        body.Contains("ZZ_", StringComparison.Ordinal).Should().Be(shown);
+        body.Contains("(value not shown)", StringComparison.Ordinal).Should().Be(!shown);
+        Status.Asked.Should().Be(1);
     }
 
     [Fact(DisplayName = "408 review F1 (option 2): a caller without Write still gets the uniform 404 or 403 FIRST; only an authorized caller sees commit_unavailable")]
