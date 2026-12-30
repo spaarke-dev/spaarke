@@ -165,25 +165,29 @@ internal sealed class TaskActionCore
     private readonly IRecordOwnershipResolver _ownership;
     private readonly IIdentityNormalizationService _identity;
     private readonly ICommunicationDataverseService _recordTypes;
+    private readonly CoreAncestorAfterWriteRestamp _restamp;
     private readonly ILogger _logger;
 
     /// <param name="recordTypes">
     /// The <c>sprk_recordtype_ref</c> lookup the regarding pair's type comes from — the same source every SDK-path
     /// regarding builder uses (<see cref="Sprk.Bff.Api.Services.Workspace.TodoRegardingBuilder"/>; owner round 8 item 2).
     /// </param>
+    /// <param name="restamp">#4948: the shared step after the create of a task that is filed under a record.</param>
     public TaskActionCore(
         IGenericEntityService entityService,
         CoreAncestorResolver coreAncestors,
         IRecordOwnershipResolver ownership,
         IIdentityNormalizationService identity,
         ICommunicationDataverseService recordTypes,
-        ILogger logger)
+        ILogger logger,
+        CoreAncestorAfterWriteRestamp restamp)
     {
         _entityService = entityService;
         _coreAncestors = coreAncestors;
         _ownership = ownership ?? throw new ArgumentNullException(nameof(ownership));
         _identity = identity;
         _recordTypes = recordTypes ?? throw new ArgumentNullException(nameof(recordTypes));
+        _restamp = restamp ?? throw new ArgumentNullException(nameof(restamp));
         _logger = logger;
     }
 
@@ -361,9 +365,10 @@ internal sealed class TaskActionCore
             _logger,
             cancellationToken).ConfigureAwait(false);
 
+        Guid taskId;
         try
         {
-            return await _entityService.CreateAsync(entity, cancellationToken);
+            taskId = await _entityService.CreateAsync(entity, cancellationToken);
         }
         catch (Exception createEx)
         {
@@ -375,6 +380,37 @@ internal sealed class TaskActionCore
             // Return a degraded success — the task payload was assembled correctly
             // but Dataverse rejected it.
             return Guid.Empty;
+        }
+
+        // #4948: outside the try above, so nothing the step does reads as a rejected create. An unfiled task has no stamp to settle.
+        if (taskId != Guid.Empty && input.RegardingObjectId.HasValue && FilesRegarding(input.RegardingObjectType))
+            await RestampAfterCreateAsync(taskId, entity.Attributes.Keys.ToArray()).ConfigureAwait(false);
+        return taskId;
+    }
+
+    /// <summary>
+    /// #4948: a row created directly runs the same after-create step as the record-creation service's
+    /// (<see cref="CoreAncestorAfterWriteRestamp.AfterWriteAsync"/>: the stamp columns only, on the BFF's own connection). It takes no caller
+    /// token, has its own time limit and never throws: the task is created, so the step's outcome never changes the answer.
+    /// </summary>
+    private async Task RestampAfterCreateAsync(Guid taskId, IReadOnlyCollection<string> writtenColumns)
+    {
+        try
+        {
+            var report = await _restamp.AfterWriteAsync(EventEntity, taskId, writtenColumns)
+                .WaitAsync(CoreAncestorAfterWriteRestamp.AfterCreateTimeLimit, CancellationToken.None).ConfigureAwait(false);
+            if (!report.Complete)
+            {
+                _logger.LogWarning(
+                    "CreateTask: task {TaskId} was created; its core-ancestor stamp did not finish (failures={Failures}).",
+                    taskId, report.Failures.Count);
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(
+                "CreateTask: task {TaskId} was created; the step for its core-ancestor stamp failed ({ExceptionType}).",
+                taskId, ex.GetType().Name);
         }
     }
 

@@ -236,7 +236,8 @@ public class DocumentAccessPermissionAppOnlyWriterTests
         new RecordOwnershipResolverDouble(),
         IdentityNormalizationFixtures.NoLinkedContact(),
         Mock.Of<ICommunicationDataverseService>(),
-        NullLogger<Sprk.Bff.Api.Services.Ai.PublicContracts.ActionSeam>.Instance);
+        NullLogger<Sprk.Bff.Api.Services.Ai.PublicContracts.ActionSeam>.Instance,
+        new Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping.StampWorld().AfterWriteRestamp);
 
     [Theory]
     [InlineData("sprk_accesspermission")]

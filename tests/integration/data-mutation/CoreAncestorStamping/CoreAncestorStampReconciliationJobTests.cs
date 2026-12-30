@@ -614,7 +614,7 @@ public class CoreAncestorStampReconciliationJobTests
             new Sprk.Bff.Api.Tests.TestInfrastructure.RecordOwnershipResolverDouble(),
             Sprk.Bff.Api.Tests.TestInfrastructure.IdentityNormalizationFixtures.NoLinkedContact(),
             lookup.Object,
-            NullLogger.Instance);
+            NullLogger.Instance, new Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping.StampWorld().AfterWriteRestamp);
     }
 
     [Fact(DisplayName = "Task 156 (owner round 8 item 2, F-051-6): a task TaskActionCore created under a COMMUNICATION, whose communication a form later clears, is found by its untyped pair and its orphaned copy cleared")]

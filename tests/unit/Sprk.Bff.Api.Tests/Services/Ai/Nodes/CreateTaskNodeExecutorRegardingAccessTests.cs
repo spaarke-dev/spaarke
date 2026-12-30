@@ -57,6 +57,7 @@ public class CreateTaskNodeExecutorRegardingAccessTests
         IdentityNormalizationFixtures.WithContact(null).Object,
         Mock.Of<ICommunicationDataverseService>(),
         Mock.Of<ILogger<CreateTaskNodeExecutor>>(),
+        new Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping.StampWorld().AfterWriteRestamp,
         new ServiceCollection().AddSingleton(_probe.Object).BuildServiceProvider().GetRequiredService<IServiceScopeFactory>());
 
     private static NodeExecutionContext Context(
