@@ -32,7 +32,7 @@ Load when:
 - ✅ **MUST** use Job Contract schema for all **queue-driven** async work (schedule-driven → ADR-036)
 - ✅ **MUST**, inside the BFF, implement handlers as the non-generic `IJobHandler` (`JobType` + `ProcessAsync(JobContract, ct)` → `JobOutcome`)
 - ✅ **MUST**, for a queue consumer outside the BFF (a Function or Container Apps Job), meet the same guarantees in its own runtime without referencing `Sprk.Bff.Api` (ADR-004 A2): the Job Contract JSON envelope (anything else → DLQ), deterministic key + atomic marker + deterministic output locations, `correlationId` propagated, `Completed` / `Failed` / `Poisoned` reported (plus a completion message when the producer waits), `MaxDeliveryCount` → monitored DLQ
-- ✅ **MUST** take an **atomic** per-message claim before the side effect and write a completion marker after it (ADR-004 A1 §4). `IIdempotencyService` as built is check-then-set and fails open — not sufficient on its own until fixed
+- ✅ **MUST** take an **atomic** per-message claim before the side effect and write a completion marker after it (ADR-004 A1 §4). `IIdempotencyService`'s processing lock is that claim since #984/#4300: one atomic take with an owner; a store fault throws `ProcessingLockUnavailableException`, which is a retry, and so is a refused lock
 - ✅ **MUST** use deterministic IdempotencyKey patterns
 - ✅ **MUST** set Service Bus `MessageId` = `IdempotencyKey` — but it de-duplicates only where the queue has duplicate detection enabled, a create-time property that is **off** on the BFF queues (ADR-004 A1 §5). Receive-side idempotency is what protects you
 - ✅ **MUST** SHA-256 hash IdempotencyKey values exceeding 128 characters (Service Bus MessageId limit)
@@ -138,14 +138,15 @@ public class AnalysisJobHandler : IJobHandler
     public async Task<JobOutcome> ProcessAsync(JobContract job, CancellationToken ct)
     {
         var started = DateTimeOffset.UtcNow;
+        var owner = job.JobId.ToString();
 
         // Completion marker: already done → nothing to do
         if (await _idempotency.IsEventProcessedAsync(job.IdempotencyKey, ct))
             return JobOutcome.Success(job.JobId, JobType, DateTimeOffset.UtcNow - started);
 
-        // Claim BEFORE the side effect. ⚠️ As built, TryAcquireProcessingLockAsync is check-then-set and fails
-        // open (ADR-004 A1 §4) — the rule is an ATOMIC claim; tracked in #984.
-        if (!await _idempotency.TryAcquireProcessingLockAsync(job.IdempotencyKey, TimeSpan.FromMinutes(10), ct))
+        // Claim BEFORE the side effect: one atomic take, with an owner (ADR-004 A1 §4). A refused lock is a retry, never "done"; a store
+        // fault throws ProcessingLockUnavailableException, which must also end as a retry.
+        if (!await _idempotency.TryAcquireProcessingLockAsync(job.IdempotencyKey, owner, TimeSpan.FromMinutes(10), ct))
             return JobOutcome.Failure(job.JobId, JobType, "claimed by another consumer", job.Attempt,
                 DateTimeOffset.UtcNow - started);
 
@@ -157,7 +158,7 @@ public class AnalysisJobHandler : IJobHandler
         }
         finally
         {
-            await _idempotency.ReleaseProcessingLockAsync(job.IdempotencyKey, ct);
+            await _idempotency.ReleaseProcessingLockAsync(job.IdempotencyKey, owner, ct);
         }
     }
 }

@@ -73,7 +73,7 @@ public readonly record struct ImportBatchSignalRenewResult(ImportBatchSignalRene
 /// <para><b>The first claim.</b> ONE create of a <c>sprk_processingjob</c> row (job type 8, the batch, key = the signal's key, status In
 /// progress, <c>sprk_starteddate</c> = now, <c>sprk_correlationid</c> = this call's fresh GUID nonce) whose PRIMARY ID is derived from
 /// the consumer's name plus the key (<see cref="ClaimIdFor"/>). No read before the write and no check-then-set: <c>IIdempotencyService</c>
-/// is check-then-set and fails open, so it is not used (ADR-004). Service Bus duplicate detection is off on these queues. A second create
+/// was check-then-set and failed open when this was chosen (fixed in #984), so it is not used (ADR-004). Service Bus duplicate detection is off on these queues. A second create
 /// of the same primary id is refused by Dataverse with the DuplicateRecord fault (<c>0x80040237</c>, "Cannot insert duplicate key").</para>
 /// <para><b>Duplicate: whose row (uac-r2, 2026-12-13).</b> A claim row's id is a pure function of public values, so a row with that id
 /// could have been created by anyone who may create <c>sprk_processingjob</c> rows. On the DuplicateRecord fault the claim reads the row
