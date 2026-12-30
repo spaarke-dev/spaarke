@@ -134,6 +134,22 @@ describe("auto-promote of a ready chip", () => {
     expect(inject).not.toHaveBeenCalledWith(saidNotAdded("couldn't add"));
   });
 
+  it("a failure is not told in a conversation the user opened meanwhile", async () => {
+    let fail: (reason: Error) => void = () => undefined;
+    const fetchImpl = jest.fn(() => new Promise<Response>((_resolve, reject) => (fail = reject)));
+    const { hook, eventBatch, inject, initial } = setup(fetchImpl);
+    attach(hook);
+    await waitFor(() => expect(fetchImpl).toHaveBeenCalledTimes(1));
+
+    act(() => hook.result.current.handleAttachmentsChanged([]));
+    hook.rerender({ ...initial, chatSessionId: "session-2" });
+    act(() => fail(new ApiError("Unsupported file", 400, null)));
+
+    await waitFor(() => expect(eventBatch.markEventFilePromotionFailed).toHaveBeenCalledWith("chip-1"));
+    await waitFor(() => expect(hook.result.current.isPromoting).toBe(false));
+    expect(inject).not.toHaveBeenCalledWith(saidNotAdded("couldn't add"));
+  });
+
   it("a thrown 400 is permanent — the chip is failed without a retry, and a full conversation is named", async () => {
     const fetchImpl = jest
       .fn()

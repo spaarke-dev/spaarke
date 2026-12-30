@@ -183,6 +183,19 @@ public class ChatDocumentSourceDocumentContractTests : IClassFixture<ChatDocumen
     }
 
     [Fact]
+    public async Task ARefreshWhoseChunksTheIndexRefuses_StillMakesTheDocumentTheActiveOne()
+    {
+        var lease = (await SendAsync(Lease, Item)).DocumentId;
+        await SendAsync("A side letter.", source: null);
+        _refuseChunks = true;
+
+        (await SendAsync(Lease, Item)).DocumentId.Should().Be(lease);
+
+        _fx.Sessions.Session!.ActiveDocument!.SessionFileId.Should().Be(lease);
+        _chunks.Should().Contain($"{lease}_s_0");
+    }
+
+    [Fact]
     public async Task ARefreshThatFails_AfterANewerFileTookItsPlace_IsNotReportedAsInTheSession()
     {
         await SendAsync(Lease, Item);

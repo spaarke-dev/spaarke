@@ -188,6 +188,11 @@ export function useAttachments(deps: AttachmentsDeps): AttachmentsController {
   const pendingPromotionIdsRef = React.useRef<Set<string>>(new Set());
   /** Chips whose file could not be added. The user was told, so they are not sent again; a file attached again is a new chip. */
   const failedPromotionIdsRef = React.useRef<Set<string>>(new Set());
+  /** The conversation on screen, which can change while a file is sent. */
+  const shownSessionIdRef = React.useRef(chatSessionId);
+  React.useEffect(() => {
+    shownSessionIdRef.current = chatSessionId;
+  }, [chatSessionId]);
 
   // ── task 024 (spec FR-08): new-session vs add-to-current prompt ──────────
   //
@@ -519,7 +524,8 @@ export function useAttachments(deps: AttachmentsDeps): AttachmentsController {
         for (const item of queue) {
           await promoteOne(item.chipId, item.chipFilename);
         }
-        if (notAdded.length > 0) inject(makeLocalAssistantMessage(buildFilesNotAddedMessage(notAdded, noRoom)));
+        // Said only in the conversation the files were sent to.
+        if (notAdded.length > 0 && shownSessionIdRef.current === chatSessionId) inject(makeLocalAssistantMessage(buildFilesNotAddedMessage(notAdded, noRoom)));
       } finally {
         // Clear only when no promotions remain in flight (a later effect run may
         // have started its own batch that this one must not prematurely unlock).

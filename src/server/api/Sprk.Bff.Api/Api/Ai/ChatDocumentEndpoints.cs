@@ -871,7 +871,8 @@ public static class ChatDocumentEndpoints
                     cancellationToken: httpContext.RequestAborted);
                 indexingStopwatch.Stop();
                 sentChunkCount = indexingResult.KnowledgeChunksIndexed + indexingResult.SessionChunksRefused;
-                if (indexingResult.SessionChunksRefused > 0)
+                // A document the session already held keeps its entry and its other chunks, so it goes on.
+                if (indexingResult.SessionChunksRefused > 0 && repeated is null)
                 {
                     throw new InvalidOperationException(
                         $"The index refused {indexingResult.SessionChunksRefused} of {sentChunkCount} chunks of a session file.");
