@@ -7,6 +7,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Microsoft.Xrm.Sdk;
 using Moq;
 using Spaarke.Dataverse;
 using Spaarke.Scheduling;
@@ -890,6 +891,31 @@ public class CoreAncestorStampReconciliationJobTests
         world.Patches.Should().BeEmpty();
         Counts(run).GetProperty("sampleStale").EnumerateArray().Select(e => e.GetString())
             .Should().Contain($"sprk_signal:{OntologyRow:D}");
+    }
+
+    [Fact(DisplayName = "#4948: a stamp that cannot be planned names the fault by its type, never by its text")]
+    public async Task PlanStampOfRow_ARootThatCannotBeRead_NamesTheFaultsType()
+    {
+        var world = new StampWorld().Row("sprk_communication", Communication, [])
+            .FailRead("sprk_communication", Communication, new TimeoutException(AfterCreateSteps.FaultText));
+        var row = new Entity("sprk_todo", Todo) { ["sprk_regardingcommunication"] = new EntityReference("sprk_communication", Communication) };
+
+        var plan = () => world.Restamper.PlanStampOfRowAsync("sprk_todo", row, CancellationToken.None);
+
+        (await plan.Should().ThrowAsync<CoreAncestorStampUnderivableException>()).Which.Message
+            .Should().Contain(nameof(TimeoutException)).And.NotContain(AfterCreateSteps.FaultText);
+        (await world.Resolver.ResolveStampsAsync("sprk_communication", Communication)).Error
+            .Should().Contain(nameof(TimeoutException)).And.NotContain(AfterCreateSteps.FaultText);
+    }
+
+    [Theory(DisplayName = "#4948: the job's report says that nothing is repaired while its writes are off, and only then")]
+    [InlineData("false", "writes are off, nothing is repaired")]
+    [InlineData("true", null)]
+    public async Task Report_SaysWhenWritesAreOff(string writesEnabled, string? note)
+    {
+        var run = await Job(StaleOntologyWorld("sprk_signal"), writesEnabled: writesEnabled).ExecuteAsync(Context(), CancellationToken.None);
+
+        Counts(run).GetProperty("note").GetString().Should().Be(note);
     }
 
     // ---------------------------------------------------------------------------------------------
