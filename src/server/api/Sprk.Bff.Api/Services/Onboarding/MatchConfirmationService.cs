@@ -112,7 +112,8 @@ public class MatchConfirmationService(
     /// <summary>The pair is not in the file.</summary>
     public const string UnknownCode = "pair-unknown";
 
-    /// <summary>Nobody can confirm it: a side is Secure, or the one left out is or may be the more restricted one.</summary>
+    /// <summary>Nobody can confirm it: a source row of it is or may be Secure or under a Secure one, or the one left out is or may be the more
+    /// restricted one.</summary>
     public const string NotConfirmableCode = "not-confirmable";
 
     /// <summary>The record is missing or inactive, or the person cannot read all of it. One code for all.</summary>
