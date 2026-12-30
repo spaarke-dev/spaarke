@@ -58,7 +58,7 @@ public sealed class IpReinstatementReaderTests
     private async Task<IpLastingReinstatement> ReadAsync(CancellationToken ct = default)
     {
         var reader = NewReader();
-        return (await reader.ReadAsync([Right], reader.NewIdentities(), ct))[Right];
+        return (await reader.ReadAsync([Right], reader.NewIdentities(), IpReinstatementReader.EveryRecord, ct))[Right];
     }
 
     private static void ShouldBeNotTrusted(IpLastingReinstatement answer, Guid recordId, string code)
@@ -105,7 +105,7 @@ public sealed class IpReinstatementReaderTests
         _answer = query => Answer(sent = query);
         var reader = NewReader();
 
-        await reader.ReadAsync([Right, Other], reader.NewIdentities(), default);
+        await reader.ReadAsync([Right, Other], reader.NewIdentities(), IpReinstatementReader.EveryRecord, default);
 
         sent!.EntityName.Should().Be("sprk_decisionrecord");
         (sent.TopCount, sent.LinkEntities.Count, sent.Criteria.Filters.Count, sent.Criteria.FilterOperator).Should().Be((null, 0, 0, LogicalOperator.And));
@@ -315,11 +315,48 @@ public sealed class IpReinstatementReaderTests
         var third = Guid.Parse("a064e000-0000-4000-8000-0000000000d3");
         var reader = NewReader();
 
-        var answers = await reader.ReadAsync([Right, Other, third], reader.NewIdentities(), default);
+        var answers = await reader.ReadAsync([Right, Other, third], reader.NewIdentities(), IpReinstatementReader.EveryRecord, default);
 
         answers[Right].Records.Should().Equal((own.Id, null));
         answers[Other].Records.Should().Equal((others.Id, IpReinstatementRecord.ChangedCode));
         answers[third].Records.Should().BeEmpty();
+    }
+
+    /// <summary>"Every record" says which records are checked, never that one is trusted: a record that fails the check gets the answer it always gets.</summary>
+    [Fact]
+    public async Task EveryRecord_ChecksEachRightsRecords_AndTrustsNoneMore()
+    {
+        var changed = ChangedForAPerson(Add(4, "2026-12-01", "2026-12-02", "1"));
+        var others = Record(Facts(Other, 7));
+        _records.Add(others);
+        var reader = NewReader();
+
+        var answers = await reader.ReadAsync([Right, Other], reader.NewIdentities(), IpReinstatementReader.EveryRecord, default);
+
+        answers.Keys.Should().BeEquivalentTo([Right, Other]);
+        ShouldBeNotTrusted(answers[Right], changed.Id, IpReinstatementRecord.ChangedCode);
+        answers[Other].Should().BeOfType<IpLastingReinstatement.Found>().Which.RecordId.Should().Be(others.Id);
+    }
+
+    /// <summary>The caller's own answer: it is given each right's records, and a right it leaves out has no answer and none of its records is checked.</summary>
+    [Fact]
+    public async Task ARightTheCallersAnswerLeavesOut_HasNoAnswer_AndIsNotChecked()
+    {
+        var own = Add(4, "2026-12-01", "2026-12-02", "1");
+        var others = ChangedByTheBff(Record(Facts(Other, 7)));
+        _records.Add(others);
+        var reader = NewReader();
+        IReadOnlyDictionary<Guid, IReadOnlyList<Guid>>? asked = null;
+
+        var answers = await reader.ReadAsync([Right, Other], reader.NewIdentities(), recordsOf =>
+        {
+            asked = recordsOf;
+            return Task.FromResult<IReadOnlyList<Guid>>([Right]);
+        }, default);
+
+        asked!.ToDictionary(a => a.Key, a => a.Value.Single()).Should().BeEquivalentTo(new Dictionary<Guid, Guid> { [Right] = own.Id, [Other] = others.Id });
+        answers.Keys.Should().Equal(Right);
+        _queried.Should().Equal(["sprk_decisionrecord"], "who last changed the other right's record is not looked up");
     }
 
     [Theory]
@@ -413,7 +450,7 @@ public sealed class IpReinstatementReaderTests
             _log.Invocations.Clear();
             var reader = NewReader();
 
-            var answers = await reader.ReadAsync(rights, reader.NewIdentities(), default);
+            var answers = await reader.ReadAsync(rights, reader.NewIdentities(), IpReinstatementReader.EveryRecord, default);
             foreach (var (right, answer) in answers)
                 IpReinstatementReader.LogNotUsed(_log.Object, right, answer);
 
@@ -487,11 +524,11 @@ public sealed class IpReinstatementReaderTests
         var reader = NewReader();
         var identities = reader.NewIdentities();
 
-        var both = await reader.ReadAsync([Right, Other, Right], identities, default);
+        var both = await reader.ReadAsync([Right, Other, Right], identities, IpReinstatementReader.EveryRecord, default);
         both.ToDictionary(a => a.Key, a => a.Value.SkippedThroughPeriod).Should().BeEquivalentTo(new Dictionary<Guid, int?> { [Right] = 5, [Other] = 7 });
         _queried.Should().Equal("sprk_decisionrecord", "systemuser");
 
-        await reader.ReadAsync([Right], identities, default);
+        await reader.ReadAsync([Right], identities, IpReinstatementReader.EveryRecord, default);
         _queried.Should().Equal("sprk_decisionrecord", "systemuser", "sprk_decisionrecord");
         _writerLookups.Should().Be(1);
     }
