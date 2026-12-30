@@ -14,6 +14,7 @@ using Sprk.Bff.Api.Models.Ai.Chat;
 using Sprk.Bff.Api.Services.Ai;
 using Sprk.Bff.Api.Services.Ai.Chat;
 using Sprk.Bff.Api.Services.Ai.Handlers;
+using Sprk.Bff.Api.Services.Ai.LinearConsumers;
 using Sprk.Bff.Api.Services.Ai.Sessions;
 using Sprk.Bff.Api.Tests.Mocks;
 using Xunit;
@@ -255,6 +256,34 @@ public sealed class SessionFileLazyReindexSeamTests
     }
 
     // ─────────────────────────────────────────────────────────────────────────
+    // #470 — a file is found however many other files the session holds.
+    // ─────────────────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task WithManyOtherChunksInTheSession_RecallAndTheSummaryTextStillReadTheFileAskedFor()
+    {
+        // More than either search returns (5 and 200), and all of them match both queries.
+        _hotIndex.Upsert(Enumerable.Range(0, 250).Select(i => new KnowledgeDocument
+        {
+            Id = $"other_s_{i}",
+            DocumentId = "other",
+            TenantId = TenantA,
+            SessionId = SessionId,
+            FileName = "other.pdf",
+            Content = "The SECTION of another file.",
+            ChunkIndex = 0,
+        }));
+        var file = await UploadAsync(TenantA, DocumentText);
+
+        var recalled = await RecallAsync(TenantA, BuildSession(TenantA, file), file);
+        var text = await new SessionFileTextSource(BuildIndexBackedRagService(), NullLogger<SessionFileTextSource>.Instance)
+            .FetchAsync(TenantA, SessionId, [file], CancellationToken.None);
+
+        recalled.Data!.Value.GetRawText().Should().Contain("INDEMNIFICATION").And.NotContain("another file");
+        text.ExtractedText.Should().Contain("INDEMNIFICATION").And.NotContain("another file");
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
     // Harness — production types wired the way ChatDocumentEndpoints wires them.
     // ─────────────────────────────────────────────────────────────────────────
 
@@ -379,6 +408,7 @@ public sealed class SessionFileLazyReindexSeamTests
             {
                 var docs = _hotIndex
                     .Query(options.TenantId ?? string.Empty, options.SessionId ?? string.Empty)
+                    .Where(d => options.SessionFileIds is not { Count: > 0 } files || files.Contains(d.DocumentId))
                     // RagService issues a match-all "*" when UseKeywordSearch is off (the existence
                     // probe's shape) and the caller's text otherwise. Modelling that distinction is
                     // what lets a test tell "the query matched nothing" apart from "the index is empty"

@@ -170,6 +170,7 @@ public sealed class SessionFileTextSource : ISessionFileTextSource
         {
             TenantId = tenantId,
             SessionId = sessionId,
+            SessionFileIds = files.Select(f => f.FileId).ToList(),
             TopK = topK,
             MinScore = 0f,
             UseSemanticRanking = false,

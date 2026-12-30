@@ -154,6 +154,9 @@ public sealed class RecallSessionFileHandler : IToolHandler
     /// <summary>truncation_reason: the requested fileId is not in the chat session manifest (§9.2).</summary>
     internal const string TruncationReasonNotFound = "not_found";
 
+    /// <summary>truncation_reason: more than one file of the session has the given name (#470). The agent asks which one, or uses an id.</summary>
+    internal const string TruncationReasonSharedName = "several_files_have_this_name";
+
     /// <summary>truncation_reason: full_text scope produced >8K tokens; truncated to summary + first 2K chars (§9.2).</summary>
     internal const string TruncationReasonExceeded8K = "exceeded_8K";
 
@@ -445,10 +448,11 @@ public sealed class RecallSessionFileHandler : IToolHandler
         }
 
         // ADR-015: log handler + correlation + scope/purpose enums + tenantId + numeric query
-        // length ONLY. NEVER the query text, fileId is acceptable as a deterministic identifier.
+        // length ONLY. NEVER the query text, nor the fileId argument: the model can put a file name in it (#470).
+        // The id of the file that was found is logged with the outcome.
         _logger.LogInformation(
-            "RecallSessionFileHandler ({Correlation}) start fileId={FileId} purpose={Purpose} scope={Scope} requireCitations={RequireCitations} queryLen={QueryLen}",
-            correlationLogId, args.FileId, args.Purpose, args.Scope, args.RequireCitations, args.Query.Length);
+            "RecallSessionFileHandler ({Correlation}) start purpose={Purpose} scope={Scope} requireCitations={RequireCitations} queryLen={QueryLen}",
+            correlationLogId, args.Purpose, args.Scope, args.RequireCitations, args.Query.Length);
 
         // Query text MAY appear at Debug only.
         _logger.LogDebug(
@@ -467,17 +471,14 @@ public sealed class RecallSessionFileHandler : IToolHandler
                 .GetSessionAsync(context.TenantId, sessionIdString, cancellationToken)
                 .ConfigureAwait(false);
 
-            // file lookup: ChatSession.UploadedFiles is IReadOnlyList<ChatSessionFile> — no
-            // indexer-by-fileId surface; use FirstOrDefault per the POML adapt-clause.
-            var file = session?.UploadedFiles?
-                .FirstOrDefault(f => string.Equals(f.FileId, args.FileId, StringComparison.Ordinal));
+            var (file, sharedName) = FindFile(session?.UploadedFiles, args.FileId);
 
             if (file is null)
             {
                 stopwatch.Stop();
                 _logger.LogInformation(
-                    "RecallSessionFileHandler ({Correlation}) not_found fileId={FileId} in {Duration}ms",
-                    correlationLogId, args.FileId, stopwatch.ElapsedMilliseconds);
+                    "RecallSessionFileHandler ({Correlation}) not_found sharedName={SharedName} in {Duration}ms",
+                    correlationLogId, sharedName, stopwatch.ElapsedMilliseconds);
                 EmitCompleted(tool.Name, context, OutcomeNotFound, stopwatch.ElapsedMilliseconds);
                 return BuildOkResult(
                     tool, startedAt,
@@ -486,9 +487,9 @@ public sealed class RecallSessionFileHandler : IToolHandler
                         Content = string.Empty,
                         Citations = Array.Empty<RecallCitation>(),
                         ScopeTruncated = true,
-                        TruncationReason = TruncationReasonNotFound
+                        TruncationReason = sharedName ? TruncationReasonSharedName : TruncationReasonNotFound
                     },
-                    summary: $"File '{args.FileId}' is not present in this session.",
+                    summary: sharedName ? "Several files in this conversation have this name." : "The file was not found in this conversation.",
                     confidence: 0.0);
             }
 
@@ -535,14 +536,14 @@ public sealed class RecallSessionFileHandler : IToolHandler
                 && payload.TruncationReason != TruncationReasonNotFound)
             {
                 await _recentlyDiscussedTracker
-                    .MarkAsync(context.TenantId, sessionIdString, args.FileId, cancellationToken)
+                    .MarkAsync(context.TenantId, sessionIdString, file.FileId, cancellationToken)
                     .ConfigureAwait(false);
             }
 
             stopwatch.Stop();
             _logger.LogInformation(
-                "RecallSessionFileHandler ({Correlation}) ok scope={Scope} purpose={Purpose} resultCount={ResultCount} truncationReason={TruncationReason} in {Duration}ms",
-                correlationLogId, args.Scope, args.Purpose, payload.Citations.Count,
+                "RecallSessionFileHandler ({Correlation}) ok fileId={FileId} scope={Scope} purpose={Purpose} resultCount={ResultCount} truncationReason={TruncationReason} in {Duration}ms",
+                correlationLogId, file.FileId, args.Scope, args.Purpose, payload.Citations.Count,
                 payload.TruncationReason ?? "(none)", stopwatch.ElapsedMilliseconds);
             EmitCompleted(tool.Name, context, outcome, stopwatch.ElapsedMilliseconds);
 
@@ -635,6 +636,7 @@ public sealed class RecallSessionFileHandler : IToolHandler
             // index directly (see RagService.SearchAsync lines 218-224) and ANDs the tenant
             // filter with sessionId. Architecture §5.2.1 binding.
             SessionId = sessionIdString,
+            SessionFileIds = [file.FileId],
             TopK = topK,
             MinScore = SessionSearchMinScore,
             UseSemanticRanking = true,
@@ -646,10 +648,8 @@ public sealed class RecallSessionFileHandler : IToolHandler
             // CallerPrincipal — sessionId itself is the authorization).
         };
 
-        // Post-filter by fileId — the session-files schema carries one document per chunk
-        // with a `fileId` (or sessionFileId) tagging column. The RagSearchResult shape doesn't
-        // surface this column directly; we filter via the manifest's SearchDocumentIdsCsv which
-        // ChatSessionFile carries from task 071 enrichment.
+        // The search is limited to the file (SessionFileIds, #470). The results are also checked against the manifest's
+        // chunk ids (SearchDocumentIdsCsv), so a chunk the manifest does not list is never returned.
         //
         // FR-B02: SearchSessionFileAsync also performs the lazy re-index when the manifest names
         // chunks the hot index no longer holds (the 24h-eviction state).
@@ -684,11 +684,15 @@ public sealed class RecallSessionFileHandler : IToolHandler
         // Per-purpose post-processing (FR-31 — minimal first-cut semantics; rich NLP deferred)
         if (string.Equals(args.Purpose, PurposeQuote, StringComparison.Ordinal))
         {
-            // quote purpose: retain only results whose Content contains the query as a
-            // case-insensitive substring (best-effort "exact phrase" approximation).
-            fileScopedResults = fileScopedResults
+            // quote purpose: when passages contain the query as a phrase, only those. Otherwise the file's closest passages stay (#470):
+            // the query often describes what to quote, and a passage is the file's own text either way.
+            var exact = fileScopedResults
                 .Where(r => r.Content?.IndexOf(args.Query, StringComparison.OrdinalIgnoreCase) >= 0)
                 .ToList();
+            if (exact.Count > 0)
+            {
+                fileScopedResults = exact;
+            }
         }
 
         // Compose content + citations payload
@@ -751,6 +755,7 @@ public sealed class RecallSessionFileHandler : IToolHandler
         {
             TenantId = context.TenantId,
             SessionId = sessionIdString,
+            SessionFileIds = [file.FileId],
             TopK = 20,
             MinScore = 0.0f, // full text wants every chunk for this file, not just top-relevance
             UseSemanticRanking = false,
@@ -1034,6 +1039,22 @@ public sealed class RecallSessionFileHandler : IToolHandler
         }
     }
 
+    /// <summary>
+    /// The session's file with this id. The model sometimes gives the file's name instead (#470): that is accepted when exactly one file of
+    /// the session has it. Two files with the same name are not guessed between: the answer says so.
+    /// </summary>
+    private static (ChatSessionFile? File, bool SharedName) FindFile(IReadOnlyList<ChatSessionFile>? files, string idOrName)
+    {
+        if (files?.FirstOrDefault(f => string.Equals(f.FileId, idOrName, StringComparison.Ordinal)) is { } byId)
+        {
+            return (byId, false);
+        }
+
+        var name = idOrName.Trim();
+        var named = files?.Where(f => string.Equals(f.FileName, name, StringComparison.OrdinalIgnoreCase)).Take(2).ToList();
+        return named is { Count: 1 } ? (named[0], false) : (null, named is { Count: > 1 });
+    }
+
     private static List<RagSearchResult> FilterToManifest(
         RagSearchResponse response,
         HashSet<string> allowedSearchIds)
@@ -1224,7 +1245,7 @@ public sealed class RecallSessionFileHandler : IToolHandler
         [JsonPropertyName("scope_truncated")]
         public required bool ScopeTruncated { get; init; }
 
-        /// <summary>Truncation discriminator: "not_found" | "exceeded_8K" | "search_unavailable" | null when none.</summary>
+        /// <summary>Truncation discriminator: "not_found" | "several_files_have_this_name" | "exceeded_8K" | "search_unavailable" | null when none.</summary>
         [JsonPropertyName("truncation_reason")]
         public string? TruncationReason { get; init; }
     }
