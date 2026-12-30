@@ -217,7 +217,7 @@ public class ChatDocumentEndpointsContractTests : IClassFixture<ChatDocumentEndp
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task ASessionThatIsNotFoundWhenItsFileIsRead_AndNotMarkedDeleted_Is503_AndEveryFileOfTheSessionStays(bool archive)
+    public async Task ASessionThatIsNotFoundWhenItsFileIsRead_AndNotMarkedDeleted_Is503_AndOnlyTheRefusedFileIsRemoved(bool archive)
     {
         _fx.Reset();
         _fx.Sessions.Session = BuildSession(TestSessionId, uploadedFiles: null);
@@ -229,12 +229,7 @@ public class ChatDocumentEndpointsContractTests : IClassFixture<ChatDocumentEndp
         (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("errorCode").GetString().Should().Be("session.store-unavailable");
         _fx.Sessions.PersistedSession.Should().BeNull();
         (await _fx.DurableFileStore.ReadAsync(TestTenantId, TestSessionId, "file-1")).Should().NotBeNull();
-        _fx.CacheWrites.Should().Contain(write => write.Resource == "doc-upload-binary");
-        foreach (var (resource, id) in _fx.CacheWrites)
-        {
-            (await _fx.Cache.GetAsync<JsonElement?>(TestTenantId, resource, id, 1)).Should().NotBeNull($"{resource} stays");
-        }
-
+        await ShouldHoldNoCopyOfTheRefusedFileAsync(otherDurableCopies: 1);
         _fx.CleanupSignal.Verify(s => s.SignalSessionEnded(It.IsAny<string>(), It.IsAny<string>()), Times.Never());
     }
 
@@ -293,6 +288,65 @@ public class ChatDocumentEndpointsContractTests : IClassFixture<ChatDocumentEndp
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("errorCode").GetString().Should().Be("summarize.too-many-files");
         _fx.Sessions.PersistedSession.Should().BeNull();
+        await ShouldHoldNoCopyOfTheRefusedFileAsync();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AFileWhoseDurableCopyFails_Is500_AndLeavesNoCopy(bool archive)
+    {
+        _fx.Reset();
+        _fx.Sessions.Session = BuildSession(TestSessionId, uploadedFiles: null);
+        _fx.DurableBlobs.FailNextWrite = true;
+
+        var response = await AddFileAsync(archive, whileItIsRead: () => { });
+
+        response.StatusCode.Should().Be(HttpStatusCode.InternalServerError);
+        (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("errorCode").GetString().Should().Be("session.durable-store-failed");
+        await ShouldHoldNoCopyOfTheRefusedFileAsync();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AFileWhoseSaveFails_Is500_AndKeepsItsCopies_SinceTheSessionMayListIt(bool archive)
+    {
+        _fx.Reset();
+        _fx.Sessions.Session = BuildSession(TestSessionId, uploadedFiles: null);
+        _fx.Sessions.WriteFault = new TimeoutException();
+
+        var response = await AddFileAsync(archive, whileItIsRead: () => { });
+
+        response.StatusCode.Should().Be(HttpStatusCode.InternalServerError);
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+        body.GetProperty("errorCode").GetString().Should().Be("session.file-not-added");
+        body.GetProperty("correlationId").GetString().Should().NotBeNullOrEmpty();
+        _fx.DurableBlobs.Count.Should().Be(1);
+        _fx.CacheWrites.Should().Contain(write => write.Resource == "doc-upload-binary");
+        foreach (var (resource, id) in _fx.CacheWrites)
+        {
+            (await _fx.Cache.GetAsync<JsonElement?>(TestTenantId, resource, id, 1)).Should().NotBeNull($"{resource} stays");
+        }
+    }
+
+    [Theory]
+    [InlineData(false, HttpStatusCode.InternalServerError, "session.file-not-added")]
+    [InlineData(true, HttpStatusCode.ServiceUnavailable, "ai.rag.disabled")]
+    public async Task AFileThatCannotBeIndexed_IsNotReportedAsAdded_AndLeavesNoCopy(bool indexingIsOff, HttpStatusCode status, string errorCode)
+    {
+        _fx.Reset();
+        _fx.Sessions.Session = BuildSession(TestSessionId, uploadedFiles: null);
+        _fx.ChunkingServiceMock
+            .Setup(c => c.ChunkTextAsync(It.IsAny<string>(), It.IsAny<ChunkingOptions>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(indexingIsOff ? new FeatureDisabledException("ai.rag.disabled", "off") : new TimeoutException());
+
+        var response = await AddFileAsync(archive: false, whileItIsRead: () => { });
+
+        response.StatusCode.Should().Be(status);
+        (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("errorCode").GetString().Should().Be(errorCode);
+        _fx.Sessions.PersistedSession.Should().BeNull();
+        await ShouldHoldNoCopyOfTheRefusedFileAsync();
     }
 
     [Theory]
@@ -352,6 +406,17 @@ public class ChatDocumentEndpointsContractTests : IClassFixture<ChatDocumentEndp
             .ReturnsAsync(new MemoryStream(Encoding.UTF8.GetBytes("From: a@x.com\r\n\r\nbody")));
         return await client.PostAsJsonAsync(
             $"/api/ai/chat/sessions/{TestSessionId}/documents/from-document", new { documentId = ArchiveDocumentId });
+    }
+
+    /// <summary>Every cache entry the request wrote is gone, and the durable store holds only the other files.</summary>
+    private async Task ShouldHoldNoCopyOfTheRefusedFileAsync(int otherDurableCopies = 0)
+    {
+        _fx.DurableBlobs.Count.Should().Be(otherDurableCopies);
+        _fx.CacheWrites.Should().Contain(write => write.Resource == "doc-upload-binary");
+        foreach (var (resource, id) in _fx.CacheWrites)
+        {
+            (await _fx.Cache.GetAsync<JsonElement?>(TestTenantId, resource, id, 1)).Should().BeNull($"{resource} is removed");
+        }
     }
 
     /// <summary>The answer of a write to a deleted session, after which nothing the request stored is left.</summary>
