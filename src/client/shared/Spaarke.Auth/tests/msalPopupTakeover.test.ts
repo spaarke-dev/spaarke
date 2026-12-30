@@ -644,7 +644,7 @@ describe(`sign-in popups on the real msal-browser ${version}`, () => {
         expect([first(), joined()]).toEqual([true, true]);
         expect(await pending).toBe('');
 
-        // MSAL still holds its lock for this popup: no second window, and no waiting either.
+        // The popup may still be in use, although MSAL's lock is gone: no second window, and no waiting either.
         expect(bridgeOf(popups[0])).toBeDefined();
         const started = Date.now();
         expect(await provider.getAccessToken()).toBe('');
@@ -680,6 +680,84 @@ describe(`sign-in popups on the real msal-browser ${version}`, () => {
       completeSignIn(popups[1], USER);
 
       expect(await click).toEqual({ ok: true });
+    });
+
+    // One lock per tab, shared by every page and msal-browser version: pages on 2 to 4 cannot get past it.
+    describe('the lock it takes from the other pages in the tab', () => {
+      const LOCK = 'msal.interaction.status';
+      const OTHER_PAGE = 'held by another page';
+
+      onV5('is given back after a minute, as with the MSAL default; the popup can still be finished', async () => {
+        const { provider, strategy } = await signedOutProvider();
+        const pending = provider.getAccessToken();
+        await until(() => !!bridgeOf(popups[0]), 'the page-load popup');
+        await jest.advanceTimersByTimeAsync(POPUP_CALLER_WAIT_MS - 2000);
+        expect(sessionStorage.getItem(LOCK)).not.toBeNull();
+        await jest.advanceTimersByTimeAsync(3000);
+        expect(sessionStorage.getItem(LOCK)).toBeNull();
+        expect(await pending).toBe('');
+
+        completeSignIn(popups[0], USER);
+        await until(() => strategy.popupInProgress() === null, 'the popup to end');
+        expect(await tokenUser(provider)).toBe(USER);
+        expect(popups).toHaveLength(1);
+      });
+
+      onV5('is given back when the page is closed first', async () => {
+        const { provider } = await signedOutProvider();
+        void provider.getAccessToken();
+        await until(() => !!bridgeOf(popups[0]), 'the page-load popup');
+        expect(sessionStorage.getItem(LOCK)).not.toBeNull();
+
+        window.dispatchEvent(new Event('pagehide'));
+
+        expect(sessionStorage.getItem(LOCK)).toBeNull();
+      });
+
+      onV5("a popup that has ended drops no other page's lock", async () => {
+        const { provider } = await signedOutProvider();
+        const pending = provider.getAccessToken();
+        await until(() => !!bridgeOf(popups[0]), 'the page-load popup');
+        completeSignIn(popups[0], USER);
+        expect(await pending).toBe(accessTokenFor(USER));
+
+        sessionStorage.setItem(LOCK, OTHER_PAGE);
+        await jest.advanceTimersByTimeAsync(POPUP_CALLER_WAIT_MS + 1000);
+        window.dispatchEvent(new Event('pagehide'));
+
+        expect(sessionStorage.getItem(LOCK)).toBe(OTHER_PAGE);
+      });
+
+      onV5("a replaced popup that never ends drops no other page's lock", async () => {
+        const { provider } = await signedOutProvider();
+        for (let i = 0; i < 3; i++) {
+          void provider.signInInteractive();
+          // eslint-disable-next-line no-await-in-loop
+          await until(() => !!bridgeOf(popups[i]), `popup ${i + 1}`);
+        }
+        const last = provider.getAccessToken();
+        completeSignIn(popups[2], USER);
+        expect(await last).toBe(accessTokenFor(USER));
+
+        sessionStorage.setItem(LOCK, OTHER_PAGE);
+        await jest.advanceTimersByTimeAsync(POPUP_CALLER_WAIT_MS + 1000);
+        window.dispatchEvent(new Event('pagehide'));
+
+        expect(sessionStorage.getItem(LOCK)).toBe(OTHER_PAGE);
+      });
+
+      onV3V4('stays while a popup on 3/4 is in use, however long', async () => {
+        const { provider } = await signedOutProvider();
+        const pending = provider.getAccessToken();
+        await until(() => !!popups[0]?.url, 'the page-load popup');
+        jest.advanceTimersByTime(3 * 60 * 1000);
+        window.dispatchEvent(new Event('pagehide'));
+        expect(sessionStorage.getItem(LOCK)).not.toBeNull();
+
+        popups[0].close();
+        await jest.advanceTimersByTimeAsync(100);
+        expect(await pending).toBe('');
+      });
     });
 
     onV3V4('3 minutes of MFA: the request that opened the popup still gets the token (no limit on 3/4)', async () => {
@@ -739,6 +817,8 @@ describe(`sign-in popups on the real msal-browser ${version}`, () => {
 
       expect(popups[1].closed).toBe(false);
       expect(bridgeOf(popups[1])).toBeDefined();
+      // Other pages in the tab may open a popup again (`limitMsal5PopupLock`).
+      expect(sessionStorage.getItem('msal.interaction.status')).toBeNull();
     });
 
     onLatestV5('a sign-out the user completes ends logout() at once', async () => {

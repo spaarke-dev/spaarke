@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Options;
 using Spaarke.Scheduling;
+using Sprk.Bff.Api.Services.Communication;
 using Sprk.Bff.Api.Services.Jobs;
 
 namespace Sprk.Bff.Api.Services.SystemAlerts;
@@ -7,7 +8,8 @@ namespace Sprk.Bff.Api.Services.SystemAlerts;
 /// <summary>
 /// Every 15 minutes, looks for problems that no run or request reports by itself (admin-monitoring-list-r1 FR-21): for each queue on
 /// <see cref="DeadLetterQueueService.AllowedQueueNames"/>, raises <c>queues:failed</c> with the number of failed messages, or resolves it
-/// when there are none. The communication queue has <c>communications:held</c> instead, with the number of held e-mails (FR-22).
+/// when there are none. The communication queue has <c>communications:held</c> instead, with the number of held e-mails (FR-22),
+/// and one <c>communications:held-email</c> row for each of them, the list in the app (FR-27).
 /// Where <c>SystemAlerts:AzureResourceGroupId</c> is set, it also shows the fired Azure alerts of that resource group (FR-26).
 /// </summary>
 /// <remarks>
@@ -28,6 +30,9 @@ public sealed class SystemAlertSweepJob : IScheduledJob
 
     /// <summary>The per-attempt heartbeat.</summary>
     public static readonly EventId Heartbeat = new(9397, "SystemAlertSweepHeartbeat");
+
+    /// <summary>The most rows of held e-mails one run opens or changes. The next run goes on.</summary>
+    internal const int MaxHeldEmailRowsPerRun = 100;
 
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly SystemAlertService _alerts;
@@ -109,6 +114,12 @@ public sealed class SystemAlertSweepJob : IScheduledJob
                 ? CheckHeldEmailsAsync(queues, ct)
                 : CheckQueueAsync(queues, queue, ct))));
 
+        // A source of its own, after the alert that rings: when the rows of the list cannot be read, that alert is still right.
+        if (queues.CommunicationQueueName is not null)
+        {
+            checks = checks.Append(("held-email-list", ct => CheckHeldEmailListAsync(queues, ct)));
+        }
+
         return string.IsNullOrWhiteSpace(azureResourceGroupId)
             ? checks
             : checks.Append(("azure-alerts", ct => CheckAzureAlertsAsync(
@@ -153,6 +164,58 @@ public sealed class SystemAlertSweepJob : IScheduledJob
         await (held == 0
             ? _alerts.ResolveAsync(SystemAlertCode.CommunicationsHeld, ct: ct)
             : _alerts.RaiseAsync(SystemAlertCode.CommunicationsHeld, affected: held, ct: ct)).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Makes the rows of the list equal to the queue: opens a row for an e-mail without an open one, writes a row that says something else than
+    /// the queue, and closes a row whose e-mail is no longer held. A row that is right is not written.
+    /// </summary>
+    /// <remarks>
+    /// Rows are matched by row id only, so a column that has changed never decides which row it is. They are read before the queue: an e-mail that had an open row
+    /// and is not in the queue afterwards is really gone, while a row that another server opens in between is not among those read here.
+    /// </remarks>
+    private async Task CheckHeldEmailListAsync(DeadLetterQueueService queues, CancellationToken ct)
+    {
+        var rows = await _alerts.ReadOpenHeldEmailRowsAsync(ct).ConfigureAwait(false);
+        var (emails, wholeQueue) = await queues.ReadHeldEmailsAsync(ct).ConfigureAwait(false);
+
+        var held = new HashSet<Guid>();
+        var written = 0;
+        foreach (var email in emails)
+        {
+            var message = HeldEmail.From(email.First, _time.GetUtcNow());
+            var reason = SystemAlertReason.HeldEmail(message.ReasonCode);
+            var subject = AlertSubject.HeldEmail(email.MailboxMessageId, message.SequenceNumber, reason);
+            var correlationId = $"message:{message.SequenceNumber}" + (message.CommunicationId is { } id ? $"|communication:{id:D}" : "");
+            var rowId = SystemAlertProblem.For(SystemAlertCode.CommunicationsHeldEmail, subject)!.RowId;
+            held.Add(rowId);
+
+            var isRight = rows.TryGetValue(rowId, out var row)
+                && row.Subject is not null
+                && (row.ReasonCode, row.CorrelationId, row.Affected) == (reason.Code, correlationId, email.Count);
+            if (!isRight && written < MaxHeldEmailRowsPerRun)
+            {
+                ct.ThrowIfCancellationRequested();
+                written++;
+                await _alerts.RaiseAsync(
+                    SystemAlertCode.CommunicationsHeldEmail, subject, email.Count, reason, correlationId, firstSeen: message.EnqueuedOn, ct: ct)
+                    .ConfigureAwait(false);
+            }
+        }
+
+        if (!wholeQueue)
+        {
+            return;
+        }
+
+        foreach (var (rowId, row) in rows)
+        {
+            if (row.Subject is not null && !held.Contains(rowId))
+            {
+                ct.ThrowIfCancellationRequested();
+                await _alerts.ResolveAsync(SystemAlertCode.CommunicationsHeldEmail, row.Subject, ct).ConfigureAwait(false);
+            }
+        }
     }
 
     private async Task CheckQueueAsync(DeadLetterQueueService queues, string queue, CancellationToken ct)

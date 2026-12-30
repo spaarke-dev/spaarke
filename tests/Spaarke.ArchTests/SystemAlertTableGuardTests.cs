@@ -25,7 +25,8 @@ public class SystemAlertTableGuardTests
     private static readonly (string Path, string Reason)[] AllowedPaths =
     [
         ("src/server/api/Sprk.Bff.Api/Services/SystemAlerts/",
-            "The service that writes the rows. It reads a row only to update that same row (FR-02 to FR-05), in the BFF under ADR-052."),
+            "The service that writes the rows. It reads a row only to update that same row (FR-02 to FR-05), and the open "
+            + "rows of single held e-mails only to decide which of these same rows to write (FR-27), in the BFF under ADR-052."),
     ];
 
     private static readonly string[] Extensions = [".cs", ".ts", ".tsx", ".js"];

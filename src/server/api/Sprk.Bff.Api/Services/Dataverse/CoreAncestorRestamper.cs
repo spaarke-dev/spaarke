@@ -166,15 +166,15 @@ public sealed class CoreAncestorRestamper
     /// parents' answer with its three states (no parent; every parent read, with the value; cannot be told —
     /// <see cref="CoreAncestorResolver.ResolveNewRowInheritedAccessPermissionAsync"/>), where it was the value alone. A
     /// document gets no value here (#2169's fence; <see cref="DecideNewDocumentAccessPermissionAsync"/>). Never throws
-    /// (cancellation aside).
+    /// (cancellation aside). <paramref name="onlyAsking"/>: no row is about to be written, and the log takes no exception's text.
     /// </summary>
     /// <remarks>Component justification (CLAUDE.md §11): Existing — <see cref="RefreshInheritedAccessPermissionAsync"/> is the
     /// same pass-through for a row that exists; Extension — this is that pass-through for the resolver's payload overload, the
     /// ONE implementation; Cost of doing nothing — the record-creation service holds only this restamper, so I-16 could not be
     /// set before the create.</remarks>
     internal Task<InheritedAccessPermission.Answer> ResolveInheritedAccessPermissionAsync(
-        string entityLogicalName, IReadOnlyDictionary<string, object> fields, CancellationToken ct = default) =>
-        _coreAncestors.ResolveNewRowInheritedAccessPermissionAsync(entityLogicalName, fields, ct);
+        string entityLogicalName, IReadOnlyDictionary<string, object> fields, CancellationToken ct = default, bool onlyAsking = false) =>
+        _coreAncestors.ResolveNewRowInheritedAccessPermissionAsync(entityLogicalName, fields, ct, onlyAsking);
 
     /// <summary>
     /// field-mapping-server-write-path-r1 task 022b: a NEW document's Access Permission and its record, decided for the create

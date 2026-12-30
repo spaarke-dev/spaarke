@@ -68,6 +68,24 @@ public partial class ChildAccessPermissionReconcileTests
         job.LastResult!.Success.Should().BeTrue();
     }
 
+    [Fact(DisplayName = "502 must fire: an open docket candidate follows when the family of its right turns Restricted later")]
+    public async Task Run_WhenAnIpFamilyTurnsRestricted_AnOpenCandidateOfItsRightFollows()
+    {
+        var job = new Harness();
+        var family = job.Root("sprk_ipfamily", Standard);
+        var right = job.Child("sprk_ipright", Standard, ("sprk_familyid", "sprk_ipfamily", family));
+        var candidate = job.Child("sprk_event", Standard, ("sprk_regardingipright", "sprk_ipright", right), ("sprk_regardingipfamily", "sprk_ipfamily", family));
+        job.World.Set("sprk_event", candidate, "sprk_eventtypecode", Sprk.Bff.Api.Services.Rules.Intake.Gate.DocketCandidate.TypeCode);
+        await job.RunAsync();
+        job.World.AccessPermissionWrites.Should().BeEmpty();
+
+        job.World.Set("sprk_ipfamily", family, Column, new OptionSetValue(Restricted));
+        job.World.Modified("sprk_ipfamily", family, job.Now.UtcDateTime);
+        await job.RunAsync();
+
+        job.World.AccessPermissionWrites.Should().Contain(("sprk_event", candidate, Restricted));
+    }
+
     [Fact]
     public async Task Run_WhenAParentedChildIsHandEditedToStandard_ItIsRevertedInOneRun()
     {
