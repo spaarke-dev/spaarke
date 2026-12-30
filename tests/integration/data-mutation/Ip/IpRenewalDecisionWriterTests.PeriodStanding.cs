@@ -88,6 +88,64 @@ public sealed partial class IpRenewalDecisionWriterTests
             "sprk_regardingipright", "sprk_actioncode", "sprk_decidedon", "createdby");
     }
 
+    /// <summary>When the one standing do-not-renew record among <paramref name="records"/> says it was decided.</summary>
+    internal static DateTime DecidedOnOfTheRecordIn(Dictionary<Guid, Entity> records) => records.Values
+        .Single(r => r.GetAttributeValue<string>("sprk_actioncode") == IpRenewalDecisionKey.StandingActionCodeOf(IpRenewalDecisionKey.DoNotRenew))
+        .GetAttributeValue<DateTime>("sprk_decidedon");
+
+    [Fact]
+    public async Task ADoNotRenewPeriod_SaysWhenItWasDecided_AlikeWhenWritten_WhenReSentLater_AndWhenRead_AndNeverInTheLog()
+    {
+        Instruct(_rights[Right], DoNotRenew);
+        _time.SetUtcNow(new DateTimeOffset(2026, 5, 3, 21, 14, 37, 640, TimeSpan.Zero));
+
+        var written = await Standing();
+        _time.Advance(TimeSpan.FromDays(3));
+        var found = await Standing();
+        var read = await ReadStanding();
+
+        var moment = new DateTime(2026, 5, 3, 21, 14, 37, DateTimeKind.Utc);
+        DecidedOnOfTheRecordIn(_records).Should().Be(moment, "the test's premise: the record is stored to the second");
+        (written.Outcome, found.Outcome).Should().Be((IpRenewalWriteOutcome.Written, IpRenewalWriteOutcome.AlreadyWritten));
+        foreach (var decidedOn in new[] { written.DecidedOn, found.DecidedOn, read.DecidedOn })
+        {
+            decidedOn.Should().Be(moment);
+            decidedOn!.Value.Kind.Should().Be(DateTimeKind.Utc);
+        }
+
+        _log.Messages.Should().NotBeEmpty().And.NotContain(m => m.Contains("14:37"));
+    }
+
+    [Fact]
+    public async Task ADecisionFinishedLater_SaysWhenItsRecordWasMade_NotWhenItsRowWasWritten()
+    {
+        Instruct(_rights[Right], DoNotRenew);
+        _beforeApply = () => throw new TimeoutException("the process went away after the record");
+        (await Standing()).DecidedOn.Should().BeNull("the period is not abandoned yet");
+        var decided = DecidedOnOfTheRecordIn(_records);
+        _beforeApply = null;
+        _time.Advance(TimeSpan.FromDays(1));
+
+        var resumed = await Standing();
+
+        (resumed.Outcome, resumed.DecidedOn).Should().Be((IpRenewalWriteOutcome.Written, decided));
+        _records.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task AStandingPayThatBecomesDoNotRenew_InTheSameSecond_SaysTheLaterMoment()
+    {
+        Instruct(_rights[Right], PayAuto);
+        (await Standing()).DecidedOn.Should().BeNull("a decision to pay is not a period that stands abandoned");
+        var paid = Row.GetAttributeValue<DateTime>("sprk_decidedon");
+        Instruct(_rights[Right], DoNotRenew);
+
+        var (first, again) = await StandingTwice();
+
+        first.DecidedOn.Should().Be(paid.AddSeconds(1)).And.Be(DecidedOnOfTheRecordIn(_records));
+        again.DecidedOn.Should().Be(first.DecidedOn);
+    }
+
     [Fact]
     public async Task AStandingPayThatBecomesDoNotRenew_IsStandingAbandoned_AndItsReSendRebuildsTheIdFromTheRecordsPrior()
     {

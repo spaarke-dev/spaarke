@@ -745,13 +745,16 @@ describe('Procedure form: Manage in Procedures page (RibbonDiff wiring)', () => 
     );
   });
 
-  it('hides exactly the platform New commands: the form is locked, so a new record could not be filled in there', () => {
+  it('hides exactly the platform New commands (the form is locked, so a new record could not be filled in there) and Assign (#4482)', () => {
     const hidden = Array.from(PROCEDURE_RIBBON.matchAll(/<HideCustomAction HideActionId="([^"]+)" Location="([^"]+)" \/>/g), h => [h[1], h[2]]);
     expect(hidden.map(h => h[1]).sort()).toEqual([
+      'Mscrm.Form.sprk_procedure.Assign',
       'Mscrm.Form.sprk_procedure.NewRecord',
       'Mscrm.Form.sprk_procedure.SaveAndNew',
+      'Mscrm.HomepageGrid.sprk_procedure.Assign',
       'Mscrm.HomepageGrid.sprk_procedure.NewRecord',
       'Mscrm.SubGrid.sprk_procedure.AddNewStandard',
+      'Mscrm.SubGrid.sprk_procedure.Assign',
       'Mscrm.SubGrid.sprk_procedure.NewRecord',
     ]);
     for (const [id, location] of hidden) expect(id).toBe(`sprk.${location}.Hide`);

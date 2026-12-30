@@ -86,7 +86,15 @@ Paths: `JOB` = `src/server/services/Sprk.Onboarding.Job`, `SD` = `src/server/sha
 
 **Known limits of slice 4:** a child that names the old value of a row that is itself rejected is rejected as missing; a `matchOn` column that is not text ends the run as `ONBOARDING_PARENTS_UNDECIDED` (the descriptors hold no column types); a `matchOn` value shared by very many records holds them all in memory; more than about 2,000 values per query is untested (default 500); nothing judges a cycle of records (slice 8 says who does).
 **For slice 5:** the writer refuses a row whose record another batch landed (`RowOwnedByOtherBatch`). Such rows have to be reported before the approval, or a delta is approved with rows the load refuses; decide it together with 037's update by record id.
-**Open with the owner (2026-12-28):** a refused or missing main contact of an organization (`sprk_primarycontact1` to `3`): refuse the organization, or load it without the contact and list it.
+**Decided by the owner (2026-12-29, D-ON-30):** an organization whose main contact is refused or missing loads without that contact, and the report lists it as a warning.
+
+**D-ON-30 as built.** A lookup of a descriptor can be `optional`: `sprk_primarycontact1` and `sprk_primarycontact2` of the organization are, and no other.
+- *The job refuses to start* when an optional lookup is not of the second pass, or files the row.
+- *Which rows.* The parent is missing, more than one, or rejected by any check, the cascade included. A row that is loaded has a warning with the code that would reject it otherwise; its reason ends with "The row is loaded without it."
+- *Decision list:* a line `without` with `column` and `from`. The accepted row has no such member, so the hash covers it, and an update leaves what the record has. Only a loaded row has such a line. A lookup that names a dropped contact moves to the row that stands for it, and is left out when that one is rejected.
+- *Section `referential`:* `loadedWithout` counts the lines per table and column.
+- *Record rules.* A row is judged without an optional lookup that has no parent.
+- *Known limits:* a main contact whose value does not fit the column, or whose mapping rule failed, still rejects the organization in the schema check. One filled by `user_ref` with a source user who cannot be taken does so too; that never goes unseen, because `unresolvedUsers` holds the whole batch until the users map is put right. A `required` rule on a main contact asks for a value in the source only, so such a row can still load without the contact. The load (037) reads the lines through `AcceptedRows` only and does not look for the parent again.
 
 ### Slice 5: dedupe
 **Delivers:** `Checks/DedupeCheck.cs`, `Dedupe/DedupeKeyBuilder.cs`, and the actions `drop`, `repoint`, `match` and `skip` in the accepted rows.
@@ -182,6 +190,16 @@ Paths: `JOB` = `src/server/services/Sprk.Onboarding.Job`, `SD` = `src/server/sha
 - **8b. Record rules.** The registry with its loaders, `InvariantCheck`, the U1 tests, `checkedAtVerify`. uac-r2's one read.
 - **8c. Field-mapping report, rule warnings, circles.**
 
+8a and 8b are on master (PR #4886, merge commit ba511eff6d), and 8c (PR #4896, merge commit a1dd845f91).
+
+**Rules of the field-mapping report and the circles (8c):**
+- *Counts.* `FilingParentFill` comes from the judgement the check already makes: a nullable `Fill` on `DerivationResult` and `InvariantRowDecision`, additive. No decision, code or derived value changes. It is left out of `ToString`, never logged or serialized; the report takes it only through `FilingParentFillSummary`. The writer keeps filling from `DerivedValues` alone (test: a `Fill` without `DerivedValues` writes nothing). A rejected row may carry one, for the counts of refused rows.
+- *Section `fieldMapping`:* rows by state and reason; targets by outcome; copies from a field-secured column by rule, source and target column; people and firms by column and table; refused rows by source column; `waitsForParent` (rows under a batch parent, in no other count); the engine's warnings per rule. Per table. Columns, rule ids, codes and counts, never a value.
+- *Rules that will not do what they say,* by rule id, read once per source and target pair that a load can use: a Concat or Template rule that also reads an access column; two rules on one column with one execution order; a Copy rule without a source column, or with one the table does not have; a rule on a column that a load never fills.
+- *Blocks:* more than one active profile for a pair; a rule on Access Permission of a document or communication that does not copy the filing parent's own; rules that could not be read. A profile that is not there is an answer.
+- *Rules hash:* over every such pair, in a fixed order: the profile id or "no profile", and of each active rule its id, source and target field, both field types, mapping type, default value, expression and execution order. Secured flags are not in it. The report holds it. One function in `Stages/Rows/`, made from the same read whose rules are used, because 037 and 061 compare it.
+- *Circles.* After the last table: rows of the batch that stand on a circle of filing lookups, deferred ones included, people and firms not. Every row on it is rejected with `ONBOARDING_FILING_CIRCLE` and listed; rows below follow through `ParentCascade`. Memory stays linear in the links.
+
 **Rules of the binder (8a):**
 - Input: the table, the staged values, the column metadata, the descriptor's lookups, and a function that finds a parent. Output: the bound columns, the batch parents apart, the deferred lookups apart, and refusals (column and code). It reads nothing, logs nothing, and never makes a reference by alternate key.
 - Blank values are left out. `$` members and landing columns are not bound.
@@ -229,6 +247,27 @@ Paths: `JOB` = `src/server/services/Sprk.Onboarding.Job`, `SD` = `src/server/sha
 - The writer also refuses a source value that contradicts a derived one. That is no registered rule and shows at the load.
 - The registry gives a row's first refusal only. A Secure row or record is reported, counted and handed down as Secure also when another rule refused the row first; a rule that fails blocks whatever the row is rejected for.
 - The Secure Record owner team is the one owner team of the unit beside its default team; with none or several, the field mapping is undetermined.
+
+**8c as built.** `Checks/FieldMappingCheck.cs`, `Checks/FilingCircles.cs`, `Stages/Validate/FieldMappingOfRun.cs`, `Stages/Rows/FieldMappingRules.cs`; in the shared project `Fill` on `DerivationResult` and `InvariantRowDecision`, `SourceTables` and `WhyNeverFilled` on `FieldMappingFromFilingParentDerivation`, and `ProfileId` on `MappingPlan`.
+- *`Fill`* is set by the derivation and carried by the registry on an accepted and on a rejected decision. It is in no text and no JSON of either record, and takes no part in their equality. Only `Spaarke.Dataverse` can set it.
+- *How the two checks share it.* `InvariantCheck` counts each judged row and hands the counts over at its end; `FieldMappingCheck`, the next section, takes them. They are given once, and only for the same map run and the same first owner answers. Without them the stage ends with `ONBOARDING_RULE_FACTS_UNDECIDED`.
+- *Pairs.* Each table of the batch that is mapped from a filing parent, with each table that the shared judgment takes a source of, also when no row uses the pair. They are read once, before the first row is judged, through the plan loader that judges the rows.
+- *Section.* `countsRejectedRows` (true: a row counts by what its mapping came to, also when another rule refuses it), `codes` and `blocks` (`code`, `table`, `source`, `rule`), `rulesHash`, `pairs` (`table`, `source`, `state`, `profile`, `activeRules`), `rules` (`table`, `source`, `rule`, `code`, `column`, `sourceColumn`, `reason`), and per table `judged`, `waitsForParent`, `notReached` (an earlier rule refused the row before its mapping), `rows`, `targets`, `securedCopies`, `peopleAndFirms`, `refused`, `warnings`. `judged` is the sum of `waitsForParent`, `notReached` and `rows`.
+- *Codes of a rule:* `mapping_rule.reads_access_column`, `.same_order`, `.no_source_column`, `.source_column_missing`, `.never_filled` (with the reason a row would get), and `.inherited` for a rule that copies the filing parent's own Access Permission to a document or a communication: the record gets it by inheritance, so the rule is shown and does not block.
+- *Codes that block:* `ONBOARDING_FIELD_MAPPING_PROFILES_NOT_UNIQUE`, `ONBOARDING_FIELD_MAPPING_SETS_ACCESS`, `ONBOARDING_FIELD_MAPPING_UNDECIDED`.
+- *Hash.* SHA-256 in lower-case hex over the text form `field-mapping-rules/1`: each part in UTF-8 behind its length, no value apart from an empty one, the pairs in ordinal order, the rules by execution order and id. There is none when a pair is not told or has two profiles. A change of the form needs another number.
+- *Circles.* Strongly connected rows over the links that Secure is followed over, without recursion. Each row on one gets `ONBOARDING_FILING_CIRCLE` on the first lookup that leads to a row of the same circle. *A row that is on a circle and Secure* keeps its Secure line and its count there, and is named for the circle too: the source has to put both right, and with one of the two the approver would find the other only at the next run. It counts once as rejected.
+
+*Known limits of 8c:*
+- A row that only a lookup of the second pass files counts as `loaded_mapping.no_parent`. What the second pass maps is for 037.
+- Rows that are not judged (rejected by the schema check, not bound, updates, dropped, skipped) hold no links, so a circle through one is not listed as one. The rows under a rejected one follow through `ParentCascade`; an update blocks.
+- A row on a circle also gets the line of `ParentCascade`, because its parent is rejected.
+- A list shows 200 entries and its total, as every list of the report.
+- A Copy from an access column shows under `targets` with its reason, not under `rules`. A Concat or Template placeholder that names a column the table does not have shows only as a warning of the engine, and warnings need a judged row.
+- The hash is over the rules as the shared loader gives them: column names trimmed and in lower case.
+- The profile of a pair whose source nothing in the batch uses blocks as the others do. That holds for an IP right or family as source too, whose rows no load takes before slice 4f of task 015; their rules are also in the hash.
+- The search for circles takes some 25 bytes for each row while it lasts.
+- The golden report holds the section of a batch without a mapped table.
 
 **Decided by the main session:** a matter or project number that Spaarke already has rejects the row at validate, as the load would (8b). Rows on a circle of filing lookups are rejected and listed (8c). Rows under an event that Spaarke already has are rejected until task 037 brings the walk above an event; the section counts them on a line of their own (8b). A row that updates a record is not judged; it is counted and blocks until task 037.
 
@@ -638,7 +677,7 @@ A first load asks little: tops name no parent, so their questions differ by crea
 
 **U5. Validated back to Staged (task 042).** Only through 042's start. One write on the row version clears report hash, mapping version, policy and any approval. An approval never counts again, also when the new report has the same hash. The person who starts it counts as a stager: neither they nor the first stager may approve or confirm a match.
 
-**U6. Role and automations (slice 9, task 037).** 037 asks both again directly before the first write and refuses on a gap, on a right too many, and on "could not be checked". No load is possible before that refusal exists. The report says "not checked" in words where the approver sees it.
+**U6. Role and automations (slice 9, task 037).** 037 asks both again directly before the first write and refuses on a gap, on a right too many, and on "could not be checked". No load is possible before that refusal exists. The report says "not checked" in words where the approver sees it. Added on 2026-12-29: `environment.role` also proves Read at organization depth for the job's identity on `sprk_recordtype_ref`, `sprk_fieldmappingprofile` and `sprk_fieldmappingrule`; less is a refusal, not a warning. 037 refuses every load without a fresh answer of that section. 037 compares the hash of the mapping rules with the approved report's directly before its first write; none, or another one, refuses.
 
 **uac-r2 reads, each at the full SHA:** slice 3's BFF part (one Opus pass before), slice 7 (one), slice 8 (one, with the U1 tests), slice 10 (two), and the rate policy with whichever comes first.
 

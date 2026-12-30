@@ -23,6 +23,17 @@ BeforeAll {
     $script:Tables = @($script:Pairs | ForEach-Object { ($_ -split '\.')[0] } | Select-Object -Unique)
     $script:BffAppId = 'aaaaaaaa-0000-4000-8000-000000000001'
 
+    # A failed call as Invoke-RestMethod raises it: the message and the body hold a made-up id, account and address.
+    # Global, because the mocked calls run inside the script under test.
+    $script:Secrets = @('5ec2e7d1-9b1a-4f0e-8c33-0a1b2c3d4e5f', 'some.person@contoso.example', '203.0.113.77')
+    function global:New-CallFailure([int]$Status) {
+        $text = 'id 5ec2e7d1-9b1a-4f0e-8c33-0a1b2c3d4e5f, account some.person@contoso.example, address 203.0.113.77'
+        $exception = if ($Status) { [Microsoft.PowerShell.Commands.HttpResponseException]::new($text, [System.Net.Http.HttpResponseMessage]::new($Status)) } else { [System.Net.Http.HttpRequestException]::new($text) }
+        $record = [System.Management.Automation.ErrorRecord]::new($exception, 'CallFailed', 'InvalidOperation', $null)
+        $record.ErrorDetails = [System.Management.Automation.ErrorDetails]::new("{`"error`":`"$text`"}")
+        $record
+    }
+
     # The world the mocked Web API answers from (global: the mock bodies run inside the script under test).
     function Reset-World([ValidateSet('Before', 'Locked')][string]$State) {
         $ids = @{
@@ -44,6 +55,10 @@ BeforeAll {
             Secured = @{}; Perms = @{}
             AllowWrites = $false; DropRefs = $false; FailGrantFor = $null
             BooleanColumns = @('sprk_communication.sprk_isinternalonly'); BooleanRetries = 0
+            # HTTP status of the refused Boolean PUT without its OptionSet, and of every call that adds a writer member.
+            BooleanRefusalStatus = 0; MemberFailStatus = 0
+            # 'table.column' -> HTTP status (0 for none) of the first read of that column.
+            ColumnReadStatus = @{}
             StrayGrants = @{}
             Writes = [System.Collections.Generic.List[string]]::new()
             PublishXml = $null
@@ -65,17 +80,19 @@ BeforeAll {
         if (-not $Extra.ContainsKey('ExternalCollaboratorConfigPath')) { $arguments.ExternalBusinessUnitName = 'External Collaborators' }
         foreach ($k in $Extra.Keys) { $arguments[$k] = $Extra[$k] }
         $global:LASTEXITCODE = 0
+        $stream = [System.Collections.Generic.List[object]]::new()
         try {
-            $output = & $Path @arguments 6>&1 2>&1 | Out-String
-            [pscustomobject]@{ ExitCode = $LASTEXITCODE; Output = $output; Error = $null }
+            & $Path @arguments 6>&1 2>&1 | ForEach-Object { $stream.Add($_) }
+            [pscustomobject]@{ ExitCode = $LASTEXITCODE; Output = ($stream | Out-String); Error = $null }
         } catch {
-            [pscustomobject]@{ ExitCode = -1; Output = ''; Error = $_.Exception.Message }
+            [pscustomobject]@{ ExitCode = -1; Output = ($stream | Out-String); Error = $_.Exception.Message }
         }
     }
 }
 
 AfterAll {
     Remove-Variable -Scope Global -Name 'AccessMarkerTestWorld' -ErrorAction SilentlyContinue
+    Remove-Item function:New-CallFailure -ErrorAction SilentlyContinue
 }
 
 Describe 'Set-AccessMarkerFieldSecurity.ps1 (mocked Dataverse)' {
@@ -98,12 +115,16 @@ Describe 'Set-AccessMarkerFieldSecurity.ps1 (mocked Dataverse)' {
                 $w.Writes.Add("$Method $path")
                 $b = if ($Body) { $Body | ConvertFrom-Json -AsHashtable } else { @{} }
                 if ($Method -eq 'Post' -and $path -eq 'fieldsecurityprofiles') { $w.WriterExists = $true; return }
+                if ($w.MemberFailStatus -and $path -match 'profiles_association/\$ref$') { throw (New-CallFailure $w.MemberFailStatus) }
                 if ($path -match 'systemuserprofiles_association/\$ref$') { if (-not $w.DropRefs) { $w.WriterUsers.Add(($b['@odata.id'] -replace '.*\(([^)]+)\)$', '$1')) }; return }
                 if ($path -match 'teamprofiles_association/\$ref$') { if (-not $w.DropRefs) { $w.WriterTeams.Add(($b['@odata.id'] -replace '.*\(([^)]+)\)$', '$1')) }; return }
                 if ($Method -eq 'Put' -and $path -match "EntityDefinitions\(LogicalName='([^']+)'\)/Attributes\(LogicalName='([^']+)'\)") {
                     $key = "$($Matches[1]).$($Matches[2])"
                     # A Boolean definition PUT without its OptionSet is refused (the shape Set-SecureFlagFieldSecurity retries).
-                    if ($key -in $w.BooleanColumns -and -not $b.ContainsKey('OptionSet')) { throw "Test: $key PUT refused without its OptionSet" }
+                    if ($key -in $w.BooleanColumns -and -not $b.ContainsKey('OptionSet')) {
+                        if ($w.BooleanRefusalStatus) { throw (New-CallFailure $w.BooleanRefusalStatus) }
+                        throw "Test: $key PUT refused without its OptionSet"
+                    }
                     if ($key -in $w.BooleanColumns) { $w.BooleanRetries++ }
                     $w.Secured[$key] = [bool]$b.IsSecured; return
                 }
@@ -175,7 +196,10 @@ Describe 'Set-AccessMarkerFieldSecurity.ps1 (mocked Dataverse)' {
                 $key = "$($Matches[1]).$($Matches[2])"
                 if ($key -notin $w.Pairs) { throw "Test: no such column $key" }
                 if ($Matches[4] -eq 'IsSecured') { return [pscustomobject]@{ IsSecured = $w.Secured[$key] } }
-                if ($Matches[4] -eq 'LogicalName') { return [pscustomobject]@{ LogicalName = $Matches[2] } }
+                if ($Matches[4] -eq 'LogicalName') {
+                    if ($w.ColumnReadStatus.ContainsKey($key)) { throw (New-CallFailure $w.ColumnReadStatus[$key]) }
+                    return [pscustomobject]@{ LogicalName = $Matches[2] }
+                }
                 $type = if ($key -in $w.BooleanColumns) { '#Microsoft.Dynamics.CRM.BooleanAttributeMetadata' } else { '#Microsoft.Dynamics.CRM.PicklistAttributeMetadata' }
                 return [pscustomobject]@{ '@odata.type' = $type; LogicalName = $Matches[2]; IsSecured = $w.Secured[$key] }
             }
@@ -428,6 +452,42 @@ Describe 'Set-AccessMarkerFieldSecurity.ps1 (mocked Dataverse)' {
             $r.Output | Should -Match 'STOPPED before securing anything'
             @($global:AccessMarkerTestWorld.Writes | Where-Object { $_ -like 'Put *' -or $_ -eq 'Post fieldpermissions' }).Count | Should -Be 0
             foreach ($p in $script:Pairs) { $global:AccessMarkerTestWorld.Secured[$p] | Should -BeFalse }
+        }
+
+        It 'says only the HTTP status of the PUT that it retries, and goes on' {
+            $global:AccessMarkerTestWorld.AllowWrites = $true
+            $global:AccessMarkerTestWorld.BooleanRefusalStatus = 400
+            $r = Invoke-Script $script:EntryPoint @{ Apply = $true; BffOmitsMarkersFromCallerCreates = $true }
+            $r.Output | Should -Match 'PUT of sprk_communication\.sprk_isinternalonly refused without its OptionSet \(HTTP 400\); retrying once'
+            foreach ($s in $script:Secrets) { "$($r.Output) $($r.Error)" | Should -Not -Match ([regex]::Escape($s)) }
+            $global:AccessMarkerTestWorld.BooleanRetries | Should -Be 1
+            $r.ExitCode | Should -Be 0
+        }
+
+        It 'names the step and the HTTP status, and nothing else, when a writer member cannot be added' {
+            $global:AccessMarkerTestWorld.AllowWrites = $true
+            $global:AccessMarkerTestWorld.MemberFailStatus = 403
+            $r = Invoke-Script $script:EntryPoint @{ Apply = $true; BffOmitsMarkersFromCallerCreates = $true }
+            $r.Error | Should -Match "^step \(a0\), the profile 'Spaarke Access Marker Writers' and its members failed: HTTP 403$"
+            foreach ($s in $script:Secrets) { "$($r.Output) $($r.Error)" | Should -Not -Match ([regex]::Escape($s)) }
+            @($global:AccessMarkerTestWorld.Writes | Where-Object { $_ -like 'Put *' }).Count | Should -Be 0
+        }
+
+        It 'a column whose first read ends with status <Status> is reported as <Says>' -ForEach @(
+            @{ Status = 404; Says = 'does not exist in this environment' }
+            @{ Status = 403; Says = 'could not be read \(HTTP 403\)' }
+            @{ Status = 503; Says = 'could not be read \(HTTP 503\)' }
+            @{ Status = 0; Says = 'could not be read \(no answer\)' }
+        ) {
+            $global:AccessMarkerTestWorld.AllowWrites = $true
+            $global:AccessMarkerTestWorld.ColumnReadStatus['sprk_communicationthread.sprk_privacystate'] = $Status
+            $r = Invoke-Script $script:EntryPoint @{ Apply = $true; BffOmitsMarkersFromCallerCreates = $true }
+            $r.Output | Should -Match "FAIL\s+\(p7\) sprk_communicationthread\.sprk_privacystate $Says"
+            if ($Status -ne 404) { $r.Output | Should -Not -Match 'does not exist' }
+            $r.Output | Should -Not -Match 'every column to lock exists'
+            foreach ($s in $script:Secrets) { "$($r.Output) $($r.Error)" | Should -Not -Match ([regex]::Escape($s)) }
+            $r.ExitCode | Should -Be 1
+            $global:AccessMarkerTestWorld.Writes.Count | Should -Be 0
         }
 
         It 'reverts a column outside sprk_document when its grant fails, and publishes that table' {

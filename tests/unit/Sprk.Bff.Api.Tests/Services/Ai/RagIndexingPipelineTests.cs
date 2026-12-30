@@ -525,7 +525,7 @@ public class RagIndexingPipelineTests
     //   2. Write-path isolation: knowledge + discovery indexes NEVER touched.
     //   3. Target index resolved from AiSearchOptions.SessionFilesIndexName.
     //   4. Required-parameter contract: null/empty sessionId throws ArgumentException.
-    //   5. Idempotency: delete-then-upload sequence using (documentId, tenantId, sessionId).
+    //   5. Idempotency: upload, then delete the chunks of (documentId, tenantId, sessionId) not written again.
     //   6. PipelineIndexingResult reports session-files chunks via KnowledgeChunksIndexed
     //      with DiscoveryChunksIndexed = 0 (this path never writes discovery).
     // -------------------------------------------------------------------------
@@ -712,9 +712,9 @@ public class RagIndexingPipelineTests
     }
 
     [Fact]
-    public async Task IndexSessionFile_idempotency_deletes_before_upload()
+    public async Task IndexSessionFile_idempotency_writes_then_removes_surplus_chunks()
     {
-        // Arrange — set up prior chunks to be deleted
+        // Arrange — two earlier chunks, of which the new content writes only the first again
         var existingIds = new[] { $"{DocumentId}_s_0", $"{DocumentId}_s_1" };
         var existingChunks = existingIds
             .Select(id => SearchModelFactory.SearchResult(
@@ -746,6 +746,7 @@ public class RagIndexingPipelineTests
             .ReturnsAsync(Response.FromValue(existingResults, null!));
 
         IEnumerable<string>? capturedDeleteIds = null;
+        var operations = new List<string>();
         _sessionFilesSearchClientMock
             .Setup(x => x.DeleteDocumentsAsync(
                 "id",
@@ -753,14 +754,14 @@ public class RagIndexingPipelineTests
                 It.IsAny<IndexDocumentsOptions?>(),
                 It.IsAny<CancellationToken>()))
             .Callback<string, IEnumerable<string>, IndexDocumentsOptions?, CancellationToken>(
-                (_, ids, _, _) => capturedDeleteIds = ids.ToList())
+                (_, ids, _, _) => { capturedDeleteIds = ids.ToList(); operations.Add("delete"); })
             .ReturnsAsync(Response.FromValue(
                 SearchModelFactory.IndexDocumentsResult(existingIds
                     .Select(id => SearchModelFactory.IndexingResult(id, null, true, 200))
                     .ToList()),
                 null!));
 
-        // New chunks to upload after delete
+        // New chunks
         var newChunks = CreateTextChunks(1);
         _chunkingServiceMock
             .Setup(x => x.ChunkTextAsync(
@@ -779,6 +780,7 @@ public class RagIndexingPipelineTests
                 It.IsAny<IEnumerable<KnowledgeDocument>>(),
                 It.IsAny<IndexDocumentsOptions?>(),
                 It.IsAny<CancellationToken>()))
+            .Callback(() => operations.Add("upload"))
             .ReturnsAsync(Response.FromValue(
                 SearchModelFactory.IndexDocumentsResult(new List<AzureIndexingResult>
                 {
@@ -800,18 +802,60 @@ public class RagIndexingPipelineTests
         capturedSearchOptions!.Filter.Should().Contain($"sessionId eq '{SessionId}'",
             "R5 FR-09 + ADR-014: session-files delete MUST scope by sessionId");
 
-        // Assert — delete called with stale IDs (idempotency)
-        capturedDeleteIds.Should().NotBeNull();
-        capturedDeleteIds!.Should().BeEquivalentTo(existingIds,
-            "ADR-004 idempotency: stale chunks must be deleted before re-upload");
+        // Assert — only the chunk that was not written again is deleted, and only after the upload
+        capturedDeleteIds.Should().Equal($"{DocumentId}_s_1");
+        operations.Should().Equal("upload", "delete");
+    }
 
-        // Assert — upload then happened (delete-before-upload sequence)
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task IndexSessionFile_a_failed_write_deletes_no_earlier_chunk(bool writeThrows)
+    {
+        SetupSuccessfulSessionFileRun(chunkCount: 1);
+        var earlier = SearchModelFactory.SearchResults<KnowledgeDocument>(
+            values: new[] { $"{DocumentId}_s_0", $"{DocumentId}_s_1" }
+                .Select(id => SearchModelFactory.SearchResult(new KnowledgeDocument { Id = id }, 1.0, null))
+                .ToList(),
+            totalCount: 2,
+            facets: null,
+            coverage: null,
+            rawResponse: null!);
+        _sessionFilesSearchClientMock
+            .Setup(x => x.SearchAsync<KnowledgeDocument>(
+                It.IsAny<string>(), It.IsAny<SearchOptions>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Response.FromValue(earlier, null!));
+        var upload = _sessionFilesSearchClientMock.Setup(x => x.MergeOrUploadDocumentsAsync(
+            It.IsAny<IEnumerable<KnowledgeDocument>>(), It.IsAny<IndexDocumentsOptions?>(), It.IsAny<CancellationToken>()));
+        if (writeThrows)
+        {
+            upload.ThrowsAsync(new RequestFailedException(503, "unavailable"));
+        }
+        else
+        {
+            // The index answers, and refuses the chunk.
+            upload.ReturnsAsync(Response.FromValue(
+                SearchModelFactory.IndexDocumentsResult(
+                    [SearchModelFactory.IndexingResult($"{DocumentId}_s_0", "refused", false, 422)]),
+                null!));
+        }
+
+        var indexing = () => CreatePipeline().IndexSessionFileAsync(
+            CreateParsedDocument(), DocumentId, TenantId, SessionId, FileName, SpeFileId);
+
+        if (writeThrows)
+        {
+            await indexing.Should().ThrowAsync<RequestFailedException>();
+        }
+        else
+        {
+            (await indexing()).KnowledgeChunksIndexed.Should().Be(0);
+        }
+
         _sessionFilesSearchClientMock.Verify(
-            x => x.MergeOrUploadDocumentsAsync(
-                It.IsAny<IEnumerable<KnowledgeDocument>>(),
-                It.IsAny<IndexDocumentsOptions?>(),
-                It.IsAny<CancellationToken>()),
-            Times.Once);
+            x => x.DeleteDocumentsAsync(
+                "id", It.IsAny<IEnumerable<string>>(), It.IsAny<IndexDocumentsOptions?>(), It.IsAny<CancellationToken>()),
+            Times.Never);
     }
 
     [Fact]

@@ -167,8 +167,8 @@ internal static class AgreementEditPlanAssembler
     /// <summary>
     /// One outcome per position, in the request's order. The plan decides the three <c>deviates_*</c> codes (a kept edit, else only refused edits,
     /// else an unplaceable finding on the topic); the model's <c>outcomes</c> decide only between <c>meets</c> and <c>meets_clause_absent</c> for a
-    /// position the plan does not touch. Fail closed (FR-07): the model's list must name every position exactly once and nothing else, and a
-    /// position the model calls <c>deviates</c> with nothing in the plan to show for it is a contradiction, never read as met.
+    /// position the plan does not touch. Fail closed (FR-07): the model's list must name every position and nothing else, with one outcome each (the same
+    /// outcome repeated is one outcome), and a position the model calls <c>deviates</c> with nothing in the plan to show for it is a contradiction, never read as met.
     /// </summary>
     private static List<AgreementPositionOutcome> ReadOutcomes(JsonElement root, IReadOnlyList<AgentPosition> positions, AgreementEditPlan plan)
     {
@@ -181,7 +181,7 @@ internal static class AgreementEditPlanAssembler
             var path = $"$.outcomes[{index}]";
             var source = RequireObject(item, path);
             var topic = RequireString(source, "topic", path);
-            if (!topics.Contains(topic) || stated.ContainsKey(topic))
+            if (!topics.Contains(topic))
             {
                 throw new AgreementOutputRefusal(AgreementAiException.OutputInvalid, $"{path}.topic");
             }
@@ -190,6 +190,16 @@ internal static class AgreementEditPlanAssembler
             if (outcome is not ("meets" or "clause_absent" or "deviates"))
             {
                 throw new AgreementOutputRefusal(AgreementAiException.OutputInvalid, $"{path}.outcome");
+            }
+
+            if (stated.TryGetValue(topic, out var first))
+            {
+                if (first.Outcome != outcome)
+                {
+                    throw new AgreementOutputRefusal(AgreementAiException.OutputInvalid, $"{path}.topic");
+                }
+
+                continue; // the same outcome said twice; a position left out is still caught by the count below
             }
 
             stated[topic] = (outcome, $"{path}.outcome");
@@ -529,6 +539,7 @@ internal static class AgreementEditPlanAssembler
         /// <summary>Checks one well-formed edit against the clause and, when it fits, appends it. Returns the refusal code, or null when it was added.</summary>
         public string? TryAdd(ModelEdit e)
         {
+            e = e with { Insert = SpacedInsert(e.After, e.Insert) };
             var code = _anchors.Check(e.Para, e.Find, e.Old, e.Replace, e.After, e.Insert);
             if (code is not null)
             {
@@ -578,6 +589,37 @@ internal static class AgreementEditPlanAssembler
 
             return null;
         }
+    }
+
+    /// <summary>
+    /// The insertion with the space that belongs between it and the words around it. The engine writes <c>insert</c> exactly as given,
+    /// right after the anchor, and the Action asks for the standard's sentences word for word, so a model leaves that space out
+    /// ("...this Agreement.The..."). A space goes before the new words, or after them when the anchor ends in the space (or in an opening
+    /// bracket or quote). None is added where one is there already or none belongs: "Section 9" + "(a)", "Affiliate" + "(s)", a hyphen,
+    /// punctuation that attaches to the word before it.
+    /// </summary>
+    private static string? SpacedInsert(string? after, string? insert)
+    {
+        if (string.IsNullOrEmpty(after) || string.IsNullOrEmpty(insert))
+        {
+            return insert;
+        }
+
+        const string Closing = ".,;:!?)]%\"'\u201D\u2019";
+        var (last, first, end) = (after[^1], insert[0], insert[^1]);
+        if (char.IsWhiteSpace(last) || "([\u201C\u2018".Contains(last))
+        {
+            return char.IsLetterOrDigit(end) || Closing.Contains(end) ? insert + " " : insert;
+        }
+
+        var separates = first switch
+        {
+            _ when char.IsLetterOrDigit(first) => char.IsLetterOrDigit(last) || Closing.Contains(last),
+            '(' or '[' => (char.IsLetter(last) || (Closing.Contains(last) && last is not (')' or ']'))) && insert is not ("(s)" or "(es)" or "(ies)"),
+            '"' or '\u201C' or '\u2018' or '$' or '\u00A7' => char.IsLetterOrDigit(last) || Closing.Contains(last),
+            _ => false,
+        };
+        return separates ? " " + insert : insert;
     }
 
     /// <summary>The refused edit as the rewrite Action's edit item (topic, para, find, old, replace, after, insert, comment, summaryRow).</summary>

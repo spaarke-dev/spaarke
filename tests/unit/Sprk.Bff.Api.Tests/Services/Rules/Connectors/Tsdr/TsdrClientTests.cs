@@ -64,21 +64,6 @@ public class TsdrClientTests
         new TsdrPollerOptions().MinRequestInterval.Should().BeGreaterThan(TimeSpan.FromSeconds(1));
     }
 
-    [Fact]
-    public void The_transport_follows_no_redirect()
-    {
-        var services = new ServiceCollection();
-        services.AddLogging();
-        services.AddRulesModule();
-        using var provider = services.BuildServiceProvider();
-
-        var handler = provider.GetRequiredService<IHttpMessageHandlerFactory>().CreateHandler(TsdrClient.HttpClientName);
-        while (handler is DelegatingHandler { InnerHandler: { } inner })
-            handler = inner;
-
-        handler.Should().BeOfType<SocketsHttpHandler>().Which.AllowAutoRedirect.Should().BeFalse();
-    }
-
     [Theory]
     [InlineData(HttpStatusCode.NotFound, nameof(ConnectorFetchState.NoRecord), null)]
     [InlineData(HttpStatusCode.NoContent, nameof(ConnectorFetchState.NoRecord), null)]

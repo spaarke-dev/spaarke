@@ -10,7 +10,7 @@ on the same code. No Connect contract and no `Sprk.Connect.*` code (owner decisi
 |---|---|
 | TSDR | `Tsdr/TsdrClient.cs`, `Tsdr/TsdrStatusMapper.cs`, `Tsdr/TsdrPollerJob.cs`, `Tsdr/TsdrPollerOptions.cs` |
 | Moved from `Odp/` to shared code, ODP's behaviour unchanged | `ConnectorClient.cs`, `ConnectorOptions.cs`, `ConnectorSignal.cs`, `ConnectorSwitch.cs`, `ConnectorPollService.cs`, `ConnectorPollJob.cs` |
-| Shared before, changed here | `ConnectorContracts.cs` (an event can carry its wording), `ConnectorCursor.cs` and `ConnectorPoller.cs` (cursor keys), `WatchedRightReader.cs` (parent rights, batches) |
+| Shared before, changed here | `ConnectorContracts.cs` (an event can carry its wording), `ConnectorCursor.cs` and `ConnectorPoller.cs` (cursor keys), `WatchedRightReader.cs` |
 | Registration | `Infrastructure/DI/RulesModule.Connectors.cs` |
 
 ## Switches (all must allow a poll)
@@ -40,15 +40,10 @@ As ODP's (task 502 note): the same limits, 429 handling, resume point, codes and
 
 ## Watched rights (both connectors)
 
-- The poller asks about a right only when its whole chain of parents is ordinary. The chain is the right, every parent right up to the top (at
-  most 20) and every family one of them is filed under, by `sprk_familyid` or by `sprk_regardingipfamily`.
-- Ordinary means: `sprk_issecure` is "No", the Secure Record owner team is not the owner, and the Access Permission is not Restricted. The flag
-  and the permission count in an environment with no Secure Record business unit too.
-- What cannot be told leaves the right out: an empty flag, a parent that is not found, a loop, a longer chain, a read that fails.
-- An ordinary right and family hold "No": it is the column's default on both tables (`Entity.xml`), and no create path of the BFF writes
-  another value there.
-- Parents are read in batches of 200 ids for a page of 1000 rights. A page whose 1000 rights each have an own family and an own parent right
-  with a family takes 15 reads of parents for this check.
+- The USPTO pollers may ask about every active right. `WatchedRightReader` lists the active, not closed rights of the office with a digits-only
+  number, in pages of 1000. `ConnectorPollService` is its only caller (`WatchedRightReaderCallerGuardTests`).
+- An answer is written only when the row's Access Permission can be told (task 502 note).
+- Each right that holds a number gets its own candidate.
 
 ## Cursor (both connectors)
 

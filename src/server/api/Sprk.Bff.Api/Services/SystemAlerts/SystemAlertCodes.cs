@@ -1,3 +1,5 @@
+using Sprk.Bff.Api.Services.Signals.Actions;
+
 namespace Sprk.Bff.Api.Services.SystemAlerts;
 
 /// <summary>The part of the system an alert is about. The values are the choices of <c>sprk_area</c>; the lower-case name starts the key.</summary>
@@ -26,6 +28,7 @@ public enum AlertSubjectKind
     Job,
     Queue,
     Reason,
+    HeldEmail,
 }
 
 /// <summary>
@@ -34,11 +37,11 @@ public enum AlertSubjectKind
 /// </summary>
 /// <remarks>
 /// To add a code, add one <see cref="Define"/> line: that also puts it on <see cref="All"/>, which the test over the whole list reads.
-/// Only a code whose subject is a job or a queue may have a place in its title (<see cref="NamePlace"/>).
+/// Only a code whose subject is a job, a queue or a held e-mail may have a place in its title (<see cref="NamePlace"/>).
 /// </remarks>
 public sealed class SystemAlertCode
 {
-    /// <summary>The one open place a title can have. It takes the display name of a registered job or a configured queue.</summary>
+    /// <summary>The one open place a title can have. It takes the display name of a registered job or a configured queue, or the fixed text of a held e-mail's reason.</summary>
     public const string NamePlace = "{name}";
 
     // Before the codes: static fields are initialized in this order, and Define adds to this list.
@@ -66,7 +69,7 @@ public sealed class SystemAlertCode
 
     /// <summary>
     /// <c>communications:held</c>: inbound e-mails are held in the dead-letter queue of the communication queue. No subject, because there
-    /// is one such queue, and no link, because queues have no screen.
+    /// is one such queue. The link opens the list of the <see cref="CommunicationsHeldEmail"/> rows.
     /// </summary>
     public static readonly SystemAlertCode CommunicationsHeld = Define(
         SystemAlertArea.Communications,
@@ -74,9 +77,25 @@ public sealed class SystemAlertCode
         SystemAlertSeverity.Critical,
         AlertSubjectKind.None,
         title: "Inbound e-mail is held",
-        whatToDo: "Find the messages in the dead-letter queue of the communication queue (Azure portal, Service Bus Explorer) and the cause in "
-            + "the application log. Correct the cause and send each message again there, or file the e-mail by hand; then remove the original "
-            + "message. The alert closes by itself when none is left. The number affected is counted up to 100, so 100 means 100 or more.");
+        whatToDo: "Open the link for the list of held e-mails; the admin command GET /api/admin/communications/held lists them too. Each has a "
+            + "reason code. Correct the cause and send the e-mail again, or file it by hand and remove it, with the admin commands. The "
+            + "monitoring guide explains the commands and the codes. The alert closes by itself when none is left. The number affected is counted "
+            + "up to 100, so 100 means 100 or more.",
+        link: SystemAlertLinks.HeldEmails);
+
+    /// <summary>
+    /// <c>communications:held-email</c>: one held e-mail, for the list in the app (FR-27). A copy of the queue for reading: nothing decides
+    /// about an e-mail from it. Information, so it never rings and no mail is sent; <see cref="CommunicationsHeld"/> does that for all of them.
+    /// </summary>
+    public static readonly SystemAlertCode CommunicationsHeldEmail = Define(
+        SystemAlertArea.Communications,
+        kind: "held-email",
+        SystemAlertSeverity.Information,
+        AlertSubjectKind.HeldEmail,
+        title: "Inbound e-mail held: " + NamePlace,
+        whatToDo: "The monitoring guide says what to do for each reason code. The correlation id holds the message number for the admin commands "
+            + "\"send again\" and \"remove\" and, when the e-mail is filed, the id of its communication. This row closes by itself when the e-mail "
+            + "is no longer held. Closing it by hand does not settle the e-mail: the row opens again.");
 
     /// <summary>
     /// <c>rules:run-failed</c>: a rules run ended without success and is not tried again (FR-24). One row per reason code on the list
@@ -177,7 +196,7 @@ public sealed class SystemAlertCode
 
     public AlertSubjectKind SubjectKind { get; }
 
-    /// <summary>The fixed title, with <see cref="NamePlace"/> when the subject is a job or a queue. The filled title is <see cref="SystemAlertProblem.Title"/>.</summary>
+    /// <summary>The fixed title, with <see cref="NamePlace"/> when the subject is a job, a queue or a held e-mail. The filled title is <see cref="SystemAlertProblem.Title"/>.</summary>
     public string Title { get; }
 
     /// <summary>One or two fixed sentences for the administrator.</summary>
@@ -278,13 +297,50 @@ public sealed class SystemAlertReason
         }
     }
 
-    private SystemAlertReason(string code) => Code = code;
+    // The reasons of a held e-mail (FR-27): the codes of Services.Communication.HeldEmail, each with the text its row shows. A list of its
+    // own, so none of them can become the subject of a rules alert. A text names the kind of fault only: never a record, a person or an access.
+    private static readonly Dictionary<string, SystemAlertReason> HeldEmails = new[]
+    {
+        new SystemAlertReason("RecordOwnerUnresolved", "its filing could not be decided"),
+        new SystemAlertReason("StorageIncomplete", "not all files are stored"),
+        new SystemAlertReason("LookupFailed", "a read failed"),
+        new SystemAlertReason("NotStarted", "the run could not start"),
+        new SystemAlertReason("NotCreated", "it could not be filed"),
+        new SystemAlertReason("MessageGone", "it is no longer in the mailbox"),
+        new SystemAlertReason("StateUnknown", "the state of its run could not be read"),
+        new SystemAlertReason("TooOldToResume", "it is too old to continue"),
+        new SystemAlertReason("LockNotAcquired", "another run was working on it"),
+        new SystemAlertReason("IntakeIncomplete", "its request is not complete"),
+        new SystemAlertReason("IntakeRefused", "its request must be completed by hand"),
+        new SystemAlertReason("Other", "a step after filing failed"),
+        new SystemAlertReason("InvalidPayload", "the message does not name an e-mail"),
+        new SystemAlertReason("InvalidFormat", "the message could not be read"),
+        new SystemAlertReason("WrongQueue", "the message is not about an e-mail"),
+        new SystemAlertReason("Poisoned", "its run failed"),
+        new SystemAlertReason("MaxRetriesExceeded", "its run failed on every try"),
+        new SystemAlertReason("MaxDeliveryCountExceeded", "its run failed on every try"),
+        new SystemAlertReason("ProcessingError", "an unexpected error"),
+        new SystemAlertReason("TTLExpiredException", "the message waited too long"),
+        new SystemAlertReason("Unknown", "reason not known"),
+    }.ToDictionary(reason => reason.Code, StringComparer.Ordinal);
 
-    /// <summary>Every reason code.</summary>
+    private SystemAlertReason(string code, string? text = null)
+    {
+        Code = code;
+        Text = text;
+    }
+
+    /// <summary>Every reason code, those of a held e-mail not included.</summary>
     public static IReadOnlyList<SystemAlertReason> All => Defined;
 
-    /// <summary>The code, in lower case. Safe to log.</summary>
+    /// <summary>The code, in lower case; for a held e-mail as the admin command shows it. Safe to log.</summary>
     public string Code { get; }
+
+    /// <summary>The fixed text for the title. Only a reason of <see cref="HeldEmail"/> has one.</summary>
+    public string? Text { get; }
+
+    /// <summary>The reason of a held e-mail with this code of <c>Services.Communication.HeldEmail</c>; <c>Unknown</c> for any other code.</summary>
+    public static SystemAlertReason HeldEmail(string code) => HeldEmails.GetValueOrDefault(code) ?? HeldEmails["Unknown"];
 
     /// <summary>The reason with this code (upper and lower case are the same), or null when the code is not on the list.</summary>
     public static SystemAlertReason? Find(string? code) =>
@@ -302,10 +358,27 @@ public sealed class SystemAlertReason
 
 /// <summary>
 /// The fixed list of paths inside the app that an alert can link to (FR-06): a list, a view or a run, never one business record, so a path
-/// here holds no record id. Empty until a code has a screen to open.
+/// here holds no record id.
 /// </summary>
 public static class SystemAlertLinks
 {
+    /// <summary>
+    /// The id of the view "Held e-mails". <c>scripts/Deploy-SystemAlertUi.ps1</c> creates the view with this id, so it is the same in every
+    /// environment; its tests compare the two.
+    /// </summary>
+    public const string HeldEmailsViewId = "b522f53f-5161-2702-f13b-fa9c39f9314c";
+
+    /// <summary>The view "Held e-mails": the open rows of <c>communications:held-email</c>.</summary>
+    public const string HeldEmails =
+        "/main.aspx?appname=sprk_MatterManagement&pagetype=entitylist&etn=sprk_systemalert&viewid=%7B" + HeldEmailsViewId + "%7D&viewtype=1039";
+
     /// <summary>Every allowed path.</summary>
-    public static IReadOnlyList<string> All { get; } = [];
+    public static IReadOnlyList<string> All { get; } = [HeldEmails];
+
+    /// <summary>
+    /// The path as a full address, which the app shows as a link: it does not open a path alone. Null without a path, and when
+    /// <paramref name="environmentUrl"/> (<c>Dataverse:EnvironmentUrl</c>) is not an https address.
+    /// </summary>
+    public static string? Absolute(string? environmentUrl, string? path) =>
+        path is not null && InquiryRecordFacts.AppRoot(environmentUrl) is { } root ? root + path : null;
 }

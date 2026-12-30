@@ -199,7 +199,7 @@ internal sealed record LabelledExample(
 internal sealed record LabelledExamplePage(IReadOnlyList<LabelledExample> Examples, string? Continuation);
 
 /// <summary>
-/// A page of what a docketing administrator has to look at (task 500b), by candidate id; the cases of one candidate are on one page. <see cref="NotAllShown"/> says, for
+/// A page of what a docketing administrator has to look at (task 500b), by candidate id, or by the right's where a case has no candidate; the cases of one candidate are on one page. <see cref="NotAllShown"/> says, for
 /// the whole list and on every page alike, that there is something the caller cannot open: not how much, nor of which right or candidate.
 /// </summary>
 internal sealed record AttentionPage(IReadOnlyList<CandidateCase> Cases, string? Continuation, bool NotAllShown);

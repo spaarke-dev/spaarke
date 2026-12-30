@@ -313,6 +313,20 @@ public class OutcomePlanValidationTests
         }
     }
 
+    [Fact(DisplayName = "408b-2: a LeftOutByPerson diagnostic names its rule and member, and has no message and no missing fact; no other kind has an empty message")]
+    public void ALeftOutDiagnosticIsChecked()
+    {
+        var left = new PlanDiagnostic { Kind = PlanDiagnosticKind.LeftOutByPerson, Message = string.Empty, RuleKey = "US-PAT-OA-NONFINAL", MemberKey = "report", MissingFacts = [] };
+        var plan = PlanSamples.Plan([], [left]);
+
+        Assert.Equal(PlanJson.Canonical(plan), PlanJson.Canonical(PlanJson.Parse(System.Text.Encoding.UTF8.GetString(PlanJson.Serialize(plan)))));
+        Assert.Equal("/diagnostics/0/message", Refused(PlanSamples.Plan([], [left with { Message = "Why." }])).Pointer);
+        Assert.Equal("/diagnostics/0/ruleKey", Refused(PlanSamples.Plan([], [left with { RuleKey = null }])).Pointer);
+        Assert.Equal("/diagnostics/0/memberKey", Refused(PlanSamples.Plan([], [left with { MemberKey = null }])).Pointer);
+        Assert.Equal("/diagnostics/0/missingFacts", Refused(PlanSamples.Plan([], [left with { MissingFacts = ["member.bar.due.rolled"] }])).Pointer);
+        Assert.Equal("/diagnostics/0/message", Refused(PlanSamples.Plan([], [left with { Kind = PlanDiagnosticKind.RenewalPeriodPassedOver }])).Pointer);
+    }
+
     [Fact(DisplayName = "405c: a Task created closed is Abandoned with no reminders; any other outcome, reminders, or a system Action is refused")]
     public void AClosedTaskIsChecked()
     {

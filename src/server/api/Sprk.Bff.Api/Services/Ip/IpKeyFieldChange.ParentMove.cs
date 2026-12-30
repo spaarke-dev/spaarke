@@ -5,6 +5,7 @@ using Spaarke.Dataverse.Ip;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.RecordCreation;
+using Sprk.Bff.Api.Services.Rules.Connectors;
 
 namespace Sprk.Bff.Api.Services.Ip;
 
@@ -23,6 +24,16 @@ internal static partial class IpKeyFieldChange
 
     /// <summary>The log code of a second change request that could not be recorded (Error): an administrator looks at the rights below the right.</summary>
     internal const string SecondRequestNotRecordedCode = "ip_key_change.second_request_not_recorded";
+
+    /// <summary>The log code of a new parent with more parents above it than are followed (<see cref="IpRightParents.MaxParentRights"/>). A limit, not a fault.</summary>
+    internal const string ParentChainOverLimitCode = "ip_key_change.parent_chain_over_limit";
+
+    /// <summary>The log code of a new parent whose parents were not read to the end: one is missing, they are a loop, or a read failed.</summary>
+    internal const string ParentChainNotReadCode = "ip_key_change.parent_chain_not_read";
+
+    /// <summary>The answer of a new parent that is the right itself or is filed below it: the whole text, the same in every case.</summary>
+    internal const string ParentNotPossibleDetail =
+        "This IP right can't be filed under the right you chose, so nothing was changed. Choose another parent.";
 
     /// <summary>The answer of a parent change whose owner was not settled: the whole text, before what is left to look at.</summary>
     internal const string OwnerUnsettledDetail =
@@ -51,6 +62,61 @@ internal static partial class IpKeyFieldChange
     /// </summary>
     internal static IReadOnlyList<string> AttachColumnsOf(Entity right) =>
         [.. right.Attributes.Keys.Where(c => c is not (IpClassificationRules.ParentColumn or IpKeyChangePerson.Column))];
+
+    /// <summary>
+    /// Whether the right can be filed under <paramref name="newParent"/>: that is neither the right itself nor a right filed below it. The parents are followed up from
+    /// <paramref name="newParent"/>, read as the application, active or not (<see cref="IpRightParents"/>). <c>null</c>: the top was reached without meeting the right.
+    /// Meeting it is 400 <see cref="IpErrorCodes.ParentNotPossible"/>, with one text wherever it is met; parents that are not followed to the top are 500
+    /// <see cref="IpErrorCodes.CheckFailed"/>. Nothing has been written. Asked after the person's own rights (<see cref="CallerMayMakeChangeAsync"/>).
+    /// Enforced by: <c>IpKeyFieldApplicationWriteGuardTests</c>.
+    /// </summary>
+    /// <remarks>The check goes by the parents as they are read here. Two parent changes made at the same moment can each pass it and together file rights in a loop;
+    /// that is accepted.</remarks>
+    private static async Task<IResult?> ParentChainRefusalAsync(
+        Guid id, Guid newParent, IGenericEntityService entities, ILogger logger, string traceId, CancellationToken ct)
+    {
+        static Guid? ParentOf(Entity row) => row.GetAttributeValue<EntityReference>(IpClassificationRules.ParentColumn)?.Id;
+
+        var code = ParentChainNotReadCode;
+        var fault = "none";
+        try
+        {
+            var asWillBe = new Entity(IpFamilyInvariant.RightTable, id)
+            {
+                [IpClassificationRules.ParentColumn] = new EntityReference(IpFamilyInvariant.RightTable, newParent),
+            };
+            var walk = (await IpRightParents.ReadAsync(entities, [asWillBe], ct).ConfigureAwait(false)).From(asWillBe);
+            var passed = new HashSet<Guid>();
+            bool? moved = true;
+            while (moved == true)
+            {
+                if (ParentOf(walk.Current) == id)
+                {
+                    logger.LogWarning("[IP-KEY-CHANGE] {Id} refused: {Code} (traceId={TraceId})", id, IpErrorCodes.ParentNotPossible, traceId);
+                    return Problem(StatusCodes.Status400BadRequest, IpErrorCodes.ParentNotPossible, ParentNotPossibleDetail, traceId);
+                }
+
+                moved = walk.Up();
+                if (moved == true)
+                    passed.Add(walk.Current.Id);
+            }
+
+            if (moved == false)
+                return null;
+
+            // The walk doesn't say why it stopped: one more parent, not met before, above as many as are followed is the limit.
+            if (passed.Count == IpRightParents.MaxParentRights && ParentOf(walk.Current) is { } above && !passed.Contains(above))
+                code = ParentChainOverLimitCode;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            fault = ex.GetType().Name;
+        }
+
+        logger.LogWarning("[IP-KEY-CHANGE] {Id}: the parents above the new parent were not followed to the top; nothing was changed | Code: {Code} | ExceptionType: {ExceptionType} (traceId={TraceId})",
+            id, code, fault, traceId);
+        return Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed, "A check could not be completed, so nothing was changed.", traceId);
+    }
 
     /// <summary>
     /// The change inside the reparent. <c>null</c>: written, the owner settled and the step after a re-file run. Else the answer. A write that was refused, met a
@@ -115,7 +181,7 @@ internal static partial class IpKeyFieldChange
         if (resolution.IsRefused)
             return await OwnerUnsettledAsync(change, move, secureExitCaller, resolution.RefusalCode, user, entities, configuration, clock, logger, traceId).ConfigureAwait(false);
 
-        await AfterParentMoveAsync(change, move, secureExitCaller, resolution).ConfigureAwait(false);
+        await AfterMoveAsync(id, change.OwningTeamBefore, move, secureExitCaller, resolution).ConfigureAwait(false);
         return null;
 
         IResult NotMoved(string? why, bool denied)
@@ -128,17 +194,21 @@ internal static partial class IpKeyFieldChange
         }
     }
 
-    /// <summary>The ONE after-re-file step every re-file writer runs (#2091), as a family move does. Never throws. No re-stamp: the family stays.</summary>
-    private static async Task AfterParentMoveAsync(ParentMove change, FamilyMove move, Access.SecureRemovalCaller secureExitCaller, RecordOwnerResolution? resolution)
+    /// <summary>
+    /// The ONE after-re-file step every re-file writer runs (#2091), after a move under another parent or to another family: the right's own mirror and the
+    /// descendants' pass when it moved into, out of or between secure records. Never throws; the move stands either way. The rows' stamps are not its part.
+    /// </summary>
+    private static async Task AfterMoveAsync(
+        Guid rightId, Guid? owningTeamBefore, FamilyMove move, Access.SecureRemovalCaller? secureExitCaller, RecordOwnerResolution? resolution)
     {
         await move.Children.AfterRefileAsync(
-            IpFamilyInvariant.RightTable, change.RightId,
-            async () => change.OwningTeamBefore is { } team
+            IpFamilyInvariant.RightTable, rightId,
+            async () => owningTeamBefore is { } team
                         && await move.Children.IsSecureOwnerTeamAsync(team, CancellationToken.None).ConfigureAwait(false),
             Access.RefileThreadStep.Reconcile, secureExitCaller, resolution, CancellationToken.None).ConfigureAwait(false);
 
-        // The right's own inherited Access Permission, where its table takes one (none today: a no-op until then), as after a family move.
-        await move.Restamper.RefreshInheritedAccessPermissionAsync(IpFamilyInvariant.RightTable, change.RightId, CancellationToken.None).ConfigureAwait(false);
+        // The right's own inherited Access Permission, where its table takes one (none today: a no-op until then).
+        await move.Restamper.RefreshInheritedAccessPermissionAsync(IpFamilyInvariant.RightTable, rightId, CancellationToken.None).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -159,7 +229,7 @@ internal static partial class IpKeyFieldChange
         var actionLeft = await ActionAfterUnsettledAsync(change, now, user, entities, configuration, clock, logger, traceId).ConfigureAwait(false);
         var recorded = await RecordSecondChangeAsync(change, entities, configuration, clock, logger, traceId).ConfigureAwait(false);
         if (now is null || now.Parent == change.Parent)
-            await AfterParentMoveAsync(change, move, secureExitCaller, null).ConfigureAwait(false);
+            await AfterMoveAsync(id, change.OwningTeamBefore, move, secureExitCaller, null).ConfigureAwait(false);
 
         return Infrastructure.Errors.ProblemDetailsHelper.RecordOwnerUnsettled("IP right", traceId, detail: string.Join(' ', (string[])
         [
@@ -171,7 +241,7 @@ internal static partial class IpKeyFieldChange
     }
 
     /// <summary>The right after an unsettled owner, read as the application.</summary>
-    private sealed record RightNow(Guid? Parent, Guid? FilingType, DateOnly? FilingDate);
+    private sealed record RightNow(Guid? Parent, Guid? Family, Guid? FilingType, DateOnly? FilingDate);
 
     /// <summary><c>null</c>: it could not be read. Never throws.</summary>
     private static async Task<RightNow?> RightNowAsync(Guid id, IGenericEntityService entities, TimeProvider clock, ILogger logger, string traceId)
@@ -180,9 +250,11 @@ internal static partial class IpKeyFieldChange
         {
             using var time = new CancellationTokenSource(WriteTimeLimit.MaxCommitTime, clock);
             var row = await entities.RetrieveAsync(IpFamilyInvariant.RightTable, id,
-                [IpClassificationRules.ParentColumn, IpIdentity.FilingTypeColumn, IpBaseDateMap.FilingDateColumn, VersionColumn], time.Token).ConfigureAwait(false);
+                [IpClassificationRules.ParentColumn, IpFamilyInvariant.FamilyColumn, IpIdentity.FilingTypeColumn, IpBaseDateMap.FilingDateColumn, VersionColumn], time.Token).ConfigureAwait(false);
             if (row is not null && Spaarke.Dataverse.Ip.IpInternationalFilingDate.TryReadDate(row.Attributes.TryGetValue(IpBaseDateMap.FilingDateColumn, out var held) ? held : null, out var date))
-                return new(ApplicationValue(row, IpClassificationRules.ParentColumn) as Guid?, ApplicationValue(row, IpIdentity.FilingTypeColumn) as Guid?, date);
+                return new(
+                    ApplicationValue(row, IpClassificationRules.ParentColumn) as Guid?, ApplicationValue(row, IpFamilyInvariant.FamilyColumn) as Guid?,
+                    ApplicationValue(row, IpIdentity.FilingTypeColumn) as Guid?, date);
             logger.LogWarning("[IP-KEY-CHANGE] {Id}: the right was not read after the change (traceId={TraceId})", id, traceId);
         }
         catch (Exception ex)

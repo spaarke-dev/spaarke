@@ -1225,10 +1225,15 @@
   <EntityRelationship Name="sprk_systemuser_sprk_policyversion_createdbyperson" />
   <EntityRelationship Name="sprk_systemuser_sprk_precedent_reviewerby" />
   <EntityRelationship Name="sprk_systemuser_sprk_procedure_createdbyperson" />
+  <EntityRelationship Name="sprk_systemuser_sprk_procedure_retiredby" />
   <EntityRelationship Name="sprk_systemuser_sprk_procedureassignment_createdbyperson" />
   <EntityRelationship Name="sprk_systemuser_sprk_procedureversion_createdbyperson" />
+  <EntityRelationship Name="sprk_systemuser_sprk_procedureversion_dateschangedby" />
+  <EntityRelationship Name="sprk_systemuser_sprk_procedureversion_publishedby" />
+  <EntityRelationship Name="sprk_systemuser_sprk_procedureversion_retiredby" />
   <EntityRelationship Name="sprk_systemuser_sprk_processingjob_createdbyperson" />
   <EntityRelationship Name="sprk_systemuser_sprk_project_createdbyperson" />
+  <EntityRelationship Name="sprk_systemuser_sprk_ratecard_publishedby" />
   <EntityRelationship Name="sprk_systemuser_sprk_reportcard_createdbyperson" />
   <EntityRelationship Name="sprk_systemuser_sprk_ruleset_createdbyperson" />
   <EntityRelationship Name="sprk_systemuser_sprk_spendsignal_createdbyperson" />

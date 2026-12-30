@@ -20,13 +20,13 @@ namespace Sprk.Onboarding.Job.Tests.Stages.Validate;
 /// <summary>The section <c>invariants</c>: how the record rules judge the rows before anything is loaded. All data is synthetic.</summary>
 public class InvariantCheckTests
 {
-    private const string Projects = "sprk_project";
+    internal const string Projects = "sprk_project";
     private const string Secure = SecureSinglePathCheck.SecureCode;
 
     private static readonly Guid Ann = Guid.Parse("03400000-0000-4000-8000-0000000000f1");
 
     /// <summary>A batch and the environment around it. Every record is ordinary unless a test says that it is Secure.</summary>
-    private sealed class World : IDisposable
+    internal sealed class World : IDisposable
     {
         public World(bool isOpen = true, TableDescriptorRegistry? tables = null)
         {
@@ -102,19 +102,19 @@ public class InvariantCheckTests
         }
     }
 
-    private static Dictionary<string, object?> Matter(string id, params (string Column, object? Value)[] values) =>
+    internal static Dictionary<string, object?> Matter(string id, params (string Column, object? Value)[] values) =>
         Row("matters", id, [("sprk_matternumber", $"L-{id}"), ("sprk_mattername", "Sample"), ("$creatorid", Ann.ToString("D")), .. values]);
 
-    private static Dictionary<string, object?> Project(string id, params (string Column, object? Value)[] values) =>
+    internal static Dictionary<string, object?> Project(string id, params (string Column, object? Value)[] values) =>
         Row("projects", id, [("sprk_projectnumber", $"P-{id}"), ("sprk_projectname", "Sample"), ("$creatorid", Ann.ToString("D")), .. values]);
 
-    private static Dictionary<string, object?> Event(string id, params (string Column, object? Value)[] values) =>
+    internal static Dictionary<string, object?> Event(string id, params (string Column, object? Value)[] values) =>
         Row("events", id, [("sprk_eventnumber", $"E-{id}"), ("sprk_eventname", "Sample"), .. values]);
 
-    private static Dictionary<string, object?> Message(string id, params (string Column, object? Value)[] values) =>
+    internal static Dictionary<string, object?> Message(string id, params (string Column, object? Value)[] values) =>
         Row("messages", id, [("sprk_subject", "Sample"), .. values]);
 
-    private static Dictionary<string, object?> Document(string id, params (string Column, object? Value)[] values) =>
+    internal static Dictionary<string, object?> Document(string id, params (string Column, object? Value)[] values) =>
         Row("documents", id, [("sprk_documentname", "Sample"), .. values]);
 
     /// <summary>The job's descriptors with one more lookup.</summary>
@@ -137,6 +137,37 @@ public class InvariantCheckTests
             });
             return file with { Json = json.ToJsonString() };
         }), RecordInvariants.Entries);
+
+    /// <summary>The job's descriptors with one lookup of the matters that a row can load without.</summary>
+    private static TableDescriptorRegistry WithOptional(string column) => new(
+        TableDescriptorFile.Embedded().Select(file =>
+        {
+            if (file.Name != $"{Matters}.json")
+            {
+                return file;
+            }
+
+            var json = JsonNode.Parse(file.Json)!;
+            var lookup = json["parentLookups"]!.AsArray().Single(one => (string)one!["column"]! == column)!;
+            (lookup["deferred"], lookup["optional"]) = (true, true);
+            return file with { Json = json.ToJsonString() };
+        }), RecordInvariants.Entries);
+
+    [Fact]
+    public async Task AnOptionalLookupWithoutAParent_IsJudgedAsLeftOut_AndAnyOtherRejectsTheRow() // D-ON-30
+    {
+        using var world = new World(tables: WithOptional("sprk_assignedattorney1"));
+        world.Scene.With(Matters,
+            Matter("1", ("sprk_assignedattorney1", "gone")),
+            Matter("2", ("sprk_assignedattorney1", "gone"), ("sprk_assignedtoexternal", "gone")));
+
+        await world.CheckAsync();
+
+        world.Lines.Should().ContainSingle().Which.Should().StartWith($"{Matters} 0 2 2 invariants rejected ONBOARDING_PARENT_MISSING sprk_assignedtoexternal:");
+        (world.Count(Matters, "judged"), world.Codes.Length).Should().Be((1, 0));
+        world.Scene.Rejected.Should().Equal($"{Matters}:2");
+        world.Scene.Without.Should().Equal($"{Matters}:1:sprk_assignedattorney1:gone");
+    }
 
     [Fact]
     public async Task ACleanRow_OfEachTableWithRules_Passes()
@@ -831,18 +862,18 @@ public class InvariantCheckTests
     // ── Through the job ───────────────────────────────────────────────────────────────────────────────────────────────
 
     /// <summary>A batch whose matters have numbers, in an environment with the units, the job's user and nothing else.</summary>
-    private static async Task<ValidateSample> InJobAsync(RuleWorld world)
+    internal static async Task<ValidateSample> InJobAsync(RuleWorld world, string? cases = null, Func<string, string>? define = null)
     {
         var sample = await ValidateSample.MappedAsync(
-            cases: "CASE_ID,KIND,TITLE,OPENED,CLIENT,STATE\n1,PAT,Zebra-Title,2026-02-01,10,OPEN\n2,PAT,Walrus-Title,2026-03-01,10,OPEN\n",
-            definition: ValidateSample.Definition.Replace(
+            cases: cases ?? "CASE_ID,KIND,TITLE,OPENED,CLIENT,STATE\n1,PAT,Zebra-Title,2026-02-01,10,OPEN\n2,PAT,Walrus-Title,2026-03-01,10,OPEN\n",
+            definition: (define ?? (text => text))(ValidateSample.Definition).Replace(
                 "        sprk_mattername: { fn: trim, args: [TITLE] }", "        sprk_mattername: { fn: trim, args: [TITLE] }\n        sprk_matternumber: { fn: trim, args: [CASE_ID] }",
                 StringComparison.Ordinal));
-        sample.StandIns.Remove("invariants");
+        sample.StandIns.Clear();
         sample.HasInvariantCheck = true;
         sample.Schema.Column(Matters, new Spaarke.Dataverse.ColumnMetadata("sprk_matternumber", "String", true, false, 100, IsValidForCreate: true));
-        string[] rules = [RuleWorld.UnitTable, RuleWorld.TeamTable, RuleWorld.RecordTypes];
-        sample.Schema.Reads = query => rules.Contains(query.EntityName) ? world.Answer(query) : sample.Stored.Answer(query);
+        string[] rules = [RuleWorld.UnitTable, RuleWorld.TeamTable, RuleWorld.RecordTypes, RuleWorld.Profiles, RuleWorld.MappingRules];
+        sample.Schema.Reads = query => rules.Contains(query.EntityName) || query.Criteria.Conditions.Any(condition => condition.AttributeName == query.EntityName + "id") ? world.Answer(query) : sample.Stored.Answer(query);
         world.Team(ValidateSample.Team, world.Own);
         sample.Routes.Answer = question => question.Table == People
             ? new OwnerAnswerItem(question.Id, OwnerAnswersContract.OwnedState, AnswersRoutes.OwnTeam, null, [])

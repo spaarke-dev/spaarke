@@ -97,8 +97,8 @@ public sealed class RenewalPlannerPairTests
         Assert.Equal(["DO_NOT_RENEW", "NONE", "PAID_OTHER_CHANNEL", "PAY_AUTO"], raised.Select(r => r.StandingDecision!).Distinct().Order(StringComparer.Ordinal));
         Assert.Equal(["do-not-pay", "due", "grace", "instruction"],
             plans.SelectMany(p => p.Plan.Intents.OfType<CreateTaskIntent>()).Select(t => t.MemberKey[(t.MemberKey.IndexOf('/') + 1)..]).Distinct().Order(StringComparer.Ordinal));
-        // Two rules in conflict are the matcher's answer, not the planner's.
-        Assert.Equal(Enum.GetValues<PlanDiagnosticKind>().Except([PlanDiagnosticKind.HitPolicyConflict]).Order(),
+        // Two rules in conflict are the matcher's answer, and a left-out Task is about a task block: neither is the planner's.
+        Assert.Equal(Enum.GetValues<PlanDiagnosticKind>().Except([PlanDiagnosticKind.HitPolicyConflict, PlanDiagnosticKind.LeftOutByPerson]).Order(),
             plans.SelectMany(p => p.Plan.Diagnostics).Select(d => d.Kind).Distinct().Order());
         Assert.All(plans, p => Assert.True(p.Plan.Intents.Count + p.Plan.Diagnostics.Count > 0, p.Name + " says nothing"));
         Assert.Equal(plans.Count, plans.Select(p => p.Name).Distinct(StringComparer.Ordinal).Count());

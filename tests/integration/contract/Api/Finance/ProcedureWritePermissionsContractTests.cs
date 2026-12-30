@@ -139,17 +139,17 @@ public sealed class ProcedureWritePermissionsContractTests
             .ReturnsAsync(Marker<ProcedureView>());
         host.Service.Setup(s => s.CreateVersionAsync(ProcedureId, It.IsAny<DateOnly?>(), It.IsAny<DateOnly?>(), It.IsAny<Guid?>(), It.IsAny<ProcedureType>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Marker<ProcedureVersionCreated>());
-        host.Service.Setup(s => s.ChangeDatesAsync(ProcedureId, VersionId, It.IsAny<DateOnly?>(), It.IsAny<DateOnly?>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+        host.Service.Setup(s => s.ChangeDatesAsync(ProcedureId, VersionId, It.IsAny<DateOnly?>(), It.IsAny<DateOnly?>(), It.IsAny<bool>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Marker<ProcedureVersionView>());
         host.Service.Setup(s => s.GetDraftVersionForFileAsync(ProcedureId, VersionId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(Marker<ProcedureVersionView>());
-        host.Service.Setup(s => s.PublishVersionAsync(ProcedureId, VersionId, It.IsAny<DateOnly?>(), It.IsAny<CancellationToken>()))
+        host.Service.Setup(s => s.PublishVersionAsync(ProcedureId, VersionId, It.IsAny<DateOnly?>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Marker<ProcedureVersionPublished>());
-        host.Service.Setup(s => s.RetireVersionAsync(ProcedureId, VersionId, It.IsAny<CancellationToken>()))
+        host.Service.Setup(s => s.RetireVersionAsync(ProcedureId, VersionId, It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Marker<ProcedureVersionView>());
         host.Service.Setup(s => s.PreviewRetireAsync(ProcedureId, It.IsAny<string?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Marker<ProcedureRetirePreview>());
-        host.Service.Setup(s => s.RetireAsync(ProcedureId, It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+        host.Service.Setup(s => s.RetireAsync(ProcedureId, It.IsAny<string?>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Marker<ProcedureRetired>());
         host.RuleSets.Setup(r => r.GetDraftSourceAsync(ProcedureId, VersionId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(Marker<DraftSource>());

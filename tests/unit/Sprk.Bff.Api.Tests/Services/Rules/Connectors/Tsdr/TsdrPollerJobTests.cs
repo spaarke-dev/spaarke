@@ -202,39 +202,22 @@ public class TsdrPollerJobTests
         world.Secrets.Invocations.Should().BeEmpty();
     }
 
-    [Theory]
-    [InlineData("secure")]
-    [InlineData("restricted")]
-    [InlineData("below a restricted family")]
-    [InlineData("undetermined")]
-    public async Task A_trademark_that_is_secure_restricted_or_undetermined_is_not_asked_about(string what)
+    [Fact]
+    public async Task Every_active_trademark_is_asked_about_and_an_answer_is_written_only_when_the_access_permission_can_be_told()
     {
         using var world = new TsdrWorld();
         world.Office.Answer = request => FakeOffice.Json(OneAction(FakeOffice.NumberIn(request)));
         var second = RightRow(SecondRight, "99000002", Trademark);
-        world.Rights.Add(second);
-        var restricted = new OptionSetValue(InheritedAccessPermission.Restricted);
-        switch (what)
-        {
-            case "secure":
-                second["sprk_issecure"] = true;
-                break;
-            case "restricted":
-                second[InheritedAccessPermission.Column] = restricted;
-                break;
-            default:
-                var family = Guid.NewGuid();
-                second["sprk_familyid"] = new EntityReference("sprk_ipfamily", family);
-                if (what != "undetermined")
-                    world.Parents.Add(new Entity("sprk_ipfamily", family) { ["sprk_issecure"] = false, [InheritedAccessPermission.Column] = restricted });
-                break;
-        }
+        second[InheritedAccessPermission.Column] = new OptionSetValue(InheritedAccessPermission.Restricted);
+        var third = RightRow(Guid.NewGuid(), "99000003", Trademark);
+        third["sprk_familyid"] = new EntityReference("sprk_ipfamily", Guid.NewGuid()); // it does not come back
+        world.Rights.AddRange([second, third]);
 
         var result = await world.RunAsync();
 
-        world.Office.Numbers.Should().Equal(WatchedNumber);
-        Count(result, "leftOut").Should().Be(1);
-        world.Store.All.Should().ContainSingle().Which.RightId.Should().Be(Right);
+        world.Office.Numbers.Should().BeEquivalentTo([WatchedNumber, "99000002", "99000003"]);
+        (Count(result, "waiting"), Count(result, "created")).Should().Be((1, 2));
+        world.Store.All.Select(c => c.RightId).Should().BeEquivalentTo([Right, SecondRight]);
     }
 
     // ── Rate limits ──────────────────────────────────────────────────────────────────────────────────────────────

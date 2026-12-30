@@ -56,6 +56,7 @@ public sealed partial class IpRenewalDecisionWriterTests
     public async Task TheRead_AndTheStandingEntry_GiveOneStanding(string kind, string expected)
     {
         var record = await WrittenStandingAbandon();
+        var decided = DecidedOnOfTheRecordIn(_records);
         switch (kind)
         {
             case "no record": _records.Clear(); break;
@@ -85,7 +86,10 @@ public sealed partial class IpRenewalDecisionWriterTests
         _log.Entries.Should().ContainSingle("no line of a skipped or unapplied decision").Which.Message.Should()
             .Contain(Right.ToString("D")).And.Contain(Renewal.ToString("D")).And.Contain(expected);
         await NothingWrittenAndTheLeaseIsFree(writes);
-        (await Standing()).PeriodStanding.Should().Be(read.Standing);
+        DateTime? decidedOn = expected == "StandingAbandoned" ? decided : null;
+        read.DecidedOn.Should().Be(decidedOn, "the moment belongs to a standing abandoned period and to no other");
+        var entry = await Standing();
+        (entry.PeriodStanding, entry.DecidedOn).Should().Be((read.Standing!.Value, decidedOn));
         (_transactions.Count, _standingRecords.Requests.Count).Should().Be(writes, "the test's premise: the entry writes nothing here");
     }
 

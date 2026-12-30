@@ -114,6 +114,9 @@ Describe 'the publish step calls functions that exist (live DEV -Apply: "Publish
         $mast = [System.Management.Automation.Language.Parser]::ParseFile($membership, [ref]$t, [ref]$e)
         $script:Defined = @($script:SchemaAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true) | ForEach-Object { $_.Name }) +
             @($mast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true) | ForEach-Object { $_.Name })
+        $checks = (Resolve-Path (Join-Path $PSScriptRoot '../../scripts/common/IpSchemaChecks.ps1')).Path
+        $cast = [System.Management.Automation.Language.Parser]::ParseFile($checks, [ref]$t, [ref]$e)
+        $script:Defined += @($cast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true) | ForEach-Object { $_.Name })
         function script:Test-CommandResolves([string]$Name) {
             ($script:Defined -contains $Name) -or [bool](Get-Command $Name -ErrorAction SilentlyContinue)
         }

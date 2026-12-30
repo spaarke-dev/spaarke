@@ -32,7 +32,7 @@ public class ReferentialCheckTests
         scene.Lines.Should().Equal(Missing(Events, 2, "e2", "sprk_regardingmatter", Matters));
         scene.Findings.Sections["referential"].ToJsonString().Should().Be(
             """{"tables":{"sprk_matter":{"rows":1,"rejected":0,"findings":[]},"sprk_event":{"rows":5,"rejected":1,"findings":["""
-            + """{"field":"sprk_regardingmatter","code":"ONBOARDING_PARENT_MISSING","count":1}]}},"rejectedParents":{"tables":{}}}""");
+            + """{"field":"sprk_regardingmatter","code":"ONBOARDING_PARENT_MISSING","count":1}]}},"rejectedParents":{"tables":{}},"loadedWithout":{"tables":{}}}""");
         scene.Logs.Should().NotContain(line => line.Contains("zebra"));
     }
 

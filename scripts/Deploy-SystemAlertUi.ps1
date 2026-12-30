@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    The screen for sprk_systemalert (admin-monitoring-list-r1 task 003, spec FR-16 and FR-17): two views, the main form, the table
+    The screen for sprk_systemalert (admin-monitoring-list-r1 task 003, spec FR-16 and FR-17): three views, the main form, the table
     in the app and the "System alerts" entry in the ADMIN area of the model-driven app. DRY RUN by default; -Apply writes;
     -Verify checks (read-only, exit 0 / 1).
 
@@ -9,11 +9,15 @@
 
     What it writes (each item is checked against the live copy and written only when it does not pass):
       1. Views of sprk_systemalert. "Active system alerts" (default): Open and Acknowledged rows, sorted by severity (Critical
-         first) and then last seen, newest first. "All system alerts": every row, newest last seen first. Columns of both: title,
-         area, severity, status, last seen, times seen, affected, handled by.
+         first) and then last seen, newest first, without the rows of single held e-mails. "All system alerts": every row, newest
+         last seen first. Columns of both: title, area, severity, status, last seen, times seen, affected, handled by.
+         "Held e-mails" (FR-27): the Open and Acknowledged rows of single held e-mails, oldest first. The link of the alert
+         "Inbound e-mail is held" opens it by its id, so this view always has the id this script gives it. A view filter is for
+         reading only: the readers of every view are those of the table.
          Severity is a choice, and FetchXML sorts a choice by its label unless the fetch carries useraworderby="true"; the first
          view carries it.
-      2. The main form of sprk_systemalert. Status, handled by and note can be edited; every other field is read-only. The text
+      2. The main form of sprk_systemalert. The link can be clicked (the column has the format URL since task 023c:
+         run scripts/Set-SystemAlertSchema.ps1 first). Status, handled by and note can be edited; every other field is read-only. The text
          "Don't enter client or matter names" is the label of the section directly under the note, and the label of "affected"
          says "may include records you can't open".
       3. The table as a component of the app sprk_MatterManagement.
@@ -87,24 +91,33 @@ $NoteText = "Don't enter client or matter names"
 $AffectedText = "may include records you can't open"
 $EditableFields = @('sprk_alertstatus', 'sprk_handledby', 'sprk_note')
 
-# Column -> view cell width; the order is the column order of both views.
+# Column -> view cell width; the order is the column order. For a view without columns of its own.
 $ViewColumns = [ordered]@{
     sprk_name = 260; sprk_area = 130; sprk_severity = 100; sprk_alertstatus = 120; sprk_lastseen = 140; sprk_timesseen = 100
     sprk_affected = 100; sprk_handledby = 160
 }
+# The rows of single held e-mails: the key of SystemAlertCode.CommunicationsHeldEmail (Services/SystemAlerts/SystemAlertCodes.cs).
+$HeldEmailKeys = 'communications:held-email:%'
 # Open = 100000000, Acknowledged = 100000001 (scripts/Set-SystemAlertSchema.ps1).
 $Views = @(
-    @{ Key = 'active'; Name = 'Active system alerts'; IsDefault = $true; Statuses = @('100000000', '100000001')
+    @{ Key = 'active'; Name = 'Active system alerts'; IsDefault = $true; Statuses = @('100000000', '100000001'); KeyRule = @{ Operator = 'not-like'; Value = $HeldEmailKeys }
         Order = @(@{ Column = 'sprk_severity'; Descending = $false }, @{ Column = 'sprk_lastseen'; Descending = $true })
-        Desc = 'Open and acknowledged system alerts: most severe first, then last seen, newest first.' }
+        Desc = 'Open and acknowledged system alerts: most severe first, then last seen, newest first. Single held e-mails are in the view "Held e-mails".' }
     @{ Key = 'all'; Name = 'All system alerts'; IsDefault = $false; Statuses = @()
         Order = @(@{ Column = 'sprk_lastseen'; Descending = $true })
         Desc = 'Every system alert, newest last seen first.' }
+    # FixedId: SystemAlertLinks.HeldEmailsViewId in the BFF is the id made from this key.
+    @{ Key = 'held-emails'; Name = 'Held e-mails'; IsDefault = $false; Statuses = @('100000000', '100000001'); FixedId = $true
+        KeyRule = @{ Operator = 'like'; Value = $HeldEmailKeys }
+        Order = @(@{ Column = 'sprk_firstseen'; Descending = $false })
+        Columns = [ordered]@{ sprk_name = 340; sprk_reasoncode = 180; sprk_firstseen = 140; sprk_correlationid = 420; sprk_affected = 100; sprk_alertstatus = 120; sprk_handledby = 160 }
+        Desc = 'The inbound e-mails that are held, oldest first. A copy of the queue for reading; the admin commands settle an e-mail.' }
 )
 
 $ClassId = @{
     Text = '{4273EDBD-AC1D-40D3-9FB2-095C621B552D}'; Lookup = '{270BD3DB-D9AF-4782-9025-509E298DEC0A}'
     Choice = '{3EF39988-22BB-4F0B-BBBE-64B5A3748AEE}'; DateTime = '{5B773807-9FB2-42DB-97C3-7A91EFF8ADFF}'
+    Url = '{71716B6C-711E-476C-8AB8-5D11542BFB47}'
     Whole = '{C6D124CA-7EDA-4A60-AEA9-7FB8D318B68F}'; Memo = '{E0DECE4B-6FC8-4A8F-A065-082708572369}'
 }
 $FormFields = [ordered]@{
@@ -112,7 +125,7 @@ $FormFields = [ordered]@{
     sprk_severity      = @{ Label = 'Severity'; Class = 'Choice' }
     sprk_area          = @{ Label = 'Area'; Class = 'Choice' }
     sprk_whattodo      = @{ Label = 'What To Do'; Class = 'Text' }
-    sprk_link          = @{ Label = 'Link'; Class = 'Text' }
+    sprk_link          = @{ Label = 'Link'; Class = 'Url' }
     sprk_alertstatus   = @{ Label = 'Alert Status'; Class = 'Choice' }
     sprk_handledby     = @{ Label = 'Handled By'; Class = 'Lookup' }
     sprk_note          = @{ Label = 'Note'; Class = 'Memo' }
@@ -149,17 +162,21 @@ function ConvertTo-XmlDoc([string]$Xml) {
 }
 
 # ── Views ────────────────────────────────────────────────────────────────────────────────────────────────────────
+function Get-SpecColumns([hashtable]$Spec) { if ($Spec.Columns) { return $Spec.Columns } return $ViewColumns }
 function New-ViewXml([hashtable]$Spec, [int]$ObjectTypeCode) {
     $rawOrder = if (@($Spec.Order | Where-Object { $_.Column -eq 'sprk_severity' }).Count -gt 0) { ' useraworderby="true"' } else { '' }
     $fetch = "<fetch version=`"1.0`" mapping=`"logical`"$rawOrder><entity name=`"$Table`"><attribute name=`"$PrimaryKey`" />"
-    foreach ($c in $ViewColumns.Keys) { $fetch += "<attribute name=`"$c`" />" }
+    $columns = Get-SpecColumns $Spec
+    foreach ($c in $columns.Keys) { $fetch += "<attribute name=`"$c`" />" }
     foreach ($o in $Spec.Order) { $fetch += "<order attribute=`"$($o.Column)`" descending=`"$("$($o.Descending)".ToLowerInvariant())`" />" }
     if (@($Spec.Statuses).Count -gt 0) {
         $fetch += '<filter type="and"><condition attribute="sprk_alertstatus" operator="in">' +
-        ((@($Spec.Statuses) | ForEach-Object { "<value>$_</value>" }) -join '') + '</condition></filter>'
+        ((@($Spec.Statuses) | ForEach-Object { "<value>$_</value>" }) -join '') + '</condition>'
+        if ($Spec.KeyRule) { $fetch += "<condition attribute=`"sprk_key`" operator=`"$($Spec.KeyRule.Operator)`" value=`"$($Spec.KeyRule.Value)`" />" }
+        $fetch += '</filter>'
     }
     $fetch += '</entity></fetch>'
-    $cells = ($ViewColumns.Keys | ForEach-Object { "<cell name=`"$_`" width=`"$($ViewColumns[$_])`" />" }) -join ''
+    $cells = ($columns.Keys | ForEach-Object { "<cell name=`"$_`" width=`"$($columns[$_])`" />" }) -join ''
     $layout = "<grid name=`"resultset`" object=`"$ObjectTypeCode`" jump=`"sprk_name`" select=`"1`" icon=`"1`" preview=`"1`">" +
     "<row name=`"result`" id=`"$PrimaryKey`">$cells</row></grid>"
     return @{ Fetch = $fetch; Layout = $layout }
@@ -184,16 +201,22 @@ function Get-ViewProblems([hashtable]$Spec, $View) {
         if ($conditions.Count -gt 0 -or $links.Count -gt 0) { 'the view filters rows; it must show every row' }
     }
     else {
-        $filterOk = $links.Count -eq 0 -and $conditions.Count -eq 1 -and $conditions[0].GetAttribute('attribute') -eq 'sprk_alertstatus' -and
-        $conditions[0].GetAttribute('operator') -eq 'in' -and
-        ((@($conditions[0].SelectNodes('value') | ForEach-Object { $_.InnerText.Trim() } | Sort-Object) -join ',') -eq ((@($Spec.Statuses) | Sort-Object) -join ','))
-        if (-not $filterOk) { 'the filter is not "Alert Status is Open or Acknowledged" alone' }
+        $status = @($conditions | Where-Object { $_.GetAttribute('attribute') -eq 'sprk_alertstatus' })
+        $keys = @($conditions | Where-Object { $_.GetAttribute('attribute') -eq 'sprk_key' })
+        $orFilters = @($fetch.SelectNodes('//filter') | Where-Object { $_.GetAttribute('type') -eq 'or' })
+        $keyOk = if ($Spec.KeyRule) { $keys.Count -eq 1 -and $keys[0].GetAttribute('operator') -eq $Spec.KeyRule.Operator -and $keys[0].GetAttribute('value') -eq $Spec.KeyRule.Value } else { $keys.Count -eq 0 }
+        $filterOk = $links.Count -eq 0 -and $orFilters.Count -eq 0 -and $keyOk -and $status.Count -eq 1 -and $conditions.Count -eq ($status.Count + $keys.Count) -and
+        $status[0].GetAttribute('operator') -eq 'in' -and
+        ((@($status[0].SelectNodes('value') | ForEach-Object { $_.InnerText.Trim() } | Sort-Object) -join ',') -eq ((@($Spec.Statuses) | Sort-Object) -join ','))
+        if (-not $filterOk) { "the filter is not 'Alert Status is Open or Acknowledged'$(if ($Spec.KeyRule) { " and 'Key $($Spec.KeyRule.Operator) $($Spec.KeyRule.Value)'" }) alone" }
     }
     $cells = @((ConvertTo-XmlDoc "$($View.layoutxml)").SelectNodes('//cell') | Where-Object { $_.GetAttribute('ishidden') -ne '1' } | ForEach-Object { $_.GetAttribute('name') })
-    if (($cells -join ', ') -ne (@($ViewColumns.Keys) -join ', ')) { "the columns are [$($cells -join ', ')], expected [$(@($ViewColumns.Keys) -join ', ')]" }
+    $columns = Get-SpecColumns $Spec
+    if (($cells -join ', ') -ne (@($columns.Keys) -join ', ')) { "the columns are [$($cells -join ', ')], expected [$(@($columns.Keys) -join ', ')]" }
     $selected = @($fetch.SelectNodes('//entity/attribute') | ForEach-Object { $_.GetAttribute('name') })
-    $unread = @($ViewColumns.Keys | Where-Object { $selected -notcontains $_ })
+    $unread = @($columns.Keys | Where-Object { $selected -notcontains $_ })
     if ($unread.Count -gt 0) { "the query does not read the column(s) $($unread -join ', ')" }
+    if ($Spec.FixedId -and "$($View.savedqueryid)" -ne (New-StableGuid "view/$($Spec.Key)")) { "its id is $($View.savedqueryid), expected $(New-StableGuid "view/$($Spec.Key)"), which the link of the alert opens" }
 }
 
 # ── Form ─────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -233,6 +256,8 @@ function Get-FormProblems([string]$FormXml) {
         if ($controls.Count -eq 0) { "the field $field is not on the form"; continue }
         if (@($controls | Where-Object { -not $_.SelectSingleNode("ancestor-or-self::*[@visible='false']") }).Count -eq 0) { "the field $field is hidden" }
     }
+    $link = $doc.SelectSingleNode("/form/tabs//control[@datafieldname='sprk_link']")
+    if ($link -and $link.GetAttribute('classid') -ne $ClassId.Url) { 'the link cannot be clicked' }
     $affected = @($doc.SelectNodes("/form/tabs//cell[control[@datafieldname='sprk_affected']]"))
     if ($affected.Count -gt 0) {
         $without = @($affected | Where-Object { $label = $_.SelectSingleNode('labels/label'); -not $label -or -not $label.GetAttribute('description').Contains($AffectedText) -or $_.GetAttribute('showlabel') -eq 'false' })
@@ -351,6 +376,12 @@ function Get-MissingColumns {
     return @($FormFields.Keys | Where-Object { $have -notcontains $_ })
 }
 
+# The form's link control needs a column with the format URL, which the schema script sets.
+function Get-LinkFormatProblem {
+    $format = (Invoke-Dv "EntityDefinitions(LogicalName='$Table')/Attributes(LogicalName='sprk_link')/Microsoft.Dynamics.CRM.StringAttributeMetadata?`$select=FormatName").FormatName.Value
+    if ($format -ne 'Url') { "the format of $Table.sprk_link is '$format', expected Url. Run scripts/Set-SystemAlertSchema.ps1 -Apply first." }
+}
+
 function Get-SiteMapLayers([string]$SiteMapId) {
     $query = "`$select=sitemapid,sitemapxml&`$filter=sitemapid eq $SiteMapId"
     $published = @(Get-Published 'sitemaps' $query)
@@ -377,8 +408,11 @@ function Test-TableInApp([string]$AppId, [string]$TableId) {
 function Find-View([hashtable]$Spec, [object[]]$Rows) {
     $named = @($Rows | Where-Object { "$($_.name)" -eq $Spec.Name })
     if ($named.Count -gt 1) { Stop-Refused "$($named.Count) public views of $Table are named '$($Spec.Name)'." }
-    if ($named.Count -eq 1) { return $named[0] }
     $own = New-StableGuid "view/$($Spec.Key)"
+    if ($named.Count -eq 1) {
+        if ($Spec.FixedId -and "$($named[0].savedqueryid)" -ne $own) { Stop-Refused "another view of $Table is named '$($Spec.Name)' ($($named[0].savedqueryid)); the link of the alert needs $own." }
+        return $named[0]
+    }
     return @($Rows | Where-Object { "$($_.savedqueryid)" -eq $own }) | Select-Object -First 1
 }
 
@@ -474,6 +508,10 @@ try {
             Stop-Refused $text
         }
         Write-Ok "$($FormFields.Count) columns present"
+        $linkProblem = Get-LinkFormatProblem
+        if ($linkProblem) {
+            if ($Verify) { Add-Problem $linkProblem } elseif ($Apply) { Stop-Refused $linkProblem } else { Write-Warn $linkProblem }
+        }
     }
     $solution = @((Invoke-Dv "solutions?`$select=solutionid&`$filter=uniquename eq '$SolutionUniqueName'").value | Where-Object { $_ }) | Select-Object -First 1
     if (-not $solution) { throw "Solution $SolutionUniqueName not found." }
@@ -512,7 +550,8 @@ try {
         foreach ($spec in $Views) {
             $order = @($spec.Order | ForEach-Object { "$($_.Column) $(if ($_.Descending) { 'descending' } else { 'ascending' })" }) -join ', then '
             $rows = if (@($spec.Statuses).Count -gt 0) { 'Open and Acknowledged' } else { 'every row' }
-            Write-Would "view '$($spec.Name)'$(if ($spec.IsDefault) { ' (default)' }): $rows; sort $order; columns $(@($ViewColumns.Keys) -join ', ')"
+            if ($spec.KeyRule) { $rows += ", key $($spec.KeyRule.Operator) $($spec.KeyRule.Value)" }
+            Write-Would "view '$($spec.Name)'$(if ($spec.IsDefault) { ' (default)' }): $rows; sort $order; columns $(@((Get-SpecColumns $spec).Keys) -join ', ')"
         }
     }
 

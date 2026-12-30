@@ -152,6 +152,14 @@ public class IntentSnapshotTests
             Assert.DoesNotContain("not for review", text, StringComparison.Ordinal);
         }
 
+        // Task 408b-2: a left-out Task says so under a heading of its own, never as a reason nothing was decided, and has no message to show.
+        var leftOut = RuleExplainer.ExplainPlan(
+            PlanSamples.Plan([], [new PlanDiagnostic { Kind = PlanDiagnosticKind.LeftOutByPerson, Message = string.Empty, RuleKey = "US-PAT-OA-NONFINAL", MemberKey = "report", MissingFacts = [] }]), _ => null);
+        Assert.Contains("Tasks not planned after a person left out a Task, information only (1):", leftOut, StringComparison.Ordinal);
+        Assert.Contains("(information only, not for review) (rule US-PAT-OA-NONFINAL, member report). No outcome is created for it.", leftOut, StringComparison.Ordinal);
+        Assert.DoesNotContain("Reasons nothing was decided", leftOut, StringComparison.Ordinal);
+        Assert.DoesNotContain("Renewal periods", leftOut, StringComparison.Ordinal);
+
         var task = (CreateTaskIntent)PlanSamples.Intent(IntentKind.CreateTask) with { Reminders = null };
         const string Line = "Created already closed as Abandoned, to record the decision: nobody has to act on it";
         var tier = Spaarke.Rules.Model.ContentAssurance.AuthoredDraft;

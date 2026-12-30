@@ -561,7 +561,7 @@ jobs:
         run: |
           Install-Module Pester -MinimumVersion 5.5.0 -Scope CurrentUser -Force -SkipPublisherCheck
           Import-Module Pester -MinimumVersion 5.5.0
-          $r = Invoke-Pester -Path tests/scripts/Master-Ci-Verdict.Tests.ps1, tests/scripts/Master-Full-Tests.Tests.ps1, tests/scripts/Select-BlockingFailures.Tests.ps1, tests/scripts/Unit-Test-Verdict.Tests.ps1, tests/scripts/Auth-V4-Operator-Script-Gates.Tests.ps1, tests/scripts/Runner-Health.Tests.ps1 -Output Detailed -PassThru
+          $r = Invoke-Pester -Path tests/scripts/Master-Ci-Verdict.Tests.ps1, tests/scripts/Master-Full-Tests.Tests.ps1, tests/scripts/Select-BlockingFailures.Tests.ps1, tests/scripts/Unit-Test-Verdict.Tests.ps1, tests/scripts/Auth-V4-Operator-Script-Gates.Tests.ps1, tests/scripts/Runner-Health.Tests.ps1, tests/scripts/Deploy-ActionMirrors.Tests.ps1 -Output Detailed -PassThru
           if ($r.FailedCount -gt 0 -or $r.FailedContainersCount -gt 0 -or $r.TotalCount -eq 0) { exit 1 }
 
       # The mutation-nightly verdict (scripts/ci/summarize-mutation-report.py): only mutants on changed lines count,
@@ -778,7 +778,7 @@ jobs:
         run: |
           Install-Module Pester -RequiredVersion 5.7.1 -Scope CurrentUser -Force -SkipPublisherCheck
           Import-Module Pester -RequiredVersion 5.7.1
-          $r = Invoke-Pester -Path tests/scripts/Set-CustomerOwnerTeams.Tests.ps1, tests/scripts/Set-ExternalCollaboratorRole.Tests.ps1, tests/scripts/Set-AccessMarkerFieldSecurity.Tests.ps1, tests/scripts/Set-ThreadFlagFieldSecurity.Tests.ps1, tests/scripts/Set-PrivateContextSchema.Tests.ps1, tests/scripts/Set-DocumentFilingMarkerSchema.Tests.ps1, tests/scripts/Migrate-DirectMessagesToOwnerTeam.Tests.ps1, tests/scripts/Test-NativeCreateSurfaces.Tests.ps1, tests/scripts/Set-ThemeSwitchRibbon.Tests.ps1, tests/scripts/Publish-SolutionComponents.Tests.ps1, tests/scripts/Set-IpPartySchema.Tests.ps1, tests/scripts/IpOwnerTeamPlacement.Tests.ps1, tests/scripts/Set-IpRenewalSchema.Tests.ps1, tests/scripts/Set-IpWizardRunSchema.Tests.ps1, tests/scripts/Deploy-IpMatterManagementUi.Tests.ps1, tests/scripts/Merge-IpCreateRibbon.Tests.ps1, tests/scripts/Set-IpImportBatchDelete.Tests.ps1, tests/scripts/Set-IpFieldSecurity.Tests.ps1, tests/scripts/Set-InvoiceFamilyFieldSecurity.Tests.ps1, tests/scripts/Deploy-ControlPlane.Tests.ps1, tests/scripts/Set-IpFactsChangedJobType.Tests.ps1, tests/scripts/Set-IpFilingTypeCreatingActions.Tests.ps1 -Output Detailed -PassThru
+          $r = Invoke-Pester -Path tests/scripts/Set-CustomerOwnerTeams.Tests.ps1, tests/scripts/Set-ExternalCollaboratorRole.Tests.ps1, tests/scripts/Set-AccessMarkerFieldSecurity.Tests.ps1, tests/scripts/Set-ThreadFlagFieldSecurity.Tests.ps1, tests/scripts/Set-PrivateContextSchema.Tests.ps1, tests/scripts/Set-DocumentFilingMarkerSchema.Tests.ps1, tests/scripts/Migrate-DirectMessagesToOwnerTeam.Tests.ps1, tests/scripts/Test-NativeCreateSurfaces.Tests.ps1, tests/scripts/Set-ThemeSwitchRibbon.Tests.ps1, tests/scripts/Publish-SolutionComponents.Tests.ps1, tests/scripts/Set-IpPartySchema.Tests.ps1, tests/scripts/IpOwnerTeamPlacement.Tests.ps1, tests/scripts/Set-IpRenewalSchema.Tests.ps1, tests/scripts/Set-IpWizardRunSchema.Tests.ps1, tests/scripts/Deploy-IpMatterManagementUi.Tests.ps1, tests/scripts/Merge-IpCreateRibbon.Tests.ps1, tests/scripts/Set-IpImportBatchDelete.Tests.ps1, tests/scripts/Set-IpFieldSecurity.Tests.ps1, tests/scripts/Set-InvoiceFamilyFieldSecurity.Tests.ps1, tests/scripts/Deploy-ControlPlane.Tests.ps1, tests/scripts/Set-IpFactsChangedJobType.Tests.ps1, tests/scripts/Set-IpFilingTypeCreatingActions.Tests.ps1, tests/scripts/IpSchemaChecks.Tests.ps1 -Output Detailed -PassThru
           if ($r.FailedCount -gt 0 -or $r.TotalCount -eq 0) { exit 1 }
 
   # --------------------------------------------------------------------------
@@ -826,7 +826,7 @@ jobs:
         shell: pwsh
         run: |
           Import-Module Pester -RequiredVersion 5.7.1
-          $r = Invoke-Pester -Path tests/scripts/Set-EbillingFinancialsSection.Tests.ps1, tests/scripts/Deploy-EbillingFormsViews.Tests.ps1 -Output Detailed -PassThru
+          $r = Invoke-Pester -Path tests/scripts/Set-EbillingFinancialsSection.Tests.ps1, tests/scripts/Deploy-EbillingFormsViews.Tests.ps1, tests/scripts/Deploy-EbillingProcedurePersonColumns.Tests.ps1 -Output Detailed -PassThru
           if ($r.FailedCount -gt 0 -or $r.FailedContainersCount -gt 0 -or $r.TotalCount -eq 0) { exit 1 }
 
   # --------------------------------------------------------------------------

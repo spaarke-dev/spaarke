@@ -354,7 +354,7 @@ Describe 'required levels (ontology F4-2)' {
     }
     It 'the module accepts Integer and exports Set-IntegerRequiredLevel' {
         $mod = Get-Content -LiteralPath (Join-Path $repoRoot 'scripts/ebilling/EbillingSchema.psm1') -Raw
-        ($mod -match "ValidateSet\('String', 'Lookup', 'Picklist', 'Integer'\)") | Should Be $true
+        ($mod -match "ValidateSet\('String'[^)]*'Integer'[^)]*\)\]\[string\]\`$Kind") | Should Be $true
         ($mod -match "function Set-IntegerRequiredLevel") | Should Be $true
         ($mod -match "'Set-IntegerRequiredLevel'") | Should Be $true
     }

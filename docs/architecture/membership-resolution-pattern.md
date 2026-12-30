@@ -81,7 +81,7 @@ Both use existing `SystemAdmin` policy (`AuthorizationModule.cs:241`) per Q6 own
 2. **Fetch metadata** on cache miss via `MetadataService.RetrieveEntityRequest` (`EntityFilters.Attributes`).
 3. **Classify** each Lookup attribute:
    - `Targets[]` intersects `IncludedIdentityTables` → **kept** as descriptor
-   - matches `GlobalFieldExclusions` → **ExcludedField** (reason `global-exclusion`), unless per-entity `IncludedFields` force-includes (reason `override`) — except the four MUST audit exclusions, which always apply (#2152)
+   - matches `GlobalFieldExclusions` → **ExcludedField** (reason `global-exclusion`), unless per-entity `IncludedFields` force-includes (reason `override`) — except the seven MUST exclusions, which always apply (#2152)
    - matches per-entity `ExcludedFields` → **ExcludedField** (reason `per-entity-exclusion`)
    - target not in identity list → **IgnoredField** (reason `target-table-not-in-identity-list`, carries `Target` name)
 4. **Derive role name** via CamelCase strategy (strip `sprk_` prefix → strip trailing digits → camelCase), OR use `FieldRoleOverrides` verbatim when configured (e.g., both `sprk_assignedlawfirm1` and `sprk_assignedlawfirm2` → role `assignedLawFirm`).
@@ -91,9 +91,9 @@ Both use existing `SystemAdmin` policy (`AuthorizationModule.cs:241`) per Q6 own
 
 `systemuser`, `contact`, `team`, `businessunit`, `account`, `sprk_organization`
 
-### Four global field exclusions
+### Seven mandatory field exclusions
 
-`createdby`, `modifiedby`, `createdonbehalfby`, `modifiedonbehalfby` — these are touch-history, not association.
+`createdby`, `modifiedby`, `createdonbehalfby`, `modifiedonbehalfby`, `sprk_publishedby`, `sprk_dateschangedby`, `sprk_retiredby` — these are touch-history, not association.
 They always apply (ADR-034 MUST, #2152): `MembershipOptionsDefaults` unions them into any operator
 `GlobalFieldExclusions` list and strips them from per-entity `IncludedFields` (with a Warning), and the same
 exclusion rule filters the related-records back-reference lookup (`DiscoverLookupsTargetingAsync`, `includeRelated`).
@@ -514,7 +514,7 @@ This table reflects what is **shipped in the BFF binary today** vs what requires
   "Membership": {
     "MetadataCacheTtlMinutes": 60,
     "IncludedIdentityTables": ["systemuser", "contact", "team", "businessunit", "account", "sprk_organization"],
-    "GlobalFieldExclusions": ["createdby", "modifiedby", "createdonbehalfby", "modifiedonbehalfby"],
+    "GlobalFieldExclusions": ["createdby", "modifiedby", "createdonbehalfby", "modifiedonbehalfby", "sprk_publishedby", "sprk_dateschangedby", "sprk_retiredby"],
     "OrganizationLookup": {
       "UserLookupField": "sprk_owneruser"
     },
