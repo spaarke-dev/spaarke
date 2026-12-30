@@ -1,0 +1,592 @@
+using System.Collections.Concurrent;
+using System.Text.Json;
+using FluentAssertions;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using Moq;
+using Sprk.Bff.Api.Infrastructure.Cache;
+using Sprk.Bff.Api.Models.Ai;
+using Sprk.Bff.Api.Models.Ai.Chat;
+using Sprk.Bff.Api.Services.Ai;
+using Sprk.Bff.Api.Services.Ai.Chat;
+using Sprk.Bff.Api.Services.Ai.Handlers;
+using Sprk.Bff.Api.Services.Ai.Memory;
+using Sprk.Bff.Api.Services.Ai.Sessions;
+using Sprk.Bff.Api.Tests.Mocks;
+using Xunit;
+using static Sprk.Bff.Api.Services.Ai.Handlers.RecallSessionFileHandler;
+
+namespace Sprk.Bff.Api.Tests.Services.Ai.Handlers;
+
+/// <summary>
+/// <c>recall_session_file</c> over every file of the session (<c>allFiles</c>), its arguments, and scope full_text without a query.
+/// The rebuild states that need a working index write are in <c>SessionFileLazyReindexSeamTests</c>.
+/// </summary>
+public sealed class RecallSessionFileHandlerAllFilesTests
+{
+    private const string Tenant = "tenant-all-files";
+    private const string NoneSentence = "None of the files has a matching passage.";
+    private const string Code = "ZX-4471-Q";
+
+    private readonly Guid _session = Guid.NewGuid();
+    private readonly FakeIndex _index = new();
+    private readonly List<ChatSessionFile> _files = [];
+    private readonly Mock<IRecentlyDiscussedTracker> _tracker = new();
+    private readonly CapturingLogger _log = new();
+    private SessionFileRehydrationService? _rehydration = RehydrationWithoutDurableCopies();
+    private int _sessionReads;
+
+    // ── One answer per file ─────────────────────────────────────────────────
+
+    [Theory]
+    [InlineData(PurposeAnswerQuestion)]
+    [InlineData(PurposeQuote)]
+    public async Task TwentyFiles_OneHasTheCode_ThatOneIsFoundAndTheOthersHaveNoMatch(string purpose)
+    {
+        AddFiles(20);
+        _index.Put("id-13", 1, $"The reference is {Code.ToLowerInvariant()}.");
+        _files[13] = _files[13] with { SearchDocumentIdsCsv = "id-13_s_0,id-13_s_1" };
+
+        var payload = Payload(await RecallAsync(AllFiles(purpose, Code)));
+
+        payload.Files!.Select(f => f.FileId).Should().Equal(_files.Select(f => f.FileId));
+        payload.Files!.Where(f => f.State == FileStateFound).Should().ContainSingle().Which
+            .Should().Be(new RecallFileState("id-13", "file-13.pdf", FileStateFound, null, true));
+        payload.Files!.Count(f => f.State == FileStateNoMatch).Should().Be(19);
+        payload.AllFilesRead.Should().BeTrue();
+        payload.ScopeTruncated.Should().BeFalse();
+        payload.TruncationReason.Should().BeNull();
+        payload.Citations.Should().ContainSingle().Which.Section.Should().Be("file-13.pdf");
+        payload.Content.Should().StartWith("Searched 20 of 20 files. Files with a matching passage: 1.")
+            .And.Contain("=== File: file-13.pdf ===").And.NotContain(NoneSentence);
+        _sessionReads.Should().Be(1);
+        _index.PeakParallel.Should().BeLessThanOrEqualTo(AllFilesMaxParallel);
+        _tracker.Verify(t => t.MarkAsync(Tenant, It.IsAny<string>(), "id-13", It.IsAny<CancellationToken>()), Times.Once);
+        _tracker.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task EverySearch_NamesTheTenantTheSessionAndExactlyOneFile()
+    {
+        AddFiles(5);
+
+        await RecallAsync(AllFiles(PurposeAnswerQuestion, "text of"));
+
+        _index.Calls.Should().HaveCount(5).And.OnlyContain(c =>
+            c.Options.TenantId == Tenant && c.Options.SessionId == _session.ToString("N") && c.Options.SessionFileIds!.Count == 1);
+        _index.Calls.Select(c => c.Options.SessionFileIds![0]).Should().BeEquivalentTo(_files.Select(f => f.FileId));
+    }
+
+    [Fact]
+    public async Task FileWithoutChunkIds_GetsItsOwnPassagesOnly()
+    {
+        AddFiles(3);
+        _files[1] = _files[1] with { SearchDocumentIdsCsv = string.Empty };
+        _index.IgnoreFileFilter = true;
+
+        var payload = Payload(await RecallAsync(AllFiles(PurposeVerify, "text of")));
+
+        payload.Files!.Should().OnlyContain(f => f.State == FileStateFound);
+        payload.Citations.Select(c => (c.Section, c.Text)).Should().Equal(
+            ("file-0.pdf", "The text of file 0."), ("file-1.pdf", "The text of file 1."), ("file-2.pdf", "The text of file 2."));
+    }
+
+    [Fact]
+    public async Task FoundWithoutTheTextOfTheQuery_IsNotAnExactMatch()
+    {
+        AddFiles(1);
+        _index.Closest = true;
+
+        var payload = Payload(await RecallAsync(AllFiles(PurposeAnswerQuestion, "what is it about")));
+
+        payload.Files!.Should().Equal(new RecallFileState("id-0", "file-0.pdf", FileStateFound, null, false));
+    }
+
+    [Fact]
+    public async Task ExtractDates_ListsTheDatesUnderTheirFile()
+    {
+        AddFiles(1);
+        _index.Put("id-0", 0, "The text of a letter dated 2026-06-22.");
+
+        var payload = Payload(await RecallAsync(AllFiles(PurposeExtractDates, "text of")));
+
+        payload.Content.Should().EndWith("Extracted dates (1): 2026-06-22");
+    }
+
+    // ── "None" only when every file was read ────────────────────────────────
+
+    [Fact]
+    public async Task NoFileMatches_SaysNone_AndIsNotAnError()
+    {
+        AddFiles(20);
+
+        var result = await RecallAsync(AllFiles(PurposeQuote, Code));
+
+        result.Success.Should().BeTrue();
+        var payload = Payload(result);
+        payload.Content.Should().Be($"Searched 20 of 20 files. {NoneSentence}");
+        payload.AllFilesRead.Should().BeTrue();
+        payload.Citations.Should().BeEmpty();
+        _tracker.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task OneUnreadableFileAmongTwenty_IsNamed_AndNoneIsNotSaid()
+    {
+        AddFiles(20);
+        _index.FailingSearches.Add("id-7");
+
+        var payload = Payload(await RecallAsync(AllFiles(PurposeQuote, Code)));
+
+        payload.Content.Should().NotContain("None").And.Contain("Searched 19 of 20 files.")
+            .And.Contain("nothing can be said about what they hold: file-7.pdf (");
+        payload.AllFilesRead.Should().BeFalse();
+        payload.ScopeTruncated.Should().BeTrue();
+        payload.TruncationReason.Should().Be(TruncationReasonFilesNotRead);
+    }
+
+    [Theory]
+    [InlineData("search fails", OutcomeSearchUnavailable)]
+    [InlineData("search times out", OutcomeSearchUnavailable)]
+    [InlineData("no durable copy", NotReadRebuildFailed)]
+    [InlineData("rebuild throws", NotReadRebuildFailed)]
+    [InlineData("nothing can be rebuilt here", NotReadRebuildFailed)]
+    [InlineData("probe fails", NotReadProbeFailed)]
+    [InlineData("no chunk ids and no results", NotReadNotIndexed)]
+    [InlineData("as many passages as asked for", NotReadMorePassages)]
+    public async Task FileThatWasNotRead_SaysWhy(string situation, string reason)
+    {
+        AddFiles(2);
+        switch (situation)
+        {
+            case "search fails":
+                _index.FailingSearches.Add("id-1");
+                break;
+            case "search times out":
+                _index.TimingOut.Add("id-1");
+                break;
+            case "no durable copy":
+                _index.Remove("id-1");
+                break;
+            case "rebuild throws":
+                // RehydrateAsync refuses a blank file id with an exception.
+                _files[1] = _files[1] with { FileId = " " };
+                break;
+            case "nothing can be rebuilt here":
+                _index.Remove("id-1");
+                _rehydration = null;
+                break;
+            case "probe fails":
+                _index.FailingProbes.Add("id-1");
+                break;
+            case "no chunk ids and no results":
+                _index.Remove("id-1");
+                _files[1] = _files[1] with { SearchDocumentIdsCsv = string.Empty };
+                break;
+            case "as many passages as asked for":
+                AddPassages(1, AllFilesQuoteTopK + 1);
+                break;
+        }
+
+        // The index returns nothing for a query that no passage contains; a quote gets the closest passages.
+        var purpose = reason == NotReadMorePassages ? PurposeQuote : PurposeAnswerQuestion;
+        var payload = Payload(await RecallAsync(AllFiles(purpose, Code)));
+
+        payload.Files!.Select(f => (f.State, f.Reason, f.ExactMatch)).Should().Equal(
+            (FileStateNoMatch, null, false), (FileStateNotRead, reason, false));
+        payload.AllFilesRead.Should().BeFalse();
+        payload.Content.Should().NotContain("None").And.Contain("file-1.pdf (");
+    }
+
+    /// <summary>The same states in a one-file recall are an empty result.</summary>
+    [Theory]
+    [InlineData("no durable copy")]
+    [InlineData("probe fails")]
+    [InlineData("no chunk ids")]
+    public async Task OneFileRecall_AnswersTheseStatesAsAnEmptyResult(string situation)
+    {
+        AddFiles(1);
+        if (situation == "probe fails")
+        {
+            _index.FailingProbes.Add("id-0");
+        }
+        else
+        {
+            _index.Remove("id-0");
+        }
+        if (situation == "no chunk ids")
+        {
+            _files[0] = _files[0] with { SearchDocumentIdsCsv = string.Empty };
+        }
+
+        var result = await RecallAsync(new { fileId = "id-0", purpose = PurposeAnswerQuestion, query = Code });
+
+        result.ErrorCode.Should().Be(ErrorNoCitationsAvailable);
+    }
+
+    // ── Limits ──────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task MoreFilesThanTheLimit_TheRestIsNotSearchedAndNamed()
+    {
+        AddFiles(AllFilesMaxFiles + 1);
+
+        var payload = Payload(await RecallAsync(AllFiles(PurposeQuote, Code)));
+
+        payload.Files!.Should().HaveCount(AllFilesMaxFiles + 1);
+        payload.Files![^1].Should().Be(new RecallFileState("id-20", "file-20.pdf", FileStateNotRead, NotReadFileLimit, false));
+        payload.Content.Should().NotContain("None").And.Contain("file-20.pdf (");
+        _index.Calls.Should().NotContain(c => c.Options.SessionFileIds!.Contains("id-20"));
+    }
+
+    [Fact]
+    public async Task PassagesThatDoNotFit_FilesWithTheExactTextComeFirst_AndTheOthersAreNamed()
+    {
+        AddFiles(3);
+        _index.Closest = true;
+        _index.Put("id-0", 0, new string('a', 20_000));
+        _index.Put("id-1", 0, new string('b', 20_000));
+        _index.Put("id-2", 0, Code + new string('c', 20_000));
+
+        var payload = Payload(await RecallAsync(AllFiles(PurposeAnswerQuestion, Code)));
+
+        payload.Files!.Select(f => (f.State, f.Reason, f.ExactMatch)).Should().Equal(
+            (FileStateNotRead, ReasonAnswerSizeLimit, false),
+            (FileStateNotRead, ReasonAnswerSizeLimit, false),
+            (FileStateFound, null, true));
+        payload.Citations.Should().ContainSingle().Which.Section.Should().Be("file-2.pdf");
+        payload.Content.Should().Contain("file-0.pdf (").And.Contain("file-1.pdf (");
+        payload.TruncationReason.Should().Be(TruncationReasonFilesNotRead);
+        _tracker.Verify(t => t.MarkAsync(Tenant, It.IsAny<string>(), "id-2", It.IsAny<CancellationToken>()), Times.Once);
+        _tracker.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task LongFile_DoesNotPushAnotherFileOut_AndSaysThatPassagesWereLeftOut()
+    {
+        AddFiles(2);
+        for (var i = 0; i < 5; i++)
+        {
+            _index.Put("id-0", i, Code + new string('a', 9_000));
+        }
+        _files[0] = _files[0] with { SearchDocumentIdsCsv = string.Join(",", Enumerable.Range(0, 5).Select(i => $"id-0_s_{i}")) };
+        _index.Put("id-1", 0, Code + new string('b', 9_000));
+
+        var payload = Payload(await RecallAsync(AllFiles(PurposeQuote, Code)));
+
+        payload.Files!.Select(f => (f.State, f.Reason)).Should().Equal(
+            (FileStateFound, ReasonAnswerSizeLimit), (FileStateFound, null));
+        payload.Citations.Sum(c => c.Text.Length).Should().BeLessThanOrEqualTo(AllFilesMaxChars);
+        payload.Content.Should().Contain("more matching passages than fit in this answer: file-0.pdf.");
+        payload.AllFilesRead.Should().BeTrue();
+        payload.ScopeTruncated.Should().BeTrue();
+        payload.TruncationReason.Should().Be(ReasonAnswerSizeLimit);
+    }
+
+    // ── Arguments ───────────────────────────────────────────────────────────
+
+    [Theory]
+    [InlineData("""{"allFiles":true,"fileId":"id-0","purpose":"quote","query":"x"}""", "not both")]
+    [InlineData("""{"purpose":"quote","query":"x"}""", "'fileId'")]
+    [InlineData("""{"allFiles":false,"purpose":"quote","query":"x"}""", "'fileId'")]
+    [InlineData("""{"allFiles":"yes","fileId":"id-0","purpose":"quote","query":"x"}""", "true or false")]
+    [InlineData("""{"allFiles":true,"purpose":"quote"}""", "'query'")]
+    [InlineData("""{"allFiles":true,"purpose":"quote","query":" "}""", "'query'")]
+    [InlineData("""{"allFiles":true,"purpose":"quote","query":"x","scope":"full_text"}""", "relevant_sections, tables, citations")]
+    [InlineData("""{"allFiles":true,"purpose":"quote","query":"x","scope":"summary"}""", "relevant_sections, tables, citations")]
+    [InlineData("""{"fileId":"id-0","purpose":"quote"}""", "'query'")]
+    [InlineData("""{"fileId":"id-0","purpose":"quote","scope":"summary"}""", "'query'")]
+    public async Task WrongArguments_AreRefusedTheSameWayByBothChecks(string json, string message)
+    {
+        AddFiles(1);
+
+        var validation = CreateHandler().ValidateChat(Context(json), Tool);
+        var result = await CreateHandler().ExecuteChatAsync(Context(json), Tool, CancellationToken.None);
+
+        validation.IsValid.Should().BeFalse();
+        validation.Errors.Should().ContainSingle().Which.Should().Contain(message);
+        result.ErrorCode.Should().Be(ToolErrorCodes.ValidationFailed);
+        result.ErrorMessage.Should().Contain(message);
+        _index.Calls.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("""{"allFiles":true,"purpose":"quote","query":"x"}""")]
+    [InlineData("""{"allFiles":true,"fileId":"","purpose":"quote","query":"x","scope":"tables"}""")]
+    [InlineData("""{"allFiles":null,"fileId":"id-0","purpose":"quote","query":"x"}""")]
+    [InlineData("""{"fileId":"id-0","purpose":"quote","scope":"full_text"}""")]
+    public void RightArguments_PassTheCheck(string json) =>
+        CreateHandler().ValidateChat(Context(json), Tool).IsValid.Should().BeTrue();
+
+    [Fact]
+    public async Task UnknownNameWithoutAllFiles_GetsTheFixedAnswer_AndSearchesNothing()
+    {
+        AddFiles(3);
+
+        var result = await RecallAsync(new { fileId = "Elsewhere.pdf", purpose = PurposeQuote, query = "text of" });
+
+        result.Summary.Should().Be("The file was not found in this conversation.");
+        result.Data!.Value.GetRawText().Should().Be(
+            """{"content":"","citations":[],"scope_truncated":true,"truncation_reason":"not_found"}""");
+        _sessionReads.Should().Be(1);
+        _index.Calls.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task AllFilesInASessionWithoutFiles_GetsTheNotFoundAnswer()
+    {
+        var result = await RecallAsync(AllFiles(PurposeQuote, Code));
+
+        result.Data!.Value.GetRawText().Should().Be(
+            """{"content":"","citations":[],"scope_truncated":true,"truncation_reason":"not_found"}""");
+    }
+
+    [Fact]
+    public async Task FileIdPurposeAndQueryAlone_ReturnTheOneFileAnswerWithoutTheNewFields()
+    {
+        AddFiles(2);
+
+        var result = await RecallAsync(new { fileId = "id-1", purpose = PurposeQuote, query = "text of" });
+
+        result.Data!.Value.GetRawText().Should().Be(
+            """{"content":"The text of file 1.","citations":[{"page":1,"paragraph":null,"section":null,"text":"The text of file 1."}],"scope_truncated":false,"truncation_reason":null}""");
+        _index.Calls.Should().ContainSingle().Which.Options.TopK.Should().Be(DefaultSectionsTopK);
+    }
+
+    [Fact]
+    public async Task Cancelled_EndsTheRecallAsCancelled()
+    {
+        AddFiles(3);
+        using var cancelled = new CancellationTokenSource();
+        _index.OnCall = cancelled.Cancel;
+
+        var result = await CreateHandler().ExecuteChatAsync(
+            Context(JsonSerializer.Serialize(AllFiles(PurposeQuote, Code))), Tool, cancelled.Token);
+
+        result.ErrorCode.Should().Be(ToolErrorCodes.Cancelled);
+    }
+
+    // ── full_text ───────────────────────────────────────────────────────────
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("words of no passage")]
+    public async Task FullText_ReturnsEveryPassage_WithOrWithoutAQuery(string? query)
+    {
+        AddFiles(1);
+        AddPassages(0, 3);
+
+        var payload = Payload(await RecallAsync(new { fileId = "id-0", purpose = PurposeAnswerQuestion, scope = ScopeFullText, query }));
+
+        _index.Calls.Should().ContainSingle().Which.Query.Should().Be("*");
+        payload.Citations.Select(c => c.Page).Should().Equal(1, 2, 3);
+        payload.ScopeTruncated.Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData(20, true, false)]
+    [InlineData(21, true, true)]
+    [InlineData(19, false, false)]
+    [InlineData(20, false, true)] // Without chunk ids, as many as asked for can be more.
+    public async Task FullText_WithMorePassagesThanReturned_IsTruncated(int passages, bool chunkIds, bool truncated)
+    {
+        AddFiles(1);
+        AddPassages(0, passages);
+        if (!chunkIds)
+        {
+            _files[0] = _files[0] with { SearchDocumentIdsCsv = string.Empty };
+        }
+
+        var payload = Payload(await RecallAsync(new { fileId = "id-0", purpose = PurposeSummarize, scope = ScopeFullText }));
+
+        payload.ScopeTruncated.Should().Be(truncated);
+        payload.TruncationReason.Should().Be(truncated ? TruncationReasonExceeded8K : null);
+        payload.Content.Should().NotBeEmpty();
+    }
+
+    // ── Logs ────────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task Logs_HoldNoFileNameAndNoQuery()
+    {
+        AddFiles(6);
+        _index.FailingSearches.Add("id-0");
+        _index.TimingOut.Add("id-1");
+        _index.Remove("id-2");
+        _index.FailingProbes.Add("id-3");
+        _index.Put("id-4", 0, Code);
+
+        await RecallAsync(AllFiles(PurposeAnswerQuestion, Code));
+        await RecallAsync(new { fileId = "file-4.pdf", purpose = PurposeQuote, query = Code });
+        await RecallAsync(new { fileId = "Elsewhere.pdf", purpose = PurposeQuote, query = Code });
+
+        _log.Lines.Should().HaveCountGreaterThan(5);
+        _log.Lines.Should().NotContain(l =>
+            l.Contains(".pdf", StringComparison.OrdinalIgnoreCase) || l.Contains(Code, StringComparison.OrdinalIgnoreCase));
+    }
+
+    // ── Harness ─────────────────────────────────────────────────────────────
+
+    private static readonly AnalysisTool Tool = new() { Id = Guid.NewGuid(), Name = "recall_session_file", Type = ToolType.Custom };
+
+    private static object AllFiles(string purpose, string query) => new { allFiles = true, purpose, query };
+
+    private static RecallSessionFilePayload Payload(ToolResult result)
+    {
+        result.Success.Should().BeTrue(result.ErrorMessage);
+        return result.GetData<RecallSessionFilePayload>()!;
+    }
+
+    /// <summary>Files id-0, id-1, ... with one passage each, all listed in the manifest.</summary>
+    private void AddFiles(int count)
+    {
+        for (var i = 0; i < count; i++)
+        {
+            _files.Add(new ChatSessionFile($"id-{i}", $"file-{i}.pdf", "application/pdf", 1, $"id-{i}_s_0", DateTimeOffset.UtcNow));
+            _index.Put($"id-{i}", 0, $"The text of file {i}.");
+        }
+    }
+
+    private void AddPassages(int file, int count)
+    {
+        for (var i = 0; i < count; i++)
+        {
+            _index.Put($"id-{file}", i, $"Passage {i}.");
+        }
+        _files[file] = _files[file] with { SearchDocumentIdsCsv = string.Join(",", Enumerable.Range(0, count).Select(i => $"id-{file}_s_{i}")) };
+    }
+
+    private Task<ToolResult> RecallAsync(object arguments) =>
+        CreateHandler().ExecuteChatAsync(Context(JsonSerializer.Serialize(arguments)), Tool, CancellationToken.None);
+
+    private ChatInvocationContext Context(string json) => new()
+    {
+        ChatSessionId = _session,
+        TenantId = Tenant,
+        DecisionId = Guid.NewGuid(),
+        ToolArgumentsJson = json
+    };
+
+    private RecallSessionFileHandler CreateHandler()
+    {
+        var sessions = new Mock<ChatSessionManager>(
+            Mock.Of<ITenantCache>(), Mock.Of<IChatDataverseRepository>(), NullLogger<ChatSessionManager>.Instance, null!, null!)
+        { CallBase = false };
+        sessions
+            .Setup(m => m.GetSessionAsync(Tenant, _session.ToString("N"), It.IsAny<CancellationToken>()))
+            .Callback(() => _sessionReads++)
+            .ReturnsAsync(new ChatSession(
+                _session.ToString("N"), Tenant, null, null, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, [], UploadedFiles: _files)
+            { OwnerOid = TestSessionOwner.Oid });
+
+        return new RecallSessionFileHandler(
+            _index.Service, sessions.Object, TimeProvider.System, _log, null, _tracker.Object, _rehydration);
+    }
+
+    private static SessionFileRehydrationService RehydrationWithoutDurableCopies() => new(
+        new SessionFileBlobStore(new InMemorySessionFileBlobGateway(), NullLogger<SessionFileBlobStore>.Instance),
+        Mock.Of<ITextExtractor>(),
+        indexingPipeline: null,
+        NullLogger<SessionFileRehydrationService>.Instance);
+
+    /// <summary>
+    /// The session-files index. It applies the file filter and the passage limit, and answers like the service does: "*" and the
+    /// existence probe give every passage, a scored search the passages with the query, a search without a minimum score the closest.
+    /// </summary>
+    private sealed class FakeIndex
+    {
+        private readonly SortedDictionary<(string FileId, int Chunk), string> _passages = [];
+        private int _running;
+
+        public FakeIndex()
+        {
+            var service = new Mock<IRagService>();
+            service.Setup(r => r.SearchAsync(It.IsAny<string>(), It.IsAny<RagSearchOptions>(), It.IsAny<CancellationToken>()))
+                .Returns<string, RagSearchOptions, CancellationToken>(SearchAsync);
+            Service = service.Object;
+        }
+
+        public IRagService Service { get; }
+
+        public ConcurrentQueue<(string Query, RagSearchOptions Options)> Calls { get; } = new();
+
+        public HashSet<string> FailingSearches { get; } = [];
+
+        public HashSet<string> TimingOut { get; } = [];
+
+        public HashSet<string> FailingProbes { get; } = [];
+
+        /// <summary>A scored search gives the closest passages too, not only those with the query.</summary>
+        public bool Closest { get; set; }
+
+        /// <summary>Returns the passages of every file, whichever file is asked for.</summary>
+        public bool IgnoreFileFilter { get; set; }
+
+        public Action? OnCall { get; set; }
+
+        public int PeakParallel { get; private set; }
+
+        public void Put(string fileId, int chunk, string text) => _passages[(fileId, chunk)] = text;
+
+        public void Remove(string fileId)
+        {
+            foreach (var key in _passages.Keys.Where(k => k.FileId == fileId).ToList())
+            {
+                _passages.Remove(key);
+            }
+        }
+
+        private async Task<RagSearchResponse> SearchAsync(string query, RagSearchOptions options, CancellationToken cancellationToken)
+        {
+            Calls.Enqueue((query, options));
+            OnCall?.Invoke();
+            var running = Interlocked.Increment(ref _running);
+            lock (_passages)
+            {
+                PeakParallel = Math.Max(PeakParallel, running);
+            }
+            await Task.Delay(5, cancellationToken);
+            Interlocked.Decrement(ref _running);
+
+            var isProbe = !options.UseKeywordSearch;
+            var fileId = options.SessionFileIds!.Single();
+            if ((isProbe ? FailingProbes : FailingSearches).Contains(fileId))
+            {
+                throw new InvalidOperationException("The index did not answer.");
+            }
+            if (TimingOut.Contains(fileId))
+            {
+                throw new TaskCanceledException("The index took too long.");
+            }
+
+            var everyPassage = isProbe || Closest || query == "*" || options.MinScore == 0f;
+            return new RagSearchResponse
+            {
+                Results = _passages
+                    .Where(p => IgnoreFileFilter || p.Key.FileId == fileId)
+                    .Where(p => everyPassage || p.Value.Contains(query, StringComparison.OrdinalIgnoreCase))
+                    .Take(options.TopK)
+                    .Select(p => new RagSearchResult
+                    {
+                        Id = $"{p.Key.FileId}_s_{p.Key.Chunk}",
+                        DocumentId = p.Key.FileId,
+                        Content = p.Value,
+                        ChunkIndex = p.Key.Chunk
+                    })
+                    .ToList()
+            };
+        }
+    }
+
+    private sealed class CapturingLogger : ILogger<RecallSessionFileHandler>
+    {
+        public ConcurrentQueue<string> Lines { get; } = new();
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+            => Lines.Enqueue($"{formatter(state, exception)} {exception}");
+    }
+}

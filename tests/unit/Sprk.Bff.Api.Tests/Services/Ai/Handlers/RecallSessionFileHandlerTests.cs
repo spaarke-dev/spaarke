@@ -457,10 +457,10 @@ public sealed class RecallSessionFileHandlerTests
     [InlineData(" lease.PDF ", RecallSessionFileHandler.ScopeRelevantSections)]
     public async Task ExecuteChatAsync_FileGivenByIdOrByItsOwnName_SearchesThatFileOnly(string argument, string scope)
     {
-        var result = await RecallAsync(argument, ["Lease.pdf", "Other.pdf"], RecallSessionFileHandler.PurposeAnswerQuestion, "rent", ["The rent is 5."], scope);
+        var result = await RecallAsync(argument, ["Lease.pdf", "Other.pdf"], RecallSessionFileHandler.PurposeAnswerQuestion, "rent", ["The rent is 5.", "Notice is 30 days."], scope);
 
         result.Success.Should().BeTrue();
-        result.GetData<RecallSessionFileHandler.RecallSessionFilePayload>()!.Citations.Should().ContainSingle();
+        result.GetData<RecallSessionFileHandler.RecallSessionFilePayload>()!.Citations.Should().HaveCount(2);
         _searched!.SessionFileIds.Should().Equal("id-0");
         _recentlyDiscussedTracker.Verify(
             t => t.MarkAsync(DefaultTenantId, It.IsAny<string>(), "id-0", It.IsAny<CancellationToken>()), Times.Once);
