@@ -41,3 +41,14 @@ Nothing decides about an e-mail from a row: "send again" and "remove" read the q
 ## Order on an environment
 
 After the owner's yes, run by the release coordinator: `scripts/Set-SystemAlertSchema.ps1` (the format of the link), then `scripts/Deploy-SystemAlertUi.ps1` (the views and the form), then the build. Afterwards the solution source gets the export, as for tasks 001 and 003. Without the view the link opens the default view of the table. The view, the form and the link are checked on dev after that; nothing of it was run on an environment in this task.
+
+## Known limits
+
+- The row a sweep closes is read again just before the write. If the e-mail is held again in that moment, the next sweep opens the row again, without its note.
+- 100 rows whose writes always fail would use all places of a run. Rows that are right use none.
+- The schema script has no Pester tests. Its dry run on dev on 2026-12-29 planned one change, the format of the link.
+- Until the solution source gets the export, a package install has no view "Held e-mails" and shows these rows in the default view.
+
+## Review
+
+One independent review on 2026-12-29: no severe finding. Six small ones are fixed: First Seen follows the queue, a changed key is written back, the count stops at 100 e-mails, neutral wording, a test of every fixed text, and a check of the link format in the screen script.
