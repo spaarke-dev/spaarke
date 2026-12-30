@@ -21,6 +21,37 @@ public sealed record IntakeSubmitCaller(string ObjectId, string TenantId);
 public sealed record IntakeSubmitFile(string FileName, byte[] Content, string? ContentType);
 
 /// <summary>
+/// Where the one file of a submission comes from. Exactly one of the two cases, and a submission cannot be made without saying which.
+/// </summary>
+/// <remarks>§11: <i>Existing</i> - <see cref="IntakeMailFile.SourceDocumentId"/>, optional and for an email's file only. <i>Extension</i> - an
+/// optional value can be left out; here the caller has to say it. <i>Cost of doing nothing</i> - nothing makes a
+/// door bring the question of a stored document.</remarks>
+public abstract record IntakeFileOrigin
+{
+    private IntakeFileOrigin() { }
+
+    /// <summary>The person's own upload.</summary>
+    public sealed record OwnUpload : IntakeFileOrigin;
+
+    /// <summary>A copy of a stored document. A copy takes over the Access Permission of its source.</summary>
+    public sealed record StoredDocument : IntakeFileOrigin
+    {
+        /// <param name="documentId">The stored document.</param>
+        /// <param name="askAsync">Whether it may be copied to an ordinary request, as it is filed now. Asked before the request is created and
+        /// again right before the copy, whose level is that second answer's.</param>
+        public StoredDocument(Guid documentId, Func<CancellationToken, Task<IntakeFilingAnswer>> askAsync)
+        {
+            DocumentId = documentId != Guid.Empty ? documentId : throw new ArgumentException("A document is required.", nameof(documentId));
+            AskAsync = askAsync ?? throw new ArgumentNullException(nameof(askAsync));
+        }
+
+        public Guid DocumentId { get; }
+
+        public Func<CancellationToken, Task<IntakeFilingAnswer>> AskAsync { get; }
+    }
+}
+
+/// <summary>
 /// One internal submission: a person turns one file into one request and one run. <see cref="SourceKey"/> names the file at its door (the
 /// Console: the session file id), so a repeat of the same <see cref="IdempotencyKey"/> for another file is told apart.
 /// </summary>
@@ -29,8 +60,13 @@ public sealed record IntakeSubmitFile(string FileName, byte[] Content, string? C
 /// <param name="IdempotencyKey">The client's key for this one click; with the caller it names the request.</param>
 /// <param name="SourceKey">Names the file at its door; with the request it names the document.</param>
 /// <param name="RequestType">The <c>sprk_requesttype</c> option, or null to let the run classify.</param>
+/// <param name="Origin">Where the file comes from.</param>
 public sealed record IntakeSubmission(
-    IntakeRunPass Pass, int Channel, IntakeSubmitCaller Caller, string IdempotencyKey, string SourceKey, int? RequestType, IntakeSubmitFile File);
+    IntakeRunPass Pass, int Channel, IntakeSubmitCaller Caller, string IdempotencyKey, string SourceKey, int? RequestType, IntakeSubmitFile File,
+    IntakeFileOrigin Origin)
+{
+    public IntakeFileOrigin Origin { get; init; } = Origin ?? throw new ArgumentNullException(nameof(Origin));
+}
 
 /// <summary>One file of an email. <paramref name="Key"/> names it within the email the same way on every run.</summary>
 /// <param name="SourceDocumentId">The document the file is a copy of, whose access level the new document takes over; null for a file of the mailbox.</param>
@@ -111,6 +147,9 @@ public enum IntakeSubmitOutcome
     /// <c>intake.nda.source_not_docx</c>). Decided from the file name before anything is created.
     /// </summary>
     NotReviewable,
+
+    /// <summary>The stored document may not be copied to an ordinary request, as it is filed now. Nothing was copied.</summary>
+    SourceRefused,
 }
 
 /// <summary>The run of an accepted email (task 041): whether it is under way (<see cref="IntakeRequestSubmitService.FindRunAsync"/>), whether no
@@ -164,6 +203,9 @@ public class IntakeRequestSubmitService
     private const int MaxRequestNameLength = 200;
     private const string DocumentSource = "ConsoleUpload";
     private const string MailDocumentSource = "IntakeEmail";
+    private const string StoredDocumentSource = "IntakeStoredDocument";
+    internal const int MaxNameInStoredName = 120;
+    private static readonly TimeSpan OwnUploadCleanupBudget = TimeSpan.FromSeconds(30);
     private const string MailboxEntity = "sprk_communicationaccount";
     private const string CommunicationEntity = "sprk_communication";
 
@@ -241,11 +283,26 @@ public class IntakeRequestSubmitService
             // The request: read first (a repeat, or a retry that resumes), else create it.
             var request = await _store.ReadRequestAsync(requestId, ct).ConfigureAwait(false);
             var created = false;
+            var source = submission.Origin as IntakeFileOrigin.StoredDocument;
             if (request is null)
             {
+                var name = RequestNameOf(submission.File.FileName);
+                IReadOnlyDictionary<string, object>? more = null;
+                if (source is not null)
+                {
+                    var asFiledNow = await source.AskAsync(ct).ConfigureAwait(false);
+                    if (LevelToCopyAt(asFiledNow) is not { } levelNow)
+                    {
+                        return Result(RefusalOf(requestId, source.DocumentId, asFiledNow));
+                    }
+
+                    name = levelNow == InheritedAccessPermission.Standard ? name : NeutralNameOf(submission.RequestType, DateTime.UtcNow, NeutralRequestName);
+                    // In the create: a request that stops before its run shows which door made it.
+                    more = new Dictionary<string, object> { [IntakeRunStore.RequestChannel] = new OptionSetValue(submission.Channel) };
+                }
+
                 var ownerRefusal = await CreateRequestAsync(
-                    requestId, RequestNameOf(submission.File.FileName), submission.RequestType, await ActingAsync().ConfigureAwait(false), more: null, ct)
-                    .ConfigureAwait(false);
+                    requestId, name, submission.RequestType, await ActingAsync().ConfigureAwait(false), more, ct).ConfigureAwait(false);
                 if (ownerRefusal is not null)
                 {
                     return Result(IntakeSubmitOutcome.OwnerUnresolved, ownerRefusal);
@@ -260,26 +317,17 @@ public class IntakeRequestSubmitService
                 created = true;
             }
 
-            if (!await IsSameRequestTypeAsync(request, submission.RequestType, runId, ct).ConfigureAwait(false)
-                || (request.Channel is { } channel && channel != submission.Channel))
+            if (await AnswerRepeatAsync(
+                    submission.Pass, submission.Channel, submission.RequestType, request, documentId, runId, correlationId, ct).ConfigureAwait(false) is { } repeat)
             {
-                _logger.LogInformation("Submit: key of request {RequestId} was used for another request type or door", requestId);
-                return Result(IntakeSubmitOutcome.KeyReused);
+                return Result(repeat, created: created && repeat == IntakeSubmitOutcome.Accepted);
             }
 
-            // A repeat whose run exists: the same file is a repeat (resend only what is missing), another file is a reused key.
-            var existingRun = await _store.ReadRunAsync(runId, ct).ConfigureAwait(false);
-            if (existingRun is not null)
+            // A stored document is not copied to a request that has ended meanwhile.
+            if (source is not null && request.IsEnded)
             {
-                var repeat = await _starter.ResubmitAsync(
-                    submission.Pass, requestId, runId, existingRun, run => IsRunOf(run, documentId), CorrelationFor(correlationId, runId), ct)
-                    .ConfigureAwait(false);
-                return repeat.Outcome switch
-                {
-                    IntakeRunStartOutcome.Accepted => Result(IntakeSubmitOutcome.Accepted, created: created),
-                    IntakeRunStartOutcome.AlreadySubmitted => Result(IntakeSubmitOutcome.KeyReused),
-                    _ => Result(IntakeSubmitOutcome.Unavailable),
-                };
+                _logger.LogInformation("Submit: request {RequestId} has ended; nothing copied", requestId);
+                return Result(IntakeSubmitOutcome.KeyReused);
             }
 
             // The container is decided before any byte is written.
@@ -308,9 +356,39 @@ public class IntakeRequestSubmitService
                 return Result(IntakeSubmitOutcome.KeyReused);
             }
 
+            var level = InheritedAccessPermission.Standard;
+            if (source is not null)
+            {
+                // Right before the copy: the copy starts with the level of this answer.
+                var asFiledNow = await source.AskAsync(ct).ConfigureAwait(false);
+                var levelNow = LevelToCopyAt(asFiledNow);
+                if (levelNow != InheritedAccessPermission.Standard && asFiledNow is not IntakeFilingAnswer.NotTold)
+                {
+                    await EnsureNeutralNameAsync(requestId, request.RequestType, ct).ConfigureAwait(false);
+                }
+
+                if (levelNow is null)
+                {
+                    return Result(RefusalOf(requestId, source.DocumentId, asFiledNow), created: created);
+                }
+
+                level = levelNow.Value;
+
+                // The person's document may have changed since an earlier attempt copied it: that copy is not used, and a new card starts anew.
+                if (await RetrieveOrNullAsync(IntakeRunStore.DocumentEntity, documentId, [IntakeRunStore.DocumentRequest], ct).ConfigureAwait(false) is not null)
+                {
+                    _logger.LogWarning("Submit: request {RequestId}: an earlier attempt stopped after its copy {DocumentId}; not continued", requestId, documentId);
+                    return Result(IntakeSubmitOutcome.KeyReused);
+                }
+            }
+
+            // For a stored document each attempt stores its file under its own name.
+            var storedName = source is null
+                ? $"intake-{requestId:N}_{submission.File.FileName}"
+                : $"intake-{requestId:N}_{Guid.NewGuid():N}_{ShortFileName(submission.File.FileName)}";
             var documentRefusal = await EnsureDocumentAsync(
-                requestId, documentId, decision.ContainerId!, submission.File, $"intake-{requestId:N}_{submission.File.FileName}", submission.Caller.ObjectId,
-                DocumentSource, correlationId, ct).ConfigureAwait(false);
+                requestId, documentId, decision.ContainerId!, submission.File, storedName, submission.Caller.ObjectId,
+                source is null ? DocumentSource : StoredDocumentSource, correlationId, ct, level).ConfigureAwait(false);
             if (documentRefusal is not null)
             {
                 return Result(IntakeSubmitOutcome.OwnerUnresolved, documentRefusal, created);
@@ -348,6 +426,99 @@ public class IntakeRequestSubmitService
             // Ids and the exception type only (ADR-015): the text can carry a row or a file name.
             _logger.LogWarning("Submit: request {RequestId}: the submit faulted ({ExceptionType}); the same key can be retried", requestId, ex.GetType().Name);
             return Result(IntakeSubmitOutcome.Unavailable);
+        }
+    }
+
+    /// <summary>
+    /// The answer to a submission whose request exists already, as <see cref="SubmitAsync"/> gives it, for a door that asks more before it reads
+    /// the file: the same ids when its run exists (sending only what is missing), or that the key was used for something else. Null when there
+    /// is no request, or it has no run yet: the door then asks everything again and submits. Faults are <see cref="IntakeSubmitOutcome.Unavailable"/>.
+    /// </summary>
+    public virtual async Task<IntakeSubmitResult?> RepeatAsync(
+        IntakeRunPass pass, int channel, IntakeSubmitCaller caller, string idempotencyKey, string sourceKey, int? requestType, string? correlationId,
+        CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(pass);
+        ArgumentNullException.ThrowIfNull(caller);
+        var requestId = RequestIdFor(caller, idempotencyKey);
+        var documentId = DocumentIdFor(requestId, sourceKey);
+        var runId = IntakeRunStore.RunIdFor(requestId, pass.PassKey);
+        try
+        {
+            return await _store.ReadRequestAsync(requestId, ct).ConfigureAwait(false) is { } request
+                && await AnswerRepeatAsync(pass, channel, requestType, request, documentId, runId, correlationId, ct).ConfigureAwait(false) is { } outcome
+                ? IntakeSubmitResult.Of(outcome, requestId, documentId, runId)
+                : null;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning("Submit: request {RequestId}: whether it was submitted already could not be read ({ExceptionType})", requestId, ex.GetType().Name);
+            return IntakeSubmitResult.Of(IntakeSubmitOutcome.Unavailable, requestId, documentId, runId);
+        }
+    }
+
+    /// <summary>
+    /// Gives the request of an earlier attempt its neutral name, when there is one: the person's document may no longer be named to everyone
+    /// who can open the request.
+    /// </summary>
+    public virtual async Task MakeNameNeutralAsync(IntakeSubmitCaller caller, string idempotencyKey, int? requestType, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(caller);
+        var requestId = RequestIdFor(caller, idempotencyKey);
+        if (await _store.ReadRequestAsync(requestId, ct).ConfigureAwait(false) is not null)
+        {
+            await EnsureNeutralNameAsync(requestId, requestType, ct).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>The outcome when the request is of another type or door, or its run exists; null when the submission goes on.</summary>
+    private async Task<IntakeSubmitOutcome?> AnswerRepeatAsync(
+        IntakeRunPass pass, int submittedChannel, int? requestType, IntakeRequestSnapshot request, Guid documentId, Guid runId, string? correlationId,
+        CancellationToken ct)
+    {
+        var requestId = request.RequestId;
+        if (!await IsSameRequestTypeAsync(request, requestType, runId, ct).ConfigureAwait(false)
+            || (request.Channel is { } channel && channel != submittedChannel))
+        {
+            _logger.LogInformation("Submit: key of request {RequestId} was used for another request type or door", requestId);
+            return IntakeSubmitOutcome.KeyReused;
+        }
+
+        // A repeat whose run exists: the same file is a repeat (resend only what is missing), another file is a reused key.
+        if (await _store.ReadRunAsync(runId, ct).ConfigureAwait(false) is not { } existingRun)
+        {
+            return null;
+        }
+
+        var repeat = await _starter.ResubmitAsync(
+            pass, requestId, runId, existingRun, run => IsRunOf(run, documentId), CorrelationFor(correlationId, runId), ct).ConfigureAwait(false);
+        return repeat.Outcome switch
+        {
+            IntakeRunStartOutcome.Accepted => IntakeSubmitOutcome.Accepted,
+            IntakeRunStartOutcome.AlreadySubmitted => IntakeSubmitOutcome.KeyReused,
+            _ => IntakeSubmitOutcome.Unavailable,
+        };
+    }
+
+    /// <summary>The level a copy starts with, or null when the answer allows none.</summary>
+    private static int? LevelToCopyAt(IntakeFilingAnswer answer) =>
+        answer is IntakeFilingAnswer.Yes { Level: InheritedAccessPermission.Standard or InheritedAccessPermission.Limited } yes ? yes.Level : null;
+
+    private IntakeSubmitOutcome RefusalOf(Guid requestId, Guid sourceDocumentId, IntakeFilingAnswer answer)
+    {
+        var outcome = answer is IntakeFilingAnswer.NotTold ? IntakeSubmitOutcome.Unavailable : IntakeSubmitOutcome.SourceRefused;
+        _logger.LogInformation("Submit: request {RequestId}: document {DocumentId} is not copied ({Outcome})", requestId, sourceDocumentId, outcome);
+        return outcome;
+    }
+
+    /// <summary>Gives the request its neutral name, unless it has it.</summary>
+    private async Task EnsureNeutralNameAsync(Guid requestId, int? requestType, CancellationToken ct)
+    {
+        var named = await _entities.RetrieveAsync(RequestEntity, requestId, [RequestName, CreatedOn], ct).ConfigureAwait(false);
+        var neutral = NeutralNameOf(requestType, named.GetAttributeValue<DateTime?>(CreatedOn) ?? DateTime.UtcNow, NeutralRequestName);
+        if (named.GetAttributeValue<string>(RequestName) != neutral)
+        {
+            await _entities.UpdateAsync(RequestEntity, requestId, new Dictionary<string, object> { [RequestName] = neutral }, ct).ConfigureAwait(false);
         }
     }
 
@@ -619,12 +790,15 @@ public class IntakeRequestSubmitService
     /// <summary>The name of an email's request until its files are stored, and for good when it has none.</summary>
     internal const string NeutralMailRequestName = "Email request";
 
-    /// <summary>The name of an email's request with a copy that is not Standard: its request type, when that is known, and the day it was made.</summary>
-    internal static string NeutralNameOf(int? requestType, DateTime? createdOn)
+    /// <summary>The name of a stored document's request whose copy is not Standard, when its type is not known.</summary>
+    internal const string NeutralRequestName = "Submitted request";
+
+    /// <summary>The name of a request with a copy that is not Standard: its request type, when that is known, and the day it was made.</summary>
+    internal static string NeutralNameOf(int? requestType, DateTime? createdOn, string withoutType = NeutralMailRequestName)
     {
         var name = requestType is { } type && ExternalDataService.ServiceRequestTypes.TryGetValue(type, out var label)
             ? $"{label} request"
-            : NeutralMailRequestName;
+            : withoutType;
         return createdOn is { } day ? $"{name} {day.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)}" : name;
     }
 
@@ -828,7 +1002,8 @@ public class IntakeRequestSubmitService
                 return owner.RefusalCode ?? RecordOwnerRefusal.NoOwnerSource;
             }
 
-            // A flat path (no folder segment), unique to this request and file: a retry replaces its own copy and nothing else's.
+            // A flat path (no folder segment), unique to this request and file: a retry replaces its own copy and nothing else's. For a stored
+            // document it is unique to the attempt.
             var uploadPath = SpeUploadPath.SanitizeFileName(storedName);
             using (var stream = new MemoryStream(file.Content, writable: false))
             {
@@ -850,6 +1025,13 @@ public class IntakeRequestSubmitService
                 };
                 TakeOverSourceLevel(create, level);
                 await _documents.CreateDocumentAsync(create, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (source == StoredDocumentSource)
+            {
+                // Another attempt's copy is not taken over: the fault stands, and the next press asks again.
+                _logger.LogWarning("Submit: document {DocumentId} was not created ({ExceptionType})", documentId, ex.GetType().Name);
+                await RemoveOwnUploadAsync(documentId, containerId, handle.Id).ConfigureAwait(false);
+                throw;
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
@@ -894,7 +1076,52 @@ public class IntakeRequestSubmitService
     }
 
     /// <summary>
-    /// Writes the level of <see cref="LevelOfCopyAsync"/> in the copy's create, with its own-narrowing record, so that it stays the document's
+    /// The file name as part of a stored name: at most <see cref="MaxNameInStoredName"/> characters, the extension kept. SharePoint takes 400
+    /// characters for the whole path. The document's own name is not shortened.
+    /// </summary>
+    internal static string ShortFileName(string fileName)
+    {
+        if (fileName.Length <= MaxNameInStoredName)
+        {
+            return fileName;
+        }
+
+        var extension = Path.GetExtension(fileName);
+        extension = extension.Length <= 20 ? extension : string.Empty;
+        var length = MaxNameInStoredName - extension.Length;
+        // Never half of a character that takes two places.
+        length = char.IsHighSurrogate(fileName[length - 1]) ? length - 1 : length;
+        return fileName[..length].TrimEnd() + extension;
+    }
+
+    /// <summary>
+    /// Removes the file this attempt uploaded when its document was not created: only when the document names another file, or is not there.
+    /// When that cannot be told, or the document names this file, the file stays. Never throws, and is not cut short by the caller.
+    /// </summary>
+    private async Task RemoveOwnUploadAsync(Guid documentId, string containerId, string itemId)
+    {
+        using var budget = new CancellationTokenSource(OwnUploadCleanupBudget);
+        try
+        {
+            var row = await RetrieveOrNullAsync(IntakeRunStore.DocumentEntity, documentId, [IntakeRunStore.DocumentItemId], budget.Token).ConfigureAwait(false);
+            var named = row?.GetAttributeValue<string>(IntakeRunStore.DocumentItemId)?.Trim();
+            if (row is not null && (string.IsNullOrEmpty(named) || string.Equals(named, itemId, StringComparison.OrdinalIgnoreCase)))
+            {
+                _logger.LogWarning("Submit: document {DocumentId}: the uploaded file {ItemId} stays", documentId, itemId);
+                return;
+            }
+
+            await _files.DeleteFileAsync(containerId, itemId, budget.Token).ConfigureAwait(false);
+            _logger.LogInformation("Submit: document {DocumentId}: the uploaded file {ItemId} was removed", documentId, itemId);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning("Submit: document {DocumentId}: the uploaded file {ItemId} may be left over ({ExceptionType})", documentId, itemId, ex.GetType().Name);
+        }
+    }
+
+    /// <summary>
+    /// Writes the level of the copy's source (<see cref="LevelOfCopyAsync"/>, or the answer of its <see cref="IntakeFileOrigin"/>) in the copy's create, with its own-narrowing record, so that it stays the document's
     /// own. Standard writes nothing; a Restricted document or email is never copied.
     /// </summary>
     internal static void TakeOverSourceLevel(CreateDocumentRequest create, int level)

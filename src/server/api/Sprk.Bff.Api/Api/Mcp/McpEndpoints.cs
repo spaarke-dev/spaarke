@@ -4,6 +4,7 @@ using Microsoft.Extensions.Options;
 using Sprk.Bff.Api.Api.Mcp.LegalOperations;
 using Sprk.Bff.Api.Api.Mcp.LegalOperations.Briefing;
 using Sprk.Bff.Api.Api.Mcp.LegalOperations.Email;
+using Sprk.Bff.Api.Api.Mcp.LegalOperations.Intake;
 using Sprk.Bff.Api.Api.Mcp.LegalOperations.Playbooks;
 using Sprk.Bff.Api.Api.Mcp.LegalOperations.Records;
 using Sprk.Bff.Api.Api.Mcp.LegalOperations.Search;
@@ -74,6 +75,7 @@ public static class McpEndpoints
         WarnIfWidgetMissing(startupLogger, mcpEnabled, EmailComposeWidgetResource.IsEmbedded, "email-compose", EmailComposeWidgetResource.Uri, "spaarke-email-compose");
         WarnIfWidgetMissing(startupLogger, mcpEnabled, RecordCardWidgetResource.IsEmbedded, "record-card", RecordCardWidgetResource.Uri, "spaarke-record-card");
         WarnIfWidgetMissing(startupLogger, mcpEnabled, RecordCreateWidgetResource.IsEmbedded, "record-create", RecordCreateWidgetResource.Uri, "spaarke-record-create");
+        WarnIfWidgetMissing(startupLogger, mcpEnabled, SubmitRequestWidgetResource.IsEmbedded, "submit-request", SubmitRequestWidgetResource.Uri, "spaarke-submit-request");
 
         // One startup warning per Mcp:OriginCheck setting that weakens the Host/Origin check (ISS-007: unknown Mode; Enforce with no allowed host).
         McpOriginCheckFilter.WarnIfMisconfigured(startupLogger, app.Configuration, mcpEnabled);
