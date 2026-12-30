@@ -134,6 +134,7 @@ $EnvironmentUrl = $EnvironmentUrl.TrimEnd('/')
 $DryRun = -not ($Apply -or $ApplyRoles)
 . (Join-Path $PSScriptRoot 'common/OntologyWriterUnit.ps1')
 . (Join-Path $PSScriptRoot 'common/IpOwnerTeamPlacement.ps1')
+. (Join-Path $PSScriptRoot 'common/IpSchemaChecks.ps1')
 $RequestedUnitGiven = [bool]($CustomerBusinessUnitName -or $CustomerBusinessUnitId)
 $Inventor = 'sprk_ipinventor'
 $Link = 'sprk_ipinventorlink'
@@ -302,20 +303,6 @@ function Report([string]$Kind, [string]$What) {
     Write-Host ("  {0,-8} {1}" -f $Kind, $What) -ForegroundColor $color
     if ($Kind -in 'FAIL', 'MISSING') { $script:Gaps.Add($What) }
     if ($Kind -eq 'PENDING') { $script:Pending.Add($What) }
-}
-
-# What is printed of a failed call: the step, its table or column, and the HTTP status code; nothing else of the error. A text that this
-# script throws itself is kept whole. A failed Invoke-Dv call carries its status in Data.
-function Get-DvFailure($Failure, [string]$Step) {
-    $x = $Failure.Exception
-    $fromInvokeDv = $x.Data.Contains('Status')
-    if (-not $fromInvokeDv -and ($x -is [EscalationException] -or $x.WasThrownFromThrowStatement)) {
-        # Two texts of the shared module quote another error; the quotation is left out.
-        return $x.Message -replace '(?s)^(Could not get a Dataverse token from Azure CLI) \(.*\)(\. Run ''az login''\.)$', '$1$2' `
-            -replace '(?s)^(\S+ create was refused as a duplicate) \(.*\)( but the column is not readable after 60 s\.)$', '$1$2'
-    }
-    $code = if ($fromInvokeDv) { $x.Data['Status'] } else { $x.Response.StatusCode }
-    "$(if ($Step) { "$Step failed: " })$(if ($code) { "HTTP $([int]$code)" } else { 'no HTTP status' })"
 }
 
 # ── Apply helpers ────────────────────────────────────────────────────────────────────────────────────────────────
@@ -963,15 +950,15 @@ function Read-Checks {
     if ($script:Gaps | Where-Object { $_ -like 'table *' }) { return }
 
     Write-Host '  -- relationships' -ForegroundColor White
+    $gapsBefore = $script:Gaps.Count
     foreach ($t in $Tables) {
         foreach ($c in @($t.Columns | Where-Object { $_.K -eq 'Lookup' -and $_.Delete -eq 'Restrict' })) {
             $script:Step = "checking the delete behaviour of $($t.Name).$($c.N)"
-            $rels = Get-DvOrNull "EntityDefinitions(LogicalName='$($t.Name)')/ManyToOneRelationships?`$filter=ReferencingAttribute eq '$($c.N)'&`$select=SchemaName,CascadeConfiguration" -Retries 1
-            $r = @($rels.value) | Select-Object -First 1
-            if ($r -and $r.CascadeConfiguration.Delete -ne 'Restrict') { Report 'FAIL' "$($t.Name).$($c.N) delete behaviour is $($r.CascadeConfiguration.Delete), expected Restrict" }
+            $gap = Get-LookupDeleteGap $t.Name $c.N 'Restrict'
+            if ($gap) { Report 'FAIL' $gap }
         }
     }
-    Report 'INFO' 'relationship delete behaviours match the specification (Restrict on inventor, family, right and the stamp; RemoveLink on employer, contact and organisation)'
+    if ($script:Gaps.Count -eq $gapsBefore) { Report 'INFO' 'relationship delete behaviours match the specification (Restrict on inventor, family, right and the stamp)' }
 
     Write-Host '  -- alternate keys' -ForegroundColor White
     foreach ($t in $Tables) {
@@ -1011,7 +998,7 @@ function Read-Checks {
     foreach ($s in $SecuredColumns) {
         $script:Step = "checking the column security of $($s.Table).$($s.Column)"
         $a = Test-ColumnSecured $s.Table $s.Column
-        if (-not $a) { continue }
+        if (-not $a) { Report 'FAIL' "the column security of $($s.Table).$($s.Column) could not be read"; continue }
         if ($a.IsSecured -ne $true) { Report 'FAIL' "$($s.Table).$($s.Column) is NOT column-secured" ; continue }
         if ($prof) {
             $p = Get-FieldPermission $ProfileId $s.Table $s.Column
@@ -1050,17 +1037,7 @@ function Read-Checks {
     }
 
     Write-Host '  -- negative checks (no plugin)' -ForegroundColor White
-    foreach ($t in $Tables) {
-        $script:Step = "checking the plugin steps of $($t.Name)"
-        $query = "sdkmessageprocessingsteps?`$select=name&`$expand=plugintypeid(`$select=assemblyname)&`$filter=sdkmessagefilterid/primaryobjecttypecode eq '$($t.Name)'"
-        try {
-            # One re-read. Only a list that was returned can say that no step is registered.
-            try { $steps = Invoke-Dv $query } catch { Start-Sleep -Seconds 3; $steps = Invoke-Dv $query }
-            if ($null -eq $steps.value) { Report 'FAIL' "$($t.Name): the plugin-step query returned no list"; continue }
-            $custom = @($steps.value | Where-Object { "$($_.plugintypeid.assemblyname)" -notlike 'Microsoft.*' })
-            if ($custom.Count -gt 0) { Report 'FAIL' "$($t.Name) has $($custom.Count) non-platform plugin step(s) registered (ADR-002)" } else { Report 'OK' "$($t.Name): no plugin step registered" }
-        } catch { Report 'FAIL' (Get-DvFailure $_ $script:Step) }
-    }
+    foreach ($t in $Tables) { Test-IpPluginSteps $t.Name }
 
     Write-Host '  -- roles' -ForegroundColor White
     if (-not $IpUserRoleName -or -not $IpAdministratorRoleName) {
@@ -1094,7 +1071,10 @@ function Read-Checks {
     }
     if ($prof) { if (Test-DvInSolution -Membership $membership -ComponentId $ProfileId) { Report 'OK' "profile '$ProfileName' ships in $SolutionUniqueName" } else { Report 'FAIL' "profile '$ProfileName' is not in $SolutionUniqueName" } }
     foreach ($rid in @(@{ Id = $IpUserRoleId; N = $IpUserRoleName }, @{ Id = $IpAdminRoleId; N = $IpAdministratorRoleName })) {
-        if ($rid.N -and (Get-DvOrNull "roles($($rid.Id))?`$select=roleid" -Retries 0)) {
+        if (-not $rid.N) { continue } # no name was given: PENDING above
+        $script:Step = "checking the solution membership of the role '$($rid.N)'"
+        if (-not (Get-DvOrNull "roles($($rid.Id))?`$select=roleid" -Retries 0)) { Report 'FAIL' "role '$($rid.N)' could not be read; its solution membership is not shown" }
+        else {
             if (Test-DvInSolution -Membership $membership -ComponentId $rid.Id) { Report 'OK' "role '$($rid.N)' ships in $SolutionUniqueName" } else { Report 'FAIL' "role '$($rid.N)' is not in $SolutionUniqueName" }
         }
     }
@@ -1108,7 +1088,9 @@ function Invoke-Probe {
         $e = Get-DvOrNull "EntityDefinitions(LogicalName='$t')?`$select=EntitySetName" -Retries 2
         if (-not $e) { throw "$t does not exist yet; run -Apply first." }
         $sets[$t] = $e.EntitySetName
-        if ((Invoke-Dv "$($e.EntitySetName)?`$select=createdon&`$top=1&`$count=true").'@odata.count' -gt 0) { throw "$($e.EntitySetName) already holds rows; -Probe only runs on an empty table so it can delete what it wrote." }
+        $n = (Invoke-Dv "$($e.EntitySetName)?`$select=createdon&`$top=1&`$count=true").'@odata.count'
+        if ($null -eq $n) { throw "the number of rows of $($e.EntitySetName) was not returned; -Probe only runs on a table that is shown to be empty." }
+        if ($n -gt 0) { throw "$($e.EntitySetName) already holds rows; -Probe only runs on an empty table so it can delete what it wrote." }
     }
     $script:Step = '-Probe: reading the option set sprk_iptype'
     $patent = (Get-DvOrNull "GlobalOptionSetDefinitions(Name='sprk_iptype')/Microsoft.Dynamics.CRM.OptionSetMetadata?`$select=Options").Options | Where-Object { $_.Label.UserLocalizedLabel.Label -eq 'Patent' } | Select-Object -First 1
@@ -1118,12 +1100,12 @@ function Invoke-Probe {
     function Add-Row([string]$Table, $Body) {
         $script:Step = "-Probe: writing a test row in $Table"
         $r = Invoke-Dv -Path $sets[$Table] -Method POST -Body $Body -ExtraHeaders @{ Prefer = 'return=representation' } -NoRetry
-        $id = $r."${Table}id"; $created.Add("$Table|$($sets[$Table])($id)"); return $id
+        $id = $r."${Table}id"; $created.Add("$Table|$($sets[$Table])($id)")
+        if (-not $id) { throw "the write of a test row in $Table returned no id" }
+        return $id
     }
     # Returns the refusal's own message, which the checks read; $script:Refusal is what is printed of it, $script:RefusalStatus its HTTP status.
     function Test-Refused([scriptblock]$Action) { try { & $Action | Out-Null; return $null } catch { $script:Refusal = Get-DvFailure $_; $script:RefusalStatus = $_.Exception.Data['Status']; return $_.Exception.Message } }
-    # An alternate key refuses a duplicate with HTTP 412 or platform code 0x80060892.
-    function Test-KeyRefusal([string]$Message) { $Message -and ($script:RefusalStatus -eq 412 -or $Message -match '0x80060892') }
     try {
         $fam = Add-Row $Family @{ sprk_name = 'IP014 PROBE family'; sprk_iptype = $patent.Value }
         $inv = Add-Row $Inventor @{ sprk_name = 'IP014 PROBE inventor'; sprk_nationality = 'ZZ'; sprk_residence = 'ZZ'; sprk_mailingaddress = 'probe address'; sprk_employeeid = 'PROBE-1'; sprk_sourcesystem = 'probe'; sprk_sourceid = 'inv-1' }
@@ -1131,16 +1113,16 @@ function Invoke-Probe {
         $back = Invoke-Dv "$($sets[$Inventor])($inv)?`$select=sprk_nationality,sprk_residence,sprk_mailingaddress,sprk_employeeid"
         if ($back.sprk_nationality -eq 'ZZ' -and $back.sprk_employeeid -eq 'PROBE-1') { $results.Add('PASS  an administrator wrote and read the four secured inventor columns') } else { $failed = $true; $results.Add('FAIL  the administrator did not read the secured inventor columns back') }
         $dup = Test-Refused { Add-Row $Inventor @{ sprk_name = 'IP014 PROBE inventor dup'; sprk_sourcesystem = 'probe'; sprk_sourceid = 'inv-1' } }
-        if (Test-KeyRefusal $dup) { $results.Add('PASS  a second inventor with the same source system and id was refused') } else { $failed = $true; $results.Add("FAIL  a duplicate inventor source key was not refused (message: $(if ($dup) { $script:Refusal }))") }
+        if (Test-IpKeyRefusal $script:RefusalStatus $dup) { $results.Add('PASS  a second inventor with the same source system and id was refused') } else { $failed = $true; $results.Add("FAIL  a duplicate inventor source key was not refused (message: $(if ($dup) { $script:Refusal }))") }
         $lnk = Add-Row $Link @{ sprk_name = 'IP014 PROBE link'; 'sprk_InventorId@odata.bind' = "/$($sets[$Inventor])($inv)"; 'sprk_FamilyId@odata.bind' = "/$($sets[$Family])($fam)"
             'sprk_RegardingIPFamily@odata.bind' = "/$($sets[$Family])($fam)"; sprk_sortorder = 1; sprk_asfiledaddress = 'probe'; sprk_asfilednationality = 'ZZ'; sprk_inheritedfromfamily = $true; sprk_sharepercent = 50; sprk_sourcesystem = 'probe'; sprk_sourceid = 'lnk-1' }
         $results.Add('PASS  an inventor link on a family with order, share, as-filed values and the inherited flag was written')
         $dup = Test-Refused { Add-Row $Link @{ sprk_name = 'IP014 PROBE link dup'; 'sprk_InventorId@odata.bind' = "/$($sets[$Inventor])($inv)"; sprk_sourcesystem = 'probe'; sprk_sourceid = 'lnk-1' } }
-        if (Test-KeyRefusal $dup) { $results.Add('PASS  a second inventor link with the same source system and id was refused') } else { $failed = $true; $results.Add("FAIL  a duplicate link source key was not refused (message: $(if ($dup) { $script:Refusal }))") }
+        if (Test-IpKeyRefusal $script:RefusalStatus $dup) { $results.Add('PASS  a second inventor link with the same source system and id was refused') } else { $failed = $true; $results.Add("FAIL  a duplicate link source key was not refused (message: $(if ($dup) { $script:Refusal }))") }
         $own = Add-Row $Ownership @{ sprk_name = 'IP014 PROBE ownership'; 'sprk_FamilyId@odata.bind' = "/$($sets[$Family])($fam)"; 'sprk_RegardingIPFamily@odata.bind' = "/$($sets[$Family])($fam)"; sprk_fromdate = '2026-01-01'; sprk_inheritedfromfamily = $false; sprk_sourcesystem = 'probe'; sprk_sourceid = 'own-1' }
         $results.Add('PASS  an ownership row on a family with a from date was written (organisation and contact are both optional columns; the BFF enforces exactly one)')
         $dup = Test-Refused { Add-Row $Ownership @{ sprk_name = 'IP014 PROBE ownership dup'; sprk_sourcesystem = 'probe'; sprk_sourceid = 'own-1' } }
-        if (Test-KeyRefusal $dup) { $results.Add('PASS  a second ownership row with the same source system and id was refused') } else { $failed = $true; $results.Add("FAIL  a duplicate ownership source key was not refused (message: $(if ($dup) { $script:Refusal }))") }
+        if (Test-IpKeyRefusal $script:RefusalStatus $dup) { $results.Add('PASS  a second ownership row with the same source system and id was refused') } else { $failed = $true; $results.Add("FAIL  a duplicate ownership source key was not refused (message: $(if ($dup) { $script:Refusal }))") }
         $noInv = Test-Refused { Add-Row $Link @{ sprk_name = 'IP014 PROBE link no inventor'; 'sprk_FamilyId@odata.bind' = "/$($sets[$Family])($fam)" } }
         # The platform refuses a missing required value with HTTP 400; a failure of any other kind shows nothing about the column.
         if ($noInv -and $script:RefusalStatus -eq 400) { $results.Add('PASS  an inventor link without an inventor was refused (SystemRequired)') }
@@ -1154,10 +1136,14 @@ function Invoke-Probe {
         foreach ($ref in @($created | Sort-Object { $order[($_ -split '\|')[0]] })) {
             try { Invoke-Dv -Path (($ref -split '\|')[1]) -Method DELETE -NoRetry | Out-Null } catch { $failed = $true; $results.Add("FAIL  could not delete test row $ref : $(Get-DvFailure $_)") }
         }
+        $notGone = @($created | Where-Object { -not (Test-IpRowGone (($_ -split '\|')[1])) }).Count
+        if ($notGone -eq 0) { $results.Add("PASS  every test row this probe wrote ($($created.Count)) was deleted and reads as gone") }
+        else { $failed = $true; $results.Add("FAIL  $notGone test row(s) are not shown to be gone after cleanup") }
         foreach ($t in @($Family, $Inventor, $Link, $Ownership)) {
             $script:Step = "-Probe: counting the rows left in $t"
             $left = (Invoke-Dv "$($sets[$t])?`$select=createdon&`$top=1&`$count=true").'@odata.count'
-            if ($left -ne 0) { $failed = $true; $results.Add("FAIL  $($sets[$t]) still holds $left row(s) after cleanup") } else { $results.Add("PASS  $($sets[$t]) is empty again (every test row deleted)") }
+            if ($null -eq $left) { $failed = $true; $results.Add("FAIL  the number of rows left in $($sets[$t]) was not returned") }
+            elseif ($left -ne 0) { $failed = $true; $results.Add("FAIL  $($sets[$t]) still holds $left row(s) after cleanup") } else { $results.Add("PASS  $($sets[$t]) is empty again") }
         }
     }
     Write-Host ''; Write-Host 'Probe results' -ForegroundColor Cyan
@@ -1171,7 +1157,9 @@ function Invoke-MaskCheck {
     $script:Step = "-MaskCheck: reading $Inventor"
     $set = (Get-DvOrNull "EntityDefinitions(LogicalName='$Inventor')?`$select=EntitySetName" -Retries 2).EntitySetName
     if (-not $set) { throw "$Inventor does not exist yet; run -Apply first." }
-    if ((Invoke-Dv "${set}?`$select=createdon&`$top=1&`$count=true").'@odata.count' -gt 0) { throw "$set already holds rows; -MaskCheck only runs on an empty table so it can delete what it wrote." }
+    $n = (Invoke-Dv "${set}?`$select=createdon&`$top=1&`$count=true").'@odata.count'
+    if ($null -eq $n) { throw "the number of rows of $set was not returned; -MaskCheck only runs on a table that is shown to be empty." }
+    if ($n -gt 0) { throw "$set already holds rows; -MaskCheck only runs on an empty table so it can delete what it wrote." }
     $script:Step = "-MaskCheck: reading the team '$IpTeamName' and the users"
     $teams = @(Get-IpTeams)
     if ($teams.Count -ne 1) { throw "Team '$IpTeamName' not found; run -ApplyRoles first." }
@@ -1184,6 +1172,7 @@ function Invoke-MaskCheck {
         $script:Step = "-MaskCheck: writing the test row in $Inventor"
         $r = Invoke-Dv -Path $set -Method POST -Body @{ sprk_name = 'IP014 MASK CHECK'; sprk_nationality = 'ZZ'; sprk_residence = 'ZZ'; sprk_mailingaddress = 'mask check'; sprk_employeeid = 'MASK-1' } -ExtraHeaders @{ Prefer = 'return=representation' } -NoRetry
         $id = $r.sprk_ipinventorid
+        if (-not $id) { throw "the write of the test row in $Inventor returned no id" }
         # 1. A team member (the signed-in operator).
         $script:Step = "-MaskCheck: reading the test row of $Inventor"
         $m = Invoke-Dv "$set($id)?`$select=sprk_name,sprk_nationality,sprk_residence,sprk_mailingaddress,sprk_employeeid"
@@ -1216,10 +1205,14 @@ function Invoke-MaskCheck {
     }
     catch { $failed = $true; $results.Add("FAIL  mask check stopped: $(Get-DvFailure $_ $script:Step)") }
     finally {
-        if ($id) { try { Invoke-Dv -Path "$set($id)" -Method DELETE -NoRetry | Out-Null } catch { $failed = $true; $results.Add("FAIL  could not delete the test row of ${Inventor}: $(Get-DvFailure $_)") } }
+        if ($id) {
+            try { Invoke-Dv -Path "$set($id)" -Method DELETE -NoRetry | Out-Null } catch { $failed = $true; $results.Add("FAIL  could not delete the test row of ${Inventor}: $(Get-DvFailure $_)") }
+            if (Test-IpRowGone "$set($id)") { $results.Add('PASS  the test row was deleted and reads as gone') } else { $failed = $true; $results.Add('FAIL  the test row is not shown to be gone after cleanup') }
+        }
         $script:Step = "-MaskCheck: counting the rows left in $Inventor"
         $left = (Invoke-Dv "${set}?`$select=createdon&`$top=1&`$count=true").'@odata.count'
-        if ($left -ne 0) { $failed = $true; $results.Add("FAIL  $set still holds $left row(s)") } else { $results.Add("PASS  $set is empty again (test row deleted)") }
+        if ($null -eq $left) { $failed = $true; $results.Add("FAIL  the number of rows left in $set was not returned") }
+        elseif ($left -ne 0) { $failed = $true; $results.Add("FAIL  $set still holds $left row(s)") } else { $results.Add("PASS  $set is empty again") }
     }
     Write-Host ''; Write-Host 'Mask check results' -ForegroundColor Cyan
     $results | ForEach-Object { Write-Host "  $_" -ForegroundColor $(if ($_ -like 'FAIL*') { 'Red' } elseif ($_ -like 'NOTE*') { 'Gray' } else { 'Green' }) }

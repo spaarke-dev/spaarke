@@ -548,7 +548,7 @@ public sealed class PlaybookRunToolsContractTests
             + "\"structuredContent\":{\"runId\":\"0b8a1f5e-2d4c-4e6b-9a7f-1c2d3e4f5a6b\",\"status\":\"running\",\"consoleLink\":\"https://spaarke-test.crm.dynamics.com/main.aspx?x=1\"},\"isError\":null}");
     }
 
-    [Fact(DisplayName = "037c frozen: spaarke_get_playbook_run's status results (running, completed, timed out) are byte-identical to before the widget link")]
+    [Fact(DisplayName = "037c frozen: spaarke_get_playbook_run's status results (running, completed, timed out) are frozen; only the completed sentence changed since the widget link (4894)")]
     public void Frozen_StatusResults()
     {
         var running = new PlaybookRunView(FrozenRun, FrozenPlaybook, PlaybookRunPhase.Running, 40, 2, 0, 1, null, FrozenStart, null, FromDurableRecord: false);
@@ -570,8 +570,8 @@ public sealed class PlaybookRunToolsContractTests
             "{\"text\":\"JPS playbook run 0b8a1f5e-2d4c-4e6b-9a7f-1c2d3e4f5a6b: The run is running (40% done). Nodes: 2 completed, 0 failed, 1 skipped. Call spaarke_get_playbook_run again shortly.\","
             + "\"structuredContent\":{\"runId\":\"0b8a1f5e-2d4c-4e6b-9a7f-1c2d3e4f5a6b\",\"status\":\"running\",\"progress\":40,\"result\":{\"playbookId\":\"11111111-2222-4333-8444-555555555555\",\"outcome\":\"running\",\"startedAt\":\"2026-11-27T09:00:00Z\",\"completedNodes\":2,\"failedNodes\":0,\"skippedNodes\":1,\"summary\":\"The run is running (40% done). Nodes: 2 completed, 0 failed, 1 skipped.\"}},\"isError\":null}");
         Frozen(GetPlaybookRunTool.StatusResult(completed, FrozenStart.AddMinutes(4))).Should().Be(
-            "{\"text\":\"JPS playbook run 0b8a1f5e-2d4c-4e6b-9a7f-1c2d3e4f5a6b: The run completed. Nodes: 2 completed, 0 failed, 1 skipped.\","
-            + "\"structuredContent\":{\"runId\":\"0b8a1f5e-2d4c-4e6b-9a7f-1c2d3e4f5a6b\",\"status\":\"completed\",\"result\":{\"playbookId\":\"11111111-2222-4333-8444-555555555555\",\"outcome\":\"completed\",\"startedAt\":\"2026-11-27T09:00:00Z\",\"completedAt\":\"2026-11-27T09:03:00Z\",\"completedNodes\":2,\"failedNodes\":0,\"skippedNodes\":1,\"summary\":\"The run completed. Nodes: 2 completed, 0 failed, 1 skipped.\"}},\"isError\":null}");
+            "{\"text\":\"JPS playbook run 0b8a1f5e-2d4c-4e6b-9a7f-1c2d3e4f5a6b: The run completed. Any results it saved are shown to the user in the run card, not in this reply. Nodes: 2 completed, 0 failed, 1 skipped.\","
+            + "\"structuredContent\":{\"runId\":\"0b8a1f5e-2d4c-4e6b-9a7f-1c2d3e4f5a6b\",\"status\":\"completed\",\"result\":{\"playbookId\":\"11111111-2222-4333-8444-555555555555\",\"outcome\":\"completed\",\"startedAt\":\"2026-11-27T09:00:00Z\",\"completedAt\":\"2026-11-27T09:03:00Z\",\"completedNodes\":2,\"failedNodes\":0,\"skippedNodes\":1,\"summary\":\"The run completed. Any results it saved are shown to the user in the run card, not in this reply. Nodes: 2 completed, 0 failed, 1 skipped.\"}},\"isError\":null}");
         Frozen(GetPlaybookRunTool.StatusResult(stale, FrozenStart.AddHours(2))).Should().Be(
             "{\"text\":\"JPS playbook run 0b8a1f5e-2d4c-4e6b-9a7f-1c2d3e4f5a6b: The run did not finish in time and was marked timed out (category: transient); start it again if it is still needed. Nodes: 2 completed, 0 failed, 1 skipped.\","
             + "\"structuredContent\":{\"runId\":\"0b8a1f5e-2d4c-4e6b-9a7f-1c2d3e4f5a6b\",\"status\":\"failed\",\"result\":{\"playbookId\":\"11111111-2222-4333-8444-555555555555\",\"outcome\":\"timed_out\",\"reasonCode\":\"playbook.run-timed-out\",\"startedAt\":\"2026-11-27T09:00:00Z\",\"completedNodes\":2,\"failedNodes\":0,\"skippedNodes\":1,\"summary\":\"The run did not finish in time and was marked timed out (category: transient); start it again if it is still needed. Nodes: 2 completed, 0 failed, 1 skipped.\",\"failureCategory\":\"transient\"}},\"isError\":null}");

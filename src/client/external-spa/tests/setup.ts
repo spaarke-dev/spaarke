@@ -1,6 +1,7 @@
 // Test setup for the external SPA's vitest suite (unified-access-control-r2 task 140).
 import { afterEach } from 'vitest';
 import { cleanup, configure } from '@testing-library/react';
+import { forgetCallerContext } from '../src/auth/recentCallerContext';
 
 // A wait or findBy* with no timeout of its own gets 10 s, not Testing Library's 1 s. Role queries over a Fluent dialog
 // run several times slower on a busy CI runner than on a developer machine, and a 1 s wait then fails a test whose
@@ -24,3 +25,6 @@ if (typeof window !== 'undefined' && !('ResizeObserver' in window)) {
 
 // Unmount every rendered tree between tests (the suite does not enable vitest globals, so RTL cannot register this).
 afterEach(() => cleanup());
+
+// The kept /me answer (#4817) lives in module state: a test never sees the one before it.
+afterEach(() => forgetCallerContext());

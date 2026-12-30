@@ -273,7 +273,7 @@ Full mechanic: `.claude/patterns/provisioning/run-context-contract.md`; evidence
 - Every run deploys ONE dedicated stamp (`customer.bicep`) into the customer's own subscription — Model 1 paid by Spaarke, Model 2 by the customer. No cost concept may assume a shared platform: no `shared-trial` tier, no "marginal" or "shared floor" envelope, no per-model cost branch.
 - `tier` (smb | enterprise | dedicated = the keys of `H0Options.DefaultCeilingsUsd`) and `estimatedMonthlyUsd` are **required for every model**, validated by ONE rule set (`Handlers/Preflight/CostEnvelopeIntake`) at POST /api/runs and again by H0; the intake schema's `tier` enum equals that table (parity test).
 - H0 refuses an estimate above the tier ceiling (`quota-cost-overrun`, Resumable) with **no waiver** — `costEnvelopePolicy` / `warnAndProceed` are retired and refused as unknown keys. `H0Options.CostEnvelopeAbortsPreflight=false` is the only switch.
-- H13 compares the subscription's cost with ONE `H13AcceptanceOptions.DedicatedStampEnvelopeUsd` ($400; $337.04 fixed at 2026-10-06 list prices). Re-derive it (and the guide §3.2 breakdown) whenever `customer.bicep`'s SKUs change.
+- H13 compares the subscription's cost with ONE `H13AcceptanceOptions.DedicatedStampEnvelopeUsd` ($400; about $362 fixed: $337.04 plus about $25 for the alert e-mails of a Model 1 stamp, at 2026-10-06 list prices). Re-derive it (and the guide §3.2 breakdown) whenever `customer.bicep`'s SKUs change.
 
 ## SPE: container type per model, container per customer — app-only isolation is in code (BINDING, owner D28 / T227b)
 
