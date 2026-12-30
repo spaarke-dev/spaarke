@@ -10,21 +10,21 @@ using Sprk.Bff.Api.Services.RecordCreation;
 namespace Sprk.Bff.Api.Services.Ip;
 
 /// <summary>
-/// The write of a key-field change that gives the right another parent, filing type or filing date: the application's, in one request with the change's other
+/// The write of a key-field change that gives the right another family, parent, filing type or filing date: the application's, in one request with the change's other
 /// fields. This part holds what comes before it: the person's own rights (<see cref="CallerMayMakeChangeAsync"/>) and the closed set of columns (<see cref="ApplicationColumns"/>). The
 /// write itself is in <see cref="ApplyAsync"/>.
 /// </summary>
 internal static partial class IpKeyFieldChange
 {
     /// <summary>
-    /// Every column of a right this change writes as the application, a closed set: the key fields but the family (a family is changed on its own), the columns
+    /// Every column of a right this change writes as the application, a closed set: the key fields, the family stamp, which is written with the family, the columns
     /// derived from them, the filing date, and the person. The entry date is not among them: this route changes none.
     /// Enforced by: <c>IpKeyFieldApplicationWriteGuardTests</c>.
     /// </summary>
     internal static readonly IReadOnlySet<string> ApplicationColumns = ((string[])
     [
         IpIdentity.OfficeColumn, IpIdentity.IpTypeColumn, IpIdentity.FilingTypeColumn, IpIdentity.ApplicationNumberColumn, IpIdentity.InternationalNumberColumn,
-        IpClassificationRules.ParentColumn, "sprk_entitysize", "sprk_markform", "sprk_kindofmark", "sprk_register",
+        IpClassificationRules.ParentColumn, IpFamilyInvariant.FamilyColumn, IpFamilyInvariant.StampColumn, "sprk_entitysize", "sprk_markform", "sprk_kindofmark", "sprk_register",
         .. IpIdentity.DerivedColumns,
         IpBaseDateMap.FilingDateColumn, IpKeyChangePerson.Column,
     ]).ToHashSet(StringComparer.Ordinal);
@@ -67,14 +67,17 @@ internal static partial class IpKeyFieldChange
     /// <summary>The columns of <see cref="ApplicationColumns"/> that may be under field-level security: exactly the ones this route decides and the person. Any other
     /// column that is refuses the change. Enforced by: <c>IpKeyFieldApplicationWriteGuardTests</c>.</summary>
     internal static readonly IReadOnlyList<string> DecidedHere =
-        [IpIdentity.FilingTypeColumn, IpClassificationRules.ParentColumn, IpBaseDateMap.FilingDateColumn, IpKeyChangePerson.Column];
+    [
+        IpIdentity.FilingTypeColumn, IpClassificationRules.ParentColumn, IpFamilyInvariant.FamilyColumn, IpFamilyInvariant.StampColumn, IpBaseDateMap.FilingDateColumn,
+        IpKeyChangePerson.Column,
+    ];
 
     /// <summary>
     /// What Dataverse asks of a person who writes this change, asked AS THAT PERSON on the records themselves, in this order: Read, Write and Append on the right;
     /// then, for each lookup that gets another record, Read of that record and AppendTo on it. A cleared lookup needs nothing more. A parent that is replaced or
-    /// cleared needs Read of the parent the right has too, with the same answer. Last, none of
-    /// <paramref name="written"/>, the columns of the application's write, is under field-level security, but the filing type, the parent and the filing date, which
-    /// this route decides, and the column that records the person (<see cref="DecidedHere"/>). <c>null</c>: all of it is there.
+    /// cleared needs Read of the parent the right has too, and another family Read of the family the right has, each with the same answer. Last, none of
+    /// <paramref name="written"/>, the columns of the application's write, is under field-level security, but the filing type, the parent, the family with its stamp and the
+    /// filing date, which this route decides, and the column that records the person (<see cref="DecidedHere"/>). <c>null</c>: all of it is there.
     /// A right that is missing is 403 <c>record_creation.denied</c>, one answer for a record that is not there and one the person can't read; a question that got no
     /// answer is 503. Nothing has been written.
     /// </summary>
@@ -101,7 +104,7 @@ internal static partial class IpKeyFieldChange
                 async Task<bool> MayReadAsync(Guid record) =>
                     (await asked.GetAsync($"{field.EntitySet}({record:D})?$select={field.Table}id", ct).ConfigureAwait(false)).IsSuccess;
 
-                if (field.Column == IpClassificationRules.ParentColumn && stored.GetValueOrDefault(field.Column) is Guid earlier
+                if (field.Column is IpClassificationRules.ParentColumn or IpFamilyInvariant.FamilyColumn && stored.GetValueOrDefault(field.Column) is Guid earlier
                     && !await MayReadAsync(earlier).ConfigureAwait(false))
                 {
                     missing = field.Column;

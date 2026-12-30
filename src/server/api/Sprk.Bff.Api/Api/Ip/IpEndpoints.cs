@@ -58,10 +58,10 @@ public static class IpEndpoints
             .WithDescription("Changes a right's office, IP type, filing type, application or international number, or family, or " +
                 "a family's IP type: the fields every generic update refuses. Body: a JSON object of logical names (a lookup as a bare " +
                 "GUID or null, the IP type as its choice value, a number as printed text or null). Read and written as the caller, but a change that gives a right another " +
-                "parent, filing type or filing date is written by the application, in one transaction and on the version read, after the caller's own rights on the right and on each new " +
-                "record it names (403 record_creation.denied; 503 when a question gets no answer; nothing is written; 500 ip_check_failed when Dataverse refuses " +
+                "family, parent, filing type or filing date is written by the application, in one transaction and on the version read, after the caller's own rights on the right, on each new " +
+                "record it names and on the parent or family the right had (403 record_creation.denied; 503 when a question gets no answer; nothing is written; 500 ip_check_failed when Dataverse refuses " +
                 "the transaction, or when the route of a filing type or the filing date of a parent cannot be determined; nothing is written). A parent that is the right itself or is filed below it is " +
-                "400 ip_parent_not_possible; a parent whose own parents can't be followed to the top, or are more than 20 with it, is 500 ip_check_failed; nothing is written. With another parent the right's owner is " +
+                "400 ip_parent_not_possible; a parent whose own parents can't be followed to the top, or are more than 20 with it, is 500 ip_check_failed; nothing is written. A right that is the first filing right of the family it would leave is 409 ip_first_filing_of_family; nothing is written. With another parent or family the right's owner is " +
                 "settled in the same request: 403 record_creation.denied when the caller may not make the change, 409 with reasonCode record_owner_unsettled when it was not settled after the write " +
                 "(the change may or may not be saved; reload the record). For a right, " +
                 "the caller's Write on it is confirmed first (403 record_creation.denied; 503 when a question gets no answer), then its stored status " +
@@ -87,7 +87,7 @@ public static class IpEndpoints
                 "ip_filing_date.others_follow and ip_filing_date.tasks_keep_dates. While the setting Ip:PctFilingDateCorrection:Enabled is off, replacing or clearing the filing date of a right " +
                 "that is a PCT application or a European patent before or after the change is 503 ip_pct_filing_date_not_available; the first filing date of a right that holds none is saved, without these two notices. " +
                 "409 ip_filing_type_has_action, when that rule is on: the Action of the earlier filing type is deleted first; nothing is saved. " +
-                "Another parent, filing type or filing date of a right is recorded for the follow-up before it is saved; when that can't be done nothing is " +
+                "Another family, parent, filing type or filing date of a right is recorded for the follow-up before it is saved; when that can't be done nothing is " +
                 "saved (503 ip_change_not_available, 500 ip_check_failed).")
             .Produces(StatusCodes.Status204NoContent)
             .Produces<IpKeyFieldChange.KeyChangeNotices>(StatusCodes.Status200OK)
@@ -473,7 +473,7 @@ public static class IpEndpoints
         HttpContext httpContext,
         ILogger<Program> logger,
         CancellationToken ct) =>
-        // Task 030: a family move re-derives the owner and re-stamps the rows filed under the right.
+        // Task 030: another family or parent re-derives the owner; another family re-stamps the rows filed under the right too.
         IpKeyFieldChange.ApplyAsync(table, id, body, user, entities, configuration, logger, httpContext.TraceIdentifier, ct,
             new IpKeyFieldChange.FamilyMove(ownership, restamper, children, CallerObjectId(httpContext)),
             // The raise after a filing type change: resolved after the commit, as the stage change does.
@@ -481,7 +481,7 @@ public static class IpEndpoints
                 () => httpContext.RequestServices.GetService<Sprk.Bff.Api.Services.Ip.Engine.IpCreatingActionRaiser>(),
                 Sprk.Bff.Api.Infrastructure.Auth.TokenHelper.ExtractBearerTokenOrNull(httpContext))));
 
-    /// <summary>The caller's Entra object id (the <c>oid</c> claim), for the reparent of a family move.</summary>
+    /// <summary>The caller's Entra object id (the <c>oid</c> claim), for the reparent of a change of the family or the parent.</summary>
     private static Guid? CallerObjectId(HttpContext httpContext) =>
         Guid.TryParse(CallerResolution.ResolveObjectId(httpContext.User), out var oid) && oid != Guid.Empty ? oid : null;
 }

@@ -89,6 +89,25 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         Text(TheRight(), "sprk_nationalphaseentrydate").Should().Be((string)EntryDate.Item2!);
     }
 
+    /// <summary>A right is created in the family it names, or in the one the create makes for it, while the two columns are secured.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ASecuredFamily_ARight_IsCreatedWithItsFamilyAndTheStamp(bool namesItsFamily)
+    {
+        SecuredStageWorld();
+        _scripted.SecuredColumns.UnionWith(["sprk_familyid", "sprk_regardingipfamily"]);
+
+        var outcome = await CreateRight(IpStageDraftPlanned, namesItsFamily ? IpExistingFamily : null);
+
+        outcome.Succeeded.Should().BeTrue(outcome.Refusal?.Detail);
+        var family = Text(TheRight(), "sprk_FamilyId@odata.bind");
+        family.Should().StartWith("/sprk_ipfamilies(");
+        if (namesItsFamily)
+            family.Should().Be($"/sprk_ipfamilies({IpExistingFamily:D})");
+        Text(TheRight(), "sprk_RegardingIPFamily@odata.bind").Should().Be(family);
+    }
+
     [Fact]
     public async Task SecuredBaseDates_AnotherSecuredColumnOfTheRight_IsStillRefused_NamingItAlone()
     {

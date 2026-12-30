@@ -262,11 +262,11 @@ public sealed class IpProcessingJobStoreTests
     [Fact]
     public void TheContent_HoldsTheRightTheKindsThePersonAndTheReplacedDate_AndNothingElse()
     {
-        var change = new IpFactsChange(RightId, [IpFactsChangeKind.Parent, IpFactsChangeKind.FilingType, IpFactsChangeKind.FilingDate, IpFactsChangeKind.EntryDate, IpFactsChangeKind.ActionDate], Person, new DateOnly(2026, 3, 14));
+        var change = new IpFactsChange(RightId, [IpFactsChangeKind.Parent, IpFactsChangeKind.FilingType, IpFactsChangeKind.FilingDate, IpFactsChangeKind.EntryDate, IpFactsChangeKind.ActionDate, IpFactsChangeKind.Family], Person, new DateOnly(2026, 3, 14));
 
         var content = change.ToContent();
 
-        content.Should().Be($$"""{"rightId":"{{RightId:D}}","kinds":["PARENT","FILING_TYPE","DATE","ENTRY_DATE","ACTION_DATE"],"personId":"{{Person:D}}","replacedDate":"2026-03-14"}""");
+        content.Should().Be($$"""{"rightId":"{{RightId:D}}","kinds":["PARENT","FILING_TYPE","DATE","ENTRY_DATE","ACTION_DATE","FAMILY"],"personId":"{{Person:D}}","replacedDate":"2026-03-14"}""");
         IpFactsChange.TryRead(content, out var read).Should().BeTrue();
         read.Should().BeEquivalentTo(change);
     }

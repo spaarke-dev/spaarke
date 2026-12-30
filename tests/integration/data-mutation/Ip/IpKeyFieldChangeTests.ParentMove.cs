@@ -40,8 +40,8 @@ public partial class IpKeyFieldChangeTests
     private readonly IpCreatingActionRaiseTests.ListLogger<object> _moveLog = new();
 
     /// <summary>
-    /// A reparent that settles the owner. Every one of them must name the parent alone as what moves, and beside it exactly what the transaction writes on the right
-    /// but the person.
+    /// A reparent that settles the owner. Every one of them must name the parent alone as what moves, or the family with its stamp, and beside it exactly what the
+    /// transaction writes on the right but the person.
     /// </summary>
     private IpKeyFieldChange.FamilyMove AnyParentMove(
         Func<Task<RecordOwnerResolution>>? answer = null, Func<Task>? before = null, Func<Task>? after = null, bool runsTheWrite = true)
@@ -54,14 +54,15 @@ public partial class IpKeyFieldChangeTests
                 token.CanBeCanceled.Should().BeFalse("a reparent is not cut off by the request ending");
                 (request.EntityLogicalName, request.RecordId, request.CallerSystemUserId).Should().Be(("sprk_ipright", RightId, Caller));
                 request.SecureExitCaller.Should().NotBeNull();
-                request.ParentChanges.Keys.Should().Equal("sprk_parentrightid");
+                var ofFamily = request.ParentChanges.ContainsKey("sprk_familyid");
+                request.ParentChanges.Keys.Should().BeEquivalentTo(ofFamily ? ["sprk_familyid", "sprk_regardingipfamily"] : ["sprk_parentrightid"]);
                 if (before is not null)
                     await before();
                 if (runsTheWrite)
                 {
                     await apply(token);
                     var right = _transactions[^1].OfType<UpdateRequest>().Select(u => u.Target).Single(t => t.LogicalName == "sprk_ipright");
-                    right.GetAttributeValue<EntityReference>("sprk_parentrightid").Should().Be(request.ParentChanges["sprk_parentrightid"]);
+                    request.ParentChanges.Should().AllSatisfy(c => right.GetAttributeValue<EntityReference>(c.Key).Should().Be(c.Value));
                     right.Attributes.Keys.Should().BeEquivalentTo([.. request.ParentChanges.Keys, .. request.AttachColumns, IpKeyChangePerson.Column]);
                 }
 
@@ -360,6 +361,33 @@ public partial class IpKeyFieldChangeTests
         AfterRefileIds().Should().Contain(RightId);
     }
 
+    /// <summary>The step after a re-file runs unless the right is known to be back under the parent it had: under a third one, under none and where it was not read,
+    /// it runs.</summary>
+    [Theory]
+    [InlineData("the new parent", true)]
+    [InlineData("a third parent", true)]
+    [InlineData("no parent", true)]
+    [InlineData("not read", true)]
+    [InlineData("the earlier parent", false)]
+    public async Task ParentMove_WhoseOwnerIsNotSettled_RunsTheStepAfterARefile_UnlessTheRightIsBack(string now, bool runs)
+    {
+        PhaseWorld(onPhase: false, parent: PctOne, filingDate: "2024-06-01");
+
+        Unsettled(await MoveUnsettled(Body(Parent(PctTwo)), now switch
+        {
+            "the new parent" => PctTwo,
+            "a third parent" => Guid.Parse("a0260000-0000-4000-8000-0000000000d3"),
+            "no parent" => null,
+            _ => PctOne,
+        }, "2024-06-01", meanwhile: () =>
+        {
+            if (now == "not read")
+                _appOnly.Setup(e => e.RetrieveAsync("sprk_ipright", RightId, It.IsAny<string[]>(), It.IsAny<CancellationToken>())).ThrowsAsync(new TimeoutException("down"));
+        }));
+
+        AfterRefileIds().Contains(RightId).Should().Be(runs);
+    }
+
     /// <summary>Somebody else changed the right meanwhile, or the Action could not be set: the answer says to set the date again.</summary>
     [Theory]
     [InlineData("a third date")]
@@ -477,7 +505,7 @@ public partial class IpKeyFieldChangeTests
     private static readonly Guid Below = Guid.Parse("a0260000-0000-4000-8000-0000000000e2");
     private static readonly Guid SecureTeam = SecureChildShareWorld.SecureTeam, IpTeam = Guid.Parse("a0260000-0000-4000-8000-0000000000e3");
 
-    private static readonly Guid OrdinaryFamily = Guid.Parse("a0260000-0000-4000-8000-0000000000f2");
+    private static readonly Guid SecureFamily = Guid.Parse("a0260000-0000-4000-8000-0000000000f1"), OrdinaryFamily = Guid.Parse("a0260000-0000-4000-8000-0000000000f2");
 
     private SecureChildShareWorld _rows = null!;
     private Mock<IGenericEntityService> _rowsApp = null!;
@@ -486,7 +514,9 @@ public partial class IpKeyFieldChangeTests
     /// rights in a secure family; the right's own family is <paramref name="secureFamily"/>.</summary>
     private IpKeyFieldChange.FamilyMove RealMove(Guid parentNow, Guid[] secureParents, bool secureFamily = false)
     {
-        var (secure, ordinary) = (Guid.Parse("a0260000-0000-4000-8000-0000000000f1"), OrdinaryFamily);
+        var (secure, ordinary) = (SecureFamily, OrdinaryFamily);
+        foreach (var family in new[] { secure, ordinary })
+            _caller.Rows[FamilyRow(family)] = new Dictionary<string, object?> { ["sprk_iptype"] = Patent };
         var members = Guid.Parse("a0260000-0000-4000-8000-0000000000e4");
         _rows = SecureChildShareWorld.Standard()
             .Team(members, SecureChildShareWorld.CustomerBu, IpRecordOwnerTeam.DefaultMembersTeamName, isDefault: false, teamType: 0)
@@ -545,6 +575,8 @@ public partial class IpKeyFieldChangeTests
             _rows.Set("sprk_ipright", RightId, column, value);
             if (column == "sprk_parentrightid")
                 StoredRightRow["_sprk_parentrightid_value"] = (value as EntityReference)?.Id.ToString("D");
+            if (column == "sprk_familyid")
+                StoredRightRow["_sprk_familyid_value"] = (value as EntityReference)?.Id.ToString("D");
             if (column == "sprk_filingtypeid")
                 StoredRightRow["_sprk_filingtypeid_value"] = (value as EntityReference)?.Id.ToString("D");
             if (column == "sprk_filingdate")

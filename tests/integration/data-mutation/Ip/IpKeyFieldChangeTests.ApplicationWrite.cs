@@ -65,7 +65,7 @@ public partial class IpKeyFieldChangeTests
     {
         Entity? Row(string column, object value) => IpKeyFieldChange.RowForApplication(RightId, Version, new Dictionary<string, object> { ["sprk_filingdate"] = DBNull.Value, [column] = value });
 
-        foreach (var column in new[] { "sprk_familyid", "sprk_stageid", "sprk_lifecycle", "sprk_nationalphaseentrydate", "ownerid", "sprk_name" })
+        foreach (var column in new[] { "sprk_stageid", "sprk_lifecycle", "sprk_nationalphaseentrydate", "ownerid", "sprk_name" })
             Row(column, "x").Should().BeNull($"{column} is not the application's to write here");
         Row("sprk_parentrightid", "x").Should().BeNull();
         Row("sprk_iptype", "x").Should().BeNull();
