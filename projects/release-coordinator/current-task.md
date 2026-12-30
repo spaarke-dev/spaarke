@@ -20,7 +20,7 @@
 2. Name SHA and time to IP and uac-r2 (AGREE on the exact SHA; ask both for their rollback conditions); rules-engine checks the SHA again (its conditions: conditions.md, IP section item 8); the other owners agree.
 3. Right before: IP counts the creating Actions with an old id (must be 0); must-be-off names; import batches 0; engine idle (ask intake, specialist-legal-agents, ebilling).
 4. Same window, same SHA: server, Console, both `bff_auth.js`, EventDetailSidePane, SmartTodo or DailyBriefing, IP's pages (IP sends the list). Save every live file first. Order: ask IP and ai-consolidation.
-5. After: ai-consolidation (rest of its #4884 checks, deploy log), code-reuse (SHA, time, pages), intake (#4895: one request with email updates), specialist-legal-agents (#4899: ten contract reviews), admin monitoring (#4889), messaging, mcp-r2 if #4894 is in.
+5. After: ai-consolidation (rest of its #4884 checks, deploy log), code-reuse (SHA, time, pages), intake (#4895, and #4923 `beb8ede422` NDA spacing, step back to 111 safe: one last made-up NDA with email updates on; it says so before it starts, the owner approves), specialist-legal-agents (#4899: ten contract reviews), admin monitoring (#4889), messaging, mcp-r2 if #4894 is in.
 
 ## Other queue
 
@@ -89,7 +89,7 @@ The owner answers in the session that asked. Test data on dev: allowed inside th
 
 25. rre-601 `local_7d2852eb-5f91-41c6-84e3-bcedd43448c8`: NEW, small: hide the filters in Suggested Actions while it is switched off (recommend yes).
 30. messaging `local_200a8a1d-f1a7-42d0-8e6b-76cf53c42dca`: NEW: fix the empty Related Record box on sent messages, #4898 (recommend yes; uac-r2 reviews).
-31. intake `local_2df7a54d-6642-484c-b142-188761c4df4e`: the owner must not decide RQST-0033 until intake has compared it.
+31. intake `local_2df7a54d-6642-484c-b142-188761c4df4e`: RQST-0033 stays at Awaiting approval as its test record: nobody decides it.
 32. specialist-legal-agents `local_4b9e6f54-af11-4f41-854e-60f66968649b`: treat three "Helios" files on master as false positives of its scan (its question; not checked by me).
 23. word-add-in `local_d857e298-8a0c-4815-ae17-ca7e087eafa3`: fix both older save defects (#4858, #4868), only the first, or neither (recommend both, #4858 first, design to uac-r2 before code). It waits for the owner's answer; do not nudge again.
 22. Worktree `C:\code_files\spaarke-wt-qa-4046` holds an uncommitted edit to `host-budget.json`: keep or drop is the owner's decision; nobody touches it.
