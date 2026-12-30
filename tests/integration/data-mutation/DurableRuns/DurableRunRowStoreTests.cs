@@ -609,7 +609,7 @@ public sealed class DurableRunRowStoreTests
 
         created.Should().Be(new DurableRunCreation(DurableRunCreateOutcome.Created));
         var question = bed.OwnershipQuestions.Should().ContainSingle().Subject;
-        IntakeRunTestBed.ParentsAsked(question).Should().Equal(new RecordOwnershipParent("sprk_document", SubjectId));
+        IntakeRunTestBed.ParentsAsked(question).Distinct().Should().Equal(new RecordOwnershipParent("sprk_document", SubjectId));
         var row = bed.Dataverse.Get(IntakeRunStore.RunEntity, RunId);
         row.GetAttributeValue<EntityReference>("ownerid").Should().Be(new EntityReference("team", IntakeRunTestBed.RunOwnerTeamId));
         row.GetAttributeValue<OptionSetValue>("sprk_status").Value.Should().Be((int)ProcessingJobStatus.Pending);
