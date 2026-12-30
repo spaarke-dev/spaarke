@@ -15,6 +15,7 @@ Newest first. One section per deploy or rollback: date, surface, commit, who ask
 - **#4963 (spa-r4): no problem found**, read only as the partner test user: 54 messages, no filing reference, none empty or replaced, all calls 200. Not known whether any of them holds a reference as stored, so the removal itself is shown by the tests only.
 - **#4970 (ai-consolidation) PASSED:** two windows: typing in one, typing in both, opening the other text, closing the tab.
 - **RQST-0034 (intake) COMPLETED 15:38:46Z on 114:** approved by the owner as Test User 1, no failure. The "returned" status e-mail arrived through #4895's fallback; the threaded reply still fails at Graph (#3542), so the condition for `IntakePipeline:Doors:Email` is not met.
+- **Real inbound e-mail with an attachment PASSED on 114 (provisioning, an ACME condition):** received 17:27:15Z, record 17:30:07Z, attachment and archived e-mail stored, summarised and indexed. It came in through the backup poll: the instant notification answered 401 (#1561, known). `sprk_hasfile` stays false on such documents (provisioning files an issue).
 - **Not proven, no traffic:** no person used a feature in the window. The checks came after it, above. No AI call, so #4965 not seen.
 
 ## 2026-12-30: BFF dev build 113, `2e60f2063431f627d3dd05cd7014639db5a12f47`
