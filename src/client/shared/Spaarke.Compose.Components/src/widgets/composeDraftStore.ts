@@ -236,8 +236,9 @@ export function endSavedComposeDraft(logicalId: string, saved: SavedComposeDraft
     const savedAt = (key: string): number => Number(parseObject(s.getItem(key))?.savedAt) || 0;
     marks.sort((a, b) => savedAt(b) - savedAt(a));
     for (const key of marks.slice(MAX_RETAINED_DRAFTS)) s.removeItem(key);
+    // eslint-disable-next-line no-restricted-syntax -- the storage can be full: without the mark the other window keeps its text
   } catch {
-    // best-effort: without the mark the other window keeps its text
+    // best-effort
   }
   clearComposeDraft(logicalId);
 }
