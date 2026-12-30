@@ -10,6 +10,9 @@
 
 ## Before you start: which environment?
 
+An alert e-mail names it: the alert name starts with `sprk-<customer id>-<environment>-`. What each alert means:
+[Customer Environment Alerts](MONITORING-AND-ALERTING-GUIDE.md#customer-environment-alerts).
+
 There is no shared production API. Each customer has its own Azure resources in its own subscription, so first establish
 **which customer** is affected, then set these once. Every command below uses them:
 
