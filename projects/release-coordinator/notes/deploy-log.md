@@ -10,7 +10,8 @@ Newest first. One section per deploy or rollback: date, surface, commit, who ask
 - **Job lock:** old and new builds do not see each other's locks. Queues 0 active at 23:21:26Z, 23:22:46Z (before the overlap) and 23:24:11Z; no write request in the 6 minutes before; no file move.
 - **Dead letters before and right after, equal:** sdap-jobs 4116, sdap-communication 78, office-upload-finalization 14, sprk-provisioning-jobs 10, document-events 4, intake-engine-requests 2.
 - **Way back:** server 117 `1e85f4a259` alone (snapshot `C:/wtbffe-8620de2d16/deploy/rollback/wwwroot-20261230T223219Z`), nothing to count; ask uac-r2 first unless dev is down; same start between the job marks, queues empty, not within 10 minutes of 00:00Z, 05:00Z or 06:00Z.
-- **Looks open:** ebilling, intake, mcp-r3 (after the watch), uac-r2's list a to e.
+- **ebilling #5022, 23:25Z to 23:28Z:** nothing wrong: 32 locks taken, 32 released; two indexing jobs, one document analysis and one intake run ended well. NOT shown: an invoice job (none ran; the next real submission should end with one "completed" line) and a lock renewal (it comes every 20 s, the longest job took 18 s).
+- **Looks open:** intake, mcp-r3 (after the watch), uac-r2's list a to e.
 - **Watch:** running, 23:22Z to 23:54Z.
 
 ## 2026-12-30: Invoice date columns to Date Only on dev (#3859): DONE, one way
