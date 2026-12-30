@@ -47,7 +47,7 @@ import {
 import type { Decision, ItemDraft, StepScope } from './decisionDraft';
 import { DecisionItemContext } from './decisionItemContext';
 import { canRecordWithoutSending, leftOpenDetail, leftOpenNote, needsSendChoice } from './decisionRecording';
-import { createdNextStepLabels, nextStepsNotShown, recordWarnings } from './decisionDisplay';
+import { createdNextStepLabels, nextStepsNotShown, recordWarnings, wizardTitle } from './decisionDisplay';
 import type {
   DecisionItemContextValue,
   DecisionLookup,
@@ -592,7 +592,7 @@ export const DecisionItemWizard: React.FC<DecisionItemWizardProps> = ({
     if (justRecorded) statusBarRef.current?.focus();
   }, [justRecorded, resetKey]);
 
-  const title = ready ? composeIssueLine(ready.item.row, today).headline : 'Decision';
+  const title = ready ? wizardTitle(composeIssueLine(ready.item.row, today).headline, ready.item.core) : 'Decision';
   // A plan with no dismissal reasons has no dismissal path (task 019, A): its Record button never says "Dismiss and record".
   const dismissal = plan && draft ? isDismissal(plan, draft) && hasDismissalPath(plan) : false;
 

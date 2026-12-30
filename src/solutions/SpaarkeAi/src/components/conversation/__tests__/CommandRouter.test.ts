@@ -30,15 +30,14 @@ import {
 // ---------------------------------------------------------------------------
 
 describe('CommandRouter vocabulary (Q6 closed)', () => {
-  test('exposes exactly 7 hard slashes (Q6 + R7 task 094 /playbooks)', () => {
-    expect(HardSlashes).toHaveLength(7);
+  test('exposes exactly 6 hard slashes (Q6 + R7 task 094 /playbooks)', () => {
+    expect(HardSlashes).toHaveLength(6);
     expect([...HardSlashes].sort()).toEqual(
       [
         '/clear',
         '/export',
         '/help',
         '/new-session',
-        '/pin',
         '/playbooks',
         '/save-to-matter',
       ].sort()
@@ -64,7 +63,6 @@ describe('parse — hard slashes (FR-49)', () => {
     { command: '/help', input: '/help' },
     { command: '/export', input: '/export' },
     { command: '/save-to-matter', input: '/save-to-matter ABC-123' },
-    { command: '/pin', input: '/pin' },
     // R7 task 094 / FR-18 — `/playbooks` opens the Playbook Library modal (browse mode).
     { command: '/playbooks', input: '/playbooks' },
   ];
