@@ -3930,3 +3930,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-29: PR 4929 LANDED 332ffb4224185b0069be0c7fa760b587f2d6f74e, verified; its two dev scripts are run by the Release coordinator on the owner's yes in the system alerts session, results to come.
 - 2026-12-29: PRs 4928 (38c840e04947832806f7b38fee070068b137a648) and 4927 (8405fe06158a73829ae90c56f33e4759046cef1f) LANDED, verified. Owner (relayed by consolidation-r1): one-time ADR-052 exception for 4928; the move to the scheduler stays under #976.
 - 2026-12-29: PR 4935 LANDED 3d091d5629c6d12e069af6abc7d467ac4e952a4a, verified. Next dev build requested by consolidation-r1; IP's row 119 count must be 0 before the deploy (asked of the Release coordinator).
+- 2026-12-29: PR 4929's two dev scripts applied by the Release coordinator, -Verify passes for both (reported by the system alerts session); SystemAlerts stays off.
