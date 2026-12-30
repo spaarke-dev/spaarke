@@ -409,7 +409,8 @@ internal static partial class RecordTableRules
         // (a field-mapping rule, an AI output mapping, the Update Record node, the record-creation mapping) sets, moves or clears it: a user-set stamp
         // would make a never-published Draft hold work as a gap, and a cleared one would hide a published version's window. ISS-082 (uac-r2 review of
         // PR #4460) adds the version's Procedure lookup: the column is set by its own writer (ProcedureService.CreateVersionAsync), once, at create.
-        // Registered for those two columns only, and every other column of the table is exactly as it was. A Procedure Version is created by ProcedureService alone, so the generic
+        // #4482 adds who published, re-dated and retired the version, and when: each is set by its own writer, in the write that makes the change.
+        // Registered for those columns only, and every other column of the table is exactly as it was. A Procedure Version is created by ProcedureService alone, so the generic
         // create is refused (GenericCreateOnlyRefused): RecordCreationService answers record_creation.table_unsupported, the same as for an unregistered
         // table, and the chat create tool answers in its own words (DataverseCreateRecordHandler.CreatedOnlyByItsWriterCreateBlockedMessage). Repair
         // skips the table (RecordCreationService.AppendOnlyTables) because it has no generic owner to repair.
@@ -419,10 +420,44 @@ internal static partial class RecordTableRules
             Kind = RecordTableKind.Child,
             MappingProtectedColumns = Columns(
                 Sprk.Bff.Api.Services.Finance.Procedures.ProcedureEntity.VersionPublishedOnColumn,
+                Sprk.Bff.Api.Services.Finance.Procedures.ProcedureEntity.VersionPublishedByColumn,
+                Sprk.Bff.Api.Services.Finance.Procedures.ProcedureEntity.VersionDatesChangedByColumn,
+                Sprk.Bff.Api.Services.Finance.Procedures.ProcedureEntity.VersionDatesChangedOnColumn,
+                Sprk.Bff.Api.Services.Finance.Procedures.ProcedureEntity.RetiredByColumn,
+                Sprk.Bff.Api.Services.Finance.Procedures.ProcedureEntity.RetiredOnColumn,
                 Sprk.Bff.Api.Services.Finance.Procedures.ProcedureEntity.VersionProcedureColumn),
             WriterOnlyColumns = Columns(
                 Sprk.Bff.Api.Services.Finance.Procedures.ProcedureEntity.VersionPublishedOnColumn,
+                Sprk.Bff.Api.Services.Finance.Procedures.ProcedureEntity.VersionPublishedByColumn,
+                Sprk.Bff.Api.Services.Finance.Procedures.ProcedureEntity.VersionDatesChangedByColumn,
+                Sprk.Bff.Api.Services.Finance.Procedures.ProcedureEntity.VersionDatesChangedOnColumn,
+                Sprk.Bff.Api.Services.Finance.Procedures.ProcedureEntity.RetiredByColumn,
+                Sprk.Bff.Api.Services.Finance.Procedures.ProcedureEntity.RetiredOnColumn,
                 Sprk.Bff.Api.Services.Finance.Procedures.ProcedureEntity.VersionProcedureColumn),
+            GenericCreateOnlyRefused = true,
+        },
+        // ebilling-r1 #4482: who retired a Procedure (ProcedureService.RetireAsync) and who published a rate card (RateCardImportService.PublishAsync),
+        // and when. Each is set by its own writer. Registered for those two columns of each table only (the DEF-061 mechanism above); both tables'
+        // rows are created by their typed writers alone, so the generic create stays refused (as when they were not registered) and Repair does not
+        // touch them (RecordCreationService.NotCreatedHereTables).
+        new RecordTableRule
+        {
+            Table = "sprk_procedure",
+            Kind = RecordTableKind.Child,
+            MappingProtectedColumns = Columns(Sprk.Bff.Api.Services.Finance.Procedures.ProcedureEntity.RetiredByColumn, Sprk.Bff.Api.Services.Finance.Procedures.ProcedureEntity.RetiredOnColumn),
+            WriterOnlyColumns = Columns(Sprk.Bff.Api.Services.Finance.Procedures.ProcedureEntity.RetiredByColumn, Sprk.Bff.Api.Services.Finance.Procedures.ProcedureEntity.RetiredOnColumn),
+            GenericCreateOnlyRefused = true,
+        },
+        new RecordTableRule
+        {
+            Table = "sprk_ratecard",
+            Kind = RecordTableKind.Child,
+            MappingProtectedColumns = Columns(
+                Sprk.Bff.Api.Services.Finance.RateCardImportService.CardPublishedByColumn,
+                Sprk.Bff.Api.Services.Finance.RateCardImportService.CardPublishedOnColumn),
+            WriterOnlyColumns = Columns(
+                Sprk.Bff.Api.Services.Finance.RateCardImportService.CardPublishedByColumn,
+                Sprk.Bff.Api.Services.Finance.RateCardImportService.CardPublishedOnColumn),
             GenericCreateOnlyRefused = true,
         },
         // spaarke-ai-platform-consolidation-r1 task 062, uac-r2 review (2026-12-10): the columns the run row's read decision reads

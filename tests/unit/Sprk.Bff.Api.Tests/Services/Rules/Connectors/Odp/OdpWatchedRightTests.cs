@@ -105,12 +105,13 @@ public sealed class OdpWatchedRightTests
         (Count(failed, "failed"), Count(failed, "waiting"), Count(failed, "events"), failed.Success).Should().Be((1, 0, 0, false));
         world.Store.All.Should().HaveCount(stored);
         (await lists.ReadAsync(OdpPollerJob.Feed.ConnectorId, number, default)).Should().BeEquivalentTo(cursor);
-        (await lists.ReadUnwrittenAsync(OdpPollerJob.Feed.ConnectorId, default)).Should().BeEmpty();
+        (await lists.ReadUnwrittenAsync(OdpPollerJob.Feed.ConnectorId, default)).Should().ContainSingle().Which.RightId.Should().Be(Right, "its answer waits");
         world.Log.Entries.Should().NotContain(e => e.Contains(text) || e.Contains(WatchedNumber) || e.Contains("20260930"));
 
         world.FamilyFault = null;
         world.FilingColumns["sprk_event"].Add(InheritedAccessPermission.Column);
         (Count(await world.RunAsync(), "created")).Should().Be(hasACursor ? 1 : 2);
+        (await lists.ReadUnwrittenAsync(OdpPollerJob.Feed.ConnectorId, default)).Should().BeEmpty();
     }
 
     [Fact]

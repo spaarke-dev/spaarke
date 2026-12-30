@@ -493,7 +493,7 @@ internal sealed class RecordUpdateService
 
         // Task 156, owner round 8 item 1 (§6.5 path B): the copies this write moved are re-stamped NOW, in the same operation,
         // after the caller's own update succeeded. A write that can move no stamp reads nothing. Never thrown: a child that fails
-        // is logged and the reconciliation job repairs it; the caller's update stands either way.
+        // is logged and the reconciliation job repairs it, unless its table is held back there; the caller's update stands either way.
         var restamp = await _restamp
             .AfterWriteAsync(tablename, recordId, mapped.Item!.Columns)
             .ConfigureAwait(false);
@@ -501,7 +501,7 @@ internal sealed class RecordUpdateService
         {
             _logger.LogWarning(
                 "[dataverse.update_record] the core-ancestor re-stamp after the update of {Entity} {RecordId} did not finish "
-                + "(failures={Failures} truncated={Truncated}); the reconciliation job completes it within one cycle",
+                + "(failures={Failures} truncated={Truncated}); the reconciliation job repairs it, unless the table is held back there",
                 tablename, recordId, restamp.Failures.Count, restamp.Truncated);
         }
 
@@ -594,14 +594,15 @@ internal sealed class RecordUpdateService
             {
                 _logger.LogWarning(
                     "[record.update] the core-ancestor re-stamp of {Entity} {RecordId} after an unknown outcome did not finish; the "
-                    + "reconciliation job completes it correlationId={CorrelationId}", tablename, recordId, correlation);
+                    + "reconciliation job repairs it, unless the table is held back there correlationId={CorrelationId}", tablename, recordId, correlation);
             }
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex,
-                "[record.update] the core-ancestor re-stamp of {Entity} {RecordId} after an unknown outcome failed; the reconciliation job "
-                + "completes it correlationId={CorrelationId}", tablename, recordId, correlation);
+            _logger.LogError(
+                "[record.update] the core-ancestor re-stamp of {Entity} {RecordId} after an unknown outcome failed ({ExceptionType}); the "
+                + "reconciliation job repairs it, unless the table is held back there correlationId={CorrelationId}",
+                tablename, recordId, ex.GetType().Name, correlation);
         }
 
         // Neither throws: a failure is logged by the step and completed by its job.
@@ -912,7 +913,7 @@ internal sealed class RecordUpdateService
                     {
                         _logger.LogWarning(
                             "[dataverse.update_record] the core-ancestor re-stamp after the update of {Entity} {RecordId} did not finish "
-                            + "(failures={Failures} truncated={Truncated}); the reconciliation job completes it within one cycle",
+                            + "(failures={Failures} truncated={Truncated}); the reconciliation job repairs it, unless the table is held back there",
                             tablename, recordId, restamp.Failures.Count, restamp.Truncated);
                     }
                 })

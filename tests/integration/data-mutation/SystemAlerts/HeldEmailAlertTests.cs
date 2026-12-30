@@ -40,31 +40,33 @@ public sealed class HeldEmailAlertTests
     private const int Open = 100000000;
     private const int Closed = 100000002;
 
-    private readonly InMemoryDataverse _rows = new();
-    private readonly FakeDlqServiceBus _bus = new();
-    private readonly CapturingLoggerProvider _logs = new();
-    private readonly FakeTimeProvider _time = new(new DateTimeOffset(2026, 3, 4, 5, 30, 0, TimeSpan.Zero));
+    private readonly HeldEmailSweepBed _bed = new();
+    private readonly InMemoryDataverse _rows;
+    private readonly FakeDlqServiceBus _bus;
+
+    public HeldEmailAlertTests() => (_rows, _bus) = (_bed.Rows, _bed.Bus);
 
     [Fact]
     public async Task Run_EmailsHeld_OpensOneCriticalRowWithTheNumberOfDifferentEmails()
     {
         const string Secret = "Kestrel exhibits from counsel@firm.example";
-        Hold("mail-1", secret: Secret);
-        Hold("mail-1", secret: Secret); // two sources queued the same e-mail
-        Hold("MAIL-1", secret: Secret); // upper and lower case make a different id
+        _bed.Hold("mail-1", secret: Secret);
+        _bed.Hold("mail-1", secret: Secret); // two sources queued the same e-mail
+        _bed.Hold("MAIL-1", secret: Secret); // upper and lower case make a different id
         _bus.AddRaw(EmailQueue, $"not a job: {Secret}", "InvalidFormat");
 
-        var result = await RunAsync();
+        var result = await _bed.RunAsync();
 
         result.Success.Should().BeTrue();
-        _rows.Writes.Should().ContainSingle("the queue has no other row").Which.Fields.Values.Should().NotContain(
-            value => value is string && ((string)value).Contains("Kestrel"));
+        AlertWrites().Should().ContainSingle();
+        _rows.Writes.SelectMany(write => write.Fields.Values).Should().NotContain(
+            value => value is string && (((string)value).Contains("Kestrel") || ((string)value).Contains("mail-1")));
         var row = Row();
         StatusOf(row).Should().Be(Open);
         row.GetAttributeValue<int>("sprk_affected").Should().Be(3);
         row.GetAttributeValue<string>("sprk_key").Should().Be("communications:held");
         row.GetAttributeValue<OptionSetValue>("sprk_severity").Value.Should().Be((int)SystemAlertSeverity.Critical);
-        _logs.AllText().Should().NotContain("Kestrel").And.NotContain("mail-1");
+        _bed.Logs.AllText().Should().NotContain("Kestrel").And.NotContain("mail-1");
     }
 
     [Theory]
@@ -74,10 +76,10 @@ public sealed class HeldEmailAlertTests
     {
         for (var i = 0; i < emails; i++)
         {
-            Hold($"mail-{i}");
+            _bed.Hold($"mail-{i}");
         }
 
-        await RunAsync();
+        await _bed.RunAsync();
 
         Row().GetAttributeValue<int>("sprk_affected").Should().Be(affected);
         Row().GetAttributeValue<string>("sprk_whattodo").Should().Contain("100 means 100 or more");
@@ -86,11 +88,11 @@ public sealed class HeldEmailAlertTests
     [Fact]
     public async Task Run_NoneHeldAnyMore_ClosesTheRow()
     {
-        Hold("mail-1");
-        await RunAsync();
+        _bed.Hold("mail-1");
+        await _bed.RunAsync();
         _bus.Reset();
 
-        (await RunAsync()).Success.Should().BeTrue();
+        (await _bed.RunAsync()).Success.Should().BeTrue();
 
         StatusOf(Row()).Should().Be(Closed);
     }
@@ -98,17 +100,18 @@ public sealed class HeldEmailAlertTests
     [Fact]
     public async Task Run_RowClosedByAPersonWhileAnEmailIsHeld_OpensItAgain()
     {
-        Hold("mail-1");
-        await RunAsync();
+        _bed.Hold("mail-1");
+        await _bed.RunAsync();
         await _rows.Object.UpdateAsync(
             Table, RowId, new Dictionary<string, object> { ["sprk_alertstatus"] = new OptionSetValue(Closed) }, CancellationToken.None);
 
-        await RunAsync();
+        await _bed.RunAsync();
 
         StatusOf(Row()).Should().Be(Open);
         Row().GetAttributeValue<int>("sprk_timesseen").Should().Be(1, "it is a new opening");
     }
 
+    // Covers the rows of the list as well: no write at all.
     [Theory]
     [InlineData(true, true)]
     [InlineData(true, false)]
@@ -118,23 +121,23 @@ public sealed class HeldEmailAlertTests
     {
         if (rowIsOpen)
         {
-            Hold("mail-1");
-            await RunAsync();
+            _bed.Hold("mail-1");
+            await _bed.RunAsync();
             _bus.Reset();
         }
 
         var before = _rows.Writes.Count;
         for (var i = 0; i < 1000; i++)
         {
-            Hold($"gone-{i}", DeadLetterQueueService.LeftMailboxReason);
+            _bed.Hold($"gone-{i}", DeadLetterQueueService.LeftMailboxReason);
         }
 
-        Hold("mail-2"); // behind the first 1,000 messages
+        _bed.Hold("mail-2"); // behind the first 1,000 messages
         _bus.ReceiverFault = queue => unreadable && queue == EmailQueue
             ? new ServiceBusException("unreachable", ServiceBusFailureReason.ServiceTimeout)
             : null;
 
-        var result = await RunAsync();
+        var result = await _bed.RunAsync();
 
         result.Success.Should().BeFalse("the queue was not read to its end");
         _rows.Writes.Should().HaveCount(before);
@@ -145,12 +148,12 @@ public sealed class HeldEmailAlertTests
     {
         for (var i = 0; i < 250; i++)
         {
-            Hold($"gone-{i}", DeadLetterQueueService.LeftMailboxReason);
+            _bed.Hold($"gone-{i}", DeadLetterQueueService.LeftMailboxReason);
         }
 
-        Hold("mail-1");
+        _bed.Hold("mail-1");
 
-        await RunAsync();
+        await _bed.RunAsync();
 
         Row().GetAttributeValue<int>("sprk_affected").Should().Be(1);
     }
@@ -162,10 +165,10 @@ public sealed class HeldEmailAlertTests
     public async Task Run_EmailThatLeftTheMailbox_CountsUnlessItWasGoneBeforeItsFirstDelivery(
         int delivery, bool sentAgain, string expectedReason)
     {
-        var message = Hold(InboundMailWorld.GraphId);
+        var message = _bed.Hold(InboundMailWorld.GraphId);
         if (sentAgain)
         {
-            await Queues().RedriveMessagesAsync(
+            await _bed.Queues().RedriveMessagesAsync(
                 new RedriveRequest { SequenceNumbers = [message.SequenceNumber] }, CancellationToken.None, EmailQueue);
             message = Received(_bus.Sent.Should().ContainSingle().Which.Message, delivery);
         }
@@ -178,11 +181,12 @@ public sealed class HeldEmailAlertTests
 
         var (reason, _) = await DeliverAsync(message, new InboundMailWorld { MessageGone = true });
         _bus.AddRaw(EmailQueue, message.Body.ToString(), reason);
-        var result = await RunAsync();
+        var result = await _bed.RunAsync();
 
         reason.Should().Be(expectedReason);
         result.Success.Should().BeTrue();
-        _rows.Writes.Should().HaveCount(expectedReason == "Poisoned" ? 1 : 0);
+        AlertWrites().Should().HaveCount(expectedReason == "Poisoned" ? 1 : 0);
+        _rows.Writes.Should().HaveCount(expectedReason == "Poisoned" ? 2 : 0, "the list has a row for each e-mail that counts, and no other");
     }
 
     // Beside the row: what the queue job leaves on the message for the list of held e-mails (task 023b).
@@ -194,13 +198,13 @@ public sealed class HeldEmailAlertTests
     {
         var world = new InboundMailWorld { MessageGone = failure == "gone" };
         world.Fault = operation => failure == "file" && operation.StartsWith("upload", StringComparison.Ordinal) ? new InvalidOperationException("down") : null;
-        var job = Hold(failure == "payload" ? "" : InboundMailWorld.GraphId);
+        var job = _bed.Hold(failure == "payload" ? "" : InboundMailWorld.GraphId);
 
         var (reason, properties) = await DeliverAsync(Received(new ServiceBusMessage(job.Body), JobContract.MaxDeliveryCount), world);
         _bus.Reset();
         _bus.AddDeadLetter(EmailQueue, JsonSerializer.Deserialize<JobContract>(job.Body, FakeDlqServiceBus.Json)!, reason, extra: properties.AsReadOnly());
-        var (messages, _) = await Queues().ListCommunicationMessagesAsync(10);
-        var email = HeldEmail.From(messages.Should().ContainSingle().Which, _time.GetUtcNow());
+        var (messages, _) = await _bed.Queues().ListCommunicationMessagesAsync(10);
+        var email = HeldEmail.From(messages.Should().ContainSingle().Which, _bed.Time.GetUtcNow());
 
         email.ReasonCode.Should().Be(expectedReason);
         email.CommunicationId.Should().Be(filed ? world.Communication.Id : null);
@@ -214,7 +218,7 @@ public sealed class HeldEmailAlertTests
     {
         _bus.AddRaw(JobsQueue, "{}", "MaxRetriesExceeded");
 
-        var result = await RunAsync(communicationQueue);
+        var result = await _bed.RunAsync(communicationQueue);
 
         result.Success.Should().BeTrue();
         _rows.Writes.Should().ContainSingle().Which.Fields["sprk_key"].Should().Be("queues:failed:" + JobsQueue);
@@ -222,21 +226,12 @@ public sealed class HeldEmailAlertTests
 
     private static Guid RowId { get; } = SystemAlertProblem.For(SystemAlertCode.CommunicationsHeld, null)!.RowId;
 
+    /// <summary>The writes of the one alert that rings; the rows of the list are in <see cref="HeldEmailListTests"/>.</summary>
+    private IEnumerable<WriteRecord> AlertWrites() => _rows.Writes.Where(write => write.Id == RowId);
+
     private Entity Row() => _rows.Get(Table, RowId);
 
     private static int? StatusOf(Entity row) => row.GetAttributeValue<OptionSetValue>("sprk_alertstatus")?.Value;
-
-    private ServiceBusReceivedMessage Hold(string mailboxMessageId, string reason = "Poisoned", string? secret = null) => _bus.AddDeadLetter(
-        EmailQueue,
-        new JobContract
-        {
-            JobType = IncomingCommunicationJobHandler.JobTypeName,
-            SubjectId = mailboxMessageId,
-            Payload = JsonSerializer.SerializeToDocument(
-                new { Resource = $"users/{InboundMailWorld.Mailbox}/messages/{mailboxMessageId}", MessageId = mailboxMessageId }),
-        },
-        reason,
-        secret: secret);
 
     private static ServiceBusReceivedMessage Received(ServiceBusMessage sent, int delivery) => ServiceBusModelFactory.ServiceBusReceivedMessage(
         body: sent.Body, messageId: "m", properties: sent.ApplicationProperties, deliveryCount: delivery);
@@ -256,38 +251,9 @@ public sealed class HeldEmailAlertTests
             });
 
         await new CommunicationJobProcessor(
-            _bus.Client, services, NullLogger<CommunicationJobProcessor>.Instance, Options.Create(BusOptions(EmailQueue)), _time)
+            _bus.Client, services, NullLogger<CommunicationJobProcessor>.Instance, Options.Create(HeldEmailSweepBed.BusOptions(EmailQueue)), _bed.Time)
             .ProcessMessageAsync(args.Object);
 
         return ends.Should().ContainSingle().Which;
-    }
-
-    private static ServiceBusOptions BusOptions(string communicationQueue) => new() { QueueName = JobsQueue, CommunicationQueueName = communicationQueue };
-
-    private DeadLetterQueueService Queues(string communicationQueue = EmailQueue) => new(
-        _bus.Client, new CommunicationTelemetry(), Options.Create(BusOptions(communicationQueue)), _logs.CreateLogger<DeadLetterQueueService>());
-
-    private async Task<JobRunResult> RunAsync(string communicationQueue = EmailQueue)
-    {
-        using var services = new ServiceCollection().AddScoped(_ => Queues(communicationQueue)).BuildServiceProvider();
-        var on = new SystemAlertOptions { Enabled = true };
-        var options = Mock.Of<IOptionsMonitor<SystemAlertOptions>>(monitor => monitor.CurrentValue == on);
-        var alerts = new SystemAlertService(
-            _rows.Object,
-            options,
-            new SystemAlertRecipients(
-                _rows.Object, new ConfigurationBuilder().Build(), options, Mock.Of<ISystemUserIdentityResolver>(),
-                Mock.Of<IServiceScopeFactory>(), NullLogger<SystemAlertRecipients>.Instance),
-            new NotificationService(_rows.Object, NullLogger<NotificationService>.Instance),
-            Mock.Of<IServiceScopeFactory>(),
-            Options.Create(new DataverseOptions()),
-            _time,
-            _logs.CreateLogger<SystemAlertService>());
-        var job = new SystemAlertSweepJob(
-            services.GetRequiredService<IServiceScopeFactory>(), alerts, options, _time, _logs.CreateLogger<SystemAlertSweepJob>());
-
-        return await job.ExecuteAsync(
-            new JobRunContext(Guid.NewGuid(), Guid.NewGuid().ToString(), JobRunTrigger.Scheduled, new Dictionary<string, object>()),
-            CancellationToken.None);
     }
 }

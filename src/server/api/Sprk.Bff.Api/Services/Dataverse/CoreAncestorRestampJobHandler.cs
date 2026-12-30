@@ -5,8 +5,9 @@ namespace Sprk.Bff.Api.Services.Dataverse;
 
 /// <summary>
 /// ADR-004 handler for <see cref="JobTypeName"/>: re-stamps ONE child from its source's current root
-/// (<see cref="CoreAncestorRestamper.RestampChildAsync"/>), cascading to its own children when it changed. Idempotent: a
-/// child already equal to its root is a no-op, so redelivery and an overlapping reconciliation run are both safe.
+/// (<see cref="CoreAncestorRestamper.RestampChildAsync"/>), and goes through its own children on every attempt, whether or not
+/// it changed: an attempt that stopped halfway may have written the child and not reached them. Idempotent: a row already equal
+/// to its root is not written, so redelivery and an overlapping reconciliation run are both safe.
 /// </summary>
 public sealed class CoreAncestorRestampJobHandler : IJobHandler
 {
@@ -51,7 +52,7 @@ public sealed class CoreAncestorRestampJobHandler : IJobHandler
                 job.Attempt, TimeProvider.System.GetElapsedTime(started));
         }
 
-        var report = await _restamper.RestampChildAsync(payload.Entity, payload.Id, ct).ConfigureAwait(false);
+        var report = await _restamper.RestampChildAsync(payload.Entity, payload.Id, ct, throughChildren: true).ConfigureAwait(false);
         var elapsed = TimeProvider.System.GetElapsedTime(started);
 
         if (report.Complete)
@@ -64,10 +65,10 @@ public sealed class CoreAncestorRestampJobHandler : IJobHandler
             // TRUNCATED only (verifier round 2 item 13): a bound stopped the cascade, and nothing failed. A retry re-lists
             // the same children from the first page and stops at the same bound, so it can never get further — retrying
             // would only end in a dead letter. The reconciliation job finishes the rest (it continues a stopped scan
-            // across runs), and the storage resolver refuses a stale copy until it does. Done, with a warning.
+            // across runs), except a table held back there, and the storage resolver refuses a stale copy until it does. Done, with a warning.
             _logger.LogWarning(
                 "{Prefix} Job {JobId}: the re-stamp of {Entity} {Id} stopped at a bound (examined={Examined} changed={Changed}); "
-                + "the rest is left to the reconciliation job, not retried.",
+                + "the rest is left to the reconciliation job, which repairs it unless the table is held back there; not retried.",
                 CoreAncestorRestamper.LogPrefix, job.JobId, payload.Entity, payload.Id, report.Examined, report.Changed);
             return JobOutcome.Success(job.JobId, JobType, elapsed);
         }
@@ -75,8 +76,8 @@ public sealed class CoreAncestorRestampJobHandler : IJobHandler
         var reason = string.Join("; ", report.Failures.Select(f => $"{f.Entity} {f.Id}: {f.Reason}"))
                      + (report.Truncated ? " (truncated)" : string.Empty);
 
-        // Retried until the queue's max attempts, then dead-lettered (visible) — and the reconciliation job repairs it
-        // regardless, so a dead letter here is never the only record of the stale copy.
+        // Retried until the queue's max attempts, then dead-lettered (visible). The reconciliation job repairs it as well, unless
+        // the table is held back there: then the dead letter and that job's report are the records of the stale copy.
         return job.IsAtMaxAttempts
             ? JobOutcome.Poisoned(job.JobId, JobType, reason, job.Attempt, elapsed)
             : JobOutcome.Failure(job.JobId, JobType, reason, job.Attempt, elapsed);

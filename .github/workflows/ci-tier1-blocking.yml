@@ -158,6 +158,7 @@ jobs:
               - 'tests/Insights/**'
               - 'tests/fixtures/**'
               - 'infrastructure/bicep/**'
+              - 'infrastructure/ai-search/**'
               - 'config/**'
               - 'src/dataverse/**'
               - 'scripts/**'

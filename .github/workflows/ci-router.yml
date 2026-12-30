@@ -205,10 +205,11 @@ jobs:
               - 'tests/Insights/**'
               - 'tests/fixtures/**'
               # Non-code inputs that tests in these projects read and assert on (review of #1922):
-              # ControlPlane tests pin infrastructure/bicep/** and scripts/seed-data/manifest.yaml,
+              # ControlPlane tests pin infrastructure/bicep/**, infrastructure/ai-search/** and scripts/seed-data/manifest.yaml,
               # IntegrationTests read src/dataverse/solutions/** and config/**, BFF source-scan
               # tests read src/dataverse/** and scripts/**.
               - 'infrastructure/bicep/**'
+              - 'infrastructure/ai-search/**'
               - 'config/**'
               - 'src/dataverse/**'
               - 'scripts/**'

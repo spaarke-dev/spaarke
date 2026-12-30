@@ -1,6 +1,7 @@
 using System.Text.RegularExpressions;
 using FluentAssertions;
 using Spaarke.Scheduling;
+using Sprk.Bff.Api.Services.Communication;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Services.SystemAlerts;
@@ -45,7 +46,7 @@ public sealed class SystemAlertCodesTests
             SystemAlertLinks.All.Should().Contain(code.Link);
         }
 
-        string[] expectedPlaces = code.SubjectKind is AlertSubjectKind.Job or AlertSubjectKind.Queue ? [SystemAlertCode.NamePlace] : [];
+        string[] expectedPlaces = code.SubjectKind is AlertSubjectKind.Job or AlertSubjectKind.Queue or AlertSubjectKind.HeldEmail ? [SystemAlertCode.NamePlace] : [];
         OpenPlaces(code.Title).Should().Equal(expectedPlaces);
         OpenPlaces(code.WhatToDo).Should().BeEmpty();
         OpenPlaces(code.Link ?? "").Should().BeEmpty();
@@ -113,6 +114,51 @@ public sealed class SystemAlertCodesTests
         AlertSubject.Reason("RUN-FAILED")!.Id.Should().Be(SystemAlertReason.RunFailed.Code);
     }
 
+    // FR-27: every code the admin command can show has a text of its own, and the texts are these. A text names the kind of fault only.
+    [Fact]
+    public void HeldEmail_EveryReasonCode_HasItsFixedText()
+    {
+        var texts = new Dictionary<string, string>
+        {
+            ["RecordOwnerUnresolved"] = "its filing could not be decided",
+            ["StorageIncomplete"] = "not all files are stored",
+            ["LookupFailed"] = "a read failed",
+            ["NotStarted"] = "the run could not start",
+            ["NotCreated"] = "it could not be filed",
+            ["MessageGone"] = "it is no longer in the mailbox",
+            ["StateUnknown"] = "the state of its run could not be read",
+            ["TooOldToResume"] = "it is too old to continue",
+            ["LockNotAcquired"] = "another run was working on it",
+            ["IntakeIncomplete"] = "its request is not complete",
+            ["IntakeRefused"] = "its request must be completed by hand",
+            ["Other"] = "a step after filing failed",
+            ["InvalidPayload"] = "the message does not name an e-mail",
+            ["InvalidFormat"] = "the message could not be read",
+            ["WrongQueue"] = "the message is not about an e-mail",
+            ["Poisoned"] = "its run failed",
+            ["MaxRetriesExceeded"] = "its run failed on every try",
+            ["MaxDeliveryCountExceeded"] = "its run failed on every try",
+            ["ProcessingError"] = "an unexpected error",
+            ["TTLExpiredException"] = "the message waited too long",
+            ["Unknown"] = "reason not known",
+        };
+        var codes = HeldEmail.HeldReasonCodes.Append(HeldEmail.UnknownReason).ToList();
+
+        codes.Should().OnlyHaveUniqueItems().And.BeEquivalentTo(texts.Keys);
+        codes.Should().AllSatisfy(code => SystemAlertReason.HeldEmail(code).Code.Should().Be(code));
+        codes.Should().AllSatisfy(code => SystemAlertReason.HeldEmail(code).Text.Should().Be(texts[code]));
+        codes.Should().AllSatisfy(code => AlertSubject.Reason(code).Should().BeNull("a reason of a held e-mail is not the subject of a rules alert"));
+        SystemAlertReason.HeldEmail("counsel@firm.example").Code.Should().Be("Unknown");
+    }
+
+    [Theory]
+    [InlineData("https://org.example.test/", "https://org.example.test" + SystemAlertLinks.HeldEmails)]
+    [InlineData("http://org.example.test", null)]
+    [InlineData("", null)]
+    [InlineData(null, null)]
+    public void Absolute_EnvironmentAddress_GivesAFullLinkOrNone(string? environmentUrl, string? expected) =>
+        SystemAlertLinks.Absolute(environmentUrl, SystemAlertLinks.HeldEmails).Should().Be(expected);
+
     [Fact]
     public void For_RefusedOrWrongSubject_GivesNoProblem()
     {
@@ -123,8 +169,8 @@ public sealed class SystemAlertCodesTests
     // Everybody who holds the role reads every row, so a row never leads to a business record (rights review of task 002).
 
     [Fact]
-    public void SubjectKinds_AreJobQueueAndReasonOnly() =>
-        Enum.GetNames<AlertSubjectKind>().Should().Equal("None", "Job", "Queue", "Reason");
+    public void SubjectKinds_AreJobQueueReasonAndHeldEmailOnly() =>
+        Enum.GetNames<AlertSubjectKind>().Should().Equal("None", "Job", "Queue", "Reason", "HeldEmail");
 
     [Fact]
     public void Links_HoldNoRecordId() =>
@@ -134,13 +180,18 @@ public sealed class SystemAlertCodesTests
     [InlineData("/main.aspx?pagetype=entityrecord&etn=sprk_matter&id=0b6e3a0e-7a5c-4f0e-9d55-0d1b8a2f4c11", true)]
     [InlineData("/main.aspx?pagetype=entityrecord&etn=sprk_matter&id=%7B0B6E3A0E7A5C4F0E9D550D1B8A2F4C11%7D", true)]
     [InlineData("/main.aspx?pagetype=entitylist&etn=sprk_systemalert", false)]
+    [InlineData("/main.aspx?pagetype=entitylist&etn=sprk_systemalert&viewid=%7Bb522f53f-5161-2702-f13b-fa9c39f9314c%7D", false)]
+    [InlineData("/main.aspx?pagetype=entitylist&etn=sprk_systemalert&viewid=%7B0b6e3a0e-7a5c-4f0e-9d55-0d1b8a2f4c11%7D", true)]
     public void HoldsRecordId_Control_FindsALinkToOneRecord(string link, bool expected) =>
         HoldsRecordId(link).Should().Be(expected);
 
-    /// <summary>A link to one record names the record page or carries an id. A link to a saved view needs its own exception here, with the reason.</summary>
+    /// <summary>
+    /// A link to one record names the record page or carries an id. The one exception, by its value: the view "Held e-mails" of the alerts table,
+    /// whose id is fixed in the code (FR-27). A link to another saved view needs its own exception here, with the reason.
+    /// </summary>
     private static bool HoldsRecordId(string link) =>
         link.Contains("entityrecord", StringComparison.OrdinalIgnoreCase)
-        || Regex.IsMatch(link, "[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}", RegexOptions.IgnoreCase);
+        || Regex.IsMatch(link.Replace("b522f53f-5161-2702-f13b-fa9c39f9314c", ""), "[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}", RegexOptions.IgnoreCase);
 
     private static IEnumerable<string> OpenPlaces(string text) => Regex.Matches(text, @"\{[^}]*\}").Select(match => match.Value);
 

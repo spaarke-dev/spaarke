@@ -826,8 +826,20 @@ jobs:
         shell: pwsh
         run: |
           Import-Module Pester -RequiredVersion 5.7.1
-          $r = Invoke-Pester -Path tests/scripts/Set-EbillingFinancialsSection.Tests.ps1, tests/scripts/Deploy-EbillingFormsViews.Tests.ps1 -Output Detailed -PassThru
+          $r = Invoke-Pester -Path tests/scripts/Set-EbillingFinancialsSection.Tests.ps1, tests/scripts/Deploy-EbillingFormsViews.Tests.ps1, tests/scripts/Deploy-EbillingProcedurePersonColumns.Tests.ps1 -Output Detailed -PassThru
           if ($r.FailedCount -gt 0 -or $r.FailedContainersCount -gt 0 -or $r.TotalCount -eq 0) { exit 1 }
+
+      # ebilling-r1: the procedure schema, stored file schema and file store role scripts (#4913). Pester 4.10.1: it reads the suites'
+      # 3.4 syntax and, unlike 3.4, runs on Linux. A suite that does not load counts as a failed test.
+      - name: Pester (eBilling schema and file store scripts)
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          Install-Module Pester -RequiredVersion 4.10.1 -Scope CurrentUser -Force -SkipPublisherCheck
+          Import-Module Pester -RequiredVersion 4.10.1
+          $r = Invoke-Pester -Script tests/scripts/Deploy-EbillingProcedureSchema.Tests.ps1, tests/scripts/Deploy-EbillingStoredFileSchema.Tests.ps1, tests/scripts/Test-EbillingFileStoreRole.Tests.ps1 -PassThru
+          if ($r.FailedCount -gt 0 -or $r.PassedCount -eq 0) { exit 1 }
+          exit 0   # some tests expect a child process to fail; its exit code must not become the step's
 
   # --------------------------------------------------------------------------
   # onboarding-script-tests: the Pester controls for the data onboarding scripts (spaarke-data-onboarding-r1): the batch

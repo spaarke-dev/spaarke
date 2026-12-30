@@ -1723,7 +1723,7 @@ internal static partial class IpKeyFieldChange
         && Guid.TryParse(value.GetString(), out var team) ? team : null;
 
     /// <summary>Re-stamps every row filed under the moved right with its family (ADR-034 one hop). Never throws: an unfinished
-    /// re-stamp is logged and completed by the stamp job.</summary>
+    /// re-stamp is logged, and the reconciliation job repairs it, unless the table is held back there.</summary>
     private static async Task RestampRowsUnderAsync(
         string entity, Guid id, CoreAncestorRestamper restamper, ILogger logger, string traceId)
     {
@@ -1735,13 +1735,13 @@ internal static partial class IpKeyFieldChange
             if (!restamp.Complete)
             {
                 logger.LogWarning("[IP-KEY-CHANGE] {Table} {Id}: the re-stamp of its rows did not finish (failures={Failures}); " +
-                    "the stamp job completes it within one cycle (traceId={TraceId})", entity, id, restamp.Failures.Count, traceId);
+                    "the reconciliation job repairs it, unless the table is held back there (traceId={TraceId})", entity, id, restamp.Failures.Count, traceId);
             }
         }
         catch (Exception ex)
         {
-            logger.LogError(ex, "[IP-KEY-CHANGE] {Table} {Id}: the re-stamp of its rows faulted; the stamp job completes it " +
-                "(traceId={TraceId})", entity, id, traceId);
+            logger.LogError("[IP-KEY-CHANGE] {Table} {Id}: the re-stamp of its rows faulted ({ExceptionType}); the reconciliation job " +
+                "repairs it, unless the table is held back there (traceId={TraceId})", entity, id, ex.GetType().Name, traceId);
         }
     }
 

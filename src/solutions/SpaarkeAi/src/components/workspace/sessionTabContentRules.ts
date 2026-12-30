@@ -303,6 +303,11 @@ export function uploadSessionOf(widgetData: unknown): string | null {
   return typeof upload?.sessionId === 'string' ? upload.sessionId : null;
 }
 
+/** The tab was opened with a drafted text or an upload of session `sessionId`. */
+export function isOpenedFrom(widgetData: unknown, sessionId: string): boolean {
+  return ledgerSessionOf(widgetData) === sessionId || uploadSessionOf(widgetData) === sessionId;
+}
+
 /** A tab's data with `html` as its unsaved draft text. */
 export function withDraftHtml(widgetData: JsonObject | null, html: string): JsonObject {
   const compose = asObject(widgetData?.compose);

@@ -1182,8 +1182,10 @@ public sealed partial class RecordCreationServiceMappingSeamTests
             .Setup(e => e.RetrieveAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
             .Returns((string t, Guid id, string[] c, CancellationToken ct) => _stamps.Service.RetrieveAsync(t, id, c, ct));
         restampEntities
-            .Setup(e => e.UpdateAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
-            .Returns((string t, Guid id, Dictionary<string, object> f, CancellationToken ct) => _stamps.Service.UpdateAsync(t, id, f, ct));
+            .Setup(e => e.UpdateIfRowVersionMatchesAsync(
+                It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
+            .Returns((string t, Guid id, string v, Dictionary<string, object> f, CancellationToken ct) =>
+                _stamps.Service.UpdateIfRowVersionMatchesAsync(t, id, v, f, ct));
         restampEntities
             .Setup(e => e.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
             .Returns((QueryExpression q, CancellationToken ct) => _stamps.Service.RetrieveMultipleAsync(q, ct));

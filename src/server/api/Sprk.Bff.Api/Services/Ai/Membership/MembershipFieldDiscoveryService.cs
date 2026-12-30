@@ -91,8 +91,12 @@ public class MembershipFieldDiscoveryService : IMembershipFieldDiscoveryService
     /// replaced them would still be addressable and would keep serving touch history as membership for up to
     /// the TTL; the bump orphans every v2 entry.
     /// </para>
+    /// <para>
+    /// <b>Bumped 3 → 4 by GitHub #4482.</b> Three more mandatory exclusions (who published, re-dated or retired a Procedure or a rate card).
+    /// Their columns are created before the BFF that excludes them is deployed, so a v3 entry may already list them as membership.
+    /// </para>
     /// </remarks>
-    internal const int CacheVersion = 3;
+    internal const int CacheVersion = 4;
 
     // Strip trailing decimal digits from a logical name suffix, e.g.,
     // "assignedattorney1" → "assignedattorney". Matches the CamelCase strategy
