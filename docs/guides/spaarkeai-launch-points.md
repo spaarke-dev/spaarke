@@ -191,7 +191,6 @@ https://spaarkedev1.crm.dynamics.com/WebResources/sprk_spaarkeai?matterId=3fa85f
 When the SpaarkeAi shell (`ThreePaneShell`; formerly `StandaloneAiProvider`, deleted 2026-07 by ai-architecture-redesign-r1) detects a `matterId` parameter (passed from `main.tsx` via the `entityContext` prop), it:
 1. Sets `entityContext.entityType = "sprk_matter"`
 2. Sets `entityContext.entityId = matterId`
-3. Requests scoped playbooks and tools from the BFF `/api/ai/chat/context-mappings/standalone` endpoint using the resolved matter context
 
 This means the AI session opens identically to an entity form launch from a matter record, without requiring the user to navigate to the matter form first.
 

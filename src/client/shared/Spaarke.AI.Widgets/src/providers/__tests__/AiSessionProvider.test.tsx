@@ -36,9 +36,8 @@ import type { WorkspacePaneEvent, ContextPaneEvent, SafetyPaneEvent } from '../.
 import type { AiPaneEvent } from '../../types/aiContext';
 
 // ---------------------------------------------------------------------------
-// Mock @spaarke/auth — AiSessionProvider calls buildBffApiUrl + useAuth at
-// render time. The tests below don't trigger the BFF fetch (entityContext is
-// omitted so the useEffect guard exits early), so the default mocked useAuth
+// Mock @spaarke/auth — AiSessionProvider calls useAuth at render
+// time and sends no request itself, so the default mocked useAuth
 // (isAuthenticated: true with stub getAccessToken / authenticatedFetch /
 // tenantId) is sufficient.
 //
@@ -54,7 +53,6 @@ jest.mock('@spaarke/auth', () => {
   const stubFetch = jest.fn().mockRejectedValue(new ApiError('HTTP 404', 404, null));
   const stubGetAccessToken = jest.fn().mockResolvedValue('test-access-token');
   return {
-    buildBffApiUrl: (base: string, path: string) => `${base}${path}`,
     authenticatedFetch: stubFetch,
     useAuth: jest.fn(() => ({
       isAuthenticated: true,
@@ -87,7 +85,7 @@ const mine = (key: string): string => personalKey(key, 'person-1');
 /**
  * Standard test wrapper:
  *   PaneEventBusProvider (with caller-supplied bus for inspection)
- *     └─ AiSessionProvider (no entityContext → no BFF fetch)
+ *     └─ AiSessionProvider
  */
 function makeWrapper(bus: PaneEventBus, overrides?: Partial<React.ComponentProps<typeof AiSessionProvider>>) {
   return function Wrapper({ children }: { children: React.ReactNode }): React.JSX.Element {
