@@ -76,6 +76,7 @@ There the package import changes the columns, and after it the time of day of th
 
 ### 3.3 Limits
 
+- Until the `SpaarkeMaster` source carries this change, import no `SpaarkeMaster` package into an environment whose columns are already Date Only: the package still says User Local, and what the import then does to a one-way column is not known.
 - The publish of a table also takes other unpublished changes of that table and its columns live, such as a label. The script detects pending forms, views and charts, not these. Ask who is customizing the two tables before step 5.
 - If the client library cannot be used, the alternative is a Web API `PATCH` of `{"<column>":"yyyy-MM-dd"}` for each row whose time was not 00:00Z. Unlike the conversion job it changes Modified On. The script does not do this by itself.
 
