@@ -194,6 +194,27 @@ internal sealed class AgreementSegmentation
         internal AnchorChecker(AgreementSegmentation segmentation) => _segmentation = segmentation;
 
         /// <summary>
+        /// The clause's visible text before and after <paramref name="quote"/>, as the plan's earlier edits leave it; null when an
+        /// insertion anchored at that quote would be refused.
+        /// </summary>
+        public (string Before, string Following)? Around(string para, string quote)
+        {
+            if (!_segmentation._byParaKey.TryGetValue(para, out var section))
+            {
+                return null;
+            }
+
+            var clause = _clauses.TryGetValue(para, out var edited) ? edited : new ClauseState(section.VisibleText!, section.EditableText!, []);
+            if (clause.Insert(quote, string.Empty, out _) is not null)
+            {
+                return null;
+            }
+
+            var at = clause.Visible.IndexOf(quote, StringComparison.Ordinal);
+            return (clause.Visible[..at], clause.Visible[(at + quote.Length)..]);
+        }
+
+        /// <summary>
         /// Checks one edit (its members as the model wrote them, null when unused). On success the edit is recorded as applied.
         /// </summary>
         /// <returns>One of <see cref="AgreementRefusalCodes"/>, or null when the edit fits.</returns>

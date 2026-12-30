@@ -355,6 +355,52 @@ public sealed class AgreementAiEditPlanSeamTests
         clause.Insert(clause.IndexOf(after, StringComparison.Ordinal) + after.Length, edit.GetProperty("insert").GetString()!).Should().Be(expected);
     }
 
+    // Issue 4921: the inserted words and the full stop at the anchor must make one sentence or two, never "stop. except that" or "secret The".
+    // Each case is the clause as the engine leaves it.
+    [Theory]
+    // a fragment anchored through the full stop goes before it
+    [InlineData("3. Use. The courts have exclusive jurisdiction.", "have exclusive jurisdiction.", "except that a party may seek relief in any court.", "3. Use. The courts have exclusive jurisdiction, except that a party may seek relief in any court.")]
+    [InlineData("3. Use. Keep it secret. Then return it.", "Keep it secret.", "at all times", "3. Use. Keep it secret at all times. Then return it.")]
+    [InlineData("3. Use. Keep it secret. Then return it.", "Keep it secret. ", "provided that the law allows it. ", "3. Use. Keep it secret, provided that the law allows it. Then return it.")]
+    [InlineData("3. Use. Keep it secret. Then return it.", "Keep it secret.", ", and safe.", "3. Use. Keep it secret, and safe. Then return it.")]
+    [InlineData("3. Use. Keep it. Then return it. You must keep it.", "return it.", "except copies.", "3. Use. Keep it. Then return it, except copies. You must keep it.")]
+    // the shorter quote also stands elsewhere, so it grows to the left until it is unique
+    [InlineData("3. Use. Tell no one, and tell no one of it. Then tell no one.", "no one.", "except advisers.", "3. Use. Tell no one, and tell no one of it. Then tell no one, except advisers.")]
+    // a whole sentence anchored before the full stop goes after it
+    [InlineData("3. Use. Keep it secret. Then return it.", "Keep it secret", "The Recipient tells no one.", "3. Use. Keep it secret. The Recipient tells no one. Then return it.")]
+    [InlineData("3. Use. Keep it secret.", "Keep it secret", " \"Purpose\" means the talks only.", "3. Use. Keep it secret. \"Purpose\" means the talks only.")]
+    // other words that bring their own full stop to one that is there
+    [InlineData("3. Use. Keep it secret. Then return it.", "Keep it secret", "at all times.", "3. Use. Keep it secret at all times. Then return it.")]
+    [InlineData("3. Use. The courts of New York. Then return it.", "of New York", "County.", "3. Use. The courts of New York County. Then return it.")]
+    // a full stop that does not end the sentence is no reason to move anything
+    [InlineData("3. Use. Tell Acme Inc. and its staff. Then return it.", "Acme Inc.", "or its affiliates", "3. Use. Tell Acme Inc. or its affiliates and its staff. Then return it.")]
+    [InlineData("3. Use. Tell Acme Inc. Then return it.", "Acme Inc.", "or its affiliates.", "3. Use. Tell Acme Inc. or its affiliates. Then return it.")]
+    [InlineData("3. Use. See Section 9.2 below. Then return it.", "Section 9", "The Recipient tells no one.", "3. Use. See Section 9 The Recipient tells no one..2 below. Then return it.")]
+    public async Task BuildEditPlan_FitsAnInsertionToTheFullStopAtItsAnchor(string clause, string after, string insert, string expected)
+    {
+        var rig = new Rig(_ => Edits(Edit("nda.term", "3. Use.", after: after, insert: insert)));
+
+        var plan = await rig.Ai.BuildEditPlanAsync(Request(InlineSegmentation((0, "3. Use.", clause))));
+
+        plan.RefusedEdits.Should().BeEmpty();
+        using var json = JsonDocument.Parse(plan.PlanJson);
+        var edit = json.RootElement.GetProperty("edits")[0];
+        var anchor = edit.GetProperty("after").GetString()!;
+        clause.Split(anchor).Should().HaveCount(2, "the engine needs an anchor that occurs exactly once");
+        clause.Insert(clause.IndexOf(anchor, StringComparison.Ordinal) + anchor.Length, edit.GetProperty("insert").GetString()!).Should().Be(expected);
+    }
+
+    [Fact]
+    public async Task BuildEditPlan_WhenTheQuotedAnchorIsNotUnique_StillRefusesIt_EvenWhenOnlyOneIsBeforeAFullStop()
+    {
+        var rig = new Rig(_ => Edits(Edit("nda.term", "3. Use.", after: "keep it", insert: "The Recipient tells no one.")));
+
+        var plan = await rig.Ai.BuildEditPlanAsync(Request(InlineSegmentation((0, "3. Use.", "3. Use. You keep it safe. Always keep it."))));
+
+        plan.EditCount.Should().Be(0);
+        plan.RefusedEdits.Should().ContainSingle().Which.Code.Should().Be(AgreementRefusalCodes.NotUnique);
+    }
+
     // ── Faults of the output as a whole: a typed failure, never a returned plan ─────────────────
 
     [Theory]
