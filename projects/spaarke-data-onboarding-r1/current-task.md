@@ -9,8 +9,8 @@
 |-------|-------|
 | **Branch** | `work/spaarke-data-onboarding-r1`; last merge to master: PR #4910 (8516679a71, D-ON-30; uac-r2 agreed at b40deea1c0) |
 | **Active** | Task 034 (validation stage and report), FULL, slice 9 of 10 (`environment.role`, `environment.automations`): being built. Design: `notes/034-validation-design.md`; section 9 (uac-r2's rulings) wins over the sections above it. uac-r2 agreed the slice 9 design on 2026-12-29; its answers are in the shared notes folder, `onboarding-034-slice9-uac-r2-PRIVATE.md` (never in git). |
-| **Next action** | Take in the findings of the one Opus review (of b032a8e949), then step 6 below. |
-| **Uncommitted** | Nothing, or the facts per table (duplicate rules, audit switch) in `AutomationCheck`. Local, not pushed: a55c753eda, cf3af440b7, b032a8e949 and the merge of master cb6a870bb5 (12659ed492). |
+| **Next action** | Review findings are taken in (fa8cb3eaa7). Complete run at HEAD, then push, PR, full SHA to uac-r2, merge after its AGREE. |
+| **Uncommitted** | Nothing. Local, not pushed: everything since PR #4910. |
 | **Owed** | PR #4720 (origin rules in `BulkRecordWriter`): agreed and merged (cb4f72af90). The organization's import policy and registry entry (uac-r2 reviews). A MigrationGuard verdict for `EvaluateActionJobHandler` with rules-engine-r1. Tell ip-module-r1 when 070 is about to be scheduled, when 4f starts, before any rename of the batch lookup. |
 | **Open owner questions** | Before the first load: the import identity's extra Read, its field security profile (now with the two IP dates, task 070), and CREATE only on the communication's access record. |
 
