@@ -1,6 +1,6 @@
 # Current Task State - spaarke-ip-module-r1
 
-> **Last Updated**: 2026-12-30, 12:15Z (paused for a restart of the PC; no agent, run or live step of ours is open).
+> **Last Updated**: 2026-12-30, 15:45Z.
 > **Format**: CURRENT state only. Standing directives and gotchas are in the project `CLAUDE.md`; history is in git.
 
 ## Quick Recovery (READ THIS FIRST)
@@ -8,8 +8,8 @@
 | Field | Value |
 |-------|-------|
 | **Task** | Follow-ups after the merge to master (PR #4888, 973580ff5c); functional test on DEV |
-| **Step** | On master since: #4900 to #4937, #4946, #4954, #4979 (c9cbcc2601, renewal rows follow the family, D2). Open: #4983 (lock script), waits for its checks and uac-r2 |
-| **Next Action** | After the restart (the System monitor or the owner says so): 1. look at #4983 and uac-r2's answer; merge pinned to the agreed head. 2. The two fix rounds below (family move, renewal routes), one agent each. 3. DEF-68. Helper scripts are in the shared notes, `ip-tools/`; copy them to `/tmp` first. When the owner says the browser is signed in: `ip-dev-check-build-112.md` on build 113 ("TEST IP 113", step 14 re-file); message the Release coordinator right before the first right and at the end, results to it and provisioning-r1. Until then create nothing |
+| **Step** | On master since: #4900 to #4937, #4946, #4954, #4979, #4983 (fdd9ca884b). Open: #4990 (lock script, group teams; uac-r2 AGREE at 89a574ba40) |
+| **Next Action** | 1. #4990: when the complete ArchTests run (`/tmp/l4-arch.log`) is clean and Router says pass: read the logs (`/tmp/joblogs.sh`), merge pinned to 89a574ba408707681b4f96500b4dc6f85a193d6f, landed SHA to uac-r2. 2. Family slice: ArchTests, size, PR, SHA to uac-r2. 3. Report of the renewal routes agent and of the DEF-68 review. 4. Rebuild 038b on the newest master (below) |
 | **Work branch** | `work/spaarke-ip-module-r1`. **Never rebase or force-push** |
 | **Shared notes** | `C:\Users\ralph\AppData\Local\Claude-Data\claude_pzs8sxrjxfjjc\side-session-notes\local_b9a9f678-1823-4647-8d9b-2711c112dbc7`. PRIVATE; in each note the later sections win |
 | **Public repo rule** | Say what is REQUIRED, not what is missing. Detail goes in the shared notes |
@@ -19,16 +19,17 @@
 
 | Worktree | Branch | What | After the report |
 |---|---|---|---|
-| `C:\wt\ipmerge` | landed (#4979) | free; use for DEF-68 from master | |
-| `C:\wt\iptype` | `ip-r1/family-by-application` (737489ecb8, clean, local only) | The application writes the family change (A1) | Three small fixes: shared note `uac-r2-ip-family-and-loop-answer-2026-12-29.md`, section "A1, last scoped check". Then merge master, complete run (none finished yet on this code), ArchTests, size, PR, SHA to uac-r2. Then the follow-up job slice, the lock (A3), A4 |
-| `C:\wt\ipfacts` | `ip-r1/renewal-routes-rights` (4dccd9db17, clean, local only) | Renewal routes follow the caller's rights (DEF-67, #4943) | Review done, three fixes: end of `ip-change-renewal-decision-shape-2026-12-29.md`. Then complete run, size, PR, SHA to uac-r2 |
-| `C:\wt\iptypes` | `ip-r1/filing-type-writers-check` (678706b43c, PR #4983) | Lock script: who may write filing types; token lifetime | Sent to uac-r2; tell it the landed SHA |
-| `C:\wt\ipstamp` | landed | free | |
+| `C:\wt\iptypes` | `ip-r1/lock-script-group-teams` (89a574ba40, PR #4990) | Three checks uac-r2 asked for, due before either lock is set outside DEV | See Next Action 1 |
+| `C:\wt\iptype` | `ip-r1/family-by-application` (8b376b5061, clean, local only) | The application writes the family change (A1); the three small fixes are in, diff read | Complete run done: BFF unit 95,647 passed, 2 time-outs whose classes pass alone (10/10); Core 64, Cli 298, Migration 342, Rules 3,805, Scheduling 95, Spe 431, BFF integration 424, Rules.Job 34, Onboarding 2,532, ControlPlane 5,656. Left: complete ArchTests, size (`size42.ps1`), PR, SHA to uac-r2 with the known limits. Then the follow-up job slice, the lock (A3), A4 |
+| `C:\wt\ipfacts` | `ip-r1/renewal-routes-rights` | Renewal routes follow the caller's rights (DEF-67, #4943) | An implementer makes the review's fixes (report not in yet). Then read the diff, complete run, size, PR, SHA to uac-r2 |
+| `C:\wt\ipmerge` | `ip-r1/after-create-stamp` (2e064149d8, clean, local only) | DEF-68 (#4948): a row created directly runs the after-create step | One Opus review is running. Then fixes, complete run, size, PR (name in it: route budget communication-send 12 to 13; the first stamp of a Signal, #1872). Diff at the final head to uac-r2, ontology-r1 (DecisionRecordWriter, SignalWriter) and messaging-r4 (CommunicationService) BEFORE the merge; tell rre-414 and data-onboarding-r1. To raise: incoming mail (messaging-r4) and sprk_analysis creates don't run the step |
+| `C:\wt\ipstamp` | landed | remove it with the safe script | |
 
 `C:\wt\ipsrc` has an uncommitted edit of an old branch: look at it before removing. `C:\wt\ipzone` is an unusable partial checkout.
 
 ## Order of the next items
-0. Six direct writers run the step after the create (DEF-68, #4948): may start. Yes from rules-engine-r1 and messaging-r4 with conditions (end of `uac-r2-ip-family-and-loop-answer-2026-12-29.md`); ontology-r1 asked. Choose a family's first filing right (DEF-69, #4958). Both, and the lock A3, before moving a right to another family is offered anywhere. DEF-70 (#4969): reconciliation job skips tables that are not installed and says "writes are off". DEF-71 (#4980): the answer after a conflict on a sent write, stage change and filing type administration.
+0. **038b, IP owner team provisioning, rebuilt on the newest master** (the old local branch `ip-r1/task-038b` is about 4,500 commits behind; `tasks/038-ip-owner-team.poml` constraints, `notes/task-038-notes.md`). Every ordinary IP create needs the team and role it provisions, so the DEV test and the ACME cut wait for it. Asked provisioning-r1 (release with all 10 IP tables? conditions? H7c version?). Order: diff to provisioning-r1 and uac-r2, dry run on DEV, the owner's go, apply, test again. Never make the team by hand.
+0a. Choose a family's first filing right (DEF-69, #4958). DEF-68, DEF-69 and the lock A3 come before moving a right to another family is offered anywhere. DEF-70 (#4969), DEF-71 (#4980).
 1. DEF-66 (#4925), change the decision on a renewal period: agreed by uac-r2 and rules-engine-r1 (`ip-change-renewal-decision-shape-2026-12-29.md`). May start now; its routes use the question object of DEF-67. The payment condition of 064c-4 and the contract text to rules-engine-r1 come first.
 2. Forms, views and menus that exist on DEV only go into the SpaarkeMaster source, with the next IP change.
 3. Entering a deleted creating Action again: `ip-second-creating-action.md`, last sections. Before uac-r2's delete route.
@@ -41,8 +42,8 @@
 Order on master agreed with rules-engine-r1 and task 414: the renewal facts slice (landed), 405ap S3 (landed, 8cbaf35210), 414's pure move (its final list comes to us first), then the rest. The priority claim fact and slice A wait for the move.
 
 ## DEV and releases
-- All release conditions: `notes/release-order.md`. DEV runs build 113 (2e60f20634) since 2026-12-30 08:33Z, with the IP module, #4946 and #4954; pages `sprk_createiprightwizard`, `sprk_iprightactions`, `sprk_ipadministration` from build 112. No IP right exists there yet; the first one closes the way back to 111.
-- The functional test waits for the owner's sign-in in the app's Browser pane; its result decides about the ACME cut.
+- All release conditions: `notes/release-order.md`. DEV runs build 114 (cd08965c20) since 2026-12-30 14:05Z, with #4979; pages `sprk_createiprightwizard`, `sprk_iprightactions`, `sprk_ipadministration` from build 112. No IP right exists there yet; the first one closes the way back to 111.
+- The functional test (private note `ip-dev-check-build-112.md`, last section) is paused at step 3: the first create was refused as designed (409, IP owner team), nothing stored. The owner is signed in in the Browser pane. It goes on after 038b is applied on DEV, with a matter of a customer unit; message the coordinator again before the first right.
 - Both locks (base dates; type and parent) are asked from the owner by uac-r2; my advice: after the functional test, then the writing steps again. Below this code DEV needs `-Revert` of both first.
 - Job type 10 is on DEV. Every other environment needs `Set-IpFactsChangedJobType.ps1 -Verify` before the first build with this code. The PCT setting and its job go on together.
 - The buttons of the seven tables are imported but not shown yet; the owner runs "Regenerate ribbon metadata" (the coordinator tells the owner).
@@ -51,7 +52,7 @@ Order on master agreed with rules-engine-r1 and task 414: the renewal facts slic
 - Hand close was never run in a browser or against a real BFF; reinstatement form: one run against a real BFF on DEV first.
 
 ## Open owner questions
-Sign-in to DEV in the Browser pane (asked). In uac-r2's session: when to set the two locks. Later: should a correction of the closed reason be refused when the renewals show a lapsed period; is the date required when a right moves to granted or registered (proposed: remind only); who is told when renewal history can't be read (proposed: the paralegal); are renewal rows imported at all (OQ-7); OQ-5 with 064c-3.
+None from us now; the go for 038b on DEV comes after its dry run. In uac-r2's session: when to set the two locks. Later: should a correction of the closed reason be refused when the renewals show a lapsed period; is the date required when a right moves to granted or registered (proposed: remind only); who is told when renewal history can't be read (proposed: the paralegal); are renewal rows imported at all (OQ-7); OQ-5 with 064c-3.
 
 ## Working rules
 - A complete run names every project: ArchTests, `Sprk.Bff.Api.Tests`, the five `tests/unit/Spaarke.*`, `Spe.Integration.Tests`, `Sprk.Bff.Api.IntegrationTests`, the Rules, Onboarding and ControlPlane test projects, size; UI tests when client code changes; Pester when scripts change. `*LiveTests`, LoadTests and NightlyTests are left out; say so. A time-out whose class passes alone is accepted (#4512), nothing else.
