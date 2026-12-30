@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text;
 using Azure;
 using Azure.Search.Documents;
@@ -303,6 +304,47 @@ public sealed class SessionFileLazyReindexSeamTests
         summaryText.ExtractedText.Should().Contain("INDEMNIFICATION").And.Contain("CONFIDENTIALITY");
     }
 
+    // ─────────────────────────────────────────────────────────────────────────
+    // #5036 — one recall over every file of the session.
+    // ─────────────────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task AllFiles_AfterEviction_RebuildsUpToTheLimit_AndNamesTheFileItDidNotRead()
+    {
+        var files = new List<ChatSessionFile>();
+        for (var i = 0; i <= RecallSessionFileHandler.AllFilesMaxRebuilds; i++)
+        {
+            files.Add(await UploadAsync(TenantA, DocumentText, fileId: $"file{i}", fileName: $"agreement{i}.pdf"));
+        }
+        _hotIndex.EvictSession(TenantA, SessionId);
+        var extractionsBefore = _textExtractor.Calls;
+
+        var first = await RecallAllFilesAsync(BuildSession(TenantA, [.. files]));
+        var second = await RecallAllFilesAsync(BuildSession(TenantA, [.. files]));
+
+        (_textExtractor.Calls - extractionsBefore).Should().Be(files.Count, "each file is rebuilt once over the two calls");
+        first.Files!.Count(f => f.State == RecallSessionFileHandler.FileStateFound).Should().Be(RecallSessionFileHandler.AllFilesMaxRebuilds);
+        var notRead = first.Files!.Single(f => f.State == RecallSessionFileHandler.FileStateNotRead);
+        notRead.Reason.Should().Be(RecallSessionFileHandler.NotReadRebuildLimit);
+        first.Content.Should().Contain($"{notRead.FileName} (");
+        second.Files!.Should().OnlyContain(f => f.State == RecallSessionFileHandler.FileStateFound);
+        second.AllFilesRead.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task AllFiles_WhenTheRebuiltFileIsNotSearchableYet_SaysItWasNotRead()
+    {
+        var file = await UploadAsync(TenantA, DocumentText);
+        _hotIndex.EvictSession(TenantA, SessionId);
+        _hotIndex.WritesAreSearchable = false;
+
+        var payload = await RecallAllFilesAsync(BuildSession(TenantA, file));
+
+        payload.Files!.Should().ContainSingle().Which.Reason.Should().Be(RecallSessionFileHandler.TruncationReasonRehydrating);
+        payload.AllFilesRead.Should().BeFalse();
+        payload.Content.Should().NotContain("None");
+    }
+
     [Fact]
     public async Task SummaryText_TakesEachFileFromWhereItIs_AndNamesTheOneThatCannotBeRead()
     {
@@ -407,6 +449,22 @@ public sealed class SessionFileLazyReindexSeamTests
             },
             new AnalysisTool { Id = Guid.NewGuid(), Name = "recall_session_file", Type = ToolType.Custom },
             CancellationToken.None);
+    }
+
+    private async Task<RecallSessionFileHandler.RecallSessionFilePayload> RecallAllFilesAsync(ChatSession session)
+    {
+        var result = await BuildHandler(TenantA, session).ExecuteChatAsync(
+            new ChatInvocationContext
+            {
+                ChatSessionId = _sessionGuid,
+                TenantId = TenantA,
+                DecisionId = Guid.NewGuid(),
+                ToolArgumentsJson = """{"allFiles":true,"purpose":"answer_question","query":"INDEMNIFICATION"}"""
+            },
+            new AnalysisTool { Id = Guid.NewGuid(), Name = "recall_session_file", Type = ToolType.Custom },
+            CancellationToken.None);
+        result.Success.Should().BeTrue(result.ErrorMessage);
+        return result.GetData<RecallSessionFileHandler.RecallSessionFilePayload>()!;
     }
 
     private RecallSessionFileHandler BuildHandler(string tenantId, ChatSession session)
@@ -560,12 +618,20 @@ public sealed class SessionFileLazyReindexSeamTests
     /// </summary>
     private sealed class FakeSessionFilesIndex
     {
-        private readonly Dictionary<string, KnowledgeDocument> _docs = new(StringComparer.Ordinal);
+        private readonly ConcurrentDictionary<string, KnowledgeDocument> _docs = new(StringComparer.Ordinal);
 
         public int DocumentCount => _docs.Count;
 
+        /// <summary>False: a write succeeds but a search does not see it yet.</summary>
+        public bool WritesAreSearchable { get; set; } = true;
+
         public void Upsert(IEnumerable<KnowledgeDocument> docs)
         {
+            if (!WritesAreSearchable)
+            {
+                return;
+            }
+
             foreach (var doc in docs)
             {
                 _docs[doc.Id] = doc;
@@ -585,7 +651,7 @@ public sealed class SessionFileLazyReindexSeamTests
         {
             foreach (var id in IdsFor(tenantId, sessionId))
             {
-                _docs.Remove(id);
+                _docs.TryRemove(id, out _);
             }
         }
     }
@@ -598,12 +664,14 @@ public sealed class SessionFileLazyReindexSeamTests
     /// </summary>
     private sealed class CountingTextExtractor : ITextExtractor
     {
-        public int Calls { get; private set; }
+        private int _calls;
+
+        public int Calls => _calls;
 
         public async Task<TextExtractionResult> ExtractAsync(
             Stream fileStream, string fileName, CancellationToken cancellationToken = default)
         {
-            Calls++;
+            Interlocked.Increment(ref _calls);
             using var reader = new StreamReader(fileStream, Encoding.UTF8);
             var text = await reader.ReadToEndAsync(cancellationToken);
             return TextExtractionResult.Succeeded(text, TextExtractionMethod.Native);

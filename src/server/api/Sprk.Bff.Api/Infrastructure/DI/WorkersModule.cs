@@ -1,5 +1,8 @@
+using Microsoft.Extensions.Options;
+using Sprk.Bff.Api.Configuration;
 using Sprk.Bff.Api.Services.Jobs;
 using Sprk.Bff.Api.Workers.Office;
+using StackExchange.Redis;
 
 namespace Sprk.Bff.Api.Infrastructure.DI;
 
@@ -26,6 +29,16 @@ public static class WorkersModule
         // Register Office workers (upload finalization, profile summary, indexing)
         services.AddOfficeWorkers(configuration);
 
+
+        // The store of the processing locks (#4300): Redis wherever Redis is on, as SchedulingModule does for the scheduler's lease. The
+        // in-process store is for hosts with Redis switched off only, never a fallback for a Redis fault.
+        services.AddSingleton<IProcessingLockStore>(sp =>
+        {
+            var redisOptions = sp.GetRequiredService<IOptions<RedisOptions>>();
+            return redisOptions.Value.Enabled
+                ? new RedisProcessingLockStore(sp.GetRequiredService<IConnectionMultiplexer>(), redisOptions)
+                : new InProcessProcessingLockStore(sp.GetService<TimeProvider>());
+        });
 
         // Register idempotency service for event deduplication (ADR-004)
         services.AddScoped<IIdempotencyService, IdempotencyService>();

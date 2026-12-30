@@ -274,6 +274,21 @@ public sealed partial class RecordRepairPassJobTests
         result.Success.Should().BeFalse();
     }
 
+    [Fact]
+    public async Task WhenTheClaimsStoreGivesNoAnswer_AnOnDemandRunReadsAndWritesNothing_AndFails()
+    {
+        _pass.NativeEvent(createdOn: PassWorld.GoLive.AddDays(2));
+        _pass.Redis.Down = true;
+
+        var result = await RunOnDemandAsync(OnDemand("sprk_event"));
+
+        World.Writes.Should().BeEmpty();
+        _pass.ScanQueries.Should().BeEmpty();
+        PassWorld.Count(result, "claimHeld").Should().Be(0);
+        result.Success.Should().BeFalse();
+        result.ErrorMessage.Should().Contain("sprk_event: its claim could not be asked for; nothing was read or written.");
+    }
+
     // =====================================================================================
     // AC8: the row budget, paging, and continuing a truncated window (review F4)
     // =====================================================================================

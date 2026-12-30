@@ -84,11 +84,12 @@ public static class McpToolAuthorization
     };
 
     /// <summary>
-    /// The read-only tools that must still be app-only (<c>_meta.ui.visibility</c> exactly <c>["app"]</c>): they return what only a widget
-    /// may show, never the model (ADR-015). <see cref="ValidateTool"/> refuses startup when one is declared otherwise, as it does for a
+    /// The tools that must be app-only (<c>_meta.ui.visibility</c> exactly <c>["app"]</c>): most are read-only and return what
+    /// only a widget may show, never the model (ADR-015). <see cref="ValidateTool"/> refuses startup when one is declared otherwise, as it does for a
     /// write that is not app-only. r2 task 037b adds <c>spaarke_get_playbook_run_results</c> (a run's output content). An allow-list a
-    /// tool task adds to, pinned by the tool's own tests. r3 task 043 also names one write, <c>spaarke_save_record_changes</c>, so its
-    /// app-only declaration is pinned by name and not only by the not-a-model-callable-write rule.
+    /// tool task adds to, pinned by the tool's own tests. It also names the writes behind a card's button (the create, the save and, intake task
+    /// 044, <c>spaarke_commit_request_submit</c>), so their app-only declaration is pinned by name and not only by the
+    /// not-a-model-callable-write rule.
     /// </summary>
     public static readonly IReadOnlySet<string> AppOnlyTools = new HashSet<string>(StringComparer.Ordinal)
     {
@@ -98,6 +99,7 @@ public static class McpToolAuthorization
         "spaarke_get_record_draft", // r3 task 024: the draft's hints, file names and pre-fill values, widget only
         "spaarke_commit_record_create", // r3 task 026: a write (the create form's Create/Cancel), widget only; pinned app-only by name as well
         "spaarke_save_record_changes", // r3 task 043: a write (the record card's Save/Cancel), widget only; pinned app-only by name as well
+        "spaarke_commit_request_submit", // intake-pipeline-r1 task 044: a write (the submit card's Submit), widget only; pinned app-only by name as well
     };
 
     // The full name of the ASP.NET Core anonymity metadata interface. Matched by name because the anonymity guard

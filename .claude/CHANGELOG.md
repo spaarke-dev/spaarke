@@ -7,6 +7,10 @@ This file tracks changes to the agent-procedure surface — `.claude/skills/`, `
 Format follows [Keep a Changelog](https://keepachangelog.com/) conventions.
 
 ---
+###### 2026-12-30 - The job processing lock is atomic
+
+- **ADR-004 and `constraints/jobs.md`**: `IIdempotencyService`'s processing lock is one atomic take with an owner, and a store fault throws `ProcessingLockUnavailableException` (#984, #4300). A refused lock and a store fault are both a retry, never "done". The sample passes an owner; the call without one is gone.
+
 ###### 2026-12-28 - Examples no longer name the deleted production app
 
 - **`spaarke-bff-prod` and `api.spaarke.com`** went with the shared production stack on 2026-08-31 (owner, 2026-12-28: clean up). Updated: the skills `deploy-new-release` (URL examples) and `provision-environment` (consent URL example), and `constraints/webresource.md` (no production entry; a customer's API address is in `sprk_BffApiBaseUrl`; dev address corrected).

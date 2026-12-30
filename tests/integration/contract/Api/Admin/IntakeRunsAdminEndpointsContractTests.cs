@@ -133,7 +133,7 @@ public sealed class IntakeRunsAdminEndpointsContractTests : IClassFixture<Intake
         second.Body!["hasMore"]!.GetValue<bool>().Should().BeFalse();
     }
 
-    /// <summary>Task 041: a request a person started from an email, left without its run, is shown beside the runs.</summary>
+    /// <summary>Tasks 041 and 044: a request a person started from an email or from Copilot, left without its run, is shown beside the runs.</summary>
     [Fact]
     public async Task ListRuns_ShowsTheAcceptedRequestsThatHaveNoRun_AndNoOthers()
     {
@@ -163,14 +163,20 @@ public sealed class IntakeRunsAdminEndpointsContractTests : IClassFixture<Intake
         SeedRequest(5, IntakeChannels.Console, state: 1);
         SeedRequest(6, IntakeChannels.Console, ofAnEmail: false);
         SeedRequest(7, IntakeChannels.Console);
+        SeedRequest(8, IntakeChannels.Copilot, ofAnEmail: false);
+        SeedRequest(9, IntakeChannels.Copilot, ofAnEmail: false, hasRun: true);
+        SeedRequest(10, IntakeChannels.Copilot, state: 1, ofAnEmail: false);
+        SeedRequest(11, IntakeChannels.Copilot, stage: IntakeRequestStages.Closed, ofAnEmail: false);
+        SeedRequest(0, IntakeChannels.Copilot, ofAnEmail: false);
         using var client = _fixture.CreateAdminClient();
 
         var (status, body, text) = await GetAsync(client, $"{Base}/runs?stage=analyse");
 
         status.Should().Be(HttpStatusCode.OK);
         var waiting = body!["requestsWithoutRun"]!.AsArray();
-        waiting.Select(r => r!["requestId"]!.GetValue<Guid>().ToString("D")[^2..]).Should().Equal("07", "01");
-        waiting[0]!["communicationId"]!.GetValue<Guid>().Should().Be(email);
+        waiting.Select(r => r!["requestId"]!.GetValue<Guid>().ToString("D")[^2..]).Should().Equal(["08", "07", "01", "00"], "the oldest first, over both");
+        waiting[1]!["communicationId"]!.GetValue<Guid>().Should().Be(email);
+        waiting[0]!["communicationId"].Should().BeNull("a request from Copilot names no email");
         waiting[0]!["createdOn"].Should().NotBeNull();
         text.Should().NotContain(SecretOne);
     }

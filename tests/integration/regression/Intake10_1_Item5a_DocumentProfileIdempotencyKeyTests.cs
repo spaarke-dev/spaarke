@@ -222,10 +222,10 @@ public class Intake10_1_Item5a_DocumentProfileIdempotencyKeyTests
             return Task.CompletedTask;
         }
 
-        public Task<bool> TryAcquireProcessingLockAsync(string eventId, TimeSpan? lockDuration = null, CancellationToken cancellationToken = default) =>
+        public Task<bool> TryAcquireProcessingLockAsync(string eventId, string ownerId, TimeSpan? lockDuration = null, CancellationToken cancellationToken = default) =>
             Task.FromResult(_locks.Add(eventId));
 
-        public Task ReleaseProcessingLockAsync(string eventId, CancellationToken cancellationToken = default)
+        public Task ReleaseProcessingLockAsync(string eventId, string ownerId, CancellationToken cancellationToken = default)
         {
             _locks.Remove(eventId);
             return Task.CompletedTask;

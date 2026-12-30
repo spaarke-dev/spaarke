@@ -39,9 +39,9 @@ namespace Sprk.Bff.Api.Api.Ai;
 public static class ChatDocumentEndpoints
 {
     /// <summary>
-    /// Maximum upload file size: 50 MB.
+    /// Maximum upload file size: 50 MB. Also the most the intake submit of a stored document reads (<c>IntakeDocumentSubmit</c>).
     /// </summary>
-    private const long MaxFileSizeBytes = 50L * 1024 * 1024;
+    internal const long MaxFileSizeBytes = 50L * 1024 * 1024;
 
     /// <summary>
     /// Session-scoped document storage TTL: 4 hours.

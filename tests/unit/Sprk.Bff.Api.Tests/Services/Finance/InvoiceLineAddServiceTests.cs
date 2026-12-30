@@ -921,6 +921,21 @@ public sealed partial class InvoiceLineAddServiceTests
         add.Transactions.Should().BeEmpty();
     }
 
+    [Fact(DisplayName = "#4300: a lock whose store gives no answer is 503 unavailable, and nothing is written")]
+    public async Task ALockThatCannotBeAskedFor_IsUnavailable()
+    {
+        var add = new AddLineWorld();
+        add.Locks.Setup(l => l.TryAcquireProcessingLockAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<TimeSpan?>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new ProcessingLockUnavailableException("Redis is not connected"));
+
+        var result = await add.Service().AddAsync(Expense(), CancellationToken.None);
+
+        result.Status.Should().Be(AddLineStatus.Unavailable);
+        result.Code.Should().Be("ebilling.decision.unavailable");
+        add.Transactions.Should().BeEmpty();
+        add.DecisionRecords().Should().BeEmpty();
+    }
+
     public static TheoryData<string> FailingSteps() => new() { "totals", "record", "signals" };
 
     [Theory(DisplayName = "N10: a fault at totals, record or signals is 503 incomplete naming the step; the repeat completes it with one record")]

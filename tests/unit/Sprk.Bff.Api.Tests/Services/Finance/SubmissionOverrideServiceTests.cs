@@ -742,10 +742,11 @@ public partial class SubmissionOverrideServiceTests
         public Guid? CallerSystemUserId { get; set; }
 
         /// <summary>The caller's rights on a record (entity set, id). By default the REAL roles' (F1-2): Core User and Basic User hold only
-        /// Read on <c>sprk_billingevent</c> (D-90), and Write on the invoice and AppendTo on the core. A missing token holds none.</summary>
-        public Func<string, Guid, Spaarke.Dataverse.AccessRights> Rights { get; set; } = RealReviewerRights;
+        /// Read on <c>sprk_billingevent</c> (D-90), and Write on the invoice and AppendTo on the core. A missing token holds none. Null =
+        /// Dataverse did not answer (#5004).</summary>
+        public Func<string, Guid, Spaarke.Dataverse.AccessRights?> Rights { get; set; } = RealReviewerRights;
 
-        public static AccessRights RealReviewerRights(string set, Guid id) =>
+        public static AccessRights? RealReviewerRights(string set, Guid id) =>
             set == "sprk_billingevents" ? AccessRights.Read : AccessRights.Read | AccessRights.Write | AccessRights.Append | AccessRights.AppendTo;
 
         public List<(string? Token, string Set, Guid Id)> RightsAsked { get; } = [];
@@ -755,7 +756,15 @@ public partial class SubmissionOverrideServiceTests
         public override Task<AccessRights> GetCallerRightsAsync(string? callerBearerToken, string entitySet, Guid recordId, CancellationToken ct = default)
         {
             RightsAsked.Add((callerBearerToken, entitySet, recordId));
-            return Task.FromResult(string.IsNullOrEmpty(callerBearerToken) ? AccessRights.None : Rights(entitySet, recordId));
+            return Task.FromResult(string.IsNullOrEmpty(callerBearerToken) ? AccessRights.None : Rights(entitySet, recordId) ?? AccessRights.None);
+        }
+
+        /// <summary>#5004: the question the Signal-close check asks. As the real probe, a missing token is "not answered".</summary>
+        public override Task<AccessRights?> GetCallerRightsForAuthorizationGateOrUnknownAsync(
+            string? callerBearerToken, string entitySet, Guid recordId, CancellationToken ct = default)
+        {
+            RightsAsked.Add((callerBearerToken, entitySet, recordId));
+            return Task.FromResult(string.IsNullOrEmpty(callerBearerToken) ? null : Rights(entitySet, recordId));
         }
 
         public void Release(string privilege) => _held.Remove(privilege);
@@ -1329,12 +1338,13 @@ public partial class SubmissionOverrideServiceTests
     public async Task Override_WhenTheLockCannotBeTaken_Is503_AndNothingChanges()
     {
         var w = await World.CreateAsync();
-        w.LockFault = new TimeoutException("redis");
+        w.LockFault = new ProcessingLockUnavailableException("Redis is not connected");
 
         var result = await w.OverrideAsync();
 
         result.StatusCode.Should().Be(503);
-        result.ErrorCode.Should().Be("ebilling.blocked.unavailable");
+        result.ErrorCode.Should().Be("ebilling.blocked.record_unavailable",
+            "#4300: the page reads ebilling.blocked.unavailable as \"saved in part\", and here nothing was written");
         w.AssertNothingChanged();
     }
 
@@ -2450,16 +2460,96 @@ public partial class SubmissionOverrideServiceTests
         IsHeld(w.Submission).Should().BeTrue();
     }
 
-    [Fact]
-    public async Task Decision_WhenTheRightsCannotBeAnswered_IsRefused_AndNothingIsWritten()
+    [Theory(DisplayName = "#5004: a Signal-rights question Dataverse did not answer is 503 check_unavailable (not saved in part), never a missing right, and nothing is written")]
+    [InlineData("override", true)]
+    [InlineData("override", false)]
+    [InlineData("return", true)]
+    [InlineData("return", false)]
+    public async Task Decision_WhenTheRightsAreNotAnswered_IsCheckUnavailable_AndNothingIsWritten(string verb, bool throws)
     {
         var (w, _, _, _, _, _, _) = await SignalWorldAsync();
-        w.Probe.Rights = (_, _) => throw new HttpRequestException("dataverse down");
+        w.Probe.Rights = (_, _) => throws ? throw new HttpRequestException("dataverse down") : null;
 
-        var result = await w.OverrideAsync();
+        var result = await Decide(w, verb);
 
-        result.StatusCode.Should().Be(403, "a rights question that cannot be answered is a no");
+        result.StatusCode.Should().Be(503);
+        result.ErrorCode.Should().Be("ebilling.blocked.check_unavailable");
+        result.Detail.Should().Be("Your permission to do this could not be checked right now. Nothing was changed. Try again.");
         w.AssertNothingWritten();
+        IsHeld(w.Submission).Should().BeTrue();
+    }
+
+    [Theory(DisplayName = "#5004: when an earlier attempt already saved a part, unanswered rights are 503 check_unavailable (this attempt wrote nothing, so no new lock), never 'nothing was changed'; the next repeat finishes it")]
+    [InlineData("override")]
+    [InlineData("return")]
+    public async Task Retry_WhenTheRightsAreNotAnswered_AfterAPartWasSaved_IsCheckUnavailable_SayingSo(string verb)
+    {
+        var (w, _, _, _, _, _, _) = await SignalWorldAsync();
+        w.UpdateFault = new TimeoutException("dataverse"); // the set, the record and the closes are saved; the submission is still held
+        (await Decide(w, verb)).StatusCode.Should().Be(503);
+        w.UpdateFault = null;
+        w.Probe.Rights = (_, _) => null;
+
+        var retried = await Decide(w, verb);
+
+        retried.Kind.Should().Be(BlockedDecisionKind.Refused);
+        retried.StatusCode.Should().Be(503);
+        retried.ErrorCode.Should().Be("ebilling.blocked.check_unavailable");
+        retried.Detail.Should().Be(EarlierAttemptText);
+
+        w.Probe.Rights = ScriptedProbe.RealReviewerRights;
+        (await Decide(w, verb)).Kind.Should().Be(BlockedDecisionKind.Decided);
+        w.RecordCreates.Should().Be(1);
+    }
+
+    private const string EarlierAttemptText =
+        "Your permission to do this could not be checked right now. This attempt changed nothing, and anything an earlier attempt saved is kept. Try again.";
+
+    [Theory(DisplayName = "#5004: a recorded decision whose release failed, repeated with a caller question unanswered, is 503 check_unavailable and never says nothing was changed")]
+    [InlineData("override", "privilege")]
+    [InlineData("override", "identity")]
+    [InlineData("return", "identity")]
+    public async Task Retry_WhenACallerQuestionIsNotAnswered_AfterAPartWasSaved_DoesNotSayNothingWasChanged(string verb, string question)
+    {
+        var (w, _, _, _, _, _, _) = await SignalWorldAsync();
+        w.UpdateFault = new TimeoutException("dataverse"); // the record is written; the release or return did not happen
+        (await Decide(w, verb)).StatusCode.Should().Be(503);
+        w.RecordCreates.Should().Be(1);
+        w.UpdateFault = null;
+        if (question == "privilege")
+        {
+            w.Probe.PrivilegeFault = new HttpRequestException("dataverse down");
+        }
+        else
+        {
+            w.Probe.IdentityFault = new HttpRequestException("dataverse down");
+        }
+
+        var retried = await Decide(w, verb);
+
+        retried.StatusCode.Should().Be(503);
+        retried.ErrorCode.Should().Be("ebilling.blocked.check_unavailable");
+        retried.Detail.Should().NotContainEquivalentOf("nothing was changed").And.Be(EarlierAttemptText);
+    }
+
+    [Theory(DisplayName = "#5004: a recorded decision whose release failed, repeated while the lock cannot be asked for, never says nothing was changed")]
+    [InlineData("override")]
+    [InlineData("return")]
+    public async Task Retry_WhenTheLockCannotBeTaken_AfterAPartWasSaved_DoesNotSayNothingWasChanged(string verb)
+    {
+        var (w, _, _, _, _, _, _) = await SignalWorldAsync();
+        w.UpdateFault = new TimeoutException("dataverse"); // the record is written; the release or return did not happen
+        (await Decide(w, verb)).StatusCode.Should().Be(503);
+        w.UpdateFault = null;
+        w.LockFault = new ProcessingLockUnavailableException("Redis is not connected");
+
+        var retried = await Decide(w, verb);
+
+        retried.ErrorCode.Should().Be("ebilling.blocked.record_unavailable");
+        retried.Detail.Should().NotContainEquivalentOf("nothing was changed").And.Contain("This attempt changed nothing");
+        w.LockFault = null;
+        (await Decide(w, verb)).Kind.Should().Be(BlockedDecisionKind.Decided);
+        w.RecordCreates.Should().Be(1);
     }
 
     [Fact]
@@ -3008,6 +3098,29 @@ public partial class SubmissionOverrideServiceTests
 
         repeat.Kind.Should().Be(BlockedDecisionKind.AlreadyDecided);
         w.Closes.Should().BeEmpty("with no writer-created record the stamp is not trusted");
+    }
+
+    [Theory(DisplayName = "#5004: a repeat whose rights question is not answered closes nothing and is 503 unavailable, never AlreadyDecided; a later repeat completes the close")]
+    [InlineData("override", true)]
+    [InlineData("override", false)]
+    [InlineData("return", true)]
+    [InlineData("return", false)]
+    public async Task Repeat_WhoseRightsAreNotAnswered_IsUnavailable_AndALaterRepeatCompletesIt(string verb, bool throws)
+    {
+        var (w, _, onInvoice, _, _, _, _) = await SignalWorldAsync();
+        w.CloseFault = id => id == onInvoice ? new TimeoutException("dataverse") : null;
+        ShouldBeUnavailable(await Decide(w, verb));
+        w.CloseFault = _ => null;
+        var closes = w.Closes.Count;
+        w.Probe.Rights = (_, _) => throws ? throw new HttpRequestException("dataverse down") : null;
+
+        ShouldBeUnavailable(await Decide(w, verb));
+        w.Closes.Should().HaveCount(closes);
+
+        w.Probe.Rights = ScriptedProbe.RealReviewerRights;
+        (await Decide(w, verb)).Kind.Should().Be(BlockedDecisionKind.AlreadyDecided);
+        w.ClosedBy.Should().ContainKey(onInvoice);
+        w.RecordCreates.Should().Be(1);
     }
 
     [Fact(DisplayName = "105 F3 (a): a repeat whose caller lacks the rights closes nothing")]
@@ -3736,7 +3849,7 @@ public partial class SubmissionOverrideServiceTests
         AssertTheDerivationFaulted(w);
     }
 
-    private static AccessRights ReadOnlyRights(string set, Guid id) => AccessRights.Read;
+    private static AccessRights? ReadOnlyRights(string set, Guid id) => AccessRights.Read;
 
     [Fact(DisplayName = "114b F1 must-fire: the shared Signal is the only open one and another submission gap remains (the filter empties the set) - the caller's rights are still asked on the invoice AND the core record")]
     public async Task Release_WhenTheFilterEmptiesTheSet_StillAsksTheCallersRights_OnTheInvoiceAndTheCore()

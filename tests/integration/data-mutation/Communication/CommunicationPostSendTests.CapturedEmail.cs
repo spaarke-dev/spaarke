@@ -302,7 +302,7 @@ public partial class CommunicationPostSendTests
         var died = h.Handler().ProcessAsync(job, CancellationToken.None);
         died.IsCompleted.Should().BeFalse();
         h.EnrichCalls.Should().Be(1);
-        await h.Idempotency.ReleaseProcessingLockAsync(CommunicationPostSendJobHandler.KeyFor(id!.Value)); // the dead run's lock, taken over
+        await h.Idempotency.ReleaseProcessingLockAsync(CommunicationPostSendJobHandler.KeyFor(id!.Value), "taken over"); // the dead run's lock, taken over
         if (cacheLost) h.Idempotency.Forget();
 
         var again = await h.Handler().ProcessAsync(job, CancellationToken.None);
@@ -323,7 +323,7 @@ public partial class CommunicationPostSendTests
         died.IsCompleted.Should().BeFalse();
         h.EnrichCalls.Should().Be(1);
         var id = h.Communications.Single().Id;
-        await h.Idempotency.ReleaseProcessingLockAsync(CommunicationPostSendJobHandler.KeyFor(id));
+        await h.Idempotency.ReleaseProcessingLockAsync(CommunicationPostSendJobHandler.KeyFor(id), "taken over");
 
         var late = CommunicationPostSendJobHandler.CreateJob(
             new CommunicationPostSendPayload(id, null, Archive: false, Enrich: true, CreateThreadPrivate: false, CapturedIncoming: true), "late");
