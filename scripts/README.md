@@ -2158,6 +2158,14 @@ pwsh scripts/ebilling/Deploy-EbillingStoredFileSchema.ps1 -WhatIf
 pwsh scripts/ebilling/Deploy-EbillingStoredFileSchema.ps1
 ```
 
+### `ebilling/Deploy-EbillingDateOnlyColumns.ps1`
+
+**One-way.** Changes `sprk_invoice.sprk_invoicedate` and `sprk_billingevent.sprk_eventdate` from User Local to Date Only (#3859) and converts the stored values. Without a switch it only reads: it classifies every stored value and saves it to `-ValuesFile`, and exits 2 when a value needs a decision. `-Apply` makes the change, `-Verify` checks it read-only. Deploy the code first; full procedure: `docs/data-model/sprk_invoice-date-columns.md`. Tests: `tests/scripts/Deploy-EbillingDateOnlyColumns.Tests.ps1`.
+
+```powershell
+pwsh scripts/ebilling/Deploy-EbillingDateOnlyColumns.ps1 -EnvironmentUrl <url> -ValuesFile <file.json>
+```
+
 ### `content-understanding/Deploy-Analyzers.ps1`
 
 Deploys Azure AI Content Understanding analyzers from `infrastructure/content-understanding/*.json` (GA API 2025-11-01, Entra token, no keys). Creates a missing analyzer, does nothing when the deployed one matches, and refuses to overwrite a differing one unless `-Replace` is passed. Analyzer ids allow only letters, digits, `.` and `_` (`sprk_invoice_v1`). Supports `-WhatIf`.
