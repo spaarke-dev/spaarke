@@ -3932,3 +3932,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-29: PR 4935 LANDED 3d091d5629c6d12e069af6abc7d467ac4e952a4a, verified. Next dev build requested by consolidation-r1; IP's row 119 count must be 0 before the deploy (asked of the Release coordinator).
 - 2026-12-29: PR 4929's two dev scripts applied by the Release coordinator, -Verify passes for both (reported by the system alerts session); SystemAlerts stays off.
 - 2026-12-29: 408b-2 (rules): the person's choice of Tasks is stored in the person's decision itself, then Action, choice row, submit: agreed as design with conditions (by message); two passes and the full SHA to come.
+- 2026-12-29: PR 4937 LANDED c4d2de14d7f076493a036ea64b8cf0c9741529ef, verified.
