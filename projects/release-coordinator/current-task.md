@@ -64,7 +64,7 @@ Imported 00:38Z, stored definitions right; NOT live in the app. The server's app
 | Other web resources | No single commit; full read-back of 301 on 2026-12-23 ~19:00Z | Restore points, `drift-20261223T1900Z` |
 | PCF | 24 controls, own versions; newest from `e25dd1a715` (2026-12-26): CommunicationActions 1.3.36, CommunicationConversationPanel 1.18.21, CommunicationMessageActions 1.0.15, SemanticSearchControl 1.1.103; CommunicationTimeline 1.0.17 from `aee6f64718`; FormWizardHost 1.0.2 from `4b9813e656` (2026-12-28 11:52Z) | Previous solution version; live files `pcf\*-build102-round` |
 
-## Open for the owner (survey of the sessions, 2026-12-29 21:50Z; next check compares with it)
+## Open for the owner (survey of the sessions, 2026-12-30 00:23Z; next check compares with it)
 
 The owner answers in the session that asked. Test data on dev: allowed inside the limits of root `CLAUDE.md` §6. Security details stay in the session that asked: this file is public.
 
@@ -72,10 +72,10 @@ The owner answers in the session that asked. Test data on dev: allowed inside th
 2. ebilling `local_30cf05b5-ae55-4588-9fbb-b39b1093d5f6`: **sign in as Test User 1 in its browser pane** for the publish test; #4841 is green and agreed, its merge, the next build with it and the ACME release wait for it.
 5. provisioning: answered "One update" (03:23Z). Here: the name of an ordinary ACME user for the save test.
 6. uac-r2 `local_94feedd9-4df1-43b0-b64b-8f530ca3626a`: later, data-onboarding's three batch columns.
-7. ci-self-hosting `local_2bd1e4d1-f78e-4e18-93de-aeb33d98fc82`: NEW (17:51Z): the alert code is merged (#4920). Open: may ACME get the alerts and their e-mails (it asks the owner itself). Production window test: when convenient.
+7. ci-self-hosting `local_2bd1e4d1-f78e-4e18-93de-aeb33d98fc82`: NEW: should customers who run in their own Azure tenant send the alerts to Spaarke too (recommend: not for now). Later: may ACME get the alerts (it asks itself). Production window test: when convenient.
 9. `local_66265b0f-2d0e-43be-8529-dc63cfd08a91`: move the daily run until after the nightly checks (recommend yes). (CommunicationTimelineRegarding: deleted from dev 16:43Z on the owner's yes, see the deploy log.)
 10. accelerator-claude-r2 `local_a9fa34df-9cec-42c2-879e-e8a1ab01c174`: run L1 in Claude.
-11. mcp-r2 `local_78d748ef-bf3a-4c12-8666-8435eaf67108`: signed in 17:11Z, checks done. NEW: fix Copilot's wrong text about playbook run results (#4894, one sentence and its test; recommend yes; goes with a later server build).
+11. mcp-r2 `local_78d748ef-bf3a-4c12-8666-8435eaf67108`: "Fix it" done (#4917 merged, on dev with build 112). NEW: start the project wrap-up now or after the Copilot check on 112 (recommend: after).
 12. Here: two small add-in checks (`.md` file; remove a file during upload); Regenerate ribbon metadata ("later", do not ask). Optional: the two redirect URIs on the BFF's app registration.
 13. field-mapping `local_ea19e2cc-fbe1-4041-ac63-449ed8cccf6b`: #4343, leave copied fields empty when a new record does not get its access from the Restricted record they come from, with a message (recommend yes).
 15. rre-414 `local_40bb426b-9bac-41c2-a50a-b7093d6ec210`: where a larger set of test notices comes from (its proposal: B for the documents, A for the emails, D from first use; options in `projects/spaarke-rules-engine-r1/notes/task-509-interpreter-calibration.md` in #4707). Also: a second paid measurement (#4774), and updating the interpreter's Action row on dev.
@@ -84,14 +84,14 @@ The owner answers in the session that asked. Test data on dev: allowed inside th
 19. spa-r4: Events column widths (recommend: only the portal's configuration) and D-60's shared grid change (after its browser check). accelerator-r1 `local_733112e7-19ce-4e32-bf88-fa257400f6a8`: install the rebuilt RC1 zips. (field-mapping's guide change: done.)
 20. mcp-r3 `local_9eb81da0-c2c0-47c5-875c-c97aeb3c234f`: add the ticked proposals to #4624 (recommend yes).
 21. spa-r4 `local_4f22de38-eff7-4c25-942f-5c42fcb0ec97`: #4817 answered "Build it" (04:44Z), being built. Here: One ordinary email with an attachment to the dev mailbox.
-28. spa-r4 `local_4f22de38-eff7-4c25-942f-5c42fcb0ec97`: walk passed. NEW: (a) message threads #4236: match the internal panel or keep today's grouping (recommend: keep for now, a server change and uac-r2's agreement would be needed); (b) reuse the profile answer between record windows (recommend yes).
-29. system-monitor `local_c77256be-5437-4c17-a693-ba947ce9cd45`: a session that cuts the memory use of the architecture tests ("Start it"), and telling admin monitoring about its test alert #4046 ("Tell them"); both waiting there (recommend yes to both).
+28. spa-r4 `local_4f22de38-eff7-4c25-942f-5c42fcb0ec97`: message threads #4236: match the internal panel or keep today's grouping (recommend: keep for now). ("Yes, build it" 22:06Z: #4919, clean at 00:24Z, told.)
+29. system-monitor `local_c77256be-5437-4c17-a693-ba947ce9cd45`: NEW: ask all sessions to save and pause for a PC restart (recommend yes, before 06:00Z because of mcp-r3's test). My two-hourly check is session-only: after a restart look at CronList.
 
-25. rre-601 `local_7d2852eb-5f91-41c6-84e3-bcedd43448c8`: NEW, small: hide the filters in Suggested Actions while it is switched off (recommend yes).
-30. messaging `local_200a8a1d-f1a7-42d0-8e6b-76cf53c42dca`: NEW: fix the empty Related Record box on sent messages, #4898 (recommend yes; uac-r2 reviews).
-31. intake `local_2df7a54d-6642-484c-b142-188761c4df4e`: RQST-0033 stays at Awaiting approval as its test record: nobody decides it.
+25. rre-601 `local_7d2852eb-5f91-41c6-84e3-bcedd43448c8`: done; the owner can archive it.
+30. code-reuse `local_3dd16224-8038-4d8d-a0bc-81c2570fc793`: auto-merge for #4926; clean at 00:24Z, told, may settle itself. (messaging #4898: being built as #4927.)
+31. intake `local_2df7a54d-6642-484c-b142-188761c4df4e`: RQST-0032 and RQST-0033 stay at Awaiting approval as test records: nobody decides them.
 32. specialist-legal-agents `local_4b9e6f54-af11-4f41-854e-60f66968649b`: treat three "Helios" files on master as false positives of its scan (its question; not checked by me).
-23. word-add-in `local_d857e298-8a0c-4815-ae17-ca7e087eafa3`: fix both older save defects (#4858, #4868), only the first, or neither (recommend both, #4858 first, design to uac-r2 before code). It waits for the owner's answer; do not nudge again.
+23. word-add-in `local_d857e298-8a0c-4815-ae17-ca7e087eafa3`: "Fix both" (22:06Z), being built (#4924 and a second PR). NEW: fix #4916 too, profile and search jobs that a retry skips (recommend yes). Do not nudge.
 22. Worktree `C:\code_files\spaarke-wt-qa-4046` holds an uncommitted edit to `host-budget.json`: keep or drop is the owner's decision; nobody touches it.
 
 ## Pull request
