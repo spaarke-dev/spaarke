@@ -3,6 +3,7 @@ using Sprk.Bff.Api.Services.Ai.AgentProfiles;
 using Sprk.Bff.Api.Services.Ai.PlaybookRuns;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
 using Sprk.Bff.Api.Services.Intake.Engine;
+using Sprk.Bff.Api.Services.Jobs;
 
 namespace Sprk.Bff.Api.Services.Ai.ContractEngine;
 
@@ -48,6 +49,18 @@ internal enum ContractReviewContinuationResult
 internal sealed class ContractReviewContinuation
 {
     internal const string ClausesFile = "clauses.json";
+
+    /// <summary>
+    /// How long <see cref="ServiceBusJobProcessor"/> renews a message's lock (its <c>MaxAutoLockRenewalDuration</c>). A delivery that lasts longer is delivered again while the first
+    /// still runs, and pays for the model twice.
+    /// </summary>
+    internal static readonly TimeSpan JobLockRenewal = TimeSpan.FromMinutes(10);
+
+    /// <summary>
+    /// The most time the plan's model call may take, the client library's own retries included (one attempt may take five minutes, and it makes up to four). Past this the call is cancelled
+    /// and the run ends failed with <see cref="ContractEngineCodes.Timeout"/> (it can be started again), leaving a minute of the lock for the reads before and the rows after.
+    /// </summary>
+    internal static readonly TimeSpan PlanTimeout = JobLockRenewal - TimeSpan.FromMinutes(1);
 
     private readonly IServiceProvider _services;
     private readonly TimeProvider _time;
@@ -141,6 +154,8 @@ internal sealed class ContractReviewContinuation
         }
 
         AgreementPositionPlan plan;
+        using var deadline = new CancellationTokenSource(PlanTimeout, _time);
+        using var call = CancellationTokenSource.CreateLinkedTokenSource(ct, deadline.Token);
         try
         {
             plan = await ai.BuildPositionPlanAsync(
@@ -154,11 +169,17 @@ internal sealed class ContractReviewContinuation
                     ProfileVersion = profile.VersionHash,
                     SubjectId = runId,
                 },
-                ct).ConfigureAwait(false);
+                call.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             throw;
+        }
+        catch (Exception ex) when (deadline.IsCancellationRequested && !ct.IsCancellationRequested)
+        {
+            // Any exception: a client may answer a cancelled token with an aborted connection. It is the deadline, never a model failure.
+            _logger.LogWarning("Contract review {RunId}: the position plan did not finish within {Timeout} ({ExceptionType}); nothing is stored", runId, PlanTimeout, ex.GetType().Name);
+            return await EndFailedAsync(store, runId, ContractEngineCodes.Timeout, ct).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
