@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using System.Xml;
 using Json.Schema;
 using Sprk.Bff.Api.Services.Ai.AgentProfiles;
@@ -72,7 +73,7 @@ internal static class AgreementEditPlanAssembler
 
     /// <summary>
     /// Builds the plan from the model's <c>edits</c>. <paramref name="segmentation"/> is the closed list of anchors: an edit whose
-    /// <c>para</c> or quotes do not fit it exactly is refused (<see cref="AgreementEditPlan.RefusedEdits"/>), never repaired.
+    /// <c>para</c> or quotes do not fit it exactly is refused (<see cref="AgreementEditPlan.RefusedEdits"/>), never re-anchored to other text.
     /// </summary>
     public static AgreementEditPlan Assemble(
         JsonElement output, AgreementSegmentation segmentation, AgreementEditPlanRequest request, DateTimeOffset reviewedAt) =>
@@ -267,7 +268,8 @@ internal static class AgreementEditPlanAssembler
                 continue;
             }
 
-            // Exact-match anchor pre-check, in plan order against the clause as the kept edits leave it. No repair, no closest match.
+            // Exact-match anchor pre-check, in plan order against the clause as the kept edits leave it. No closest match, and no repair of a
+            // quote that is not found; only the full stop at an insertion's anchor is moved over (FitToFullStop).
             var code = builder.TryAdd(e);
             if (code is not null)
             {
@@ -536,9 +538,59 @@ internal static class AgreementEditPlanAssembler
             _summaryNumber = n;
         }
 
+        /// <summary>
+        /// The insertion with its anchor on the right side of the full stop. The model quotes the end of a sentence with or without its
+        /// full stop, whatever it inserts, so a fragment can land after the stop ("jurisdiction. except that...") and a new sentence before
+        /// it ("secret The Recipient tells no one.."). A fragment moves before the stop, a whole sentence after it, and words that stay
+        /// before a stop do not bring a second one. The anchor only moves over that one stop, and only when the model's own quote is
+        /// found; the clause's own words never change.
+        /// </summary>
+        private ModelEdit FitToFullStop(ModelEdit e)
+        {
+            if (string.IsNullOrWhiteSpace(e.After) || string.IsNullOrWhiteSpace(e.Insert) || _anchors.Around(e.Para, e.After) is not var (before, following))
+            {
+                return e;
+            }
+
+            var insert = e.Insert.Trim();
+            var quote = e.After.TrimEnd();
+            if (quote.EndsWith('.'))
+            {
+                var next = following.TrimStart();
+                var endsSentence = (next.Length == 0 || !char.IsLower(next[0])) && !Abbreviation.IsMatch(quote);
+                if (!endsSentence || !Fragment.IsMatch(insert))
+                {
+                    return e;
+                }
+
+                // Without its full stop the quote may stand elsewhere too: take in the words before it until it is unique again. When none
+                // is, the edit is refused like any other quote that is not unique.
+                var text = before + quote[..^1];
+                var start = before.Length;
+                while (_anchors.Around(e.Para, text[start..]) is null && start > 0)
+                {
+                    start = start < 2 ? 0 : text.LastIndexOf(' ', start - 2) + 1;
+                }
+
+                return e with { After = text[start..], Insert = (CommaBefore.IsMatch(insert) ? ", " : string.Empty) + WithoutFinalStop(insert) };
+            }
+
+            if (!following.StartsWith('.') || (following.Length > 1 && !char.IsWhiteSpace(following[1])))
+            {
+                return e;
+            }
+
+            return WholeSentence.IsMatch(insert)
+                ? e with { After = e.After + ".", Insert = insert }
+                : e with { Insert = WithoutFinalStop(e.Insert.TrimEnd()) };
+        }
+
+        private static string WithoutFinalStop(string insert) => insert.Length > 1 && insert.EndsWith('.') ? insert[..^1] : insert;
+
         /// <summary>Checks one well-formed edit against the clause and, when it fits, appends it. Returns the refusal code, or null when it was added.</summary>
         public string? TryAdd(ModelEdit e)
         {
+            e = FitToFullStop(e);
             e = e with { Insert = SpacedInsert(e.After, e.Insert) };
             var code = _anchors.Check(e.Para, e.Find, e.Old, e.Replace, e.After, e.Insert);
             if (code is not null)
@@ -590,6 +642,25 @@ internal static class AgreementEditPlanAssembler
             return null;
         }
     }
+
+    /// <summary>A quote whose last full stop belongs to a short form ("Acme Inc.", "U.S."), not only to the sentence. "Exhibit A." is none.</summary>
+    private static readonly Regex Abbreviation = new(
+        @"\b(?:Inc|INC|Ltd|LTD|Corp|CORP|Co|CO|Pty|PTY|Bros|No|Nos|Art|Sec|etc|(?<!\b(?:Exhibit|Schedule|Annex|Appendix|Attachment|Part|Party)\s)\p{L})\.$",
+        RegexOptions.CultureInvariant);
+
+    /// <summary>A fragment of the sentence before it: a lower-case word (also in brackets) or a comma, but not a list item ("c. ...", "ii) ...").</summary>
+    private static readonly Regex Fragment = new(@"^(?!(?:[a-z]|[ivx]{1,5})[.)]\s)(?:\p{Ll}|[,;]|\(\p{Ll}+\s)", RegexOptions.CultureInvariant);
+
+    /// <summary>A fragment that a comma separates from the words it qualifies.</summary>
+    private static readonly Regex CommaBefore = new(@"^(?:except|provided(?=,|\s+(?:that|however)\b)|but|including|which|unless)\b", RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// Words that end in a full stop and start with a capital (after an opening quote or an item number): at least four, so not a name such
+    /// as "County.", or three when the first one opens a sentence.
+    /// </summary>
+    private static readonly Regex WholeSentence = new(
+        @"^(?:(?:\([a-z0-9]{1,4}\)|\d+\.(?:\d+\.?)*|[a-z][.)])\s+)?[""'\u201C\u2018]?(?:\p{Lu}\S*(?:\s+\S+){2,}|(?:The|This|These|Each|Any|All|No|Neither|Either|Such|Nothing)(?:\s+\S+){1,})\s+\S*\.[""'\u201D\u2019)]?$",
+        RegexOptions.CultureInvariant);
 
     /// <summary>
     /// The insertion with the space that belongs between it and the words around it. The engine writes <c>insert</c> exactly as given,

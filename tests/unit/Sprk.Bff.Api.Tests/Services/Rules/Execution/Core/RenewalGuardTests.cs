@@ -572,7 +572,7 @@ public sealed class RenewalGuardTests
         var request = _world.RequestOf(_world.Make(), Run);
         var route = new EngineRunRoute(EngineRunKind.Evaluation, Run);
         var create = PlanExecutor.ClaimOf(request, intent, ContentGate.Auto, OutcomeApplyMode.Apply,
-            new CreateTaskHandler().ClaimColumns(ContextOf(request, intent)), GateSettings.None);
+            new CreateTaskHandler().ClaimColumns(ContextOf(request, intent)), GateSettings.None, decidedOn: null);
         var id = (await _world.CreateAsync(route, create, null, CancellationToken.None)).EventId!.Value;
         if (state != "open")
         {
@@ -587,7 +587,7 @@ public sealed class RenewalGuardTests
         new(request, intent, ContentGate.Auto, new EngineRunRoute(EngineRunKind.Evaluation, request.RunId));
 
     private static async Task<RenewalWriteProof> PassAsync(RenewalRightGuard.Session session, params Guid[] tasks) =>
-        (await session.PassAsync(RenewalWorld.RuleKey, RenewalWorld.Period, tasks, CancellationToken.None)).Proof!;
+        (await session.PassAsync(RenewalWorld.RuleKey, RenewalWorld.Period, tasks, raises: false, CancellationToken.None)).Proof!;
 
     private static Task<IpRenewalExpectedRow?> SpendAsync(RenewalWriteProof proof) =>
         proof.SpendAsync(RenewalWorld.RightId, Run, RenewalWorld.RuleKey, RenewalWorld.Period, CancellationToken.None);

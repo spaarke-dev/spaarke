@@ -11,7 +11,7 @@ import type { Editor } from '@tiptap/react';
 import { ComposeDraftTabContext } from '../context/composeDraftTab';
 import { signInAs } from '../__tests__/helpers/signedInPerson';
 import { getComposeDraft, saveComposeDraft } from './composeDraftStore';
-import { persistActiveComposeLogicalId } from './composeIdentity';
+import { draftsOfTab, persistActiveComposeLogicalId } from './composeIdentity';
 import { ComposeWorkspace } from './ComposeWorkspace';
 
 const urls: string[] = [];
@@ -114,13 +114,17 @@ describe.each([
     expect(stored()).toBe(NEWER);
   });
 
-  it('is saved with what was typed here last, also after a newer draft of another window', async () => {
+  it('is saved with what was typed here, which goes on beside a newer draft of another window', async () => {
     const { editor, leave } = await openTab();
     saveComposeDraft(ID, NEWER);
     act(() => void editor.commands.insertContentAt(1, 'X'));
     await leave();
     expect(saves()).toBe(1);
-    expect(stored()).toContain('X');
+    expect(stored()).toBe(NEWER);
+    expect(draftsOfTab(TAB)).toHaveLength(2);
+    expect(draftsOfTab(TAB).map(({ html }) => html)).toEqual(
+      expect.arrayContaining([NEWER, expect.stringContaining('X')])
+    );
   });
 });
 

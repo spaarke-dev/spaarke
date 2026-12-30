@@ -34,7 +34,8 @@ internal sealed record AgreementSection(
 /// exactly once in that section's text, and on whole words. Its <c>old</c> must occur exactly once inside <c>find</c>. An edit that fails
 /// any of these is refused with a code from a closed set. It is never repaired, never re-anchored to the closest text, and no code path
 /// searches the whole document for a quote (ADR-049: the write path does not search text; every anchor the AI returns is validated
-/// before apply).
+/// before apply). One thing is adjusted before the check, for an insertion whose quote is found: the full stop at the anchor, so that the
+/// new words and the sentence fit together (the assembler's <c>FitToFullStop</c>).
 /// </para>
 /// <para>
 /// <b>The pre-check runs the engine's own anchor rules on the engine's own texts</b> (<c>ooxml_redline.py</c>: <c>_apply</c>,
@@ -192,6 +193,27 @@ internal sealed class AgreementSegmentation
         private readonly Dictionary<string, ClauseState> _clauses = new(StringComparer.Ordinal);
 
         internal AnchorChecker(AgreementSegmentation segmentation) => _segmentation = segmentation;
+
+        /// <summary>
+        /// The clause's visible text before and after <paramref name="quote"/>, as the plan's earlier edits leave it; null when an
+        /// insertion anchored at that quote would be refused.
+        /// </summary>
+        public (string Before, string Following)? Around(string para, string quote)
+        {
+            if (!_segmentation._byParaKey.TryGetValue(para, out var section))
+            {
+                return null;
+            }
+
+            var clause = _clauses.TryGetValue(para, out var edited) ? edited : new ClauseState(section.VisibleText!, section.EditableText!, []);
+            if (clause.Insert(quote, string.Empty, out _) is not null)
+            {
+                return null;
+            }
+
+            var at = clause.Visible.IndexOf(quote, StringComparison.Ordinal);
+            return (clause.Visible[..at], clause.Visible[(at + quote.Length)..]);
+        }
 
         /// <summary>
         /// Checks one edit (its members as the model wrote them, null when unused). On success the edit is recorded as applied.
