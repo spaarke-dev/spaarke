@@ -259,6 +259,12 @@ internal sealed class HookedStagingStore : IStagingStore
         return Inner.PutValidationReportAsync(batchId, content, ct);
     }
 
+    public Task<string> PutPairsFileAsync(Guid batchId, BinaryData content, CancellationToken ct = default)
+    {
+        Writes.Add("pairs file");
+        return Inner.PutPairsFileAsync(batchId, content, ct);
+    }
+
     public Task<StagedTextFile> PutTextFileAsync(Guid batchId, Func<Stream, CancellationToken, Task> write, CancellationToken ct = default)
     {
         Writes.Add("text file");

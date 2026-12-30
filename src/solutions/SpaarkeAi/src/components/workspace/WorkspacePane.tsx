@@ -28,7 +28,7 @@
  */
 
 import * as React from 'react';
-import { makeStyles, tokens, Spinner } from '@fluentui/react-components';
+import { makeStyles, tokens, Spinner, Text } from '@fluentui/react-components';
 import { AppsListRegular } from '@fluentui/react-icons';
 import {
   ConfirmModal,
@@ -129,7 +129,7 @@ import { WorkspacePaneMenu } from './WorkspacePaneMenu';
 // spaarkeai-compose-r2 UNIFY — the DIRECT 'compose' widget's seed shape. Used to
 // build the ribbon composeMode=editor launch seed (stored-doc pointer) that the
 // workspace handler's 'compose' branch consumes.
-import type { ComposeWidgetSeed } from './composeWidgetData';
+import type { ComposeWidgetData, ComposeWidgetSeed } from './composeWidgetData';
 // spaarkeai-assistant-enhancements-r2 Phase 0 Fix 2 — derive a Compose tab's
 // short display label + full-filename tooltip from the loaded document, so
 // multiple open Compose tabs are distinguishable in the tab strip instead of
@@ -212,6 +212,10 @@ const useStyles = makeStyles({
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  noTabText: {
+    color: tokens.colorNeutralForeground3,
+    textAlign: 'center',
   },
 });
 
@@ -1301,6 +1305,8 @@ export function WorkspacePane({
   // ---------------------------------------------------------------------------
 
   const [tabRestoreSettled, setTabRestoreSettled] = React.useState(false);
+  /** The session `tabRestoreSettled` was last raised for: after a switch the tabs of the new one are awaited again. */
+  const [settledSessionId, setSettledSessionId] = React.useState<string | null | undefined>(undefined);
 
   /** The stored tabs of the session are here (or there is no session): the browser's own copies may be opened. */
   const [areStoredTabsHere, setAreStoredTabsHere] = React.useState(false);
@@ -1521,6 +1527,7 @@ export function WorkspacePane({
       // no anchor at all, or error) so the auto-install-default + pin
       // auto-open effects below can proceed.
       setTabRestoreSettled(true);
+      setSettledSessionId(chatSessionId ?? null);
     };
 
     /**
@@ -1782,7 +1789,7 @@ export function WorkspacePane({
   // default tab is the correct UX when the system has no default to offer.
   // ---------------------------------------------------------------------------
 
-  const { activeLayout, layouts } = useWorkspaceLayouts({
+  const { activeLayout, layouts, isLoading: areLayoutsLoading } = useWorkspaceLayouts({
     bffBaseUrl,
     authenticatedFetch,
     isAuthenticated,
@@ -3391,6 +3398,11 @@ export function WorkspacePane({
       }
 
       manager.updateTab(tabId, nextData);
+      const savedName = (nextData as ComposeWidgetData).compose?.fileName;
+      if (current.widgetType === 'compose' && savedName && nextKey?.startsWith('stored:') && nextKey !== composeTabInstanceKey(current)) {
+        const label = deriveComposeTabLabel(savedName);
+        manager.setTabTitle(tabId, label.displayName, label.tooltip);
+      }
       syncState();
     },
     [publishActiveItem, syncState, saver, changeHomeTabs]
@@ -3412,14 +3424,22 @@ export function WorkspacePane({
   // Wave 2b (task 109): `tabs.length === 0` is now a reachable steady state
   // (not just a single render window) — it occurs when the BFF returns no
   // default layout (cascade step 4) AND the user has no pinned workspaces.
-  // We render a minimal Spinner placeholder while auth + the default-layout
-  // fetch are still resolving; once they settle, the placeholder remains as
-  // an empty-state hint that the user should pick from the Workspaces
-  // dropdown. Operator UX rationale: no fake "Home" tab; an empty pane is
+  // We render a minimal Spinner placeholder while auth, the session's tabs and
+  // the default-layout fetch are still resolving; once they settle, a line says
+  // that no tab is open and names the Workspaces menu. Operator UX rationale: no fake "Home" tab; an empty pane is
   // the honest signal that no default is configured.
   // ---------------------------------------------------------------------------
 
   const { tabs, activeTabId } = tabState;
+
+  // A page that was opened for a document or an analysis brings its own first tab, which can take a while.
+  const hasLaunchTab = isComposeLaunch || !!analysisLaunch;
+  const [hasOpenedTab, setHasOpenedTab] = React.useState(false);
+  React.useEffect(() => {
+    if (tabs.length > 0) setHasOpenedTab(true);
+  }, [tabs.length]);
+  const isFirstTabAwaited =
+    areLayoutsLoading || settledSessionId !== (chatSessionId ?? null) || (hasLaunchTab && !hasOpenedTab);
 
   // ── Pane collapse (Task 094) ────────────────────────────────────────────
   //
@@ -3486,16 +3506,21 @@ export function WorkspacePane({
   );
 
   if (tabs.length === 0) {
-    // First-paint placeholder (the Home tab was removed, so `tabs.length === 0`
-    // is genuinely reachable): rendered before any auto-install / restore /
-    // dispatched `widget_load` has committed a tab, and whenever the user closes
-    // every tab. Shows a spinner behind the header until a tab lands.
+    // Rendered before any auto-install / restore / dispatched `widget_load` has
+    // committed a tab (a spinner), for a session without tabs and when the user
+    // has closed every tab (a line that says so).
     return (
       <div className={styles.root} data-testid="workspace-first-paint">
         {header}
         {notices}
         <div className={styles.firstPaintPlaceholder}>
-          <Spinner size="tiny" />
+          {isFirstTabAwaited ? (
+            <Spinner size="tiny" />
+          ) : (
+            <Text className={styles.noTabText}>
+              {isComposeLaunchMode ? 'No tab is open.' : 'No tab is open. Open one from the Workspaces menu above.'}
+            </Text>
+          )}
         </div>
       </div>
     );

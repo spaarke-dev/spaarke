@@ -5,6 +5,9 @@ using System.Net.Http.Json;
 using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
+using Azure.Search.Documents;
+using Azure.Search.Documents.Indexes;
+using Azure.Search.Documents.Models;
 using FluentAssertions;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -623,6 +626,16 @@ public class UploadTestFixture : IntegrationTestFixture
             services.RemoveAll<CosmosClient>();
             services.AddSingleton(EmptySessionStore());
 
+            // The search index and the embeddings answer: an upload that cannot be indexed is refused.
+            services.RemoveAll<SearchIndexClient>();
+            services.AddSingleton(AcceptingSearchIndex());
+            var openAi = new Mock<IOpenAiClient>(MockBehavior.Loose);
+            openAi
+                .Setup(o => o.GenerateEmbeddingAsync(It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<int?>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new ReadOnlyMemory<float>(new float[3072]));
+            services.RemoveAll<IOpenAiClient>();
+            services.AddSingleton(openAi.Object);
+
             // Override authentication to use JWT-based handler that passes tid claim
             // (IntegrationTestFixture uses a simpler FakeAuth that lacks tid)
             services.AddAuthentication("Test")
@@ -725,6 +738,28 @@ public class UploadTestFixture : IntegrationTestFixture
         var cosmos = new Mock<CosmosClient>(MockBehavior.Loose);
         cosmos.Setup(c => c.GetContainer(It.IsAny<string>(), It.IsAny<string>())).Returns(container.Object);
         return cosmos.Object;
+    }
+
+    /// <summary>A search index that accepts every chunk and finds none.</summary>
+    private static SearchIndexClient AcceptingSearchIndex()
+    {
+        static Azure.Response<IndexDocumentsResult> Accepted(IEnumerable<string> ids) => Azure.Response.FromValue(
+            SearchModelFactory.IndexDocumentsResult(ids.Select(id => SearchModelFactory.IndexingResult(id, null, true, 200))), null!);
+
+        var client = new Mock<SearchClient>(MockBehavior.Loose);
+        client.Setup(c => c.MergeOrUploadDocumentsAsync(
+                It.IsAny<IEnumerable<KnowledgeDocument>>(), It.IsAny<IndexDocumentsOptions>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((IEnumerable<KnowledgeDocument> docs, IndexDocumentsOptions _, CancellationToken _) => Accepted(docs.Select(d => d.Id)));
+        client.Setup(c => c.DeleteDocumentsAsync(
+                It.IsAny<string>(), It.IsAny<IEnumerable<string>>(), It.IsAny<IndexDocumentsOptions>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string _, IEnumerable<string> ids, IndexDocumentsOptions _, CancellationToken _) => Accepted(ids));
+        client.Setup(c => c.SearchAsync<KnowledgeDocument>(
+                It.IsAny<string>(), It.IsAny<SearchOptions>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => Azure.Response.FromValue(
+                SearchModelFactory.SearchResults(new List<SearchResult<KnowledgeDocument>>(), 0, null, null, null!), null!));
+        var index = new Mock<SearchIndexClient>(MockBehavior.Loose);
+        index.Setup(i => i.GetSearchClient(It.IsAny<string>())).Returns(client.Object);
+        return index.Object;
     }
 
     private void SetupTextExtractorMock()

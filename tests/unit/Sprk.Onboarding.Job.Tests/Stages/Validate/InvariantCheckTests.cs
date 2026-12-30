@@ -118,7 +118,7 @@ public class InvariantCheckTests
         Row("documents", id, [("sprk_documentname", "Sample"), .. values]);
 
     /// <summary>The job's descriptors with one more lookup.</summary>
-    private static TableDescriptorRegistry WithLookup(string table, string column, string target, bool isReference = false) => new(
+    internal static TableDescriptorRegistry WithLookup(string table, string column, string target, bool isReference = false) => new(
         TableDescriptorFile.Embedded().Select(file =>
         {
             if (file.Name != $"{table}.json")

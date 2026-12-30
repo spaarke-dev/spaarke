@@ -2,6 +2,7 @@ using System.Collections;
 using System.Text.Json.Nodes;
 using Spaarke.Dataverse.Bulk;
 using Spaarke.Dataverse.Invariants;
+using Spaarke.Dataverse.Onboarding;
 using Sprk.Onboarding.Job.Mapping.Transforms;
 using Sprk.Onboarding.Job.Registry;
 using Sprk.Onboarding.Job.Stages.Validate.Dedupe;
@@ -21,15 +22,21 @@ namespace Sprk.Onboarding.Job.Stages.Validate.Checks;
 /// names its parent in another column than the source id, whatever else has it, and when a dropped row and the one that stands for it differ in
 /// a column of <see cref="DedupeDecisions.AccessColumns"/> or in a guarded lookup. <see cref="ReasonsToConfirm"/> holds the rule for the
 /// lookup of a loaded row, <see cref="IsSame"/> the one for the two rows of a pair.</para>
-/// <para>One pass over a table with something to say, and one before it over a table with a dropped row and a guarded lookup: what the dropped
+/// <para><b>A confirmed pair</b> (<see cref="MatchConfirmations"/>) is no longer to be confirmed. Only then is it left out of what holds the
+/// batch back, for that reason and no other; it is listed as confirmed.</para>
+/// <para>Two passes over a table with something to say, the first to find the pairs, and one before them over a table with a dropped row and a guarded lookup: what the dropped
 /// rows and those that stand for them state in the guarded lookups is held until the pairs are compared. The reasons and lists hold rules,
 /// columns, positions and record ids, never a value.</para>
 /// <para>Component justification (CLAUDE.md section 11): Existing: <see cref="DedupeDecisions"/>. Extension: it is asked before any check
 /// reports and by classes that report nothing of it. Cost of doing nothing: nobody sees which rows are left out or take a record.</para>
 /// </remarks>
 internal sealed class DedupeCheck(
-    KeyIndexes indexes, DedupeDecisions decisions, ParentRecords records, MappedRowReader rows, TableDescriptorRegistry descriptors) : IValidationCheck
+    KeyIndexes indexes, DedupeDecisions decisions, ParentRecords records, MappedRowReader rows, TableDescriptorRegistry descriptors,
+    MatchConfirmations confirmations) : IValidationCheck
 {
+    /// <summary>The member with the number of confirmed pairs per table.</summary>
+    internal const string ConfirmedByTable = "confirmedByTable";
+
     public string SectionName => RequiredChecks.Dedupe;
 
     /// <exception cref="StageRefusedException">Dataverse gave no whole answer, or the mapped rows are not those of the summary.</exception>
@@ -38,7 +45,7 @@ internal sealed class DedupeCheck(
         var index = await indexes.OfAsync(context, ct).ConfigureAwait(false);
         var decided = await decisions.OfAsync(context, ct).ConfigureAwait(false);
         var keys = new ParentKeys(context, descriptors);
-        var section = new Section(index, decided, await DiffersAsync(context, index, decided, keys, ct).ConfigureAwait(false));
+        var differs = await DiffersAsync(context, index, decided, keys, ct).ConfigureAwait(false);
         HashSet<string> naming = decided.RowsByKey.Count + decided.Survivors.Count > 0 ? [.. keys.TablesOf(context.Tables)] : [];
         var told = new BitArray(index.Rows);
         foreach (var row in decided.Refused.Keys.Concat(decided.Survivors.Keys)
@@ -47,15 +54,28 @@ internal sealed class DedupeCheck(
             told[row] = true;
         }
 
-        foreach (var table in context.Tables)
+        // The pairs come from the same pass as the report; what a person confirmed is known only after it.
+        var found = new Section(index, decided, differs, judged: null);
+        if (decided.RowsByKey.Count + decided.Survivors.Count > 0)
         {
-            if (naming.Contains(table) || Enumerable.Range(index.FirstOf(table), index.RowsOf(table)).Any(row => told[row]))
-            {
-                await ReportAsync(context, table, section, keys, GuardedLookups(context, table), report, ct).ConfigureAwait(false);
-            }
+            await ReportAllAsync(found, _ => ValueTask.CompletedTask).ConfigureAwait(false);
         }
 
-        return new ValidationCheckResult(section.ToJson(), section.Codes.Count > 0);
+        var judged = await confirmations.JudgeAsync(context, index, decided, keys, found.Pairs, ct).ConfigureAwait(false);
+        var section = new Section(index, decided, differs, judged);
+        await ReportAllAsync(section, report).ConfigureAwait(false);
+        return new ValidationCheckResult(section.ToJson(), section.Codes.Count > 0) { PairsFile = judged.File };
+
+        async Task ReportAllAsync(Section into, Func<RowFinding, ValueTask> give)
+        {
+            foreach (var table in context.Tables)
+            {
+                if (naming.Contains(table) || Enumerable.Range(index.FirstOf(table), index.RowsOf(table)).Any(row => told[row]))
+                {
+                    await ReportAsync(context, table, into, keys, GuardedLookups(context, table), give, ct).ConfigureAwait(false);
+                }
+            }
+        }
     }
 
     /// <summary>The lookups of the table that give somebody access, say what the row is filed under, or name a record its owner or its being
@@ -237,8 +257,12 @@ internal sealed class DedupeCheck(
 
                 foreach (var column in decided.Refused.ContainsKey(survivor.Row) ? [] : section.DiffersIn(row))
                 {
+                    if (section.TakePairs([row], Section.Differs))
+                    {
+                        continue;
+                    }
+
                     section.TakeUnconfirmed(table, staged.Position, column, Section.Differs);
-                    section.TakePair(row);
                     await WarnAsync(column, StageCodes.MatchUnconfirmed, $"{column}: this row and the one that stands for it differ.").ConfigureAwait(false);
                 }
             }
@@ -271,12 +295,12 @@ internal sealed class DedupeCheck(
                     ExistingRecord? tied = decided.Records.TryGetValue(named, out var known) ? known : null;
                     foreach (var (kind, reason) in ReasonsToConfirm(isMoved, tied))
                     {
-                        section.TakeUnconfirmed(table, staged.Position, column, kind);
-                        foreach (var pair in kind == Section.Moved ? dropped : [named])
+                        if (section.TakePairs(kind == Section.Moved ? dropped : [named], kind))
                         {
-                            section.TakePair(pair);
+                            continue;
                         }
 
+                        section.TakeUnconfirmed(table, staged.Position, column, kind);
                         await WarnAsync(column, StageCodes.MatchUnconfirmed, $"{column}: {reason}").ConfigureAwait(false);
                     }
                 }
@@ -310,16 +334,17 @@ internal sealed class DedupeCheck(
     private static string StateOf(bool isInactive) => isInactive ? "inactive" : "active";
 
     /// <summary>The content of the section while it is made.</summary>
-    private sealed class Section(KeyIndex index, DedupeResult decided, Dictionary<int, IReadOnlyList<string>> differs)
+    /// <param name="judged">What is known about the pairs; null in the pass that finds them.</param>
+    private sealed class Section(KeyIndex index, DedupeResult decided, Dictionary<int, IReadOnlyList<string>> differs, JudgedPairs? judged)
     {
         /// <summary>A key ties the row that a lookup names to a record.</summary>
-        public const string Record = "record";
+        public const string Record = MatchPairs.KindRecord;
 
         /// <summary>A drop moves a lookup to another row.</summary>
-        public const string Moved = "moved";
+        public const string Moved = MatchPairs.KindMoved;
 
         /// <summary>A dropped row and the one that stands for it differ in a column about access or a guarded lookup.</summary>
-        public const string Differs = "differs";
+        public const string Differs = MatchPairs.KindDiffers;
 
         private readonly ReportList _matched = new();
         private readonly ReportList _anotherBatch = new();
@@ -327,7 +352,13 @@ internal sealed class DedupeCheck(
         private readonly ReportList _unconfirmed = new();
         private readonly SortedDictionary<string, long> _kinds = new(StringComparer.Ordinal) { [Record] = 0, [Moved] = 0, [Differs] = 0 };
         private readonly ReportList _toConfirm = new();
-        private readonly HashSet<int> _named = [];
+        private readonly ReportList _confirmed = new();
+        private readonly SortedDictionary<string, long> _confirmedByTable = new(StringComparer.Ordinal);
+        private readonly Dictionary<int, HashSet<string>> _pairs = [];
+
+        /// <summary>The pairs that were taken, each once.</summary>
+        public IReadOnlyCollection<PairToConfirm> Pairs => [.. _pairs.Select(pair => new PairToConfirm(
+            pair.Key, [.. MatchPairs.Kinds.Where(pair.Value.Contains)], decided.Survivors.ContainsKey(pair.Key) ? DiffersIn(pair.Key) : []))];
 
         public KeyIndex Index => index;
 
@@ -393,23 +424,58 @@ internal sealed class DedupeCheck(
             _unconfirmed.Add(new JsonObject { ["table"] = table, ["part"] = position.Part, ["row"] = position.RowNumber, ["column"] = column, ["kind"] = kind });
         }
 
-        /// <summary>Lists the pair to confirm once: a dropped row with the one that stands for it, or a row with its record.</summary>
-        public void TakePair(int row)
+        /// <summary>Lists each pair once, as confirmed or to confirm: a dropped row with the one that stands for it, or a row with its
+        /// record.</summary>
+        /// <returns>Whether a person confirmed every one of them.</returns>
+        public bool TakePairs(IEnumerable<int> rows, string kind)
         {
-            if (!_named.Add(row))
+            var isConfirmed = true;
+            foreach (var row in rows)
             {
-                return;
+                var isThis = judged?.Confirmed.Contains(row) == true;
+                isConfirmed &= isThis;
+                if (_pairs.TryGetValue(row, out var kinds))
+                {
+                    kinds.Add(kind);
+                    continue;
+                }
+
+                _pairs[row] = [kind];
+                var entry = EntryOf(row);
+                if (!isThis && judged is not null && (judged.Bars.TryGetValue(row, out var held) ? NameOf(held) : "tooManyPairs") is { } bar)
+                {
+                    entry["cannotBeConfirmed"] = bar;
+                }
+
+                (isThis ? _confirmed : _toConfirm).Add(entry);
+                if (isThis)
+                {
+                    _confirmedByTable[index.TableOf(row)] = _confirmedByTable.GetValueOrDefault(index.TableOf(row)) + 1;
+                }
             }
 
+            return isConfirmed;
+        }
+
+        private static string? NameOf(MatchPairBar bar) => bar switch
+        {
+            MatchPairBar.None => null,
+            MatchPairBar.Secure => "secureOrNotDecided",
+            MatchPairBar.MoreRestricted => "moreRestricted",
+            MatchPairBar.AccessNotKnown => "accessNotKnown",
+            _ => "valuesNotKnown",
+        };
+
+        private JsonObject EntryOf(int row)
+        {
             var (table, position) = (index.TableOf(row), index.PositionOf(row));
             if (!decided.Survivors.TryGetValue(row, out var survivor))
             {
-                _toConfirm.Add(PairOf(table, position, decided.Records[row]));
-                return;
+                return PairOf(table, position, decided.Records[row]);
             }
 
             var standing = index.PositionOf(survivor.Row);
-            _toConfirm.Add(new JsonObject
+            return new JsonObject
             {
                 ["table"] = table,
                 ["part"] = position.Part,
@@ -419,7 +485,7 @@ internal sealed class DedupeCheck(
                 ["rule"] = survivor.Rule,
                 ["action"] = "drop",
                 ["differsIn"] = new JsonArray([.. DiffersIn(row).Select(column => (JsonNode)column)]),
-            });
+            };
         }
 
         public JsonObject ToJson() => new()
@@ -433,6 +499,8 @@ internal sealed class DedupeCheck(
             ["unconfirmedKinds"] = new JsonObject(_kinds.Select(kind => KeyValuePair.Create(kind.Key, (JsonNode?)kind.Value))),
             ["movedOther"] = MovedOther,
             ["toConfirm"] = _toConfirm.ToJson(),
+            ["confirmed"] = _confirmed.ToJson(),
+            [ConfirmedByTable] = new JsonObject(_confirmedByTable.Select(table => KeyValuePair.Create(table.Key, (JsonNode?)table.Value))),
             ["unsupported"] = new JsonArray([.. decided.Unsupported.Select(rule =>
                 (JsonNode)new JsonObject { ["table"] = rule.Table, ["rule"] = rule.Rule, ["column"] = rule.Column })]),
             ["notes"] = new JsonObject

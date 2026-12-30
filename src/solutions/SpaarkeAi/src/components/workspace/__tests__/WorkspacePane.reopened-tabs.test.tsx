@@ -137,6 +137,20 @@ jest.mock('@spaarke/ai-widgets', () => {
           >
             save draft
           </button>
+          <button
+            onClick={() =>
+              onDataChange?.({
+                compose: {
+                  sprkDocumentId: '11111111-1111-4111-8111-111111111111',
+                  speDriveItemId: '01ABCDEFGHIJKLMNOPQRSTUVWX',
+                  speDriveId: 'b!abcdefghijklmnopqrstuvwxyz',
+                  fileName: 'Memo.docx',
+                },
+              })
+            }
+          >
+            save as Memo
+          </button>
         </div>
       );
     };
@@ -554,6 +568,13 @@ describe('closing, discarding and size limits', () => {
     expect(lastSave().tabs).toEqual([
       expect.objectContaining({ id: draft.id, widgetData: storedDocument.widgetData }),
     ]);
+  });
+
+  it('shows the name a draft was saved under, right after the save', async () => {
+    stored = [draft];
+    renderPane();
+    fireEvent.click(await screen.findByRole('button', { name: 'save as Memo' }));
+    await waitFor(() => expect(tabNames()).toEqual(['Memo.docx']));
   });
 
   it.each([
