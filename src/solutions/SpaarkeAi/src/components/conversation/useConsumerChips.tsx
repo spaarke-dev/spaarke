@@ -58,6 +58,7 @@ import {
 } from "./DocumentUploadedEventStream";
 import { makeLocalAssistantMessage } from "./summarizeRouting";
 import { isNdaReviewResult } from "./useNdaReviewAdvisoryCommentsBridge";
+import { actionFailureText } from "./actionFailureText";
 import {
   isLocalChip,
   buildPostDraftLocalChips,
@@ -468,10 +469,8 @@ export function useConsumerChips(deps: ConsumerChipsDeps): ConsumerChipsControll
             });
           }
         })
-        .catch(() => {
-          inject(
-            makeLocalAssistantMessage("Sorry — I couldn't run that action. Please try again.")
-          );
+        .catch((err: unknown) => {
+          inject(makeLocalAssistantMessage(actionFailureText(err)));
         })
         .finally(() => {
           setDispatching(false);
