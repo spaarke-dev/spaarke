@@ -38,6 +38,7 @@ Is `SpaarkeMaster` installed **managed** there (every customer environment)? Fol
    | It says | Do |
    |---|---|
    | A value "fits no known way of writing it", or "was picked as … but the change would keep …" | Find the right day (the invoice itself) and put it in a CSV with the header `table,id,date` (`yyyy-MM-dd`). Add `-CorrectionsFile <file.csv>` to this and every later run |
+   | A row with a correction "changed … since the last read" | Somebody edited that date after the correction was written. Check the day, change or remove its line in the CSV. The next run takes the CSV as checked |
    | An unpublished form, view or chart would go live too | Ask its owner to publish or discard it, or, when the owner agrees, add `-AllowPendingCollateral` |
    | It cannot confirm that every row can be read | Run as System Administrator |
    | A column is already Date Only and the file has no values of it | Name the values file of the earlier dry run. Without one, compare the dates with the invoices by hand |

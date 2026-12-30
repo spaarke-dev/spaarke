@@ -172,9 +172,19 @@ function Get-ClassifiedRows($Target) {
         })
 }
 
-# Reads and classifies one table into the before-state.
-function Read-BeforeState($Target, $Values) {
+# Reads and classifies one table into the before-state. Returns a stop reason for each row whose correction was written for another value: the
+# one in the before-state that this read replaces, from the dry run or from earlier in this run.
+function Read-BeforeState($Target, $Values, [hashtable]$Corrections) {
     $rows = @(Get-ClassifiedRows $Target)
+    $before = $Values.tables[$Target.Table]
+    if ($before) {
+        $old = @{}
+        foreach ($r in $before.rows) { $old[$r.id] = $r.raw }
+        foreach ($r in $rows) {
+            if (-not $Corrections.ContainsKey("$($Target.Table)|$($r.id)") -or $r.raw -eq $old[$r.id]) { continue }
+            "$($Target.Table) $($r.id): changed $(if ($old[$r.id]) { "from $($old[$r.id]) " })to $($r.raw) since the last read; check its correction, then run again"
+        }
+    }
     $Values.tables[$Target.Table] = @{ state = 'read'; readOn = [datetime]::UtcNow.ToString('yyyy-MM-dd HH:mm') + ' UTC'; jobId = $null; rows = $rows }
 }
 
@@ -342,13 +352,9 @@ function Get-DayDifferences([string]$Table, $Rows, [hashtable]$Corrections, [has
 function Complete-Table($Target, $Values, [string]$Path, [string]$Environment, [hashtable]$Corrections) {
     if ((Get-DateColumn $Target).DateTimeBehavior.Value -eq 'UserLocal') {
         # The first read can be old by now (the other table goes first), and after the PUT the time of day is gone.
-        $first = @{}
-        foreach ($r in $Values.tables[$Target.Table].rows) { $first[$r.id] = $r.raw }
-        Read-BeforeState $Target $Values
+        $stops = @(Read-BeforeState $Target $Values $Corrections)
         Save-ValuesFile $Path $Values
-        $rows = $Values.tables[$Target.Table].rows
-        $stops = @(Get-StopReasons $Target.Table $rows $Corrections) +
-            @($rows | Where-Object { $Corrections.ContainsKey("$($Target.Table)|$($_.id)") -and $_.raw -ne $first[$_.id] } | ForEach-Object { "$($Target.Table) $($_.id): changed to $($_.raw) while this ran; check its correction" })
+        $stops += @(Get-StopReasons $Target.Table $Values.tables[$Target.Table].rows $Corrections)
         if ($stops.Count -gt 0) { throw [EscalationException]::new("$($Target.Table) was not changed; new since the first read:`n  - $($stops -join "`n  - ")") }
     }
     $t = $Values.tables[$Target.Table]
@@ -446,7 +452,7 @@ function Invoke-DateOnlyChange([string]$Path, [string]$Corrections, [string]$Cli
                 'UserLocal' {
                     if ($a.CanChangeDateTimeBehavior.Value -eq $false) { throw [EscalationException]::new("$name may not change its behaviour (CanChangeDateTimeBehavior is false).") }
                     $local.Add($target.Table)
-                    Read-BeforeState $target $values
+                    foreach ($s in @(Read-BeforeState $target $values $fixes)) { $stops.Add($s) }
                     $rows = $values.tables[$target.Table].rows
                     Write-Host "$name is User Local; $($rows.Count) value(s)" -ForegroundColor Cyan
                     foreach ($g in @($rows | Group-Object { "$($_.population) $($_.raw.Substring(11)) $($_.zone)" } | Sort-Object Name)) { Write-Host ("  {0,5}  {1}" -f $g.Count, $g.Name) }

@@ -318,7 +318,18 @@ Describe 'Deploy-EbillingDateOnlyColumns' {
             $script:During.client = { $script:Dv.sprk_invoice.Rows["${Inv}2"] = New-Row '2026-11-15T00:00:00Z' }
             Invoke-Run -Write -Corrections (New-CorrectionsFile "sprk_invoice,${Inv}2,2026-10-01") | Should -Be 2
             $script:Writes | Should -BeNullOrEmpty
-            ($script:Log -join "`n") | Should -BeLike "*${Inv}2: changed to 2026-11-15T00:00:00Z*check its correction*"
+            ($script:Log -join "`n") | Should -BeLike "*${Inv}2: changed from 2026-09-30T22:00:00Z to 2026-11-15T00:00:00Z*check its correction*"
+        }
+
+        It 'stops once when a row with a correction was edited since the dry run; the next run takes the correction as checked' {
+            $script:Dv.sprk_invoice.Rows["${Inv}2"] = New-Row '2026-09-30T22:00:00Z' $Berlin
+            $csv = New-CorrectionsFile "sprk_invoice,${Inv}2,2026-10-01"
+            Invoke-Run | Should -Be 2   # the first dry run, without the corrections it asks for
+            $script:Dv.sprk_invoice.Rows["${Inv}2"] = New-Row '2026-11-15T00:00:00Z'
+            Invoke-Run -Write -Corrections $csv | Should -Be 2
+            $script:Writes | Should -BeNullOrEmpty
+            ($script:Log -join "`n") | Should -BeLike "*${Inv}2: changed from 2026-09-30T22:00:00Z to 2026-11-15T00:00:00Z*check its correction*"
+            Invoke-Run -Write -Corrections $csv | Should -Be 0
         }
 
         It 'prints the id of a row added after the last read' {
