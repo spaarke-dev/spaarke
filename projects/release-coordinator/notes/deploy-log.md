@@ -5,7 +5,7 @@ Newest first. One section per deploy or rollback: date, surface, commit, who ask
 ## 2026-12-30 — External portal at `c6fecc13f0` (#4947, spa-r4): LIVE on dev
 
 - **Commit:** `c6fecc13f06fc3897e0340d19c81ed7eed98fddf` (master), tag `external-spa-dev-c6fecc13f0`, run 52689144923, success. Before: `cc4de21355`. Portal only: message threads with a heading and count, open and close, newest first (owner's choice, #4236). Two architecture test jobs on the merge commit were still running.
-- **Read-back 05:47Z:** 200, last changed 05:47:16Z, `app.js` sha256 `e31ade8266786d12`…. spa-r4 checks it signed in.
+- **Read-back 05:47Z:** 200, last changed 05:47:16Z, `app.js` sha256 `e31ade8266786d12`…. spa-r4's check 05:49Z to 05:51Z: PASS as the partner test user (heading, count, order, open and close, no console error). Not checked: dark theme, sending, a workforce account.
 - **Rollback:** `gh workflow run deploy-external-spa.yml --ref external-spa-dev-cc4de21355 -f environment=dev`.
 
 ## 2026-12-30 — Dev build 112 `5c23b8f816a6f68bf5a329bcf06571a756d86d80` with the Console and six more files: LIVE, watch PASSED
@@ -19,6 +19,8 @@ Newest first. One section per deploy or rollback: date, surface, commit, who ask
 - **Passed:** side pane (05:32Z, own test Task opened, due date saved, record deleted; no engine event on dev to check the read-only Base Date). ebilling's #4841 (05:25Z to 05:29Z, Test User 1, own records): change dates, publish a rate card, publish a version, retire a version, retire a Procedure; each names the person and the time.
 - **Watch 05:09Z to 05:41Z:** one start, 580 requests, p50 17 ms, p95 2.1 s, no 5xx, no failed job, no ownership or share refusal, no dispatch error, upload queues empty. Three 15-second Dataverse timeouts at 05:11Z (also seen on earlier days). The usual census lines, sign-in notices of portal visitors and one work assignment refused because its filing is inconsistent (same kind before 112). Memory not read. No message was sent in the window, so the messaging send route was not exercised.
 - **Sign-in library 2.2.0 (code-reuse):** its own part passed, no regression (Console, Matter form with the new `bff_auth.js`, SmartTodo, IP Administration, Create IP Right, blocked pop-ups). NOT the full pass: the owner's clicks in the Microsoft window and the abandoned MSAL 5 window are open, so 2.2.0 stays on dev. `sprk_iprightactions` not opened.
+- **Compose and chat (ai-consolidation):** PASS: typed text comes back on the record page after its chat was deleted elsewhere (failed on 111), "Try again" with a quick switch, one chat entry per stored document. Not run: the home page case with one chat delete (after 07:00Z); a second person in the same browser profile (#4901) and a source withdrawn and given back (need the owner; uac-r2 asked whether the ACME cut waits for them). The 400s on `context-mappings/standalone` are harmless, #4960.
+- **IP:** checks start after 07:00Z; the first test right closes the way back to 111.
 - **Failed, wording only:** mcp-r2's #4917 check in Copilot Chat (05:30Z): the card shows the results, the text still sends the user to the Console. #4894 reopened, a new PR follows; no step back.
 - **Way back:** only 111, all of it together: snapshot `C:\wtbffe-5c23b8f816\deploy\rollback\wwwroot-20261230T043056Z`, Console `6d01420a3c3d`, IP's three pages, the side pane and SmartTodo from the restore points; `bff_auth.js` only for a sign-in fault. Conditions: `conditions.md` and `current-task.md`.
 
