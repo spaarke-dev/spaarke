@@ -539,6 +539,7 @@ internal static class AgreementEditPlanAssembler
         /// <summary>Checks one well-formed edit against the clause and, when it fits, appends it. Returns the refusal code, or null when it was added.</summary>
         public string? TryAdd(ModelEdit e)
         {
+            e = e with { Insert = SpacedInsert(e.After, e.Insert) };
             var code = _anchors.Check(e.Para, e.Find, e.Old, e.Replace, e.After, e.Insert);
             if (code is not null)
             {
@@ -588,6 +589,37 @@ internal static class AgreementEditPlanAssembler
 
             return null;
         }
+    }
+
+    /// <summary>
+    /// The insertion with the space that belongs between it and the words around it. The engine writes <c>insert</c> exactly as given,
+    /// right after the anchor, and the Action asks for the standard's sentences word for word, so a model leaves that space out
+    /// ("...this Agreement.The..."). A space goes before the new words, or after them when the anchor ends in the space (or in an opening
+    /// bracket or quote). None is added where one is there already or none belongs: "Section 9" + "(a)", "Affiliate" + "(s)", a hyphen,
+    /// punctuation that attaches to the word before it.
+    /// </summary>
+    private static string? SpacedInsert(string? after, string? insert)
+    {
+        if (string.IsNullOrEmpty(after) || string.IsNullOrEmpty(insert))
+        {
+            return insert;
+        }
+
+        const string Closing = ".,;:!?)]%\"'\u201D\u2019";
+        var (last, first, end) = (after[^1], insert[0], insert[^1]);
+        if (char.IsWhiteSpace(last) || "([\u201C\u2018".Contains(last))
+        {
+            return char.IsLetterOrDigit(end) || Closing.Contains(end) ? insert + " " : insert;
+        }
+
+        var separates = first switch
+        {
+            _ when char.IsLetterOrDigit(first) => char.IsLetterOrDigit(last) || Closing.Contains(last),
+            '(' or '[' => (char.IsLetter(last) || (Closing.Contains(last) && last is not (')' or ']'))) && insert is not ("(s)" or "(es)" or "(ies)"),
+            '"' or '\u201C' or '\u2018' or '$' or '\u00A7' => char.IsLetterOrDigit(last) || Closing.Contains(last),
+            _ => false,
+        };
+        return separates ? " " + insert : insert;
     }
 
     /// <summary>The refused edit as the rewrite Action's edit item (topic, para, find, old, replace, after, insert, comment, summaryRow).</summary>

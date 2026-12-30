@@ -320,6 +320,41 @@ public sealed class AgreementAiEditPlanSeamTests
         summary.GetProperty("section").GetString().Should().Be("§6 Compelled Disclosure");
     }
 
+    // The engine writes an insertion exactly as given, right after its anchor, so the plan must carry the space that belongs there.
+    // Each case is the clause as the engine leaves it, so a word glued on at either end shows.
+    [Theory]
+    [InlineData("3. Use. Keep it secret. Then return it.", "Keep it secret.", "The Recipient tells no one.", "3. Use. Keep it secret. The Recipient tells no one. Then return it.")]
+    [InlineData("3. Use. Keep it secret. Then return it.", "Keep it secret", "at all times", "3. Use. Keep it secret at all times. Then return it.")]
+    [InlineData("3. Use. Keep it (all of it). Then return it.", "(all of it)", "secret", "3. Use. Keep it (all of it) secret. Then return it.")]
+    [InlineData("3. Use. Keep it secret. Then return it.", "Keep it secret.", "\"Purpose\" means the talks.", "3. Use. Keep it secret. \"Purpose\" means the talks. Then return it.")]
+    [InlineData("3. Use. Keep it secret. Then return it.", "Keep it secret.", "(a) The Recipient tells no one.", "3. Use. Keep it secret. (a) The Recipient tells no one. Then return it.")]
+    [InlineData("3. Use. Keep it secret. Then return it.", "Keep it", "(as defined below)", "3. Use. Keep it (as defined below) secret. Then return it.")]
+    [InlineData("3. Use. It is “secret.” Then return it.", "“secret.”", "“Purpose” means the talks.", "3. Use. It is “secret.” “Purpose” means the talks. Then return it.")]
+    [InlineData("3. Use. Pay up to the cap. Then return it.", "Pay up to", "$50,000, which is", "3. Use. Pay up to $50,000, which is the cap. Then return it.")]
+    [InlineData("3. Use. Get the Parties' consent. Then return it.", "the Parties'", "prior", "3. Use. Get the Parties' prior consent. Then return it.")]
+    [InlineData("3. Use. Keep it secret. Then return it.", "Keep it secret. ", "The Recipient tells no one.", "3. Use. Keep it secret. The Recipient tells no one. Then return it.")]
+    [InlineData("3. Use. Keep it secret. Then return it.", "Keep it ", "strictly", "3. Use. Keep it strictly secret. Then return it.")]
+    [InlineData("3. Use. Keep it (all of it). Then return it.", "Keep it (", "nearly", "3. Use. Keep it (nearly all of it). Then return it.")]
+    // the model wrote the space itself, or none belongs there
+    [InlineData("3. Use. Keep it secret. Then return it.", "Keep it secret.", " The Recipient tells no one.", "3. Use. Keep it secret. The Recipient tells no one. Then return it.")]
+    [InlineData("3. Use. Keep it secret. Then return it.", "Keep it secret. ", "The Recipient tells no one. ", "3. Use. Keep it secret. The Recipient tells no one. Then return it.")]
+    [InlineData("3. Use. Keep it secret. Then return it.", "Keep it secret", ", and safe", "3. Use. Keep it secret, and safe. Then return it.")]
+    [InlineData("3. Use. See Section 9. Then return it.", "Section 9", "(a)", "3. Use. See Section 9(a). Then return it.")]
+    [InlineData("3. Use. Tell the Affiliate. Then return it.", "the Affiliate", "(s)", "3. Use. Tell the Affiliate(s). Then return it.")]
+    [InlineData("3. Use. Keep the non-public part. Then return it.", "the non-", "very-", "3. Use. Keep the non-very-public part. Then return it.")]
+    public async Task BuildEditPlan_SeparatesAnInsertionFromTheWordsAroundIt(string clause, string after, string insert, string expected)
+    {
+        var rig = new Rig(_ => Edits(Edit("nda.term", "3. Use.", after: after, insert: insert)));
+
+        var plan = await rig.Ai.BuildEditPlanAsync(Request(InlineSegmentation((0, "3. Use.", clause))));
+
+        plan.RefusedEdits.Should().BeEmpty();
+        using var json = JsonDocument.Parse(plan.PlanJson);
+        var edit = json.RootElement.GetProperty("edits")[0];
+        edit.GetProperty("after").GetString().Should().Be(after, "the anchor is a quote and never changes");
+        clause.Insert(clause.IndexOf(after, StringComparison.Ordinal) + after.Length, edit.GetProperty("insert").GetString()!).Should().Be(expected);
+    }
+
     // ── Faults of the output as a whole: a typed failure, never a returned plan ─────────────────
 
     [Theory]
