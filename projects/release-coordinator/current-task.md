@@ -1,15 +1,15 @@
 # Current state — release-coordinator
 
-> **Last Updated**: 2026-12-30 ~08:38Z. State, not history: rewrite at every checkpoint.
+> **Last Updated**: 2026-12-30 ~09:16Z. State, not history: rewrite at every checkpoint.
 > Conditions for gates and later deploys: `notes/conditions.md`. Deployed work: `notes/deploy-log.md`. How-to: `notes/lessons.md`. Standing rules: `CLAUDE.md`.
 
 ## Quick Recovery (READ THIS FIRST)
 
 | Field | Value |
 |---|---|
-| **Active** | **Build 113 is LIVE on dev** since 08:33:34Z 2026-12-30 (server `2e60f20634`; Console and pages still those of 112). Watch until 09:05Z |
-| **Next action** | Finish the watch of 113 (restamp and reconciliation job, dead letters, upload finalization, e-mail with attachment and message sent or "not proven"), log it, send the result to uac-r2. Then IP's test on 113 (needs the owner's sign-in) |
-| **Expect** | All three agreements on `2e60f20634` are in (uac-r2, rules-engine, IP; if the full tests pass). uac-r2 sets no IP lock until I report the end of the watch; it wants LIVE time and result |
+| **Active** | **Build 113 is LIVE on dev** since 08:33:34Z 2026-12-30 (server `2e60f20634`; Console and pages still those of 112). Watch PASSED 09:05Z |
+| **Next action** | Wait for IP's test on 113 (needs the owner's sign-in in IP's Browser pane; no restart while it runs) and mcp-r2's Copilot check. Then 114: spa-r4 #4963 `2eb49265ba` and what is merged by then |
+| **Expect** | IP's message right before its first right; mcp-r2's result; intake's "ended" after the approval of RQST-0034; uac-r2 before it sets the two IP locks (only on the owner's yes) |
 | **Not to do** | Nothing at ACME, no cut commit yet. No build with #4841 to an environment without its nine columns (dev has them). No antivirus change. No Console or IP page from `973580ff5c` or later before its server |
 | **Background** | Two-hourly session check (this session's CronList, `17 */2 * * *`). The PC is loaded, `az` is slow: run Azure commands in parallel with timeouts. Tell system-monitor if a program hangs at start |
 | **Uncommitted** | None |
