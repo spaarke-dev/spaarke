@@ -110,7 +110,6 @@ src/solutions/PlaybookLibrary/package-lock.json | 4.30.0 | W3: page; ships its o
 src/solutions/RecordDecisions/package-lock.json | 4.30.0 | W3: page; ships its own copy
 src/solutions/RecordFamily/package-lock.json | 4.30.0 | W3: page; ships its own copy
 src/solutions/Reporting/package-lock.json | 4.30.0 | W3: page; ships its own copy
-src/solutions/SpaarkeAi/package-lock.json | 4.30.0 | W3: page; ships its own copy
 src/solutions/SpeAdminApp/package-lock.json | 3.30.0 | W3: page; ships its own copy
 src/solutions/SummarizeFilesWizard/package-lock.json | 4.30.0 | W3: page; ships its own copy
 src/solutions/sprk_communicationconversationpage/package-lock.json | 5.17.1 | W4: page; its own install is not what it ships, the built page carries the library's copy (3.30.0)
