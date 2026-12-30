@@ -36,12 +36,12 @@
 | 033 | `spaarke_get_matter_finance` | 2 | ✅ [done] | 008, 020 | Group H | sonnet / high | FULL |
 | 034 | `spaarke_get_briefing` + Daily Briefing widget | 2 | ✅ [done] | 010, 020, 021 | Group H | sonnet / xhigh | FULL |
 | 036 | Task write tools: `spaarke_create_task`, `spaarke_complete_task` | 2 | ✅ [done] | 006, 020, 025 | Group H | sonnet / high | FULL |
-| 032 | `spaarke_get_matter_summary` (cached, else generate as a detached caller run; redesigned 2026-11-30) | 2 | ✅ | 012, 020, 030 | Group I | sonnet / high | FULL |
+| 032 | `spaarke_get_matter_summary` (cached, else generate as a detached caller run; redesigned 2026-11-30) | 2 | ✅ [done] | 012, 020, 030 | Group I | sonnet / high | FULL |
 | 035 | Search results widget | 2 | ✅ [done] | 021, 022, 034 | Group I | sonnet / high | FULL |
 | 038 | `spaarke_run_playbook`: optional `instructions` argument (owner Q18, added 2026-11-26) | 2 | ✅ [done] | 030 | Group I | sonnet / high | FULL |
 | 037 | Playbook run results in Copilot: run widget + app-only results tool (owner Q17, added 2026-11-26) | 2 | ✅ [done] | 030, 035, 038 | Group I | opus / high | FULL |
 | 039 | Deploy Phase 2 to dev; FR-13 restart check; routing-eval run B | 2 | ✅ [done] | 029, 030–038 | Group J (alone) | sonnet / high | STANDARD |
-| 040 | Email: compose widget, `spaarke_compose_email`, app-only `spaarke_send_email` | 3 | ✅ | 011, 021, 023, 035, 039 | Group K (alone) | opus / high | FULL |
+| 040 | Email: compose widget, `spaarke_compose_email`, app-only `spaarke_send_email` | 3 | ✅ [done] | 011, 021, 023, 035, 039 | Group K (alone) | opus / high | FULL |
 | 041 | Routing eval runs A/B/C and description fixes | 3 | ✅ [done] | 029 (runs B, C wait for 039, 049) | Group L (spans phases) | sonnet / high | STANDARD |
 | 049 | Deploy Phase 3 to dev; routing-eval run C | 3 | ✅ [done] | 039, 040 | Group N (alone) | sonnet / high | STANDARD |
 | 042 | Latency and result-size run on dev (NFR-01, NFR-02) | 3 | ✅ [done] | 049 | Group M | sonnet / high | STANDARD |

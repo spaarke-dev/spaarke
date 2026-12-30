@@ -19,6 +19,7 @@
 ## From task 005 (2026-11-25)
 
 ### D-005-1: Runs left "Running" after a restart or failed final write
+- **Status at close**: DONE; #3178 closed 2026-12-30 (`PlaybookRunLimits.StaleRunningAfter`).
 - **GitHub issue**: https://github.com/spaarke-dev/spaarke/issues/3178
 - Staleness limit after which a stored Running run reads as failed; decide in task 030 / FR-14.
 
@@ -170,11 +171,13 @@
 GitHub issues: D-024-1 #3208, D-024-2 #3209 (filed by the main session).
 
 ### D-024-1: the playbook list routes answer 500, not the AI kill switch's 503, when AI is disabled (pre-existing)
+- **GitHub issue**: #3208 (open)
 - **Title**: `GET /api/ai/playbooks and /public answer 500 "Failed to list playbooks" when the AI feature is switched off`
 - **Body**: With AI disabled, `NullPlaybookService.ListUserPlaybooksAsync` / `ListPublicPlaybooksAsync` throw `FeatureDisabledException`. The two list handlers' catch-all (now `PlaybookEndpoints.ListPlaybooksForCallerAsync` → `Failed`, unchanged bytes by design in task 024) turn it into a 500, where `GET /api/ai/chat/playbooks` (`ChatEndpoints.cs` ~:1867) answers the kill switch's 503 (`ex.AsFeatureDisabled503()`). Failure scenario: an environment with AI switched off shows "Failed to list playbooks" (an error to retry) instead of "AI is disabled"; `spaarke_list_playbooks` relays it as `playbook.list-failed` / 500 "try again shortly". Fix: add a `Disabled` outcome (503, the feature-disabled code) to `PlaybookListResult`, map it in the REST handlers (a REST contract change; update `PlaybookListRoutesFrozenBytesTests`) and in the tool.
 - **Labels**: project label spaarkeai-mcp-bff-api-r2; Type=Bug.
 
 ### D-024-2: the chat playbook picker keeps its own copy of the owned+public list rules (pre-existing duplication)
+- **GitHub issue**: #3209 (open)
 - **Title**: `GET /api/ai/chat/playbooks re-implements the owned/public playbook list instead of PlaybookEndpoints.ListPlaybooksForCallerAsync`
 - **Body**: `ChatEndpoints.cs` ~:1830-:1900 resolves the owner (`ResolveCallerSystemUserIdAsync`), lists owned then public at page size 50 and de-duplicates by id — the same rules task 024 made one method for (and the MCP tool's union). It differs: on an unresolvable systemuser it lists public only, on an owned-list fault it continues with public only, and it answers the kill switch 503. Failure scenario: a future change to the owner or fail-closed rule in the shared method (e.g. D-024-1) silently misses the picker. Fix: call the shared method twice (owned, public) and keep only the picker's own union and 503 mapping.
 - **Labels**: project label spaarkeai-mcp-bff-api-r2; Type=Task (tech debt).
@@ -274,6 +277,7 @@ GitHub issues: D-024-1 #3208, D-024-2 #3209 (filed by the main session).
   message can name a Binding row or a configuration key. ADR-019: fixed text, exception logged. The `/email` leg has the same shape. Fix: fixed detail text with a stable code. Labels: spaarkeai-mcp-bff-api-r2; Type=Bug.
 
 ## D-034-7 — `BriefingNavigationHandler.openUrl` is not called by `DailyBriefingApp`
+- **GitHub issue**: #5012 (open)
 - **Status**: noted (task 010's seam declares it for the widget; the widget maps it to the host's open-link, but no component action uses it yet, so external links in a briefing are plain text). Wire it when a link affordance is added.
 ## D-031-1 — the retry-key lock is get-then-set, so two same-key calls can both create (spaarke_start_analysis; IdempotencyFilter has the same window) → #3231
 - **Status**: deferred (draft issue for the main session to file). Found while writing task 031.
@@ -315,6 +319,7 @@ GitHub issues: D-024-1 #3208, D-024-2 #3209 (filed by the main session).
   existing ones stay). Labels: spaarkeai-mcp-bff-api-r2; Type=Task.
 
 ## D-035-2 — do Copilot Chat and Cowork send the tool call's arguments (`ui/notifications/tool-input`) to the widget? (verify at deploy 039 / E2E 043)
+- **Status at close**: DONE; #3235 closed 2026-12-30 (both hosts send it, `notes/e2e-dev.md`).
 - **Status**: deferred, filed as #3235 (a check, not a defect). The widget's heading ("Search results for <query>") and "Load more" need `McpHostConnection.toolInput`.
 - **Title**: `Verify Copilot hosts deliver tool-input to the search results widget`
 - **Body**:
@@ -506,3 +511,9 @@ GitHub issues: D-024-1 #3208, D-024-2 #3209 (filed by the main session).
 - **Found:** 2026-12-29, browser checks on dev build 110. `spaarke_get_playbook_run` tells the model only state and node counts; the results reach the card through the app-only results tool, and nothing tells the model so.
 - **Fix proposed:** one sentence in the completed status text; no result content to the model (NFR-07).
 - **Status:** filed as #4894 (https://github.com/spaarke-dev/spaarke/issues/4894); fix merged in PR #4917 (ef73b87d09); Chat check on build 112 FAILED (2026-12-30), issue reopened; second fix merged in PR #4959 (a743357419); Chat check on build 113 FAILED: Copilot refuses to answer for completed runs (regression from #4959); third fix merged in PR #4971 (8917bd47e0); check on build 114 PARTIAL: no refusal, points to the card, but still says the output was not in the API response; accepted by the owner 2026-12-30, issue closed.
+
+## D-090-1: `BriefingService` and `GET /api/workspace/briefing` have no client caller → #5011
+- **Status**: open. Found at project close (spec open item). Retire them after a telemetry check in every environment.
+
+## State at project close (2026-12-30)
+Every entry above has a GitHub issue, or says that it was fixed in scope (D-021-1, D-026-2). GitHub holds the current state; this file is not updated after the close.

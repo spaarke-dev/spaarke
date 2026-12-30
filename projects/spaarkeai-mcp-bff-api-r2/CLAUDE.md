@@ -6,9 +6,9 @@
 
 This project removes the legacy "Spaarke AI" declarative agent (`src/solutions/CopilotAgent/`, the `/api/agent/*` gateway, `AgentModule`, `infrastructure/bot-service/`, their CI, scripts, tests and docs) and gives Copilot Chat and Cowork its useful functions as MCP tools on the existing BFF MCP server `/mcp/legal-operations` (r1's host, one connector): search, documents, playbooks, playbook runs, analysis, tasks (events), portfolio, the AI Daily Briefing, the matter AI summary, matter finance and email. It adds durable playbook run status (`sprk_playbookrun` / `sprk_playbooknoderun`), the 30 s start-then-status pattern, caller-scope proofs, three widgets that reuse Console components (Daily Briefing, search results, email compose) on one shared widget MCP transport, a routing eval, and the Dataverse MCP admin position. **Out of scope:** practice-area agents and the attorney profile (specialist-legal-agents-r1), invoice review/approval in Copilot (EB-D-194), intake, a second MCP route/server/connector, `summarizeFile`, the agent chat loop and identity functions, Dataverse's built-in MCP for end users, Outlook as a host, tenant/admin actions.
 
-Status: see `tasks/TASK-INDEX.md` and `current-task.md`. Spec: `spec.md`. Design: `design.md` (v0.3). Plan: `plan.md`.
+Spec: `spec.md`. Design: `design.md` (v0.3). Plan: `plan.md`.
 
-Tasks (2026-11-25, 35 POMLs): Phase 0 removal, prerequisites and seams 001–012 + deploy 019 · Phase 1 read tools 020–026 + deploy 029 · Phase 2 long-running, AI, widgets, task writes 030–036 + deploy 039 · Phase 3 email, eval, E2E 040–043 + deploy 049 · wrap-up 090. Phases 0–3 are merged and live on dev. Open (2026-12-29): 090 only. **Next action:** see `current-task.md`.
+**Status:** complete, 2026-12-30 (38 tasks). Outcome: `README.md`. Lessons: `notes/lessons-learned.md`. Open follow-ups: `notes/defer-issues.md` and the GitHub label `spaarkeai-mcp-bff-api-r2`. How the result works: `docs/architecture/SPAARKE-MCP-SERVER-ARCHITECTURE.md`.
 
 ## 2. Binding rules for this project
 
@@ -72,23 +72,16 @@ Full log: `notes/decisions.md`.
 
 ## 5. Environment and live actions
 
-- Dev only. Every dev BFF deploy (019, 029, 039, 049) goes through uac-r2's session with the owner's go for the exact SHA, using the `bff-deploy` skill (`scripts/Deploy-BffApi.ps1`) — never raw `az webapp deploy --clean`. Run `context-handoff` after each deploy.
-- 019 additionally waits until the owner confirms runbook E1 (uninstall and delete both "Spaarke AI" Registry rows).
-- Dev Dataverse schema changes (005, 012) and the `sprk_aitopicregistry` seed (012) need the owner's explicit go at that step; read-only Dataverse MCP checks are fine.
-- A dev App Service restart (039, FR-13 check) needs the owner's go.
+- Only the release coordinator session deploys (`docs/procedures/release-coordination.md`): dev on its own decision, production on the owner's go.
 - Tenant and admin actions (Registry, Azure Bot, Entra app, Key Vault) are the owner's (root §9). Key Vault secret changes follow `.claude/constraints/provisioning.md` "KV credential lifecycle".
 - Never `git stash`; never `python3` in Bash; every Agent launch names a model.
 - Commits: `export PATH="/c/code_files/spaarke/node_modules/.bin:$PATH"`; end with the attribution line from the session reminder.
 
 ## 6. Gotchas — do not re-learn
 
-- 2026-11-25 — `HandoffUrlBuilder` lives in `Api/Agent/` and is registered only in `AgentModule`, but the live chat create-record tool injects it (`Services/Ai/Handlers/DataverseCreateRecordHandler.cs:229`) and many data-mutation tests use it. Relocate and re-register it before deleting `AgentModule`; do not delete it (task 001).
-- 2026-11-25 — `PlaybookAuthorizationFilter.cs:576,581` and `PlaybookRouteAuthorizationContractTests.cs:535` use `AgentEndpoints.PlaybookIdRequiredDetail` / `DocumentIdRequiredDetail`, but only inside the agent branch of `AuthorizeRunAsync` (`:569-588`) and an agent-route contract test. Task 001 removes that branch and rewrites any Run-mode proof onto the execute route; it moves a constant only if a non-agent caller is found.
-- 2026-11-25 — `Api/Mcp/LegalOperations/Decisions/DecisionsTextSummary.cs:11` mentions "Api/Agent" in a comment; it is an r1 file, so 001 leaves it and 020 clears it (the FR-01 grep is case-insensitive).
-- 2026-11-25 — The agent's start/poll shape (`AgentEndpoints.cs:461-481`, `PlaybookStatusEndpoints.cs`) and playbook de-duplication (`AgentEndpoints.cs:62`, `:334`, `:357`) are deleted by 001; later tasks read them with `git show 37f0864afe:<path>`.
-- 2026-11-25 — `IPlaybookOrchestrationService.cs:724` and `PlaybookParameterPolicy.cs:18` mention `/api/agent/*` in comments; 001 owns those comment edits, 005 does not edit the interface file.
 - 2026-11-25 — The widget bundle gate is `src/client/widgets/spaarke-decisions/scripts/check-bundle-size.mjs` (not `scripts/check-bundle-size.mjs` at repo root).
 - 2026-11-25 — The matter summary lives in `sprk_matter.sprk_recordsummary` (registry row `matter-summary/single`, TTL 60 min), not a new column. The `matter-summary` Binding has no `sprk_playbook` Guid, so `InsightsPlaybookExecutionCache` (keyed by playbook id) cannot serve it: task 032 reads the persisted `sprk_recordsummary` envelope, else starts a run (`notes/012-matter-summary-topic.md`).
+- 2026-12-30: a tool result that tells Copilot what to say can make it refuse to answer; state a fact instead (#4894, `notes/lessons-learned.md`).
 
 ## 7. Key documents
 

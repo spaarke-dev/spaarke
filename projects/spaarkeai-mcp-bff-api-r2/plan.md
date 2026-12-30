@@ -1,7 +1,7 @@
 # Project Plan: Spaarke MCP r2 — Ask tool parity and retiring the Spaarke AI agent
 
 > **Project**: `spaarkeai-mcp-bff-api-r2` · **Portfolio**: [#3150](https://github.com/spaarke-dev/spaarke/issues/3150) (Epic #421)
-> **Status**: Ready for execution (project-pipeline Step 2–3, 2026-11-25)
+> **Status**: Complete (2026-12-30); outcome in `README.md` "Graduation Criteria"
 > **Source**: `spec.md` (18 FRs, 10 NFRs), from `design.md` v0.3. Reuse evidence: `notes/reuse-scan.md`. Legacy inventory: `notes/legacy-agent-inventory-2026-11-25.md`.
 
 ---
@@ -12,7 +12,7 @@
 
 **Scope.** Legacy agent removal (code, CI, infra, docs, skills); tools for search, documents, playbooks, playbook runs, analysis, tasks, portfolio, Daily Briefing, matter summary, matter finance and email; durable playbook run status (`sprk_playbookrun` / `sprk_playbooknoderun`); the 30 s start-then-status pattern; caller-scope proofs; three widgets on a shared widget MCP transport; routing eval; the Dataverse MCP admin position. Out of scope: practice-area agents, invoice review in Copilot, intake, a second MCP route or connector, `summarizeFile`, identity functions, Dataverse's built-in MCP for end users, Outlook as a host, tenant/admin actions.
 
-**Estimated effort.** 35 tasks, roughly 25–35 working days of task effort; Phase 0 runs now in parallel with r1, Phases 1–3 wait for r1's open PR #3161 and r1 task 042.
+**Estimated effort (at planning; 38 tasks in the end).** 35 tasks, roughly 25–35 working days of task effort; Phase 0 runs now in parallel with r1, Phases 1–3 wait for r1's open PR #3161 and r1 task 042.
 
 ---
 
