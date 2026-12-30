@@ -12,7 +12,7 @@ Newest first. One section per deploy or rollback: date, surface, commit, who ask
 - **ebilling:** Invoice Review opens without a sign-in loop, two invoices with matter, dates, PDF and decision button, no "saved in part" (PASS). Not looked at: a blocked submission (none on dev), the invoice card in the Console (tests only).
 - **ai-consolidation #5020 PASS:** first of two files found, right code and word-for-word quote; missing sentence and missing file answered honestly; file 9 of 20 by name right (115 gave a wrong code). New issue #5036, not a regression: "which file has code X" over 20 files wrongly answers none (one file read per call), and "quote file 5" asks for a search phrase first.
 - **ontology #5016 PASS:** an ordinary decision goes through in the Console (21:12:59Z) and on the Record Decisions page (21:14:04Z), on its own two marked test matters. Not tested live: the 503 case (tests), a person without the rights, a decision that needs a claim.
-- **Watch:** 21:03Z to 21:37Z, running.
+- **Watch:** 21:03Z to 21:37Z PASSED: 503 requests, 0 with 5xx (p50 87 ms, p95 2.6 s), no exceptions, no OpenAI retries, no 503 of the two new codes, queues 0 active and dead letters unchanged. Two side effects of the restart, no faults: (1) 21:04Z the old process logged two "System alert ... not raised" lines with BadImageFormatException while its files were replaced; (2) `record-repair-pass` reported failure at 21:10Z, 21:15Z and 21:20Z because the stopped process still held its claim on `sprk_document`; it succeeded from 21:25Z and its alert closed by itself.
 
 ## 2026-12-30: Dev build 116, `e81be54b7c3fcda87c69d4133defa3c693c4bff1`, server, Console and Record Decisions page
 
