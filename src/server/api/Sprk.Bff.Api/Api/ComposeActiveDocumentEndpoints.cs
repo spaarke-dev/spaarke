@@ -221,7 +221,8 @@ internal static class ComposeActiveDocumentEndpoints
                     DocumentId: identity.SprkDocumentId,
                     FileName: identity.FileName,
                     CorrelationId: httpContext.TraceIdentifier,
-                    DocumentSessionId: identity.DocumentSessionId));
+                    DocumentSessionId: identity.DocumentSessionId,
+                    FileNotInSession: IsNotListed(session, identity.SessionFileId)));
             }
 
             // Added to the session as it is stored now: reading the document takes time.
@@ -253,7 +254,8 @@ internal static class ComposeActiveDocumentEndpoints
                 DocumentId: identity.SprkDocumentId,
                 FileName: identity.FileName,
                 CorrelationId: httpContext.TraceIdentifier,
-                DocumentSessionId: identity.DocumentSessionId));
+                DocumentSessionId: identity.DocumentSessionId,
+                FileNotInSession: IsNotListed(stored, identity.SessionFileId)));
         }
         catch (Exception ex) when (DeletedSessionMarker.IsSessionDeleted(ex))
         {
@@ -278,6 +280,11 @@ internal static class ComposeActiveDocumentEndpoints
                 detail: "An unexpected error occurred while registering the active document.");
         }
     }
+
+    /// <summary>True when a session file is named and the session does not list it.</summary>
+    private static bool IsNotListed(ChatSession session, string? sessionFileId) =>
+        sessionFileId is not null
+        && session.UploadedFiles?.Any(f => string.Equals(f.FileId, sessionFileId, StringComparison.Ordinal)) != true;
 
     /// <summary>The <c>sprk_document</c> columns the active-document registration reads AS THE CALLER.</summary>
     internal static string CallerDocumentReadPath(Guid documentId)
@@ -502,7 +509,9 @@ public sealed record ComposeActiveDocumentRequest(
     [property: JsonPropertyName("visible")] bool? Visible = null);
 
 /// <summary>Response shape for <c>POST /api/compose/active-document</c> (task 113) — echoes the
-/// registered active-document pointer. <see cref="DocumentSessionId"/> added DEF-11 (spaarkeai-compose-r2).</summary>
+/// registered active-document pointer. <see cref="DocumentSessionId"/> added DEF-11 (spaarkeai-compose-r2).
+/// <c>fileNotInSession</c> is true when the session does not list the named session file, and left out of the body
+/// otherwise.</summary>
 public sealed record ComposeActiveDocumentResponse(
     [property: JsonPropertyName("sessionId")] string SessionId,
     [property: JsonPropertyName("source")] string Source,
@@ -510,4 +519,6 @@ public sealed record ComposeActiveDocumentResponse(
     [property: JsonPropertyName("documentId")] string? DocumentId,
     [property: JsonPropertyName("fileName")] string? FileName,
     [property: JsonPropertyName("correlationId")] string CorrelationId,
-    [property: JsonPropertyName("documentSessionId")] string? DocumentSessionId = null);
+    [property: JsonPropertyName("documentSessionId")] string? DocumentSessionId = null,
+    [property: JsonPropertyName("fileNotInSession"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    bool FileNotInSession = false);

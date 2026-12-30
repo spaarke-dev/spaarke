@@ -112,6 +112,54 @@ public class InheritedAccessPermissionStampTests
         _log.Warnings.Should().Contain(w => w.Contains("without its inherited Access Permission"));
     }
 
+    /// <summary>One resolver answers a create and a question: the words hold for both, and a question's log takes nothing of the fault's text.</summary>
+    [Theory]
+    [InlineData("a parent's read faults", false)]
+    [InlineData("a parent's read faults", true)]
+    [InlineData("the column probe faults", false)]
+    [InlineData("the column probe faults", true)]
+    public async Task ResolveNewRowInheritedAccessPermissionAsync_WhenItFaults_SaysSo_AndAQuestionLogsNoTextOfTheFault(string what, bool onlyAsking)
+    {
+        const string text = "a-text-from-dataverse";
+        var entities = new Mock<IGenericEntityService>(MockBehavior.Strict);
+        entities.Setup(e => e.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>())).ThrowsAsync(new TimeoutException(text));
+        CoreAncestorResolver.EntityColumnProbe probe = what == "the column probe faults" ? (_, _) => throw new TimeoutException(text) : Probe();
+        var fields = new Dictionary<string, object> { ["sprk_regardingmatter"] = new EntityReference("sprk_matter", Guid.NewGuid()) };
+
+        var answer = await new CoreAncestorResolver(entities.Object, probe, _log)
+            .ResolveNewRowInheritedAccessPermissionAsync("sprk_event", fields, onlyAsking: onlyAsking);
+
+        (answer.Status, answer.Unknown, answer.Faulted).Should().Be((ParentTopsStatus.Undetermined, true, true));
+        var line = _log.Warnings.Should().ContainSingle().Subject;
+        line.Should().Contain("A row created or changed now is written without").And.NotContain("is written without its inherited Access Permission:");
+        (line + _log.Exceptions.SingleOrDefault()).Contains(text, StringComparison.Ordinal).Should().Be(!onlyAsking, "a create's log is as it was");
+    }
+
+    [Theory]
+    [InlineData("the parent is not there")]
+    [InlineData("the parent's level is not known")]
+    [InlineData("the filing is too long")]
+    public async Task ResolveNewRowInheritedAccessPermissionAsync_AFilingThatWasReadAndGivesNoLevel_IsNoFault(string what)
+    {
+        var parent = what switch
+        {
+            "the parent is not there" => ("sprk_matter", Guid.NewGuid()),
+            "the parent's level is not known" => ("sprk_matter", Root("sprk_matter", 12345)),
+            _ => ("sprk_event", Row("sprk_event", ("sprk_regardingmatter", "sprk_matter", Root("sprk_matter", Restricted)))),
+        };
+        for (var i = 0; what == "the filing is too long" && i < ParentLineageWalk.MaxDepth; i++)
+            parent = ("sprk_event", Row("sprk_event", ("sprk_regardingevent", "sprk_event", parent.Item2)));
+        var fields = new Dictionary<string, object>
+        {
+            [parent.Item1 == "sprk_matter" ? "sprk_regardingmatter" : "sprk_regardingevent"] = new EntityReference(parent.Item1, parent.Item2),
+        };
+
+        var answer = await Resolver().ResolveNewRowInheritedAccessPermissionAsync("sprk_event", fields, onlyAsking: true);
+
+        (answer.Unknown, answer.Faulted).Should().Be((true, false));
+        _log.Warnings.Should().ContainSingle().Which.Should().Contain(answer.Reason!);
+    }
+
     [Fact]
     public async Task StampAsync_WhenTheFilingRunsDeeperThanTheWalkFollows_WritesNothing_AndLogsAWarning()
     {
@@ -483,6 +531,8 @@ public class InheritedAccessPermissionStampTests
     {
         public List<string> Warnings { get; } = new();
 
+        public List<Exception> Exceptions { get; } = new();
+
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
 
         public bool IsEnabled(LogLevel logLevel) => true;
@@ -492,6 +542,8 @@ public class InheritedAccessPermissionStampTests
         {
             if (logLevel == LogLevel.Warning)
                 Warnings.Add(formatter(state, exception));
+            if (exception is not null)
+                Exceptions.Add(exception);
         }
     }
 }

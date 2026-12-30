@@ -269,20 +269,21 @@ public sealed class ChatServerWrittenTableBlockTests : TypedToolHandlerTestFixtu
     }
 
     // ── ebilling-r1 ISS-084 (#4466): the Billing Administrator holds Create on the rate card tables as a marker; this tool must not turn it
-    // into a row. They have no registry entry, so the record service refuses them before any create.
+    // into a row. The rate and the timekeeper have no registry entry, so the record service refuses them before any create; the card is
+    // registered for its publish stamp (#4482) and refused as created only by its writer.
 
     [Theory(DisplayName = "ISS-084 (must fire): chat execute creates no rate card, rate or timekeeper for a caller who holds Create on the table")]
-    [InlineData("sprk_ratecard", "prvCreatesprk_ratecard")]
-    [InlineData("sprk_ratecardrate", "prvCreatesprk_ratecardrate")]
-    [InlineData("sprk_timekeeper", "prvCreatesprk_Timekeeper")]
-    public async Task CreateRecord_ARateCardTable_IsRefused_NothingIsPosted(string table, string createPrivilege)
+    [InlineData("sprk_ratecard", "prvCreatesprk_ratecard", "Rate cards are created only by importing")]
+    [InlineData("sprk_ratecardrate", "prvCreatesprk_ratecardrate", "'sprk_ratecardrate' records are not created here")]
+    [InlineData("sprk_timekeeper", "prvCreatesprk_Timekeeper", "'sprk_timekeeper' records are not created here")]
+    public async Task CreateRecord_ARateCardTable_IsRefused_NothingIsPosted(string table, string createPrivilege, string words)
     {
         _user.Held.Add(createPrivilege);
 
         var result = await CreateRecord(table, ("sprk_name", JsonSerializer.SerializeToElement("Acme 2027")));
 
         result.Success.Should().BeFalse();
-        result.ErrorMessage.Should().Contain($"'{table}' records are not created here");
+        result.ErrorMessage.Should().Contain(words);
         _appCreates.Should().BeEmpty("the row is never created by the application");
         _user.Posts.Should().BeEmpty("nor as the caller");
     }

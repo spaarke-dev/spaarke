@@ -57,6 +57,20 @@ internal sealed class GetPlaybookRunTool : McpToolDefinition
     internal static McpToolError GetFailed { get; } =
         new(GetFailedReasonCode, "The JPS playbook run could not be read right now. Try again shortly.", StatusCodes.Status503ServiceUnavailable);
 
+    /// <summary>
+    /// Told to the model with a completed run (#4894): the card reads the results through the app-only results tool (NFR-07), so without this
+    /// the model says they are missing. On dev build 112 a sentence that only named "the run card" was read as something stored in Spaarke, so
+    /// it says where the card is and what to leave out (the form that worked for <c>SearchToolSupport.PresentOnceNote</c>, #4238).
+    /// "Any results": the status does not know whether the run saved some. The last sentence keeps start, wait, continue flows going.
+    /// </summary>
+    internal const string RunCardNote =
+        "Where the host shows the Spaarke playbook run card, it is already on screen directly above your reply and shows any "
+        + "results the run saved. With the card, your whole reply is one sentence: the run completed and the card above shows "
+        + "any results it saved. Do not say that results are missing, not included or stored elsewhere, do not repeat the "
+        + "status, times or node counts unless the user asked for them, and do not send the user to the Spaarke Console. Without "
+        + "the card, say that this reply carries the status only. If your task has a next step that waited for this run, "
+        + "continue with it.";
+
     internal const string Description =
         "Use for: the status, progress and result summary of a Spaarke JPS playbook (AI analysis recipe) run that the signed-in user "
         + "started with spaarke_run_playbook. Needs the runId that spaarke_run_playbook returned. A run that is still running says so: "
@@ -189,7 +203,7 @@ internal sealed class GetPlaybookRunTool : McpToolDefinition
             "cancelled" => "The run was stopped before it finished; start it again if it is still needed.",
             _ => FailedSentence(failureCategory),
         };
-        var summary = SearchToolSupport.Clip($"{sentence} {counts}", SummaryMaxChars)!;
+        var summary = SearchToolSupport.Clip(outcome == "completed" ? $"{sentence} {counts} {RunCardNote}" : $"{sentence} {counts}", SummaryMaxChars)!;
 
         var body = new RunResult(
             run.PlaybookId.ToString("D"),

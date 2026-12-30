@@ -31,6 +31,7 @@
 
 import { acquireActiveBffToken } from '../auth/msal-auth';
 import { getActiveBackend, type ActiveBackend } from '../auth/backend-selection';
+import { forgetWhenRefused } from '../auth/recentCallerContext';
 import { isDevMockEnabled } from '../dev-mock';
 import { getMockDataverseGridResponse } from '../mocks/mock-service';
 import { BffDataverseClient, type AuthenticatedFetchFn } from '@spaarke/ui-components/services/BffDataverseClient';
@@ -67,7 +68,7 @@ function gridAuthenticatedFetchFor(backend: ActiveBackend): AuthenticatedFetchFn
   };
 }
 
-function executeWithToken(url: string, init: RequestInit | undefined, token: string): Promise<Response> {
+async function executeWithToken(url: string, init: RequestInit | undefined, token: string): Promise<Response> {
   const headers: Record<string, string> = {
     Accept: 'application/json',
     ...(init?.headers as Record<string, string> | undefined),
@@ -75,7 +76,7 @@ function executeWithToken(url: string, init: RequestInit | undefined, token: str
     // (the project's ESLint Bearer-literal ban allowlists both).
     Authorization: `Bearer ${token}`,
   };
-  return fetch(url, { ...init, headers });
+  return forgetWhenRefused(await fetch(url, { ...init, headers }));
 }
 
 /**

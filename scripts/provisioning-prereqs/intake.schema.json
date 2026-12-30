@@ -118,7 +118,7 @@
     "estimatedMonthlyUsd": {
       "type": "number",
       "minimum": 0,
-      "description": "Required (T229). Projected monthly Azure spend of the customer stamp in USD, for every model. An empty stamp costs about $340/month fixed before usage (2026-10-06 list prices, westus2: App Service S1 Linux $58, AI Search S1 $245, Managed Redis B0 with high availability $23, Service Bus Standard $10); add the expected OpenAI, Document Intelligence, Content Safety, Cosmos DB, storage and log volume. H0 fails the run with quota-cost-overrun (Resumable) when it exceeds the tier ceiling — there is no override; choose the tier that covers it. POST /api/runs refuses a missing or negative value (CostEnvelopeIntake)."
+      "description": "Required (T229). Projected monthly Azure spend of the customer stamp in USD, for every model. An empty stamp costs about $360/month fixed before usage (2026-10-06 list prices, westus2: App Service S1 Linux $58, AI Search S1 $245, Managed Redis B0 with high availability $23, Service Bus Standard $10, plus about $25 for the alert e-mails); add the expected OpenAI, Document Intelligence, Content Safety, Cosmos DB, storage and log volume. H0 fails the run with quota-cost-overrun (Resumable) when it exceeds the tier ceiling — there is no override; choose the tier that covers it. POST /api/runs refuses a missing or negative value (CostEnvelopeIntake)."
     },
     "openAiMonthlyLimitUsd": {
       "type": "number",

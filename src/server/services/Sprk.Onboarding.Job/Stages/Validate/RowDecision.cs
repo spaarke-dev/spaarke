@@ -20,12 +20,15 @@ public enum RowAction
 
     /// <summary>One column of the row, a parent key, names another row.</summary>
     Repoint = 5,
+
+    /// <summary>The row is loaded without one column, an optional lookup. A record that exists keeps what it has there.</summary>
+    Without = 6,
 }
 
 /// <summary>
 /// One decision about one mapped row. A row has one of <see cref="RowAction.Reject"/>, <see cref="RowAction.Drop"/> and
-/// <see cref="RowAction.Skip"/> alone, or at most one <see cref="RowAction.Match"/> with at most one <see cref="RowAction.Repoint"/> per
-/// column. Anything else contradicts itself and is refused.
+/// <see cref="RowAction.Skip"/> alone, or at most one <see cref="RowAction.Match"/> with at most one <see cref="RowAction.Repoint"/> or
+/// <see cref="RowAction.Without"/> per column. Anything else contradicts itself and is refused.
 /// </summary>
 /// <remarks>Component justification (CLAUDE.md section 11): Existing: <see cref="RowFinding"/>. Extension: it holds words for people and
 /// several may name one row. Cost of doing nothing: the load cannot tell which rows were approved.</remarks>
@@ -50,7 +53,7 @@ public readonly record struct RowDecision
     /// <summary>The dedupe rule that found the record, with <see cref="RecordTie.Update"/>.</summary>
     public string? Rule { get; private init; }
 
-    /// <summary>The column that is changed, with <see cref="RowAction.Repoint"/>.</summary>
+    /// <summary>The column that is changed or left out, with <see cref="RowAction.Repoint"/> and <see cref="RowAction.Without"/>.</summary>
     public string? Column { get; private init; }
 
     /// <summary>The parent key the row holds in <see cref="Column"/>.</summary>
@@ -75,6 +78,9 @@ public readonly record struct RowDecision
     public static RowDecision Repoint(StagedRowPosition position, string column, string from, string to, string? by = null) =>
         Checked(new(position, RowAction.Repoint) { Column = column, From = from, To = to, By = by });
 
+    public static RowDecision Without(StagedRowPosition position, string column, string from) =>
+        Checked(new(position, RowAction.Without) { Column = column, From = from });
+
     /// <summary>The order of a list: the position, then the action by name, then the column.</summary>
     internal static int Compare(RowDecision left, RowDecision right) =>
         ComparePositions(left.Position, right.Position) is var position and not 0 ? position
@@ -87,7 +93,8 @@ public readonly record struct RowDecision
     /// <summary>Whether this decision may stand directly after <paramref name="previous"/> in a list.</summary>
     internal bool MayFollow(RowDecision previous) =>
         Compare(previous, this) < 0
-        && (previous.Position != Position || (Action is RowAction.Repoint && previous.Action is RowAction.Match or RowAction.Repoint));
+        && (previous.Position != Position || (Action is RowAction.Repoint or RowAction.Without
+            && previous.Action is RowAction.Match or RowAction.Repoint or RowAction.Without));
 
     /// <summary>The decision as a staged row.</summary>
     internal IReadOnlyDictionary<string, object?> ToRow()
@@ -118,6 +125,10 @@ public readonly record struct RowDecision
         {
             row["column"] = Column;
             row["from"] = From;
+        }
+
+        if (To is not null)
+        {
             row["to"] = To;
         }
 
@@ -158,7 +169,7 @@ public readonly record struct RowDecision
     {
         var namesRecord = decision is { RecordId: { } record, RowVersion.Length: > 0 } && record != Guid.Empty;
         var namesNoRecord = decision is { RecordId: null, RowVersion: null };
-        var namesColumn = decision is { Column.Length: > 0, From.Length: > 0, To.Length: > 0 } && decision.Column[0] != '$';
+        var namesColumn = decision is { Column.Length: > 0, From.Length: > 0 } && decision.Column[0] != '$';
         var namesNoColumn = decision is { Column: null, From: null, To: null, By: null };
         var namesNoTie = decision is { Tie: null, Rule: null };
         var namesTie = decision is { Tie: RecordTie.Update, Rule.Length: > 0 } or { Tie: RecordTie.SourceKey or RecordTie.AnotherBatch, Rule: null };
@@ -167,7 +178,8 @@ public readonly record struct RowDecision
             RowAction.Reject or RowAction.Drop => namesNoRecord && namesNoTie && namesNoColumn,
             RowAction.Skip => namesRecord && namesNoTie && namesNoColumn,
             RowAction.Match => namesRecord && namesTie && namesNoColumn,
-            RowAction.Repoint => namesNoRecord && namesNoTie && namesColumn && (decision.By is null or { Length: > 0 }),
+            RowAction.Repoint => namesNoRecord && namesNoTie && namesColumn && decision is { To.Length: > 0, By: null or { Length: > 0 } },
+            RowAction.Without => namesNoRecord && namesNoTie && namesColumn && decision is { To: null, By: null },
             _ => false,
         };
         return isWhole && decision.Position is { Part: >= 0, RowNumber: >= 1 } ? decision : throw Invalid();
@@ -202,6 +214,7 @@ public readonly record struct RowDecision
         RowAction.Skip => "skip",
         RowAction.Match => "match",
         RowAction.Repoint => "repoint",
+        RowAction.Without => "without",
         _ => null,
     };
 }

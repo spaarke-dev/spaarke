@@ -74,10 +74,11 @@ Describe 'Deploy-EbillingProcedureRibbon: the script and the checked-in diff agr
         $rules[0].OuterXml | Should -Be '<FormStateRule State="Create" InvertResult="true" />'
     }
 
-    It 'sprk_procedure hides the platform New everywhere it can show: the locked form has no field to fill in' {
+    It 'sprk_procedure hides the platform New everywhere it can show (the locked form has no field to fill in), and Assign (#4482)' {
         $hidden = @((Get-Diff 'sprk_procedure').SelectNodes('//CustomActions/HideCustomAction') | ForEach-Object { $_.GetAttribute('Location') } | Sort-Object)
-        $hidden | Should -Be @('Mscrm.Form.sprk_procedure.NewRecord', 'Mscrm.Form.sprk_procedure.SaveAndNew', 'Mscrm.HomepageGrid.sprk_procedure.NewRecord',
-            'Mscrm.SubGrid.sprk_procedure.AddNewStandard', 'Mscrm.SubGrid.sprk_procedure.NewRecord')
+        $hidden | Should -Be @('Mscrm.Form.sprk_procedure.Assign', 'Mscrm.Form.sprk_procedure.NewRecord', 'Mscrm.Form.sprk_procedure.SaveAndNew',
+            'Mscrm.HomepageGrid.sprk_procedure.Assign', 'Mscrm.HomepageGrid.sprk_procedure.NewRecord',
+            'Mscrm.SubGrid.sprk_procedure.AddNewStandard', 'Mscrm.SubGrid.sprk_procedure.Assign', 'Mscrm.SubGrid.sprk_procedure.NewRecord')
     }
 
     It '<table>: the check passes only with the button, its function, the checked-in display rule and no hidden button left' -ForEach @(@{ table = 'sprk_procedure' }, @{ table = 'sprk_procedureversion' }) {

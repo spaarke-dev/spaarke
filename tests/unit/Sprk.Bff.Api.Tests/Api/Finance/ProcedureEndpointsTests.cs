@@ -1644,14 +1644,14 @@ public sealed class ProcedureEndpointsTests
     /// <summary>The publish write, recorded; a 409 path reads the version under the Procedure first (it is ours: a Draft).</summary>
     private static void PublishWrites(Host host)
     {
-        host.Service.Setup(s => s.PublishVersionAsync(ProcedureId, VersionId, It.IsAny<DateOnly?>(), It.IsAny<CancellationToken>()))
+        host.Service.Setup(s => s.PublishVersionAsync(ProcedureId, VersionId, It.IsAny<DateOnly?>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(RuleSetOutcome<ProcedureVersionPublished>.Done(Published()));
         host.Service.Setup(s => s.GetDraftVersionForFileAsync(ProcedureId, VersionId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(RuleSetOutcome<ProcedureVersionView>.Done(new ProcedureVersionView(VersionId, 2, "Draft", null, null, null)));
     }
 
     private static void VerifyNothingPublished(Host host) =>
-        host.Service.Verify(s => s.PublishVersionAsync(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<DateOnly?>(), It.IsAny<CancellationToken>()), Times.Never);
+        host.Service.Verify(s => s.PublishVersionAsync(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<DateOnly?>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
 
     private static async Task AssertDraftingInProgressAsync(HttpResponseMessage response)
     {
@@ -1715,9 +1715,87 @@ public sealed class ProcedureEndpointsTests
         await AssertDraftingInProgressAsync(afterTransient);
         terminal.Status.Should().Be(Sprk.Bff.Api.Services.Jobs.JobStatus.Completed);
         afterTerminal.StatusCode.Should().Be(HttpStatusCode.OK);
-        host.Service.Verify(s => s.PublishVersionAsync(ProcedureId, VersionId, It.IsAny<DateOnly?>(), It.IsAny<CancellationToken>()), Times.Once);
+        host.Service.Verify(s => s.PublishVersionAsync(ProcedureId, VersionId, It.IsAny<DateOnly?>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Once);
         (await IsFreeAsync(host, RunKey)).Should().BeTrue("publish released the run lock after its write");
         (await IsFreeAsync(host, PendingKey)).Should().BeTrue();
+    }
+
+    // ═══════════════════════════════════════════════════════════════════════════
+    // #4482: the person comes from the token
+    // ═══════════════════════════════════════════════════════════════════════════
+
+    public static TheoryData<string, string> RecordedActions => new()
+    {
+        { "PATCH", $"{Base}/{ProcedureId}/versions/{VersionId}" },
+        { "POST", $"{Base}/{ProcedureId}/versions/{VersionId}/publish" },
+        { "POST", $"{Base}/{ProcedureId}/versions/{VersionId}/retire" },
+        { "POST", $"{Base}/{ProcedureId}/retire" },
+    };
+
+    /// <summary>The four writes, each recording the person it was handed; every other service call stays refused (strict mock).</summary>
+    private static List<Guid> RecordPeople(Host host)
+    {
+        var people = new List<Guid>();
+        var version = new ProcedureVersionView(VersionId, 2, "Draft", null, null, null);
+        host.Service.Setup(s => s.GetDraftVersionForFileAsync(ProcedureId, VersionId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(RuleSetOutcome<ProcedureVersionView>.Done(version));
+        host.Service.Setup(s => s.ChangeDatesAsync(ProcedureId, VersionId, It.IsAny<DateOnly?>(), It.IsAny<DateOnly?>(), It.IsAny<bool>(), Capture.In(people), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(RuleSetOutcome<ProcedureVersionView>.Done(version));
+        host.Service.Setup(s => s.PublishVersionAsync(ProcedureId, VersionId, It.IsAny<DateOnly?>(), Capture.In(people), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(RuleSetOutcome<ProcedureVersionPublished>.Done(Published()));
+        host.Service.Setup(s => s.RetireVersionAsync(ProcedureId, VersionId, Capture.In(people), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(RuleSetOutcome<ProcedureVersionView>.Done(version));
+        host.Service.Setup(s => s.RetireAsync(ProcedureId, It.IsAny<string?>(), Capture.In(people), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(RuleSetOutcome<ProcedureRetired>.Done(new ProcedureRetired(ProcedureId, "Retired", 0, true, null, null, null)));
+        return people;
+    }
+
+    /// <summary>A body that names someone else in every spelling a caller might try: no route reads any of them.</summary>
+    private static JsonContent BodyNamingSomeoneElse() => JsonContent.Create(new Dictionary<string, object>
+    {
+        ["personId"] = Guid.NewGuid(),
+        ["publishedBy"] = Guid.NewGuid(),
+        ["retiredBy"] = Guid.NewGuid(),
+        ["sprk_publishedby"] = Guid.NewGuid(),
+    });
+
+    [Theory(DisplayName = "#4482: publish, date change and both retires hand on the signed-in person, whatever the request body says")]
+    [MemberData(nameof(RecordedActions))]
+    public async Task EachRecordedAction_HandsOnTheSignedInPerson(string method, string url)
+    {
+        await using var host = await Host.StartAsync();
+        var people = RecordPeople(host);
+
+        var response = await host.Client.SendAsync(Req(method, url, content: BodyNamingSomeoneElse()));
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+        people.Should().Equal(StatedCaller.SystemUserId);
+    }
+
+    [Theory(DisplayName = "#4482: when the person cannot be named after the route's checks passed, each action is refused 403 and never runs")]
+    [MemberData(nameof(RecordedActions))]
+    public async Task EachRecordedAction_WithNoPerson_IsRefused_AndNeverRuns(string method, string url)
+    {
+        await using var host = await Host.StartAsync();
+        var people = RecordPeople(host);
+
+        // One good request counts the caller reads: the first half are the filter's, the second half the handler's.
+        var reads = 0;
+        host.StepZero.KindSource = () => { reads++; return StepZeroCallerKind.FlagFalse; };
+        (await host.Client.SendAsync(Req(method, url, content: BodyFor(method)))).StatusCode.Should().Be(HttpStatusCode.OK);
+        var filterReads = reads / 2;
+        filterReads.Should().BePositive();
+        people.Clear();
+
+        reads = 0;
+        host.StepZero.KindSource = () => ++reads > filterReads ? StepZeroCallerKind.LookupFault : StepZeroCallerKind.FlagFalse;
+        var response = await host.Client.SendAsync(Req(method, url, content: BodyFor(method)));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await response.Content.ReadAsStringAsync()).Should().Contain(FinanceAuthorizationFilter.SystemFailureReasonCode);
+        reads.Should().BeGreaterThan(filterReads, "the filter admitted the caller; the handler's own check refused");
+        people.Should().BeEmpty();
+        (await IsFreeAsync(host, RunKey)).Should().BeTrue("a refused publish holds no lock");
     }
 
     [Theory(DisplayName = "ISS-074 must-fire: a run holding the version's lock refuses publish 409 (also once the pending key has expired), nothing published")]
@@ -1783,7 +1861,7 @@ public sealed class ProcedureEndpointsTests
             .ReturnsAsync(RuleSetOutcome<DraftSource>.Done(Source()));
         HttpResponseMessage? draftDuringPublish = null;
         var runLockHeld = false;
-        host.Service.Setup(s => s.PublishVersionAsync(ProcedureId, VersionId, It.IsAny<DateOnly?>(), It.IsAny<CancellationToken>()))
+        host.Service.Setup(s => s.PublishVersionAsync(ProcedureId, VersionId, It.IsAny<DateOnly?>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
             .Returns(async () =>
             {
                 runLockHeld = !await IsFreeAsync(host, RunKey);
@@ -1808,7 +1886,7 @@ public sealed class ProcedureEndpointsTests
     {
         await using var host = await Host.StartAsync();
         PublishWrites(host);
-        host.Service.Setup(s => s.PublishVersionAsync(ProcedureId, VersionId, It.IsAny<DateOnly?>(), It.IsAny<CancellationToken>()))
+        host.Service.Setup(s => s.PublishVersionAsync(ProcedureId, VersionId, It.IsAny<DateOnly?>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new OperationCanceledException("the caller went away"));
 
         try
@@ -1820,7 +1898,7 @@ public sealed class ProcedureEndpointsTests
             // The test server surfaces the handler's exception; only the lock matters here.
         }
 
-        host.Service.Verify(s => s.PublishVersionAsync(ProcedureId, VersionId, It.IsAny<DateOnly?>(), It.IsAny<CancellationToken>()), Times.Once);
+        host.Service.Verify(s => s.PublishVersionAsync(ProcedureId, VersionId, It.IsAny<DateOnly?>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Once);
         (await IsFreeAsync(host, RunKey)).Should().BeTrue();
     }
 

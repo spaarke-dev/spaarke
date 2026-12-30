@@ -21,6 +21,7 @@ Entity set `sprk_ratecards`. **User / team owned.** Primary name `sprk_name` (Te
 | `sprk_procedureversion` | Lookup -> `sprk_procedureversion` (delete **Restrict**, optional) | Task 080 (EB-D-148, model 7.2): the Procedure Version whose published rate card this is; replaces the core-record lookups as the card's link (rate cards are no longer tied to a core record, D-120). Restrict: a Procedure Version with a rate card cannot be deleted. Relationship `sprk_ratecard_procedureversion_procedureversion`. **Field-secured (BFF-only writes).** `sprk_firm` is unchanged; the card's three core-record lookups (matter, project, work assignment) are retired (task 193, below); no `sprk_scope` column is added, and no `sprk_createdbyperson` is added to `sprk_ratecard` or `sprk_ratecardrate` (ontology F4-1 limits it to the policy and its version). |
 | `sprk_effectivefrom` | Date only | First day the card is in force. |
 | `sprk_effectiveto` | Date only | Last day; empty = open ended. |
+| `sprk_publishedby`, `sprk_publishedon` | Lookup -> `systemuser` (delete RemoveLink); date and time (UTC instant) | Who published the card, and when (#4482). Written only by the BFF, in the write that makes the card Published. Empty on a Draft and on a card published before the columns existed. **Field-secured (BFF-only writes)**: `scripts/ebilling/Set-EbillingProcedurePeopleFieldSecurity.ps1`. |
 
 Status (`statecode` / `statuscode`):
 

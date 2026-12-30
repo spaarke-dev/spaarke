@@ -6,6 +6,7 @@
 !Directory.Build.props
 !.editorconfig
 !src/server/shared/Contracts/ImportBatchSignalContract.cs
+!config/onboarding-migration-role.json
 !src/server/shared/Spaarke.Dataverse/**
 !src/server/services/Sprk.Onboarding.Job/**
 # Local build output never enters the image build.

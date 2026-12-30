@@ -115,6 +115,9 @@ public sealed class SessionFilesCleanupJob : BackgroundService
     internal const string StatusPartial = "partial";
     internal const string StatusError = "error";
 
+    /// <summary>The wait after a pass that failed, before the next one.</summary>
+    private static readonly TimeSpan DelayAfterFailedPass = TimeSpan.FromSeconds(1);
+
     public SessionFilesCleanupJob(
         IServiceProvider serviceProvider,
         IOptions<SessionFilesCleanupOptions> options,
@@ -171,50 +174,46 @@ public sealed class SessionFilesCleanupJob : BackgroundService
 
         try
         {
-            while (!stoppingToken.IsCancellationRequested)
-            {
-                // Race the timer tick against the channel reader. Whichever
-                // completes first drives the next pass.
-                var timerTask = timer.WaitForNextTickAsync(stoppingToken).AsTask();
-                var signalTask = _signal.Reader.WaitToReadAsync(stoppingToken).AsTask();
+            // Race the timer tick against the channel reader. Whichever completes first drives the next
+            // pass, and only that one is awaited anew: the other is still pending, and PeriodicTimer
+            // allows one pending wait.
+            var timerTask = timer.WaitForNextTickAsync(stoppingToken).AsTask();
+            var signalTask = _signal.Reader.WaitToReadAsync(stoppingToken).AsTask();
 
+            while (true)
+            {
                 var winner = await Task.WhenAny(timerTask, signalTask);
 
-                if (winner == signalTask)
+                // A pass that fails is logged, and the loop goes on. Only a stopping host ends it.
+                try
                 {
-                    // Drain ALL pending signals in one batch — back-to-back
-                    // DeleteSessionAsync calls (rare but possible) coalesce
-                    // into a single loop iteration.
-                    await DrainPendingSignalsAsync(stoppingToken);
-                }
-                else
-                {
-                    // Timer won — run the scheduled scan.
-                    // (Also handles the case where the timer task threw on shutdown;
-                    // OperationCanceledException is caught below.)
-                    if (await timerTask.ConfigureAwait(false))
+                    if (winner == signalTask)
                     {
-                        await RunScheduledScanAsync(stoppingToken);
+                        signalTask = _signal.Reader.WaitToReadAsync(stoppingToken).AsTask();
+                        await winner;
+
+                        // Drain ALL pending signals in one batch: back-to-back
+                        // DeleteSessionAsync calls coalesce into a single loop iteration.
+                        await DrainPendingSignalsAsync(stoppingToken);
                     }
                     else
                     {
-                        // Timer disposed — exit loop.
-                        break;
+                        timerTask = timer.WaitForNextTickAsync(stoppingToken).AsTask();
+                        await winner;
+                        await RunScheduledScanAsync(stoppingToken);
                     }
+                }
+                catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
+                {
+                    _logger.LogError(ex, "SessionFilesCleanupJob: a pass failed; the job goes on");
+                    await Task.Delay(DelayAfterFailedPass, stoppingToken);
                 }
             }
         }
-        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        catch (Exception) when (stoppingToken.IsCancellationRequested)
         {
             _logger.LogInformation("SessionFilesCleanupJob stopped (cancellation requested)");
         }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "SessionFilesCleanupJob encountered a fatal error and is stopping");
-            throw;
-        }
-
-        _logger.LogInformation("SessionFilesCleanupJob stopped");
     }
 
     /// <summary>
@@ -233,7 +232,7 @@ public sealed class SessionFilesCleanupJob : BackgroundService
                     TriggerOnSessionEnd,
                     ct);
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
                 _logger.LogWarning(ex,
                     "SessionFilesCleanupJob: on-session-end eviction failed for tenantId={TenantId} sessionId={SessionId}",
@@ -309,10 +308,8 @@ public sealed class SessionFilesCleanupJob : BackgroundService
                 var tenantId = grouping.Key;
                 var sessionsForTenant = grouping.Select(p => p.SessionId).Distinct().ToList();
 
-                var activeSessions = await GetActiveSessionsForTenantAsync(
+                var orphans = await GetOrphanSessionsForTenantAsync(
                     multiplexer, tenantId, sessionsForTenant, ct);
-
-                var orphans = sessionsForTenant.Except(activeSessions, StringComparer.Ordinal).ToList();
 
                 if (orphans.Count == 0)
                 {
@@ -338,7 +335,7 @@ public sealed class SessionFilesCleanupJob : BackgroundService
                         }
                         perTenantBreakdown[tenantId] += deleted;
                     }
-                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
                     {
                         status = StatusPartial;
                         _logger.LogWarning(ex,
@@ -557,21 +554,22 @@ public sealed class SessionFilesCleanupJob : BackgroundService
     }
 
     /// <summary>
-    /// For a tenant, returns the subset of <paramref name="candidateSessionIds"/>
-    /// whose Redis keys (<c>{InstanceName}tenant:{tenantId}:session:{sessionId}:v1</c> —
+    /// For a tenant, returns the subset of <paramref name="candidateSessionIds"/> that was checked and has
+    /// no Redis key. A session that was not checked, because of the limit, is not in it: it is left for the next pass.
+    /// The Redis keys (<c>{InstanceName}tenant:{tenantId}:session:{sessionId}:v1</c> —
     /// <see cref="ChatSessionManager.BuildCacheKey"/> with the
-    /// <c>StackExchangeRedisCache</c> instance prefix applied) still exist.
+    /// <c>StackExchangeRedisCache</c> instance prefix applied) exist for a live session.
     /// Uses <see cref="IDatabase.KeyExistsAsync(RedisKey, CommandFlags)"/>
     /// per session — bounded per-tenant scan, no Redis SCAN pattern needed.
     /// </summary>
-    private async Task<IReadOnlyCollection<string>> GetActiveSessionsForTenantAsync(
+    private async Task<IReadOnlyCollection<string>> GetOrphanSessionsForTenantAsync(
         IConnectionMultiplexer multiplexer,
         string tenantId,
         IReadOnlyList<string> candidateSessionIds,
         CancellationToken ct)
     {
         var db = multiplexer.GetDatabase();
-        var active = new List<string>();
+        var orphans = new List<string>();
 
         var maxKeys = _options.MaxKeysPerScan;
         var checkedCount = 0;
@@ -591,14 +589,14 @@ public sealed class SessionFilesCleanupJob : BackgroundService
 
             var redisKey = BuildProbeKey(tenantId, sessionId);
             var exists = await db.KeyExistsAsync(redisKey);
-            if (exists)
+            if (!exists)
             {
-                active.Add(sessionId);
+                orphans.Add(sessionId);
             }
             checkedCount++;
         }
 
-        return active;
+        return orphans;
     }
 
     /// <summary>

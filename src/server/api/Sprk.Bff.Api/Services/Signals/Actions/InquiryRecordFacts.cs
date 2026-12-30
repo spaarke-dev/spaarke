@@ -187,14 +187,20 @@ public class InquiryRecordFacts
     internal static string? AppLink(string? environmentUrl, string logicalName, Guid id)
     {
         if (id == Guid.Empty || string.IsNullOrEmpty(logicalName) || !LogicalName.IsMatch(logicalName)
-            || !Uri.TryCreate(environmentUrl?.Trim(), UriKind.Absolute, out var env)
-            || env.Scheme != Uri.UriSchemeHttps || !string.IsNullOrEmpty(env.UserInfo))
+            || AppRoot(environmentUrl) is not { } root)
         {
             return null;
         }
 
-        return $"{env.GetLeftPart(UriPartial.Path).TrimEnd('/')}/main.aspx?etn={logicalName}&id={id:D}&pagetype=entityrecord";
+        return $"{root}/main.aspx?etn={logicalName}&id={id:D}&pagetype=entityrecord";
     }
+
+    /// <summary>The address every app link starts with, without a slash at the end. Null when it is not an https address.</summary>
+    internal static string? AppRoot(string? environmentUrl) =>
+        Uri.TryCreate(environmentUrl?.Trim(), UriKind.Absolute, out var env)
+        && env.Scheme == Uri.UriSchemeHttps && string.IsNullOrEmpty(env.UserInfo)
+            ? env.GetLeftPart(UriPartial.Path).TrimEnd('/')
+            : null;
 
     /// <summary>"{name} ({number})", the name alone, or the number alone; cut to <see cref="RecordLabelMax"/>. Null when neither is set.</summary>
     internal static string? RecordLabel(string? name, string? number)

@@ -2304,14 +2304,19 @@ public class BulkRecordWriterTests
                 : [.. asked.Select(column => new Entity("fieldpermission") { ["attributelogicalname"] = column, ["entityname"] = table })]);
         }
 
-        public Task<BulkMessageResult> CreateMultipleAsync(IReadOnlyList<Entity> targets, CancellationToken ct = default) =>
-            BulkAsync("CreateMultiple", targets, create: true, ct);
+        public Task<BulkMessageResult> CreateMultipleAsync(IReadOnlyList<Entity> targets, bool suppressFlows, CancellationToken ct = default) =>
+            suppressFlows ? BulkAsync("CreateMultiple", targets, create: true, ct) : throw new InvalidOperationException("A loaded row must start no cloud flow.");
 
         public Task<BulkMessageResult> UpsertMultipleAsync(IReadOnlyList<Entity> targets, CancellationToken ct = default) =>
             BulkAsync("UpsertMultiple", targets, create: false, ct);
 
         public async Task<BulkMessageResult> ExecuteMultipleContinueOnErrorAsync(IReadOnlyList<OrganizationRequest> requests, CancellationToken ct = default)
         {
+            if (requests.Any(r => !r.Parameters.TryGetValue("SuppressCallbackRegistrationExpanderJob", out var suppressed) || suppressed is not true))
+            {
+                throw new InvalidOperationException("A loaded row must start no cloud flow.");
+            }
+
             var targets = requests.Select(r => (Entity)r.Parameters["Target"]).ToList();
             var number = Begin("ExecuteMultiple", targets, requests);
             try

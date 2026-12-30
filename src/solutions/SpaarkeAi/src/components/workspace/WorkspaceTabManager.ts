@@ -148,12 +148,21 @@ export interface RestoreOptions {
   /** Add the returned tabs beside the open ones. Without it a restore does nothing while a widget tab is open. */
   addToOpenTabs?: boolean;
   /**
-   * Whether an open tab shows the same thing as a returned one; the returned one is then left out. Ids say nothing about that:
-   * each browser window numbers its own tabs, so a returned tab whose id is in use gets a new one.
+   * Whether an open tab shows the same thing as a returned one; the returned one is then left out. It is also asked for two
+   * returned tabs. Ids say nothing about that: each browser window numbers its own tabs, so a returned tab whose id is in use gets
+   * a new one.
    */
   isSameTab?: (open: WorkspaceTab, returned: SerializableWorkspaceTab) => boolean;
   /** Asked once the widgets are resolved: true leaves the tabs out, for example because another session was opened meanwhile. */
   isCancelled?: () => boolean;
+}
+
+/**
+ * The number that tab ids are counted from: the clock, or `after` when that is higher, with a random part. Two browser windows do
+ * not give their tabs the same ids, also when both have restored the same tab.
+ */
+export function newTabSequence(after = 0): number {
+  return Math.max(Date.now() * 1000, after) + Math.floor(Math.random() * 1000);
 }
 
 /** Tab ids numbered by the clock (`firstSequence`) start here; a lower number can be the number of tabs in several sessions. */
@@ -856,9 +865,13 @@ export class WorkspaceTabManager {
    *     and so the onPersistChange callback does NOT re-emit during restore).
    *   - A returned tab whose id an open tab already has gets a new id, so
    *     both stay.
+   *   - With `options.isSameTab`, a returned tab that shows the same thing as
+   *     an earlier returned one, with the same data, is left out, unless it
+   *     holds unsaved work.
    *   - `activeTabId` is set only if it matches one of the restored tab ids
    *     (or the existing Home tab) — otherwise the current active tab is
-   *     preserved (or null if no Home tab exists either).
+   *     preserved. When no tab is selected, the restored tab with unsaved
+   *     work is selected, otherwise the last restored one.
    *   - This method does NOT call onPersistChange — restore is a read of an
    *     already-persisted snapshot; calling write-through would create a
    *     spurious save on mount.
@@ -899,6 +912,7 @@ export class WorkspaceTabManager {
     if (options.isCancelled?.()) return;
 
     const restoredTabs: WorkspaceTab[] = [];
+    let { activeTabId } = snapshot;
     for (const { t, Component } of resolutions) {
       const state = asWorkspaceTabState(t.state);
       if (Component == null && !state) continue; // skip unresolvable widgets
@@ -911,15 +925,17 @@ export class WorkspaceTabManager {
       // per-tab increment left _nextSeq below those seqs, so the next addTab()
       // minted a DUPLICATE id (e.g. restored 'wstab-2-workspace' + fresh
       // 'wstab-2-workspace' → React key collision; close/activate then act on
-      // the wrong tab). Advance _nextSeq past the restored id's own seq.
+      // the wrong tab). Advance _nextSeq past the restored id's own seq, to a
+      // number of this window's own: another window can restore the same tab.
       const seqMatch = /^wstab-(\d+)-/.exec(t.id);
       if (seqMatch) {
-        this._nextSeq = Math.max(this._nextSeq, parseInt(seqMatch[1], 10));
+        const seq = parseInt(seqMatch[1], 10);
+        if (seq > this._nextSeq) this._nextSeq = newTabSequence(seq);
       } else {
         this._nextSeq++;
       }
       const isIdInUse = [...openTabs, ...restoredTabs].some((other) => other.id === t.id);
-      restoredTabs.push({
+      const restored: WorkspaceTab = {
         id: isIdInUse ? `wstab-${++this._nextSeq}-${t.widgetType}` : t.id,
         kind: "widget",
         widgetType: t.widgetType,
@@ -933,7 +949,16 @@ export class WorkspaceTabManager {
         // R6 Pillar 9 default: restored tabs default to private. Server-side
         // visibility state is reconciled by the workspace-state fetch path.
         visibleToAssistant: false,
-      });
+      };
+      const data = JSON.stringify(t.widgetData);
+      const same = restoredTabs.find(
+        (other) => options.isSameTab?.(other, t) === true && JSON.stringify(other.widgetData) === data,
+      );
+      if (same && !this._options.holdsUnsavedWork?.(restored)) {
+        if (activeTabId === t.id) activeTabId = same.id;
+        continue;
+      }
+      restoredTabs.push(restored);
     }
 
     const hasOpenWidgetTab = this._tabs.some((t) => t.kind === "widget");
@@ -944,11 +969,12 @@ export class WorkspaceTabManager {
     if (hasOpenWidgetTab && this._tabs.some((t) => t.id === this._activeTabId)) return;
 
     // Honor snapshot.activeTabId only if it matches a tab now in the manager.
-    if (
-      snapshot.activeTabId != null &&
-      this._tabs.some((t) => t.id === snapshot.activeTabId)
-    ) {
-      this._activeTabId = snapshot.activeTabId;
+    if (activeTabId != null && this._tabs.some((t) => t.id === activeTabId)) {
+      this._activeTabId = activeTabId;
+    } else if (restoredTabs.length > 0 && !this._tabs.some((t) => t.id === this._activeTabId)) {
+      // No tab is selected: the restored one with unsaved work is, otherwise the last one.
+      const withWork = restoredTabs.find((t) => this._options.holdsUnsavedWork?.(t));
+      this._activeTabId = (withWork ?? restoredTabs[restoredTabs.length - 1]).id;
     }
     // NOTE: intentionally NO _notifyPersistChange() — restore is a read.
   }

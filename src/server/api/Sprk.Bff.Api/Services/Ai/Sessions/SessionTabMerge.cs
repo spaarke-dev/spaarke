@@ -10,8 +10,10 @@ namespace Sprk.Bff.Api.Services.Ai.Sessions;
 /// save that leaves its tab out keeps the tab. A save that puts something else under its tab id keeps the draft in a held tab of
 /// its own: tab ids are numbered per browser window, so two windows can use one id for different content. A save that returns
 /// the tab without its text, or empty, keeps the draft with everything it belongs to (<see cref="SessionTabContentRules.WithDraftOf"/>).</para>
-/// <para>A stored tab without an unsaved draft was closed when a save leaves it out, unless a return withheld it from a browser
-/// (<see cref="StoredWorkspaceTab.Withheld"/>); then <c>closedTabIds</c> has to name it.</para>
+/// <para>A stored tab without an unsaved draft was closed when a save leaves it out, with two exceptions, in which
+/// <c>closedTabIds</c> has to name it: a return withheld it from a browser (<see cref="StoredWorkspaceTab.Withheld"/>), or the save
+/// says with <c>knownTabIds</c> which stored tabs its browser window knows and this one is not among them, so another window added
+/// it. A save without <c>knownTabIds</c> knows every stored tab.</para>
 /// </remarks>
 internal static partial class SessionTabMerge
 {
@@ -35,6 +37,7 @@ internal static partial class SessionTabMerge
     /// <param name="sent">The tabs of the save, as sent.</param>
     /// <param name="closedTabIds">Tabs the person closed.</param>
     /// <param name="discardedDraftTabIds">Tabs whose stored draft the person discarded, or saved as a document.</param>
+    /// <param name="knownTabIds">The stored tabs the saving window has received or saved, or null when it does not say.</param>
     /// <exception cref="SdapProblemException">
     /// <see cref="DraftTooLargeCode"/> (413), <see cref="TooManyTabsCode"/> (400) or <see cref="ReferenceInvalidCode"/> (400):
     /// nothing of the save is stored.
@@ -43,7 +46,8 @@ internal static partial class SessionTabMerge
         IReadOnlyList<StoredWorkspaceTab> stored,
         IReadOnlyList<StoredWorkspaceTab> sent,
         IReadOnlyCollection<string>? closedTabIds = null,
-        IReadOnlyCollection<string>? discardedDraftTabIds = null)
+        IReadOnlyCollection<string>? discardedDraftTabIds = null,
+        IReadOnlyCollection<string>? knownTabIds = null)
     {
         EnsureNewTabCount(stored, sent);
         var storedDrafts = stored.Select(SessionTabContentRules.DraftHtmlOf).OfType<string>().ToHashSet(StringComparer.Ordinal);
@@ -99,7 +103,7 @@ internal static partial class SessionTabMerge
         {
             var kept = discardedDraftTabIds?.Contains(tab.Id) == true ? SessionTabContentRules.WithoutDraftHtml(tab) : tab;
             var holdsDraft = SessionTabContentRules.DraftHtmlOf(kept) is not null;
-            if (holdsDraft ? !IsHeldIn(result, kept) : kept.Withheld is not null)
+            if (holdsDraft ? !IsHeldIn(result, kept) : kept.Withheld is not null || knownTabIds?.Contains(kept.Id) == false)
             {
                 result.Add(result.Exists(other => other.Id == kept.Id) ? kept with { Id = HeldId(kept.Id, usedIds) } : kept);
             }

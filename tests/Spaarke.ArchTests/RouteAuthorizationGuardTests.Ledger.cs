@@ -3394,8 +3394,8 @@ public partial class RouteAuthorizationGuardTests
             + "IImpersonatedCommunicationQuery, :164): a record the caller cannot read is never listed."),
         new HandlerDecision("POST /api/compose/active-document", "RegisterActiveDocument", "IDataverseUserClient", Array.Empty<string>(),
             "Task 166 r1 (was UNOWNED-NEW): the body session must be the caller's (ResolveOwnedSessionAsync, "
-            + "ComposeActiveDocumentEndpoints.cs:424), and a STORED document is recorded only when the caller can read its row "
-            + "through IDataverseUserClient (:279-285) — the pointer recorded is that row's, never the body's."),
+            + "ComposeActiveDocumentEndpoints.cs:431), and a STORED document is recorded only when the caller can read its row "
+            + "through IDataverseUserClient (:286-292) — the pointer recorded is that row's, never the body's."),
         new HandlerDecision("GET /api/reporting/embed-token", "GetEmbedToken", "IDataverseUserClient", Array.Empty<string>(),
             "Task 166 r1 (sweep S-71): the sprk_report row is read AS THE CALLER (ReadCatalogRowAsync over IDataverseUserClient, "
             + "ReportingEndpoints.cs:234); an unreadable row is the uniform 404 before Power BI is asked, the workspace comes "
@@ -4301,10 +4301,10 @@ public partial class RouteAuthorizationGuardTests
         // ---------- P:CallerScopedOnly ----------
         Permanent("GET /api/ai/chat/event-rules/opt-out", PermanentBasis.CallerScopedOnly, "167",
             "Reads the caller's own opt-out flag keyed by the tid + oid claims "
-            + "(ChatDocumentEndpoints.cs:1667-1676). Takes no id."),
+            + "(ChatDocumentEndpoints.cs:1848-1857). Takes no id."),
         Permanent("PUT /api/ai/chat/event-rules/opt-out", PermanentBasis.CallerScopedOnly, "167",
             "Writes the caller's own opt-out flag keyed by the tid + oid claims "
-            + "(ChatDocumentEndpoints.cs:1691-1700). Takes no id."),
+            + "(ChatDocumentEndpoints.cs:1872-1881). Takes no id."),
         Permanent("GET /api/ai/chat/sessions", PermanentBasis.CallerScopedOnly, "167",
             "Lists only sessions whose owner is the caller: ListRecentSessionsAsync(tenantId, ownerOid) with "
             + "ownerOid from the token (ChatEndpoints.cs:2234-2247, issue #863). Takes no id."),

@@ -5,10 +5,18 @@ jest.mock('@spaarke/ui-components/utils/xrmContext', () => ({ getCurrentUserId: 
 jest.mock('@spaarke/ui-components', () => jest.requireActual('@spaarke/ui-components/utils/personalStorage'));
 
 // eslint-disable-next-line import/first
+import { MAX_RETAINED_DRAFTS } from '@spaarke/compose-components/widgets/composeDraftStore';
+// eslint-disable-next-line import/first
+import { installWebLocks } from '../../../__tests__/helpers/webLocks';
+// eslint-disable-next-line import/first
+import { OpenTabClaims } from '../openTabClaims';
+// eslint-disable-next-line import/first
 import {
   dropStoredDrafts,
   keepDraftsOfDeletedSession,
+  keepOwnTextOfLostSession,
   localTabsOf,
+  pruneLocalTabCopy,
   readLocalTabCopy,
   removeLocalTab,
   writeLocalTabCopy,
@@ -262,5 +270,96 @@ describe('a text that is elsewhere', () => {
     expect(kept()).toHaveLength(1);
     keepDraftsOfDeletedSession(KEY, SESSION, [], elsewhere);
     expect(kept()).toHaveLength(1);
+  });
+});
+
+describe('the number of tabs with text', () => {
+  let locks: ReturnType<typeof installWebLocks>;
+  beforeEach(() => void (locks = installWebLocks()));
+  afterEach(() => locks.restore());
+
+  const idOf = (n: number): string => `wstab-${1_700_000_000_000_000 + n}-compose`;
+  const idsIn = (): string[] => readLocalTabCopy(KEY)!.tabs.map((t) => t.id);
+  /** Each tab is open once, so that a higher number is a newer tab. */
+  const writeTabs = (count: number): void => {
+    for (let n = 0; n < count; n += 1) {
+      writeLocalTabCopy(KEY, { tabs: [draft(idOf(n))], activeTabId: null }, null, never);
+    }
+  };
+
+  it('is that of the newest ones, and those open here or in another window', async () => {
+    writeTabs(MAX_RETAINED_DRAFTS + 3);
+    const other = new OpenTabClaims();
+    other.hold([idOf(1)]);
+    const claims = new OpenTabClaims();
+    const isOpenHere = (id: string): boolean => id === idOf(0);
+
+    await pruneLocalTabCopy(KEY, claims, isOpenHere, ({ id }) => !claims.has(id));
+
+    const newest = Array.from({ length: MAX_RETAINED_DRAFTS }, (_, age) => idOf(MAX_RETAINED_DRAFTS + 2 - age));
+    expect(idsIn()).toEqual([...newest, idOf(1), idOf(0)]);
+    // The claims taken to write the copy have ended: only the other window still has its tab.
+    await Promise.resolve();
+    expect(locks.heldNames()).toEqual([`spaarke-open-tab:${idOf(1)}`]);
+    other.releaseAll();
+  });
+
+  it('counts a kept tab of a deleted session where it was, and one that is new to the copy as the newest', () => {
+    writeLocalTabCopy(KEY, { tabs: [draft('first')], activeTabId: null }, 'gone', never);
+    writeLocalTabCopy(KEY, { tabs: [draft('second')], activeTabId: null }, 'gone', never);
+
+    expect(keepDraftsOfDeletedSession(KEY, 'gone', [draft('first'), draft('new')])).toBe(true);
+
+    expect(idsIn()).toEqual(['new', 'second', 'first']);
+  });
+});
+
+describe('when a session is no longer returned', () => {
+  const LOST = '22222222-2222-4222-8222-222222222222';
+  const ofUpload = {
+    id: 'u',
+    widgetType: 'compose',
+    widgetData: { compose: { upload: { sessionId: LOST, sessionFileId: DOCUMENT_ID } } },
+    displayName: 'Compose',
+    isTextHere: true as const,
+  };
+
+  it('keeps only the text of the person, and the tabs with text of other sessions', () => {
+    writeLocalTabCopy(KEY, { tabs: [draft('other')], activeTabId: null }, 'session-2', never);
+    writeLocalTabCopy(KEY, { tabs: [draft('mine'), ofUpload, viewer], activeTabId: 'viewer' }, LOST, never);
+
+    keepOwnTextOfLostSession(KEY, LOST, false);
+
+    expect(readLocalTabCopy(KEY)?.tabs.map((t) => t.id)).toEqual(['mine', 'other']);
+    expect(localTabsOf(readLocalTabCopy(KEY), 'session-2').map((t) => t.id)).toEqual(['other']);
+  });
+
+  it('takes the text of a blank page from the caller, for a page of the session or of none', () => {
+    const blank = (id: string) => ({ id, widgetType: 'compose', widgetData: null, displayName: 'Compose' });
+    writeLocalTabCopy(KEY, { tabs: [draft('confirmed')], activeTabId: null }, LOST, never);
+    dropStoredDrafts(KEY, () => true, LOST);
+    expect(raw()).not.toContain('Synthetic draft');
+    // A page of a session is opened in that one only.
+    expect(localTabsOf(readLocalTabCopy(KEY), 'session-2')).toEqual([]);
+    expect(localTabsOf(readLocalTabCopy(KEY), LOST)).toHaveLength(1);
+
+    const { tabs } = readLocalTabCopy(KEY)!;
+    const others = [blank('none'), blank('empty'), { ...blank('other'), sessionId: 'session-2' }];
+    localStorage.setItem(PERSON_KEY, JSON.stringify({ tabs: [...tabs, ...others], activeTabId: null }));
+    keepOwnTextOfLostSession(KEY, LOST, true, undefined, ({ id }) => (id === 'empty' ? null : HTML));
+
+    expect(readLocalTabCopy(KEY)?.tabs.map((t) => [t.id, t.widgetData !== null])).toEqual([
+      ['confirmed', true],
+      ['none', true],
+      ['other', false],
+    ]);
+  });
+
+  it('leaves a copy that has no tab of it, unless its surface had the session open', () => {
+    writeLocalTabCopy(KEY, { tabs: [viewer], activeTabId: null }, 'session-2', never);
+    keepOwnTextOfLostSession(KEY, LOST, false);
+    expect(readLocalTabCopy(KEY)?.tabs).toHaveLength(1);
+    keepOwnTextOfLostSession(KEY, LOST, true);
+    expect(readLocalTabCopy(KEY)?.tabs).toHaveLength(0);
   });
 });

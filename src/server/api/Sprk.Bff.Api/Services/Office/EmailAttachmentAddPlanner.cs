@@ -39,8 +39,7 @@ public class EmailAttachmentAddPlanner
     private readonly ILogger<EmailAttachmentAddPlanner> _logger;
 
     /// <summary>
-    /// The phase a save that queued an attachments-only finalization records on its job (see
-    /// <see cref="IsFinalizationPendingAsync"/>, which tells such a job from a first save's).
+    /// The phase a save that queued an attachments-only finalization records on its job.
     /// </summary>
     internal const string AttachmentsQueuedPhase = "AttachmentsQueued";
 
@@ -60,13 +59,6 @@ public class EmailAttachmentAddPlanner
 
     /// <summary>The error code of an <see cref="AttachmentsIncompletePhase"/> job.</summary>
     internal const string AttachmentsNotCreatedErrorCode = "OFFICE_ATTACHMENTS_NOT_ADDED";
-
-    /// <summary>
-    /// The message key of the attachments-only finalization a re-save queues for job <paramref name="jobId"/>: its own, so the
-    /// first save's "already processed" mark does not skip it. The worker sets its processed mark under this key.
-    /// </summary>
-    internal static string AddJobMessageKey(string idempotencyKey, Guid jobId) =>
-        $"{idempotencyKey}|attachments-add|{jobId:N}";
 
     public EmailAttachmentAddPlanner(
         IDocumentDataverseService documents,
@@ -529,20 +521,16 @@ public class EmailAttachmentAddPlanner
     /// AND the job is younger than <see cref="OfficeJobStatusService.MaxSaveDuration"/> (the age past which a save that never
     /// completed reads as abandoned). While it has not finished the attachments are still being created, so a re-save would
     /// count them as missing and add them again: it adds nothing yet. Once the mark is set, or the job is older than that
-    /// age, planning proceeds (the children are re-read and the add job's own message key keeps a second add from repeating
-    /// the first).
+    /// age, planning proceeds (the children are re-read, and again by the worker just before it creates any).
     /// </summary>
     /// <remarks>
-    /// The mark is the worker's own (<see cref="UploadFinalizationWorker.ProcessedMarkResource"/>), set under the message key
-    /// its job was queued with: the save's idempotency key for a first save, <see cref="AddJobMessageKey"/> for a job that
-    /// queued an attachments-only finalization (<see cref="AttachmentsQueuedPhase"/>). A read that faults throws: the caller
-    /// answers the save as a duplicate.
+    /// The mark is the worker's own (<see cref="UploadFinalizationWorker.ProcessedMarkResource"/>), set under the job's message key
+    /// (<see cref="OfficeJobQueue.MessageKey"/>). A read that faults throws: the caller answers the save as a duplicate.
     /// </remarks>
     /// <param name="emlDocumentId">The <c>.eml</c> <paramref name="job"/> created.</param>
     public async Task<bool> IsFinalizationPendingAsync(
         JobStatusResponse job,
         Guid emlDocumentId,
-        string idempotencyKey,
         CancellationToken cancellationToken)
     {
         if (job.CurrentPhase is AttachmentsAddedPhase or AttachmentsIncompletePhase)
@@ -551,9 +539,7 @@ public class EmailAttachmentAddPlanner
             return false;
         }
 
-        var messageKey = string.Equals(job.CurrentPhase, AttachmentsQueuedPhase, StringComparison.Ordinal)
-            ? AddJobMessageKey(idempotencyKey, job.JobId)
-            : idempotencyKey;
+        var messageKey = OfficeJobQueue.MessageKey(job.JobId);
 
         var mark = await _cache.GetAsync<string>(
             UploadFinalizationWorker.TenantIdForCache(_configuration),
@@ -563,7 +549,7 @@ public class EmailAttachmentAddPlanner
             ct: cancellationToken);
         if (string.IsNullOrEmpty(mark))
         {
-            // #4848: a first save that ended without all its attachments has finished too, and a re-save may add them at once.
+            // #4848: the email itself is done and no attachment is being saved any more, so a re-save may add what is missing at once.
             mark = await _cache.GetAsync<string>(
                 UploadFinalizationWorker.TenantIdForCache(_configuration),
                 resource: UploadFinalizationWorker.ProcessedMarkResource,

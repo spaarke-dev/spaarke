@@ -62,6 +62,7 @@ $ErrorActionPreference = 'Stop'
 if ($Apply -and $Verify) { throw '-Apply and -Verify are separate modes; pass at most one.' }
 $EnvironmentUrl = $EnvironmentUrl.TrimEnd('/')
 $DryRun = -not $Apply
+. (Join-Path $PSScriptRoot 'common/IpSchemaChecks.ps1')
 $Run = 'sprk_ipwizardrun'
 $Right = 'sprk_ipright'
 $Family = 'sprk_ipfamily'
@@ -184,11 +185,13 @@ function Read-Checks {
     $script:Gaps.Clear()
     $t = $Tables[0]
     Write-Host "  -- $Run" -ForegroundColor White
+    $script:Step = "checking table $Run"
     $ent = Get-DvOrNull "EntityDefinitions(LogicalName='$Run')?`$select=MetadataId,LogicalName,OwnershipType,PrimaryNameAttribute,IsAuditEnabled" -Retries 2
     if (-not $ent) { Report 'MISSING' "table $Run"; return }
     if ($ent.OwnershipType -ne $t.Ownership) { Report 'FAIL' "$Run is $($ent.OwnershipType), expected $($t.Ownership)" } else { Report 'OK' "table $Run ($($t.Ownership))" }
     if ($ent.IsAuditEnabled.Value -ne $true) { Report 'FAIL' "$Run audit is not enabled" } else { Report 'OK' "$Run audit enabled" }
     foreach ($c in $t.Columns) {
+        $script:Step = "checking $Run.$($c.N)"
         $a = Get-Attr $Run $c.N 'LogicalName,AttributeType,MetadataId,RequiredLevel'
         if (-not $a) { Report 'MISSING' "$Run.$($c.N) ($($c.K))"; continue }
         if ("$($a.AttributeType)" -ne $AttrType[$c.K]) { Report 'FAIL' "$Run.$($c.N) is $($a.AttributeType), expected $($AttrType[$c.K])"; continue }
@@ -196,9 +199,8 @@ function Read-Checks {
             $lk = Get-DvOrNull "EntityDefinitions(LogicalName='$Run')/Attributes(LogicalName='$($c.N)')/Microsoft.Dynamics.CRM.LookupAttributeMetadata?`$select=Targets"
             if (-not $lk -or @($lk.Targets) -notcontains $c.Target) { Report 'FAIL' "$Run.$($c.N) targets [$(@($lk.Targets) -join ',')], expected $($c.Target)"; continue }
             if ($c.Level -ne 'None' -and $a.RequiredLevel.Value -ne $c.Level) { Report 'FAIL' "$Run.$($c.N) is '$($a.RequiredLevel.Value)', expected $($c.Level)"; continue }
-            $rels = Get-DvOrNull "EntityDefinitions(LogicalName='$Run')/ManyToOneRelationships?`$filter=ReferencingAttribute eq '$($c.N)'&`$select=SchemaName,CascadeConfiguration" -Retries 1
-            $r = @($rels.value) | Select-Object -First 1
-            if ($r -and $r.CascadeConfiguration.Delete -ne $c.Delete) { Report 'FAIL' "$Run.$($c.N) delete behaviour is $($r.CascadeConfiguration.Delete), expected $($c.Delete)"; continue }
+            $gap = Get-LookupDeleteGap $Run $c.N $c.Delete
+            if ($gap) { Report 'FAIL' $gap; continue }
         }
         elseif ($c.K -eq 'Local') {
             $have = @(Get-PicklistLabels $Run $c.N)
@@ -208,6 +210,7 @@ function Read-Checks {
     }
 
     Write-Host '  -- alternate key' -ForegroundColor White
+    $script:Step = "checking the alternate key of $Run"
     $want = $t.Keys[0]
     $k = Get-Keys $Run | Where-Object { $_.SchemaName -eq $want.Schema } | Select-Object -First 1
     if (-not $k) { Report 'MISSING' "key $($want.Schema)" }
@@ -216,21 +219,21 @@ function Read-Checks {
     else { Report 'OK' "key $($want.Schema) on ($($want.Attrs -join ' + ')), index Active" }
 
     Write-Host '  -- negative checks (ADR-015 no free-text column; no column outside the specification; no hierarchy; no plugin)' -ForegroundColor White
-    $labelled = @((Get-DvOrNull "EntityDefinitions(LogicalName='$Run')/Attributes?`$select=LogicalName,AttributeOf" -Retries 2).value | Where-Object { $_.LogicalName -like 'sprk_*' -and -not $_.AttributeOf })
-    $free = @($labelled | Where-Object { Test-FreeTextColumn $_.LogicalName })
-    if ($free.Count -gt 0) { Report 'FAIL' "$Run has free-text-named column(s): $(($free | ForEach-Object { $_.LogicalName }) -join ', ') (ADR-015)" } else { Report 'OK' "$Run`: no free-text column" }
-    $spec = @($RunColumns | ForEach-Object { $_.N })
-    $extra = @($labelled | Where-Object { $_.LogicalName -notin $spec -and $_.LogicalName -notin @('sprk_name', 'sprk_ipwizardrunid') })
-    if ($extra.Count -gt 0) { Report 'FAIL' "$Run has custom column(s) the specification does not list: $(($extra | ForEach-Object { $_.LogicalName }) -join ', ')" } else { Report 'OK' "$Run`: no custom column outside the specification" }
-    $h = Get-DvOrNull "EntityDefinitions(LogicalName='$Run')/OneToManyRelationships?`$filter=IsHierarchical eq true&`$select=SchemaName"
-    if (@($h.value).Count -ne 0) { Report 'FAIL' "$Run has a hierarchical relationship; expected none" } else { Report 'OK' "$Run has no hierarchical relationship" }
-    try {
-        $steps = Get-DvOrNull "sdkmessageprocessingsteps?`$select=name&`$expand=plugintypeid(`$select=assemblyname)&`$filter=sdkmessagefilterid/primaryobjecttypecode eq '$Run'" -Retries 1
-        $custom = @($steps.value | Where-Object { "$($_.plugintypeid.assemblyname)" -notlike 'Microsoft.*' })
-        if ($custom.Count -gt 0) { Report 'FAIL' "$Run has $($custom.Count) non-platform plugin step(s) registered (ADR-002)" } else { Report 'OK' "$Run`: no plugin step registered" }
-    } catch { Report 'INFO' "$Run`: plugin-step query not available ($($_.Exception.Message))" }
+    $columns = Get-IpList "EntityDefinitions(LogicalName='$Run')/Attributes?`$select=LogicalName,AttributeOf" "the columns of $Run"
+    if ($columns) {
+        $labelled = @($columns.Rows | Where-Object { $_.LogicalName -like 'sprk_*' -and -not $_.AttributeOf })
+        $free = @($labelled | Where-Object { Test-FreeTextColumn $_.LogicalName })
+        if ($free.Count -gt 0) { Report 'FAIL' "$Run has free-text-named column(s): $(($free | ForEach-Object { $_.LogicalName }) -join ', ') (ADR-015)" } else { Report 'OK' "$Run`: no free-text column" }
+        $spec = @($RunColumns | ForEach-Object { $_.N })
+        $extra = @($labelled | Where-Object { $_.LogicalName -notin $spec -and $_.LogicalName -notin @('sprk_name', 'sprk_ipwizardrunid') })
+        if ($extra.Count -gt 0) { Report 'FAIL' "$Run has custom column(s) the specification does not list: $(($extra | ForEach-Object { $_.LogicalName }) -join ', ')" } else { Report 'OK' "$Run`: no custom column outside the specification" }
+    }
+    $h = Get-IpList "EntityDefinitions(LogicalName='$Run')/OneToManyRelationships?`$filter=IsHierarchical eq true&`$select=SchemaName" "the hierarchical relationships of $Run"
+    if ($h -and @($h.Rows).Count -ne 0) { Report 'FAIL' "$Run has a hierarchical relationship; expected none" } elseif ($h) { Report 'OK' "$Run has no hierarchical relationship" }
+    Test-IpPluginSteps $Run
 
     Write-Host '  -- solution membership' -ForegroundColor White
+    $script:Step = 'checking the solution membership'
     . (Join-Path $PSScriptRoot 'common/DataverseSolutionMembership.ps1')
     $api = "$EnvironmentUrl/api/data/v9.2"
     $headers = @{ Authorization = "Bearer $(Get-DataverseToken)"; Accept = 'application/json'; 'OData-MaxVersion' = '4.0'; 'OData-Version' = '4.0'; Consistency = 'Strong' }
@@ -247,11 +250,14 @@ function Read-Checks {
 }
 
 # ── Main ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+# Where the run is, for the message of a failed call.
+$Step = 'reading Dataverse'
 try {
     if (-not $Verify) {
         Write-Host ''
         Write-Host '1. Prerequisites' -ForegroundColor Cyan
         foreach ($need in @($Family, $Right, 'systemuser')) {
+            $Step = "reading table $need"
             if (-not (Test-TableKnown $need)) { throw "Table $need does not exist in $EnvironmentUrl (task 012 creates the family and the right)." }
             Write-Host "  found    table $need" -ForegroundColor Yellow
         }
@@ -259,6 +265,7 @@ try {
         Write-Host ''
         Write-Host '2. Table' -ForegroundColor Cyan
         foreach ($t in $Tables) {
+            $Step = "table $($t.Name)"
             Add-Table -Table $t.Name -Display $t.Display -Plural $t.Plural -Description $t.Desc -PrimaryColumn 'sprk_name' -PrimaryDisplay 'Name' `
                 -PrimaryDescription $t.Primary -PrimaryLength $t.PrimaryLen -Ownership $t.Ownership -PrimarySchema 'sprk_name'
             Set-PrimaryNameLength -Table $t.Name -Column 'sprk_name' -Wanted $t.PrimaryLen
@@ -274,18 +281,19 @@ try {
                 foreach ($c in $t.Columns) { $State.Created.Add((Format-Tally $t.Name $c.N)); Write-Host "  WOULD CREATE $($c.N) ($($c.K)$(if ($c.Target) { ' -> ' + $c.Target }))" -ForegroundColor Cyan }
                 continue
             }
-            foreach ($c in $t.Columns) { Add-SpecColumn $t.Name $c }
+            foreach ($c in $t.Columns) { $Step = "column $($t.Name).$($c.N)"; Add-SpecColumn $t.Name $c }
         }
 
         Write-Host ''
         Write-Host '4. Alternate key' -ForegroundColor Cyan
         foreach ($t in $Tables) {
-            foreach ($k in $t.Keys) { Add-AlternateKey -Table $t.Name -Schema $k.Schema -Display $k.Display -Attributes $k.Attrs }
+            foreach ($k in $t.Keys) { $Step = "alternate key $($k.Schema) of $($t.Name)"; Add-AlternateKey -Table $t.Name -Schema $k.Schema -Display $k.Display -Attributes $k.Attrs }
         }
 
         if (-not $DryRun) {
             Write-Host ''
             Write-Host '5. Publish' -ForegroundColor Cyan
+            $Step = "publishing $Run"
             Invoke-Dv -Path 'PublishXml' -Method POST -Body @{ ParameterXml = "<importexportxml><entities><entity>$Run</entity></entities></importexportxml>" } | Out-Null
             Write-Host '  customizations published' -ForegroundColor Green
         }
@@ -303,10 +311,10 @@ try {
     exit 0
 }
 catch [EscalationException] {
-    Write-Host "ESCALATION: $($_.Exception.Message)" -ForegroundColor Red
+    Write-Host "ESCALATION: $(Get-DvFailure $_)" -ForegroundColor Red
     exit 2
 }
 catch {
-    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
+    Write-Host "ERROR: $(Get-DvFailure $_ $Step)" -ForegroundColor Red
     exit 1
 }

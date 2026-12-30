@@ -961,6 +961,30 @@ describe("the administrators' view", () => {
     expect(host.openRecord).toHaveBeenCalledWith('sprk_ipright', RIGHT);
   });
 
+  it('lists the rights with an office update that could not be saved, each with a link to the right only', async () => {
+    const waiting = (rightId: string) => ({ candidateId: null, kind: 'officeAnswerWaiting', reason: null, rightId });
+    const keys = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { host } = setup({
+      [QUEUE]: { body: page([]) },
+      [ATTENTION]: { body: { cases: [waiting(RIGHT), waiting(CANDIDATE)], continuation: null, notAllShown: false } },
+    });
+    await click(await screen.findByRole('tab', { name: 'Needs attention' }));
+    const listed = screen.getAllByTestId('docket-attention-case');
+
+    expect(listed).toHaveLength(2);
+    for (const one of listed) {
+      expect(one).toHaveTextContent(
+        "An office update for this right could not be saved for more than 7 days. Check the office's record yourself."
+      );
+      expect(within(one).queryByRole('button', { name: 'Open the suggestion' })).not.toBeInTheDocument();
+    }
+    await click(within(listed[1]).getByRole('button', { name: 'Open the right' }));
+    expect(host.openRecord).toHaveBeenCalledWith('sprk_ipright', CANDIDATE);
+    // React names two children with one key here.
+    expect(keys.mock.calls.filter(call => String(call[0]).includes('same key'))).toHaveLength(0);
+    keys.mockRestore();
+  });
+
   it('is read again after a decision', async () => {
     const cases = (list: unknown[]) => ({ body: { cases: list, continuation: null, notAllShown: false } });
     const { bff } = setup({

@@ -325,6 +325,33 @@ public sealed class ReopenedSessionContentContractTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ATabTheSavingWindowDoesNotKnow_Stays_AndOneItKnowsAndLeavesOut_IsRemoved()
+    {
+        object Matters(string id) => new { id, widgetType = "matters-list", displayName = "Matters" };
+        await StoreAsync(
+            new StoredWorkspaceTab("m1", "matters-list", null, "Matters"),
+            new StoredWorkspaceTab("m2", "matters-list", null, "Matters"));
+
+        (await SendTabsAsync(new { tabs = new[] { Matters("m3") }, activeTabId = "m3", knownTabIds = new[] { "m1" } }))
+            .StatusCode.Should().Be(HttpStatusCode.NoContent);
+
+        (await StoredAsync()).Tabs.Select(tab => tab.Id).Should().Equal("m3", "m2");
+    }
+
+    [Theory]
+    [InlineData("closedTabIds")]
+    [InlineData("knownTabIds")]
+    public async Task AListOfTabIdsThatIsNoList_IsRefused_AndNothingIsStored(string member)
+    {
+        await StoreAsync(new StoredWorkspaceTab("t1", "matters-list", null, "Matters"));
+
+        var response = await SendTabsAsync(new Dictionary<string, object> { ["tabs"] = Array.Empty<object>(), [member] = "t1" });
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await StoredAsync()).Tabs.Select(tab => tab.Id).Should().Equal("t1");
+    }
+
+    [Fact]
     public async Task WhenItCannotBeRecordedWhatWasWithheld_NoTabsAreReturned()
     {
         await StoreAsync(new StoredWorkspaceTab("t0", "not-a-widget", null, "Acme"));

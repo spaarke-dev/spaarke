@@ -178,6 +178,7 @@ describe('R3 — "Visible to assistant" toggle drives the active-document condui
     const arg = registerActiveDocumentSpy.mock.calls[0][0];
     expect(arg.visible).toBe(true);
     expect(arg.documentSessionId).toBe('sess-doc-1');
+    expect(arg.sourceDocumentId).toBe('spe-item-1');
     expect(arg.fileName).toBe('CIPO.docx');
     expect(arg.docxBytes).toBeInstanceOf(ArrayBuffer);
   });

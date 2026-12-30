@@ -6,15 +6,20 @@
  * That the server holds the tab is not enough: it can have the tab without the text, and lets it go when a save leaves it out.
  * A tab that was opened with a drafted text or an upload, and in which the person typed, stays with its ids for as long as it has
  * that text: the editor finds it under the id of the tab, once the server has returned the source.
+ * A blank page whose text the server has confirmed stays without that text, for the session it is in: the editor can have a newer
+ * text for it, which is looked for when the server does not return the session any more.
  * Reading applies the same rule to whatever is found and writes the reduced copy back.
  * Every window of the record writes this one copy. A window keeps the text of a tab that it does not have (`IsTextElsewhere`).
+ * The copy is cut to the newest tabs with text, as many as the draft store has texts ({@link pruneLocalTabCopy}).
  */
 
 import { personalStorage } from '@spaarke/ui-components';
-import type { SerializableWorkspaceTab, WorkspaceTabPersistenceSnapshot } from './WorkspaceTabManager';
-import { noTextElsewhere, type IsTextElsewhere } from './openTabClaims';
+import { MAX_RETAINED_DRAFTS } from '@spaarke/compose-components/widgets/composeDraftStore';
+import { distinctTabId, type SerializableWorkspaceTab, type WorkspaceTabPersistenceSnapshot } from './WorkspaceTabManager';
+import { noTextElsewhere, type IsTextElsewhere, type OpenTabClaims } from './openTabClaims';
 import {
   generalTitleOf,
+  isOpenedFrom,
   ledgerSessionOf,
   reduceTabData,
   unsavedDraftHtmlOf,
@@ -25,7 +30,7 @@ import { firstSeenAt, isUnnamedDraftExpired, keepOnlyDrafts } from './unnamedCop
 
 /** One tab of the copy. */
 export interface LocalTab extends SerializableWorkspaceTab {
-  /** Set with unsaved text, a drafted answer or an upload: the session the tab was opened in, when there was one. */
+  /** Set with unsaved text, a drafted answer, an upload or a blank page: the session the tab was opened in, when there was one. */
   sessionId?: string;
   /**
    * The person typed in the tab, and the text is in the editor's draft store under the id of the tab. A draft text in this copy is
@@ -42,6 +47,10 @@ export interface LocalTabCopy extends WorkspaceTabPersistenceSnapshot {
 const hasSource = (tab: SerializableWorkspaceTab): boolean =>
   tab.widgetType === 'compose' && (ledgerSessionOf(tab.widgetData) !== null || uploadSessionOf(tab.widgetData) !== null);
 
+/** A Compose tab without a document, a source or a text in the copy, which belongs to a session. */
+const isBlankOfSession = (tab: LocalTab): boolean =>
+  tab.widgetType === 'compose' && tab.widgetData === null && !!tab.sessionId;
+
 /** The tab as the copy may hold it, or null for a type without a row. `keepDraft` keeps the text of an unsaved draft. */
 export function reduceForLocalCopy(tab: SerializableWorkspaceTab, keepDraft: boolean): LocalTab | null {
   const displayName = generalTitleOf(tab.widgetType);
@@ -49,7 +58,8 @@ export function reduceForLocalCopy(tab: SerializableWorkspaceTab, keepDraft: boo
   const html = keepDraft ? unsavedDraftHtmlOf(tab.widgetType, tab.widgetData) : null;
   const reduced = reduceTabData(tab.widgetType, tab.widgetData);
   const isTextHere = (html !== null || reduced !== null) && (tab as LocalTab).isTextHere === true;
-  const sessionId = html !== null || (reduced !== null && hasSource(tab)) || isTextHere ? (tab as LocalTab).sessionId : undefined;
+  const isOfSession = html !== null || isTextHere || (reduced === null ? tab.widgetType === 'compose' : hasSource(tab));
+  const sessionId = isOfSession ? (tab as LocalTab).sessionId : undefined;
   return {
     id: tab.id,
     widgetType: tab.widgetType,
@@ -175,6 +185,40 @@ export function writeLocalTabCopy(
   replace(key, before, { tabs: [...open, ...drafts], activeTabId: snapshot.activeTabId }, isTextElsewhere);
 }
 
+/** The tabs with text beyond the {@link MAX_RETAINED_DRAFTS} newest, without those open in this window. */
+const oldTabsOf = (copy: LocalTabCopy | null, isOpenHere: (tabId: string) => boolean): LocalTab[] =>
+  (copy?.tabs ?? [])
+    .filter(isKeptHere)
+    .slice(MAX_RETAINED_DRAFTS)
+    .filter((tab) => !isOpenHere(tab.id));
+
+/**
+ * Cut the copy under `key` to the newest tabs with text, and those open in this window. A tab that another window has open
+ * stays. The copy holds no times: a write puts the open tabs first and leaves the others in their order, so a tab nearer the
+ * start was open more recently.
+ */
+export async function pruneLocalTabCopy(
+  key: string,
+  claims: Pick<OpenTabClaims, 'claim' | 'release'>,
+  isOpenHere: (tabId: string) => boolean,
+  isTextElsewhere: IsTextElsewhere
+): Promise<void> {
+  const old = oldTabsOf(readLocalTabCopy(key), isOpenHere);
+  if (old.length === 0) return;
+  const opener = {};
+  try {
+    // A claim is given only when no other window has the tab, and holds it until the copy is written.
+    const areFree = await Promise.all(old.map((tab) => claims.claim(distinctTabId(tab.id, tab.sessionId) ?? tab.id, opener)));
+    const freeIds = new Set(old.filter((_, index) => areFree[index]).map(({ id }) => id));
+    const copy = readLocalTabCopy(key);
+    const cut = new Set(oldTabsOf(copy, isOpenHere).filter(({ id }) => freeIds.has(id)));
+    if (!copy || cut.size === 0) return;
+    replace(key, copy, { ...copy, tabs: copy.tabs.filter((tab) => !cut.has(tab)) }, isTextElsewhere);
+  } finally {
+    claims.release(opener);
+  }
+}
+
 /** Remove a tab the person closed, with its draft text. */
 export function removeLocalTab(key: string, tabId: string, isTextElsewhere: IsTextElsewhere = noTextElsewhere): void {
   const copy = readLocalTabCopy(key);
@@ -199,11 +243,45 @@ export function keepDraftsOfDeletedSession(
     .filter((tab) => ledgerSessionOf(tab.widgetData) !== sessionId || (isKeptHere(tab) && tab.sessionId !== sessionId))
     .map((tab) => (tab.sessionId === sessionId ? withoutSession(tab) : tab))
     .filter((tab) => (isKeptHere(tab) && !!tab.sessionId) || !kept.some(({ id }) => id === tab.id));
+  // A tab keeps its place in the copy, which says how new it is; one that the copy did not have is the newest.
+  const placeOf = (tab: LocalTab): number => copy?.tabs.findIndex(({ id }) => id === tab.id) ?? -1;
   if (copy || kept.length > 0) {
-    replace(key, copy, { tabs: [...others, ...kept], activeTabId: copy?.activeTabId ?? null }, isTextElsewhere);
+    const tabs = [...others, ...kept].sort((a, b) => placeOf(a) - placeOf(b));
+    replace(key, copy, { tabs, activeTabId: copy?.activeTabId ?? null }, isTextElsewhere);
   }
   const written = (readLocalTabCopy(key)?.tabs ?? []).map((tab) => JSON.stringify(tab));
   return kept.every((tab) => written.includes(JSON.stringify(tab)));
+}
+
+/** The text of a tab without a source, as far as it is the person's own, or null. */
+export type OwnTextOf = (tab: SerializableWorkspaceTab & Pick<LocalTab, 'isTextHere'>) => string | null;
+
+/**
+ * The server does not return session `sessionId` to the person any more. A tab of the session stays only for a text of the
+ * person's own (`ownTextOf`), with nothing else than that text: a tab of a drafted answer or an upload of the session goes, with
+ * what was typed in it. A tab of a drafted answer or an upload of another session stays as it is: the server is asked for that one.
+ * A copy that has a tab of the session, and the copy of the surface the session was open on (`isSurface`), also lose every other
+ * tab without typed text: the server can have returned it for the session.
+ */
+export function keepOwnTextOfLostSession(
+  key: string,
+  sessionId: string,
+  isSurface: boolean,
+  isTextElsewhere: IsTextElsewhere = noTextElsewhere,
+  ownTextOf: OwnTextOf = (tab) => unsavedDraftHtmlOf(tab.widgetType, tab.widgetData)
+): void {
+  const copy = readLocalTabCopy(key);
+  const isOfSession = (tab: LocalTab): boolean => tab.sessionId === sessionId || isOpenedFrom(tab.widgetData, sessionId);
+  if (!copy || !(isSurface || copy.tabs.some(isOfSession))) return;
+  const tabs = copy.tabs.flatMap((tab): LocalTab[] => {
+    if (isOpenedFrom(tab.widgetData, sessionId)) return [];
+    const isOther = tab.sessionId ? tab.sessionId !== sessionId : isKeptHere(tab);
+    if (isOther || (isKeptHere(tab) && hasSource(tab))) return [tab];
+    if (hasSource(tab)) return [withoutSession(tab)];
+    const html = ownTextOf(tab);
+    return html === null ? [] : [{ ...tab, widgetData: withDraftHtml(null, html) }];
+  });
+  replace(key, copy, { ...copy, tabs }, isTextElsewhere);
 }
 
 /** Take the unsaved texts of session `sessionId` that the server has confirmed out of the copy. */
@@ -211,12 +289,21 @@ export function dropStoredDrafts(key: string, isStored: IsStored, sessionId?: st
   const copy = readLocalTabCopy(key);
   if (!copy?.tabs.some(isKeptHere)) return;
   const tabs = copy.tabs
-    .map((tab) => (isKeptHere(tab) && isTextStored(tab, sessionId, isStored) ? reduceForLocalCopy(withoutText(tab), false) : tab))
-    .filter((tab): tab is LocalTab => tab !== null && tab.widgetData !== null);
+    .map((tab) =>
+      isKeptHere(tab) && isTextStored(tab, sessionId, isStored)
+        ? reduceForLocalCopy({ ...withoutText(tab), sessionId } as LocalTab, false)
+        : tab
+    )
+    .filter((tab): tab is LocalTab => tab !== null && (tab.widgetData !== null || isBlankOfSession(tab)));
   store(key, { ...copy, tabs });
 }
 
-/** The tabs of the copy to open in `sessionId`. A tab with unsaved text belongs to the session it was opened in, if there was one. */
+/**
+ * The tabs of the copy to open in `sessionId`. A tab with unsaved text, and a blank page, belong to the session they were opened in,
+ * if there was one.
+ */
 export function localTabsOf(copy: LocalTabCopy | null, sessionId: string | null | undefined): LocalTab[] {
-  return (copy?.tabs ?? []).filter((tab) => !isKeptHere(tab) || !tab.sessionId || tab.sessionId === sessionId);
+  return (copy?.tabs ?? []).filter(
+    (tab) => !(isKeptHere(tab) || isBlankOfSession(tab)) || !tab.sessionId || tab.sessionId === sessionId
+  );
 }
