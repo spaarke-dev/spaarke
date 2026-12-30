@@ -358,6 +358,37 @@ public sealed partial class IpFactsChangedJobTests
         _writes.Should().ContainSingle();
     }
 
+    /// <summary>A younger row that is open at the start of a pass only, or at its end only, is another reason too: the next pass comes with the next run.</summary>
+    [Theory]
+    [InlineData("never", true)]
+    [InlineData("at the start", false)]
+    [InlineData("at the end", false)]
+    public async Task AYoungerRowThatWasOpenForAPartOfThePass_IsAnotherReasonToo(string younger, bool waitsForSetting)
+    {
+        Right(N(1), Pct, NationalType, Old);
+        foreach (var n in Enumerable.Range(2, 3))
+            Right(N(n), Pct, DirectType, Old);
+        Changed();
+        _time.Advance(IpFactsChangedJob.LateAfter);
+        var started = _time.GetUtcNow();
+        if (younger == "at the start")
+            Changed(SecondChangeId);
+        NoAnswerFor(N(2), N(3), N(4));
+        await RunForRenewals();
+        Content().Place.Should().Be(new IpFactsPlace(started, N(1), NotAllCopied: true));
+
+        if (younger == "at the start")
+            _rows.Stored[SecondChangeId]["sprk_status"] = new Microsoft.Xrm.Sdk.OptionSetValue((int)ProcessingJobStatus.Completed);
+        if (younger == "at the end")
+            Changed(SecondChangeId);
+        _engine.FactsAnswer = _ => IpFactsChangedOutcome.Accepted;
+        await RunForRenewals();
+
+        Content().Place.Should().BeNull();
+        (Content().LastPassOn, Content().WaitsForSetting).Should().Be((waitsForSetting ? started : null, waitsForSetting));
+        _writes.Should().BeEmpty();
+    }
+
     /// <summary>A row that waited for the setting, and a younger correction made after the setting went on: every run copies the older one too.</summary>
     [Fact]
     public async Task ARowThatWaitedForTheSetting_IsCopiedWithEveryRun_WhileAYoungerCorrectionIsOpen()
