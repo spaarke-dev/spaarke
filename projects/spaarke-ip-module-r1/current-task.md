@@ -1,6 +1,6 @@
 # Current Task State - spaarke-ip-module-r1
 
-> **Last Updated**: 2026-12-30, 16:45Z.
+> **Last Updated**: 2026-12-30, 18:25Z.
 > **Format**: CURRENT state only. Standing directives and gotchas are in the project `CLAUDE.md`; history is in git.
 
 ## Quick Recovery (READ THIS FIRST)
@@ -8,8 +8,8 @@
 | Field | Value |
 |-------|-------|
 | **Task** | Follow-ups after the merge to master (PR #4888, 973580ff5c); functional test on DEV |
-| **Step** | On master since: #4900 to #4937, #4946, #4954, #4979, #4983 (fdd9ca884b), #4990 (3e1fbeae9e). No open PR |
-| **Next Action** | 1. Report of the 038b agent: read the diff, send it with the full SHA and the five statements to uac-r2 and to provisioning-r1 (conditions at the end of `ip-dev-check-build-112.md`), then the dry run on DEV. 2. Family slice: ArchTests, size, PR, SHA to uac-r2. 3. Report of the renewal routes agent and of the DEF-68 review. |
+| **Step** | On master since: #4900 to #4937, #4946, #4954, #4979, #4983 (fdd9ca884b), #4990 (3e1fbeae9e), #5003 (e81be54b7c, the family change by the application). No open PR |
+| **Next Action** | 1. Report of the 038b agent: read the diff, send it with the full SHA and the five statements to uac-r2 and to provisioning-r1 (conditions at the end of `ip-dev-check-build-112.md`), then the dry run on DEV. 2. Renewal routes: result of `next67.sh` (IP tests, ArchTests, `/tmp/d67-arch.log`), PR, SHA to uac-r2. 3. Reports of the DEF-68 fix agent and of the status readers agent: read each diff, one pass for the script, results, PR, SHA to uac-r2. 4. The follow-up job slice (E) |
 | **Work branch** | `work/spaarke-ip-module-r1`. **Never rebase or force-push** |
 | **Shared notes** | `C:\Users\ralph\AppData\Local\Claude-Data\claude_pzs8sxrjxfjjc\side-session-notes\local_b9a9f678-1823-4647-8d9b-2711c112dbc7`. PRIVATE; in each note the later sections win |
 | **Public repo rule** | Say what is REQUIRED, not what is missing. Detail goes in the shared notes |
@@ -19,10 +19,10 @@
 
 | Worktree | Branch | What | After the report |
 |---|---|---|---|
-| `C:\wt\iptypes` | landed (#4990) | free, remove it with the safe script | |
-| `C:\wt\iptype` | `ip-r1/family-by-application` (8b376b5061, clean, local only) | The application writes the family change (A1); the three small fixes are in, diff read | Complete run done: BFF unit 95,647 passed, 2 time-outs whose classes pass alone (10/10); Core 64, Cli 298, Migration 342, Rules 3,805, Scheduling 95, Spe 431, BFF integration 424, Rules.Job 34, Onboarding 2,532, ControlPlane 5,656. Left: complete ArchTests, size (`size42.ps1`), PR, SHA to uac-r2 with the known limits. Then the follow-up job slice, the lock (A3), A4 |
-| `C:\wt\ipfacts` | `ip-r1/renewal-routes-rights` | Renewal routes follow the caller's rights (DEF-67, #4943) | An implementer makes the review's fixes (report not in yet). Then read the diff, complete run, size, PR, SHA to uac-r2 |
-| `C:\wt\ipmerge` | `ip-r1/after-create-stamp` (2e064149d8, clean, local only) | DEF-68 (#4948): a row created directly runs the after-create step | One Opus review is running. Then fixes, complete run, size, PR (name in it: route budget communication-send 12 to 13; the first stamp of a Signal, #1872). Diff at the final head to uac-r2, ontology-r1 (DecisionRecordWriter, SignalWriter) and messaging-r4 (CommunicationService) BEFORE the merge; tell rre-414 and data-onboarding-r1. To raise: incoming mail (messaging-r4) and sprk_analysis creates don't run the step |
+| `C:\wt\iptype` | landed (#5003) | free: remove it, or use it for the follow-up job slice | |
+| `C:\wt\ipread` | `ip-r1/status-readers-check` | `-Verify` of the status target asks every enabled user who can read a right; an implementer builds it | Conditions: end of `ip-type-and-parent-lock-2026-12-29.md` |
+| `C:\wt\ipfacts` | `ip-r1/renewal-routes-rights` (77becdfb54, master merged in) | Renewal routes follow the caller's rights (DEF-67, #4943); fixes in, diff read, complete run done on c3fd66ae2c (8 time-outs pass alone), size 46.547 against 46.539 MB | IP tests and ArchTests on the merged tree, then PR; limits: end of `ip-change-renewal-decision-shape-2026-12-29.md` |
+| `C:\wt\ipmerge` | `ip-r1/after-create-stamp` (2e064149d8, clean, local only) | DEF-68 (#4948): a row created directly runs the after-create step | Review done; an implementer makes the fixes (one shared bounded method, two more IP writers, true route budget). Then complete run, size, PR (name in it: route budget communication-send 12 to 13; the first stamp of a Signal, #1872). Diff at the final head to uac-r2, ontology-r1 (DecisionRecordWriter, SignalWriter) and messaging-r4 (CommunicationService) BEFORE the merge; tell rre-414 and data-onboarding-r1. File the issue for the two incoming mail writers (label messaging-communication-app-r4, it does them after ours) and for the sprk_analysis creates, which don't run the step |
 | `C:\wt\ipstamp` | `ip-r1/owner-team-provisioning` (from 976472b166) | 038b; an implementer builds it | See Next Action 1 |
 
 `C:\wt\ipsrc` has an uncommitted edit of an old branch: look at it before removing. `C:\wt\ipzone` is an unusable partial checkout.
@@ -42,8 +42,8 @@
 Order on master agreed with rules-engine-r1 and task 414: the renewal facts slice (landed), 405ap S3 (landed, 8cbaf35210), 414's pure move (its final list comes to us first), then the rest. The priority claim fact and slice A wait for the move.
 
 ## DEV and releases
-- All release conditions: `notes/release-order.md`. DEV runs build 114 (cd08965c20) since 2026-12-30 14:05Z, with #4979; pages `sprk_createiprightwizard`, `sprk_iprightactions`, `sprk_ipadministration` from build 112. No IP right exists there yet; the first one closes the way back to 111.
-- The functional test (private note `ip-dev-check-build-112.md`, last section) is paused at step 3: the first create was refused as designed (409, IP owner team), nothing stored. The owner is signed in in the Browser pane. Build 115 comes first: no right before the coordinator reports it live and its watch ended. It goes on after 038b is applied on DEV, with a matter of a customer unit; message the coordinator again before the first right.
+- All release conditions: `notes/release-order.md`. DEV runs build 115 (0a3b89d1bf) since 2026-12-30 17:43Z, without IP changes against 114; pages `sprk_createiprightwizard`, `sprk_iprightactions`, `sprk_ipadministration` from build 112. No IP right exists there yet; the first one closes the way back to 111.
+- The functional test (private note `ip-dev-check-build-112.md`, last section) is paused at step 3: the first create was refused as designed (409, IP owner team), nothing stored. The owner is signed in in the Browser pane. It goes on after 038b is applied on DEV, with a matter of a customer unit; message the coordinator again before the first right.
 - Both locks (base dates; type and parent) are asked from the owner by uac-r2; my advice: after the functional test, then the writing steps again. Below this code DEV needs `-Revert` of both first.
 - Job type 10 is on DEV. Every other environment needs `Set-IpFactsChangedJobType.ps1 -Verify` before the first build with this code. The PCT setting and its job go on together.
 - The buttons of the seven tables are imported but not shown yet; the owner runs "Regenerate ribbon metadata" (the coordinator tells the owner).
