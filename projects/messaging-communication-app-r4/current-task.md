@@ -8,8 +8,8 @@
 | Field | Value |
 |---|---|
 | **Active task** | **090 project wrap-up**, reopened by the owner 2026-12-24: "we need to complete all of these items" |
-| **Current step** | #4898 (D34) merged as 8405fe0615 (PR #4927), not on dev yet; build requested from the coordinator. #4934 (D35) filed, not started |
-| **Next action** | #4934: in `ThreadResolver.MessageRegardingAnchorOf`, a new thread's name follows the sender's own rights on the record. Reuse `SenderMayReadAsync` and `CommunicationRecordAuthorizationFilter.RightsAnsweredFor`; test cases in the issue; own PR; uac-r2 reviews at the exact head |
+| **Current step** | #4934 (D35), owner "Yes" 2026-12-29: committed on work/messaging-communication-app-r4-closeout. #4898 merged as 8405fe0615 (PR #4927); in dev build 112, waiting for the coordinator's LIVE notice |
+| **Next action** | #4934: PR open, uac-r2 AGREE at the exact head, green checks, then merge pinned (`--match-head-commit`), ask the coordinator for a build, tell the owner. No sends or tests on dev until build 112 is LIVE |
 
 ## Open
 - #4898: rows sent before the fix keep an empty box. Filling them is a data change and needs its own go from the owner.
