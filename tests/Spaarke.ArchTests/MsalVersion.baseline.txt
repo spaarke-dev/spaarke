@@ -58,7 +58,6 @@ src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_aichatcontextmap_ribbon.
 src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_alldocuments | 3.30.0 | W4: page; ships the library's copy
 src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_analysisworkspace | 4.29.0 | W3: page; its source is not in the repository
 src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_apexport | 5.25.1 | W3: page; ships its own copy
-src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_authbridge.html | 5.31.0 | W3: sign-in redirect page for MSAL 5
 src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_communication_send | 2.38.0 | W6: legacy ribbon script, MSAL from a CDN
 src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_communicationconversationpage.html | 3.30.0 | W4: page; ships the library's copy
 src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_communicationreconciliation | 5.18.0 | W3: page; ships its own copy
