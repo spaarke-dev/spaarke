@@ -3315,7 +3315,7 @@ Add `Find-MissingCustomControlReferences` beside the web-resource check: collect
 
 | Field | Value |
 |---|---|
-| **Status** | Open |
+| **Status** | Done 2026-12-30. The suggested recalculation is not needed: an invoice no longer moves (EB-D-231, server refusals). PR #5002 (d6ae7de4bf) makes matter, project and work assignment read-only on the Invoice main form; live on dev 18:20Z and seen locked in the open form. |
 | **Urgency** | next-round |
 | **Filed** | 2026-12-09 |
 | **Source** | Task 203 adversarial review, finding 8 (2026-12-09) |
