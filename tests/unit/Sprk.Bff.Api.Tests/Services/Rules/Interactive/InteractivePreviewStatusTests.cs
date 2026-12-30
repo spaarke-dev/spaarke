@@ -66,7 +66,7 @@ public sealed class InteractivePreviewStatusTests
         }
     }
 
-    [Theory(DisplayName = "Status rights: without them a set and an empty value look the same")]
+    [Theory(DisplayName = "Status rights: the explanation follows them for every value")]
     [MemberData(nameof(WithoutTheRights))]
     public async Task WithoutTheRights_SetAndEmptyLookTheSame(StatusRights rights)
     {
@@ -80,6 +80,33 @@ public sealed class InteractivePreviewStatusTests
         var set = await PreviewAsync(world);
 
         set.Intents.Should().Equal(empty.Intents);
+        JsonSerializer.Serialize(set.Diagnostics).Should().Be(JsonSerializer.Serialize(empty.Diagnostics));
+    }
+
+    [Theory(DisplayName = "Status rights: the diagnostics follow them too")]
+    [MemberData(nameof(WithoutTheRights))]
+    public async Task WithoutTheRights_TheDiagnosticsAreTheSame(StatusRights rights)
+    {
+        var world = await StatusPreviewWorld.CreateAsync();
+        world.RecordGrant();
+        async Task<string> AtStageAsync(FactValue stage, StatusRights asked)
+        {
+            world.Rights = asked;
+            world.Facts = fact => fact == "asset.status.stageCode" ? stage : FactValue.Null;
+            var preview = await PreviewAsync(world);
+            preview.Intents.Should().BeEmpty();
+            preview.Diagnostics[0].Should().Be(InteractiveDiagnosticView.CallerScopedFacts);
+            return JsonSerializer.Serialize(preview.Diagnostics);
+        }
+
+        // The control: with the rights both reasons are said.
+        (await AtStageAsync(FactValue.Null, StatusRights.MayRead)).Should().Contain("MissingFact\"").And.Contain("asset.status.stageCode");
+        (await AtStageAsync(FactValue.OfText("ABANDONED"), StatusRights.MayRead)).Should().Contain("NotStarted");
+
+        var empty = await AtStageAsync(FactValue.Null, rights);
+        var other = await AtStageAsync(FactValue.OfText("ABANDONED"), rights);
+
+        empty.Should().Be(other).And.NotContain("asset.status.").And.NotContain("NotStarted");
     }
 
     [Fact(DisplayName = "Status rights: a service that cannot tell who the caller is shows no value")]
@@ -102,7 +129,7 @@ public sealed class InteractivePreviewStatusTests
         world.Asked.Should().Be(1);
     }
 
-    [Fact(DisplayName = "Status rights: the plan is the same for every caller: same hash, and the commit of a caller without the rights is taken")]
+    [Fact(DisplayName = "Status rights: a preview can be committed with and without them")]
     public async Task ThePlanAndItsCommit_AreTheSame()
     {
         var world = await StatusPreviewWorld.CreateAsync();

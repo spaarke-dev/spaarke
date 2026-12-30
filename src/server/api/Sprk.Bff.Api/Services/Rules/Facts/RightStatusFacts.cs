@@ -6,7 +6,7 @@ namespace Sprk.Bff.Api.Services.Rules.Facts;
 
 /// <summary>
 /// spaarke-rules-engine-r1 task 408: the facts that are read from a right's status columns, and whether a person may read those columns. What a person
-/// is shown of a plan follows their rights on them; the rules read the facts either way, so the plan and its hash are the same for everyone.
+/// is shown of a plan follows their rights on them.
 /// </summary>
 /// <remarks>
 /// <b>Component justification (CLAUDE.md section 11).</b> (1) Existing: <see cref="IpRenewalHistorySource"/> answers for any table and columns, and knows

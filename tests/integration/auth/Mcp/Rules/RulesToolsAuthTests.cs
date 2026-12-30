@@ -231,7 +231,7 @@ public sealed class RulesToolsAuthTests : IAsyncLifetime
         intents.Select(i => i.GetProperty("ruleKey").GetString()).Should().Equal(preview.Value.Intents.Select(i => i.RuleKey));
     }
 
-    [Theory(DisplayName = "408: compute's explanation follows the caller's rights on the status columns, and neither tool carries a value without them")]
+    [Theory(DisplayName = "408: the tools follow the caller's rights on the status columns")]
     [InlineData(StatusRights.MayRead, true)]
     [InlineData(StatusRights.MayNotRead, false)]
     [InlineData(StatusRights.NoGrants, false)]

@@ -87,7 +87,6 @@ internal sealed class StatusPreviewWorld : IFactResolver
 
     public static async Task<StatusPreviewWorld> CreateAsync()
     {
-        var probe = new RulesStoreRig(); var files = Release(); var answer = await probe.ImportAsync(files.Bundle, files.Manifest); if (answer.Outcome != Sprk.Bff.Api.Services.Rules.Store.ReleaseImportOutcome.Applied) throw new InvalidOperationException(System.Text.Json.JsonSerializer.Serialize(answer));
         var rig = await EvaluationRig.CreateAsync(release: Release());
         var found = await rig.FindAsync(p => p.Intents.OfType<CreateTaskIntent>().Any(i => i.Rule.RuleKey == TaskRule) && p.Intents.OfType<UpdateFieldIntent>().Any(), t => t == Trigger);
         found.Should().NotBeNull("the release plans the Task and the update for some golden fixture");
@@ -96,6 +95,9 @@ internal sealed class StatusPreviewWorld : IFactResolver
         world.AnswerColumns();
         return world;
     }
+
+    /// <summary>Makes the Action a grant, whose maintenance fee rules start only at some stages.</summary>
+    public void RecordGrant() => Rig.Rows.AddAction(EvaluationRig.ActionId, "US.PAT.GRANTED", new DateTime(2026, 12, 9, 0, 0, 0, DateTimeKind.Utc));
 
     /// <summary>The service as production builds it, except that the server knows the Action's right, so a commit is evaluated.</summary>
     public InteractiveRulesService Service() =>

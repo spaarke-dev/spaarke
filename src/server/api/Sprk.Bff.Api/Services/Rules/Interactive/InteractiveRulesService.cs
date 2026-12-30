@@ -77,8 +77,8 @@ internal sealed record InteractiveResult<T>(T? Value, InteractiveRefusal? Refusa
 /// service is reached (the route filter: Write on the Action) and the facts are read as the caller (<see cref="FactCaller.ForUser"/>: an
 /// unreadable right is not found). The rows are written by the executor as the system principal on the engine route (uac-r2 C3: the
 /// engine's stamps and atomic claim exist only on that route), exactly as the background path writes them.</para>
-/// <para><b>Status facts.</b> The preview's explanation follows the caller's rights on the status columns (<see cref="RightStatusFacts"/>). The plan, its
-/// hash and the commit are the same for every caller.</para>
+/// <para><b>Status facts.</b> The preview's explanation follows the caller's rights on the status columns (<see cref="RightStatusFacts"/>), and so do its
+/// diagnostics.</para>
 /// <para><b>Renewal parts (task 405n).</b> A commit reads its facts as the signed-in person, and a renewal part is applied only from facts a background
 /// run read (uac-r2 ruling 2b). So a plan with a renewal part is refused whole (<see cref="InteractiveCodes.RenewalNotCommitted"/>), before anything is
 /// recorded and whichever way the renewal switch stands; the preview still shows it, and the background evaluation applies it.</para>
@@ -187,7 +187,13 @@ internal sealed class InteractiveRulesService
 
         // The constant notice comes first on EVERY preview, whatever the caller can see (uac-r2 pre-master route pass): never conditional.
         var diagnostics = new List<InteractiveDiagnosticView> { InteractiveDiagnosticView.CallerScopedFacts };
-        diagnostics.AddRange(plan.Diagnostics.Select(d => new InteractiveDiagnosticView(d.Kind.ToString(), d.RuleKey, d.MemberKey, d.MissingFacts)));
+        foreach (var d in plan.Diagnostics)
+        {
+            var missing = notShown is null ? d.MissingFacts : [.. d.MissingFacts.Where(fact => !notShown.Contains(fact))];
+            var aboutStatus = d.Kind == PlanDiagnosticKind.NotStarted || missing.Count < d.MissingFacts.Count && missing.Count == 0;
+            if (notShown is null || !aboutStatus)
+                diagnostics.Add(new InteractiveDiagnosticView(d.Kind.ToString(), d.RuleKey, d.MemberKey, missing));
+        }
 
         return InteractiveResult<InteractivePreviewResponse>.Ok(new InteractivePreviewResponse(
             evaluated.Value.Hash, evaluated.Value.AsOfText, plan.Release, plan.EngineVersion, views, diagnostics));
