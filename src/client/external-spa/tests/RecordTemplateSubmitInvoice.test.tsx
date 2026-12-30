@@ -1140,6 +1140,25 @@ describe('Submit invoice: reads', () => {
   );
 
   it(
+    'reopening the record reads the firms again after a failed read, though the /me answer is reused (#4817)',
+    async () => {
+      const me = meOf({ firms: [FIRM_A] });
+      install({ me, firmRecords: { [FIRM_A.firmId]: 'fail' } });
+      const first = await openRecord();
+      await settledAfterReads(1);
+      expect(submitButton(first)).toBeNull();
+      cleanup();
+
+      install({ me, firmRecords: { [FIRM_A.firmId]: { matters: [MATTER.id] } } });
+      const second = await openRecord();
+      await waitFor(() => expect(submitButton(second)).not.toBeNull(), WAIT);
+      expect(firmRecordReads()).toEqual([FIRM_A.firmId, FIRM_A.firmId]);
+      expect(h.getExternalUserContext).toHaveBeenCalledTimes(1);
+    },
+    SLOW
+  );
+
+  it(
     'a record on the browse set that no firm lists has no action, while its neighbour keeps it',
     async () => {
       const unlisted = guid(203);
