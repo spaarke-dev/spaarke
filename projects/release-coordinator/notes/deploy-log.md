@@ -2,6 +2,14 @@
 
 Newest first. One section per deploy or rollback: date, surface, commit, who asked, checks, read-back, watch result, rollback target.
 
+## 2026-12-30: Invoice date columns to Date Only on dev (#3859): DONE, one way
+
+- **What:** `sprk_invoice.sprk_invoicedate` and `sprk_billingevent.sprk_eventdate` from User Local to Date Only, with `scripts/ebilling/Deploy-EbillingDateOnlyColumns.ps1` from `1e85f4a259`, `-Apply` 21:40:43Z to 21:42:12Z, exit 0; both tables published. 19 invoice values (one form entry converted by a job, the rest already at midnight UTC) and 180 billing events: every value is the day it should be. `-Verify` 21:42:21Z: exit 0, VERIFY OK.
+- **Approval:** the owner's "Yes, change both" (17:20:57Z, in ebilling's session, dev only, told that it can't be undone); read there by me.
+- **Before it:** Console with #5017 live (117), two equal dry runs (19:47Z, 21:39Z), no pending form or view, published and unpublished definitions of both tables equal, no solution import running, data-onboarding and ebilling agreed.
+- **Way back:** none for the columns. The values before the change are in `C:/code_files/spaarke-restore-points/dev/dates-3859` (`dev-dates-before-apply.json`), outputs `apply.txt` and `verify.txt` there.
+- **From now on:** no SpaarkeMaster import on dev until the package source carries the change (branch `fix/ebilling-3859-package-source`, no PR until the ACME commit is named). Any other environment: the owner's own yes and a dry run there first.
+
 ## 2026-12-30: Dev build 117, `1e85f4a259104b1c35aee0ea4e3ee0cf6f7b41fe`, server, Console, Record Decisions and Invoice Review pages
 
 - **Times:** server started 21:03:15Z, read back 21:05:28Z (exact commit, healthz and healthz/dataverse 200, api/me anonymous 401, 4 critical files match). Console 21:05:42Z, live file hash `ecece69571ee` = the CI bundle of run 52828192023, source commit `b6a9bf0e04` (no client change after it). `sprk_recorddecisions` 21:06:00Z, `4c063f6f5027`; `sprk_invoicereviewpage` 21:06:16Z, `4597199b0e6e` (now with sign-in library 2.2.0, dev only); both = the build from this commit. No setting, package or schema.
