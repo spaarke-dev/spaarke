@@ -3913,3 +3913,10 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-29 mcp-r3 deploy record task 049 (build 111): AGREE, the tool list is read back once before the task closes.
 - 2026-12-29 rules 408b-2: the choice row leaves sprk_createdbyperson empty; the person is in the document.
 - 2026-12-29 PR 4919 (spa-r4) landed 3f9acbfe92495fdf1c7ec1c2940af89bf7d6b8f3; verified equal to the agreed head, on master.
+- 2026-12-29 PR 4929 (system alerts 023c): AGREE at bd2e5354f02dd18c05de919f1fbfb4e18a97d2bb; the two dev scripts wait for the owner's yes in that session.
+- 2026-12-29 rules 405ap S3: two questions answered by message; full SHA to come.
+- 2026-12-29: PR 4930 (IP setup scripts: checks pass only on a returned answer) AGREED at ca73f91117dcd7bd2a43ef6aab0478c38cd084b2; one more small script PR before the first -ApplyRoles.
+- 2026-12-29: PR 4929 (system alerts 023c) AGREED at the new head f7b58d9400b8b3feca1d51deb661f7cd3c518d96 (open rows are read in pages).
+- 2026-12-29: PR 4931 (the USPTO pollers may ask about every active right) AGREED at 5ccbc0da984f2885377fc3b301c5daf371110144; one follow-up before a poller is switched on; both pollers stay off.
+- 2026-12-29: mcp-r3 task 049: tools/list on build 111 as expected; AGREE for the deploy record.
+- 2026-12-29: row 162 (a user may change the decision on a renewal period until it is paid or the right has lapsed): IP's short shape agreed, answer by message; two Opus passes, full SHA to come.
