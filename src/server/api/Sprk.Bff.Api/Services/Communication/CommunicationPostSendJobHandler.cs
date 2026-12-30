@@ -113,8 +113,8 @@ public static class CommunicationPostSendEvents
 /// </summary>
 /// <remarks>
 /// <para><b>Once per communication.</b> A completion entry under <c>comm-postsend:{id:N}</c> (set after a successful run) and a processing
-/// lock owned by this job id (a refused lock is a retry, never a completion). Both are cache entries that fail open (#984), so each step
-/// also has a durable guard: the thread is skipped when the row already carries one (create-when-absent would mint a second thread); the
+/// lock owned by this job id (a refused lock is a retry, never a completion). The read of the entry fails open, and the final delivery runs
+/// without the lock when the lock's store gives no answer (#4300), so each step also has a durable guard: the thread is skipped when the row already carries one (create-when-absent would mint a second thread); the
 /// archive goes through <see cref="CommunicationService.ArchiveExistingAsync"/>, which answers AlreadyArchived when an .eml Document
 /// exists; enrichment is skipped when a <c>sprk_emailreviewlog</c> row already names the communication (field-mapping-r1 Q6: its
 /// create-task step closes its own proposal on create, so a re-run could create a second task) and after its <c>:enriched</c> marker;
@@ -129,7 +129,8 @@ public static class CommunicationPostSendEvents
 /// retry can fix (a 409 refusal other than <c>archive_in_progress</c>: the owner refusal, a sent attachment whose recorded version or
 /// drive item can no longer be read or verified; and <c>ARCHIVE_NOT_CONFIGURED</c>, <c>ATTACHMENT_NOT_FOUND</c>,
 /// <c>ATTACHMENT_MISSING_SPE_REF</c>). Failure, redelivered (1/2/4/8 minutes, five deliveries,
-/// <see cref="JobContract.MaxDeliveryCount"/>) then dead-lettered: a refused lock, a failed row read, any other archive fault. A
+/// <see cref="JobContract.MaxDeliveryCount"/>) then dead-lettered: a refused lock, a lock that could not be asked for (except on the final
+/// delivery), a failed row read, any other archive fault. A
 /// non-final archive failure skips enrichment for that delivery (RAG indexing needs the document); the participant index and arrived
 /// still run. On the final delivery, or when poisoned, enrichment runs without a document (the inline behaviour after a failed archive)
 /// and one <see cref="CommunicationPostSendEvents.ArchiveFailedFinal"/> Error line records it. Faults are logged by exception type and
@@ -149,7 +150,8 @@ public class CommunicationPostSendJobHandler : IJobHandler
     /// <summary>The <see cref="JobOutcome"/> error text of a job refused the communication's processing lock.</summary>
     internal const string LockRefusedError = "ProcessingLockRefused";
 
-    /// <summary>How long a job holds the communication's processing lock.</summary>
+    /// <summary>How long the communication's processing lock lasts from its take and from each renewal: a run renews it while it works
+    /// (<see cref="ProcessingLockHeartbeat"/>, #5037), so a second delivery of the same job does not run beside it.</summary>
     internal static readonly TimeSpan LockDuration = TimeSpan.FromMinutes(10);
 
     /// <summary>How long the completion and step markers are kept (beyond the broker's redelivery window).</summary>
@@ -173,6 +175,7 @@ public class CommunicationPostSendJobHandler : IJobHandler
     private readonly IncomingAssociationResolver _associations;
     private readonly CommunicationArrivedProducer? _arrived;
     private readonly Sprk.Bff.Api.Telemetry.CommunicationTelemetry? _telemetry;
+    private readonly TimeProvider _time;
 
     /// <summary>The <c>route</c> tag of the job's stage timings (bff-performance-r1 task 004, FR-08).</summary>
     internal const string StageRoute = "communication-post-send";
@@ -188,7 +191,8 @@ public class CommunicationPostSendJobHandler : IJobHandler
         IncomingAssociationResolver associations,
         ILogger<CommunicationPostSendJobHandler> logger,
         CommunicationArrivedProducer? arrived = null,
-        Sprk.Bff.Api.Telemetry.CommunicationTelemetry? telemetry = null)
+        Sprk.Bff.Api.Telemetry.CommunicationTelemetry? telemetry = null,
+        TimeProvider? time = null)
     {
         _communication = communication ?? throw new ArgumentNullException(nameof(communication));
         _entities = entities ?? throw new ArgumentNullException(nameof(entities));
@@ -200,6 +204,7 @@ public class CommunicationPostSendJobHandler : IJobHandler
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _arrived = arrived;
         _telemetry = telemetry;
+        _time = time ?? TimeProvider.System;
     }
 
     public string JobType => JobTypeName;
@@ -264,7 +269,30 @@ public class CommunicationPostSendJobHandler : IJobHandler
         }
 
         var owner = job.JobId.ToString("N", CultureInfo.InvariantCulture);
-        if (!await _idempotency.TryAcquireProcessingLockAsync(key, owner, LockDuration, ct).ConfigureAwait(false))
+        bool refused;
+        try
+        {
+            refused = !await _idempotency.TryAcquireProcessingLockAsync(key, owner, LockDuration, ct).ConfigureAwait(false);
+        }
+        catch (ProcessingLockUnavailableException ex) when (!job.IsFinalDelivery)
+        {
+            _logger.LogWarning(CommunicationPostSendEvents.PostSendRetry, ex,
+                "[COMM-POSTSEND] job {JobId} not run: the processing lock for communication {CommunicationId} could not be asked for; it will " +
+                "be redelivered (attempt {Attempt}, delivery {Delivery}).", job.JobId, id, job.Attempt, job.DeliveryCount);
+            return JobOutcome.Failure(job.JobId, JobType, ProcessingLockUnavailableException.JobError, job.Attempt, stopwatch.Elapsed);
+        }
+        catch (ProcessingLockUnavailableException ex)
+        {
+            // #4300: nothing runs after the final delivery, so the work runs without the lock rather than not at all. Every step has its own
+            // guard (class remarks); the worst case is a repeated notification. The release below also takes back this job's own value, should
+            // the take have landed after its time-out.
+            _logger.LogWarning(CommunicationPostSendEvents.PostSendRetry, ex,
+                "[COMM-POSTSEND] job {JobId}: the processing lock for communication {CommunicationId} could not be asked for on the final " +
+                "delivery; the work runs without it (attempt {Attempt}, delivery {Delivery}).", job.JobId, id, job.Attempt, job.DeliveryCount);
+            refused = false;
+        }
+
+        if (refused)
         {
             _logger.LogWarning(CommunicationPostSendEvents.PostSendRetry,
                 "[COMM-POSTSEND] job {JobId} not run: the processing lock for communication {CommunicationId} is held; it will be redelivered " +
@@ -272,6 +300,8 @@ public class CommunicationPostSendJobHandler : IJobHandler
             return JobOutcome.Failure(job.JobId, JobType, LockRefusedError, job.Attempt, stopwatch.Elapsed);
         }
 
+        // #5037: not with ct. A step that may have written goes on after the host is told to stop (#4652), and needs the lock until it ends.
+        var heartbeat = ProcessingLockHeartbeat.StartForJob(_idempotency, key, owner, LockDuration, _time, _logger, CancellationToken.None);
         var state = new RunState();
         try
         {
@@ -299,7 +329,10 @@ public class CommunicationPostSendJobHandler : IJobHandler
         }
         finally
         {
-            // Not with ct: a cancelled token never reaches the cache (task 068, #1086).
+            // Before the release, and after the catch above, whose archive bell still needs the lock.
+            await heartbeat.DisposeAsync().ConfigureAwait(false);
+
+            // Not with ct: the release must also be tried on a graceful stop (task 068, #1086).
             await _idempotency.ReleaseProcessingLockAsync(key, owner, CancellationToken.None).ConfigureAwait(false);
         }
     }

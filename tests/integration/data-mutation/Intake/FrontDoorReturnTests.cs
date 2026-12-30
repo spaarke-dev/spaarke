@@ -487,6 +487,26 @@ public class FrontDoorReturnTests
     }
 
     [Fact]
+    public async Task CopilotReturnAsync_ApprovedRun_ReturnsAsTheConsoleDoes_OnItsOwnChannel_WithOneBellAndNoEmail()
+    {
+        var entities = Entities();
+        var door = new CopilotTestDoor(this, new CoreAncestorResolver(entities, SecureChildShareWorld.ColumnProbe(), _logs.CreateLogger<CoreAncestorResolver>()), entities);
+
+        var outcome = await door.ReturnAsync(Context(), default);
+        var again = await door.ReturnAsync(Context(), default);
+
+        door.Channel.Should().Be(IntakeChannels.Copilot);
+        outcome.Should().Be(IntakeDoorReturnOutcome.Returned);
+        again.Should().Be(IntakeDoorReturnOutcome.Returned);
+        StoredLevel(External).Should().Be(Standard);
+        StoredLevel(Clean).Should().Be(Standard);
+        StoredLevel(Redline).Should().Be(Restricted);
+        _bells.Should().ContainSingle("one bell per run").Which.GetAttributeValue<EntityReference>("ownerid").Id.Should().Be(Submitter);
+        _posts.Should().BeEmpty();
+        _events.Should().Equal("transaction", $"marker:{ConsoleReturn.BellMarker}={ConsoleReturn.BellKey(RunId)}", "bell");
+    }
+
+    [Fact]
     public async Task ConsoleReturnAsync_TheBell_CarriesNoDocumentOrRequestText()
     {
         // ADR-015: a fixed title and sentence plus the request number; no document names, clause text or request title.
@@ -1165,6 +1185,16 @@ public class FrontDoorReturnTests
     {
         public Dictionary<Guid, string?> Versions => test._files.Versions;
 
+        internal override Task<bool> IsCreatedByTheBffIdentityAsync(Entity row, CancellationToken ct) =>
+            Task.FromResult(row.Id is var id && (id == External || id == Clean || id == Redline));
+    }
+
+    /// <summary>Task 044: the Copilot door, with the same seams as <see cref="ConsoleTestDoor"/>.</summary>
+    private sealed class CopilotTestDoor(FrontDoorReturnTests test, CoreAncestorResolver release, IGenericEntityService entities)
+        : CopilotReturn(StoreOver(entities), test._files.Object, release, null!, entities,
+            new Sprk.Bff.Api.Services.NotificationService(entities, test._logs.CreateLogger<Sprk.Bff.Api.Services.NotificationService>()),
+            test._logs.CreateLogger<ConsoleReturn>())
+    {
         internal override Task<bool> IsCreatedByTheBffIdentityAsync(Entity row, CancellationToken ct) =>
             Task.FromResult(row.Id is var id && (id == External || id == Clean || id == Redline));
     }

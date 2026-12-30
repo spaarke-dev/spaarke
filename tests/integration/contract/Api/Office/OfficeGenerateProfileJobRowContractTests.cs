@@ -15,6 +15,7 @@ using Sprk.Bff.Api.Services.Ai.Jobs;
 using Sprk.Bff.Api.Services.Jobs;
 using Sprk.Bff.Api.Services.Office;
 using Sprk.Bff.Api.Telemetry;
+using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
 using OfficeJobStatus = Sprk.Bff.Api.Models.Office.JobStatus;
 
@@ -258,7 +259,7 @@ public class AppOnlyDocumentAnalysisJobHandlerJobRowTests
             _rows.Object, Mock.Of<IJobStatusService>(), TimeProvider.System, NullLogger<OfficeJobStatusService>.Instance);
     }
 
-    private AppOnlyDocumentAnalysisJobHandler Handler()
+    private AppOnlyDocumentAnalysisJobHandler Handler(IIdempotencyService? locks = null)
     {
         var idempotency = new Mock<IIdempotencyService>();
         idempotency
@@ -266,7 +267,7 @@ public class AppOnlyDocumentAnalysisJobHandlerJobRowTests
             .ReturnsAsync(true);
         return new AppOnlyDocumentAnalysisJobHandler(
             _analysis.Object,
-            idempotency.Object,
+            locks ?? idempotency.Object,
             new Mock<DocumentTelemetry>().Object,
             NullLogger<AppOnlyDocumentAnalysisJobHandler>.Instance,
             _officeJobs);
@@ -362,6 +363,85 @@ public class AppOnlyDocumentAnalysisJobHandlerJobRowTests
         var lastDelivery = await RequestAsync(attempt: 3);
         await Handler().ProcessAsync(lastDelivery, CancellationToken.None);
         (await RowOfAsync(lastDelivery)).Status.Should().Be(OfficeJobStatus.Failed, "no retry is left");
+    }
+
+    // ── The processing lock (#4300) ──────────────────────────────────────────────────────────────────────────────────
+
+    private void ProfileSucceeds() => _analysis
+        .Setup(a => a.AnalyzeDocumentAsync(DocumentId, It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+        .ReturnsAsync(AppOnlyDocumentAnalysisResult.Success(DocumentId, profileUpdate: null));
+
+    private void VerifyProfiled(int times) => _analysis.Verify(
+        a => a.AnalyzeDocumentAsync(It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()), Times.Exactly(times));
+
+    [Theory]
+    [InlineData("held")]
+    [InlineData("no answer")]
+    public async Task ARefusedOrUnavailableLock_IsRetried_AndOnTheLastDeliveryTheRowGoesFailed(string why)
+    {
+        ProfileSucceeds();
+        var redis = new LockRedis();
+        var locks = redis.NewInstance();
+        async Task<(JobOutcome Outcome, OfficeJobStatus Row)> DeliverAsync(int attempt)
+        {
+            var job = await RequestAsync(attempt: attempt);
+            if (why == "held") (await locks.TryAcquireProcessingLockAsync(job.IdempotencyKey, "another job")).Should().BeTrue();
+            redis.Down = why == "no answer";
+            var outcome = await Handler(locks).ProcessAsync(job, CancellationToken.None);
+            redis.Down = false;
+            return (outcome, (await RowOfAsync(job)).Status);
+        }
+
+        var first = await DeliverAsync(attempt: 1);
+        var last = await DeliverAsync(attempt: 3);
+
+        first.Outcome.Status.Should().Be(Sprk.Bff.Api.Services.Jobs.JobStatus.Failed, "a retry, never done or poisoned");
+        first.Row.Should().Be(OfficeJobStatus.Queued, "a retry is coming, so the request is not over");
+        last.Outcome.Status.Should().Be(Sprk.Bff.Api.Services.Jobs.JobStatus.Failed, "the processor dead-letters the final delivery");
+        last.Row.Should().Be(OfficeJobStatus.Failed, "no retry is left");
+        VerifyProfiled(0);
+    }
+
+    [Fact]
+    public async Task ASecondJobWithTheSameKey_RefusedWhileTheFirstRuns_IsRetried_ThenEndsDone_AndItsOwnRowGoesCompleted()
+    {
+        // #4944: the Office save queues again on a retry, so two jobs with one key are a normal case.
+        var locks = new LockRedis().NewInstance();
+        var firstJob = await RequestAsync();
+        var secondJob = await RequestAsync();
+        secondJob.IdempotencyKey = firstJob.IdempotencyKey;
+        JobOutcome? whileRunning = null;
+        _analysis
+            .Setup(a => a.AnalyzeDocumentAsync(DocumentId, It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .Returns(async () =>
+            {
+                whileRunning ??= await Handler(locks).ProcessAsync(secondJob, CancellationToken.None);
+                return AppOnlyDocumentAnalysisResult.Success(DocumentId, profileUpdate: null);
+            });
+
+        (await Handler(locks).ProcessAsync(firstJob, CancellationToken.None)).Status.Should().Be(Sprk.Bff.Api.Services.Jobs.JobStatus.Completed);
+        whileRunning!.Status.Should().Be(Sprk.Bff.Api.Services.Jobs.JobStatus.Failed);
+        (await RowOfAsync(secondJob)).Status.Should().Be(OfficeJobStatus.Queued);
+
+        (await Handler(locks).ProcessAsync(secondJob, CancellationToken.None)).Status.Should().Be(Sprk.Bff.Api.Services.Jobs.JobStatus.Completed);
+
+        (await RowOfAsync(secondJob)).Status.Should().Be(OfficeJobStatus.Completed, "the retry met the processed marker");
+        VerifyProfiled(1);
+    }
+
+    [Fact]
+    public async Task ATakeThatLandedWithoutAnAnswer_DoesNotCostTheRedeliveryItsProfile()
+    {
+        ProfileSucceeds();
+        var redis = new LockRedis { LoseAnswerOf = LockRedis.Take };
+        var locks = redis.NewInstance();
+        var job = await RequestAsync();
+
+        (await Handler(locks).ProcessAsync(job, CancellationToken.None)).Status.Should().Be(Sprk.Bff.Api.Services.Jobs.JobStatus.Failed);
+        (await Handler(locks).ProcessAsync(job, CancellationToken.None)).Status.Should().Be(Sprk.Bff.Api.Services.Jobs.JobStatus.Completed);
+
+        VerifyProfiled(1);
+        (await RowOfAsync(job)).Status.Should().Be(OfficeJobStatus.Completed);
     }
 
     [Fact]

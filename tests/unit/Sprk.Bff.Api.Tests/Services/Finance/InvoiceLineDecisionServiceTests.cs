@@ -63,14 +63,22 @@ public sealed partial class InvoiceLineDecisionServiceTests
 
         public bool AlwaysGrant { get; set; }
 
+        /// <summary>True: the locks' store gives no answer (#4300).</summary>
+        public bool Unavailable { get; set; }
+
         public int Acquired;
 
         public Task<bool> IsEventProcessedAsync(string eventId, CancellationToken cancellationToken = default) => Task.FromResult(false);
 
         public Task MarkEventAsProcessedAsync(string eventId, TimeSpan? expiration = null, CancellationToken cancellationToken = default) => Task.CompletedTask;
 
-        public Task<bool> TryAcquireProcessingLockAsync(string eventId, TimeSpan? lockDuration = null, CancellationToken cancellationToken = default)
+        public Task<bool> TryAcquireProcessingLockAsync(string eventId, string ownerId, TimeSpan? lockDuration = null, CancellationToken cancellationToken = default)
         {
+            if (Unavailable)
+            {
+                return Task.FromException<bool>(new ProcessingLockUnavailableException("Redis is not connected"));
+            }
+
             var granted = AlwaysGrant || _held.TryAdd(eventId, eventId);
             if (granted)
             {
@@ -80,7 +88,7 @@ public sealed partial class InvoiceLineDecisionServiceTests
             return Task.FromResult(granted);
         }
 
-        public Task ReleaseProcessingLockAsync(string eventId, CancellationToken cancellationToken = default)
+        public Task ReleaseProcessingLockAsync(string eventId, string ownerId, CancellationToken cancellationToken = default)
         {
             _held.TryRemove(eventId, out _);
             return Task.CompletedTask;
@@ -128,9 +136,10 @@ public sealed partial class InvoiceLineDecisionServiceTests
         { CallBase = false };
         /// <summary>The caller's rights, by default the REAL roles' (F1-2): Core User and Basic User hold only Read on <c>sprk_billingevent</c>
         /// (D-90), Write on the invoice and AppendTo on the core.</summary>
-        public Func<string, Guid, AccessRights> Rights = RealReviewerRights;
+        /// <summary>Null = Dataverse did not answer (#5004).</summary>
+        public Func<string, Guid, AccessRights?> Rights = RealReviewerRights;
 
-        public static AccessRights RealReviewerRights(string set, Guid id) =>
+        public static AccessRights? RealReviewerRights(string set, Guid id) =>
             set == "sprk_billingevents" ? AccessRights.Read : AccessRights.Read | AccessRights.Write | AccessRights.Append | AccessRights.AppendTo;
         public Func<Guid, Exception?> CloseFault = _ => null;
 
@@ -262,16 +271,21 @@ public sealed partial class InvoiceLineDecisionServiceTests
 
             Entities.Setup(e => e.GetEntitySetNameAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync((string table, CancellationToken _) => table + "s");
-            Probe.Setup(p => p.GetCallerRightsAsync(It.IsAny<string?>(), It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
-                .ReturnsAsync((string? token, string set, Guid id, CancellationToken _) =>
+            AccessRights? Ask(string? token, string set, Guid id)
+            {
+                lock (RightsAsked)
                 {
-                    lock (RightsAsked)
-                    {
-                        RightsAsked.Add((token, set, id));
-                    }
+                    RightsAsked.Add((token, set, id));
+                }
 
-                    return token == CallerToken ? Rights(set, id) : AccessRights.None;
-                });
+                return token == CallerToken ? Rights(set, id) : AccessRights.None;
+            }
+
+            Probe.Setup(p => p.GetCallerRightsAsync(It.IsAny<string?>(), It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync((string? token, string set, Guid id, CancellationToken _) => Ask(token, set, id) ?? AccessRights.None);
+            // As the real probe: a call without a token is "not answered" here, so the service must refuse it itself.
+            Probe.Setup(p => p.GetCallerRightsForAuthorizationGateOrUnknownAsync(It.IsAny<string?>(), It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync((string? token, string set, Guid id, CancellationToken _) => string.IsNullOrWhiteSpace(token) ? null : Ask(token, set, id));
         }
 
         /// <summary>Task 152: the queue the service's re-index is submitted to.</summary>
@@ -1033,6 +1047,21 @@ public sealed partial class InvoiceLineDecisionServiceTests
         w.TotalsWrites.Should().BeEmpty();
     }
 
+    [Fact(DisplayName = "#4300: a lock whose store gives no answer is 503 unavailable, and nothing is read or written")]
+    public async Task ALockThatCannotBeAskedFor_IsUnavailable()
+    {
+        var w = new World(billedTotal: 100m);
+        var line = w.AddLine(100m, InvoiceLineStatus.Flagged);
+        w.Locks.Unavailable = true;
+
+        var result = await w.Service().DecideAsync(Command(w, LineDecisionAction.Disallow, [new(line.Id)], Reason), CancellationToken.None);
+
+        result.Status.Should().Be(LineDecisionStatus.Unavailable);
+        result.Code.Should().Be("ebilling.decision.unavailable");
+        w.LineWrites.Should().BeEmpty();
+        w.H.Created.Should().BeEmpty();
+    }
+
     [Fact(DisplayName = "100: when the lock is held by another decision the request is refused (409) before anything is read")]
     public async Task BusyInvoice_IsRefused_BeforeAnyRead()
     {
@@ -1325,6 +1354,90 @@ public sealed partial class InvoiceLineDecisionServiceTests
         var result = await w.Service().DecideAsync(Command(w, LineDecisionAction.Accept, [new(line.Id)]) with { CallerBearerToken = null }, CancellationToken.None);
 
         result.Status.Should().Be(LineDecisionStatus.Forbidden);
+        NothingWritten(w);
+    }
+
+    /// <summary>#5004: Dataverse did not answer the rights question: the probe answers "unknown" (a throttle, a 5xx), or it throws.</summary>
+    private static void RightsUnanswered(World w, bool throws) =>
+        w.Rights = (_, _) => throws ? throw new HttpRequestException("dataverse down") : null;
+
+    [Theory(DisplayName = "#5004: a rights question Dataverse did not answer is 503 check_unavailable, never a missing right; nothing is written and no step or line is named (the page keeps its form open)")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task UnansweredRights_AreCheckUnavailable_NotAMissingRight(bool throws)
+    {
+        var w = new World(billedTotal: 100m);
+        var line = w.AddLine(100m, InvoiceLineStatus.Flagged);
+        w.AddSignal(line.Id);
+        RightsUnanswered(w, throws);
+
+        var result = await w.Service().DecideAsync(Command(w, LineDecisionAction.Accept, [new(line.Id)]), CancellationToken.None);
+
+        result.Status.Should().Be(LineDecisionStatus.Unavailable);
+        result.Code.Should().Be("ebilling.decision.check_unavailable");
+        result.Detail.Should().Be("Your permission to do this could not be checked right now. Nothing was changed. Try again.");
+        (result.FailedStep, result.CommittedLineIds).Should().Be((null, null));
+        NothingWritten(w);
+    }
+
+    [Theory(DisplayName = "#5004: a repeat whose earlier attempt saved the line gets the same code, but never 'nothing was changed'; the next repeat finishes it")]
+    [InlineData("signals")]
+    [InlineData("record")]
+    public async Task UnansweredRights_OnARepeat_DoNotSayNothingWasChanged(string stoppedAt)
+    {
+        var w = new World(billedTotal: 100m);
+        var line = w.AddLine(100m, InvoiceLineStatus.Flagged);
+        var signal = w.AddSignal(line.Id);
+        var down = true;
+        if (stoppedAt == "signals")
+        {
+            w.CloseFault = _ => down ? new TimeoutException("dataverse") : null;
+        }
+        else
+        {
+            // The line is written, its Decision Record is not.
+            w.Identity.Setup(i => i.ResolveAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+                .Returns((Guid user, CancellationToken _) => down
+                    ? Task.FromException<PersonIdentity>(new InvalidOperationException("identity down"))
+                    : Task.FromResult(new PersonIdentity(user, ContactId: Guid.NewGuid())));
+        }
+
+        var command = Command(w, LineDecisionAction.Reduce, [new(line.Id, 60m)], Reason);
+        (await w.Service().DecideAsync(command, CancellationToken.None)).FailedStep.Should().Be(stoppedAt);
+        down = false;
+        var healthy = w.Rights;
+        RightsUnanswered(w, throws: false);
+
+        var repeat = await w.Service().DecideAsync(command, CancellationToken.None);
+
+        (repeat.Status, repeat.Code, repeat.FailedStep, repeat.CommittedLineIds).Should()
+            .Be((LineDecisionStatus.Unavailable, LineDecisionCodes.CheckUnavailable, null, null));
+        repeat.Detail.Should().NotContainEquivalentOf("nothing was changed").And.Contain("earlier attempt");
+        w.ClosedBy.Should().NotContainKey(signal);
+
+        w.Rights = healthy;
+        (await w.Service().DecideAsync(command, CancellationToken.None)).Status.Should().Be(LineDecisionStatus.Applied);
+        w.ClosedBy.Should().ContainKey(signal);
+    }
+
+    [Theory(DisplayName = "#5004: the caller's own cancellation during the rights question is thrown, never answered as a refusal")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task CancelledRightsQuestion_IsThrown(bool throws)
+    {
+        var w = new World(billedTotal: 100m);
+        var line = w.AddLine(100m, InvoiceLineStatus.Flagged);
+        w.AddSignal(line.Id);
+        using var cancelled = new CancellationTokenSource();
+        w.Rights = (_, _) =>
+        {
+            cancelled.Cancel();
+            return throws ? throw new OperationCanceledException(cancelled.Token) : null; // null: the real token exchange swallows a cancellation
+        };
+
+        var act = () => w.Service().DecideAsync(Command(w, LineDecisionAction.Accept, [new(line.Id)]), cancelled.Token);
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
         NothingWritten(w);
     }
 

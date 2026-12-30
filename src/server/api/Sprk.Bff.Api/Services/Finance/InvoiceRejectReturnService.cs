@@ -145,6 +145,10 @@ public static class InvoiceRejectReturnCodes
     /// <summary>503: nothing was changed; try again.</summary>
     public const string Unavailable = "ebilling.invoice.decision_unavailable";
 
+    /// <summary>503 (#5004): the caller's rights to close the invoice's Signals could not be asked; this attempt wrote nothing. The Invoice Review
+    /// page reads it as an ordinary refusal: its form stays open, and it is never "saved in part".</summary>
+    public const string CheckUnavailable = "ebilling.invoice.decision_check_unavailable";
+
     /// <summary>503: the status moved and a later step did not finish; the same caller repeats the call.</summary>
     public const string Incomplete = "ebilling.invoice.decision_incomplete";
 }
@@ -549,7 +553,9 @@ public sealed class InvoiceRejectReturnService
             return signalFailure;
         }
 
-        if (await AuthorizeCloseAsync(verb, invoiceId, core, signals.Subjects, callerBearerToken, ct).ConfigureAwait(false) is { } denied)
+        // #5004: this attempt has written nothing, but a claim on the portion (the caller's own, checked above) is an earlier attempt's write.
+        var earlierMayHaveSaved = portion.GetAttributeValue<EntityReference>(InvoiceApprovalService.PortionDecidedBy) is { } claim && claim.Id != Guid.Empty;
+        if (await AuthorizeCloseAsync(verb, invoiceId, core, signals.Subjects, callerBearerToken, earlierMayHaveSaved, ct).ConfigureAwait(false) is { } denied)
         {
             return denied;
         }
@@ -727,9 +733,12 @@ public sealed class InvoiceRejectReturnService
             return signalFailure;
         }
 
-        if (await AuthorizeCloseAsync(verb, invoiceId, core, signals.Subjects, callerBearerToken, ct).ConfigureAwait(false) is { } denied)
+        if (await AuthorizeCloseAsync(verb, invoiceId, core, signals.Subjects, callerBearerToken, earlierMayHaveSaved: true, ct).ConfigureAwait(false) is { } denied)
         {
-            return denied;
+            // #5004: the invoice's status already moved, so an unanswered check is an unfinished decision (the claimant repeats it), not "nothing was changed".
+            return denied.Code == InvoiceRejectReturnCodes.CheckUnavailable
+                ? Incomplete(verb, invoiceId, decisionId, "signal-rights", "not answered")
+                : denied;
         }
 
         var decision = BuildDecision(verb, decisionId, invoice, portion.Id, caller, reason, note, decidedOn, signals.Set);
@@ -958,9 +967,12 @@ public sealed class InvoiceRejectReturnService
         return await ReadSignalsAsync(verb, invoiceId, decidedOnUtc, ct).ConfigureAwait(false);
     }
 
-    /// <summary>FR-51 when the decision closes at least one Signal: AppendTo on the core record and Write on the invoice (a line subject on its parent invoice), asked as the caller.</summary>
+    /// <summary>FR-51 when the decision closes at least one Signal: AppendTo on the core record and Write on the invoice (a line subject on its parent invoice), asked as the caller.
+    /// A check that got no answer is <see cref="InvoiceRejectReturnCodes.CheckUnavailable"/>, never a missing right (#5004).</summary>
+    /// <param name="earlierMayHaveSaved">An earlier attempt may have saved a part, so the text does not say that nothing was changed.</param>
     private async Task<InvoiceDecisionResult?> AuthorizeCloseAsync(
-        Verb verb, Guid invoiceId, (string Entity, Guid Id) core, IReadOnlyList<(string Entity, Guid Id)> subjects, string? callerBearerToken, CancellationToken ct)
+        Verb verb, Guid invoiceId, (string Entity, Guid Id) core, IReadOnlyList<(string Entity, Guid Id)> subjects, string? callerBearerToken, bool earlierMayHaveSaved,
+        CancellationToken ct)
     {
         if (subjects.Count == 0)
         {
@@ -975,7 +987,8 @@ public sealed class InvoiceRejectReturnService
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            return Unavailable(verb, invoiceId, "signal-rights", ex);
+            _logger.LogWarning("{Verb} of invoice {InvoiceId}: the caller's rights to close its Signals could not be asked ({ExceptionType}).", Label(verb), invoiceId, ex.GetType().Name);
+            refusal = DecisionCallerRefusal.Unavailable;
         }
 
         switch (refusal)
@@ -983,8 +996,9 @@ public sealed class InvoiceRejectReturnService
             case DecisionCallerRefusal.None:
                 return null;
             case DecisionCallerRefusal.Unavailable:
-                return new InvoiceDecisionResult(InvoiceDecisionOutcome.Unavailable, InvoiceRejectReturnCodes.Unavailable,
-                    "The decision could not be checked; nothing was changed. Try again.", FailedStep: "signal-rights");
+                // No FailedStep: the page reads a 503 that names a step as "saved in part".
+                return new InvoiceDecisionResult(InvoiceDecisionOutcome.Unavailable, InvoiceRejectReturnCodes.CheckUnavailable,
+                    earlierMayHaveSaved ? HumanDecisionSignalClose.CheckUnavailableEarlierAttemptText : HumanDecisionSignalClose.CheckUnavailableText);
             default:
                 _logger.LogWarning("{Verb} of invoice {InvoiceId}: the caller may not close its Signals ({Refusal}); nothing changed.", Label(verb), invoiceId, refusal);
                 return new InvoiceDecisionResult(InvoiceDecisionOutcome.Forbidden, InvoiceRejectReturnCodes.NotAuthorized,
@@ -1128,10 +1142,11 @@ public sealed class InvoiceRejectReturnService
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            // Fail closed: without the lock the one-at-a-time guarantee is gone.
+            // Fail closed: without the lock the one-at-a-time guarantee is gone. No FailedStep (#4300): the page reads a 503 that names a step
+            // as "saved in part", and here nothing was written.
             _logger.LogWarning("Invoice {InvoiceId}: the decision lock could not be taken ({ExceptionType}); nothing was changed.", invoiceId, ex.GetType().Name);
             return new InvoiceDecisionResult(InvoiceDecisionOutcome.Unavailable, InvoiceRejectReturnCodes.Unavailable,
-                "The decision could not be completed; nothing was changed. Try again.", FailedStep: "lock");
+                "The decision could not be completed; nothing was changed. Try again.");
         }
 
         return acquired

@@ -451,6 +451,9 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
         // same write.
         StageDocumentEmailClassification(document, request);
 
+        // #4857: an email attachment's file and parent-email details, in this same write.
+        StageDocumentAttachmentDetails(document, request);
+
         document["statuscode"] = new OptionSetValue(1); // Draft
         document["statecode"] = new OptionSetValue(0);  // Active
 
@@ -672,6 +675,39 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
 
         if (request.SourceType is { } sourceType)
             document[DocumentSourceTypeColumn] = new OptionSetValue(sourceType);
+    }
+
+    /// <summary>
+    /// Stages <see cref="CreateDocumentRequest.AttachmentDetails"/> onto the document <see cref="CreateDocumentAsync"/> creates, so an
+    /// email attachment's document is complete from its ONE create write (#4857). None writes nothing. Pure (no I/O).
+    /// </summary>
+    internal static void StageDocumentAttachmentDetails(Entity document, CreateDocumentRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        ArgumentNullException.ThrowIfNull(request);
+
+        if (request.AttachmentDetails is not { } details)
+            return;
+
+        document["sprk_hasfile"] = true;
+        document["sprk_filename"] = details.FileName;
+        document["sprk_filesize"] = (int)details.FileSize; // Whole Number (int)
+        document["sprk_documenttype"] = new OptionSetValue(details.DocumentType);
+        document["sprk_relationshiptype"] = new OptionSetValue(details.RelationshipType);
+
+        // The sender decides these, or their length is not ours: one its column cannot hold is left out, never a reason to lose the attachment.
+        StageIfItFits("sprk_mimetype", details.MimeType, 100);
+        StageIfItFits("sprk_filetype", details.FileType, 10);
+        StageIfItFits("sprk_parentfilename", details.ParentFileName, 500);
+        StageIfItFits("sprk_parentgraphitemid", details.ParentGraphItemId, 200);
+        StageIfItFits("sprk_emailconversationindex", details.ConversationIndex, 1000);
+        StageIfItFits("sprk_emailparentid", details.ParentMessageId, 1000);
+
+        void StageIfItFits(string column, string? value, int columnLength)
+        {
+            if (value is not null && value.Length <= columnLength)
+                document[column] = value;
+        }
     }
 
     // Task 155g (spaarkeai-word-add-in-r1): an email document's classification columns. The SDK writes by LOGICAL name.

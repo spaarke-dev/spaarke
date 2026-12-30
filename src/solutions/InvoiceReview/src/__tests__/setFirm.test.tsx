@@ -293,6 +293,24 @@ describe('InvoiceReviewPage: Set firm field (095d-3) - saving', () => {
     await waitFor(() => expect(screen.getByTestId('set-firm-fault')).toHaveTextContent('The change could not be made. Try again in a moment.'));
   });
 
+  it('#5004: a rights check that got no answer shows the server text beside the field, keeps the choice, and the same firm can be sent again', async () => {
+    const api = mockApi(noFirm());
+    api.listFirms.mockResolvedValue(ok([FIRM_A]));
+    const detail = 'Your permission to do this could not be checked right now. Nothing was changed. Try again.';
+    api.setFirm.mockResolvedValueOnce(failed(problem(503, 'ebilling.assign_firm.check_unavailable', { detail })));
+    renderPage(api);
+
+    await chooseFirm(FIRM_A.name);
+    fireEvent.click(setFirmButton());
+
+    expect(await screen.findByTestId('set-firm-fault')).toHaveTextContent(detail);
+    expect(screen.queryByTestId('notice-repeat')).not.toBeInTheDocument();
+    expect(billingFirm()).toHaveTextContent(FIRM_A.name);
+    expect(setFirmButton()).toBeEnabled();
+    fireEvent.click(setFirmButton());
+    await waitFor(() => expect(api.setFirm).toHaveBeenCalledTimes(2));
+  });
+
   it('choosing another firm drops the last refusal', async () => {
     const api = mockApi(noFirm());
     api.listFirms.mockResolvedValue(ok([FIRM_A, FIRM_B]));

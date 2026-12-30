@@ -1,6 +1,6 @@
 # Task 105 - Override (server)
 
-> **Changed by #4351 (2026-12-30).** A privilege, marker or identity question Dataverse did not answer is no longer a 403: it is **503 `ebilling.blocked.check_unavailable`** ("could not be checked, nothing was changed, try again"), before anything is read or written. The 403 codes remain for a real "no" and for a missing token. The write paths ask `EbillingOverridePrivilege.AnswerAsync`. This supersedes the 403-on-a-fault acceptance criterion of the task file and the rows below.
+> **Changed by #4351 (2026-12-30).** A privilege, marker or identity question Dataverse did not answer is no longer a 403: it is **503 `ebilling.blocked.check_unavailable`** ("could not be checked, this attempt changed nothing, try again"; #5004: the text does not claim that no earlier attempt saved a part), before this attempt writes anything. The 403 codes remain for a real "no" and for a missing token. The write paths ask `EbillingOverridePrivilege.AnswerAsync`. This supersedes the 403-on-a-fault acceptance criterion of the task file and the rows below.
 
 Security-sensitive, rigor FULL. Delivers FR-19 and FR-37: a user holding the "eBilling Override" privilege accepts a blocked internal
 submission with a mandatory reason, as one person; any user with rights on the submission can return it to the firm with no privilege.

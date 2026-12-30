@@ -405,6 +405,11 @@ public record EmailArtifactPayload
     /// the selection is <see cref="SelectedAttachmentFileNames"/>, as before. Omitted from the JSON when null.</remarks>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public List<SelectedAttachmentPayload>? SelectedAttachments { get; init; }
+
+    /// <summary>#4857: the names of ticked attachments the save could not tell apart or had no content for. None is in
+    /// <see cref="SelectedAttachments"/>, and the worker reports them as not saved.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<string>? SelectedWithoutContent { get; init; }
 }
 
 /// <summary>

@@ -115,6 +115,9 @@ public sealed partial class InvoiceAssignFirmServiceTests
         public Exception? FirmNameReadFault;
         public InvoiceFirmLink Link = InvoiceFirmLink.Linked;
         public DecisionCallerRefusal CloseRights = DecisionCallerRefusal.None;
+
+        /// <summary>#5004: thrown by the rights check instead of an answer (null: answered).</summary>
+        public Exception? CloseRightsFault;
         public CoreAncestorResult Filing = new(CoreAncestorStatus.Derived, [new CoreAncestorStamp("sprk_matter", "sprk_matter", Matter)], null);
         /// <summary>Null (the default): the REAL <see cref="BillingDecisionRecorder.Preflight"/> over the real writer (095d-1b review F1: a no-op
         /// stub let a decision the writer refuses pass). A test that needs a refusal sets its own.</summary>
@@ -180,7 +183,7 @@ public sealed partial class InvoiceAssignFirmServiceTests
             (d, _) => { Calls.Add("record"); Recorded.Add(d); return Task.FromResult((OnRecord ?? WriteOnce)(d)); },
             (_, _) => { Calls.Add("active"); return Task.FromResult(ActiveFirm); },
             (_, _, _) => { Calls.Add("link"); return Task.FromResult(Link); },
-            (_, _, _, _) => { Calls.Add("rights"); return Task.FromResult(CloseRights); },
+            (_, _, _, _) => { Calls.Add("rights"); return CloseRightsFault is { } fault ? Task.FromException<DecisionCallerRefusal>(fault) : Task.FromResult(CloseRights); },
             (_, _) => { Calls.Add("filing"); return Task.FromResult(Filing); },
             Log,
             new FixedTime(Now),
@@ -309,14 +312,11 @@ public sealed partial class InvoiceAssignFirmServiceTests
 
         public Task<bool> IsEventProcessedAsync(string eventId, CancellationToken cancellationToken = default) => Task.FromResult(false);
         public Task MarkEventAsProcessedAsync(string eventId, TimeSpan? expiration = null, CancellationToken cancellationToken = default) => Task.CompletedTask;
-        public Task<bool> TryAcquireProcessingLockAsync(string eventId, TimeSpan? lockDuration = null, CancellationToken cancellationToken = default) =>
-            TryAcquireProcessingLockAsync(eventId, "none", lockDuration, cancellationToken);
-
         public Task<bool> TryAcquireProcessingLockAsync(string eventId, string ownerId, TimeSpan? lockDuration = null, CancellationToken cancellationToken = default)
         {
             if (Fault)
             {
-                throw new TimeoutException("redis");
+                throw new ProcessingLockUnavailableException("Redis is not connected");
             }
 
             if (Grant)
@@ -327,14 +327,11 @@ public sealed partial class InvoiceAssignFirmServiceTests
             return Task.FromResult(Grant);
         }
 
-        public Task ReleaseProcessingLockAsync(string eventId, CancellationToken cancellationToken = default)
+        public Task ReleaseProcessingLockAsync(string eventId, string ownerId, CancellationToken cancellationToken = default)
         {
             Released.Add(eventId);
             return Task.CompletedTask;
         }
-
-        public Task ReleaseProcessingLockAsync(string eventId, string ownerId, CancellationToken cancellationToken = default) =>
-            ReleaseProcessingLockAsync(eventId, cancellationToken);
     }
 
     internal sealed class CapturingLogger : ILogger<InvoiceAssignFirmService>
@@ -1102,12 +1099,36 @@ public sealed partial class InvoiceAssignFirmServiceTests
     [Theory(DisplayName = "095d-1b refusal: the Signal-close rights refused are 403 and unavailable 503 (must fire)")]
     [InlineData((int)DecisionCallerRefusal.CoreAppendToMissing, 403, AssignFirmCodes.NotAuthorized)]
     [InlineData((int)DecisionCallerRefusal.SubjectWriteMissing, 403, AssignFirmCodes.NotAuthorized)]
-    [InlineData((int)DecisionCallerRefusal.Unavailable, 503, AssignFirmCodes.Unavailable)]
+    [InlineData((int)DecisionCallerRefusal.Unavailable, 503, "ebilling.assign_firm.check_unavailable")]
     public async Task Refused_CloseRights(int refusal, int status, string code)
     {
         var w = new World { CloseRights = (DecisionCallerRefusal)refusal };
         var result = await w.Assign();
         (result.Status, result.Code).Should().Be((status, code));
+        w.ShouldHaveWrittenNothing();
+    }
+
+    [Theory(DisplayName = "#5004: rights that could not be asked are 503 check_unavailable with nothing written; a repeat never says 'nothing was changed' and is the same whatever firm is named")]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task UnansweredRights_AreCheckUnavailable(bool repeat, bool throws)
+    {
+        var w = repeat ? Applied(OtherFirm) : new World();
+        w.CloseRights = DecisionCallerRefusal.Unavailable;
+        w.CloseRightsFault = throws ? new HttpRequestException("dataverse down") : null;
+
+        var result = await w.Assign(Firm);
+
+        result.Should().Be(AssignFirmResult.Refuse(503, "ebilling.assign_firm.check_unavailable", repeat
+            ? "Your permission to do this could not be checked right now. This attempt changed nothing, and anything an earlier attempt saved is kept. Try again."
+            : "Your permission to do this could not be checked right now. Nothing was changed. Try again.", SubmissionId));
+        if (repeat)
+        {
+            (await w.Assign(OtherFirm)).Should().Be(result, "the stored decision is not shown to a caller whose rights are not known");
+        }
+
         w.ShouldHaveWrittenNothing();
     }
 

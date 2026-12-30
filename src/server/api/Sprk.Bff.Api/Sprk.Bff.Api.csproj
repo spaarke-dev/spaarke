@@ -357,6 +357,16 @@
                       Condition="Exists('../../../client/widgets/spaarke-record-create/dist/index.html')" />
   </ItemGroup>
 
+  <!-- spaarke-intake-pipeline-r1 task 044 (FR-21): the Spaarke submit card MCP App widget, ONE self-contained html file built by
+       src/client/widgets/spaarke-submit-request (npm run build), served by SubmitRequestWidgetResource as
+       ui://spaarke/submit-request.html. Same Condition=Exists contract as the widgets above. -->
+  <ItemGroup>
+    <EmbeddedResource Include="../../../client/widgets/spaarke-submit-request/dist/index.html"
+                      LogicalName="Sprk.Bff.Api.Widgets.submit-request.html"
+                      Link="Api/Mcp/LegalOperations/Intake/submit-request-widget.html"
+                      Condition="Exists('../../../client/widgets/spaarke-submit-request/dist/index.html')" />
+  </ItemGroup>
+
   <!-- unified-access-control-r2 task 145 (#1046): the Secure Record Owner role's codified table set — the ONE list at
        config/secure-record-owner-role.json — LINKED (not copied) so the NFR-05 census (scheduled job + manual gate)
        reads the same bytes as scripts/Set-SecureRecordOwnerRolePrivileges.ps1 and the setup guide. -->
