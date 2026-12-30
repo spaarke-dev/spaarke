@@ -1,6 +1,6 @@
 # Current Task State — Spaarke Ontology Platform R1
 
-> **Last Updated**: 2026-12-29 (dev on build 109) (by context-handoff). Current state only. The previous version, verbatim, with all review detail up to
+> **Last Updated**: 2026-12-30 (dev on build 109) (by context-handoff). Current state only. The previous version, verbatim, with all review detail up to
 > 2026-12-23: `notes/handoff-history/current-task-archive-2026-12-24.md`. Standing rules: [`CLAUDE.md`](CLAUDE.md) §3 and §6.
 > Decisions: `notes/decisions.md` (to D-243). Deferred work: `notes/defer-issues.md` (check the last DI number there before adding one).
 
@@ -43,6 +43,8 @@
   checks finish green; ebilling merges it.
 - **ACME update**: answered provisioning-r1 on 2026-12-27 (nothing of ours to wait for; do not run `Deploy-NotificationPlaybooks.ps1`).
   #1493 and #1507 (clean-up of the retired bell notifications) are still open, with no owner or date.
+- **Data onboarding task 034, slice 10a** (`onboarding.match.confirm`, new writer entry `WriteMatchConfirmationAsync`): checked for clashes
+  on their uncommitted diff, 2026-12-30: none. Asked for the PR number and head, to read the final diff of our two files before the merge.
 - **Data onboarding** (verify): their PRs 041, 045, 046 and 036a come to us before merge; conditions are in the archive (D-240 to D-242).
 - **Older ebilling and mcp-r1 sign-off conditions** (verify, before relying on one): in the archive under "Open items".
 
