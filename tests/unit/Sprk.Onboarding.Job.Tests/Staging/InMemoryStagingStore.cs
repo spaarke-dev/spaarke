@@ -180,6 +180,15 @@ public sealed class InMemoryStagingStore : IStagingStore
         return Task.FromResult(sha256);
     }
 
+    public Task<string> PutPairsFileAsync(Guid batchId, BinaryData content, CancellationToken ct = default)
+    {
+        StagingPaths.ValidateBatch(batchId);
+        ArgumentNullException.ThrowIfNull(content);
+        var sha256 = Convert.ToHexStringLower(SHA256.HashData(content.ToMemory().Span));
+        CreateOnly(StagingPaths.PairsFile(batchId, sha256), content, StagingErrorCodes.ReportExists);
+        return Task.FromResult(sha256);
+    }
+
     public async Task<StagedTextFile> PutTextFileAsync(Guid batchId, Func<Stream, CancellationToken, Task> write, CancellationToken ct = default)
     {
         StagingPaths.ValidateBatch(batchId);

@@ -1289,11 +1289,16 @@ public class SessionPersistenceService : ISessionPersistenceService
             // c.ownerOid))`: an IS_DEFINED escape hatch would re-list every pre-#863 session to every
             // user, which is the exact disclosure this line closes and would do so on the oldest —
             // therefore most numerous — documents. Sessions without an owner match nobody. Intended.
+            //
+            // Opening a document gives it a session, which is no chat until something is in it. Left out here, so that the
+            // limit counts chats only. A null is not stored (AiPersistenceModule), so IS_DEFINED tells whether there is a value.
             var query = new QueryDefinition(
                 "SELECT TOP @limit c.id, c.sessionId, c.lastActivity, c.conversationSummary, " +
                 "c.entityRefs, c.messages[0].content AS firstMessage, c.title, " +
                 "ARRAY_LENGTH(c.messages) AS messageCount, c.tabs " +
                 "FROM c WHERE c.tenantId = @tenantId AND c.ownerOid = @ownerOid " +
+                "AND (NOT IS_DEFINED(c.documentId) OR IS_DEFINED(c.title) OR ARRAY_LENGTH(c.messages) > 0 " +
+                "OR ARRAY_LENGTH(c.tabs) > 0 OR ARRAY_LENGTH(c.outputs) > 0 OR ARRAY_LENGTH(c.uploadedFiles) > 0) " +
                 "ORDER BY c.lastActivity DESC")
                 .WithParameter("@limit", capped)
                 .WithParameter("@tenantId", tenantId)

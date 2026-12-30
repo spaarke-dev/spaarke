@@ -79,8 +79,6 @@ export interface CommandRoutingController {
   ) => Promise<Record<string, unknown> | null>;
   /** SprkChat `onMessagesChange` — keeps the `/export` transcript ref current. */
   noteMessagesChanged: (messages: IChatMessage[]) => void;
-  /** Workspace `tab_change` tracking — `/pin` reads the focused tab id. */
-  noteTabFocus: (tabId: string | null) => void;
 }
 
 export function useCommandRouting(deps: CommandRoutingDeps): CommandRoutingController {
@@ -99,16 +97,11 @@ export function useCommandRouting(deps: CommandRoutingDeps): CommandRoutingContr
   // internal message list (the BFF session DELETE clears server-side state).
   const [sprkChatRemountKey, setSprkChatRemountKey] = React.useState<number>(0);
 
-  // Render-free refs: `/export` transcript + `/pin` focused-tab tracking.
+  // Render-free ref: `/export` transcript.
   const messagesRef = React.useRef<IChatMessage[]>([]);
-  const focusedTabIdRef = React.useRef<string | null>(null);
 
   const noteMessagesChanged = React.useCallback((messages: IChatMessage[]): void => {
     messagesRef.current = messages;
-  }, []);
-
-  const noteTabFocus = React.useCallback((tabId: string | null): void => {
-    focusedTabIdRef.current = tabId;
   }, []);
 
   // R6 task 081: HardSlashExecutor needs the full bus instance to dispatch on
@@ -158,8 +151,6 @@ export function useCommandRouting(deps: CommandRoutingDeps): CommandRoutingContr
             content: m.content,
             timestamp: m.timestamp,
           })),
-      // R6 task 097c — most-recently-focused workspace tab id (`/pin`).
-      getFocusedTabId: (): string | null => focusedTabIdRef.current,
       activeMatterId: entityContext?.matterId ?? null,
       downloadBlob: defaultDownloadBlob,
       // R7 task 094 / FR-18 — `/playbooks` opens the Library (browse mode,
@@ -257,7 +248,6 @@ export function useCommandRouting(deps: CommandRoutingDeps): CommandRoutingContr
       startNewSession,
       handleDecorateOutboundBody,
       noteMessagesChanged,
-      noteTabFocus,
     }),
     [
       helpPanelOpen,
@@ -266,7 +256,6 @@ export function useCommandRouting(deps: CommandRoutingDeps): CommandRoutingContr
       startNewSession,
       handleDecorateOutboundBody,
       noteMessagesChanged,
-      noteTabFocus,
     ]
   );
 }

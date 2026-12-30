@@ -434,7 +434,8 @@ describe.each(surfaces)('on %s', (_surface, entityContext) => {
     fireEvent.click(held.view.getByRole('button', { name: /^close/i }));
     expect(await screen.findByRole('alertdialog')).toHaveTextContent('The content of this tab is not shown.');
     fireEvent.click(await screen.findByRole('button', { name: 'Keep tab' }));
-    expect(composeTabs(held)).toHaveLength(1);
+    // The tabs are hidden from roles until the dialog has closed.
+    await waitFor(() => expect(composeTabs(held)).toHaveLength(1));
   });
 
   it('a drafted answer that is shown is closed without a question', async () => {
@@ -883,8 +884,7 @@ describe.each(surfaces)('on %s', (_surface, entityContext) => {
       page.unmount();
       saveFault = null;
       await openWindow();
-      await wait(300);
-      expect(JSON.stringify(tabsOf.get(OTHER_CHAT))).toContain('with edits');
+      await waitFor(() => expect(JSON.stringify(tabsOf.get(OTHER_CHAT))).toContain('with edits'));
     });
 
     it.each([
