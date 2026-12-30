@@ -283,9 +283,10 @@ public class MatchConfirmationService(
         }
 
         // Task 042: a stage that failed, or whose start did, replaces what the pairs were made of; it is not passed over.
-        if (await runs.ReadBatchRunsAsync(batchId, ct).ConfigureAwait(false) is { Code: null, EndsInAFailedExtractOrMap: true })
+        var stageRuns = await runs.ReadBatchRunsAsync(batchId, ct).ConfigureAwait(false);
+        if (stageRuns.Code is not null || stageRuns.EndsInAFailedExtractOrMap)
         {
-            return new Opened(MatchCallOutcome.LastRunFailed);
+            return new Opened(stageRuns.Code is null ? MatchCallOutcome.LastRunFailed : MatchCallOutcome.Unavailable);
         }
 
         if (await runs.ReadPairsFileAsync(batchId, ct).ConfigureAwait(false) is not { } noted)

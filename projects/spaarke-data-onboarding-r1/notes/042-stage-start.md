@@ -49,9 +49,9 @@ An execution belongs to a run when its arguments name that run's id. One whose a
 
 The open runs come from one read over all stages of the batch, also those with a stage name or status that is not known; signal claims are left out by their own filter. A read that fails or is cut refuses the start. These rules hold for the four stages of section 2; load, correct and rollback bring their own.
 
-A newest extract, map or validate run that was closed as Failed is never passed over by approve, a match confirmation or the load: each refuses. Attempts run from 1 without a gap; a history that is not clear is 409 `ONBOARDING_STAGE_RUNS_UNCLEAR`. At the limit of runs that the approval can judge, a start is refused (`ImportBatchRuns.MayAddRun`).
+A newest extract, map or validate run that is Failed is never passed over by approve or the load: each refuses (409 `ONBOARDING_LAST_STAGE_RUN_FAILED`). A match confirmation refuses on a newest extract or map run that is Failed. A validation with matches to confirm ends as Failed itself, so its status says nothing there: the confirmation takes the pairs of the newest validate run only, and one that was closed left none (409 `ONBOARDING_MATCH_PAIRS_CHANGED`). Attempts run from 1 without a gap; a history that is not clear is 409 `ONBOARDING_STAGE_RUNS_UNCLEAR`. At the limit of runs that the approval can judge, a start is refused (`ImportBatchRuns.MayAddRun`).
 
-This holds also for a run that was closed because its batch write was lost: the stage is started again, on an Approved batch with `voidApproval`. Slice 3 adds the check to approve and to the match confirmation; the load's comes with 037. A run is closed on every way a start can fail after step 5, also after a fault, and not on the request's own cancellation.
+This holds also for a run that was closed because its batch write was lost: the stage is started again, on an Approved batch with `voidApproval`. Slice 3 added the check to approve and to the match confirmation; the load's comes with 037. A run is closed on every way a start can fail after step 5, also after a fault, and not on the request's own cancellation.
 
 The review pass of slice 2 (2026-12-30) found no second start and no other address. Fixed: every start that was sent has an outcome also when a read fails at its time limit; a cancelled caller gets the cancellation only; a run id is matched in every form the job reads; a 200 whose body cannot be read counts as accepted; tests for the time limits. To check at the first live start: that Azure accepts `resources` as it returned them, with `ephemeralStorage`.
 
@@ -72,7 +72,7 @@ With the agreement on slice 2 (uac-r2, 2026-12-30), each with a test:
 - `NotFound` counts only together with `ReplicaTimeout` and the wait; `Unknown` always counts as running.
 - At the first live start on dev: compare the started execution's container with the job's own (image, command, names of the env entries, resources). Only the arguments may differ.
 
-Once the route is live, `StageForRunAsync` (the extract's own move) no longer needs to accept a Validated batch: slice 3 narrows it to Staged.
+Built in slice 3 (2026-12-30): every rule above has a test in `OnboardingStageStartServiceTests`, `OnboardingStageStartContractTests` or `OnboardingStageStartAuthTests`. `StageForRunAsync` (the extract's own move) accepts Staged only. The rollback role is asked through one shared function, `RollbackRole.IsHeldAsync`, by the BFF before the start and by the job after it adopted its run and before any work; a user without any role that is shown counts as not known, which refuses.
 
 ## 4. The call to Azure
 

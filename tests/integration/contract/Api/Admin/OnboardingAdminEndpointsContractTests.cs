@@ -371,6 +371,8 @@ public sealed class OnboardingAdminEndpointsContractTests : IClassFixture<Onboar
         { OnboardingApprovalOutcome.StagerUnknown, OnboardingApprovalService.StagerUnknownCode, 409 },
         { OnboardingApprovalOutcome.FourEyesRequired, OnboardingApprovalService.FourEyesRequiredCode, 403 },
         { OnboardingApprovalOutcome.FallbackTeamWithoutPeople, "ONBOARDING_FALLBACK_TEAM_WITHOUT_PEOPLE", 409 },
+        { OnboardingApprovalOutcome.LastRunFailed, "ONBOARDING_LAST_STAGE_RUN_FAILED", 409 },
+        { OnboardingApprovalOutcome.RunsUnclear, "ONBOARDING_STAGE_RUNS_UNCLEAR", 409 },
         { OnboardingApprovalOutcome.Unavailable, OnboardingApprovalService.UnavailableCode, 503 },
     };
 

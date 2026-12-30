@@ -262,6 +262,7 @@ public sealed class OnboardingMatchRoutesContractTests(OnboardingMatchHostFixtur
     [InlineData(MatchCallOutcome.NotFound, HttpStatusCode.NotFound, "ONBOARDING_BATCH_NOT_FOUND")]
     [InlineData(MatchCallOutcome.WrongState, HttpStatusCode.Conflict, "ONBOARDING_BATCH_WRONG_STATE")]
     [InlineData(MatchCallOutcome.Changed, HttpStatusCode.Conflict, "ONBOARDING_MATCH_PAIRS_CHANGED")]
+    [InlineData(MatchCallOutcome.LastRunFailed, HttpStatusCode.Conflict, "ONBOARDING_LAST_STAGE_RUN_FAILED")]
     [InlineData(MatchCallOutcome.StagerUnknown, HttpStatusCode.Conflict, "ONBOARDING_STAGER_UNKNOWN")]
     [InlineData(MatchCallOutcome.FourEyesRequired, HttpStatusCode.Forbidden, "ONBOARDING_FOUR_EYES_REQUIRED")]
     [InlineData(MatchCallOutcome.Unavailable, HttpStatusCode.ServiceUnavailable, "ONBOARDING_MATCH_UNAVAILABLE")]

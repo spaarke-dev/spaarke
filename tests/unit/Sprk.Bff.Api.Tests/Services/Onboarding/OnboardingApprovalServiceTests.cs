@@ -546,6 +546,50 @@ public sealed class OnboardingApprovalServiceTests
         world.NothingWritten();
     }
 
+    [Theory(DisplayName = "042 must-fire: a batch whose last extract, map or validate run is Failed is not approved; nothing is written")]
+    [InlineData("extract")]
+    [InlineData("map")]
+    [InlineData("validate")]
+    public async Task ALastRunThatFailed_IsNotPassedOver(string stage)
+    {
+        var world = new World();
+        world.Runs.Add(StageRun(stage, 1, ImportBatchStageRuns.StatusCompleted));
+        world.Runs.Add(StageRun(stage, 2, ImportBatchStageRuns.StatusFailed));
+
+        var result = await world.ApproveAsync();
+
+        result.Outcome.Should().Be(OnboardingApprovalOutcome.LastRunFailed);
+        result.Code.Should().Be("ONBOARDING_LAST_STAGE_RUN_FAILED");
+        world.NothingWritten();
+
+        world.Runs.Add(StageRun(stage, 3, ImportBatchStageRuns.StatusCompleted));
+        (await world.ApproveAsync()).Outcome.Should().Be(OnboardingApprovalOutcome.Approved, "the stage was started again and completed");
+    }
+
+    [Fact(DisplayName = "042: a failed profile stops no approval; runs that are not clear do")]
+    public async Task AFailedProfile_StopsNothing_UnclearRunsDo()
+    {
+        var world = new World();
+        world.Runs.Add(StageRun("profile", 1, ImportBatchStageRuns.StatusFailed));
+        (await world.ApproveAsync()).Outcome.Should().Be(OnboardingApprovalOutcome.Approved);
+
+        world = new World();
+        world.Runs.Add(StageRun("validate", 2, ImportBatchStageRuns.StatusCompleted));
+        var result = await world.ApproveAsync();
+        result.Outcome.Should().Be(OnboardingApprovalOutcome.RunsUnclear);
+        result.Code.Should().Be(ImportBatchStageRuns.RunsUnclearCode);
+        world.NothingWritten();
+    }
+
+    private static Entity StageRun(string stage, int attempt, int status) =>
+        new("sprk_processingjob", ImportBatchStageRuns.RunIdFor(Batch, stage, attempt))
+        {
+            ["sprk_currentstage"] = stage,
+            ["sprk_idempotencykey"] = ImportBatchStageRuns.IdempotencyKeyFor(Batch, stage, attempt),
+            ["sprk_status"] = new OptionSetValue(status),
+            ["sprk_createdbyperson"] = new EntityReference("systemuser", Stager),
+        };
+
     [Fact(DisplayName = "048 must-fire: with four-eyes on, the batch's creator (who chose its trigger policy) cannot approve; nothing is written")]
     public async Task FourEyesOn_TheCreator_IsRefused()
     {

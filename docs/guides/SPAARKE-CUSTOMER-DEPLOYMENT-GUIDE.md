@@ -2101,7 +2101,8 @@ Settings (App Service, section `OnboardingAdmin`; no stamp channel writes them y
 | `OnboardingAdmin__StagingContainer` | Default `onboarding-staging`. |
 | `OnboardingAdmin__MaxReportBytes` | The largest validation report read, checked before the read. Default 4 MiB; at most 32 MiB. The job's `Validation__MaxReportBytes` has the same default and must not be higher than this. |
 | `OnboardingAdmin__RequireFourEyes` | Default `true`: a person who staged or validated the batch (`sprk_stagedby`, or `sprk_createdbyperson` on any stage run), created it, wrote its trigger policy request, or chose or cleared its fallback team cannot approve it, and an unknown person refuses. Turning it off is an owner decision: record the environment, the date and the reason here before setting `false`. While it is off, the Decision Record says so, and the BFF logs a Warning at start naming the switch and the approver team id. |
-| `OnboardingAdmin__JobResourceId` | The resource id of the environment's onboarding Container Apps job (`/subscriptions/{id}/resourceGroups/{name}/providers/Microsoft.App/jobs/{name}`; output `jobId` of `onboarding-job.bicep`). Leave it unset: the route that starts a stage is not built yet, and setting it is a live step on the owner's go. The BFF identity then needs the role that module deploys on the job, and nothing wider. Another value stops the BFF at start. |
+| `OnboardingAdmin__JobResourceId` | The resource id of the environment's onboarding Container Apps job (`/subscriptions/{id}/resourceGroups/{name}/providers/Microsoft.App/jobs/{name}`; output `jobId` of `onboarding-job.bicep`). Unset, no stage can be started (503 `ONBOARDING_JOB_NOT_CONFIGURED`). Setting it is a live step on the owner's go. The BFF identity then needs the role that module deploys on the job, and nothing wider. Another value stops the BFF at start. |
+| `OnboardingAdmin__MigrationApplicationUserId` | The `systemuserid` of the application user that the onboarding job works as. The BFF asks before every start whether that user holds the rollback role; unset, every start is refused (409 `ONBOARDING_ROLLBACK_ROLE_HELD`). Another value than a user id stops the BFF at start. |
 
 The approved report is copied into the stored-file store (`Finance__FileStore__BlobEndpoint` and `Finance__FileStore__TenantId`,
 container `onboarding-reports`, purpose Import report, parent the batch). Without that store every approval answers 503 and
@@ -2179,6 +2180,26 @@ it is chosen and again for every owner-answers call, and reads with its applicat
 names nothing, is 503 `ONBOARDING_FALLBACK_TEAM_UNAVAILABLE` on this route and `onboarding.owner_answers.unavailable` for the rows of an
 import; the BFF log has the team's id and the reason. The answer states how many enabled people are in the team (service accounts and
 application users are not people), or null when that could not be read.
+
+**Starting a stage.** `POST /api/admin/onboarding/batches/{batchId}/stages/{stage}/start` starts `extract`, `profile`, `map` or `validate`
+(task 042). The caller is a member of the batch approver team and is recorded on the run and as the batch's stager; with four-eyes on they
+may not approve the batch. The body is empty, or `{ "voidApproval": true }`.
+
+- An extract starts from Draft, Staged or Validated, a map or validate from Staged or Validated, a profile from Staged. Every start puts the
+  batch in Staged and clears its last validation. An Approved batch can only be extracted again, with `voidApproval`; the approval is then
+  gone, and the run names it (409 `ONBOARDING_APPROVAL_WOULD_BE_VOIDED` without it).
+- The answer is 202 with the run's id. `startConfirmed` false: the start was sent, and it is not known yet whether it runs. Look at the run;
+  while it is Queued for less than 15 minutes, no other stage of the batch starts.
+- 409 `ONBOARDING_STAGE_ALREADY_RUNNING`: another run of the batch is waiting or running. A run that never started is closed by the next
+  start after 15 minutes. One whose execution has ended is closed by the next start at once, and one whose execution cannot be found after
+  the longer of 24 hours and the job's time limit, plus an hour.
+- 409 `ONBOARDING_ROLLBACK_ROLE_HELD`: the migration user holds the role "Spaarke Onboarding Rollback", or its roles could not be read. The
+  job asks the same before its work, and then ends the run with this code. The BFF's and the job's application users need Read on `role`,
+  and on the users and teams whose roles they ask for.
+- 502 `ONBOARDING_STAGE_START_FAILED`: the start was not accepted. The run is closed, the batch is Staged and its validation is gone; start the
+  stage again. 503 `ONBOARDING_STAGE_START_UNAVAILABLE`: the batch or its runs could not be read or written; read the batch again.
+- 409 `ONBOARDING_LAST_STAGE_RUN_FAILED` on an approval: the last extract, map or validate run failed or was closed, so that stage is started
+  again first. A match confirmation answers the same after a failed extract or map.
 
 **Confirming matches.** Some rows of an import count as the same as a record or as another row only when a person says so (task 034). While
 the batch is Staged, a member of the batch approver team who can read the batch looks at them with
