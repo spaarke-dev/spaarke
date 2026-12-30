@@ -4,6 +4,7 @@ using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse;
 using Spaarke.Dataverse.Ip;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
+using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.RecordCreation;
 
@@ -172,6 +173,7 @@ internal static partial class IpKeyFieldChange
     private sealed class CallerQuestions(IDataverseUserClient user) : IDataverseUserClient
     {
         private const string RightsQuestion = "RetrievePrincipalAccess";
+        private const string PrivilegeQuestion = "RetrieveUserSetOfPrivilegesByNames";
         private bool _notAnswered;
         private bool _rightsNotTaken;
 
@@ -200,8 +202,34 @@ internal static partial class IpKeyFieldChange
             return answer;
         }
 
-        private static bool Readable(string question, JsonElement? body) =>
-            body is { ValueKind: JsonValueKind.Object } && (!question.Contains(RightsQuestion, StringComparison.Ordinal) || Text(body, "AccessRights") is not null);
+        /// <summary>Whether a success carries what <paramref name="question"/> asked for: the person's id, the rights, a list of privileges that answers for each one named, how a
+        /// table is owned, or the id a row was asked for (its one selected column). A list of rows is read by the check that asked for it: an empty one is an answer.</summary>
+        private static bool Readable(string question, JsonElement? body)
+        {
+            if (body is not { ValueKind: JsonValueKind.Object } answer)
+                return false;
+            if (question.StartsWith("WhoAmI", StringComparison.Ordinal))
+                return HasId(answer, "UserId");
+            if (question.Contains(RightsQuestion, StringComparison.Ordinal))
+                return Text(answer, "AccessRights") is not null;
+            if (question.Contains(PrivilegeQuestion, StringComparison.Ordinal))
+                return PrivilegesNamedIn(question).All(name => CallerRecordAccessProbe.ReadPrivilegeResponse(answer.GetRawText(), name) is not null);
+
+            var parts = question.Split('?', 2);
+            if (!parts[0].EndsWith(')'))
+                return true;
+            return parts[0].StartsWith("EntityDefinitions(", StringComparison.Ordinal)
+                ? Text(answer, "OwnershipType") is not null
+                : HasId(answer, parts[^1].Replace("$select=", string.Empty, StringComparison.Ordinal));
+        }
+
+        private static string[] PrivilegesNamedIn(string question)
+        {
+            const string names = "?@p1=";
+            return JsonSerializer.Deserialize<string[]>(Uri.UnescapeDataString(question[(question.IndexOf(names, StringComparison.Ordinal) + names.Length)..]))!;
+        }
+
+        private static bool HasId(JsonElement body, string name) => Guid.TryParse(Text(body, name), out var id) && id != Guid.Empty;
 
         private static string? Text(JsonElement? body, string name) =>
             body is { ValueKind: JsonValueKind.Object } root && root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;

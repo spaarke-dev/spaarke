@@ -1219,7 +1219,7 @@ public partial class IpKeyFieldChangeTests
                         PrimaryIdAttribute = table + "id",
                         Privileges = new[] { new { PrivilegeType = "AppendTo", Name = "prvAppendTo" + table } },
                     })
-                    : JsonSerializer.SerializeToElement(new { EntitySetName = EntitySets[table] })));
+                    : JsonSerializer.SerializeToElement(new { EntitySetName = EntitySets[table], OwnershipType = "UserOwned" })));
             }
 
             if (relativePath.Contains("RetrieveUserSetOfPrivilegesByNames", StringComparison.Ordinal))
@@ -1257,6 +1257,9 @@ public partial class IpKeyFieldChangeTests
                 return Task.FromResult(DataverseUserResponse.Fail(404, DataverseUserClientErrorCodes.NotFound, "Does not exist."));
             if (Masked.Count + MaskedOn.Count > 0 && row.StartsWith("sprk_iprights(", StringComparison.Ordinal))
                 values = values.ToDictionary(v => v.Key, v => Masked.Contains(v.Key) || MaskedOn.Contains((row, v.Key)) ? null : v.Value);
+            // As Dataverse: one row always names its own id, whatever columns are asked.
+            if (EntitySets.FirstOrDefault(s => row.StartsWith(s.Value + "(", StringComparison.Ordinal)).Key is { } named && !values.ContainsKey(named + "id"))
+                values = new Dictionary<string, object?>(values) { [named + "id"] = row[(row.IndexOf('(') + 1)..^1] };
             return Task.FromResult(DataverseUserResponse.Ok(200, JsonSerializer.SerializeToElement(values)));
         }
 
