@@ -8,6 +8,7 @@ Newest first. One section per deploy or rollback: date, surface, commit, who ask
 - **New since 115:** #5001 (ai-consolidation 063c), #4999 (intake, record number in the Decision wizard), #4995 (rules preview text), #5000 (Word playbook export, no caller; its dev writes are NOT part of this), #5008 (spa-r4), #5003 (IP family change).
 - **Gates:** full tests SUCCESS (run 52812690658, no "Failed!"), CI green; AGREE of uac-r2, rules-engine and IP; ontology no objection; 247 setting names unchanged; rights, renewals and families 0; queues 0 active; no user traffic.
 - **Way back:** ask uac-r2 first. Server 115 `0a3b89d1bf` (snapshot `C:/wtbffe-e81be54b7c/deploy/rollback/wwwroot-20261230T183624Z`) with the Console file of hash `1ae3030f93c1` (source commit `6d2c0372f2`) and the page file of hash `b66e53a5b1ae`, both in the restore points. Count open change requests of the kind FAMILY before: 0 = fine, else to uac-r2.
+- **spa-r4 #5008 PASS:** one marked test e-mail (owner's yes, test addresses only): the portal's file has To and Cc and no blind-copy line, the stored file still has it, versions show no size. Not tried live: opening it in a mail program, the other three record types (tests cover them).
 - **Watch:** 19:28Z to 20:02Z, running.
 
 ## 2026-12-30: System alerts switched on, dev only
