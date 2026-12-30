@@ -1,4 +1,4 @@
-# Current task: spa-r4 (state at 2026-12-30 17:55Z)
+# Current task: spa-r4 (state at 2026-12-30 19:45Z)
 
 Session branch: `work/spa-r4-notes-1206` (notes only, no PR). Older narrative is in git history of this file.
 
@@ -10,10 +10,10 @@ Session branch: `work/spa-r4-notes-1206` (notes only, no PR). Older narrative is
 - With the next change here (uac-r2): a line at the `MessageTemplate` setting or in the deployment guide that an own footer wording gets its own test case first (wrapped, HTML, quoted); a warning with the message id only when the replacement sentence is used.
 - The page keeps its order: the server's text first, `sanitizeEmailHtml` last.
 
-## ACTIVE: the portal gives an archived email without its blind-copy line (PR #5008, merged)
+## The portal gives an archived email without its blind-copy line (PR #5008, merged, live on dev in build 116, checked)
 - Landed `28bf259069` on 2026-12-30 17:49:53Z (checked head `2d5d7ded23`, uac-r2 agreed, all checks green). An email's versions are listed without a size. Worktree removed. Function `PortalEmailFile`, guard in `ExternalFileStoreRouteCensusTests.DocumentFiles.cs`.
-- Queued for dev server build 116 (the Release coordinator sends word when it is live).
-- **Next action:** when live, check on dev with an own marked test email with a blind copy: download in the portal (no blind-copy line, To and Cc there, opens normally), versions list without a size. Owner said yes on 2026-12-30: one marked test email with a blind copy, test addresses only, and its download in the portal. Do not send before build 116 is live. Result to uac-r2 (the portal goes to customers' outside users only after this look), the Release coordinator and the owner.
+- Checked on dev 2026-12-30 19:35Z (server `e81be54b7c`, partner test user, Project 6 = PRJT.10006.01): one marked test email, all recipients in the testuser1 mailbox; communication `f8b07721-8804-f211-b017-7ced8dda31f8`, document `01b17721-8804-f211-b017-7ced8dda31f8` (own test records, still there). The portal's file has From, To, Cc and body and no blind-copy line; the internal route still gives the stored file with it; the version is listed without a size. Not checked: opening the file in a mail program; the other three record types on dev (tests cover them).
+- **Next action:** none for this item; result sent to uac-r2 and the Release coordinator.
 - Known limits: `.msg` files; an email inside an email; a file of several messages (first one only); a flagged document whose file is not an email text answers 404 "Document content is not available."
 - Git wording only neutral, no reasons.
 
