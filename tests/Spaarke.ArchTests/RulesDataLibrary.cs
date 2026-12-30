@@ -18,6 +18,25 @@ internal static class RulesDataLibrary
     /// <summary>Every type of the library, compiler-made ones included.</summary>
     internal static IReadOnlyList<Type> Types => Assembly.GetTypes();
 
+    /// <summary>
+    /// Every member of <paramref name="types"/> besides a parameter that a caller can put a value in: a property with a <c>set</c> or an <c>init</c> that is not
+    /// private, and a field that is neither private nor a constant ("Type.Member"). A readonly field counts: what it holds can be open to change. Left out: the
+    /// compiler's own types, and a positional property (its constructor has a parameter of the same name and type, so it is read there).
+    /// </summary>
+    internal static IEnumerable<(string Name, string Member, Type Type)> SettableMembers(IEnumerable<Type> types)
+    {
+        const BindingFlags Declared = BindingFlags.DeclaredOnly | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static;
+        foreach (var type in types.Where(t => !t.FullName!.Contains('<', StringComparison.Ordinal)))
+        {
+            var positional = type.GetConstructors(Declared).SelectMany(c => c.GetParameters()).Where(p => !p.IsOut).Select(p => (p.Name!, p.ParameterType)).ToHashSet();
+            var members = type.GetProperties(Declared).Where(p => p.SetMethod is { IsPrivate: false } && !positional.Contains((p.Name, p.PropertyType)))
+                .Select(p => (p.Name, p.PropertyType))
+                .Concat(type.GetFields(Declared).Where(f => !f.IsPrivate && !f.IsLiteral).Select(f => (f.Name, f.FieldType)));
+            foreach (var (name, of) in members)
+                yield return ($"{type.Name.Split('`')[0]}.{name}", name, of);
+        }
+    }
+
     /// <summary>The library's source files (full paths, build output left out). None found throws: the folder was moved.</summary>
     internal static IReadOnlyList<string> SourceFiles()
     {

@@ -10,12 +10,12 @@ namespace Spaarke.Rules.Data;
 /// <summary>
 /// spaarke-ip-module-r1 task 061 (FR-21, FR-23; contract <c>notes/ip-fact-contract-v1.md</c> 1.13.0): the IP fact read model. Builds the
 /// <c>IpRightFacts</c> document of ONE right from rows that were already read, so the same code serves the engine's port
-/// (<see cref="IpFactSource"/>) and <c>GET /api/ip/rights/{id}/facts</c> (<see cref="Sprk.Bff.Api.Api.Ip.IpFactEndpoints"/>).
+/// (<c>IpFactSource</c>) and <c>GET /api/ip/rights/{id}/facts</c> (<c>IpFactEndpoints</c>).
 /// </summary>
 /// <remarks>
 /// <para><b>Pure.</b> No caller, no reader, no clock and no I/O: <see cref="Build"/> takes a <see cref="IpFactWorld"/> (the right, the rows
 /// it needs and the reference rows they name) and returns the document, so every contract rule is a plain unit test over fixtures. WHO may
-/// see the right, and which related rights the caller may see, is decided before the world is built (<see cref="IpFactSource"/>); a right
+/// see the right, and which related rights the caller may see, is decided before the world is built (<c>IpFactSource</c>); a right
 /// the caller cannot read never reaches this class, so no document with nulled facts exists.</para>
 /// <para><b>Contract style.</b> Codes are upper-case (<c>UTILITY_MODEL</c>, <c>IN_FORCE</c>, <c>PCT_NATIONAL_PHASE</c>); a filing-type, office,
 /// stage, closed-reason or link-type code is the reference row's own code, unchanged. GUIDs are bare lowercase (ADR-044); dates are
@@ -39,7 +39,7 @@ namespace Spaarke.Rules.Data;
 /// <para><b>Reinstatement (1.9.0).</b> <c>renewal.reinstatement</c> is the right's latest reinstatement and the skip limit of them all (<see cref="IpReinstatementReader"/>), left out when
 /// there is none; a right with one has a <c>renewal</c> object even when no row counts. One that is not trusted is left out and named in
 /// <c>unavailableFacts</c> (<see cref="ReinstatementPath"/>), and the rest of <c>renewal</c> stays. One that cannot be read now gives
-/// no document: <see cref="IpFactSource"/> fails the read.</para>
+/// no document: <c>IpFactSource</c> fails the read.</para>
 /// <para><b>Next renewal date.</b> For a person, <c>dates.nextRenewal</c> follows the right's renewal facts (<see cref="IpFactWorld.NextRenewalUnavailable"/>): it is then
 /// null and named in <c>unavailableFacts</c>, whether or not the right has a date, beside <c>renewal</c> when that is named.</para>
 /// <para><b><c>unavailableFacts</c></b> lists all of these, and is absent when it would be empty.</para>
@@ -1054,7 +1054,7 @@ internal static class IpFactCodes
     internal static bool IsOpenOutcome(long? v) => v is null or OutcomeOnHold;
 
     /// <summary>No outcome yet, or one of the six option values above that the schema holds (not Not paid). A row that holds any other value makes its right's renewal history
-    /// unreadable (<see cref="Renewals.IpRenewalHistory"/>).</summary>
+    /// unreadable (<see cref="IpRenewalHistory"/>).</summary>
     internal static bool IsKnownOutcome(long? v) => IsOpenOutcome(v) || IsRecordedOutcome(v) || v is OutcomeNotPayable or OutcomeCancelled;
 
     /// <summary>

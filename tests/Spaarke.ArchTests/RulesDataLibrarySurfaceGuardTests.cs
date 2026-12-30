@@ -12,7 +12,8 @@ namespace Spaarke.ArchTests;
 
 /// <summary>
 /// spaarke-rules-engine-r1 task 414c: everything the library <c>Spaarke.Rules.Data</c> uses from outside itself is on a list here. The library reads two tables and
-/// the users that wrote their rows, and judges what it read: it writes nothing, calls out to nothing and keeps nothing.
+/// the users that wrote their rows, and judges what it read: it writes nothing, calls out to nothing and keeps nothing between
+/// two calls.
 /// </summary>
 /// <remarks>
 /// <para>Read from the compiled code: every body of every type, so an async method, a lambda, a constructor and a property's setter count like any other.</para>
@@ -22,18 +23,21 @@ namespace Spaarke.ArchTests;
 /// <item><see cref="PlatformMembers"/>: each member of the platform (<c>System.*</c>), by type and name. None of them opens a file or a connection, starts a process,
 /// keeps a cache or finds a member at run time.</item>
 /// <item><see cref="Tables"/>, <see cref="Columns"/>, <see cref="OtherWords"/>: every text of the code that could be the name of a table or a column. Exact.</item>
-/// <item><see cref="ColumnParameters"/>: every parameter through which a caller chooses the columns or the conditions of a read. Exact. For the ones the BFF
+/// <item><see cref="StaticData"/>: every static field that is not a constant or a readonly simple value, with the reason why it holds constant data. Exact. A static
+/// field that is not readonly fails, listed or not.</item>
+/// <item><see cref="Openings"/>: every interface, and every abstract or virtual member. Exact: an implementation outside the library runs in its flow.</item>
+/// <item><see cref="ColumnParameters"/>: every parameter, settable property and field through which a caller chooses the columns or the conditions of a read. Exact. For the ones the BFF
 /// uses, <see cref="ColumnCallers"/> lists each caller, what it passes and where that list is declared; <see cref="IpRenewalW5ColumnGuardTests"/> sees the names there.</item>
 /// </list>
 /// <para>Also refused, whatever the lists say: a call through a function pointer, an external method (<c>DllImport</c>, <c>UnsafeAccessor</c>), and a text that is a
 /// query of its own (FetchXML). A late-bound (<c>dynamic</c>) call uses members of <c>Microsoft.CSharp</c>, and reflection members of <c>System.Reflection</c>
 /// or <c>System.Activator</c>; none is listed.</para>
 /// <para>Enforced by: this guard (CI and the Stop hook), with must-fire controls (a write in an async method, a lambda, a constructor and a setter; another read; a
-/// query as text; another helper of <c>Spaarke.Dataverse</c>; every column; a new column; a new table; a new column parameter; an HTTP call; a cache;
-/// reflection; a late-bound call; an external method) and must-not-fire controls (a read of the listed form; the library as it is).</para>
+/// query as text; another helper of <c>Spaarke.Dataverse</c>; every column; a new column; a new table; a new column parameter, property and field; an HTTP call; a
+/// cache; reflection; a late-bound call; an external method; a static field of each kind that can hold state; a new interface member) and must-not-fire controls (a read of the listed form; the library as it is).</para>
 /// <para><b>Elsewhere.</b> Who calls the library, and what is done with an answer: the callers' own guards. Which value a listed member is given: the reader's tests.</para>
 /// <para><b>Maintenance.</b> A new entry needs a reason in the pull request, and the access owner's review (uac-r2) when it is a member of another library, a table, a
-/// column or a column parameter: other guards rest on this list. ADR-052 (workload placement), ADR-028.</para>
+/// column, a column parameter, a static field or an opening: other guards rest on this list. ADR-052 (workload placement), ADR-028.</para>
 /// </remarks>
 public sealed class RulesDataLibrarySurfaceGuardTests
 {
@@ -178,7 +182,7 @@ public sealed class RulesDataLibrarySurfaceGuardTests
         + "planning publication registration reinstatement renewal role share source stage status treaties type value")
         .Append("ip-reinstate-dr-sprk_ipright-").ToHashSet(StringComparer.Ordinal);
 
-    /// <summary>Every parameter through which a caller chooses columns or conditions, or that has the form of one, and what it is.</summary>
+    /// <summary>Every parameter, settable property and field through which a caller chooses columns or conditions, or that has the form of one, and what it is.</summary>
     internal static readonly IReadOnlyDictionary<string, string> ColumnParameters = new Dictionary<string, string>(StringComparer.Ordinal)
     {
         ["IpRenewalHistorySource.ReadRowsAsync(columns)"] = "the columns of a right's renewal rows (ColumnCallers)",
@@ -189,6 +193,46 @@ public sealed class RulesDataLibrarySurfaceGuardTests
         ["ApplicationDecisionRecord.UserIn(column)"] = "which column of a row that was read names the user; private, and its callers name the column (Columns)",
         ["IpFactReadModel.Strings(values)"] = "texts of a fact, no columns",
         ["IpFactOffice..ctor(Treaties)"] = "a value of a stored office, no columns",
+        ["ApplicationDecisionRecord.Columns"] = "the columns that check reads, for a reader's query (StaticData)",
+        ["IpReinstatementRecord.Columns"] = "the columns that check reads (StaticData)",
+        ["IpRenewalHistorySource.Columns"] = "the columns the judge needs, for a reader's query (StaticData)",
+        ["IpLastingReinstatement.Records"] = "the ids of the records that were judged, each with its code, no columns",
+        ["Found.Records"] = "the same",
+        ["Found.OlderNotTrusted"] = "the same, of the older records",
+        ["NotTrusted.Records"] = "the same",
+    };
+
+    /// <summary>Every static field that is not a constant or a readonly simple value, and why it holds constant data.</summary>
+    internal static readonly IReadOnlyDictionary<string, string> StaticData = new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+        ["ApplicationDecisionRecord.Columns"] = "the names of the columns the check reads, written once in code; its readers copy them into a query",
+        ["IpReinstatementRecord.Columns"] = "the names of the columns the check reads, written once in code; its reader copies them into a query",
+        ["IpRenewalHistorySource.Columns"] = "the names of the columns the judge needs, written once in code; its readers copy them into a query",
+        ["IpFactFilingDateParents.None"] = "the value for \"no parents were read\": two empty sets, open for reading only",
+    };
+
+    /// <summary>What can be implemented or overridden outside the library: what it is → the interfaces ("interface Name") and the abstract or virtual members
+    /// ("Type::Member(parameter types)").</summary>
+    internal static readonly IReadOnlyDictionary<string, string[]> Openings = new Dictionary<string, string[]>(StringComparer.Ordinal)
+    {
+        ["A renewal row as the judge reads it: a caller's own row type gives its stored values"] =
+        [
+            "interface IIpRenewalHistoryRow",
+            "IIpRenewalHistoryRow::get_CreatedBy()",
+            "IIpRenewalHistoryRow::get_CreatedOnBehalfBy()",
+            "IIpRenewalHistoryRow::get_DesignItemId()",
+            "IIpRenewalHistoryRow::get_Id()",
+            "IIpRenewalHistoryRow::get_Outcome()",
+            "IIpRenewalHistoryRow::get_PeriodNumber()",
+            "IIpRenewalHistoryRow::get_PeriodsCovered()",
+            "IIpRenewalHistoryRow::get_RightId()",
+        ],
+        ["The answer about a reinstatement: its kinds are nested in it, and its own constructor is private"] =
+        [
+            "IpLastingReinstatement::get_Records()",
+            "IpLastingReinstatement::get_SkippedThroughPeriod()",
+            "IpLastingReinstatement::set_Records(IReadOnlyList`1)",
+        ],
     };
 
     /// <summary>One place where the BFF passes columns to the library: the file, what it passes, and the file that declares that list.</summary>
@@ -322,21 +366,65 @@ public sealed class RulesDataLibrarySurfaceGuardTests
     private const BindingFlags Declared =
         BindingFlags.DeclaredOnly | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static;
 
-    /// <summary>Every parameter ("Type.Method(parameter)") that can carry the columns or the conditions of a read: a set of texts, a part of a query, or one text named
-    /// like a column or a table. An <c>out</c> parameter brings nothing in; the compiler's own members and a property's setter stand beside the member they belong to.</summary>
-    internal static List<string> ColumnParametersOf(IEnumerable<Type> types)
+    /// <summary>Every parameter ("Type.Method(parameter)"), settable property and field ("Type.Member") that can carry the columns or the conditions of a read: a set of
+    /// texts, a part of a query, or one text named like a column or a table. An <c>out</c> parameter brings nothing in; the compiler's own members and a property's setter stand beside the member they belong to.</summary>
+    internal static List<string> ColumnParametersOf(IReadOnlyList<Type> types)
     {
         static IEnumerable<Type> PartsOf(Type type) => (type.HasElementType ? PartsOf(type.GetElementType()!) : [])
             .Concat(type.IsGenericType ? type.GetGenericArguments().SelectMany(PartsOf) : []).Append(type);
-        static bool CarriesColumns(ParameterInfo p) =>
-            PartsOf(p.ParameterType).Any(t => t.Namespace == typeof(ColumnSet).Namespace && t != typeof(ConditionOperator) && t != typeof(LogicalOperator))
-            || (p.ParameterType != typeof(string) && PartsOf(p.ParameterType).Contains(typeof(string)))
-            || (p.ParameterType == typeof(string) && ColumnLikeName.IsMatch(p.Name!));
+        static bool CarriesColumns(string name, Type type) =>
+            PartsOf(type).Any(t => t.Namespace == typeof(ColumnSet).Namespace && t != typeof(ConditionOperator) && t != typeof(LogicalOperator))
+            || (type != typeof(string) && PartsOf(type).Contains(typeof(string)))
+            || (type == typeof(string) && ColumnLikeName.IsMatch(name));
         return types.Where(t => !t.FullName!.Contains('<', StringComparison.Ordinal))
             .SelectMany(t => t.GetMethods(Declared).Cast<MethodBase>().Concat(t.GetConstructors(Declared))
                 .Where(m => !m.Name.Contains('<', StringComparison.Ordinal) && !m.Name.StartsWith("set_", StringComparison.Ordinal))
-                .SelectMany(m => m.GetParameters().Where(p => !p.IsOut && CarriesColumns(p)).Select(p => $"{t.Name.Split('`')[0]}.{m.Name}({p.Name})")))
+                .SelectMany(m => m.GetParameters().Where(p => !p.IsOut && CarriesColumns(p.Name!, p.ParameterType)).Select(p => $"{t.Name.Split('`')[0]}.{m.Name}({p.Name})")))
+            .Concat(RulesDataLibrary.SettableMembers(types).Where(m => CarriesColumns(m.Member, m.Type)).Select(m => m.Name))
             .Distinct().Order(StringComparer.Ordinal).ToList();
+    }
+
+    /// <summary>The simple values: a readonly field of one cannot change.</summary>
+    private static bool IsSimple(Type type) =>
+        type.IsPrimitive || type.IsEnum || type == typeof(string) || type == typeof(decimal) || type == typeof(Guid) || type == typeof(DateOnly) || type == typeof(TimeOnly)
+        || type == typeof(DateTime) || type == typeof(DateTimeOffset) || type == typeof(TimeSpan) || (Nullable.GetUnderlyingType(type) is { } of && IsSimple(of));
+
+    /// <summary>Whether the compiler made <paramref name="field"/> for a constant or for code: all of the class in which it puts the values of
+    /// lists written in code (no source can write there), and, in the class it makes for lambdas or for methods used as delegates, the one object of that class and the
+    /// delegate of code that captures nothing.</summary>
+    private static bool IsCompilerData(FieldInfo field)
+    {
+        var holder = field.DeclaringType!;
+        return holder.Name == "<PrivateImplementationDetails>"
+            || (holder.IsNested && holder.Name.StartsWith("<>c", StringComparison.Ordinal) && !holder.Name.StartsWith("<>c__DisplayClass", StringComparison.Ordinal)
+                && ((field.Name == "<>9" && field.IsInitOnly) || (field.Name.StartsWith("<>9__", StringComparison.Ordinal) && typeof(Delegate).IsAssignableFrom(field.FieldType))))
+            || (holder.IsNested && holder.Name.StartsWith("<>O", StringComparison.Ordinal) && typeof(Delegate).IsAssignableFrom(field.FieldType));
+    }
+
+    /// <summary>The static fields of <paramref name="types"/> that can hold state: each one that is not readonly, and each readonly one that is no simple value ("Type.Field").
+    /// A constant and what the compiler makes for constants and lambdas (<see cref="IsCompilerData"/>) hold none.</summary>
+    internal static (List<string> NotReadonly, List<string> Readonly) StaticFieldsOf(IEnumerable<Type> types)
+    {
+        var fields = types.SelectMany(t => t.GetFields(Declared)).Where(f => f.IsStatic && !f.IsLiteral && !IsCompilerData(f)).ToList();
+        return (Names(fields.Where(f => !f.IsInitOnly)), Names(fields.Where(f => f.IsInitOnly && !IsSimple(f.FieldType))));
+
+        static List<string> Names(IEnumerable<FieldInfo> fields) =>
+            fields.Select(f => $"{f.DeclaringType!.Name.Split('`')[0]}.{f.Name}").Distinct().Order(StringComparer.Ordinal).ToList();
+    }
+
+    /// <summary>What code outside can implement or override in <paramref name="types"/>: every interface with its members, and every abstract or virtual member (an override
+    /// that is not sealed too) of a type that is not sealed. The members the compiler writes for a record are left out.</summary>
+    internal static List<string> OpeningsOf(IEnumerable<Type> types)
+    {
+        var open = types.Where(t => !t.FullName!.Contains('<', StringComparison.Ordinal) && !t.IsSealed).ToList();
+        return open.Where(t => t.IsInterface).Select(t => $"interface {t.Name.Split('`')[0]}")
+            .Concat(open.SelectMany(t => t.GetMethods(Declared).Where(m => m.IsVirtual && !m.IsFinal && !IsWrittenForARecord(m))
+                .Select(m => $"{t.Name.Split('`')[0]}::{m.Name}({string.Join(", ", m.GetParameters().Select(p => p.ParameterType.Name))})")))
+            .Distinct().Order(StringComparer.Ordinal).ToList();
+
+        // The accessors of a property without a body are the compiler's as well; the property is not.
+        static bool IsWrittenForARecord(MethodInfo method) =>
+            method.IsDefined(typeof(CompilerGeneratedAttribute), inherit: false) && (!method.IsSpecialName || method.Name == "get_EqualityContract");
     }
 
     // ── The library ────────────────────────────────────────────────────────────────────────
@@ -353,9 +441,23 @@ public sealed class RulesDataLibrarySurfaceGuardTests
         Assert.Empty(Tables.Intersect(Columns).Concat(Tables.Intersect(OtherWords)).Concat(Columns.Intersect(OtherWords)));
     }
 
-    [Fact(DisplayName = "414c: every parameter of Spaarke.Rules.Data through which a caller chooses columns or conditions is listed")]
+    [Fact(DisplayName = "414c: every parameter, settable property and field of Spaarke.Rules.Data through which a caller chooses columns or conditions is listed")]
     public void EveryColumnParameter_IsListed() =>
         Assert.Equal(ColumnParameters.Keys.Order(StringComparer.Ordinal), ColumnParametersOf(RulesDataLibrary.Types));
+
+    [Fact(DisplayName = "414c: Spaarke.Rules.Data has no static field that can hold state, but for the listed constant data")]
+    public void TheLibrary_KeepsNothing()
+    {
+        var (notReadonly, constantData) = StaticFieldsOf(RulesDataLibrary.Types);
+
+        Assert.True(notReadonly.Count == 0, "A static field that is not readonly keeps what a call left in it:\n  " + string.Join("\n  ", notReadonly));
+        Assert.Equal(StaticData.Keys.Order(StringComparer.Ordinal), constantData);
+        Assert.All(StaticData, e => Assert.False(string.IsNullOrWhiteSpace(e.Value), e.Key));
+    }
+
+    [Fact(DisplayName = "414c: every interface and every abstract or virtual member of Spaarke.Rules.Data is listed: an implementation outside it runs in its flow")]
+    public void EveryOpening_IsListed() =>
+        Assert.Equal(Openings.Values.SelectMany(m => m).Order(StringComparer.Ordinal), OpeningsOf(RulesDataLibrary.Types));
 
     private static readonly Regex ColumnCall = new(@"\bIpRenewalHistorySource\s*\.\s*(?<method>Read(?:Rows|Row|RowsAt)Async)\b(?<call>\s*\()?", RegexOptions.CultureInvariant);
 
@@ -456,6 +558,40 @@ public sealed class RulesDataLibrarySurfaceGuardTests
             ["SurfaceTakesColumns.Read(attribute)", "SurfaceTakesColumns.Read(columnSet)", "SurfaceTakesColumns.Read(filter)", "SurfaceTakesColumns.Read(names)", "SurfaceTakesColumns.Read(table)"],
             ColumnParametersOf([typeof(SurfaceTakesColumns)]));
         Assert.Empty(ColumnParametersOf([typeof(SurfaceReadsAsListed)]));
+        Assert.Equal(
+            ["SurfaceIsHandedColumns.Attribute", "SurfaceIsHandedColumns.Columns", "SurfaceIsHandedColumns.Criteria", "SurfaceIsHandedColumns.Names", "SurfaceIsHandedColumns.Table"],
+            ColumnParametersOf([typeof(SurfaceIsHandedColumns)]));
+        Assert.Equal(["SurfacePositionalColumns..ctor(Columns)"], ColumnParametersOf([typeof(SurfacePositionalColumns)]));
+        Assert.Empty(ColumnParametersOf([typeof(SurfaceChoosesItsOwnColumns)]));
+    }
+
+    [Fact(DisplayName = "414c control: a static field that is not readonly, and a readonly collection, cache, Lazy, weak table, delegate and object fire; a constant, a simple value, a list written in code and a lambda do not")]
+    public void StaticFields_Controls()
+    {
+        var (notReadonly, open) = StaticFieldsOf(IlCallScan.WithNested(typeof(SurfaceKeepsInAField)));
+        Assert.Equal(["SurfaceKeepsInAField.<Last>k__BackingField", "SurfaceKeepsInAField._count", "SurfaceKeepsInAField._ofThisThread"], notReadonly);
+        Assert.Equal(
+            ["SurfaceKeepsInAField.Any", "SurfaceKeepsInAField.Cache", "SurfaceKeepsInAField.Later", "SurfaceKeepsInAField.Names", "SurfaceKeepsInAField.OfARow", "SurfaceKeepsInAField.Rows", "SurfaceKeepsInAField.Runs"],
+            open);
+
+        // With the types the compiler makes for them: the class of a lambda, the class of a method used as a delegate, and the values of a list.
+        var made = IlCallScan.WithNested(typeof(SurfaceKeepsNothing)).ToList();
+        Assert.Contains(made, t => t.Name == "<>c");
+        Assert.Contains(made, t => t.Name == "<>O");
+        var values = typeof(SurfaceKeepsNothing).Assembly.GetType("<PrivateImplementationDetails>", throwOnError: true)!;
+        var (none, noneOpen) = StaticFieldsOf(made.Append(values));
+        Assert.Empty(none);
+        Assert.Empty(noneOpen);
+    }
+
+    [Fact(DisplayName = "414c control: a new interface and each member of it, and a new abstract, virtual and overridden member fire; a sealed type, a sealed member and what the compiler writes for a record do not")]
+    public void Openings_Controls()
+    {
+        Assert.Equal(["ISurfaceRow::Read(Guid)", "ISurfaceRow::get_Id()", "interface ISurfaceRow"], OpeningsOf([typeof(ISurfaceRow)]));
+        Assert.Equal(
+            ["SurfaceIsOpen::Judge(Guid)", "SurfaceIsOpen::ToString()", "SurfaceIsOpen::get_Limit()", "SurfaceIsOpen::set_Limit(Nullable`1)"],
+            OpeningsOf([typeof(SurfaceIsOpen)]));
+        Assert.Empty(OpeningsOf([typeof(SurfaceIsClosed), typeof(SurfaceIsAnOpenRecord), typeof(SurfaceReadsAsListed)]));
     }
 }
 
@@ -552,6 +688,101 @@ internal static class SurfaceTakesColumns
     internal static bool Read(IEnumerable<string> names, ColumnSet columnSet, FilterExpression filter, string attribute, string table, Guid id, string code) =>
         names.Any() || columnSet.AllColumns || filter.Filters.Count > 0 || attribute == table || code == id.ToString();
 }
+
+/// <summary>MUST FIRE: columns and conditions, as an <c>init</c> property, a <c>set</c> property and a field.</summary>
+internal sealed class SurfaceIsHandedColumns
+{
+    internal static readonly string[] Names = ["sprk_rightid"];
+
+    internal FilterExpression? Criteria = null;
+
+    internal IReadOnlyList<string> Columns { get; init; } = [];
+
+    internal string? Attribute { get; set; }
+
+    internal string? Table { get; init; }
+}
+
+/// <summary>MUST FIRE ONCE: a positional property is the parameter of its constructor.</summary>
+internal sealed record SurfacePositionalColumns(IReadOnlyList<string> Columns);
+
+/// <summary>MUST NOT FIRE: columns no caller can set, a constant, and a settable text that is no column.</summary>
+internal sealed class SurfaceChoosesItsOwnColumns
+{
+    internal const string RightColumn = "sprk_rightid";
+    private static readonly string[] Own = [RightColumn];
+
+    internal IReadOnlyList<string> Columns => Own;
+
+    internal string? Attribute { get; private set; }
+
+    internal string? Language { get; init; }
+
+    internal void Reset() => Attribute = null;
+}
+
+/// <summary>MUST FIRE: each static field that can hold state.</summary>
+internal static class SurfaceKeepsInAField
+{
+    internal static readonly Dictionary<Guid, string> Rows = [];
+    internal static readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, string> Cache = new();
+    internal static readonly string[] Names = ["sprk_rightid"];
+    internal static readonly Lazy<Guid> Later = new(Guid.NewGuid);
+    internal static readonly ConditionalWeakTable<Entity, object> OfARow = [];
+    internal static readonly Func<int> Runs = () => ++_count;
+    internal static readonly object Any = new();
+    private static int _count;
+
+    [ThreadStatic]
+    private static string? _ofThisThread;
+
+    internal static string? Last { get; set; }
+
+    internal static void Keep(string value) => _ofThisThread = value + _ofThisThread;
+}
+
+/// <summary>MUST NOT FIRE: constants, simple values, and what the compiler makes for a list written in code, a lambda and a method used as a delegate.</summary>
+internal static class SurfaceKeepsNothing
+{
+    internal const string Column = "sprk_rightid";
+    internal static readonly Guid Id = new("10000000-0000-4000-8000-000000000001");
+    internal static readonly DateOnly? First = new DateOnly(2027, 1, 1);
+
+    internal static int Sum(IReadOnlyList<int> numbers) => numbers.Where(n => n > 0).Select(Math.Abs).Concat(new[] { 1, 2, 3, 4, 5, 6 }).Sum();
+}
+
+/// <summary>MUST FIRE: a new interface, and each of its members.</summary>
+internal interface ISurfaceRow
+{
+    Guid Id { get; }
+
+    bool Read(Guid rightId);
+}
+
+/// <summary>MUST FIRE: an abstract, a virtual and an overridden member of a type that is not sealed.</summary>
+internal abstract class SurfaceIsOpen
+{
+    internal virtual int? Limit { get; init; }
+
+    public override string ToString() => $"{Limit}";
+
+    internal abstract bool Judge(Guid rightId);
+
+    internal bool Judged(Guid rightId) => Judge(rightId);
+}
+
+/// <summary>MUST NOT FIRE: a sealed type that implements and overrides.</summary>
+internal sealed class SurfaceIsClosed : SurfaceIsOpen, ISurfaceRow
+{
+    public Guid Id => Guid.Empty;
+
+    internal override bool Judge(Guid rightId) => rightId == Id;
+
+    public bool Read(Guid rightId) => Judged(rightId);
+}
+
+/// <summary>MUST NOT FIRE: a record with no member of its own to override.</summary>
+internal record SurfaceIsAnOpenRecord(Guid Id);
 
 /// <summary>MUST NOT FIRE: the form of the library's own reads.</summary>
 internal static class SurfaceReadsAsListed

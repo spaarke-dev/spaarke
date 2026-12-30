@@ -205,7 +205,7 @@ public class SubmissionSourceEmailLinkNotFilingGuardTests
         foreach (var file in MovedSharedFiles)
             yield return (file, File.ReadAllText(Path.Combine(SourceScan.RepoRoot, file.Replace('/', Path.DirectorySeparatorChar))));
 
-        // Task 414c: the library that holds code of the BFF for other hosts as well.
+        // Task 414c: the library that holds code of the BFF.
         foreach (var file in RulesDataLibrary.SourceFiles())
             yield return (SourceScan.Relative(file).Replace('\\', '/'), File.ReadAllText(file));
     }

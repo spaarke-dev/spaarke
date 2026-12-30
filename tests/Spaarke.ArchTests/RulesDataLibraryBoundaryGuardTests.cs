@@ -17,11 +17,13 @@ namespace Spaarke.ArchTests;
 /// name.</b></item>
 /// <item><b>Every delegate is listed</b> (<see cref="Delegates"/>): a function a caller hands in runs the caller's code inside the library, so each one is named
 /// with what it is for.</item>
-/// <item><b>It reaches no BFF, no AI, no Graph and no ASP.NET Core</b>, directly or through what it references (ADR-052: a host other than the BFF uses it).</item>
+/// <item>For both lists a property with a <c>set</c> or an <c>init</c> and a field that is not private count like a parameter
+/// (<see cref="RulesDataLibrary.SettableMembers"/>); a positional property is listed once, as the parameter of its constructor.</item>
+/// <item><b>It reaches no BFF, no AI, no Graph and no ASP.NET Core</b>, directly or through what it references (ADR-052).</item>
 /// </list>
-/// <para>Enforced by: this guard (CI and the Stop hook), with must-fire controls (a class that takes, holds and returns each, a new delegate, a new id of a
-/// person, a chain that reaches each family) and must-not-fire controls (a class that takes none of them, the real library).</para>
-/// <para><b>Maintenance.</b> A new delegate or a new parameter that names a person gets an entry with its reason, reviewed by the access owner (uac-r2). An
+/// <para>Enforced by: this guard (CI and the Stop hook), with must-fire controls (a class that takes, holds and returns each, a new delegate and a new id of a
+/// person as a parameter, an <c>init</c> property, a <c>set</c> property and a field, a chain that reaches each family) and must-not-fire controls (a class that takes none of them, the real library).</para>
+/// <para><b>Maintenance.</b> A new delegate, or a new parameter, property or field that names a person, gets an entry with its reason, reviewed by the access owner (uac-r2). An
 /// entry whose member is gone is removed (the lists are exact). ADR-052, ADR-028.</para>
 /// </remarks>
 public sealed class RulesDataLibraryBoundaryGuardTests
@@ -36,7 +38,7 @@ public sealed class RulesDataLibraryBoundaryGuardTests
         nameof(HttpContext), nameof(HttpRequest), nameof(IHttpContextAccessor),
     };
 
-    /// <summary>Every delegate parameter ("Type.Method(parameter)") and what it is for. Exact: a new one fails, one that is gone fails.</summary>
+    /// <summary>Every delegate a caller can hand in ("Type.Method(parameter)", "Type.Member") and what it is for. Exact: a new one fails, one that is gone fails.</summary>
     private static readonly IReadOnlyDictionary<string, string> Delegates = new Dictionary<string, string>(StringComparer.Ordinal)
     {
         ["ApplicationRecordIdentities..ctor(ontologyWriter)"] = "the identity that writes Decision Records, asked for only when a row needs it",
@@ -49,7 +51,7 @@ public sealed class RulesDataLibraryBoundaryGuardTests
         ["IpRenewalHistory.LastPaid(paidOn)"] = "which date of the caller's row says when it was paid",
     };
 
-    /// <summary>Every parameter with an id that is named like a person, and what it is: an identity a stored row is compared with, or a value of a stored row.
+    /// <summary>Every parameter, settable property and field with an id that is named like a person, and what it is: an identity a stored row is compared with, or a value of a stored row.
     /// None is the person who asks.</summary>
     private static readonly IReadOnlyDictionary<string, string> PersonLikeIds = new Dictionary<string, string>(StringComparer.Ordinal)
     {
@@ -74,6 +76,10 @@ public sealed class RulesDataLibraryBoundaryGuardTests
         ["WriterCreatedRecord.AddConditions(writerUserId)"] = "the identity that writes Decision Records",
         ["WriterCreatedRecord.FetchXmlFilter(writerUserId)"] = "the same",
         ["WriterCreatedRecord.Allowed(writerUserId)"] = "the same",
+        ["IpFactRight.ApprovedByUserId"] = "a value of a stored right",
+        ["IpFactRight.ApprovedByContactId"] = "a value of a stored right",
+        ["IpFactRenewal.CreatedBy"] = "the creator a stored row names",
+        ["IpFactRenewal.CreatedOnBehalfBy"] = "the on-behalf-of user a stored row names",
         ["OwnershipRow..ctor(ContactId)"] = "a value of a stored ownership row",
         ["Trusted..ctor(ConfirmedBy)"] = "a value of a stored Decision Record",
     };
@@ -94,13 +100,14 @@ public sealed class RulesDataLibraryBoundaryGuardTests
 
     // ── What comes in ──────────────────────────────────────────────────────────────────────
 
-    /// <summary>What a caller can hand in: the compiler's own members (a closure, a property's setter) stand beside the member they belong to, and an <c>out</c>
-    /// parameter brings nothing in.</summary>
-    private static IEnumerable<(string Name, ParameterInfo Parameter)> Parameters(IEnumerable<Type> types) =>
+    /// <summary>What a caller can hand in: every parameter, settable property and field. The compiler's own members (a closure, a property's setter) stand beside the
+    /// member they belong to, and an <c>out</c> parameter brings nothing in.</summary>
+    private static IEnumerable<(string Name, string Named, Type Type)> WaysIn(IReadOnlyList<Type> types) =>
         types.Where(t => !t.FullName!.Contains('<', StringComparison.Ordinal))
             .SelectMany(t => t.GetMethods(Declared).Cast<MethodBase>().Concat(t.GetConstructors(Declared))
                 .Where(m => !m.Name.Contains('<', StringComparison.Ordinal) && !m.Name.StartsWith("set_", StringComparison.Ordinal))
-                .SelectMany(m => m.GetParameters().Where(p => !p.IsOut).Select(p => ($"{ShortName(t)}.{m.Name}({p.Name})", p))));
+                .SelectMany(m => m.GetParameters().Where(p => !p.IsOut).Select(p => ($"{ShortName(t)}.{m.Name}({p.Name})", p.Name!, p.ParameterType))))
+            .Concat(RulesDataLibrary.SettableMembers(types));
 
     private static string ShortName(Type type) => type.Name.Split('`')[0];
 
@@ -121,21 +128,21 @@ public sealed class RulesDataLibraryBoundaryGuardTests
             .Distinct().Order(StringComparer.Ordinal).ToList();
     }
 
-    private static List<string> DelegatesOf(IEnumerable<Type> types) =>
-        Parameters(types).Where(p => MadeOf(p.Parameter.ParameterType).Any(t => typeof(Delegate).IsAssignableFrom(t)))
+    private static List<string> DelegatesOf(IReadOnlyList<Type> types) =>
+        WaysIn(types).Where(p => MadeOf(p.Type).Any(t => typeof(Delegate).IsAssignableFrom(t)))
             .Select(p => p.Name).Distinct().Order(StringComparer.Ordinal).ToList();
 
-    private static List<string> PersonLikeIdsOf(IEnumerable<Type> types) =>
-        Parameters(types).Where(p => MadeOf(p.Parameter.ParameterType).Any(t => t == typeof(Guid)) && PersonLike.IsMatch(p.Parameter.Name!))
+    private static List<string> PersonLikeIdsOf(IReadOnlyList<Type> types) =>
+        WaysIn(types).Where(p => MadeOf(p.Type).Any(t => t == typeof(Guid)) && PersonLike.IsMatch(p.Named))
             .Select(p => p.Name).Distinct().Order(StringComparer.Ordinal).ToList();
 
     [Fact(DisplayName = "414c: no member of Spaarke.Rules.Data takes, returns or holds a caller, a principal or a request")]
     public void NoCallerComesIn() => Assert.Empty(CallerProblems(RulesDataLibrary.Types));
 
-    [Fact(DisplayName = "414c: every delegate parameter of Spaarke.Rules.Data is listed with what it is for")]
+    [Fact(DisplayName = "414c: every delegate that Spaarke.Rules.Data takes, as a parameter, a property or a field, is listed with what it is for")]
     public void EveryDelegate_IsListed() => Assert.Equal(Delegates.Keys.Order(StringComparer.Ordinal), DelegatesOf(RulesDataLibrary.Types));
 
-    [Fact(DisplayName = "414c: every id parameter of Spaarke.Rules.Data named like a person is listed with what it is; none is the person who asks")]
+    [Fact(DisplayName = "414c: every id that Spaarke.Rules.Data takes, as a parameter, a property or a field, named like a person is listed with what it is; none is the person who asks")]
     public void EveryIdNamedLikeAPerson_IsListed()
     {
         Assert.Equal(PersonLikeIds.Keys.Order(StringComparer.Ordinal), PersonLikeIdsOf(RulesDataLibrary.Types));
@@ -160,6 +167,21 @@ public sealed class RulesDataLibraryBoundaryGuardTests
         Assert.Empty(CallerProblems([typeof(RulesDataPlainReader)]));
         Assert.Empty(DelegatesOf([typeof(RulesDataPlainReader)]));
         Assert.Empty(PersonLikeIdsOf([typeof(RulesDataPlainReader)]));
+    }
+
+    [Fact(DisplayName = "414c control: a delegate and an id of a person fire as an init property, a set property and a field; a positional one is listed once, and one that no caller can set does not fire")]
+    public void SettableMembers_Controls()
+    {
+        Assert.Equal(["RulesDataIsHandedAPerson.Ask", "RulesDataIsHandedAPerson.Choose", "RulesDataIsHandedAPerson.Filter"], DelegatesOf([typeof(RulesDataIsHandedAPerson)]));
+        Assert.Equal(
+            ["RulesDataIsHandedAPerson.ActorId", "RulesDataIsHandedAPerson.CallerId", "RulesDataIsHandedAPerson.RequestedBy"],
+            PersonLikeIdsOf([typeof(RulesDataIsHandedAPerson)]));
+
+        Assert.Equal(["RulesDataPositional..ctor(Ask)"], DelegatesOf([typeof(RulesDataPositional)]));
+        Assert.Equal(["RulesDataPositional..ctor(CallerId)"], PersonLikeIdsOf([typeof(RulesDataPositional)]));
+
+        Assert.Empty(DelegatesOf([typeof(RulesDataSetsItsOwn)]));
+        Assert.Empty(PersonLikeIdsOf([typeof(RulesDataSetsItsOwn)]));
     }
 
     // ── What it reaches ────────────────────────────────────────────────────────────────────
@@ -230,6 +252,40 @@ internal static class RulesDataTakesAPerson
 {
     internal static bool Read(Guid callerId, Guid? onBehalfOfUserId, IReadOnlyList<Guid> personIds, Guid requestedBy, Func<Guid, bool> filter) =>
         filter(callerId) || onBehalfOfUserId is null || personIds.Contains(requestedBy);
+}
+
+/// <summary>MUST FIRE: a person's id and a delegate, each as an <c>init</c> property, a <c>set</c> property and a field.</summary>
+internal sealed class RulesDataIsHandedAPerson
+{
+    internal Guid ActorId = Guid.Empty;
+    internal Func<Guid, bool>? Choose = null;
+
+    internal Guid CallerId { get; init; }
+
+    internal Guid? RequestedBy { get; set; }
+
+    internal Func<Guid, bool>? Ask { get; init; }
+
+    internal Func<Guid, bool>? Filter { get; set; }
+}
+
+/// <summary>MUST FIRE ONCE EACH: a positional property is the parameter of its constructor.</summary>
+internal sealed record RulesDataPositional(Guid CallerId, Func<Guid, bool> Ask);
+
+/// <summary>MUST NOT FIRE: members no caller can set, and a settable id of a row.</summary>
+internal sealed class RulesDataSetsItsOwn
+{
+    private readonly Guid _callerId = Guid.NewGuid();
+
+    internal Guid RightId { get; init; }
+
+    internal Guid UserId => _callerId;
+
+    internal Guid WriterId { get; private set; }
+
+    internal Func<bool>? Ask { get; private set; }
+
+    internal void Reset() => (WriterId, Ask) = (Guid.Empty, () => true);
 }
 
 /// <summary>MUST NOT FIRE: ids of rows, and a text that names a person's column.</summary>

@@ -151,7 +151,7 @@ internal abstract record IpReinstatementTrust
 /// </summary>
 /// <remarks>
 /// <para><b>Read as the application.</b> The caller has decided who may ask. Nothing is logged here; the answer is a code (ADR-015).</para>
-/// <para><b>Component justification (CLAUDE.md section 11).</b> Existing: <see cref="IpRenewalDecisionWriter"/>'s check of a renewal record and
+/// <para><b>Component justification (CLAUDE.md section 11).</b> Existing: <c>IpRenewalDecisionWriter</c>'s check of a renewal record and
 /// <see cref="ApplicationDecisionRecord"/>. Extension: the first is about another record's facts and transition; the second holds what every such
 /// record shares, and this type adds only its code, right, facts and id. Cost of doing nothing: the route and the engine would each decide what
 /// makes this record genuine.</para>
@@ -182,7 +182,7 @@ internal static class IpReinstatementRecord
 
     /// <summary>Reads and checks the record at <paramref name="recordId"/> as one of right <paramref name="rightId"/>. Throws only for the caller's own
     /// cancellation.</summary>
-    /// <param name="writerIdentity">The <c>systemuserid</c> of the configured Ontology writer (<see cref="DecisionRecordWriter.WriterUserIdAsync"/>).</param>
+    /// <param name="writerIdentity">The <c>systemuserid</c> of the configured Ontology writer (<c>DecisionRecordWriter.WriterUserIdAsync</c>).</param>
     /// <param name="bffApplicationIds">The BFF's application ids from the server's configuration (<see cref="ApplicationDecisionRecord.CheckAsync"/>).</param>
     internal static async Task<IpReinstatementTrust> ReadAsync(
         IGenericEntityService entities, Func<CancellationToken, Task<Guid>> writerIdentity, IReadOnlySet<Guid> bffApplicationIds, Guid recordId,

@@ -5,7 +5,7 @@ namespace Spaarke.ArchTests;
 
 /// <summary>
 /// spaarke-rules-engine-r1 task 414c: what moved to the library <c>Spaarke.Rules.Data</c> is defined there and nowhere else in <c>src/server</c>. Two
-/// definitions of one judgement can differ, and then two hosts judge the same right in two ways.
+/// definitions of one judgement can differ, and then the same right is judged in two ways.
 /// </summary>
 /// <remarks>
 /// <para>Two scans of the comment-free source. (1) Every type the library declares: no other file declares a type of that name. (2) The parts the moved code
@@ -44,7 +44,7 @@ public sealed class RulesDataSingleDefinitionGuardTests
         new("the row ids of a right's periods", @">\s+PeriodsById" + OwnBody, "IpRenewalRowColumns.cs"),
         new("the current owners", @"\bCurrentOwners\s*\(\s*(?:IReadOnly|IEnumerable|List|this\b)|\brecord\s+(?:class\s+|struct\s+)?(?:OwnershipRow|Effective\s*<)", "IpOwnership.cs"),
         new(PeriodsCovered, @"""sprk_periodscovered""", "IpRenewalRowColumns.cs"),
-        new("the closed reason of a lapsed right", @"""LAPSED""", "IpRenewalRowColumns.cs"),
+        new("the closed reason of a lapsed right", @"""LAPSED""", "IpRenewalCodes.cs"),
         new("the renewal and reinstatement codes",
             @"""(?:ip_renewal\.(?:history_unreadable|reinstatement_unavailable|person_rows_with_application)|ip_reinstate_re(?:ad|cord)\.\w+|application_decision_record\.\w+)""", "*"),
     ];

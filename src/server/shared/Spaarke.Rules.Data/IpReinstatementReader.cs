@@ -69,8 +69,8 @@ internal abstract record IpLastingReinstatement
 }
 
 /// <summary>
-/// spaarke-ip-module-r1 task 064 slice R1b: THE reader of a right's lasting reinstatement, for the fact document (<see cref="IpFactSource"/>) and W3
-/// (<see cref="IpRenewalPeriodWriter"/>) alike. It finds the right's reinstatement records, has each judged by the one trust check
+/// spaarke-ip-module-r1 task 064 slice R1b: THE reader of a right's lasting reinstatement, for the fact document (<c>IpFactSource</c>) and W3
+/// (<c>IpRenewalPeriodWriter</c>) alike. It finds the right's reinstatement records, has each judged by the one trust check
 /// (<see cref="IpReinstatementRecord.CheckAsync"/>), and answers with the latest and the skip limit of them all.
 /// </summary>
 /// <remarks>
@@ -112,7 +112,7 @@ internal sealed class IpReinstatementReader
     private readonly ILogger<IpReinstatementReader> _logger;
 
     /// <param name="entities">Reads as the application.</param>
-    /// <param name="writerIdentity">The <c>systemuserid</c> of the configured Ontology writer (<see cref="DecisionRecordWriter.WriterUserIdAsync"/>).</param>
+    /// <param name="writerIdentity">The <c>systemuserid</c> of the configured Ontology writer (<c>DecisionRecordWriter.WriterUserIdAsync</c>).</param>
     /// <param name="bffApplicationIds">The BFF's application ids from the server's configuration.</param>
     /// <param name="logger">Takes the one Error of a read that failed.</param>
     public IpReinstatementReader(

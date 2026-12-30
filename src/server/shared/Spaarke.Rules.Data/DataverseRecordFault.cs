@@ -8,7 +8,7 @@ internal static class DataverseRecordFault
 {
     /// <summary>
     /// Dataverse error code <c>0x80040217 ObjectDoesNotExist</c> as a signed 32-bit integer, which is how
-    /// <see cref="OrganizationServiceFault.ErrorCode"/> exposes it.
+    /// <c>OrganizationServiceFault.ErrorCode</c> exposes it.
     /// </summary>
     private const int ObjectDoesNotExistErrorCode = -2147220969;
 

@@ -99,7 +99,11 @@ public sealed class IpRenewalOfficeZoneColumnGuardTests
     };
 
     private static bool IsRenewalFile(string path, string text) =>
-        path.Contains("/Services/Ip/Renewals/", StringComparison.Ordinal) || RulesDataLibrary.IsSource(path) || text.Contains("IpRenewalPeriodWriter.", StringComparison.Ordinal) || RenewalScope.IsMatch(text);
+        path.Contains("/Services/Ip/Renewals/", StringComparison.Ordinal) || RulesDataLibrary.IsSource(path) || text.Contains("IpRenewalPeriodWriter.", StringComparison.Ordinal)
+        || text.Contains("IpRenewalRowIdCheck.", StringComparison.Ordinal) || RenewalScope.IsMatch(text);
+
+    /// <summary>The classes that declare one of the lapse columns' constants, as a qualifier in front of it.</summary>
+    private const string LapseQualifier = "(?:(?:IpRenewalPeriodWriter|IpRenewalRowColumns|IpRenewalRowIdCheck)\\.)?";
 
     /// <summary>Every write form of a lapse-date column in a file that deals with the renewal table, other than W3's.</summary>
     internal static List<string> OtherWriters(IReadOnlyDictionary<string, string> code) =>
@@ -107,7 +111,7 @@ public sealed class IpRenewalOfficeZoneColumnGuardTests
             .Where(f => IsRenewalFile(f.Path, f.Value) && !f.Path.EndsWith(PeriodWriterFile, StringComparison.Ordinal)
                         && !NoRenewalWrite.Any(a => f.Path.EndsWith(a, StringComparison.Ordinal)))
             .SelectMany(f => LapseColumns
-                .Where(c => WriteOf($"(?:\"{c.Key}\"|(?:IpRenewalPeriodWriter\\.)?{c.Value})").IsMatch(f.Value))
+                .Where(c => WriteOf($"(?:\"{c.Key}\"|{LapseQualifier}{c.Value})").IsMatch(f.Value))
                 .Select(c => $"{f.Path} writes {c.Key}"))
             .ToList();
 
@@ -282,6 +286,8 @@ public sealed class IpRenewalOfficeZoneColumnGuardTests
     [InlineData("Ip/IpRenewalByHand.cs", "var t = \"sprk_iprenewal\"; row.SetAttributeValue(\"sprk_periodnumber\", 5);", true)]
     [InlineData("Import/NewImport.cs", "var e = new Entity(\"sprk_iprenewal\") { Attributes = { { \"sprk_officetimezone\", z } } };", true)]
     [InlineData("Ip/Other.cs", "row.Attributes.Add(IpRenewalPeriodWriter.PeriodColumn, 5);", true)]
+    [InlineData("Ip/Other.cs", "row[IpRenewalRowColumns.PeriodColumn] = 5;", true)]
+    [InlineData("Ip/Other.cs", "row.Attributes.Add(IpRenewalRowIdCheck.PeriodColumn, 5);", true)]
     [InlineData("Ip/Renewals/IpRenewalDecisionWriter.cs", "var d = e.GetAttributeValue<DateTime?>(IpRenewalPeriodWriter.DueDateColumn); var q = new ColumnSet(IpRenewalPeriodWriter.GraceEndColumn, \"x\");", false)]
     [InlineData("Office/OfficeService.cs", "payload[\"sprk_duedate\"] = due;", false)]
     [InlineData("Ip/Renewals/Doc.cs", "// row[DueDateColumn] = d; is W3's", false)]

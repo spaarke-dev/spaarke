@@ -126,7 +126,7 @@ public class IpFilingDateWriterGuardTests
     {
         using var bff = Module(typeof(Program));
         using var shared = Module(typeof(DataverseServiceClientImpl));
-        using var library = Module(typeof(IpRenewalHistorySource)); // code of the BFF that other hosts use as well
+        using var library = Module(typeof(IpRenewalHistorySource)); // code the BFF uses from the library
         Assert.Contains(library.GetTypes(), t => t.FullName == typeof(IpFilingDateFact).FullName);
         var found = Found(bff).Concat(Found(shared)).Concat(Found(library)).ToList();
 

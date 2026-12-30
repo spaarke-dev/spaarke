@@ -22,7 +22,7 @@ namespace Spaarke.Rules.Data;
 /// </summary>
 /// <remarks>
 /// <para><b>The allow-list.</b> One id today: the BFF writer identity, the <c>systemuserid</c> that
-/// <see cref="OntologyWriterDataverseClient.GetWriterUserIdAsync"/> reads (WhoAmI on the writer's own connection, app-only, cached). Callers
+/// <c>OntologyWriterDataverseClient.GetWriterUserIdAsync</c> reads (WhoAmI on the writer's own connection, app-only, cached). Callers
 /// pass that id in; a fault reading it propagates and the caller fails its decision closed. <see cref="Guid.Empty"/> is refused here (an
 /// <see cref="ArgumentException"/>), so an unknown writer never becomes a filter that matches nothing and reads as "no record".</para>
 /// <para><b>Forms.</b> A <see cref="QueryExpression"/> form (<see cref="AddConditions(FilterExpression, Guid)"/> on a query's criteria, or
