@@ -1228,6 +1228,13 @@ export interface ComposeEditorHandle {
   getLoadedHtml(): string | null;
 
   /**
+   * Show `html` in place of the text of an unsaved draft: the newer text of the same draft from another window. It counts as loaded,
+   * not as an edit, the cursor stays at its position, and undo does not bring the former text back. False, and nothing changes,
+   * while the person is entering text: with an input method, in the instruction dialog, or for a comment.
+   */
+  replaceDraftHtml(html: string): boolean;
+
+  /**
    * FR-04 draft-into-editor (spaarkeai-compose-r2 task 016). Materialize a
    * `compose`-disposition draft — re-read FROM the stored session-ledger entry
    * by ComposeWorkspace (ADR-040 render-follows-store) — into the TipTap
@@ -3538,6 +3545,24 @@ export const ComposeEditor = React.forwardRef<ComposeEditorHandle, ComposeEditor
         // store. Read-only — no dirty reset, no byte authoring, no network. Null when unmounted.
         getDraftHtml: () => (editor ? editor.getHTML() : null),
         getLoadedHtml: () => loadedHtmlRef.current,
+        replaceDraftHtml: html => {
+          if (!editor || editor.view.composing || instructionPrompt.open || pendingCommentRange) return false;
+          const { from } = editor.state.selection;
+          editor
+            .chain()
+            .setContent(html)
+            .command(({ tr, commands }) => commands.setTextSelection(Math.min(from, tr.doc.content.size)))
+            .run();
+          // Without its plugin the state has no history, and with it a new one.
+          const { plugins } = editor.state;
+          editor.unregisterPlugin('history');
+          editor.registerPlugin(plugins[0], () => [...plugins]);
+          paraIdSnapshotRef.current = captureParaIdSnapshot(editor);
+          opLogRef.current?.reset();
+          dirtyRef.current = false;
+          loadedHtmlRef.current = editor.getHTML();
+          return true;
+        },
         // FR-04 seam (task 016) now delegates to the FR-16 redline path (task 033):
         // the stored ledger draft renders as a PENDING redline, not a committed
         // insertion. ComposeWorkspace's render-follows-store path calls this.
@@ -3633,7 +3658,16 @@ export const ComposeEditor = React.forwardRef<ComposeEditorHandle, ComposeEditor
       // call (React state), not every render. `paraIdMap` (task 011) is included so a doc
       // reload/reassignment that changes the WS-4 reference map rebuilds the deterministic
       // resolution closure rather than reading a stale array.
-      [editor, redline, qaHighlight, advisoryComments.createThread, advisoryComments.threads, paraIdMap]
+      [
+        editor,
+        redline,
+        qaHighlight,
+        advisoryComments.createThread,
+        advisoryComments.threads,
+        paraIdMap,
+        instructionPrompt.open,
+        pendingCommentRange,
+      ]
     );
 
     // ----- Render ---------------------------------------------------------

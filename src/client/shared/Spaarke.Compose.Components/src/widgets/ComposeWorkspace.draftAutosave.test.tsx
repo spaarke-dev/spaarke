@@ -16,7 +16,7 @@
 import * as React from 'react';
 import { cleanup, fireEvent, render, screen, act, waitFor } from '@testing-library/react';
 import { FluentProvider, webLightTheme } from '@fluentui/react-components';
-import { saveComposeDraft, getComposeDraft } from './composeDraftStore';
+import { composeDraftKey, saveComposeDraft, getComposeDraft } from './composeDraftStore';
 import { draftsOfTab, persistActiveComposeLogicalId } from './composeIdentity';
 import { ComposeDraftTabContext, ComposeUnsavedWorkContext } from '../context/composeDraftTab';
 import { signInAs } from '../__tests__/helpers/signedInPerson';
@@ -91,6 +91,10 @@ jest.mock('./ComposeEditor', () => {
           isDirty: () => typed.isDirty,
           getDraftHtml: () => typed.html,
           getLoadedHtml: () => typed.loaded,
+          replaceDraftHtml: (html: string) => {
+            typed.html = html;
+            return true;
+          },
           serializeOperationLog: () => ({ orderedOps: [], baseVersion: null }),
           commitSaved: jest.fn(),
           getBaselineParaIdMap: () => [],
@@ -568,7 +572,7 @@ describe('ComposeWorkspace — FR-03 draft-safe autosave (client-only)', () => {
     expect(persistenceCalls()).toHaveLength(0);
   });
 
-  it('writes an edit over a newer draft of the same tab', async () => {
+  it('writes an edit beside a newer draft of the same tab', async () => {
     jest.useFakeTimers();
     persistActiveComposeLogicalId('lid-1', 'tab-1');
     saveComposeDraft('lid-1', DRAFT_HTML);
@@ -578,7 +582,37 @@ describe('ComposeWorkspace — FR-03 draft-safe autosave (client-only)', () => {
     saveComposeDraft('lid-1', '<p>newer</p>');
     typed.html = '<p>typed here</p>';
     await act(() => jest.advanceTimersByTimeAsync(15000));
-    expect(getComposeDraft('lid-1')?.html).toBe('<p>typed here</p>');
+    expect(getComposeDraft('lid-1')?.html).toBe('<p>newer</p>');
+    expect(draftsOfTab('tab-1').map(draft => draft.html)).toEqual(
+      expect.arrayContaining(['<p>typed here</p>', '<p>newer</p>'])
+    );
+    expect(draftsOfTab('tab-1').find(({ logicalId }) => logicalId === shownDraftId)?.html).toBe('<p>typed here</p>');
+    expect(screen.getAllByRole('button', { name: 'Open it' })).toHaveLength(1);
+
+    // It goes on under that id.
+    typed.html = '<p>typed on</p>';
+    await act(() => jest.advanceTimersByTimeAsync(15000));
+    expect(draftsOfTab('tab-1').map(draft => draft.html)).toEqual(
+      expect.arrayContaining(['<p>typed on</p>', '<p>newer</p>'])
+    );
+    expect(draftsOfTab('tab-1')).toHaveLength(2);
+  });
+
+  it('offers the newer text of an uploaded file that another window wrote, and leaves the file in the editor', async () => {
+    answerSeeds();
+    jest.useFakeTimers();
+    renderWorkspace(UPLOAD, 'tab-1');
+    await act(() => jest.advanceTimersByTimeAsync(0));
+    await act(() => jest.advanceTimersByTimeAsync(15000));
+    const [{ logicalId }] = draftsOfTab('tab-1');
+    expect(screen.queryByTestId('compose-tab-draft-notice')).toBeNull();
+    saveComposeDraft(logicalId, '<p>newer</p>');
+    act(() => void window.dispatchEvent(new StorageEvent('storage', { key: composeDraftKey(logicalId) })));
+    expect(editorProps.initialHtml).toBeNull();
+    expect(typed.html).toBe(DRAFT_HTML);
+    await click('Open it');
+    expect(editorProps.initialHtml).toBe('<p>newer</p>');
+    expect(draftsOfTab('tab-1').map(draft => draft.html)).toEqual(['<p>newer</p>']);
   });
 
   it('writes what was typed when the page is left', () => {

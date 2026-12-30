@@ -1,0 +1,341 @@
+/**
+ * ComposeWorkspace.twoWindows.test.tsx — the same unsaved draft is open in two browser windows of one person. With the real
+ * `ComposeEditor`. The other window is a second workspace of the same tab, or its writes to the draft store; both windows share the
+ * browser's storage, and the event that the browser sends for a write is sent here by `tell`.
+ */
+
+import * as React from 'react';
+import { act, fireEvent, render, screen, within, type RenderResult } from '@testing-library/react';
+import { FluentProvider, webLightTheme } from '@fluentui/react-components';
+import { PaneEventBusProvider } from '@spaarke/ai-widgets/events';
+import type { Editor } from '@tiptap/react';
+import { ComposeDraftTabContext } from '../context/composeDraftTab';
+import { signInAs } from '../__tests__/helpers/signedInPerson';
+import {
+  MAX_RETAINED_DRAFTS,
+  clearComposeDraft,
+  composeDraftKey,
+  getComposeDraft,
+  saveComposeDraft,
+} from './composeDraftStore';
+import { draftsOfTab, persistActiveComposeLogicalId } from './composeIdentity';
+import { ComposeWorkspace } from './ComposeWorkspace';
+import { __resetComposeAiToolbarActionsForTests, registerComposeAiToolbarAction } from './ComposeAiToolbar';
+
+const saved: string[] = [];
+let canSave = false;
+const mockFetch = jest.fn(async (url: string, init?: { body?: string }): Promise<Response> => {
+  if (url.includes('/create-on-save')) {
+    saved.push(init?.body ?? '');
+    if (canSave) {
+      const answer = {
+        documentRecordId: 'doc-1',
+        documentSpeId: 'item-1',
+        driveId: 'drive-1',
+        versionId: 'v1',
+        eTag: 'e1',
+      };
+      return { ok: true, status: 200, json: async () => ({ ...answer, size: 1 }) } as unknown as Response;
+    }
+  }
+  const { ApiError } = jest.requireActual('@spaarke/auth');
+  throw new ApiError(404, 'Synthetic', {});
+});
+jest.mock('@spaarke/auth', () => ({
+  ApiError: jest.requireActual('@spaarke/auth').ApiError,
+  buildBffApiUrl: jest.requireActual('@spaarke/auth').buildBffApiUrl,
+  authenticatedFetch: (url: string, init?: { body?: string }) => mockFetch(url, init),
+  useAuth: () => ({
+    isAuthenticated: true,
+    getAccessToken: async () => 'test-access-token',
+    authenticatedFetch: (url: string, init?: { body?: string }) => mockFetch(url, init),
+    tenantId: 'test-tenant',
+    logout: jest.fn(),
+  }),
+}));
+
+const ID = 'draft-1';
+const TAB = 'tab-1';
+const FIRST = '<p>First text.</p>';
+const NEWER = '<p>Newer text from the other window.</p>';
+const stored = (): string | undefined => getComposeDraft(ID)?.html;
+const textsOfTab = (): string[] => draftsOfTab(TAB).map(({ html }) => html.replace(/<[^>]+>/g, ''));
+const wait = (ms: number): Promise<void> =>
+  act(async () => void (await new Promise(resolve => setTimeout(resolve, ms))));
+
+interface Opened extends RenderResult {
+  editor: Editor;
+  text: () => string;
+  /** Type `text` at the start of the page. */
+  type: (text: string) => void;
+}
+
+async function open(): Promise<Opened> {
+  const result = render(
+    <FluentProvider theme={webLightTheme}>
+      <PaneEventBusProvider>
+        <ComposeDraftTabContext.Provider value={TAB}>
+          <ComposeWorkspace
+            bffBaseUrl="https://bff.example.test"
+            driveId=""
+            tenantId="test-tenant"
+            enqueueComposeAction={async () => ({})}
+          />
+        </ComposeDraftTabContext.Provider>
+      </PaneEventBusProvider>
+    </FluentProvider>
+  );
+  await within(result.container).findByRole('textbox');
+  await wait(200);
+  const { editor } = result.container.querySelector('.ProseMirror') as unknown as { editor: Editor };
+  return {
+    ...result,
+    editor,
+    text: () => editor.getText(),
+    type: text => act(() => void editor.commands.insertContentAt(1, text)),
+  };
+}
+
+/** Every window writes what was typed in it now, as it does on its tick. */
+const writeAll = (): void => act(() => void window.dispatchEvent(new Event('beforeunload', { cancelable: true })));
+const tell = (key: string | null = composeDraftKey(ID)): void =>
+  act(() => void window.dispatchEvent(new StorageEvent('storage', { key })));
+const come = (): void => act(() => void window.dispatchEvent(new Event('focus')));
+
+/** Save the page as a new document. */
+async function save({ editor }: Opened): Promise<void> {
+  canSave = true;
+  fireEvent.keyDown(editor.view.dom, { key: 's', code: 'KeyS', ctrlKey: true });
+  const name = await screen.findByRole('dialog');
+  fireEvent.change(within(name).getByTestId('compose-save-name-input'), { target: { value: 'Synthetic' } });
+  fireEvent.click(within(name).getByRole('button', { name: 'Save', hidden: true }));
+  await wait(100);
+}
+
+beforeEach(() => {
+  window.localStorage.clear();
+  window.sessionStorage.clear();
+  signInAs('person-1');
+  saved.length = 0;
+  canSave = false;
+  persistActiveComposeLogicalId(ID, TAB);
+  saveComposeDraft(ID, FIRST);
+});
+
+describe('a window in which nobody typed', () => {
+  it.each([
+    ['comes to the front', come],
+    ['is shown again', () => act(() => void document.dispatchEvent(new Event('visibilitychange')))],
+    ['hears that the draft was changed', tell],
+    ['hears that the storage was changed as a whole', () => tell(null)],
+  ])('shows the newer text when it %s, and is saved with it when it is left', async (_name, hear) => {
+    const page = await open();
+    saveComposeDraft(ID, NEWER);
+    hear();
+    expect(page.text()).toBe('Newer text from the other window.');
+    page.unmount();
+    await wait(50);
+    expect(saved).toHaveLength(1);
+    expect(saved[0]).toContain('Newer text from the other window.');
+    expect(saved[0]).not.toContain('First text.');
+    expect(stored()).toBe(NEWER);
+  });
+
+  it('keeps the cursor in its place, and undo does not bring the former text back', async () => {
+    const page = await open();
+    page.type('Mine. ');
+    writeAll();
+    act(() => void page.editor.commands.setTextSelection(4));
+    saveComposeDraft(ID, NEWER);
+    come();
+    expect(page.text()).toBe('Newer text from the other window.');
+    expect(page.editor.state.selection.from).toBe(4);
+    act(() => void page.editor.commands.undo());
+    expect(page.text()).toBe('Newer text from the other window.');
+    // The cursor stays in the text when that is shorter.
+    act(() => void page.editor.commands.setTextSelection(20));
+    saveComposeDraft(ID, '<p>Short</p>');
+    come();
+    expect(page.editor.state.selection.from).toBeLessThanOrEqual(6);
+  });
+
+  it('is not changed by what it writes itself', async () => {
+    const page = await open();
+    saveComposeDraft(ID, NEWER);
+    come();
+    page.type('Mine. ');
+    writeAll();
+    expect(stored()).toContain('Mine. Newer text');
+    tell();
+    come();
+    expect(page.text()).toBe('Mine. Newer text from the other window.');
+    act(() => void page.editor.commands.undo());
+    expect(page.text()).toBe('Newer text from the other window.');
+    expect(draftsOfTab(TAB)).toHaveLength(1);
+  });
+
+  it('keeps the text when the other window has removed the draft, and is saved with it when it is left', async () => {
+    const page = await open();
+    saveComposeDraft(ID, NEWER);
+    come();
+    clearComposeDraft(ID);
+    tell();
+    come();
+    expect(page.text()).toBe('Newer text from the other window.');
+    page.unmount();
+    await wait(50);
+    expect(saved).toHaveLength(1);
+    expect(saved[0]).toContain('Newer text from the other window.');
+  });
+
+  it('is not changed while the storage cannot be read, and shows the newer text after that', async () => {
+    const page = await open();
+    saveComposeDraft(ID, NEWER);
+    const blocked = jest.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new Error('blocked');
+    });
+    try {
+      tell();
+      come();
+      expect(page.text()).toBe('First text.');
+    } finally {
+      blocked.mockRestore();
+    }
+    come();
+    expect(page.text()).toBe('Newer text from the other window.');
+  });
+});
+
+describe('a window in which the person is entering text', () => {
+  it('is not changed while an input method composes, and shows the newer text when nothing came of it', async () => {
+    const page = await open();
+    fireEvent.compositionStart(page.editor.view.dom);
+    expect(page.editor.view.composing).toBe(true);
+    saveComposeDraft(ID, NEWER);
+    tell();
+    come();
+    expect(page.text()).toBe('First text.');
+    fireEvent.compositionEnd(page.editor.view.dom);
+    await wait(100);
+    come();
+    expect(page.text()).toBe('Newer text from the other window.');
+  });
+
+  it('is not changed while the instruction dialog is open', async () => {
+    registerComposeAiToolbarAction({
+      id: 'compose-rewrite-instruction',
+      label: 'Describe a change',
+      tooltip: 'Describe a change in your own words.',
+      bindingId: 'test-binding-rewrite',
+      placement: 'primary',
+      materializesInEditor: true,
+      surfaces: ['selection', 'review-note'],
+      inputPrompt: 'Describe the change.',
+    });
+    const page = await open();
+    act(() => void page.editor.commands.setTextSelection(3));
+    fireEvent.keyDown(page.editor.view.dom, { key: ' ', code: 'Space', ctrlKey: true });
+    await screen.findByTestId('compose-instruction-dialog');
+    saveComposeDraft(ID, NEWER);
+    come();
+    expect(page.text()).toBe('First text.');
+    fireEvent.click(screen.getByTestId('compose-instruction-cancel'));
+    await wait(50);
+    __resetComposeAiToolbarActionsForTests();
+    come();
+    expect(page.text()).toBe('Newer text from the other window.');
+  });
+});
+
+describe('two windows that both changed the text', () => {
+  it('keep both texts, and each window goes on with its own and offers the other', async () => {
+    const one = await open();
+    const two = await open();
+    one.type('One. ');
+    two.type('Two. ');
+    writeAll();
+    expect(textsOfTab().sort()).toEqual(['One. First text.', 'Two. First text.']);
+    tell();
+    expect(one.text()).toBe('One. First text.');
+    expect(two.text()).toBe('Two. First text.');
+    for (const { container } of [one, two]) {
+      expect(within(container).getAllByRole('button', { name: 'Open it' })).toHaveLength(1);
+    }
+    one.type('A');
+    two.type('B');
+    writeAll();
+    expect(textsOfTab().sort()).toEqual(['AOne. First text.', 'BTwo. First text.']);
+  });
+
+  it('keep both when the browser has as many drafts as it keeps, all of them newer', async () => {
+    const page = await open();
+    page.type('Mine. ');
+    saveComposeDraft(ID, NEWER);
+    const later = new Date(Date.now() + 60_000).toISOString();
+    for (let i = 0; i < MAX_RETAINED_DRAFTS; i += 1) {
+      const id = `other-${i}`;
+      window.localStorage.setItem(
+        `${composeDraftKey(id)}__u:person-1`,
+        JSON.stringify({ logicalId: id, html: '<p>x</p>', savedAt: later })
+      );
+    }
+    writeAll();
+    expect(textsOfTab().sort()).toEqual(['Mine. First text.', 'Newer text from the other window.']);
+  });
+
+  it('keep the stored text when there is no room for the other, which is written once there is', async () => {
+    const page = await open();
+    page.type('Mine. ');
+    saveComposeDraft(ID, NEWER);
+    const full = jest.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('full');
+    });
+    try {
+      writeAll();
+    } finally {
+      full.mockRestore();
+    }
+    expect(textsOfTab()).toEqual(['Newer text from the other window.']);
+    expect(page.text()).toBe('Mine. First text.');
+    writeAll();
+    expect(textsOfTab().sort()).toEqual(['Mine. First text.', 'Newer text from the other window.']);
+  });
+
+  it('and one was saved after it was written: the document stays as it is, and the later text of the other is offered', async () => {
+    const page = await open();
+    page.type('Mine. ');
+    writeAll();
+    await save(page);
+    expect(textsOfTab()).toEqual([]);
+    persistActiveComposeLogicalId(ID, TAB);
+    saveComposeDraft(ID, NEWER);
+    tell();
+    come();
+    expect(page.text()).toBe('Mine. First text.');
+    expect(page.getByTestId('compose-tab-draft-notice')).toHaveTextContent('Open it');
+  });
+
+  it.each([
+    ['before', () => undefined],
+    ['after', writeAll],
+  ])(
+    'and one is saved %s it was written: the other text stays, and the document is not changed by it',
+    async (_name, write) => {
+      const page = await open();
+      page.type('Mine. ');
+      saveComposeDraft(ID, NEWER);
+      write();
+      await save(page);
+      expect(saved).toHaveLength(1);
+      expect(saved[0]).toContain('Mine. ');
+      expect(textsOfTab()).toEqual(['Newer text from the other window.']);
+
+      // It is a document now: the draft of the other window is another text.
+      saveComposeDraft(ID, '<p>Newest</p>');
+      tell();
+      come();
+      expect(page.text()).toBe('Mine. First text.');
+      expect(page.getByTestId('compose-tab-draft-notice')).toHaveTextContent('Open it');
+    }
+  );
+});

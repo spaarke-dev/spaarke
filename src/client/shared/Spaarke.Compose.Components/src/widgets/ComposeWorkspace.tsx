@@ -193,8 +193,10 @@ import { composeWorkspaceReducer, INITIAL_STATE } from './ComposeWorkspace.types
 import {
   mintComposeLogicalId,
   startNewComposeLogicalId,
+  persistActiveComposeLogicalId,
   clearActiveComposeLogicalId,
   keepDraftNoted,
+  isDraftStorageKey,
   isTextOfUpload,
   BROWSED_FILE_SEED,
   uniquifyForkFileName,
@@ -2242,6 +2244,8 @@ function ComposeDocumentView(props: ComposeDocumentViewProps): React.JSX.Element
       }
 
       dispatch({ kind: 'requestSave' });
+      /** The unsaved draft that becomes a document here. */
+      const savedDraftId = documentRefRef.current?.composeLogicalId;
       // FR-S01 (r8 task 010): did the POST reach a 2xx? Everything after the fetch — response parsing,
       // dispatches, draft cleanup, the editor's `commitSaved()` — runs inside the same `try`, so a throw
       // there would otherwise be reported as "Not saved" for a document the server ALREADY wrote. That is
@@ -2789,14 +2793,17 @@ function ComposeDocumentView(props: ComposeDocumentViewProps): React.JSX.Element
         // now has a real sprkDocumentId/speDriveItemId — it is no longer an UNSAVED draft to
         // recover. Take it off the tab's drafts so a later reload does not resurrect it as a blank
         // draft. Guarded on the mounted doc having carried a transient logical id (a stored-doc
-        // replace-path save has none).
-        if (state.documentRef?.composeLogicalId) {
-          clearActiveComposeLogicalId(state.documentRef.composeLogicalId, draftTabRef.current);
+        // replace-path save has none). A text that another window wrote under the same id is not in this
+        // document: it stays a draft of the tab.
+        if (savedDraftId) {
+          const draftKey = getComposeLogicalIdentity({ ...state.documentRef, composeLogicalId: savedDraftId });
+          const isOtherThere = ownDraft.hasOther(savedDraftId);
+          if (!isOtherThere) clearActiveComposeLogicalId(savedDraftId, draftTabRef.current);
           // FR-03 (task 040): drop the CLIENT-ONLY local draft for the PRE-save logical id — the doc
           // just persisted (an SPE version now exists), so a later reload must NOT resurrect it as an
           // unsaved draft. Keyed by the same accessor the autosave tick used; scoped so an unrelated
           // document's draft is left intact.
-          clearComposeDraft(getComposeLogicalIdentity(state.documentRef));
+          if (draftKey !== savedDraftId || !isOtherThere) clearComposeDraft(draftKey);
         }
 
         // task 038 (zero-error guardrails): NOW that the save is confirmed (200), commit the persisted
@@ -2990,6 +2997,7 @@ function ComposeDocumentView(props: ComposeDocumentViewProps): React.JSX.Element
       // Task 041 review B-LOW-1: the PDF create-on-save routing reads this — listed explicitly
       // (previously masked by documentRef replacing on every sourceFormat transition).
       state.sourceFormat,
+      ownDraft,
       bffBaseUrl,
       effectiveDriveId,
       tenantId,
@@ -4335,6 +4343,28 @@ function ComposeDocumentView(props: ComposeDocumentViewProps): React.JSX.Element
   const isTextOnlyHereRef = React.useRef(false);
   isTextOnlyHereRef.current = openedDraft !== null || (!initialUploadRef && !!initialDraftRef?.html);
   /**
+   * Write `html`, which the editor shows, as the unsaved draft `id` of the tab. When it was changed here, and another window has
+   * written another text there, that one stays, and this one goes on as a draft of its own. Returns the id it has in the store, or
+   * null when the store did not take it.
+   */
+  const writeDraftOfTab = React.useCallback(
+    (id: string, html: string, fileName?: string): string | null => {
+      if (ownDraft.isUnchanged(id) || !ownDraft.hasOther(id)) {
+        const isWritten = ownDraft.write(id, html, fileName);
+        keepDraftNoted(id, draftTabRef.current);
+        return isWritten ? id : null;
+      }
+      const seed = draftsOfTab(draftTabRef.current).find(({ logicalId }) => logicalId === id)?.seed;
+      const ownId = mintComposeLogicalId();
+      if (!ownDraft.write(ownId, html, fileName)) return null;
+      persistActiveComposeLogicalId(ownId, draftTabRef.current, seed ?? seedKeyRef.current);
+      if (documentRefRef.current) documentRefRef.current = { ...documentRefRef.current, composeLogicalId: ownId };
+      dispatch({ kind: 'draftIdChanged', from: id, to: ownId });
+      return ownId;
+    },
+    [ownDraft]
+  );
+  /**
    * Write what the editor shows as an unsaved draft of the tab, now: what was typed, and without that a text that is only here.
    * False when the tab would not get it back. Text that another window wrote later stays in its place.
    */
@@ -4342,14 +4372,43 @@ function ComposeDocumentView(props: ComposeDocumentViewProps): React.JSX.Element
     const editor = editorRef.current;
     if (!editor) return true;
     const { composeLogicalId: id, speDriveItemId, fileName } = documentRefRef.current ?? {};
-    const isInDrafts = (): boolean => draftsOfTab(draftTabRef.current).some(draft => draft.logicalId === id);
+    const isInDrafts = (draftId = id): boolean =>
+      draftsOfTab(draftTabRef.current).some(({ logicalId }) => logicalId === draftId);
     if (!editor.isDirty() && (speDriveItemId || !isTextOnlyHereRef.current || isInDrafts())) return true;
     const html = (editor as DraftEditor).getDraftHtml?.();
     if (!id || speDriveItemId || typeof html !== 'string') return false;
-    const isWritten = ownDraft.write(id, html, fileName);
-    keepDraftNoted(id, draftTabRef.current);
-    reportUnsavedWorkRef.current?.(true, id);
-    return isWritten && isInDrafts();
+    const writtenId = writeDraftOfTab(id, html, fileName);
+    reportUnsavedWorkRef.current?.(true, writtenId ?? id);
+    return writtenId !== null && isInDrafts(writtenId);
+  }, [writeDraftOfTab]);
+
+  // Another window can have the same draft open. This one shows the newer text when it hears of it, or comes to the front, as long as
+  // nobody typed in it here. A file keeps its own content, because a draft is HTML without the file's formatting (ADR-049): its newer
+  // text is offered with the other drafts of the tab.
+  const [draftStoreChanges, setDraftStoreChanges] = React.useState(0);
+  const canShowNewerRef = React.useRef(false);
+  canShowNewerRef.current = state.status === 'loaded' && state.docxBytes === null && !state.documentRef?.speDriveItemId;
+  React.useEffect(() => {
+    const showNewerText = (): void => {
+      if (canShowNewerRef.current) ownDraft.showNewer(documentRefRef.current?.composeLogicalId);
+    };
+    const onVisibilityChange = (): void => {
+      if (document.visibilityState === 'visible') showNewerText();
+    };
+    // The browser sends this event to every window but the one that wrote.
+    const onStorage = ({ key }: StorageEvent): void => {
+      if (key !== null && !isDraftStorageKey(key)) return;
+      showNewerText();
+      setDraftStoreChanges(count => count + 1);
+    };
+    window.addEventListener('focus', showNewerText);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener('focus', showNewerText);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('storage', onStorage);
+    };
   }, [ownDraft]);
 
   const hasUnsavedWorkRef = React.useRef(false);
@@ -4440,12 +4499,10 @@ function ComposeDocumentView(props: ComposeDocumentViewProps): React.JSX.Element
       if (typeof html !== 'string') return;
       // CLIENT-ONLY write — localStorage, never the BFF (NFR-03).
       // Text that was not changed here does not replace the stored draft (`composeOwnDraft.ts`).
-      ownDraft.write(logicalId, html, fileName);
       // A stored document is found by its own id; any other text only by the note that ties it to the tab.
       if (logicalId === documentRefRef.current?.composeLogicalId) {
-        keepDraftNoted(logicalId, draftTabRef.current);
-        reportUnsavedWorkRef.current?.(true, logicalId);
-      }
+        reportUnsavedWorkRef.current?.(true, writeDraftOfTab(logicalId, html, fileName) ?? logicalId);
+      } else ownDraft.write(logicalId, html, fileName);
     }, COMPOSE_DRAFT_AUTOSAVE_INTERVAL_MS);
     return () => window.clearInterval(intervalId);
     // Re-arm only when the loaded/unloaded status flips; live inputs ride the mirror ref.
@@ -5255,12 +5312,14 @@ function ComposeDocumentView(props: ComposeDocumentViewProps): React.JSX.Element
         canGoBack && !isTextOfUpload(tabSeed) && tabSeed !== '' ? draftToReopen(draftTab, tabSeed)?.logicalId : null;
       return draftsOfTab(draftTab).filter(
         ({ logicalId, seed }) =>
-          logicalId !== openDraftId && logicalId !== ownDraftId && (!ledgerSourceOf(seed) || readableSeeds.has(seed))
+          (logicalId !== shownDraftId || (state.docxBytes !== null && ownDraft.isReplaced(logicalId))) &&
+          logicalId !== ownDraftId &&
+          (!ledgerSourceOf(seed) || readableSeeds.has(seed))
       );
     },
-    // The list is read again when the editor shows something else, and after a save.
+    // The list is read again when the editor shows something else, after a save, and when another window changed the drafts.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [draftTab, openDraftId, state.status, canGoBack, tabSeed, readableSeeds]
+    [draftTab, shownDraftId, state.status, canGoBack, tabSeed, readableSeeds, draftStoreChanges]
   );
   // A draft of the tab that was started from a ledger row is offered once the server has returned that row.
   React.useEffect(() => {

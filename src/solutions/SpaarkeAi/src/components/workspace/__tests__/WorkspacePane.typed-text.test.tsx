@@ -1363,6 +1363,19 @@ describe.each(surfaces)('with two windows of one browser, on %s', (surface, enti
       untouched.unmount();
       expect(await textOf(await loadAgain(), id)).toBe('<p>Typed last</p>');
     });
+
+    it('texts typed in both are there after a reload: the one written last opens, and the other one is offered', async () => {
+      const { editing, untouched, id } = await showInBoth();
+      await type(editing, OTHER_TEXT);
+      await type(untouched, '<p>Typed last</p>');
+      editing.unmount();
+      untouched.unmount();
+      const again = await loadAgain();
+      expect(await textOf(again, id)).toBe('<p>Typed last</p>');
+      fireEvent.click(again.view.getByRole('button', { name: 'Open it' }));
+      await settle();
+      expect(await textOf(again, id)).toBe(OTHER_TEXT);
+    });
   });
 
   it('a workspace that both windows stored opens once, and the next save leaves the other one out', async () => {
