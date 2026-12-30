@@ -781,7 +781,7 @@
           <IsFilterable>0</IsFilterable>
           <IsRetrievable>0</IsRetrievable>
           <IsLocalizable>0</IsLocalizable>
-          <Format>text</Format>
+          <Format>url</Format>
           <MaxLength>400</MaxLength>
           <Length>800</Length>
           <displaynames>

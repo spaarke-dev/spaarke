@@ -41,6 +41,7 @@
               <value>100000000</value>
               <value>100000001</value>
             </condition>
+            <condition attribute="sprk_key" operator="not-like" value="communications:held-email:%" />
           </filter>
         </entity>
       </fetch>
@@ -50,7 +51,7 @@
       <LocalizedName description="Active system alerts" languagecode="1033" />
     </LocalizedNames>
     <Descriptions>
-      <Description description="Open and acknowledged system alerts: most severe first, then last seen, newest first." languagecode="1033" />
+      <Description description="Open and acknowledged system alerts: most severe first, then last seen, newest first. Single held e-mails are in the view &quot;Held e-mails&quot;." languagecode="1033" />
     </Descriptions>
   </savedquery>
 </savedqueries>
