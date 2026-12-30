@@ -4035,3 +4035,5 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-30 ontology PR 5016 landed 6213dafac1c73328b70c4d460c59f3a17562b16d: tree equal to a clean merge of the agreed head, on master. #5004 stays open for the billing part and the identity question.
 - 2026-12-30 IP PR 5018 (task 038b): AGREE at c57f3221a1bb3d7bf269dbef8f22c5b8db6a4693. Two dry runs on dev (reads only) may start; the plans go to uac-r2 and provisioning-r1; uac-r2 then asks the owner once. No -Apply before that.
 - 2026-12-30 dev build 116 is live: server e81be54b7c3fcda87c69d4133defa3c693c4bff1 since 19:28:12Z, Console 19:31:00Z, Record Decisions page 19:31:16Z (Release coordinator). Looks (a) and (c) by intake, (b) by spa-r4; results to come.
+- 2026-12-30 consolidation PR 5021 (063d, the delivery order of a run in the runner core): AGREE at f2ccc2e3f01f61b7121da951b732297695a24fc2, on clean ArchTests, green checks and intake's synthetic run on build 116. Pure move; the core never reads a hold.
+- 2026-12-30 task 038b on dev: uac-r2 says yes to the dry-run plan of the one IP file; provisioning-r1's yes is awaited, then uac-r2 asks the owner.
