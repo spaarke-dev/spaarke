@@ -2,6 +2,15 @@
 
 Newest first. One section per deploy or rollback: date, surface, commit, who asked, checks, read-back, watch result, rollback target.
 
+## 2026-12-30: Dev build 115, `0a3b89d1bf5031ef7aacad7a36a2a808ffb2e87b`, server and Console
+
+- **Times:** server started 17:43:15Z, read back 17:45:40Z (exact commit, healthz and healthz/dataverse 200, api/me anonymous 401, 4 critical files match). Console 17:45:59Z, live hash `1ae3030f93c1` = the CI bundle of run 52786454848, built at `6d2c0372f2` (client sources identical to the server commit). No setting, schema, role or other page. The onboarding job is not deployed.
+- **New since 114, server:** #4985, #4993 (ai-consolidation), #4997 (messaging). **Console:** #4985, #4987, #4989, #4991, #4992, #4996, #4998.
+- **Gates:** full unit tests SUCCESS (run 52791029111, no "Failed!"), CI green; AGREE of uac-r2, rules-engine and IP; 246 setting names unchanged, no must-be-off name; rights, renewals and families 0; queues 0 active.
+- **Way back:** uac-r2's agreement first; server 114 `cd08965c20` (snapshot `C:/wtbffe-0a3b89d1bf/deploy/rollback/wwwroot-20261230T162753Z`) with its Console `18556e093d33`, together.
+- Doesn't touch inbound mail (by reading), so provisioning's e-mail test on 114 stands.
+- **Watch:** 17:43Z to 18:17Z, running.
+
 ## 2026-12-30: Dev build 114, `cd08965c20ef690e28a22b07ab30aaaf20402f0c`, server and Console
 
 - **Times:** server started 14:05:14Z, read back 14:07:36Z (exact commit, healthz and healthz/dataverse 200, api/me anonymous 401, 4 critical files match). Console directly after, 14:07:56Z, live hash `18556e093d33` = the CI bundle of run 52757819961. No setting, schema, role or other page.
