@@ -10,7 +10,7 @@
 
 | Field | Value |
 |-------|-------|
-| **Task** | Close-out: 039, 090 (049, 080, 019 DONE). Build 112 (`5c23b8f816`) is LIVE on DEV since 2026-12-30 05:09:20Z; the coordinator's watch ends 05:40Z. Build 111 (`a8c6a2a492`, PR #4885) went live on DEV 2026-12-29 22:54Z. |
+| **Task** | Close-out: 039, 090 (049, 080, 019 DONE). Build 113 (`2e60f20634`) is LIVE on DEV since 2026-12-30 08:33:34Z (coordinator: no load on dev, reading is fine). Build 112 (`5c23b8f816`) from 05:09:20Z. Build 111 (`a8c6a2a492`, PR #4885) went live on DEV 2026-12-29 22:54Z. |
 | **Step** | Routing run 2 PASSED 2026-12-29: update 8/8, create 8/8, show 7/8, controls 0/12 (`notes/routing-eval-final.md`). Branch `task/mcp-r3-closeout-3` from fresh master, notes only. |
 | **Next Action** | (1) Memory test DONE 2026-12-30 (4 at once, 3,057 MB peak sample; step 2 not run; numbers in `notes/deploy-dev-049.md` and #4242). Owner decision open: concurrency limit on large MCP bodies. Then write up and close 039 (criteria in its POML; `deploy-dev-039.md` and `routing-eval-1.md` stand-ins are `deploy-dev-019.md`/`deploy-dev-049.md`/`routing-eval-final.md`). New issue #4961 (polling stops after a 429). (2) 090, then one PR for this branch. |
 | **Build 110 checks 2026-12-29** | Wording after Save PASS. 30 MB create PASS on files (29.6 s hang-up, 5 of 5, one Finish, PRJ-000059). Copilot opened the decisions list twice unasked, once only (#4883). |
