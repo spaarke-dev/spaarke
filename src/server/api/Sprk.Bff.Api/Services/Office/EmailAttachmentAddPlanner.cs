@@ -1113,6 +1113,17 @@ public class EmailAttachmentAddPlanner
     }
 
     /// <summary>
+    /// #4857: the names in <paramref name="selection"/> that <paramref name="stored"/> (every part of the <c>.eml</c>, the ones the
+    /// noise filter drops too) does not hold, or holds fewer times than they were picked. No attempt can save them.
+    /// </summary>
+    internal static IReadOnlyList<string> NamesNotIn(IReadOnlyList<EmailAttachmentInfo> stored, IEnumerable<string>? selection) =>
+        (selection ?? [])
+            .GroupBy(name => name, StringComparer.OrdinalIgnoreCase)
+            .Where(name => name.Count() > stored.Count(a => string.Equals(a.FileName, name.Key, StringComparison.OrdinalIgnoreCase)))
+            .Select(name => name.Key)
+            .ToList();
+
+    /// <summary>
     /// Whether <paramref name="child"/> is the saved document of the attachment named <paramref name="attachmentFileName"/>:
     /// the worker creates each child named (<c>sprk_documentname</c>) and filed (<c>sprk_filename</c>) by the attachment's
     /// file name, so either one equal to it, case-insensitive as the selection is, is that attachment.

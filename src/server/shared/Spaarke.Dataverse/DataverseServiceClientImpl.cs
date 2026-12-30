@@ -451,6 +451,9 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
         // same write.
         StageDocumentEmailClassification(document, request);
 
+        // #4857: an email attachment's file and parent-email details, in this same write.
+        StageDocumentAttachmentDetails(document, request);
+
         document["statuscode"] = new OptionSetValue(1); // Draft
         document["statecode"] = new OptionSetValue(0);  // Active
 
@@ -673,6 +676,41 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
         if (request.SourceType is { } sourceType)
             document[DocumentSourceTypeColumn] = new OptionSetValue(sourceType);
     }
+
+    /// <summary>
+    /// Stages <see cref="CreateDocumentRequest.AttachmentDetails"/> onto the document <see cref="CreateDocumentAsync"/> creates, so an
+    /// email attachment's document is complete from its ONE create write (#4857). None writes nothing. Pure (no I/O).
+    /// </summary>
+    internal static void StageDocumentAttachmentDetails(Entity document, CreateDocumentRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        ArgumentNullException.ThrowIfNull(request);
+
+        if (request.AttachmentDetails is not { } details)
+            return;
+
+        document["sprk_hasfile"] = true;
+        document["sprk_filename"] = details.FileName;
+        document["sprk_filesize"] = (int)details.FileSize; // Whole Number (int)
+        document["sprk_documenttype"] = new OptionSetValue(details.DocumentType);
+        document["sprk_relationshiptype"] = new OptionSetValue(details.RelationshipType);
+
+        // A received email may declare any type: one the column cannot hold is left out, never a reason to lose the attachment.
+        if (details.MimeType is { Length: <= MimeTypeColumnLength } mimeType)
+            document["sprk_mimetype"] = mimeType;
+        if (details.FileType is not null)
+            document["sprk_filetype"] = details.FileType;
+        if (details.ParentFileName is not null)
+            document["sprk_parentfilename"] = details.ParentFileName;
+        if (details.ParentGraphItemId is not null)
+            document["sprk_parentgraphitemid"] = details.ParentGraphItemId;
+        if (details.ConversationIndex is not null)
+            document["sprk_emailconversationindex"] = details.ConversationIndex;
+        if (details.ParentMessageId is not null)
+            document["sprk_emailparentid"] = details.ParentMessageId;
+    }
+
+    private const int MimeTypeColumnLength = 100;
 
     // Task 155g (spaarkeai-word-add-in-r1): an email document's classification columns. The SDK writes by LOGICAL name.
     private const string DocumentIsEmailArchiveColumn = "sprk_isemailarchive";

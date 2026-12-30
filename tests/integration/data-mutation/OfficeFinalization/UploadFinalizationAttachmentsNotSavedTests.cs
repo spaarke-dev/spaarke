@@ -130,16 +130,8 @@ public class UploadFinalizationAttachmentsNotSavedTests
         world.JobUpdates[^1].ErrorMessage.Should().Contain(Other).And.Contain(S.SameName);
     }
 
-    [Fact(DisplayName = "#4848: an attachment whose document exists is not reported as missing when a step after its create failed")]
-    public async Task AFailureAfterTheCreate_IsNotAMissingAttachment()
-    {
-        var world = TwoAttachments();
-        world.FailingUpdates.Add(1);
-
-        (await world.Worker.ProcessAsync(world.Message(world.Payload(selection: null)), CancellationToken.None)).IsSuccess.Should().BeTrue();
-
-        world.Children().Should().HaveCount(2);
-    }
+    // #4857: a failure of the update after the create was swallowed here; there is no such update any more
+    // (UploadFinalizationAttachmentsUnfinishedTests).
 
     // ── What holds when the retry runs, not when the save queued it ────────────────────────────────────────────────
 
