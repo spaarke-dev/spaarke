@@ -3925,3 +3925,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-29: PR 4933 LANDED aa535809863ba40c90ed638e10df8153f8a88c99, verified.
 - 2026-12-29: PR 4932 (#4868, a redelivered save is treated like a retry; a first try makes the same storage check just before it stores) AGREED at d80299db492be19a74bb1c9832b3f0edbbf53e4b; it goes into the same build as PR 4924.
 - 2026-12-29: PRs 4924 (05d57c9fa2f3bc5d5409f95c362c1b90551163ba) and 4932 (346bb9f7e7388afd48e01c1917c44c49a32c956b) LANDED, verified; one dev look with two test users after the first build with both.
+- 2026-12-29: PR 4935 (#4877 part 1, the tab list of a conversation open in two windows) AGREED at 7eb5c97f7537b1bde120d838827657ea3bc77f03.
