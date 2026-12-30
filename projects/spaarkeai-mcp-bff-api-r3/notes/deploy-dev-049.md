@@ -8,7 +8,7 @@
 | Publish size | `api-publish.zip` 50,659,981 bytes (48.3 MiB), 188 files, 167,274,856 bytes unpacked: under 60 MB |
 | Unit tests | `master-full-unit-tests` success on exactly this commit: https://github.com/spaarke-dev/spaarke/actions/runs/52574570030 |
 | Widgets embedded | All 7, incl. record-card and record-create. Checked by the release coordinator in the deployed `Sprk.Bff.Api.dll`; the deploy ran with `-SkipBuild`, so its own check did not run |
-| uac-r2 review | Agreed for the deploy itself (2026-12-30, read at `1a35fe6a95`), on condition that tools/list is read back as the test user. The read-back so far used the owner's account: asked uac-r2 whether that is enough |
+| uac-r2 review | AGREE for the deploy of task 049, 2026-12-29 local (2026-12-30Z), after the tools/list read-back. It does not cover the memory runs |
 
 ## Acceptance evidence
 
@@ -20,7 +20,7 @@
 | Update from a file in Cowork, file saved only on Yes | PASS | 2026-12-24 and 2026-12-27 |
 | Console chat update as before | PASS | build 108, PRJ-000054 |
 | Routing against the bar | PASS | `routing-eval-final.md` run 2 |
-| tools/list has exactly the three model-visible record tools | PASS as the owner's account; test user OPEN | build 111, 2026-12-30 00:44:44Z, one `tools/list` call: 40 tools. Offered to the model: `spaarke_create_record`, `spaarke_show_record`, `spaarke_update_record`. Marked app-only (`visibility: ["app"]`): `spaarke_get_record_card`, `spaarke_get_record_draft`, `spaarke_search_record_lookup`, `spaarke_commit_record_create`, `spaarke_save_record_changes`. The 40 are the 37 pinned in `McpHostContractTests` plus the 3 agreement tools that follow the caller's agent profile |
+| tools/list has exactly the three model-visible record tools | PASS | build 111, 2026-12-30 00:44:44Z, one `tools/list` call: 40 tools. Offered to the model: `spaarke_create_record`, `spaarke_show_record`, `spaarke_update_record`. Marked app-only (`visibility: ["app"]`): `spaarke_get_record_card`, `spaarke_get_record_draft`, `spaarke_search_record_lookup`, `spaarke_commit_record_create`, `spaarke_save_record_changes`. The 40 are the 37 pinned in `McpHostContractTests` plus the 3 agreement tools that follow the caller's agent profile. Read with an administrator's account (the owner's), not a test user. That the list is the same for every signed-in user comes from the code (all eight carry a plain `[Authorize]`, none is profile-governed), not from a test. It says nothing about what a test user may do with a record |
 
 ## Memory with large requests (task 039, issue #4242)
 
