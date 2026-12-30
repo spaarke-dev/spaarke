@@ -258,3 +258,76 @@ Owner's words verbatim, then what each one means here.
 - **Decision:** owner, in the mcp-r2 session: "Yes record as exception". The send tool may run up to `SendTimeLimit` = 5 min (key lock 15 min). Every other tool keeps FR-14's 30 s rule and the start + status pattern.
 - **Why:** an irreversible user Send carrying up to 150 matter documents cannot be split into start + status cleanly, and a 25 s bound would make large attachment sets impossible to send from Copilot. A same-key retry never sends twice.
 - **Where it applies:** task 042 reports send latency against this bound; spec FR-14 / NFR-01 are read with this exception. Detail: `notes/040-decisions.md` D-040-3.
+
+## D-040-5: the email tools' "matter's documents" means the direct link only (#3533)
+
+**Owner decision (2026-12-02, in this session): "for #3533 the direct link is fine".** Option C.
+
+`spaarke_compose_email` suggests, and `spaarke_send_email` accepts, only the documents whose `sprk_matter` is the matter. This is the same set the matter form, the external grid and the workspace show. Documents linked only through `sprk_related{type}` stay out. Listing them would mean reading with the app identity after a single matter-level Read, and that could name a document filed under another, secure matter. Options A (record-family reader as the caller) and B (direct or related, with a per-document Read) were not taken. #3533 is closed as not planned. The cut-at-50 and ordering fix (#3206) is separate, on `work/spaarkeai-mcp-bff-api-r2-3206`.
+
+## D-SLA-1: specialist-legal-agents-r1 alignment on shared Copilot resources (2026-12-04)
+
+The owner approved the coordination message. mcp-r2 replied, and specialist-legal-agents-r1 accepted the reply and recorded it (its commit f7c174c4db, notes/decisions.md 2026-12-04).
+
+1. **Review entry point.** The specialist review is a JPS playbook run through `spaarke_run_playbook` (`IPlaybookRunAi`). The attorney profile is resolved on the server as a playbook input. No separate review tool.
+2. **Run record.** `sprk_playbookrun` / `sprk_playbooknoderun` (`PlaybookRunRecordStore`) is the one record per AI run. Intake's `sprk_processingjob` links to the run rows and does not copy the result.
+3. **Package rule.** mcp-r2 builds no declarative agent; the owner's 2026-11-25 decisions stand: one route, one connector, no agent. Specialist functions join `src/solutions/CopilotPlugins/spaarke/` as skills, and their playbooks run through `spaarke_run_playbook`. A second package, connector or route only if their G5/G2 tests (task 023) show it is needed, and then the owner decides.
+
+specialist-legal-agents-r1 messages mcp-r2 before changing any `spaarke_run_playbook` argument or `sprk_playbookrun` column. It asks uac-r2 to take `spike_*` off dev when its Phase 1 starts. Similar documents and related-record matching are not in r2's scope; if they are added, they belong as a server-side playbook step.
+
+**Update 2026-12-04 (owner decisions, relayed by specialist-legal-agents-r1; recorded as relayed, not heard here):**
+- Point 1 is superseded. The specialist NDA review extends intake's `IAgreementAi` harness, not a playbook run. Copilot reaches it through intake's FR-21 submit tool inside the one Spaarke plugin; point 3's package rule stands.
+- Point 2 is refined: intake keeps `sprk_processingjob` and also writes a `sprk_playbookrun` row (after #3615).
+- Platform rules (PR #3665, `docs/architecture/SPAARKE-AI-PLATFORM-MODEL.md`): one platform, several orchestrators. Copilot is the chat surface; the Console Assistant is mainly for Compose. The node engine is frozen legacy, and new work goes to Actions and coded workflows behind Bindings. #3663: `spaarke_run_playbook` moves to Binding runs once Bindings take arguments.
+- Issues touching r2's area: #3658, #3659, #3660, #3662, #3663, #3664. Owners are not yet assigned; nothing is asked of r2 now.
+
+## D-042-method: latency from dev logs, size in-process (owner 2026-12-04)
+
+Task 042's plan was 50 live calls per tool as the test user. The owner chose instead: "Logs + in-process size".
+- **Latency:** p50, p95 and max per tool from dev App Insights, for the real Copilot calls since 2026-12-02. These cover routing run C, the hand checks and the 2026-12-04 checks. Per-tool call counts are stated. Tools with few or no calls are listed as gaps. F4 (App Insights misses some calls) is noted.
+- **Size:** the largest result per tool at realistic maxima (50 search hits, 200 tasks), measured in-process on the production MCP host with module-boundary doubles. This is r1 task 025's `Mcp.Conformance.Host --measure` approach, extended to r2's tools.
+- **Why:** 50 live calls per tool would create 50 tasks, start 50 failing playbook runs (#3614) and 50 paid AI analyses, and need real email sends plus the test user's sign-in. Nothing is written on dev this way.
+
+## D-A13 adoption — Microsoft Legal for Cowork off; Word legal plugin on (2026-12-05)
+- **Source:** owner decision D-A13 in specialist-legal-agents-r1, relayed by that session. Binding text: `projects/specialist-legal-agents-r1/notes/legal-for-cowork-off-protocol.md` on `work/specialist-legal-agents-r1`. Tracking: #3737.
+- **What it means for r2:** the Spaarke replacements (general contract review + edit, redline summary, key-term compare, obligations/deadlines, document checks) arrive as MCP tools on `/mcp/legal-operations`, built by specialist-legal-agents-r1. Before it changes `spaarke_run_playbook` arguments or `sprk_playbookrun` columns, it tells r2, and the tool names are agreed with r2. Every new tool follows this project's tool rules (§2 of the project CLAUDE.md).
+- **Rule 4 check (2026-12-05):** no r2 surface calls or depends on a Legal for Cowork skill: `Api/Mcp/**`, `src/solutions/CopilotPlugins/spaarke/` and `src/client/widgets/**` have no mention of it. The only mentions in the repo are under `src/accelerators/`, which r2 does not own.
+
+## D-042-briefing-bound — `spaarke_get_briefing` gets its own NFR-01 bound (2026-12-05, #3715)
+- **Delegation:** at ~22:40Z the owner answered "you can proceed with these" to a list of open decisions that included the briefing time limit. mcp-r2 chose among #3715's three options. The owner can still override.
+- **Decision:** `spaarke_get_briefing` is an AI-narrated read with a bound of its own: **p95 ≤ 20 s**, and every call stays under FR-14's 30 s. The plain-read bound of 3 s does not apply to it. It is not re-classed to start + status, and the narration is not cached.
+- **Why:**
+  - The tool returns what the Console's Daily Briefing Refresh returns. That route is AI-narrated over about 150 rows and is not cached (`GetBriefingTool.cs:40-42`), so a 3 s bound would hold the tool to a standard its own REST route does not meet.
+  - A start + status shape would make Copilot take two calls for a briefing that finishes in 3–6 s in most calls.
+  - A cached narration would differ from the Console's live one.
+  - The measured calls (n=6) were 3.3–16.1 s, inside 20 s.
+- **Follow-up:** none filed. Cutting the narration cost (fewer rows, a smaller model) is a Daily Briefing platform question, not an r2 defect. If any call exceeds 20 s, reopen #3715.
+
+## D-041-AB — Routing runs A and B count as covered by run C (2026-12-05)
+- **Delegation:** the owner wrote "you can proceed with these" to the open list, which included "whether runs A/B count". mcp-r2 decided; the owner can override.
+- **Decision:** run C (2026-12-03) offered every tool, a superset of what runs A (about 9 tools) and B (about 18) would have offered. Routing that holds with more competing tools also holds with fewer, so A and B are not run separately. Run D re-tests C's misses after the D1 description fixes.
+- **Effect:** tasks 029 and 039 do not produce `notes/routing-eval-A.md` / `-B.md`; the eval evidence is `notes/routing-eval-summary.md` (run C) plus run D.
+
+## D-041-close — routing known limits accepted; task 041 closed (2026-12-10)
+- **Owner:** "Yes record and close 041" (after run H).
+- **Known limits:**
+  - Prompts that name neither Spaarke nor a matter go to Copilot's built-in Microsoft 365 features for email drafts, briefing ("due or overdue"), task lists and file search.
+  - `run_playbook` asks which playbook to run when the prompt names none.
+- **User guidance (090 docs pass):** say "from Spaarke" or "in Spaarke", and name the playbook.
+- **Evidence:** `notes/routing-eval-summary.md`, runs C–H.
+
+## D-063-consolidation — answers to consolidation-r1 task 063 design (2026-12-11)
+Asked by consolidation-r1 (design `task-063-design.md` at 0c7beb6eb4, §6 Q-M1..Q-M3). mcp-r2's answers, as owner of the run tools:
+- **Q-M1** `onBehalfOfScope` as a key in `sprk_inputcontextjson` v1 is accepted, no column; for non-Person runs the key is explicit and a missing or unreadable key reads Status (fail closed); Person runs ignore it; a test pins that terminal upserts keep it.
+- **Q-M2** Liveness probe on stale reads accepted only when a job-type-7 row exists; detached Person runs keep the #3178 TimedOut; 3 s bound, a fault keeps TimedOut; `spaarke_get_playbook_run` stays counts-only for waiting runs.
+- **Q-M3** Durable person starts go through the Binding path behind `StartAsCallerAsync`; `spaarke_run_playbook` gets no new argument, schema or description; same `{runId, status, consoleLink}` within 30 s, runId = `sprk_playbookrun` id, idempotent replay; any PR touching RunPlaybookTool, its tests or the MCP ledger is announced first.
+- Accepted by consolidation-r1 as binding in its design note §10 (e1ef754b72). uac-r2 ruled: for TriggerSource=Intake, status readers are the request's readers only, not its documents (narrows 031's subject-reader rule for intake runs).
+
+- 2026-12-30 **D-4894** (owner, "Accept and close"): the completed-run text live on dev build 114 (#4971) is accepted. Copilot points to the card but may add that the output was not in the API response; the results stay card-only (NFR-07). No fourth wording.
+
+## D-090: project close (2026-12-30)
+- **Filing notice on a sent email.** `spaarke_send_email` returns `filingIncomplete` instead of the service's warning text, which names a server log reference. The wording claims no failure, because a sender account can have archiving switched off.
+- **#3320:** `IEventsCapability` stays; `StubEventsCapability` is its test double.
+- **Whole exceptions in shared code (#5014)** are filed, not fixed here: the code is shared with REST routes, and dropping the stack trace is a choice for one helper across all of them.
+- **User guide:** `docs/guides/SPAARKE-COPILOT-ASK-USER-GUIDE.md` is new. The old Copilot guide is retired, and D-041 left its routing advice to this task.
+- **Test diet:** 3 methods deleted, 3 files moved, 12 ambiguous ones kept.

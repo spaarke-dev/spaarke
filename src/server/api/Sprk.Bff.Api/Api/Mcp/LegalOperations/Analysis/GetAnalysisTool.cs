@@ -40,8 +40,8 @@ namespace Sprk.Bff.Api.Api.Mcp.LegalOperations.Analysis;
 /// <para><b>No status, no completion time, no document name (verifier fix F1; D-031-2).</b> The route's read, on an uncached analysis,
 /// answers <c>Status = "Completed"</c> for EVERY row (a row that was never run included), the analysis's own name as <c>DocumentName</c>
 /// and its last-modified time as <c>CompletedOn</c> (<c>AnalysisDocumentLoader.GetOrReloadFromDataverseAsync</c>; a REST contract this
-/// task does not change). The tool cannot get the real status instead: nothing in the server writes a status to <c>sprk_analysis</c> after
-/// the create (it stays Active), and the repo defines no Draft, In progress, Completed or Failed value for it. So the tool says none of
+/// task does not change; #3233). Since #3757 the server does write a real status and completion time when a run saves its results
+/// (<c>WorkingDocumentService</c>), but this route does not return them. So the tool says none of
 /// the three, and says so in its text: the model must not tell a user that an analysis is complete. The link opens it, and the Analysis
 /// Workspace shows its real state. <c>startedOn</c> is the row's creation time.</para>
 /// </remarks>

@@ -122,6 +122,7 @@
 - [EXO app-only DC-write error](exo-apponly-dc-write-error-2026-10-04.md) — -Organization = primary .onmicrosoft.com
 
 ## AI platform / models / competitors
+- [Chat vs Cowork email tool routing (2026-12-02)](chat-vs-cowork-email-tool-routing-2026-12-02.md) — no documented built-in vs connector precedence; Chat skill + description are the levers; DA not in Cowork
 - [Patent prior-art search + Bing v7 successor](patent-prior-art-search-sources-2026-12-23.md) — BigQuery direct + ODP/OPS; no Google Patents API
 - [Word legal review skill vs MS (2026-11-30)](word-legal-review-skill-ms-alignment-2026-11-30.md) — Word skill host undocumented; Office.js-in-skill undocumented; Cowork same-name = agent decides; no Word routing docs
 - [Federated connector vs plugin vs DA for MCP widget+writes](federated-connector-widgets-writes-2026-11-05.md) — connector = no context switch, writes GA Oct

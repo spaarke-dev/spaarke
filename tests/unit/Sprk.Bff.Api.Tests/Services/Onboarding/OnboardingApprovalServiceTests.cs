@@ -578,7 +578,7 @@ public sealed class OnboardingApprovalServiceTests
 
         // The validate start (task 042 step 3): sprk_stagedby becomes the starter, so a request author recorded only there would be lost.
         world.Time.Advance(TimeSpan.FromMinutes(1));
-        (await store.TransitionAsync(Batch, ImportBatchStatus.Staged, null, null, actingPersonId: Validator, CancellationToken.None))
+        (await StartAsync(store, ImportBatchStageRuns.ValidateStage, Validator))
             .Outcome.Should().Be(ImportBatchTransitionOutcome.Applied);
         world.BatchRow.GetAttributeValue<EntityReference>(ImportBatchStore.StagedByColumn).Id.Should().Be(Validator,
             "the validate start overwrote the stager");
@@ -1127,6 +1127,12 @@ public sealed class OnboardingApprovalServiceTests
             .Should().Be(OtherApprover);
     }
 
+    /// <summary>What the start of a stage does to the batch (task 042).</summary>
+    private static async Task<ImportBatchTransitionResult> StartAsync(ImportBatchStore store, string stage, Guid person) =>
+        await store.StageForStartAsync((await store.ReadAsync(Batch, null, CancellationToken.None))!, stage, new Starter(person), voidApproval: true, CancellationToken.None);
+
+    private sealed record Starter(Guid SystemUserId) : IImportBatchStageStarter;
+
     [Fact(DisplayName = "036c review F1 (B): approve, re-map, re-validate with the same report hash and version, approve again: Approved with a NEW record")]
     public async Task AReValidatedBatch_IsApprovedAgain_WithANewRecord()
     {
@@ -1135,7 +1141,7 @@ public sealed class OnboardingApprovalServiceTests
         first.Outcome.Should().Be(OnboardingApprovalOutcome.Approved, first.Detail);
         var store = world.Store();
         world.Time.Advance(TimeSpan.FromHours(1));
-        (await store.TransitionAsync(Batch, ImportBatchStatus.Staged, null, null, actingPersonId: Stager, CancellationToken.None))
+        (await StartAsync(store, ImportBatchStageRuns.ExtractStage, Stager))
             .Outcome.Should().Be(ImportBatchTransitionOutcome.Applied, "a re-map voids the approval");
         world.Time.Advance(TimeSpan.FromHours(1));
         (await store.TransitionAsync(Batch, ImportBatchStatus.Validated, null, new Dictionary<string, object>

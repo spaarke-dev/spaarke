@@ -7,24 +7,19 @@
 
 | Field | Value |
 |-------|-------|
-| **Branch** | `work/spaarke-data-onboarding-r1`; last merge to master: PR #4972 (9480c4d9ca, slice 10a of 034; uac-r2 agreed at 17b9f9f074, has the landed SHA; Release coordinator told) |
-| **Active** | Task 034 (validation stage and report), FULL, slice 10 of 10 (a person confirms a match), part 10b (job half). Built, reviewed, complete run done; the PR is open. Design: `notes/034-validation-design.md`, "Slice 10"; the binding text is in the shared notes folder, `uac-r2-onboarding-034-slice10-2026-12-30.md` (never in git). |
-| **Next action** | 1. uac-r2's AGREE on the 10b PR at the full SHA (guard line for `MatchConfirmations`, `rulesDecidedAtLoad`, the question about the contact state in the `match` answer; until then `people` blocks a contact tied by a key); 2. CI clean, Router verdict "pass"; 3. merge, send uac-r2 the landed SHA; 4. close task 034; 5. 042 with 043. |
-| **Re-check** | Done: the 4 findings are fixed (362b805264) and the fix diff was checked without a finding. |
+| **Branch** | `work/spaarke-data-onboarding-r1`; last merge to master: PR #4988 (b0f80ce5bb, slice 10b of 034; uac-r2 agreed at e8445a477e and has the landed SHA) |
+| **Active** | Task 042 (BFF stage-start route), FULL, opus / high. Plan agreed by uac-r2 on 2026-12-30 with conditions (all in `notes/042-stage-start.md`). Slice 1 (shared store, locks, guards) is written; its tests pass; review and complete run are next. Building needs no owner go; the Azure role of 047, `JobResourceId`, the first start on dev and every deploy do. The PC is under load: few heavy test runs. |
+| **Next action** | 1. Slice 1: committed, affected tests pass (`ImportBatchStageStarts.cs`, `ImportBatchStore.StageForStartAsync`, `ImportBatchStageRuns.ReadBatchRunsAsync` / `CloseOpenAsync` / `CloseUnstartedAsync`, `ParentLineage` AccessColumns for `sprk_importbatch`; tests `ImportBatchStageStartTests`, `StageStartCallerGuardTests`; the RefuseAppOnlyWrite golden file is regenerated: tell uac-r2 that `sprk_createdbyperson` of a batch now answers with the access-column code), one Opus review pass, complete run with ArchTests, PR, full SHA to uac-r2, merge after AGREE. 2. Slice 2 (`OnboardingJobStarter`), slice 3 (service and route; approve, match confirmation and the load refuse while the newest extract, map or validate run is Failed or open; two full passes with 047's role), slice 4 (`extract-refusal`). 3. 012's Don't Monitor section with 041 (one PR), then 043. |
+| **Re-check** | Nothing open. |
 | **Scripts** | Copies of the run script (`run-034k.ps1`), `ed.py`, `tj.sh` (build and test the job) and the PR body to copy (`pr034j.md`) are in the shared notes folder, `onboarding-scripts`; they name the old scratchpad paths. |
-| **Uncommitted** | Nothing after the commit that holds this checkpoint. |
+| **Uncommitted** | Slice 1's code and tests, until the commit that says 042 slice 1. |
 | **Owed** | PR #4720 (origin rules in `BulkRecordWriter`): agreed and merged (cb4f72af90). The organization's import policy and registry entry (uac-r2 reviews). A MigrationGuard verdict for `EvaluateActionJobHandler` with rules-engine-r1. Tell ip-module-r1 when 070 is about to be scheduled, when 4f starts, before any rename of the batch lookup. |
 | **Open owner questions** | Before the first load: the import identity's extra Read, its field security profile (now with the two IP dates, task 070), and CREATE only on the communication's access record. |
 
-## Slice 10b, steps in order
+## For later tasks
 
-1. DONE: `MatchSides` (facts of both sides, exact or null), `MatchConfirmations` (pairs, question, file), `DedupeCheck` (a pass that finds the pairs, then the report), `TableDescriptor.NameColumns`, `ParentRecords.TargetOf` and `InvariantCheck.RecordsNamed` (shared).
-2. DONE: `PutPairsFileAsync`, `ValidationCheckResult.PairsFile`, `ValidateStage` stores the file and notes its hash; a hash that cannot be noted ends the run.
-3. DONE: `PersonQuestion.Match`; `ApproverLines` (`forTheApprover`; `rulesDecidedAtLoad` is a ninth line beside the eight of the note: tell uac-r2); golden report rewritten.
-4 to 6. DONE: tests, guard line for `MatchConfirmations` (goes to uac-r2 with the PR), guide, design note.
-7. Merge master in, one Opus pass, complete run (`run-034i.ps1`, `size-034i.ps1`), PR, full SHA to uac-r2.
-
-After slice 10: 042 with 043, 4f, 037. For 037 (uac-r2): a loader for the intermediate row, the complete level walk, the regarding pair judged against the real record, own entries in OwnerRoute and the owner census, the environment checks asked again directly before the first write, the suppression in its second pass, and an optional lookup left out of an update is never written empty. New job settings for 022: `Onboarding__ReservedUnits__SecureRecord` and `Onboarding__ReservedUnits__DirectMessages`, the same values as the BFF's. Before the job is deployed anywhere, a BFF build with 0a8d645cbe is live there. The three fallback-team columns wait for 042 and go with 049's live step (fresh dry run to uac-r2, which asks the owner). A BFF build with #4695 goes to a stamp only after SpaarkeMaster 1.6.0.0 is imported there.
+- From 034 (uac-r2, 2026-12-30): the contact state in the `match` answer is a slice of its own, shape to uac-r2 before code; until then `people` blocks a contact tied by a key only. The load asks and judges the matches again itself and takes nothing over from the validation. Any other question from `MatchConfirmations` than `PersonQuestion.Match` goes to uac-r2.
+- After 042 and 043: 4f, 037. For 037 (uac-r2): a loader for the intermediate row, the complete level walk, the regarding pair judged against the real record, own entries in OwnerRoute and the owner census, the environment checks asked again directly before the first write, the suppression in its second pass, and an optional lookup left out of an update is never written empty. New job settings for 022: `Onboarding__ReservedUnits__SecureRecord` and `Onboarding__ReservedUnits__DirectMessages`, the same values as the BFF's. Before the job is deployed anywhere, a BFF build with 0a8d645cbe is live there. The three fallback-team columns wait for 042 and go with 049's live step (fresh dry run to uac-r2, which asks the owner). A BFF build with #4695 goes to a stamp only after SpaarkeMaster 1.6.0.0 is imported there.
 
 ## State
 
