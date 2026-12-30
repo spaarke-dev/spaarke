@@ -42,7 +42,16 @@ Nothing decides about an e-mail from a row: "send again" and "remove" read the q
 
 After the owner's yes, run by the release coordinator: `scripts/Set-SystemAlertSchema.ps1` (the format of the link), then `scripts/Deploy-SystemAlertUi.ps1` (the views and the form), then the build. Afterwards the solution source gets the export, as for tasks 001 and 003. Without the view the link opens the default view of the table.
 
-Done on dev on 2026-12-30 from `332ffb4224` by the release coordinator, with the owner's yes: both `-Verify` runs pass. The export of dev after that differs from the source in five files of this table and nothing else of it; they are in the source, and both package types pack with the new view. Not checked yet: the screen in the app, and a link in a real alert, which needs the next build on dev and the alerts switched on.
+Done on dev on 2026-12-30 from `332ffb4224` by the release coordinator, with the owner's yes: both `-Verify` runs pass. The export of dev after that differs from the source in five files of this table and nothing else of it; they are in the source, and both package types pack with the new view. Checked in the app on 2026-12-30, on build 115 with the alerts switched on: the view shows the same number of rows as "Affected" of the summary alert, and the address in that alert opens it.
+
+## Two faults of the form, seen in the same check
+
+| Fault | Cause | Fix |
+|---|---|---|
+| "Don't enter client or matter names" was not on the form (FR-17). The script's check passed, because it read the definition, not the screen | The app does not draw a section that holds only a spacer | The text is in the label of the note, and the check reads that label |
+| "What To Do" showed one line | The column had the format Text | The column gets the format Text Area, and the field four rows |
+
+Same order on an environment as above: the schema script, then the screen script. The solution source is edited by hand; the export of dev after the run has to equal it.
 
 ## Known limits
 

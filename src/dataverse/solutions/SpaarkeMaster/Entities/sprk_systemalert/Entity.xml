@@ -1083,7 +1083,7 @@
           <IsFilterable>0</IsFilterable>
           <IsRetrievable>0</IsRetrievable>
           <IsLocalizable>0</IsLocalizable>
-          <Format>text</Format>
+          <Format>textarea</Format>
           <MaxLength>1000</MaxLength>
           <Length>2000</Length>
           <displaynames>

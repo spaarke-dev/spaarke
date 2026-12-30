@@ -39,7 +39,7 @@ One shared list, "System alerts", for administrators: **one row per problem** in
 | `sprk_affected` | Affected | Whole number, optional | BFF | No | A total only; may include records you can't open |
 | `sprk_reasoncode` | Reason Code | Text 100 | BFF | No | A code from a closed list |
 | `sprk_correlationid` | Correlation Id | Text 100 | BFF | No | To find the log entry or run. For `communications:held-email`: `message:{number}` and, when the e-mail is filed, `\|communication:{id}` |
-| `sprk_whattodo` | What To Do | Text 1000 | BFF, from the alert code | Yes | One or two fixed sentences |
+| `sprk_whattodo` | What To Do | Text 1000, format Text Area | BFF, from the alert code | Yes | One or two fixed sentences |
 | `sprk_link` | Link | Text 400, format URL | BFF, from the alert code | Yes | The full address of a list or view from a closed list, or empty |
 | `sprk_handledby` | Handled By | Lookup `systemuser`, no cascade | Administrator | Yes | Who is handling the problem. Relationship `sprk_systemuser_sprk_systemalert_handledby` (delete: remove link) |
 | `sprk_note` | Note | Multi-line 2000 | Administrator | Yes | Don't enter client or matter names |
