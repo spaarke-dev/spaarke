@@ -23,6 +23,7 @@
 | DEF-39 | A walled IP family aborted the secure-child reconciliation run (task 063); fixed in source on ip-r1/def-31-walled-family, live apply pending | IP module; uac-r2 reviews the reconciler change. Blocks the module merge | #4398 |
 | DEF-66 | A person can change the decision on a renewal period (Pay, Hold, Do not pay) without an open Task. **Before `Rules:IpRenewals:Enabled` goes on anywhere** | IP module, with the renewal screens (064c-5) | #4925 |
 | DEF-67 | The renewal routes for a person follow the caller's rights on the renewal rows. **Before `TakesClosedByMistake` or `TakesReinstatement` goes true** | IP module, own small slice | #4943 |
+| DEF-68 | Stamped rows that are created directly run the step after the create. **Before moving a right to another family is offered in any environment, DEV included** | IP module, own slice; the owners of the files agree | #4948 |
 | DEF-46 | A checked way to correct a renewal record the daily check reports | IP module; shape to uac-r2 first. Before a customer relies on renewals | #4474 |
 | DEF-58 | An edit through the shared update service marks an inherited inventor or ownership row as local. **Required before customers use the family push** | IP module main session | [#4661](https://github.com/spaarke-dev/spaarke/issues/4661) |
 | DEF-59 | The guard for tables that are never shown externally also scans the shared Dataverse library. **Before the IP branch goes to master** | IP module main session | [#4663](https://github.com/spaarke-dev/spaarke/issues/4663) |
@@ -924,3 +925,7 @@ rules-engine-r1, 2026-12-28. `sprk_name` is written on create only; an update th
 ## DEF-67 (#4943): the renewal routes follow the caller's rights on the renewal rows
 
 Closing a period by hand, reporting one as closed by mistake and reinstating a right show details of renewal rows. These follow the caller's rights on the renewal rows, as the renewal facts do; a route that changes a row asks for Write on it, too. The routes of DEF-66 do so from the start. With a guard. After the renewal facts slice has landed.
+
+## DEF-68 (#4948): stamped rows created directly run the step after the create
+
+Six writers create a row with its stamp in one send. Each runs the step that `RecordCreationService` runs after a create: one implementation, stamp columns only, after the commit, never failing or repeating the create. With a guard. One Opus pass, SHA to uac-r2.
