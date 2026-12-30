@@ -242,12 +242,12 @@ public class IntakeRunStore
         var created = await _runs.TryCreateRunAsync(
             new DurableRunCreate<IntakeRunState>(
                 runId,
-                $"Intake run {runId:N}",
-                new Dictionary<string, EntityReference>(StringComparer.Ordinal) { [RunRequest] = new(RequestEntity, requestId) },
-                correlationId,
-                $"intake-run-{runId:N}",
-                state,
-                initiatedBy,
+                Name: $"Intake run {runId:N}",
+                Parents: new Dictionary<string, EntityReference>(StringComparer.Ordinal) { [RunRequest] = new(RequestEntity, requestId) },
+                CorrelationId: correlationId,
+                IdempotencyKey: $"intake-run-{runId:N}",
+                State: state,
+                InitiatedBy: initiatedBy,
                 IsSameRun: row => row.Parent(RunRequest) == requestId && row.JobType == (int)ProcessingJobType.IntakeRun),
             _ownership,
             ct).ConfigureAwait(false);

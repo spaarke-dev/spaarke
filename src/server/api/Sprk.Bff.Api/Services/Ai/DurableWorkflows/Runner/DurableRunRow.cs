@@ -38,8 +38,8 @@ public sealed record DurableRunRow<TState>
 /// </summary>
 /// <param name="RunId">The run's deterministic id: the same start always names the same run.</param>
 /// <param name="Parents">
-/// The records the run belongs to, by lookup column (intake: <c>sprk_servicerequest</c>). The run's owner comes from them: a run that names
-/// none is refused.
+/// The records the run is filed under, by lookup column (<c>sprk_servicerequest</c>, the only one accepted). The run's owner comes from
+/// them: a run that names none, or another column, is refused.
 /// </param>
 /// <param name="InitiatedBy">The user who asked; not written when null or empty, and never an answer to who owns the run.</param>
 /// <param name="IsSameRun">Asked with the row that already has <paramref name="RunId"/>: is it the run this create means?</param>
@@ -68,11 +68,12 @@ public enum DurableRunCreateOutcome
     /// <summary>A row with that id exists and is not the run the caller means: nothing was written.</summary>
     AnotherRun = 2,
 
-    /// <summary>No owner team resolves from the run's parents: nothing was written.</summary>
+    /// <summary>No owner team resolves from the run's parents, or a run may not be filed under one of them: nothing was written.</summary>
     OwnerRefused = 3,
 }
 
-/// <summary>A create: its outcome and, when <see cref="DurableRunCreateOutcome.OwnerRefused"/>, the resolver's stable refusal code.</summary>
+/// <summary>A create: its outcome and, when <see cref="DurableRunCreateOutcome.OwnerRefused"/>, the stable refusal code (the resolver's, or
+/// <see cref="DurableRunRowStore{TState}.ParentNotAccepted"/>).</summary>
 public sealed record DurableRunCreation(DurableRunCreateOutcome Outcome, string? OwnerRefusal = null);
 
 /// <summary>What <see cref="DurableRunRowStore{TState}.TryClaimAsync"/> found. Nothing was written unless <see cref="Claimed"/>.</summary>

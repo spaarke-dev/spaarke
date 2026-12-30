@@ -583,12 +583,12 @@ public sealed class DurableRunRowStoreTests
 
     private static readonly Guid SubjectId = Guid.Parse("063e0000-0000-4000-8000-0000000000d1");
 
-    /// <summary>A generic run: its subject is a document, it belongs to no service request.</summary>
+    /// <summary>A generic run (it has a workflow harness key), filed under a service request.</summary>
     private static DurableRunCreate<IntakeShapedState> GenericRun(bool withSubject = true) => new(
         RunId,
         "Durable run",
         withSubject
-            ? new Dictionary<string, EntityReference> { ["sprk_document"] = new("sprk_document", SubjectId) }
+            ? new Dictionary<string, EntityReference> { ["sprk_servicerequest"] = new("sprk_servicerequest", SubjectId) }
             : new Dictionary<string, EntityReference>(),
         "corr-063e",
         "durable-run-1",
@@ -598,9 +598,79 @@ public sealed class DurableRunRowStoreTests
         HarnessKey: "wf:test");
 
     private static DurableRunRowStore<IntakeShapedState> CoreOf(IntakeRunTestBed bed) =>
-        new(bed.Dataverse.Object, bed.Time, IntakeShapedState.Codec);
+        new(bed.Dataverse.Object, bed.Time, IntakeShapedState.Codec, ["sprk_servicerequest"]);
 
-    [Fact(DisplayName = "063e: a generic run is created Pending, owned as a child of the record it names, with no service request")]
+    [Fact(DisplayName = "063e: an intake run is created with exactly these columns, values and column order")]
+    public async Task Create_IntakeRun_WritesExactlyItsColumns()
+    {
+        var bed = new IntakeRunTestBed();
+        var user = Guid.Parse("063e0000-0000-4000-8000-0000000000e1");
+
+        var created = await bed.Store.TryCreateRunAsync(
+            IntakeRunTestBed.RequestId, "frontdoor", [IntakeRunTestBed.DocumentId], "corr-063e", initiatedBy: user, default);
+
+        var write = bed.Dataverse.Writes.Should().ContainSingle(w => w.Entity == IntakeRunStore.RunEntity).Subject;
+        var state = write.Fields["sprk_stagestatus"].Should().BeOfType<string>().Subject;
+        IntakeRunState.Parse(state, created.RunId).ContentDocumentIds.Should().Equal(IntakeRunTestBed.DocumentId);
+        Render(write).Should().Be(
+            $"sprk_processingjob/{created.RunId:D}: sprk_name=\"Intake run {created.RunId:N}\", sprk_jobtype=OSV(7), sprk_status=OSV(0), "
+            + $"sprk_servicerequest=ER(sprk_servicerequest,{IntakeRunTestBed.RequestId:D}), sprk_correlationid=\"corr-063e\", "
+            + $"sprk_idempotencykey=\"intake-run-{created.RunId:N}\", sprk_stagestatus=\"{state}\", "
+            + $"sprk_initiatedby=ER(systemuser,{user:D}), ownerid=ER(team,{IntakeRunTestBed.RunOwnerTeamId:D})");
+    }
+
+    [Fact(DisplayName = "063e: a parent column the store does not read is refused, since a replay could not recognise the run by it")]
+    public async Task Create_WithAParentTheStoreDoesNotRead_Throws()
+    {
+        var bed = new IntakeRunTestBed();
+        var store = new DurableRunRowStore<IntakeShapedState>(bed.Dataverse.Object, bed.Time, IntakeShapedState.Codec);
+
+        var create = () => store.TryCreateRunAsync(GenericRun(), bed.Ownership.Object, default);
+
+        await create.Should().ThrowAsync<ArgumentException>().WithMessage("*sprk_servicerequest*");
+        bed.Dataverse.Writes.Should().BeEmpty();
+    }
+
+    [Theory(DisplayName = "063e: a run is not created under a parent column outside the closed set, alone or beside an accepted one")]
+    [InlineData("sprk_document", "sprk_document", false)]
+    [InlineData("sprk_document", "sprk_document", true)]
+    [InlineData("sprk_outputdocument", "sprk_document", false)]
+    [InlineData("sprk_importbatch", "sprk_importbatch", false)]
+    public async Task Create_UnderAParentThatIsNotAccepted_IsRefusedBeforeTheOwnerQuestion(string column, string table, bool besideAnAcceptedOne)
+    {
+        var bed = new IntakeRunTestBed();
+        var parents = new Dictionary<string, EntityReference>(GenericRun(besideAnAcceptedOne).Parents) { [column] = new(table, SubjectId) };
+        var store = new DurableRunRowStore<IntakeShapedState>(
+            bed.Dataverse.Object, bed.Time, IntakeShapedState.Codec, ["sprk_servicerequest", column]);
+
+        var created = await store.TryCreateRunAsync(GenericRun() with { Parents = parents }, bed.Ownership.Object, default);
+
+        created.Should().Be(new DurableRunCreation(DurableRunCreateOutcome.OwnerRefused, "durable_run_parent_not_accepted"));
+        bed.OwnershipQuestions.Should().BeEmpty();
+        bed.Dataverse.Writes.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "063e: a create its caller cancelled is not read back")]
+    public async Task Create_CancelledByItsCaller_DoesNotReadBack()
+    {
+        var bed = new IntakeRunTestBed();
+        using var cancelled = new CancellationTokenSource();
+        var entities = new Mock<Spaarke.Dataverse.IGenericEntityService>(MockBehavior.Strict);
+        entities.Setup(e => e.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()))
+            .Returns(() =>
+            {
+                cancelled.Cancel();
+                return Task.FromCanceled<Guid>(cancelled.Token);
+            });
+        var store = new DurableRunRowStore<IntakeShapedState>(entities.Object, bed.Time, IntakeShapedState.Codec, ["sprk_servicerequest"]);
+
+        var create = () => store.TryCreateRunAsync(GenericRun(), bed.Ownership.Object, cancelled.Token);
+
+        await create.Should().ThrowAsync<OperationCanceledException>();
+        entities.Invocations.Should().ContainSingle();
+    }
+
+    [Fact(DisplayName = "063e: a generic run is created Pending, owned as a child of the record it names")]
     public async Task Create_GenericRun_IsOwnedFromItsParent()
     {
         var bed = new IntakeRunTestBed();
@@ -609,17 +679,16 @@ public sealed class DurableRunRowStoreTests
 
         created.Should().Be(new DurableRunCreation(DurableRunCreateOutcome.Created));
         var question = bed.OwnershipQuestions.Should().ContainSingle().Subject;
-        IntakeRunTestBed.ParentsAsked(question).Distinct().Should().Equal(new RecordOwnershipParent("sprk_document", SubjectId));
+        IntakeRunTestBed.ParentsAsked(question).Distinct().Should().Equal(new RecordOwnershipParent("sprk_servicerequest", SubjectId));
         var row = bed.Dataverse.Get(IntakeRunStore.RunEntity, RunId);
         row.GetAttributeValue<EntityReference>("ownerid").Should().Be(new EntityReference("team", IntakeRunTestBed.RunOwnerTeamId));
         row.GetAttributeValue<OptionSetValue>("sprk_status").Value.Should().Be((int)ProcessingJobStatus.Pending);
         row.GetAttributeValue<OptionSetValue>("sprk_jobtype").Value.Should().Be(7);
         row.GetAttributeValue<string>("sprk_harnesskey").Should().Be("wf:test");
-        row.Contains("sprk_servicerequest").Should().BeFalse();
         row.Contains("sprk_initiatedby").Should().BeFalse();
     }
 
-    [Fact(DisplayName = "063e: a run that names no parent is refused by the ownership rule itself, and nothing is written")]
+    [Fact(DisplayName = "063e: a run whose parents give no owner is refused, and nothing is written")]
     public async Task Create_WithoutAParent_IsRefusedAndWritesNothing()
     {
         var bed = new IntakeRunTestBed();
@@ -656,7 +725,7 @@ public sealed class DurableRunRowStoreTests
         entities.Setup(e => e.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>())).ThrowsAsync(fault);
         entities.Setup(e => e.RetrieveAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
             .Returns((string table, Guid id, string[] columns, CancellationToken ct) => bed.Dataverse.Object.RetrieveAsync(table, id, columns, ct));
-        var store = new DurableRunRowStore<IntakeShapedState>(entities.Object, bed.Time, IntakeShapedState.Codec);
+        var store = new DurableRunRowStore<IntakeShapedState>(entities.Object, bed.Time, IntakeShapedState.Codec, ["sprk_servicerequest"]);
 
         var create = () => store.TryCreateRunAsync(GenericRun(), bed.Ownership.Object, default);
 

@@ -77,6 +77,15 @@ public class DurableRunRowStore<TState>
         RunStarted, RunCompleted, RunCreatedOn, RunRedriveCount, RunLastRedrive, RunModifiedOn, RunEngineExecution, RunState, RowVersionColumn,
     ];
 
+    /// <summary>
+    /// The records a durable run may be filed under, by lookup column: closed. A run is owned through them, so another column needs its
+    /// ownership question answered first (unified-access-control-r2) and is refused until then.
+    /// </summary>
+    private static readonly string[] AcceptedParentColumns = ["sprk_servicerequest"];
+
+    /// <summary>The refusal of a create that names a parent outside <see cref="AcceptedParentColumns"/>.</summary>
+    public const string ParentNotAccepted = "durable_run_parent_not_accepted";
+
     private readonly IGenericEntityService _entities;
     private readonly TimeProvider _time;
     private readonly IDurableRunStateCodec<TState> _codec;
@@ -89,7 +98,7 @@ public class DurableRunRowStore<TState>
     /// <param name="codec">The state's stored form.</param>
     /// <param name="parentLookups">
     /// Lookup columns to read before the run's own columns and expose as <see cref="DurableRunRow{TState}.Parents"/> (intake:
-    /// <c>sprk_servicerequest</c>). None for a generic run.
+    /// <c>sprk_servicerequest</c>; a generic run: its subject's column). A run can be created only with parents named here.
     /// </param>
     public DurableRunRowStore(
         IGenericEntityService entities, TimeProvider time, IDurableRunStateCodec<TState> codec, IReadOnlyList<string>? parentLookups = null)
@@ -111,12 +120,23 @@ public class DurableRunRowStore<TState>
     /// Creates the run row, Pending, owned as a child of <see cref="DurableRunCreate{TState}.Parents"/> (secure-if-any, unified-access-control-r2
     /// task 146). Idempotent on the run id: a row that is there already is reported, never written.
     /// </summary>
-    /// <param name="ownership">Answers the owner team. A refusal (no parent named, no team) writes nothing.</param>
+    /// <param name="ownership">Answers the owner team. A refusal (no parent named, a parent not accepted, no team) writes nothing.</param>
+    /// <exception cref="ArgumentException">A parent column this store does not read: a replay could never recognise the run by it.</exception>
     public virtual async Task<DurableRunCreation> TryCreateRunAsync(
         DurableRunCreate<TState> create, IRecordOwnershipResolver ownership, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(create);
         ArgumentNullException.ThrowIfNull(ownership);
+        if (create.Parents.Keys.Except(AcceptedParentColumns, StringComparer.Ordinal).Any())
+        {
+            return new(DurableRunCreateOutcome.OwnerRefused, ParentNotAccepted);
+        }
+
+        if (create.Parents.Keys.Except(_parentColumns, StringComparer.Ordinal).FirstOrDefault() is { } unread)
+        {
+            throw new ArgumentException($"The parent column {unread} is not one this store reads.", nameof(create));
+        }
+
         var entity = new Entity(RunEntity, create.RunId)
         {
             [RunName] = create.Name,
