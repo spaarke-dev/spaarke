@@ -327,8 +327,9 @@ public sealed partial class EmlToHtmlRenderer
                     lineHasText = false;
                 }
             }
-            else if (lineHasText && isEndTag && name is ("td" or "th"))
+            else if (lineHasText && name is ("td" or "th") && (isEndTag || text[^1] != '\t'))
             {
+                // The end tag of a cell is optional: the start of the next cell ends it too.
                 text.Append('\t');
             }
         }

@@ -365,6 +365,18 @@ public class EmlToHtmlRendererTests
         result.Should().Be("<div>Invoice 0\t12,500\t300.00\t<br>End</div>");
     }
 
+    [Theory]
+    [InlineData("<table><tr><th>Item<th>Amount<tr><td>Invoice 0<td>12,500<td>300.00</table>End", "Item\tAmount<br>Invoice 0\t12,500\t300.00<br>End")]
+    [InlineData("<table><tr><td>a</td> <td></td> <td>b</td></tr></table>End", "a\t\tb\t<br>End")]
+    public async Task RenderSanitizedHtmlAsync_WithTableTooComplexToShow_SeparatesCellsWithOrWithoutEndTags(string html, string expected)
+    {
+        using var stream = ToEmlStream(BuildHtmlOnlyMessage(TooComplexHtml(html)));
+
+        var result = await _sut.RenderSanitizedHtmlAsync(stream);
+
+        result.Should().Be($"<div>{expected}</div>");
+    }
+
     [Fact]
     public async Task RenderSanitizedHtmlAsync_WithACidTokenOutsideAnAttributeValue_LeavesTheStructureAsParsed()
     {
