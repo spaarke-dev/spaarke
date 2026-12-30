@@ -517,3 +517,7 @@ GitHub issues: D-024-1 #3208, D-024-2 #3209 (filed by the main session).
 
 ## State at project close (2026-12-30)
 Every entry above has a GitHub issue, or says that it was fixed in scope (D-021-1, D-026-2). GitHub holds the current state; this file is not updated after the close.
+
+## D-090-2: a failure to save outbound attachments as documents gives the user no warning (pre-existing) → #5013
+## D-090-3: shared event, playbook, briefing and filter code logs whole exceptions → #5014
+- D-036-2 (#3320) decided at the close: the interface stays; `StubEventsCapability` is its test double. Closed.

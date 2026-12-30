@@ -66,22 +66,6 @@ public sealed class DataverseCreateRecordHandlerTests : TypedToolHandlerTestFixt
     // ═════════════════════════════════════════════════════════════════════════════
 
     [Fact]
-    public void HandlerType_IsRegisteredInDi()
-    {
-        var configuration = new ConfigurationBuilder().Build();
-        var services = new ServiceCollection();
-        services.AddLogging();
-        services.AddToolFramework(configuration);
-
-        services
-            .Where(d => d.ServiceType == typeof(IToolHandler) && d.ImplementationType is not null)
-            .Select(d => d.ImplementationType!)
-            .Should().Contain(
-                typeof(DataverseCreateRecordHandler),
-                because: "the handler type must be auto-discovered by the assembly scan (ADR-010) — the FR-P0-04 bijection health check requires a registered handler per seeded dataverse.* row");
-    }
-
-    [Fact]
     public void Handler_IsDiscoverableByHandlerClassName()
     {
         CreateHandler().HandlerId.Should().Be(

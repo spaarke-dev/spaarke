@@ -49,6 +49,43 @@ public sealed class SendEmailToolTests : IClassFixture<CommunicationRecordAuthor
         _world.CallerMay(Matter, AccessRights.Read | AccessRights.AppendTo);
     }
 
+    // ---- 0. sent, but not fully filed (FR-12) ------------------------------------------------------------------------------------
+
+    [Theory]
+    [InlineData("archive: see the server log, reference corr-1", null)]
+    [InlineData(null, "attachment records: see the server log, reference corr-1")]
+    [InlineData(null, null)]
+    public async Task SendEmail_WhatTheServiceCouldNotFile_IsSaidOnTheSendAndOnItsReplay_WithoutTheServicesText(string? archival, string? attachments)
+    {
+        _world.SendThrough = (_, _, _) => Task.FromResult(new SendCommunicationResponse
+        {
+            CommunicationId = SentId,
+            GraphMessageId = "graph-090",
+            Status = CommunicationStatus.Send,
+            SentAt = new DateTimeOffset(2026, 12, 30, 9, 0, 0, TimeSpan.Zero),
+            From = "shared@firm.test",
+            ArchivalWarning = archival,
+            AttachmentRecordWarning = attachments,
+        });
+        var arguments = Arguments();
+        var incomplete = archival is not null || attachments is not null;
+
+        var first = await _world.SendAsync(_world.CallerContext(), arguments);
+        var replay = await _world.SendAsync(_world.CallerContext(), arguments);
+
+        _world.SendCalls.Should().Be(1);
+        foreach (var (result, text) in new[] { (first, SendEmailTool.SentText), (replay, SendEmailTool.ReplayedText) })
+        {
+            result.IsError.Should().NotBe(true, "the email went out");
+            CommunicationIdOf(result).Should().Be(SentId.ToString("D"));
+            TextOf(result).Should().Be(incomplete ? $"{text} {SendEmailTool.FilingIncompleteText}" : text);
+            var flagged = JsonSerializer.SerializeToElement(result.StructuredContent).TryGetProperty("filingIncomplete", out var flag);
+            flagged.Should().Be(incomplete, "absent when the email was filed");
+            (flagged && flag.GetBoolean()).Should().Be(incomplete);
+            Serialized(result).Should().NotContain("server log");
+        }
+    }
+
     // ---- 1. one send per key ---------------------------------------------------------------------------------------------------
 
     [Fact]

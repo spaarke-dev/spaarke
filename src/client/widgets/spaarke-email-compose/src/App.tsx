@@ -72,6 +72,8 @@ const NOT_CONNECTED =
   'The host connection failed, so the email draft cannot open. Reload the conversation and try again.';
 export const SENT_TITLE = 'Email sent';
 export const SENT_FILED = 'It was filed under the matter in Spaarke.';
+export const SENT_NOT_FILED =
+  'Its copy or its attachments could not be fully saved under the matter in Spaarke. Do not send it again. Check the matter, and ask your administrator if something is missing.';
 /** The composer's attachment row for a document the draft suggested: attached from the start, as `Link documents` would attach it. */
 function suggestedAttachments(draft: ComposeDraft): IAttachmentItem[] {
   return draft.suggestedDocuments.map(doc => ({
@@ -89,6 +91,7 @@ function ComposeSurface({ draft, callTimeoutMs }: { draft: ComposeDraft; callTim
   const styles = useStyles();
   const transport = useWidgetMcpTransport({ timeoutMs: callTimeoutMs });
   const [sent, setSent] = React.useState(false);
+  const [filingIncomplete, setFilingIncomplete] = React.useState(false);
   const [picker, setPicker] = React.useState<{ request: PickerRequest | null; open: boolean }>({
     request: null,
     open: false,
@@ -122,16 +125,17 @@ function ComposeSurface({ draft, callTimeoutMs }: { draft: ComposeDraft; callTim
     caller: transport,
     regarding: { id: draft.regarding.id, name: draft.regarding.name },
     pickDocument,
+    onSendOutcome: outcome => setFilingIncomplete(outcome.filingIncomplete),
   });
 
   const attachments = React.useMemo(() => suggestedAttachments(draft), [draft]);
 
   if (sent) {
     return (
-      <MessageBar intent="success" role="status">
+      <MessageBar intent={filingIncomplete ? 'warning' : 'success'} role="status">
         <MessageBarBody>
           <MessageBarTitle>{SENT_TITLE}</MessageBarTitle>
-          {SENT_FILED}
+          {filingIncomplete ? SENT_NOT_FILED : SENT_FILED}
         </MessageBarBody>
       </MessageBar>
     );

@@ -36,3 +36,12 @@
 ## Open owner questions
 
 None now. At the end: confirm close, so the project can be archived.
+
+## Review findings to fix (2026-12-30)
+
+1. F1: a sent email whose archive failed is shown as filed. Carry `ArchivalWarning` / `AttachmentRecordWarning` from `SendAsync` through `SendEmailTool` (`SentBody`, `RetryEntry`), `createMcpEmailComposeHandlers.ts` and the email widget. Tool test and widget test.
+2. F4: log the exception type only: `GetPortfolioTool` (done), `EventsCapability`, `PlaybookEndpoints` list. File one issue for the older shared code (briefing, finance and playbook filters, #3221).
+3. F2: `GetMatterFinanceTool.MessageOf` through `McpText.SingleLine`, with a test.
+4. F2: stale comments in `GetAnalysisTool.cs:40-46` and `McpLongRunning.cs:42-43`; note on #3233.
+5. F4 docs: `sdap-bff-api-patterns.md:43` and the CopilotAgent parts of `SPAARKE-AUTH-ARCHITECTURE.md`.
+6. Test diet (`notes/test-diet-report.md`): delete 2 to 3 methods, move 3 files, decide #3320.
