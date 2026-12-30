@@ -32,8 +32,8 @@ public record OfficeJobMessage
     public required string CorrelationId { get; init; }
 
     /// <summary>
-    /// Idempotency key for duplicate detection.
-    /// Format: SHA256 hash of canonical payload.
+    /// The key the job's worker recognizes work it already did by. One per job, kept by a retry: see
+    /// <see cref="Sprk.Bff.Api.Services.Office.OfficeJobQueue.MessageKey"/> for a save.
     /// </summary>
     public required string IdempotencyKey { get; init; }
 
@@ -46,6 +46,19 @@ public record OfficeJobMessage
     /// Maximum retry attempts.
     /// </summary>
     public int MaxAttempts { get; init; } = 3;
+
+    /// <summary>
+    /// #4868: how many times the broker has delivered this message (Service Bus <c>DeliveryCount</c>), set by the worker that received
+    /// it. Not part of the message: a value in the body is not read, and a retry's message starts again at 1.
+    /// </summary>
+    [JsonIgnore]
+    public int DeliveryCount { get; init; } = 1;
+
+    /// <summary>
+    /// #4868: an earlier run of this job may have done part of it: a later attempt, or this message delivered again.
+    /// </summary>
+    [JsonIgnore]
+    public bool MayHaveRunBefore => Attempt > 1 || DeliveryCount > 1;
 
     /// <summary>
     /// User ID who initiated the job.
@@ -215,7 +228,7 @@ public record UploadFinalizationPayload
     /// <summary>
     /// spaarkeai-word-add-in-r1 task 171: the save accepted this attachments-only add because Spaarke itself keeps the <c>.eml</c> in
     /// the shared email archive, so the archive must still be allowed when the worker asks again right before it stores
-    /// (<c>RecordContainerResolver.MayStillStoreBesideEmlAsync</c>, asked for every add since task 172).
+    /// (<c>RecordContainerResolver.MayStillStoreBesideEmlAsync</c>, asked before every store of attachments).
     /// </summary>
     /// <remarks>Omitted from the JSON when false, so every other message is byte-identical to before.</remarks>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]

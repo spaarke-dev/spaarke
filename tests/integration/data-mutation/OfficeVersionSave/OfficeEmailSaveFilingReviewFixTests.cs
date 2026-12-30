@@ -68,7 +68,13 @@ public sealed class OfficeEmailSaveFilingReviewFixTests
         eml.AccessPermission.Should().Be(EmailFilingSaveHost.Restricted, "decided over the pick and C, never C's Standard alone");
         (await host.BodyAsync(response))["emailFiledTo"].Should().BeNull();
 
-        var worker = new CarriedFilingWorker(id => host.World.EmailFiling.CommunicationRow(id));
+        // #4868: the pick is secure and keeps its files in its own container, which the worker asks before it stores.
+        var containers = new TestRecordContainerResolver.DocumentPointerWorld { RootClaims = container => container != PickContainer };
+        containers.AddOrdinaryRecord("matter", EmailFilingSaveHost.Y);
+        containers.Rows[("sprk_matter", EmailFilingSaveHost.Y)]["sprk_issecure"] = true;
+        containers.Rows[("sprk_matter", EmailFilingSaveHost.Y)]["sprk_containerid"] = PickContainer;
+        containers.SecureClaims[PickContainer] = ("sprk_matter", EmailFilingSaveHost.Y);
+        var worker = new CarriedFilingWorker(id => host.World.EmailFiling.CommunicationRow(id), containers.Build());
         var (payload, emlId) = SavedPayload(host);
         (await worker.Worker.ProcessAsync(CarriedFilingWorker.Message(payload), CancellationToken.None)).IsSuccess.Should().BeTrue();
 

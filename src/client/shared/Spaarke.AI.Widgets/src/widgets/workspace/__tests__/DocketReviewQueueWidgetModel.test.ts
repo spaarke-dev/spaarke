@@ -11,6 +11,7 @@ import {
   NO_FILTERS,
   bandReasonTexts,
   candidateNotices,
+  caseHasCard,
   caseReason,
   caseText,
   correctionOf,
@@ -125,6 +126,15 @@ describe('sentences', () => {
     expect(caseReason({ ...item, reason: 'new_reason' })?.text).toBe('Reason: new_reason');
     expect(caseReason({ ...item, reason: null })).toBeNull();
     expect(caseText('newKind')).toBe('Check this suggestion.');
+  });
+
+  it('words an office update that could not be saved, with no card and no reason', () => {
+    const item = { candidateId: null, rightId: CANDIDATE, kind: 'officeAnswerWaiting', reason: null };
+    expect(caseText(item.kind, item.reason)).toBe(
+      "An office update for this right could not be saved for more than 7 days. Check the office's record yourself."
+    );
+    expect(caseReason(item)).toBeNull();
+    expect(caseHasCard(item.kind)).toBe(false);
   });
 
   it.each([
@@ -375,6 +385,23 @@ describe('the client of the routes', () => {
     const bff = fakeBff({ 'GET ': { body: { items: 'no' } } });
     const result = await createReviewQueueService({ fetch: bff.fetch, baseUrl: BFF }).list(NO_FILTERS, null, null);
     expect(result).toMatchObject({ ok: false, status: null });
+  });
+
+  it.each([
+    ['officeAnswerWaiting', null, true],
+    ['officeAnswerWaiting', undefined, false],
+    ['deleted', CANDIDATE, true],
+    ['deleted', null, false],
+    ['newKind', null, false],
+  ])('takes a case of the kind %s with the candidate %s: %s', async (kind, candidateId, isTaken) => {
+    const body = {
+      cases: [{ candidateId, kind, reason: null, rightId: CANDIDATE }],
+      continuation: null,
+      notAllShown: false,
+    };
+    const bff = fakeBff({ 'GET /attention': { body } });
+    const result = await createReviewQueueService({ fetch: bff.fetch, baseUrl: BFF }).attention(null);
+    expect(result.ok).toBe(isTaken);
   });
 });
 

@@ -45,6 +45,7 @@ public class UploadFinalizationEmailCommunicationLinkTests
     private const int Restricted = 100000002;
     private const string WorkerCategory = "Sprk.Bff.Api.Workers.Office.UploadFinalizationWorker";
     private static readonly Guid CommunicationId = Guid.Parse("13013013-0130-4130-8130-00000000c0c0");
+    private static readonly Guid PickedMatter = Guid.Parse("13013013-0130-4130-8130-0000000000aa");
     private static readonly Guid ParentDocumentId = Guid.Parse("13013013-0130-4130-8130-00000000d0c0");
 
     [Fact]
@@ -146,7 +147,7 @@ public class UploadFinalizationEmailCommunicationLinkTests
     {
         ContentType = SaveContentType.Email,
         AssociationType = "matter",
-        AssociationId = Guid.NewGuid(),
+        AssociationId = PickedMatter,
         ContainerId = "b!drive",
         TempFileLocation = "spe://b!drive/item-eml",
         FileName = "Status.eml",
@@ -221,6 +222,7 @@ public class UploadFinalizationEmailCommunicationLinkTests
             services.AddScoped(_ => new AttachmentFilterService(
                 Options.Create(new EmailProcessingOptions()), NullLogger<AttachmentFilterService>.Instance));
             services.AddScoped(_ => Mock.Of<IPostUploadIndexingEnqueuer>());
+            services.AddScoped(_ => TestRecordContainerResolver.ForOfficeAddFiledTo("matter", PickedMatter)); // #4868
             var provider = services.BuildServiceProvider();
 
             var jobSubmission = new Mock<JobSubmissionService>(

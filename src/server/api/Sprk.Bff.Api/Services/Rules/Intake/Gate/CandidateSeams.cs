@@ -94,14 +94,20 @@ internal static class CandidateCaseKind
 
     /// <summary>The Action of a confirmed candidate is not what was confirmed, so no Tasks are made from it. The reason says whether it was moved.</summary>
     internal const string ActionNotAsConfirmed = "actionNotAsConfirmed";
+
+    /// <summary>
+    /// An office's answer about the right could not be written for more than <c>ReviewQueueService.OfficeAnswerWaitDays</c> days (task 502). There is no candidate, and
+    /// no reason. The review queue adds it; the store does not know it.
+    /// </summary>
+    internal const string OfficeAnswerWaiting = "officeAnswerWaiting";
 }
 
 /// <summary>One case for a docketing administrator: ids and codes only.</summary>
-/// <param name="CandidateId">The candidate.</param>
+/// <param name="CandidateId">The candidate. Null only for <see cref="CandidateCaseKind.OfficeAnswerWaiting"/>, which has none.</param>
 /// <param name="Kind">A <see cref="CandidateCaseKind"/>.</param>
 /// <param name="Reason">A stable code that says more, when there is one.</param>
-/// <param name="RightId">The candidate's right.</param>
-internal sealed record CandidateCase(Guid CandidateId, string Kind, string? Reason, Guid RightId);
+/// <param name="RightId">The candidate's right, or the right the case is about.</param>
+internal sealed record CandidateCase(Guid? CandidateId, string Kind, string? Reason, Guid RightId);
 
 /// <summary>Every case the store knows, whoever may read them. <see cref="LeftOut"/>: there are others, or may be, that it cannot name with their right.</summary>
 internal sealed record CandidateCases(IReadOnlyList<CandidateCase> Cases, bool LeftOut);

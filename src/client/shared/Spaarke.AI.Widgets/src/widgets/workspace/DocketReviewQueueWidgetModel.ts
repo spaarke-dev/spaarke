@@ -48,7 +48,8 @@ export interface ReviewQueuePage {
 
 /** `CandidateCase`. */
 export interface AttentionCase {
-  candidateId: string;
+  /** Null only for `OFFICE_ANSWER_WAITING`, which is about a right and has no suggestion. */
+  candidateId: string | null;
   kind: string;
   reason: string | null;
   rightId: string;
@@ -636,6 +637,9 @@ export function candidateNotices(items: PendingNoticeItem[]): ReviewNotice[] {
 // The administrators' list
 // -------------------------------------------------------------------------------------------------------------------------------
 
+/** An office's answer about the right waits to be saved. */
+export const OFFICE_ANSWER_WAITING = 'officeAnswerWaiting';
+
 const CASE_TEXT: Readonly<Record<string, string>> = {
   deleted: 'A suggestion was deleted before anyone decided it. Check the right.',
   confirmationStopped: 'A confirmation could not be finished. Check the right, then confirm it again.',
@@ -644,6 +648,8 @@ const CASE_TEXT: Readonly<Record<string, string>> = {
   reviewerCannotRead: 'The reviewer cannot open this right. Choose another one.',
   eventNotTold:
     'An office event was added to a suggestion that was already decided, and nobody could be told. Check the right.',
+  [OFFICE_ANSWER_WAITING]:
+    "An office update for this right could not be saved for more than 7 days. Check the office's record yourself.",
 };
 
 /** `actionNotAsConfirmed`, by its reason: the agreed words of the list. */
@@ -733,5 +739,6 @@ export function caseReason(item: AttentionCase): { text: string; support: boolea
   return { text: `Reason: ${item.reason}`, support: item.kind === 'rowRefused' };
 }
 
-/** False when the card of a case may not be there: the screen then links to the right only. */
-export const caseHasCard = (kind: string): boolean => kind !== 'deleted' && kind !== 'rowRefused';
+/** False when the card of a case may not be there, or there is none: the screen then links to the right only. */
+export const caseHasCard = (kind: string): boolean =>
+  kind !== 'deleted' && kind !== 'rowRefused' && kind !== OFFICE_ANSWER_WAITING;
