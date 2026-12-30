@@ -1650,12 +1650,12 @@ internal static partial class IpKeyFieldChange
     internal sealed record FamilyMove(
         IRecordOwnershipResolver Ownership, CoreAncestorRestamper Restamper, Access.SecureChildReconciler Children, Guid? CallerObjectId);
 
-    /// <summary>The person a reparent asks about when the right leaves a secure record: their own rights, asked as them.</summary>
+    /// <summary>The person a reparent asks about when the right leaves a secure record: their own rights, asked as them. A question without an answer throws, so the reparent
+    /// says that it could not be checked, never that the person may not (<see cref="AnsweredRightsAsync"/>).</summary>
     private static Access.SecureRemovalCaller SecureExitCallerOf(IDataverseUserClient user, Guid person) => new(
         _ => Task.FromResult<Guid?>(person),
-        (record, token) => CallerWriteAuthorization.RightsOnAsync(
-            user, person, Access.SecureDesignationRemoval.EntitySetFor(record.EntityLogicalName), record.RecordId, token),
-        (entitySet, recordId, token) => CallerWriteAuthorization.RightsOnAsync(user, person, entitySet, recordId, token));
+        (record, token) => AnsweredRightsAsync(user, person, Access.SecureDesignationRemoval.EntitySetFor(record.EntityLogicalName), record.RecordId, token),
+        (entitySet, recordId, token) => AnsweredRightsAsync(user, person, entitySet, recordId, token));
 
     /// <summary>The Web API value name of the row's owning team.</summary>
     private const string OwningTeamValue = "_owningteam_value";

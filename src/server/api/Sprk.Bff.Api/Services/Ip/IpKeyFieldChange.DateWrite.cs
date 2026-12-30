@@ -11,7 +11,7 @@ namespace Sprk.Bff.Api.Services.Ip;
 
 /// <summary>
 /// The write of a key-field change that gives the right another family, parent, filing type or filing date: the application's, in one request with the change's other
-/// fields. This part holds what comes before it: the person's own rights (<see cref="CallerMayMakeChangeAsync"/>) and the closed set of columns (<see cref="ApplicationColumns"/>). The
+/// fields. This part holds what comes before it, the person's own rights (<see cref="CallerMayMakeChangeAsync"/>) and the closed set of columns (<see cref="ApplicationColumns"/>). The
 /// write itself is in <see cref="ApplyAsync"/>.
 /// </summary>
 internal static partial class IpKeyFieldChange
@@ -146,6 +146,16 @@ internal static partial class IpKeyFieldChange
         return CallerFailure(asked.OneWasNotAnswered
             ? DataverseUserResponse.Fail(0, RecordCreationRefusal.UpstreamCode, "The caller's rights were not answered.")
             : DataverseUserResponse.Fail(StatusCodes.Status403Forbidden, RecordCreationRefusal.DeniedCode, "The caller's rights do not allow the change."), traceId);
+    }
+
+    /// <summary>
+    /// The rights the person holds on one record, asked as them. Throws when Dataverse gave no answer: it is not a "no".
+    /// </summary>
+    private static async Task<AccessRights> AnsweredRightsAsync(IDataverseUserClient user, Guid person, string entitySet, Guid recordId, CancellationToken ct)
+    {
+        var asked = new CallerQuestions(user);
+        var rights = await CallerWriteAuthorization.RightsOnAsync(asked, person, entitySet, recordId, ct).ConfigureAwait(false);
+        return asked.OneWasNotAnswered ? throw new InvalidOperationException("The person's rights on a record were not answered.") : rights;
     }
 
     /// <summary>
