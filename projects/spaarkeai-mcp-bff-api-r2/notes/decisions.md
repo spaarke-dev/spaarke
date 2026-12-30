@@ -322,3 +322,5 @@ Asked by consolidation-r1 (design `task-063-design.md` at 0c7beb6eb4, §6 Q-M1..
 - **Q-M2** Liveness probe on stale reads accepted only when a job-type-7 row exists; detached Person runs keep the #3178 TimedOut; 3 s bound, a fault keeps TimedOut; `spaarke_get_playbook_run` stays counts-only for waiting runs.
 - **Q-M3** Durable person starts go through the Binding path behind `StartAsCallerAsync`; `spaarke_run_playbook` gets no new argument, schema or description; same `{runId, status, consoleLink}` within 30 s, runId = `sprk_playbookrun` id, idempotent replay; any PR touching RunPlaybookTool, its tests or the MCP ledger is announced first.
 - Accepted by consolidation-r1 as binding in its design note §10 (e1ef754b72). uac-r2 ruled: for TriggerSource=Intake, status readers are the request's readers only, not its documents (narrows 031's subject-reader rule for intake runs).
+
+- 2026-12-30 **D-4894** (owner, "Accept and close"): the completed-run text live on dev build 114 (#4971) is accepted. Copilot points to the card but may add that the output was not in the API response; the results stay card-only (NFR-07). No fourth wording.
