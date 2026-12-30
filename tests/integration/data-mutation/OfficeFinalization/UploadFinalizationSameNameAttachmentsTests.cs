@@ -286,7 +286,7 @@ public class UploadFinalizationSameNameAttachmentsTests
                 ["owningbusinessunit"] = new Microsoft.Xrm.Sdk.EntityReference(
                     "businessunit", row.GetAttributeValue<Microsoft.Xrm.Sdk.EntityReference>("owningbusinessunit").Id),
             };
-            services.AddScoped(_ => Mock.Of<IPostUploadIndexingEnqueuer>());
+            services.AddScoped(_ => Indexing.Object);
             var provider = services.BuildServiceProvider();
 
             var jobSubmission = new Mock<JobSubmissionService>(
@@ -342,6 +342,9 @@ public class UploadFinalizationSameNameAttachmentsTests
         public Mock<IProcessingJobService> Jobs { get; }
 
         public Mock<JobSubmissionService> Submissions { get; }
+
+        /// <summary>#4916: the index job's enqueue; queues by default.</summary>
+        public Mock<IPostUploadIndexingEnqueuer> Indexing { get; } = new();
 
         /// <summary>#4848: who owns the children of a payload without a carried team (a null team: nobody).</summary>
         public RecordOwnershipResolverDouble OwnerTeams { get; } = new();
