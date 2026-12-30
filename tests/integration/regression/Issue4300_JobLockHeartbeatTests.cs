@@ -2,6 +2,7 @@
 //   - Category: `regression`
 //   - Issue:    #4300. A refused job is retried after a minute, and a minute is also the age at which a job may take over its own lock: the
 //               second delivery of a job took the lock of the first copy while that one still worked, and both ran at once.
+//               #5037: the same for a sent message's post-send job (CommunicationPostSend).
 //   - Doubles:  the Redis connection (LockRedis), the clock, and each handler's own work (the AI call, the indexing, the invoice's evaluation or re-run). The handlers,
 //               IdempotencyService and RedisProcessingLockStore run unchanged. No Mock<HttpMessageHandler>, no DI assertion.
 
@@ -21,6 +22,7 @@ using Sprk.Bff.Api.Models.Ai.PublicContracts;
 using Sprk.Bff.Api.Services.Ai;
 using Sprk.Bff.Api.Services.Ai.Jobs;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
+using Sprk.Bff.Api.Services.Communication;
 using Sprk.Bff.Api.Services.Finance;
 using Sprk.Bff.Api.Services.Finance.Submission;
 using Sprk.Bff.Api.Services.Jobs;
@@ -42,7 +44,7 @@ public class Issue4300_JobLockHeartbeatTests
     private static readonly TimeSpan Beat = ProcessingLockHeartbeat.JobRenewInterval;
     private static readonly TimeSpan Ten = TimeSpan.FromMinutes(10);
 
-    public static TheoryData<string> Handlers => new() { "RagIndexing", "InsightsIngest", "DocumentAnalysis", "RecordPrefill", "InvoiceSubmission", "InvoiceRerun" };
+    public static TheoryData<string> Handlers => new() { "RagIndexing", "InsightsIngest", "DocumentAnalysis", "RecordPrefill", "InvoiceSubmission", "InvoiceRerun", "CommunicationPostSend" };
 
     // ── The handlers ──────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -93,6 +95,31 @@ public class Issue4300_JobLockHeartbeatTests
         (await rig.NewHandler().ProcessAsync(rig.Job, CancellationToken.None)).Status.Should().Be(JobStatus.Completed);
         rig.TimesWorked.Should().Be(1);
         rig.Redis.LockOf(rig.Key).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task APostSendRunThatOutlivesItsStoppingHost_KeepsItsLock_UntilItIsDone()
+    {
+        var rig = await Rig.CreateAsync("CommunicationPostSend");
+        using var host = new CancellationTokenSource();
+        var first = Task.Run(() => rig.NewHandler().ProcessAsync(rig.Job, host.Token));
+        await rig.WorkStarted.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        await host.CancelAsync(); // the step already running goes on (#4652)
+        for (var worked = TimeSpan.Zero; worked < TimeSpan.FromMinutes(2); worked += Beat)
+        {
+            await rig.Time.NextBeatArmedAsync();
+            rig.Time.Advance(Beat);
+        }
+
+        await rig.Time.NextBeatArmedAsync();
+
+        (await rig.NewHandler().ProcessAsync(rig.Job, CancellationToken.None)).Status.Should().Be(JobStatus.Failed);
+        rig.TimesWorked.Should().Be(1);
+
+        rig.LetTheFirstFinish.SetResult();
+        (await first.WaitAsync(TimeSpan.FromSeconds(30))).Status.Should().Be(JobStatus.Completed);
+        rig.Redis.LockOf(rig.Key).Should().BeNull();
+        rig.Time.BeatsArmed.Should().Be(0);
     }
 
     // ── The heartbeat ─────────────────────────────────────────────────────────────────────────────────────────────────
@@ -266,6 +293,19 @@ public class Issue4300_JobLockHeartbeatTests
                     rig.Key = InvoiceSubmissionProcessingJobHandler.LockKeyPrefix + submissionId.ToString("N");
                     return rig;
 
+                case "CommunicationPostSend":
+                    var messageId = Guid.NewGuid();
+                    var rows = new Mock<IGenericEntityService>();
+                    rows.Setup(r => r.RetrieveAsync("sprk_communication", messageId, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+                        .ReturnsAsync(() => new Entity("sprk_communication", messageId));
+                    rig.NewHandler = () => new AnnouncingHandler(() => rig.WorkAsync(true), rows.Object, rig.Locks(processed), time);
+                    rig.Job = CommunicationPostSendJobHandler.CreateJob(
+                        new CommunicationPostSendPayload(
+                            messageId, null, Archive: false, Enrich: false, CreateThreadPrivate: false, Message: new CommunicationPostSendMessage(Announce: true)),
+                        "corr");
+                    rig.Key = CommunicationPostSendJobHandler.KeyFor(messageId);
+                    return rig;
+
                 case "RagIndexing":
                     var indexing = new Mock<IFileIndexingService>();
                     indexing.Setup(i => i.IndexFileAppOnlyAsync(It.IsAny<FileIndexRequest>(), It.IsAny<CancellationToken>()))
@@ -333,6 +373,20 @@ public class Issue4300_JobLockHeartbeatTests
 
             return result;
         }
+    }
+
+    /// <summary>The post-send handler of a message that is only announced; the announcement is the work. The services it is given and does
+    /// not reach are empty instances.</summary>
+    private sealed class AnnouncingHandler(Func<Task> announce, IGenericEntityService rows, IIdempotencyService locks, TimeProvider time)
+        : CommunicationPostSendJobHandler(
+            Unused<CommunicationService>(), rows, Mock.Of<ICommunicationEnrichmentService>(), locks,
+            Unused<global::Sprk.Bff.Api.Services.NotificationService>(),
+            Unused<global::Sprk.Bff.Api.Infrastructure.ExternalAccess.CallerRecordAccessProbe>(), Unused<IncomingAssociationResolver>(),
+            NullLogger<CommunicationPostSendJobHandler>.Instance, time: time)
+    {
+        internal override Task EmitArrivedAsync(Guid communicationId, CancellationToken ct) => announce();
+
+        private static T Unused<T>() => (T)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(T));
     }
 
     /// <summary>A fake clock that tells when a heartbeat waits for its next beat, so a test never advances past a beat that is not armed yet.</summary>
