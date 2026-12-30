@@ -83,7 +83,6 @@ function makeMinimalCtx(): PlaybookCtxBundle {
     clearLocalConversation: () => undefined,
     createNewSession: async () => 'session-new-1',
     getConversationHistory: () => [],
-    getFocusedTabId: () => null,
     activeMatterId: null,
     downloadBlob: () => undefined,
     openLibraryModal: () => {
@@ -196,7 +195,6 @@ describe('R7 task 094 — /playbooks failure isolation', () => {
       clearLocalConversation: () => undefined,
       createNewSession: async () => 'session-new-1',
       getConversationHistory: () => [],
-      getFocusedTabId: () => null,
       activeMatterId: null,
       downloadBlob: () => undefined,
       openLibraryModal: () => {
