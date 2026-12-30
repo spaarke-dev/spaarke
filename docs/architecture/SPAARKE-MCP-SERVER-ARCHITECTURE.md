@@ -337,6 +337,7 @@ The kill switch follows ADR-032: the SDK services and the route are registered a
 - [`.claude/adr/ADR-016-ai-rate-limits.md`](../../.claude/adr/ADR-016-ai-rate-limits.md) and [`.claude/adr/ADR-019-problemdetails.md`](../../.claude/adr/ADR-019-problemdetails.md): rate limits and error shape.
 - [`HOW-TO-ADD-AN-MCP-TOOL.md`](../guides/HOW-TO-ADD-AN-MCP-TOOL.md): add a tool or an area.
 - [`SPAARKE-COPILOT-RECORDS-USER-GUIDE.md`](../guides/SPAARKE-COPILOT-RECORDS-USER-GUIDE.md): what users can do with matters and projects.
+- [`SPAARKE-COPILOT-ASK-USER-GUIDE.md`](../guides/SPAARKE-COPILOT-ASK-USER-GUIDE.md): what users can ask for, and the limits.
 - [`SPAARKE-COPILOT-CONNECTOR-RUNBOOK.md`](../guides/SPAARKE-COPILOT-CONNECTOR-RUNBOOK.md): register, verify, rotate, roll back.
 - [`.claude/skills/mcp-tool-handler/SKILL.md`](../../.claude/skills/mcp-tool-handler/SKILL.md): the agent-facing rules.
 - Project record: `projects/spaarkeai-mcp-bff-api-r1/` (`spec.md`, `notes/decisions.md`, `notes/phase0-results.md`).
