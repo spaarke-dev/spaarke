@@ -3963,3 +3963,5 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-30 messaging PR 4952 landed 2e60f2063431f627d3dd05cd7014639db5a12f47 (07:56:55Z), tree verified against the agreed head 1d8de60368.
 - 2026-12-30 dev build 113 (server only) = 2e60f2063431f627d3dd05cd7014639db5a12f47: AGREE if the full tests pass; way back = 112, server alone. No IP field lock on dev until the end of its watch, also after an owner yes; the Release coordinator is told first.
 - 2026-12-30 spa-r4: the portal gives an archived email without its blind-copy line; own small slice, one Opus pass, full SHA to uac-r2, before the portal goes to customers' outside users.
+- 2026-12-30 spa-r4 PR 4963 landed 2eb49265ba665826f0dc5b78e0fd0231bd4865ff, tree verified against c9a1ad1e1b; not in build 113 (2e60f20634).
+- 2026-12-30 dev build 113 = 2e60f2063431f627d3dd05cd7014639db5a12f47 LIVE since 08:33:34Z (Release coordinator); watch until 09:05Z.
