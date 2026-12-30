@@ -3907,3 +3907,9 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-29 PR 4918 landed fc88693685d0fca2ea0495b7139d9ba75662f041: verified, equal to the agreed head on master.
 - 2026-12-29 #4636 on build 111: four dev checks passed, one goes into #4877 part 1, the rest follow with the next build.
 - 2026-12-29 consolidation-r1's fix to the session files cleanup job: text agreed, exact head to come; required in the next dev build and in ACME's build.
+- 2026-12-29 PR 4927 (messaging, #4898) read at 794979d0b1: two fixes asked (name and number follow the sender's own rights on the record; record id written beside the type). New head due.
+- 2026-12-29 PR 4928 (session files cleanup job): AGREE at 96956b511583db1b8d40ad9faed8681d7b678878.
+- 2026-12-29 PR 4924 (word-add-in, #4858): AGREE at 95fcea12671c58b60884afdaa81a8767070889dd; goes to dev only together with #4868.
+- 2026-12-29 mcp-r3 deploy record task 049 (build 111): AGREE, the tool list is read back once before the task closes.
+- 2026-12-29 rules 408b-2: the choice row leaves sprk_createdbyperson empty; the person is in the document.
+- 2026-12-29 PR 4919 (spa-r4) landed 3f9acbfe92495fdf1c7ec1c2940af89bf7d6b8f3; verified equal to the agreed head, on master.
