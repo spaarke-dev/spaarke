@@ -6,7 +6,7 @@
 
 ## Now (2026-12-29): browser checks done
 - 019, 029, 039 complete on build 110; record in `notes/deploy-dev-049.md`.
-- **#4894 (owner go 2026-12-29):** fix merged, PR #4917, ef73b87d09 (2026-12-29 23:53Z); NOT on dev yet. After the next dev deploy that contains it, ask Copilot Chat for a completed run's results and check that its text no longer says they are missing. Then 090 wrap-up (owner's go).
+- **#4894 (owner go 2026-12-29; owner: wait for the dev check before 090):** first fix PR #4917 is live on dev build 112 (5c23b8f816) but its Chat check FAILED on 2026-12-30 05:30Z: Copilot read "the run card" as something stored in Spaarke. Second fix: PR #4959 (branch `fix/4894-card-on-screen`, worktree `C:\wt4894`). Next: merge when CI and local ArchTests are clean; remove the worktree with the safe script; send the merge SHA to the release coordinator; repeat the check on the next dev build ("Get the results of Spaarke playbook run cd39b901-6cd5-48e3-9414-08f30982c3a0"). Then 090 wrap-up.
 
 ## Earlier (2026-12-15): Spaarke 1.3.0 live, but the search skill isn't taking effect
 - **Dev:** BFF build 89 (884d3aa147) live since 2026-12-15 16:51:09Z, GATE PASS; rollback 88 (7ec14b022b). Builds 86–89 changed nothing in Api/Mcp.
