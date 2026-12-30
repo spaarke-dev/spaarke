@@ -1,6 +1,6 @@
 # Current state — release-coordinator
 
-> **Last Updated**: 2026-12-30 ~00:20Z. State, not history: rewrite at every checkpoint.
+> **Last Updated**: 2026-12-30 ~04:27Z. State, not history: rewrite at every checkpoint.
 > Conditions for gates and later deploys: `notes/conditions.md`. Deployed work: `notes/deploy-log.md`. How-to: `notes/lessons.md`. Standing rules: `CLAUDE.md`.
 
 ## Quick Recovery (READ THIS FIRST)
@@ -8,19 +8,33 @@
 | Field | Value |
 |---|---|
 | **Active** | **Build 112 being prepared: server `5c23b8f816a6f68bf5a329bcf06571a756d86d80`** (master; has #4888, #4928, #4935, #4841). Worktree `C:/wtbffe-5c23b8f816`, build running since 03:52Z (scratch `build112.ps1`). Full unit tests: run 52674176060. LIVE on dev is still 111 |
-| **Next action** | Build 112: full tests SUCCESS on the commit; AGREE from uac-r2 (IP's count 0 to it too), rules-engine and IP. Still open: uac-r2 on whether the Console goes back to `58a80c01f2` with a step back to 111 (IP and rules-engine: yes; uac-r2 wrote: Console stays), ebilling (does 111 cope with rows written by 112), the server build, the page builds (scratch `pages112.ps1`: CreateIpRightWizard, IpRightActions, IpAdministration, EventDetailSidePane, SmartTodo), code-reuse's #4941 merged and the Console bundle of its push run. Then: BEFORE notices, idle checks, IP's count, snapshot of 111, live pages saved, Console, server, the three IP pages, both `bff_auth.js`, SmartTodo. Not between 06:00Z and 07:00Z if mcp-r3's memory test runs |
+| **Next action** | Collect the open answers and builds listed under "Build 112", then run its order. LIVE on dev is still 111 |
 | **Expect** | mcp-r3 asks before its memory test (#4242), window offered 06:00Z to 07:00Z 2026-12-30: allow it only if no ebilling publish test, intake or contract run or deploy is going on. |
 | **Not to do** | Nothing at ACME, no cut commit yet. No build with #4841 to an environment without its nine columns (dev has them). No antivirus change. No Console or IP page from `973580ff5c` or later before its server |
 | **Background** | Two-hourly session check (this session's CronList, `17 */2 * * *`). The PC is loaded, `az` is slow: run Azure commands in parallel with timeouts. Tell system-monitor if a program hangs at start |
 | **Uncommitted** | None |
 
-## Build 112, one window
+## Build 112, one window: server `5c23b8f816a6f68bf5a329bcf06571a756d86d80`
 
-1. Done 04:09Z: SHA picked; both schema verifies PASS, job type 10 PASS, 50 of 50 filing types PASS; 246 settings, no must-be-off name present.
-2. Name SHA and time to IP and uac-r2 (to uac-r2 also #4931's change in the ancestor code, conditions.md; AGREE on the exact SHA; ask both for their rollback conditions); rules-engine checks the SHA again (its conditions: conditions.md, IP section item 8); the other owners agree.
-3. Right before: IP counts the creating Actions with an old id (must be 0); must-be-off names; import batches 0; engine idle (ask intake, specialist-legal-agents, ebilling).
-4. Same window, same SHA: server, Console, both `bff_auth.js`, EventDetailSidePane, SmartTodo or DailyBriefing, IP's pages (IP sends the list). Save every live file first. Order: ask IP and ai-consolidation.
-5. After: ai-consolidation (rest of its #4884 checks, deploy log), code-reuse (SHA, time, pages), intake (#4895, and #4923 `beb8ede422` NDA spacing, step back to 111 safe: one last made-up NDA with email updates on; it says so before it starts, the owner approves), specialist-legal-agents (#4899: ten contract reviews), admin monitoring (#4889, #4929 `332ffb4224`), messaging, mcp-r2 (#4917), word-add-in (#4924 and #4932: build number).
+Scratch folder: `C:/Users/ralph/AppData/Local/Temp/claude/s/842711544126/scratchpad` (`build112.ps1`, `pages112.ps1`, `chain112.sh`, `go111.ps1` as the model for the deploy script, `saveweb.py save|show`, `extra109.sh`). Shell output of the two background jobs: server build, then the pages (they start by themselves after "BUILD OK").
+
+**Done:** full unit tests SUCCESS on the commit; both schema verifies, job type 10 and 50 of 50 filing types PASS (04:09Z); 246 settings, no must-be-off name present; #4924 with #4932 in; admin monitoring's two scripts ran before (#4929).
+
+**AGREE on this SHA (dev only), conditions still to be met right before the deploy:**
+- rules-engine: CI of this SHA finished with a real pass; `Deploy-RulesEventSchema.ps1 -Verify` parts 1 and 2 PASS (part 3 not applied is right), read now by uac-r2; held renewal items of planner 2 and 3 = 0, read now by IP. No fresh answer for either: hold the build. Count above 0: to rules-engine first.
+- uac-r2: IP's count for row 119 = 0 right before, number to it too; switches off by name; no lock, role or schema step in the window. Asked, not answered: the writer identity and the writer profile still in place.
+- IP: ready to count on my message; nobody creates or changes a right between Console and server.
+- Open question to uac-r2: does the Console go back to `58a80c01f2` together with the server in a step back to 111 (IP and rules-engine: yes; uac-r2 wrote: Console stays). Open question to ebilling: does 111 cope with rows that 112 published.
+
+**Console:** red on master since #4897; fix is code-reuse's #4941 (one test line), it sends the merge SHA. Take the bundle of that push run of `deploy-spaarke-ai.yml`; check that nothing but tests and unrelated files differ from `5c23b8f816` in the Console's sources.
+
+**Order:** BEFORE notices (people save Compose drafts as documents, nobody in the Console), idle checks (engine, intake, import batches, queues), snapshot of 111, save every live page, Console, server, read-back, then `sprk_createiprightwizard`, `sprk_iprightactions`, `sprk_ipadministration` (dry run must show the page only), both `bff_auth.js`, SmartTodo, EventDetailSidePane (did not change since `482ccab81a`: compare first). If the server does not come up: the Console goes back too. Not between 06:00Z and 07:00Z if mcp-r3's memory test runs.
+
+**Way back:** only 111, under rules-engine's, IP's and uac-r2's conditions (queues empty first; Compose text saved as documents; nobody deletes test chats on 111; with IP locks set, both `-Revert` first; going up again is a new question to uac-r2).
+
+**Watch (uac-r2):** restarts, the upload job (e-mails with attachments), errors of the messaging send route.
+
+**LIVE notice with SHA and time to:** uac-r2, rules-engine, IP, ai-consolidation (then deletes one marked test chat; say that nobody is busy), code-reuse (SHA, time, pages), ebilling (publish, re-date, retire), intake (#4895, #4923: one last NDA, the owner approves), specialist-legal-agents (#4899, after a clean watch), admin monitoring (#4889, #4929), messaging (#4927), mcp-r2 (#4917), word-add-in (#4924, #4932), mcp-r3, spa-r4.
 
 ## Other queue
 
