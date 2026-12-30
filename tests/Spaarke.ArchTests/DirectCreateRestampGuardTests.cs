@@ -35,7 +35,6 @@ public class DirectCreateRestampGuardTests
     private const string IncomingEmail = "own change, tracked in the messaging project (ISSUE-TBD)";
     private const string Analysis = "an analysis filed directly under a core record, or that names only a document it analyses, which is not a stamp "
         + "source for it: it has no stamp to copy";
-    private const string IpRow = "an IP row filed under a right: IpKeyFieldChange re-stamps the rows under a right when its filing changes";
     private const string InquiryReplyFile = "InquiryReplyTodoCreator.cs";
 
     private static readonly NamedException[] Exceptions =
@@ -64,8 +63,6 @@ public class DirectCreateRestampGuardTests
         new("AnalysisResultPersistence.cs", "StoreDocumentProfileOutputsAsync", Analysis),
         new("NdaIntakeHarness.cs", "RecordAnalysisAsync", Analysis),
         new("ObservationMirrorMapper.cs", NoCreateRecognised, "builds the row DataverseObservationMirror sends; " + Analysis),
-        new("IpCreatingActionWriter.cs", "WriteAsync", IpRow),
-        new("IpWizardLinkWriter.cs", "WriteOneAsync", IpRow),
     ];
 
     [Fact(DisplayName = "#4948: every member that creates a row of a stamped table directly runs the after-create step, or is a named exception")]
@@ -128,6 +125,8 @@ public class DirectCreateRestampGuardTests
     [InlineData("CommunicationService.cs", 2)]
     [InlineData("TodoGenerationService.cs", 1)]
     [InlineData("TaskActionCore.cs", 1)]
+    [InlineData("IpCreatingActionWriter.cs", 1)]
+    [InlineData("IpWizardLinkWriter.cs", 1)]
     public void MustFire_OnEachWriter_WhenItsStepIsTakenOut(string file, int members)
     {
         var files = new Dictionary<string, string>(RecordOwnerAssignmentCensusTests.ServerFiles());

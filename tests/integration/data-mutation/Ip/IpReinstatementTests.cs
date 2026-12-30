@@ -1133,7 +1133,8 @@ public sealed partial class IpReinstatementTests
             .Callback<Guid, Guid, Guid?, IpCreatingTrigger, Guid, CancellationToken>((_, right, _, trigger, person, _) => raised.Add((right, trigger, person)))
             .ReturnsAsync(IpRaiseOutcome.NoEngine);
         return new IpCreatingActionRaiser(entities.Object, _probe.Object,
-            new IpCreatingActionWriter(entities.Object, new RecordOwnershipResolverDouble(), NullLogger<IpCreatingActionWriter>.Instance),
+            new IpCreatingActionWriter(entities.Object, new RecordOwnershipResolverDouble(), new CoreAncestorStamping.StampWorld().AfterWriteRestamp,
+                NullLogger<IpCreatingActionWriter>.Instance),
             _gateway.Object, NullLogger<IpCreatingActionRaiser>.Instance);
     }
 
