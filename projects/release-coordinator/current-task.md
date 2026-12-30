@@ -20,7 +20,7 @@ Full entry with hashes, times and results: `notes/deploy-log.md`. Passed: side p
 
 **Running or open:**
 - IP: its checks from 06:30Z ("TEST IP 112"), result per step to me and provisioning. The first right closes the way back to 111: log it, tell uac-r2 and rules-engine.
-- specialist-legal-agents: ten contract reviews from 06:30Z, two at a time, then three profile writes.
+- specialist-legal-agents: ten reviews done 06:49Z, all completed; looks at one that took 595 s (job lock renewed for 10 minutes).
 - intake: one test NDA with e-mail updates; the owner approves.
 - mcp-r3: memory reading about 07:15Z.
 - Owner: second person in the same browser profile (#4901; must pass before ACME's users get the version), six sign-in steps (code-reuse).
