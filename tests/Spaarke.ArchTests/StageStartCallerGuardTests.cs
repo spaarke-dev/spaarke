@@ -1,9 +1,11 @@
 extern alias OnboardingJobHost;
 
+using System.Text.Json;
 using Spaarke.Dataverse.Onboarding;
 using Sprk.Bff.Api.Services.Onboarding;
 using Xunit;
 using ExtractStage = OnboardingJobHost::Sprk.Onboarding.Job.Stages.Extract.ExtractStage;
+using JobInvocation = OnboardingJobHost::Sprk.Onboarding.Job.JobInvocation;
 
 namespace Spaarke.ArchTests;
 
@@ -89,6 +91,24 @@ public class StageStartCallerGuardTests
             .Where(file => NamesTheStatusColumn(File.ReadAllText(file)))
             .Select(file => SourceScan.Relative(file).Replace('\\', '/'))
             .Order(StringComparer.Ordinal));
+
+    [Fact(DisplayName = "Task 042: the job reads the arguments of a start as the stage, the batch and the run they were made of")]
+    public void TheJob_ReadsTheArgumentsOfAStart()
+    {
+        var (batch, run) = (Guid.NewGuid(), Guid.NewGuid());
+        using var job = JsonDocument.Parse("""{"properties":{"template":{"containers":[{"name":"j","image":"i"}]}}}""");
+        var parse = typeof(ExtractStage).Assembly.GetType("Sprk.Onboarding.Job.JobArguments", throwOnError: true)!.GetMethod("TryParse")!;
+
+        foreach (var stage in ImportBatchStageStarts.Stages)
+        {
+            using var body = JsonDocument.Parse(OnboardingJobStarter.StartBody(job.RootElement, stage, batch, run, out _)!);
+            var args = body.RootElement.GetProperty("containers")[0].GetProperty("args").EnumerateArray().Select(a => a.GetString()!).ToArray();
+            object?[] call = [args, null, null];
+
+            Assert.True((bool)parse.Invoke(null, call)!, (string?)call[2]);
+            Assert.Equal(new JobInvocation(stage, batch, run.ToString("D")), call[1]);
+        }
+    }
 
     [Theory(DisplayName = "Task 042 guard control: a file that names the column is found; one that names another status column is not")]
     [InlineData("""fields["sprk_batchstatus"] = new OptionSetValue(100000001);""", true)]

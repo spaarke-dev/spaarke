@@ -53,6 +53,8 @@ A newest extract, map or validate run that was closed as Failed is never passed 
 
 This holds also for a run that was closed because its batch write was lost: the stage is started again, on an Approved batch with `voidApproval`. Slice 3 adds the check to approve and to the match confirmation; the load's comes with 037. A run is closed on every way a start can fail after step 5, also after a fault, and not on the request's own cancellation.
 
+The review pass of slice 2 (2026-12-30) found no second start and no other address. Fixed: every start that was sent has an outcome also when a read fails at its time limit; a cancelled caller gets the cancellation only; a run id is matched in every form the job reads; a 200 whose body cannot be read counts as accepted; tests for the time limits. To check at the first live start: that Azure accepts `resources` as it returned them, with `ephemeralStorage`.
+
 For slice 3 (uac-r2, 2026-12-30, with the agreement on slice 1):
 
 - Only the request that created the run may start or close it. This is a rule in the code with a test, not only a remark on `CloseUnstartedAsync`.

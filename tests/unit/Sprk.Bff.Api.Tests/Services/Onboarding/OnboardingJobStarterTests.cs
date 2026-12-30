@@ -32,6 +32,8 @@ public sealed class OnboardingJobStarterTests
           "resources":{"cpu":2.0,"memory":"4Gi","ephemeralStorage":"8Gi"},"probes":[],"volumeMounts":null}],"initContainers":null,"volumes":[]}
         """;
 
+    private static readonly TimeSpan WellBelowTheClientsOwnLimit = TimeSpan.FromSeconds(60); // HttpClient gives up by itself after 100
+
     private static readonly Guid Batch = Guid.Parse("aaaaaaaa-0000-0000-0000-000000000001");
     private static readonly Guid Run = Guid.Parse("bbbbbbbb-0000-0000-0000-000000000001");
 
@@ -131,13 +133,70 @@ public sealed class OnboardingJobStarterTests
     }
 
     [Fact]
+    public async Task Start_WhenTheJobIsNotReadInTime_Failed_AndSendsNothing()
+    {
+        _azure.HangsAt = Job;
+        _time.Expires = OnboardingJobStarter.ReadTimeLimit;
+
+        (await StartAsync().WaitAsync(WellBelowTheClientsOwnLimit)).Outcome.Should().Be(OnboardingJobStartOutcome.Failed);
+
+        _azure.Calls.Should().ContainSingle();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Start_AcceptedButNotFoundInTime_IsUnconfirmed_WhateverTheListAnswersThen(bool answersAfterTheLimit)
+    {
+        _azure.Job = () => JobAnswer(Template);
+        _azure.Start = () =>
+        {
+            _time.Expires = OnboardingJobStarter.ReadTimeLimit; // from here on: the looks, not the read of the job
+            return Json(HttpStatusCode.Accepted, "");
+        };
+        _azure.HangsAt = Job + "/executions";
+        _azure.AfterTheHang = answersAfterTheLimit ? () => throw new InvalidOperationException(Secret) : null;
+
+        (await StartAsync().WaitAsync(WellBelowTheClientsOwnLimit)).Should().Be(new OnboardingJobStart(OnboardingJobStartOutcome.Unconfirmed));
+
+        _log.Lines.Should().Contain(l => l.Contains("was not found") && l.Contains(Run.ToString())).And.NotContain(l => l.Contains(Secret));
+    }
+
+    [Fact]
+    public async Task Execution_WhenTheListIsNotReadInTime_IsUnknown()
+    {
+        _azure.HangsAt = Job + "/executions";
+        _time.Expires = OnboardingJobStarter.ReadTimeLimit;
+
+        (await ReadAsync().WaitAsync(WellBelowTheClientsOwnLimit)).State.Should().Be(OnboardingJobExecutionState.Unknown);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ACancelledCaller_GetsTheCancellation_NotTheFaultsText(bool starts)
+    {
+        using var request = new CancellationTokenSource();
+        _token.BeforeTheAnswer = request.Cancel;
+        _token.Fault = new InvalidOperationException(Secret);
+        var starter = Starter();
+
+        Func<Task> call = starts
+            ? () => starter.StartAsync(ImportBatchStageRuns.MapStage, Batch, Run, request.Token)
+            : () => starter.ReadExecutionAsync(Run, request.Token);
+
+        (await call.Should().ThrowAsync<OperationCanceledException>()).Which.ToString().Should().NotContain(Secret);
+        _azure.Calls.Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task Start_ThatGetsNoAnswerInTime_Failed_AndIsNotRepeated()
     {
         _azure.Job = () => JobAnswer(Template);
-        _azure.Hangs = true;
+        _azure.HangsAt = Job + "/start";
         _time.Expires = OnboardingJobStarter.StartTimeLimit;
 
-        (await StartAsync()).Outcome.Should().Be(OnboardingJobStartOutcome.Failed);
+        (await StartAsync().WaitAsync(WellBelowTheClientsOwnLimit)).Outcome.Should().Be(OnboardingJobStartOutcome.Failed);
 
         _azure.Calls.Should().HaveCount(2);
     }
@@ -188,6 +247,7 @@ public sealed class OnboardingJobStarterTests
     [Theory]
     [InlineData(HttpStatusCode.Accepted, "")]
     [InlineData(HttpStatusCode.OK, "not json")]
+    [InlineData(HttpStatusCode.OK, "")]
     [InlineData(HttpStatusCode.OK, """{"name":"a name\nwith a line"}""")]
     public async Task Start_AcceptedWithoutAName_IsFoundByItsRun_NotByTheNewest(HttpStatusCode status, string answer)
     {
@@ -264,6 +324,16 @@ public sealed class OnboardingJobStarterTests
         (await ReadAsync()).Should().Be(new OnboardingJobExecution(expected, "mine"));
     }
 
+    [Theory]
+    [InlineData("N")]
+    [InlineData("B")]
+    public async Task Execution_ThatNamesTheRunInAnotherFormTheJobReads_IsItsOwn(string form)
+    {
+        _azure.List = _ => List(null, Execution("mine", "Running", Run).Replace(Run.ToString("D"), Run.ToString(form), StringComparison.Ordinal));
+
+        (await ReadAsync()).State.Should().Be(OnboardingJobExecutionState.Running);
+    }
+
     [Fact]
     public async Task Execution_WhenTheRunHasTwo_EndsOnlyWithTheLast()
     {
@@ -313,6 +383,7 @@ public sealed class OnboardingJobStarterTests
         { "an argument that is no text", """{"name":"x","properties":{"template":{"containers":[{"args":["--stage",1]}]}}}""" },
         { "an argument that is null", """{"name":"x","properties":{"template":{"containers":[{"args":["--stage",null]}]}}}""" },
         { "the arguments as one text", $$$$"""{"name":"x","properties":{"template":{"containers":[{"args":["--correlation-id {{{{Run}}}}"]}]}}}""" },
+        { "the run id without hyphens in another place", $$$$"""{"name":"x","properties":{"template":{"containers":[{"args":["x{{{{Run:N}}}}"]}]}}}""" },
         { "the run id as the batch", $$$$"""{"name":"x","properties":{"status":"Succeeded","template":{"containers":[{"args":["--batch","{{{{Run}}}}"]}]}}}""" },
         { "this run without a state", $$$$"""{"name":"x","properties":{"template":{"containers":[{"args":["--correlation-id","{{{{Run}}}}"]}]}}}""" },
     };
@@ -478,7 +549,8 @@ public sealed class OnboardingJobStarterTests
         public Func<HttpResponseMessage> Job { get; set; } = () => throw new InvalidOperationException("the job was not expected to be read");
         public Func<HttpResponseMessage> Start { get; set; } = () => throw new InvalidOperationException("no start was expected");
         public Func<int, HttpResponseMessage> List { get; set; } = _ => throw new InvalidOperationException("no list was expected");
-        public bool Hangs { get; set; }
+        public string? HangsAt { get; set; }
+        public Func<HttpResponseMessage>? AfterTheHang { get; set; }
         public List<string> Calls { get; } = [];
         public List<string?> Tokens { get; } = [];
         public string? Body { get; private set; }
@@ -487,24 +559,32 @@ public sealed class OnboardingJobStarterTests
         {
             Calls.Add($"{request.Method} {request.RequestUri}");
             Tokens.Add(request.Headers.Authorization?.ToString());
-            if (request.Method == HttpMethod.Post)
+            if (request.RequestUri!.AbsolutePath == HangsAt)
             {
-                Body = await request.Content!.ReadAsStringAsync(CancellationToken.None);
-                if (Hangs)
+                try
                 {
                     await Task.Delay(Timeout.Infinite, ct);
                 }
+                catch (OperationCanceledException) when (AfterTheHang is not null)
+                {
+                    return AfterTheHang();
+                }
+            }
 
+            if (request.Method == HttpMethod.Post)
+            {
+                Body = await request.Content!.ReadAsStringAsync(CancellationToken.None);
                 return Start();
             }
 
-            return request.RequestUri!.AbsolutePath.EndsWith("/executions", StringComparison.Ordinal) ? List(++_pages) : Job();
+            return request.RequestUri.AbsolutePath.EndsWith("/executions", StringComparison.Ordinal) ? List(++_pages) : Job();
         }
     }
 
     private sealed class Token : TokenCredential
     {
         public Exception? Fault { get; set; }
+        public Action? BeforeTheAnswer { get; set; }
         public List<string> Scopes { get; } = [];
 
         public override AccessToken GetToken(TokenRequestContext context, CancellationToken ct) => throw new NotSupportedException();
@@ -512,6 +592,7 @@ public sealed class OnboardingJobStarterTests
         public override ValueTask<AccessToken> GetTokenAsync(TokenRequestContext context, CancellationToken ct)
         {
             Scopes.AddRange(context.Scopes);
+            BeforeTheAnswer?.Invoke();
             return Fault is null ? new(new AccessToken("made-up-token", DateTimeOffset.MaxValue)) : throw Fault;
         }
     }

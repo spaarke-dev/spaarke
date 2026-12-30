@@ -19,8 +19,8 @@ public enum OnboardingJobStartOutcome
     /// <summary>Azure accepted the start, but the execution was not found yet. Nothing is started again.</summary>
     Unconfirmed,
 
-    /// <summary>No start was sent, or Azure did not accept it. After an answer that never came, an execution can still exist: the caller
-    /// closes the run, and the job adopts no closed run.</summary>
+    /// <summary>No start was sent, Azure did not accept it, or its answer does not say. After a time-out or a server error an execution can
+    /// still exist: the caller closes the run, and the job adopts no closed run.</summary>
     Failed,
 }
 
@@ -148,6 +148,7 @@ public sealed partial class OnboardingJobStarter
         var job = JobPath();
 
         string? body;
+        string? obstacle;
         string token;
         try
         {
@@ -155,16 +156,18 @@ public sealed partial class OnboardingJobStarter
             using var stop = CancellationTokenSource.CreateLinkedTokenSource(limit.Token, ct);
             token = await TokenAsync(stop.Token).ConfigureAwait(false);
             using var answer = await GetAsync(Address(job), token, stop.Token).ConfigureAwait(false);
-            body = StartBody(answer.RootElement, stage, batchId, runId);
+            body = StartBody(answer.RootElement, stage, batchId, runId, out obstacle);
         }
-        catch (Exception ex) when (!ct.IsCancellationRequested)
+        catch (Exception ex)
         {
+            // A cancelled caller gets the cancellation, never the fault's own text.
+            ct.ThrowIfCancellationRequested();
             return Failed("job-not-read", ex);
         }
 
         if (body is null)
         {
-            return Failed("job-not-startable", null);
+            return Failed(obstacle!, null);
         }
 
         ct.ThrowIfCancellationRequested();
@@ -177,14 +180,15 @@ public sealed partial class OnboardingJobStarter
                 Content = new StringContent(body, Encoding.UTF8, "application/json"),
             };
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-            using var response = await _httpClientFactory.CreateClient(HttpClientName).SendAsync(request, limit.Token).ConfigureAwait(false);
+            using var response = await _httpClientFactory.CreateClient(HttpClientName).SendAsync(
+                request, HttpCompletionOption.ResponseHeadersRead, limit.Token).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
             {
                 return Failed("start-refused", null, response.StatusCode);
             }
 
             execution = response.StatusCode == HttpStatusCode.OK
-                ? NameIn(await response.Content.ReadAsStringAsync(limit.Token).ConfigureAwait(false))
+                ? await NameInAsync(response.Content, limit.Token).ConfigureAwait(false)
                 : null;
         }
         catch (Exception ex)
@@ -193,7 +197,7 @@ public sealed partial class OnboardingJobStarter
         }
 
         return execution is null
-            ? await LookUpAsync(job, runId).ConfigureAwait(false)
+            ? await LookUpAsync(job, stage, batchId, runId).ConfigureAwait(false)
             : new OnboardingJobStart(OnboardingJobStartOutcome.Started, execution);
 
         OnboardingJobStart Failed(string reason, Exception? ex, HttpStatusCode? status = null)
@@ -207,7 +211,7 @@ public sealed partial class OnboardingJobStarter
     }
 
     /// <summary>Accepted without a name: looks for the execution by its run id, never by "the newest". All looks together have the time of one read.</summary>
-    private async Task<OnboardingJobStart> LookUpAsync(string job, Guid runId)
+    private async Task<OnboardingJobStart> LookUpAsync(string job, string stage, Guid batchId, Guid runId)
     {
         using var limit = new CancellationTokenSource(ReadTimeLimit, _time);
         try
@@ -222,11 +226,14 @@ public sealed partial class OnboardingJobStarter
                 }
             }
         }
-        catch (OperationCanceledException)
+        catch (Exception)
         {
-            // The time is over: the start stays accepted and not confirmed.
+            // The time is over. Whatever happens here, the start was accepted: it stays not confirmed.
         }
 
+        _logger.LogWarning(
+            "Azure accepted a start of the onboarding job, but its execution was not found. Batch {BatchId}, run {RunId}, stage {Stage}",
+            batchId, runId, stage);
         return new OnboardingJobStart(OnboardingJobStartOutcome.Unconfirmed);
     }
 
@@ -254,8 +261,9 @@ public sealed partial class OnboardingJobStarter
                 ? found with { ReplicaTimeout = TimeSpan.FromSeconds(seconds) }
                 : new OnboardingJobExecution(OnboardingJobExecutionState.Unknown);
         }
-        catch (Exception ex) when (!ct.IsCancellationRequested)
+        catch (Exception ex)
         {
+            ct.ThrowIfCancellationRequested();
             return NotRead(runId, ex);
         }
     }
@@ -299,8 +307,9 @@ public sealed partial class OnboardingJobStarter
                     mine.TrueForAll(m => m.Ended) ? OnboardingJobExecutionState.Ended : OnboardingJobExecutionState.Running,
                     mine.Find(m => m.Name is not null).Name);
         }
-        catch (Exception ex) when (!ct.IsCancellationRequested)
+        catch (Exception ex)
         {
+            ct.ThrowIfCancellationRequested();
             return NotRead(runId, ex);
         }
     }
@@ -313,16 +322,19 @@ public sealed partial class OnboardingJobStarter
 
     /// <summary>
     /// The one place that builds a start body: the job's container as it is, with other arguments. Null when the job holds something the body
-    /// cannot carry, because leaving that out would start something else than the job.
+    /// cannot carry, because leaving that out would start something else than the job; <paramref name="obstacle"/> then says where, in a fixed
+    /// word for the log.
     /// </summary>
-    internal static string? StartBody(JsonElement job, string stage, Guid batchId, Guid runId)
+    internal static string? StartBody(JsonElement job, string stage, Guid batchId, Guid runId, out string? obstacle)
     {
+        obstacle = "job-not-startable-template";
         var template = job.GetProperty("properties").GetProperty("template");
         if (template.EnumerateObject().Any(member => member.Name != "containers" && !IsEmpty(member.Value)))
         {
             return null; // an init container, a volume, or a part this version does not know
         }
 
+        obstacle = "job-not-startable-containers";
         var containers = template.GetProperty("containers");
         if (containers.GetArrayLength() != 1)
         {
@@ -350,6 +362,7 @@ public sealed partial class OnboardingJobStarter
             return null;
         }
 
+        obstacle = null;
         container["args"] = new JsonArray(
             StageOption, stage, BatchOption, batchId.ToString("D"), RunOption, runId.ToString("D"));
         return new JsonObject { ["containers"] = new JsonArray(container) }.ToJsonString();
@@ -359,7 +372,6 @@ public sealed partial class OnboardingJobStarter
     /// execution without arguments is nobody's; one that holds the run id in another way is not clear and throws.</summary>
     private static bool IsOf(JsonElement properties, Guid runId)
     {
-        var id = runId.ToString("D");
         foreach (var container in properties.GetProperty("template").GetProperty("containers").EnumerateArray())
         {
             if (!container.TryGetProperty("args", out var member) || member.ValueKind == JsonValueKind.Null)
@@ -369,12 +381,12 @@ public sealed partial class OnboardingJobStarter
 
             var args = member.EnumerateArray().Select(arg => arg.GetString() ?? throw new InvalidOperationException("An argument is null.")).ToList();
             var at = args.IndexOf(RunOption);
-            if (at >= 0 && at + 1 < args.Count && string.Equals(args[at + 1], id, StringComparison.OrdinalIgnoreCase))
+            if (at >= 0 && at + 1 < args.Count && Guid.TryParse(args[at + 1], out var named) && named == runId)
             {
                 return true;
             }
 
-            if (args.Exists(arg => arg.Contains(id, StringComparison.OrdinalIgnoreCase)))
+            if (args.Exists(arg => arg.Replace("-", "", StringComparison.Ordinal).Contains(runId.ToString("N"), StringComparison.OrdinalIgnoreCase)))
             {
                 throw new InvalidOperationException("An execution names the run in another way than a start does.");
             }
@@ -386,20 +398,22 @@ public sealed partial class OnboardingJobStarter
     private static bool IsEmpty(JsonElement value) => value.ValueKind switch
     {
         JsonValueKind.Null => true,
+        JsonValueKind.String => value.GetString()!.Length == 0,
         JsonValueKind.Array => value.GetArrayLength() == 0,
         JsonValueKind.Object => !value.EnumerateObject().Any(),
         _ => false,
     };
 
-    /// <summary>The execution's name from the answer to a start, or null: the start was accepted all the same.</summary>
-    private static string? NameIn(string answer)
+    /// <summary>The execution's name from the answer to a start, or null when it cannot be read: the start was accepted all the same.</summary>
+    private static async Task<string?> NameInAsync(HttpContent answer, CancellationToken ct)
     {
         try
         {
-            using var parsed = JsonDocument.Parse(answer);
+            await using var body = await answer.ReadAsStreamAsync(ct).ConfigureAwait(false);
+            using var parsed = await JsonDocument.ParseAsync(body, cancellationToken: ct).ConfigureAwait(false);
             return Name(parsed.RootElement);
         }
-        catch (JsonException)
+        catch (Exception)
         {
             return null;
         }
