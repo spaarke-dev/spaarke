@@ -248,7 +248,7 @@ public sealed class OnboardingApprovalServiceTests
         public OnboardingApprovalService Service()
         {
             var reader = new OnboardingStagedReportReader(StagingConfigured ? Staging : null, StagingContainer, MaxReportBytes, NullLogger.Instance);
-            return new OnboardingApprovalService(Store(), Entities.Object, reader, Files.Service, Decisions.Writer, Probe,
+            return new OnboardingApprovalService(Store(), new ImportBatchStageRuns(Entities.Object, TimeProvider.System, NullLogger<ImportBatchStageRuns>.Instance), Entities.Object, reader, Files.Service, Decisions.Writer, Probe,
                 Microsoft.Extensions.Options.Options.Create(Options), Log);
         }
 

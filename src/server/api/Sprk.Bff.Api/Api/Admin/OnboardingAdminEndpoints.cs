@@ -54,6 +54,18 @@ public sealed record OnboardingMatchToConfirm(
 /// <param name="Pairs">One answer per pair asked, in that order.</param>
 public sealed record OnboardingMatchConfirmationsDto(Guid BatchId, IReadOnlyList<MatchConfirmed> Pairs);
 
+/// <summary>The stage start request (task 042); an empty body is the same as false.</summary>
+/// <param name="VoidApproval">The caller knows that the start voids the batch's approval.</param>
+public sealed record OnboardingStageStartRequest([property: JsonPropertyName("voidApproval")] bool VoidApproval = false);
+
+/// <summary>The stage start response (task 042).</summary>
+/// <param name="BatchId">The batch.</param>
+/// <param name="Stage">The stage.</param>
+/// <param name="RunId">The run that records it.</param>
+/// <param name="ExecutionName">The execution's name in Azure; null when it is not known.</param>
+/// <param name="StartConfirmed">False when it is not known whether the job started.</param>
+public sealed record OnboardingStageStartDto(Guid BatchId, string Stage, Guid RunId, string? ExecutionName, bool StartConfirmed);
+
 /// <summary>
 /// The onboarding admin routes (spaarke-data-onboarding-r1 task 036c, spec FR-03). The group requires an authenticated caller (401
 /// otherwise); each route adds <see cref="ImportBatchAuthorizationFilter"/> with its capability (ADR-008). Every non-2xx is ProblemDetails
@@ -157,7 +169,102 @@ public static class OnboardingAdminEndpoints
             .ProducesProblem(StatusCodes.Status409Conflict)
             .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
 
+        // Task 042: a person starts a stage. Component justification (CLAUDE.md §11): Existing - the trigger policy route, whose shape it copies.
+        // Extension - that one stores a value and starts nothing. Cost of doing nothing - a stage started from Azure names no person.
+        group.MapPost("/batches/{batchId:guid}/stages/{stage}/start", StartStageAsync)
+            .AddImportBatchAuthorizationFilter(OnboardingCapability.OperateBatch, "batchId")
+            .WithMetadata(new RequestSizeLimitAttribute(MaxStageStartBytes))
+            .WithName("AdminOnboardingBatchStageStart")
+            .WithSummary("Start a stage of an import batch")
+            .WithDescription("Stage: extract, profile, map or validate (400 ONBOARDING_INVALID_REQUEST otherwise). Body: empty, or { voidApproval }. Only members of the batch's owner team; an unknown batch and one the caller may not operate are the same 404 ONBOARDING_BATCH_NOT_FOUND. Every start leaves the batch Staged, records the caller as its stager and clears its last validation and any approval; an Approved batch takes extract only, with voidApproval true (409 ONBOARDING_APPROVAL_WOULD_BE_VOIDED). A stage the status does not allow is 409 ONBOARDING_BATCH_WRONG_STATE; an open run of any stage 409 ONBOARDING_STAGE_ALREADY_RUNNING; runs that are not clear, or too many, 409 ONBOARDING_STAGE_RUNS_UNCLEAR; a batch that changed meanwhile 409 ONBOARDING_BATCH_CHANGED (read it again); no team that would own the run 409 ONBOARDING_OWNER_UNRESOLVED; a rollback role that is held, or not known not to be, 409 ONBOARDING_ROLLBACK_ROLE_HELD. 202 names the run; startConfirmed false says that it is not known whether the job started, and nothing is started again by itself. A start that was not accepted is 502 ONBOARDING_STAGE_START_FAILED: the batch is then Staged and its validation is gone. An environment without the job, or a read or write that failed, is 503.")
+            .Produces<OnboardingStageStartDto>(StatusCodes.Status202Accepted)
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict)
+            .ProducesProblem(StatusCodes.Status502BadGateway)
+            .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
+
         return app;
+    }
+
+    /// <summary>A run of the batch is open (409; nothing written).</summary>
+    public const string StageAlreadyRunningCode = "ONBOARDING_STAGE_ALREADY_RUNNING";
+
+    /// <summary>The start would void an approval and the request does not say that it may (409; nothing written).</summary>
+    public const string ApprovalWouldBeVoidedCode = "ONBOARDING_APPROVAL_WOULD_BE_VOIDED";
+
+    /// <summary>This environment has no onboarding job (503; nothing written).</summary>
+    public const string JobNotConfiguredCode = "ONBOARDING_JOB_NOT_CONFIGURED";
+
+    /// <summary>Something that the start needs could not be read or written (503).</summary>
+    public const string StageStartUnavailableCode = "ONBOARDING_STAGE_START_UNAVAILABLE";
+
+    private const int MaxStageStartBytes = 4 * 1024;
+
+    private static async Task<IResult> StartStageAsync(
+        Guid batchId, string stage, HttpContext http, OnboardingStageStartService starts, CancellationToken cancellationToken)
+    {
+        // The person recorded is the caller the filter resolved from their own token; nothing in the request names a person.
+        if (ImportBatchAuthorizationFilter.DecisionOf(http) is not { IsGranted: true, SystemUserId: not null } caller)
+        {
+            return ImportBatchAuthorizationFilter.Refusal(http);
+        }
+
+        if (await ReadVoidApprovalAsync(http, cancellationToken).ConfigureAwait(false) is not { } voidApproval)
+        {
+            return InvalidRequest(http, OnboardingBatchRequests.InvalidRequestCode, "body");
+        }
+
+        var result = await starts.StartAsync(batchId, stage, voidApproval, caller, cancellationToken).ConfigureAwait(false);
+        return result.Outcome switch
+        {
+            OnboardingStageStartOutcome.Accepted => Results.Json(
+                new OnboardingStageStartDto(batchId, stage, result.RunId!.Value, result.ExecutionName, result.IsConfirmed), statusCode: StatusCodes.Status202Accepted),
+            OnboardingStageStartOutcome.UnknownStage => InvalidRequest(http, OnboardingBatchRequests.InvalidRequestCode, "stage"),
+            OnboardingStageStartOutcome.NotFound => ImportBatchAuthorizationFilter.BatchNotFound(http),
+            OnboardingStageStartOutcome.WrongState => Conflict(ImportBatchStateMachine.WrongStateCode, "The batch's status does not allow this stage."),
+            OnboardingStageStartOutcome.ApprovalWouldBeVoided => Conflict(ApprovalWouldBeVoidedCode,
+                "The batch is approved. A new extract voids the approval; the request has to say so."),
+            OnboardingStageStartOutcome.AlreadyRunning => Conflict(StageAlreadyRunningCode, "A stage of the batch is waiting to start, or running."),
+            OnboardingStageStartOutcome.RunsUnclear => Conflict(ImportBatchStageRuns.RunsUnclearCode,
+                "The batch's stage runs are not clear, or there are too many of them, so no stage can be started."),
+            OnboardingStageStartOutcome.OwnerUnresolved => Conflict(OwnerUnresolvedCode,
+                "The batch approver team cannot be resolved, so no run can be owned; an administrator fixes the setting."),
+            OnboardingStageStartOutcome.Changed => Conflict(ImportBatchStore.ChangedCode, "The batch changed while the stage was being started; read it again."),
+            OnboardingStageStartOutcome.RollbackRoleHeld => Conflict(RollbackRole.HeldCode,
+                "The migration user holds the rollback role, or that could not be told; no stage is started meanwhile."),
+            OnboardingStageStartOutcome.StartFailed => Problem(http, StatusCodes.Status502BadGateway, "Bad Gateway", ImportBatchStageRuns.StartFailedCode,
+                "The start of the stage was not accepted and its run is closed. The batch is Staged and its last validation is gone; read it again before the stage is started again."),
+            OnboardingStageStartOutcome.NotConfigured => Problem(http, StatusCodes.Status503ServiceUnavailable, "Service Unavailable", JobNotConfiguredCode,
+                "This environment has no onboarding job, so no stage can be started."),
+            _ => Problem(http, StatusCodes.Status503ServiceUnavailable, "Service Unavailable", StageStartUnavailableCode,
+                "The stage was not started, because the batch or its runs could not be read or written. Read the batch again and try later."),
+        };
+
+        IResult Conflict(string code, string detail) => Problem(http, StatusCodes.Status409Conflict, "Conflict", code, detail);
+    }
+
+    /// <summary>What the body says about the approval: false for an empty body; null for a body that is anything but <c>{ voidApproval }</c>.</summary>
+    private static async Task<bool?> ReadVoidApprovalAsync(HttpContext http, CancellationToken ct)
+    {
+        try
+        {
+            using var text = new MemoryStream();
+            await http.Request.Body.CopyToAsync(text, ct).ConfigureAwait(false);
+            if (text.Length == 0)
+            {
+                return false;
+            }
+
+            return http.Request.HasJsonContentType()
+                ? JsonSerializer.Deserialize<OnboardingStageStartRequest>(text.ToArray(), StrictJson)?.VoidApproval : null;
+        }
+        catch (Exception ex) when (ex is JsonException or BadHttpRequestException)
+        {
+            return null;
+        }
     }
 
     /// <summary>The request about matches is not valid (400).</summary>
@@ -250,6 +357,8 @@ public static class OnboardingAdminEndpoints
             "Matches can be looked at and confirmed only while the batch is Staged; re-stage a Validated batch first."),
         MatchCallOutcome.Changed => Problem(http, StatusCodes.Status409Conflict, "Conflict", MatchPairsChangedCode,
             "The batch has no matches of a validation of its last map run, or not those that were shown; validate it, or read them again."),
+        MatchCallOutcome.LastRunFailed => Problem(http, StatusCodes.Status409Conflict, "Conflict", ImportBatchStageRuns.LastRunFailedCode,
+            "The batch's last extract or map run failed or was closed; start that stage again before its matches are confirmed."),
         MatchCallOutcome.StagerUnknown => Problem(http, StatusCodes.Status409Conflict, "Conflict", OnboardingApprovalService.StagerUnknownCode,
             "Who created or staged the batch is not known, so nobody can confirm its matches."),
         MatchCallOutcome.FourEyesRequired => Problem(http, StatusCodes.Status403Forbidden, "Forbidden", OnboardingApprovalService.FourEyesRequiredCode,
@@ -447,6 +556,8 @@ public static class OnboardingAdminEndpoints
                 "No import batch with that id exists."),
             OnboardingApprovalOutcome.WrongState => Problem(http, StatusCodes.Status409Conflict, "Conflict", ImportBatchStateMachine.WrongStateCode, result.Detail),
             OnboardingApprovalOutcome.Changed => Problem(http, StatusCodes.Status409Conflict, "Conflict", ImportBatchStore.ChangedCode, result.Detail),
+            OnboardingApprovalOutcome.LastRunFailed or OnboardingApprovalOutcome.RunsUnclear =>
+                Problem(http, StatusCodes.Status409Conflict, "Conflict", result.Code!, result.Detail),
             OnboardingApprovalOutcome.StagerUnknown => Problem(http, StatusCodes.Status409Conflict, "Conflict", OnboardingApprovalService.StagerUnknownCode, result.Detail),
             OnboardingApprovalOutcome.FourEyesRequired => Problem(http, StatusCodes.Status403Forbidden, "Forbidden", OnboardingApprovalService.FourEyesRequiredCode, result.Detail),
             OnboardingApprovalOutcome.FallbackTeamWithoutPeople => Problem(http, StatusCodes.Status409Conflict, "Conflict", OnboardingApprovalService.FallbackTeamWithoutPeopleCode, result.Detail),

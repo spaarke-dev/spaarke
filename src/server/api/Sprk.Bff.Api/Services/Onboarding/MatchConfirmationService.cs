@@ -35,6 +35,9 @@ public enum MatchCallOutcome
     /// <summary>The batch's last validation left no pairs for its last map run, or not those that the request names.</summary>
     Changed,
 
+    /// <summary>The batch's last extract or map run is Failed.</summary>
+    LastRunFailed,
+
     /// <summary>Who created or staged the batch is not known.</summary>
     StagerUnknown,
 
@@ -277,6 +280,12 @@ public class MatchConfirmationService(
         if (batch.Status != ImportBatchStatus.Staged)
         {
             return new Opened(MatchCallOutcome.WrongState);
+        }
+
+        // Task 042: a stage that failed, or whose start did, replaces what the pairs were made of; it is not passed over.
+        if (await runs.ReadBatchRunsAsync(batchId, ct).ConfigureAwait(false) is { Code: null, EndsInAFailedExtractOrMap: true })
+        {
+            return new Opened(MatchCallOutcome.LastRunFailed);
         }
 
         if (await runs.ReadPairsFileAsync(batchId, ct).ConfigureAwait(false) is not { } noted)

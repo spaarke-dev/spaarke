@@ -714,7 +714,7 @@ public class ImportBatchStore
             && ApprovalColumns.All(provenColumns.Contains)
             && snapshot.Extra.ContainsKey(ApprovedFallbackTeamColumn)
             && !snapshot.HoldsAnApprovalValue
-            && snapshot.Status is ImportBatchStatus.Draft or ImportBatchStatus.Staged or ImportBatchStatus.Validated
+            && snapshot.Status == ImportBatchStatus.Staged
             && !string.IsNullOrWhiteSpace(snapshot.RowVersion);
     }
 

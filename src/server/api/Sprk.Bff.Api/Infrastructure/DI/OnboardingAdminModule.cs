@@ -56,6 +56,9 @@ public static class OnboardingAdminModule
             .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
         services.AddSingleton<OnboardingJobStarter>();
 
+        // Task 042: a person starts a stage. Scoped: per request, like the run creator's ownership resolver.
+        services.AddScoped<OnboardingStageStartService>();
+
         // Task 063: the batch signal sender (Released; task 062 calls it). A concrete (ADR-010); the queue name is the one setting, validated at
         // start. It sends through the existing JobSubmissionService, so there is no new package and no new background work.
         services.AddOptions<OnboardingSignalOptions>()
