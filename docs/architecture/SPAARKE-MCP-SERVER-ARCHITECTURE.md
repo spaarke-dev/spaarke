@@ -200,6 +200,18 @@ Files arrive as base64 in the `files` argument. Cowork passes the attached file'
 
 **Kill switch.** `Mcp:Enabled=false` turns off the route, so all eight tools and both widgets go with it.
 
+## The intake request tools
+
+Added by `spaarke-intake-pipeline-r1` task 044, in `Api/Mcp/LegalOperations/Intake/`, bare `[Authorize]`, closed-world and not destructive.
+
+| Tool | Visibility | `readOnlyHint` | Purpose |
+|---|---|---|---|
+| `spaarke_get_request_status` | model and app | true | One intake request's status, by number or id |
+| `spaarke_submit_request` | model and app; opens the submit card | true | Opens the card for one stored document the caller may read. Sends nothing |
+| `spaarke_commit_request_submit` | app only | **false** (idempotent) | The card's Submit: makes the request, once per card key and document. Everything is asked again when the person presses Submit |
+
+`ui://spaarke/submit-request.html` (`src/client/widgets/spaarke-submit-request/`) is the submit card. It is embedded and served like the decisions widget, with an empty CSP. Submitting is off unless the Copilot door is on (`IntakeDocumentSubmit.DoorName`); both tools then answer `INTAKE_DISABLED`.
+
 ## The widget and its embedding
 
 - **Source.** `src/client/widgets/spaarke-decisions/` (React, Fluent v9 semantic tokens, host light and dark themes). `src/App.tsx` is the shell; `src/lane/` is the Decide lane; `src/wizard/` is the Decision wizard dialog; `src/mcp/mcpHost.ts` is the connection to the MCP Apps host (built on `@modelcontextprotocol/ext-apps`).

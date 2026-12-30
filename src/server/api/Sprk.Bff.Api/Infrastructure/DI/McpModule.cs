@@ -5,6 +5,7 @@ using Sprk.Bff.Api.Api.Mcp;
 using Sprk.Bff.Api.Api.Mcp.LegalOperations;
 using Sprk.Bff.Api.Api.Mcp.LegalOperations.Briefing;
 using Sprk.Bff.Api.Api.Mcp.LegalOperations.Email;
+using Sprk.Bff.Api.Api.Mcp.LegalOperations.Intake;
 using Sprk.Bff.Api.Api.Mcp.LegalOperations.Playbooks;
 using Sprk.Bff.Api.Api.Mcp.LegalOperations.Records;
 using Sprk.Bff.Api.Api.Mcp.LegalOperations.Search;
@@ -95,6 +96,7 @@ public static class McpModule
                         EmailComposeWidgetResource.Instance,
                         RecordCardWidgetResource.Instance,
                         RecordCreateWidgetResource.Instance,
+                        SubmitRequestWidgetResource.Instance,
                     };
                 }
             };

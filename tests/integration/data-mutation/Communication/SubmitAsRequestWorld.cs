@@ -279,7 +279,7 @@ internal sealed class SubmitAsRequestWorld
 
     public static IntakeSubmitCaller CallerOf(Person person) => new(person.Oid, IntakeSubmitTestWorld.TenantOid);
 
-    private DefaultHttpContext Http(Person acting)
+    public DefaultHttpContext Http(Person acting)
     {
         var caller = new Mock<ICallerSystemUserResolver>();
         caller.Setup(c => c.ResolveAsync(It.IsAny<ClaimsPrincipal?>(), It.IsAny<CancellationToken>()))
