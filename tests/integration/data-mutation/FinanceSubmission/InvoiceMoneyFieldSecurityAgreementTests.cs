@@ -102,7 +102,11 @@ public class InvoiceMoneyFieldSecurityAgreementTests
         }
     }
 
-    [Fact(DisplayName = "166: no invoice form lets a user type a secured column: every control is disabled in the source, and the forms script keeps them so")]
+    /// <summary>What an invoice is filed under. Set at create and never changed (EB-D-231), so no form of an existing invoice offers them for editing (#4003). Their
+    /// field security is #2799's (InvoiceFamilyFieldLockGuardTests), not this class's <see cref="Columns"/>.</summary>
+    private static readonly string[] CoreRecordLookups = ["sprk_matter", "sprk_project", "sprk_regardingworkassignment"];
+
+    [Fact(DisplayName = "166 + #4003: no invoice form lets a user type a secured column or move the invoice: every control is disabled in the source, and the forms script keeps them so")]
     public void TheForms_DisableEverySecuredColumn()
     {
         var solution = Path.Combine(RepoRoot(), "src", "dataverse", "solutions", "SpaarkeMaster");
@@ -112,7 +116,9 @@ public class InvoiceMoneyFieldSecurityAgreementTests
         var bound = 0;
         foreach (var form in formXml)
         {
-            foreach (var column in Columns)
+            // The quick-create form files a NEW invoice, so it may offer the core record; a form of an existing invoice may not.
+            var isQuickCreate = Path.GetFileName(Path.GetDirectoryName(form)) == "quickCreate";
+            foreach (var column in isQuickCreate ? Columns : Columns.Concat(CoreRecordLookups))
             {
                 foreach (Match control in Regex.Matches(File.ReadAllText(form), $"<control\\b[^>]*datafieldname=\"{column}\"[^>]*>"))
                 {
@@ -122,13 +128,13 @@ public class InvoiceMoneyFieldSecurityAgreementTests
             }
         }
 
-        bound.Should().BeGreaterThanOrEqualTo(Columns.Length, "the main form binds all seven (the quick-create form binds the billed total)");
+        bound.Should().BeGreaterThanOrEqualTo(Columns.Length + CoreRecordLookups.Length, "the main form binds all of them (the quick-create form binds the billed total)");
 
         var deploy = File.ReadAllText(Path.Combine(RepoRoot(), "scripts", "ebilling", "Deploy-EbillingFormsViews.ps1"));
         var force = Regex.Match(deploy, @"^\s*ForceReadOnly\s*=\s*(?<list>'sprk_feestotal'[^\r\n]*)\r?$", RegexOptions.Multiline);
         force.Success.Should().BeTrue("the invoice entry of the forms script has a ForceReadOnly list");
         Regex.Matches(force.Groups["list"].Value, "'([^']+)'").Select(m => m.Groups[1].Value)
-            .Should().BeEquivalentTo(Columns, "a forms redeploy keeps every secured column read-only");
+            .Should().BeEquivalentTo(Columns.Concat(CoreRecordLookups), "a forms redeploy keeps every one of these columns read-only");
     }
 
     // ── Script parser, with seeded drifts ──

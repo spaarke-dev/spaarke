@@ -52,14 +52,11 @@ public class RefileWriterUnfileRuleGuardTests
         new NeverUnfilesEntry(typeof(DocumentRefileCore), nameof(DocumentRefileCore.RefileAsync),
             "The document re-file core: re-files a sprk_document only (EntityLogicalName is the literal sprk_document), never a " +
             "communication."),
-        // spaarke-ip-module-r1 task 030: an IP right's family move (the typed key-field change).
-        new NeverUnfilesEntry(typeof(Sprk.Bff.Api.Services.Ip.IpKeyFieldChange), "MoveFamilyAsync",
-            "Moves a sprk_ipright (EntityLogicalName is the literal sprk_ipright) to another family it names: both parent " +
-            "changes are the new family (never null), so it never unfiles, and never a communication."),
-        // spaarke-ip-module-r1, target IpRightTypeAndParent: an IP right's change of its parent right (the same route).
+        // spaarke-ip-module-r1: an IP right's change of its family or of its parent right (the typed key-field change).
         new NeverUnfilesEntry(typeof(Sprk.Bff.Api.Services.Ip.IpKeyFieldChange), "MoveParentAsync",
-            "Changes the parent right of a sprk_ipright (EntityLogicalName is the literal sprk_ipright), or clears it: the right stays " +
-            "filed under its family, which is no part of the change, so it never unfiles, and never a communication."),
+            "Moves a sprk_ipright (EntityLogicalName is the literal sprk_ipright) to another family it names: both parent changes are the new " +
+            "family, never null (ParseChange refuses clearing it). Or changes its parent right, or clears it: the right stays filed under its " +
+            "family, which is no part of that change. So it never unfiles, and never a communication."),
         // Task 158 part 3f, defect a (word-add-in-r1, uac-r2 2026-12-07): a plain writer's move of the regarding pair, routed to the
         // one owner path.
         new NeverUnfilesEntry(typeof(EmailDocumentFilingMirror), "ReparentPairMoveAsync",

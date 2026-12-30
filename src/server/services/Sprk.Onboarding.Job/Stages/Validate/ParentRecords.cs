@@ -6,6 +6,7 @@ using Spaarke.Dataverse;
 using Spaarke.Dataverse.Bulk;
 using Sprk.Onboarding.Job.Mapping.Transforms;
 using Sprk.Onboarding.Job.Registry;
+using Sprk.Onboarding.Job.Stages.Rows;
 using Sprk.Onboarding.Job.Stages.Validate.Dedupe;
 
 namespace Sprk.Onboarding.Job.Stages.Validate;
@@ -59,6 +60,22 @@ public sealed class ParentRecords(IGenericEntityService dataverse, IOptions<Vali
         !parent.Column.IsSourceId ? Find(parent.Column, parent.Key)?.Row ?? -1
         : index.Find(parent.Column, parent.Key).Row is >= 0 and var row ? found.StandingFor(row)
         : -1;
+
+    /// <summary>The record or the row of the batch that a lookup gets, or neither when it has not exactly one parent.</summary>
+    internal ParentTarget TargetOf(KeyIndex index, DedupeResult decided, NamedParent parent)
+    {
+        if (parent.Column.IsSourceId && index.Find(parent.Column, parent.Key).Count > 1)
+        {
+            return default;
+        }
+
+        if (RowOf(index, decided, parent) is >= 0 and var row)
+        {
+            return decided.Records.TryGetValue(row, out var record) ? new ParentTarget(record.Id, null) : new ParentTarget(null, new BatchParentId(row));
+        }
+
+        return Find(parent.Column, parent.Key) is { Count: 1 } found && found.Record != Guid.Empty ? new ParentTarget(found.Record, null) : default;
+    }
 
     /// <summary>The dropped row that <paramref name="parent"/> names, or -1: the lookup then moves to the row that stands for it.</summary>
     internal int DroppedOf(KeyIndex index, DedupeResult found, NamedParent parent)

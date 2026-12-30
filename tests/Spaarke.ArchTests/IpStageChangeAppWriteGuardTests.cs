@@ -390,7 +390,7 @@ public class IpStageChangeAppWriteGuardTests
             "Reads the family; writes the renewal row and the right's next renewal date."),
         ["Sprk.Bff.Api.Services.Dataverse.RecordOwnershipResolver"] = ("sprk_parentrightid",
             "A list of lookups that do not decide a row's owner. It writes the owner; when a family move's owner assignment fails it puts back the family that move "
-            + "replaced, and a right's family move reaches it only from IpKeyFieldChange.MoveFamilyAsync, after the comparison."),
+            + "replaced, and a right's family move reaches it only from IpKeyFieldChange.MoveParentAsync, after the comparison."),
     };
 
     [Fact(DisplayName = "IP right changes: no other type that writes a right names a key field or a base date, outside the reviewed list")]
@@ -417,7 +417,7 @@ public class IpStageChangeAppWriteGuardTests
     /// <summary>The two changes as shipped. A write anywhere else in the type is refused, so a second route in it must go through <c>ApplyAsync</c>.</summary>
     internal static readonly IReadOnlyList<Change> Changes =
     [
-        new(KeyFieldChange, ["ApplyAsync", "MoveFamilyAsync", "MoveParentAsync"]),
+        new(KeyFieldChange, ["ApplyAsync", "MoveParentAsync"]),
         new(BaseDateChange, ["ApplyAsync", "RightUpdate"]),
     ];
 

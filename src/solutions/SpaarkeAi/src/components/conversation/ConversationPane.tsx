@@ -2334,7 +2334,7 @@ export function ConversationPane(): React.JSX.Element {
     inject: injection.inject,
     openLibraryModal: playbookOptions.handleOpenLibraryModal,
   });
-  const selection = useSelectionChip({ noteTabFocus: commands.noteTabFocus });
+  const selection = useSelectionChip();
 
   // Wave 4 (end-to-end revise) — the outbound-body decoration hook. A natural-language "revise this
   // document" about a CHAT-UPLOADED source document must NOT reach the agent turn (that dispatches

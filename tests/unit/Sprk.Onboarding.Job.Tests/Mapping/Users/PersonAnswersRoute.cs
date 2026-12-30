@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 using Microsoft.Extensions.Options;
 using Spaarke.Dataverse.Invariants;
+using Spaarke.Dataverse.Onboarding;
 using Sprk.Onboarding.Job.Mapping.Users;
 using Sprk.Onboarding.Job.Tests.Sources;
 using Sprk.Onboarding.Job.Tests.Staging;
@@ -36,6 +37,19 @@ internal sealed class PersonAnswersRoute : HttpMessageHandler, IHttpClientFactor
     public void Undecided(string named, string? cause = null) =>
         _known[named] = new PersonAnswerItem(Guid.Empty, PersonAnswersContract.UndecidedState, Cause: cause);
 
+    /// <summary>Whether a person confirmed a pair; null is the answer "not decided".</summary>
+    public Func<MatchQuestion, bool?> Confirmed { get; set; } = _ => false;
+
+    /// <summary>The pairs that were asked about, in all calls.</summary>
+    public IEnumerable<MatchQuestion> Pairs => Calls.SelectMany(call => call.Request.Entries).Select(entry => entry.Match).OfType<MatchQuestion>();
+
+    private PersonAnswerItem AnswerTo(PersonAnswersEntry entry) => entry.Match is not { } pair
+        ? _known.GetValueOrDefault(entry.Upn ?? entry.SourceKey!) ?? new PersonAnswerItem(
+            Guid.Empty, PersonAnswersContract.RefusedState,
+            Code: entry.Upn is null ? PersonAnswersContract.ContactNotFound : PersonAnswersContract.UserNotUsable)
+        : Confirmed(pair) is { } confirmed ? new PersonAnswerItem(Guid.Empty, PersonAnswersContract.ResolvedState, MatchConfirmed: confirmed)
+        : new PersonAnswerItem(Guid.Empty, PersonAnswersContract.UndecidedState);
+
     public HttpClient CreateClient(string name) => new(this, disposeHandler: false);
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage message, CancellationToken cancellationToken)
@@ -47,10 +61,7 @@ internal sealed class PersonAnswersRoute : HttpMessageHandler, IHttpClientFactor
             return new HttpResponseMessage(status);
         }
 
-        var response = new PersonAnswersResponse(BatchStatus, [.. request.Entries.Reverse().Select(entry =>
-            (_known.GetValueOrDefault(entry.Upn ?? entry.SourceKey!) ?? new PersonAnswerItem(
-                Guid.Empty, PersonAnswersContract.RefusedState,
-                Code: entry.Upn is null ? PersonAnswersContract.ContactNotFound : PersonAnswersContract.UserNotUsable)) with { Id = entry.Id })]);
+        var response = new PersonAnswersResponse(BatchStatus, [.. request.Entries.Reverse().Select(entry => AnswerTo(entry) with { Id = entry.Id })]);
         return new HttpResponseMessage(HttpStatusCode.OK)
         {
             Content = new ByteArrayContent(JsonSerializer.SerializeToUtf8Bytes(response, JsonSerializerOptions.Web)),

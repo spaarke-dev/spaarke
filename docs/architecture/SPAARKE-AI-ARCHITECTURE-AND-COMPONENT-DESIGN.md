@@ -2620,7 +2620,7 @@ turn (the surviving D1 dial).
 `invoke(binding_id, args)` — zero LLM. Chips are `{target_binding_id,
 chip_label, prefill_slots?}` rendered from the just-completed Binding's
 `chip_transitions` + "…or something else?" NL fallback (M3). Hard slashes
-(`/clear /new-session /help /export /save-to-matter /pin /playbooks`) execute
+(`/clear /new-session /help /export /save-to-matter /playbooks`) execute
 deterministically client-side (`CommandRouter`/`HardSlashExecutor`); the four
 retained soft slashes map to direct invocations (E-3). Wizard/ribbon/card
 launchers carry binding ids.

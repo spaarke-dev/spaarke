@@ -1400,19 +1400,9 @@ public class ExternalDocumentNarrowingGuardTests
             "Writes sprk_event only (EngineEventColumns.Table): a docket candidate's payload, state, band and finished columns (four fixed keys built in the method; spaarke-rules-engine-r1 task 500b); no document column.",
         ["Sprk.Bff.Api.Services.Rules.Admin.DocketingSettingsStore::MovePointerAsync"] =
             "Writes sprk_policy only (PolicyTable): the conditional move of the docketing settings policy's sprk_currentversion pointer (one literal key built in the method; spaarke-rules-engine-r1 task 418); no document column.",
-        ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::TryClaimAsync"] = "Writes sprk_processingjob only (RunEntity): the run state and its error columns.",
-        ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::WriteRunAsync"] =
-            "Writes sprk_processingjob only (RunEntity): the run state plus run columns its handler passes (status, stage, dates, codes, harness key, output-document lookup).",
-        ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::ReleaseClaimAsync"] = "Writes sprk_processingjob only (RunEntity): the run state.",
-        ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::RecordExternalStepResultAsync"] = "Writes sprk_processingjob only (RunEntity): the run state.",
+        // The other run writes of IntakeRunStore are the row store's (Runner.DurableRunRowStore`1 below); this one also stores intake's decision at Return.
         ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::RecordRedriveAsync"] =
             "Writes sprk_processingjob only (RunEntity), three keys: the re-drive count, the last re-drive time (task 023) and, for an administrator's decision at Return, the run state, under the row version read.",
-        // Task 014: the engine plumbing's two further run writes - the end of a wait (hold or fail) and the continuation marker.
-        ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::StopAwaitedStepAsync"] =
-            "Writes sprk_processingjob only (RunEntity): the run state, current stage and error columns (the hold that fences the stop).",
-        ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::FailHeldRunAsync"] =
-            "Writes sprk_processingjob only (RunEntity): the terminal status, completion date and run state of a stopped run.",
-        ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::MarkContinuationEnqueuedAsync"] = "Writes sprk_processingjob only (RunEntity): the run state's markers.",
         ["Sprk.Bff.Api.Services.Ip.IpStageChange::WriteStageAsync"] =
             "spaarke-ip-module-r1 DEF-40 (c): writes a sprk_ipright's 8 stage-change columns only (IpStageChange.StageChangeColumns: stage, closed reason, derived status, approval; ParseChange refuses any other column), after the caller's rights are checked; never a document.",
         ["Sprk.Bff.Api.Services.Ip.IpBaseDateChange::ApplyAsync"] =
@@ -1428,7 +1418,7 @@ public class ExternalDocumentNarrowingGuardTests
         // admin-monitoring-list-r1 task 012: the table is a constant, and the columns come from SystemAlertState only.
         ["Sprk.Bff.Api.Services.SystemAlerts.SystemAlertService::WriteRowAsync"] =
             "Writes sprk_systemalert only (EntityLogicalName, a constant): the alert columns SystemAlertState gives, conditional on the row version; never a document.",
-        // Task 063b (spaarke-ai-platform-consolidation-r1): the runner core's row store, extracted from IntakeRunStore byte for byte. Every
+        // Task 063b (spaarke-ai-platform-consolidation-r1): the runner core's row store, extracted from IntakeRunStore, which calls it since 063c. Every
         // write goes to the RunEntity constant (sprk_processingjob, the durable run row) under the row version read; never a document.
         ["Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner.DurableRunRowStore`1::TryClaimAsync"] = "Writes sprk_processingjob only (RunEntity): the run state and its error columns.",
         ["Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner.DurableRunRowStore`1::WriteFencedAsync"] =

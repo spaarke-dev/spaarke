@@ -31,6 +31,7 @@ public class OnboardingAnswersClientCallerGuardTests
         [Validate + "OwnerStep.cs"] = "OwnerAnswersClient",
         [Validate + "OwnerAnswers.cs"] = "OwnerAnswersClient", // the owners of the loaded rows, once for all checks of a run
         [Validate + "Checks/PeopleCheck.cs"] = "PersonAnswersClient", // the people the loaded rows name
+        [Validate + "Dedupe/MatchConfirmations.cs"] = "PersonAnswersClient", // which pairs of the batch a person confirmed; no question about a person
         [Users + "UnresolvedUsersCheck.cs"] = "PersonAnswersClient",
         [Users + "UsersMapResolver.cs"] = "PersonAnswersClient",
     };

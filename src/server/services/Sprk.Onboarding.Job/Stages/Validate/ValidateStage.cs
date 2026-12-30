@@ -296,6 +296,16 @@ public sealed class ValidateStage(
             {
                 var result = await check.CheckAsync(context, finding => findings.AddAsync(name, finding, ct), ct).ConfigureAwait(false);
                 Take(findings, name, result.Content, result.Blocks && !RequiredChecks.NotBlocking.Contains(name));
+                if (result.PairsFile is { } pairs)
+                {
+                    var stored = await staging.PutPairsFileAsync(context.BatchId, pairs, ct).ConfigureAwait(false);
+                    var noted = await runs.NotePairsFileAsync(runId, context.BatchId, stored, ct).ConfigureAwait(false);
+                    if (!noted.Succeeded)
+                    {
+                        throw new StageRefusedException(noted.Code ?? ImportBatchStore.ChangedCode);
+                    }
+                }
+
                 logger.LogInformation("Checked. BatchId={BatchId} RunId={RunId} Section={Section} Blocks={Blocks}",
                     context.BatchId, runId, name, findings.Blocking.Contains(name));
             }

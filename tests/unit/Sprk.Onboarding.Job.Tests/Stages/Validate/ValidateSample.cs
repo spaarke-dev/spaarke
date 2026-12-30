@@ -5,6 +5,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse;
 using Spaarke.Dataverse.Invariants;
+using Spaarke.Dataverse.Onboarding;
 using Sprk.Onboarding.Job.Registry;
 using Sprk.Onboarding.Job.Stages.Map;
 using Sprk.Onboarding.Job.Stages.Validate;
@@ -128,6 +129,8 @@ internal sealed class ValidateSample : IDisposable
 
     public Guid MapRun { get; private set; }
 
+    public Guid ValidateRun { get; private set; }
+
     public static async Task<ValidateSample> MappedAsync(
         string cases = Cases, string persons = Persons, string definition = Definition, string firms = Firms)
     {
@@ -191,7 +194,7 @@ internal sealed class ValidateSample : IDisposable
     /// <returns>The run's failure code, or null.</returns>
     public async Task<string?> ValidateAsync(params IValidationCheck[] more)
     {
-        var run = Job.Queue("validate");
+        var run = ValidateRun = Job.Queue("validate");
         Job.Staging.Writes.Clear();
         Job.Tables.Updates.Clear();
         var exit = await Job.JobAsync("validate", run, services =>
@@ -247,6 +250,14 @@ internal sealed class ValidateSample : IDisposable
         var hash = JsonNode.Parse(latest)!["reportHash"]!.GetValue<string>();
         var bytes = File($"validation-{hash}.json")!;
         return (hash, bytes, JsonNode.Parse(bytes)!.AsObject());
+    }
+
+    /// <summary>The pairs file that the row of the last validate run names.</summary>
+    public MatchPairsFile PairsFile()
+    {
+        var noted = JsonNode.Parse((string)Job.Tables[OnboardingTables.Runs, ValidateRun]["sprk_result"])!.AsObject().Should().ContainSingle().Which.Value!;
+        return System.Text.Json.JsonSerializer.Deserialize<MatchPairsFile>(
+            Job.Staging.Inner.Stored(StagingPaths.PairsFile(StageFixture.BatchId, noted.GetValue<string>()))!)!;
     }
 
     public byte[]? File(string report) => Job.Staging.Inner.Stored($"{StageFixture.BatchId:D}/reports/{report}");
