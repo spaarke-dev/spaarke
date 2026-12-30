@@ -3986,3 +3986,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-30 IP PR 4983: landed fdd9ca884b9adb848bc84b69dbfacdf898bd301f, tree equals a clean merge of the agreed head. IP's functional test runs on dev build 114 after its LIVE notice.
 - 2026-12-30 Rules 414c c1: two guard points agreed (one added assembly name; one extra guard beside G1 to G3, with conditions).
 - 2026-12-30 Dev build 114 (cd08965c20) LIVE since 14:05:14Z, Console 14:07:56Z, by the Release coordinator.
+- 2026-12-30 Onboarding PR 4988 (034 slice 10b) read at 6ce89edb19: two small fixes asked before AGREE; the caller-guard line and the ninth approver line are agreed.
