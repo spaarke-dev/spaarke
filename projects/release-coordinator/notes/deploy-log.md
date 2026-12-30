@@ -10,7 +10,7 @@ Newest first. One section per deploy or rollback: date, surface, commit, who ask
 - **Way back:** ask uac-r2 first. Server 115 `0a3b89d1bf` (snapshot `C:/wtbffe-e81be54b7c/deploy/rollback/wwwroot-20261230T183624Z`) with the Console file of hash `1ae3030f93c1` (source commit `6d2c0372f2`) and the page file of hash `b66e53a5b1ae`, both in the restore points. Count open change requests of the kind FAMILY before: 0 = fine, else to uac-r2.
 - **spa-r4 #5008 PASS:** one marked test e-mail (owner's yes, test addresses only): the portal's file has To and Cc and no blind-copy line, the stored file still has it, versions show no size. Not tried live: opening it in a mail program, the other three record types (tests cover them).
 - **intake:** #4999 PASS (record number in the wizard title in the Console and on the page, and under What was found). #5001: RQST-0035 by the Console door reached Approve in 6.5 minutes (19:32:56Z to 19:39:28Z), no hold, no re-drive, status readable; Return and Record follow after the owner's approval. No run stuck by the restart.
-- **Watch:** 19:28Z to 20:02Z, running.
+- **Watch:** 19:28Z to 20:02Z PASSED: 240 requests, 0 with 5xx (p50 21 ms, p95 2.7 s), no exceptions, no job failures other than the two known reports, no OpenAI retries, queues 0 active and dead letters unchanged. Three alert sweeps successful, the same five alerts, none new. Known lines only: issuer notices, work assignment deny vetoes (34), census lines, Dataverse 500 (6).
 
 ## 2026-12-30: System alerts switched on, dev only
 
