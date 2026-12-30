@@ -9,7 +9,7 @@
 |---|---|
 | **Active** | **Build 112 is LIVE on dev** since 05:09:20Z 2026-12-30 (server `5c23b8f816`, Console `79d4084b32`, six more files). Watch PASSED 05:41Z |
 | **Next action** | Collect the results of the checks that run on dev since 06:30Z (list under "Build 112"); log each in `notes/deploy-log.md`. When they are done, prepare build 113 |
-| **Expect** | IP's message right before its first test right; specialist-legal-agents' end message; intake "starting" and "ended"; mcp-r3's memory reading about 07:15Z |
+| **Expect** | IP's message right before its first test right, then its results; intake's "ended" after the owner's approval of RQST-0034 |
 | **Not to do** | Nothing at ACME, no cut commit yet. No build with #4841 to an environment without its nine columns (dev has them). No antivirus change. No Console or IP page from `973580ff5c` or later before its server |
 | **Background** | Two-hourly session check (this session's CronList, `17 */2 * * *`). The PC is loaded, `az` is slow: run Azure commands in parallel with timeouts. Tell system-monitor if a program hangs at start |
 | **Uncommitted** | None |
@@ -22,7 +22,7 @@ Full entry with hashes, times and results: `notes/deploy-log.md`. Passed: side p
 - IP: its checks from 06:30Z ("TEST IP 112"), result per step to me and provisioning. The first right closes the way back to 111: log it, tell uac-r2 and rules-engine.
 - specialist-legal-agents: ten reviews done 06:49Z, all completed; looks at one that took 595 s (job lock renewed for 10 minutes).
 - intake: RQST-0034 waits for the owner's approval since 07:12Z (tests #4895). No server restart in the minutes around the approval; while it still waits a restart is fine, tell intake first.
-- mcp-r3: memory reading about 07:15Z.
+- mcp-r3: done. Dev holds about 2.9 GB of 8 GB since the memory test (0.8 before), steady; read it again before 113 and after the restart.
 - Owner: second person in the same browser profile (#4901; must pass before ACME's users get the version), six sign-in steps (code-reuse).
 - mcp-r2's #4917 failed on wording; #4959 follows in 113.
 
