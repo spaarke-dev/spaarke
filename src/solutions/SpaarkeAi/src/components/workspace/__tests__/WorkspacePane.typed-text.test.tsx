@@ -12,7 +12,7 @@ import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } f
 import { FluentProvider, webLightTheme } from '@fluentui/react-components';
 import { PaneEventBus, PaneEventBusProvider } from '@spaarke/ai-widgets';
 import { MAX_RETAINED_DRAFTS, clearComposeDraft, saveComposeDraft } from '@spaarke/compose-components/widgets/composeDraftStore';
-import { draftsOfTab } from '@spaarke/compose-components/widgets/composeIdentity';
+import { composeSeedKey, draftsOfTab, persistActiveComposeLogicalId } from '@spaarke/compose-components/widgets/composeIdentity';
 import { installBroadcastChannel } from '../../../__tests__/helpers/broadcastChannel';
 import { httpError } from '../../../__tests__/helpers/httpError';
 import { installWebLocks } from '../../../__tests__/helpers/webLocks';
@@ -28,6 +28,7 @@ const CHAT = '11111111-1111-4111-8111-111111111111';
 const OTHER_CHAT = '22222222-2222-4222-8222-222222222222';
 const THIRD_CHAT = '33333333-3333-4333-8333-333333333333';
 const FILE = '44444444-4444-4444-8444-444444444444';
+const ITEM = '01ABCDEFGHIJKLMNOPQRSTUVWX';
 const RECORD = { entityType: 'sprk_matter', entityId: '55555555-5555-4555-8555-555555555555' };
 const OTHER_RECORD = { entityType: 'sprk_matter', entityId: '66666666-6666-4666-8666-666666666666' };
 const ANSWER = '<p>Synthetic answer</p>';
@@ -95,6 +96,7 @@ const mockFetch = jest.fn(async (url: string, init?: RequestInit): Promise<Respo
     if (rowFault) throw rowFault;
     return answer(rowsOf());
   }
+  if (url.includes(`/compose/documents/${ITEM}`)) return answer({ content: '', fileName: 'Synthetic.docx', size: 0 });
   if (url.endsWith('/compose/upload')) return answer({ content: '', fileName: 'Synthetic.docx' });
   throw httpError(404);
 });
@@ -259,6 +261,16 @@ const type = async (page: Window, html: string): Promise<void> => {
   fireEvent.change(page.view.getByLabelText('editor'), { target: { value: html } });
   await act(async () => void window.dispatchEvent(new Event('beforeunload', { cancelable: true })));
 };
+/** The window comes to the front: it looks for newer text. */
+const come = (): void => act(() => void window.dispatchEvent(new Event('focus')));
+/** Close the tab `id`, which asks about the text that is not shown. */
+const askToClose = async (page: Window, id: string): Promise<void> => {
+  fireEvent.click(page.view.getByTestId(`workspace-tab-close-${id}`));
+  expect(await screen.findByRole('alertdialog')).toHaveTextContent(
+    'This tab has more unsaved text than the one shown. You may not be able to open it again after you close the tab.'
+  );
+};
+const textsOf = (id: string): string[] => draftsOfTab(id).map(({ html }) => html).sort();
 const reload = async (page: Window): Promise<Window> => {
   await wait(300);
   page.unmount();
@@ -275,7 +287,7 @@ const copies = (): string =>
 const expectNoHint = (page: Window): void => {
   expect(page.view.queryByLabelText('editor')).toBeNull();
   expect(page.view.queryByTestId('compose-tab-draft-notice')).toBeNull();
-  expect(page.view.queryByText(/draft is kept|drafts is kept|unsaved text|earlier text/i)).toBeNull();
+  expect(page.view.queryByText(/draft is kept|drafts is kept|unsaved text|another text/i)).toBeNull();
   expect(document.body.innerHTML).not.toMatch(/with edits|Synthetic title/);
 };
 
@@ -429,6 +441,122 @@ describe.each(surfaces)('on %s', (_surface, entityContext) => {
     const page = await openWindow();
     await openAnswer(page);
     fireEvent.click(page.view.getByRole('button', { name: /^close/i }));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(composeTabs(page)).toHaveLength(0);
+  });
+
+  it.each<[string, (page: Window) => Promise<void>, string[]]>([
+    [
+      'a second draft',
+      async page => {
+        await openAnswer(page);
+        await type(page, EDITS);
+        await openAnswer(page, CHAT, 2);
+        await type(page, '<p>Second answer with edits</p>');
+      },
+      ['<p>Second answer with edits</p>', EDITS],
+    ],
+    [
+      'a newer text of the draft that is shown',
+      async page => {
+        await openBlankPage(page);
+        await type(page, EDITS);
+        saveComposeDraft(draftsOfTab(tabId(page))[0].logicalId, '<p>Newer</p>');
+        come();
+        expect(page.view.getByLabelText('editor')).toHaveValue(EDITS);
+      },
+      ['<p>Newer</p>'],
+    ],
+    [
+      'a stored document and an unsaved text',
+      async page => {
+        const document = { sprkDocumentId: FILE, speDriveItemId: ITEM, speDriveId: 'b!drive' };
+        await page.open({ widgetData: { compose: document }, displayName: 'Letter' });
+        await page.view.findByLabelText('editor');
+        persistActiveComposeLogicalId('text-of-the-tab', tabId(page));
+        saveComposeDraft('text-of-the-tab', EDITS);
+        come();
+      },
+      [EDITS],
+    ],
+  ])('a tab with %s is closed only after a question, and every text stays in the browser', async (_name, openTab, texts) => {
+    const page = await openWindow();
+    await openTab(page);
+    const id = tabId(page);
+    const openTabs = (): HTMLElement[] => page.view.queryAllByTestId('workspace-compose-keepalive');
+    expect(await page.view.findByRole('button', { name: 'Open it' })).toBeInTheDocument();
+    const shown = page.view.getByLabelText('editor');
+    const shownText = (shown as HTMLTextAreaElement).value;
+    await askToClose(page, id);
+    fireEvent.click(await screen.findByRole('button', { name: 'Keep tab' }));
+    await wait(50);
+    expect(openTabs()).toHaveLength(1);
+    expect(page.view.getByLabelText('editor')).toBe(shown);
+    expect(shown).toHaveValue(shownText);
+    expect(textsOf(id)).toEqual(texts);
+
+    await askToClose(page, id);
+    fireEvent.click(await screen.findByRole('button', { name: 'Close tab' }));
+    await wait(50);
+    expect(openTabs()).toHaveLength(0);
+    expect(textsOf(id)).toEqual(texts);
+  });
+
+  it('a tab that shows another of its texts is closed only after a question about its own one', async () => {
+    const page = await openWindow();
+    await openAnswer(page);
+    await type(page, EDITS);
+    await openAnswer(page, CHAT, 2);
+    await type(page, '<p>Second answer with edits</p>');
+    fireEvent.click(await page.view.findByRole('button', { name: 'Open it' }));
+    expect(await page.view.findByRole('button', { name: 'Go back' })).toBeInTheDocument();
+    expect(page.view.queryByRole('button', { name: 'Open it' })).toBeNull();
+    const id = tabId(page);
+    await askToClose(page, id);
+    fireEvent.click(await screen.findByRole('button', { name: 'Close tab' }));
+    await wait(50);
+    expect(textsOf(id)).toEqual(['<p>Second answer with edits</p>', EDITS]);
+  });
+
+  it('a tab with a text that the notice does not mention is closed without a question', async () => {
+    deleted.add(OTHER_CHAT);
+    const page = await openWindow();
+    await openBlankPage(page);
+    await type(page, EDITS);
+    const id = tabId(page);
+    const seed = composeSeedKey({ draft: { ledgerRef: 'loop@t1', sessionId: OTHER_CHAT } });
+    persistActiveComposeLogicalId('text-of-the-answer', id, seed);
+    saveComposeDraft('text-of-the-answer', '<p>Not available</p>');
+    come();
+    await wait(50);
+    expect(textsOf(id)).toHaveLength(2);
+    expect(page.view.queryByTestId('compose-tab-draft-notice')).toBeNull();
+    fireEvent.click(page.view.getByTestId(`workspace-tab-close-${id}`));
+    await wait(50);
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(page.view.queryAllByTestId('workspace-compose-keepalive')).toHaveLength(0);
+  });
+
+  it.each<[string, (page: Window) => Promise<void>]>([
+    ['a blank page', openBlankPage],
+    ['a drafted answer', page => openAnswer(page)],
+    [
+      'an upload',
+      async page => {
+        await page.open({
+          widgetData: { compose: { upload: { sessionId: CHAT, sessionFileId: FILE } } },
+          displayName: 'Letter',
+        });
+        await page.view.findByLabelText('editor');
+      },
+    ],
+  ])('%s that shows the only unsaved text of its tab is closed without a question', async (_name, openTab) => {
+    const page = await openWindow();
+    await openTab(page);
+    await type(page, EDITS);
+    expect(draftsOfTab(tabId(page))).toHaveLength(1);
+    fireEvent.click(page.view.getByRole('button', { name: /^close/i }));
+    await wait(50);
     expect(screen.queryByRole('alertdialog')).toBeNull();
     expect(composeTabs(page)).toHaveLength(0);
   });
@@ -1362,6 +1490,38 @@ describe.each(surfaces)('with two windows of one browser, on %s', (surface, enti
       await type(untouched, '<p>Typed last</p>');
       untouched.unmount();
       expect(await textOf(await loadAgain(), id)).toBe('<p>Typed last</p>');
+    });
+
+    it('texts typed in both are there after a reload: the one written last opens, and the other one is offered', async () => {
+      const { editing, untouched, id } = await showInBoth();
+      await type(editing, OTHER_TEXT);
+      await type(untouched, '<p>Typed last</p>');
+      editing.unmount();
+      untouched.unmount();
+      const again = await loadAgain();
+      expect(await textOf(again, id)).toBe('<p>Typed last</p>');
+      fireEvent.click(again.view.getByRole('button', { name: 'Open it' }));
+      await settle();
+      expect(await textOf(again, id)).toBe(OTHER_TEXT);
+    });
+
+    it.each([
+      ['opened the tab first', 'editing'],
+      ['opened the tab last', 'untouched'],
+    ] as const)('the window that %s closes it after a question, and both texts stay', async (_which, name) => {
+      const windows = await showInBoth();
+      const { editing, untouched, id } = windows;
+      await type(editing, OTHER_TEXT);
+      await type(untouched, '<p>Typed last</p>');
+      come();
+      const texts = [OTHER_TEXT, '<p>Typed last</p>'].sort();
+      expect(textsOf(id)).toEqual(texts);
+      fireEvent.click(windows[name].view.getByTestId(`workspace-tab-${id}`));
+      await askToClose(windows[name], id);
+      fireEvent.click(await screen.findByRole('button', { name: 'Close tab' }));
+      await wait(300);
+      expect(idsIn(windows[name])).not.toContain(id);
+      expect(textsOf(id)).toEqual(texts);
     });
   });
 

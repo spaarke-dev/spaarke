@@ -168,6 +168,49 @@ public sealed class RenewalHeldItemTests
         Description(item).Should().HaveLength(PlanExecutor.DescriptionMaxLength).And.StartWith(Lines + Environment.NewLine + "x");
     }
 
+    [Theory(DisplayName = "405ap must-fire: a held item that is planned again gets the sentence of an instruction that was not applied, below the new dates and above what is there, and loses it with a later plan whose walk does not end; a person's text stays to the last character")]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task AnItemPlannedAgain_GetsAndLosesTheSentence(bool newDates, bool ordinary)
+    {
+        const string Note = "Ask the client first.\r\n  (called twice) ";
+        var item = await HoldAsync();
+        _world.Write(item, PlanExecutor.DescriptionColumn, Note, RenewalWorld.Person);
+        if (newDates)
+            _world.Grant = RenewalWorld.NewGrant;
+        var dates = newDates ? Lines + Environment.NewLine : string.Empty;
+
+        var (ended, _) = await PassAsync(Held(_world.Make(version: 4)).WhoseWalkEnded().Only(Raise, Due), ordinary: ordinary);
+
+        ended.Intents!.Last().Should().Match<IntentOutcome>(i => i.Code == ExecutorCodes.HeldItemUpdated && i.EventId == item.Id);
+        Description(item).Should().Be(dates + InstructionWalk.NotAppliedText + Environment.NewLine + Note);
+        EngineRowSeal.Verify(item, RenewalWorld.App).Verified.Should().NotBeNull();
+        item.GetAttributeValue<OptionSetValue>(EngineEventColumns.ConfirmationState)!.Value.Should().Be((int)EngineConfirmationState.Pending, "it stays held");
+
+        await PassAsync(Held(_world.Make(version: 5)).WhoseWalkEnded().Only(Raise, Due), "check-2", ordinary: ordinary);
+        Description(item).Should().Be(dates + InstructionWalk.NotAppliedText + Environment.NewLine + Note, "it is there once");
+
+        await PassAsync(Held(_world.Make(version: 6)).Only(Raise, Due), "check-3", ordinary: ordinary);
+        Description(item).Should().Be(dates + Note);
+        EngineRowSeal.Verify(item, RenewalWorld.App).Verified.Should().NotBeNull();
+    }
+
+    [Fact(DisplayName = "405ap must-fire: the description has no room for the sentence: nothing is cut or written, and the item is shown")]
+    public async Task ATextWithNoRoomForTheSentence_IsShown()
+    {
+        var item = await HoldAsync();
+        _world.Write(item, PlanExecutor.DescriptionColumn, new string('x', PlanExecutor.DescriptionMaxLength - InstructionWalk.NotAppliedText.Length - Environment.NewLine.Length + 1), RenewalWorld.Person);
+        var before = Copy(item);
+
+        var (result, _) = await PassAsync(Held(_world.Make(version: 4)).WhoseWalkEnded().Only(Raise, Due));
+
+        result.State.Should().Be(PlanExecutionState.Executed);
+        Shown(result).Should().Equal((ExecutorCodes.HeldItemTextFull, item.Id));
+        Untouched(before, item);
+    }
+
     [Theory(DisplayName = "405n: after the update the item is confirmed from the plan of the run it names, into a Task with the new dates, also when another release gave the intent another id or a person wrote the item last; a confirmation at the version before the update writes nothing")]
     [InlineData(3, false)]
     [InlineData(4, false)]
@@ -1758,7 +1801,8 @@ public sealed class RenewalHeldItemTests
         var (result, _) = await PassAsync(Held(_world.Make().Only(Due)));
 
         result.Intents![^1].Should().Match<IntentOutcome>(i => i.State == state && i.Code == code);
-        result.Reviews.Should().BeNull();
+        (result.Reviews ?? []).Select(r => (r.Code, r.RowIds)).Should().Equal(
+            kind == "standing" ? [(ExecutorCodes.PeriodAbandonmentKept, null)] : Array.Empty<(string?, IReadOnlyList<Guid>?)>(), "the item blocks nothing; 405ap: a kept abandonment is shown, without a row");
     }
 
     [Theory(DisplayName = "405n must-fire (uac-r2 2026-12-24): a plan with the period's two alternatives, a row that stands abandoned and no confirmation from IP: a closed item with the plan's own key is shown as blocking the period, which has no Task")]
@@ -2395,11 +2439,10 @@ public sealed class RenewalHeldItemTests
         _world.Members.Should().Equal(Record);
     }
 
-    [Theory(DisplayName = "405ap must-not-fire: the period's own due Task is there, open or completed, beside the held grace item: the open side is kept as before, and the item is shown as open work beside it, never as one to delete; so is an item of a Task the plan does not hold")]
+    [Theory(DisplayName = "405ap must-not-fire: the period's own due Task is there, open, or in an ordinary run completed, beside the held grace item: the open side is kept as before, and the item is shown as open work beside it, never as one to delete; so is an item of a Task the plan does not hold")]
     [InlineData(Grace, true, false)]
     [InlineData(Grace, false, false)]
     [InlineData(Grace, true, true)]
-    [InlineData(Grace, false, true)]
     [InlineData(Instruction, false, false)]
     public async Task AnItemBesideTheOwnTask_IsNotOneToDelete(string member, bool ordinary, bool completed)
     {
@@ -2416,6 +2459,30 @@ public sealed class RenewalHeldItemTests
         (result.Intents[2].State, result.Intents[2].EventId).Should().Be((nameof(IntentState.AlreadyApplied), _world.TaskRow(Due).Id));
         Shown(result).Should().Equal((ExecutorCodes.PeriodOpenSideKept, item.Id));
         _world.Members.Should().Equal(Due);
+    }
+
+    [Theory(DisplayName = "405ap (uac-r2, 2026-12-29): the period's own due Task is completed beside a held grace item, open or closed: a check pass makes neither side and shows the item as one to delete; after its deletion the record is made")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnItemBesideTheOwnClosedTask_IsOneToDelete(bool closed)
+    {
+        await _world.RunAsync(_world.Make().Only(Due), Guid.NewGuid());
+        var item = await HoldAsync(raised: true, member: Grace);
+        if (closed)
+            Close(item);
+        _world.Write(_world.TaskRow(Due), EventStateColumns.StatusCode, new OptionSetValue(EventStatusCode.Completed), RenewalWorld.Person);
+        ClientDoesNotRenew();
+        RenewalWorld.MadePlan Now() => WithAlternatives(_world.Make().Only(Raise, Due, Grace));
+
+        var (result, _) = await PassAsync(Held(Now()));
+
+        NeitherSide(result, item);
+        Shown(result).Should().Equal((ExecutorCodes.HeldItemKeepsKey, item.Id));
+        _world.Members.Should().Equal(Due);
+
+        _world.Events.Remove(item.Id).Should().BeTrue();
+        await PassAsync(Now(), "deleted");
+        _world.Members.Should().BeEquivalentTo(Due, Record);
     }
 
     [Theory(DisplayName = "405ap: a closed item with the plan's own key beside an open item, or an open Task, under another key: neither side, and both are shown, the closed one as one to delete, in an ordinary run and in a check pass")]
@@ -2448,6 +2515,30 @@ public sealed class RenewalHeldItemTests
         Shown(result).Should().BeEquivalentTo([(ExecutorCodes.HeldItemKeepsKey, closed.Id), (code, open.Id)]);
         Untouched(before, open);
         Items().Should().HaveCount(other == "item" ? 2 : 1);
+    }
+
+    [Theory(DisplayName = "405ap must-fire: the due item was confirmed and its Task is open, a person closed the grace item without confirming it, and IP confirms the abandonment: a check pass that shows nothing else shows the closed item, as one to delete; an ordinary run shows nothing, as before")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AClosedItemBesideTheOwnTask_IsShown(bool ordinary)
+    {
+        await _world.RunAsync(_world.Make().Only(Due), Guid.NewGuid());
+        var due = _world.TaskRow(Due);
+        due[EngineEventColumns.ConfirmationState] = new OptionSetValue((int)EngineConfirmationState.Confirmed);
+        due.Sealed();
+        var item = await HoldAsync(raised: true, member: Grace);
+        Close(item);
+        ClientDoesNotRenew();
+        var before = Copy(item);
+
+        var (result, _) = await PassAsync(Held(WithAlternatives(_world.Make().Only(Raise, Due, Grace))), ordinary: ordinary);
+
+        result.State.Should().Be(PlanExecutionState.Executed, result.Code);
+        result.Intents!.Skip(1).Select(i => (i.State, i.Code)).Should().Equal(
+            (nameof(IntentState.NotChosen), ExecutorCodes.PeriodOpenSideKept), (nameof(IntentState.AlreadyApplied), null), (nameof(IntentState.NotChosen), ExecutorCodes.PeriodStandingAbandoned));
+        Shown(result).Should().Equal(ordinary ? [] : [(ExecutorCodes.HeldItemKeepsKey, item.Id)]);
+        Untouched(before, item);
+        _world.Members.Should().Equal(Due);
     }
 
     [Theory(DisplayName = "405ap (uac-r2, 2026-12-28): what the period's standing means for an item with the due Task's key: abandoned gives neither side, open item or closed; when the period stands open, or that cannot be told, the open side stays as it is: an open item answers for its Task, and a closed one is shown as the reason why the period has no Task")]
@@ -2788,7 +2879,7 @@ public sealed class RenewalHeldItemTests
         _world.Members.Should().BeEquivalentTo(Due, Record);
     }
 
-    [Theory(DisplayName = "405ap: the period has its do-not-pay record and a Task under the plan's own key: a finished one leaves the record answered and no grace Task is made; an open one keeps the open side, as before")]
+    [Theory(DisplayName = "405ap: the period has its do-not-pay record and a Task under the plan's own key: a finished one leaves the record answered and no grace Task is made; an open one keeps the open side, as before, and only an ordinary run makes the grace Task")]
     [InlineData(true, true)]
     [InlineData(true, false)]
     [InlineData(false, true)]
@@ -2813,7 +2904,7 @@ public sealed class RenewalHeldItemTests
 
         result.State.Should().Be(PlanExecutionState.Executed, result.Code);
         (result.Intents![1].State, result.Intents[1].Code).Should().Be((nameof(IntentState.NotChosen), ExecutorCodes.PeriodOpenSideKept));
-        _world.Members.Should().BeEquivalentTo(Due, Grace, Record);
+        _world.Members.Should().BeEquivalentTo(ordinary ? [Due, Grace, Record] : [Due, Record]);
     }
 
     [Theory(DisplayName = "405ap must-not-fire: the period has no do-not-pay record of its own (none, or one of another right, of another period, not verified, or of another rule with another Task type) and has an open item: neither side, no record is made, and the item keeps its code")]
@@ -3270,6 +3361,7 @@ public sealed class RenewalHeldItemTests
     [InlineData("confirmed", EngineEventWriter.NotHeldItemCode)]
     [InlineData("closed", EngineEventWriter.NotHeldItemCode)]
     [InlineData("no room", "engine_write.description_full")]
+    [InlineData("no room for the sentence", "engine_write.description_full")]
     [InlineData("seal", ExecutorCodes.SealRefused)]
     public async Task TheWrite_Refuses(string what, string code)
     {
@@ -3278,7 +3370,7 @@ public sealed class RenewalHeldItemTests
         {
             case "confirmed": _world.Write(item, EngineEventColumns.ConfirmationState, new OptionSetValue((int)EngineConfirmationState.Confirmed)); break;
             case "closed": _world.Write(item, EventStateColumns.StatusCode, new OptionSetValue(EventStatusCode.Closed)); break;
-            case "no room": _world.Write(item, PlanExecutor.DescriptionColumn, new string('x', PlanExecutor.DescriptionMaxLength), RenewalWorld.Person); break;
+            case "no room" or "no room for the sentence": _world.Write(item, PlanExecutor.DescriptionColumn, new string('x', PlanExecutor.DescriptionMaxLength), RenewalWorld.Person); break;
             case "seal": _world.Write(item, EngineEventColumns.ContentHash, "sha256:" + new string('f', 64)); break;
         }
 
@@ -3288,7 +3380,7 @@ public sealed class RenewalHeldItemTests
             new EngineRunRoute(what == "route" ? EngineRunKind.Recalculation : EngineRunKind.Evaluation, Guid.NewGuid()),
             new EngineEventHeldPlan(item.Id, new EngineEventStamp(what == "rule" ? "OTHER" : RenewalWorld.RuleKey, "3", "2027.Q2", "sha256:" + new string('3', 64)),
                 what == "action" ? RenewalWorld.OtherAction : RenewalWorld.ActionId, what == "right" ? RenewalWorld.OtherRight : RenewalWorld.RightId,
-                what == "member" ? Instruction : Due, item.RowVersion, Text(item, EngineEventColumns.RunId), what == "no room" ? [Lines] : []), CancellationToken.None);
+                what == "member" ? Instruction : Due, item.RowVersion, Text(item, EngineEventColumns.RunId), what == "no room" ? [Lines] : [], NotApplied: what == "no room for the sentence"), CancellationToken.None);
 
         (result.Outcome, result.ReasonCode).Should().Be((EngineEventWriteOutcome.Refused, code));
         Untouched(before, item);
@@ -3305,7 +3397,7 @@ public sealed class RenewalHeldItemTests
 
         var result = await RenewalGuards.Events(_world.Entities.Object).PlanHeldItemAgainAsync(new EngineRunRoute(EngineRunKind.Evaluation, Guid.NewGuid()),
             new EngineEventHeldPlan(item.Id, new EngineEventStamp(RenewalWorld.RuleKey, "3", "2027.Q2", "sha256:" + new string('3', 64)), RenewalWorld.ActionId, RenewalWorld.RightId, Due,
-                moved == "version" ? "1" : item.RowVersion, moved == "run" ? Guid.NewGuid().ToString("D") : Text(item, EngineEventColumns.RunId), []), CancellationToken.None);
+                moved == "version" ? "1" : item.RowVersion, moved == "run" ? Guid.NewGuid().ToString("D") : Text(item, EngineEventColumns.RunId), [], NotApplied: false), CancellationToken.None);
 
         result.Outcome.Should().Be(moved == "neither" ? EngineEventWriteOutcome.Written : EngineEventWriteOutcome.Conflict);
         if (moved != "neither")
@@ -3410,7 +3502,7 @@ public sealed class RenewalHeldItemTests
         var rule = plan.Only(Due).Plan.Intents.Single().Rule;
         var written = await RenewalGuards.Events(_world.Entities.Object).PlanHeldItemAgainAsync(new EngineRunRoute(EngineRunKind.Evaluation, run),
             new EngineEventHeldPlan(item.Id, new EngineEventStamp(rule.RuleKey, rule.Version.ToString(CultureInfo.InvariantCulture), plan.Plan.Release!, rule.ContentHash),
-                RenewalWorld.ActionId, RenewalWorld.RightId, Due, item.RowVersion, Text(item, EngineEventColumns.RunId), [Lines]), CancellationToken.None);
+                RenewalWorld.ActionId, RenewalWorld.RightId, Due, item.RowVersion, Text(item, EngineEventColumns.RunId), [Lines], NotApplied: false), CancellationToken.None);
         written.Outcome.Should().Be(EngineEventWriteOutcome.Written, "the test's premise");
         return run;
     }

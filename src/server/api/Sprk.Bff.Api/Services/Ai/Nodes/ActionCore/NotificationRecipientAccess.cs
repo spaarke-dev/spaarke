@@ -83,6 +83,10 @@ public class NotificationRecipientAccess
     /// <summary>The skip reason a refused notification reports (no record, id or person named).</summary>
     internal const string SkipReason = "Recipient cannot read the regarding record";
 
+    /// <summary>The tables outside the access taxonomy whose own stamp says what governs a row (<see cref="GoverningRecordsAsync"/>). A table
+    /// that joins <see cref="CoreAncestorResolver.StampedOutsideAccessTaxonomy"/> is not answered here by that alone.</summary>
+    internal static readonly IReadOnlyList<string> GovernedByTheirStamp = ["sprk_signal", "sprk_decisionrecord"];
+
     private readonly CallerRecordAccessProbe _probe;
     private readonly SecureShareNoAccessGuard _noAccessGuard;
     private readonly CoreAncestorResolver _coreAncestors;
@@ -282,7 +286,8 @@ public class NotificationRecipientAccess
     /// <item>a message thread (<see cref="RecordThreadFiling.ThreadTable"/>, which the resolver does not classify): the records a
     /// RECORD thread files its messages under (<see cref="RecordThreadFiling.ParentsOf"/>; a Direct thread files under none);</item>
     /// <item>a Signal or Decision Record (<see cref="CoreAncestorResolver.StampedOutsideAccessTaxonomy"/>, which the resolver does
-    /// not classify either): the records its <c>sprk_regarding{core}</c> stamp names (<see cref="StampedRootsAsync"/>);</item>
+    /// not classify either): the records its <c>sprk_regarding{core}</c> stamp names (<see cref="StampedRootsAsync"/>). Only the two
+    /// (<see cref="GovernedByTheirStamp"/>): any other table of that list stays unclassified below, so its notification is withheld;</item>
     /// <item>any other table: its core-ancestor answer (the record itself when it is a matter, project, work assignment or service
     /// request; its stamps when it is a child) and, for a table whose rows sit in threads (<see cref="RecordThreadFiling.AppliesTo"/>:
     /// a message), ALSO the records its thread files it under (<see cref="RecordThreadFiling.ParentsAsync"/>). A table the resolver
@@ -307,7 +312,7 @@ public class NotificationRecipientAccess
             if (filed is not null)
                 return GoverningRoots.Fault(filed);
         }
-        else if (CoreAncestorResolver.IsStampedOutsideAccessTaxonomy(table))
+        else if (GovernedByTheirStamp.Contains(table, StringComparer.Ordinal))
         {
             var stamped = await StampedRootsAsync(table, recordId, ct).ConfigureAwait(false);
             if (stamped.Roots is null)

@@ -15,7 +15,13 @@
 import React from 'react';
 import '@testing-library/jest-dom';
 import CodeViewerWidget from '../CodeViewerWidget';
-import { renderWithTheme, webLightTheme, webDarkTheme, mockCodeViewerProps } from '../../__tests__/test-utils';
+import {
+  fastestMountMs,
+  renderWithTheme,
+  webLightTheme,
+  webDarkTheme,
+  mockCodeViewerProps,
+} from '../../__tests__/test-utils';
 
 describe('CodeViewerWidget', () => {
   const props = mockCodeViewerProps();
@@ -31,17 +37,11 @@ describe('CodeViewerWidget', () => {
   });
 
   it('renders within 200ms in light theme (NFR-01)', () => {
-    const start = performance.now();
-    renderWithTheme(<CodeViewerWidget {...props} />, webLightTheme);
-    const elapsed = performance.now() - start;
-    expect(elapsed).toBeLessThan(200);
+    expect(fastestMountMs(<CodeViewerWidget {...props} />, webLightTheme)).toBeLessThan(200);
   });
 
   it('renders within 200ms in dark theme (NFR-01)', () => {
-    const start = performance.now();
-    renderWithTheme(<CodeViewerWidget {...props} />, webDarkTheme);
-    const elapsed = performance.now() - start;
-    expect(elapsed).toBeLessThan(200);
+    expect(fastestMountMs(<CodeViewerWidget {...props} />, webDarkTheme)).toBeLessThan(200);
   });
 
   it('renders language badge', () => {

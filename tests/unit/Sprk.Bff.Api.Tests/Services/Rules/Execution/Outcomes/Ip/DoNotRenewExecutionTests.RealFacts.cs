@@ -168,6 +168,8 @@ public sealed partial class DoNotRenewExecutionTests
     /// <summary>IP's stored rows of the plan's right, read by the real source. The renewal rows are the class's world's, so what W3 wrote is read again.</summary>
     private sealed class IpFacts
     {
+        private readonly IpFactsScenario _scenario;
+        private bool _hasParent;
         private int _failing;
         private int _failingFrom = int.MaxValue;
         private readonly InMemoryEntityWorld _rows;
@@ -177,7 +179,7 @@ public sealed partial class DoNotRenewExecutionTests
 
         public IpFacts(World world)
         {
-            var scenario = new IpFactsScenario();
+            var scenario = _scenario = new IpFactsScenario();
             var rows = _rows = scenario.World;
             var filingType = Guid.NewGuid();
             var stage = Guid.NewGuid();
@@ -235,6 +237,23 @@ public sealed partial class DoNotRenewExecutionTests
             var family = Guid.NewGuid();
             _rows.Add("sprk_ipfamily", family, ("sprk_iptype", InMemoryEntityWorld.Opt(659490000)));
             _rows.Row("sprk_ipright", Right)["sprk_familyid"] = InMemoryEntityWorld.Ref("sprk_ipfamily", family);
+        }
+
+        /// <summary>The instruction and the scope of the right, its parent and its family are what <paramref name="world"/>'s rows hold now: the rows that IP's writers read.</summary>
+        public void Follow(World world)
+        {
+            foreach (var row in world.InstructionRows)
+            {
+                if (row.Id == Parent && !_hasParent)
+                {
+                    _hasParent = true;
+                    _scenario.AddRight(Parent, Family, "2020-01-15");
+                }
+
+                var stored = _rows.Row(row.LogicalName, row.Id);
+                foreach (var column in new[] { IpRenewalDecisionWriter.InstructionColumn, IpRenewalDecisionWriter.FromPeriodColumn, IpRenewalDecisionWriter.ParentColumn, IpRenewalDecisionWriter.ScopeColumn })
+                    stored[column] = row.GetAttributeValue<object>(column);
+            }
         }
 
         /// <summary>The query fails from the given time it is sent on.</summary>

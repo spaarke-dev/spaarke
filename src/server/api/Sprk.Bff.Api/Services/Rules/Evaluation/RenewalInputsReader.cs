@@ -413,6 +413,45 @@ internal class RenewalInputsReader
     }
 
     /// <summary>
+    /// The facts a check pass (<see cref="PlanExecutionRequest.CheckPeriod"/>) plans its period from (task 405ap). A period that stands abandoned under an instruction is history to an ordinary
+    /// plan, which holds nothing for it. For such a period the pass's facts are <paramref name="facts"/> with that one row's outcome left out of the history, as
+    /// <see cref="PlanOwnPeriodAsync"/> leaves it out, and nothing else: the walk through the instruction runs again and the plan holds what the period would get now. For every other period,
+    /// a settled one, one a person decided, an open one, one without a row and one the right's reinstatements leave behind, they are <paramref name="facts"/> as given. In both cases facts of IP
+    /// must be the ones the right's rows give now.
+    /// </summary>
+    /// <remarks>
+    /// <para>The plan is evaluated from these facts and its inputs are recorded with the ones as given (<see cref="RecordAsync"/>): the fingerprint takes a standing abandonment of the period's
+    /// own row for no outcome, so both give the same one. Nothing is written, and the renewal switch is not asked.</para>
+    /// <para>Component justification (CLAUDE.md section 11). (1) Existing: <see cref="PlanOwnPeriodAsync"/>. (2) Extension: it answers the dates and rules a period should have, from a stand-in
+    /// Action, and no plan that can be executed; what the two share is <see cref="WithOnlyTheOthers"/>. (3) Cost of doing nothing: a period that stands abandoned and has neither a Task nor its
+    /// do-not-pay record would stay without both. Its caller is the start of a check pass (task 405o).</para>
+    /// </remarks>
+    /// <param name="facts">The right's facts, as the pass read them.</param>
+    /// <param name="rightId">The right.</param>
+    /// <param name="period">The pass's period, by its first term.</param>
+    /// <param name="ct">The caller's cancellation.</param>
+    /// <returns>The facts; null when it cannot be told from them what the period would get: they are not the ones the right's rows give now, or a row has an outcome this build does not know.
+    /// Then nothing is planned for the period: the pass is tried again, and shows the period when it stays so.</returns>
+    /// <exception cref="Exception">A read that faults is thrown.</exception>
+    internal async Task<FactSnapshot?> CheckPassFactsAsync(Facts.FactSnapshot facts, Guid rightId, int period, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(facts);
+        var rows = await IpRenewalRowReader.ReadRightAsync(_entities, rightId, ct).ConfigureAwait(false);
+        var ofIp = facts.Source == FactSource.Ip;
+        if (ofIp && (rows.Any(r => IpRenewalRowReader.OutcomeOf(r.Row) is null) || !Agrees(facts.Facts, rightId, rows)))
+            return null;
+        if (rows.FirstOrDefault(r => r.Period == period && IpRenewalRowReader.OutcomeOf(r.Row) is { } outcome && IsStandingAbandoned(outcome)).Row is not { } own
+            || IpRenewalHistory.IsSkipped(own, RenewalInputsRead.SkippedThroughPeriodIn(facts.Facts)))
+        {
+            return facts.Facts;
+        }
+
+        return !ofIp || RenewalInputsRead.UnavailableIn(facts.Facts).Contains("renewal", StringComparer.Ordinal)
+            ? null
+            : WithOnlyTheOthers(facts.Facts, rightId, rows, own, period);
+    }
+
+    /// <summary>
     /// The slot of each rule of the release in force, by rule key, read now (task 405ap): it tells a rule of another slot from one that is in no slot any more. Empty when no
     /// release is in force.
     /// </summary>
@@ -619,6 +658,15 @@ internal class RenewalInputsReader
         RenewalPeriodOutcome.NoOutcome or RenewalPeriodOutcome.OnHold or RenewalPeriodOutcome.Paid or RenewalPeriodOutcome.PaidOtherChannel
             or RenewalPeriodOutcome.PaidOtherChannelAtCreation or RenewalPeriodOutcome.NotPayable or RenewalPeriodOutcome.Abandoned
             or RenewalPeriodOutcome.StandingAbandoned or RenewalPeriodOutcome.Lapsed or RenewalPeriodOutcome.NotPaid => false,
+    };
+
+    /// <summary>The period stands abandoned under a standing instruction, the one outcome a check pass plans again (<see cref="CheckPassFactsAsync"/>).</summary>
+    internal static bool IsStandingAbandoned(RenewalPeriodOutcome outcome) => outcome switch
+    {
+        RenewalPeriodOutcome.StandingAbandoned => true,
+        RenewalPeriodOutcome.NoOutcome or RenewalPeriodOutcome.OnHold or RenewalPeriodOutcome.Paid or RenewalPeriodOutcome.PaidOtherChannel
+            or RenewalPeriodOutcome.PaidOtherChannelAtCreation or RenewalPeriodOutcome.NotPayable or RenewalPeriodOutcome.Abandoned
+            or RenewalPeriodOutcome.Cancelled or RenewalPeriodOutcome.Lapsed or RenewalPeriodOutcome.NotPaid => false,
     };
 #pragma warning restore CS8524
 

@@ -74,7 +74,7 @@ public class IpRenewalPeriodWriterCallerGuardTests
     internal const string GuardSession = "Sprk.Bff.Api.Services.Rules.Execution.Core.RenewalRightGuard/Session";
 
     internal static readonly MemberSig GuardPass = Sig(GuardSession, "PassAsync",
-        "System.String", "System.Int32", "System.Collections.Generic.IReadOnlyCollection`1<System.Guid>", Ct, "System.Boolean");
+        "System.String", "System.Int32", "System.Collections.Generic.IReadOnlyCollection`1<System.Guid>", "System.Boolean", Ct);
 
     /// <summary>
     /// The methods allowed to call <c>IpRenewalPeriodWriter.WriteAsync</c>: exactly <see cref="RaiseRenewalRaise"/> (rules task 405a, under uac-r2
@@ -198,6 +198,7 @@ public class IpRenewalPeriodWriterCallerGuardTests
         ["Spaarke.Dataverse/Invariants/OwnershipParents.cs"] = "record relations: the invoice a period names is a citation",
         ["Services/Access/SecureChildLineage.cs"] = "record access",
         ["Services/Signals/Actions/DecisionActionCatalog.cs"] = "a lookup parameter's table",
+        ["Spaarke.Dataverse/CoreAncestorTaxonomy.cs"] = "table registry: a stamped table and the right its stamp comes from",
         ["Spaarke.Dataverse/Ip/IpLanding.cs"] = "table registry",
         ["Spaarke.Dataverse/Ip/IpRenewalRowIdCheck.cs"] = "the computed row id",
         ["Spaarke.Dataverse/Ip/IpInvariants.cs"] = "the registry of that check",

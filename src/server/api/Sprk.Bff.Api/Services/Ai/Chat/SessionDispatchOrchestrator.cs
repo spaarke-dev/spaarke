@@ -82,6 +82,10 @@ public class SessionDispatchOrchestrator
 {
     private const string InputsNotResolvedMessage = "The AI action could not resolve its inputs. Please check the request and try again.";
 
+    // CONTRACT strings of the error chunk: the Console chooses its text by them (useConsumerChips.tsx).
+    internal const string FilesRequiredErrorCode = "dispatch.files-required";
+    internal const string FilesWithoutTextErrorCode = "dispatch.files-without-text";
+
     private readonly ChatSessionManager _sessionManager;
     private readonly IConsumerRoutingService _consumerRouting;
     private readonly IScopeResolverService _scopeResolver;
@@ -650,7 +654,7 @@ public class SessionDispatchOrchestrator
 
                 if (fileBind.Error is not null)
                 {
-                    yield return AnalysisChunk.FromError(fileBind.Error);
+                    yield return AnalysisChunk.FromError(fileBind.Error, fileBind.ErrorCode);
                     yield break;
                 }
 
@@ -1073,6 +1077,7 @@ public class SessionDispatchOrchestrator
             {
                 Session = session,
                 Error = "No session files were available for this action. Upload a file first, or pass a valid fileId subset.",
+                ErrorCode = FilesRequiredErrorCode,
             };
         }
 
@@ -1108,6 +1113,7 @@ public class SessionDispatchOrchestrator
             {
                 Session = session,
                 Error = "Session files contained no text to analyze. The RAG index may still be catching up — try again in a few seconds.",
+                ErrorCode = FilesWithoutTextErrorCode,
             };
         }
 
@@ -1162,6 +1168,9 @@ public class SessionDispatchOrchestrator
 
         /// <summary>A user-facing error to stream as an <c>AnalysisChunk.FromError</c>; null on success.</summary>
         public string? Error { get; init; }
+
+        /// <summary>The code of <see cref="Error"/>, when the person can do something about it.</summary>
+        public string? ErrorCode { get; init; }
 
         /// <summary>Grounding file ids for the ledger <c>SourceRefs</c> (identifiers only, NFR-07).</summary>
         public IReadOnlyList<string> SourceRefs { get; init; } = Array.Empty<string>();
