@@ -38,10 +38,9 @@
 - **ebilling #4470**: the Billing Administrator role step is in uac-r2's session, on the owner's go.
 - **IP module writer profile (#4551)**: done in source. SpaarkeMaster 1.5.0.0 ships it and #4559 (H7b procedure version 19) merged
   2026-12-25. Securing the IP columns in the source is #4554, still open, not ours.
-- **ebilling #4841** (#4482, who published or retired): AGREE sent at `1dc539da5a` (master merged in), 2026-12-29; a new head needs a new look.
-  ebilling merges only after its publish test on dev passes. After the merge
-  a small follow-up PR comes to us: a release note line on deploy order (BFF first where D-185 applies) and a comment in
-  `ProcedureResolver.ReadVersionsAsync` (a secured column the reader may not see comes back empty).
+- **ebilling #4841** (#4482, who published or retired): merged as `5c23b8f816`. The follow-up **#4939** (release order where D-185 applies,
+  comment in `ProcedureResolver.ReadVersionsAsync`, a CI step for three Pester suites): AGREE sent at `70c70e8328`, 2026-12-29, if its last
+  checks finish green; ebilling merges it.
 - **ACME update**: answered provisioning-r1 on 2026-12-27 (nothing of ours to wait for; do not run `Deploy-NotificationPlaybooks.ps1`).
   #1493 and #1507 (clean-up of the retired bell notifications) are still open, with no owner or date.
 - **Data onboarding** (verify): their PRs 041, 045, 046 and 036a come to us before merge; conditions are in the archive (D-240 to D-242).
