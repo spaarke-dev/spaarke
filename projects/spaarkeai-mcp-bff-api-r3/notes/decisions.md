@@ -207,3 +207,11 @@ Fresh worktrees, `dotnet publish -c Release`, Compress-Archive Optimal, no widge
 ## NFR-01 — a create with about 30 MB of files may exceed 30 s (owner, 2026-12-29)
 
 Owner accepted: `spaarke_commit_record_create` with a draft near the file limit (5 files, about 30 MB) may take longer than the 30 s target. Measured on DEV: 33.3 s (build 109) and 29.5 s (build 110). Copilot stops waiting at about 30 s; since PR 4870 the server finishes, keeps every file, and the form asks again and shows the result, with one record. Every other tool call keeps the 30 s target. Rejected: saving the files in a background job (files would appear on the record later; more to build and test).
+
+## Copilot skill for the record tools — not needed (2026-12-30)
+
+FR-18 allows a skill only if routing misses the bar. Run 2 met it for every tool (`routing-eval-final.md`), so no `spaarke-records` skill was written and the Copilot package stays as it is.
+
+## #4242 — limit on large requests (owner, 2026-12-30)
+
+The owner chose "Add the limit". PR 5025 (`fe9f303b24`): two requests over 4 MiB at a time per instance, six more wait up to 15 s, then 429; 15 s for the body to arrive, else 408. Alternatives rejected: a rate-limiter policy (it runs before the body and would have to trust `Content-Length`); limiting pre-fill as well (already capped at 5 jobs). Known limits are in the PR and in `docs/architecture/SPAARKE-MCP-SERVER-ARCHITECTURE.md`.
