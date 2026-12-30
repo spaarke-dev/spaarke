@@ -62,6 +62,8 @@ internal sealed partial class IpRenewalByHand
             answers.Add(new AnswerOption(outcome, await _availability.IsAvailableAsync(IpRenewalCloseRoute.Close, outcome, ct).ConfigureAwait(false)));
         if (!answers.Any(a => a.Available))
             return (null, NotAvailable());
+        if (await RenewalsRefusalAsync(caller, changesRow: true, ct).ConfigureAwait(false) is { } notReadable)
+            return (null, notReadable);
 
         var look = await _decisions.LookAsync(renewalId, caller.RightId, ct).ConfigureAwait(false);
         if (look is not { Problem: null, Row: { RowVersion: { } version } row })
@@ -85,6 +87,8 @@ internal sealed partial class IpRenewalByHand
             return (null, notHeld);
         if (!await _availability.IsAvailableAsync(IpRenewalCloseRoute.Close, request.Outcome, ct).ConfigureAwait(false))
             return (null, NotAvailable());
+        if (await RenewalsRefusalAsync(caller, changesRow: true, ct).ConfigureAwait(false) is { } notReadable)
+            return (null, notReadable);
 
         var look = await _decisions.LookAsync(renewalId, caller.RightId, ct).ConfigureAwait(false);
         if (look is not { Problem: null, Row: { CreatedOn: { } createdOn } row })
@@ -121,7 +125,8 @@ internal sealed partial class IpRenewalByHand
     private async Task<(IResult? Result, Refusal? Refusal)> CloseRecordedAsync(IpPeriodCloseFacts facts, CloseRequest request, bool repeat)
     {
         var written = await _decisions.RecordPersonCloseAsync(
-            IpRenewalDecisionInput.ForPersonClose(facts.RenewalId, request.Outcome, facts.RecordId, request.RowVersion), CancellationToken.None).ConfigureAwait(false);
+            IpRenewalDecisionInput.ForPersonClose(facts.RenewalId, request.Outcome, facts.RecordId, request.RowVersion),
+            token => RenewalRightsOf(facts.ClosedBy).MayWriteAsync(facts.RenewalId, token), CancellationToken.None).ConfigureAwait(false);
         if (written.Outcome is not (IpRenewalWriteOutcome.Written or IpRenewalWriteOutcome.AlreadyWritten))
             return (null, repeat && SaysNothingOfARepeat(written.Code) ? NotConfirmed : RefusalOf(written.Code));
 
