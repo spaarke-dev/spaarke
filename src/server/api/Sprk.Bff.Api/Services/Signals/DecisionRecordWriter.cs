@@ -918,7 +918,8 @@ public sealed class DecisionRecordRefusedException : Exception
 /// created; Judgement when any taken action or any Next step is Judgement; Routine otherwise. An action code the catalog does
 /// not know is refused, never defaulted (the option set is closed).</para>
 /// <para><b>Append-only except the live stamp columns (task 144, C2).</b> The core-ancestor restamper re-writes the record's
-/// FR-26 stamp (<c>sprk_regarding{matter,project,workassignment,servicerequest}</c>) when its subject is re-filed, and uac-r2's
+/// FR-26 stamp (<c>sprk_regarding{matter,project,workassignment,servicerequest}</c>) when its subject is re-filed and in the shared
+/// step this writer runs after each create or committed transaction (#4948, <see cref="CoreAncestorAfterWriteRestamp"/>), and uac-r2's
 /// reconcile re-owns it (both under the BFF's own identity); the decision context (D-34) is never written again. The writer only
 /// ever calls <c>CreateAsync</c>. No human role and not this writer identity holds Write or Delete on the table, and this class
 /// has no update path.</para>
@@ -1006,6 +1007,7 @@ public sealed class DecisionRecordWriter
     private readonly OntologyWriterDataverseClient _writerClient;
     private readonly IRecordOwnershipResolver _ownership;
     private readonly CoreAncestorResolver _coreAncestors;
+    private readonly CoreAncestorAfterWriteRestamp _restamp;
     private readonly IGenericEntityService _entities;
     /// <summary>The shared regarding builder (D-133), ONE for the writer's life so its <c>sprk_recordtype_ref</c> cache (answers only; a faulting
     /// read is never cached) is paid once per type across every record (ontology task 042, K2).</summary>
@@ -1024,6 +1026,7 @@ public sealed class DecisionRecordWriter
     /// <param name="logger">Refusals and the secure-owner read-back.</param>
     /// <param name="participantShares">Task 042b (D-169): shares an unfiled communication's gate record, Read only, with the communication's
     /// internal sharees after the create (best-effort, never throws). Required (042b round 3, as uac-r2 required for its two consumers).</param>
+    /// <param name="restamp">#4948: the shared step after a create or a committed transaction, on the BFF's own connection, never the writer identity's.</param>
     public DecisionRecordWriter(
         OntologyWriterDataverseClient writerClient,
         IRecordOwnershipResolver ownership,
@@ -1032,8 +1035,10 @@ public sealed class DecisionRecordWriter
         ICommunicationDataverseService recordTypes,
         TimeProvider timeProvider,
         ILogger<DecisionRecordWriter> logger,
-        GateDecisionRecordSharing participantShares)
+        GateDecisionRecordSharing participantShares,
+        CoreAncestorAfterWriteRestamp restamp)
     {
+        _restamp = restamp ?? throw new ArgumentNullException(nameof(restamp));
         _participantShares = participantShares ?? throw new ArgumentNullException(nameof(participantShares));
         _writerClient = writerClient ?? throw new ArgumentNullException(nameof(writerClient));
         _ownership = ownership ?? throw new ArgumentNullException(nameof(ownership));
@@ -1101,11 +1106,15 @@ public sealed class DecisionRecordWriter
     /// point catches it around its one create call, re-runs its own "already recorded" lookup and applies that lookup's rules, so it never
     /// leaves the writer. Nothing was written by this attempt.
     /// </summary>
-    private sealed class DerivedRecordIdTakenException(Exception inner, Guid derivedId, Func<Guid, Task> shareParticipants)
+    private sealed class DerivedRecordIdTakenException(
+        Exception inner, Guid derivedId, Func<Guid, Task> restampAfterCreate, Func<Guid, Task> shareParticipants)
         : Exception("A Decision Record with this decision's derived id already exists.", inner)
     {
         /// <summary>The primary id this call tried to create the record with.</summary>
         internal Guid DerivedId { get; } = derivedId;
+
+        /// <summary>#4948: the after-create step the create path would have run for this call, given the record id.</summary>
+        internal Func<Guid, Task> RestampAfterCreate { get; } = restampAfterCreate;
 
         /// <summary>The participant share the create path would have run for this call (owner and principal as <see cref="CreateAsync"/>
         /// computed them), given the record id to share.</summary>
@@ -1113,11 +1122,19 @@ public sealed class DecisionRecordWriter
     }
 
     /// <summary>Task 084h-5 review F1: a duplicate-path answer of AlreadyRecorded for the record with this call's own derived id means the
-    /// create committed and the SDK's internal retry was refused, so the share the create path would have run never ran. Run it now (never
-    /// throws; a re-grant is harmless). A stored record with any other id is another attempt's or an older row, shared by whoever created
-    /// it: nothing runs. The secure-owner read-back stays skipped on this path.</summary>
-    private static Task ShareIfThisCallsRecordAsync(DerivedRecordIdTakenException taken, Guid storedId) =>
-        storedId == taken.DerivedId ? taken.ShareParticipants(storedId) : Task.CompletedTask;
+    /// create committed and the SDK's internal retry was refused, so what the create path runs after its create runs now, in the same
+    /// order: the after-create step (#4948), then the share (neither throws; a second run is harmless). A stored record with any other id is
+    /// another attempt's or an older row, finished by whoever created it: nothing runs. The secure-owner read-back stays skipped on this path.</summary>
+    private static async Task FinishIfThisCallsRecordAsync(DerivedRecordIdTakenException taken, Guid storedId)
+    {
+        if (storedId != taken.DerivedId)
+        {
+            return;
+        }
+
+        await taken.RestampAfterCreate(storedId).ConfigureAwait(false);
+        await taken.ShareParticipants(storedId).ConfigureAwait(false);
+    }
 
     /// <summary>Task 084h-5: the refusal when the derived id is taken but the entry's own lookup does not find this decision's record (so the
     /// lookup's rules cannot answer it). The entry's lookup-failed reason: nothing was written, and a retry runs the lookup again. Never
@@ -1231,7 +1248,7 @@ public sealed class DecisionRecordWriter
                 // Task 084h-5: a concurrent attempt of this decision created the record first. The same lookup and the same answer as above.
                 if (await FindGateRecordAsync(request.CommunicationId, decisionKey, ct).ConfigureAwait(false) is { } stored)
                 {
-                    await ShareIfThisCallsRecordAsync(taken, stored).ConfigureAwait(false);
+                    await FinishIfThisCallsRecordAsync(taken, stored).ConfigureAwait(false);
                     return AlreadyRecorded(stored);
                 }
 
@@ -1403,7 +1420,7 @@ public sealed class DecisionRecordWriter
                 // Task 084h-5: a concurrent attempt of this closure created the record first. The same lookup and the same answer as above.
                 if (await FindConditionClearedRecordAsync(request.Subject, key, ct).ConfigureAwait(false) is { } stored)
                 {
-                    await ShareIfThisCallsRecordAsync(taken, stored.Id).ConfigureAwait(false);
+                    await FinishIfThisCallsRecordAsync(taken, stored.Id).ConfigureAwait(false);
                     return AlreadyRecorded(stored);
                 }
 
@@ -1959,7 +1976,7 @@ public sealed class DecisionRecordWriter
                     stored, request.ActionCode, () => hash, BillingOtherCodeRefusal, BillingOtherContentRefusal, BillingContentUnreadableRefusal);
                 if (found.Id != Guid.Empty)
                 {
-                    await ShareIfThisCallsRecordAsync(taken, found.Id).ConfigureAwait(false);
+                    await FinishIfThisCallsRecordAsync(taken, found.Id).ConfigureAwait(false);
                     return AlreadyRecorded(found, plan);
                 }
 
@@ -2476,7 +2493,7 @@ public sealed class DecisionRecordWriter
                     stored, request.ActionCode, () => hash, otherCodeRefusal, RecordProcedureOtherContentRefusal, RecordProcedureContentUnreadableRefusal);
                 if (found.Id != Guid.Empty)
                 {
-                    await ShareIfThisCallsRecordAsync(taken, found.Id).ConfigureAwait(false);
+                    await FinishIfThisCallsRecordAsync(taken, found.Id).ConfigureAwait(false);
                     return AlreadyRecorded(found, plan);
                 }
 
@@ -2776,7 +2793,7 @@ public sealed class DecisionRecordWriter
                     ImportBatchOtherContentRefusal, ImportBatchContentUnreadableRefusal);
                 if (found.Id != Guid.Empty)
                 {
-                    await ShareIfThisCallsRecordAsync(taken, found.Id).ConfigureAwait(false);
+                    await FinishIfThisCallsRecordAsync(taken, found.Id).ConfigureAwait(false);
                     return AlreadyRecorded(found, plan);
                 }
 
@@ -2980,7 +2997,7 @@ public sealed class DecisionRecordWriter
                     throw DerivedRecordIdNotAnswered(DecisionRecordRefusalReason.ImportBatchLookupFailed, taken);
                 }
 
-                await ShareIfThisCallsRecordAsync(taken, found.Id).ConfigureAwait(false);
+                await FinishIfThisCallsRecordAsync(taken, found.Id).ConfigureAwait(false);
                 return AlreadyRecorded(found);
             }
 
@@ -3285,6 +3302,9 @@ public sealed class DecisionRecordWriter
             throw refusal;
         }
 
+        // #4948: directly after the commit, before the owner read-back.
+        await RestampAfterCreateAsync(record.RecordId, record.Create.Attributes.Keys.ToArray()).ConfigureAwait(false);
+
         if (record.SecureOwnerTeamId is { } expectedTeam)
         {
             await VerifySecureOwnerAsync(record.RecordId, expectedTeam, ct).ConfigureAwait(false);
@@ -3495,6 +3515,9 @@ public sealed class DecisionRecordWriter
             LogRefusal(record.RecordId, refusal);
             throw refusal;
         }
+
+        // #4948: directly after the commit, before the owner read-back.
+        await RestampAfterCreateAsync(record.RecordId, record.Create.Attributes.Keys.ToArray()).ConfigureAwait(false);
 
         if (record.SecureOwnerTeamId is { } expectedTeam)
         {
@@ -3732,7 +3755,7 @@ public sealed class DecisionRecordWriter
                     IpFamilyWizardOtherContentRefusal, IpFamilyWizardContentUnreadableRefusal);
                 if (found.Id != Guid.Empty)
                 {
-                    await ShareIfThisCallsRecordAsync(taken, found.Id).ConfigureAwait(false);
+                    await FinishIfThisCallsRecordAsync(taken, found.Id).ConfigureAwait(false);
                     return AlreadyRecorded(found, plan);
                 }
 
@@ -4026,7 +4049,7 @@ public sealed class DecisionRecordWriter
                 var (found, _) = AlreadyRecordedOrRefuse(stored, code, () => hash, otherCodeRefusal, otherContentRefusal, unreadableRefusal);
                 if (found.Id != Guid.Empty)
                 {
-                    await ShareIfThisCallsRecordAsync(taken, found.Id).ConfigureAwait(false);
+                    await FinishIfThisCallsRecordAsync(taken, found.Id).ConfigureAwait(false);
                     return AlreadyRecorded(found.Id, plan);
                 }
 
@@ -4282,7 +4305,7 @@ public sealed class DecisionRecordWriter
                     var (found, _) = AlreadyRecordedOrRefuse(stored, code, () => hash, otherCodeRefusal, otherContentRefusal, unreadableRefusal);
                     if (found.Id != Guid.Empty)
                     {
-                        await ShareIfThisCallsRecordAsync(taken, found.Id).ConfigureAwait(false);
+                        await FinishIfThisCallsRecordAsync(taken, found.Id).ConfigureAwait(false);
                         return AlreadyRecorded(found.Id, plan);
                     }
                 }
@@ -5057,6 +5080,7 @@ public sealed class DecisionRecordWriter
             throw new DerivedRecordIdTakenException(
                 ex,
                 plan.RecordId.Value,
+                id => RestampAfterCreateAsync(id, entity.Attributes.Keys.ToArray()),
                 id => ShareParticipantsAsync(id, duplicateSubjectId, duplicateOwnerPrincipal, duplicateIsGate, duplicateSecureTeamId, duplicateOwningTeamId));
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
@@ -5071,6 +5095,9 @@ public sealed class DecisionRecordWriter
                     : "The Decision Record create failed; the record may not have been written.",
                 innerException: ex);
         }
+
+        // #4948: directly after the create, before the owner read-back and the share.
+        await RestampAfterCreateAsync(recordId, entity.Attributes.Keys.ToArray()).ConfigureAwait(false);
 
         if (secureTeamId is { } expectedTeam)
         {
@@ -5088,6 +5115,33 @@ public sealed class DecisionRecordWriter
         {
             SecureOwnerTeamId = secureTeamId,
         };
+    }
+
+    /// <summary>
+    /// #4948: a row created directly runs the same after-create step as the record-creation service's
+    /// (<see cref="CoreAncestorAfterWriteRestamp.AfterWriteAsync"/>). It writes the live stamp columns only (task 144, C2), on the BFF's own
+    /// connection. It takes no caller token, has its own time limit and never throws: the record is committed, so the step's outcome never changes the
+    /// write's result.
+    /// </summary>
+    private async Task RestampAfterCreateAsync(Guid recordId, IReadOnlyCollection<string> writtenColumns)
+    {
+        try
+        {
+            var report = await _restamp.AfterWriteAsync(Table, recordId, writtenColumns)
+                .WaitAsync(CoreAncestorAfterWriteRestamp.AfterCreateTimeLimit, CancellationToken.None).ConfigureAwait(false);
+            if (!report.Complete)
+            {
+                _logger.LogWarning(
+                    "Decision Record {RecordId} was created; its core-ancestor stamp did not finish (failures={Failures}).",
+                    recordId, report.Failures.Count);
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(
+                "Decision Record {RecordId} was created; the step for its core-ancestor stamp failed ({ExceptionType}).",
+                recordId, ex.GetType().Name);
+        }
     }
 
     /// <summary>

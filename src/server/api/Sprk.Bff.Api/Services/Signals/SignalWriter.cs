@@ -374,7 +374,10 @@ public static class SignalWriteRefusal
 /// <c>sprk_recordtype_ref</c> (D-132), as on <c>sprk_todo</c>: the builder writes the subject table's catalog row there, and
 /// a subject table with no catalog row (<c>sprk_communication</c> on spaarkedev1) gets the untyped pair (id, name, url),
 /// which is valid, never an error. The builder writes no core-ancestor stamp for this host: the grouping core below is this
-/// writer's own (D-36), and the Signal's live stamp belongs to the restamper registration (task 144). The dedupe key is
+/// writer's own (D-36). The Signal's live stamp is <see cref="CoreAncestorRestamper"/>'s (task 144, #1872): a row this writer
+/// CREATED runs the shared after-create step (<see cref="CoreAncestorAfterWriteRestamp"/>, #4948), which sets the first stamp of a
+/// Signal filed under an intermediate record and writes the stamp columns only; a core subject IS its root, so nothing is written
+/// for it, and the reconcile path never runs the step. The dedupe key is
 /// composed from the subject logical name this writer holds (<see cref="BuildDedupeKey"/>), never read back from the pair
 /// type. The schema-agreement guard <c>SignalPairTypeSchemaAgreementTests</c> fails the build if the pair type the writer
 /// emits stops matching the type the SpaarkeMaster solution declares.</para>
@@ -541,6 +544,7 @@ public sealed partial class SignalWriter
     private readonly OntologyWriterDataverseClient _writerClient;
     private readonly IGenericEntityService _sysadminClient;
     private readonly CoreAncestorResolver _coreAncestors;
+    private readonly CoreAncestorAfterWriteRestamp _restamp;
     private readonly ICommunicationDataverseService _recordTypes;
     private readonly IRecordOwnershipResolver _ownership;
     private readonly IServiceScopeFactory _scopes;
@@ -553,6 +557,7 @@ public sealed partial class SignalWriter
     /// (the <see cref="SignalSuppressionService"/> pattern): <see cref="ContactUserRepresentation"/> for the D-134 assignee read
     /// (<see cref="PersonalToDoAssignee"/>) and <see cref="SecureChildReconciler"/> for the no-core re-own
     /// (<see cref="ReassignNoCoreOwnerAsync"/>).</param>
+    /// <param name="restamp">#4948: the shared step after a create, on the BFF's own connection, never the writer identity's.</param>
     public SignalWriter(
         OntologyWriterDataverseClient writerClient,
         IGenericEntityService sysadminClient,
@@ -561,8 +566,10 @@ public sealed partial class SignalWriter
         IRecordOwnershipResolver ownership,
         IServiceScopeFactory scopes,
         TimeProvider timeProvider,
-        ILogger<SignalWriter> logger)
+        ILogger<SignalWriter> logger,
+        CoreAncestorAfterWriteRestamp restamp)
     {
+        _restamp = restamp ?? throw new ArgumentNullException(nameof(restamp));
         _writerClient = writerClient ?? throw new ArgumentNullException(nameof(writerClient));
         _sysadminClient = sysadminClient ?? throw new ArgumentNullException(nameof(sysadminClient));
         _coreAncestors = coreAncestors ?? throw new ArgumentNullException(nameof(coreAncestors));
@@ -741,6 +748,9 @@ public sealed partial class SignalWriter
             var resultOwningBu = Guid.Empty;
             if (created)
             {
+                // #4948: directly after the create and before the owner read-back, which can throw while the row stands.
+                await RestampAfterCreateAsync(signalId, entity.Attributes.Keys.ToArray()).ConfigureAwait(false);
+
                 // Verify the owner landed rather than trusting the 204: the row reads back with the resolver's team.
                 Entity verifyRow;
                 try
@@ -806,6 +816,32 @@ public sealed partial class SignalWriter
                 request.PolicyCode, OntologyWriterFailureReason.DataverseAccessDenied, ownerTeamId);
             OntologyWriterTelemetry.RecordFailure(OntologyWriterFailureReason.DataverseAccessDenied);
             throw;
+        }
+    }
+
+    /// <summary>
+    /// #4948: a row created directly runs the same after-create step as the record-creation service's
+    /// (<see cref="CoreAncestorAfterWriteRestamp.AfterWriteAsync"/>: the stamp columns only). It takes no caller token, has its
+    /// own time limit and never throws: the Signal is committed, so the step's outcome never changes the write's result.
+    /// </summary>
+    private async Task RestampAfterCreateAsync(Guid signalId, IReadOnlyCollection<string> writtenColumns)
+    {
+        try
+        {
+            var report = await _restamp.AfterWriteAsync(SignalEntity, signalId, writtenColumns)
+                .WaitAsync(CoreAncestorAfterWriteRestamp.AfterCreateTimeLimit, CancellationToken.None).ConfigureAwait(false);
+            if (!report.Complete)
+            {
+                _logger.LogWarning(
+                    "Signal {SignalId} was created; its core-ancestor stamp did not finish (failures={Failures}).",
+                    signalId, report.Failures.Count);
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(
+                "Signal {SignalId} was created; the step for its core-ancestor stamp failed ({ExceptionType}).",
+                signalId, ex.GetType().Name);
         }
     }
 

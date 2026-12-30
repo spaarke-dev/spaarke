@@ -174,7 +174,7 @@ public sealed partial class IpReinstatementTests
         return new DecisionRecordWriter(
             new OntologyWriterDataverseClient(() => harness.Org.Object, NullLogger<OntologyWriterDataverseClient>.Instance),
             harness.Ownership.Object, coreAncestors, harness.Entities.Object, new RecordTypeCatalogStub(catalog),
-            new FakeTimeProvider(Now), harness.Log, new GateSharingWorld().Sharing);
+            new FakeTimeProvider(Now), harness.Log, new GateSharingWorld().Sharing, new Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping.StampWorld().AfterWriteRestamp);
     }
 
     private static readonly DateTimeOffset Now = new(2026, 12, 9, 10, 0, 0, TimeSpan.Zero);

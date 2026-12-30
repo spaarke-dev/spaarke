@@ -296,7 +296,7 @@ public sealed class RiActionsViaSeamSeamTests
                 new Sprk.Bff.Api.Tests.TestInfrastructure.RecordTypeCatalogStub(Sprk.Bff.Api.Tests.TestInfrastructure.RecordTypeCatalogStub.SpaarkeDev1),
                 TimeProvider.System,
                 NullLogger<DecisionRecordWriter>.Instance,
-                new Sprk.Bff.Api.Tests.Services.Signals.GateSharingWorld().Sharing);
+                new Sprk.Bff.Api.Tests.Services.Signals.GateSharingWorld().Sharing, new Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping.StampWorld().AfterWriteRestamp);
             handler = new GateDecisionRecordJobHandler(
                 writer,
                 entity.Object,
