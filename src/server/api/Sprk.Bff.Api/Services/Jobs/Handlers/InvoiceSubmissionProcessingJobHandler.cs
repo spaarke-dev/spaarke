@@ -26,7 +26,7 @@ namespace Sprk.Bff.Api.Services.Jobs.Handlers;
 /// </summary>
 /// <remarks>
 /// <para><b>Step 0 (NFR-08).</b> (a) the payload <c>{submissionId}</c> (invalid: Poisoned); (b) the processing lock
-/// <c>invoice-submission:{id:N}</c> owned by the job id, held for the whole run and released in <c>finally</c> (a delivery that cannot take it
+/// <c>invoice-submission:{id:N}</c> owned by the job id, held and renewed for the whole run and released in <c>finally</c> (a delivery that cannot take it
 /// returns Failure and is retried; two deliveries of one submission therefore never create two invoices or record the rejection twice - 074
 /// K1 / K-4); (c) the re-read: missing row is Success (044 K4), a terminal status (Accepted, Rejected, Failed) is a no-op Success and comes
 /// FIRST, a Processing submission that already links its invoice is RESUMED through <see cref="IInvoiceSubmissionAfterSteps.ResumeAsync"/>
@@ -76,7 +76,11 @@ public sealed class InvoiceSubmissionProcessingJobHandler : IJobHandler
     /// <summary>Processing-lock key prefix; one run per submission at a time.</summary>
     internal const string LockKeyPrefix = "invoice-submission:";
 
-    /// <summary>Longer than a worst-case run (read, coding, evaluation, one transaction, the after-steps), so a live run is never overtaken; a dead run's lock expires.</summary>
+    /// <summary>
+    /// How long the lock lasts from its take and from each renewal; also the longest run <see cref="StoredFileRetention"/> counts with. A live
+    /// run renews it (<see cref="ProcessingLockHeartbeat"/>), so no delivery overtakes it. A dead run's lock is taken over by a redelivery of
+    /// the same job after <see cref="IdempotencyService.OwnerTakeoverAge"/>, and by another job (a re-run) only when it expires.
+    /// </summary>
     internal static readonly TimeSpan LockDuration = TimeSpan.FromMinutes(20);
 
     /// <summary>How many times the core record may change under a run before the job gives up and retries (072 part L): one re-evaluation.</summary>
@@ -122,6 +126,7 @@ public sealed class InvoiceSubmissionProcessingJobHandler : IJobHandler
     private readonly StoredFileService _files;
     private readonly SubmissionCommitGate _gate;
     private readonly ILogger<InvoiceSubmissionProcessingJobHandler> _logger;
+    private readonly TimeProvider _time;
 
     public InvoiceSubmissionProcessingJobHandler(
         IGenericEntityService entities,
@@ -136,7 +141,8 @@ public sealed class InvoiceSubmissionProcessingJobHandler : IJobHandler
         IOptionsMonitor<EbillingOptions> ebilling,
         StoredFileService files,
         SubmissionCommitGate gate,
-        ILogger<InvoiceSubmissionProcessingJobHandler> logger)
+        ILogger<InvoiceSubmissionProcessingJobHandler> logger,
+        TimeProvider? time = null)
     {
         _entities = entities ?? throw new ArgumentNullException(nameof(entities));
         _spe = spe ?? throw new ArgumentNullException(nameof(spe));
@@ -151,6 +157,7 @@ public sealed class InvoiceSubmissionProcessingJobHandler : IJobHandler
         _files = files ?? throw new ArgumentNullException(nameof(files));
         _gate = gate ?? throw new ArgumentNullException(nameof(gate));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _time = time ?? TimeProvider.System;
     }
 
     public string JobType => JobTypeName;
@@ -167,10 +174,12 @@ public sealed class InvoiceSubmissionProcessingJobHandler : IJobHandler
             return JobOutcome.Poisoned(job.JobId, JobType, "Invalid job payload: missing or invalid submissionId", job.Attempt, stopwatch.Elapsed);
         }
 
-        // 0b. One run per submission, held for the whole run, owned by the job id (a redelivery of the same job may take back a dead run's lock).
+        // 0b. One run per submission: held for the whole run, and renewed while it runs, under the job id. So only a dead run's lock gets old
+        // enough for a redelivery of the same job to take over (#4300).
         var lockKey = LockKeyPrefix + id.ToString("N");
         var ownerId = job.JobId.ToString("N");
         var lockHeld = false;
+        ProcessingLockHeartbeat? heartbeat = null;
         try
         {
             lockHeld = await _idempotency.TryAcquireProcessingLockAsync(lockKey, ownerId, LockDuration, ct).ConfigureAwait(false);
@@ -183,6 +192,7 @@ public sealed class InvoiceSubmissionProcessingJobHandler : IJobHandler
                     : JobOutcome.Failure(job.JobId, JobType, "another delivery is processing this submission", job.Attempt, stopwatch.Elapsed);
             }
 
+            heartbeat = ProcessingLockHeartbeat.StartForJob(_idempotency, lockKey, ownerId, LockDuration, _time, _logger, ct);
             return await RunAsync(job, id, stopwatch, ct).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -220,6 +230,12 @@ public sealed class InvoiceSubmissionProcessingJobHandler : IJobHandler
         }
         finally
         {
+            // Here, not with the try: the failure writes above still run under the lock.
+            if (heartbeat is not null)
+            {
+                await heartbeat.DisposeAsync().ConfigureAwait(false);
+            }
+
             if (lockHeld)
             {
                 try

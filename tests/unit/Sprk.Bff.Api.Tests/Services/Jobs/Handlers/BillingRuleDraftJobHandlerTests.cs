@@ -548,22 +548,41 @@ public sealed class BillingRuleDraftJobHandlerTests
         }
     }
 
+    [Theory(DisplayName = "#4300: a run lock whose store gives no answer is retried, and dead-lettered on the final delivery; nothing is read or drafted")]
+    [InlineData(1, JobStatus.Failed)]
+    [InlineData(3, JobStatus.Poisoned)]
+    public async Task Process_ALockThatCannotBeAskedFor_IsRetried_UntilTheLastAttempt(int attempt, JobStatus expected)
+    {
+        var rig = new Rig();
+        rig.Lock.Setup(l => l.TryAcquireProcessingLockAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<TimeSpan?>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new ProcessingLockUnavailableException("Redis is not connected"));
+
+        var outcome = await rig.Handler().ProcessAsync(Job(attempt: attempt), CancellationToken.None);
+
+        outcome.Status.Should().Be(expected);
+        rig.RuleSets.Verify(r => r.GetDraftSourceAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
+        rig.Calls.Should().BeEmpty();
+    }
+
     [Fact(DisplayName = "116 fix 6 (K-4) must-fire: a run that outlived its lock never releases the lock the redraft route took after it")]
     public async Task Process_ARunThatLostItsLock_LeavesTheRoutesLockInPlace()
     {
         var rig = new Rig();
+        var clock = new Microsoft.Extensions.Time.Testing.FakeTimeProvider();
         var locks = new IdempotencyService(
             new Microsoft.Extensions.Caching.Distributed.MemoryDistributedCache(
                 Microsoft.Extensions.Options.Options.Create(new Microsoft.Extensions.Caching.Memory.MemoryDistributedCacheOptions())),
-            NullLogger<IdempotencyService>.Instance);
+            new InProcessProcessingLockStore(clock),
+            NullLogger<IdempotencyService>.Instance,
+            clock);
         var key = BillingRuleDraftJobHandler.LockKeyFor(VersionId);
         const string route = "redraft:route-owner";
         var routeTook = false;
         rig.RuleSets.Setup(r => r.GetDraftSourceAsync(VersionId, It.IsAny<CancellationToken>()))
             .Returns(async () =>
             {
-                // Mid-run, the run's lock reaches its TTL (the ownerless removal is what an expiry does) and the route takes it.
-                await locks.ReleaseProcessingLockAsync(key, CancellationToken.None);
+                // Mid-run, the run's lock reaches its TTL and the route takes it.
+                clock.Advance(BillingRuleDraftJobHandler.LockDuration);
                 routeTook = await locks.TryAcquireProcessingLockAsync(key, route, TimeSpan.FromMinutes(5), CancellationToken.None);
                 return RuleSetOutcome<DraftSource>.Done(new DraftSource(VersionId, ProcedureId, SetId, FileId, "ocg.pdf", false));
             });
@@ -867,6 +886,7 @@ public sealed class BillingRuleDraftJobHandlerTests
         var locks = new IdempotencyService(
             new Microsoft.Extensions.Caching.Distributed.MemoryDistributedCache(
                 Microsoft.Extensions.Options.Options.Create(new Microsoft.Extensions.Caching.Memory.MemoryDistributedCacheOptions())),
+            new InProcessProcessingLockStore(clock),
             NullLogger<IdempotencyService>.Instance, clock);
         var key = BillingRuleDraftJobHandler.LockKeyFor(VersionId);
         (await locks.TryAcquireProcessingLockAsync(key, "publish:abc", TimeSpan.FromMinutes(5), CancellationToken.None)).Should().BeTrue();

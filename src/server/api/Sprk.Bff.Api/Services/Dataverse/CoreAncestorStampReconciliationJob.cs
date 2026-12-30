@@ -590,7 +590,22 @@ public sealed class CoreAncestorStampReconciliationJob : IScheduledJob
             return;
         }
 
-        if (!await idempotency.TryAcquireProcessingLockAsync(claimKey, RepairClaimDuration, ct).ConfigureAwait(false))
+        var claimOwner = context.RunId.ToString("N");
+        bool claimed;
+        try
+        {
+            claimed = await idempotency.TryAcquireProcessingLockAsync(claimKey, claimOwner, RepairClaimDuration, ct).ConfigureAwait(false);
+        }
+        catch (ProcessingLockUnavailableException)
+        {
+            // #4300: not "held": the claims' store gave no answer, and the next row would wait for the same. The row counts as failed, and the
+            // run stops here and ends as an error; a later run finds the row stale again (after a truncated scan,
+            // once the scan has come round to it).
+            counts.RepairFailures++;
+            throw;
+        }
+
+        if (!claimed)
         {
             counts.ClaimHeld++;
             return;
@@ -599,7 +614,7 @@ public sealed class CoreAncestorStampReconciliationJob : IScheduledJob
         var completed = false;
         try
         {
-            // Check again UNDER the claim: the claim is check-then-set and fails open (#984).
+            // Check again UNDER the claim: another run may have finished this row between the first check and the claim.
             if (await idempotency.IsEventProcessedAsync(markerKey, ct).ConfigureAwait(false))
             {
                 counts.AlreadyApplied++;
@@ -639,7 +654,7 @@ public sealed class CoreAncestorStampReconciliationJob : IScheduledJob
                         .ConfigureAwait(false);
                 }
 
-                await idempotency.ReleaseProcessingLockAsync(claimKey, CancellationToken.None).ConfigureAwait(false);
+                await idempotency.ReleaseProcessingLockAsync(claimKey, claimOwner, CancellationToken.None).ConfigureAwait(false);
             }
             // The marker and the claim are advisory: a write that stuck is never undone because they did not.
             catch (Exception ex)

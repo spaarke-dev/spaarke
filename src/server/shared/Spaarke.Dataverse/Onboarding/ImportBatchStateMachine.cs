@@ -13,7 +13,7 @@ public readonly record struct ImportBatchTransitionCheck(bool Allowed, string? C
 /// </summary>
 /// <remarks>
 /// <para>Allowed moves (task 036 step 2, amended by D-ON-23):
-/// Draft to Staged; Staged to Staged or Validated; Validated to Staged or Validated; Approved to Staged (a re-map voids the
+/// Draft to Staged; Staged to Staged or Validated; Validated to Staged or Validated; Approved to Staged (a new extract voids the
 /// approval); Loading to Loaded; Loaded to Verified; Verified to Baselining; every state from Staged through Baselining to Failed;
 /// Loaded, Verified, Baselining and Released to Rolled back. Four moves are conditional. Validated to Approved, Approved to Loading
 /// and Failed to Loading need the approval to hold (<see cref="ApprovedFieldsMatch"/>: the approval is linked and the approved

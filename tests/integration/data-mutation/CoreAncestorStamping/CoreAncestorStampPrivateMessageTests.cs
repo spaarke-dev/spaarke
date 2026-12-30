@@ -172,6 +172,7 @@ public class CoreAncestorStampPrivateMessageTests
         services.AddSingleton(TestMigrationGuard.Native());
         services.AddSingleton<IIdempotencyService>(new IdempotencyService(
             new MemoryDistributedCache(Options.Create(new MemoryDistributedCacheOptions())),
+            new InProcessProcessingLockStore(),
             NullLogger<IdempotencyService>.Instance));
         services.AddSingleton<IDistributedCache>(new MemoryDistributedCache(Options.Create(new MemoryDistributedCacheOptions())));
 

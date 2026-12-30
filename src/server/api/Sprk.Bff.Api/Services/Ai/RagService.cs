@@ -1221,6 +1221,12 @@ public partial class RagService : IRagService
             // session leaks would otherwise be possible.
             filters.Add($"sessionId eq '{EscapeFilterValue(options.SessionId!)}'");
 
+            // #470: in the query, not after it. TopK is a limit on the whole session otherwise, and the files asked for can fall outside it.
+            if (options.SessionFileIds is { } fileIds)
+            {
+                filters.Add($"({string.Join(" or ", fileIds.DefaultIfEmpty(string.Empty).Select(id => $"documentId eq '{EscapeFilterValue(id)}'"))})");
+            }
+
             // The session-files schema (task 001) carries only `tenantId` + `sessionId`
             // + chunk + tags + timestamps columns. It does NOT carry
             // `knowledgeSourceId` / `parentEntityType` / `parentEntityId` /

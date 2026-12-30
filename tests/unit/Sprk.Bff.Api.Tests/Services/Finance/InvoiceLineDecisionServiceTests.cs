@@ -63,14 +63,22 @@ public sealed partial class InvoiceLineDecisionServiceTests
 
         public bool AlwaysGrant { get; set; }
 
+        /// <summary>True: the locks' store gives no answer (#4300).</summary>
+        public bool Unavailable { get; set; }
+
         public int Acquired;
 
         public Task<bool> IsEventProcessedAsync(string eventId, CancellationToken cancellationToken = default) => Task.FromResult(false);
 
         public Task MarkEventAsProcessedAsync(string eventId, TimeSpan? expiration = null, CancellationToken cancellationToken = default) => Task.CompletedTask;
 
-        public Task<bool> TryAcquireProcessingLockAsync(string eventId, TimeSpan? lockDuration = null, CancellationToken cancellationToken = default)
+        public Task<bool> TryAcquireProcessingLockAsync(string eventId, string ownerId, TimeSpan? lockDuration = null, CancellationToken cancellationToken = default)
         {
+            if (Unavailable)
+            {
+                return Task.FromException<bool>(new ProcessingLockUnavailableException("Redis is not connected"));
+            }
+
             var granted = AlwaysGrant || _held.TryAdd(eventId, eventId);
             if (granted)
             {
@@ -80,7 +88,7 @@ public sealed partial class InvoiceLineDecisionServiceTests
             return Task.FromResult(granted);
         }
 
-        public Task ReleaseProcessingLockAsync(string eventId, CancellationToken cancellationToken = default)
+        public Task ReleaseProcessingLockAsync(string eventId, string ownerId, CancellationToken cancellationToken = default)
         {
             _held.TryRemove(eventId, out _);
             return Task.CompletedTask;
@@ -1031,6 +1039,21 @@ public sealed partial class InvoiceLineDecisionServiceTests
         w.LineWrites.Should().BeEmpty();
         w.H.Created.Should().BeEmpty();
         w.TotalsWrites.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "#4300: a lock whose store gives no answer is 503 unavailable, and nothing is read or written")]
+    public async Task ALockThatCannotBeAskedFor_IsUnavailable()
+    {
+        var w = new World(billedTotal: 100m);
+        var line = w.AddLine(100m, InvoiceLineStatus.Flagged);
+        w.Locks.Unavailable = true;
+
+        var result = await w.Service().DecideAsync(Command(w, LineDecisionAction.Disallow, [new(line.Id)], Reason), CancellationToken.None);
+
+        result.Status.Should().Be(LineDecisionStatus.Unavailable);
+        result.Code.Should().Be("ebilling.decision.unavailable");
+        w.LineWrites.Should().BeEmpty();
+        w.H.Created.Should().BeEmpty();
     }
 
     [Fact(DisplayName = "100: when the lock is held by another decision the request is refused (409) before anything is read")]

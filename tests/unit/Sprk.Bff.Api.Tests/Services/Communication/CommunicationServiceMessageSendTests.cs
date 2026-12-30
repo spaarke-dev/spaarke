@@ -57,10 +57,10 @@ public class CommunicationServiceMessageSendTests
             return Task.CompletedTask;
         }
 
-        public Task<bool> TryAcquireProcessingLockAsync(string eventId, TimeSpan? lockDuration = null, CancellationToken ct = default)
+        public Task<bool> TryAcquireProcessingLockAsync(string eventId, string ownerId, TimeSpan? lockDuration = null, CancellationToken ct = default)
             => Task.FromResult(_locks.Add(eventId));
 
-        public Task ReleaseProcessingLockAsync(string eventId, CancellationToken ct = default)
+        public Task ReleaseProcessingLockAsync(string eventId, string ownerId, CancellationToken ct = default)
         {
             _locks.Remove(eventId);
             return Task.CompletedTask;

@@ -82,7 +82,7 @@ public sealed class RecordProcedureRepairSeamTests : IClassFixture<CustomWebAppF
             { Clock = World.Clock };
 
             var idempotency = new IdempotencyService(
-                new MemoryDistributedCache(Options.Create(new MemoryDistributedCacheOptions())), NullLogger<IdempotencyService>.Instance);
+                new MemoryDistributedCache(Options.Create(new MemoryDistributedCacheOptions())), new InProcessProcessingLockStore(), NullLogger<IdempotencyService>.Instance);
             var ebilling = new Mock<IOptionsMonitor<EbillingOptions>>();
             ebilling.Setup(o => o.CurrentValue).Returns(new EbillingOptions { Enabled = true });
             // The main queue's handlers that write Decision Records, as the processor resolves them.

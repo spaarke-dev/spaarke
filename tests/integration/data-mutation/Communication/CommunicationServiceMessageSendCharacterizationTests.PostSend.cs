@@ -30,8 +30,9 @@ public partial class CommunicationServiceMessageSendCharacterizationTests
     private readonly List<JobContract> _jobs = new();
     private readonly List<ThreadAssignment> _grants = new();
     private readonly List<(NormalizedMessage Message, CommunicationDirection Direction)> _jobEnrichments = new();
-    private readonly IIdempotencyService _cache = new IdempotencyService(
-        new MemoryDistributedCache(Options.Create(new MemoryDistributedCacheOptions())), NullLogger<IdempotencyService>.Instance);
+    private readonly LockRedis _lockRedis = new();
+    private IIdempotencyService? _cacheOverLockRedis;
+    private IIdempotencyService _cache => _cacheOverLockRedis ??= _lockRedis.NewInstance();
 
     private CommunicationService DeferringService(Func<CancellationToken, Task>? submit = null)
     {
@@ -125,6 +126,30 @@ public partial class CommunicationServiceMessageSendCharacterizationTests
         _events.Clear();
         (await RunJobAsync(service, job)).Status.Should().Be(JobStatus.Completed);
         _events.Should().BeEmpty("a redelivered job does nothing again");
+    }
+
+    [Fact]
+    public async Task DeferredMessage_WhoseJobsLockCannotBeAskedFor_IsRetried_AndRunsOnceOnTheFinalDelivery()
+    {
+        // #4300: Redis stays away for all five deliveries.
+        var service = DeferringService();
+        await service.SendAsync(MessageTo(OtherAddress) with { ThreadId = DirectThread, DeferPostSend = true }, Caller(), CancellationToken.None);
+        TheRowIsAsCreated();
+        var job = _jobs.Should().ContainSingle().Which;
+        _events.Clear();
+        _lockRedis.Down = true;
+
+        for (var delivery = 1; delivery < JobContract.MaxDeliveryCount; delivery++)
+        {
+            job.DeliveryCount = delivery;
+            (await RunJobAsync(service, job)).Status.Should().Be(JobStatus.Failed);
+        }
+
+        _events.Should().BeEmpty("no step ran");
+
+        job.DeliveryCount = JobContract.MaxDeliveryCount;
+        (await RunJobAsync(service, job)).Status.Should().Be(JobStatus.Completed);
+        _events.Should().Equal("enrich", "grant", "arrived");
     }
 
     [Fact]
