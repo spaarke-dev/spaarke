@@ -9,7 +9,7 @@
 |---|---|
 | **Active task** | **090 project wrap-up**, reopened by the owner 2026-12-24: "we need to complete all of these items" |
 | **Current step** | #4898 (D34), owner "Fix it here" 2026-12-29: fe4c422ed2 on work/messaging-communication-app-r4-closeout. Every send passes `ResolveOutboundOwnerAsync`, which now ends with `FillRegardingDisplayAsync`; the reads are shared with incoming email in `RegardingDisplayReader` |
-| **Next action** | Review findings, ArchTests, publish size; then the PR (it also carries the guard entry order and these notes), uac-r2 review at the exact head, merge when green, ask the coordinator for a build |
+| **Next action** | PR #4927: uac-r2 AGREE at the exact head and green checks, then merge pinned (`--match-head-commit`), ask the coordinator for a build, tell the owner. Name and number follow the sender's Read on the record (uac-r2 review); the gate keeps its answers in the request |
 
 ## Open
 - #4898: rows sent before the fix keep an empty box. Filling them is a data change and needs its own go from the owner.

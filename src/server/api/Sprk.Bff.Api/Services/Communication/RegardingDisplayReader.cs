@@ -25,7 +25,8 @@ internal sealed class RegardingDisplayReader(
     /// <summary>What was read. A value that is absent, blank or could not be read is <see langword="null"/>.</summary>
     internal readonly record struct Display(EntityReference? RecordType, string? Name, string? Number);
 
-    public async Task<Display> ReadAsync(string table, Guid recordId, CancellationToken ct)
+    /// <param name="nameAndNumber"><see langword="false"/> reads the record type alone and never the record.</param>
+    public async Task<Display> ReadAsync(string table, Guid recordId, bool nameAndNumber, CancellationToken ct)
     {
         // Task 097 round 10: the catalog read has its own guard, so a fault costs the type and number and not the name.
         (EntityReference Type, string? NumberField)? recordType = null;
@@ -39,8 +40,9 @@ internal sealed class RegardingDisplayReader(
                 "sprk_recordtype_ref read failed for {Entity}; the regarding number and record type are left unset.", table);
         }
 
-        var (name, number) = await NameAndNumberAsync(
-            table, recordId, RegardingNameFields.PrimaryNameField(table), recordType?.NumberField, ct);
+        var (name, number) = nameAndNumber
+            ? await NameAndNumberAsync(table, recordId, RegardingNameFields.PrimaryNameField(table), recordType?.NumberField, ct)
+            : (null, null);
         return new Display(
             recordType is { Type: var type } ? new EntityReference(type.LogicalName, type.Id) { Name = type.Name } : null,
             Fit(name), Fit(number));

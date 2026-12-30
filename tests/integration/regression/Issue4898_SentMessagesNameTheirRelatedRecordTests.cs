@@ -4,15 +4,18 @@
 
 using FluentAssertions;
 using Microsoft.Extensions.Caching.Distributed;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Microsoft.Xrm.Sdk;
 using Moq;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Configuration;
+using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Communication;
 using Sprk.Bff.Api.Services.Communication.Channels;
 using Sprk.Bff.Api.Services.Communication.Models;
+using Sprk.Bff.Api.Tests.Api.Communication;
 using Sprk.Bff.Api.Tests.Services.Communication;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
@@ -139,6 +142,67 @@ public sealed class Issue4898_SentMessagesNameTheirRelatedRecordTests
         row.GetAttributeValue<string>("sprk_regardingrecordnumber").Should().Be(new string('1', 100));
     }
 
+    /// <summary>Name and number follow the sender's own rights on the record: held AppendTo alone, or a question that got no answer.</summary>
+    [Theory]
+    [InlineData("association", false)]
+    [InlineData("association", true)]
+    [InlineData("thread", false)]
+    [InlineData("reply", false)]
+    public async Task Send_ByAPersonWithoutReadOnTheRecord_IsSent_WithItsTypeAndUrl_AndNoNameOrNumber(string filedBy, bool unanswered)
+    {
+        var harness = new Harness();
+        harness.Rights.Grant("sprk_matters", Matter, AccessRights.AppendTo);
+        if (unanswered)
+            harness.Rights.DoNotAnswer(Matter);
+        harness.Rows[("sprk_communicationthread", Thread)] = new Entity("sprk_communicationthread", Thread)
+        {
+            ["sprk_regardingmatter"] = new EntityReference("sprk_matter", Matter),
+        };
+        harness.Rows[("sprk_communication", Source)] = new Entity("sprk_communication", Source)
+        {
+            ["sprk_isinternalonly"] = false,
+            ["sprk_regardingmatter"] = new EntityReference("sprk_matter", Matter),
+            ["sprk_regardingrecordid"] = Matter.ToString("D"),
+        };
+
+        var row = await harness.SendAsync(filedBy switch
+        {
+            "association" => To("sprk_matter", Matter),
+            "thread" => Email() with { ThreadId = Thread },
+            _ => Email() with { InheritRegardingFromCommunicationId = Source },
+        });
+
+        harness.Sent.Should().Be(1);
+        row.GetAttributeValue<EntityReference>("sprk_regardingmatter")!.Id.Should().Be(Matter);
+        row.GetAttributeValue<EntityReference>("sprk_regardingrecordtype")!.Id.Should().Be(MatterType);
+        row.GetAttributeValue<string>("sprk_regardingrecordid").Should().Be(Matter.ToString("D"));
+        row.GetAttributeValue<string>("sprk_regardingrecordurl").Should().NotBeNullOrEmpty();
+        row.GetAttributeValue<string>("sprk_regardingrecordname").Should().BeNullOrEmpty();
+        row.GetAttributeValue<string>("sprk_regardingrecordnumber").Should().BeNullOrEmpty();
+        harness.MatterNameReads.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Send_ByAPersonWithoutReadOnTheRecord_KeepsTheNameTheyGave()
+    {
+        var harness = new Harness();
+        harness.Rights.Grant("sprk_matters", Matter, AccessRights.AppendTo);
+
+        var row = await harness.SendAsync(To("sprk_matter", Matter, name: "My label"));
+
+        row.GetAttributeValue<string>("sprk_regardingrecordname").Should().Be("My label");
+        row.GetAttributeValue<string>("sprk_regardingrecordnumber").Should().BeNullOrEmpty();
+    }
+
+    [Fact]
+    public async Task Send_ByTheServerForNoPerson_StoresTheTypeNameNumberAndUrl()
+    {
+        var harness = new Harness { SentByAPerson = false };
+
+        ShouldNameTheMatter(await harness.SendAsync(To("sprk_matter", Matter)));
+        harness.Rights.Calls.Should().BeEmpty();
+    }
+
     private static void ShouldNameTheMatter(Entity row)
     {
         row.GetAttributeValue<EntityReference>("sprk_regardingmatter")!.Id.Should().Be(Matter);
@@ -172,6 +236,20 @@ public sealed class Issue4898_SentMessagesNameTheirRelatedRecordTests
     {
         private readonly List<Entity> _created = [];
 
+        public Harness()
+        {
+            Rights.Grant("sprk_matters", Matter, AccessRights.Read | AccessRights.AppendTo);
+            Rights.Grant("contacts", Person, AccessRights.Read | AccessRights.AppendTo);
+        }
+
+        /// <summary>What the signed-in sender holds; both records readable by default.</summary>
+        public RecordingProbe Rights { get; } = new();
+
+        public bool SentByAPerson { get; init; } = true;
+
+        /// <summary>App-only reads of the matter's name.</summary>
+        public int MatterNameReads { get; private set; }
+
         public Dictionary<(string Table, Guid Id), Entity> Rows { get; } = new()
         {
             [("sprk_matter", Matter)] = new Entity("sprk_matter", Matter)
@@ -200,7 +278,7 @@ public sealed class Issue4898_SentMessagesNameTheirRelatedRecordTests
 
         public async Task<Entity> SendAsync(SendCommunicationRequest request)
         {
-            await Service().SendAsync(request, SignedInUser());
+            await Service().SendAsync(request, SentByAPerson ? SignedInUser() : null);
             return _created.Should().ContainSingle(e => e.LogicalName == "sprk_communication").Subject;
         }
 
@@ -222,10 +300,14 @@ public sealed class Issue4898_SentMessagesNameTheirRelatedRecordTests
                 .Callback<Entity, CancellationToken>((e, _) => _created.Add(e))
                 .ReturnsAsync(Guid.NewGuid);
             entities.Setup(e => e.RetrieveAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
-                .Returns((string table, Guid id, string[] _, CancellationToken _) =>
-                    table == "sprk_matter" && RecordFault is { } fault
+                .Returns((string table, Guid id, string[] columns, CancellationToken _) =>
+                {
+                    if (table == "sprk_matter" && columns.Contains("sprk_mattername"))
+                        MatterNameReads++;
+                    return table == "sprk_matter" && RecordFault is { } fault
                         ? Task.FromException<Entity>(fault)
-                        : Task.FromResult(Rows.GetValueOrDefault((table, id))!));
+                        : Task.FromResult(Rows.GetValueOrDefault((table, id))!);
+                });
 
             var communications = new Mock<ICommunicationDataverseService>(MockBehavior.Loose);
             communications.Setup(c => c.QuerySystemUserByAzureAdOidAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
@@ -254,8 +336,10 @@ public sealed class Issue4898_SentMessagesNameTheirRelatedRecordTests
             _ => new Entity("sprk_recordtype_ref", Guid.NewGuid()) { ["sprk_recorddisplayname"] = table },
         };
 
-        private static Microsoft.AspNetCore.Http.HttpContext SignedInUser() => new Microsoft.AspNetCore.Http.DefaultHttpContext
+        private Microsoft.AspNetCore.Http.HttpContext SignedInUser() => new Microsoft.AspNetCore.Http.DefaultHttpContext
         {
+            RequestServices = new ServiceCollection().AddSingleton<CallerRecordAccessProbe>(Rights).BuildServiceProvider(),
+            Request = { Headers = { Authorization = "Bearer caller-token" } },
             User = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity(
                 [
                     new System.Security.Claims.Claim("oid", Directory.CallerOid.ToString()),

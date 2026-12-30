@@ -1279,7 +1279,7 @@ public sealed class IncomingAssociationResolver
             // number (UAT R5 / task 132). Mirror the outbound denormalization exactly: name = name,
             // number = number.
             // Task 097 rounds 9 and 10 (the number column from the catalog, and what each failed read costs): RegardingDisplayReader.
-            var display = await _regardingDisplay.ReadAsync(primaryEntityLogicalName, primaryRef.Id, ct);
+            var display = await _regardingDisplay.ReadAsync(primaryEntityLogicalName, primaryRef.Id, nameAndNumber: true, ct);
 
             // Name: the record's actual primary name wins; fall back to the reference Name only when the
             // retrieve yielded nothing (never leave the field holding the record NUMBER).
