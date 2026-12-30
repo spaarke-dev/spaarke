@@ -60,7 +60,7 @@ internal sealed class GetPlaybookRunTool : McpToolDefinition
     /// <summary>
     /// Said with a completed run (#4894): the card reads the results through the app-only results tool (NFR-07), so without this the model
     /// says they are missing. It states a fact and gives no instructions: the instruction-style text of #4959 ("your whole reply is…", "Do not
-    /// say…") made Copilot refuse to answer on dev build 113. Guidance for the model belongs in <see cref="Description"/>.
+    /// say…") made Copilot refuse to answer on dev build 113.
     /// "Any results": the status does not know whether the run saved some.
     /// </summary>
     internal const string RunCardNote =
@@ -69,8 +69,7 @@ internal sealed class GetPlaybookRunTool : McpToolDefinition
     internal const string Description =
         "Use for: the status, progress and result summary of a Spaarke JPS playbook (AI analysis recipe) run that the signed-in user "
         + "started with spaarke_run_playbook. Needs the runId that spaarke_run_playbook returned. A run that is still running says so: "
-        + "call this again shortly. A finished run reports completed or failed with node counts. Where the host shows cards, any results a "
-        + "completed run saved are in the card above the reply: say so in one sentence. A failed run also has a failureCategory: "
+        + "call this again shortly. A finished run reports completed or failed with node counts; a failed run also has a failureCategory: "
         + "offer to start it again only for transient, and for configuration say an administrator must fix the playbook. A run that was "
         + "stopped or timed out says so and can be started again. Not for: starting a run (use spaarke_run_playbook); reading an analysis record (use "
         + "spaarke_get_analysis); legal or contract-review playbooks (Markdown or Microsoft contract-review playbooks).";
