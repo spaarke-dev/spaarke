@@ -12,8 +12,8 @@ Newest first. One section per deploy or rollback: date, surface, commit, who ask
 - **Way back:** server 117 `1e85f4a259` alone (snapshot `C:/wtbffe-8620de2d16/deploy/rollback/wwwroot-20261230T223219Z`), nothing to count; ask uac-r2 first unless dev is down; same start between the job marks, queues empty, not within 10 minutes of 00:00Z, 05:00Z or 06:00Z.
 - **ebilling #5022, 23:25Z to 23:28Z:** nothing wrong: 32 locks taken, 32 released; two indexing jobs, one document analysis and one intake run ended well. NOT shown: an invoice job (none ran; the next real submission should end with one "completed" line) and a lock renewal (it comes every 20 s, the longest job took 18 s).
 - **intake #5030 PASS up to Awaiting approval:** RQST-0036 (marked test) submitted 23:25:57Z, exactly one run, all stages to Persist done, Approve reached 23:32:59Z, no redrive, hold or dead letter. Not covered: Return and Record (RQST-0035, after the owner's approval), the same submit pressed twice. This is uac-r2's look c.
-- **Looks open:** mcp-r3 (after the watch), uac-r2's list a to e.
-- **Watch:** running, 23:22Z to 23:54Z.
+- **Watch:** 23:22Z to 23:54Z PASSED: 103 requests, 0 with 5xx (p50 7 ms, p95 3.4 s), no exceptions, no failed job, no failed scheduled job. No lock fault, no renewal warning, every lock taken was released, no file moved. Overlap 23:22:30Z to 23:25:00Z read again with all lines in: no lock taken, nothing handled twice. 0 OpenAI retries, no `check_unavailable`. Known lines only: secure census, issuer notices, 6 WF-AUTHZ vetoes, Dataverse 500 six times. Queues at 23:57:52Z: 0 active, 1 message scheduled for later on sdap-jobs; dead letters unchanged. Little traffic, so this is a quiet watch.
+- **uac-r2's list:** a done (watch), b done through intake's document (one document analysis and two index jobs ended well; not an add-in save), c done (intake). Open: d one message or email sent from dev, e an ordinary Copilot request and the create widget (mcp-r3).
 
 ## 2026-12-30: Invoice date columns to Date Only on dev (#3859): DONE, one way
 
