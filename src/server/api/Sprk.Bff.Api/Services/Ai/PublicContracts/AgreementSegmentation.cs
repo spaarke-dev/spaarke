@@ -34,7 +34,8 @@ internal sealed record AgreementSection(
 /// exactly once in that section's text, and on whole words. Its <c>old</c> must occur exactly once inside <c>find</c>. An edit that fails
 /// any of these is refused with a code from a closed set. It is never repaired, never re-anchored to the closest text, and no code path
 /// searches the whole document for a quote (ADR-049: the write path does not search text; every anchor the AI returns is validated
-/// before apply).
+/// before apply). One thing is adjusted before the check, for an insertion whose quote is found: the full stop at the anchor, so that the
+/// new words and the sentence fit together (the assembler's <c>FitToFullStop</c>).
 /// </para>
 /// <para>
 /// <b>The pre-check runs the engine's own anchor rules on the engine's own texts</b> (<c>ooxml_redline.py</c>: <c>_apply</c>,

@@ -376,6 +376,16 @@ public sealed class AgreementAiEditPlanSeamTests
     [InlineData("3. Use. Tell Acme Inc. and its staff. Then return it.", "Acme Inc.", "or its affiliates", "3. Use. Tell Acme Inc. or its affiliates and its staff. Then return it.")]
     [InlineData("3. Use. Tell Acme Inc. Then return it.", "Acme Inc.", "or its affiliates.", "3. Use. Tell Acme Inc. or its affiliates. Then return it.")]
     [InlineData("3. Use. See Section 9.2 below. Then return it.", "Section 9", "The Recipient tells no one.", "3. Use. See Section 9 The Recipient tells no one..2 below. Then return it.")]
+    [InlineData("3. Use. Tell ACME CORP. (\"Discloser\") first.", "Tell ACME CORP.", ", a Delaware corporation", "3. Use. Tell ACME CORP., a Delaware corporation (\"Discloser\") first.")]
+    [InlineData("3. Use. a. keep it secret. b. return it.", "return it.", "c. destroy all copies.", "3. Use. a. keep it secret. b. return it. c. destroy all copies.")]
+    [InlineData("3. Use. See the talks in Exhibit A. Then return it.", "in Exhibit A.", "except that copies may be kept.", "3. Use. See the talks in Exhibit A, except that copies may be kept. Then return it.")]
+    [InlineData("3. Use. Keep it secret. Then return it.", "Keep it secret", "This clause survives.", "3. Use. Keep it secret. This clause survives. Then return it.")]
+    [InlineData("3. Use. Keep it secret. Then return it.", "Keep it secret", "5.2 The Recipient tells no one.", "3. Use. Keep it secret. 5.2 The Recipient tells no one. Then return it.")]
+    [InlineData("3. Use. Keep it secret. Then return it.", "Keep it secret", "“Purpose” means “the talks.”", "3. Use. Keep it secret. “Purpose” means “the talks.” Then return it.")]
+    [InlineData("3. Use. Keep it secret. Then return it.", "Keep it secret.", "(including any copies).", "3. Use. Keep it secret (including any copies). Then return it.")]
+    [InlineData("3. Use. Keep it secret. Then return it.", "Keep it secret.", "(ii) the Recipient tells no one.", "3. Use. Keep it secret. (ii) the Recipient tells no one. Then return it.")]
+    [InlineData("3. Use. Keep the Information. Then return it.", "the Information.", "provided by the Discloser.", "3. Use. Keep the Information provided by the Discloser. Then return it.")]
+    [InlineData("3. Use. Keep it secret. Then return it.", "Keep it secret.", "provided, however, that the law allows it.", "3. Use. Keep it secret, provided, however, that the law allows it. Then return it.")]
     public async Task BuildEditPlan_FitsAnInsertionToTheFullStopAtItsAnchor(string clause, string after, string insert, string expected)
     {
         var rig = new Rig(_ => Edits(Edit("nda.term", "3. Use.", after: after, insert: insert)));

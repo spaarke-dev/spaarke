@@ -73,7 +73,7 @@ internal static class AgreementEditPlanAssembler
 
     /// <summary>
     /// Builds the plan from the model's <c>edits</c>. <paramref name="segmentation"/> is the closed list of anchors: an edit whose
-    /// <c>para</c> or quotes do not fit it exactly is refused (<see cref="AgreementEditPlan.RefusedEdits"/>), never repaired.
+    /// <c>para</c> or quotes do not fit it exactly is refused (<see cref="AgreementEditPlan.RefusedEdits"/>), never re-anchored to other text.
     /// </summary>
     public static AgreementEditPlan Assemble(
         JsonElement output, AgreementSegmentation segmentation, AgreementEditPlanRequest request, DateTimeOffset reviewedAt) =>
@@ -268,7 +268,8 @@ internal static class AgreementEditPlanAssembler
                 continue;
             }
 
-            // Exact-match anchor pre-check, in plan order against the clause as the kept edits leave it. No repair, no closest match.
+            // Exact-match anchor pre-check, in plan order against the clause as the kept edits leave it. No closest match, and no repair of a
+            // quote that is not found; only the full stop at an insertion's anchor is moved over (FitToFullStop).
             var code = builder.TryAdd(e);
             if (code is not null)
             {
@@ -557,7 +558,7 @@ internal static class AgreementEditPlanAssembler
             {
                 var next = following.TrimStart();
                 var endsSentence = (next.Length == 0 || !char.IsLower(next[0])) && !Abbreviation.IsMatch(quote);
-                if (!endsSentence || !(char.IsLower(insert[0]) || insert[0] is ',' or ';'))
+                if (!endsSentence || !Fragment.IsMatch(insert))
                 {
                     return e;
                 }
@@ -579,7 +580,7 @@ internal static class AgreementEditPlanAssembler
                 return e;
             }
 
-            return insert.EndsWith('.') && WholeSentence.IsMatch(insert)
+            return WholeSentence.IsMatch(insert)
                 ? e with { After = e.After + ".", Insert = insert }
                 : e with { Insert = WithoutFinalStop(e.Insert.TrimEnd()) };
         }
@@ -642,14 +643,24 @@ internal static class AgreementEditPlanAssembler
         }
     }
 
-    /// <summary>A quote whose last full stop belongs to a short form ("Acme Inc.", "U.S."), not only to the sentence.</summary>
-    private static readonly Regex Abbreviation = new(@"\b(?:Inc|Ltd|Corp|Co|No|Nos|Art|Sec|etc|\p{L})\.$", RegexOptions.CultureInvariant);
+    /// <summary>A quote whose last full stop belongs to a short form ("Acme Inc.", "U.S."), not only to the sentence. "Exhibit A." is none.</summary>
+    private static readonly Regex Abbreviation = new(
+        @"\b(?:Inc|INC|Ltd|LTD|Corp|CORP|Co|CO|Pty|PTY|Bros|No|Nos|Art|Sec|etc|(?<!\b(?:Exhibit|Schedule|Annex|Appendix|Attachment|Part|Party)\s)\p{L})\.$",
+        RegexOptions.CultureInvariant);
+
+    /// <summary>A fragment of the sentence before it: a lower-case word (also in brackets) or a comma, but not a list item ("c. ...", "ii) ...").</summary>
+    private static readonly Regex Fragment = new(@"^(?!(?:[a-z]|[ivx]{1,5})[.)]\s)(?:\p{Ll}|[,;]|\(\p{Ll}+\s)", RegexOptions.CultureInvariant);
 
     /// <summary>A fragment that a comma separates from the words it qualifies.</summary>
-    private static readonly Regex CommaBefore = new(@"^(?:except|provided|but|including|which|unless)\b", RegexOptions.CultureInvariant);
+    private static readonly Regex CommaBefore = new(@"^(?:except|provided(?=,|\s+(?:that|however)\b)|but|including|which|unless)\b", RegexOptions.CultureInvariant);
 
-    /// <summary>A capital (after an opening quote or an item number) and at least four words: not a name such as "County.".</summary>
-    private static readonly Regex WholeSentence = new(@"^(?:\([a-z0-9]{1,4}\)\s+)?[""'\u201C\u2018]?\p{Lu}\S*(?:\s+\S+){3,}$", RegexOptions.CultureInvariant);
+    /// <summary>
+    /// Words that end in a full stop and start with a capital (after an opening quote or an item number): at least four, so not a name such
+    /// as "County.", or three when the first one opens a sentence.
+    /// </summary>
+    private static readonly Regex WholeSentence = new(
+        @"^(?:(?:\([a-z0-9]{1,4}\)|\d+\.(?:\d+\.?)*|[a-z][.)])\s+)?[""'\u201C\u2018]?(?:\p{Lu}\S*(?:\s+\S+){2,}|(?:The|This|These|Each|Any|All|No|Neither|Either|Such|Nothing)(?:\s+\S+){1,})\s+\S*\.[""'\u201D\u2019)]?$",
+        RegexOptions.CultureInvariant);
 
     /// <summary>
     /// The insertion with the space that belongs between it and the words around it. The engine writes <c>insert</c> exactly as given,
