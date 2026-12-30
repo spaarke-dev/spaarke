@@ -25,7 +25,6 @@
  *     streaming,
  *     streamingState,
  *     turnCount,
- *     isLoading,
  *   } = useAiSession();
  *
  *   return (
@@ -63,11 +62,9 @@ import type { AiSessionContextValue } from './AiSessionProvider';
  *   - chatSessionId / setChatSessionId: chat session lifecycle
  *   - playbookId / setPlaybookId: active playbook (persisted to sessionStorage)
  *   - entityContext: resolved host entity (null in entityless mode)
- *   - contextMapping: BFF-loaded playbook recommendation for the entity
  *   - streaming: StreamingCallbacks to pass to SprkChat (includes onPaneEvent → PaneEventBus)
  *   - streamingState: current streaming phase for UI indicators
  *   - turnCount: number of completed conversation turns this session
- *   - isLoading: true while context mapping is in flight
  *
  * @throws Error — descriptive message if used outside an AiSessionProvider
  */

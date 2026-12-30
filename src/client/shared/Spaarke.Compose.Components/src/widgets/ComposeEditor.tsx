@@ -2170,6 +2170,14 @@ function resolveDeterministicAnchorSpan(
 // ComposeEditor — the component
 // ---------------------------------------------------------------------------
 
+/** Undo does not go back past this point: without its plugin the state has no history, and with it a new one. */
+function startNewHistory(editor: Editor): void {
+  if (editor.isDestroyed) return;
+  const { plugins } = editor.state;
+  editor.unregisterPlugin('history');
+  editor.registerPlugin(plugins[0], () => [...plugins]);
+}
+
 /** The suggestions in the text `html`, as one string to compare. */
 function suggestionsIn(html: string): string {
   const marks = new DOMParser().parseFromString(html, 'text/html').querySelectorAll('[data-ledger-ref]');
@@ -2810,6 +2818,7 @@ export const ComposeEditor = React.forwardRef<ComposeEditorHandle, ComposeEditor
     // after the load, and set it.
     const loadedHtmlRef = React.useRef<string | null>(null);
     React.useEffect(() => {
+      if (editor) startNewHistory(editor);
       loadedHtmlRef.current = editor ? editor.getHTML() : null;
     }, [editor, docxBytes, initialHtml, onDirtyChange, onImportWarnings]);
 
@@ -3568,10 +3577,7 @@ export const ComposeEditor = React.forwardRef<ComposeEditorHandle, ComposeEditor
             .setContent(html)
             .command(({ tr, commands }) => commands.setTextSelection(Math.min(from, tr.doc.content.size)))
             .run();
-          // Without its plugin the state has no history, and with it a new one.
-          const { plugins } = editor.state;
-          editor.unregisterPlugin('history');
-          editor.registerPlugin(plugins[0], () => [...plugins]);
+          startNewHistory(editor);
           paraIdSnapshotRef.current = captureParaIdSnapshot(editor);
           opLogRef.current?.reset();
           dirtyRef.current = false;

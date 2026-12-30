@@ -45,7 +45,7 @@ BeforeAll {
         $locked = $State -eq 'Locked'
         $world = @{
             Ids = $ids; Pairs = $script:Pairs; BffAppId = $script:BffAppId
-            ExternalUnitExists = $true; SysAdmin = $true
+            ExternalUnitExists = $true; SysAdmin = $true; HeldRole = 'root-admin'; NoRootRole = $false
             Carrying = @($script:Pairs | Where-Object { $_ -like '*.sprk_accesspermission' } | ForEach-Object { ($_ -split '\.')[0] })
             # OQ-1 (a), 2026-12-06: the External Collaborators team is NOT on the reader (it holds no profile).
             ReaderTeams = [System.Collections.Generic.List[string]]@($ids.RootTeam, $ids.SecureTeam)
@@ -173,7 +173,7 @@ Describe 'Set-AccessMarkerFieldSecurity.ps1 (mocked Dataverse)' {
                 return @{ value = @() }
             }
             if ($u -match '/systemusers\([^)]+\)/systemuserroles_association') {
-                return @{ value = @(if ($w.SysAdmin) { [pscustomobject]@{ name = 'System Administrator'; _roletemplateid_value = '627090ff-40a3-4053-8790-584edc5be201' } }) }
+                return @{ value = @(if ($w.SysAdmin) { [pscustomobject]@{ roleid = $w.HeldRole } }) }
             }
             if ($u -match '/systemusers\([^)]+\)/teammembership_association') { return @{ value = @() } }
             if ($u -match '/systemusers\?.*applicationid eq ([0-9a-f-]+)') {
@@ -181,7 +181,15 @@ Describe 'Set-AccessMarkerFieldSecurity.ps1 (mocked Dataverse)' {
                 return @{ value = @() }
             }
             if ($u -match '/systemusers\?.*sprk_isexternal') { return @{ value = @() } }
-            if ($u -match '/roles\?') { return @{ value = @() } }
+            # System Administrator by its template id under another name, its copy in a business unit, and a role that only has the name.
+            if ($u -match '/roles\?') {
+                return @{ value = @(
+                        if (-not $w.NoRootRole) { [pscustomobject]@{ roleid = 'root-admin'; name = 'Systemadministrator'; _parentrootroleid_value = 'root-admin'; _roletemplateid_value = '627090ff-40a3-4053-8790-584edc5be201' } }
+                        [pscustomobject]@{ roleid = 'copy-admin'; name = 'Systemadministrator'; _parentrootroleid_value = 'root-admin'; _roletemplateid_value = $null }
+                        [pscustomobject]@{ roleid = 'named-admin'; name = 'System Administrator'; _parentrootroleid_value = 'named-admin'; _roletemplateid_value = '119f245c-3cc8-4b62-b31c-d1a046ced15d' }
+                    ) }
+            }
+            if ($u -match '/roles\([^)]+\)/') { return @{ value = @() } }
             if ($u -match '/EntityDefinitions\?\$select=LogicalName&\$expand=Attributes') {
                 return @{ value = @(
                         @($w.Carrying | ForEach-Object { [pscustomobject]@{ LogicalName = $_; Attributes = @([pscustomobject]@{ LogicalName = 'sprk_accesspermission' }) } })
@@ -378,12 +386,21 @@ Describe 'Set-AccessMarkerFieldSecurity.ps1 (mocked Dataverse)' {
             $global:AccessMarkerTestWorld.Writes.Count | Should -Be 0
         }
 
-        It 'refuses while a BFF app user does not hold System Administrator' {
-            $global:AccessMarkerTestWorld.SysAdmin = $false
+        It 'refuses while a BFF app user does not hold System Administrator: <Case> (must fire)' -ForEach @(
+            @{ Case = 'no role'; Change = { param($w) $w.SysAdmin = $false } }
+            @{ Case = 'a role with the name and another template id'; Change = { param($w) $w.HeldRole = 'named-admin' } }
+            @{ Case = 'a role whose root role cannot be read'; Change = { param($w) $w.HeldRole = 'copy-admin'; $w.NoRootRole = $true } }
+        ) {
+            & $Change $global:AccessMarkerTestWorld
             $r = Invoke-Script $script:EntryPoint @{ Apply = $true; BffOmitsMarkersFromCallerCreates = $true }
             $r.ExitCode | Should -Be 1
             $r.Output | Should -Match "FAIL\s+\(p10\) BFF app user 'BFF' does not hold System Administrator"
             $global:AccessMarkerTestWorld.Writes.Count | Should -Be 0
+        }
+
+        It 'accepts System Administrator by the template id of its root role: <_> (must not fire)' -ForEach 'root-admin', 'copy-admin' {
+            $global:AccessMarkerTestWorld.HeldRole = $_
+            (Invoke-Script $script:EntryPoint).Output | Should -Match "OK\s+\(p10\) BFF app user 'BFF' holds System Administrator"
         }
     }
 
