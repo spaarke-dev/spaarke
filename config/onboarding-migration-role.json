@@ -1,0 +1,120 @@
+{
+  "changesAreDecidedBy": "uac-r2 decides every change of this file. Nobody adds, removes or widens a line without its agreement.",
+  "role": { "id": "743346f6-f4ef-4fcc-b6b0-b7185a301e82", "name": "Spaarke Onboarding Migration" },
+  "tables": [
+    {
+      "group": "loaded",
+      "names": [
+        "sprk_organization",
+        "contact",
+        "sprk_matter",
+        "sprk_project",
+        "sprk_event",
+        "sprk_communication",
+        "sprk_document"
+      ],
+      "rights": {
+        "Create": "Deep",
+        "Read": "Deep",
+        "Write": "Deep",
+        "Append": "Deep",
+        "AppendTo": "Deep",
+        "Assign": "Deep"
+      }
+    },
+    {
+      "group": "batch",
+      "names": ["sprk_importbatch"],
+      "rights": { "Create": "Deep", "Read": "Deep", "Write": "Deep", "Append": "Deep", "AppendTo": "Deep" }
+    },
+    {
+      "group": "stageRun",
+      "names": ["sprk_processingjob"],
+      "rights": {
+        "Create": "Deep",
+        "Read": "Deep",
+        "Write": "Deep",
+        "Append": "Deep",
+        "AppendTo": "Deep",
+        "Assign": "Deep"
+      }
+    },
+    {
+      "group": "reference",
+      "names": [
+        "sprk_mattertype_ref",
+        "sprk_practicearea_ref",
+        "sprk_eventtype_ref",
+        "sprk_organizationtype_ref",
+        "sprk_contacttype_ref",
+        "sprk_projecttype_ref"
+      ],
+      "rights": { "Read": "Global", "AppendTo": "Global" }
+    },
+    {
+      "group": "mapping",
+      "names": ["sprk_recordtype_ref", "sprk_fieldmappingprofile", "sprk_fieldmappingrule"],
+      "rights": { "Read": "Global" }
+    },
+    { "group": "automation", "names": ["workflow"], "rights": { "Read": "Global" } },
+    { "group": "identity", "names": ["team", "businessunit"], "rights": { "Read": "Global" } }
+  ],
+  "platformDefaults": [
+    "prvReadPluginAssembly",
+    "prvReadPluginType",
+    "prvReadSdkMessage",
+    "prvReadSdkMessageProcessingStep",
+    "prvReadSdkMessageProcessingStepImage",
+    "prvCreateSharePointData",
+    "prvReadSharePointData",
+    "prvWriteSharePointData",
+    "prvReadSharePointDocument"
+  ],
+  "plannedRoles": [
+    { "rootId": "743346f6-f4ef-4fcc-b6b0-b7185a301e82", "name": "Spaarke Onboarding Migration", "route": "direct" },
+    { "rootId": "11f93c04-ddf6-f011-8406-7c1e520aa4df", "name": "Spaarke Basic User", "route": "default team" }
+  ],
+  "teamRefusedRights": ["Create", "Write", "Delete", "Share", "Assign"],
+  "teamRightExceptions": [
+    {
+      "roleRootId": "11f93c04-ddf6-f011-8406-7c1e520aa4df",
+      "table": "contact",
+      "right": "Create",
+      "route": "default team",
+      "maxDepth": "Basic",
+      "reason": "the migration role holds it at a greater depth"
+    },
+    {
+      "roleRootId": "11f93c04-ddf6-f011-8406-7c1e520aa4df",
+      "table": "contact",
+      "right": "Write",
+      "route": "default team",
+      "maxDepth": "Basic",
+      "reason": "the migration role holds it at a greater depth"
+    },
+    {
+      "roleRootId": "11f93c04-ddf6-f011-8406-7c1e520aa4df",
+      "table": "contact",
+      "right": "Assign",
+      "route": "default team",
+      "maxDepth": "Basic",
+      "reason": "the migration role holds it at a greater depth"
+    },
+    {
+      "roleRootId": "11f93c04-ddf6-f011-8406-7c1e520aa4df",
+      "table": "contact",
+      "right": "Delete",
+      "route": "default team",
+      "maxDepth": "Basic",
+      "reason": "owner decision 2026-12-25: the packaged role stays as it is"
+    },
+    {
+      "roleRootId": "11f93c04-ddf6-f011-8406-7c1e520aa4df",
+      "table": "contact",
+      "right": "Share",
+      "route": "default team",
+      "maxDepth": "Basic",
+      "reason": "owner decision 2026-12-25: the packaged role stays as it is"
+    }
+  ]
+}

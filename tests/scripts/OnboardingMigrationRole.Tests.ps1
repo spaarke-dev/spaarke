@@ -42,13 +42,15 @@ foreach ($t in 'sprk_mattertype_ref', 'sprk_practicearea_ref', 'sprk_eventtype_r
 }
 # uac-r2 2026-12-24: the tables the field mappings are read from, Read at Global and nothing else.
 foreach ($t in 'sprk_recordtype_ref', 'sprk_fieldmappingprofile', 'sprk_fieldmappingrule') { $script:Expected += New-Entry $t 'Read' 'Global' }
+# uac-r2 2026-12-29: the job lists the active workflows, business rules and flows.
+$script:Expected += New-Entry 'workflow' 'Read' 'Global'
 $script:Expected += New-Entry 'team' 'Read' 'Global'
 $script:Expected += New-Entry 'businessunit' 'Read' 'Global'
 
 Describe 'New-OnboardingMigrationRolePlan: exactly the ruled privileges' {
-    It 'produces the 70 privileges and depths of the uac-r2 rulings, nothing else' {
+    It 'produces the 71 privileges and depths of the uac-r2 rulings, nothing else' {
         $plan = Get-ValidPlan
-        $plan.Count | Should Be 70
+        $plan.Count | Should Be 71
         Format-Plan $plan | Should Be (Format-Plan $script:Expected)
     }
 
@@ -58,8 +60,12 @@ Describe 'New-OnboardingMigrationRolePlan: exactly the ruled privileges' {
                 $t = $Matches[1]; $d = $Matches[3]
                 foreach ($v in ($Matches[2] -split ',\s*')) { New-Entry $t $v.Trim() $d }
             })
-        $rows.Count | Should Be 70
+        $rows.Count | Should Be 71
         Format-Plan $rows | Should Be (Format-Plan (Get-ValidPlan))
+    }
+
+    It 'gives workflow Read at Global and nothing else' {
+        (@(Get-ValidPlan | Where-Object { $_.Table -eq 'workflow' } | ForEach-Object { "$($_.Verb) $($_.Depth)" }) -join ', ') | Should Be 'Read Global'
     }
 
     It 'gives every privilege a reason' {
@@ -97,12 +103,69 @@ Describe 'New-OnboardingMigrationRolePlan: exactly the ruled privileges' {
 
     It 'drops a table''s six privileges when the R1 list drops it' {
         $plan = New-OnboardingMigrationRolePlan -R1Tables @($r1 | Where-Object { $_ -ne 'sprk_communication' })
-        $plan.Count | Should Be 64
+        $plan.Count | Should Be 65
         @($plan | Where-Object { $_.Table -eq 'sprk_communication' }).Count | Should Be 0
     }
 
     It 'refuses an R1 table that is not task 012''s' {
         { New-OnboardingMigrationRolePlan -R1Tables @('sprk_matter', 'account') } | Should Throw 'onboarding.role.table_out_of_list'
+    }
+}
+
+Describe 'config/onboarding-migration-role.json: the plan file' {
+    $script:PlanPath = Join-Path $repoRoot 'config/onboarding-migration-role.json'
+    # The refusal code of the real file after one change.
+    function Get-PlanFileCode([scriptblock]$Change) {
+        $f = Get-Content -Raw -LiteralPath $script:PlanPath | ConvertFrom-Json
+        $f = & { param($f) $null = . $Change; $f } $f
+        $path = Join-Path $TestDrive 'plan.json'
+        [System.IO.File]::WriteAllText($path, ($f | ConvertTo-Json -Depth 10))
+        try { $null = Read-OnboardingRolePlanFile -Path $path; 'accepted' } catch { [string](Get-OnboardingRefusalCode $_) }
+    }
+
+    It 'says in its first field that a change is uac-r2''s decision' {
+        $first = @((Get-Content -Raw -LiteralPath $script:PlanPath | ConvertFrom-Json).PSObject.Properties)[0]
+        $first.Name | Should Be 'changesAreDecidedBy'
+        $first.Value | Should Match '^uac-r2 decides every change of this file'
+    }
+    It 'pins the platform defaults and the refused team rights' {
+        ($script:K.PlatformDefaults -join ',') | Should Be 'prvReadPluginAssembly,prvReadPluginType,prvReadSdkMessage,prvReadSdkMessageProcessingStep,prvReadSdkMessageProcessingStepImage,prvCreateSharePointData,prvReadSharePointData,prvWriteSharePointData,prvReadSharePointDocument'
+        ($script:K.TeamRefusedRights -join ',') | Should Be 'Create,Write,Delete,Share,Assign'
+        ($script:K.BatchTables -join ',') | Should Be 'sprk_importbatch,sprk_processingjob'
+    }
+    It 'is accepted unchanged, and its hash does not depend on the line ends' {
+        Get-PlanFileCode { } | Should Be 'accepted'
+        $text = [System.IO.File]::ReadAllText($script:PlanPath).Replace("`r`n", "`n")
+        foreach ($end in "`n", "`r`n") {
+            $path = Join-Path $TestDrive 'ends.json'
+            [System.IO.File]::WriteAllText($path, $text.Replace("`n", $end))
+            (Read-OnboardingRolePlanFile -Path $path).Hash | Should Be $script:K.PlanFileHash
+        }
+    }
+    It 'refuses <Case>' -TestCases @(
+        @{ Case = 'a missing field'; Change = { $f.PSObject.Properties.Remove('platformDefaults') } }
+        @{ Case = 'an unknown field'; Change = { $f | Add-Member extra 'x' } }
+        @{ Case = 'a missing field of an exception'; Change = { $f.teamRightExceptions[0].PSObject.Properties.Remove('reason') } }
+        @{ Case = 'an unknown field of a planned role'; Change = { $f.plannedRoles[0] | Add-Member extra 'x' } }
+        @{ Case = 'an unknown depth'; Change = { $f.tables[0].rights.Read = 'All' } }
+        @{ Case = 'an unknown route'; Change = { $f.plannedRoles[1].route = 'other team' } }
+        @{ Case = 'an unknown group'; Change = { $f.tables[0].group = 'more' } }
+        @{ Case = 'a missing group'; Change = { $f.tables = @($f.tables | Select-Object -Skip 1) } }
+        @{ Case = 'a table in two places'; Change = { $f.tables[1].names = @('contact') } }
+        @{ Case = 'a blank reason'; Change = { $f.teamRightExceptions[0].reason = ' ' } }
+        @{ Case = 'an empty list'; Change = { $f.platformDefaults = @() } }
+        @{ Case = 'a plan without the role itself'; Change = { $f.plannedRoles = @($f.plannedRoles[1]) } }
+    ) {
+        param($Case, $Change)
+        Get-PlanFileCode $Change | Should Be 'onboarding.role.plan_file'
+    }
+    It 'refuses a file that is not there or is not JSON' {
+        $path = Join-Path $TestDrive 'broken.json'
+        [System.IO.File]::WriteAllText($path, '{ "role": ')
+        foreach ($p in $path, (Join-Path $TestDrive 'absent.json')) {
+            $code = try { $null = Read-OnboardingRolePlanFile -Path $p; 'accepted' } catch { [string](Get-OnboardingRefusalCode $_) }
+            $code | Should Be 'onboarding.role.plan_file'
+        }
     }
 }
 
@@ -117,7 +180,7 @@ Describe 'prvOverrideCreatedOnCreatedBy: only with -IncludeCreatedOnOverride and
         $o.Count | Should Be 1
         $o[0].Depth | Should Be 'Global'
         $o[0].Reason | Should Match 'keep source dates'
-        $plan.Count | Should Be 71
+        $plan.Count | Should Be 72
     }
 
     It 'is refused without -Reason (blank counts as missing)' {
@@ -273,8 +336,8 @@ function New-FakeDv {
     if ($null -eq $TeamReads) { $TeamReads = @($script:Schemas.Values | ForEach-Object { "prvRead$_" }) }
     if ($null -eq $Units) { $Units = Get-DefaultUnits }
     if ($null -eq $ApproverTeams) { $ApproverTeams = @([pscustomobject]@{ teamid = $script:ApproverTeam; name = 'Onboarding Batch Approvers'; _businessunitid_value = $script:Bu }) }
-    $schemas = @{ sprk_importbatch = 'sprk_ImportBatch'; sprk_recordtype_ref = 'sprk_RecordType_Ref'; sprk_fieldmappingprofile = 'sprk_FieldMappingProfile'; sprk_fieldmappingrule = 'sprk_FieldMappingRule' } + $script:Schemas
-    $mappingReads = @('prvReadsprk_RecordType_Ref:Global', 'prvReadsprk_FieldMappingProfile:Global', 'prvReadsprk_FieldMappingRule:Global')
+    $schemas = @{ sprk_importbatch = 'sprk_ImportBatch'; sprk_recordtype_ref = 'sprk_RecordType_Ref'; sprk_fieldmappingprofile = 'sprk_FieldMappingProfile'; sprk_fieldmappingrule = 'sprk_FieldMappingRule'; workflow = 'Workflow' } + $script:Schemas
+    $mappingReads = @('prvReadsprk_RecordType_Ref:Global', 'prvReadsprk_FieldMappingProfile:Global', 'prvReadsprk_FieldMappingRule:Global', 'prvReadWorkflow:Global')
     $basic = @($TeamReads) + @('prvCreateContact', 'prvWriteContact', 'prvAssignContact')
     $privs = @{ $script:K.RoleId = $mappingReads; $script:Copy = $mappingReads; $script:BasicRoot = $basic; $script:BasicCopy = $basic; 'r-appr' = $ApproverReads }
     foreach ($k in $RolePrivs.Keys) { $privs[$k] = $RolePrivs[$k] }
@@ -740,7 +803,7 @@ Describe 'The identity''s roles, its own and its teams'' (uac-r2 2026-12-25): Te
     }
     It 'reports a planned role that is missing by its route' {
         Get-GapCodes (Invoke-Check @{ TeamRoles = @{ $script:DefaultTeam = @() } }) | Should Be 'planned_role_missing'
-        Get-GapCodes (Invoke-Check @{ UserRoles = @{ $script:UserId = @() } }) | Should Be 'planned_role_missing,mapping_read_depth,mapping_read_depth,mapping_read_depth'
+        Get-GapCodes (Invoke-Check @{ UserRoles = @{ $script:UserId = @() } }) | Should Be 'planned_role_missing,mapping_read_depth,mapping_read_depth,mapping_read_depth,automation_read_depth'
     }
     It 'refuses what cannot be read, never as none: <Case>' -TestCases @(
         @{ Case = 'the user'; A = @{ FailOn = '^systemusers\?' }; What = 'the application user' }
@@ -819,7 +882,7 @@ Describe 'The identity''s roles, its own and its teams'' (uac-r2 2026-12-25): Te
         $held = @('Delete', 'Share' | ForEach-Object { [pscustomobject]@{ Name = "prv${_}sprk_Matter"; Depth = 'Basic'; Role = 'Spaarke Basic User'; RoleRootId = $script:BasicRoot; IsInherited = 1 } })
         InModuleScope OnboardingMigrationRole {
             $script:SavedExceptions = $script:TeamRightExceptions
-            $script:TeamRightExceptions += [pscustomobject]@{ RoleRootId = $script:BasicUserRoleId; Table = 'sprk_matter'; Right = 'Delete'; Route = $script:RouteDefaultTeam; MaxDepth = 'Basic'; Reason = 'test' }
+            $script:TeamRightExceptions += [pscustomobject]@{ RoleRootId = '11f93c04-ddf6-f011-8406-7c1e520aa4df'; Table = 'sprk_matter'; Right = 'Delete'; Route = $script:RouteDefaultTeam; MaxDepth = 'Basic'; Reason = 'test' }
         }
         try {
             (@((Invoke-Check @{ RolePrivs = $privs }).Gaps | ForEach-Object { $_ -replace '.* adds (\w+) on (\w+) .*', '$1 $2' }) -join ',') | Should Be 'Share sprk_matter,Share sprk_matter'
@@ -830,14 +893,24 @@ Describe 'The identity''s roles, its own and its teams'' (uac-r2 2026-12-25): Te
     It 'refuses an effective Read on <Table> below Global (<Depth>)' -TestCases $(foreach ($t in $script:MappingTables) { foreach ($d in 'Deep', 'Local', 'Basic', 'none') { @{ Table = $t; Depth = $d } } }) {
         param($Table, $Depth)
         $suffix = @{ sprk_recordtype_ref = 'sprk_RecordType_Ref'; sprk_fieldmappingprofile = 'sprk_FieldMappingProfile'; sprk_fieldmappingrule = 'sprk_FieldMappingRule' }
-        $p = @($suffix.Keys | Where-Object { $_ -ne $Table } | ForEach-Object { "prvRead$($suffix[$_]):Global" }) + @(if ($Depth -ne 'none') { "prvRead$($suffix[$Table]):$Depth" })
+        $p = @($suffix.Keys | Where-Object { $_ -ne $Table } | ForEach-Object { "prvRead$($suffix[$_]):Global" }) + @(if ($Depth -ne 'none') { "prvRead$($suffix[$Table]):$Depth" }) + 'prvReadWorkflow:Global'
         $r = Invoke-Check @{ RolePrivs = @{ $script:Copy = $p } }
         Get-GapCodes $r | Should Be 'mapping_read_depth'
         $r.Gaps[0] | Should Match "effective Read on $Table is $Depth, not Global"
     }
+    It 'refuses an effective Read on workflow below Global (<Depth>), with its own code' -TestCases @(@{ Depth = 'Deep' }, @{ Depth = 'Basic' }, @{ Depth = 'none' }) {
+        param($Depth)
+        $p = @('prvReadsprk_RecordType_Ref:Global', 'prvReadsprk_FieldMappingProfile:Global', 'prvReadsprk_FieldMappingRule:Global') + @(if ($Depth -ne 'none') { "prvReadWorkflow:$Depth" })
+        $r = Invoke-Check @{ RolePrivs = @{ $script:Copy = $p } }
+        Get-GapCodes $r | Should Be 'automation_read_depth'
+        $r.Gaps[0] | Should Match "effective Read on workflow is $Depth, not Global"
+    }
+    It 'names the plan file and its hash' {
+        ((Invoke-Check).Lines -join "`n") | Should Match "onboarding-migration-role\.json, sha256 $($script:K.PlanFileHash)"
+    }
     It 'takes the depth over ALL the roles: Global through the default team counts' {
         $g = @($script:MappingTables | ForEach-Object { 'prvRead' + @{ sprk_recordtype_ref = 'sprk_RecordType_Ref'; sprk_fieldmappingprofile = 'sprk_FieldMappingProfile'; sprk_fieldmappingrule = 'sprk_FieldMappingRule' }[$_] })
-        Get-GapCodes (Invoke-Check @{ RolePrivs = @{ $script:Copy = @($g | ForEach-Object { "${_}:Deep" }); $script:BasicCopy = @($g | ForEach-Object { "${_}:Global" }) } }) | Should Be ''
+        Get-GapCodes (Invoke-Check @{ RolePrivs = @{ $script:Copy = @($g | ForEach-Object { "${_}:Deep" }) + 'prvReadWorkflow:Global'; $script:BasicCopy = @($g | ForEach-Object { "${_}:Global" }) } }) | Should Be ''
     }
 
     It '-Verify includes the check; -Apply and -DryRun do not change what they write' {

@@ -12,13 +12,14 @@
                 privileges with AddPrivilegesRole; reads every change back, on the root role and on each business-unit copy.
       -Verify   read-only; exit 0 when the role holds exactly the plan (platform defaults aside), exit 1 naming every gap.
 
-    The plan (uac-r2 ruling 2026-12-08; every row and reason in projects/spaarke-data-onboarding-r1/notes/migration-role-privileges.md):
+    The plan (config/onboarding-migration-role.json; uac-r2 decides every change; every row and reason in projects/spaarke-data-onboarding-r1/notes/migration-role-privileges.md):
       the 7 R1 tables              Create, Read, Write, Append, AppendTo, Assign   Deep
       sprk_importbatch             Create, Read, Write, Append, AppendTo          Deep (no Assign: the job's own rows)
       sprk_processingjob           Create, Read, Write, Append, AppendTo, Assign  Deep (Assign: stage runs owned by the approver team)
       6 _ref tables R1 rows bind   Read, AppendTo                                 Global
       3 mapping tables             Read                                           Global (sprk_recordtype_ref, sprk_fieldmappingprofile,
                                                                                   sprk_fieldmappingrule: a narrower depth leaves rows out)
+      workflow                     Read                                           Global (uac-r2 2026-12-29: the job lists the active automations)
       team, businessunit           Read                                           Global
       prvOverrideCreatedOnCreatedBy                                               Global, ONLY with -IncludeCreatedOnOverride -Reason
 
@@ -110,6 +111,7 @@ function Get-RolePrivilegeMap([string]$Id) {
 Write-Host ""
 Write-Host "spaarke-data-onboarding-r1 task 021 - role '$RoleName' ($RoleId)" -ForegroundColor Cyan
 Write-Host "Environment: $EnvironmentUrl   Mode: $Mode"
+Write-Host "Plan file: config/onboarding-migration-role.json   sha256 $($C.PlanFileHash)"
 if ($IncludeCreatedOnOverride) { Write-Host "prvOverrideCreatedOnCreatedBy requested. Reason: $Reason  (record it in notes/migration-role-privileges.md)" -ForegroundColor Yellow }
 Write-Host ""
 
