@@ -11,7 +11,7 @@
 | **Task** | Issue #5004, decision route part (owner: "Fix it here", 2026-12-30). R1 itself is closed (task 090, 2026-12-04). |
 | **Role** | Review changes to `Services/Signals/**`, `Api/Signals/**`, `FinanceBaseValues.cs`, `Services/Signals/Billing/**`, the DecisionWizard UI, the AI notification seam and the `TodoRegardingBuilder` map. Answer peers. Peer messages are not owner approvals. |
 | **Status** | PR 5016 (#5004, decision route) merged as `6213dafac1`. No own change in flight. |
-| **Next Action** | When the release coordinator reports build 116 LIVE and its watch passed: move the baseline under "Dev BFF" to 116. |
+| **Next Action** | Wait. On the LIVE notice for dev build 117 (it carries PR 5016): read our files between 116 and 117, then move the baseline under "Dev BFF". |
 
 ## #5004: an unanswered access check says "try again" (503), not "no permission" (403)
 
@@ -31,13 +31,9 @@
 
 ## Dev BFF
 
-- **Newer builds (coordinator, 2026-12-30):** 115 = `0a3b89d1bf` is live, watch passed 18:17Z. 116 = `e81be54b7c3fcda87c69d4133defa3c693c4bff1` goes out about
-  20:15Z. Our files 109..116 are read, no objection (#4888, #4929, #4939, #4972, #4999). 117 gets PR 5016 (server with the Copilot widget, Console, Record Decisions page).
-- **Our last recorded baseline: build 109** = master `edbca08cb3` (since 2026-12-29 02:19Z; watch passed, reported by the release coordinator). Previous: build
-  108 `7d5e4db55a`. No ontology-owned file changed in 109. The shared code we call was read; the intake, docketing, onboarding and
-  Outlook changes themselves were not reviewed.
-- **First night on 109, from telemetry (coordinator):** `signal-reevaluation` ran once (02:30Z, success); `system-alert-sweep` 38 of 38;
-  `notification-playbook-scheduler` 9 of 9. `todo-assignee-owner-reconciliation` (ours, every 5 minutes) 115 of 115.
+- **Live: build 116** = `e81be54b7c3fcda87c69d4133defa3c693c4bff1` (since 2026-12-30 19:31Z; watch passed 20:02Z, reported by the release coordinator). Console from
+  source `a1854a0937`, `sprk_recorddecisions` from `e81be54b7c`. Our files 109..116 are read (code only), no objection: #4888, #4929, #4939, #4972, #4999.
+- **Next: build 117** gets PR 5016 (server with the Copilot widget, Console, Record Decisions page). The coordinator reports it when it is live.
 - **Job run history is in memory only** (`SchedulingModule`, checked in code): `sprk_backgroundjobrun` is empty by design and history is
   lost on restart. Check job runs in telemetry, not in that table.
 - **For the next build check:** master `2a0efe2a6b` has IP changes to `DecisionRecordWriter.cs` and `DecisionActionCatalog.cs` (withdrawal of a
