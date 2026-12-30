@@ -43,7 +43,7 @@ public sealed partial class RecallSessionFileHandler
     /// <summary><see cref="AllFilesMaxRebuilds"/> files were already rebuilt in this call.</summary>
     internal const string NotReadRebuildLimit = "rebuild_limit";
 
-    /// <summary>No passage searched matches, but the search returned as many as asked for, so the file can have more.</summary>
+    /// <summary>No passage searched matches, but the file has, or can have, passages that were not searched.</summary>
     internal const string NotReadMorePassages = "more_passages_than_searched";
 
     /// <summary>
@@ -67,8 +67,8 @@ public sealed partial class RecallSessionFileHandler
     /// <summary>Characters of passage text per call: the budget full_text has for one file.</summary>
     internal const int AllFilesMaxChars = FullTextMaxChars;
 
-    /// <summary>Passages asked for per file for a quote: the text is looked for in the passages, so a few closest ones are not enough.</summary>
-    internal const int AllFilesQuoteTopK = 20;
+    /// <summary>Passages asked for per file. "No match" needs every passage of the file, not only the closest ones.</summary>
+    internal const int AllFilesTopK = 100;
 
     /// <summary>What the search of one file gave. A null reason with no passages is "no match".</summary>
     private sealed record FileRead(ChatSessionFile File, IReadOnlyList<RagSearchResult> Passages, bool ExactMatch, string? NotReadReason)
@@ -143,12 +143,8 @@ public sealed partial class RecallSessionFileHandler
         RebuildAllowance rebuilds,
         CancellationToken cancellationToken)
     {
-        // A quote is decided by the text itself, so no passage is dropped for a low score: that would look like "no match".
-        var isQuote = string.Equals(args.Purpose, PurposeQuote, StringComparison.Ordinal);
-        var options = SectionSearchOptions(
-            tenantId, sessionId, file.FileId,
-            topK: isQuote ? AllFilesQuoteTopK : TopKFor(args.Purpose),
-            minScore: isQuote ? 0f : SessionSearchMinScore);
+        // No minimum score: a passage can hold the text of the query and still score low, so the score is applied below.
+        var options = SectionSearchOptions(tenantId, sessionId, file.FileId, AllFilesTopK, minScore: 0f);
 
         SessionFileSearch search;
         try
@@ -176,20 +172,26 @@ public sealed partial class RecallSessionFileHandler
             return FileRead.NotRead(file, NotReadNotIndexed);
         }
 
-        var exactMatch = passages.Exists(r => ContainsText(r, args.Query));
-        if (isQuote)
+        // A quote is decided by the text alone. Otherwise a passage matches by its text or by its score.
+        var withText = passages.Where(r => ContainsText(r, args.Query)).ToList();
+        var matches = string.Equals(args.Purpose, PurposeQuote, StringComparison.Ordinal)
+            ? withText
+            : withText
+                .Concat(passages.Where(r => r.Score >= SessionSearchMinScore).Except(withText))
+                .Take(TopKFor(args.Purpose))
+                .ToList();
+        if (matches.Count > 0)
         {
-            passages.RemoveAll(r => !ContainsText(r, args.Query));
+            return new FileRead(file, matches, withText.Count > 0, null);
         }
 
-        if (passages.Count > 0)
-        {
-            return new FileRead(file, passages, exactMatch, null);
-        }
-
-        return search.Returned >= options.TopK
-            ? FileRead.NotRead(file, NotReadMorePassages)
-            : new FileRead(file, [], false, null);
+        var chunksInManifest = ManifestChunkIds(file).Count;
+        var everyPassageSearched = chunksInManifest > 0
+            ? passages.Count >= chunksInManifest
+            : search.Returned < AllFilesTopK;
+        return everyPassageSearched
+            ? new FileRead(file, [], false, null)
+            : FileRead.NotRead(file, NotReadMorePassages);
     }
 
     /// <summary>

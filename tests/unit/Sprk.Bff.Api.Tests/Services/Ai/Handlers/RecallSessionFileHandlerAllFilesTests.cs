@@ -102,6 +102,20 @@ public sealed class RecallSessionFileHandlerAllFilesTests
         payload.Files!.Should().Equal(new RecallFileState("id-0", "file-0.pdf", FileStateFound, null, false));
     }
 
+    [Theory]
+    [InlineData(PurposeAnswerQuestion)]
+    [InlineData(PurposeQuote)]
+    public async Task PassageWithTheTextAndALowScore_IsFound(string purpose)
+    {
+        AddFiles(2);
+        _index.Put("id-1", 0, $"The reference is\r\n  {Code}.");
+        _index.EveryScoreIsLow = true;
+
+        var payload = Payload(await RecallAsync(AllFiles(purpose, $"reference is {Code}")));
+
+        payload.Files!.Select(f => (f.State, f.ExactMatch)).Should().Equal((FileStateNoMatch, false), (FileStateFound, true));
+    }
+
     [Fact]
     public async Task ExtractDates_ListsTheDatesUnderTheirFile()
     {
@@ -154,6 +168,7 @@ public sealed class RecallSessionFileHandlerAllFilesTests
     [InlineData("probe fails", NotReadProbeFailed)]
     [InlineData("no chunk ids and no results", NotReadNotIndexed)]
     [InlineData("as many passages as asked for", NotReadMorePassages)]
+    [InlineData("only a part is in the index", NotReadMorePassages)]
     public async Task FileThatWasNotRead_SaysWhy(string situation, string reason)
     {
         AddFiles(2);
@@ -177,20 +192,22 @@ public sealed class RecallSessionFileHandlerAllFilesTests
                 _rehydration = null;
                 break;
             case "probe fails":
+                _index.Remove("id-1");
                 _index.FailingProbes.Add("id-1");
+                break;
+            case "only a part is in the index":
+                _files[1] = _files[1] with { SearchDocumentIdsCsv = "id-1_s_0,id-1_s_1" };
                 break;
             case "no chunk ids and no results":
                 _index.Remove("id-1");
                 _files[1] = _files[1] with { SearchDocumentIdsCsv = string.Empty };
                 break;
             case "as many passages as asked for":
-                AddPassages(1, AllFilesQuoteTopK + 1);
+                AddPassages(1, AllFilesTopK + 1);
                 break;
         }
 
-        // The index returns nothing for a query that no passage contains; a quote gets the closest passages.
-        var purpose = reason == NotReadMorePassages ? PurposeQuote : PurposeAnswerQuestion;
-        var payload = Payload(await RecallAsync(AllFiles(purpose, Code)));
+        var payload = Payload(await RecallAsync(AllFiles(PurposeAnswerQuestion, Code)));
 
         payload.Files!.Select(f => (f.State, f.Reason, f.ExactMatch)).Should().Equal(
             (FileStateNoMatch, null, false), (FileStateNotRead, reason, false));
@@ -491,7 +508,7 @@ public sealed class RecallSessionFileHandlerAllFilesTests
 
     /// <summary>
     /// The session-files index. It applies the file filter and the passage limit, and answers like the service does: "*" and the
-    /// existence probe give every passage, a scored search the passages with the query, a search without a minimum score the closest.
+    /// existence probe give every passage, and a passage with the query has a high score.
     /// </summary>
     private sealed class FakeIndex
     {
@@ -518,6 +535,8 @@ public sealed class RecallSessionFileHandlerAllFilesTests
 
         /// <summary>A scored search gives the closest passages too, not only those with the query.</summary>
         public bool Closest { get; set; }
+
+        public bool EveryScoreIsLow { get; set; }
 
         /// <summary>Returns the passages of every file, whichever file is asked for.</summary>
         public bool IgnoreFileFilter { get; set; }
@@ -559,19 +578,22 @@ public sealed class RecallSessionFileHandlerAllFilesTests
                 throw new TaskCanceledException("The index took too long.");
             }
 
-            var everyPassage = isProbe || Closest || query == "*" || options.MinScore == 0f;
+            float ScoreOf(string text) =>
+                !EveryScoreIsLow && (Closest || text.Contains(query, StringComparison.OrdinalIgnoreCase)) ? 2f : 0.1f;
+            var everyPassage = isProbe || query == "*";
             return new RagSearchResponse
             {
                 Results = _passages
                     .Where(p => IgnoreFileFilter || p.Key.FileId == fileId)
-                    .Where(p => everyPassage || p.Value.Contains(query, StringComparison.OrdinalIgnoreCase))
+                    .Where(p => everyPassage || ScoreOf(p.Value) >= options.MinScore)
                     .Take(options.TopK)
                     .Select(p => new RagSearchResult
                     {
                         Id = $"{p.Key.FileId}_s_{p.Key.Chunk}",
                         DocumentId = p.Key.FileId,
                         Content = p.Value,
-                        ChunkIndex = p.Key.Chunk
+                        ChunkIndex = p.Key.Chunk,
+                        Score = ScoreOf(p.Value)
                     })
                     .ToList()
             };

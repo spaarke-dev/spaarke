@@ -763,8 +763,12 @@ public sealed partial class RecallSessionFileHandler : IToolHandler
             // CallerPrincipal — sessionId itself is the authorization).
         };
 
+    /// <summary>Whether the passage has the text. Case and line breaks do not count: extracted text breaks lines inside sentences.</summary>
     private static bool ContainsText(RagSearchResult passage, string text) =>
-        passage.Content?.IndexOf(text, StringComparison.OrdinalIgnoreCase) >= 0;
+        passage.Content is { } content && OneSpace(content).Contains(OneSpace(text), StringComparison.OrdinalIgnoreCase);
+
+    private static string OneSpace(string text) =>
+        string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
 
     private static string WithExtractedDates(string content)
     {
