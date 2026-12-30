@@ -213,6 +213,93 @@ Describe 'IpSchemaChecks: the list a "there is no ..." check is made on' {
     }
 }
 
+Describe 'IpSchemaChecks: the list the caller cannot go on without' {
+    BeforeAll {
+        . $script:Shared
+        function Report([string]$Kind, [string]$What) { $script:Reports.Add("$Kind $What") }
+        function Start-Sleep([int]$Seconds) { $script:Waits.Add($Seconds) }
+        # Each read takes the next entry: a number is a failure with that status (0: no answer), a text is the answer's JSON.
+        function Invoke-Dv([string]$Path) {
+            $script:Reads.Add($Path)
+            $next = $script:Script[[Math]::Min($script:Reads.Count, $script:Script.Count) - 1]
+            if ($next -is [int]) {
+                $failure = [System.Exception]::new("API error (GET $Path) HTTP ${next}: account some.person@contoso.example")
+                $failure.Data['Status'] = $next
+                throw $failure
+            }
+            if ($next) { $next | ConvertFrom-Json }
+        }
+        function Set-Answer([object[]]$Answers) {
+            $script:Script = $Answers
+            $script:Reports = [System.Collections.Generic.List[string]]::new()
+            $script:Reads = [System.Collections.Generic.List[string]]::new()
+            $script:Waits = [System.Collections.Generic.List[int]]::new()
+        }
+        function Get-Stop([object[]]$Answers) {
+            Set-Answer $Answers
+            try { Get-IpListOrStop 'things?$select=name' 'the things of sprk_x' | Out-Null } catch { return $_ }
+        }
+    }
+
+    It 'a list that is not returned (<Case>) is an error that names what was read and the status only, and is marked' -ForEach @(
+        @{ Case = 'HTTP 403 twice'; Answer = 403; Says = 'failed: HTTP 403' }
+        @{ Case = 'HTTP 503 twice'; Answer = 503; Says = 'failed: HTTP 503' }
+        @{ Case = 'no answer twice'; Answer = 0; Says = 'failed: no HTTP status' }
+        @{ Case = 'no list'; Answer = '{}'; Says = 'returned no list' }
+        @{ Case = 'nothing at all'; Answer = ''; Says = 'returned no list' }
+    ) {
+        $stop = Get-Stop @($Answer)
+        $stop.Exception.Message | Should -Be "reading the things of sprk_x $Says"
+        $stop.Exception.Data['IpList'] | Should -BeTrue
+        Get-DvFailure $stop 'another step' | Should -Be "reading the things of sprk_x $Says"
+        $script:Reports | Should -BeNullOrEmpty
+    }
+
+    It 'gives the rows of every page' {
+        Set-Answer @('{"value":[{"name":"a"}],"@odata.nextLink":"https://example.invalid/page2"}', '{"value":[{"name":"b"},{"name":"c"}]}')
+        @(Get-IpListOrStop 'things?$select=name' 'the things of sprk_x').name | Should -Be @('a', 'b', 'c')
+        $script:Reads | Should -Be @('things?$select=name', 'https://example.invalid/page2')
+    }
+
+    It 'a later page that <Case> is an error' -ForEach @(
+        @{ Case = 'fails'; Answer = 403; Says = 'failed: HTTP 403' }
+        @{ Case = 'has no list'; Answer = '{}'; Says = 'returned no list' }
+    ) {
+        $stop = Get-Stop @('{"value":[{"name":"a"}],"@odata.nextLink":"https://example.invalid/page2"}', $Answer)
+        $stop.Exception.Message | Should -Be "reading the things of sprk_x $Says"
+    }
+
+    It 'a returned empty list gives no rows and no error' {
+        Set-Answer @('{"value":[]}')
+        @(Get-IpListOrStop 'things?$select=name' 'the things of sprk_x').Count | Should -Be 0
+        $script:Reads.Count | Should -Be 1
+    }
+
+    It 'reads the list of another name with -Property' {
+        Set-Answer @('{"RolePrivileges":[{"name":"a"}]}')
+        @(Get-IpListOrStop 'thing()' 'the things' -Property 'RolePrivileges').name | Should -Be @('a')
+    }
+
+    It 'Invoke-IpCheck: a list that is not returned is a FAIL of the check, and the next one runs' {
+        Set-Answer @('{}')
+        Invoke-IpCheck { Get-IpListOrStop 'things?$select=name' 'the things of sprk_x'; Report 'OK' 'judged' }
+        Invoke-IpCheck { Report 'OK' 'the next check' }
+        $script:Reports | Should -Be @('FAIL reading the things of sprk_x returned no list', 'OK the next check')
+    }
+
+    It 'Invoke-IpCheck: gives what the check gives' {
+        Set-Answer @('{"value":[{"name":"a"}]}')
+        @(Invoke-IpCheck { Get-IpListOrStop 'things?$select=name' 'the things of sprk_x' }).name | Should -Be @('a')
+        $script:Reports | Should -BeNullOrEmpty
+    }
+
+    It 'Invoke-IpCheck: any other error goes on (must not fire)' {
+        Set-Answer @('{"value":[]}')
+        { Invoke-IpCheck { throw 'another error' } } | Should -Throw 'another error'
+        $script:Reports | Should -BeNullOrEmpty
+    }
+}
+
 Describe 'IpSchemaChecks: what is printed of a failure' {
     BeforeAll { . $script:Shared }
 
