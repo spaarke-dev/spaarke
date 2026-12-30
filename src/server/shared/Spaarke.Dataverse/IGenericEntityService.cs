@@ -139,7 +139,8 @@ public interface IGenericEntityService
 
     /// <summary>
     /// Creates <paramref name="targets"/> (rows of ONE table) in ONE <c>CreateMultipleRequest</c> and returns one outcome per row,
-    /// in input order. On a standard table the request is all-or-nothing.
+    /// in input order. On a standard table the request is all-or-nothing. <paramref name="suppressFlows"/> says whether the rows start no
+    /// cloud flow (<see cref="WriteRequestParameters.SuppressFlows"/>); it has no default, so each caller decides.
     /// </summary>
     /// <remarks>
     /// <para><b>Limits.</b> 1 to 1,000 rows, all of one table. An empty payload, a null row, more than 1,000 rows or rows of two
@@ -158,7 +159,7 @@ public interface IGenericEntityService
     /// <see cref="ExecuteTransactionAsync"/>'s does: only <c>DataverseServiceClientImpl</c> sends it, so a substitute that does not
     /// model bulk messages fails loudly instead of writing row by row.</para>
     /// </remarks>
-    Task<BulkMessageResult> CreateMultipleAsync(IReadOnlyList<Entity> targets, CancellationToken ct = default) =>
+    Task<BulkMessageResult> CreateMultipleAsync(IReadOnlyList<Entity> targets, bool suppressFlows, CancellationToken ct = default) =>
         throw new NotSupportedException(
             "CreateMultipleAsync is implemented by DataverseServiceClientImpl only; a substitute must model bulk messages.");
 
@@ -237,6 +238,25 @@ public interface IGenericEntityService
     Task<TableAuditMetadata> GetTableAuditMetadataAsync(string entityLogicalName, CancellationToken ct = default) =>
         throw new NotSupportedException(
             "GetTableAuditMetadataAsync is implemented by DataverseServiceClientImpl only; a substitute must model table metadata.");
+
+    /// <summary>The privileges of <paramref name="entityLogicalName"/> as its metadata names them. A fault, or a table Dataverse does not
+    /// know, is thrown.</summary>
+    /// <remarks>This and the two reads below: spaarke-data-onboarding-r1 task 034, a load proves its own rights before it writes. A name is
+    /// taken from the metadata, never built: the platform compares names by case and refuses a whole question for one unknown name.</remarks>
+    Task<IReadOnlyList<TablePrivilege>> GetTablePrivilegesAsync(string entityLogicalName, CancellationToken ct = default) =>
+        throw new NotSupportedException("GetTablePrivilegesAsync is implemented by DataverseServiceClientImpl only; a substitute must model privileges.");
+
+    /// <summary>The privileges of one role: of this copy, not of its root role.</summary>
+    Task<IReadOnlyList<HeldPrivilege>> GetRolePrivilegesAsync(Guid roleId, CancellationToken ct = default) =>
+        throw new NotSupportedException("GetRolePrivilegesAsync is implemented by DataverseServiceClientImpl only; a substitute must model privileges.");
+
+    /// <summary>
+    /// Which of the privileges <paramref name="names"/> the user holds, by its own roles and by those of its teams. One line for each role
+    /// that gives it, so one privilege may stand there more than once. A name that is not in the answer is not held; the platform does not
+    /// say so itself, so the caller asks in the same question for one it knows to be held.
+    /// </summary>
+    Task<IReadOnlyList<HeldPrivilege>> GetHeldPrivilegesAsync(Guid userId, IReadOnlyCollection<string> names, CancellationToken ct = default) =>
+        throw new NotSupportedException("GetHeldPrivilegesAsync is implemented by DataverseServiceClientImpl only; a substitute must model privileges.");
 
     /// <summary>
     /// The one-to-many relationships of <paramref name="entityLogicalName"/> along which an Assign cascades to the child rows:

@@ -17,8 +17,8 @@ namespace Sprk.Bff.Api.Services.Dataverse;
 /// <para><b>Only after a committed write.</b> A caller runs <see cref="AfterWriteAsync"/> only when its write was made
 /// (<see cref="OwnedChildWrite.RefileOutcome.Written"/>, or a plain update written); it reads the outcome for what follows. Every
 /// part runs with <see cref="CancellationToken.None"/> and never throws for a child that fails (the re-stamp logs and the
-/// reconciliation job repairs it), so a failure here never undoes the write; each route keeps its own answer for a re-file that
-/// is written but not finished (the mirror's 409 <c>refile_unfinished</c>).</para>
+/// reconciliation job repairs it, unless its table is held back there), so a failure here never undoes the
+/// write; each route keeps its own answer for a re-file that is written but not finished (the mirror's 409 <c>refile_unfinished</c>).</para>
 /// <para>Component Justification (CLAUDE.md §11): (1) Existing — the three after-write steps were inline in
 /// <c>ChildRecordEndpoints.UpdateAsync</c>, the Signal trigger inline in <c>RefileCommunicationAsync</c>, and the chat tool holds its
 /// own copy. (2) Extension — the code is moved, not rewritten; no new behaviour. (3) Cost of doing nothing — the delegated re-file
@@ -64,7 +64,7 @@ internal static class RefileCompletionStep
         {
             logger.LogWarning(
                 "[CHILD-RECORD] updated {Entity} {Id}, but the core-ancestor re-stamp did not finish (failures={Failures}); " +
-                "the stamp job completes it within one cycle", entity, id, restamp.Failures.Count);
+                "the reconciliation job repairs it, unless the table is held back there", entity, id, restamp.Failures.Count);
         }
 
         // Task 173 (owner rounds 81/84): after a re-file, or a caller's own update of the column on a record that has a

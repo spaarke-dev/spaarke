@@ -441,6 +441,21 @@ public class ExternalMessageSendTests
     private static IReadOnlyList<ExternalMessageDto> Messages(IResult result) =>
         result.Should().BeOfType<Ok<ExternalCollectionResponse<ExternalMessageDto>>>().Subject.Value!.Value;
 
+    /// <summary>The portal shows a message without its filing reference: the answer to a post too. The stored row keeps the text.</summary>
+    [Fact]
+    public async Task APostedText_IsStoredAsItIs_AndAnsweredWithoutItsFilingReference()
+    {
+        var project = Guid.NewGuid();
+        var payload = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(
+            $"{{\"RecordType\":\"sprk_project\",\"RecordId\":\"{project}\"}}")).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+        var text = $"Thanks.\n\n> ---\n> This message is filed with Spaarke regarding Acme. Ref: {payload}.{new string('s', 43)}";
+
+        var dto = Created(await Post("projects", project, Ciam(project), text));
+
+        dto.SprkBody.Should().Be("Thanks.");
+        TheRow()["sprk_body"].Should().Be(text);
+    }
+
     /// <summary>#4898: a posted message names its record's type, name, number and address, as every other sent message does.</summary>
     [Fact]
     public async Task AContactPost_NamesItsRelatedRecord()

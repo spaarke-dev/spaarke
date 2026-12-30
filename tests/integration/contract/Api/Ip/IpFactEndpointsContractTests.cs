@@ -263,6 +263,59 @@ public class IpFactEndpointsContractTests
         raw.Should().NotContain(IpFactsScenario.WalledTarget.ToString("D"));
     }
 
+    /// <summary>The renewal facts follow the caller's rights on the renewal rows: without Read on the table they are unavailable, and the body is the same with and without rows.</summary>
+    [Fact]
+    public async Task GetFacts_WithoutReadOnTheRenewalTable_NamesTheRenewalFactsUnavailable_WithTheSameBody_WithAndWithoutRows()
+    {
+        async Task<string> BodyAsync(bool rows, bool mayReadTheTable)
+        {
+            var scenario = new IpFactsScenario();
+            if (rows)
+            {
+                IpRenewalHistoryCases.Store(scenario.World, IpRenewalHistoryCases.ById("our intact rows"), IpFactsScenario.Open);
+                scenario.World.Row("sprk_ipright", IpFactsScenario.Open)["sprk_nextrenewaldate"] = InMemoryEntityWorld.Day("2027-07-15");
+            }
+
+            var probe = scenario.Insider().Answer(Set, IpFactsScenario.Open, AccessRights.Read);
+            probe.AppOnlyHeldPrivileges[(IpFactsScenario.CallerSystemUser, IpFactsScenario.ReadRenewals)] = mayReadTheTable;
+            var response = await ClientFor(scenario, probe).GetAsync($"/api/ip/rights/{IpFactsScenario.Open:D}/facts");
+            response.StatusCode.Should().Be(HttpStatusCode.OK);
+            // The one part that tells two requests apart is when each was asked.
+            var node = System.Text.Json.Nodes.JsonNode.Parse(await response.Content.ReadAsStringAsync())!.AsObject();
+            node.Remove("asOf").Should().BeTrue();
+            return node.ToJsonString();
+        }
+
+        var body = await BodyAsync(rows: true, mayReadTheTable: false);
+
+        body.Should().Be(await BodyAsync(rows: false, mayReadTheTable: false));
+        using var document = JsonDocument.Parse(body);
+        document.RootElement.TryGetProperty("renewal", out _).Should().BeFalse("left out, never null");
+        document.RootElement.GetProperty("unavailableFacts").EnumerateArray().Select(f => f.GetString()).Should().Equal("renewal", "dates.nextRenewal");
+        document.RootElement.GetProperty("dates").GetProperty("nextRenewal").ValueKind.Should().Be(JsonValueKind.Null);
+        using var allowed = JsonDocument.Parse(await BodyAsync(rows: true, mayReadTheTable: true));
+        allowed.RootElement.GetProperty("renewal").GetProperty("lastPaidPeriod").GetInt32().Should().Be(3, "the control");
+        allowed.RootElement.GetProperty("dates").GetProperty("nextRenewal").GetString().Should().Be("2027-07-15");
+        allowed.RootElement.TryGetProperty("unavailableFacts", out _).Should().BeFalse();
+    }
+
+    /// <summary>A question about the renewal rows that has no answer is the one 404, as for every other question of the read.</summary>
+    [Fact]
+    public async Task GetFacts_WhenAQuestionAboutTheRenewalRowsHasNoAnswer_AnswersTheUniform404()
+    {
+        var deniedScenario = new IpFactsScenario();
+        var denied = await GetAsync(deniedScenario, deniedScenario.Outsider(), IpFactsScenario.Walled);
+        var scenario = new IpFactsScenario();
+        var rows = IpRenewalHistoryCases.Store(scenario.World, IpRenewalHistoryCases.ById("our intact rows"), IpFactsScenario.Open);
+
+        var table = await GetAsync(scenario, scenario.Insider().Answer(Set, IpFactsScenario.Open, AccessRights.Read)
+            .PrivilegeUnansweredAppOnly(IpFactsScenario.CallerSystemUser, IpFactsScenario.ReadRenewals), IpFactsScenario.Open);
+        var row = await GetAsync(scenario, scenario.Insider().Answer(Set, IpFactsScenario.Open, AccessRights.Read)
+            .AnswerAppOnly(IpFactsScenario.CallerSystemUser, "sprk_iprenewals", rows[0].Id, null), IpFactsScenario.Open);
+
+        new[] { table, row }.Should().OnlyContain(r => r.Status == HttpStatusCode.NotFound && r.Body == denied.Body);
+    }
+
     /// <summary>A reinstatement that cannot be checked now answers as a renewal row's creator that cannot be read: the same status and the same body.</summary>
     [Fact]
     public async Task GetFacts_WhenTheReinstatementCannotBeReadNow_AnswersAsAFailedNeighbouringRead()

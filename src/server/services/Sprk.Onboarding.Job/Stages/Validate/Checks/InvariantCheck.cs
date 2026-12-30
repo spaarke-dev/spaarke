@@ -407,14 +407,7 @@ internal sealed class InvariantCheck(
         }
 
         var parents = run.Keys.Of(table.Name, row.Values).ToDictionary(parent => parent.Lookup.Column, parent => TargetOf(run, parent), StringComparer.Ordinal);
-        var values = row.Values;
-        List<string> without = [.. parents.Where(parent => parent.Value == default && table.Lookups[parent.Key].Optional).Select(parent => parent.Key)];
-        if (without.Count > 0) // the row is loaded without them
-        {
-            values = values.Where(member => !without.Contains(member.Key)).ToDictionary(StringComparer.Ordinal);
-        }
-
-        var bound = read.Bound = RowBinder.Bind(values, table.Columns, table.Lookups, parents);
+        var bound = read.Bound = RowBinder.Bind(row.Values, table.Columns, table.Lookups, parents);
         if (bound.Refusals.Count > 0)
         {
             read.State = RowState.NotBound;

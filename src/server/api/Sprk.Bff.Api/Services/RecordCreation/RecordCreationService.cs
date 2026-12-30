@@ -3091,7 +3091,7 @@ internal sealed partial class RecordCreationService
             {
                 _logger.LogWarning(
                     "[RECORD-CREATE] created {Table} {Id}, but its core-ancestor stamp did not finish (failures={Failures}); the " +
-                    "stamp job completes it within one cycle", table, id, restamp.Failures.Count);
+                    "reconciliation job repairs it, unless the table is held back there", table, id, restamp.Failures.Count);
             }
         }).ConfigureAwait(false);
 

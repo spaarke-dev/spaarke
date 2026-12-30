@@ -72,6 +72,15 @@ internal class WriteRefusingEntityService : IGenericEntityService
     public Task<TableAuditMetadata> GetTableAuditMetadataAsync(string entityLogicalName, CancellationToken ct = default) =>
         _inner.GetTableAuditMetadataAsync(entityLogicalName, ct);
 
+    public Task<IReadOnlyList<TablePrivilege>> GetTablePrivilegesAsync(string entityLogicalName, CancellationToken ct = default) =>
+        _inner.GetTablePrivilegesAsync(entityLogicalName, ct);
+
+    public Task<IReadOnlyList<HeldPrivilege>> GetRolePrivilegesAsync(Guid roleId, CancellationToken ct = default) =>
+        _inner.GetRolePrivilegesAsync(roleId, ct);
+
+    public Task<IReadOnlyList<HeldPrivilege>> GetHeldPrivilegesAsync(Guid userId, IReadOnlyCollection<string> names, CancellationToken ct = default) =>
+        _inner.GetHeldPrivilegesAsync(userId, names, ct);
+
     public Task<IReadOnlyList<AssignCascadeRelationship>> GetAssignCascadesAsync(string entityLogicalName, CancellationToken ct = default) =>
         _inner.GetAssignCascadesAsync(entityLogicalName, ct);
 
@@ -104,7 +113,7 @@ internal class WriteRefusingEntityService : IGenericEntityService
     Task IGenericEntityService.ExecuteTransactionAsync(IReadOnlyList<OrganizationRequest> requests, CancellationToken ct) =>
         throw Refused(nameof(IGenericEntityService.ExecuteTransactionAsync));
 
-    Task<BulkMessageResult> IGenericEntityService.CreateMultipleAsync(IReadOnlyList<Entity> targets, CancellationToken ct) =>
+    Task<BulkMessageResult> IGenericEntityService.CreateMultipleAsync(IReadOnlyList<Entity> targets, bool suppressFlows, CancellationToken ct) =>
         throw Refused(nameof(IGenericEntityService.CreateMultipleAsync));
 
     Task<BulkMessageResult> IGenericEntityService.UpsertMultipleAsync(IReadOnlyList<Entity> targets, CancellationToken ct) =>

@@ -138,37 +138,6 @@ public class InvariantCheckTests
             return file with { Json = json.ToJsonString() };
         }), RecordInvariants.Entries);
 
-    /// <summary>The job's descriptors with one lookup of the matters that a row can load without.</summary>
-    private static TableDescriptorRegistry WithOptional(string column) => new(
-        TableDescriptorFile.Embedded().Select(file =>
-        {
-            if (file.Name != $"{Matters}.json")
-            {
-                return file;
-            }
-
-            var json = JsonNode.Parse(file.Json)!;
-            var lookup = json["parentLookups"]!.AsArray().Single(one => (string)one!["column"]! == column)!;
-            (lookup["deferred"], lookup["optional"]) = (true, true);
-            return file with { Json = json.ToJsonString() };
-        }), RecordInvariants.Entries);
-
-    [Fact]
-    public async Task AnOptionalLookupWithoutAParent_IsJudgedAsLeftOut_AndAnyOtherRejectsTheRow() // D-ON-30
-    {
-        using var world = new World(tables: WithOptional("sprk_assignedattorney1"));
-        world.Scene.With(Matters,
-            Matter("1", ("sprk_assignedattorney1", "gone")),
-            Matter("2", ("sprk_assignedattorney1", "gone"), ("sprk_assignedtoexternal", "gone")));
-
-        await world.CheckAsync();
-
-        world.Lines.Should().ContainSingle().Which.Should().StartWith($"{Matters} 0 2 2 invariants rejected ONBOARDING_PARENT_MISSING sprk_assignedtoexternal:");
-        (world.Count(Matters, "judged"), world.Codes.Length).Should().Be((1, 0));
-        world.Scene.Rejected.Should().Equal($"{Matters}:2");
-        world.Scene.Without.Should().Equal($"{Matters}:1:sprk_assignedattorney1:gone");
-    }
-
     [Fact]
     public async Task ACleanRow_OfEachTableWithRules_Passes()
     {

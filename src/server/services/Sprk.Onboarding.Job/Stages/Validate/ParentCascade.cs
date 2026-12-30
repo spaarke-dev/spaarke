@@ -97,7 +97,12 @@ public sealed class ParentCascade(
                     .GroupBy(decision => decision.Column!, StringComparer.Ordinal).OrderBy(column => column.Key, StringComparer.Ordinal).ToList()))
                 .Where(table => table.Columns.Count > 0)
                 .Select(table => KeyValuePair.Create(
-                    table.Key, (JsonNode?)new JsonObject(table.Columns.Select(column => KeyValuePair.Create(column.Key, (JsonNode?)column.LongCount())))))),
+                    table.Key,
+                    (JsonNode?)new JsonObject(table.Columns.Select(column => KeyValuePair.Create(column.Key, (JsonNode?)new JsonObject
+                    {
+                        ["rows"] = column.LongCount(),
+                        ["withoutIt"] = descriptors.Find(table.Key)!.ParentLookups.Single(lookup => lookup.Column == column.Key).WithoutIt,
+                    })))))),
         };
         logger.LogInformation("Children of rejected parents rejected. BatchId={BatchId} RunId={RunId} Tables={Tables} Blocks={Blocks}",
             context.BatchId, runId, tables.Count, findings.Blocking.Contains(RequiredChecks.Referential));
