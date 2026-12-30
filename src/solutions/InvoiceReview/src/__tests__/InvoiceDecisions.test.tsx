@@ -1078,6 +1078,47 @@ describe('the blocked-submission view', () => {
     press(dialog, 'Override');
     await waitFor(() => expect(decision.overrideBlocked).toHaveBeenCalledTimes(2));
   });
+
+  // #5004: the server's words when an attempt that wrote nothing may follow one that saved a part.
+  const EARLIER_ATTEMPT =
+    'Your permission to do this could not be checked right now. This attempt changed nothing, and anything an earlier attempt saved is kept. Try again.';
+
+  it('#5004: an Override locked as saved in part keeps its lock when the repeat is answered check_unavailable, and shows the server text', async () => {
+    const decision = mockDecisionApi(held());
+    decision.overrideBlocked
+      .mockResolvedValueOnce(failed(problem(503, 'ebilling.blocked.unavailable', { detail: 'The decision could not be completed right now.' })))
+      .mockResolvedValueOnce(failed(problem(503, 'ebilling.blocked.check_unavailable', { detail: EARLIER_ATTEMPT })));
+    renderDecisions(heldReview(), decision);
+    fireEvent.click(await screen.findByTestId('override-block'));
+    const dialog = await screen.findByRole('dialog', { name: 'Override the block', hidden: true });
+    fireEvent.change(within(dialog).getByLabelText('Reason'), { target: { value: 'Known resubmission' } });
+    press(dialog, 'Override');
+    await waitFor(() => expect(within(dialog).getByLabelText('Reason')).toHaveAttribute('readonly'));
+
+    press(dialog, 'Override');
+    await waitFor(() => expect(within(dialog).getByTestId('blocked-error')).toHaveTextContent(EARLIER_ATTEMPT));
+    expect(within(dialog).getByLabelText('Reason')).toHaveAttribute('readonly');
+    expect(within(dialog).getByTestId('blocked-note-locked')).toBeInTheDocument();
+    press(dialog, 'Override');
+    await waitFor(() => expect(decision.overrideBlocked).toHaveBeenCalledTimes(3));
+    expect(decision.overrideBlocked.mock.calls[2]).toEqual(decision.overrideBlocked.mock.calls[0]);
+  });
+
+  it('#5004: an unlocked form answered check_unavailable with the earlier-attempt text shows it and stays open for editing', async () => {
+    const decision = mockDecisionApi(held());
+    decision.overrideBlocked.mockResolvedValueOnce(failed(problem(503, 'ebilling.blocked.check_unavailable', { detail: EARLIER_ATTEMPT })));
+    renderDecisions(heldReview(), decision);
+    fireEvent.click(await screen.findByTestId('override-block'));
+    const dialog = await screen.findByRole('dialog', { name: 'Override the block', hidden: true });
+    fireEvent.change(within(dialog).getByLabelText('Reason'), { target: { value: 'Known resubmission' } });
+    press(dialog, 'Override');
+
+    const error = await within(dialog).findByTestId('blocked-error');
+    expect(error).toHaveTextContent(EARLIER_ATTEMPT);
+    expect(error).not.toHaveTextContent('saved in part');
+    expect(within(dialog).getByLabelText('Reason')).not.toHaveAttribute('readonly');
+    expect(within(dialog).queryByTestId('blocked-note-locked')).not.toBeInTheDocument();
+  });
 });
 
 // ─────────────────────────────────────────────────────────────────────────────

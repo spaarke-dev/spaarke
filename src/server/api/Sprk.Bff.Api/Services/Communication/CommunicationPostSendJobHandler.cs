@@ -150,7 +150,8 @@ public class CommunicationPostSendJobHandler : IJobHandler
     /// <summary>The <see cref="JobOutcome"/> error text of a job refused the communication's processing lock.</summary>
     internal const string LockRefusedError = "ProcessingLockRefused";
 
-    /// <summary>How long a job holds the communication's processing lock.</summary>
+    /// <summary>How long the communication's processing lock lasts from its take and from each renewal: a run renews it while it works
+    /// (<see cref="ProcessingLockHeartbeat"/>, #5037), so a second delivery of the same job does not run beside it.</summary>
     internal static readonly TimeSpan LockDuration = TimeSpan.FromMinutes(10);
 
     /// <summary>How long the completion and step markers are kept (beyond the broker's redelivery window).</summary>
@@ -174,6 +175,7 @@ public class CommunicationPostSendJobHandler : IJobHandler
     private readonly IncomingAssociationResolver _associations;
     private readonly CommunicationArrivedProducer? _arrived;
     private readonly Sprk.Bff.Api.Telemetry.CommunicationTelemetry? _telemetry;
+    private readonly TimeProvider _time;
 
     /// <summary>The <c>route</c> tag of the job's stage timings (bff-performance-r1 task 004, FR-08).</summary>
     internal const string StageRoute = "communication-post-send";
@@ -189,7 +191,8 @@ public class CommunicationPostSendJobHandler : IJobHandler
         IncomingAssociationResolver associations,
         ILogger<CommunicationPostSendJobHandler> logger,
         CommunicationArrivedProducer? arrived = null,
-        Sprk.Bff.Api.Telemetry.CommunicationTelemetry? telemetry = null)
+        Sprk.Bff.Api.Telemetry.CommunicationTelemetry? telemetry = null,
+        TimeProvider? time = null)
     {
         _communication = communication ?? throw new ArgumentNullException(nameof(communication));
         _entities = entities ?? throw new ArgumentNullException(nameof(entities));
@@ -201,6 +204,7 @@ public class CommunicationPostSendJobHandler : IJobHandler
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _arrived = arrived;
         _telemetry = telemetry;
+        _time = time ?? TimeProvider.System;
     }
 
     public string JobType => JobTypeName;
@@ -296,6 +300,8 @@ public class CommunicationPostSendJobHandler : IJobHandler
             return JobOutcome.Failure(job.JobId, JobType, LockRefusedError, job.Attempt, stopwatch.Elapsed);
         }
 
+        // #5037: not with ct. A step that may have written goes on after the host is told to stop (#4652), and needs the lock until it ends.
+        var heartbeat = ProcessingLockHeartbeat.StartForJob(_idempotency, key, owner, LockDuration, _time, _logger, CancellationToken.None);
         var state = new RunState();
         try
         {
@@ -323,6 +329,9 @@ public class CommunicationPostSendJobHandler : IJobHandler
         }
         finally
         {
+            // Before the release, and after the catch above, whose archive bell still needs the lock.
+            await heartbeat.DisposeAsync().ConfigureAwait(false);
+
             // Not with ct: the release must also be tried on a graceful stop (task 068, #1086).
             await _idempotency.ReleaseProcessingLockAsync(key, owner, CancellationToken.None).ConfigureAwait(false);
         }

@@ -606,18 +606,19 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                 {
                     // Every name asked for is already saved under the .eml: nothing to add, no job, nothing written. The answer
                     // names the saved email, so the pane completes on it.
-                    return SavedEmailAnswer(savedEmailId, notStored: null, notSaveable: null);
+                    return SavedEmailAnswer(savedEmailId, EmailAttachmentAddPlanner.NotStoredWith(null, request.Email), notSaveable: null);
                 }
 
                 if (plan.AttachmentNames.Count == 0)
                 {
                     // Only names the stored .eml does not hold, or names no save creates: nothing can be added (never from the
                     // request's bytes).
-                    return SavedEmailAnswer(savedEmailId, plan.NotStored, plan.NotSaveable);
+                    return SavedEmailAnswer(
+                        savedEmailId, EmailAttachmentAddPlanner.NotStoredWith(plan, request.Email), plan.NotSaveable);
                 }
 
                 attachmentAdd = plan;
-                attachmentsNotStored = plan.NotStored.Count > 0 ? plan.NotStored : null;
+                attachmentsNotStored = EmailAttachmentAddPlanner.NotStoredWith(plan, request.Email);
                 attachmentsNotSaveable = plan.NotSaveable.Count > 0 ? plan.NotSaveable : null;
                 namedEmailAdd = true;
                 _logger.LogInformation(
@@ -626,6 +627,8 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
             }
             else if (existingJob is not null)
             {
+                attachmentsNotStored = EmailAttachmentAddPlanner.NotStoredWith(null, request.Email);
+
                 // The request COULD add (an Email save naming attachments, found against a Completed job that made its own
                 // .eml): the duplicate answer leans on the earlier save, but an add WRITES now, so the caller's CURRENT rights
                 // decide, fail closed, BEFORE the app reads anything about that .eml (no download, no child listing, no filing
@@ -680,7 +683,7 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
 
                     // Names the selection asked for that the stored .eml does not hold are reported on either answer (an add or
                     // the duplicate one); a plan with no name to add is only that report.
-                    attachmentsNotStored = plan is { NotStored.Count: > 0 } ? plan.NotStored : null;
+                    attachmentsNotStored = EmailAttachmentAddPlanner.NotStoredWith(plan, request.Email);
                     attachmentsNotSaveable = plan is { NotSaveable.Count: > 0 } ? plan.NotSaveable : null;
                     attachmentAdd = plan is { AttachmentNames.Count: > 0 } ? plan : null;
                 }

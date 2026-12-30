@@ -347,7 +347,7 @@ public partial class RagService : IRagService
             // ADR-015 amendment Tier 2; intentionally excluded from this event surface to keep
             // it Tier 1 only). The IContextEventEmitter.KnowledgeRetrieved signature is
             // structurally constrained — no string/object parameters accept user content.
-            if (_contextEventEmitter is not null)
+            if (_contextEventEmitter is not null && options.ReportEachResult)
             {
                 foreach (var r in results)
                 {

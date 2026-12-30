@@ -443,6 +443,8 @@ public sealed class McpHostContractTests :
                 "spaarke_create_task", // r2 task 036
                 "spaarke_complete_task", // r2 task 036
                 "spaarke_get_request_status", // intake-pipeline-r1 task 044
+                "spaarke_submit_request", // intake-pipeline-r1 task 044
+                "spaarke_commit_request_submit", // intake-pipeline-r1 task 044 (app-only)
                 "spaarke_search_documents", // r2 task 022
                 "spaarke_find_records", // r2 task 022
                 "spaarke_get_briefing", // r2 task 034

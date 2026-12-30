@@ -103,6 +103,9 @@ public static class AssignFirmCodes
     /// <summary>503: a read, the lock or the apply failed with nothing changed, or the apply's outcome is unknown (repeat: the stored decision decides).</summary>
     public const string Unavailable = "ebilling.assign_firm.unavailable";
 
+    /// <summary>503 (#5004): the caller's rights could not be asked; this attempt wrote nothing. Not a missing right: the same request can be sent again.</summary>
+    public const string CheckUnavailable = "ebilling.assign_firm.check_unavailable";
+
     /// <summary>503 (095d-1c): the firm was set but its Decision Record was not written (or got no answer); repeat the request to finish it.
     /// The body names the failed step only: no id and no exception text.</summary>
     public const string Incomplete = "ebilling.assign_firm.incomplete";
@@ -562,7 +565,7 @@ public sealed class InvoiceAssignFirmService
         // the filing is asked too, after the repeat is confirmed as this firm's and before the record (CompleteRepeatAsync).
         if (state.Stored is { } stored)
         {
-            var repeatCheck = await CheckCoreRightsAsync(state.Invoice, invoiceId, submissionId, callerBearerToken, ct).ConfigureAwait(false);
+            var repeatCheck = await CheckCoreRightsAsync(state.Invoice, invoiceId, submissionId, callerBearerToken, alreadyApplied: true, ct).ConfigureAwait(false);
             if (repeatCheck.Failure is { } repeatRefused)
             {
                 return repeatRefused;
@@ -596,7 +599,7 @@ public sealed class InvoiceAssignFirmService
             return Unavailable(invoiceId, "hold", ex);
         }
 
-        var rights = await CheckCoreRightsAsync(invoice, invoiceId, submissionId, callerBearerToken, ct).ConfigureAwait(false);
+        var rights = await CheckCoreRightsAsync(invoice, invoiceId, submissionId, callerBearerToken, alreadyApplied: false, ct).ConfigureAwait(false);
         if (rights.Failure is { } rightsRefused)
         {
             return rightsRefused;
@@ -874,10 +877,13 @@ public sealed class InvoiceAssignFirmService
     /// <summary>
     /// The core-record rights, in one place for both the first apply and a repeat: the invoice's single core record, then the Signal-close rights
     /// (AppendTo on the core record, Write on the Signal's subject). The recorder's filing is not part of it (a repeat needs no filing).
-    /// A failing caller gets the same <c>not_authorized</c> refusal whatever firm it names.
+    /// A failing caller gets the same <c>not_authorized</c> refusal whatever firm it names, and a check that got no answer the same
+    /// <see cref="AssignFirmCodes.CheckUnavailable"/> (#5004).
     /// </summary>
+    /// <param name="alreadyApplied">A repeat: the firm is already set, so the unanswered check does not say that nothing was changed. It does not say
+    /// that a firm is set either: this caller's rights are not known.</param>
     private async Task<(AssignFirmResult? Failure, (string Entity, Guid Id) Core, InvoiceCoreRecordKind CoreKind)> CheckCoreRightsAsync(
-        Entity invoice, Guid invoiceId, Guid submissionId, string? callerBearerToken, CancellationToken ct)
+        Entity invoice, Guid invoiceId, Guid submissionId, string? callerBearerToken, bool alreadyApplied, CancellationToken ct)
     {
         if (EligibleApproverResolver.SingleCoreOf(InvoiceReviewReadService.InvoiceEntity, invoice) is not { } core
             || InvoiceSubmissionService.CoreRecordKindOfTable(core.Entity) is not { } coreKind)
@@ -894,7 +900,8 @@ public sealed class InvoiceAssignFirmService
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            return (Unavailable(invoiceId, "signal-rights", ex), default, default);
+            _logger.LogWarning("Set firm on invoice {InvoiceId}: the caller's rights could not be asked ({ExceptionType}).", invoiceId, ex.GetType().Name);
+            refusal = DecisionCallerRefusal.Unavailable;
         }
 
         switch (refusal)
@@ -902,7 +909,8 @@ public sealed class InvoiceAssignFirmService
             case DecisionCallerRefusal.None:
                 return (null, core, coreKind);
             case DecisionCallerRefusal.Unavailable:
-                return (AssignFirmResult.Refuse(StatusCodes.Status503ServiceUnavailable, AssignFirmCodes.Unavailable, "The firm could not be set; nothing was changed. Try again.", submissionId), default, default);
+                return (AssignFirmResult.Refuse(StatusCodes.Status503ServiceUnavailable, AssignFirmCodes.CheckUnavailable,
+                    alreadyApplied ? HumanDecisionSignalClose.CheckUnavailableEarlierAttemptText : HumanDecisionSignalClose.CheckUnavailableText, submissionId), default, default);
             default:
                 _logger.LogWarning("Set firm on invoice {InvoiceId}: the caller may not record this decision ({Refusal}); nothing changed.", invoiceId, refusal);
                 return (AssignFirmResult.Refuse(StatusCodes.Status403Forbidden, AssignFirmCodes.NotAuthorized,

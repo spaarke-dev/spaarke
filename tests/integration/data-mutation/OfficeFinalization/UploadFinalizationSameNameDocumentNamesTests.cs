@@ -126,33 +126,28 @@ public class UploadFinalizationSameNameDocumentNamesTests
     }
 
     [Fact]
-    public async Task ProcessAsync_WhenTheSecondChildsFollowUpUpdateFails_ItKeepsThePlainName_AndAnAddOfTheSecondFileCreatesNothing()
+    public async Task ProcessAsync_AChildLeftWithoutAFileName_IsStillFound_AndAnAddOfItsFileCreatesNothing()
     {
-        // Review F1-a: the create writes the document name, the update after it writes sprk_filename. When that update fails the
-        // row must still be found as report.pdf (the pre-146 shape), or the add would not compare its bytes and would save the
-        // second file again.
+        // Before #4857 a failed update after the create left such a row: the plain name, no sprk_filename (review F1-a). It must
+        // still be found as report.pdf, or the add would not compare its bytes and would save the second file again.
         var world = new World(Attachment("a1", SameName, First), Attachment("a2", SameName, Second));
-        world.FailingUpdates.Add(1);
 
         (await world.Worker.ProcessAsync(world.Message(world.Payload(new List<string> { SameName })), CancellationToken.None))
             .IsSuccess.Should().BeTrue();
         world.Children().Should().HaveCount(2);
+        world.Children()[1].Name = SameName;
+        world.Children()[1].FileName = null;
 
         (await world.Worker.ProcessAsync(world.Message(world.Payload(new List<string> { SameName }, attachmentsOnly: true, selectedAttachments: Hashed(Second))), CancellationToken.None))
             .IsSuccess.Should().BeTrue();
 
         world.Children().Should().HaveCount(2, "the second file is already saved, so the add creates no duplicate");
-        world.Children()[1].Name.Should().Be(SameName, "a failed update leaves the create's own name (the pre-146 shape)");
-        world.Children()[1].FileName.Should().BeNull();
     }
 
     // ── Helpers ────────────────────────────────────────────────────────────────────────────────────────────────────
 
-    /// <summary>The <c>sprk_filename</c> each attachment's update wrote, in order.</summary>
-    private static List<string?> FileNamesWritten(World world) => world.Documents.Invocations
-        .Where(i => i.Method.Name == nameof(IDocumentDataverseService.UpdateDocumentAsync))
-        .Select(i => ((UpdateDocumentRequest)i.Arguments[1]).FileName)
-        .ToList();
+    /// <summary>The <c>sprk_filename</c> each attachment's create wrote, in order.</summary>
+    private static List<string?> FileNamesWritten(World world) => world.Created.Select(c => c.AttachmentDetails?.FileName).ToList();
 
     private static List<SelectedAttachmentPayload> Picks(World world, params string[] ids) =>
         EmailAttachmentAddPlanner.ResolveRequestPicks(world.EmailMetadata with
