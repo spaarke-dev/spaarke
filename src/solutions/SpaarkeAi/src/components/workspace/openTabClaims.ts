@@ -96,17 +96,6 @@ export class OpenTabClaims {
     return !(navigator as { locks?: LockManager }).locks || this._claims.get(tabId)?.isHeld === true;
   }
 
-  /** Another window has the tab open, or waits for it. False when the browser does not say. */
-  async isOpenElsewhere(tabId: string): Promise<boolean> {
-    try {
-      const { held = [], pending = [] } = await navigator.locks.query();
-      const requests = [...held, ...pending].filter(({ name }) => name === LOCK_PREFIX + tabId).length;
-      return requests > (this._claims.has(tabId) ? 1 : 0);
-    } catch {
-      return false;
-    }
-  }
-
   /** The window goes away: every claim ends, also one that waits. */
   releaseAll(): void {
     for (const [tabId, claim] of [...this._claims]) this._end(tabId, claim);

@@ -103,23 +103,21 @@ jest.mock('@spaarke/ai-widgets', () => {
       if (data?.isBroken) throw new Error('broken widget');
       const reportUnsavedWork = React.useContext(ComposeUnsavedWorkContext);
       const draftTab = useComposeDraftTab();
-      // As the editor does: it reports when it has written its text, with the id of that draft, and it writes the text when it
-      // leaves the page.
-      const shownDraftId = (): string | undefined => draftsOfTab(draftTab)[0]?.logicalId;
+      // As the editor does: it reports when it has written its text, and it writes the text when it leaves the page.
       const hasTextRef = React.useRef(false);
       const reportRef = React.useRef(reportUnsavedWork);
       reportRef.current = reportUnsavedWork;
       React.useLayoutEffect(
         () => () => {
           if (!hasTextRef.current) return;
-          reportRef.current?.(true, shownDraftId());
+          reportRef.current?.(true);
           reportRef.current?.(false);
         },
         []
       );
       const type = (): void => {
         hasTextRef.current = true;
-        reportUnsavedWork?.(true, shownDraftId());
+        reportUnsavedWork?.(true);
       };
       return (
         <div data-testid={`stub-${widgetType}`} data-draft-tab={draftTab}>

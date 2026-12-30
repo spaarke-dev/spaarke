@@ -5299,10 +5299,6 @@ function ComposeDocumentView(props: ComposeDocumentViewProps): React.JSX.Element
   const canSaveNow = !isSavingNow && hasSaveConfiguration && hasUnsavedWorkToSave;
   const openDraftId = state.documentRef?.composeLogicalId;
   const shownDraftId = state.documentRef?.speDriveItemId ? undefined : openDraftId;
-  React.useEffect(() => {
-    reportUnsavedWorkRef.current?.(hasUnsavedWorkToSave, shownDraftId);
-    return () => reportUnsavedWorkRef.current?.(false);
-  }, [hasUnsavedWorkToSave, shownDraftId]);
 
   // Unsaved text of this tab that is not in the editor: written before the tab was opened with something else, or in another window.
   const otherDrafts = React.useMemo(
@@ -5320,6 +5316,11 @@ function ComposeDocumentView(props: ComposeDocumentViewProps): React.JSX.Element
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [draftTab, shownDraftId, state.status, canGoBack, tabSeed, readableSeeds, draftStoreChanges]
   );
+  const hasMoreText = otherDrafts.length > 0;
+  React.useEffect(() => {
+    reportUnsavedWorkRef.current?.(hasUnsavedWorkToSave, shownDraftId, hasMoreText);
+    return () => reportUnsavedWorkRef.current?.(false, undefined, false);
+  }, [hasUnsavedWorkToSave, shownDraftId, hasMoreText]);
   // A draft of the tab that was started from a ledger row is offered once the server has returned that row.
   React.useEffect(() => {
     if (!bffBaseUrl || state.status === 'loading') return;

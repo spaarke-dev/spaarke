@@ -39,19 +39,6 @@ describe('with the Web Locks API', () => {
     expect([first.has('a'), second.has('a')]).toEqual([false, true]);
   });
 
-  it('says that another window has the tab open too, whichever of them has the claim', async () => {
-    const first = new OpenTabClaims();
-    const second = new OpenTabClaims();
-    first.hold(['a', 'b']);
-    second.hold(['a']);
-    await settle();
-    expect(await Promise.all([first, second].map(claims => claims.isOpenElsewhere('a')))).toEqual([true, true]);
-    expect(await Promise.all([first, second].map(claims => claims.isOpenElsewhere('b')))).toEqual([false, true]);
-    first.hold([]);
-    await settle();
-    expect(await second.isOpenElsewhere('a')).toBe(false);
-  });
-
   it('gives a tab to a window that asks while the page before it is still going away', async () => {
     const before = new OpenTabClaims();
     before.hold(['a']);
@@ -153,5 +140,4 @@ it('gives every tab to every window without the Web Locks API', async () => {
   new OpenTabClaims().hold(['a']);
   expect(await new OpenTabClaims().claim('a', {})).toBe(true);
   expect(new OpenTabClaims().has('a')).toBe(true);
-  expect(await new OpenTabClaims().isOpenElsewhere('a')).toBe(false);
 });

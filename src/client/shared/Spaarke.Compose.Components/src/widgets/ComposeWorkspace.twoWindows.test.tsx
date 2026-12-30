@@ -294,6 +294,18 @@ const withNote = async (): Promise<Opened> => {
   return page;
 };
 
+const withComment = async (): Promise<Opened> => {
+  const page = await open();
+  act(() => void page.editor.commands.setTextSelection({ from: 1, to: 6 }));
+  fireEvent.click(page.getByTestId('compose-format-add-comment'));
+  fireEvent.change(page.getByTestId('compose-comment-new-input'), { target: { value: 'A comment.' } });
+  fireEvent.click(page.getByTestId('compose-comment-new-post'));
+  fireEvent.click(page.getByTestId('compose-format-add-comment'));
+  writeAll();
+  expect(stored()).toContain('data-comment-id');
+  return page;
+};
+
 describe('a window in which nobody typed, and in which something holds a place in the text', () => {
   let answerAi: () => void;
 
@@ -354,6 +366,7 @@ describe('a window in which nobody typed, and in which something holds a place i
   it.each([
     ['a suggestion', withSuggestion],
     ['a review note', withNote],
+    ['a comment', withComment],
   ])('offers a newer text without the place of %s, and shows one that has it', async (_name, openPage) => {
     const page = await openPage();
     const shown = page.text();
@@ -365,6 +378,17 @@ describe('a window in which nobody typed, and in which something holds a place i
     saveComposeDraft(ID, withPlace);
     come();
     expect(page.text()).toBe(shown.replace('text.', 'text, and more.'));
+    expect(page.queryByTestId(NOTICE)).toBeNull();
+  });
+
+  it('shows the newer text when the place of a review note is not in the text here either', async () => {
+    const page = await withNote();
+    act(() => void page.editor.chain().selectAll().unsetCommentAnchor().run());
+    writeAll();
+    expect(stored()).not.toContain('data-comment-id');
+    saveComposeDraft(ID, NEWER);
+    come();
+    expect(page.text()).toBe('Newer text from the other window.');
     expect(page.queryByTestId(NOTICE)).toBeNull();
   });
 

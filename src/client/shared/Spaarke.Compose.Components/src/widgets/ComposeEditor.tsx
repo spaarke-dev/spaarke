@@ -1232,7 +1232,7 @@ export interface ComposeEditorHandle {
    * not as an edit, the cursor stays at its position, and undo does not bring the former text back. False, and nothing changes,
    * while the person is entering text (with an input method, in the instruction dialog, or for a comment), while an AI request for
    * a place in the text is under way, while the person is asked where a suggestion goes, and when `html` does not have the same
-   * suggestions, or the place of every review note.
+   * suggestions, or lacks the place that a comment or a review note has in the text that is shown.
    */
   replaceDraftHtml(html: string): boolean;
 
@@ -3558,8 +3558,10 @@ export const ComposeEditor = React.forwardRef<ComposeEditorHandle, ComposeEditor
           if (commentsOpen && pendingCommentRange) return false;
           // These hold a place in the text that is shown.
           if (redline.legacyProposal || redline.staleTarget || aiGenerateBookmark.activeCount > 0) return false;
-          if (advisoryComments.threads.some(({ id }) => !html.includes(id))) return false;
-          if (suggestionsIn(html) !== suggestionsIn(editor.getHTML())) return false;
+          const shownHtml = editor.getHTML();
+          const threads = [...commentThreadsRef.current, ...advisoryComments.threads];
+          if (threads.some(({ id }) => shownHtml.includes(id) && !html.includes(id))) return false;
+          if (suggestionsIn(html) !== suggestionsIn(shownHtml)) return false;
           const { from } = editor.state.selection;
           editor
             .chain()
