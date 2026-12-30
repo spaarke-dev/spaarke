@@ -73,7 +73,7 @@ const NOT_CONNECTED =
 export const SENT_TITLE = 'Email sent';
 export const SENT_FILED = 'It was filed under the matter in Spaarke.';
 export const SENT_NOT_FILED =
-  'Its copy or its attachments could not be fully saved under the matter in Spaarke. Do not send it again. Check the matter, and ask your administrator if something is missing.';
+  'Its copy or its attachments were not fully saved under the matter in Spaarke. Do not send it again. If something you need is missing from the matter, ask your administrator.';
 /** The composer's attachment row for a document the draft suggested: attached from the start, as `Link documents` would attach it. */
 function suggestedAttachments(draft: ComposeDraft): IAttachmentItem[] {
   return draft.suggestedDocuments.map(doc => ({

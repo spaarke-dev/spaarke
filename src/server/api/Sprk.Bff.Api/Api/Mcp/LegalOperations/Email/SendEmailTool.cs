@@ -144,8 +144,8 @@ internal sealed class SendEmailTool : McpToolDefinition
     /// <summary>The fixed text of a send (ADR-015: never the body, the subject or an address).</summary>
     internal const string SentText = "Email sent.";
 
-    /// <summary>Added to a sent or replayed answer when the email went out but was not fully filed (fixed text).</summary>
-    internal const string FilingIncompleteText = "Its copy or its attachments could not be fully saved under the matter.";
+    /// <summary>Added to a sent or replayed answer when the email went out but was not fully filed (fixed text; it claims no failure, because a sender account can have archiving switched off).</summary>
+    internal const string FilingIncompleteText = "Its copy or its attachments were not fully saved under the matter.";
 
     /// <summary>The fixed text of a replayed send.</summary>
     internal const string ReplayedText = "Email already sent with this key; returning the first result.";
