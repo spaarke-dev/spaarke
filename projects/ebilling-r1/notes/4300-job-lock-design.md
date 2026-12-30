@@ -22,7 +22,7 @@ Agreed with uac-r2 on 2026-12-30 (they review: one Opus pass, complete run, full
 |---|---|
 | CommunicationService.ClaimInlinePostSendAsync, AcquireArchiveLockAsync | their catches already go on without the lock (messaging-r4 confirmed). The new exception must NOT derive from OperationCanceledException |
 | InboundRun.AcquireAsync | catch only the typed exception, then fall through to the existing `await RenewAsync(ct)`, do not return: if Redis is back and another run holds the lock, it still stops with NotAcquired (messaging-r4) |
-| CommunicationPostSendJobHandler | on the exception: retryable Failure while `!job.IsFinalDelivery`; on the final delivery log a warning and run WITHOUT the lock (messaging-r4: its work has its own guards; worst case a repeated notification). Handle it at the acquire, which sits before the try. A lock really held (false) stays as it is |
+| CommunicationPostSendJobHandler | on the exception: retryable Failure while `!job.IsFinalDelivery`; on the final delivery log a warning and run WITHOUT the lock (messaging-r4: its work has its own guards; worst case a repeated notification). Handle it at the acquire, which sits before the try. A lock really held (false) stays as it is: the final delivery then ends as a failure and never runs beside the holder (uac-r2). Test both cases, and that the run without the lock takes back its own value if the take landed after a time-out |
 | Stamp, external access, to-do owner jobs | row or chunk counts as failed, not "claim held"; stop after the first such fault; run ends failed |
 | GrantExpiryReminderJob | no mail; failed, and on the last day also in LastDayFailed |
 | RecordRepairPassJob, RecordRepairCorePairReport | table not swept, listed as a problem |
