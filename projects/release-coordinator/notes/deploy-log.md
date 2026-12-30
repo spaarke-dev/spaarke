@@ -8,7 +8,8 @@ Newest first. One section per deploy or rollback: date, surface, commit, who ask
 - **New since 113, server:** #4963 (spa-r4), #4966 (intake), #4968 (rules-engine), #4970, #4973, #4974 (ai-consolidation), #4972 (data-onboarding), #4965 (specialist-legal-agents), #4971 (mcp-r2), #4979 (IP), #4982. **Console:** #4970, #4973, #4981.
 - **Gates:** full unit tests SUCCESS (run 52757950162, no "Failed!" in the logs), CI green on the commit; AGREE of uac-r2, rules-engine and IP; 246 settings, names unchanged, no must-be-off name; rights, renewals and families 0; columns read by the new code exist; queues empty, no user request in the 15 minutes before.
 - **Way back:** 113 `2e60f20634` (snapshot `C:/wtbffe-cd08965c20/deploy/rollback/wwwroot-20261230T135425Z`) together with the Console `79d4084b32` (`9614c3e0eeeb`, restore point of 05:07:42Z). First: Compose text saved as documents, Console tabs closed. Tell uac-r2 first if a match confirmation or a renewal row exists. Below 113 the rules for 112 and 111 apply.
-- **Watch:** 14:05Z to 14:38Z, running.
+- **Watch 14:05Z to 14:39Z: PASSED.** One start (14:06:28Z), 65 requests, no 5xx, no exception, no job failure, no ownership or share refusal; active queues 0, dead letters unchanged (sdap-jobs 4,116, sdap-communication 78, office-upload-finalization 14). "OpenAI call retried": 0. Stamp reconciliation reads `sprk_iprenewal` now, 0 rows. The usual census lines and one Dataverse call with 500.
+- **Not proven, no traffic:** no person used a feature in the window. Waiting for a sign-in of the owner: IP's test, mcp-r2's Copilot check (#4971), spa-r4's portal text (#4963), ai-consolidation's two-window drafts (#4970). No AI call, so #4965 not seen.
 
 ## 2026-12-30: BFF dev build 113, `2e60f2063431f627d3dd05cd7014639db5a12f47`
 

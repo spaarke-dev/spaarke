@@ -7,10 +7,10 @@
 
 | Field | Value |
 |---|---|
-| **Active** | **Build 114 is LIVE on dev** (server `cd08965c20` since 14:05:14Z 2026-12-30, Console same commit 14:07:56Z). Watch until 14:38Z: `gate-bff-dev.ps1 -Start 2026-12-30T14:05:00Z` and `extra109.sh`; count "OpenAI call retried"; then log it and tell mcp-r2 the end |
+| **Active** | **Build 114 is LIVE on dev** (server `cd08965c20` since 14:05:14Z 2026-12-30, Console same commit 14:07:56Z). Watch PASSED 14:39Z, almost no traffic |
 | **PC restart** | DONE 13:03Z (system-monitor); dev healthy, scratch scripts and the two-hourly check (`8f2ae8da`) survived |
-| **Next action** | End the watch of 114. IP tests on 114 after the owner's sign-in in its Browser pane; no dev restart while it runs. mcp-r2 repeats its Copilot check. Way back from 114 and conditions: deploy log. Snapshot of 113 is in `C:/wtbffe-cd08965c20` |
-| **Expect** | IP's message right before its first right; mcp-r2's fix SHA; intake's "ended" after the approval of RQST-0034; uac-r2 before it sets the two IP locks (only on the owner's yes) |
+| **Next action** | IP tests on 114 after the owner's sign-in in its Browser pane; no dev restart while it runs. mcp-r2 repeats its Copilot check. Way back from 114 and conditions: deploy log. Snapshot of 113 is in `C:/wtbffe-cd08965c20` |
+| **Expect** | IP's message right before its first right; results of mcp-r2 (Copilot), spa-r4 (portal text), ai-consolidation (two windows); intake's "ended" after the approval of RQST-0034; uac-r2 before it sets the two IP locks (only on the owner's yes) |
 | **Not to do** | Nothing at ACME, no cut commit yet. No build with #4841 to an environment without its nine columns (dev has them). No antivirus change. No Console or IP page from `973580ff5c` or later before its server |
 | **Background** | Two-hourly session check (this session's CronList, `17 */2 * * *`). The PC is loaded, `az` is slow: run Azure commands in parallel with timeouts. Tell system-monitor if a program hangs at start |
 | **Uncommitted** | None |
@@ -85,6 +85,7 @@ The owner answers in the session that asked. Test data on dev: allowed inside th
 2. ebilling `local_30cf05b5-ae55-4588-9fbb-b39b1093d5f6`: publish test passed 03:41Z, #4841 merged (`5c23b8f816`); nothing open.
 5. provisioning `local_c07833dc-a83d-4b31-af51-ec9ad3fd594f`, for the ACME cut: one ordinary e-mail with an attachment to the dev shared mailbox; the look at Invoice Review, Procedures and Financials on dev. Also here, optional: the name of an ordinary ACME user for the save test. Later: the control plane deploy with #4945.
 6. uac-r2 `local_94feedd9-4df1-43b0-b64b-8f530ca3626a`: NEW: when to set the two IP column locks on dev (recommend: after IP's test, as IP proposes). Later, data-onboarding's three batch columns.
+36. FOUR SIGN-INS, all lost or expired with the PC restart, each in that session's Browser pane: IP (item 34, first); mcp-r2 `local_78d748ef-bf3a-4c12-8666-8435eaf67108` (Copilot); spa-r4 `local_4f22de38-eff7-4c25-942f-5c42fcb0ec97` (portal, partner test user); ai-consolidation `local_f1dc2d00-b5fb-4521-a8b0-dc3eca6ef66f` (dev).
 34. IP `local_81160a7a-39e8-4363-82bb-3c1491cfb17d`: sign in to dev in ITS Browser pane, but only AFTER 114 is live; its test run and the ACME cut wait for it.
 7. ci-self-hosting `local_2bd1e4d1-f78e-4e18-93de-aeb33d98fc82`: NEW: add the ten alert resources to ACME now (its recommendation: yes, about 25 dollars a month; ACME changes only on the owner's own go there). Also: customers in their own Azure tenant sending alerts to Spaarke (recommend: not for now). Production window test: when convenient.
 9. `local_66265b0f-2d0e-43be-8529-dc63cfd08a91`: move the daily run until after the nightly checks (recommend yes). (CommunicationTimelineRegarding: deleted from dev 16:43Z on the owner's yes, see the deploy log.)
