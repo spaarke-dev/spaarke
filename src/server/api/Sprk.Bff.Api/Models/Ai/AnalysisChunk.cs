@@ -54,6 +54,10 @@ namespace Sprk.Bff.Api.Models.Ai;
 /// <c>complete</c> chunk. Additive (task 013); JsonIgnore-when-null. The client maps it to a concrete launch surface via
 /// its static registry (surface-launch-mechanism §3) — deployment-specific web-resource names stay client-side (§10).
 /// </param>
+/// <param name="ErrorCode">
+/// A stable code beside <paramref name="Error"/>, for an error the person can do something about: the client chooses its text by it.
+/// Omitted when there is none.
+/// </param>
 public record AnalysisChunk(
     [property: JsonPropertyName("type")] string Type,
     [property: JsonPropertyName("content")] string Content,
@@ -69,7 +73,10 @@ public record AnalysisChunk(
     string? Disposition = null,
     [property: JsonPropertyName("consumerType")]
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    string? ConsumerType = null)
+    string? ConsumerType = null,
+    [property: JsonPropertyName("errorCode")]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? ErrorCode = null)
 {
     /// <summary>
     /// Create a content chunk (streaming partial result).
@@ -109,8 +116,8 @@ public record AnalysisChunk(
     /// <summary>
     /// Create an error chunk.
     /// </summary>
-    public static AnalysisChunk FromError(string error) =>
-        new(Type: "error", Content: string.Empty, Done: true, Error: error);
+    public static AnalysisChunk FromError(string error, string? errorCode = null) =>
+        new(Type: "error", Content: string.Empty, Done: true, Error: error, ErrorCode: errorCode);
 
     /// <summary>
     /// Create a next-step chips chunk (ai-architecture-redesign-r1 G-P1 UAT fix, 2026-07-05).

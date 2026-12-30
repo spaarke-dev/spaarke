@@ -25,7 +25,7 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         {
             MemberKey = "period:1/do-not-pay",
             IsTask = true,
-            Closed = new EngineEventClosed(ContentCompletionOutcome.Abandoned, new DateOnly(2026, 12, 9)),
+            Closed = new EngineEventClosed(ContentCompletionOutcome.Abandoned, new DateTime(2026, 12, 9, 23, 59, 59, DateTimeKind.Utc)),
         };
 
     private static Mock<IGenericEntityService> ReadsAs(Guid app)
@@ -52,6 +52,7 @@ public sealed partial class RecordCreationServicePipelineSeamTests
 
         var provenance = JsonDocument.Parse(StringOf(fields, EngineEventColumns.FieldProvenance)!).RootElement.GetRawText();
         provenance.Should().Contain(EngineEventColumns.CompletionOutcome).And.Contain(EngineApp.ToString("D")).And.Contain("2026-12-09")
+            .And.Contain("2026-12-09T23:59:59Z", "the moment of the decision is kept beside its day")
             .And.Contain(EngineRunId.ToString("D"))
             .And.Contain(EngineEventColumns.FinalDueDate, "the due dates' own provenance is kept beside the close");
 
@@ -117,8 +118,10 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         FluentActions.Invoking(() => EngineEventCreator.BodyOf(EngineRoute, record)).Should().Throw<ArgumentException>("no closer");
         FluentActions.Invoking(() => EngineEventCreator.BodyOf(EngineRoute, record with { IsTask = false }, EngineApp)).Should().Throw<ArgumentException>();
         FluentActions.Invoking(() => EngineEventCreator.BodyOf(EngineRoute, record with { Confirmation = EngineConfirmationState.Pending }, EngineApp)).Should().Throw<ArgumentException>();
-        FluentActions.Invoking(() => EngineEventCreator.BodyOf(EngineRoute, record with { Closed = new(ContentCompletionOutcome.Completed, new DateOnly(2026, 12, 9)) }, EngineApp))
+        FluentActions.Invoking(() => EngineEventCreator.BodyOf(EngineRoute, record with { Closed = new(ContentCompletionOutcome.Completed, new DateTime(2026, 12, 9, 0, 0, 0, DateTimeKind.Utc)) }, EngineApp))
             .Should().Throw<ArgumentException>("Completed needs a completed date nobody gave");
         FluentActions.Invoking(() => EngineEventCreator.BodyOf(EngineRoute, record, EngineApp)).Should().NotThrow();
+        FluentActions.Invoking(() => new EngineEventClosed(ContentCompletionOutcome.Abandoned, new DateTime(2026, 12, 9, 0, 0, 0, DateTimeKind.Unspecified)))
+            .Should().Throw<ArgumentException>("the day of a moment that is not in UTC depends on the host");
     }
 }

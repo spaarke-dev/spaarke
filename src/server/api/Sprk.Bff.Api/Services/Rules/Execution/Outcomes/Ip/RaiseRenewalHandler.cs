@@ -333,9 +333,9 @@ internal sealed class RaiseRenewalHandler : IRenewalOutcomeHandler
 #pragma warning disable CS8524 // Unnamed enum values only; every named member is mapped below (CS8509 still fires for a new one).
         return result.Outcome switch
         {
-            IpRenewalWriteOutcome.Written => OutcomeApplyResult.Done with { PeriodStanding = result.PeriodStanding },
-            IpRenewalWriteOutcome.Updated => OutcomeApplyResult.Done with { PeriodStanding = result.PeriodStanding },
-            IpRenewalWriteOutcome.AlreadyWritten => OutcomeApplyResult.Done with { PeriodStanding = result.PeriodStanding },
+            IpRenewalWriteOutcome.Written => OutcomeApplyResult.Done with { PeriodStanding = result.PeriodStanding, DecidedOn = result.DecidedOn },
+            IpRenewalWriteOutcome.Updated => OutcomeApplyResult.Done with { PeriodStanding = result.PeriodStanding, DecidedOn = result.DecidedOn },
+            IpRenewalWriteOutcome.AlreadyWritten => OutcomeApplyResult.Done with { PeriodStanding = result.PeriodStanding, DecidedOn = result.DecidedOn },
             IpRenewalWriteOutcome.Refused => OutcomeApplyResult.Refused(result.Code),
             IpRenewalWriteOutcome.Unavailable => UnavailableOf(result.Code, finalDelivery),
             IpRenewalWriteOutcome.NotDecided => OutcomeApplyResult.Refused(Codes.UnexpectedOutcome),

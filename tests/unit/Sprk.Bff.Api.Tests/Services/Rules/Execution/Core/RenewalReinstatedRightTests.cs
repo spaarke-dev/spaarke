@@ -242,7 +242,7 @@ public sealed class RenewalReinstatedRightTests
                 _world.BeforeRead = null;
                 _world.Entities.Setup(e => e.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(RenewalWorld.App);
                 await using var session = _world.Guard().Begin(_world.RequestOf(Through(_world.Make(), through), Run));
-                var proof = (await session.PassAsync(RenewalWorld.RuleKey, Period, [], CancellationToken.None)).Proof!;
+                var proof = (await session.PassAsync(RenewalWorld.RuleKey, Period, [], raises: false, CancellationToken.None)).Proof!;
                 if (reinstatement != "none")
                 {
                     var record = _world.Reinstate(reinstatement == "not trusted" ? 3 : reinstatement[^1] - '0');
@@ -289,12 +289,12 @@ public sealed class RenewalReinstatedRightTests
     {
         await RaisedAsync();
         await using var before = _world.Guard().Begin(_world.RequestOf(_world.Make(), Run));
-        var proof = (await before.PassAsync(RenewalWorld.RuleKey, Period, [], CancellationToken.None)).Proof!;
+        var proof = (await before.PassAsync(RenewalWorld.RuleKey, Period, [], raises: false, CancellationToken.None)).Proof!;
         _world.Reinstate(Period);
 
         (await before.ReadPeriodRowAsync(Period, CancellationToken.None)).Should().Be(IpRenewalPeriodRowState.Finished);
         (await proof.ReadPeriodRowAsync(CancellationToken.None)).Should().Be(IpRenewalPeriodRowState.Finished);
-        (await before.PassAsync("ANOTHER-RULE", Period, [], CancellationToken.None)).Row.Should().Be(IpRenewalPeriodRowState.Finished);
+        (await before.PassAsync("ANOTHER-RULE", Period, [], raises: false, CancellationToken.None)).Row.Should().Be(IpRenewalPeriodRowState.Finished);
         (await before.LookAsync("ANOTHER-RULE", Period, CancellationToken.None)).Now.Row.Should().Be(IpRenewalPeriodRowState.Finished);
         (await before.ReadPeriodRowAsync(Period + 1, CancellationToken.None)).Should().Be(IpRenewalPeriodRowState.NoRow, "it is above the limit");
         (await before.ReadPeriodRowAsync(Period - 1, CancellationToken.None)).Should().Be(IpRenewalPeriodRowState.Finished, "W3 makes no new row at or below the limit");
@@ -316,7 +316,7 @@ public sealed class RenewalReinstatedRightTests
         await using var session = _world.Guard().Begin(request);
 
         (await session.LookAsync(RenewalWorld.RuleKey, period, CancellationToken.None)).Now.Row.ToString().Should().Be(state);
-        (await session.PassAsync(RenewalWorld.RuleKey, period, [], CancellationToken.None)).Now.Row.ToString().Should().Be(state);
+        (await session.PassAsync(RenewalWorld.RuleKey, period, [], raises: false, CancellationToken.None)).Now.Row.ToString().Should().Be(state);
     }
 
     [Fact(DisplayName = "405d: reinstatements that cannot be read are a failed read of the row, never a right without one")]

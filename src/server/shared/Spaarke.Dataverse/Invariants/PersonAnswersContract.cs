@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using Spaarke.Dataverse.Onboarding;
 
 namespace Spaarke.Dataverse.Invariants;
 
@@ -10,7 +11,7 @@ public sealed record PersonAnswersRequest
     public required IReadOnlyList<PersonAnswersEntry> Entries { get; init; }
 }
 
-/// <summary>One entry: a user by <see cref="Upn"/>, or a contact by <see cref="SourceKey"/>, never both.</summary>
+/// <summary>One entry: a user by <see cref="Upn"/>, a contact by <see cref="SourceKey"/>, or a pair by <see cref="Match"/>; one of them only.</summary>
 public sealed record PersonAnswersEntry
 {
     /// <summary>The caller's id for the entry, repeated in its answer.</summary>
@@ -24,6 +25,10 @@ public sealed record PersonAnswersEntry
     /// <summary>A contact's stored source key. The source system is the batch's, read by the BFF.</summary>
     [JsonPropertyName("sourceKey"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? SourceKey { get; init; }
+
+    /// <summary>A pair of the batch: whether a person confirmed it.</summary>
+    [JsonPropertyName("match"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public MatchQuestion? Match { get; init; }
 
     /// <summary>The id only: what the entry names may be a person's name.</summary>
     public override string ToString() => $"{nameof(PersonAnswersEntry)} {{ {nameof(Id)} = {Id} }}";
@@ -49,6 +54,7 @@ public sealed record PersonAnswersResponse(
 /// <see cref="PersonAnswersContract.CauseRecordIncomplete"/>.</param>
 /// <param name="ExternalAccessRemoved">On a resolved answer only: whether an administrator removed the contact's external access. Left out: not
 /// known.</param>
+/// <param name="MatchConfirmed">On a resolved answer about a pair only: whether a person's confirmation of exactly this pair stands.</param>
 public sealed record PersonAnswerItem(
     [property: JsonPropertyName("id")] Guid Id,
     [property: JsonPropertyName("state")] string? State,
@@ -56,7 +62,8 @@ public sealed record PersonAnswerItem(
     [property: JsonPropertyName("userId"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? UserId = null,
     [property: JsonPropertyName("code"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Code = null,
     [property: JsonPropertyName("cause"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Cause = null,
-    [property: JsonPropertyName("externalAccessRemoved"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? ExternalAccessRemoved = null);
+    [property: JsonPropertyName("externalAccessRemoved"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? ExternalAccessRemoved = null,
+    [property: JsonPropertyName("matchConfirmed"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? MatchConfirmed = null);
 
 /// <summary>How an entry was answered.</summary>
 public enum PersonAnswerState
@@ -64,7 +71,8 @@ public enum PersonAnswerState
     /// <summary>Not told. The default: an answer nobody gave decides nothing.</summary>
     Undecided,
 
-    /// <summary>The entry is one person, whose contact is <see cref="PersonAnswer.ContactId"/>.</summary>
+    /// <summary>The entry is one person, whose contact is <see cref="PersonAnswer.ContactId"/>, or a pair about which
+    /// <see cref="PersonAnswer.IsMatchConfirmed"/> tells.</summary>
     Resolved,
 
     /// <summary>The entry gives no contact, for the reason in <see cref="PersonAnswer.Code"/>.</summary>
@@ -78,8 +86,10 @@ public enum PersonAnswerState
 /// <param name="Code">Why, when refused: a code of <see cref="PersonAnswersContract"/>.</param>
 /// <param name="Cause">Why, when undecided and the reason is known: a cause of <see cref="PersonAnswersContract"/>.</param>
 /// <param name="ExternalAccessRemoved">When resolved: whether an administrator removed the contact's external access; null: not known.</param>
+/// <param name="IsMatchConfirmed">Whether a person's confirmation of the pair stands. False for every other entry, and when it was not told.</param>
 public sealed record PersonAnswer(
-    PersonAnswerState State, Guid? ContactId = null, Guid? UserId = null, string? Code = null, string? Cause = null, bool? ExternalAccessRemoved = null)
+    PersonAnswerState State, Guid? ContactId = null, Guid? UserId = null, string? Code = null, string? Cause = null, bool? ExternalAccessRemoved = null,
+    bool IsMatchConfirmed = false)
 {
     /// <summary>Not told, and why is not known.</summary>
     public static PersonAnswer Undecided { get; } = new(PersonAnswerState.Undecided);
@@ -171,8 +181,9 @@ public static class PersonAnswersContract
         return entry switch
         {
             { Id: var id } when id == Guid.Empty => "id",
-            { Upn: null, SourceKey: null } => "upn",
+            { Upn: null, SourceKey: null, Match: null } => "upn",
             { Upn: not null, SourceKey: not null } => "sourceKey",
+            { Match: { } match } => entry is { Upn: null, SourceKey: null } && match.IsValid() ? null : "match",
             { Upn: { } upn } => IsUpn(upn) ? null : "upn",
             _ => Bulk.SourceKey.ValidateSourceId(entry.SourceKey) is null ? null : "sourceKey",
         };
@@ -184,7 +195,8 @@ public static class PersonAnswersContract
     /// <list type="bullet">
     /// <item>to a user principal name: resolved with a contact and a user; refused as not usable or disabled, without ids; refused for the
     /// contact, with the user;</item>
-    /// <item>to a source key: resolved with a contact; refused with a code about a contact, without ids.</item>
+    /// <item>to a source key: resolved with a contact; refused with a code about a contact, without ids;</item>
+    /// <item>to a pair: resolved with whether it is confirmed, and nothing else.</item>
     /// </list>
     /// An undecided answer keeps its cause when that is one of the four; whether external access was removed is read from a resolved answer.
     /// </summary>
@@ -195,8 +207,16 @@ public static class PersonAnswersContract
         var answers = (OwnerAnswersContract.IsUsable(response?.BatchStatus, use) ? response!.Answers ?? [] : [])
             .Where(answer => answer is not null).ToLookup(answer => answer.Id);
         return asked.ToDictionary(
-            entry => entry.Id, entry => answers[entry.Id].Take(2).ToList() is [var only] ? Read(only, entry.Upn is not null) : PersonAnswer.Undecided);
+            entry => entry.Id, entry => answers[entry.Id].Take(2).ToList() is [var only] ? Read(only, entry) : PersonAnswer.Undecided);
     }
+
+    private static PersonAnswer Read(PersonAnswerItem answer, PersonAnswersEntry entry) =>
+        entry.Match is null && answer.MatchConfirmed is null ? Read(answer, entry.Upn is not null)
+        : entry.Match is not null
+            && answer is { State: ResolvedState, MatchConfirmed: { } confirmed, ContactId: null, UserId: null, Code: null, Cause: null, ExternalAccessRemoved: null }
+            ? new(PersonAnswerState.Resolved, IsMatchConfirmed: confirmed)
+        : answer.State == UndecidedState && answer.MatchConfirmed is null && IsCause(answer.Cause) ? PersonAnswer.UndecidedFor(answer.Cause!)
+        : PersonAnswer.Undecided;
 
     private static PersonAnswer Read(PersonAnswerItem answer, bool byUpn) =>
         answer.ContactId != Guid.Empty && answer.UserId != Guid.Empty && IsPlain(answer, byUpn)

@@ -298,7 +298,7 @@ internal sealed class ContractReviewRig
     }
 
     /// <summary>Delivers a follow-up job to the job handler (as the queue does).</summary>
-    public Task<JobOutcome> RunJobAsync(JobContract job) => Engine.ReviewJob.ProcessAsync(job, CancellationToken.None);
+    public Task<JobOutcome> RunJobAsync(JobContract job, CancellationToken ct = default) => Engine.ReviewJob.ProcessAsync(job, ct);
 
     /// <summary>The follow-up jobs the completion handler sent (what the queue would deliver).</summary>
     public List<JobContract> ReviewJobs => Engine.ReviewJobs;
