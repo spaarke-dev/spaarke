@@ -29,6 +29,12 @@ public record IndexingResult
     public int DiscoveryChunksIndexed { get; init; }
 
     /// <summary>
+    /// Number of chunks of a session file the index did not accept. The index answers with a result per chunk instead of
+    /// failing the request, so a caller that needs the whole file checks this.
+    /// </summary>
+    public int SessionChunksRefused { get; init; }
+
+    /// <summary>
     /// Total wall-clock time for the full pipeline run (parse → chunk → embed → index)
     /// measured in milliseconds.
     /// NFR-11 target: complete within 60 000 ms.
