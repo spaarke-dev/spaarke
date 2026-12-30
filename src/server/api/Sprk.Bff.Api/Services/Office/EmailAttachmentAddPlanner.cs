@@ -776,8 +776,24 @@ public class EmailAttachmentAddPlanner
             SelectedAttachments = ResolveRequestPicks(email)!
                 .Select(p => new SelectedAttachmentReference { FileName = p.FileName, ContentSha256 = p.ContentSha256 })
                 .ToList(),
+            SelectedWithoutContent = selected.Where(e => !string.IsNullOrEmpty(e.AttachmentId) && ResolvesToNothing(email, e))
+                .Select(e => RequestAttachmentOf(email, e)?.FileName ?? e.FileName)
+                .Where(name => !string.IsNullOrWhiteSpace(name))
+                .ToList(),
         };
     }
+
+    /// <summary>
+    /// #4857: what an add's answer reports as not stored: <paramref name="plan"/>'s names and the ticked attachments the request could
+    /// not identify, which no plan sees. <see langword="null"/> when there are none.
+    /// </summary>
+    internal static IReadOnlyList<string>? NotStoredWith(Plan? plan, EmailMetadata? email) =>
+        (plan?.NotStored ?? []).Concat(email?.SelectedWithoutContent ?? []).Distinct(StringComparer.OrdinalIgnoreCase).ToList()
+            is { Count: > 0 } names ? names : null;
+
+    /// <summary>#4857: whether <see cref="ResolveRequestPicks"/> selects nothing for <paramref name="entry"/>, which the user ticked.</summary>
+    private static bool ResolvesToNothing(EmailMetadata email, SelectedAttachmentReference entry) =>
+        ResolveRequestPicks(email with { SelectedAttachments = [entry] }) is { Count: 0 };
 
     private static AttachmentReference? RequestAttachmentOf(EmailMetadata email, SelectedAttachmentReference entry) =>
         email.Attachments?.FirstOrDefault(a => string.Equals(a.AttachmentId, entry.AttachmentId, StringComparison.Ordinal));
@@ -1110,6 +1126,32 @@ public class EmailAttachmentAddPlanner
 
         var selectedNames = new HashSet<string>(selection, StringComparer.OrdinalIgnoreCase);
         return attachments.Where(a => selectedNames.Contains(a.FileName)).ToList();
+    }
+
+    /// <summary>
+    /// #4857: the names in <paramref name="selection"/> that <paramref name="stored"/> (every part of the <c>.eml</c>, the ones the
+    /// noise filter drops too) does not hold, or holds fewer times than they were picked, and those of <paramref name="picks"/> with a
+    /// repeated name whose bytes no part of that name has. No attempt can save them.
+    /// </summary>
+    internal static IReadOnlyList<string> NamesNotIn(
+        IReadOnlyList<EmailAttachmentInfo> stored,
+        IEnumerable<string>? selection,
+        IReadOnlyCollection<SelectedAttachmentPayload>? picks = null)
+    {
+        List<EmailAttachmentInfo> Named(string name) =>
+            stored.Where(a => string.Equals(a.FileName, name, StringComparison.OrdinalIgnoreCase)).ToList();
+
+        return (selection ?? [])
+            .GroupBy(name => name, StringComparer.OrdinalIgnoreCase)
+            .Where(name => name.Count() > Named(name.Key).Count)
+            .Select(name => name.Key)
+            .Concat((picks ?? [])
+                .Where(pick => !string.IsNullOrEmpty(pick.ContentSha256)
+                    && Named(pick.FileName) is { Count: > 1 } parts
+                    && !parts.Any(a => string.Equals(ContentSha256(a), pick.ContentSha256, StringComparison.OrdinalIgnoreCase)))
+                .Select(pick => pick.FileName))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
     }
 
     /// <summary>

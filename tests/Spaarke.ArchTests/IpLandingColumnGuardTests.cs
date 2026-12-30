@@ -82,6 +82,9 @@ public sealed class IpLandingColumnGuardTests
             // RecordInvariants reads the list of tables only, to close them to a load.
             new[] { typeof(BulkRecordWriter), typeof(IpLanding), typeof(IpStatusDerivation), typeof(LandedRecord), typeof(LandingColumns), typeof(MigrationGuard), typeof(RecordInvariants) }.OrderBy(t => t.FullName, StringComparer.Ordinal),
             Namers(typeof(IpLanding).Assembly.GetTypes()));
+        // The library reads IP rows for the BFF; it names no landing column.
+        Assert.Contains(typeof(IpRenewalHistorySource), RulesDataLibrary.Types);
+        Assert.Empty(Namers(RulesDataLibrary.Types));
     }
 
     [Fact(DisplayName = "Task 029d: the landing-column scan fires on a type naming one in any written form (must-fire) and not on a neighbour (must-not-fire)")]

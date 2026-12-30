@@ -89,6 +89,59 @@ public class OfficeEmailAttachmentsAddSameNameTests
         world.FinalizationPayloads.Should().ContainSingle("nothing is guessed");
     }
 
+    // ── #4857: a ticked attachment the request cannot identify ────────────────────────────────────────────────────────
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Add_WithATickTheRequestCannotIdentify_NamesItOnTheAnswer(bool alsoOneToAdd)
+    {
+        var (world, client, emlId) = await SavedWithChildHolding(First, Second, First);
+
+        var response = await client.SendAsync(Add(emlId, Hash(alsoOneToAdd ? Second : First), $"add-unidentified-{alsoOneToAdd}", unidentified: Memo));
+
+        response.StatusCode.Should().Be(alsoOneToAdd ? HttpStatusCode.Accepted : HttpStatusCode.OK);
+        (await Names(response, "attachmentsNotStored")).Should().Equal(Memo);
+        world.FinalizationPayloads.Should().HaveCount(alsoOneToAdd ? 2 : 1);
+    }
+
+    [Fact]
+    public async Task Add_WithATickTheRequestCannotIdentify_AndOneTheEmailLacks_NamesBoth()
+    {
+        var (_, client, emlId) = await SavedWithChildHolding(First, Second, First);
+
+        var response = await client.SendAsync(Add(emlId, new string('0', 64), "add-unidentified-and-lacking", unidentified: Memo));
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await Names(response, "attachmentsNotStored")).Should().Equal(SameName, Memo);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ReSave_WithATickOfARepeatedNameWithoutContent_NamesItOnTheAnswer(bool alsoOneToAdd)
+    {
+        var (world, client, _) = await SavedWithChildHolding(First, Second, First);
+        var save = EmailSave(new[] { Pdf("a1", SameName, alsoOneToAdd ? Second : First), Pdf("a2", SameName, []) }, "a1");
+        save = save with
+        {
+            Email = save.Email! with
+            {
+                SelectedAttachments =
+                [
+                    new SelectedAttachmentReference { AttachmentId = "a1", FileName = SameName },
+                    new SelectedAttachmentReference { AttachmentId = "a2", FileName = SameName },
+                ],
+            },
+        };
+
+        var response = await client.SendAsync(Post(save, $"resave-without-content-{alsoOneToAdd}"));
+
+        response.StatusCode.Should().Be(alsoOneToAdd ? HttpStatusCode.Accepted : HttpStatusCode.OK);
+        (await Names(response, "attachmentsNotStored")).Should().Equal(SameName);
+        world.FinalizationPayloads.Should().HaveCount(alsoOneToAdd ? 2 : 1);
+    }
+
     // ── S2: identical bytes ───────────────────────────────────────────────────────────────────────────────────────────
 
     [Fact]
@@ -226,13 +279,18 @@ public class OfficeEmailAttachmentsAddSameNameTests
     };
 
     /// <summary>The pane's add: the email, naming the saved <c>.eml</c> and one ticked "report.pdf" by its content hash.</summary>
-    private static HttpRequestMessage Add(Guid savedDocumentId, string contentSha256, string headerKey)
+    private static HttpRequestMessage Add(Guid savedDocumentId, string contentSha256, string headerKey, string? unidentified = null)
     {
         var json = JsonSerializer.SerializeToNode(EmailSave(new[] { Pdf("a1", SameName, First), Pdf("a2", SameName, Second) }, selectedId: null))!.AsObject();
         var email = json["Email"]!.AsObject();
         email["savedDocumentId"] = savedDocumentId.ToString("D");
         email["SelectedAttachmentFileNames"] = new JsonArray(SameName);
         email["SelectedAttachments"] = new JsonArray(new JsonObject { ["fileName"] = SameName, ["contentSha256"] = contentSha256 });
+        if (unidentified is not null)
+        {
+            email["SelectedAttachments"]!.AsArray().Add(new JsonObject { ["attachmentId"] = "not-in-this-request", ["fileName"] = unidentified });
+        }
+
         var message = new HttpRequestMessage(HttpMethod.Post, "/api/office/save")
         {
             Content = new StringContent(json.ToJsonString(), Encoding.UTF8, "application/json"),

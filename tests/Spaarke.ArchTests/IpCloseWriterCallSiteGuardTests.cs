@@ -121,7 +121,7 @@ public class IpCloseWriterCallSiteGuardTests
         Sig(RecordsWriter, "CommitIpReinstateAsync", ReinstateRecord, "Microsoft.Xrm.Sdk.Messages.UpdateRequest", Ct);
 
     internal static readonly MemberSig BuildIpReinstateDecision =
-        Sig(RecordsWriter, "BuildIpReinstateDecisionAsync", "Sprk.Bff.Api.Services.Ip.IpReinstatementFacts", "System.Guid", "System.DateTimeOffset", Ct);
+        Sig(RecordsWriter, "BuildIpReinstateDecisionAsync", "Spaarke.Rules.Data.IpReinstatementFacts", "System.Guid", "System.DateTimeOffset", Ct);
 
     private static readonly string[] ReinstateRecordFactoryParameters = ["System.Guid", "Microsoft.Xrm.Sdk.Entity", "System.Nullable`1<System.Guid>"];
 
@@ -131,7 +131,7 @@ public class IpCloseWriterCallSiteGuardTests
 
     /// <summary>The one method that commits a reinstatement. It takes the caller check's result first, as the close does.</summary>
     internal static readonly MemberSig CommitReinstatement = Sig(StageChange, "CommitReinstatementAsync",
-        $"{StageChange}/CheckedWrite", $"{StageChange}/Reinstatement", "Sprk.Bff.Api.Services.Ip.IpReinstatementFacts", EntitiesType, RecordsWriter,
+        $"{StageChange}/CheckedWrite", $"{StageChange}/Reinstatement", "Spaarke.Rules.Data.IpReinstatementFacts", EntitiesType, RecordsWriter,
         ApplicationIdsType, LoggerType, "System.String", "System.DateTimeOffset", Ct);
 
     internal static readonly MemberSig WriteReinstatement = Sig(StageChange, "WriteReinstatementAsync",
@@ -816,7 +816,7 @@ internal static class IpCloseGuardControlFixtures
     internal static Func<IpReinstateDecisionRecord, UpdateRequest, CancellationToken, Task> ReinstateCommitMethodGroup(DecisionRecordWriter records) =>
         records.CommitIpReinstateAsync;
 
-    internal static Task SecondReinstateBuilder(DecisionRecordWriter records, Sprk.Bff.Api.Services.Ip.IpReinstatementFacts facts) =>
+    internal static Task SecondReinstateBuilder(DecisionRecordWriter records, Spaarke.Rules.Data.IpReinstatementFacts facts) =>
         records.BuildIpReinstateDecisionAsync(facts, Guid.Empty, DateTimeOffset.MinValue, CancellationToken.None);
 
     internal static IpReinstateDecisionRecord ForgedReinstateRecord() =>

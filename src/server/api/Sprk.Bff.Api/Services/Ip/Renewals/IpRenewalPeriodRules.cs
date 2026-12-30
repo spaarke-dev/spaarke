@@ -102,14 +102,14 @@ internal static class IpRenewalPeriodRules
 
     /// <summary>Final: the right's renewal history cannot be read, because a row of it is not one the judge can place
     /// (<see cref="IpRenewalHistory"/>). Nothing is written, the right's next renewal date included. W5's code for its own row too.</summary>
-    internal const string HistoryUnreadableCode = "ip_renewal.history_unreadable";
+    internal const string HistoryUnreadableCode = IpRenewalCodes.HistoryUnreadableCode;
 
     /// <summary>Final: the right's latest reinstatement record is not one to be used (<see cref="IpLastingReinstatement.NotTrusted"/>), so it cannot be
     /// told which periods lapsed. Nothing is written, on every path. The reason is logged.</summary>
     internal const string ReinstatementNotTrustedCode = "ip_renewal.reinstatement_not_trusted";
 
     /// <summary>Retryable: the right's reinstatement records could not be read or checked now. Nothing was written.</summary>
-    internal const string ReinstatementUnavailableCode = "ip_renewal.reinstatement_unavailable";
+    internal const string ReinstatementUnavailableCode = IpRenewalCodes.ReinstatementUnavailableCode;
 
     /// <summary>The intent names a design item; until rules task 405 resolves its key to an id, W3 takes none.</summary>
     internal const string DesignItemUnsupportedCode = "ip_renewal.design_item_unsupported";
@@ -238,7 +238,7 @@ internal static class IpRenewalPeriodRules
 
     /// <summary>The period each computed row id of the right encodes (periods 1 to <see cref="IpRenewalRowId.MaxPeriod"/>).</summary>
     internal static IReadOnlyDictionary<Guid, int> PeriodsById(Guid rightId, Guid? designItemId) =>
-        Enumerable.Range(1, IpRenewalRowId.MaxPeriod).ToDictionary(p => IpRenewalRowId.RowIdOf(rightId, designItemId, p), p => p);
+        IpRenewalPeriodIds.PeriodsById(rightId, designItemId);
 
     /// <summary>Whether someone other than the application changed <paramref name="row"/> last.</summary>
     internal static bool TouchedByOthers(IpRenewalRow row, Guid me) => row.ModifiedBy != me || row.ModifiedOnBehalfBy is not null;

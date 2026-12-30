@@ -269,7 +269,7 @@ public sealed class MovedActionTests
         var item = await MakeAsync(held: true);
         Right(null);
         if (kind == "settled")
-            _world.Write(_world.Renewal, "sprk_outcome", new OptionSetValue((int)Sprk.Bff.Api.Services.Ip.IpFactCodes.OutcomePaid));
+            _world.Write(_world.Renewal, "sprk_outcome", new OptionSetValue((int)IpFactCodes.OutcomePaid));
 
         var plan = kind == "settled" ? Held(_world.Make().Only(Due)) : _world.Make().Only();
         var result = await _world.Executor().ExecuteAsync(_world.RequestOf(plan, _world.Store(plan, "check")) with { CheckPeriod = Four }, CancellationToken.None);
