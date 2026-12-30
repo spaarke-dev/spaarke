@@ -786,6 +786,27 @@ describe("WorkspaceTabManager — restoreFromPersistence (NFR-09)", () => {
     expect(new Set(ids).size).toBe(ids.length); // all ids unique
   });
 
+  it.each([
+    ["a tab that is not restored", "gone"],
+    ["no tab", null],
+  ])("selects the restored tab with unsaved work when the snapshot names %s", async (_name, activeTabId) => {
+    const mgr = new WorkspaceTabManager({ holdsUnsavedWork: (tab) => tab.id === "t1" });
+    const tab = (id: string) => ({ id, widgetType: "widget-a", widgetData: null, displayName: id });
+
+    await mgr.restoreFromPersistence({ tabs: [tab("t1"), tab("t2")], activeTabId }, makeResolveAll());
+
+    expect(mgr.getSnapshot().activeTabId).toBe("t1");
+  });
+
+  it("restoreFromPersistence_selectsTheLastRestoredTab_whenTheNamedOneIsMissing_andNoneHasUnsavedWork", async () => {
+    const mgr = makeManager();
+    const tab = (id: string) => ({ id, widgetType: "widget-a", widgetData: null, displayName: id });
+
+    await mgr.restoreFromPersistence({ tabs: [tab("t1"), tab("t2")], activeTabId: "gone" }, makeResolveAll());
+
+    expect(mgr.getSnapshot().activeTabId).toBe("t2");
+  });
+
   it("restoreFromPersistence_managerWithExistingNonHomeTabs_noOps", async () => {
     const mgr = makeManager();
     const existingId = mgr.addTab("existing-widget", { v: 1 }, "Existing")!;
@@ -845,21 +866,6 @@ describe("WorkspaceTabManager — restoreFromPersistence (NFR-09)", () => {
     await mgr.restoreFromPersistence(snap, makeResolveAll());
 
     expect(mgr.getSnapshot().activeTabId).toBe("t2");
-  });
-
-  it("restoreFromPersistence_ignoresActiveTabId_ifNotInRestoredSet", async () => {
-    const mgr = makeManager();
-    const snap: WorkspaceTabPersistenceSnapshot = {
-      tabs: [
-        { id: "t1", widgetType: "widget-a", widgetData: null, displayName: "A" },
-      ],
-      activeTabId: "non-existent-id",
-    };
-
-    await mgr.restoreFromPersistence(snap, makeResolveAll());
-
-    // activeTabId in snapshot does not match a restored tab → no change.
-    expect(mgr.getSnapshot().activeTabId).toBeNull();
   });
 
   it("restoreFromPersistence_invalidWidgetType_gracefullySkips", async () => {

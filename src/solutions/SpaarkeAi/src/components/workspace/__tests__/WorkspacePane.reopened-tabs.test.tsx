@@ -1056,11 +1056,16 @@ describe('the unsaved drafts of a conversation that was deleted', () => {
     await wait(50);
     expect(localStorage.getItem(key) ?? '').not.toContain('Synthetic draft');
   };
-  const reload = async (unmount: () => void, sessionId: string | null = 'session-1'): Promise<void> => {
+  /** The page is loaded again, in `sessionId`, for which the server answers with `answered`. */
+  const reload = async (
+    unmount: () => void,
+    sessionId: string | null = 'session-1',
+    answered: Tab[] | Error = gone()
+  ): Promise<void> => {
     unmount();
     bus = new PaneEventBus();
     saves = [];
-    stored = gone();
+    stored = answered;
     mockSession.chatSessionId = sessionId;
     renderPane();
     await wait(300);
@@ -1097,7 +1102,8 @@ describe('the unsaved drafts of a conversation that was deleted', () => {
         expect(localStorage.getItem(key)).not.toContain('session-1');
 
         saveAnswer = null;
-        await reload(unmount, 'session-2');
+        // The other chat is there, and has no tabs yet.
+        await reload(unmount, 'session-2', []);
         await waitFor(() => expect(JSON.stringify(saves)).toContain('Synthetic draft'));
         expect(lastSave().tabs.filter((t) => t.widgetType === 'compose')).toHaveLength(1);
       }

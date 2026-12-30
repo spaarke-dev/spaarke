@@ -17,6 +17,7 @@ import { distinctTabId, type SerializableWorkspaceTab, type WorkspaceTabPersiste
 import { noTextElsewhere, type IsTextElsewhere, type OpenTabClaims } from './openTabClaims';
 import {
   generalTitleOf,
+  isOpenedFrom,
   ledgerSessionOf,
   reduceTabData,
   unsavedDraftHtmlOf,
@@ -243,6 +244,30 @@ export function keepDraftsOfDeletedSession(
   }
   const written = (readLocalTabCopy(key)?.tabs ?? []).map((tab) => JSON.stringify(tab));
   return kept.every((tab) => written.includes(JSON.stringify(tab)));
+}
+
+/**
+ * The server does not return session `sessionId` to the person any more. A tab of the session stays only for a text of the
+ * person's own, with nothing else than that text: a tab of a drafted answer or an upload of the session goes, with what was
+ * typed in it. A copy that has a tab of the session, and the copy of the surface the session was open on (`isSurface`), also
+ * lose every tab without typed text: the server can have returned it for the session.
+ */
+export function keepOwnTextOfLostSession(
+  key: string,
+  sessionId: string,
+  isSurface: boolean,
+  isTextElsewhere: IsTextElsewhere = noTextElsewhere
+): void {
+  const copy = readLocalTabCopy(key);
+  const isOfSession = (tab: LocalTab): boolean => tab.sessionId === sessionId || isOpenedFrom(tab.widgetData, sessionId);
+  if (!copy || !(isSurface || copy.tabs.some(isOfSession))) return;
+  const tabs = copy.tabs.flatMap((tab): LocalTab[] => {
+    if (!isKeptHere(tab) || isOpenedFrom(tab.widgetData, sessionId)) return [];
+    if (tab.sessionId !== sessionId) return [tab];
+    const html = unsavedDraftHtmlOf(tab.widgetType, tab.widgetData);
+    return [{ ...tab, widgetData: html === null ? null : withDraftHtml(null, html) }];
+  });
+  replace(key, copy, { ...copy, tabs }, isTextElsewhere);
 }
 
 /** Take the unsaved texts of session `sessionId` that the server has confirmed out of the copy. */

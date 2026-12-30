@@ -38,7 +38,7 @@ const TOO_MANY_TABS_CODE = 'session.too-many-tabs';
  * The server's error codes (404) of a save for a session it no longer has. The second one does not say whether the session is gone
  * or belongs to someone else.
  */
-const NO_SESSION_CODES: readonly unknown[] = ['session.deleted', 'session.not-found-or-not-owned'];
+export const NO_SESSION_CODES: readonly unknown[] = ['session.deleted', 'session.not-found-or-not-owned'];
 
 const SAVE_DELAY_MS = 200;
 const RETRY_DELAYS_MS = [2_000, 5_000, 15_000, 60_000];

@@ -858,7 +858,8 @@ export class WorkspaceTabManager {
    *     both stay.
    *   - `activeTabId` is set only if it matches one of the restored tab ids
    *     (or the existing Home tab) — otherwise the current active tab is
-   *     preserved (or null if no Home tab exists either).
+   *     preserved. When no tab is selected, the restored tab with unsaved
+   *     work is selected, otherwise the last restored one.
    *   - This method does NOT call onPersistChange — restore is a read of an
    *     already-persisted snapshot; calling write-through would create a
    *     spurious save on mount.
@@ -949,6 +950,10 @@ export class WorkspaceTabManager {
       this._tabs.some((t) => t.id === snapshot.activeTabId)
     ) {
       this._activeTabId = snapshot.activeTabId;
+    } else if (restoredTabs.length > 0 && !this._tabs.some((t) => t.id === this._activeTabId)) {
+      // No tab is selected: the restored one with unsaved work is, otherwise the last one.
+      const withWork = restoredTabs.find((t) => this._options.holdsUnsavedWork?.(t));
+      this._activeTabId = (withWork ?? restoredTabs[restoredTabs.length - 1]).id;
     }
     // NOTE: intentionally NO _notifyPersistChange() — restore is a read.
   }

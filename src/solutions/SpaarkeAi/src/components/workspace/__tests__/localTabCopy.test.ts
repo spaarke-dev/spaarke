@@ -14,6 +14,7 @@ import { OpenTabClaims } from '../openTabClaims';
 import {
   dropStoredDrafts,
   keepDraftsOfDeletedSession,
+  keepOwnTextOfLostSession,
   localTabsOf,
   pruneLocalTabCopy,
   readLocalTabCopy,
@@ -310,5 +311,34 @@ describe('the number of tabs with text', () => {
     expect(keepDraftsOfDeletedSession(KEY, 'gone', [draft('first'), draft('new')])).toBe(true);
 
     expect(idsIn()).toEqual(['new', 'second', 'first']);
+  });
+});
+
+describe('when a session is no longer returned', () => {
+  const LOST = '22222222-2222-4222-8222-222222222222';
+  const ofUpload = {
+    id: 'u',
+    widgetType: 'compose',
+    widgetData: { compose: { upload: { sessionId: LOST, sessionFileId: DOCUMENT_ID } } },
+    displayName: 'Compose',
+    isTextHere: true as const,
+  };
+
+  it('keeps only the text of the person, and the tabs with text of other sessions', () => {
+    writeLocalTabCopy(KEY, { tabs: [draft('other')], activeTabId: null }, 'session-2', never);
+    writeLocalTabCopy(KEY, { tabs: [draft('mine'), ofUpload, viewer], activeTabId: 'viewer' }, LOST, never);
+
+    keepOwnTextOfLostSession(KEY, LOST, false);
+
+    expect(readLocalTabCopy(KEY)?.tabs.map((t) => t.id)).toEqual(['mine', 'other']);
+    expect(localTabsOf(readLocalTabCopy(KEY), 'session-2').map((t) => t.id)).toEqual(['other']);
+  });
+
+  it('leaves a copy that has no tab of it, unless its surface had the session open', () => {
+    writeLocalTabCopy(KEY, { tabs: [viewer], activeTabId: null }, 'session-2', never);
+    keepOwnTextOfLostSession(KEY, LOST, false);
+    expect(readLocalTabCopy(KEY)?.tabs).toHaveLength(1);
+    keepOwnTextOfLostSession(KEY, LOST, true);
+    expect(readLocalTabCopy(KEY)?.tabs).toHaveLength(0);
   });
 });

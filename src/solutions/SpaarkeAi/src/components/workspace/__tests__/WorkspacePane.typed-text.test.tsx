@@ -48,6 +48,9 @@ interface Row {
 
 let tabsOf: Map<string, TabSaveBody['tabs']>;
 let deleted: Set<string>;
+/** How the server answers for a deleted chat, and until when it takes. */
+let goneCode: string | undefined;
+let holdGone: Promise<void> | null;
 let rowState: 'unavailable' | 'try-again' | null;
 let rowFault: Error | null;
 let holdRows: Promise<void> | null;
@@ -68,7 +71,10 @@ const rowsOf = (): Row[] =>
 
 const mockFetch = jest.fn(async (url: string, init?: RequestInit): Promise<Response> => {
   const [, chat, route] = /\/sessions\/([^/]+)\/([^/?]+)/.exec(url) ?? [];
-  if (chat && deleted.has(chat)) throw httpError(404, { title: 'x', errorCode: 'session.deleted' });
+  if (chat && deleted.has(chat)) {
+    if (holdGone) await holdGone;
+    throw httpError(404, { title: 'x', errorCode: goneCode });
+  }
   if (route === 'tabs' && init?.method === 'PATCH') {
     if (holdSave) await holdSave;
     if (saveFault) throw saveFault;
@@ -278,6 +284,8 @@ beforeEach(() => {
   sessionStorage.clear();
   tabsOf = new Map();
   deleted = new Set();
+  goneCode = 'session.deleted';
+  holdGone = null;
   rowState = null;
   rowFault = null;
   holdRows = null;
@@ -1390,4 +1398,119 @@ describe.each(surfaces)('with two windows of one browser, on %s', (surface, enti
       expect(await textOf(again, id)).toBe(EDITS);
     });
   }
+});
+
+describe.each(surfaces)('a page that is opened again when its chat is not returned, on %s', (_surface, entityContext) => {
+  const TYPED = '<p>Typed by the person</p>';
+  beforeEach(() => {
+    mockSession.entityContext = entityContext;
+  });
+
+  /** A page that is closed before a save of its tabs was answered. Then its chat is deleted, or no longer the person's. */
+  const leaveAndLose = async (fill: (page: Window) => Promise<void>): Promise<void> => {
+    holdSave = new Promise(() => undefined);
+    const page = await openWindow();
+    await fill(page);
+    await wait(300);
+    page.unmount();
+    holdSave = null;
+    deleted.add(CHAT);
+    mockFetch.mockClear();
+  };
+  /** The chat pane goes to another chat, before the answer about the tabs is there or after it. */
+  const openAgain = async (chat: string | null, isSlow: boolean): Promise<Window> => {
+    let answerNow = (): void => undefined;
+    if (isSlow) holdGone = new Promise<void>(resolve => (answerNow = resolve));
+    const page = await openWindow();
+    await page.goTo(chat);
+    await act(async () => answerNow());
+    await wait(1_000);
+    return page;
+  };
+  const savesForTheChat = (): unknown[] =>
+    mockFetch.mock.calls.filter(([url, init]) => url.includes(CHAT) && init?.method === 'PATCH');
+  const typeInto = async (editor: HTMLElement, html: string): Promise<void> => {
+    fireEvent.change(editor, { target: { value: html } });
+    await act(async () => void window.dispatchEvent(new Event('beforeunload', { cancelable: true })));
+  };
+
+  it.each([
+    ['session.deleted', 'another chat', OTHER_CHAT, false],
+    ['session.deleted', 'a new chat', null, true],
+    ['session.not-found-or-not-owned', 'another chat', OTHER_CHAT, true],
+    ['session.not-found-or-not-owned', 'a new chat', null, false],
+  ])('on %s, the typed text of a blank page opens in %s', async (code, _name, chat, isSlow) => {
+    await leaveAndLose(async page => {
+      await openBlankPage(page);
+      await type(page, TYPED);
+    });
+    goneCode = code;
+    const again = await openAgain(chat, isSlow);
+    await waitFor(() => expect(again.view.getByLabelText('editor')).toHaveValue(TYPED));
+    expect(again.view.queryByText('No active tab')).toBeNull();
+    expect(JSON.stringify({ ...localStorage })).not.toContain(CHAT);
+    expect(savesForTheChat()).toEqual([]);
+  });
+
+  it.each(['session.deleted', 'session.not-found-or-not-owned'])(
+    'on %s, nothing that the server returned for the chat comes with it',
+    async code => {
+      await leaveAndLose(async page => {
+        await openBlankPage(page);
+        await type(page, TYPED);
+        await page.open({ widgetType: 'document-viewer', widgetData: { documentId: FILE }, displayName: 'Viewer' });
+        await page.open({
+          widgetData: { compose: { draft: { ledgerRef: 'loop@t1', sessionId: CHAT } } },
+          displayName: 'Drafted',
+        });
+        await typeInto(await page.view.findByDisplayValue(ANSWER), EDITS);
+      });
+      goneCode = code;
+      const again = await openAgain(OTHER_CHAT, false);
+      await waitFor(() => expect(again.view.getByLabelText('editor')).toHaveValue(TYPED));
+      expect(composeTabs(again)).toHaveLength(1);
+      expect(again.view.queryByText(NO_LONGER_THERE)).toBeNull();
+      expect(copies()).not.toContain(CHAT);
+      expect(copies()).not.toContain(FILE);
+      expect(savesForTheChat()).toEqual([]);
+      expect(JSON.stringify(tabsOf.get(OTHER_CHAT) ?? [])).not.toMatch(new RegExp(`${CHAT}|${FILE}|with edits`));
+    }
+  );
+
+  it('what was typed into an upload of the chat does not open', async () => {
+    await leaveAndLose(async page => {
+      await page.open({
+        widgetData: { compose: { upload: { sessionId: CHAT, sessionFileId: FILE } } },
+        displayName: 'Letter',
+      });
+      await typeInto(await page.view.findByLabelText('editor'), '<p>Typed in the file</p>');
+    });
+    const again = await openAgain(OTHER_CHAT, false);
+    expect(again.view.queryByLabelText('editor')).toBeNull();
+    expect(copies()).not.toContain(CHAT);
+    expect(copies()).not.toContain('Typed in the file');
+  });
+
+  it('a chat that is not answered about does not hold the next one back', async () => {
+    await leaveAndLose(async page => {
+      await openBlankPage(page);
+      await type(page, TYPED);
+    });
+    holdGone = new Promise<void>(() => undefined);
+    const page = await openWindow();
+    await page.goTo(OTHER_CHAT);
+    await page.open({ widgetType: 'document-viewer', widgetData: { documentId: FILE }, displayName: 'Viewer' });
+    await waitFor(() => expect(JSON.stringify(tabsOf.get(OTHER_CHAT) ?? [])).toContain(FILE), { timeout: 10_000 });
+  });
+
+  it('a 404 that does not say that the chat is gone leaves the text with its chat', async () => {
+    await leaveAndLose(async page => {
+      await openBlankPage(page);
+      await type(page, TYPED);
+    });
+    goneCode = undefined;
+    const again = await openAgain(OTHER_CHAT, false);
+    expect(again.view.queryByLabelText('editor')).toBeNull();
+    expect(copies()).toContain(CHAT);
+  });
 });

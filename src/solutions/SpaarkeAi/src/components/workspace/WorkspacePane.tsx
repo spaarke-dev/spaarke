@@ -67,7 +67,7 @@ import type {
 // Those symbols are no longer needed at this site; capability dispatchers
 // (the shared dispatchConsumer helper via its `workspaceTarget` arg +
 // FilePreviewContextWidget.dispatchSummarizeOnly) own them now.
-import { buildBffApiUrl, isApiError } from '@spaarke/auth';
+import { buildBffApiUrl, isApiError, problemOf } from '@spaarke/auth';
 import { usePaneCollapseContext, useComposeLaunch, useAnalysisLaunch } from '../shell/ThreePaneShell';
 // R3 ("Visible to assistant") — deep-import the cross-pane bridge hook (not the
 // `@spaarke/compose-components` barrel) so this workspace-pane module does NOT transitively pull the
@@ -98,6 +98,7 @@ import {
   holdsDraft,
   isKeptHere,
   keepDraftsOfDeletedSession,
+  keepOwnTextOfLostSession,
   localTabsOf,
   readLocalTabCopy,
   pruneLocalTabCopy,
@@ -107,7 +108,13 @@ import {
   type LocalTabCopy,
 } from './localTabCopy';
 import { OpenTabClaims, type IsTextElsewhere } from './openTabClaims';
-import { SessionTabSaver, isTemporaryFault, retryDelay, type TabSaveProblem } from './sessionTabSaver';
+import {
+  SessionTabSaver,
+  NO_SESSION_CODES,
+  isTemporaryFault,
+  retryDelay,
+  type TabSaveProblem,
+} from './sessionTabSaver';
 import {
   generalTitleOf,
   ledgerSessionOf,
@@ -155,6 +162,7 @@ import {
   removePersistedComposeTab,
   movePersistedComposeTab,
   keepDraftsOfDeletedSession as keepHomeDraftsOfDeletedSession,
+  keepOwnTextOfLostSession as keepOwnHomeTextOfLostSession,
   keepDraftsOfSession,
   draftTabsOf,
   clearRunInFlight,
@@ -331,6 +339,13 @@ const isDraftedTab = (tab: Pick<SerializableWorkspaceTab, 'widgetType' | 'widget
   tab.widgetType === 'compose' && !holdsDraft(tab as SerializableWorkspaceTab) && ledgerSessionOf(tab.widgetData) !== null;
 
 type IsSessionDeleted = (sessionId: string) => boolean;
+
+/** How long a load of stored tabs waits for the answer about the chat before. */
+const PRIOR_READ_WAIT_MS = 5_000;
+
+/** The keys of the browser's own copies of the records. */
+const recordCopyKeys = (): string[] =>
+  (personalStorage()?.keys() ?? []).filter(key => key.startsWith(`${TAB_ANCHOR_KEY_PREFIX}__`));
 
 /**
  * The text that was typed in a tab without a document, which the browser keeps under the tab's id. `isPlain`: the tab comes back
@@ -851,18 +866,18 @@ export function WorkspacePane({
     },
   });
   const saver = saverRef.current;
-  /** The session that unsaved text in the browser belongs to: none, when the session is deleted. */
-  const sessionOfDrafts = React.useCallback(
-    (sessionId: string | null | undefined): string | undefined =>
-      sessionId && !saver.isDeleted(sessionId) ? sessionId : undefined,
-    [saver]
-  );
-
   /** The deleted sessions this window knows of, beside those the saver has found out about. */
   const deletedSessionsRef = React.useRef(new Set<string>());
   const isSessionDeleted = React.useCallback(
     (sessionId: string): boolean => saver.isDeleted(sessionId) || deletedSessionsRef.current.has(sessionId),
     [saver]
+  );
+
+  /** The session that unsaved text in the browser belongs to: none, when the session is deleted. */
+  const sessionOfDrafts = React.useCallback(
+    (sessionId: string | null | undefined): string | undefined =>
+      sessionId && !isSessionDeleted(sessionId) ? sessionId : undefined,
+    [isSessionDeleted]
   );
 
   /**
@@ -904,8 +919,7 @@ export function WorkspacePane({
         const drafts = textOf(draftTabsOf({ version: COMPOSE_RUN_STATE_SCHEMA_VERSION, tabs }, sessionId));
         return tabs.length > 0 ? keepHomeDraftsOfDeletedSession(entries, sessionId, drafts, now) : entries;
       });
-      for (const key of personalStorage()?.keys() ?? []) {
-        if (!key.startsWith(`${TAB_ANCHOR_KEY_PREFIX}__`)) continue;
+      for (const key of recordCopyKeys()) {
         const tabs = (readLocalTabCopy(key)?.tabs ?? []).filter(tab => isKeptHere(tab) && tab.sessionId === sessionId);
         if (tabs.length > 0) keepDraftsOfDeletedSession(key, sessionId, textOf(tabs), isTextElsewhere);
       }
@@ -1095,6 +1109,23 @@ export function WorkspacePane({
     persistTabsRef.current = persistTabs;
   }, [persistTabs]);
 
+  /**
+   * The server does not return chat `sessionId` any more: it is deleted, or the person may not read it any more. The browser's
+   * own copies keep only the person's own text of it, for new blank pages, and nothing that the server returned for the chat.
+   */
+  const noteLostChat = React.useCallback(
+    (sessionId: string): void => {
+      deletedSessionsRef.current.add(sessionId);
+      changeHomeTabs(entries => keepOwnHomeTextOfLostSession(entries, sessionId));
+      const anchorKey = tabRequestRef.current.tabAnchorKey;
+      for (const key of recordCopyKeys()) {
+        keepOwnTextOfLostSession(key, sessionId, key === anchorKey, isTextElsewhere);
+      }
+      keepTextOfDeletedChat(sessionId);
+    },
+    [changeHomeTabs, isTextElsewhere, keepTextOfDeletedChat]
+  );
+
   // The open conversation was deleted, here or in another window. The server answers a save with that, and then the text of the
   // unsaved drafts is kept here (see `onDeleted` above). What the browser keeps for another chat is changed at once.
   React.useEffect(
@@ -1277,7 +1308,13 @@ export function WorkspacePane({
 
   const isExistingAnalysis = analysisLaunch?.mode === 'existing';
 
-  /** The session's stored tabs, or null when the server knows no such session. Any other failure is thrown. */
+  /** The reads that loads of stored tabs wait for: one of them can say that its chat is lost. */
+  const tabReadsRef = React.useRef(new Set<Promise<void>>());
+
+  /**
+   * The session's stored tabs, or null when the server knows no such session. When it says that it does not have the session any
+   * more, the chat is noted as lost, also when nothing waits for the tabs any more. Any other failure is thrown.
+   */
   const loadStoredTabs = React.useCallback(
     async (sessionId: string): Promise<WorkspaceTabPersistenceSnapshot | null> => {
       const url = buildBffApiUrl(bffBaseUrl, `/ai/chat/sessions/${encodeURIComponent(sessionId)}/tabs`);
@@ -1286,11 +1323,12 @@ export function WorkspacePane({
         const stored = (await response.json()) as Partial<WorkspaceTabPersistenceSnapshot>;
         return { tabs: Array.isArray(stored.tabs) ? stored.tabs : [], activeTabId: stored.activeTabId ?? null };
       } catch (err) {
-        if (isApiError(err, 404)) return null;
-        throw err;
+        if (!isApiError(err, 404)) throw err;
+        if (NO_SESSION_CODES.includes(problemOf(err)?.errorCode)) noteLostChat(sessionId);
+        return null;
       }
     },
-    [bffBaseUrl, authenticatedFetch]
+    [bffBaseUrl, authenticatedFetch, noteLostChat]
   );
 
   // FR-D1: set when a compose `widget_load` ADOPTS a session (the wizard→review
@@ -1467,7 +1505,11 @@ export function WorkspacePane({
       let stored: WorkspaceTabPersistenceSnapshot | null = null;
       if (chatSessionId) {
         try {
-          stored = await loadStoredTabs(chatSessionId);
+          const read = loadStoredTabs(chatSessionId);
+          const forget = (): void => void tabReadsRef.current.delete(answered);
+          const answered: Promise<void> = read.then(forget, forget);
+          tabReadsRef.current.add(answered);
+          stored = await read;
         } catch (err) {
           if (cancelled) return;
           logTelemetryError(TELEMETRY_TAB_RESTORE_LOAD_FAILURE, {
@@ -1481,6 +1523,16 @@ export function WorkspacePane({
           return;
         }
         if (cancelled) return;
+      }
+
+      // A read for the chat before this one can still be under way, and can say that it is lost: the copies are read after it,
+      // unless it takes so long that this chat would be held back.
+      if (tabReadsRef.current.size > 0) {
+        await Promise.race([
+          Promise.all(tabReadsRef.current),
+          new Promise(resolve => window.setTimeout(resolve, PRIOR_READ_WAIT_MS)),
+        ]);
+        if (isCancelled()) return;
       }
 
       const isCopyOpened = !opening.isDocumentOnly && (opening.isSwitch || !isExistingAnalysis);
@@ -1571,7 +1623,11 @@ export function WorkspacePane({
       setIsTabLoadFailed(false);
       setAreStoredTabsHere(true);
       const open = manager.serializeForPersistence();
-      if (chatSessionId) saver.received(chatSessionId, stored, opening.isDocumentOnly ? open : undefined);
+      // Nothing is ever saved for a chat that is lost.
+      const isChatLost = !!chatSessionId && deletedSessionsRef.current.has(chatSessionId);
+      if (chatSessionId && !isChatLost) {
+        saver.received(chatSessionId, stored, opening.isDocumentOnly ? open : undefined);
+      }
       // From here on the copy of the record has the tabs of this session, and no longer those of the one before.
       if (opening.isSwitch && tabAnchorKey) writeLocalCopy(tabAnchorKey, open, chatSessionId);
       settle();
