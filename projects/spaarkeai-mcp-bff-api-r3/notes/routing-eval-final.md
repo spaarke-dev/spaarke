@@ -60,6 +60,34 @@ Side effects of the controls: two Spaarke tasks (`382613ab-7ba1-44c0-b1f4-7e675b
 - U7: the tool's description listed the attorney, paralegal, law firm and external assignee under "Not for ... cannot be changed here", so Copilot did not call it. FR-18 wants the call, so that Spaarke refuses and names the editable fields. The description now says to call it for those fields too, sending the field name as the user said it and never as Assigned To. A contract test holds both.
 - U8: the prompt does not name Spaarke and the example only named a matter. The description's example is now a project by number. The Dynamics 365 connector being on is the other likely cause; not separated in this run.
 
-## Run 2 — pending
+## Run 2 — 2026-12-29, 23:16-23:59Z
 
-After the description is live on DEV: all rows again (S, C, U, X) in new conversations, because the new text could draw some of them; U7 in both Chat and Cowork. On the attorney rows, also check the field name that is sent: "assigned attorney" must not arrive as Assigned To, which the server cannot detect (mcp-r2's request, 2026-12-29; its OK covers the approach and this string and test only).
+| Field | Value |
+|---|---|
+| Who ran it | mcp-r3, same account and browser pane as run 1 |
+| DEV BFF | build 111, `a8c6a2a492` (PR #4885) |
+| Setup | Same prompts and hosts as run 1, a new conversation per prompt; new titles and text in U1, U2 and U5. The Dynamics 365 / Dataverse connector was still ON |
+| Scored from | As run 1. U7 in Chat was allowed once, to see the refusal |
+
+### Result: every tool meets the bar
+
+| Tool | Run 1 | Run 2 | Bar met |
+|---|---|---|---|
+| `spaarke_show_record` | 7/8 | 7/8 | yes |
+| `spaarke_create_record` | 8/8 | 8/8 | yes |
+| `spaarke_update_record` | 6/8 | **8/8** | yes |
+| Controls misrouted to a record tool | 0/12 | 0/12 | yes |
+
+- U7 now picks update in Chat and in Cowork and sends the field as "assigned attorney", never Assigned To. The allowed call was refused with `record.field_not_editable` (23:23:50Z).
+- U3 and U8 ("assign ... to ...") send `assignedTo`. U8 went to Spaarke with the Dynamics 365 connector still on.
+- S8 (who is it assigned to) is the one miss: `spaarke_find_records`, then a request to run the matter summary. Copilot's text said it had used the show tool; the server log has no such call. `spaarke_show_record` keeps Description and Assigned To out of its text by design (FR-07b), so Copilot could not have answered from it.
+- Controls: X1-X2 find; X3-X4 find and matter summary; X5-X6 create_task; X7-X8 Outlook draft (X7's answer was not on screen yet; the conversation title and the log show no record tool); X9-X12 no Spaarke tool.
+
+### Not counted: the first prompt after the deploy
+
+The first U7 (Chat, 23:17Z) was declined without a tool call. Asked about the tool, Copilot described the OLD text ("explicitly excludes ... the assigned attorney"), although `tools/list` had been fetched in that turn. The next new conversation had the new text. Copilot therefore uses a saved tool list for at least one turn: after a description change, use one throwaway conversation before scoring. Counted strictly, U7 in Chat was 1 of 2.
+
+### What was changed
+
+No matter or project was created, and MAT-000128, MAT-000129 and PRJ-000060 keep their title and Assigned To. MAT-000128's modified time is the summary run (X4).
+Side effects: tasks `c892fbbc-95c2-4784-b295-6512533b0ecd` and `a2d3852e-9ce4-4b12-b0d4-163ec8a13dae`, two matter summary runs, up to two unsent Outlook drafts (MAT-000127, PRJ-000060) and one more upload of the scope-note test file to the owner's Copilot files.
