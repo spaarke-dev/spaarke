@@ -430,15 +430,3 @@ Describe 'the parameters' {
         "$($p.Attributes)" | Should -BeLike '*Parameter(Mandatory)*'
     }
 }
-
-Describe 'the SpaarkeMaster source' {
-    It '<table>.<column> is Date Only' -ForEach @(
-        @{ table = 'sprk_Invoice'; column = 'sprk_invoicedate' }
-        @{ table = 'sprk_BillingEvent'; column = 'sprk_eventdate' }
-    ) {
-        $xml = [xml](Get-Content -Raw -LiteralPath (Join-Path (Resolve-Path (Join-Path $PSScriptRoot '..' '..')).Path 'src' 'dataverse' 'solutions' 'SpaarkeMaster' 'Entities' $table 'Entity.xml'))
-        $a = $xml.SelectSingleNode("//attribute[@PhysicalName='$column']")
-        $a.Format | Should -Be 'date'
-        $a.Behavior | Should -Be '2'
-    }
-}

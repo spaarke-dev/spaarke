@@ -1,7 +1,7 @@
 # Invoice date and billing event date: Date Only behaviour
 
 > `sprk_invoice.sprk_invoicedate` and `sprk_billingevent.sprk_eventdate` go from User Local to **Date Only** (GitHub #3859; owner decision 2026-12-30, dev first).
-> An environment has the old behaviour until the procedure in [§3](#3-per-environment-procedure) is run there. The source in `SpaarkeMaster` already says Date Only.
+> An environment has the old behaviour until the procedure in [§3](#3-per-environment-procedure) is run there. The source in `SpaarkeMaster` still says User Local; its change follows in a separate pull request, so no package makes this change yet.
 > Same change as [`sprk_event`](sprk_event-date-columns.md) and [`sprk_todo`](sprk_todo-date-columns.md).
 
 ## 1. The columns
