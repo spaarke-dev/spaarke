@@ -783,6 +783,14 @@ public class EmailAttachmentAddPlanner
         };
     }
 
+    /// <summary>
+    /// #4857: what an add's answer reports as not stored: <paramref name="plan"/>'s names and the ticked attachments the request could
+    /// not identify, which no plan sees. <see langword="null"/> when there are none.
+    /// </summary>
+    internal static IReadOnlyList<string>? NotStoredWith(Plan? plan, EmailMetadata? email) =>
+        (plan?.NotStored ?? []).Concat(email?.SelectedWithoutContent ?? []).Distinct(StringComparer.OrdinalIgnoreCase).ToList()
+            is { Count: > 0 } names ? names : null;
+
     /// <summary>#4857: whether <see cref="ResolveRequestPicks"/> selects nothing for <paramref name="entry"/>, which the user ticked.</summary>
     private static bool ResolvesToNothing(EmailMetadata email, SelectedAttachmentReference entry) =>
         ResolveRequestPicks(email with { SelectedAttachments = [entry] }) is { Count: 0 };

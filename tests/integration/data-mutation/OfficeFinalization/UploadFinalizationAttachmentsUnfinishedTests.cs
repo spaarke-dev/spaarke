@@ -122,6 +122,7 @@ public class UploadFinalizationAttachmentsUnfinishedTests
     [Theory(DisplayName = "#4857: the retry of an add only queues jobs: what it did not create is reported, not created from the old message")]
     [InlineData(2, 1)]
     [InlineData(1, 2)] // its retry could not be sent, so the broker delivered the first message again
+    [InlineData(1, 1)] // the same, dead-lettered in the end and sent again: it looks like a new message
     public async Task TheRetryOfAnAdd_CreatesNothing(int attempt, int delivery)
     {
         var world = TwoAttachments();

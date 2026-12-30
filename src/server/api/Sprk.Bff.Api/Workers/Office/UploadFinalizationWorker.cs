@@ -548,8 +548,9 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
         await UpdateJobStatusAsync(message.JobId, JobStatus.Running, "AddingAttachments", 50, cancellationToken);
 
         // #4857: an earlier run that ended with jobs not queued left what remains. Only those jobs are queued: what it did not create
-        // stays the user's to add again, never created later from this message.
-        var remains = message.MayHaveRunBefore ? await AddRemainderAsync(message.IdempotencyKey, cancellationToken) : null;
+        // stays the user's to add again, never created later from this message. Always asked: a dead-lettered first message sent again
+        // looks like a new one.
+        var remains = await AddRemainderAsync(message.IdempotencyKey, cancellationToken);
         IReadOnlyList<string> notCreated;
         IReadOnlyList<SavedAttachment> unfinished;
         if (remains is not null)
@@ -2145,7 +2146,6 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
     /// <param name="documentName">Task 146: the name the child is shown under (<c>sprk_documentname</c>,
     /// <see cref="SpeUploadPath.AttachmentDocumentName"/>): the attachment's own name, with <paramref name="storedName"/>'s " (n)"
     /// when the name repeats. <c>sprk_filename</c> stays the attachment's own name.</param>
-    /// <returns>#4857: whether its profile and index jobs were queued. The document itself is complete once this returns.</returns>
     /// <returns>#4857: the created document when its profile or index job was not queued; otherwise <see langword="null"/>.</returns>
     private async Task<Guid?> ProcessSingleAttachmentAsync(
         EmailAttachmentInfo attachment,
