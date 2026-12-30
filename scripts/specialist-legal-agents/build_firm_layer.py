@@ -1,14 +1,17 @@
 """build_firm_layer.py - the firm layer body for the one active Firm-layer sprk_agentprofile row (specialist-legal-agents-contracts-r2 task 042).
 
-Reuses scripts/legal-agents/positions_seed_lint.py (task 001) unchanged: every baseline playbook of the five contract practices
+Reuses scripts/legal-agents/positions_seed_lint.py (task 001): every baseline playbook of the five contract practices
 (nda: Mutual, Disclosing, Receiving; msa; services; licence; dpa) is mapped onto AgentPosition (one position per '## topic:' block,
-its Preferred line, source 'firm') and linted. It adds only the four authority members the firm layer must state (FR-03, task 003:
+its Preferred line, source 'firm') and linted. A block that has a Fallback line keeps it: the position's text is then
+"<Preferred> Acceptable fallback: <Fallback>" (owner decision 2026-12-30; the text stays plain, spec Q7). The words "Acceptable fallback:"
+are read by the agreement-position-plan and agreement-redline-summary prompts; tests/test_build_firm_layer.py holds the three together.
+It also adds the four authority members the firm layer must state (FR-03, task 003:
 a firm layer missing any of them is refused) and refuses on any finding other than the JOINED advisory (task 001 keeps a JOINED
 baseline; the compiler does not refuse joined text).
 
 Usage: py -3 scripts/specialist-legal-agents/build_firm_layer.py --gate-floor Tier0 --tool spaarke_review_agreement ...
        --model-tier Fast --model-tier Standard --model-tier Reasoning --default-model-tier Standard --out <file>
-Exit codes: 0 written, 1 refused (a finding other than JOINED, a repeated topic and side, or too many positions for one type).
+Exit codes: 0 written, 1 refused (a finding other than JOINED, a layer the schema refuses, a repeated topic and side, or too many positions for one type).
 """
 import argparse
 import collections
@@ -22,7 +25,13 @@ import positions_seed_lint as lint  # noqa: E402  (read-only reuse)
 
 GATE_TIERS = ("Tier0", "Tier1", "Tier2a", "Tier2b", "Tier2c", "Tier3", "Tier4")  # GateRiskTier member names
 MODEL_TIERS = ("Fast", "Standard", "Reasoning")  # AiModelTier member names
+FALLBACK_LABEL = "Acceptable fallback:"  # the prompts name it; change all three together
 MAX_POSITIONS_PER_TYPE = 200  # AgentProfileCompiler.MaxPositionsPerType
+
+
+def position_text(preferred, fallback):
+    """The text the reviewer model and the attorney read: the Preferred line, and the Fallback line when the playbook has one."""
+    return f"{preferred} {FALLBACK_LABEL} {fallback}" if fallback else preferred
 
 
 def build(gate_floor, tools, model_tiers, default_tier):
@@ -32,13 +41,16 @@ def build(gate_floor, tools, model_tiers, default_tier):
             document, findings = lint.lint_playbook(path, practice)
             rel = os.path.relpath(path, lint.REPO).replace("\\", "/")
             refusals += [f"{rel}: {f['code']} {f.get('topicId', '')}" for f in findings if f["code"] != "JOINED"]
-            for p in (document or {}).get("positions", []):
+            positions_here = (document or {}).get("positions", [])
+            fallbacks = lint.fallbacks_from_playbook(path, lint.load_catalogue(practice)) if positions_here else {}
+            for p in positions_here:
                 key = (p["topicId"], p["onBehalfOf"])
                 if key in seen:
                     refusals.append(f"{rel}: DUPLICATE {p['topicId']} / {p['onBehalfOf']}")
                     continue
                 seen.add(key)
-                positions.append({"topicId": p["topicId"], "onBehalfOf": p["onBehalfOf"], "text": p["text"], "source": "firm"})
+                positions.append({"topicId": p["topicId"], "onBehalfOf": p["onBehalfOf"],
+                                  "text": position_text(p["text"], fallbacks.get(p["topicId"])), "source": "firm"})
     per_type = collections.Counter(p["topicId"].split(".")[0] for p in positions)
     refusals += [f"{t}: {n} positions, over {MAX_POSITIONS_PER_TYPE}" for t, n in per_type.items() if n > MAX_POSITIONS_PER_TYPE]
     layer = {
@@ -49,6 +61,7 @@ def build(gate_floor, tools, model_tiers, default_tier):
         "defaultModelTier": default_tier,
         "positions": positions,
     }
+    refusals += [f"{f['code']} {f['message']}" for f in lint.schema_findings(layer)]  # the text with its fallback, not only the Preferred line
     return layer, per_type, refusals
 
 
