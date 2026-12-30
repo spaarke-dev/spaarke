@@ -59,7 +59,7 @@ public sealed partial class DoNotRenewExecutionTests
         await NothingMoreAsync(() => CheckAsync(DoNotRenew, 3, ThirdRun));
     }
 
-    [Fact(DisplayName = "405ap must-fire: a period decided to be paid under a parent's instruction, which then gets a number: the decision is taken back, its open Tasks stay, and the instruction Task is made once")]
+    [Fact(DisplayName = "405ap must-fire: a period decided to be paid under a parent's instruction, which then gets a number: the decision is taken back, its open Tasks stay and say that the instruction was not applied, and the instruction Task is made once")]
     public async Task APaymentTakenBack_KeepsTheTasks_AndAsksForAnInstruction()
     {
         await DecidedAsync(PayAuto, tasks: true);
@@ -73,14 +73,13 @@ public sealed partial class DoNotRenewExecutionTests
         (Outcome(), Decision()).Should().Be((null, null));
         PeriodTasks().Should().BeEquivalentTo(InstructionMember, DueMember, GraceMember);
         (_world.Row(DueMember).Id, _world.Row(GraceMember).Id).Should().Be(ids);
+        foreach (var member in PeriodTasks())
+            DescriptionOf(member).Split(NotApplied).Should().HaveCount(2, "each says it once");
         await NothingMoreAsync(() => CheckAsync(PayAuto, 3, ThirdRun));
     }
 
-    /// <summary>
-    /// An interim state, on purpose. Without open work the earlier record stays the only one, and nobody is shown that it is of the earlier abandonment. Slice S3 changes this
-    /// test: switch-on row "S2-11, second half: the earlier record is shown to a person with its own code".
-    /// </summary>
-    [Theory(DisplayName = "405ap (interim until S3): a period that is abandoned again after its abandonment was taken back: with open Tasks these are kept; without open work there is no second 'do not pay' record, no Task, and the first record stays as it is")]
+    /// <summary>Switch-on row "S2-11, second half: the earlier record is shown to a person with its own code"; <see cref="ARecordOfAnEarlierDecision_IsShown"/> has the rest of it.</summary>
+    [Theory(DisplayName = "405ap must-fire: a period that is abandoned again after its abandonment was taken back: with open Tasks these are kept; without open work there is no second 'do not pay' record, no Task, and the first record stays as it is and is shown as one of an earlier decision")]
     [InlineData(true)]
     [InlineData(false)]
     public async Task ALaterAbandonment_GivesNoSecondRecord(bool openTasks)
@@ -106,7 +105,8 @@ public sealed partial class DoNotRenewExecutionTests
             _world.Rows[id].Attributes.Should().BeEquivalentTo(attributes);
         result.Intents!.Single(i => i.IntentId == PlanOf("DO_NOT_RENEW", null).Intents.Single(p => p.MemberKey == RecordMember).IntentId).Should().Match<IntentOutcome>(i => openTasks
             ? i.State == nameof(IntentState.NotChosen) && i.Code == ExecutorCodes.PeriodOpenSideKept
-            : i.State == nameof(IntentState.AlreadyApplied) && i.EventId == _world.Record().Id);
+            : i.State == nameof(IntentState.NotChosen) && i.Code == ExecutorCodes.PeriodRecordEarlier && i.EventId == null && i.LookalikeEventId == _world.Record().Id);
+        result.Reviews.Should().ContainSingle(r => r.Code == ExecutorCodes.PeriodRecordEarlier).Which.Should().BeEquivalentTo(Shown(_world.Record(), ExecutorCodes.PeriodRecordEarlier));
     }
 
     [Theory(DisplayName = "405ap must-fire: an abandonment that stays because its lapse date has passed: the period is settled, no Task and no record is made, and what is there stays unchanged, on two days in a row")]
@@ -144,7 +144,7 @@ public sealed partial class DoNotRenewExecutionTests
             EventStatusCode.IsOpenWork(Choice(_world.Row(DueMember), EventStateColumns.StatusCode)!.Value).Should().BeTrue();
     }
 
-    [Fact(DisplayName = "405ap: a payment that is under way stays, the period is open, and its Tasks stay as they are; the instruction Task of a period without a standing instruction is added once")]
+    [Fact(DisplayName = "405ap: a payment that is under way stays, the period is open, and its Tasks stay as they are but for the sentence of an instruction that was not applied, which is true also after a person has decided; the instruction Task of a period without a standing instruction is added once")]
     public async Task APaymentUnderWay_KeepsItsTasks()
     {
         await DecidedAsync(PayAuto, tasks: true);
@@ -157,8 +157,13 @@ public sealed partial class DoNotRenewExecutionTests
 
         Decision().Should().Be((int)IpRenewalDecisionRules.DecisionPay);
         PeriodTasks().Should().BeEquivalentTo(InstructionMember, DueMember, GraceMember);
-        due.Attributes.Should().BeEquivalentTo(before.Item1);
-        grace.Attributes.Should().BeEquivalentTo(before.Item2);
+        foreach (var (task, attributes) in new[] { (due, before.Item1), (grace, before.Item2) })
+        {
+            var said = attributes.Single(a => a.Key == PlanExecutor.DescriptionColumn);
+            task[PlanExecutor.DescriptionColumn].Should().Be(NotApplied + Environment.NewLine + said.Value);
+            task.Attributes.Where(a => a.Key != PlanExecutor.DescriptionColumn).Should().BeEquivalentTo(attributes.Where(a => a.Key != PlanExecutor.DescriptionColumn));
+        }
+
         await NothingMoreAsync(() => CheckAsync(PayAuto, 3, ThirdRun));
 
         // Another number, a completed instruction Task, and a grace period that is over: still no second Task, no decision and no lapse.

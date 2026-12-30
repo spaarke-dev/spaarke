@@ -85,6 +85,32 @@ public sealed partial class DoNotRenewExecutionTests
             DescriptionOf(member).Should().Be(AssuranceText.For(plan.Intents.Single(i => i.MemberKey == member).Rule.Assurance!.Value));
     }
 
+    [Theory(DisplayName = "405ap must-fire: the Tasks that are there already say it when a later plan's walk ends at a parent's or a family's level, and no longer when a later one's does not; under Monitor only they never do; a 'do not pay' record never does")]
+    [InlineData("ASK", "DEFAULT", null)]
+    [InlineData("ASK", "PARENT", 1L)]
+    [InlineData("PAY_AUTO", "PARENT", 0L)]
+    [InlineData("PAY_AUTO", "PARENT", 5L, "MONITOR_ONLY")]
+    public async Task TasksThatAreThereAlready_GetItAndLoseIt(string code, string source, long? from, string scope = "ENGINE_MANAGED")
+    {
+        _world.SetInstruction(Ask);
+        var plan = Plan(WithThreeTasks(), instead: Instruction(code, source, from, scope));
+        await ExecuteAsync(plan, Run);
+        await ExecuteAsync(plan, LaterRun, plannedNow: true);
+        var before = PeriodTasks().ToDictionary(m => m, DescriptionOf);
+        before.Should().ContainKey(DueMember, "the test's premise");
+        before.Values.Should().NotContainNulls().And.NotContain(t => t.Contains(NotApplied, StringComparison.Ordinal));
+
+        (await ExecuteAsync(Plan(WithThreeTasks(), instead: Instruction("DO_NOT_RENEW", "FAMILY", 3)), ThirdRun, plannedNow: true)).State.Should().Be(PlanExecutionState.Executed);
+
+        foreach (var (member, text) in before)
+            DescriptionOf(member).Should().Be(NotApplied + Environment.NewLine + text);
+
+        (await ExecuteAsync(plan, Guid.NewGuid(), plannedNow: true)).State.Should().Be(PlanExecutionState.Executed);
+
+        foreach (var (member, text) in before)
+            DescriptionOf(member).Should().Be(text);
+    }
+
     [Fact(DisplayName = "405ap must-not-fire: in one plan, the Tasks of another period, of another rule's same period, and a record that is planned closed do not say it")]
     public void OtherTasksOfThePlan_DoNotSayIt()
     {
@@ -104,7 +130,7 @@ public sealed partial class DoNotRenewExecutionTests
         Said(due).Should().Be(warning + Environment.NewLine + NotApplied);
         second.Intents.OfType<CreateTaskIntent>().Select(Said).Should().NotBeEmpty().And.AllBe(warning);
         Said(other).Should().Be(warning);
-        Said(closed).Should().Be(warning);
+        Said(closed).Should().StartWith(warning + Environment.NewLine).And.NotContain(NotApplied);
     }
 
     [Theory(DisplayName = "405ap: a long text of the handler is cut, never the sentence above it, with the rule's warning or without one")]
@@ -145,6 +171,7 @@ public sealed partial class DoNotRenewExecutionTests
         }
     }
 
-    private static EngineEventCreate Claim(OutcomePlan plan, PlanIntent intent, IReadOnlyDictionary<string, object?> columns) => PlanExecutor.ClaimOf(
-        new PlanExecutionRequest(Run, Action, Right, Family, plan.Release!, "settings-1", "corr-405ap", plan), intent, ContentGate.Auto, OutcomeApplyMode.Apply, columns, GateSettings.None);
+    private static EngineEventCreate Claim(OutcomePlan plan, PlanIntent intent, IReadOnlyDictionary<string, object?> columns, DateTime? decidedOn = null) => PlanExecutor.ClaimOf(
+        new PlanExecutionRequest(Run, Action, Right, Family, plan.Release!, "settings-1", "corr-405ap", plan), intent, ContentGate.Auto, OutcomeApplyMode.Apply, columns, GateSettings.None,
+        intent is CreateTaskIntent { ClosedOutcome: not null } ? decidedOn ?? BeforeTheLapse.UtcDateTime : null);
 }

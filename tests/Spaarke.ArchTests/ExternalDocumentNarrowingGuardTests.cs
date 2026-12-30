@@ -1510,6 +1510,10 @@ public class ExternalDocumentNarrowingGuardTests
         ["Sprk.Bff.Api.Services.Rules.Execution.EngineEventWriter::PlanHeldItemAgainAsync"] =
             "Writes only sprk_event's run and rule stamps, its seal (EngineEventColumns constants) and its description on a held renewal Task that verifies, " +
             "under the version the caller read (UpdateIfRowVersionMatchesAsync); never a document.",
+        // Task 405ap: the same writer's write of one sentence on an open renewal Task. RenewalWriteProofGuardTests pins its one caller.
+        ["Sprk.Bff.Api.Services.Rules.Execution.EngineEventWriter::SetNotAppliedTextAsync"] =
+            "Writes only sprk_event's description, on an open renewal Task that verifies, under the version the caller read " +
+            "(UpdateIfRowVersionMatchesAsync); never a document.",
         // spaarke-rules-engine-r1 #4473: the reminder table's one conditional write. sprk_docketreminder is writer-only, and this is its writer.
         ["Sprk.Bff.Api.Services.Rules.Sweeps.Reminder.ReminderStore::UpdateIfUnchangedAsync"] =
             "Writes only sprk_docketreminder (Table, a constant), columns that ReminderStore's own three callers build from its constants, under the " +

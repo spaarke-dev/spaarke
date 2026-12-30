@@ -142,11 +142,31 @@ public class SessionDispatchManifestProbeTests
         var chunks = await Drain(orchestrator.DispatchAsync(new SessionDispatchRequest(
             TenantId, SessionId, BindingId, BuildArgs("file-ghost"))));
 
-        chunks.Should().ContainSingle(c => c.Error != null).Which.Error
-            .Should().Contain("No session files were available",
-                "wait-briefly-or-degrade: an id that never lands still gets the honest error");
+        var refused = chunks.Should().ContainSingle(c => c.Error != null).Subject;
+        refused.Error.Should().Contain("No session files were available",
+            "wait-briefly-or-degrade: an id that never lands still gets the honest error");
+        JsonSerializer.SerializeToElement(refused).GetProperty("errorCode").GetString()
+            .Should().Be("dispatch.files-required", "the Console chooses its text by this code");
         sessions.ReadCount.Should().Be(1 + attempts,
             "the probe is BOUNDED — initial read + at most ReadinessProbeAttempts re-reads");
+    }
+
+    [Theory]
+    [InlineData(false, "dispatch.files-without-text")]
+    [InlineData(true, null)]
+    public async Task DispatchAsync_FileTextNotThere_OnlyAnEmptyTextHasACode(bool readFails, string? expected)
+    {
+        var (orchestrator, textSource) = BuildOrchestrator(new SequencedChatSessionManager(BuildSession("file-A")), probeAttempts: 1);
+        var fetch = textSource.Setup(t => t.FetchAsync(
+            It.IsAny<string>(), It.IsAny<string>(), It.IsAny<IReadOnlyList<ChatSessionFile>>(), It.IsAny<CancellationToken>()));
+        if (readFails) fetch.ThrowsAsync(new InvalidOperationException("Synthetic"));
+        else fetch.ReturnsAsync(new SessionFileText { ExtractedText = " ", DisplayName = "scan.pdf", ChunkCount = 0 });
+
+        var chunks = await Drain(orchestrator.DispatchAsync(new SessionDispatchRequest(
+            TenantId, SessionId, BindingId, BuildArgs("file-A"))));
+
+        var refused = JsonSerializer.SerializeToElement(chunks.Should().ContainSingle(c => c.Error != null).Subject);
+        (refused.TryGetProperty("errorCode", out var code) ? code.GetString() : null).Should().Be(expected);
     }
 
     // ─────────────────────────────────────────────────────────────────────────

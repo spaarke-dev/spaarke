@@ -4,7 +4,8 @@
  *
  * Two browser windows can show the same draft. An editor in which nobody typed holds the text as it was when it was loaded, and the
  * other window can have written a newer one since. So a text is written when it differs from what this editor loaded or wrote last,
- * or when the store has no draft under that id. When both windows change the text, the last one that writes wins.
+ * or when the store has no draft under that id. An editor whose text is unchanged can show the newer one (`showNewer`). When both
+ * windows change the text, the one that finds the other's text (`hasOther`) writes its own under another id.
  *
  * What the editor loaded is compared as the editor returns it (`getLoadedHtml`): it can write the same content in another way than
  * the HTML it was given. So what the store has is compared only with HTML that came from there or went there: the HTML the editor was
@@ -17,6 +18,7 @@ import { getComposeDraft, hasComposeDraft, saveComposeDraft } from './composeDra
 export interface DraftEditor {
   getDraftHtml?(): string | null;
   getLoadedHtml?(): string | null;
+  replaceDraftHtml?(html: string): boolean;
 }
 
 export class ComposeOwnDraft {
@@ -44,6 +46,22 @@ export class ComposeOwnDraft {
     const stored = getComposeDraft(id)?.html;
     const known = this._storedOf(id);
     return stored !== undefined && known !== null && stored !== known;
+  }
+
+  /** Show the newer text of draft `id` from another window, unless the text was changed here. */
+  showNewer(id: string | undefined): void {
+    const stored = id && this.isReplaced(id) ? getComposeDraft(id)?.html : undefined;
+    if (!id || stored === undefined || !this._editor()?.replaceDraftHtml?.(stored)) return;
+    const html = this._editor()?.getDraftHtml?.();
+    if (typeof html === 'string') this._setOwn(id, html, stored);
+  }
+
+  /** The store has a text of draft `id` that this editor neither wrote nor was given, and does not show. */
+  hasOther(id: string): boolean {
+    const stored = getComposeDraft(id)?.html;
+    // What the store had here last counts after another load, too: a save can end then.
+    const known = this._last?.id === id ? this._last.stored : this._given();
+    return stored !== undefined && stored !== known && stored !== this._editor()?.getDraftHtml?.();
   }
 
   /** What the editor shows of draft `id` is not an edit. It says nothing about the store. */

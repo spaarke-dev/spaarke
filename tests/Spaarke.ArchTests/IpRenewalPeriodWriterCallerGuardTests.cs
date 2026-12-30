@@ -74,7 +74,7 @@ public class IpRenewalPeriodWriterCallerGuardTests
     internal const string GuardSession = "Sprk.Bff.Api.Services.Rules.Execution.Core.RenewalRightGuard/Session";
 
     internal static readonly MemberSig GuardPass = Sig(GuardSession, "PassAsync",
-        "System.String", "System.Int32", "System.Collections.Generic.IReadOnlyCollection`1<System.Guid>", Ct, "System.Boolean");
+        "System.String", "System.Int32", "System.Collections.Generic.IReadOnlyCollection`1<System.Guid>", "System.Boolean", Ct);
 
     /// <summary>
     /// The methods allowed to call <c>IpRenewalPeriodWriter.WriteAsync</c>: exactly <see cref="RaiseRenewalRaise"/> (rules task 405a, under uac-r2

@@ -9,7 +9,7 @@ namespace Sprk.Bff.Api.Api.Onboarding;
 
 /// <summary>
 /// <c>POST /api/onboarding/batches/{batchId}/person-answers</c> (data-onboarding task 035): the import job asks who the people of a users
-/// map are. Reads only.
+/// map are, and which of its pairs a person confirmed (task 034). Reads only.
 /// </summary>
 /// <remarks>
 /// <para><b>The gate</b> is that of <see cref="OwnerAnswersEndpoints"/>: the same filter, then
@@ -48,11 +48,11 @@ public static class PersonAnswersEndpoints
 
     private static async Task<IResult> AnswerAsync(
         Guid batchId, HttpContext http, ImportBatchStore batches, IGenericEntityService dataverse, PersonAnswersService service,
-        ILoggerFactory loggers, CancellationToken ct)
+        MatchConfirmationService matches, ILoggerFactory loggers, CancellationToken ct)
     {
         var logger = loggers.CreateLogger(typeof(PersonAnswersEndpoints).FullName!);
         var opened = await OwnerAnswersEndpoints.OpenAsync(
-            "Person answers", batchId, [ImportBatchStore.SourceSystemColumn], http, batches, dataverse, logger, ct).ConfigureAwait(false);
+            "Person answers", batchId, [ImportBatchStore.SourceSystemColumn, ImportBatchStore.CreatedByPersonColumn], http, batches, dataverse, logger, ct).ConfigureAwait(false);
         if (opened.Refusal is { } refusal)
         {
             return refusal;
@@ -71,8 +71,13 @@ public static class PersonAnswersEndpoints
                 $"The request's {invalidField} is missing or not valid.");
         }
 
-        var answers = await service
-            .AnswerAsync(opened.Read.Batch.Extra[ImportBatchStore.SourceSystemColumn] as string, entries, ct).ConfigureAwait(false);
+        var batch = opened.Read.Batch;
+        List<PersonAnswersEntry> people = [.. entries.Where(entry => entry.Match is null)];
+        IReadOnlyList<PersonAnswerItem> about = people.Count == 0 ? []
+            : await service.AnswerAsync(batch.Extra[ImportBatchStore.SourceSystemColumn] as string, people, ct).ConfigureAwait(false);
+        var pairs = await matches.AnswerAsync(batch, [.. entries.Where(entry => entry.Match is not null)], ct).ConfigureAwait(false);
+        var byId = about.Concat(pairs).ToDictionary(answer => answer.Id);
+        List<PersonAnswerItem> answers = [.. entries.Select(entry => byId[entry.Id])];
         logger.LogInformation(
             "Person answers for batch {BatchId} ({Status}): {Resolved} resolved, {Undecided} undecided ({Causes}), {Refused} refused ({Codes})",
             batchId, opened.Reason, answers.Count(a => a.State == PersonAnswersContract.ResolvedState),

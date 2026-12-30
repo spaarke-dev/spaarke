@@ -211,14 +211,17 @@ public sealed class RaiseRenewalHandlerTests
         answer.Should().Be(new OutcomeApplyResult(applied, code) { PeriodStanding = applied ? IpRenewalPeriodStanding.Settled : null });
     }
 
-    [Fact(DisplayName = "405c must-fire: every standing W3 answers reaches the executor unchanged")]
+    [Fact(DisplayName = "405c must-fire: every standing W3 answers reaches the executor unchanged; 405ap: and so does the moment of a standing decision, for a row that was written, updated or already written")]
     public void EveryStanding_PassesThrough()
     {
         foreach (var standing in Enum.GetValues<IpRenewalPeriodStanding>())
         {
             DateTime? decidedOn = standing == IpRenewalPeriodStanding.StandingAbandoned ? new DateTime(2026, 5, 3, 8, 0, 0, DateTimeKind.Utc) : null;
-            RaiseRenewalHandler.ResultOf(new IpRenewalWriteResult(IpRenewalWriteOutcome.AlreadyWritten, Guid.NewGuid(), "ip_renewal.x", standing, decidedOn), finalDelivery: false)
-                .PeriodStanding.Should().Be(standing);
+            foreach (var outcome in new[] { IpRenewalWriteOutcome.Written, IpRenewalWriteOutcome.Updated, IpRenewalWriteOutcome.AlreadyWritten })
+            {
+                RaiseRenewalHandler.ResultOf(new IpRenewalWriteResult(outcome, Guid.NewGuid(), "ip_renewal.x", standing, decidedOn), finalDelivery: false)
+                    .Should().Be(OutcomeApplyResult.Done with { PeriodStanding = standing, DecidedOn = decidedOn });
+            }
         }
     }
 
