@@ -63,10 +63,11 @@ internal static partial class IpKeyFieldChange
     /// <param name="After">The filing date the change gives the right; read only when <paramref name="DateChanges"/>.</param>
     /// <param name="ActionMoves">Whether the transaction moves the right's creating Action.</param>
     /// <param name="TypeThatRaises">The new filing type, where the change calls for its creating Action; <c>null</c>: it calls for none.</param>
+    /// <param name="ChangeId">The id of the change request in <paramref name="Requests"/>, made before anything is sent. Every move has one.</param>
     /// <param name="SecondChangeId">The id of the second change request, should one be needed.</param>
     private sealed record ParentMove(
         Guid RightId, List<OrganizationRequest> Requests, string Column, Guid? Target, Guid? Earlier, IReadOnlyList<IpFactsChangeKind> Facts, bool DateChanges, DateOnly? Before, DateOnly? After,
-        bool ActionMoves, Guid? TypeThatRaises, Guid? OwningTeamBefore, Guid Person, Guid SecondChangeId)
+        bool ActionMoves, Guid? TypeThatRaises, Guid? OwningTeamBefore, Guid Person, Guid ChangeId, Guid SecondChangeId)
     {
         internal bool OfFamily => Column == IpFamilyInvariant.FamilyColumn;
 
@@ -180,7 +181,9 @@ internal static partial class IpKeyFieldChange
 
     /// <summary>
     /// The change inside the reparent. <c>null</c>: written, the owner settled and the step after a re-file run. Else the answer. A write that was refused, met a
-    /// conflict or got no answer is thrown as it came, for <see cref="ApplyAsync"/>'s own answers; the same holds for one that was too late.
+    /// conflict or got no answer is thrown, for <see cref="ApplyAsync"/>'s own answers; the same holds for one that was too late. One that is stored although its send ended
+    /// in a conflict or without an answer is written like any other (<see cref="IpProcessingJobStore.EnsureLandedAsync"/>): the reparent settles the owner by the parent and the family the right
+    /// holds then, and everything after it runs.
     /// </summary>
     /// <remarks>
     /// <para>The person's own rights on the right, on the new parent or family and on the one the right has are asked before (<see cref="CallerMayMakeChangeAsync"/>). What the
@@ -218,7 +221,15 @@ internal static partial class IpKeyFieldChange
                 {
                     using var send = limit?.StartSend(token);
                     sent = true;
-                    await entities.ExecuteTransactionAsync(change.Requests, send?.Token ?? token).ConfigureAwait(false);
+                    try
+                    {
+                        await entities.ExecuteTransactionAsync(change.Requests, send?.Token ?? token).ConfigureAwait(false);
+                    }
+                    catch (Exception ex)
+                    {
+                        await IpProcessingJobStore.EnsureLandedAsync(ex, change.ChangeId, id, entities, clock, logger, "[IP-KEY-CHANGE]", traceId).ConfigureAwait(false);
+                    }
+
                     written = true;
                 },
                 CancellationToken.None).ConfigureAwait(false);

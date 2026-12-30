@@ -157,7 +157,13 @@ public partial class IpKeyFieldChangeTests
             foreach (var action in _actionRows.Where(a => a.Id == moved.Id))
                 action["sprk_basedate"] = moved["sprk_basedate"];
         }
+
+        if (_afterCommit?.Invoke() is { } fault)
+            throw fault;
     }
+
+    /// <summary>Runs once the transaction is stored; what it gives is thrown to the sender.</summary>
+    private Func<Exception?>? _afterCommit;
 
     /// <summary>The right as the one committed transaction writes it, by the application, on the version read, with the person who asked for it.</summary>
     private Entity WrittenByTheApplication()

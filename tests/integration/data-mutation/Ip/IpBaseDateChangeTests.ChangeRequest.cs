@@ -184,6 +184,40 @@ public sealed partial class IpBaseDateChangeTests
         NothingStored();
     }
 
+    /// <summary>A change that is stored is answered as saved, with its Action, however its send ended.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ChangeRequest_ACommitWhoseSendEndsInAFault_IsSaved(bool conflict)
+    {
+        AddAction(IpCreatingTrigger.Created);
+        _faultAfterTheCommit = conflict ? new System.Data.DBConcurrencyException("ConcurrencyVersionMismatch") : new Spaarke.Dataverse.DataverseTransactionException("dropped", null, true, new TimeoutException());
+
+        (await Change("""{"sprk_filingdate":"2026-04-01"}""")).Should().BeOfType<NoContent>();
+
+        _committed.Should().ContainSingle();
+        _jobs.Reads.Should().ContainSingle().Which.Id.Should().Be(_jobs.Single().Id);
+    }
+
+    /// <summary>A conflict whose request can't be read is not confirmed; one whose request is not there changed nothing.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ChangeRequest_AConflict_SaysNothingWasChanged_OnlyWhenItsRequestIsNotThere(bool read)
+    {
+        _rightTransactionFault = new System.Data.DBConcurrencyException("ConcurrencyVersionMismatch");
+        if (!read)
+            _jobs.ReadAnswer = () => Task.FromException<Entity>(new TimeoutException("down"));
+
+        var result = await Change("""{"sprk_filingdate":"2026-04-01"}""");
+
+        if (read)
+            Problem(result, StatusCodes.Status409Conflict, IpErrorCodes.ChangeConflict);
+        else
+            Problem(result, StatusCodes.Status500InternalServerError, IpErrorCodes.SaveNotConfirmed).ProblemDetails.Detail.Should().NotContain("othing was changed");
+        NothingStored();
+    }
+
     /// <summary>Only a fault that names the refused request says that nothing was changed.</summary>
     [Theory]
     [InlineData(null, true)] // no answer
