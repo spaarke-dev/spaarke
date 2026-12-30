@@ -6,14 +6,15 @@
 
 | Field | Value |
 |-------|-------|
-| **Task** | #4857 (attachments stored but never finished). Owner go 2026-12-30 "Yes fix". Worktree `C:\wt4857`, branch `work/word-add-in-4857-attachment-finish`, pushed at c55c8c291f |
-| **Step** | Built; 750 nearest tests pass. Next: one review, uac-r2's agreement at the head, rule-removal check, both halves of the BFF tests, ArchTests, size, PR, merge when clean |
-| **Next Action** | Finish those checks, open the PR (`Fixes #4857`), then merge, ask the Release coordinator to deploy dev, mark ISS-059 fixed, remove `C:\wt4857` with the safe script |
+| **Task** | #4857 (attachments stored but never finished). Owner go 2026-12-30 "Yes fix". Worktree `C:\wt4857`, branch `work/word-add-in-4857-attachment-finish`, head 0e175098b8, PR https://github.com/spaarke-dev/spaarke/pull/5044 |
+| **Step** | Built; one review done, its six findings fixed (da7a6060d3) with tests, every rule checked by removal. Running since 2026-12-30 evening: full tests (scratchpad `d57/`), a scoped re-check of da7a6060d3; uac-r2 (local_94feedd9-4df1-43b0-b64b-8f530ca3626a) asked to agree at the head |
+| **Next Action** | When all are clean and CI is green: merge (--merge), ask the Release coordinator to deploy dev, mark ISS-059 fixed, remove `C:\wt4857` with the safe script |
 
 ### Design of #4857
 - The attachment's create writes every detail and `sprk_sourcetype` (`CreateDocumentRequest.AttachmentDetails`); no update follows. A MIME type over 100 characters is left out.
-- A refused profile or index job fails the job and is retried; the retry queues the jobs of every saved child of the `.eml` again (same keys). An add's retry creates nothing (attempt > 1).
-- A ticked attachment the stored `.eml` lacks: row Failed with the name, message done, no retry. Known limit: two attachments of one name where one came without content are not told apart, so that one is not named.
+- First save: a refused profile or index job fails the job; the retry queues the jobs of every saved child of the `.eml` again (same keys).
+- An add records its remainder in the cache (`{key}:add-remainder`); any later run does only that. Without a remainder it runs as before.
+- A ticked attachment the stored `.eml` lacks, or the request could not identify (`SelectedWithoutContent`): row Failed with the name, message done, no retry.
 - Not repaired: documents already left half filled by older builds.
 
 ### Live check of #4858
