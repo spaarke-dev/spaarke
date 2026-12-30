@@ -25,20 +25,16 @@ const mockProvider = {
 };
 let mockReady = false;
 const mockInitAuth = jest.fn();
-jest.mock(
-  '@spaarke/auth',
-  () => ({
-    resolveRuntimeConfig: async () => ({ ...mockConfig }),
-    initAuth: (c: unknown) => mockInitAuth(c),
-    ensureAuthFromRuntimeConfig: jest.fn(),
-    authenticatedFetch: jest.fn(),
-    getAuthProvider: () => {
-      if (!mockReady) throw new Error('not initialised');
-      return mockProvider;
-    },
-  }),
-  { virtual: true }
-);
+jest.mock('@spaarke/auth', () => ({
+  resolveRuntimeConfig: async () => ({ ...mockConfig }),
+  initAuth: (c: unknown) => mockInitAuth(c),
+  ensureAuthFromRuntimeConfig: jest.fn(),
+  authenticatedFetch: jest.fn(),
+  getAuthProvider: () => {
+    if (!mockReady) throw new Error('not initialised');
+    return mockProvider;
+  },
+}));
 
 const mockSetRuntimeConfig = jest.fn();
 const mockTrackEvent = jest.fn();
