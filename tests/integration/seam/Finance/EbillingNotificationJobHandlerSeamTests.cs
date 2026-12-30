@@ -994,6 +994,28 @@ public sealed class EbillingNotificationJobHandlerSeamTests
         rig.Notified.Select(n => n.RecipientId).Should().Equal(BobUser);
     }
 
+    [Fact(DisplayName = "#1548: an approver whose access cannot be checked (recipient_access_unverified) is counted failed; the others are told, the job completes, and a redelivery sends no second bell")]
+    public async Task InvoiceAccepted_AnUnverifiedRecipient_IsAFailedBell_TheRestAreSent_AndARedeliverySendsNothing()
+    {
+        var rig = new Rig();
+        rig.Actions.Setup(a => a.CreateNotificationAsync(It.Is<CreateNotificationRequest>(r => r.RecipientId == AliceUser), It.IsAny<CancellationToken>()))
+            .Callback((CreateNotificationRequest r, CancellationToken _) => rig.Notified.Add(r))
+            .ReturnsAsync(new CreateNotificationResult(false, null, false, CreateNotificationResult.RecipientAccessUnverified));
+        var job = rig.InvoiceJob(EbillingNotificationEvent.InvoiceAccepted);
+
+        var outcome = await rig.Handler().ProcessAsync(job, CancellationToken.None);
+
+        outcome.Status.Should().Be(JobStatus.Completed, "a withheld bell never fails the step it rides on");
+        rig.Notified.Select(n => n.RecipientId).Should().BeEquivalentTo([AliceUser, BobUser]);
+        rig.Log.Lines.Should().Contain(l => l.Contains("Created 1") && l.Contains("Failed 1"), "partial success stays partial");
+
+        rig.Notified.Clear();
+        var second = await rig.Handler().ProcessAsync(job, CancellationToken.None);
+
+        second.Status.Should().Be(JobStatus.Completed);
+        rig.Notified.Should().BeEmpty("the at-most-once marker was written before the bells: nobody is told twice");
+    }
+
     // ── Doubles ──
 
     /// <summary>An in-memory idempotency cache. <see cref="DropsWrites"/> models the cache that fails open (a write is lost, a read says "never seen").</summary>

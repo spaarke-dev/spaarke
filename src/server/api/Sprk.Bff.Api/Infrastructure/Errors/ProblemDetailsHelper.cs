@@ -187,7 +187,9 @@ public static partial class ProblemDetailsHelper
     /// <param name="reasonCode">Stable machine-readable deny code, <c>{domain}.{area}.{action}.{reason}</c>.</param>
     /// <param name="detail">
     /// Optional. What was actually checked and what would grant it. Defaults to "Access denied", which
-    /// tells the user nothing — supply a real explanation wherever the denying code knows one.
+    /// tells the user nothing — supply a real explanation wherever the denying code knows one. A system failure
+    /// (<see cref="Spaarke.Core.Auth.AuthorizationResult.SystemFailureReasonCode"/>) defaults to <see cref="SystemFailureDetail"/>:
+    /// nobody was denied, the check could not be made (#4489).
     /// <b>It MUST NOT name a cause the denying code did not establish</b>; an authorization layer that
     /// cannot observe a permission must not claim the caller lacks it (spec FR-B03).
     /// </param>
@@ -211,10 +213,14 @@ public static partial class ProblemDetailsHelper
         return Results.Problem(
             title: "Forbidden",
             statusCode: 403,
-            detail: string.IsNullOrWhiteSpace(detail) ? "Access denied" : detail,
+            detail: !string.IsNullOrWhiteSpace(detail) ? detail
+                : reasonCode == Spaarke.Core.Auth.AuthorizationResult.SystemFailureReasonCode ? SystemFailureDetail : "Access denied",
             extensions: extensions
         );
     }
+
+    /// <summary>What a 403 system failure tells the person: one text for every record and every fault, on a read and on a write.</summary>
+    internal const string SystemFailureDetail = "Your permission to do this could not be checked. Try again.";
 
     /// <summary>
     /// The ONE 409 for a record-owner refusal (unified-access-control-r2 task 146): the write was not made because no
@@ -240,17 +246,50 @@ public static partial class ProblemDetailsHelper
         }
 
         return Results.Problem(
-            title: "Record owner unresolved",
+            title: RecordOwnerRefusedTitle(refusalCode),
             // fm task 056: the private-message write guard's read fault is retryable too.
             statusCode: string.Equals(refusalCode, Sprk.Bff.Api.Services.Dataverse.RecordOwnerRefusal.DirectTeamUnavailable,
                 StringComparison.Ordinal)
                 || string.Equals(refusalCode, Sprk.Bff.Api.Services.Communication.Access.PrivateMessageWriteGuard.CheckUnavailable,
                     StringComparison.Ordinal)
+                // rules-engine task 408b: the engine-event lock's read fault is retryable too.
+                || string.Equals(refusalCode, Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.CheckUnavailable,
+                    StringComparison.Ordinal)
+                // rules-engine task 405b: and the renewal-task check's.
+                || string.Equals(refusalCode, Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.CheckUnavailableCode,
+                    StringComparison.Ordinal)
                 ? StatusCodes.Status503ServiceUnavailable
                 : StatusCodes.Status409Conflict,
-            detail: $"The {noun} was not saved: {reason ?? "no owner could be resolved"}.",
+            // rules-engine task 405ag: an Action with deadlines is answered in the lock's own words, whole sentences for the person who reads them.
+            detail: string.Equals(refusalCode, Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.HasDeadlinesReasonCode, StringComparison.Ordinal)
+                ? $"{reason}."
+                : $"The {noun} was not saved: {reason ?? "no owner could be resolved"}.",
             extensions: extensions);
     }
+
+    /// <summary>
+    /// The title of a <see cref="RecordOwnerRefused(string?, string?, string, string?)"/> answer. The two private-message
+    /// codes (fm task 056) are not about an owner, so they carry their own titles; every other code keeps
+    /// "Record owner unresolved" (DI-038, #3023). Clients branch on <c>reasonCode</c>, never on the title.
+    /// </summary>
+    internal static string RecordOwnerRefusedTitle(string? refusalCode) => refusalCode switch
+    {
+        Sprk.Bff.Api.Services.Dataverse.RecordOwnerRefusal.PrivateMessageNotFileable => "Private message cannot be filed",
+        Sprk.Bff.Api.Services.Communication.Access.PrivateMessageWriteGuard.CheckUnavailable => "Private message check unavailable",
+        // rules-engine task 408b: the engine-event lock is not about an owner either.
+        Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.LockedReasonCode => "Event right and type are fixed",
+        Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.CheckUnavailable => "Event lock check unavailable",
+        Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.BaseDateReasonCode => "Event base date is fixed",
+        Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.HasDeadlinesReasonCode => "Action right and type are fixed",
+        // rules-engine task 405b: nor is the renewal-task check.
+        Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.UseClosureRouteCode =>
+            Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.UseClosureRouteTitle,
+        Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.UseClosureRouteNoticeCode =>
+            Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.UseClosureRouteNoticeTitle,
+        Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.CheckUnavailableCode =>
+            Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.CheckUnavailableTitle,
+        _ => "Record owner unresolved",
+    };
 
     /// <summary>
     /// The ONE 409 for a document delete refused because other documents still name the document as their
@@ -348,7 +387,8 @@ public static partial class ProblemDetailsHelper
     /// <param name="traceId">Optional correlation id for support.</param>
     /// <param name="traceIdExtension">The extension the id is carried under: <c>traceId</c> by default; a route whose other
     /// problems carry <c>correlationId</c> (Finance) passes that, so its 409 matches them (#2143 round 3).</param>
-    public static IResult RecordOwnerUnsettled(string noun, string? traceId = null, string traceIdExtension = "traceId")
+    /// <param name="detail">The words of a route that wrote more than the filing, in place of the ones about the re-file; <c>null</c>: those.</param>
+    public static IResult RecordOwnerUnsettled(string noun, string? traceId = null, string traceIdExtension = "traceId", string? detail = null)
     {
         var extensions = new Dictionary<string, object?>
         {
@@ -362,7 +402,7 @@ public static partial class ProblemDetailsHelper
         return Results.Problem(
             title: "Record changed concurrently",
             statusCode: StatusCodes.Status409Conflict,
-            detail: $"The {noun} was changed by someone else while it was being re-filed, so where it is filed and who owns it "
+            detail: detail ?? $"The {noun} was changed by someone else while it was being re-filed, so where it is filed and who owns it "
                 + "could not be settled. Reload it and try again.",
             extensions: extensions);
     }

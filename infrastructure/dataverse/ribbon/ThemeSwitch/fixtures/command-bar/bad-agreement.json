@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "tables": {
+    "sprk_matter": [
+      { "kind": "set", "bar": "HomepageGrid", "row": "fx-bad-agreement", "control": "sprk.Matter.NewWizard.Grid.Button", "attributes": { "LabelText": "New Matter" }, "ownedBy": "wizard ribbon family", "agreement": "https://example.invalid/agreed" }
+    ]
+  }
+}

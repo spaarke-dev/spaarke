@@ -79,6 +79,8 @@ beforeEach(() => {
           contactId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
           email: 'ann@firm.example',
           projects: [],
+          // The BFF's own answer that the submit route admits this caller on the matter (#3576): the record view needs it.
+          records: [{ recordType: 'matter', recordId: MATTER_ID, accessLevel: 'Collaborate', canSubmitInvoice: true }],
           firms: [FIRM],
         });
       }

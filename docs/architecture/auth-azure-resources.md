@@ -607,22 +607,32 @@ For OBO to work, the BFF API app registration **must** have:
 
 ### Debugging OBO Issues
 
-**Application Insights Query** (successful OBO):
+**A successful OBO read logs nothing at Warning or above.** Since #3730 the `[UAC-DIAG]` success lines
+(`Using OBO authentication for user context`, the `GetUserAccessManyAsync START` line, the response bodies) are
+`Debug`, so they do not reach Application Insights at the default level. Look for the failure markers instead,
+which `DataverseAccessDataSource` still logs at `Warning` (or `Error`):
+
 ```kusto
 traces
-| where message contains "UAC-DIAG"
 | where timestamp > ago(1h)
-| project timestamp, message
+| where severityLevel >= 2
+| where message has_any ("[UAC-DIAG]", "Could not find Dataverse user", "Failed to fetch access data", "OBO failed")
+| project timestamp, severityLevel, message
 | order by timestamp desc
 ```
 
-Expected log sequence:
-```
-[UAC-DIAG] Using OBO authentication for user context
-[UAC-DIAG] Set OBO token on HttpClient authorization header
-[UAC-DIAG] Dataverse user lookup successful: {systemuserid}
-[UAC-DIAG] Direct query GRANTED for user {userId} on document {documentId}
-```
+| Marker (message starts with / contains) | Level | Meaning |
+|---|---|---|
+| `[UAC-DIAG] systemuser lookup failed: {StatusCode}` / `[UAC-DIAG] systemuser lookup threw` | Warning | The oid → systemuser lookup faulted (every document of the request denies, not cached) |
+| `Could not find Dataverse user for Azure AD OID` | Warning | The lookup found no systemuser (`lookup faulted: False`) or faulted (`True`) |
+| `[UAC-DIAG] RPA-FALLBACK: RetrievePrincipalAccess returned {StatusCode}` / `returned an unparseable body` / `threw` | Warning | No RPA answer; fell back to the read probe (rights capped at Read, not cached) |
+| `[UAC-DIAG] Document query FAILED: StatusCode=` | Warning | The read probe did not return 2xx |
+| `[UAC-DIAG] Access denied: {FailureReason}` | Warning | The probe was refused (403) or the document was not found (404) |
+| `Failed to fetch access data for user` | Error | A document read (or the whole batch) threw; fail closed with None |
+| `OBO failed - ...` | Error | The MSAL on-behalf-of exchange failed |
+
+To see the success sequence, raise the `Spaarke.Dataverse.DataverseAccessDataSource` category to `Debug` on the
+App Service temporarily.
 
 **Common OBO Errors**:
 
@@ -874,6 +884,12 @@ Update the [Client Secrets Inventory](#client-secrets-inventory) section in this
 
 ## Production App Registrations
 
+> ⚠️ **Historical: this no longer exists.** The shared production stack (`rg-spaarke-platform-prod`, `spaarke-bff-prod`,
+> `sprk-platform-prod-kv`, `api.spaarke.com`) was deleted on 2026-08-31
+> ([record](../assessments/azure-prod-stack-decommission-2026-08-31.md)). Provisioning step H3 now creates one
+> BFF app registration per customer, which signs in with a federated credential instead of a client secret. The tables and
+> manual steps up to "Related Articles" are kept as a record; do not follow them.
+
 > **Created by**: `scripts/Register-EntraAppRegistrations.ps1`
 > **Verified by**: `scripts/Test-EntraAppRegistrations.ps1`
 > **Tenant**: Same as dev (`a221a95e-6abc-4434-aecc-e48338a1b2f2`)
@@ -899,7 +915,7 @@ api://{client-id}/user_impersonation
 ```
 
 **API Permissions** (Delegated):
-- Microsoft Graph: `Files.ReadWrite.All`, `Sites.ReadWrite.All`, `User.Read`, `Mail.Send`
+- Microsoft Graph: `Files.ReadWrite.All`, `Sites.ReadWrite.All`, `User.Read`, `Mail.Send`, `Mail.ReadWrite` (threaded replies: Graph `createReply` makes a draft)
 - Dynamics CRM: `user_impersonation`
 
 **Known Client Applications**: *(configured after PCF and Code Page prod client registrations are created)*
@@ -957,6 +973,11 @@ api://{client-id}/user_impersonation
 ---
 
 ## Production Custom Domain & SSL
+
+> ⚠️ **Historical: this no longer exists.** The shared production stack (`rg-spaarke-platform-prod`, `spaarke-bff-prod`,
+> `sprk-platform-prod-kv`, `api.spaarke.com`) was deleted on 2026-08-31
+> ([record](../assessments/azure-prod-stack-decommission-2026-08-31.md)). Customer APIs use
+> `https://sprk-{customerId}-prod-api.azurewebsites.net`. Do not run the commands in this section.
 
 > **Configured by**: `scripts/Configure-CustomDomain.ps1`
 > **Verified by**: `scripts/Test-CustomDomain.ps1`

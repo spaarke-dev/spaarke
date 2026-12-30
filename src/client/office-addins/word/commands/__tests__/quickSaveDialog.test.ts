@@ -15,7 +15,7 @@ import {
 } from '@shared/commands/quickSaveDialog';
 
 const ORG = 'https://spaarkedev1.crm.dynamics.com';
-const RECORD_URL = `${ORG}/main.aspx?appname=sprk_MatterManagement&etn=sprk_document&id=2bcfc5d2-0000-4000-8000-000000000001&pagetype=entityrecord&navbar=off`;
+const RECORD_URL = `${ORG}/main.aspx?appname=sprk_MatterManagement&etn=sprk_document&id=2bcfc5d2-0000-4000-8000-000000000001&pagetype=entityrecord`;
 
 interface FakeDialog {
   close: jest.Mock;

@@ -25,8 +25,6 @@
 // writers, the safety net in the existing SecureRootInheritanceJob (ADR-036: no new job, no timer). No package, endpoint,
 // interface or DI registration; one Dataverse column (scripts/Set-AccessInheritanceSchema.ps1).
 
-using System.Text.Json;
-using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
@@ -243,7 +241,7 @@ public static class AccessFollowsParent
     public const string SecureFlagReasonCode = "sdap.access.secure_flag_transition_only";
 
     /// <summary>The secure flag's column.</summary>
-    internal const string SecureFlagColumn = "sprk_issecure";
+    internal const string SecureFlagColumn = Spaarke.Dataverse.Invariants.RecordColumnSets.SecureFlagColumn;
 
     /// <summary>True when a write key names <c>sprk_issecure</c> (any spelling a BFF writer uses).</summary>
     internal static bool NamesSecureFlag(IEnumerable<KeyValuePair<string, object?>> writes) =>
@@ -304,7 +302,8 @@ public static class AccessFollowsParent
 /// <see cref="InheritedAccessPermission.DecideDocument"/>, and it differs from the work assignment and project rule in
 /// three ways:</para>
 /// <list type="bullet">
-/// <item>The floor is the task 173 value (the tops of the filing), and the Secure fields are always false.</item>
+/// <item>The floor is what its parents give it (<see cref="InheritedAccessPermission.ResolveAsync"/>: the tops of the filing, and the
+/// own narrowing of every communication and document on the way), and the Secure fields are always false.</item>
 /// <item>A re-file follows the new parents.</item>
 /// <item>The column is NOT field-secured there. The stored value is max(own, inherited), and the inherited part is
 /// recomputed from the parents and never read from the record. So an edit of the value or of the record can only remove the
@@ -334,9 +333,21 @@ internal sealed record AccessInheritance(
     internal bool OwnProvisional { get; private init; }
 
     /// <summary>
+    /// spaarke-intake-pipeline-r1 task 021b (uac-r2's release shape, point 1): the own narrowing is the SYSTEM hold an intake
+    /// harness puts on its outputs until the request's Return (<c>NdaIntakeHarness.RestrictUntilReturn</c>), not one a person
+    /// chose. Everywhere but the Return release it is a plain own narrowing: <see cref="OwnPermissionOf(int, int?, AccessInheritance?, int, bool, out bool)"/>
+    /// ignores it, so the reconciler keeps the Restricted as max(own, inherited). The Return release
+    /// (<c>CoreAncestorResolver.PlanReturnReleaseAsync</c>) lifts the narrowing only while this marker is still on the row and the
+    /// stored value is untouched; a narrowing a person set (no marker) stays (round 87). Set ONLY by
+    /// <see cref="OwnNarrowingUntilReturn"/> and read back by <see cref="Parse"/> (<c>AccessInheritanceUntilReturnMarkerGuardTests</c>);
+    /// a later record keeps it only through <see cref="KeepingUntilReturnWith"/>, and every <c>with</c> drops it.
+    /// </summary>
+    internal bool OwnUntilReturn { get; private init; }
+
+    /// <summary>
     /// Round 122 fix round 1 (K3): the copy constructor every <c>record with { … }</c> runs. It copies the facts and DROPS
     /// <see cref="OwnProvisional"/>, so a <c>with</c> can never carry the marker by accident; <see cref="KeepingProvisionalWith"/>
-    /// sets it again, explicitly.
+    /// sets it again, explicitly. Task 021b: it drops <see cref="OwnUntilReturn"/> the same way.
     /// </summary>
     private AccessInheritance(AccessInheritance original)
     {
@@ -346,12 +357,12 @@ internal sealed record AccessInheritance(
         FloorPermission = original.FloorPermission;
         OwnSecure = original.OwnSecure;
         OwnPermission = original.OwnPermission;
-        // OwnProvisional is deliberately not copied.
+        // OwnProvisional and OwnUntilReturn are deliberately not copied.
     }
 
     /// <summary>The column (Multiple lines of text) on <c>sprk_workassignment</c> and <c>sprk_project</c> (field-secured), and on
     /// <c>sprk_document</c> (task 189; not secured, see the remarks).</summary>
-    internal const string Column = "sprk_accessinheritance";
+    internal const string Column = Spaarke.Dataverse.Invariants.RecordColumnSets.DocumentAccessRecordColumn;
 
     /// <summary>
     /// Task 175 fix round (verifier F1-1): a caller-supplied write that names <see cref="Column"/> — the record of what is
@@ -365,26 +376,14 @@ internal sealed record AccessInheritance(
     internal static bool IsNamedIn(IEnumerable<KeyValuePair<string, object?>> writes) =>
         writes.Any(w => string.Equals(SecureRootInheritance.NormalizeColumn(w.Key), Column, StringComparison.OrdinalIgnoreCase));
 
-    private const int Version = 1;
-
-    private static readonly JsonSerializerOptions Json = new()
+    /// <summary>The column's text. Task 021b: <c>ownUntilReturn</c> is written only when true, as <c>ownProvisional</c> is.</summary>
+    /// <remarks>Data-onboarding task 015 slice 4d-3: the stored shape is the shared
+    /// <see cref="Spaarke.Dataverse.Invariants.AccessInheritanceText"/>, the one writer and reader of the text.</remarks>
+    internal string Serialize()
     {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        DefaultIgnoreCondition = JsonIgnoreCondition.Never,
-    };
-
-    /// <summary>
-    /// The stored shape. Owner round 122: <c>ownProvisional</c> is written only when true, so every other record's text is
-    /// unchanged; a record without it reads as not provisional. The version stays 1 (why: <see cref="Parse"/>).
-    /// </summary>
-    private sealed record Stored(
-        int V, IReadOnlyList<string>? Parents, bool FloorSecure, int FloorPermission, bool OwnSecure, int? OwnPermission,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool OwnProvisional);
-
-    /// <summary>The column's text.</summary>
-    internal string Serialize() =>
-        JsonSerializer.Serialize(
-            new Stored(Version, Parents, FloorSecure, FloorPermission, OwnSecure, OwnPermission, OwnProvisional), Json);
+        return Spaarke.Dataverse.Invariants.AccessInheritanceText.Write(new Spaarke.Dataverse.Invariants.AccessInheritanceFacts(
+            Parents, FloorSecure, FloorPermission, OwnSecure, OwnPermission, OwnProvisional, OwnUntilReturn));
+    }
 
     /// <summary>The record in <paramref name="text"/>: <c>(null, false)</c> when there is none yet, <c>(null, true)</c> when it
     /// cannot be read (never guessed at — the caller loosens nothing).</summary>
@@ -396,29 +395,20 @@ internal sealed record AccessInheritance(
     /// </remarks>
     internal static (AccessInheritance? Value, bool Unreadable) Parse(string? text)
     {
-        if (string.IsNullOrWhiteSpace(text))
-            return (null, false);
-        try
-        {
-            var stored = JsonSerializer.Deserialize<Stored>(text, Json);
-            if (stored is null || stored.V != Version || stored.Parents is null
-                || SecureRootInheritance.RankOf(stored.FloorPermission) < 0
-                || (stored.OwnPermission is { } own && SecureRootInheritance.RankOf(own) < 0))
-                return (null, true);
-            return (new AccessInheritance(stored.Parents, stored.FloorSecure, stored.FloorPermission, stored.OwnSecure,
+        var (stored, unreadable) = Spaarke.Dataverse.Invariants.AccessInheritanceText.Parse(text);
+        return stored is null
+            ? (null, unreadable)
+            : (new AccessInheritance(stored.Parents, stored.FloorSecure, stored.FloorPermission, stored.OwnSecure,
                 stored.OwnPermission)
-            { OwnProvisional = stored.OwnProvisional }, false);
-        }
-        catch (JsonException)
-        {
-            return (null, true);
-        }
+            { OwnProvisional = stored.OwnProvisional, OwnUntilReturn = stored.OwnUntilReturn }, false);
     }
 
-    /// <summary>Same facts (the parent list compared as a set), including the provisional marker (owner round 122).</summary>
+    /// <summary>Same facts (the parent list compared as a set), including the provisional marker (owner round 122) and the
+    /// until-return marker (task 021b).</summary>
     internal bool SameAs(AccessInheritance? other) =>
         other is not null && FloorSecure == other.FloorSecure && FloorPermission == other.FloorPermission
         && OwnSecure == other.OwnSecure && OwnPermission == other.OwnPermission && OwnProvisional == other.OwnProvisional
+        && OwnUntilReturn == other.OwnUntilReturn
         && new HashSet<string>(Parents, StringComparer.OrdinalIgnoreCase).SetEquals(other.Parents);
 
     /// <summary>
@@ -455,7 +445,7 @@ internal sealed record AccessInheritance(
     /// <remarks>
     /// <para><b>The release.</b> While the stored value is unchanged since the record was written, a provisional own
     /// narrowing counts as NO own value when <paramref name="communicationLinked"/> is true, so the value follows the live
-    /// floor (which, once the document is linked, is its communication's tops). Otherwise it stands and stays provisional
+    /// floor (which, once the document is linked, is what its communication gives it). Otherwise it stands and stays provisional
     /// (<paramref name="stillProvisional"/>).</para>
     /// <para><b>Hand edits keep round 87.</b> A stored value that differs is set outside the writers and is classified as
     /// above: whatever it becomes, it is never provisional again, so a Restricted a user sets stays Restricted after the
@@ -483,7 +473,7 @@ internal sealed record AccessInheritance(
             if (record.OwnProvisional)
             {
                 if (communicationLinked)
-                    return null; // round 122: linked, so the save-time Restricted gives way to the communication's tops
+                    return null; // round 122: linked, so the save-time Restricted gives way to what the communication gives
                 stillProvisional = true;
             }
 
@@ -494,6 +484,11 @@ internal sealed record AccessInheritance(
             return storedPermission;
         return ownRank <= storedRank ? own : null;
     }
+
+    /// <summary>Whether <paramref name="stored"/> is unchanged since this record was written: max(own, last floor).</summary>
+    internal bool IsUntouched(int? stored) =>
+        SecureRootInheritance.RankOf(stored) == Math.Max(
+            SecureRootInheritance.RankOf(OwnPermission), SecureRootInheritance.RankOf(FloorPermission));
 
     /// <summary>
     /// Task 189 (D7 T7a): the record a BFF writer stores BESIDE an own narrowing it sets on a document, in the same payload.
@@ -540,6 +535,44 @@ internal sealed record AccessInheritance(
             OwnProvisional = OwnProvisional && facts.OwnPermission == OwnPermission,
         };
     }
+
+    /// <summary>
+    /// spaarke-intake-pipeline-r1 task 021b: <see cref="OwnNarrowing"/> of Restricted marked <see cref="OwnUntilReturn"/>: the
+    /// system hold an intake harness puts on each output it files, lifted only by the request's Return release
+    /// (<c>CoreAncestorResolver.PlanReturnReleaseAsync</c>). The ONE setter of the marker, called only by
+    /// <c>NdaIntakeHarness.RestrictUntilReturn</c> (<c>AccessInheritanceUntilReturnMarkerGuardTests</c>).
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="permission"/> is not Restricted.</exception>
+    internal static AccessInheritance OwnNarrowingUntilReturn(int permission)
+    {
+        if (permission != InheritedAccessPermission.Restricted)
+            throw new ArgumentOutOfRangeException(nameof(permission), permission, "The until-return hold is Restricted.");
+        return new AccessInheritance(Array.Empty<string>(), false, InheritedAccessPermission.Standard, false, permission)
+        {
+            OwnUntilReturn = true,
+        };
+    }
+
+    /// <summary>
+    /// Task 021b: <paramref name="facts"/> with this record's <see cref="OwnUntilReturn"/> kept, as
+    /// <see cref="KeepingProvisionalWith"/> keeps the provisional marker. The document rule calls it only while the stored value is
+    /// untouched since this record was written, and the marker is kept only when <paramref name="facts"/> carry the SAME own value.
+    /// </summary>
+    internal AccessInheritance KeepingUntilReturnWith(AccessInheritance facts)
+    {
+        ArgumentNullException.ThrowIfNull(facts);
+        return new AccessInheritance(facts.Parents, facts.FloorSecure, facts.FloorPermission, facts.OwnSecure, facts.OwnPermission)
+        {
+            OwnUntilReturn = OwnUntilReturn && facts.OwnPermission == OwnPermission,
+        };
+    }
+
+    /// <summary>
+    /// Task 021b: this record with its own narrowing removed (no own value, no marker), the same parents and last floor. The
+    /// input of the Return release's decision (uac-r2 point 2): "<c>DecideDocument</c> on the record with the own narrowing removed".
+    /// </summary>
+    internal AccessInheritance WithoutOwnNarrowing() =>
+        new(Parents, FloorSecure, FloorPermission, OwnSecure: false, OwnPermission: null);
 }
 
 /// <summary>
@@ -590,7 +623,8 @@ public sealed partial class SecureRootInheritance
     /// <summary>The access record could not be read (task 175): nothing is loosened until it can be.</summary>
     internal const string ReasonMarkerUnreadable = "sdap.inherit.access_record_unreadable";
 
-    /// <summary>The record holds an Access Permission that is not Standard, Limited or Restricted (task 175): left as it is.</summary>
+    /// <summary>The record holds an Access Permission that is not Standard, Limited or Restricted (task 175), or since #3705 a
+    /// record it is filed under does: left as it is.</summary>
     internal const string ReasonPermissionUnknown = "sdap.inherit.permission_unknown";
 
     /// <summary>The Access Permission could not be written (task 175): left as it was, reported, retried.</summary>
@@ -650,21 +684,10 @@ public sealed partial class SecureRootInheritance
         EffectiveRootFlags.RestrictedThroughFilingAsync(_dataverse, _logger, table, recordId, ct);
 
     /// <summary>The Access Permission option for a rank (Restricted 2 / Limited 1 / Standard 0).</summary>
-    internal static int PermissionOf(int rank) => rank switch
-    {
-        2 => InheritedAccessPermission.Restricted,
-        1 => InheritedAccessPermission.Limited,
-        _ => InheritedAccessPermission.Standard,
-    };
+    internal static int PermissionOf(int rank) => Spaarke.Dataverse.Invariants.AccessPermissionLevels.LevelOf(rank);
 
     /// <summary>An Access Permission's rank; null is Standard; an unknown option is -1 (never ranked by guess).</summary>
-    internal static int RankOf(int? value) => value switch
-    {
-        null or InheritedAccessPermission.Standard => 0,
-        InheritedAccessPermission.Limited => 1,
-        InheritedAccessPermission.Restricted => 2,
-        _ => -1,
-    };
+    internal static int RankOf(int? value) => Spaarke.Dataverse.Invariants.AccessPermissionLevels.RankOf(value);
 
     /// <summary>The floor a record's parents set: secure if any ancestor is, and the most restrictive rank through them.</summary>
     internal static (bool Secure, int Rank) FloorOf(SecureParentsAnswer ancestry) =>
@@ -699,6 +722,19 @@ public sealed partial class SecureRootInheritance
         var parentStates = ancestry.DirectParents;
         if (!ancestry.IsKnown)
             return new FollowDecision { Stop = FollowParentsOutcome.Undetermined, ReasonCode = ReasonParentUnverifiable, Detail = ancestry.Unverifiable };
+
+        // #3705: a value that is no known level ranks as Restricted for the readers (FilingPermission.Rank), but the cascade
+        // never writes a value because of one: a floor whose strictest value is unknown is left as it is and reported.
+        if (ancestry.StrictestPermission is { } strictest && RankOf(strictest.Value) < 0)
+        {
+            return new FollowDecision
+            {
+                Stop = FollowParentsOutcome.Undetermined,
+                ReasonCode = ReasonPermissionUnknown,
+                Detail = "a record it is filed under holds an Access Permission that is not Standard, Limited or Restricted",
+                Parents = parentStates,
+            };
+        }
 
         var (marker, unreadable) = AccessInheritance.Parse(markerText);
         if (unreadable)

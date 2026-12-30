@@ -137,6 +137,17 @@ export interface ICreateWorkAssignmentResult {
   workAssignmentName?: string;
   errorMessage?: string;
   warnings: string[];
+  /**
+   * The `sprk_document` created for each attached file, by `IUploadedFile.id` (#3897), so the Finish email can attach the
+   * files the user kept in the Send Email step. A file that did not upload, or whose document was not created, has no entry.
+   */
+  documentIdByFileId?: Record<string, string>;
+  /**
+   * Set when `createWorkAssignment` was given the Finish email: its warnings (chosen wizard files left out, then a failed
+   * send), kept apart from `warnings` so `status` means what it did before the send moved into the create
+   * (bff-performance-r1 FR-03). Unset when no email was given.
+   */
+  emailWarnings?: string[];
 }
 
 // ---------------------------------------------------------------------------

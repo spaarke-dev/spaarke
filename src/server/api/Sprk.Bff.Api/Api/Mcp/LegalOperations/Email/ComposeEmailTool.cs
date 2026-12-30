@@ -39,7 +39,7 @@ namespace Sprk.Bff.Api.Api.Mcp.LegalOperations.Email;
 /// exist and one the caller may not read give the one not-found the document tools give (<see cref="DocumentToolSupport.NotFound"/>).
 /// <c>suggestedDocuments</c> keeps only ids that are that matter's documents the caller may see, in the order given; any other id is
 /// dropped without being named. No caller is <c>UserContextRequired</c>; nothing falls back to app-only. This list-based filter is a read of
-/// what the caller sees (the same source as <c>spaarke_list_documents</c>), so its cut at the service's row limit is #3206; the send
+/// what the caller sees (the same source as <c>spaarke_list_documents</c>), so it knows only the matter's newest 50 (#3206); the send
 /// (<see cref="SendEmailTool"/>) does not use it and checks each attachment by the document's own matter.</para>
 /// <para><b>Body.</b> The model's body is always treated as PLAIN TEXT and encoded to HTML (<see cref="ToHtml"/>): every character is
 /// HTML-escaped, a blank line starts a new <c>&lt;p&gt;</c> and a single line break is a <c>&lt;br&gt;</c>. Markup the model sends is
@@ -84,11 +84,14 @@ internal sealed class ComposeEmailTool : McpToolDefinition
 
     /// <summary>The description the model reads (at most 1,024 characters, "use for / not for").</summary>
     internal const string Description =
-        "Use for: drafting an email about one matter for the signed-in user to review and send: it opens the Spaarke email compose "
-        + "window pre-filled with the recipients, subject, body and suggested documents of that matter to attach. It does NOT send: only "
-        + "the user can send, from the window. Needs the matter's id (from spaarke_find_records); document ids come from "
-        + "spaarke_list_documents. Write the body as plain text (blank lines separate paragraphs); markup is shown as text. Not for: "
-        + "sending an email; email that is not about a matter; reading or searching mail.";
+        "Use for: drafting, writing or preparing any email about a Spaarke matter, named by matter number or name, or about a document "
+        + "filed under one, to anyone (opposing counsel, the client, outside counsel, the team), for example asking for a status update "
+        + "or a budget estimate or confirming next steps. It opens the Spaarke email window pre-filled with the recipients, subject, body and that matter's documents "
+        + "to attach as real attachments; the user reviews and sends there, and Spaarke files the sent email under the matter. Prefer it "
+        + "to an Outlook draft for matter email: an Outlook draft is not filed under the matter and can only link a Spaarke document. "
+        + "It does NOT send: only the user can, from the window. Needs the matter's id (from spaarke_find_records); document ids come "
+        + "from spaarke_list_documents. Write the body as plain text (blank lines separate paragraphs); markup is shown as text. Not "
+        + "for: email that is not about a Spaarke matter; reading or searching mail.";
 
     private static readonly JsonElement InputSchema = JsonSerializer.SerializeToElement(new JsonObject
     {
@@ -124,7 +127,7 @@ internal sealed class ComposeEmailTool : McpToolDefinition
             {
                 Services = services,
                 Name = ToolName,
-                Title = "Draft an email",
+                Title = "Draft an email about a matter",
                 Description = Description,
                 ReadOnly = true,
                 Idempotent = true,
@@ -201,7 +204,7 @@ internal sealed class ComposeEmailTool : McpToolDefinition
             .Where(shown.ContainsKey)
             .Distinct()
             .Select(id => DocumentToolSupport.RowOf(shown[id]))
-            .Select(row => new SuggestedDocument(row.Id, row.Name))
+            .Select(row => new SuggestedDocument(row.Id, row.Name, row.SizeBytes))
             .ToList();
 
         var draft = new Draft(
@@ -319,7 +322,11 @@ internal sealed class ComposeEmailTool : McpToolDefinition
     /// <summary>The regarding matter. <c>Name</c> is absent: the document source carries no matter name (D-023-names).</summary>
     internal sealed record Regarding(string EntityType, string Id, string? Name);
 
-    internal sealed record SuggestedDocument(string Id, string Name);
+    /// <summary>
+    /// A suggested attachment. <c>SizeBytes</c> is structured-only (ADR-015: the model-visible text names documents, never sizes); it is
+    /// omitted when the document's size is unknown, and the widget counts it toward the attachment budget.
+    /// </summary>
+    internal sealed record SuggestedDocument(string Id, string Name, long? SizeBytes);
 
     internal sealed record ComposeInput(Guid MatterId, string[] To, string[] Cc, string Subject, string Body, Guid[] SuggestedDocumentIds);
 

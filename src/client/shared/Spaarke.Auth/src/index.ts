@@ -29,7 +29,14 @@ export type { IRuntimeConfig } from './resolveRuntimeConfig';
 export { getTelemetryConnectionString } from './bffClientConfig';
 
 // Pluggable auth strategy (v2 — task 010)
-export type { AuthStrategy } from './strategies/AuthStrategy';
+export type {
+  AuthStrategy,
+  AutomaticPopupHoldOptions,
+  InteractiveSignInFailure,
+  InteractiveTokenResult,
+  PopupInProgress,
+  SignInResult,
+} from './strategies/AuthStrategy';
 export { BrowserMsalStrategy } from './strategies/BrowserMsalStrategy';
 
 // Office Add-in strategy (v2 — task 080). Consumed by Outlook + Word Add-ins
@@ -48,6 +55,10 @@ export { buildBffApiUrl } from './buildBffApiUrl';
 
 // Public init API
 export { initAuth, getAuthProvider } from './initAuth';
+
+// Lazy bootstrap for hosts that call the BFF only on a write (#3097) — runtime config, initAuth once, BFF base URL.
+export { ensureAuthFromRuntimeConfig } from './ensureAuthFromRuntimeConfig';
+export type { EnsureAuthOptions } from './ensureAuthFromRuntimeConfig';
 
 // Function-based React hook (v2 — task 013). Primary public API for Phase B consumers.
 export { useAuth } from './useAuth';
@@ -77,3 +88,12 @@ export type {
   RuntimeConfigStoreOptions,
   RuntimeConfigLazyTenantResolvePayload,
 } from './createRuntimeConfigStore';
+
+// The page's one reader of the BFF's public runtime config (`GET /api/config`: feature flags): one request and one cache per
+// BFF base URL (#4503). A consumer that must not load this barrel imports `@spaarke/auth/publicConfigReader`.
+export { readPublicConfig, PUBLIC_CONFIG_RETRY_MS } from './publicConfigReader';
+export type { PublicConfigReadResult } from './publicConfigReader';
+
+// Fail-soft store over that reader, one per page (#3052) — consolidates the LegalWorkspace and SpaarkeAi `config/publicConfig.ts` copies.
+export { createPublicConfigStore } from './createPublicConfigStore';
+export type { IPublicConfig, PublicConfigStore, PublicConfigStoreOptions } from './createPublicConfigStore';

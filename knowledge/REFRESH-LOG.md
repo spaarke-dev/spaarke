@@ -6,6 +6,63 @@ Format per entry: `## YYYY-MM-DD — <type>` where type is `Initial setup`, `Mon
 
 ---
 
+## 2026-12-11 — Monthly refresh
+
+**Refresh duration**: ~3h (automated session; start/end clock times not recorded)
+**Refresher**: Claude Code (quality-alert triage, #4116)
+**Topics refreshed**: 17 of 17 (agent-framework, azure-ai-search, azure-functions-isv, cosmos-gremlin, dataverse-mcp, dataverse-sync, declarative-agents, defender-for-storage-malware-scan, fluent-ui-v9, foundry-agent-service, foundry-iq, foundry-memory-patterns, github-mcp, m365-copilot, mcp-apps, sharepoint-embedded, work-iq)
+**Gaps logged**: GAP closed: Foundry agent memory docs now published (`foundry-agent-service/docs/GAP-memory.md` RESOLVED; `memory-concepts.md` added). GAP closed: no Work IQ MCP sample (copilot-camp now has a Work IQ lab series, curated to `work-iq/copilot-camp-work-iq/`). New GAPs: `Azure/ai-foundry-isv-mcp-agent` sample removed upstream (curated `mcp-approval-gate/` is now the only copy); `SharePoint-Embedded-Samples` `AI/mcp-server` renamed `mcp-server-deprecated`, embedded-chat provider files and `AI/prompts/` gone from HEAD (curated copies are historical); copilot-camp Path E curated labs partly diverged (prerequisites lab removed, index rewritten into bundles); the SharePoint Embedded create-role documentation conflict is still unresolved; `work-iq/tool-catalog.md` was not regenerated.
+**Interim updates incorporated**: 2026-11-05 `defender-for-storage-malware-scan` (re-verified, no change).
+
+**Method note**: repos re-cloned shallow/blobless into the session scratchpad (not `c:/tmp`) and deleted afterwards; six repos whose `git ls-remote` HEAD matched the recorded SHA were not re-cloned (Dataverse-MCP, dataverse-business-skills, ai-foundry-agents-samples, sharepoint-foundryIQ-secure-sync, FoundryIQ-kb-Sample1, AgenticAI.FoundryIQ). Learn pages were re-fetched over HTTP and converted to Markdown with a throwaway script (not the docs MCP tool), so formatting differs slightly from the 2026-05 snapshots (tab/zone content now all present, images replaced with the Step 2.6 placeholder line). Per-topic detail is in each topic's `SOURCE.md` under "Refresh 2026-12-11".
+
+### Per-topic outcome
+
+| Topic | Outcome | Key points |
+|---|---|---|
+| agent-framework | **substantive** | Samples re-copied (02_add_tools is now single-file; Observability on Foundry `AIProjectClient`; Handoff needs stable agent Ids + `TurnToken`); docs moved to `/concepts/agents/` and `/concepts/workflows/`; NOTES flagged |
+| azure-ai-search | **substantive** (docs) | 4 Learn docs re-fetched; SharePoint indexer URL renamed; samples identical |
+| azure-functions-isv | no change | 8 pages 200; Flex Consumption claims re-verified |
+| cosmos-gremlin | no change | Overview banners unchanged; 6 pages 200 |
+| dataverse-mcp | **substantive** (docs) | 6 docs re-fetched (Dataverse intelligence page 2026-12-07); Dataverse-skills plugin re-laid out (nothing copied) |
+| dataverse-sync | cosmetic | Copilot connectors page moved; federated connectors noted |
+| declarative-agents | **substantive** (docs) | Manifest page now schema 1.9 (`agent_skills`, `Fabric`); 2 pages under `/plugins/`; NOTES flagged |
+| defender-for-storage-malware-scan | no change | 13 pages re-verified against the 2026-12-05 updates; slug-only redirects |
+| fluent-ui-v9 | **substantive** | FluentThemingAPIControl sample now shows display-density-aware spacing; theming.md gained serialization-escape note; 4 Learn docs re-fetched; fluent2 pages verified equivalent |
+| foundry-agent-service | **substantive** | `ai-foundry/` -> `foundry/` URLs; 3 docs re-fetched; memory GAP resolved; ISV sample removed upstream |
+| foundry-iq | **substantive** | iq-series notebooks/READMEs re-copied (`azure-search-documents` 12.1.0b1, gpt-5.4-mini); 3 docs re-fetched; NOTES flagged |
+| foundry-memory-patterns | **substantive** | Procedural memory, item CRUD, default TTL, remember/forget commands; "no TTL" statement superseded |
+| github-mcp | **substantive** | server-configuration and scope-filtering re-copied; tool catalog regenerated (+~300 lines); `fields` param on three tools |
+| m365-copilot | **substantive** (docs) | 3 docs re-fetched (2 under `/plugins/`); Path E labs partly diverged upstream; NOTES flagged |
+| mcp-apps | **substantive** (docs) | 2 docs re-fetched (now `/plugins/`); announcement date bump; samples identical |
+| sharepoint-embedded | **substantive** (docs) | 5 docs re-fetched incl. 3 hybrid docs (R2 sections preserved); upstream Microsoft fixed delegated-only wording; v1.0 reference page for Create containerType now exists; create-role conflict still open; upstream samples restructured |
+| work-iq | **substantive** | New copilot-camp Work IQ lab series curated; 6 docs re-fetched; CLI page and Copilot reference moved |
+
+### URL changes
+
+- agent-framework: `/agents/` -> `/concepts/agents/`; `/workflows/` -> `/concepts/workflows/`
+- azure-ai-search: `search-howto-index-sharepoint-online` -> `search-how-to-index-sharepoint-online`
+- declarative-agents: `agent-builder-add-knowledge`, `declarative-agent-architecture` -> `learn.microsoft.com/en-us/plugins/...`; `declarative-agent-manifest` -> `declarative-agent-manifest-1.9`
+- m365-copilot: `overview-declarative-agent`, `optimize-content-retrieval` -> `/plugins/...`; mcp-apps: `plugin-mcp-apps`, `plugin-mcp-apps-ui-guidelines` -> `/plugins/...`
+- foundry-agent-service / foundry-iq: `azure/ai-foundry/agents/...` -> `azure/foundry/agents/...`; `durable-orchestration` (404) -> `concepts/hosted-agents`; `workflows` (404) -> `concepts/workflow`
+- sharepoint-embedded: `getting-started/containertypes` -> `build/create-container-type`; stand-in `development/app-architecture` -> `plan/app-tenant-architecture`; `development/declarative-agent/sharepoint-embedded-knowledge-source` -> `build/sharepoint-embedded-knowledge-source`
+- work-iq: `work-iq-cli` -> `work-iq/cli`; `microsoft-agent-365/mcp-server-reference/searchtools` -> `microsoft-copilot-studio/mcp-copilot-tools`
+- dataverse-sync: `microsoftsearch/connectors-overview` -> `microsoft-365/copilot/connectors/overview`
+
+### NOTES.md invalidations flagged (`> ⚠️ REVIEW`)
+
+agent-framework (Handoff sample changes), declarative-agents and m365-copilot (schema now 1.9), foundry-iq (SDK pin 12.1.0b1), foundry-agent-service (memory docs now exist).
+
+### Skill paths (Step 4)
+
+Checked every repo path in the six `.claude/skills/{mcp-tool-handler,declarative-agent,foundry-agent,dataverse-mcp-usage,spe-integration,widget-design}/SKILL.md` files. One broken path, caused by this refresh (upstream `02_add_tools` became a single file): `.claude/skills/foundry-agent/SKILL.md` line 59 references `knowledge/agent-framework/dotnet/samples/01-get-started/02_add_tools/`; it must become `knowledge/agent-framework/dotnet/samples/01-get-started/02_add_tools.cs`. Not applied here (sub-agents cannot write under `.claude/`); the main session must apply it. All other referenced paths exist (remaining non-resolving tokens are build outputs, protocol strings, repo names or the planned `agents/workflows/` folder).
+
+### Step 3 observations
+
+- Copilot connectors now include federated (MCP) connectors; Work IQ now has CLI, A2A, MCP and REST lab coverage; Foundry memory gained procedural memory and TTL. No new topic scoped; none of the topics needs a rewrite project, but `m365-copilot` and `declarative-agents` NOTES schema-pin questions should be answered by the owner.
+
+---
+
 ## 2026-11-05 — Interim update: new reference topic `defender-for-storage-malware-scan/` (ebilling-r1)
 
 Added `knowledge/defender-for-storage-malware-scan/{README.md,SOURCE.md}` from Microsoft Learn (13 pages, fetched

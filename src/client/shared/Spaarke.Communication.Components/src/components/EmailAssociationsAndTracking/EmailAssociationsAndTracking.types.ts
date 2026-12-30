@@ -79,8 +79,6 @@ export interface EmailConnectionsReviewProps {
   pickerWebApi?: IPolymorphicPickerWebApi;
   /** Catalog for "Link another record…". Defaults to a catalog derived from `TODO_REGARDING_CATALOG` when omitted. */
   linkAnotherCatalog?: readonly RecordTypeCatalogEntry[];
-  /** Resolve a friendly display name for a target (entity + GUID). Falls back to the slot's own `targetName` when omitted/undefined. */
-  resolveDisplayName?: (entity: string, id: string) => string | undefined;
   /** Hide every write affordance (Confirm/Change/Remove/Link another) — review-only display. */
   readOnly?: boolean;
   /**

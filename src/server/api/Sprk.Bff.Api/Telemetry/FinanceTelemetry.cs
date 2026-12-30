@@ -9,12 +9,11 @@ namespace Sprk.Bff.Api.Telemetry;
 ///
 /// Usage:
 /// - Meter name: "Sprk.Bff.Api.Finance" for OpenTelemetry configuration
-/// - Metrics: finance.classification.*, finance.signal.* (finance.extraction.* retired with the legacy extraction path, ebilling-r1 050b)
+/// - Metrics: finance.classification.*, finance.billing.* (finance.extraction.* retired with the legacy extraction path, ebilling-r1 050b; finance.signal.* retired with the spend snapshot job, ebilling-r1 task 197)
 /// - Dimensions: finance.status (success/failed), finance.classification (InvoiceCandidate/Unknown)
 ///
 /// Application Insights custom queries:
 /// - Classification rate: customMetrics | where name startswith "finance.classification" | summarize count() by customDimensions["finance.status"]
-/// - Budget signals: customMetrics | where name startswith "finance.signal" | summarize count() by customDimensions["finance.signal_type"]
 /// </summary>
 public class FinanceTelemetry : IDisposable
 {
@@ -25,9 +24,6 @@ public class FinanceTelemetry : IDisposable
     private readonly Counter<long> _classificationSuccesses;
     private readonly Counter<long> _classificationFailures;
     private readonly Histogram<double> _classificationDuration;
-
-    // Signal metrics
-    private readonly Counter<long> _signalsEmitted;
 
     // Billing compliance (ebilling-r1 task 072, review B3)
     private readonly Counter<long> _billingSecureRootWalkFaults;
@@ -66,14 +62,6 @@ public class FinanceTelemetry : IDisposable
             unit: "ms",
             description: "Finance document classification duration in milliseconds");
 
-        // ═══════════════════════════════════════════════════════════════════════════
-        // Signal Metrics
-        // ═══════════════════════════════════════════════════════════════════════════
-        _signalsEmitted = _meter.CreateCounter<long>(
-            name: "finance.signal.emitted",
-            unit: "{signal}",
-            description: "Number of finance signals emitted (BudgetWarning, VelocitySpike, etc.)");
-
         _billingSecureRootWalkFaults = _meter.CreateCounter<long>(
             name: "finance.billing.secure_root_walk.faults",
             unit: "{fault}",
@@ -92,26 +80,22 @@ public class FinanceTelemetry : IDisposable
     /// <summary>
     /// Record the start of a classification request.
     /// </summary>
-    public Stopwatch RecordClassificationStart(string documentId)
+    public Stopwatch RecordClassificationStart()
     {
-        var tags = new TagList
-        {
-            { "document.id", documentId }
-        };
-
-        _classificationRequests.Add(1, tags);
+        // No document id on a metric: one series per document is unbounded cardinality (ebilling-r1 task 208 review K5). The document id
+        // belongs on the activity (StartActivity) and in the logs.
+        _classificationRequests.Add(1);
         return Stopwatch.StartNew();
     }
 
     /// <summary>
     /// Record successful classification.
     /// </summary>
-    public void RecordClassificationSuccess(Stopwatch stopwatch, string documentId, string classification)
+    public void RecordClassificationSuccess(Stopwatch stopwatch, string classification)
     {
         stopwatch.Stop();
         var tags = new TagList
         {
-            { "document.id", documentId },
             { "finance.status", "success" },
             { "finance.classification", classification }
         };
@@ -123,40 +107,17 @@ public class FinanceTelemetry : IDisposable
     /// <summary>
     /// Record classification failure.
     /// </summary>
-    public void RecordClassificationFailure(Stopwatch stopwatch, string documentId, string errorCode)
+    public void RecordClassificationFailure(Stopwatch stopwatch, string errorCode)
     {
         stopwatch.Stop();
         var tags = new TagList
         {
-            { "document.id", documentId },
             { "finance.status", "failed" },
             { "finance.error_code", errorCode }
         };
 
         _classificationFailures.Add(1, tags);
         _classificationDuration.Record(stopwatch.Elapsed.TotalMilliseconds, tags);
-    }
-
-    // ═══════════════════════════════════════════════════════════════════════════
-    // Signal Methods
-    // ═══════════════════════════════════════════════════════════════════════════
-
-    /// <summary>
-    /// Record a finance signal emission (BudgetWarning, VelocitySpike, etc.).
-    /// </summary>
-    public void RecordSignalEmitted(string signalType, string? matterId = null)
-    {
-        var tags = new TagList
-        {
-            { "finance.signal_type", signalType }
-        };
-
-        if (!string.IsNullOrEmpty(matterId))
-        {
-            tags.Add("matter.id", matterId);
-        }
-
-        _signalsEmitted.Add(1, tags);
     }
 
     /// <summary>

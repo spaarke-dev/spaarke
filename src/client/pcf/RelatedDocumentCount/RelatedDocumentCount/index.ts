@@ -1,7 +1,8 @@
 import { IInputs, IOutputs } from './generated/ManifestTypes';
 import * as React from 'react';
-import { FluentProvider, Theme, webLightTheme, webDarkTheme } from '@fluentui/react-components';
-import { resolveTheme, setupThemeListener } from './services/ThemeService';
+import { FluentProvider } from '@fluentui/react-components';
+import { PcfThemeHost, PCF_HOST_PROVIDER_STYLE } from '@spaarke/ui-components/dist/utils/pcfThemeHost';
+import { getColorSchemeClassName } from '@spaarke/ui-components/dist/utils/themeStorage';
 import { RelatedDocumentCount as RelatedDocumentCountComponent } from './RelatedDocumentCount';
 import { IRelatedDocumentCountProps } from './types';
 
@@ -19,8 +20,7 @@ import { IRelatedDocumentCountProps } from './types';
  */
 export class RelatedDocumentCount implements ComponentFramework.ReactControl<IInputs, IOutputs> {
   private notifyOutputChanged: () => void;
-  private _theme: Theme = webLightTheme;
-  private _cleanupThemeListener?: () => void;
+  private _themeHost: PcfThemeHost;
   private _context: ComponentFramework.Context<IInputs>;
 
   constructor() {
@@ -38,14 +38,8 @@ export class RelatedDocumentCount implements ComponentFramework.ReactControl<IIn
     this.notifyOutputChanged = notifyOutputChanged;
     this._context = context;
 
-    // Resolve initial theme from context
-    this._theme = resolveTheme(context);
-
-    // Set up theme change listener for dynamic updates
-    this._cleanupThemeListener = setupThemeListener(isDark => {
-      this._theme = isDark ? webDarkTheme : webLightTheme;
-      this.notifyOutputChanged();
-    }, context);
+    // Resolve the initial theme and follow live theme changes (shared PCF theme host)
+    this._themeHost = new PcfThemeHost(context, () => this.notifyOutputChanged());
   }
 
   /**
@@ -57,7 +51,7 @@ export class RelatedDocumentCount implements ComponentFramework.ReactControl<IIn
   public updateView(context: ComponentFramework.Context<IInputs>): React.ReactElement {
     // Update context reference and re-resolve theme
     this._context = context;
-    this._theme = resolveTheme(context);
+    const theme = this._themeHost.refresh(context);
 
     // Read document ID from form context (not from bound field - field may not exist on entity)
     const pageContext = (context as unknown as { page?: { entityId?: string } }).page;
@@ -71,7 +65,7 @@ export class RelatedDocumentCount implements ComponentFramework.ReactControl<IIn
       context,
       documentId,
       cardTitle: cardTitle || undefined,
-      isDarkMode: this._theme === webDarkTheme,
+      isDarkMode: this._themeHost.isDark,
     };
 
     // Create the main component
@@ -80,15 +74,7 @@ export class RelatedDocumentCount implements ComponentFramework.ReactControl<IIn
     // Wrap in FluentProvider with resolved theme (ADR-021)
     return React.createElement(
       FluentProvider,
-      {
-        theme: this._theme,
-        style: {
-          width: '100%',
-          height: '100%',
-          display: 'flex',
-          flexDirection: 'column',
-        },
-      },
+      { theme, className: getColorSchemeClassName(), style: PCF_HOST_PROVIDER_STYLE },
       content
     );
   }
@@ -104,6 +90,6 @@ export class RelatedDocumentCount implements ComponentFramework.ReactControl<IIn
    * Cleanup when control is removed from DOM.
    */
   public destroy(): void {
-    this._cleanupThemeListener?.();
+    this._themeHost?.dispose();
   }
 }

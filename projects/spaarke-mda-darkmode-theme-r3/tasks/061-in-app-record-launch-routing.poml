@@ -4,7 +4,7 @@
     <title>Ribbon scripts and VisualHost "+" route in-app with navigateTo fallback</title>
     <phase>6 Record launches in SprkModal</phase>
     <gate>blocked: needs 003 pass verdict (notes/spikes/spike-a-form-host.md)</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Tags include pcf; modifies .js/.tsx launch code; depends on 3 tasks (060, 030, 033)</rigor-reason>
     <model-tier>opus</model-tier>

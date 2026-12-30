@@ -1,3 +1,6 @@
+## Azure Monitor
+- [Azure alerts read API + least role](azure-alerts-read-api-and-least-role-2026-12-28.md) — Alerts_GetAll 2019-03-01; custom alerts/read; Reader smallest built-in
+
 ## SharePoint Embedded + Graph
 - [Long-running OBO vs held assertion](long-running-obo-vs-held-assertion-2026-11-26.md) — REC held token + pre-warm OBO; Graph 55-min TTL defect; 30 s = connector req
 - [agentConnectors plugin package](agentconnectors-plugin-package-2026-11-20.md) — 1.30 newest GA; max 10 connectors; admin=Agents>Tools>Registry>Upload
@@ -59,6 +62,7 @@
 - [Dataverse Word templates](dataverse-word-templates-storage-merge-2026-08-13.md) — documenttemplate vs template
 
 ## Dataverse / Power Platform / MDA
+- [IP record architecture](ip-record-architecture-2026-12-07.md) — REC one typed sprk_ipright + family + link table; vendors publish no schema; alt-key `/` trap
 - [User BU change semantics](dataverse-user-bu-change-semantics-2026-10-28.md) — roles stripped, owned records move (defaults)
 - [T191a flagged-external baseline](uac191a-flagged-external-dataverse-baseline-2026-10-21.md) — hierarchy off; matrix on; root default team
 - [Dataverse cascade delete](dataverse-cascade-delete-2026-10-18.md) — Delete opts Cascade/RemoveLink/Restrict
@@ -75,6 +79,7 @@
 - [Background work hosting](background-work-hosting-best-practice-2026-09-12.md) — separate compute; Durable Task Scheduler GA
 - [Plugins state + alternatives](dataverse-plugins-state-alternatives-2026-09-25.md) — .NET Fx only; input to ADR-002
 - [LOB data INTO Dataverse](dataverse-ingestion-landing-options-2026-09-24.md) — REC own worker on UpsertMultiple
+- [Dataverse bulk load for onboarding](dataverse-bulk-load-onboarding-2026-12-07.md) — xMultiple 100-1,000 rows; 4 exec-s/s per user per server; 25,000/24h app-user pool; SPE migration API
 - [Dataverse env provisioning E2E](dataverse-env-provisioning-e2e-2026-08-22.md) — restrictGuestUserAccess default TRUE
 - [Record restriction / Secure Project](dataverse-record-restriction-secure-project-2026-08-20.md) — no record deny
 - [Cascade-share parent-child](dataverse-cascade-share-parent-child-access-2026-08-18.md) — one parental 1:N Cascade All
@@ -94,6 +99,9 @@
 - [PCF ESLint CI](spaarke-pcf-client-quality-eslint-2026-06.md) — --legacy-peer-deps skipped eslint peer
 
 ## .NET / Azure hosting / messaging
+- [CU text/email input, grounding, pricing (2026-12-08)](cu-text-email-grounding-pricing-2026-12-08.md) — txt/eml OK via base64; text source shape undocumented; no latency doc
+- [Rules engine MS platform + Ignite 2026](rules-engine-ms-platform-ignite-2026-12-07.md) — Dataverse rows + sweep, not Durable per deadline; DTS limits; AF durable ext GA
+- [Rules engine: AI+rules, representation, dates, IP data/MCP](rules-engine-ai-ipdata-research-2026-12-07.md) — typed JSON + flat date steps; no office MCP; anchor not chain
 - [Azure Monitor OTel log sampling](azure-monitor-otel-log-sampling-2026-10-27.md) — EnableTraceBasedLogsSampler=true drops logs
 - [.NET 8->10 migration](dotnet-8-to-10-migration-2026-08-10.md) — .NET 8 EOS 2026-11-10
 - [.NET 10 breaking-changes re-scrape](net10-breaking-changes-rescrape-2026-08-11.md) — no new entries
@@ -106,6 +114,7 @@
 - [Assistant push channel](assistant-push-channel-2026-07-15.md) — REC Azure SignalR + outbox
 - [SignalR vs SSE](signalr-vs-sse-notification-fabric-2026-07-16.md) — defer SignalR to r2
 - [ACS Chat integration](acs-chat-integration-2026-07-16.md) — BYOI tokens; React-19 gap
+- [ACS Chat attachments + RETIREMENT](acs-chat-attachments-metadata-retirement-2026-12-07.md) — no native ACS-only attachments; metadata ptr; Chat retires 2028-09-30
 - [BFF Dataverse HTTP unification](bff-dataverse-http-unification-2026-06.md) — REC IDataverseHttpClient
 - [Customer-stamp pricing](spaarke-customer-stamp-pricing-2026-08-12.md) — ~$3.5-4.5K/mo per customer
 - [EXO sidecar identity](exo-sidecar-identity-2026-10-03.md) — MI-FIC -AccessToken recommendation
@@ -114,6 +123,7 @@
 
 ## AI platform / models / competitors
 - [Chat vs Cowork email tool routing (2026-12-02)](chat-vs-cowork-email-tool-routing-2026-12-02.md) — no documented built-in vs connector precedence; Chat skill + description are the levers; DA not in Cowork
+- [Patent prior-art search + Bing v7 successor](patent-prior-art-search-sources-2026-12-23.md) — BigQuery direct + ODP/OPS; no Google Patents API
 - [Word legal review skill vs MS (2026-11-30)](word-legal-review-skill-ms-alignment-2026-11-30.md) — Word skill host undocumented; Office.js-in-skill undocumented; Cowork same-name = agent decides; no Word routing docs
 - [Federated connector vs plugin vs DA for MCP widget+writes](federated-connector-widgets-writes-2026-11-05.md) — connector = no context switch, writes GA Oct
 - [Copilot entry points: @, /, suggested prompts](copilot-entry-points-mention-slash-prompts-2026-11-05.md) — @=agents(+skills per RM569213); / in Cowork
@@ -153,6 +163,9 @@
 - [xms_edov claim](entra-xms-edov-claim-2026-10-23.md) — needs email claim; absent vs false undocumented
 - [A9 dev Entra setup](entra-multitenant-api-a9-dev-setup-2026-10-19.md) — v2 token delta; AzureAd:Audience risk
 - [MCP server in .NET BFF + Copilot DA widget](mcp-server-dotnet-bff-copilot-widget-2026-11-05.md) — C# SDK 2.3.1 + official Extensions.Apps
+- [Copilot host file spikes (2026-12-12)](copilot-host-file-spikes-2026-12-12.md) — Cowork base64 150 MiB; Chat none; widget no file API; route limit binds; 413 UX unknown
 - [Copilot as Spaarke surface + Frontier](copilot-as-spaarke-surface-and-frontier-2026-11-05.md) — MCP Apps = summary+handoff not workspace (UX
 - [Law-dept benchmarks + OCG provisions](law-dept-benchmarks-ocg-2026-11-03.md) — ACC 2025 medians by revenue band; RRR rates
 - [SPE container type limit/delete](spe-container-type-limit-delete-2026-11-16.md) — 25/tenant, standard not deletable, create
+- [Ribbon-to-PCF hand-off + home-grid host](pcf-ribbon-handoff-q1-q6-2026-12-03.md) — no documented call; custom events+callback payload; realm UNDOCUMENTED
+- [Create w/ existing client Id](dataverse-create-existing-id-duplicate-key-2026-12-13.md) — 0x80040237 listed; explicit Create-dup-id statement NOT documented

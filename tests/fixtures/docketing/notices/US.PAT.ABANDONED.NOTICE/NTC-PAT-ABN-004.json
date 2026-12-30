@@ -1,0 +1,79 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-PAT-ABN-004",
+  "synthetic": true,
+  "channel": "pdfText",
+  "document": {
+    "fileName": "notice-pat-abn-004.pdf",
+    "text": "United States Patent and Trademark Offlce\nNotice of Abandonment\nMail Date: 01/19/2026\nApplication No.: 19 / 460,366\nExarniner: Tavish Ormerod    Art Unit: 3538\nApp1icant: Ardenwick Foods Technology LLC\nAttorney Docl<et No.: OKR-0578\n\nThe above-identified application became abandoned due to failure to file a timely reply (Office action of 07/02/2025). See tl1e attached form for petition procedures. Delay in filing a petition may cause it to be denied.\n\nPlease reply to: Commissioner for Patents, Office of Correspondence."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.PAT.ABANDONED.NOTICE",
+    "ipType": "PATENT",
+    "office": "US",
+    "recognition": {
+      "expected": "titlePhrase",
+      "signals": [
+        {
+          "kind": "titlePhrase",
+          "value": "Notice of Abandonment",
+          "span": {
+            "part": "document",
+            "start": 42,
+            "end": 63,
+            "text": "Notice of Abandonment"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "mailDate",
+      "value": "2026-01-19",
+      "span": {
+        "part": "document",
+        "start": 75,
+        "end": 85,
+        "text": "01/19/2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "referencedActionDate",
+        "value": "2025-07-02",
+        "span": {
+          "part": "document",
+          "start": 340,
+          "end": 350,
+          "text": "07/02/2025"
+        }
+      },
+      {
+        "name": "abandonmentReason",
+        "value": "NO_REPLY",
+        "span": {
+          "part": "document",
+          "start": 291,
+          "end": 321,
+          "text": "failure to file a timely reply"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "applicationNumber",
+      "normalised": "19460366",
+      "span": {
+        "part": "document",
+        "start": 103,
+        "end": 115,
+        "text": "19 / 460,366"
+      }
+    },
+    "variant": [
+      "pdf-ocr-noise",
+      "numeric-date",
+      "number-spaced-slash",
+      "title-only"
+    ]
+  }
+}

@@ -11,8 +11,8 @@ import gates  # noqa: E402
 
 TOPICS = {"nda.term", "nda.remedies"}
 VALID_MD = """---
-name: sample-skill
-description: Review a sample agreement. Use for "review this sample". Do NOT use for anything else (use review-contract).
+name: spaarke-sample-skill
+description: Review a sample agreement. Use for "review this sample". Do NOT use for anything else (outside this skill).
 license: Proprietary
 metadata:
   category: writing
@@ -20,7 +20,7 @@ metadata:
 ---
 
 # Sample
-Draft for attorney review; not legal advice. See references/guardrails.md. Topic nda.term.
+See references/guardrails.md. Topic nda.term.
 Run `python scripts/tool.py --mode fast`. Template assets/sample-nda.docx.
 """
 TOOL_PY = 'import argparse\nimport json\nimport sibling\nfrom lxml import etree\nargparse.ArgumentParser().add_argument("--mode")\n'
@@ -29,7 +29,7 @@ TOOL_PY = 'import argparse\nimport json\nimport sibling\nfrom lxml import etree\
 class GateTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
-        self.skill = os.path.join(self.tmp, "sample-skill")
+        self.skill = os.path.join(self.tmp, "spaarke-sample-skill")
         os.makedirs(os.path.join(self.skill, "references"))
         os.makedirs(os.path.join(self.skill, "scripts"))
         os.makedirs(os.path.join(self.skill, "assets"))
@@ -62,26 +62,48 @@ class GateTests(unittest.TestCase):
         self.assertIn("frontmatter-keys", self.rules())
 
     def test_name_folder_and_format(self):
-        self.md("name: sample-skill", "name: Sample_Skill")
+        self.md("name: spaarke-sample-skill", "name: Sample_Skill")
         self.assertTrue({"name-format", "name-folder"} <= self.rules())
+
+    def test_name_prefix(self):
+        """R3 (copilot-tenant.md): every Spaarke skill name starts with 'spaarke-'."""
+        self.assertNotIn("name-prefix", self.rules())  # must not fire: spaarke-sample-skill
+        for name in ("nda-review", "spaarke", "spaarkenda-review"):  # must fire
+            os.rename(self.skill, os.path.join(self.tmp, name))
+            self.skill = os.path.join(self.tmp, name)
+            self.md("name: spaarke-sample-skill", f"name: {name}")
+            self.assertIn("name-prefix", self.rules(), name)
 
     def test_name_collision_and_trademark(self):
         for name, rule in (("review-contract", "name-collision"), ("copilot-nda", "trademark")):
             os.rename(self.skill, os.path.join(self.tmp, name))
             self.skill = os.path.join(self.tmp, name)
-            self.md("name: sample-skill", f"name: {name}")
+            self.md("name: spaarke-sample-skill", f"name: {name}")
             self.assertIn(rule, self.rules(), name)
 
     def test_description_rules(self):
         self.md('Use for "review this sample". ', "")
         self.assertIn("description-triggers", self.rules())
-        self.md("Do NOT use for anything else (use review-contract).", "")
+        self.md("Do NOT use for anything else (outside this skill).", "")
         self.assertIn("description-routing", self.rules())
         self.md("Review a sample agreement.", "x" * 1100)
         self.assertIn("description-length", self.rules())
 
+    def test_description_names_no_microsoft_legal_skill(self):
+        """D-A13: Legal for Cowork is off for Spaarke users, so no description sends the user to one of its skills."""
+        self.assertNotIn("description-handoff", self.rules())  # must not fire: "(outside this skill)"
+        for old, new in (("(outside this skill)", "(use review-contract)"),
+                         ("(outside this skill)", "(use summarize-redlines or create-playbook)"),
+                         ("anything else", "drafting (draft-new-contract)")):
+            self.md(old, new)
+            self.assertIn("description-handoff", self.rules(), new)
+        # must not fire: our own names and the Word legal plugin, which stays on
+        for text in ("(use spaarke-nda-review)", "(use the Word legal plugin)", "(not a review-contracts list)"):
+            self.md("(outside this skill)", text)
+            self.assertNotIn("description-handoff", self.rules(), text)
+
     def test_description_must_be_plain_line(self):
-        line = 'description: Review a sample agreement. Use for "review this sample". Do NOT use for anything else (use review-contract).'
+        line = 'description: Review a sample agreement. Use for "review this sample". Do NOT use for anything else (outside this skill).'
         value = line[len("description: "):]
         for bad in (f"description: >-\n  {value}", f"description: |\n  {value}", f"description: '{value}'"):
             self.md(line, bad)
@@ -134,6 +156,21 @@ class GateTests(unittest.TestCase):
         self.put("references/x.md", "Load references/absent.md first.")
         self.assertIn("missing-reference", self.rules())
 
+    def test_missing_reference_in_an_asset_or_a_json_reference(self):
+        """A dropped reference file must not stay named in any text file the skill ships, not only Markdown."""
+        for rel, text in (("references/x.json", '{"description": "see references/absent-format.md"}'),
+                          ("assets/cover.html", "<p>Template: assets/absent.html</p>")):
+            with self.subTest(rel=rel):
+                self.put(rel, text)
+                self.assertTrue(any(r == "missing-reference" and os.path.join(*rel.split("/")) in m
+                                    for r, m in gates.lint_skill(self.skill, TOPICS)), rel)
+                os.remove(os.path.join(self.skill, *rel.split("/")))
+
+    def test_a_path_pattern_is_not_a_missing_reference(self):
+        self.put("references/x.md", "Use references/baseline-<side>.md, references/baseline-*.md or assets/{{name}}.")
+        self.put("assets/note.txt", "Automatic for a shipped references/baseline-*.md.")
+        self.assertNotIn("missing-reference", self.rules())
+
     def test_reference_inside_a_longer_path_is_not_checked(self):
         self.put("references/x.md", "Upstream keeps it in my-scripts/other.py and docs/assets/logo.png.")
         self.assertNotIn("missing-reference", self.rules())
@@ -144,12 +181,70 @@ class GateTests(unittest.TestCase):
         self.assertEqual(len(problems), 1, problems)
         self.assertIn("--bogus", problems[0])
 
-    def test_guardrails_and_disclaimer(self):
+    def test_guardrails(self):
         os.remove(os.path.join(self.skill, "references", "guardrails.md"))
-        self.md("Draft for attorney review; not legal advice. ", "")
-        r = self.rules()
-        self.assertIn("guardrails", r)
-        self.assertIn("disclaimer", r)
+        self.assertIn("guardrails", self.rules())
+
+    def test_no_disclaimer_is_required(self):
+        """The owner rejected output disclaimers: a skill without a 'not legal advice' line passes (VALID_MD has none)."""
+        self.assertNotIn("not legal advice", VALID_MD.lower())
+        self.assertEqual(gates.lint_skill(self.skill, TOPICS), [])
+
+    # ---- version-stamp: the built skill shows the accelerator's version, and no other
+    def stamp_problems(self, version="1.0.0-rc.1"):
+        return [m for r, m in gates.lint_skill(self.skill, TOPICS, version) if r == "version-stamp"]
+
+    def test_version_stamp_must_fire_on_a_different_metadata_version(self):
+        problems = self.stamp_problems()  # VALID_MD says 0.1.0
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("0.1.0", problems[0])
+
+    def test_version_stamp_must_fire_on_an_unreplaced_token_and_a_stale_engine_constant(self):
+        gates.stamp_version(self.skill, "1.0.0-rc.1")
+        self.put("references/x.md", "Skill version {{version}}.")
+        self.put("scripts/review_visuals.py", 'VERSION = "0.1.2-poc"\n')
+        problems = self.stamp_problems()
+        self.assertEqual(len(problems), 2, problems)
+        self.assertTrue(any("{{version}}" in p for p in problems), problems)
+        self.assertTrue(any("0.1.2-poc" in p for p in problems), problems)
+
+    def test_version_stamp_must_not_fire_after_stamping(self):
+        self.md("  version: 0.1.0", '  version: "{{version}}"')
+        self.put("references/x.md", "Provenance: skill version `{{version}}`.")
+        self.put("scripts/review_visuals.py", 'import os\nVERSION = "0.1.2-poc"\nOTHER = "x"\n')
+        gates.stamp_version(self.skill, "1.0.0-rc.1")
+        self.assertEqual(self.stamp_problems(), [])
+        self.assertEqual(gates.lint_skill(self.skill, TOPICS, "1.0.0-rc.1"), [])
+        with open(os.path.join(self.skill, "references", "x.md"), encoding="utf-8") as f:
+            self.assertEqual(f.read(), "Provenance: skill version `1.0.0-rc.1`.")
+        with open(os.path.join(self.skill, "scripts", "review_visuals.py"), encoding="utf-8") as f:
+            self.assertIn('VERSION = "1.0.0-rc.1"\nOTHER = "x"', f.read())
+
+    def test_version_stamp_overwrites_a_stale_hand_written_version(self):
+        gates.stamp_version(self.skill, "1.0.0-rc.1")  # VALID_MD's version: 0.1.0
+        fm, _ = gates.read_frontmatter(os.path.join(self.skill, "SKILL.md"))
+        self.assertEqual(fm["metadata"]["version"], "1.0.0-rc.1")
+        self.assertEqual(self.stamp_problems(), [])
+
+    def test_version_stamp_must_fire_when_the_skill_names_itself_with_another_version(self):
+        """The defect: legal-hold's SKILL.md hard-coded 'spaarke-legal-hold-review v0.1.0' beside the stamped one."""
+        self.put("SKILL.md", VALID_MD.replace("# Sample", "# Sample\n- Skill: spaarke-sample-skill v0.1.0"))
+        self.put("references/x.md", "Provenance · Skill: spaarke-sample-skill v0.9.\n")
+        gates.stamp_version(self.skill, "1.0.0-rc.1")
+        problems = self.stamp_problems()
+        self.assertEqual(len(problems), 2, problems)
+        self.assertTrue(any("SKILL.md" in p and "spaarke-sample-skill v0.1.0" in p for p in problems), problems)
+        self.assertTrue(any("x.md" in p and "spaarke-sample-skill v0.9'" in p for p in problems), problems)
+
+    def test_version_stamp_must_not_fire_on_the_stamped_self_name_or_another_skill(self):
+        self.put("SKILL.md", VALID_MD.replace("# Sample", "# Sample\n- Skill: spaarke-sample-skill v{{version}}.\n"
+                                              "Same as spaarke-other-skill v0.1.0, or <name> v<version>; "
+                                              "not spaarke-sample-skill-two v0.2."))
+        gates.stamp_version(self.skill, "1.0.0-rc.1")
+        self.assertEqual(self.stamp_problems(), [])
+
+    def test_lint_without_a_version_does_not_check_the_stamp(self):
+        self.assertEqual(gates.lint_skill(self.skill, TOPICS), [])  # callers that pass no version are unchanged
 
     def test_missing_reference(self):
         self.md("scripts/tool.py", "scripts/missing.py")

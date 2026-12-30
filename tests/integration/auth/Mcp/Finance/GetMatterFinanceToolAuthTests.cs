@@ -21,9 +21,12 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using FluentAssertions;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Caching.Distributed;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Moq;
 using ModelContextProtocol.Protocol;
 using Spaarke.Core.Auth;
@@ -32,9 +35,13 @@ using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Spaarke.Core.Auth.Rules;
 using Sprk.Bff.Api.Api.Filters;
 using Sprk.Bff.Api.Api.Mcp.LegalOperations.Finance;
+using Sprk.Bff.Api.Configuration;
+using Sprk.Bff.Api.Infrastructure.Cache;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Services.Finance;
 using Sprk.Bff.Api.Tests.Api.Finance;
+using Sprk.Bff.Api.Tests.Services.Finance;
+using Sprk.Bff.Api.Tests.Services.Signals;
 using Xunit;
 using static Sprk.Bff.Api.Tests.Api.Finance.FinanceEndpointsAuthorizationContractTests;
 
@@ -67,7 +74,7 @@ public sealed class GetMatterFinanceToolAuthTests
     [InlineData(Refusal.LookupFault, FinanceAuthorizationFilter.SystemFailureReasonCode)]
     [InlineData(Refusal.RightsWithoutRead, FinanceAuthorizationFilter.InsufficientRightsReasonCode)]
     [InlineData(Refusal.NoRights, FinanceAuthorizationFilter.InsufficientRightsReasonCode)] // a matter that is absent has no rights: the same answer
-    [InlineData(Refusal.NoRightsOnAFault, FinanceAuthorizationFilter.InsufficientRightsReasonCode)]
+    [InlineData(Refusal.NoRightsOnAFault, FinanceAuthorizationFilter.SystemFailureReasonCode)]
     [InlineData(Refusal.RightsQueryThrows, FinanceAuthorizationFilter.SystemFailureReasonCode)]
     [InlineData(Refusal.EmptyMatterId, FinanceAuthorizationFilter.NoTargetReasonCode)]
     public async Task EveryRefusalTheRouteGives_IsRefusedByTheTool_WithTheSameReasonCode_AndNoServiceIsCalled(Refusal refusal, string expectedReasonCode)
@@ -84,6 +91,7 @@ public sealed class GetMatterFinanceToolAuthTests
         toolReasonCode.Should().Be(expectedReasonCode);
         body.GetProperty("status").GetInt32().Should().Be(403, "every one of these is the route's 403");
         world.Summary.VerifyNoOtherCalls();
+        world.Alerts.VerifyNoOtherCalls();
 
         // The route, same caller and rights: the two reasonCodes are equal (FR-11), and the route called no service either.
         var routeReasonCode = await RestReasonCodeAsync(KindOf(refusal), matterId, host => Arrange(host.Access, refusal, matterId));
@@ -111,7 +119,7 @@ public sealed class GetMatterFinanceToolAuthTests
 
     // ---- allowed ---------------------------------------------------------------------------------------------------------------------
 
-    [Theory(DisplayName = "An internal caller with Read on the matter gets the route's figures, and the one summary read is for that matter")]
+    [Theory(DisplayName = "An internal caller with Read on the matter gets the route's figures and the alerts read as that caller, and the one summary read is for that matter")]
     [InlineData(StepZeroCallerKind.FlagFalse)]
     [InlineData(StepZeroCallerKind.FlagBlank)]
     public async Task AnAllowedCaller_GetsTheRoutesFigures(StepZeroCallerKind kind)
@@ -121,11 +129,17 @@ public sealed class GetMatterFinanceToolAuthTests
         var world = new ToolWorld(kind);
         world.Access.Grant(Matters, matterId, AccessRights.Read);
         world.Summary.Setup(s => s.GetSummaryAsync(matterId, It.IsAny<CancellationToken>())).ReturnsAsync(dto);
+        ClaimsPrincipal? askedAs = null;
+        world.Alerts.Setup(a => a.ReadAsync(matterId, It.IsAny<ClaimsPrincipal?>(), It.IsAny<CancellationToken>()))
+            .Callback<Guid, ClaimsPrincipal?, CancellationToken>((_, user, _) => askedAs = user)
+            .ReturnsAsync(Alerts(("Spend", "Critical"), ("Utilization", "Info")));
 
         var result = await world.CallAsync(matterId.ToString());
 
         result.IsError.Should().NotBe(true);
         world.Summary.Verify(s => s.GetSummaryAsync(matterId, It.IsAny<CancellationToken>()), Times.Once);
+        world.Alerts.Verify(a => a.ReadAsync(matterId, It.IsAny<ClaimsPrincipal?>(), It.IsAny<CancellationToken>()), Times.Once);
+        askedAs.Should().BeSameAs(world.Accessor.HttpContext!.User, "201: the alerts are read as the caller of this request");
         world.Access.Calls.Should().ContainSingle().Which.Should().Be(new AccessCall(AccessPath.Record, Matters, matterId, HasToken: true));
 
         await using var host = await FinanceAuthHost.StartAsync();
@@ -142,8 +156,9 @@ public sealed class GetMatterFinanceToolAuthTests
             JsonNode.DeepEquals(tool[figure], restBody[figure]).Should().BeTrue($"'{figure}' is the route's figure: tool {tool[figure]} vs route {restBody[figure]}");
         }
 
-        tool["activeSignals"]!.AsArray().Select(s => s!["signalType"]!.GetValue<string>())
-            .Should().Equal(restBody["activeSignals"]!.AsArray().Select(s => s!["signalType"]!.GetValue<string>()));
+        // ebilling-r1 task 201: the alerts are the caller's read, never the cached summary's list (which the route still returns as it is).
+        tool["activeSignals"]!.AsArray().Select(s => s!["signalType"]!.GetValue<string>()).Should().Equal("Spend", "Utilization");
+        restBody["activeSignals"]!.AsArray().Select(s => s!["signalType"]!.GetValue<string>()).Should().Equal("BudgetWarning");
     }
 
     [Fact(DisplayName = "A matter with no financial data is an isError not-found (the route's 404), not an empty success")]
@@ -167,11 +182,14 @@ public sealed class GetMatterFinanceToolAuthTests
     public async Task NoRequestContext_IsUserContextRequired_AndNothingIsRead()
     {
         var summary = new Mock<IFinanceSummaryService>(MockBehavior.Strict);
+        var alerts = new Mock<IMatterFinanceAlertReader>(MockBehavior.Strict);
 
-        var result = await GetMatterFinanceTool.RunAsync(Args(Guid.NewGuid().ToString()), null, summary.Object, NullLogger.Instance, CancellationToken.None);
+        var result = await GetMatterFinanceTool.RunAsync(
+            Args(Guid.NewGuid().ToString()), null, summary.Object, alerts.Object, NullLogger.Instance, CancellationToken.None);
 
         AssertUserContextRequired(result);
         summary.VerifyNoOtherCalls();
+        alerts.VerifyNoOtherCalls();
     }
 
     [Theory(DisplayName = "An unauthenticated principal, or an authenticated one with no Entra oid, is UserContextRequired with no step-0 lookup, no rights question and no summary read")]
@@ -190,6 +208,7 @@ public sealed class GetMatterFinanceToolAuthTests
         world.Caller.Queries.Should().BeEmpty("no systemuser lookup runs without a signed-in caller");
         world.Access.Calls.Should().BeEmpty("no rights question runs without a signed-in caller");
         world.Summary.VerifyNoOtherCalls();
+        world.Alerts.VerifyNoOtherCalls();
     }
 
     // ---- arguments -----------------------------------------------------------------------------------------------------------------
@@ -219,6 +238,7 @@ public sealed class GetMatterFinanceToolAuthTests
         world.Caller.Queries.Should().BeEmpty();
         world.Access.Calls.Should().BeEmpty();
         world.Summary.VerifyNoOtherCalls();
+        world.Alerts.VerifyNoOtherCalls();
     }
 
     // ---- service faults ------------------------------------------------------------------------------------------------------------
@@ -264,7 +284,7 @@ public sealed class GetMatterFinanceToolAuthTests
 
     // ---- must not leak ---------------------------------------------------------------------------------------------------------------
 
-    [Fact(DisplayName = "MUST NOT LEAK: nothing the route's body carries beyond the totals reaches the model (signal message, invoice rows, vendor, invoice numbers)")]
+    [Fact(DisplayName = "MUST NOT LEAK: nothing the route's body carries beyond the totals and the caller's own alerts reaches the model (cached signal list, invoice rows, vendor, invoice numbers)")]
     public async Task TheModelVisibleResult_CarriesTotalsOnly()
     {
         var matterId = Guid.NewGuid();
@@ -283,33 +303,177 @@ public sealed class GetMatterFinanceToolAuthTests
         var world = new ToolWorld(StepZeroCallerKind.FlagFalse);
         world.Access.Grant(Matters, matterId, AccessRights.Read);
         world.Summary.Setup(s => s.GetSummaryAsync(matterId, It.IsAny<CancellationToken>())).ReturnsAsync(dto);
+        world.Alerts.Setup(a => a.ReadAsync(matterId, It.IsAny<ClaimsPrincipal?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Alerts(("Budget", "Warning")));
 
         var result = await world.CallAsync(matterId.ToString());
 
         result.IsError.Should().NotBe(true);
         var raw = result.StructuredContent!.Value.GetRawText() + "\n" + string.Join('\n', result.Content.OfType<TextContentBlock>().Select(c => c.Text));
-        raw.Should().NotContain("SECRET-SIGNAL-NARRATIVE").And.NotContain("INV-SECRET-0042").And.NotContain(vendorId.ToString())
-            .And.NotContain("9999.99").And.NotContainEquivalentOf("recentInvoices").And.NotContainEquivalentOf("message");
-        result.StructuredContent!.Value.GetProperty("activeSignals").EnumerateArray().Single().GetProperty("signalType").GetString().Should().Be("BudgetWarning");
+        // ebilling-r1 task 201 (ontology-r1 answer 4): the caller's own alert sentence is model-visible by design; the cached list is not.
+        raw.Should().NotContain("SECRET-SIGNAL-NARRATIVE").And.NotContain("BudgetWarning").And.NotContain("INV-SECRET-0042")
+            .And.NotContain(vendorId.ToString()).And.NotContain("9999.99").And.NotContainEquivalentOf("recentInvoices");
+        var only = result.StructuredContent!.Value.GetProperty("activeSignals").EnumerateArray().Single();
+        only.EnumerateObject().Select(p => p.Name).Should().Equal("signalType", "severity", "generatedAt", "message");
+        only.GetProperty("message").GetString().Should().Be("Budget alert 1.");
     }
 
-    [Fact(DisplayName = "MUST NOT LEAK: the signals list is bounded")]
+    [Fact(DisplayName = "MUST NOT LEAK: the alerts list is bounded, each sentence is clipped, and the worst case stays under 64 KiB")]
     public async Task TheSignalsList_IsBounded()
     {
         var matterId = Guid.NewGuid();
-        var dto = Summary(matterId) with
-        {
-            ActiveSignals = Enumerable.Range(0, 500).Select(_ => new SpendSignalDto { SignalType = "VelocitySpike", Severity = "Info", Message = "m" }).ToList(),
-        };
         var world = new ToolWorld(StepZeroCallerKind.FlagFalse);
         world.Access.Grant(Matters, matterId, AccessRights.Read);
-        world.Summary.Setup(s => s.GetSummaryAsync(matterId, It.IsAny<CancellationToken>())).ReturnsAsync(dto);
+        world.Summary.Setup(s => s.GetSummaryAsync(matterId, It.IsAny<CancellationToken>())).ReturnsAsync(Summary(matterId));
+        world.Alerts.Setup(a => a.ReadAsync(matterId, It.IsAny<ClaimsPrincipal?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new MatterFinanceAlerts(MatterFinanceAlertOutcome.Ok, Enumerable.Range(0, 500)
+                .Select(_ => new SpendSignalDto { SignalType = "Utilization", Severity = "Info", Message = new string('語', 2000), GeneratedAt = DateTime.UtcNow })
+                .ToList()));
 
         var result = await world.CallAsync(matterId.ToString());
 
-        result.StructuredContent!.Value.GetProperty("activeSignals").GetArrayLength().Should().Be(GetMatterFinanceTool.MaxSignals);
-        result.StructuredContent!.Value.GetRawText().Length.Should().BeLessThan(64 * 1024, "NFR-02");
+        var signals = result.StructuredContent!.Value.GetProperty("activeSignals");
+        signals.GetArrayLength().Should().Be(GetMatterFinanceTool.MaxSignals);
+        signals.EnumerateArray().Should().OnlyContain(s => s.GetProperty("message").GetString()!.Length == GetMatterFinanceTool.MaxMessageChars);
+        var text = string.Join('\n', result.Content.OfType<TextContentBlock>().Select(c => c.Text));
+        text.Should().Contain("Spend and budget alerts: 500");
+        (result.StructuredContent!.Value.GetRawText().Length + text.Length).Should().BeLessThan(64 * 1024, "NFR-02");
     }
+
+    // ---- ebilling-r1 task 201 (design D5): the caller's alerts, read per request -----------------------------------------------------
+
+    [Fact(DisplayName = "201: alerts read with some: the count, one line per alert (type, severity, date, sentence), and the rows")]
+    public async Task AlertsReadWithSome_AreCountedAndListed()
+    {
+        var (result, _) = await CallWithAlertsAsync(Alerts(("Spend", "Critical"), ("Budget", "Warning")));
+
+        var text = Text(result);
+        text.Should().Contain("Spend and budget alerts: 2\n- Spend, Critical, raised 2026-11-19: Spend alert 1.\n- Budget, Warning, raised 2026-11-19: Budget alert 2.");
+        var rows = result.StructuredContent!.Value.GetProperty("activeSignals").EnumerateArray().ToList();
+        rows.Select(r => (r.GetProperty("signalType").GetString(), r.GetProperty("severity").GetString(), r.GetProperty("message").GetString()))
+            .Should().Equal(("Spend", "Critical", "Spend alert 1."), ("Budget", "Warning", "Budget alert 2."));
+        rows[0].GetProperty("generatedAt").GetDateTime().Should().Be(new DateTime(2026, 11, 19, 0, 0, 0, DateTimeKind.Utc));
+    }
+
+    [Fact(DisplayName = "201: alerts read with none: \"none\", and an empty list")]
+    public async Task AlertsReadWithNone_AreNone()
+    {
+        var (result, _) = await CallWithAlertsAsync(new MatterFinanceAlerts(MatterFinanceAlertOutcome.Ok, []));
+
+        Text(result).Should().Contain("Spend and budget alerts: none").And.NotContain("not available");
+        result.StructuredContent!.Value.GetProperty("activeSignals").GetArrayLength().Should().Be(0);
+    }
+
+    [Theory(DisplayName = "201: alerts that could not be read, or with no caller to read them as, are \"not available\", never 0 or none, and no list")]
+    [InlineData(MatterFinanceAlertOutcome.NotAvailable)]
+    [InlineData(MatterFinanceAlertOutcome.NoUser)]
+    public async Task AlertsNotRead_AreNotAvailable(MatterFinanceAlertOutcome outcome)
+    {
+        var (result, _) = await CallWithAlertsAsync(outcome == MatterFinanceAlertOutcome.NoUser ? MatterFinanceAlerts.NoUser : MatterFinanceAlerts.NotAvailable);
+
+        AssertNotAvailable(result);
+    }
+
+    [Fact(DisplayName = "201: a fault reading the alerts is \"not available\" (the figures still answer), never 0, and the log carries the exception type only")]
+    public async Task AnAlertFault_IsNotAvailable_NeverZero()
+    {
+        var logger = new ListLogger();
+        var (result, _) = await CallWithAlertsAsync(null, new InvalidOperationException("signal-read-exploded SECRET"), logger);
+
+        result.IsError.Should().NotBe(true, "the figures are still the answer");
+        result.StructuredContent!.Value.GetProperty("currentSpend").GetDecimal().Should().Be(81250.50m);
+        AssertNotAvailable(result);
+        (result.StructuredContent!.Value.GetRawText() + Text(result)).Should().NotContain("exploded");
+        logger.Lines.Should().Contain(l => l.Contains(nameof(InvalidOperationException))).And.OnlyContain(l => !l.Contains("exploded"));
+    }
+
+    [Fact(DisplayName = "201: the summary the service returned is not changed by the alerts attached to this response")]
+    public async Task TheReturnedSummary_IsNotMutated()
+    {
+        var (result, dto) = await CallWithAlertsAsync(Alerts(("Spend", "Critical")));
+
+        result.StructuredContent!.Value.GetProperty("activeSignals").GetArrayLength().Should().Be(1);
+        dto.ActiveSignals.Select(s => s.SignalType).Should().Equal(["BudgetWarning"], "the alerts go on a copy, never on the (cached) summary");
+    }
+
+    [Fact(DisplayName = "201: two callers of the same matter get their own alerts, while the summary is computed once and served from the shared cache with no alerts in it")]
+    public async Task TwoCallers_GetTheirOwnAlerts_FromOneCachedSummary()
+    {
+        var spend = new SpendWorld();
+        spend.Approved(FinanceBaseValues.MatterEntity, MatterOfTheCache, 1200m);
+        spend.Budget(FinanceBaseValues.MatterEntity, MatterOfTheCache, 1000m);
+        var cache = new MemoryDistributedCache(Options.Create(new MemoryDistributedCacheOptions()));
+        var accessor = new HttpContextAccessor(); // shared, as the host's is: each call sets its own request context on it
+        var summaries = new FinanceSummaryService(spend.Service().Object,
+            new BillingDecisionRecorder(new DecisionRecordWriterTests.Harness().Writer,
+                new Mock<Sprk.Bff.Api.Services.Ai.Membership.IIdentityNormalizationService>().Object, NullLogger<BillingDecisionRecorder>.Instance),
+            new TenantCache(cache, NullLogger<TenantCache>.Instance), accessor, Options.Create(new FinanceOptions()), TimeProvider.System,
+            NullLogger<FinanceSummaryService>.Instance);
+
+        async Task<(CallToolResult Result, int Reads)> CallAsAsync(string oid, MatterFinanceAlerts alerts)
+        {
+            var world = new ToolWorld(StepZeroCallerKind.FlagFalse) { Summaries = summaries, Accessor = accessor };
+            world.Caller.ExpectedOid = Guid.Parse(oid);
+            world.Access.Grant(Matters, MatterOfTheCache, AccessRights.Read);
+            world.Alerts.Setup(a => a.ReadAsync(MatterOfTheCache, It.Is<ClaimsPrincipal?>(u => u!.FindFirst("oid")!.Value == oid), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(alerts);
+            var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim("oid", oid), new Claim("tid", "tenant-201")], "Test"));
+            var before = spend.ReadCount;
+            var result = await world.RunAsync(Args(MatterOfTheCache.ToString()), principal);
+            return (result, spend.ReadCount - before);
+        }
+
+        var first = await CallAsAsync(FinanceAuthzTestAuthHandler.CallerObjectId, Alerts(("Spend", "Critical")));
+        var second = await CallAsAsync("0201bbbb-0000-4000-8000-000000000002", new MatterFinanceAlerts(MatterFinanceAlertOutcome.Ok, []));
+
+        first.Reads.Should().BeGreaterThan(0, "the first call computes the summary");
+        second.Reads.Should().Be(0, "the second caller's summary comes from the cache");
+        first.Result.StructuredContent!.Value.GetProperty("activeSignals").EnumerateArray().Select(s => s.GetProperty("signalType").GetString())
+            .Should().Equal("Spend");
+        second.Result.StructuredContent!.Value.GetProperty("activeSignals").GetArrayLength().Should().Be(0, "the other caller's alerts are not shared");
+        Text(second.Result).Should().Contain("Spend and budget alerts: none");
+        // The key the service writes (FinanceSummaryService: tenant:{tid}:finance-summary:{matterId}:v2).
+        var cached = await new TenantCache(cache, NullLogger<TenantCache>.Instance).GetAsync<FinanceSummaryDto>(
+            "tenant-201", "finance-summary", MatterOfTheCache.ToString(), version: 2);
+        cached.Should().NotBeNull();
+        cached!.ActiveSignals.Should().BeEmpty("the cached summary holds no caller's alerts");
+    }
+
+    private static readonly Guid MatterOfTheCache = Guid.Parse("0201aaaa-0000-4000-8000-000000000201");
+
+    private static MatterFinanceAlerts Alerts(params (string Type, string Severity)[] alerts) => new(
+        MatterFinanceAlertOutcome.Ok,
+        alerts.Select((a, i) => new SpendSignalDto
+        {
+            SignalType = a.Type,
+            Severity = a.Severity,
+            Message = $"{a.Type} alert {i + 1}.",
+            GeneratedAt = new DateTime(2026, 11, 19, 0, 0, 0, DateTimeKind.Utc),
+        }).ToList());
+
+    private static string Text(CallToolResult result) => string.Join('\n', result.Content.OfType<TextContentBlock>().Select(c => c.Text));
+
+    private static void AssertNotAvailable(CallToolResult result)
+    {
+        Text(result).Should().Contain("Spend and budget alerts: not available here.").And.NotContain("alerts: none").And.NotContain("alerts: 0");
+        result.StructuredContent!.Value.TryGetProperty("activeSignals", out _).Should().BeFalse("not available is no list, never an empty one");
+    }
+
+    private static async Task<(CallToolResult Result, FinanceSummaryDto Summary)> CallWithAlertsAsync(
+        MatterFinanceAlerts? alerts, Exception? fault = null, ILogger? logger = null)
+    {
+        var matterId = Guid.NewGuid();
+        var dto = Summary(matterId);
+        var world = new ToolWorld(StepZeroCallerKind.FlagFalse);
+        world.Access.Grant(Matters, matterId, AccessRights.Read);
+        world.Summary.Setup(s => s.GetSummaryAsync(matterId, It.IsAny<CancellationToken>())).ReturnsAsync(dto);
+        var setup = world.Alerts.Setup(a => a.ReadAsync(matterId, It.IsAny<ClaimsPrincipal?>(), It.IsAny<CancellationToken>()));
+        if (fault is not null) setup.ThrowsAsync(fault);
+        else setup.ReturnsAsync(alerts!);
+
+        return (await world.CallAsync(matterId.ToString(), logger: logger), dto);
+    }
+
 
     // ---- EB-D-194 ---------------------------------------------------------------------------------------------------------------------
 
@@ -317,7 +481,9 @@ public sealed class GetMatterFinanceToolAuthTests
     // DTO and its signal row), so every other Services.Finance type, and any Invoice* name, fails, however the invoice workflow is spelled.
     // Comments are not scanned: a remark that names a type is not a reference to it.
 
-    private static readonly string[] AllowedFinanceServiceTypes = ["IFinanceSummaryService", "FinanceSummaryDto", "SpendSignalDto"];
+    // ebilling-r1 task 201 adds the caller's alert reader and its answer (the alerts are read as the caller, per request).
+    private static readonly string[] AllowedFinanceServiceTypes =
+        ["IFinanceSummaryService", "FinanceSummaryDto", "SpendSignalDto", "IMatterFinanceAlertReader", "MatterFinanceAlerts", "MatterFinanceAlertOutcome"];
 
     [Fact(DisplayName = "EB-D-194: each source file of the Finance MCP folder references only the summary service, its DTO and its signal row from Services.Finance")]
     public void TheFinanceFolder_ReferencesOnlyTheAllowedFinanceTypes()
@@ -552,6 +718,8 @@ public sealed class GetMatterFinanceToolAuthTests
             services.AddScoped<AuthorizationService>();
             services.AddSingleton<CallerRecordAccessProbe>(new RecordingPrivilegeProbe());
             _services = services.BuildServiceProvider().CreateScope().ServiceProvider;
+            Alerts.Setup(a => a.ReadAsync(It.IsAny<Guid>(), It.IsAny<ClaimsPrincipal?>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(MatterFinanceAlerts.NotAvailable);
         }
 
         public StatedCaller Caller { get; }
@@ -559,6 +727,15 @@ public sealed class GetMatterFinanceToolAuthTests
         public RecordingAccessDataSource Access { get; } = new();
 
         public Mock<IFinanceSummaryService> Summary { get; } = new(MockBehavior.Strict);
+
+        /// <summary>ebilling-r1 task 201: the caller's alerts. Strict, answering "not available" unless a case states otherwise.</summary>
+        public Mock<IMatterFinanceAlertReader> Alerts { get; } = new(MockBehavior.Strict);
+
+        /// <summary>A summary service to use instead of <see cref="Summary"/> (the real service over a shared cache).</summary>
+        public IFinanceSummaryService? Summaries { get; init; }
+
+        /// <summary>The request context of the call in progress, as the real summary service reads it.</summary>
+        public HttpContextAccessor Accessor { get; init; } = new();
 
         public Task<CallToolResult> CallAsync(string matterId, ClaimsPrincipal? principal = null, ILogger? logger = null, CancellationToken ct = default) =>
             RunAsync(Args(matterId), principal, logger, ct);
@@ -572,7 +749,8 @@ public sealed class GetMatterFinanceToolAuthTests
                 User = principal ?? new ClaimsPrincipal(new ClaimsIdentity(new[] { new Claim("oid", FinanceAuthzTestAuthHandler.CallerObjectId) }, "Test")),
             };
             http.Request.Headers.Authorization = "Bearer caller-token";
-            return GetMatterFinanceTool.RunAsync(arguments, http, Summary.Object, logger ?? NullLogger.Instance, ct);
+            Accessor.HttpContext = http;
+            return GetMatterFinanceTool.RunAsync(arguments, http, Summaries ?? Summary.Object, Alerts.Object, logger ?? NullLogger.Instance, ct);
         }
     }
 

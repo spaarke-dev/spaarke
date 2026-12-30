@@ -1,0 +1,40 @@
+{
+  "name": "spike-a-wizard-host-pcf",
+  "version": "0.0.1",
+  "private": true,
+  "description": "THROWAWAY spike (spaarke-mda-darkmode-theme-r3 task 003, Spike A). Form-level host that mounts the shared InAppWizardHost and hands an opener to the ribbon script via a PCF custom event. Not shipped. Skeleton copied from src/client/pcf/MatterHeader.",
+  "scripts": {
+    "prebuild": "node ../../../../../../src/client/shared/Spaarke.UI.Components/scripts/ensure-dist-fresh.js",
+    "build": "pcf-scripts build",
+    "prebuild:prod": "node ../../../../../../src/client/shared/Spaarke.UI.Components/scripts/ensure-dist-fresh.js",
+    "build:prod": "pcf-scripts build --buildMode production",
+    "clean": "pcf-scripts clean",
+    "lint": "pcf-scripts lint",
+    "rebuild": "pcf-scripts rebuild",
+    "refreshTypes": "pcf-scripts refreshTypes"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.25.1",
+    "@fluentui/react-components": "9.68.0",
+    "@fluentui/react-icons": "^2.0.0",
+    "@microsoft/eslint-plugin-power-apps": "^0.2.51",
+    "@spaarke/auth": "file:../../../../../../src/client/shared/Spaarke.Auth",
+    "@spaarke/ui-components": "file:../../../../../../src/client/shared/Spaarke.UI.Components",
+    "@types/powerapps-component-framework": "^1.3.16",
+    "@types/react": "^16.14.60",
+    "@types/react-dom": "^16.9.24",
+    "@types/xrm": "^9.0.88",
+    "ajv": "^8.20.0",
+    "eslint": "^8.57.1",
+    "eslint-plugin-promise": "^7.1.0",
+    "eslint-plugin-react": "^7.37.2",
+    "eslint-plugin-react-hooks": "^7.0.1",
+    "globals": "^15.15.0",
+    "pcf-scripts": "^1",
+    "pcf-start": "^1",
+    "react": "^16.14.0",
+    "react-dom": "^16.14.0",
+    "typescript": "^5.8.3",
+    "typescript-eslint": "^8.31.0"
+  }
+}

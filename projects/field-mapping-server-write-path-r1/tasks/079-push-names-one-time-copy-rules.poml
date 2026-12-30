@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="079" project="field-mapping-server-write-path-r1">
+  <metadata>
+    <title>Push names the Copy rules it skips for Sync Mode One-time; admin guide sets Sync Mode (#2181)</title>
+    <phase>Follow-up (owner choice 2026-12-04: "Preview + guide")</phase>
+    <status>completed</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Modifies BFF C# (tags bff-api) and the shared UI library (.ts/.tsx); changes the push response contract additively.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Fully specified additive change following the DI-053 TypedWriterTargetWarning pattern.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <parallel-reason>Touches only the push selection, its response DTO, the Family action panel and docs.</parallel-reason>
+    <deps>040</deps>
+    <tags>bff-api, field-mapping, frontend, docs</tags>
+    <estimated-effort>3-4 hours</estimated-effort>
+  </metadata>
+
+  <prompt>A Copy rule created by hand gets the column default Sync Mode One-time (0), and a push skips it with only a count, so an administrator cannot tell which rule did nothing or why (#2181). Make the push name each such rule, show the names in the Family view's push preview with the fix, and add the Sync Mode step to the admin guide. No data is changed: setting existing rules is the operator's job (scripts/Set-FieldMappingRuleSyncMode.ps1).</prompt>
+  <role>SPAARKE platform engineer, BFF field mapping and shared UI.</role>
+  <goal>Every push response (preview and apply) names, by target column, each plain-data Copy rule it skipped because its Sync Mode is not Manual Refresh; the Family view's preview lists those columns with the fix; the admin guide tells the administrator to set Sync Mode when creating a rule.</goal>
+
+  <context>
+    <background>Task 040 (owner Q3): a push applies Copy rules at Manual Refresh (1); Assigned-To columns only with includeAssignedTo (whatever their sync mode); display copies never; typed-writer targets never, each named in a warning (DI-053, TypedWriterTargetWarning). The seeder and the deployment guide already set Sync Mode; dev was migrated 2026-11-12. The gap left is a rule created by hand in the native form.</background>
+    <relevant-files>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Api/FieldMappings/PushRuleSelection.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Api/FieldMappings/FieldMappingEndpoints.cs (the push handler: the selection log line and every PushFieldMappingsResponse built after Select)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Api/FieldMappings/Dtos/PushFieldMappingsResponse.cs</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/components/RecordFamilyModal/recordFamilyPushService.ts</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/components/RecordFamilyModal/RecordFamilyActionPanel.tsx</file>
+      <file role="modify">docs/guides/FIELD-MAPPING-ADMIN-GUIDE.md, docs/architecture/SPAARKE-FIELD-MAPPING-FRAMEWORK.md</file>
+      <file role="test">tests/unit/domain/Dataverse/FieldMapping/PushRuleSelectionTests.cs, tests/integration/contract/Api/FieldMappings/FieldMappingPushFamilyContractTests.cs, RecordFamilyModal/__tests__/</file>
+    </relevant-files>
+  </context>
+
+  <constraints>
+    <constraint source="DI-053 pattern">Name a skipped rule by its target column only, never a value; fixed text; counted in SkippedCount as today.</constraint>
+    <constraint source="task 040">Selection is unchanged: the same rules are applied and skipped, and SkippedCount is unchanged for every input.</constraint>
+    <constraint source="client rule">The panel never shows server text: it renders the structured column list with its own fixed text.</constraint>
+    <constraint source="project">No data writes, no deploys. Do not edit the do-not-edit or call-only files in the project CLAUDE.md / current-task.md.</constraint>
+    <constraint source="CLAUDE.md §10/§11">Placement: extends the existing push selection, DTO and panel (no new service, endpoint or package). Publish-size delta and CVE check recorded.</constraint>
+  </constraints>
+
+  <steps mode="directional">
+    <step order="1">PushRuleSelection: add OneTimeRuleWarning(targetField) and Selected.OneTimeRuleColumns. A Copy rule that is not a display copy and not an Assigned-To column, whose SyncMode is not ManualRefresh, is skipped as today and also named (warning + column).</step>
+    <step order="2">Endpoint: carry OneTimeRuleColumns on every response built after Select; reword the selection log line so it no longer says every warning is a typed-writer refusal.</step>
+    <step order="3">Client: parse oneTimeRuleColumns (strings only, absent = []); the review collects them over the tables, deduplicated; the panel shows one fixed line naming them with the fix.</step>
+    <step order="4">Docs: admin guide setup step (Sync Mode by class) and a troubleshooting row; framework doc sync-mode row.</step>
+    <step order="5">Tests, gates, one review, PR; close #2181 and update DI-003.</step>
+  </steps>
+
+  <acceptance-criteria>
+    <criterion testable="true">Must fire: a plain Copy rule at One-time (and one with no sync mode) is named by its target column in Warnings and OneTimeRuleColumns, on a preview and an apply, including when it is the only rule (the generic "None of this profile's rules is set to be pushed." is then not used).</criterion>
+    <criterion testable="true">Must not fire: an Assigned-To rule at One-time (with or without includeAssignedTo), a display copy, a Default/Concat/Template rule, a typed-writer target (keeps its own warning only) and a Manual Refresh rule are not named as One-time.</criterion>
+    <criterion testable="true">Selected rules and SkippedCount are unchanged for every existing test.</criterion>
+    <criterion testable="true">The Family panel lists the columns once each across tables, with fixed text; a response without the field shows no line.</criterion>
+    <criterion testable="true">Admin guide and framework doc state that a new Copy rule must be set to Manual Refresh to be pushed.</criterion>
+  </acceptance-criteria>
+
+  <execution><skill>.claude/skills/task-execute/SKILL.md</skill></execution>
+</task>

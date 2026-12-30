@@ -50,9 +50,15 @@ import {
   scaleTheme,
   useUiScale,
   ThemeToggle,
+  resumeThemeDialogRecord,
 } from "@spaarke/ui-components";
 import { getBffBaseUrl } from "./config/runtimeConfig";
 import { useAuthProbe } from "./hooks/useAuthProbe";
+import { SignInPrompt } from "./components/auth/SignInPrompt";
+import { AuthLoadingState } from "./components/conversation/ConversationPaneChrome";
+import { connectNotifications } from "./services/notificationsBootstrap";
+import { reloadPage } from "./utils/reloadPage";
+import { clearReloadForSignIn, hasReloadedForSignIn, markReloadForSignIn } from "./utils/signInReloadGuard";
 import { ThreePaneShell } from "./components/shell/ThreePaneShell";
 import { ensureNavigatorPane } from "./ensureNavigatorPane";
 // spaarkeai-compose-r1 task 092 (Phase 7 three-pane pivot, supersedes task 046's
@@ -78,18 +84,6 @@ const useStyles = makeStyles({
     overflow: "hidden",
     backgroundColor: tokens.colorNeutralBackground1,
     color: tokens.colorNeutralForeground1,
-  },
-  // P0.5 (FR-06): a slim, right-aligned strip above the three-pane shell. It first
-  // held the "Display size" affordance (removed 2026-08-03); spaarke-mda-darkmode-theme-r3
-  // task 042 (FR-19) restores the strip for the Light/Dark ThemeToggle only, at full page.
-  // Does not touch ThreePaneShell/pane headers.
-  scaleBar: {
-    display: "flex",
-    justifyContent: "flex-end",
-    alignItems: "center",
-    flexShrink: 0,
-    paddingInline: tokens.spacingHorizontalS,
-    paddingBlock: tokens.spacingVerticalXXS,
   },
   layoutShell: {
     flex: 1,
@@ -184,7 +178,38 @@ function AppWithAuth(props: AppProps): React.JSX.Element {
   // its docblock for the FIX 3 root-cause writeup) so the shell can render
   // auth-aware UI; it does NOT store the token string in React state, which
   // was the root cause of the 401-after-idle bug (audit §H-5).
-  const isAuthenticated = useAuthProbe();
+  const { providerReady, isAuthenticated, signInDue, retry } = useAuthProbe();
+  // #4110: silent sign-in failed for good (incognito, third-party cookies blocked, no cached
+  // account) — the shell would sit on "Initializing…" forever, so offer the one thing that can always
+  // open a sign-in popup: a click. The probe asks for it early and keeps trying behind the prompt
+  // (#4627); a late silent success brings the shell back.
+  const needsSignIn = signInDue && !isAuthenticated;
+
+  // After a successful sign-in: reload once, so main.tsx's once-per-load bootstrap (notifications,
+  // Ontology admin gate) starts signed in. If this load already came from that reload, the page
+  // could not find the account again (cookie / cache not shared when embedded cross-site): a
+  // second reload would loop, so re-probe in place instead. The token is in the provider's cache,
+  // so the shell renders and notifications connect; only the Ontology admin gate waits for the next
+  // reload.
+  const reloading = React.useRef(false);
+  const handleSignedIn = React.useCallback(() => {
+    if (hasReloadedForSignIn() || !markReloadForSignIn()) {
+      retry();
+      return;
+    }
+    reloading.current = true;
+    reloadPage();
+  }, [retry]);
+
+  // Any load that authenticates ends the loop guard: a later sign-in may reload again. Except the
+  // load that is about to reload: a probe attempt that was running at the click shares its token, so
+  // `isAuthenticated` flips here too, and the reloaded page still needs the flag.
+  // The notifications connection may have been tried before there was a token; connect it now.
+  React.useEffect(() => {
+    if (!isAuthenticated || reloading.current) return;
+    clearReloadForSignIn();
+    void connectNotifications();
+  }, [isAuthenticated]);
 
   const bffBaseUrl = (() => {
     try {
@@ -224,6 +249,13 @@ function AppWithAuth(props: AppProps): React.JSX.Element {
     !props.activeWorkType &&
     !props.subDomain;
 
+  // spaarke-mda-darkmode-theme-r3 (owner, 2026-12-06): the Dark Mode button on a record dialog opened from the
+  // Console reloads the Console into the new theme; reopen that record's dialog once, at full page only.
+  React.useEffect(() => {
+    if (isFullPage) resumeThemeDialogRecord();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per mount
+  }, []);
+
   const initialComposeDocument: ComposeDocumentRef | null =
     props.composeMode === "editor" && props.speDriveItemId
       ? {
@@ -250,33 +282,37 @@ function AppWithAuth(props: AppProps): React.JSX.Element {
           when SpaarkeAi runs inside the MDA. DisplaySizeMenu stays removed. The auto
           ≥2560px breakpoint in useUiScale() still applies (silent, load-bearing for
           4K modal sizing).
-          Theme switch (spaarke-mda-darkmode-theme-r3 FR-19): the Light/Dark toggle sits
-          in the same strip slot, ONLY when the Console runs full page. A sitemap launch
-          or the Workspace ribbon (target 1) carries no launch context; every embedded
-          launch (the compose modal, a record or analysis launch, a session restore)
-          carries at least one of these props, so the toggle is hidden there. */}
-      {isFullPage && (
-        <div className={styles.scaleBar}>
-          <ThemeToggle />
-        </div>
-      )}
+          Theme switch (spaarke-mda-darkmode-theme-r3 FR-19): the Light/Dark toggle shows
+          ONLY when the Console runs full page. A sitemap launch or the Workspace ribbon
+          (target 1) carries no launch context; every embedded launch (the compose modal,
+          a record or analysis launch, a session restore) carries at least one of these
+          props, so the toggle is hidden there. Owner 2026-12-06: no separate strip above
+          the panes; the toggle sits in the Workspace pane header, left of its ⋮ menu. */}
       <div className={styles.layoutShell}>
-        <ThreePaneShell
-          bffBaseUrl={bffBaseUrl}
-          isAuthenticated={isAuthenticated}
-          entityLogicalName={props.entityLogicalName}
-          entityId={props.entityId}
-          matterId={props.matterId}
-          sessionId={props.sessionId}
-          composeMode={props.composeMode}
-          composeDocument={initialComposeDocument}
-          composeDriveId={props.speDriveId ?? ""}
-          activeWorkType={props.activeWorkType}
-          analysisMode={props.analysisMode}
-          analysisId={props.analysisId}
-          worktype={props.worktype}
-          subDomain={props.subDomain}
-        />
+        {needsSignIn ? (
+          <SignInPrompt ready={providerReady} onSignedIn={handleSignedIn} />
+        ) : !providerReady ? (
+          // The render limit in main.tsx can pass before the auth provider exists; the shell would throw.
+          <AuthLoadingState />
+        ) : (
+          <ThreePaneShell
+            bffBaseUrl={bffBaseUrl}
+            isAuthenticated={isAuthenticated}
+            entityLogicalName={props.entityLogicalName}
+            entityId={props.entityId}
+            matterId={props.matterId}
+            sessionId={props.sessionId}
+            composeMode={props.composeMode}
+            composeDocument={initialComposeDocument}
+            composeDriveId={props.speDriveId ?? ""}
+            activeWorkType={props.activeWorkType}
+            analysisMode={props.analysisMode}
+            analysisId={props.analysisId}
+            worktype={props.worktype}
+            subDomain={props.subDomain}
+            workspaceHeaderAccessory={isFullPage ? <ThemeToggle /> : undefined}
+          />
+        )}
       </div>
     </div>
   );

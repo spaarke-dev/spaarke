@@ -127,6 +127,12 @@ jest.mock('../../../../solutions/LegalWorkspace/src/sections/decisionRecords.reg
 jest.mock('../../../../solutions/LegalWorkspace/src/sections/analysisHub.registration', () => ({
   analysisHubRegistration: { id: 'analysis', category: 'ai', factory: () => ({ id: 'analysis' }) },
 }));
+jest.mock('../../../../solutions/LegalWorkspace/src/sections/ip.registration', () => ({
+  ipRegistration: { id: 'ip', category: 'data', factory: () => ({ id: 'ip' }) },
+}));
+jest.mock('../../../../solutions/LegalWorkspace/src/sections/docketing.registration', () => ({
+  docketingRegistration: { id: 'docketing', category: 'data', factory: () => ({ id: 'docketing' }) },
+}));
 
 // Mock the dailyBriefing registration. `createLegalWorkspaceDailyBriefingRegistration`
 // is the seam under test (test 2 asserts the loader is threaded through). We
@@ -215,6 +221,18 @@ describe('createLegalWorkspaceSectionRegistry (R2 Option D)', () => {
     expect(SECTION_REGISTRY.map(r => r.id)).toContain('decisionRecords');
   });
 
+  test('registry includes the `ip` section (ip-module task 041), once', () => {
+    const ids = createLegalWorkspaceSectionRegistry().map(r => r.id);
+    expect(ids.filter(id => id === 'ip')).toHaveLength(1);
+    expect(SECTION_REGISTRY.map(r => r.id)).toContain('ip');
+  });
+
+  test('registry includes the `docketing` section (rules-engine task 609), once', () => {
+    const ids = createLegalWorkspaceSectionRegistry().map(r => r.id);
+    expect(ids.filter(id => id === 'docketing')).toHaveLength(1);
+    expect(SECTION_REGISTRY.map(r => r.id)).toContain('docketing');
+  });
+
   test('legacy setLegalWorkspaceDailyBriefingNotificationLoader API is removed', () => {
     // Read the LegalWorkspace barrel source text. The R2 task 002 band-aid
     // setter MUST NOT be re-exported. This locks in the Option D migration:
@@ -262,13 +280,13 @@ describe('createLegalWorkspaceSectionRegistry (R2 Option D)', () => {
     // module does not compile at all, the suite fails before this test runs —
     // the compile error then names the registration file.
     const registryImports = (registrySource: string): string[] =>
-      [...registrySource.matchAll(/^\s*import\s[^;]*?\bfrom\s*["']\.\/(sections\/[^"']+)["']/gm)]
-        .map(m => m[1])
-        .sort();
+      [...registrySource.matchAll(/^\s*import\s[^;]*?\bfrom\s*["']\.\/(sections\/[^"']+)["']/gm)].map(m => m[1]).sort();
     const unstubbed = (registrySource: string, testSource: string): string[] => {
       const mocked = new Set(
         [
-          ...testSource.matchAll(/jest\.mock\(\s*'\.\.\/\.\.\/\.\.\/\.\.\/solutions\/LegalWorkspace\/src\/(sections\/[^']+)'/g),
+          ...testSource.matchAll(
+            /jest\.mock\(\s*'\.\.\/\.\.\/\.\.\/\.\.\/solutions\/LegalWorkspace\/src\/(sections\/[^']+)'/g
+          ),
         ].map(m => m[1])
       );
       return registryImports(registrySource).filter(spec => !mocked.has(spec));
@@ -295,8 +313,7 @@ describe('createLegalWorkspaceSectionRegistry (R2 Option D)', () => {
         'import { bRegistration } from "./sections/b/b.registration";',
         'import type { SectionRegistration } from "@spaarke/ui-components";',
       ].join('\n');
-      const testSource =
-        "jest.mock('../../../../solutions/LegalWorkspace/src/sections/a.registration', () => ({}));";
+      const testSource = "jest.mock('../../../../solutions/LegalWorkspace/src/sections/a.registration', () => ({}));";
       expect(unstubbed(registrySource, testSource)).toEqual(['sections/b/b.registration']);
     });
   });

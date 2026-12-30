@@ -112,6 +112,54 @@ public class InheritedAccessPermissionStampTests
         _log.Warnings.Should().Contain(w => w.Contains("without its inherited Access Permission"));
     }
 
+    /// <summary>One resolver answers a create and a question: the words hold for both, and a question's log takes nothing of the fault's text.</summary>
+    [Theory]
+    [InlineData("a parent's read faults", false)]
+    [InlineData("a parent's read faults", true)]
+    [InlineData("the column probe faults", false)]
+    [InlineData("the column probe faults", true)]
+    public async Task ResolveNewRowInheritedAccessPermissionAsync_WhenItFaults_SaysSo_AndAQuestionLogsNoTextOfTheFault(string what, bool onlyAsking)
+    {
+        const string text = "a-text-from-dataverse";
+        var entities = new Mock<IGenericEntityService>(MockBehavior.Strict);
+        entities.Setup(e => e.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>())).ThrowsAsync(new TimeoutException(text));
+        CoreAncestorResolver.EntityColumnProbe probe = what == "the column probe faults" ? (_, _) => throw new TimeoutException(text) : Probe();
+        var fields = new Dictionary<string, object> { ["sprk_regardingmatter"] = new EntityReference("sprk_matter", Guid.NewGuid()) };
+
+        var answer = await new CoreAncestorResolver(entities.Object, probe, _log)
+            .ResolveNewRowInheritedAccessPermissionAsync("sprk_event", fields, onlyAsking: onlyAsking);
+
+        (answer.Status, answer.Unknown, answer.Faulted).Should().Be((ParentTopsStatus.Undetermined, true, true));
+        var line = _log.Warnings.Should().ContainSingle().Subject;
+        line.Should().Contain("A row created or changed now is written without").And.NotContain("is written without its inherited Access Permission:");
+        (line + _log.Exceptions.SingleOrDefault()).Contains(text, StringComparison.Ordinal).Should().Be(!onlyAsking, "a create's log is as it was");
+    }
+
+    [Theory]
+    [InlineData("the parent is not there")]
+    [InlineData("the parent's level is not known")]
+    [InlineData("the filing is too long")]
+    public async Task ResolveNewRowInheritedAccessPermissionAsync_AFilingThatWasReadAndGivesNoLevel_IsNoFault(string what)
+    {
+        var parent = what switch
+        {
+            "the parent is not there" => ("sprk_matter", Guid.NewGuid()),
+            "the parent's level is not known" => ("sprk_matter", Root("sprk_matter", 12345)),
+            _ => ("sprk_event", Row("sprk_event", ("sprk_regardingmatter", "sprk_matter", Root("sprk_matter", Restricted)))),
+        };
+        for (var i = 0; what == "the filing is too long" && i < ParentLineageWalk.MaxDepth; i++)
+            parent = ("sprk_event", Row("sprk_event", ("sprk_regardingevent", "sprk_event", parent.Item2)));
+        var fields = new Dictionary<string, object>
+        {
+            [parent.Item1 == "sprk_matter" ? "sprk_regardingmatter" : "sprk_regardingevent"] = new EntityReference(parent.Item1, parent.Item2),
+        };
+
+        var answer = await Resolver().ResolveNewRowInheritedAccessPermissionAsync("sprk_event", fields, onlyAsking: true);
+
+        (answer.Unknown, answer.Faulted).Should().Be((true, false));
+        _log.Warnings.Should().ContainSingle().Which.Should().Contain(answer.Reason!);
+    }
+
     [Fact]
     public async Task StampAsync_WhenTheFilingRunsDeeperThanTheWalkFollows_WritesNothing_AndLogsAWarning()
     {
@@ -157,16 +205,18 @@ public class InheritedAccessPermissionStampTests
     [Fact]
     public async Task ResolveInheritedAccessPermissionAsync_AnAddedStandardParent_DoesNotHideTheRestrictedParentTheRowAlreadyHas()
     {
-        // The inbound association engine ADDS a regarding and never clears one: the row's stored matter still counts.
+        // An update that ADDS a regarding and never clears one: the row's stored matter still counts. #4311: shown on an Event
+        // (the inbound association engine's communication now takes the document decision after its write, and this member
+        // gives a communication no value: the fence).
         var restrictedMatter = Root("sprk_matter", Restricted);
         var standardProject = Root("sprk_project", Standard);
-        var communication = Row("sprk_communication", ("sprk_regardingmatter", "sprk_matter", restrictedMatter));
+        var row = Row("sprk_event", ("sprk_regardingmatter", "sprk_matter", restrictedMatter));
         var update = new Dictionary<string, object>
         {
             ["sprk_regardingproject"] = new EntityReference("sprk_project", standardProject),
         };
 
-        var level = await Resolver().ResolveInheritedAccessPermissionAsync("sprk_communication", update, communication);
+        var level = await Resolver().ResolveInheritedAccessPermissionAsync("sprk_event", update, row);
 
         level.Should().Be(Restricted);
     }
@@ -174,13 +224,13 @@ public class InheritedAccessPermissionStampTests
     [Theory]
     [InlineData("sprk_todo", true)]
     [InlineData("sprk_event", true)]
-    [InlineData("sprk_communication", true)]
+    [InlineData("sprk_communication", false)]
     [InlineData("sprk_document", false)]
-    public async Task StampAsync_UnderARestrictedMatter_CarriesTheInheritedValue_ExceptOnADocument(string host, bool carries)
+    public async Task StampAsync_UnderARestrictedMatter_CarriesTheInheritedValue_ExceptOnARowThatRecordsItsOwnNarrowing(string host, bool carries)
     {
-        // Task 189 (D7 T7a), the stamp-path fence. Must fire: a document passed through the stamp path gets NO
-        // sprk_accesspermission in its payload (it holds max(own, inherited), written only by DecideDocument's writers).
-        // Must not fire: a To Do, Event or Communication stamp still carries its inherited value, in both payload shapes.
+        // Task 189 (D7 T7a), the stamp-path fence. Must fire: a document, and since #4311 a communication, passed through the
+        // stamp path gets NO sprk_accesspermission in its payload (it holds max(own, inherited), written only by
+        // DecideDocument's writers). Must not fire: a To Do or Event stamp still carries its inherited value, in both shapes.
         var matter = Root("sprk_matter", Restricted);
         var entity = new Entity(host);
         var fields = new Dictionary<string, object>();
@@ -198,7 +248,7 @@ public class InheritedAccessPermissionStampTests
         }
         else
         {
-            entity.Contains(Column).Should().BeFalse("a document's value is never written by the stamp path");
+            entity.Contains(Column).Should().BeFalse("a document's or communication's value is never written by the stamp path");
             fields.Should().NotContainKey(Column);
             fromEntity.InheritedAccessPermission.Should().BeNull();
             fromFields.InheritedAccessPermission.Should().BeNull();
@@ -471,7 +521,7 @@ public class InheritedAccessPermissionStampTests
     private CoreAncestorResolver Resolver(params string[] tablesWithoutColumn) =>
         new(World(), Probe(tablesWithoutColumn), _log);
 
-    private ParentLineageWalk Walk() => new(World(), Probe(), [Column]);
+    private ParentLineageWalk Walk() => ParentLineageWalk.ForAccessPermission(World(), Probe());
 
     /// <summary>The world's column probe (every lineage lookup, root and stamp column; sprk_accesspermission except where named).</summary>
     internal static CoreAncestorResolver.EntityColumnProbe Probe(params string[] tablesWithoutColumn) =>
@@ -480,6 +530,8 @@ public class InheritedAccessPermissionStampTests
     private sealed class CapturingLogger : ILogger<CoreAncestorResolver>
     {
         public List<string> Warnings { get; } = new();
+
+        public List<Exception> Exceptions { get; } = new();
 
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
 
@@ -490,6 +542,8 @@ public class InheritedAccessPermissionStampTests
         {
             if (logLevel == LogLevel.Warning)
                 Warnings.Add(formatter(state, exception));
+            if (exception is not null)
+                Exceptions.Add(exception);
         }
     }
 }

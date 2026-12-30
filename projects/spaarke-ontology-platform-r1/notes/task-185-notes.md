@@ -135,3 +135,105 @@ Deploy: `notes/deploy-log.md` 2026-11-23 (master `973d72b67e`). Nothing was save
 | Not checked | Find Similar → DRV → Email → To, and preview → Email → To (iframe and yielding-modal composer paths); a create-wizard code page lookup |
 
 Gotcha found: a Console tab that stayed open across the deploy kept the web resource URL token from 04:01Z and served the OLD bundle even after Ctrl+Shift+R and a frame reload (the server returns the old content for the old token). A new tab got the new token and the new code. Testers: open a new tab after a Console deploy.
+
+## Dev checks after task 202 reached dev (main session, 2026-11-23)
+
+Console auto-deployed from master `6311cd0a69` (17:56Z). Checked in the owner's Chrome (the built-in browser's dev sign-in failed). Nothing saved: the Decision wizard's typed budget amount was discarded.
+
+| Path | Focus ends on | Result |
+|---|---|---|
+| Worklist → Start review → Cancel (nothing chosen) | Start review | PASS |
+| Decision wizard, amount typed → Cancel → Keep deciding | the wizard's Cancel | PASS |
+| → Cancel → Discard and close | Start review | PASS |
+| Ontology admin → Classification → Edit | the form's Name field | PASS |
+| → Cancel | that row's Edit button | PASS |
+| Ontology admin → Rules → New rule → Cancel | body | **FAIL** |
+
+New rule cause (focusin + MutationObserver trace): `RuleWizard` shows a loading SprkModal, then replaces it with RuleWizardBody's modal about 550 ms later. The loading modal correctly restores to New rule; the new modal then captures focus from New rule but records the loading modal's Close button (still active during its render) as its opener. At close that button is gone, so nothing is restored. Fix: follow-up PR to master (SprkModal hands the opener over when one modal replaces another). The composer Close check waits for the 202 PCF deploy.
+
+### Recheck after the 202 follow-up (#3004 `738648c7fb`, Console auto-deployed 19:44Z)
+
+Main session, owner's Chrome, 2026-11-23. A fresh tab still carried the 17:59Z cache token, so the Console frame was loaded from `/webresources/sprk_spaarkeai` directly; its bundle contains the follow-up code.
+
+| Path | Focus ends on | Result |
+|---|---|---|
+| Ontology admin → New rule → Cancel (nothing typed) | New rule | PASS (was FAIL) |
+| New rule → name typed → Cancel → Discard | New rule | PASS |
+| Decision wizard: amount typed → Cancel → Keep deciding | the wizard's Cancel | PASS (no regression) |
+| → Cancel → Discard and close | Start review | PASS |
+| Classification → Edit / Cancel | Name field / that row's Edit | PASS |
+
+Nothing saved (the typed rule name and budget amount were discarded). Next: the 202 PCF + code-page deploy (owner go 2026-11-23), then the composer Close check.
+
+### Composer Close after the 202 PCF deploy (main session, owner's Chrome, 2026-11-23 ~22:40Z)
+
+TrackingFieldTrio on dev serves 1.0.68 (bundle SHA-256 prefix `63406a99c0dc`, matches the deploy); a tab open since before the deploy showed 1.0.67 until a hard reload. Nothing typed, nothing sent.
+
+| Path | Focus ends on | Result |
+|---|---|---|
+| Matter MAT-000113 → Tracking "Email members" → composer → Close (X) | Email members | PASS (was body) |
+| Same → composer → Cancel | Email members | PASS |
+| Tracking "Grant access" → its dialog → Cancel (opened by a mis-aimed click) | Grant access | PASS (its own opener) |
+
+## Remaining checks, main session, 2026-11-28 (owner's Chrome, own tab, 1288x945)
+
+Nothing was saved, created or sent: every wizard was cancelled, and the composer was closed with a recipient in To but never sent.
+
+| Check | Result |
+|---|---|
+| A4 Console → Corporate Workspace → Get Started → Create New To Do → To Do Details → Assigned To (cleared, then clicked) | PASS: it is a side-pane button, and the pane opens on top of the in-app wizard (dark chrome) |
+| A4 Smart To Do "+ New Task" inside the Console | Now opens the same in-app Create New To Do wizard (it used to open the Dataverse form). The label still reads "New Task"; the rename to "New To Do" is an owner request |
+| A5 Matter MAT-000113 → Billing → New Invoice | Opens with a Firm step (one radio per firm the account belongs to), then Record, File, Details. **Still open (eBilling's `CreateInvoiceWizard`):** the Record step is a searchable radio list with the matter preselected but changeable (no `lockedRecord`); the wizard sits inside a white-header outer dialog; Next needs an uploaded PDF, so Details was not reached. There is no Vendor Organization lookup any more: the firm comes from the Firm step |
+| Checklist A7 Rule Review → New rule set → Firm | Not testable on dev: the Rule Review page (eBilling) is not deployed there, and the Console does not host it |
+| Find Similar → Document Relationship Viewer → preview → ⋮ Email → Compose → To | PASS: the pane opens on top, nothing blocks it (no backdrop), and a contact found by search fills To ("Jane Smith (jane.smith@…)") |
+| Same, after the pick | **Focus** ends on the viewer frame's `<body>`, not on the To button (the task 199 hand-back does not reach this iframe path). Minor a11y |
+| Same, picking "Jane Smith" from the pane's **Recent records** | To stays empty with no message. The recent entry is a deleted system user (`lookupObjects` returned a systemuser id that `retrieveRecord` reports as not found); `createXrmEmailComposeHandlers.ts:221-240` logs `[EmailCompose] recipient email resolve failed` and drops the pick silently. Stale dev data exposed a silent-failure gap in the shared composer |
+| Closing the composer with a recipient filled | Closes without asking (already noted 2026-11-22) |
+
+### Status of task 185
+Every host in the checklist has now been run, or recorded as not testable on dev (A7 Rule Review, D3 Communication Actions). What is left is not a deploy defect:
+- **Owner requests (section A):**
+  - "Draft with AI" in the Create Project description;
+  - rename "New Task" to "New To Do";
+  - a Console entry for Create Invoice, in-app launch, record locked in record context, and a firm choice when the record has no linked firm (eBilling's wizard).
+- **New minor defects:**
+  - the shared composer drops an unresolvable recipient pick silently;
+  - focus is not handed back in the viewer's iframe composer.
+
+### Create Invoice items: routed to ebilling-r1 (2026-11-28)
+ebilling-r1 took all four items and files them under its own project.
+1. **Record lock: in progress on their branch.** The form launch sends the record and the lock flag. CreateInvoiceWizard passed the record to the submission wizard only as `initialRecord`, never as `lockedRecord`.
+2. **Console card + in-app launch:** their next item, with a record lookup when there is no context.
+3. **No linked firm:** they are putting the options to the owner. They will at least show the empty state at the Firm step instead of failing at submit.
+4. **White header: platform limit.** Every form-launched wizard (To Do, Event, Report Card, Invoice) opens through `sprk_secure_child_ribbon.js` openPage with the navigateTo dialog options, and that header is platform chrome a web resource cannot style. In the Console the in-app launch (item 2) avoids it.
+- **Update, 2026-11-28 (ebilling-r1):**
+  - **Fixed in ebilling PR #3339** (waits for the owner's merge go; not on dev yet):
+    - item 1, the record lock: ISS-057 #3334;
+    - item 2, the Console Quick Start "Create Invoice" in-app with a "Choose a record" lookup: DEF-071 #3335. The same PR trims the reconciliation "Create a record" chooser to Matter, Project and Assign Work.
+  - **Item 3, no linked firm:** DEF-072 #3336, waiting on the owner's choice.
+  - **Item 4:** recorded above as a platform limit.
+
+## Dev checks after the task 238 deploy (main session, owner's Chrome, own tab, 2026-11-28 ~21:15Z)
+
+Deployed from master `ebdcdbb249` (deploy log, same date). Nothing was saved or sent: the composer was abandoned with To empty.
+
+| Check | Host | Result |
+|---|---|---|
+| Smart To Do primary button | standalone `sprk_smarttodo` | PASS: reads "+ New To Do" (inside the Console not checked; the Console auto-deployed the same package) |
+| Pick "Jane Smith" from Recent records (stale deleted user) | viewer composer via SemanticSearchControl Find Similar (matter MAT-000113) | PASS: warning "Could not add Jane Smith: the record could not be read. It may have been deleted, or you may not have access to it."; nothing added |
+| Same | viewer composer via RelatedDocumentCount's Similar Documents card (document form) | PASS: same warning, nothing added |
+| Focus after pane Cancel, and after the failed pick | SemanticSearchControl Find Similar | PASS: the platform first focuses the row's "More actions" button behind the dialog, then the hand-back focuses the viewer frame and its To button (~350 ms) |
+| Same | RelatedDocumentCount Similar Documents | **FAIL**: focus stays on the form card's "Open full viewer" button **behind** the dialog; the viewer frame stays on `<body>` and never tries |
+
+Cause of the FAIL: `focusReturn.ts` `topPageFocus` (line ~74) calls the top page "busy" when its focused element is anything but body or an iframe, and a framed surface never takes focus from a busy page. In the SemanticSearchControl host the button the platform focuses goes away (the page becomes "free"); in the RelatedDocumentCount host the card button stays, so the frame waits out its retries. Focus behind an open modal is not a user's own choice: the fix treats a top-level focus that lies outside the dialog hosting the frame as free (task 238 fix round).
+
+### Recheck after #3346 (viewer redeployed from master `486146eb53`, 22:57Z)
+
+Document form → Similar Documents card (RelatedDocumentCount host), same steps. Nothing was saved or sent.
+
+| Path | Focus ends on | Result |
+|---|---|---|
+| To → pane Cancel | the viewer's To button (the platform first puts focus on "Open full viewer"; the frame takes it back about 70 ms later) | PASS (was FAIL) |
+| To → stale "Jane Smith" → Add | To button; warning shown, nothing added | PASS |
+
+The SemanticSearchControl host was not re-run after #3346. The change only widens when the page counts as free, and that host already passed on a free page.

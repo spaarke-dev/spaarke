@@ -56,7 +56,7 @@ namespace Sprk.Bff.Api.Api.Mcp.LegalOperations.Email;
 /// own <see cref="DocumentEntity.MatterId"/> must be the regarding matter. A missing document, one with no matter and one of another
 /// matter are ONE neutral refusal (<see cref="AttachmentNotInMatterReasonCode"/>) that never says which; a read that throws is the
 /// uniform fault (<see cref="DocumentToolSupport.Unavailable"/>) and nothing is sent. The matter's document list is not the source: it
-/// returns at most 50 rows in no useful order, so a matter's document beyond them would be wrongly refused. 5. The retry key
+/// holds only the matter's newest 50 (#3206), so an older document of the matter would be wrongly refused. 5. The retry key
 /// (<see cref="McpIdempotency"/>, fail CLOSED: a cache fault sends nothing, 503), then <see cref="CommunicationService.SendAsync"/> with
 /// the matter association, <c>ArchiveToSpe</c> on, the shared mailbox, the attachment ids and the request's correlation id: the shape the
 /// Console send uses (040 Step 1).</para>

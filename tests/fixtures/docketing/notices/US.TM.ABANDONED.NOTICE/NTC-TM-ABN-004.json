@@ -1,0 +1,89 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-TM-ABN-004",
+  "synthetic": true,
+  "channel": "pdfText",
+  "document": {
+    "fileName": "notice-tm-abn-004.pdf",
+    "text": "United States Patent and Trademark Offlce\nNotice of Abandonment\nSerial Number: 97 / 374,055\nMark: OTTERSHAW\nIssue Date: 05/27/2026\nApp1icant: Lindenmoor Aerospace Components Ltd\nAttorney Docl<et No.: OKR-1791\n\nAbandoned: failure to respond to the office action (action of 12/22/2025). To reinstate tl1e application the applicant must file a petition to revive within two months of the issue date of this notice.\n\nGoods and services: Class 42: software as a service for laboratory data.\n\nTrademark examining attorneys communicate by electronic mail; replies are filed through the electronic system."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.TM.ABANDONED.NOTICE",
+    "ipType": "TRADEMARK",
+    "office": "US",
+    "recognition": {
+      "expected": "titlePhrase",
+      "signals": [
+        {
+          "kind": "titlePhrase",
+          "value": "Notice of Abandonment",
+          "span": {
+            "part": "document",
+            "start": 42,
+            "end": 63,
+            "text": "Notice of Abandonment"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "notificationDate",
+      "value": "2026-05-27",
+      "span": {
+        "part": "document",
+        "start": 120,
+        "end": 130,
+        "text": "05/27/2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "referencedActionDate",
+        "value": "2025-12-22",
+        "span": {
+          "part": "document",
+          "start": 272,
+          "end": 282,
+          "text": "12/22/2025"
+        }
+      },
+      {
+        "name": "abandonmentReason",
+        "value": "NO_REPLY",
+        "span": {
+          "part": "document",
+          "start": 221,
+          "end": 260,
+          "text": "failure to respond to the office action"
+        }
+      },
+      {
+        "name": "markText",
+        "value": "OTTERSHAW",
+        "span": {
+          "part": "document",
+          "start": 98,
+          "end": 107,
+          "text": "OTTERSHAW"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "serialNumber",
+      "normalised": "97374055",
+      "span": {
+        "part": "document",
+        "start": 79,
+        "end": 91,
+        "text": "97 / 374,055"
+      }
+    },
+    "variant": [
+      "pdf-ocr-noise",
+      "numeric-date",
+      "number-spaced-slash",
+      "title-only"
+    ]
+  }
+}

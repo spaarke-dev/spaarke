@@ -56,7 +56,7 @@ export interface IKanbanTodoLike {
  * Card-side superset of `IKanbanTodoLike` — adds the fields the hoisted
  * `<KanbanCard>` renders (title, status/state, assigned-to display name).
  *
- * Both the Code Page's `ITodo` (`src/solutions/SmartTodo/src/types/entities.ts`)
+ * Both the package's `ITodo` (`./entities.ts`, used by the Code Page too)
  * and the widget's `ITodoRecord` (`./todo.ts`) are structural supertypes of
  * this contract — the card consumes them without any transform.
  *
@@ -86,7 +86,7 @@ export type { IKanbanColumn, KanbanOrientation } from '@spaarke/ui-components';
  * column moves, pin toggles, and recalculate batches.
  *
  * The package's `TodoDataverseService` (`../services/TodoDataverseService.ts`,
- * #2972) implements it; its methods return `ITodoServiceResult<...>`, which
+ * #2972) implements it; its methods return `IResult<...>`, which
  * carries the `success: boolean` field this contract reads.
  *
  * The widget call site does NOT pass a service (the widget renders grouped

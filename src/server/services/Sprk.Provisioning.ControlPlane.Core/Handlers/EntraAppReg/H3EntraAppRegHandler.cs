@@ -402,7 +402,7 @@ public sealed class H3EntraAppRegHandler : IProvisioningHandler
 
         var provisionResult = await HandlePerCustomerProvisionAsync(
             run, etag, envelope, tenantId, keyVaultName, run.InterStepState.MiObjectId!,
-            [ToSpaRedirectUri(normalizedDataverseUrl)], preAuthorizedClientAppIds, cancellationToken)
+            ToSpaRedirectUris(normalizedDataverseUrl), preAuthorizedClientAppIds, cancellationToken)
             .ConfigureAwait(false);
         if (provisionResult.Failure is not null)
         {
@@ -601,6 +601,24 @@ public sealed class H3EntraAppRegHandler : IProvisioningHandler
     /// <c>window.location.origin</c>.
     /// </summary>
     internal static string ToSpaRedirectUri(string normalizedDataverseUrl) => normalizedDataverseUrl.TrimEnd('/');
+
+    /// <summary>
+    /// #3691 (ISS-066): the two MSAL redirect pages (Dataverse web resources shipped in SpaarkeMaster) that @spaarke/auth
+    /// uses inside Dataverse instead of the org root, which Dynamics navigates to /main.aspx, dropping the sign-in
+    /// response: the passive page for msal-browser 3.x/4.x and the redirect-bridge page for 5.x
+    /// (src/client/shared/Spaarke.Auth/src/redirectPage.ts holds the same two names).
+    /// </summary>
+    internal static readonly IReadOnlyList<string> RedirectWebResources = ["sprk_authredirect.html", "sprk_authbridge.html"];
+
+    /// <summary>
+    /// T240a + #3691: every SPA redirect URI the app needs for this Dataverse environment: the origin (kept for pages
+    /// built before #3691 and for an explicit origin) and each redirect page under <c>/WebResources/</c>.
+    /// </summary>
+    internal static IReadOnlyList<string> ToSpaRedirectUris(string normalizedDataverseUrl)
+    {
+        var origin = ToSpaRedirectUri(normalizedDataverseUrl);
+        return [origin, .. RedirectWebResources.Select(page => $"{origin}/WebResources/{page}")];
+    }
 
     /// <summary>
     /// T240a: validates the configured pre-authorized client ids — each must be a GUID — and returns them in canonical

@@ -118,7 +118,7 @@ jest.mock('../../../services/pinnedWorkspaces', () => ({
 }));
 
 // Door 3 (open-existing derivation): a real `retrieveRecord` mock, per-test configurable, standing
-// in for the by-analysis `$expand=sprk_documentid(...),sprk_agreementtype($select=sprk_key)` read.
+// in for the by-analysis `$expand=sprk_documentid(...),sprk_AgreementType($select=sprk_key)` read.
 let mockRetrieveRecord: jest.Mock;
 jest.mock('@spaarke/ui-components', () => {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -194,7 +194,7 @@ describe('WorkspacePane — subDomain envelope contract (task 022, FR-09)', () =
     mockAnalysisLaunch = { mode: 'existing', analysisId: 'analysis-derive-1' };
     mockRetrieveRecord.mockResolvedValue({
       ...FULL_SPE_POINTER,
-      sprk_agreementtype: { sprk_key: 'employment' },
+      sprk_AgreementType: { sprk_key: 'employment' },
     });
 
     const { composeLoads } = renderPane();
@@ -207,7 +207,9 @@ describe('WorkspacePane — subDomain envelope contract (task 022, FR-09)', () =
     // and $select carries the raw FK alongside the pre-existing fields.
     const [, , query] = mockRetrieveRecord.mock.calls[0];
     expect(query as string).toContain('_sprk_agreementtype_value');
-    expect(query as string).toContain('sprk_agreementtype($select=sprk_key)');
+    // GitHub #4338: $expand takes the navigation property name; the column name answers 400.
+    expect(query as string).toContain('sprk_AgreementType($select=sprk_key)');
+    expect(query as string).not.toContain('sprk_agreementtype($select');
     // Binding naming rule: NOT the reference table's own PK.
     expect(query as string).not.toContain('sprk_agreementtypeid');
   });
@@ -217,7 +219,7 @@ describe('WorkspacePane — subDomain envelope contract (task 022, FR-09)', () =
     mockRetrieveRecord.mockResolvedValue({
       ...FULL_SPE_POINTER,
       // Deliberately different from the explicit value, to prove priority (not just presence).
-      sprk_agreementtype: { sprk_key: 'lease' },
+      sprk_AgreementType: { sprk_key: 'lease' },
     });
 
     const { composeLoads } = renderPane();
@@ -228,7 +230,7 @@ describe('WorkspacePane — subDomain envelope contract (task 022, FR-09)', () =
 
   it('negative: both explicit and derived absent → the envelope carries NO subDomain field (no fabricated default)', async () => {
     mockAnalysisLaunch = { mode: 'existing', analysisId: 'analysis-absent-1' };
-    // No sprk_agreementtype key at all in the response (unset lookup on the Analysis record).
+    // No sprk_AgreementType key at all in the response (unset lookup on the Analysis record).
     mockRetrieveRecord.mockResolvedValue({ ...FULL_SPE_POINTER });
 
     const { composeLoads } = renderPane();

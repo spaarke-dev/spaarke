@@ -1,0 +1,101 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-TM-POSTREG-002",
+  "synthetic": true,
+  "channel": "emailWithAttachment",
+  "email": {
+    "from": "USPTO Trademark Notices <no-reply@tmnotices.uspto.example>",
+    "to": [
+      "docketing@pcd-ip.example"
+    ],
+    "sentAt": "2026-09-28T10:49:00Z",
+    "subject": "Post Registration Office Action - Registration 7,105,735",
+    "body": "Please find attached the official communication for registration 7,105,735.\nThe full text is in the attached PDF. No further action has been taken on our side.\n\nDocket system notice, do not reply."
+  },
+  "attachments": [
+    {
+      "fileName": "communication-002.pdf",
+      "contentType": "application/pdf",
+      "textSource": "pdfText",
+      "text": "United States Patent and Trademark Office\nPost Registration Office Action\nRegistration Number: 7,105,735\nMark: ASHKETTLE\nIssue Date: 2026-09-23\nApplicant: Oakhallow Robotics Corporation\nAttorney Docket No.: FVB-3484\n\nRe: a Section 8 declaration of use. The filing cannot be accepted as submitted. The owner must respond within 3 months from the issue date; extension is available once for a fee.\n\nGoods and services: Class 3: non-medicated skin care preparations.\n\nTrademark examining attorneys communicate by electronic mail; replies are filed through the electronic system."
+    }
+  ],
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.TM.POSTREG.OA.ISSUED",
+    "ipType": "TRADEMARK",
+    "office": "US",
+    "recognition": {
+      "expected": "titlePhrase",
+      "signals": [
+        {
+          "kind": "titlePhrase",
+          "value": "Post Registration Office Action",
+          "span": {
+            "part": "email.subject",
+            "start": 0,
+            "end": 31,
+            "text": "Post Registration Office Action"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "notificationDate",
+      "value": "2026-09-23",
+      "span": {
+        "part": "attachment.0",
+        "start": 133,
+        "end": 143,
+        "text": "2026-09-23"
+      }
+    },
+    "fields": [
+      {
+        "name": "responsePeriod",
+        "value": "P3M",
+        "span": {
+          "part": "attachment.0",
+          "start": 327,
+          "end": 335,
+          "text": "3 months"
+        }
+      },
+      {
+        "name": "affectedFiling",
+        "value": "SECTION_8",
+        "span": {
+          "part": "attachment.0",
+          "start": 221,
+          "end": 251,
+          "text": "a Section 8 declaration of use"
+        }
+      },
+      {
+        "name": "markText",
+        "value": "ASHKETTLE",
+        "span": {
+          "part": "attachment.0",
+          "start": 111,
+          "end": 120,
+          "text": "ASHKETTLE"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "registrationNumber",
+      "normalised": "7105735",
+      "span": {
+        "part": "email.subject",
+        "start": 47,
+        "end": 56,
+        "text": "7,105,735"
+      }
+    },
+    "variant": [
+      "clean-attachment",
+      "iso-date",
+      "number-no-commas"
+    ]
+  }
+}

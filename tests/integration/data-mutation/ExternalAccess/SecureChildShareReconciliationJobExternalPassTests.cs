@@ -289,6 +289,38 @@ public class SecureChildShareReconciliationJobExternalPassTests
         _jobLog.Matching(LogLevel.Information, "[EXTERNAL-TEAM-SHARE] heartbeat").Should().BeEmpty();
     }
 
+    [Fact]
+    public async Task ExecuteAsync_ARevokesOnlyPassThatCarriesNothing_IsIncomplete_WithTheReason()
+    {
+        // 191e (defence in depth; fail closed): the unit's default team holds a role, so every pass is revokes only.
+        var role = Guid.NewGuid();
+        _world.Add("teamroles", Guid.NewGuid(), ("teamid", ExternalTeam), ("roleid", role));
+        var visible = FiledEvent(1);
+
+        var (_, external) = await RunExternalAsync(NewJob());
+
+        Status(external).Should().Be("incomplete");
+        Int(external, "carried").Should().Be(0);
+        external.GetProperty("failure").GetString().Should().Contain("revokes only").And.Contain(role.ToString());
+        TeamHolds(Event, visible, ReadAppendTo).Should().BeFalse("no grant is written");
+        TeamHolds(MatterTable, Matter, ReadAppendTo).Should().BeTrue("a visible row keeps the share it holds");
+        _jobLog.Single(LogLevel.Warning, "[EXTERNAL-TEAM-SHARE] heartbeat", ("Status", "incomplete"), ("RunId", _lastRunId));
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_ARevokesOnlyEngine_LogsTheErrorOnce_HoweverManyPassesItRuns()
+    {
+        // The host resolves one engine per scope (one per run); this test's engine is one instance across two runs.
+        _world.Add("teamroles", Guid.NewGuid(), ("teamid", ExternalTeam), ("roleid", Guid.NewGuid()));
+        FiledEvent(1, RecentlyChanged);
+        var job = NewJob();
+
+        await RunExternalAsync(job);
+        await RunExternalAsync(job);
+
+        _engineLog.Matching(LogLevel.Error, "{Tag} revokes only").Should().ContainSingle();
+    }
+
     [Theory]
     [InlineData(false, "listing-failed")]
     [InlineData(true, "failed")]
@@ -600,6 +632,38 @@ public class SecureChildShareReconciliationJobExternalPassTests
         Int(external, "carried").Should().Be(Job.MaxExternalCarried);
         Int(external, "leftToSweep").Should().Be(total + 1 - Job.MaxExternalCarried, "the 2,001 matters and the standing one: the rest are left to the sweep");
         _jobLog.Single(LogLevel.Warning, "[EXTERNAL-TEAM-SHARE] run=", ("RunId", _lastRunId), ("Count", 2), ("Cap", Job.MaxExternalCarried));
+    }
+
+    /// <summary>
+    /// spaarkeai-word-add-in-r1 task 166: a filing change that faults may leave a removal under a re-filed document
+    /// to this job. The document is the only row of its family that changed, so the job must list it itself.
+    /// </summary>
+    [Fact]
+    public async Task ExecuteAsync_AChangedDocument_IsListedByTheJobItself_AndItAndWhatIsUnderItLoseTheirShares()
+    {
+        var document = Row(1);
+        var version = Row(2);
+        _world.OrdinaryChild("sprk_document", document, ("sprk_matter", MatterTable, Matter));
+        _world.OrdinaryChild("sprk_fileversion", version, ("sprk_document", "sprk_document", document));
+        var untouched = FiledEvent(3);
+        var job = NewJob();
+        await RunExternalAsync(job);
+        (string Table, Guid Id)[] rows = [("sprk_document", document), ("sprk_fileversion", version), (Event, untouched)];
+        int? TeamShareOn(string table, Guid id) => _shares.MaskOf(table, id, DataversePrincipalRef.Team(ExternalTeam));
+        rows.Select(r => TeamShareOn(r.Table, r.Id)).Should().NotContainNulls("the instance-start sweep shared all three");
+
+        foreach (var (table, id) in rows)
+            _visibility.Hides(table, id);
+        _world.Modified("sprk_document", document, (T0 + TimeSpan.FromMinutes(1)).UtcDateTime);
+        _time.Advance(TimeSpan.FromMinutes(2));
+        var (run, external) = await RunExternalAsync(job);
+
+        run.Success.Should().BeTrue();
+        Int(external, "swept").Should().Be(0, "no sweep in this run");
+        Int(external, "listed").Should().Be(1, "the document is the only row changed in the window");
+        TeamShareOn("sprk_document", document).Should().BeNull();
+        TeamShareOn("sprk_fileversion", version).Should().BeNull("filed under the document");
+        TeamShareOn(Event, untouched).Should().NotBeNull("an unchanged row beside the document is not looked at before the sweep");
     }
 
     [Fact]

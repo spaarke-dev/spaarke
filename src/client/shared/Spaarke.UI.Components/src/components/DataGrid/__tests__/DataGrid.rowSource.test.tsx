@@ -159,7 +159,7 @@ describe('DataGrid — rowSource', () => {
     // Columns still come from the configuration + metadata.
     expect(screen.getByText('Name')).toBeInTheDocument();
     expect(screen.getByText('Kind')).toBeInTheDocument();
-    expect(client.retrieveEntityMetadata).toHaveBeenCalledWith('sprk_thing');
+    expect(client.retrieveEntityMetadata).toHaveBeenCalledWith('sprk_thing', ['sprk_name', 'sprk_kind']);
 
     expect(client.retrieveMultipleRecords).not.toHaveBeenCalled();
     expect(screen.queryByText('Fetched thing')).not.toBeInTheDocument();

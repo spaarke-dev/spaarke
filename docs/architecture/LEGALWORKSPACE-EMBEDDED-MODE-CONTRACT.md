@@ -170,7 +170,7 @@ LegalWorkspace ships its OWN `runtimeConfig` singleton (`src/solutions/LegalWork
 
 ## 5. `webApi` shim (Xrm.WebApi binding)
 
-`LegalWorkspaceApp` takes `webApi: IWebApi` as a required prop (`src/solutions/LegalWorkspace/src/LegalWorkspaceApp.tsx` lines 23, 85). The interface is defined in `src/solutions/LegalWorkspace/src/types/xrm.ts` and is a strict subset of both `ComponentFramework.WebApi` (PCF) and `Xrm.WebApi` (Code Pages / model-driven apps): `retrieveMultipleRecords`, `retrieveRecord`, `createRecord`, `updateRecord`, `deleteRecord`. The host MUST supply a concrete implementation.
+`LegalWorkspaceApp` takes `webApi: IWebApi` as a required prop (`src/solutions/LegalWorkspace/src/LegalWorkspaceApp.tsx` lines 23, 85). The interface is defined in `src/client/shared/Spaarke.UI.Components/src/types/WebApiLike.ts` (re-exported by `src/solutions/LegalWorkspace/src/types/xrm.ts`) and is a strict subset of both `ComponentFramework.WebApi` (PCF) and `Xrm.WebApi` (Code Pages / model-driven apps): `retrieveMultipleRecords`, `retrieveRecord`, `createRecord`, `updateRecord`, `deleteRecord`. The host MUST supply a concrete implementation.
 
 ### 5.1 MUST: The host MUST resolve `Xrm.WebApi` (or an equivalent `IWebApi` implementation) and pass it as the `webApi` prop
 
@@ -341,7 +341,7 @@ If any row above fails, the host is non-compliant with this contract. Re-read th
 - `src/solutions/LegalWorkspace/src/index.ts` — Barrel export with `setLegalWorkspaceRuntimeConfig` (§2.1).
 - `src/solutions/LegalWorkspace/src/workspace/layoutCache.ts` — Cache key constants + `invalidateLayoutCache()` (§4.3, §7.2).
 - `src/solutions/LegalWorkspace/src/hooks/useDailyDigestAutoPopup.ts` — Sessionstorage suppression target (§4.2).
-- `src/solutions/LegalWorkspace/src/types/xrm.ts` — `IWebApi` interface (§5.1).
+- `src/client/shared/Spaarke.UI.Components/src/types/WebApiLike.ts` — `IWebApi` interface (§5.1); `src/solutions/LegalWorkspace/src/types/xrm.ts` re-exports it.
 
 ### 9.4 Project artifacts (R4)
 
@@ -358,7 +358,7 @@ If any row above fails, the host is non-compliant with this contract. Re-read th
 | **Host** | Any code that mounts `<LegalWorkspaceApp embedded ... />`. SpaarkeAi is the only host today. §0. |
 | **Dashboard engine** | What `LegalWorkspaceApp(embedded)` is — the library code that parses `sectionsJson` and renders sections. See [`SPAARKEAI-DASHBOARD-AND-WIDGET-MODEL.md`](./SPAARKEAI-DASHBOARD-AND-WIDGET-MODEL.md) §5. |
 | **Dual singleton** | The pattern of initializing BOTH host-side runtime config AND LegalWorkspace-side runtime config with identical values. §2. |
-| **`IWebApi`** | The minimal Dataverse Web API contract `LegalWorkspaceApp` consumes via its `webApi` prop. Defined in `src/solutions/LegalWorkspace/src/types/xrm.ts`. §5. |
+| **`IWebApi`** | The minimal Dataverse Web API contract `LegalWorkspaceApp` consumes via its `webApi` prop. Defined in `src/client/shared/Spaarke.UI.Components/src/types/WebApiLike.ts`, re-exported by `src/solutions/LegalWorkspace/src/types/xrm.ts`. §5. |
 | **OC-R4-05** | 2026-05-25 scoping decision: standalone LegalWorkspace Code Page retired; components retained as library. The premise of this contract. §0. |
 | **SessionStorage sentinel** | A boolean (truthy/falsy) key in `sessionStorage` used by LegalWorkspace components for once-per-session behavior. Hosts may need to SET sentinels before mount (to suppress) or invalidate caches after mutations. §4. |
 

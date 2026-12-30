@@ -2,7 +2,7 @@
 
 > **Last Reviewed**: 2026-07-03
 > **Status**: Current (project: `record-header-and-notepad-r1`)
-> **Load when**: modifying `MatterHeaderPcf`; consuming `@spaarke/ui-components` header primitives from any surface.
+> **Load when**: modifying the `RecordHeader` PCF; consuming `@spaarke/ui-components` header primitives from any surface.
 
 > ⚠️ **Do NOT author a new per-entity Record Header PCF.** That approach was withdrawn 2026-08-21.
 > R2 replaces it with ONE configuration-driven `RecordHeader` control serving every entity — see
@@ -19,7 +19,7 @@
 ## Canonical code
 
 - **Shared primitives**: [`src/client/shared/Spaarke.UI.Components/src/components/HeaderToolbar/`](../../../src/client/shared/Spaarke.UI.Components/src/components/HeaderToolbar/) · [`.../RecordHeader/`](../../../src/client/shared/Spaarke.UI.Components/src/components/RecordHeader/) · [`.../hooks/`](../../../src/client/shared/Spaarke.UI.Components/src/hooks/) (`useRecordFieldValues`, `useRelatedCount`, `useRecordHeaderToolbarActions`, `toolbarLaunchDefaults`)
-- **Reference PCF**: [`src/client/pcf/MatterHeader/`](../../../src/client/pcf/MatterHeader/) — v1 thin PCF (~80 LOC) composing the primitives + version footer + Popover shell owned by consumer
+- **Reference PCF**: [`src/client/pcf/RecordHeader/`](../../../src/client/pcf/RecordHeader/) — the one configuration-driven header PCF composing the primitives + version footer + Popover shell owned by consumer. (Its v1 predecessor `MatterHeader` was retired 2026-12-07, #3095.)
 - **Notepad code page**: [`src/solutions/Notepad/`](../../../src/solutions/Notepad/) — standalone Vite React 18 SPA, entity-agnostic URL launch contract
 
 ## Authoring guide
@@ -56,7 +56,7 @@ that is the "extend existing when there anyway" trigger from CLAUDE.md §11.
 — **re-scoped 2026-08-21**. Generalizes `MatterHeaderPcf` into ONE configuration-driven
 `Spaarke.Records.RecordHeader` control (layout supplied as JSON on a manifest property, with
 defaults derived from form metadata), rolling out to Project + Work Assignment first, then
-Invoice + Event, with Matter migrated last. Adds date / number-currency / boolean renderers and
+Invoice + Event, with Matter migrated last (done: the Matter form moved to RecordHeader and `MatterHeader` was retired 2026-12-07, #3095). Adds date / number-currency / boolean renderers and
 an editable option set to the shared lib.
 
 The earlier plan — four cloned per-entity PCFs, plus the shared-lib `exports` migration (DEF-06)

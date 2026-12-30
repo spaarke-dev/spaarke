@@ -1,10 +1,9 @@
 /**
- * The frame both timeline PCFs draw around the shared `CommunicationTimeline`: a full-height column with a notice
- * slot, a scrolling content area and a footer that holds the version text. `CommunicationTimeline` and
- * `CommunicationTimelineRegarding` each copied this block until #2866; pass it straight to `makeStyles`:
- * ```ts
- * const useStyles = makeStyles(timelineShellStyles);
- * ```
+ * The frame the Communication* PCFs draw around their content: a full-height column with a notice slot, a content area and
+ * a footer that holds the version text. PcfShellFrame is its one consumer (#3096; before that the two timeline PCFs
+ * each passed it to `makeStyles` themselves, and before #2866 each copied the block). Hosts use PcfShellFrame, not
+ * these styles.
+ *
  * Pure objects (no React), so the module is PCF-safe. Colours are tokens and follow the theme.
  */
 import { tokens, type GriffelStyle } from '@fluentui/react-components';

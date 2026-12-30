@@ -927,7 +927,7 @@ public static class InvoiceFamilyCoreRecordGuard
         var entity = entityLogicalName?.Trim().ToLowerInvariant() ?? string.Empty;
         if (!CoreRecordLookups.ContainsKey(entity)
             || !payload.Keys.Any(k => !string.IsNullOrWhiteSpace(k)
-                                      && Sprk.Bff.Api.Services.Dataverse.FieldMapping.CreateTimeFieldMapping.RegardingPairAndResolverColumns
+                                      && Spaarke.Dataverse.FieldMapping.CreateTimeFieldMapping.RegardingPairAndResolverColumns
                                           .Contains(Sprk.Bff.Api.Services.Access.SecureRootInheritance.NormalizeColumn(k))))
         {
             return (payload, null);
@@ -980,7 +980,7 @@ public static class InvoiceFamilyCoreRecordGuard
             var dropped = new Dictionary<string, object?>(payload.Count, StringComparer.OrdinalIgnoreCase);
             foreach (var (key, value) in payload)
             {
-                if (!Sprk.Bff.Api.Services.Dataverse.FieldMapping.CreateTimeFieldMapping.RegardingPairAndResolverColumns
+                if (!Spaarke.Dataverse.FieldMapping.CreateTimeFieldMapping.RegardingPairAndResolverColumns
                         .Contains(Sprk.Bff.Api.Services.Access.SecureRootInheritance.NormalizeColumn(key)))
                 {
                     dropped[key] = value;

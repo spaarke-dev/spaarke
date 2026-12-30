@@ -16,7 +16,7 @@
 
     WHAT IT IS NOT. A citation, not a filing. It is not a sprk_regarding* column, not an ownership parent or a lineage edge, and it must stay
     out of RecordFamilyEdges, ParentLineage, SecureChildLineage, SecureRootInheritance, CoreAncestorResolver, the regarding maps and the
-    filing fields. RecordOwnershipResolver registers it as a citation (CitationLookups) so a lookup to sprk_document is not read as a
+    filing fields. OwnershipParents registers it as a citation (IsCitation) so a lookup to sprk_document is not read as a
     filing parent. It never reaches an external response (kept out of InvoiceSubmissionView). Guarded by
     SubmissionSourceEmailLinkNotFilingGuardTests.
 

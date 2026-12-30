@@ -13,6 +13,7 @@ using Moq;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Services.Office;
 using Sprk.Bff.Api.Tests.Services.Documents;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Api.Documents;
@@ -29,7 +30,15 @@ namespace Sprk.Bff.Api.Tests.Api.Documents;
 /// </remarks>
 [Trait("status", "task-141-word-add-in-r1")]
 public class DocumentEmailIdentitySavedAttachmentsContractTests
+    : SharedHostTest<DocumentEmailIdentityChildrenHost>, IClassFixture<DocumentEmailIdentityChildrenHost>
 {
+    // bff-test-host-sharing-r1 task 031: one host for the class. Each test states the doubles it used to hand to a host of its own
+    // (Host(Fixture, ..) = the Dataverse double in Fixture.Dataverse plus Fixture.Use(..)); the fixture unsets them before the next test.
+    public DocumentEmailIdentitySavedAttachmentsContractTests(DocumentEmailIdentityChildrenHost fixture)
+        : base(fixture)
+    {
+    }
+
     internal const string Route = "/api/documents/resolve-email-identity";
     internal const string MessageId = "<CAF0-141-identity@mail.example.com>";
 
@@ -46,7 +55,7 @@ public class DocumentEmailIdentitySavedAttachmentsContractTests
             [Guid.Parse(renamed.Id)] = AccessRights.Read | AccessRights.Write,
         };
 
-        using var host = Host(emlId, rights, children: new[] { readable, renamed });
+        var host = Host(Fixture, emlId, rights, children: new[] { readable, renamed });
         var body = await Resolve(host);
 
         body.GetProperty("resolved").GetBoolean().Should().BeTrue();
@@ -67,7 +76,7 @@ public class DocumentEmailIdentitySavedAttachmentsContractTests
             [Guid.Parse(hidden.Id)] = AccessRights.None,
         };
 
-        using var host = Host(emlId, rights, children: new[] { readable, hidden });
+        var host = Host(Fixture, emlId, rights, children: new[] { readable, hidden });
         var response = await Client(host).PostAsJsonAsync(Route, new { internetMessageId = MessageId });
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
@@ -81,7 +90,7 @@ public class DocumentEmailIdentitySavedAttachmentsContractTests
     {
         var emlId = Guid.NewGuid();
 
-        using var host = Host(emlId, new() { [emlId] = AccessRights.Read }, children: Array.Empty<DocumentEntity>());
+        var host = Host(Fixture, emlId, new() { [emlId] = AccessRights.Read }, children: Array.Empty<DocumentEntity>());
         var body = await Resolve(host);
 
         body.TryGetProperty("savedAttachmentNames", out var names).Should().BeTrue("an empty list means \"none saved\"");
@@ -93,7 +102,7 @@ public class DocumentEmailIdentitySavedAttachmentsContractTests
     {
         var emlId = Guid.NewGuid();
 
-        using var host = Host(emlId, new() { [emlId] = AccessRights.Read }, children: null);
+        var host = Host(Fixture, emlId, new() { [emlId] = AccessRights.Read }, children: null);
         var body = await Resolve(host);
 
         body.GetProperty("resolved").GetBoolean().Should().BeTrue("the identity never fails on the attachments read");
@@ -115,7 +124,7 @@ public class DocumentEmailIdentitySavedAttachmentsContractTests
             [Guid.Parse(readable.Id)] = AccessRights.Read,
         };
 
-        using var host = Host(emlId, rights, children: new[] { readable, faulting }, faultFor: Guid.Parse(faulting.Id));
+        var host = Host(Fixture, emlId, rights, children: new[] { readable, faulting }, faultFor: Guid.Parse(faulting.Id));
         var response = await Client(host).PostAsJsonAsync(Route, new { internetMessageId = MessageId });
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
@@ -153,10 +162,11 @@ public class DocumentEmailIdentitySavedAttachmentsContractTests
         FileName = fileName,
     };
 
+    /// <param name="fixture">The shared host of the test's class; the test's doubles are set on it and it is returned.</param>
     /// <param name="children">The children read's answer; <see langword="null"/> = the read throws.</param>
     /// <param name="faultFor">A child whose access-source read throws (the authorization service answers a system-failure deny).</param>
     internal static WebApplicationFactory<Program> Host(
-        Guid emlId, Dictionary<Guid, AccessRights> rights, DocumentEntity[]? children, Guid? faultFor = null)
+        DocumentEmailIdentityChildrenHost fixture, Guid emlId, Dictionary<Guid, AccessRights> rights, DocumentEntity[]? children, Guid? faultFor = null)
     {
         var entityService = new Mock<IGenericEntityService>(MockBehavior.Strict);
         entityService
@@ -188,16 +198,12 @@ public class DocumentEmailIdentitySavedAttachmentsContractTests
         else
             read.ReturnsAsync(children);
 
-        var factory = new DocumentIdentityTestWebAppFactory(
+        fixture.Dataverse.Set(dataverse.Object);
+        return fixture.Use(
             // Placeholder: this route never reaches SharePoint Embedded.
             DocumentUrlIdentityResolutionTests.Spe(DocumentUrlIdentityResolutionTests.ResolvedFor("unused-drive", "unused-item")),
             entityService,
             accessSource);
-        return factory.WithWebHostBuilder(b => b.ConfigureTestServices(services =>
-        {
-            services.RemoveAll<IDataverseService>();
-            services.AddSingleton(dataverse.Object);
-        }));
     }
 
     internal static HttpClient Client(WebApplicationFactory<Program> host)

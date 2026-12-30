@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The rules engine's own job (spaarke-rules-engine-r1 piece 414b, D-DK-19, ADR-052): an event-triggered Container Apps Job.
+       It must never reference Sprk.Bff.Api. Azure package versions match the BFF's. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <AssemblyName>Sprk.Rules.Job</AssemblyName>
+    <RootNamespace>Sprk.Rules.Job</RootNamespace>
+    <IsPackable>false</IsPackable>
+    <!-- The runtime image has no ICU. -->
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Sprk.Rules.Job.Tests" />
+    <InternalsVisibleTo Include="Spaarke.ArchTests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Azure.Identity" Version="1.21.0" />
+    <PackageReference Include="Azure.Messaging.ServiceBus" Version="7.20.2" />
+    <PackageReference Include="Azure.Storage.Blobs" Version="12.29.1" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\shared\Spaarke.Rules\Spaarke.Rules.csproj" />
+  </ItemGroup>
+
+</Project>

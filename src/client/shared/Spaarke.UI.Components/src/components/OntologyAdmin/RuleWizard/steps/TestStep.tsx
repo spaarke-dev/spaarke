@@ -11,6 +11,7 @@
 
 import * as React from 'react';
 import { Button, Spinner, Text, makeStyles, tokens } from '@fluentui/react-components';
+import { thinScrollbarStyle } from '../../../../theme/scrollbar';
 import { PlayRegular } from '@fluentui/react-icons';
 import type { DryRunResult } from '../authoringService';
 import type { RuleWizardMode } from '../ruleWizardTypes';
@@ -49,6 +50,7 @@ const useStyles = makeStyles({
   scroll: {
     maxHeight: '16rem',
     overflowY: 'auto',
+    ...thinScrollbarStyle,
   },
 });
 
@@ -78,7 +80,8 @@ export const TestStep: React.FC<TestStepProps> = ({ mode, ready, run, isCurrent,
   return (
     <div className={styles.step} data-testid="rule-wizard-test">
       <Text className={styles.intro}>
-        Test the rule over today's data. Nothing is raised and nothing is saved. You must test the rule exactly as it is before you can
+        Test the rule over today's data. Nothing is raised and nothing is saved. You must test the rule exactly as it is
+        before you can
         {mode.kind === 'new' ? ' save it' : ' publish it'}; if you change anything afterwards, test it again.
       </Text>
 
@@ -117,7 +120,8 @@ export const TestStep: React.FC<TestStepProps> = ({ mode, ready, run, isCurrent,
         <section className={styles.group} aria-label="Test result" data-testid="rule-wizard-test-result">
           {result.recorded ? null : (
             <Text role="alert" className={styles.error} data-testid="rule-wizard-test-unrecorded">
-              This test could not be recorded for you, so the rule cannot be {mode.kind === 'new' ? 'saved' : 'published'} yet. Run it again.
+              This test could not be recorded for you, so the rule cannot be{' '}
+              {mode.kind === 'new' ? 'saved' : 'published'} yet. Run it again.
             </Text>
           )}
           <Facts
@@ -153,7 +157,9 @@ export const TestStep: React.FC<TestStepProps> = ({ mode, ready, run, isCurrent,
                     <tr key={`${row.subjectEntity}-${row.subjectId}`}>
                       <td className={table.cell}>{row.name === null ? row.subjectId : row.name}</td>
                       <td className={table.cell}>{row.number === null ? '-' : row.number}</td>
-                      <td className={table.cell}>{STATUS_WORDS[row.status] === undefined ? row.status : STATUS_WORDS[row.status]}</td>
+                      <td className={table.cell}>
+                        {STATUS_WORDS[row.status] === undefined ? row.status : STATUS_WORDS[row.status]}
+                      </td>
                     </tr>
                   ))}
                 </tbody>

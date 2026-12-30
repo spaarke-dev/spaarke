@@ -49,9 +49,9 @@ public class RegardingPairTypeImpliesIdGuardTests
     private const string IdColumn = "sprk_regardingrecordid";
 
     private static readonly string[] TypeConstants =
-        ["PairTypeColumn", "RegardingRecordTypeColumn", "FieldRegardingRecordType", "EventRecordTypeNavigationProperty"];
+        ["PairTypeColumn", "RegardingPairTypeColumn", "RegardingRecordTypeColumn", "FieldRegardingRecordType", "EventRecordTypeNavigationProperty"];
 
-    private static readonly string[] IdConstants = ["PairIdColumn", "RegardingRecordIdColumn", "FieldRegardingRecordId"];
+    private static readonly string[] IdConstants = ["PairIdColumn", "RegardingPairIdColumn", "RegardingRecordIdColumn", "FieldRegardingRecordId"];
 
     /// <summary>A type member: an access modifier, so a local function or a lambda stays inside the member that declares it.</summary>
     private static readonly Regex MemberDeclaration = new(
@@ -143,7 +143,7 @@ public class RegardingPairTypeImpliesIdGuardTests
         foreach (var file in SourceScan.ServerSourceFiles())
         {
             var relative = SourceScan.Relative(file).Replace('\\', '/');
-            var (fileProblems, typeWrites) = Scan(File.ReadAllText(file));
+            var (fileProblems, typeWrites) = Scan(SourceScan.ReadText(file));
             problems.AddRange(fileProblems.Select(p => $"{relative}: {p}"));
             if (typeWrites > 0)
                 writers.Add(relative);

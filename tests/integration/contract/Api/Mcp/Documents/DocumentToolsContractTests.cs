@@ -115,12 +115,13 @@ public sealed class DocumentToolsContractTests
     }
 
     [Fact]
-    public async Task List_AtTheServiceLimit_With850CharacterNonAsciiNames_StaysUnder64KiB_AndSaysThereMayBeMore()
+    public async Task List_AboveTheServiceLimit_With850CharacterNonAsciiNames_StaysUnder64KiB_AndSaysThereIsMore()
     {
         var world = new DocumentToolsWorld();
         var crowded = Guid.Parse("23000000-0000-4000-8000-0000000000c1");
         world.ReadableMatters.Add(crowded);
-        for (var i = 0; i < ListDocumentsTool.ServiceRowLimit; i++)
+        // One more than the list shows (#3206: hasMore is true only when the matter holds more than the limit).
+        for (var i = 0; i <= ListDocumentsTool.ServiceRowLimit; i++)
         {
             var id = $"23000000-0000-4000-8000-{i + 1000:D12}";
             world.Add(
@@ -137,7 +138,7 @@ public sealed class DocumentToolsContractTests
         Encoding.UTF8.GetByteCount(result.GetRawText()).Should().BeLessThan(DocumentToolSupport.ResultLimitBytes, "NFR-02: a result under 64 KiB at the list maximum");
         var body = result.GetProperty("structuredContent");
         body.GetProperty("count").GetInt32().Should().Be(ListDocumentsTool.ServiceRowLimit);
-        body.GetProperty("hasMore").GetBoolean().Should().BeTrue("the service returned its row limit, so the matter may hold more");
+        body.GetProperty("hasMore").GetBoolean().Should().BeTrue("the matter holds more documents than the list shows");
     }
 
     [Fact]

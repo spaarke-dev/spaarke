@@ -111,6 +111,11 @@ export const useConnectionsReviewStyles = makeStyles({
     backgroundColor: tokens.colorNeutralBackground1,
     cursor: 'pointer',
     ':hover': { backgroundColor: tokens.colorNeutralBackground1Hover },
+    // Focus ring for the card's radio (the identity text, task 153).
+    ':has([role="radio"]:focus-visible)': {
+      outline: `${tokens.strokeWidthThick} solid ${tokens.colorStrokeFocus2}`,
+      outlineOffset: '1px',
+    },
   },
   // ── Compact (reconcile variant) candidate card — the prototype's single-row layout
   //    (owner UAT 2026-08-14): `{name}` + `{type} · {n}% match` on the left, an inline
@@ -198,6 +203,24 @@ export const useConnectionsReviewStyles = makeStyles({
     color: tokens.colorNeutralForeground1,
   },
   cardName: { color: tokens.colorNeutralForeground2 },
+  // The compact card's number keeps the line's own weight; `recNumLink` adds the link look (task 153).
+  compactNumber: { fontVariantNumeric: 'tabular-nums' },
+  // The record number as a new-tab link (task 153): brand link colour, underline on hover and keyboard focus.
+  recNumLink: {
+    color: tokens.colorBrandForegroundLink,
+    textDecorationLine: 'none',
+    cursor: 'pointer',
+    ':hover': { color: tokens.colorBrandForegroundLinkHover, textDecorationLine: 'underline' },
+    // Not an outline: the identity line clips overflow, which would cut a ring off at its edge.
+    ':focus-visible': {
+      outlineStyle: 'none',
+      textDecorationLine: 'underline',
+      textDecorationThickness: '2px',
+      backgroundColor: tokens.colorSubtleBackgroundHover,
+    },
+  },
+  // The card's radio is its identity text (task 153); the CARD draws the focus ring, because the identity line clips.
+  cardRadio: { outlineStyle: 'none' },
   pctTag: {
     flexShrink: 0,
     fontSize: tokens.fontSizeBase200,

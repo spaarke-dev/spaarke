@@ -49,7 +49,7 @@ internal static class PersonalToDoAssignee
     /// personal): every lookup in <see cref="TodoRegardingBuilder.AllRegardingLookups"/> — the single list both clients write,
     /// identity parents (<c>sprk_regardingorganization</c>, <c>sprk_regardingcontact</c>) included — UNION uac-r2's lineage entry
     /// for <c>sprk_todo</c> and the four core-ancestor lookups (<see cref="CoreAncestorResolver.CoreAncestorLookups"/>), which
-    /// carry the columns that list lacks (<c>sprk_regardingagreement</c>, <c>sprk_regardingreportcard</c>,
+    /// carry the columns that list lacks (<c>sprk_regardingagreement</c>,
     /// <c>sprk_regardingservicerequest</c>). Any value set means it is filed.</summary>
     internal static readonly IReadOnlyList<string> FilingColumns = TodoRegardingBuilder.AllRegardingLookups
         .Concat(SecureChildLineage.Children[Table].Lookups.Keys)

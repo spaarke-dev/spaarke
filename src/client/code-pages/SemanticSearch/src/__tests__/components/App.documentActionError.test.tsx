@@ -18,6 +18,7 @@ const mockFetch = jest.fn<Promise<Response>, [string, RequestInit?]>();
 jest.mock('@spaarke/auth', () => ({
   ...jest.requireActual('@spaarke/auth'),
   authenticatedFetch: (url: string, init?: RequestInit) => mockFetch(url, init),
+  resolveTenantIdSync: () => '11111111-2222-3333-4444-555555555555',
 }));
 jest.mock('../../services/apiBase', () => ({ getBffBaseUrl: () => 'https://bff.example.test' }));
 jest.mock('../../services/aiSearchIndexService', () => ({

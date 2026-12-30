@@ -470,12 +470,16 @@ public class CommunicationListThreadsSeamTests
         // used only by ReadRegardingAppOnlyAsync after the external endpoint gates the record), PLUS the optional
         // IGenericEntityService and IDataverseRecordShareService (field-mapping-server-write-path-r1 task 055: the Messages
         // list, kind=direct, reads each returned row's Direct-pair shape and keeps only the caller's own pairs; they narrow the
-        // impersonated set and never add a row to it — CommunicationListDirectThreadsSeamTests pins that; 8 total).
+        // impersonated set and never add a row to it — CommunicationListDirectThreadsSeamTests pins that), PLUS the optional
+        // ThreadAttachmentReadNarrowing (messaging-communication-app-r4, uac-r2 access gate F1: it only OMITS an external
+        // caller's attachment refs whose document THE narrowing hides — ThreadReadAttachmentNarrowingTests pins that; 9 total).
         // The substantive guard is that NONE of the banned membership/grant UNION seam types creep into the ctor — a
         // reintroduced union path would show up as one of those, not as the identity resolver.
         var ctorParamTypeNames = typeof(CommunicationThreadReadService).GetConstructors().Single()
             .GetParameters().Select(p => p.ParameterType.Name).ToList();
-        ctorParamTypeNames.Should().HaveCount(8);
+        ctorParamTypeNames.Should().HaveCount(9);
+        ctorParamTypeNames.Should().Contain("ThreadAttachmentReadNarrowing",
+            "the access gate F1 attachment narrowing is the only other sanctioned addition (it only hides refs)");
         ctorParamTypeNames.Should().Contain(new[] { "IGenericEntityService", "IDataverseRecordShareService" },
             "task 055's Direct-pair check of the Messages list is the only other sanctioned addition");
         ctorParamTypeNames.Should().Contain("IAppOnlyCommunicationQuery",

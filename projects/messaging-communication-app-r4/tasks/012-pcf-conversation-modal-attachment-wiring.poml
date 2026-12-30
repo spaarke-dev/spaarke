@@ -1,0 +1,148 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="012" project="messaging-communication-app-r4">
+  <metadata>
+    <title>PCF CommunicationConversationPanel ConversationModal: wire upload, document picker and open attachment</title>
+    <phase>2 Client (composer and hosts)</phase>
+    <gate>after 010 and the main session's confirmation of the gate mechanism (notes/task-010-notes.md)</gate>
+    <status>completed</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Tag pcf; modifies .tsx in a PCF control (React 16/17) and produces a solution zip.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Host wiring with explicit canonical references (CommunicationAttachmentsApp.tsx PCF deep-import of RichFilePreviewDialog, createXrmEmailComposeHandlers).</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>C</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>010</deps>
+    <tags>pcf, react, frontend, fluent-ui, typescript</tags>
+    <estimated-effort>4-6 hours</estimated-effort>
+  </metadata>
+
+  <prompt>In the PCF CommunicationConversationPanel's ConversationModal (record-form conversation host), pass ConversationView the same upload handler and document sources the email composer uses in PCFs, behind the confirmed hide gate, and wire onOpenAttachment to useAttachmentPreview with a deep-imported RichFilePreviewDialog. Build with npm run build:prod, bump the version everywhere, and pack the solution zip for the owner to import.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in PCF controls on React 16/17 consuming @spaarke shared libraries.</role>
+  <goal>The PCF modal opens message attachments in the shared preview dialog and (gate on) attaches files and documents; the control builds in production mode and a version-bumped solution zip exists for the owner.</goal>
+
+  <context>
+    <background>spec.md FR-10, FR-11, NFR-07; design.md §4.4 ("The PCF deep-imports RichFilePreviewDialog, as the email path already does in PCFs"). ConversationModal renders ConversationViewR16 (ConversationModal.tsx:78, :132) with authenticatedFetch and bffBaseUrl. PCF CommunicationAttachments already uses useAttachmentPreview (CommunicationAttachmentsApp.tsx). The owner imports the zip; this project never deploys (CLAUDE.md §5).</background>
+    <relevant-files>
+      <file role="modify">src/client/pcf/CommunicationConversationPanel/CommunicationConversationPanel/ConversationModal.tsx</file>
+      <file role="modify">src/client/pcf/CommunicationConversationPanel/CommunicationConversationPanel/ControlManifest.Input.xml</file>
+      <file role="modify">src/client/pcf/CommunicationConversationPanel/package.json</file>
+      <file role="new">src/client/pcf/CommunicationConversationPanel/CommunicationConversationPanel/__tests__/ConversationModal.attachments.test.tsx</file>
+      <file role="canonical-reference">src/client/pcf/CommunicationAttachments/CommunicationAttachments/CommunicationAttachmentsApp.tsx</file>
+      <file role="canonical-reference">src/client/pcf/CommunicationConversationPanel/CommunicationConversationPanel/__tests__/uiComponentsShim.ts</file>
+      <file role="canonical-reference">src/client/shared/Spaarke.UI.Components/src/components/EmailComposer/createXrmEmailComposeHandlers.ts</file>
+      <file role="canonical-reference">scripts/Invoke-PcfBuildProd.ps1</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="010" status="pending">ConversationView attach props and the confirmed gate mechanism.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="NFR-07 / ADR-012">Every import in this PCF stays React 16/17-compatible; shared components are cast to React.ComponentType per the existing ConversationViewR16 precedent (shared-lib React version tension).</constraint>
+    <constraint source="ADR-006 / ADR-011 / ADR-021">Fluent v9 with semantic tokens; theme from the host per .claude/patterns/pcf/theme-management.md.</constraint>
+    <constraint source="project (FR-11)">The attach props are passed only when the confirmed gate is on (default off), using exactly the mechanism in notes/task-010-notes.md.</constraint>
+    <constraint source="project (root CLAUDE.md §11)">Upload and document sources come from the email factory used in PCFs; RichFilePreviewDialog is deep-imported as CommunicationAttachmentsApp.tsx does; no new upload, picker or preview code.</constraint>
+    <constraint source="FAILURE-MODES AP-1">Build with npm run build:prod (never npm run build). Bump the control version strictly above dev's in every location listed in docs/guides/PCF-DEPLOYMENT-GUIDE.md, including the footer version.</constraint>
+    <constraint source="CLAUDE.md §5 / NFR-08">Pack the solution zip only; do not import or publish it (no pac solution import, no pac pcf push); the owner imports.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/pcf.md</file>
+      <file>.claude/patterns/pcf/control-initialization.md</file>
+      <file>.claude/patterns/pcf/theme-management.md</file>
+      <file>src/client/pcf/CLAUDE.md</file>
+      <file>docs/guides/PCF-DEPLOYMENT-GUIDE.md</file>
+      <file>.claude/skills/ui-test/SKILL.md</file>
+      <file>.claude/skills/pcf-deploy/SKILL.md</file>
+      <file>.claude/constraints/react-versioning.md</file>
+      <file>.claude/adr/ADR-012-shared-components.md</file>
+      <file>.claude/adr/ADR-021-fluent-design-system.md</file>
+      <file>.claude/FAILURE-MODES.md</file>
+      <file>projects/messaging-communication-app-r4/notes/task-010-notes.md</file>
+    </files>
+    <patterns>
+      <pattern name="PCF attachment preview" location="src/client/pcf/CommunicationAttachments/CommunicationAttachments/CommunicationAttachmentsApp.tsx">Visual and import anchor: useAttachmentPreview + deep-imported RichFilePreviewDialog in a React 16/17 PCF.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read notes/task-010-notes.md and CommunicationAttachmentsApp.tsx's import and preview wiring.</step>
+    <step order="2">Wire onOpenAttachment and the preview dialog into ConversationModal; pass upload and attachment sources behind the gate.</step>
+    <step order="3">Write ConversationModal.attachments.test.tsx using the existing shims; run the PCF jest suite.</step>
+    <step order="4">Bump the version in every location per PCF-DEPLOYMENT-GUIDE.md; run npm run build:prod; pack the solution zip; record the zip path and version in notes.</step>
+    <step order="5">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` — the bracketed ASCII token is mandatory, the emoji alone is not greppable (Step 5 status token table + FAILURE-MODES G-16)</step>
+    <step order="6">If any deviations from plan, document in projects/messaging-communication-app-r4/notes/task-012-notes.md</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the PCF bundle fails because a shared import pulls a React 18+ API or an Xrm-incompatible module, STOP and escalate (root CLAUDE.md §6) rather than copying the component into the PCF.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>reuse-scan.md rows "Open/preview/download" (useAttachmentPreview; PCF precedent CommunicationAttachmentsApp.tsx) and "Host wiring of open in conversation hosts" (none found).</existing>
+    <extension>Yes: wiring of existing hooks and factories into the existing modal; the only new file is a test.</extension>
+    <cost-of-doing-nothing>On record forms, recipients see attachment chips they cannot open, and senders cannot attach.</cost-of-doing-nothing>
+  </justification>
+
+  <ui-tests>
+    <test name="PCF modal open attachment">
+      <url>https://{org}.crm.dynamics.com/main.aspx?appid={app-id}&amp;pagetype=entityrecord&amp;etn=sprk_matter&amp;id={matter-id}</url>
+      <steps>
+        <step>Open a Matter form, open the conversation panel's modal on a thread with an attachment</step>
+        <step>Click Open on the attachment chip</step>
+        <step>Check console for JavaScript errors</step>
+      </steps>
+      <expected>The preview dialog opens; no console errors</expected>
+    </test>
+    <test name="Version loaded">
+      <steps>
+        <step>After the owner imports the zip, check the control footer version</step>
+      </steps>
+      <expected>Footer shows the bumped version</expected>
+    </test>
+    <test name="Gate off hides attach">
+      <steps>
+        <step>With the gate off, open the modal composer</step>
+      </steps>
+      <expected>No attach control</expected>
+    </test>
+    <test name="Dark Mode Compliance (ADR-021)">
+      <steps>
+        <step>Toggle dark mode in D365 settings; open the modal, the attach menu and the preview dialog</step>
+        <step>Verify no white backgrounds or black text; icons use currentColor</step>
+      </steps>
+      <expected>All colors use Fluent UI v9 semantic tokens per ADR-021</expected>
+    </test>
+  </ui-tests>
+
+  <tools>
+    <tool name="npm">npm test; npm run build:prod in src/client/pcf/CommunicationConversationPanel</tool>
+    <tool name="terminal">dotnet build of the Solution project to pack the zip (or scripts/Invoke-PcfBuildProd.ps1)</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/client/pcf/CommunicationConversationPanel/CommunicationConversationPanel/ConversationModal.tsx</output>
+    <output type="code">src/client/pcf/CommunicationConversationPanel/CommunicationConversationPanel/ControlManifest.Input.xml</output>
+    <output type="test">src/client/pcf/CommunicationConversationPanel/CommunicationConversationPanel/__tests__/ConversationModal.attachments.test.tsx</output>
+    <output type="docs">projects/messaging-communication-app-r4/notes/task-012-notes.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">ConversationModal passes onOpenAttachment; Open on a chip with a documentId opens the deep-imported RichFilePreviewDialog through useAttachmentPreview.</criterion>
+    <criterion testable="true">Negative: a chip without a documentId has no Open button; with the gate off no attach control renders.</criterion>
+    <criterion testable="true">With the gate on, the upload handler and attachment sources come from the email factory (no new upload or picker code, Grep).</criterion>
+    <criterion testable="true">npm run build:prod succeeds; the version is bumped in every location the guide lists; the solution zip is packed and its path and version are in notes.</criterion>
+    <criterion testable="true">No React 18+ API in the changed files; existing PCF tests pass.</criterion>
+    <criterion testable="true">No import, publish or push to any environment was run.</criterion>
+    <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes.</criterion>
+  </acceptance-criteria>
+
+  <notes>Install with npm install --legacy-peer-deps --no-audit --no-fund if needed. Build @spaarke/ui-components first.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

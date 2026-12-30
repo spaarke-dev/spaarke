@@ -129,8 +129,80 @@ Spaarke.Commands.Wizards = (function () {
     }).catch(function () { return ""; });
   }
 
+  // ---------------------------------------------------------------------------
+  // In-app hand-off (spaarke-mda-darkmode-theme-r3 task 061; FR-20; ADR-006 revision 2.4)
+  // ---------------------------------------------------------------------------
+  //
+  // A main form that carries the form-level wizard host (the FormWizardHost PCF, task 060) publishes an opener on the
+  // top window: window.top.__sprkInAppWizardOpener = { version: 1, open(name, data), isAlive() }. These wizards are
+  // offered to it first, with the same name and data string navigateTo gets, so they open in SprkModal instead of the
+  // platform dialog frame. The opener answers "closed" (the wizard ran: refresh as after the dialog), "busy" (another
+  // in-app wizard is open: open nothing) or "not-handled" (open the dialog with navigateTo exactly as before). No
+  // opener, another version, a top window that cannot be read, or an opener that throws or rejects also opens the
+  // dialog. Find Similar, Playbook Library and the email page are not offered: they always use navigateTo.
+  // The same list and helper are in sprk_secure_child_ribbon.js (a plain web resource cannot share code).
+
+  /** The window property the form-level host publishes its opener on (IN_APP_WIZARD_OPENER_GLOBAL in wizardLaunchers.ts). */
+  var IN_APP_OPENER_GLOBAL = "__sprkInAppWizardOpener";
+
+  /** The wizards offered to the form-level host first (FR-20). */
+  var IN_APP_WIZARDS = {
+    sprk_creatematterwizard: true,
+    sprk_createprojectwizard: true,
+    sprk_createeventwizard: true,
+    sprk_createtodowizard: true,
+    sprk_createreportcardwizard: true,
+    sprk_createinvoicewizard: true,
+    sprk_createworkassignmentwizard: true,
+    sprk_documentuploadwizard: true,
+    sprk_summarizefileswizard: true,
+    // spaarke-ip-module-r1 task 042: the Create IP Right wizard (lists, family and right forms, subgrids).
+    sprk_createiprightwizard: true,
+    // spaarke-ip-module-r1, right-actions slice: the Right actions dialog of an IP right (the right's main form).
+    sprk_iprightactions: true
+  };
+
+  /** The form-level host's opener (version 1), or null: none published, another version, or window.top not readable. */
+  function inAppOpener() {
+    try {
+      var opener = window.top && window.top[IN_APP_OPENER_GLOBAL];
+      return opener && opener.version === 1 && typeof opener.open === "function" ? opener : null;
+    } catch (e) {
+      return null; // a cross-origin top window throws on access
+    }
+  }
+
   /**
-   * Helper: open a webresource dialog and refresh form on close (and the launching subgrid, when given)
+   * Offers the launch to the form-level host; runs onClosed after an in-app wizard closes, nothing when the host is busy,
+   * and fallback (the navigateTo call) in every other case. Never throws.
+   */
+  function launchInAppOr(webresourceName, data, onClosed, fallback) {
+    var opener = IN_APP_WIZARDS[webresourceName] === true ? inAppOpener() : null;
+    if (!opener) {
+      return fallback();
+    }
+    var pending;
+    try {
+      pending = Promise.resolve(opener.open(webresourceName, data));
+    } catch (e) {
+      console.warn("[WizardCommands] The in-app wizard host failed; opening the dialog instead:", e);
+      return fallback();
+    }
+    return pending.then(function (status) {
+      if (status === "closed") return onClosed();
+      if (status === "busy") return undefined;
+      return fallback();
+    }, function (e) {
+      console.warn("[WizardCommands] The in-app wizard host failed; opening the dialog instead:", e);
+      return fallback();
+    }).catch(function (e) {
+      console.error("[WizardCommands] Wizard launch failed:", e);
+    });
+  }
+
+  /**
+   * Helper: open a webresource dialog and refresh form on close (and the launching subgrid, when given).
+   * An in-scope wizard is offered to the form-level host first (launchInAppOr).
    */
   function openWizardDialog(primaryControl, webresourceName, data, title, options, gridControl) {
     var dialogOptions = Object.assign({}, options || DIALOG_OPTIONS, { title: title });
@@ -144,15 +216,17 @@ Spaarke.Commands.Wizards = (function () {
       }
     }
 
-    Xrm.Navigation.navigateTo(
-      { pageType: "webresource", webresourceName: webresourceName, data: data },
-      dialogOptions
-    ).then(function () {
-      // Refresh form data after dialog closes
-      refreshAfterClose();
-    }).catch(function () {
-      // User cancelled or error — still try to refresh
-      refreshAfterClose();
+    launchInAppOr(webresourceName, data, refreshAfterClose, function () {
+      return Xrm.Navigation.navigateTo(
+        { pageType: "webresource", webresourceName: webresourceName, data: data },
+        dialogOptions
+      ).then(function () {
+        // Refresh form data after dialog closes
+        refreshAfterClose();
+      }).catch(function () {
+        // User cancelled or error — still try to refresh
+        refreshAfterClose();
+      });
     });
   }
 
@@ -366,6 +440,69 @@ Spaarke.Commands.Wizards = (function () {
         width: { value: 70, unit: "%" },
         height: { value: 80, unit: "%" }
       });
+    },
+
+    // spaarke-ip-module-r1 task 042 (FR-25, DEF-19): the IP "New" (home grid, form, subgrid) opens the Create IP Right wizard
+    // (sprk_createiprightwizard). The BFF does the write (FR-07), so the platform's blank form is hidden in the ribbon
+    // (infrastructure/dataverse/ribbon/IpRibbons). Standalone = no seed (a type, a family and a matter are asked for).
+    openCreateIpRightStandalone: function () {
+      openWizardWithBff(null, "sprk_createiprightwizard", "", "Create IP Right");
+    },
+
+    // From a form or a subgrid on a form: the wizard starts from the record the button sits on.
+    //   sprk_ipfamily -> that family (the right joins it);  sprk_ipright -> that right's family, and that right as the parent
+    //   (a child right: continuation, divisional, ...);  sprk_matter -> that matter (the right is filed under it).
+    // Any other host (or a form that is not saved yet) opens the wizard with no seed. gridControl, when the button is on a
+    // subgrid, is refreshed after the wizard closes.
+    openCreateIpRightFromForm: function (primaryControl, gridControl) {
+      var data = "";
+      try {
+        var entity = primaryControl && primaryControl.data && primaryControl.data.entity;
+        var type = entity && entity.getEntityName ? entity.getEntityName() : "";
+        var id = entity && entity.getId ? String(entity.getId()).replace(/[{}]/g, "").toLowerCase() : "";
+        var name = entity && entity.getPrimaryAttributeValue ? entity.getPrimaryAttributeValue() || "" : "";
+        if (id) {
+          if (type === "sprk_ipfamily") {
+            data = "familyId=" + encodeURIComponent(id) + "&familyName=" + encodeURIComponent(name);
+          } else if (type === "sprk_matter") {
+            data = "matterId=" + encodeURIComponent(id) + "&matterName=" + encodeURIComponent(name);
+          } else if (type === "sprk_ipright") {
+            var family = primaryControl.getAttribute ? primaryControl.getAttribute("sprk_familyid") : null;
+            var familyValue = family && family.getValue ? family.getValue() : null;
+            var ipType = primaryControl.getAttribute ? primaryControl.getAttribute("sprk_iptype") : null;
+            var ipTypeValue = ipType && ipType.getValue ? ipType.getValue() : null;
+            if (familyValue && familyValue.length && familyValue[0].id) {
+              data = "familyId=" + encodeURIComponent(String(familyValue[0].id).replace(/[{}]/g, "").toLowerCase()) +
+                "&familyName=" + encodeURIComponent(familyValue[0].name || "") +
+                "&parentId=" + encodeURIComponent(id);
+              if (ipTypeValue !== null && ipTypeValue !== undefined) data += "&ipType=" + encodeURIComponent(String(ipTypeValue));
+            }
+          }
+        }
+      } catch (e) {
+        console.warn("[WizardCommands] Could not read the IP form context; opening the wizard with no seed:", e);
+        data = "";
+      }
+      openWizardWithBff(primaryControl, "sprk_createiprightwizard", data, "Create IP Right", undefined, gridControl);
+    },
+
+    // spaarke-ip-module-r1, right-actions slice (owner 2026-12-20): "Right actions" on the sprk_ipright main form opens the
+    // Right actions dialog (sprk_iprightactions) for that right: its stage, base dates and key fields change only through their
+    // typed BFF routes. The form is refreshed when the dialog closes. A form that is not saved yet names no right and opens
+    // nothing (the command is hidden on create; this is the backstop).
+    openIpRightActionsFromForm: function (primaryControl) {
+      var id = "";
+      try {
+        var entity = primaryControl && primaryControl.data && primaryControl.data.entity;
+        id = entity && entity.getId ? String(entity.getId()).replace(/[{}]/g, "").toLowerCase() : "";
+      } catch (e) {
+        id = "";
+      }
+      if (!id) {
+        Xrm.Navigation.openAlertDialog({ title: "Right actions", text: "Save the IP right first, then use Right actions." });
+        return;
+      }
+      openWizardWithBff(primaryControl, "sprk_iprightactions", "rightId=" + encodeURIComponent(id), "Right actions");
     },
 
     // Owner decision 2026-11-26 (OQ-1): a report card is created only in the context of its parent matter (or project). The form's

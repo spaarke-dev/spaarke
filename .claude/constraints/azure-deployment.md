@@ -88,14 +88,39 @@ Every task that touches `src/server/api/Sprk.Bff.Api/` (or `Spaarke.Core` / `Spa
 
 **Hazard THREE — the BUILD ENVIRONMENT (added 2026-09-10 by `unified-access-control-r2`).** A publish from a worktree you have been iterating in is **not comparable** to one from a fresh worktree — *even at the same commit, even after an apparent clean*. Measured: stale build state produced a **+4.95 MB** delta that did not exist. The number was plausible enough to send an agent auditing its own code rather than its measurement. The procedure below already prescribes a fresh worktree for **master**; **the same discipline applies to the BRANCH side**, which the worked example does not spell out. Corroboration that it was environmental: the pre-task commit and the task commit publish at 45.37 and 45.38 MB from fresh worktrees.
 
-**Hazard FOUR — DEEP PATHS BREAK THIS PROCEDURE'S OWN TOOLING (added 2026-09-10 by `unified-access-control-r2`).** Past `MAX_PATH`, MSBuild reports `MSB3030: Could not copy … because it was not found` **for a file that exists**, and the resulting **partial publish zips SMALLER** — so a broken measurement reads as an improvement. A 262-char scratchpad worktree path triggered it. Also: the `C:\` root is **not writable** for the zip. **Publish and zip from a SHORT path** (e.g. `C:\wtNNNm` / `C:\wtNNNb`), and sanity-check the FILE COUNT on both sides — if they differ, one publish is incomplete and the delta is meaningless. Two verified-equal sides of 173 files each is the shape of a trustworthy measurement; 173 vs 152 is not.
+**Hazard FOUR — DEEP PATHS BREAK THIS PROCEDURE'S OWN TOOLING (added 2026-09-10 by `unified-access-control-r2`).** Past `MAX_PATH`, MSBuild reports `MSB3030: Could not copy … because it was not found` **for a file that exists**, and the resulting **partial publish zips SMALLER** — so a broken measurement reads as an improvement. A 262-char scratchpad worktree path triggered it. Also: the `C:\` root is **not writable** for the zip. **Publish and zip from a SHORT path** (`C:\tmp\pubsize\<id>\m` / `\b`, procedure below), and sanity-check the FILE COUNT on both sides — if they differ, one publish is incomplete and the delta is meaningless. Two verified-equal sides of 173 files each is the shape of a trustworthy measurement; 173 vs 152 is not.
 
-**The procedure that isolates YOUR contribution:**
-```bash
-git worktree add /tmp/wt-master origin/master --detach
-cd /tmp/wt-master/src/server/api/Sprk.Bff.Api && dotnet publish -c Release -o /tmp/wt-master/deploy/api-publish
-# zip BOTH with the SAME tool — Compress-Archive, matching scripts/Deploy-BffApi.ps1 — and diff
+**The procedure that isolates YOUR contribution** (PowerShell, from your task worktree, after committing). Every temporary copy goes under ONE folder, `C:\tmp\pubsize\<id>`, and is deleted when the numbers are taken (2026-12-10: copies left in `C:\` and `C:\tmp` had filled the disk):
+
+```powershell
+$id = '<task or PR number>'; $s = "C:\tmp\pubsize\$id"; $repo = (git rev-parse --show-toplevel)
+# A copy left from an earlier run would be published as if it were today's: refuse before touching it.
+if ((Test-Path "$s\m") -or (Test-Path "$s\b")) { throw "$s already holds a copy: remove it or use another id" }
+New-Item -ItemType Directory -Force $s | Out-Null
+try {
+    git fetch -q origin master
+    if ($LASTEXITCODE -ne 0) { throw 'git fetch failed' }
+    git worktree add -q --detach "$s\m" origin/master
+    if ($LASTEXITCODE -ne 0) { throw 'git worktree add failed on side m' }
+    git worktree add -q --detach "$s\b" HEAD
+    if ($LASTEXITCODE -ne 0) { throw 'git worktree add failed on side b' }
+    foreach ($side in 'm', 'b') {
+        dotnet publish -c Release "$s\$side\src\server\api\Sprk.Bff.Api" -o "$s\$side\deploy\api-publish"
+        if ($LASTEXITCODE -ne 0) { throw "publish failed on side $side" }
+        # SAME tool both sides: Compress-Archive, matching scripts/Deploy-BffApi.ps1
+        Compress-Archive "$s\$side\deploy\api-publish\*" "$s\$side.zip" -CompressionLevel Optimal -Force
+        '{0}: {1:N2} MB, {2} files' -f $side, ((Get-Item "$s\$side.zip").Length / 1MB), (Get-ChildItem "$s\$side\deploy\api-publish" -Recurse -File).Count
+    }
+}
+finally {
+    # worktrees ONLY through Remove-WorktreeSafe.ps1, one path per call; then the zips and the empty folder
+    foreach ($side in 'm', 'b') { if (Test-Path "$s\$side") { pwsh -NoProfile -File "$repo\scripts\worktree\Remove-WorktreeSafe.ps1" -Path "$s\$side" } }
+    Remove-Item "$s\m.zip", "$s\b.zip" -ErrorAction SilentlyContinue
+    if (-not (Get-ChildItem $s -Force)) { Remove-Item $s }
+}
 ```
+
+If a removal is refused or the folder is not empty afterwards, say so in the task notes; do not delete it by hand with a recursive delete.
 Report **both** absolute sizes and the delta, and name the zip tool. Worked example: `spaarkeai-compose-r8` measured master **45.42 MB** vs branch **45.43 MB** = **+0.01 MB**, where the stale-baseline comparison had suggested +0.47 MB — a 46× overstatement, enough to trigger a spurious investigation, or to let a real regression pass as "probably baseline drift again".
 
 **Baseline (re-measured 2026-09-02)**: `origin/master` @ `a826cf347` = **45.42 MB** incl. PDBs via PowerShell `Compress-Archive` (the method `scripts/Deploy-BffApi.ps1` uses). Supersedes the 2026-08-13 44.96 MB figure, which was not wrong — master simply grew. **Re-measuring master is the measurement; the recorded number is only a sanity check.**

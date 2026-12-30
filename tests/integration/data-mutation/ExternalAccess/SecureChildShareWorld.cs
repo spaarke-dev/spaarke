@@ -336,11 +336,21 @@ internal sealed class SecureChildShareWorld
     /// </summary>
     public bool DocumentsLackAccessRecordColumn { get; set; }
 
+    /// <summary>
+    /// #4311: this environment's communications HAVE the own-narrowing record column (the schema script ran). Off by default,
+    /// as on DEV today: a communication is then decided raise-only, and a query, read or write of a communication that names
+    /// the column fails, as Dataverse refuses an attribute the table does not have.
+    /// </summary>
+    public bool CommunicationsHaveAccessRecordColumn { get; set; }
+
     private void RefuseMissingAccessRecordColumn(string table, IEnumerable<string> columns)
     {
         if (DocumentsLackAccessRecordColumn && string.Equals(table, "sprk_document", StringComparison.OrdinalIgnoreCase)
             && columns.Contains("sprk_accessinheritance", StringComparer.OrdinalIgnoreCase))
             throw new InvalidOperationException("Test: sprk_document has no sprk_accessinheritance in this environment.");
+        if (!CommunicationsHaveAccessRecordColumn && string.Equals(table, "sprk_communication", StringComparison.OrdinalIgnoreCase)
+            && columns.Contains("sprk_accessinheritance", StringComparer.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Test: sprk_communication has no sprk_accessinheritance in this environment.");
     }
 
     private readonly List<(string Table, Guid Id, Action<SecureChildShareWorld> Change)> _beforeAccessRecordReads = new();
@@ -571,12 +581,15 @@ internal sealed class SecureChildShareWorld
     /// starts it at 1) is still <paramref name="version"/>, then bumped; otherwise Dataverse's version mismatch
     /// (<see cref="System.Data.DBConcurrencyException"/>) and nothing is written.
     /// </summary>
-    public void UpdateIfVersion(string table, Guid id, string version, Dictionary<string, object> fields)
+    public void UpdateIfVersion(string table, Guid id, string version, Dictionary<string, object> fields) =>
+        IfVersion(table, id, version, () => Update(table, id, fields));
+
+    private void IfVersion(string table, Guid id, string version, Action write)
     {
         var current = ValueOf<long?>(table, id, "versionnumber")?.ToString(System.Globalization.CultureInfo.InvariantCulture);
         if (!string.Equals(current, version, StringComparison.Ordinal))
             throw new System.Data.DBConcurrencyException($"Test: {table} {id} is at version {current}, not {version}.");
-        Update(table, id, fields);
+        write();
         Set(table, id, "versionnumber", (ValueOf<long?>(table, id, "versionnumber") ?? 0L) + 1);
     }
 
@@ -603,6 +616,10 @@ internal sealed class SecureChildShareWorld
                 row[column] = stamp;
         }
     }
+
+    /// <summary><see cref="ApplyStampWrite"/> under <see cref="UpdateIfVersion"/>'s row-version rule.</summary>
+    public void ApplyStampWriteIfVersion(string table, Guid id, string version, Dictionary<string, object> fields) =>
+        IfVersion(table, id, version, () => ApplyStampWrite(table, id, fields));
 
     private static readonly HashSet<string> StampColumns = new(
         Sprk.Bff.Api.Services.Dataverse.CoreAncestorResolver.CoreAncestorLookups.Select(l => l.LookupAttribute),
@@ -775,18 +792,20 @@ internal sealed class SecureChildShareWorld
             .Setup(e => e.RetrieveAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
             .Returns((string table, Guid id, string[] columns, CancellationToken _) => Task.FromResult(current().Retrieve(table, id, columns)));
         entities
-            .Setup(e => e.UpdateAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
-            .Returns((string table, Guid id, Dictionary<string, object> fields, CancellationToken _) =>
+            .Setup(e => e.UpdateIfRowVersionMatchesAsync(
+                It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
+            .Returns((string table, Guid id, string version, Dictionary<string, object> fields, CancellationToken _) =>
             {
-                // The restamper's stamp-only writes; anything else (the access-permission refresh) goes to the strict world.
+                // The restamper's stamp-only writes; anything else goes to the strict world.
                 if (fields.Count > 0 && fields.Keys.All(StampColumns.Contains))
-                    current().ApplyStampWrite(table, id, fields);
+                    current().ApplyStampWriteIfVersion(table, id, version, fields);
                 else
-                    current().Update(table, id, fields);
+                    current().UpdateIfVersion(table, id, version, fields);
                 return Task.CompletedTask;
             });
+        // #4311: the world's own probe, so a test that gives communications the record column reaches the restamper too.
         var resolver = new Sprk.Bff.Api.Services.Dataverse.CoreAncestorResolver(
-            entities.Object, ColumnProbe(), NullLogger<Sprk.Bff.Api.Services.Dataverse.CoreAncestorResolver>.Instance);
+            entities.Object, ProbeOver(current, []), NullLogger<Sprk.Bff.Api.Services.Dataverse.CoreAncestorResolver>.Instance);
         return new Sprk.Bff.Api.Services.Dataverse.CoreAncestorRestamper(
             entities.Object, resolver, NullLogger<Sprk.Bff.Api.Services.Dataverse.CoreAncestorRestamper>.Instance);
     }
@@ -821,11 +840,21 @@ internal sealed class SecureChildShareWorld
             columns.UnionWith(lineage.Lookups.Keys);
         if (Sprk.Bff.Api.Services.Dataverse.CoreAncestorResolver.IntermediateRootColumns.TryGetValue(table, out var roots))
             columns.UnionWith(roots.Select(r => r.Column));
+        // The links and the regarding pair the container rules read, and the lookups to a service request, which the lineage leaves out.
+        columns.UnionWith(Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver.ChildAncestorLinks.For(table)?.AllColumns ?? []);
+        columns.UnionWith(Sprk.Bff.Api.Services.Dataverse.RecordFamilyEdges.All
+            .Where(e => e.ParentTable == "sprk_servicerequest" && string.Equals(e.ChildTable, table, StringComparison.OrdinalIgnoreCase))
+            .Select(e => e.LookupColumn));
         columns.UnionWith(Sprk.Bff.Api.Services.Dataverse.CoreAncestorResolver.CoreAncestorLookups.Select(l => l.LookupAttribute));
+        if (string.Equals(table, "sprk_communicationthread", StringComparison.OrdinalIgnoreCase))
+            columns.UnionWith(["sprk_regardingrecordid", "sprk_regardingrecordtype_ref"]); // its own pair; no container rule reads it
         if (!tablesWithoutAccessPermission.Contains(table, StringComparer.OrdinalIgnoreCase))
             columns.Add("sprk_accesspermission");
         if (string.Equals(table, "sprk_document", StringComparison.OrdinalIgnoreCase)
             && current?.Invoke().DocumentsLackAccessRecordColumn != true)
+            columns.Add("sprk_accessinheritance");
+        if (string.Equals(table, "sprk_communication", StringComparison.OrdinalIgnoreCase)
+            && current?.Invoke().CommunicationsHaveAccessRecordColumn == true)
             columns.Add("sprk_accessinheritance");
         return Task.FromResult<IReadOnlySet<string>>(columns);
     };
@@ -1023,6 +1052,9 @@ internal sealed class SecureChildShareWorld
             // Task 147: the reconciliation job's recent-changes pass filters on modifiedon. A row with no modifiedon
             // (every row a test does not touch) never matches.
             ConditionOperator.GreaterEqual => actual is DateTime at && condition.Values.Single() is DateTime since && at >= since,
+            // The share job's listing of Messages an application user still owns: a createdon window, and a thread that is not default.
+            ConditionOperator.LessEqual => actual is DateTime at && condition.Values.Single() is DateTime until && at <= until,
+            ConditionOperator.NotEqual => !Same(actual, condition.Values.Single()), // an empty column is not equal, as in Dataverse
             // Task 173: the Access Permission sweep pages by id (rows are answered in id order, as Dataverse orders them).
             // Task 191c: the recent-changes key set ((modifiedon > At) OR (modifiedon = At AND id > AfterId)).
             ConditionOperator.GreaterThan when actual is DateTime at && condition.Values.Single() is DateTime since => at > since,

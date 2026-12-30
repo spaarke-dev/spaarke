@@ -1,0 +1,211 @@
+{
+  "schemaVersion": "golden-case-v1",
+  "id": "case-024",
+  "title": "US extensions of 1-5 months capped at the 6-month statutory period; SSP 2 vs 3 months",
+  "category": "extensions-grace-remedies",
+  "origin": {
+    "kind": "research-3.3",
+    "item": "24"
+  },
+  "jurisdiction": "US",
+  "assurance": "authored-draft",
+  "status": "active",
+  "phase": 1,
+  "description": "Primary: SSP 2 months + a 5-month extension would be 7 months; the cap returns the 6-month bar.",
+  "operatorChain": [
+    {
+      "op": "anchor",
+      "from": "actionBaseDate"
+    },
+    {
+      "op": "plus",
+      "period": "P6M",
+      "as": "bar"
+    },
+    {
+      "op": "anchor",
+      "from": "actionBaseDate"
+    },
+    {
+      "op": "plus",
+      "period": "P7M"
+    },
+    {
+      "op": "cap",
+      "ref": "bar"
+    },
+    {
+      "op": "roll",
+      "mode": "forward",
+      "calendar": "FIX-USPTO"
+    }
+  ],
+  "inputs": {
+    "dates": {
+      "actionBaseDate": "2027-01-11"
+    },
+    "calendarKnownAt": "2026-12-08T00:00:00Z"
+  },
+  "calendarRefs": [
+    "FIX-USPTO"
+  ],
+  "expected": {
+    "computed": "2027-07-11",
+    "rolled": "2027-07-12",
+    "rollReason": "Sunday"
+  },
+  "variants": [
+    {
+      "key": "ssp2",
+      "title": "SSP 2 months",
+      "operatorChain": [
+        {
+          "op": "anchor",
+          "from": "actionBaseDate"
+        },
+        {
+          "op": "plus",
+          "period": "P2M"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "FIX-USPTO"
+        }
+      ],
+      "expected": {
+        "computed": "2027-03-11",
+        "rolled": "2027-03-11"
+      }
+    },
+    {
+      "key": "ssp2-ext1",
+      "title": "SSP 2 months + 1-month extension",
+      "operatorChain": [
+        {
+          "op": "anchor",
+          "from": "actionBaseDate"
+        },
+        {
+          "op": "plus",
+          "period": "P3M"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "FIX-USPTO"
+        }
+      ],
+      "expected": {
+        "computed": "2027-04-11",
+        "rolled": "2027-04-12",
+        "rollReason": "Sunday"
+      }
+    },
+    {
+      "key": "ssp2-ext4",
+      "title": "SSP 2 months + 4-month extension = the bar",
+      "operatorChain": [
+        {
+          "op": "anchor",
+          "from": "actionBaseDate"
+        },
+        {
+          "op": "plus",
+          "period": "P6M"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "FIX-USPTO"
+        }
+      ],
+      "expected": {
+        "computed": "2027-07-11",
+        "rolled": "2027-07-12",
+        "rollReason": "Sunday"
+      }
+    },
+    {
+      "key": "ssp3-ext4-capped",
+      "title": "SSP 3 months + 4-month extension capped at 6 months",
+      "operatorChain": [
+        {
+          "op": "anchor",
+          "from": "actionBaseDate"
+        },
+        {
+          "op": "plus",
+          "period": "P6M",
+          "as": "bar"
+        },
+        {
+          "op": "anchor",
+          "from": "actionBaseDate"
+        },
+        {
+          "op": "plus",
+          "period": "P7M"
+        },
+        {
+          "op": "cap",
+          "ref": "bar"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "FIX-USPTO"
+        }
+      ],
+      "expected": {
+        "computed": "2027-07-11",
+        "rolled": "2027-07-12",
+        "rollReason": "Sunday"
+      }
+    },
+    {
+      "key": "ssp3-ext2",
+      "title": "SSP 3 months + 2-month extension",
+      "operatorChain": [
+        {
+          "op": "anchor",
+          "from": "actionBaseDate"
+        },
+        {
+          "op": "plus",
+          "period": "P5M"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "FIX-USPTO"
+        }
+      ],
+      "expected": {
+        "computed": "2027-06-11",
+        "rolled": "2027-06-11"
+      }
+    }
+  ],
+  "source": [
+    {
+      "kind": "statute",
+      "citation": "35 U.S.C. 133; 37 CFR 1.136(a)(1) (no extension beyond the statutory period)",
+      "evidence": "K"
+    },
+    {
+      "kind": "office-practice",
+      "citation": "MPEP 710.02(e) (extended due date computed from the date on the action; Nov 30 -> Feb 28/29 -> Mar 30)",
+      "evidence": "V",
+      "url": "https://www.uspto.gov/web/offices/pac/mpep/s710.html",
+      "note": "Research section 3.1 [V], via the bitlaw.com MPEP copy."
+    },
+    {
+      "kind": "statute",
+      "citation": "35 U.S.C. 21(b); 37 CFR 1.7(a)",
+      "evidence": "K",
+      "url": "https://www.law.cornell.edu/uscode/text/35/21",
+      "note": "Saturday, Sunday or Federal holiday within the District of Columbia: next succeeding business day."
+    }
+  ]
+}

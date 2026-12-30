@@ -1,0 +1,123 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="607" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>Docketing administration code page</title>
+    <phase>1 Official-rule spine</phase>
+    <gate>startable after deps</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>New administrator-facing code page whose controls change engine behaviour; production code, so FULL.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Copies an existing admin code page against the 418 and 414 endpoints; well specified.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W13a</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>414, 418</deps>
+    <tags>frontend, react, fluent-ui</tags>
+  </metadata>
+
+  <prompt>Add a code page for the FR-26 administration controls: disable or enable a rule with its impact preview and then confirm; gate overrides, profile toggles, horizon and reminder defaults and kill switches; and release apply with the impact report.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in React, Fluent UI v9 and the Spaarke code-page and admin page patterns.</role>
+  <goal>src/solutions/DocketingAdmin/ exists with the settings, rule toggle with mandatory preview, locked Mandatory rules, gate override validation and release apply with the impact report, with tests, and non-admins see no controls.</goal>
+
+  <context>
+    <background>FR-26, FR-39, NFR-13. Without it administrators have no UI. The UI hides controls for non-admins, but the server enforces access (418, shown by the 418 server tests). Visual direction: mirror an existing admin code page (Grep Admin in src/solutions/): section tabs or a left navigation with Fluent form controls, a preview panel with count Badges before the confirm button.</background>
+    <relevant-files>
+      <file role="new">src/solutions/DocketingAdmin/ (scaffold, components, tests, deploy config)</file>
+      <file role="canonical-reference">An existing admin code page (Grep Admin in src/solutions/, for example src/solutions/SpeAdminApp/)</file>
+      <file role="canonical-reference">The task 418 admin endpoints and 414 impact preview endpoint (paths in their outputs)</file>
+      <file role="canonical-reference">.claude/skills/code-page-deploy/SKILL.md</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="414" status="pending">Task 414: Impact preview job.</dependency>
+      <dependency task="418" status="pending">Task 418: Administrator settings service and admin endpoints.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Disabling a rule always shows the impact preview first; the confirm button is disabled until the preview counts have loaded. Mandatory rules show as locked and their toggle is disabled. Scope: the rule toggle.</constraint>
+    <constraint source="project">A gate override cannot be set higher than the rule's own gate. Controls are hidden for non-admins, but server enforcement (418) is the real control; the UI never relies on hiding. Scope: settings and rule controls.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/skills/code-page-deploy/SKILL.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read an existing admin code page and the 418 and 414 endpoints; scaffold src/solutions/DocketingAdmin/ with ensureNavigatorSidePane().</step>
+    <step order="2">Build the settings sections: gate overrides, profile toggles, horizon and reminder defaults, kill switches.</step>
+    <step order="3">Build the rule toggle with the impact preview first and a confirm step; show Mandatory rules as locked.</step>
+    <step order="4">Build release apply with the impact report.</step>
+    <step order="5">Hide controls for non-admins; write tests for each acceptance case.</step>
+    <step order="6">Run npm install --legacy-peer-deps --no-audit --no-fund, then npm run build and the tests; fix until green.</step>
+    <step order="7">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` - the bracketed ASCII token is mandatory, the emoji alone is not greppable; then run pwsh scripts/check-task-status-drift.ps1.</step>
+    <step order="8">If anything deviated from the plan, document it in projects/spaarke-rules-engine-r1/notes/ (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the release apply flow needs an endpoint that 418 lacks, STOP and escalate per CLAUDE.md section 6.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>None for docketing administration; an existing admin code page is the pattern copied.</existing>
+    <extension>Not extendable: no existing page administers the rules engine.</extension>
+    <cost-of-doing-nothing>Administrators have no UI for FR-26 controls.</cost-of-doing-nothing>
+  </justification>
+
+  <ui-tests>
+    <test name="Disable and re-enable a rule">
+      <url>https://{org}.crm.dynamics.com/main.aspx?appid={app-id}&amp;pagetype=webresource&amp;webresourceName={docketing-admin-web-resource}</url>
+      <steps>
+        <step>Open Docketing administration</step>
+        <step>Disable a non-mandatory rule</step>
+        <step>Check the preview counts</step>
+        <step>Confirm</step>
+        <step>Re-enable it</step>
+      </steps>
+      <expected>The confirm button is disabled until the preview loads and the rule toggles correctly</expected>
+    </test>
+    <test name="Mandatory rule and horizon">
+      <url>https://{org}.crm.dynamics.com/main.aspx?appid={app-id}&amp;pagetype=webresource&amp;webresourceName={docketing-admin-web-resource}</url>
+      <steps>
+        <step>Try to toggle a Mandatory rule</step>
+        <step>Change the horizon setting</step>
+        <step>Save</step>
+      </steps>
+      <expected>The Mandatory toggle is disabled and the horizon change is saved</expected>
+    </test>
+    <test name="Console and dark-mode compliance (ADR-021)">
+      <steps>
+        <step>Open the surface and check the browser console for errors</step>
+        <step>Switch the host theme to dark mode</step>
+        <step>Verify background and text colours adapt (no white panels, no black text on dark) and icons use currentColor</step>
+        <step>Resize to 1280x720 and 1440x900 and confirm no clipped controls or horizontal scroll</step>
+      </steps>
+      <expected>No console errors; every colour comes from Fluent UI v9 semantic tokens (ADR-021); layout holds at the floor and baseline resolutions</expected>
+    </test>
+  </ui-tests>
+
+  <tools>
+  </tools>
+
+  <outputs>
+    <output type="code">src/solutions/DocketingAdmin/</output>
+    <output type="test">Tests under src/solutions/DocketingAdmin/</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Disabling a rule shows the preview counts before the confirm button is enabled.</criterion>
+    <criterion testable="true">The Mandatory rule toggle is disabled.</criterion>
+    <criterion testable="true">A gate cannot be set higher than the rule's gate.</criterion>
+    <criterion testable="true">A non-admin sees no controls; a forced call gets 403 (shown by the server tests in 418).</criterion>
+    <criterion testable="true">The build and tests pass.</criterion>
+  </acceptance-criteria>
+
+  <notes>Brief section 607. Task 608 extends this page.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

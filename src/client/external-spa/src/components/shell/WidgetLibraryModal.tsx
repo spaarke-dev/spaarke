@@ -12,6 +12,8 @@
  */
 import * as React from 'react';
 import { makeStyles, tokens, Text, Badge } from '@fluentui/react-components';
+import { AppsAddInRegular } from '@fluentui/react-icons';
+import { EmptyState } from '@spaarke/ui-components/components/EmptyState';
 import { FormModal } from '@spaarke/ui-components/components/SprkModal';
 import { ActionCard } from '@spaarke/ui-components/components/WorkspaceShell/ActionCard';
 import type { MeEntitlementsResponse } from '../../api/me-client';
@@ -29,6 +31,10 @@ const useStyles = makeStyles({
   cell: { display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalXS },
   caption: { color: tokens.colorNeutralForeground3, textAlign: 'center' },
   badgeRow: { display: 'flex', justifyContent: 'center' },
+  // The shared EmptyState leaves the icon's colour to its caller (R4 task 024, FR-17).
+  emptyIcon: { color: tokens.colorNeutralForeground4 },
+  // The empty state spans the whole widget grid, not one auto-fill cell.
+  emptyRow: { gridColumn: '1 / -1' },
 });
 
 export interface WidgetLibraryModalProps {
@@ -82,7 +88,14 @@ export const WidgetLibraryModal: React.FC<WidgetLibraryModalProps> = ({ open, on
             </div>
           );
         })}
-        {items.length === 0 && <Text className={s.caption}>No widgets are available for your account yet.</Text>}
+        {items.length === 0 && (
+          <EmptyState
+            size="compact"
+            className={s.emptyRow}
+            icon={<AppsAddInRegular className={s.emptyIcon} />}
+            heading="No widgets are available for your account yet."
+          />
+        )}
       </div>
     </FormModal>
   );

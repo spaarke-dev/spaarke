@@ -1,12 +1,11 @@
-using System.Net.Mail;
 using System.Text.Encodings.Web;
 using Microsoft.Extensions.Options;
 using Microsoft.Xrm.Sdk;
-using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
 using Spaarke.Scheduling;
 using Sprk.Bff.Api.Configuration;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
+using Sprk.Bff.Api.Infrastructure.Exceptions;
 using Sprk.Bff.Api.Services.Communication;
 using Sprk.Bff.Api.Services.Communication.Models;
 
@@ -32,6 +31,10 @@ public static class IntakeStatusCycles
 
     /// <summary>The Return and Record stages moved the request to Returned.</summary>
     public const string Return = "return";
+
+    /// <summary>The Return and Record stages moved the request to Returned, and the run finished without documents by an administrator's
+    /// decision (<see cref="IntakeRunState.WithoutDocuments"/>). The email says so instead of the stage's ordinary sentence.</summary>
+    public const string ReturnWithoutDocuments = "return-without-documents";
 
     /// <summary>A rejection moved the request back to In review. A run is rejected at most once (the rejection ends it), so the run id is the cycle.</summary>
     public const string Reject = "reject";
@@ -68,14 +71,16 @@ public enum IntakeStatusEmailOutcome
 /// store is the single owner of the stage, ADR-002). It is never called inside a transaction. A source-scan test pins this.</para>
 /// <para><b>Marker before send (ADR-004).</b> The marker <c>intake-status:{runId}:{stage}:{cycleKey}</c> is claimed atomically BEFORE the
 /// send (<see cref="IScheduledJobLease"/>: Redis <c>SET NX PX</c>, never check-then-set), and kept for <see cref="MarkerRetention"/>. A
-/// held marker sends nothing. A send that fails after the marker never sends again for that transition (at-most-once; the caller
-/// records admin attention). A store that cannot be reached fails closed: nothing is sent.</para>
+/// held marker sends nothing. After the marker at most one email goes out for that transition: the one resend is of a reply that provably
+/// did not go out (the caller records admin attention for a send that fails). A store that cannot be reached fails closed: nothing is sent.</para>
 /// <para><b>Send path (ADR-045).</b> <see cref="CommunicationService.SendAsync"/> with <see cref="SendMode.SharedMailbox"/> and no HTTP
 /// context; never <c>SendMode.User</c>, never Graph directly. To is the requester alone (the request's <c>sprk_requestedby</c> contact; no
 /// address means no send); no Cc or Bcc. The email is a reply under the request's EARLIEST usable communication (its originating mail, or
 /// else the first status email, both regarding the request and held by the sending mailbox), so every status email of a request lands in
-/// one thread; with no usable parent it is sent unthreaded.</para>
-/// <para><b>Content (ADR-015).</b> The subject and body are built only from fixed text per stage, the request number and a link. No
+/// one thread; with no usable parent it is sent unthreaded. A reply that provably did not go out (Graph refused or failed before the send,
+/// or the mailbox no longer holds the parent) is sent once more as a new message, stored in the parent's Spaarke thread as the reply would
+/// have been, after the opt-in and the address were read again. A reply whose outcome is unknown is never followed by a second email.</para>
+/// <para><b>Content (ADR-015).</b> The subject and body are built only from fixed text per stage change, the request number and a link. No
 /// request, run or document text can reach them: the builder takes no free text. Logs carry ids and codes only.</para>
 /// <para>§11: <i>Existing</i> - <see cref="CommunicationService"/> (the send) and <see cref="IScheduledJobLease"/> (the atomic claim).
 /// <i>Extension</i> - neither knows when an intake request should be told or what it is told; the send is composed unchanged.
@@ -89,16 +94,9 @@ public class IntakeStatusNotifier
     /// <summary>The request's column for the requester's choice (task 010).</summary>
     internal const string RequestSendEmailUpdates = "sprk_sendemailupdates";
 
-    internal const string RequestRequestedBy = "sprk_requestedby";
-    internal const string RequestNumber = "sprk_servicerequestnumber";
+    internal const string RequestRequestedBy = IntakeRequesterThread.RequestedByColumn;
+    internal const string RequestNumber = IntakeRequesterThread.RequestNumberColumn;
     internal const string RequestCorrelation = "sprk_correlationid";
-
-    private const string ContactEntity = "contact";
-    private const string CommunicationEntity = "sprk_communication";
-    private const string CommunicationRegardingRequest = "sprk_regardingservicerequest";
-
-    /// <summary>The most communications of one request read to find its thread parent (a request has a handful).</summary>
-    private const int MaxParentCandidates = 50;
 
     /// <summary>Why an email could not be sent: stable codes for the run's admin-attention text. Closed set.</summary>
     public static class Codes
@@ -131,6 +129,12 @@ public class IntakeStatusNotifier
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
+    /// <summary>The fixed status sentence of a stage change: the stage's own, or the one of a run that finished without documents.</summary>
+    private static string? StatusText(IntakeStageChange change) =>
+        change is { Stage: IntakeRequestStages.Returned, CycleKey: IntakeStatusCycles.ReturnWithoutDocuments }
+            ? IntakeDoorReturnBase.WithoutDocumentsText
+            : StatusText(change.Stage);
+
     /// <summary>The fixed status sentence of a stage, or null when the stage has no status email. The ONLY text of the body besides the number and link.</summary>
     internal static string? StatusText(int stage) => stage switch
     {
@@ -150,7 +154,7 @@ public class IntakeStatusNotifier
     {
         ArgumentNullException.ThrowIfNull(change);
         var settings = _options.CurrentValue.StatusEmails;
-        if (!settings.Enabled || StatusText(change.Stage) is not { } statusText)
+        if (!settings.Enabled || StatusText(change) is not { } statusText)
         {
             return (IntakeStatusEmailOutcome.NotSent, null);
         }
@@ -161,7 +165,8 @@ public class IntakeStatusNotifier
         {
             request = await _entities.RetrieveAsync(
                 IntakeRunStore.RequestEntity, change.RequestId,
-                [RequestSendEmailUpdates, IntakeRunStore.RequestChannel, RequestRequestedBy, RequestNumber, RequestCorrelation],
+                [RequestSendEmailUpdates, IntakeRunStore.RequestChannel, RequestRequestedBy, RequestNumber, RequestCorrelation,
+                    IntakeRequestSubmitService.RequestCommunication],
                 ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
@@ -174,19 +179,26 @@ public class IntakeStatusNotifier
             return (IntakeStatusEmailOutcome.NotSent, null);
         }
 
+        // The email door's Return replies to the requester with the documents (task 043): that email says the request was returned.
+        if (change.Stage == IntakeRequestStages.Returned
+            && request.GetAttributeValue<OptionSetValue>(IntakeRunStore.RequestChannel)?.Value == IntakeChannels.Email)
+        {
+            return (IntakeStatusEmailOutcome.NotSent, null);
+        }
+
         string? recipient;
-        string? parent = null;
+        IntakeRequesterThread.Parent? parent = null;
         string? mailbox = null;
         try
         {
-            recipient = await ResolveRecipientAsync(request, ct).ConfigureAwait(false);
+            recipient = await IntakeRequesterThread.ResolveRecipientAsync(_entities, request, ct).ConfigureAwait(false);
             if (recipient is not null)
             {
                 // The mailbox the email goes out from, resolved the way the send resolves it (the default approved sender), so the thread
                 // parent is judged against the same mailbox the email is sent as.
-                var sender = _senders.Resolve(null);
-                mailbox = sender.IsValid ? sender.Email : null;
-                parent = mailbox is null ? null : await ResolveThreadParentAsync(change.RequestId, mailbox, recipient, ct).ConfigureAwait(false);
+                mailbox = IntakeRequesterThread.ResolveMailbox(_senders);
+                parent = mailbox is null ? null : await IntakeRequesterThread.ResolveThreadParentAsync(
+                    _entities, change.RequestId, request.GetAttributeValue<EntityReference>(IntakeRequestSubmitService.RequestCommunication)?.Id, mailbox, recipient, ct).ConfigureAwait(false);
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
@@ -222,28 +234,55 @@ public class IntakeStatusNotifier
             return Fail(change, Codes.Unavailable, "the marker could not be claimed; nothing was sent", ex);
         }
 
-        var number = request.GetAttributeValue<string>(RequestNumber);
-        var reference = string.IsNullOrWhiteSpace(number) ? change.RequestId.ToString("N")[..8] : number.Trim();
+        var reference = IntakeRequesterThread.Reference(request.GetAttributeValue<string>(RequestNumber), change.RequestId);
         var link = BuildLink(settings, request.GetAttributeValue<OptionSetValue>(IntakeRunStore.RequestChannel)?.Value, change.RequestId);
+        var email = new SendCommunicationRequest
+        {
+            To = [recipient],
+            Subject = $"Request {reference}: status update",
+            Body = BuildBody(statusText, reference, link),
+            BodyFormat = BodyFormat.HTML,
+            SendMode = SendMode.SharedMailbox,
+            FromMailbox = mailbox,
+            CommunicationType = CommunicationType.Email,
+            CorrelationId = request.GetAttributeValue<string>(RequestCorrelation),
+            Associations = [new CommunicationAssociation { EntityType = IntakeRunStore.RequestEntity, EntityId = change.RequestId }],
+            InReplyToMessageId = parent?.MessageId,
+            ReplyParentSetByServer = parent is not null,
+        };
         try
         {
-            await _communications.SendAsync(
-                new SendCommunicationRequest
+            try
+            {
+                await _communications.SendAsync(email, httpContext: null, ct).ConfigureAwait(false);
+            }
+            catch (SdapProblemException problem) when (parent is not null && EmailReturn.SendProvablyDidNotGoOut(problem))
+            {
+                // The failed reply can take half a minute, so the opt-in and the address are read again: no email when updates were turned off
+                // meanwhile, and none to an address that is no longer the one read before.
+                var now = await _entities.RetrieveAsync(
+                    IntakeRunStore.RequestEntity, change.RequestId, [RequestSendEmailUpdates, RequestRequestedBy], ct).ConfigureAwait(false);
+                if (now.GetAttributeValue<bool?>(RequestSendEmailUpdates) != true)
                 {
-                    To = [recipient],
-                    Subject = $"Request {reference}: status update",
-                    Body = BuildBody(statusText, reference, link),
-                    BodyFormat = BodyFormat.HTML,
-                    SendMode = SendMode.SharedMailbox,
-                    FromMailbox = mailbox,
-                    CommunicationType = CommunicationType.Email,
-                    CorrelationId = request.GetAttributeValue<string>(RequestCorrelation),
-                    Associations = [new CommunicationAssociation { EntityType = IntakeRunStore.RequestEntity, EntityId = change.RequestId }],
-                    InReplyToMessageId = parent,
-                    ReplyParentSetByServer = parent is not null,
-                },
-                httpContext: null,
-                ct).ConfigureAwait(false);
+                    return (IntakeStatusEmailOutcome.NotSent, null);
+                }
+
+                if (!string.Equals(recipient, await IntakeRequesterThread.ResolveRecipientAsync(_entities, now, ct).ConfigureAwait(false), StringComparison.OrdinalIgnoreCase))
+                {
+                    return Fail(change, Codes.SendFailed, "the reply was not sent and the requester's address changed meanwhile", null);
+                }
+
+                // Nothing went out, so the marker's one email is still owed: sent once, as a new message with the same content. It names the
+                // parent's thread, so its row takes that thread and the thread's rules, as the reply's row would have.
+                _logger.LogWarning(
+                    "Intake status email: request {RequestId} run {RunId} stage {Stage}: the threaded reply was not sent ({ProblemCode}); sending it unthreaded",
+                    change.RequestId, change.RunId, change.Stage, problem.Code);
+                var threadId = parent.ThreadId;
+                parent = null;
+                await _communications.SendAsync(
+                    email with { InReplyToMessageId = null, ReplyParentSetByServer = false, ThreadId = threadId }, httpContext: null, ct)
+                    .ConfigureAwait(false);
+            }
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
@@ -288,85 +327,6 @@ public class IntakeStatusNotifier
             "Intake status email: request {RequestId} run {RunId} stage {Stage}: {What} ({ReasonCode}, {ExceptionType})",
             change.RequestId, change.RunId, change.Stage, what, code, ex?.GetType().Name ?? "none");
         return (IntakeStatusEmailOutcome.Failed, code);
-    }
-
-    /// <summary>
-    /// The requester's address: the <c>sprk_requestedby</c> contact's <c>emailaddress1</c>. Null when the request has no such contact or it
-    /// has no usable address (no send then, and no marker is used). <c>sprk_servicerequest</c> has no creator-person column, so there is no
-    /// second source.
-    /// </summary>
-    private async Task<string?> ResolveRecipientAsync(Entity request, CancellationToken ct)
-    {
-        if (request.GetAttributeValue<EntityReference>(RequestRequestedBy) is { Id: var contactId } && contactId != Guid.Empty)
-        {
-            var contact = await _entities.RetrieveAsync(ContactEntity, contactId, ["emailaddress1"], ct).ConfigureAwait(false);
-            return Usable(contact.GetAttributeValue<string>("emailaddress1"));
-        }
-
-        return null;
-    }
-
-    private static string? Usable(string? address) =>
-        !string.IsNullOrWhiteSpace(address) && MailAddress.TryCreate(address.Trim(), out var parsed) && parsed.Address == address.Trim()
-            ? parsed.Address
-            : null;
-
-    /// <summary>
-    /// The message the status email replies to: the Internet-Message-Id of the earliest communication regarding the request that is a USABLE
-    /// parent, else null (the email is then sent unthreaded). Usable means all of: an Email; explicitly not internal-only (a reply quotes its
-    /// parent to the requester, so a parent that is internal-only, or whose flag is unknown, is never one); sent or received by
-    /// <paramref name="mailbox"/> (the shared mailbox the status email goes out from, so the reply is a message that mailbox holds); the
-    /// requester (<paramref name="recipient"/>) sent it or received it (From, To or Cc), so the requester already holds the conversation the
-    /// reply joins and its topic (an email between the mailbox and a third party is never a parent: the status email would thread under it
-    /// and carry its conversation topic to the requester; an earlier status email qualifies, since it went To the requester); and it has
-    /// an Internet-Message-Id. The Graph id is never used: a BFF send stores its correlation id there, not a message id.
-    /// </summary>
-    private async Task<string?> ResolveThreadParentAsync(Guid requestId, string mailbox, string recipient, CancellationToken ct)
-    {
-        var query = new QueryExpression(CommunicationEntity)
-        {
-            ColumnSet = new ColumnSet(
-                "sprk_internetmessageid", "sprk_communicationtype", "sprk_isinternalonly", "sprk_direction", "sprk_from", "sprk_to",
-                "sprk_cc", "sprk_deliveredmailboxes", "createdon"),
-            TopCount = MaxParentCandidates,
-        };
-        query.Criteria.AddCondition(CommunicationRegardingRequest, ConditionOperator.Equal, requestId);
-        query.Orders.Add(new OrderExpression("createdon", OrderType.Ascending));
-        var found = await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false);
-        foreach (var row in found.Entities)
-        {
-            if (row.GetAttributeValue<OptionSetValue>("sprk_communicationtype")?.Value == (int)CommunicationType.Email
-                && row.GetAttributeValue<bool?>("sprk_isinternalonly") == false
-                && !string.IsNullOrWhiteSpace(row.GetAttributeValue<string>("sprk_internetmessageid"))
-                && IsOfMailbox(row, mailbox)
-                && InvolvesRequester(row, recipient))
-            {
-                return row.GetAttributeValue<string>("sprk_internetmessageid")!.Trim();
-            }
-        }
-
-        return null;
-    }
-
-    private static IEnumerable<string> Addresses(string? list) =>
-        (list ?? string.Empty).Split([';', ','], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-
-    /// <summary>True when the row was sent by <paramref name="mailbox"/>, or sent to it, or delivered to it (a received copy).</summary>
-    private static bool IsOfMailbox(Entity row, string mailbox)
-    {
-        bool Is(string address) => string.Equals(address, mailbox, StringComparison.OrdinalIgnoreCase);
-        return Addresses(row.GetAttributeValue<string>("sprk_from")).Any(Is)
-            || Addresses(row.GetAttributeValue<string>("sprk_to")).Any(Is)
-            || Addresses(row.GetAttributeValue<string>("sprk_deliveredmailboxes")).Any(Is);
-    }
-
-    /// <summary>True when <paramref name="requester"/> sent the row or received it openly (From, To or Cc).</summary>
-    private static bool InvolvesRequester(Entity row, string requester)
-    {
-        bool Is(string address) => string.Equals(address, requester, StringComparison.OrdinalIgnoreCase);
-        return Addresses(row.GetAttributeValue<string>("sprk_from")).Any(Is)
-            || Addresses(row.GetAttributeValue<string>("sprk_to")).Any(Is)
-            || Addresses(row.GetAttributeValue<string>("sprk_cc")).Any(Is);
     }
 
     private static string? BuildLink(IntakeStatusEmailOptions settings, int? channel, Guid requestId)

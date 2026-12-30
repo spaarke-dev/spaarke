@@ -1,6 +1,5 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
-using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Infrastructure.Cache;
@@ -9,8 +8,8 @@ using Sprk.Bff.Api.Models.Ai.Chat;
 namespace Sprk.Bff.Api.Services.Ai.Chat;
 
 /// <summary>
-/// Builds a metadata-driven command catalog from three sources: system commands,
-/// Dataverse playbooks, and scope capabilities — with tenant-scoped Redis caching.
+/// Builds a metadata-driven command catalog from two sources: system commands and
+/// Dataverse playbooks — with tenant-scoped Redis caching.
 ///
 /// <b>Factory-instantiated</b> — NOT registered in DI (ADR-010: DI budget at 16).
 /// Created by <see cref="SprkChatAgentFactory.CreateCommandResolverAsync"/> with resolved
@@ -21,8 +20,6 @@ namespace Sprk.Bff.Api.Services.Ai.Chat;
 ///   2. <b>Playbook</b>: <c>sprk_analysisplaybook</c> records filtered by
 ///      <c>sprk_recordtype = entityType</c>. Each playbook's <c>sprk_triggerphrases</c>
 ///      (newline-delimited) provides the first phrase as a slash command trigger.
-///   3. <b>Scope capability</b>: active scopes with <c>sprk_capabilities</c> multi-select
-///      option set values, mapped to command entries via <see cref="CapabilityCommandMap"/>.
 ///
 /// <b>Caching</b> (ADR-009, ADR-014):
 ///   - Key: <c>cmd-catalog:{tenantId}:{entityType}</c> (tenant-scoped, not user-scoped)
@@ -75,27 +72,6 @@ public sealed class DynamicCommandResolver
         new("export", "Export", "Export the conversation to a document", "/export", "system", null)
     ];
 
-    /// <summary>
-    /// Static mapping from <c>sprk_capabilities</c> option set integer values to
-    /// <see cref="CommandEntry"/> records for scope-contributed commands.
-    ///
-    /// Values sourced from the Dataverse global choice definition:
-    ///   100000000 = search
-    ///   100000001 = analyze
-    ///   100000002 = web_search
-    ///   100000003 = write_back
-    ///   100000004 = summarize
-    /// </summary>
-    internal static readonly IReadOnlyDictionary<int, CommandEntry> CapabilityCommandMap =
-        new Dictionary<int, CommandEntry>
-        {
-            [100000000] = new("search", "Search", "Search knowledge sources", "/search", "scope", null),
-            [100000001] = new("analyze", "Analyze Document", "Analyze a document with AI", "/analyze", "scope", null),
-            [100000002] = new("web-search", "Search the Web", "Search the web for information", "/web-search", "scope", null),
-            [100000003] = new("write-back", "Write to Document", "Write AI content to document", "/write-back", "scope", null),
-            [100000004] = new("summarize", "Summarize", "Summarize content", "/summarize", "scope", null),
-        };
-
     public DynamicCommandResolver(
         IGenericEntityService entityService,
         ITenantCache cache,
@@ -110,7 +86,7 @@ public sealed class DynamicCommandResolver
     /// Resolves the full command catalog for the given host context.
     ///
     /// On cache hit (Redis, ADR-009), returns immediately (&lt;100ms target).
-    /// On cache miss, queries Dataverse for playbooks and scopes, builds the catalog,
+    /// On cache miss, queries Dataverse for playbooks, builds the catalog,
     /// caches it with a 5-minute TTL, and returns.
     ///
     /// The catalog is tenant-scoped, not user-scoped (ADR-014) — commands are based on
@@ -119,11 +95,11 @@ public sealed class DynamicCommandResolver
     /// <param name="tenantId">Tenant ID for cache key scoping (ADR-014).</param>
     /// <param name="hostContext">
     /// Optional host context with <c>EntityType</c> for filtering playbooks by record type.
-    /// When null, only system commands and scope commands are included.
+    /// When null, only system commands are included.
     /// </param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>
-    /// Ordered list of <see cref="CommandEntry"/> records: system first, then playbook, then scope.
+    /// Ordered list of <see cref="CommandEntry"/> records: system first, then playbook.
     /// </returns>
     public async Task<IReadOnlyList<CommandEntry>> ResolveCommandsAsync(
         string tenantId,
@@ -198,12 +174,10 @@ public sealed class DynamicCommandResolver
     // =========================================================================
 
     /// <summary>
-    /// Assembles the full command catalog from all three sources.
+    /// Assembles the full command catalog from both sources.
     ///
-    /// Deduplication (FR-11): When a scope and a playbook contribute a command with the
-    /// same <see cref="CommandEntry.Id"/>, the scope command wins. This ensures scope
-    /// capabilities remain visible regardless of active playbook.
-    /// Priority order: system > scope > playbook (scope overrides playbook for same ID).
+    /// Deduplication: a playbook command whose <see cref="CommandEntry.Id"/> matches a
+    /// system command is skipped. Priority order: system > playbook.
     /// </summary>
     private async Task<List<CommandEntry>> BuildCatalogAsync(
         string tenantId,
@@ -222,29 +196,10 @@ public sealed class DynamicCommandResolver
             playbookCommands = await GetPlaybookCommandsAsync(entityType, ct);
         }
 
-        // 3. Scope capability commands — from active scopes (independent of playbook per FR-11)
-        var scopeCommands = await GetScopeCapabilityCommandsAsync(ct);
-
-        // Deduplicate: scope commands win over playbook commands for same ID.
-        // System commands are already in the catalog and always win (added first).
+        // Deduplicate: system commands are already in the catalog and always win (added first).
         var seenIds = new HashSet<string>(catalog.Select(c => c.Id), StringComparer.OrdinalIgnoreCase);
 
-        // Add scope commands first (higher priority than playbook)
-        foreach (var cmd in scopeCommands)
-        {
-            if (seenIds.Add(cmd.Id))
-            {
-                catalog.Add(cmd);
-            }
-            else
-            {
-                _logger.LogDebug(
-                    "Scope command '{CommandId}' deduplicated (already present from system commands)",
-                    cmd.Id);
-            }
-        }
-
-        // Add playbook commands (lower priority — skipped if scope already contributed same ID)
+        // Add playbook commands (skipped if a system command already uses the same ID)
         foreach (var cmd in playbookCommands)
         {
             if (seenIds.Add(cmd.Id))
@@ -254,17 +209,16 @@ public sealed class DynamicCommandResolver
             else
             {
                 _logger.LogDebug(
-                    "Playbook command '{CommandId}' deduplicated (scope or system already contributed this ID)",
+                    "Playbook command '{CommandId}' deduplicated (system already contributed this ID)",
                     cmd.Id);
             }
         }
 
         _logger.LogInformation(
-            "Built command catalog: {Total} commands (system={System}, playbook={Playbook}, scope={Scope}) for tenant={TenantId}, entityType={EntityType}",
+            "Built command catalog: {Total} commands (system={System}, playbook={Playbook}) for tenant={TenantId}, entityType={EntityType}",
             catalog.Count,
             SystemCommands.Count,
             playbookCommands.Count,
-            scopeCommands.Count,
             tenantId,
             entityType ?? "(none)");
 
@@ -349,89 +303,6 @@ public sealed class DynamicCommandResolver
         return commands;
     }
 
-    /// <summary>
-    /// Queries active <c>sprk_scope</c> records for <c>sprk_capabilities</c> multi-select
-    /// option set values and maps them to <see cref="CommandEntry"/> records via
-    /// <see cref="CapabilityCommandMap"/>.
-    ///
-    /// Only active scopes (statecode = 0) are included. Duplicate capabilities across
-    /// scopes are deduplicated (first occurrence wins).
-    /// </summary>
-    private async Task<List<CommandEntry>> GetScopeCapabilityCommandsAsync(CancellationToken ct)
-    {
-        var commands = new List<CommandEntry>();
-        var seenCapabilities = new HashSet<int>();
-
-        try
-        {
-            var query = new QueryExpression("sprk_scope")
-            {
-                ColumnSet = new ColumnSet("sprk_capabilities", "sprk_name"),
-                Criteria = new FilterExpression
-                {
-                    Conditions =
-                    {
-                        new ConditionExpression("statecode", ConditionOperator.Equal, 0) // Active only
-                    }
-                }
-            };
-
-            var results = await _entityService.RetrieveMultipleAsync(query, ct);
-
-            foreach (var entity in results.Entities)
-            {
-                var scopeName = entity.GetAttributeValue<string>("sprk_name");
-                var scopeId = entity.Id.ToString();
-
-                // sprk_capabilities is a multi-select choice field.
-                // In the SDK it surfaces as an OptionSetValueCollection.
-                // In some OData responses it can also arrive as a comma-delimited string.
-                var capabilityValues = ExtractCapabilityValues(entity);
-
-                foreach (var capValue in capabilityValues)
-                {
-                    if (seenCapabilities.Contains(capValue))
-                    {
-                        continue; // Deduplicate across scopes
-                    }
-
-                    seenCapabilities.Add(capValue);
-
-                    if (CapabilityCommandMap.TryGetValue(capValue, out var template))
-                    {
-                        // Clone template with scope source attribution and scope-qualified
-                        // category label: "{ScopeName} — {DefaultLabel}" (FR-11, ADR-015:
-                        // uses only capability labels, not full scope configuration).
-                        var categoryLabel = !string.IsNullOrWhiteSpace(scopeName)
-                            ? $"{scopeName} \u2014 {template.Label}"
-                            : "scope";
-
-                        commands.Add(template with
-                        {
-                            Source = scopeId,
-                            Category = categoryLabel
-                        });
-                    }
-                    else
-                    {
-                        _logger.LogDebug(
-                            "Unknown capability value {CapabilityValue} on scope {ScopeName}; skipping",
-                            capValue, scopeName);
-                    }
-                }
-            }
-
-            _logger.LogDebug("Found {Count} scope capability commands", commands.Count);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex,
-                "Failed to query scope capabilities; scope commands will be empty");
-        }
-
-        return commands;
-    }
-
     // =========================================================================
     // Private: Helpers
     // =========================================================================
@@ -482,44 +353,5 @@ public sealed class DynamicCommandResolver
         }
 
         return slug;
-    }
-
-    /// <summary>
-    /// Extracts integer capability values from a <c>sprk_capabilities</c> attribute.
-    ///
-    /// Handles two runtime shapes:
-    ///   - <see cref="OptionSetValueCollection"/> (SDK typed query)
-    ///   - <c>string</c> (comma-delimited integers from OData JSON)
-    /// </summary>
-    private static IReadOnlyList<int> ExtractCapabilityValues(Entity entity)
-    {
-        if (!entity.Contains("sprk_capabilities"))
-        {
-            return [];
-        }
-
-        var raw = entity["sprk_capabilities"];
-
-        // SDK typed: OptionSetValueCollection
-        if (raw is OptionSetValueCollection collection)
-        {
-            return collection.Select(osv => osv.Value).ToList();
-        }
-
-        // OData fallback: comma-delimited string (e.g., "100000000,100000002,100000004")
-        if (raw is string csvString && !string.IsNullOrWhiteSpace(csvString))
-        {
-            var values = new List<int>();
-            foreach (var part in csvString.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-            {
-                if (int.TryParse(part, out var intVal))
-                {
-                    values.Add(intVal);
-                }
-            }
-            return values;
-        }
-
-        return [];
     }
 }

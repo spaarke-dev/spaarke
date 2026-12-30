@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="081" project="field-mapping-server-write-path-r1">
+  <metadata>
+    <title>Native-create New buttons: label "New X" (no text "+"), the + icon, first after Save on forms and first in list views (#3643)</title>
+    <phase>Follow-up (owner 2026-12-04: "yes proceed with the fix"; a text "+" was never intended)</phase>
+    <status>completed</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Ribbon generator script, its config text and its three checks; no BFF or client code. Modifies tests, so code-review + adr-check run (root CLAUDE.md §8).</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Fully specified label/position change in one generator and its checks.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <parallel-reason>Native-create ribbon generator and its checks only.</parallel-reason>
+    <deps>051</deps>
+    <tags>dataverse, ribbon, testing</tags>
+    <estimated-effort>1-2 hours</estimated-effort>
+  </metadata>
+
+  <prompt>The native-create New buttons (task 051) show the + icon AND the text "+New Matter": `Merge-NativeCreateRibbon.ps1` writes the labels "+New {label}". The approved command-bar standard (2026-12-04, #3643): a New button uses the + icon and its label has no "+" ("New Matter"); on a form New is the first button after Save, in a list view it is the first button. Fix the generator, its config text and its checks together, so a later import cannot restore "+New".</prompt>
+  <goal>Every `sprk.NativeCreate.{table}.{Form|Grid}.New` button the generator emits has Alt and LabelText "New {label}", the + icon (ModernImage `CommandBarNewIcon`), and a position that is first after Save on the form and first in the home grid; the checks fail on "+New" or a wrong position.</goal>
+
+  <context>
+    <background>
+      Issue #3643 (found by the theme r3 ribbon review, task 043; its data is `projects/spaarke-mda-darkmode-theme-r3/notes/ribbon-review.md` on that project's branch or master: find it with `git log --all -- '*ribbon-review.md'`). Tables: Matter, Project, Event, To Do, Email (communication), Document, Work Assignment, Report Card.
+      Position: the form button is a CustomAction on `Mscrm.Form.{t}.MainTab.Actions.Controls._children` with Sequence 1, which can put it BEFORE Save. Find Save's sequence on that location (the OOB form ribbon: `Mscrm.Form.{t}.Save`, and SaveAndClose) from an exported ribbon in the repo or the ribbon review, and choose a sequence that lands directly after Save (and after SaveAndClose if that is how the standard reads; record the choice). The grid button stays first.
+    </background>
+    <relevant-files>
+      <file role="modify">infrastructure/dataverse/ribbon/NativeCreateRibbons/Merge-NativeCreateRibbon.ps1</file>
+      <file role="modify">infrastructure/dataverse/ribbon/NativeCreateRibbons/native-create-surfaces.json (any text that says "+New")</file>
+      <file role="test">tests/scripts/Test-NativeCreateSurfaces.Tests.ps1</file>
+      <file role="test">scripts/Test-NativeCreateSurfaces.ps1 (-Verify reads a live/exported ribbon)</file>
+      <file role="test">tests/Spaarke.ArchTests/SecureChildNewCommandAgreementTests.cs</file>
+    </relevant-files>
+  </context>
+
+  <constraints>
+    <constraint source="owner">Label "New {label}" with the + icon; no text "+" in Alt or LabelText. Tooltip title stays "New {label}".</constraint>
+    <constraint source="scope">Only the buttons this generator emits. Do not change the existing wizard grid buttons it does not own (`gridButton: "existing"`, e.g. `sprk.Matter.NewWizard.Grid.Button`) or the subgrid "+ New" (Spaarke.SecureChild); REPORT whether their labels carry a text "+" (a follow-up for the owner, not this change).</constraint>
+    <constraint source="no live change">No Dataverse import, no export from dev, no publish. Applying it on dev needs the owner's go.</constraint>
+    <constraint source="project">Do not edit the do-not-edit files in the project CLAUDE.md / current-task.md. Public repo: state rules, not holes.</constraint>
+  </constraints>
+
+  <acceptance-criteria>
+    <criterion testable="true">Generator output for every table in native-create-surfaces.json: Alt and LabelText are "New {label}", ModernImage is CommandBarNewIcon.</criterion>
+    <criterion testable="true">The form button's sequence places it directly after Save; the grid button is first. Recorded with the Save sequence it was derived from.</criterion>
+    <criterion testable="true">Must fire: the Pester tests, -Verify and the ArchTest fail on a label "+New {label}" or a form New placed before Save (each shown failing on the old generator output). Must not fire: they pass on the new output.</criterion>
+    <criterion testable="true">No "+New" remains in the generator or its config text; other ribbon files are untouched.</criterion>
+  </acceptance-criteria>
+
+  <execution><skill>.claude/skills/task-execute/SKILL.md</skill></execution>
+</task>

@@ -106,6 +106,9 @@ internal sealed class DocumentToolsWorld
 
     public ConcurrentQueue<string> SpeCalls { get; } = new();
 
+    /// <summary>The row limit of every matter-document read, in order.</summary>
+    public ConcurrentQueue<int> MatterReadLimits { get; } = new();
+
     public DocumentToolsWorld()
     {
         Probe = new RightsProbe(this);
@@ -128,11 +131,17 @@ internal sealed class DocumentToolsWorld
             .ReturnsAsync((string id, CancellationToken _) =>
                 DocumentReadFault is { } fault ? throw fault : Rows.GetValueOrDefault(id));
         Documents
-            .Setup(d => d.GetDocumentsByMatterAsync(It.IsAny<Guid>(), It.IsAny<Guid?>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync((Guid matter, Guid? _, CancellationToken _) =>
-                DocumentReadFault is { } fault
+            .Setup(d => d.GetDocumentsByMatterAsync(It.IsAny<Guid>(), It.IsAny<Guid?>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((Guid matter, Guid? _, int limit, CancellationToken _) =>
+            {
+                MatterReadLimits.Enqueue(limit);
+                // As the service answers (#3206): newest first, then the id, at most the limit asked for.
+                return DocumentReadFault is { } fault
                     ? throw fault
-                    : (IEnumerable<DocumentEntity>)(ByMatter.TryGetValue(matter, out var rows) ? rows.ToList() : []));
+                    : (IEnumerable<DocumentEntity>)(ByMatter.TryGetValue(matter, out var rows)
+                        ? rows.OrderByDescending(d => d.ModifiedOn).ThenBy(d => d.Id, StringComparer.Ordinal).Take(limit).ToList()
+                        : []);
+            });
     }
 
     public static DocumentEntity Document(string id, string name, long? size, DateTime modified) =>

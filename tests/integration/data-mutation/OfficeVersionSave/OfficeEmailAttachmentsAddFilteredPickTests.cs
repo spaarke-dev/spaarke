@@ -7,6 +7,7 @@ using FluentAssertions;
 using Sprk.Bff.Api.Models.Office;
 using Sprk.Bff.Api.Services.Office;
 using Sprk.Bff.Api.Tests.Api.Office;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave;
@@ -20,7 +21,15 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave;
 /// <remarks>The real route and <c>OfficeService</c> over <see cref="OfficeVersionSaveWorld"/> (module-boundary doubles only, ADR-038 §4).</remarks>
 [Trait("status", "task-145-word-add-in-r1")]
 public class OfficeEmailAttachmentsAddFilteredPickTests
+    : SharedHostTest<OfficeVersionSaveSharedHost>, IClassFixture<OfficeVersionSaveSharedHost>
 {
+    // bff-test-host-sharing-r1 task 011: one host for the class; each test takes a fresh world (Fixture.UseNewWorld()), and the
+    // fixture empties the distributed cache between tests, so the IdempotencyFilter replays nothing an earlier test cached.
+    public OfficeEmailAttachmentsAddFilteredPickTests(OfficeVersionSaveSharedHost fixture)
+        : base(fixture)
+    {
+    }
+
     private const string RfcId = "<CAF0-145-filtered@mail.example.com>";
     private const string SameName = "report.pdf";
     private const string Memo = "Memo.pdf";
@@ -40,9 +49,8 @@ public class OfficeEmailAttachmentsAddFilteredPickTests
     [Fact]
     public async Task Add_OfAHashOnlyAFilteredSameNamePartHas_IsReportedNotStored_AndQueuesOnlyTheOtherPick()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseNewWorld();
+        var client = Fixture.CreateClient();
         var attachments = new[]
         {
             Part("a1", SameName, First, "application/pdf"),

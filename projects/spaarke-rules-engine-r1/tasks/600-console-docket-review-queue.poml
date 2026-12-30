@@ -1,0 +1,168 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="600" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>Console docket review queue and three-part review card</title>
+    <phase>1 Official-rule spine</phase>
+    <gate>/conflict-check (SpaarkeAi hot path)</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>New user-facing component on a Console hot path (src/solutions/SpaarkeAi and the shared widget registry); production code, so FULL.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Copies the ReconciliationWorkspaceWidget list-and-card pattern against the 501 endpoints; well specified.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W13a</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>501</deps>
+    <tags>frontend, react, fluent-ui</tags>
+  </metadata>
+
+  <prompt>Add a Console workspace widget, DocketReviewQueueWidget, that shows the yellow and red candidate queue with its filters and a three-part review card (source with the evidence highlighted; extracted facts with their grounding; the rules and Tasks the engine would create). Its actions are confirm (one click), correct, reassign and dismiss.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in React, Fluent UI v9 and the Spaarke Console workspace widget framework.</role>
+  <goal>DocketReviewQueueWidget and DocketReviewCard exist under Spaarke.AI.Widgets, are registered with one entry in register-workspace-widgets.ts, and component tests show the three parts rendered from fixture data, a single-call confirm that shows created Tasks, a correction edit form, red items showing their owner, and keyboard reachability of every action.</goal>
+
+  <context>
+    <background>FR-36 and NFR-13. Without it there is no review surface for candidates (FR-36). Data comes from the 501 review-queue endpoints. The Console (src/solutions/SpaarkeAi/**) is a hot path: run /conflict-check before the PR. Visual direction: mirror ReconciliationWorkspaceWidget.tsx (list with filter bar, selectable rows, detail card), Fluent v9 tokens only; evidence spans are highlighted with tokens (for example colorPaletteYellowBackground2 or a brand background token) and never raw colours; confidence bands use semantic Badge colours.</background>
+    <relevant-files>
+      <file role="new">src/client/shared/Spaarke.AI.Widgets/src/widgets/workspace/DocketReviewQueueWidget.tsx (plus related DocketReviewQueueWidget*.tsx files)</file>
+      <file role="new">src/client/shared/Spaarke.AI.Widgets/src/widgets/workspace/DocketReviewCard.tsx (plus related DocketReviewCard*.tsx files)</file>
+      <file role="new">Component tests beside the widget (for example DocketReviewQueueWidget.test.tsx, DocketReviewCard.test.tsx)</file>
+      <file role="modify">src/client/shared/Spaarke.AI.Widgets/src/widgets/workspace/register-workspace-widgets.ts (one entry only)</file>
+      <file role="canonical-reference">src/client/shared/Spaarke.AI.Widgets/src/widgets/workspace/ReconciliationWorkspaceWidget.tsx (review-list widget to copy)</file>
+      <file role="canonical-reference">docs/guides/BUILD-A-NEW-WORKSPACE-WIDGET.md</file>
+      <file role="canonical-reference">The task 501 review-queue endpoints (Api/Rules/RulesIntakeEndpoints.cs or the path in the 501 outputs)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="501" status="pending">Task 501: Review-queue backend and labelled examples.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Evidence spans are highlighted with Fluent tokens, not raw colours. A disposition (confirm, correct, reassign, dismiss) updates the queue optimistically and reverts on error with a visible message. Scope: DocketReviewQueueWidget and DocketReviewCard.</constraint>
+    <constraint source="project">Scope: register-workspace-widgets.ts gets exactly one new entry; no other Console file is edited. Run /conflict-check before the PR. Scope: edits outside the new widget files.</constraint>
+    <constraint source="ADR-021">Fluent UI v9 with design tokens only: no hard-coded colours, dark mode supported. Shared pieces go in @spaarke/ui-components or Spaarke.AI.Widgets and are not duplicated (ADR-012). Scope: every component this task adds.</constraint>
+    <constraint source="ADR-050">Modals use the ADR-050 modal shell (.claude/patterns/ui/modal-shell.md, record-modal-selection.md, docs/standards/MODAL-DECISION-CRITERIA.md). Scope: any dialog or modal this task adds.</constraint>
+    <constraint source="project">Resolution: baseline 1440x900, floor 1280x720, upper 2560x1440. Accessibility (NFR-13): every control keyboard reachable, visible focus, labelled controls. Scope: every screen this task adds.</constraint>
+    <constraint source="project">Data comes only from BFF endpoints; no direct Xrm.WebApi writes (docs/standards/DATA-ACCESS-DECISION-CRITERIA.md). Node installs use npm install --legacy-peer-deps --no-audit --no-fund. Scope: all client code this task adds.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/patterns/ui/embedded-widget-sizing.md</file>
+      <file>.claude/adr/ADR-021-fluent-design-system.md</file>
+      <file>.claude/adr/ADR-012-shared-components.md</file>
+      <file>.claude/adr/ADR-050-canonical-modal-shell.md</file>
+      <file>.claude/patterns/ui/modal-shell.md</file>
+      <file>.claude/patterns/ui/fluent-v9-component-authoring.md</file>
+      <file>.claude/patterns/ui/fluent-v9-theming.md</file>
+      <file>.claude/constraints/react-versioning.md</file>
+      <file>.claude/constraints/theme-consistency.md</file>
+      <file>.claude/skills/fluent-v9-component/SKILL.md</file>
+      <file>.claude/skills/widget-design/SKILL.md</file>
+      <file>docs/architecture/SPAARKEAI-DASHBOARD-AND-WIDGET-MODEL.md</file>
+      <file>docs/guides/BUILD-A-NEW-WORKSPACE-WIDGET.md</file>
+      <file>docs/standards/ASSISTANT-UI-ELEMENT-CRITERIA.md</file>
+      <file>docs/standards/MODAL-DECISION-CRITERIA.md</file>
+      <file>docs/standards/MODAL-DESIGN-SYSTEM.md</file>
+      <file>docs/standards/DATA-ACCESS-DECISION-CRITERIA.md</file>
+      <file>docs/standards/TEST-ARCHITECTURE.md</file>
+      <file>projects/spaarke-rules-engine-r1/CLAUDE.md</file>
+      <file>projects/spaarke-rules-engine-r1/spec.md</file>
+    </files>
+    <patterns>
+      <pattern name="Review-list widget" location="src/client/shared/Spaarke.AI.Widgets/src/widgets/workspace/ReconciliationWorkspaceWidget.tsx">Filterable list with detail card and disposition actions; reuse the list and card patterns, not its finance data model.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Run /conflict-check on the SpaarkeAi and register-workspace-widgets.ts paths. Read BUILD-A-NEW-WORKSPACE-WIDGET.md and ReconciliationWorkspaceWidget.tsx.</step>
+    <step order="2">Write data hooks for the 501 queue list, candidate detail and disposition endpoints (BFF calls only).</step>
+    <step order="3">Build the list with band and type filters, and red items showing their owner.</step>
+    <step order="4">Build DocketReviewCard with its three parts: source with highlighted evidence; extracted facts with grounding; the rules and Tasks the engine would create.</step>
+    <step order="5">Implement actions confirm (one click, shows created Tasks), correct (edit form that posts the correction), reassign and dismiss, each with optimistic update and revert on error.</step>
+    <step order="6">Register the widget with one entry in register-workspace-widgets.ts.</step>
+    <step order="7">Write component tests for each acceptance case, including keyboard navigation to every action.</step>
+    <step order="8">Run npm install --legacy-peer-deps --no-audit --no-fund, then the package build and tests; fix until green.</step>
+    <step order="9">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` - the bracketed ASCII token is mandatory, the emoji alone is not greppable; then run pwsh scripts/check-task-status-drift.ps1.</step>
+    <step order="10">If anything deviated from the plan, document it in projects/spaarke-rules-engine-r1/notes/ (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If /conflict-check shows another project editing register-workspace-widgets.ts or the Console, STOP and escalate per CLAUDE.md section 6.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>ReconciliationWorkspaceWidget, a review-list widget for finance reconciliation.</existing>
+    <extension>Its list and card patterns are copied; its finance data model is not reusable for docket candidates.</extension>
+    <cost-of-doing-nothing>There is no surface for reviewing auto-docketed candidates (FR-36).</cost-of-doing-nothing>
+  </justification>
+
+  <ui-tests>
+    <test name="Review a yellow item">
+      <url>https://{org}.crm.dynamics.com/main.aspx?appid={spaarke-console-app-id}</url>
+      <steps>
+        <step>Open the Console and the docket review queue</step>
+        <step>Filter to yellow</step>
+        <step>Select an item and check the source, facts and Tasks parts</step>
+        <step>Confirm it</step>
+        <step>Check the created Tasks are shown</step>
+      </steps>
+      <expected>The item leaves the queue and its created Tasks are displayed</expected>
+    </test>
+    <test name="Correct an item">
+      <url>https://{org}.crm.dynamics.com/main.aspx?appid={spaarke-console-app-id}</url>
+      <steps>
+        <step>Select a candidate</step>
+        <step>Choose correct</step>
+        <step>Edit a field and submit</step>
+      </steps>
+      <expected>The correction posts and the card refreshes with the corrected value</expected>
+    </test>
+    <test name="Red item owner and keyboard">
+      <url>https://{org}.crm.dynamics.com/main.aspx?appid={spaarke-console-app-id}</url>
+      <steps>
+        <step>Filter to red</step>
+        <step>Check the owner is displayed</step>
+        <step>Tab through every action on the card</step>
+      </steps>
+      <expected>Every action is reachable with the keyboard and focus is visible</expected>
+    </test>
+    <test name="Console and dark-mode compliance (ADR-021)">
+      <steps>
+        <step>Open the surface and check the browser console for errors</step>
+        <step>Switch the host theme to dark mode</step>
+        <step>Verify background and text colours adapt (no white panels, no black text on dark) and icons use currentColor</step>
+        <step>Resize to 1280x720 and 1440x900 and confirm no clipped controls or horizontal scroll</step>
+      </steps>
+      <expected>No console errors; every colour comes from Fluent UI v9 semantic tokens (ADR-021); layout holds at the floor and baseline resolutions</expected>
+    </test>
+  </ui-tests>
+
+  <tools>
+    <tool name="npm">Build and test the package (npm install --legacy-peer-deps --no-audit --no-fund; npm run build; npm test)</tool>
+    <tool name="terminal">Run shell commands (/conflict-check)</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/client/shared/Spaarke.AI.Widgets/src/widgets/workspace/DocketReviewQueueWidget*.tsx and DocketReviewCard*.tsx</output>
+    <output type="code">src/client/shared/Spaarke.AI.Widgets/src/widgets/workspace/register-workspace-widgets.ts (one entry)</output>
+    <output type="test">Component tests for the widget and the card</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Component tests show the three parts (source with evidence, extracted facts with grounding, rules and Tasks) rendered from fixture data.</criterion>
+    <criterion testable="true">Confirm calls the endpoint exactly once and shows the created Tasks.</criterion>
+    <criterion testable="true">A correction opens an edit form and posts the correction.</criterion>
+    <criterion testable="true">Red items show their owner.</criterion>
+    <criterion testable="true">Keyboard navigation reaches every action.</criterion>
+    <criterion testable="true">Negative: a failed disposition call reverts the optimistic queue update and shows an error.</criterion>
+    <criterion testable="true">The build and tests pass.</criterion>
+    <criterion testable="true">Verify: the package build (npm run build) exits 0 and its unit and component tests exit 0. Live UI tests are run by task 703 after deployment, not here.</criterion>
+  </acceptance-criteria>
+
+  <notes>Brief section 600. UI tests listed in this POML run after task 703 deploys the Console.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

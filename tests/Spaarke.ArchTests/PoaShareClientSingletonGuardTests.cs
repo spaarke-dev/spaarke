@@ -57,7 +57,7 @@ public class PoaShareClientSingletonGuardTests
         SourceScan.ServerSourceFiles()
             .Where(file =>
             {
-                var text = File.ReadAllText(file);
+                var text = SourceScan.ReadText(file);
                 return PoaActions.Any(action => text.Contains(action, StringComparison.Ordinal));
             })
             .Select(RelativePath)
@@ -89,7 +89,7 @@ public class PoaShareClientSingletonGuardTests
             "the consolidated POA seam is the write path FR-28 (share-only secure projects) and FR-29 "
             + "(the '+ User' picker) depend on; expected it at " + seam);
 
-        var text = File.ReadAllText(seam);
+        var text = SourceScan.ReadText(seam);
 
         Assert.True(
             text.Contains("Task RevokeAccessAsync(", StringComparison.Ordinal),
@@ -1256,7 +1256,7 @@ public class PoaShareClientSingletonGuardTests
             + "repository's Directory.Build.props");
 
         var offenders = files
-            .Where(f => NamesUnsafeAccessor(File.ReadAllText(Path.Combine(SourceScan.RepoRoot, f))))
+            .Where(f => NamesUnsafeAccessor(SourceScan.ReadText(Path.Combine(SourceScan.RepoRoot, f))))
             .ToList();
 
         Assert.True(
@@ -1311,7 +1311,7 @@ public class PoaShareClientSingletonGuardTests
             "precondition: the configuration walk reaches the BFF's appsettings template and the customer Bicep stack");
 
         var offenders = files
-            .Where(f => ConfigurationNamesAPoaAction(File.ReadAllText(Path.Combine(SourceScan.RepoRoot, f))))
+            .Where(f => ConfigurationNamesAPoaAction(SourceScan.ReadText(Path.Combine(SourceScan.RepoRoot, f))))
             .ToList();
 
         Assert.True(
@@ -1663,7 +1663,7 @@ public class PoaShareClientSingletonGuardTests
     public void EveryPoaShareWriteGoesThroughTheSingleSeam()
     {
         var offenders = SourceScan.ServerSourceFiles()
-            .Select(file => (Path: RelativePath(file), Text: File.ReadAllText(file)))
+            .Select(file => (Path: RelativePath(file), Text: SourceScan.ReadText(file)))
             .Where(f => f.Path != SingleSeam && f.Path != CanonicalClient)
             .SelectMany(f => PoaWriteCalls(f.Text)
                 .Where(c => !c.ThroughSeam)
@@ -1695,7 +1695,7 @@ public class PoaShareClientSingletonGuardTests
     [InlineData("src/server/api/Sprk.Bff.Api/Services/Ai/PlaybookSharingService.cs")]
     public void EachNamedShareWriterWritesOnlyThroughTheSeam(string path)
     {
-        var calls = PoaWriteCalls(File.ReadAllText(Path.Combine(SourceScan.RepoRoot, path)));
+        var calls = PoaWriteCalls(SourceScan.ReadText(Path.Combine(SourceScan.RepoRoot, path)));
 
         Assert.True(calls.Count > 0, $"{path}: no POA share write is visible to the detector any more — re-check it.");
         Assert.True(
@@ -1708,7 +1708,7 @@ public class PoaShareClientSingletonGuardTests
     public void NoServerFileSendsSdkPoaMessages()
     {
         var offenders = SourceScan.ServerSourceFiles()
-            .Where(file => UsesSdkPoaMessages(File.ReadAllText(file)))
+            .Where(file => UsesSdkPoaMessages(SourceScan.ReadText(file)))
             .Select(RelativePath)
             .ToList();
 
@@ -1724,7 +1724,7 @@ public class PoaShareClientSingletonGuardTests
     public void NoServerFileNamesTheClientsPoaWritesAsAString()
     {
         var offenders = SourceScan.ServerSourceFiles()
-            .Select(file => (Path: RelativePath(file), Text: File.ReadAllText(file)))
+            .Select(file => (Path: RelativePath(file), Text: SourceScan.ReadText(file)))
             .Where(f => f.Path != SingleSeam && f.Path != CanonicalClient && NamesAPoaWriteAsAString(f.Text))
             .Select(f => f.Path)
             .OrderBy(p => p, StringComparer.Ordinal)
@@ -1835,7 +1835,7 @@ public class PoaShareClientSingletonGuardTests
     [Fact(DisplayName = "Task 060: PlaybookSharingService holds no private POA client")]
     public void PlaybookSharingServiceDelegatesRatherThanDuplicating()
     {
-        var text = File.ReadAllText(Path.Combine(
+        var text = SourceScan.ReadText(Path.Combine(
             SourceScan.RepoRoot,
             "src/server/api/Sprk.Bff.Api/Services/Ai/PlaybookSharingService.cs"));
 

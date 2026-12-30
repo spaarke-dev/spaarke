@@ -1,0 +1,446 @@
+{
+  "schemaVersion": "1.0",
+  "synthetic": true,
+  "purpose": "Task 203 draft Actions of the ten task 512 offices that no signal-map entry reaches, with the reason (task 512). The fixture test computes the set from the 203 draft catalog and the maps and compares it with this list both ways. Draft - not counsel-verified.",
+  "unreachable": {
+    "EP": [
+      {
+        "actionTypeCode": "ACTION.ACKNOWLEDGMENT_OF_RECEIPT_OF_OBSERVATIONS_BY_THIRD_PARTIES_ART_115",
+        "reason": "no signal in the task 203 draft map and no published form number or title found for it (G512-04)"
+      },
+      {
+        "actionTypeCode": "ACTION.APPLICATION_BY_REFERENCE_FILING_DATE",
+        "reason": "no signal in the task 203 draft map and no published form number or title found for it (G512-04)"
+      },
+      {
+        "actionTypeCode": "ACTION.COMMUNICATION_FROM_THE_EXAMINING_DIVISION_RECEIVED",
+        "reason": "legacy form 2911 not carried: EPO title is 'Brief communication to applicant/representative', a generic letter; the legacy Action (examining division communication) does not fit (G512-10)"
+      },
+      {
+        "actionTypeCode": "ACTION.COMMUNICATION_OF_THE_REGISTRATION_OF_A_CHANGE_RECEIVED",
+        "reason": "no signal in the task 203 draft map and no published form number or title found for it (G512-04)"
+      },
+      {
+        "actionTypeCode": "ACTION.COMMUNICATION_PURSUANT_TO_ART_94_3_RECEIVED_3_MO_RESPONSE_PERIOD",
+        "reason": "no signal in the task 203 draft map and no published form number or title found for it (G512-04)"
+      },
+      {
+        "actionTypeCode": "ACTION.COMMUNICATION_PURSUANT_TO_ART_94_3_RECEIVED_4_MO_RESPONSE_PERIOD",
+        "reason": "no signal in the task 203 draft map and no published form number or title found for it (G512-04)"
+      },
+      {
+        "actionTypeCode": "ACTION.COMMUNICATION_PURSUANT_TO_ART_94_3_RECEIVED_5_MO_RESPONSE_PERIOD",
+        "reason": "no signal in the task 203 draft map and no published form number or title found for it (G512-04)"
+      },
+      {
+        "actionTypeCode": "ACTION.COMMUNICATION_PURSUANT_TO_ART_94_3_RECEIVED_6_MO_RESPONSE_PERIOD",
+        "reason": "no signal in the task 203 draft map and no published form number or title found for it (G512-04)"
+      },
+      {
+        "actionTypeCode": "ACTION.COMMUNICATION_PURSUANT_TO_RULE_59_AND_RULE_163_2",
+        "reason": "no signal in the task 203 draft map and no published form number or title found for it (G512-04)"
+      },
+      {
+        "actionTypeCode": "ACTION.COMMUNICATION_PURSUANT_TO_RULE_70_2_EPC_AND_REFERENCE_TO_RULE_39_1_RECEIVED",
+        "reason": "no signal in the task 203 draft map and no published form number or title found for it (G512-04)"
+      },
+      {
+        "actionTypeCode": "ACTION.COMMUNICATION_PURSUANT_TO_RULE_82_2_RECEIVED",
+        "reason": "no signal in the task 203 draft map and no published form number or title found for it (G512-04)"
+      },
+      {
+        "actionTypeCode": "ACTION.COMMUNICATION_REFERRING_TO_THE_DESIGNATION_EXTENSION_OF_STATES",
+        "reason": "legacy form 1207 not carried: number not on the EPO list (G512-10)"
+      },
+      {
+        "actionTypeCode": "ACTION.COMMUNICATION_REGARDING_DRAWINGS_PURSUANT_TO_RULE_56_1",
+        "reason": "no signal in the task 203 draft map and no published form number or title found for it (G512-04)"
+      },
+      {
+        "actionTypeCode": "ACTION.COMMUNICATION_REGARDING_EXPIRY_OF_OPPOSITION_PERIOD_RECEIVED",
+        "reason": "no signal in the task 203 draft map and no published form number or title found for it (G512-04)"
+      },
+      {
+        "actionTypeCode": "ACTION.COMMUNICATION_REGARDING_EXTENDED_SEARCH_REPORT_RULE_62",
+        "reason": "legacy form 1507U not carried: not on the EPO list and not named in the Action label (G512-10)"
+      },
+      {
+        "actionTypeCode": "ACTION.COMMUNICATION_REGARDING_TRANSMISSION_OF_THE_PARTIAL_EUROPEAN_SEARCH_REPORT_RULE_164_1",
+        "reason": "legacy form 1507.2S not carried: not on the EPO list and not named in the Action label (G512-10); legacy form 1507.3S not carried: not on the EPO list and not named in the Action label (G512-10); legacy form 1507US not carried: not on the EPO list and not named in the Action label (G512-10)"
+      },
+      {
+        "actionTypeCode": "ACTION.COMMUNICATION_REGARDING_TRANSMISSION_OF_THE_PARTIAL_EUROPEAN_SEARCH_REPORT_RULE_64",
+        "reason": "no signal in the task 203 draft map and no published form number or title found for it (G512-04)"
+      },
+      {
+        "actionTypeCode": "ACTION.COMMUNICATION_REGARDING_TRANSMISSION_OF_THE_PARTIAL_EUROPEAN_SEARCH_REPORT_RULE_64_1",
+        "reason": "legacy form 1507.2 not carried: not on the EPO list and not named in the Action label (G512-10)"
+      },
+      {
+        "actionTypeCode": "ACTION.COMMUNICATION_RELATING_TO_THE_PPH_PROGRAM",
+        "reason": "legacy form 1197 not carried: number not on the EPO list (G512-10)"
+      },
+      {
+        "actionTypeCode": "ACTION.COMMUNICATION_SEARCH_REPORT_OR_SUPPLEMENTARY_SEARCH_REPORT",
+        "reason": "legacy form 1507.4 not carried: not on the EPO list and not named in the Action label (G512-10); legacy form 1507W not carried: not on the EPO list and not named in the Action label (G512-10)"
+      },
+      {
+        "actionTypeCode": "ACTION.COMMUNICATION_SUPPLEMENTARY_SEARCH_REPORT",
+        "reason": "no signal in the task 203 draft map and no published form number or title found for it (G512-04)"
+      },
+      {
+        "actionTypeCode": "ACTION.COMMUNICATION_TO_PROCEED_WITH_EXAMINATION_UNDER_RULE_70_2_AND_70A_2",
+        "reason": "no signal in the task 203 draft map and no published form number or title found for it (G512-04)"
+      },
+      {
+        "actionTypeCode": "ACTION.COMMUNICATION_TRANSMITTING_DECLARATION_UNDER_63_EPC",
+        "reason": "legacy form 1507.1 not carried: not on the EPO list and not named in the Action label (G512-10)"
+      },
+      {
+        "actionTypeCode": "ACTION.COMM_IN_ACCORDANCE_WITH_THE_GUIDELINES_FOR_EXAMINATION_IN_THE_EUROPEAN_PATENT_OFFICE_EPO_1067",
+        "reason": "legacy form 1067 not carried: legacy label (Guidelines for Examination) does not fit the EPO title (incorrect priority document) (G512-10); form 1067 named in the Action label not carried: legacy label (Guidelines for Examination) does not fit the EPO title (incorrect priority document) (G512-10)"
+      },
+      {
+        "actionTypeCode": "ACTION.COMM_PURSUANT_TO_R58_INVIT_TO_REMEDY_DEFICIENCIES_IN_THE_APP_DOCS",
+        "reason": "no signal in the task 203 draft map and no published form number or title found for it (G512-04)"
+      },
+      {
+        "actionTypeCode": "ACTION.CONFIRMATION_REQUEST_ORAL_HEARING_PURSUANT_TO_ARTICLE_116_EPC_RECEIVED",
+        "reason": "legacy form 2045 not carried: not on the EPO list and not named in the Action label (G512-10)"
+      },
+      {
+        "actionTypeCode": "ACTION.CORRECTION_OF_THE_BIBLIOGRAPHIC_DATA",
+        "reason": "legacy form 2062 not carried: not on the EPO list and not named in the Action label (G512-10)"
+      },
+      {
+        "actionTypeCode": "ACTION.DECISION_REFUSING_A_REQUEST_FOR_CORRECTIONS_OF_ERRORS_R_140",
+        "reason": "legacy form 2053B not carried: not on the EPO list and not named in the Action label (G512-10)"
+      },
+      {
+        "actionTypeCode": "ACTION.FEEDBACK_SEARCH_EXAMINER",
+        "reason": "legacy form 2063 not carried: not on the EPO list and not named in the Action label (G512-10)"
+      },
+      {
+        "actionTypeCode": "ACTION.INVITATION_PURSUANT_TO_RULE_137_4",
+        "reason": "no signal in the task 203 draft map and no published form number or title found for it (G512-04)"
+      },
+      {
+        "actionTypeCode": "ACTION.INVITATION_PURSUANT_TO_RULE_62_1_RECEIVED",
+        "reason": "legacy form 1506B not carried: not on the EPO list and not named in the Action label (G512-10)"
+      },
+      {
+        "actionTypeCode": "ACTION.INVITATION_TO_CORRECT_DEFICIENCIES_IN_A_REQUEST_PURSUANT_TO_RULE_22_EPC_RECEIVED",
+        "reason": "no signal in the task 203 draft map and no published form number or title found for it (G512-04)"
+      },
+      {
+        "actionTypeCode": "ACTION.INVITATION_TO_CORRECT_DEFICIENCIES_IN_THE_WRITTEN_OPINION_AND_AMEND_RECEIVED",
+        "reason": "no signal in the task 203 draft map and no published form number or title found for it (G512-04)"
+      },
+      {
+        "actionTypeCode": "ACTION.INVITATION_TO_ELECT_INDEPENDENT_CLAIM_UNDER_RULE_62A_1",
+        "reason": "legacy form 1506A not carried: not on the EPO list and not named in the Action label (G512-10)"
+      },
+      {
+        "actionTypeCode": "ACTION.INVITATION_TO_FILE_COPY_OF_SEARCH_RESULTS_STATEMENT_OF_NON_AVAILABILITY_PURSUANT_TO_133DF36B",
+        "reason": "no signal in the task 203 draft map and no published form number or title found for it (G512-04)"
+      },
+      {
+        "actionTypeCode": "ACTION.INVITATION_TO_PAY_MISSING_AMOUNT_OF_FEES_ASAP",
+        "reason": "no signal in the task 203 draft map and no published form number or title found for it (G512-04)"
+      },
+      {
+        "actionTypeCode": "ACTION.INVITATION_TO_PURSUANT_TO_RULE_62A_1_AND_RULE_63_1",
+        "reason": "no signal in the task 203 draft map and no published form number or title found for it (G512-04)"
+      },
+      {
+        "actionTypeCode": "ACTION.INVITATION_TO_REMEDY_DEFICIENCIES_R_58_EPC_EPO_FORM_1061",
+        "reason": "form 1061 named in the Action label not carried: the EPO list gives it another title (invitation to file claims) (G512-10)"
+      },
+      {
+        "actionTypeCode": "ACTION.INVITATION_TO_SUBJECT_MATTER_RULE_63_1",
+        "reason": "no signal in the task 203 draft map and no published form number or title found for it (G512-04)"
+      },
+      {
+        "actionTypeCode": "ACTION.NOTICE_OF_DEFICIENCIES_CONCERNING_THE_DEPOSIT_OF_BIOLOGICAL_MATERIALS",
+        "reason": "no signal in the task 203 draft map and no published form number or title found for it (G512-04)"
+      },
+      {
+        "actionTypeCode": "ACTION.NOTIFICATION_OF_APPEAL_DECISION_RECEIVED",
+        "reason": "legacy form 3030 not carried: not on the EPO list and not named in the Action label (G512-10)"
+      },
+      {
+        "actionTypeCode": "ACTION.NOTIFICATION_OF_TERMINATION_OF_REPRESENTATIVE_S_AUTHORIZATION",
+        "reason": "legacy form 1075 not carried: legacy label (termination of representative) does not fit the EPO title (invitation to appoint a representative) (G512-10); legacy form 1098 not carried: number not on the EPO list; same label problem as 1075 (G512-10)"
+      },
+      {
+        "actionTypeCode": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULES_112_1_AND_160_1_EPC_EPO_FORM_1208",
+        "reason": "legacy form 1208 not carried: number not on the EPO list (G512-10); form 1208 named in the Action label not carried: number not on the EPO list (G512-10)"
+      },
+      {
+        "actionTypeCode": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_1112",
+        "reason": "legacy form 1112 not carried: EPO title is 'No right to non-prejudicial disclosure at exhibition', not a Rule 112(1) noting (G512-10); form 1112 named in the Action label not carried: EPO title is 'No right to non-prejudicial disclosure at exhibition', not a Rule 112(1) noting (G512-10)"
+      },
+      {
+        "actionTypeCode": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_1228",
+        "reason": "legacy form 1228 not carried: number not on the EPO list (G512-10); form 1228 named in the Action label not carried: number not on the EPO list (G512-10)"
+      },
+      {
+        "actionTypeCode": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_2021A_B_G_K",
+        "reason": "legacy form 2021 not carried: not on the EPO list and not named in the Action label (G512-10)"
+      },
+      {
+        "actionTypeCode": "ACTION.SIGNING_OF_DOCUMENTS_IN_ACCORDANCE_WITH_RULE_50_3",
+        "reason": "no signal in the task 203 draft map and no published form number or title found for it (G512-04)"
+      },
+      {
+        "actionTypeCode": "ACTION.SUMMONS_FOR_ORAL_HEARING_RECEIVED",
+        "reason": "no signal in the task 203 draft map and no published form number or title found for it (G512-04)"
+      },
+      {
+        "actionTypeCode": "ACTION.WITHDRAWAL_OF_APPEAL_RECEIVED",
+        "reason": "no signal in the task 203 draft map and no published form number or title found for it (G512-04)"
+      }
+    ],
+    "WO": [
+      {
+        "actionTypeCode": "ACTION.AUTHORIZATION_TO_ACT_ON_BEHALF_OF_CORPORATION_FILED",
+        "reason": "legacy code P.CORP.RES not carried: a USPTO IFW code of a PCT paper, a withdrawal or request filed by the applicant, or a form number the WIPO index does not show (G512-09)"
+      },
+      {
+        "actionTypeCode": "ACTION.CHAPTER_I_FILE_SELECTION_OF_COMPETENT_ISA_WITH_RO",
+        "reason": "legacy code P.SELECT.ISA not carried: a USPTO IFW code of a PCT paper, a withdrawal or request filed by the applicant, or a form number the WIPO index does not show (G512-09)"
+      },
+      {
+        "actionTypeCode": "ACTION.COMMUNICATION_IN_CASES_FOR_WHICH_NO_OTHER_FORM_IS_APPLICABLE_RECEIVED",
+        "reason": "legacy code P.132 not carried: a USPTO IFW code of a PCT paper, a withdrawal or request filed by the applicant, or a form number the WIPO index does not show (G512-09)"
+      },
+      {
+        "actionTypeCode": "ACTION.DOCUMENT_P2_401",
+        "reason": "legacy code P2.401 not carried: a USPTO IFW code of a PCT paper, a withdrawal or request filed by the applicant, or a form number the WIPO index does not show (G512-09)"
+      },
+      {
+        "actionTypeCode": "ACTION.DOCUMENT_P2_401_ANX",
+        "reason": "legacy code P2.401.ANX not carried: a USPTO IFW code of a PCT paper, a withdrawal or request filed by the applicant, or a form number the WIPO index does not show (G512-09)"
+      },
+      {
+        "actionTypeCode": "ACTION.DOCUMENT_P2_RESP_404",
+        "reason": "legacy code P2.RESP.404 not carried: a USPTO IFW code of a PCT paper, a withdrawal or request filed by the applicant, or a form number the WIPO index does not show (G512-09)"
+      },
+      {
+        "actionTypeCode": "ACTION.DOCUMENT_P2_RESP_405",
+        "reason": "legacy code P2.RESP.405 not carried: a USPTO IFW code of a PCT paper, a withdrawal or request filed by the applicant, or a form number the WIPO index does not show (G512-09)"
+      },
+      {
+        "actionTypeCode": "ACTION.DOCUMENT_P2_RESP_408",
+        "reason": "legacy code P2.RESP.408 not carried: a USPTO IFW code of a PCT paper, a withdrawal or request filed by the applicant, or a form number the WIPO index does not show (G512-09)"
+      },
+      {
+        "actionTypeCode": "ACTION.DOCUMENT_P_N_101_ANX",
+        "reason": "legacy code P.N.101.ANX not carried: a USPTO IFW code of a PCT paper, a withdrawal or request filed by the applicant, or a form number the WIPO index does not show (G512-09)"
+      },
+      {
+        "actionTypeCode": "ACTION.DOCUMENT_P_REQ_RECT",
+        "reason": "legacy code P.REQ.RECT not carried: a USPTO IFW code of a PCT paper, a withdrawal or request filed by the applicant, or a form number the WIPO index does not show (G512-09)"
+      },
+      {
+        "actionTypeCode": "ACTION.DOCUMENT_WFEE",
+        "reason": "legacy code WFEE not carried: a USPTO IFW code of a PCT paper, a withdrawal or request filed by the applicant, or a form number the WIPO index does not show (G512-09)"
+      },
+      {
+        "actionTypeCode": "ACTION.EVIDENCE_TO_RESTORE_PRIORITY_CLAIM",
+        "reason": "legacy code P.RESTORE.PC not carried: a USPTO IFW code of a PCT paper, a withdrawal or request filed by the applicant, or a form number the WIPO index does not show (G512-09)"
+      },
+      {
+        "actionTypeCode": "ACTION.FURNISH_COPY_OF_SEQUENCE_LISTING_TO_IPEA_ISA_225",
+        "reason": "legacy code P.RESP.225 not carried: a USPTO IFW code of a PCT paper, a withdrawal or request filed by the applicant, or a form number the WIPO index does not show (G512-09)"
+      },
+      {
+        "actionTypeCode": "ACTION.INVITATION_TO_AUTHORIZE_TRANSMITTAL_OF_IA_TO_THE_IB_AS_RECEIVING_OFFICE_AND_TO_PAY_F_7F7A12BC",
+        "reason": "legacy code P.152 not carried: a USPTO IFW code of a PCT paper, a withdrawal or request filed by the applicant, or a form number the WIPO index does not show (G512-09)"
+      },
+      {
+        "actionTypeCode": "ACTION.INVITATION_TO_CORRECT_DECLARATIONS_MADE_IN_THE_REQUEST_UNDER_PCT_RULE_4_17_RECEIVED",
+        "reason": "legacy code P.156 not carried: a USPTO IFW code of a PCT paper, a withdrawal or request filed by the applicant, or a form number the WIPO index does not show (G512-09)"
+      },
+      {
+        "actionTypeCode": "ACTION.INVITATION_TO_INDICATE_COMPETENT_IPEA_RECEIVED",
+        "reason": "legacy code P.154 not carried: a USPTO IFW code of a PCT paper, a withdrawal or request filed by the applicant, or a form number the WIPO index does not show (G512-09)"
+      },
+      {
+        "actionTypeCode": "ACTION.INVITATION_TO_PAY_FEE_FOR_CONFIRMATION_OF_PRECAUTIONARY_DESIGNATION_RECEIVED",
+        "reason": "legacy code P.145 not carried: a USPTO IFW code of a PCT paper, a withdrawal or request filed by the applicant, or a form number the WIPO index does not show (G512-09)"
+      },
+      {
+        "actionTypeCode": "ACTION.MISCELLANEOUS_COMMUNICATION_RECEIVED_IPEA_424",
+        "reason": "legacy code P2.424 not carried: a USPTO IFW code of a PCT paper, a withdrawal or request filed by the applicant, or a form number the WIPO index does not show (G512-09)"
+      },
+      {
+        "actionTypeCode": "ACTION.MISCELLANEOUS_COMMUNICATION_RECEIVED_IPEA_428",
+        "reason": "legacy code P2.428 not carried: a USPTO IFW code of a PCT paper, a withdrawal or request filed by the applicant, or a form number the WIPO index does not show (G512-09)"
+      },
+      {
+        "actionTypeCode": "ACTION.MISCELLANEOUS_COMMUNICATION_RECEIVED_ISA_224",
+        "reason": "legacy code P.224.OUT not carried: a USPTO IFW code of a PCT paper, a withdrawal or request filed by the applicant, or a form number the WIPO index does not show (G512-09)"
+      },
+      {
+        "actionTypeCode": "ACTION.MISCELLANEOUS_LETTER_FILED_WITH_RO",
+        "reason": "legacy code P.LET not carried: a USPTO IFW code of a PCT paper, a withdrawal or request filed by the applicant, or a form number the WIPO index does not show (G512-09); legacy code P2.LET not carried: a USPTO IFW code of a PCT paper, a withdrawal or request filed by the applicant, or a form number the WIPO index does not show (G512-09)"
+      },
+      {
+        "actionTypeCode": "ACTION.NEW_IA_FILED_PCT_EASY_FORMAT",
+        "reason": "legacy code P.N.101.SAFE not carried: a USPTO IFW code of a PCT paper, a withdrawal or request filed by the applicant, or a form number the WIPO index does not show (G512-09)"
+      },
+      {
+        "actionTypeCode": "ACTION.NOTICE_CONCERNING_LATER_SUBMITTED_SHEETS_OR_DRAWINGS_RECEIVED",
+        "reason": "legacy code P.126 not carried: a USPTO IFW code of a PCT paper, a withdrawal or request filed by the applicant, or a form number the WIPO index does not show (G512-09)"
+      },
+      {
+        "actionTypeCode": "ACTION.NOTICE_CONCERNING_PAYMENT_OF_FEES_RECEIVED",
+        "reason": "no signal in the task 203 draft map and no published form number or title found for it (G512-04)"
+      },
+      {
+        "actionTypeCode": "ACTION.NOTICE_OF_CANCELLATION_OF_CERTAIN_ELECTIONS_RECEIVED",
+        "reason": "legacy code P2.425 not carried: a USPTO IFW code of a PCT paper, a withdrawal or request filed by the applicant, or a form number the WIPO index does not show (G512-09)"
+      },
+      {
+        "actionTypeCode": "ACTION.NOTICE_OF_COMMUNICATION_OF_IA_TO_DESIGNATED_OFFICES_30_MONTH_COUNTRIES",
+        "reason": "no signal in the task 203 draft map and no published form number or title found for it (G512-04)"
+      },
+      {
+        "actionTypeCode": "ACTION.NOTICE_OF_COMMUNICATION_OF_IA_TO_DESIGNATED_OFFICES_31_MONTH_COUNTRIES",
+        "reason": "no signal in the task 203 draft map and no published form number or title found for it (G512-04)"
+      },
+      {
+        "actionTypeCode": "ACTION.NOTICE_OF_TRANSMITTAL_OF_IA_TO_THE_IB_AS_RECEIVING_OFFICE_AND_INVITATION_TO_PAY_FEE_RECEIVED",
+        "reason": "legacy code P.151 not carried: a USPTO IFW code of a PCT paper, a withdrawal or request filed by the applicant, or a form number the WIPO index does not show (G512-09)"
+      },
+      {
+        "actionTypeCode": "ACTION.NOTICE_REGARDING_CERTAIN_CORRECTIONS_MADE_EX_OFFICIO_RECEIVED",
+        "reason": "legacy code P.146 not carried: a USPTO IFW code of a PCT paper, a withdrawal or request filed by the applicant, or a form number the WIPO index does not show (G512-09)"
+      },
+      {
+        "actionTypeCode": "ACTION.NOTICE_REGARDING_INTERNATIONAL_FILING_DATE",
+        "reason": "legacy code P.209 not carried: a USPTO IFW code of a PCT paper, a withdrawal or request filed by the applicant, or a form number the WIPO index does not show (G512-09)"
+      },
+      {
+        "actionTypeCode": "ACTION.NOTICE_REGARDING_NATIONAL_SECURITY_SUBJECT_MATTER_RECEIVED",
+        "reason": "legacy code P.147 not carried: a USPTO IFW code of a PCT paper, a withdrawal or request filed by the applicant, or a form number the WIPO index does not show (G512-09)"
+      },
+      {
+        "actionTypeCode": "ACTION.NOTICE_REGARDING_WITHDRAWAL_OF_IA_RECEIVED",
+        "reason": "legacy code P.127 not carried: a USPTO IFW code of a PCT paper, a withdrawal or request filed by the applicant, or a form number the WIPO index does not show (G512-09)"
+      },
+      {
+        "actionTypeCode": "ACTION.NOTIFICATION_OF_THE_PUBLICATION_OF_INTERNATIONAL_APPLICATION_IB_311_RECEIVED",
+        "reason": "no signal in the task 203 draft map and no published form number or title found for it (G512-04)"
+      },
+      {
+        "actionTypeCode": "ACTION.PETITION_FOR_REVIEW_BY_PCT_LEGAL_OFFICE_FILED",
+        "reason": "legacy code PET.P2.PCT not carried: a USPTO IFW code of a PCT paper, a withdrawal or request filed by the applicant, or a form number the WIPO index does not show (G512-09); legacy code PET.PCT not carried: a USPTO IFW code of a PCT paper, a withdrawal or request filed by the applicant, or a form number the WIPO index does not show (G512-09)"
+      },
+      {
+        "actionTypeCode": "ACTION.PETITION_TO_CHIEF_ADMINISTRATIVE_JUDGE_RULE_41_3_FILED",
+        "reason": "legacy code PET.41.3 not carried: a USPTO IFW code of a PCT paper, a withdrawal or request filed by the applicant, or a form number the WIPO index does not show (G512-09)"
+      },
+      {
+        "actionTypeCode": "ACTION.REQUEST_FOR_ISA_TO_FURNISH_COPY_OF_SEQUENCE_LISTING_TO_IPEA_RECEIVED",
+        "reason": "legacy code P2.430 not carried: a USPTO IFW code of a PCT paper, a withdrawal or request filed by the applicant, or a form number the WIPO index does not show (G512-09)"
+      },
+      {
+        "actionTypeCode": "ACTION.REQUEST_FOR_RECONSIDERATION_FILED",
+        "reason": "legacy code P.REQ.RECON not carried: a USPTO IFW code of a PCT paper, a withdrawal or request filed by the applicant, or a form number the WIPO index does not show (G512-09); legacy code P2.REQ.RECON not carried: a USPTO IFW code of a PCT paper, a withdrawal or request filed by the applicant, or a form number the WIPO index does not show (G512-09)"
+      },
+      {
+        "actionTypeCode": "ACTION.REQUEST_FOR_RECORDING_APPLICANT_OR_INVENTOR_CHANGE_RULE_92BIS",
+        "reason": "legacy code P.92BIS not carried: a USPTO IFW code of a PCT paper, a withdrawal or request filed by the applicant, or a form number the WIPO index does not show (G512-09); legacy code P2.92BIS not carried: a USPTO IFW code of a PCT paper, a withdrawal or request filed by the applicant, or a form number the WIPO index does not show (G512-09)"
+      },
+      {
+        "actionTypeCode": "ACTION.REQUEST_FOR_THE_RECORDING_OF_A_CHANGE_RECEIVED",
+        "reason": "legacy code P.113 not carried: a USPTO IFW code of a PCT paper, a withdrawal or request filed by the applicant, or a form number the WIPO index does not show (G512-09)"
+      },
+      {
+        "actionTypeCode": "ACTION.REQUEST_TO_WITHDRAW_AS_ATTORNEY_FILED",
+        "reason": "legacy code P.WD.ATTY not carried: a USPTO IFW code of a PCT paper, a withdrawal or request filed by the applicant, or a form number the WIPO index does not show (G512-09); legacy code P2.WD.ATTY not carried: a USPTO IFW code of a PCT paper, a withdrawal or request filed by the applicant, or a form number the WIPO index does not show (G512-09)"
+      },
+      {
+        "actionTypeCode": "ACTION.REQUEST_TO_WITHDRAW_DESIGNATION_FILED",
+        "reason": "legacy code P.WD.DES not carried: a USPTO IFW code of a PCT paper, a withdrawal or request filed by the applicant, or a form number the WIPO index does not show (G512-09); legacy code P2.WD.DES not carried: a USPTO IFW code of a PCT paper, a withdrawal or request filed by the applicant, or a form number the WIPO index does not show (G512-09)"
+      },
+      {
+        "actionTypeCode": "ACTION.REQUEST_TO_WITHDRAW_PRIORITY_CLAIM_FILED",
+        "reason": "legacy code P.WD.PRIORIT not carried: a USPTO IFW code of a PCT paper, a withdrawal or request filed by the applicant, or a form number the WIPO index does not show (G512-09); legacy code P2.WD.PRRITY not carried: a USPTO IFW code of a PCT paper, a withdrawal or request filed by the applicant, or a form number the WIPO index does not show (G512-09)"
+      },
+      {
+        "actionTypeCode": "ACTION.RESPONSE_RE_UNITY_OF_INVENTION_ISA_206_FILED",
+        "reason": "legacy code P.RESP.206 not carried: a USPTO IFW code of a PCT paper, a withdrawal or request filed by the applicant, or a form number the WIPO index does not show (G512-09)"
+      },
+      {
+        "actionTypeCode": "ACTION.SEARCH_REPORT_AND_WRITTEN_OPINION_OF_THE_ISA_IPER_RECEIVED",
+        "reason": "no signal in the task 203 draft map and no published form number or title found for it (G512-04)"
+      },
+      {
+        "actionTypeCode": "ACTION.STATEMENT_UNDER_RULE_13TER_SEQUENCE_LISTING",
+        "reason": "legacy code P.13TER.STMT not carried: a USPTO IFW code of a PCT paper, a withdrawal or request filed by the applicant, or a form number the WIPO index does not show (G512-09)"
+      },
+      {
+        "actionTypeCode": "ACTION.SUBSTITUTE_SHEETS_SUBMITTED_TO_RO_RULE_26",
+        "reason": "legacy code P.N.101.CONV not carried: a USPTO IFW code of a PCT paper, a withdrawal or request filed by the applicant, or a form number the WIPO index does not show (G512-09); legacy code P.SUB.SH.101 not carried: a USPTO IFW code of a PCT paper, a withdrawal or request filed by the applicant, or a form number the WIPO index does not show (G512-09); legacy code P.SUB.SH.DRW not carried: a USPTO IFW code of a PCT paper, a withdrawal or request filed by the applicant, or a form number the WIPO index does not show (G512-09); legacy code P.SUB.SHEET not carried: a USPTO IFW code of a PCT paper, a withdrawal or request filed by the applicant, or a form number the WIPO index does not show (G512-09)"
+      },
+      {
+        "actionTypeCode": "ACTION.UNITY_OF_INVENTION_TELEPHONE_MEMORANDUM_RECEIVED",
+        "reason": "legacy code P.299 not carried: a USPTO IFW code of a PCT paper, a withdrawal or request filed by the applicant, or a form number the WIPO index does not show (G512-09)"
+      },
+      {
+        "actionTypeCode": "ACTION.WRITTEN_OPINION_OF_THE_IPEA_RECEIVED",
+        "reason": "no signal in the task 203 draft map and no published form number or title found for it (G512-04)"
+      }
+    ],
+    "CN": [
+      {
+        "actionTypeCode": "ACTION.OFFICE_ACTION_FOR_REQUESTED_PRIORITIZED_EXAMINATION_RECEIVED",
+        "reason": "no signal in the task 203 draft map and no published form number or title found for it (G512-04)"
+      },
+      {
+        "actionTypeCode": "ACTION.PRIORITIZED_EXAMINATION_REQUESTED",
+        "reason": "no signal in the task 203 draft map and no published form number or title found for it (G512-04)"
+      },
+      {
+        "actionTypeCode": "ACTION.RECEIPT_FOR_REQUEST_FOR_PRIORITIZED_EXAMINATION_RECEIVED",
+        "reason": "no signal in the task 203 draft map and no published form number or title found for it (G512-04)"
+      }
+    ],
+    "JP": [
+      {
+        "actionTypeCode": "ACTION.NOTIFICATION_OF_REASONS_FOR_REJECTION_FROM_APPEAL_BOARD_RECEIVED",
+        "reason": "no signal in the task 203 draft map and no published form number or title found for it (G512-04)"
+      }
+    ],
+    "KR": [
+      {
+        "actionTypeCode": "ACTION.NOTICE_OF_2ND_FINAL_REJECTION_RECEIVED",
+        "reason": "no signal in the task 203 draft map and no published form number or title found for it (G512-04)"
+      }
+    ],
+    "CA": [
+      {
+        "actionTypeCode": "ACTION.NOTICE_OF_COMPLIANCE_RECEIVED",
+        "reason": "no signal in the task 203 draft map and no published form number or title found for it (G512-04)"
+      },
+      {
+        "actionTypeCode": "ACTION.NOTICE_OF_DISREGARDED_COMMUNICATION_RECEIVED",
+        "reason": "no signal in the task 203 draft map and no published form number or title found for it (G512-04)"
+      },
+      {
+        "actionTypeCode": "ACTION.NOTICE_OF_REQUIRED_PRIORITY_DOCUMENT_RECEIVED",
+        "reason": "no signal in the task 203 draft map and no published form number or title found for it (G512-04)"
+      }
+    ],
+    "AU": [
+      {
+        "actionTypeCode": "ACTION.NOTIFICATION_OF_TOTAL_PROVISIONAL_REFUSAL_RECEIVED",
+        "reason": "no signal in the task 203 draft map; no code or title known (G512-04)"
+      }
+    ],
+    "EM": []
+  }
+}

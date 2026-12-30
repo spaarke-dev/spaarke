@@ -1,0 +1,152 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="026" project="spaarkeai-mcp-bff-api-r3">
+  <metadata>
+    <title>spaarke_commit_record_create (FR-06)</title>
+    <phase>1 Create</phase>
+    <gate>Startable when 022 (StagedDocumentPersistService) and 024 (create draft tools, RecordsCreate ledger partial) are complete and mcp-r2 has answered the file-ownership message.</gate>
+    <status>completed</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Tags include bff-api, api and dataverse; the one Copilot create write (app-only tool) through RecordCreationService; tenant-isolation</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Security-relevant write path: must build the child-records route's exact RecordCreationRequest (mapping, access window, owner reads) from a draft and re-decide every check; idempotent create plus file-save warnings</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>E</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>022, 024</deps>
+    <tags>bff-api, api, dataverse, tenant-isolation, integration-test</tags>
+    <estimated-effort>6-8 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Add the app-only spaarke_commit_record_create MCP tool that the record-create widget calls when the user presses Create: re-validate the caller's draft, build the same RecordCreationRequest the child-records route builds from the wizard's submitted payload, call RecordCreationService.CreateAsync, save each staged file through task 022's StagedDocumentPersistService, delete the draft, and return {id, number, title, consoleLink, warnings}; idempotent per key.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in the BFF Dataverse write path (RecordCreationService, RecordTableRules, field mapping), MCP tool handlers and idempotent writes.</role>
+  <goal>A press of Create in the widget creates exactly one matter or project as the caller through RecordCreationService with the child-records route's checks, mapping and owner, saves the staged files as linked documents (warnings on failure), deletes the draft, and a retry with the same key creates nothing new.</goal>
+
+  <context>
+    <background>Spec FR-06 (a)-(f), FR-15 (b)(d), NFR-04, NFR-05; ADR Tensions row "ADR-028 A10 — C" (the create path is the existing amended model). The widget (029) sends the wizard's Web API payload (the same body it would POST to /api/v1/child-records/{table}) plus draftId and idempotencyKey. The route's request build is Api/ChildRecordEndpoints.cs:326-390 (CreateTables accept-list, MappingSourceOf, OpenCreateAccessWindowAsync, CorrelationId, Mapping, MetadataReads, OwnerConfigurationReads, AccessWindowClosedAtWrite, RecordCreationPrincipal.ForCaller); its refusal contract is RefusalResult (:509-563). Secure-from-creation is out of scope (spec Out of Scope), so secure=true is never passed.</background>
+    <relevant-files>
+      <file role="new">src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/Records/CommitRecordCreateTool.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Api/ChildRecordEndpoints.cs (only to extract the request build of CreateAsync into an internal static helper both the route and the tool call; route behaviour unchanged)</file>
+      <file role="modify">tests/Spaarke.ArchTests/RouteAuthorizationGuardTests.Mcp.RecordsCreate.cs (task 024's partial; append this tool's row)</file>
+      <file role="new">tests/integration/data-mutation/Mcp/Records/CommitRecordCreateToolTests.cs (tool create equals route create; files saved; draft deleted; retry creates nothing)</file>
+      <file role="new">tests/integration/auth/Mcp/Records/CommitRecordCreateAuthTests.cs (other caller's / expired draft; rights lost since staging; blocked columns)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/RecordCreation/RecordCreationService.cs (CreateAsync :147)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/RecordCreation/RecordTableRules.cs (sprk_matter :190, sprk_project :223 — server-owned / writer-only columns)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/Decisions/CompleteDecisionTool.cs (app-only idempotent commit through a shared service)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/Email/SendEmailTool.cs (app-only write tool shape, :240)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Api/Mcp/McpIdempotency.cs (RunOnceAsync :150)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Documents/StagedDocumentPersistService.cs (022) and Services/Records/RecordDraftStore.cs (011)</file>
+      <file role="canonical-reference">tests/integration/data-mutation/Mcp/McpCommitCallerPathTests.cs (commit caller-path test shape)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="022" status="pending">StagedDocumentPersistService.SaveAsync</dependency>
+      <dependency task="024" status="pending">Draft shape, RecordToolSupport refusal mapping, RecordsCreate ledger partial</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-028">The tool runs as the caller; a missing caller returns isError UserContextRequired before any read. The draft is re-read keyed by the caller's tenant + oid + draftId; another caller's, another tenant's or an expired draft is isError record.draft_not_found and nothing is written (FR-06 d). No check from staging is trusted: CreateAsync re-decides privilege, AppendTo on bound records, lookups and columns (FR-15 d).</constraint>
+    <constraint source="ADR-002">The record is created only through RecordCreationService.CreateAsync with the RecordCreationRequest the child-records route builds for the same payload (same table accept-list, field mapping, access window, metadata and owner reads, correlation id, RecordCreationPrincipal.ForCaller). If the build is extracted to a shared helper, the route calls it too and its tests pass unchanged. No copied check; RecordTableRules blocks writer-only and server-owned columns (FR-06 e).</constraint>
+    <constraint source="project">A RecordCreationService refusal returns isError with the reasonCode ChildRecordEndpoints.RefusalResult gives for it (no Dataverse message text); the draft is kept so the user can correct and retry.</constraint>
+    <constraint source="project">After a successful create, each staged file is saved through StagedDocumentPersistService (022); a file that fails is a warning in the result and the record stands (FR-06 b); RAG indexing is queued by 022's service (FR-06 f). Then the draft and its files are deleted (FR-15 b); a delete failure is logged, not returned as an error.</constraint>
+    <constraint source="project">Idempotent per key through McpIdempotency.RunOnceAsync: a second call with the same key and caller returns the first result and creates nothing (FR-06 c). [McpArea(McpEndpoints.LegalOperationsArea)], [Authorize], ReadOnly false, Destructive false, Idempotent true, Title, "Use for / Not for" description ≤ 1,024 characters, app-only Meta (visibility ["app"]).</constraint>
+    <constraint source="ADR-015">The result is {id, number, title, consoleLink, warnings} for the widget; the model-visible content text names the record type and number only. Logs: tool name, outcome or reason code, latency, file count, sizes, correlation id, opaque oid/tid — never field values or file names (NFR-05).</constraint>
+    <constraint source="project">The tool's call completes within 30 s for a 30 MB, 5-file draft (NFR-01); if 022's saves cannot fit, STOP per the escalation trigger rather than moving saves to a background job silently.</constraint>
+    <constraint source="project">The ledger row is appended to RouteAuthorizationGuardTests.Mcp.RecordsCreate.cs (024's partial) in the same diff.</constraint>
+    <constraint source="project">mcp-r2 owns Api/Mcp/**, the MCP ledger and src/client/widgets/shared/mcp/ until its 090 wrap-up: before editing, message the mcp-r2 session (SendMessage to local_78d748ef-bf3a-4c12-8666-8435eaf67108) naming the files, and record its answer in notes/decisions.md.</constraint>
+    <constraint source="project">uac-r2 reviews the caller path before merge (SendMessage local_94feedd9-4df1-43b0-b64b-8f530ca3626a with the PR link); record the outcome in the task notes.</constraint>
+    <constraint source="ADR-044">The created id and consoleLink use bare lowercase GUIDs.</constraint>
+    <constraint source="ADR-029">Every change this task makes under src/server/api/Sprk.Bff.Api/ is listed in the PR with a Placement Justification citing .claude/constraints/bff-extensions.md (spec "Placement &amp; New Components"); the PR records the publish-size delta against a fresh master build (+5 MB or more needs justification; 55 MB total triggers architecture review; 60 MB is a hard stop); dotnet list package --vulnerable --include-transitive shows no new HIGH CVE.</constraint>
+    <constraint source="ADR-038">Every test this task adds lives on a KEEP path (tests/integration/{auth,contract,regression,data-mutation}/** or tests/unit/domain/**); mocks only at module boundaries; no Mock&lt;HttpMessageHandler&gt; or Mock&lt;IServiceClient&gt;.</constraint>
+    <constraint source="project">Before starting, merge origin/master into the branch (merge, never rebase). Before each push run bash scripts/quality/check-changed-cs-format.sh origin/master. CS0618 is a build error: migrate, never suppress.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/spaarkeai-mcp-bff-api-r3/spec.md</file>
+      <file>projects/spaarkeai-mcp-bff-api-r3/CLAUDE.md</file>
+      <file>projects/spaarkeai-mcp-bff-api-r3/notes/reuse-scan.md</file>
+      <file>.claude/skills/mcp-tool-handler/SKILL.md</file>
+      <file>docs/guides/HOW-TO-ADD-AN-MCP-TOOL.md</file>
+      <file>docs/architecture/SPAARKE-MCP-SERVER-ARCHITECTURE.md</file>
+      <file>docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/patterns/api/endpoint-definition.md</file>
+      <file>.claude/patterns/api/endpoint-filters.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/constraints/plugins.md</file>
+      <file>.claude/patterns/dataverse/plugin-structure.md</file>
+      <file>.claude/skills/dataverse-deploy/SKILL.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/adr/ADR-001-minimal-api.md</file>
+      <file>.claude/adr/ADR-002-thin-plugins.md</file>
+      <file>.claude/adr/ADR-008-endpoint-filters.md</file>
+      <file>.claude/adr/ADR-009-redis-caching.md</file>
+      <file>.claude/adr/ADR-015-ai-data-governance.md</file>
+      <file>.claude/adr/ADR-019-problemdetails.md</file>
+      <file>.claude/adr/ADR-028-spaarke-auth-architecture.md</file>
+      <file>.claude/adr/ADR-029-bff-publish-hygiene.md</file>
+      <file>.claude/adr/ADR-044-dataverse-guid-canonicalization.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+    </files>
+    <patterns>
+      <pattern name="Create a record that must satisfy a rule on save" location="src/server/api/Sprk.Bff.Api/Services/RecordCreation/RecordCreationService.cs">CAPABILITY-INDEX row 4: one server create; never re-implement checks</pattern>
+      <pattern name="Idempotent app-only commit" location="src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/Decisions/CompleteDecisionTool.cs">CAPABILITY-INDEX row 49</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Merge origin/master; message mcp-r2 with the file list. Read ChildRecordEndpoints.CreateAsync (:326-390) and decide: call an extracted internal request-build helper (preferred; route tests unchanged) or reproduce the build by calling the same public pieces. Record the choice in the task notes.</step>
+    <step order="2">Write CommitRecordCreateTool: idempotency wrapper → draft read (caller-bound) → request build → CreateAsync → refusal mapping or success → file saves via 022 → draft delete → result.</step>
+    <step order="3">Append the ledger row; write data-mutation tests (written fields equal a route create for the same payload and caller, mapping applied, files saved and linked, indexing queued, draft deleted, retry creates nothing, file failure is a warning) and auth tests.</step>
+    <step order="4">Build; run the child-records route suites unchanged, MCP suites, ArchTests and conformance; measure publish-size delta and CVE check; send uac-r2 the PR link.</step>
+    <step order="5">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` (the bracketed ASCII token is mandatory: task-create Step 5, FAILURE-MODES G-16), set the POML &lt;status&gt; to completed, and run pwsh scripts/check-task-status-drift.ps1</step>
+    <step order="6">If any deviations from plan, document in projects/spaarkeai-mcp-bff-api-r3/notes/ (decisions go to notes/decisions.md)</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the route's request build depends on request state the tool cannot supply identically (e.g. DecisionAccessWindow, CallerMetadataReadMemo.RequestScope or RecordOwnerLookupCache need the MCP request's HttpContext in a way that changes the decision), STOP and escalate (root CLAUDE.md §6) rather than adapting the checks.</trigger>
+    <trigger>If saving five staged files after the create cannot finish inside 30 s, STOP and escalate with measurements (options: owner decision on moving file saves to a job).</trigger>
+    <trigger>If extracting the request build would change any existing child-records test expectation, STOP and escalate.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>CAPABILITY-INDEX row 4 (RecordCreationService, the one server create; ChildRecordEndpoints.cs:326 is its route adapter) and row 49 (McpIdempotency / CompleteDecisionTool idempotent commit); reuse-scan.md row 7 (file save → task 022); spec New Components row "spaarke_commit_record_create" (verdict: same service and request shape).</existing>
+    <extension>The tool is a second thin adapter over RecordCreationService, like the child-records route; the only extension is sharing the route's request build, so no check is copied.</extension>
+    <cost-of-doing-nothing>The record-create widget has no way to create the record when the user presses Create, so no matter or project is ever created from Copilot (FR-06, success criteria 1-2).</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">dotnet build src/server/api/Sprk.Bff.Api/; dotnet test tests/integration (child-records, Mcp suites); dotnet test tests/Spaarke.ArchTests</tool>
+    <tool name="terminal">bash tests/integration/Mcp.Conformance.Host/run-conformance.sh; bash scripts/quality/check-changed-cs-format.sh origin/master</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/Records/CommitRecordCreateTool.cs</output>
+    <output type="test">tests/Spaarke.ArchTests/RouteAuthorizationGuardTests.Mcp.RecordsCreate.cs</output>
+    <output type="test">tests/integration/data-mutation/Mcp/Records/CommitRecordCreateToolTests.cs</output>
+    <output type="test">tests/integration/auth/Mcp/Records/CommitRecordCreateAuthTests.cs</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Given the caller's matter draft and the wizard payload, the tool creates one sprk_matter whose written fields, owner and mapped fields equal those of POST /api/v1/child-records/sprk_matter for the same payload and caller (captured at the RecordCreationService boundary) and returns {id, number, title, consoleLink, warnings}; the same for sprk_project.</criterion>
+    <criterion testable="true">Each staged file is saved through StagedDocumentPersistService against the new record (document linked, indexing queued); then the draft and its files are gone from the store.</criterion>
+    <criterion testable="true">A file whose save fails produces a warning in the result and the record still exists; the other files are saved.</criterion>
+    <criterion testable="true">A second call with the same idempotencyKey and caller returns the first result and creates no second record or document.</criterion>
+    <criterion testable="true">Negative: another caller's, another tenant's or an expired draftId returns isError record.draft_not_found and writes nothing.</criterion>
+    <criterion testable="true">Negative: a caller who lost Create privilege or AppendTo on a bound record since staging gets isError with the child-records route's reasonCode, nothing is created, and the draft remains.</criterion>
+    <criterion testable="true">Negative: a payload naming a writer-only or server-owned column (RecordTableRules) is refused with the route's denied code and nothing is created; no caller → isError UserContextRequired.</criterion>
+    <criterion testable="true">The tool is listed with visibility ["app"] only; existing child-records tests pass unchanged; a sentinel field value and file name appear in no log line and not in model text; conformance host green; ArchTests pass; publish-size delta and CVE check recorded.</criterion>
+    <criterion testable="true">Cancel (FR-15b): the same tool with action "discard" (default "commit") deletes the caller's draft and its staged files and writes nothing to Dataverse or SPE; discarding another caller's or an expired draft returns not found; a repeated discard returns success. (Decided at task authoring 2026-12-12: the spec's tool list had no draft-delete path; 043 mirrors it for update proposals; 029's wizard Cancel calls it.)</criterion>
+    <criterion testable="true">Test scope: cover the stated contract plus the edge cases named in these criteria; anything beyond that needs a one-line justification in the task notes.</criterion>
+  </acceptance-criteria>
+
+  <notes>Spec FR-06, FR-15. Two adversarial-verifier passes (tenant-isolation tag; brief). Seeding proof for one guard: the caller-bound draft read on commit (break it, see the other-caller test fail, restore). RecordsCreate partial is shared with 024 (earlier wave).</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

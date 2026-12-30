@@ -6,12 +6,15 @@
  */
 import {
   ASK_FOR_MORE,
+  DOCUMENT_NOT_OPENABLE,
+  GET_DOCUMENT_TOOL,
   MAY_BE_MORE,
   NARROW_ADVICE,
   NO_MORE_AFTER_THESE,
   PAGING_LIMIT,
   nextCallArguments,
   noticesFor,
+  parseDocumentLinks,
   parseSearchResult,
   queryOf,
   safeLink,
@@ -54,7 +57,14 @@ describe('parseSearchResult', () => {
       status: 'page',
       page: {
         kind: 'documents',
-        hits: [{ id: 'd1', title: 'MSA', excerpt: 'pdf · in matter Acme — text', link: 'https://x.example/a?b=1' }],
+        hits: [
+          {
+            id: 'd1',
+            title: 'MSA',
+            excerpt: 'pdf · in matter Acme — text',
+            link: 'https://x.example/a?b=1',
+          },
+        ],
         limit: 10,
         offset: 0,
         nextOffset: 10,
@@ -157,6 +167,60 @@ describe('toResultItems and queryOf', () => {
     expect(queryOf({ query: 5 })).toBe('your search');
     expect(queryOf(undefined)).toBe('your search');
   });
+});
+
+describe('parseDocumentLinks', () => {
+  const web = 'https://org.example.crm/Doc.aspx?sourcedoc=1';
+  const desktop = 'ms-word:https://contoso.sharepoint.com/a.docx';
+
+  it('names the tool it reads', () => expect(GET_DOCUMENT_TOOL).toBe('spaarke_get_document'));
+
+  it('reads the web link of a successful call and ignores the desktop link', () => {
+    expect(
+      parseDocumentLinks({ document: { id: 'd1' }, links: { desktopUrl: desktop, webUrl: web }, linksError: null })
+    ).toEqual({ status: 'links', webUrl: web });
+  });
+
+  it('a call with only a desktop link has no usable link', () => {
+    expect(parseDocumentLinks({ links: { desktopUrl: desktop } })).toEqual({ status: 'links', webUrl: undefined });
+  });
+
+  it('drops a web link that fails its check', () => {
+    expect(parseDocumentLinks({ links: { webUrl: 'javascript:alert(1)', desktopUrl: desktop } })).toEqual({
+      status: 'links',
+      webUrl: undefined,
+    });
+  });
+
+  it('turns linksError into its message', () => {
+    expect(
+      parseDocumentLinks({
+        document: {},
+        links: null,
+        linksError: { reasonCode: 'LINKS_UNAVAILABLE', message: 'Try again.' },
+      })
+    ).toEqual({ status: 'error', message: 'Try again.' });
+  });
+
+  it('turns a failure body into its message', () => {
+    expect(
+      parseDocumentLinks(
+        { reasonCode: 'NOT_FOUND', message: 'No such document.', status: 404 },
+        { isError: true, message: 'transport text' }
+      )
+    ).toEqual({ status: 'error', message: 'No such document.' });
+  });
+
+  it('never reads links from a call the transport marked as failed', () => {
+    expect(
+      parseDocumentLinks({ links: { webUrl: web } }, { isError: true, message: 'The host did not answer.' })
+    ).toEqual({ status: 'error', message: 'The host did not answer.' });
+  });
+
+  it.each([[undefined], [null], ['text'], [42], [[]], [{}], [{ links: null }], [{ links: 'x' }], [{ linksError: {} }]])(
+    'says the fixed sentence for garbage %p',
+    value => expect(parseDocumentLinks(value)).toEqual({ status: 'error', message: DOCUMENT_NOT_OPENABLE })
+  );
 });
 
 describe('nextCallArguments', () => {

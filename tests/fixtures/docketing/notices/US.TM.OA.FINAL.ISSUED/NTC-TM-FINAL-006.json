@@ -1,0 +1,115 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-TM-FINAL-006",
+  "synthetic": true,
+  "channel": "emailWithAttachment",
+  "email": {
+    "from": "USPTO Trademark Notices <no-reply@tmnotices.uspto.example>",
+    "to": [
+      "docketing@tavistock-rune.example"
+    ],
+    "sentAt": "2026-03-24T10:53:00Z",
+    "subject": "Final Office Action - Serial 97/698724",
+    "body": "Please find attached the official communication for serial 97/698724.\nThe full text is in the attached PDF. No further action has been taken on our side.\n\nDocket system notice, do not reply."
+  },
+  "attachments": [
+    {
+      "fileName": "communication-006.pdf",
+      "contentType": "application/pdf",
+      "textSource": "pdfText",
+      "text": "United States Patent and Trademark Office\nFinal Office Action\nSerial Number: 97/698724\nMark: BRAMBLEFORD\nIssue Date: 24 Mar 2026\nApplicant: Brindlecombe Instruments Ltd\nAttorney Docket No.: FVB-5170\n\nThe earlier action has not been overcome. Final refusal: the identification of goods is indefinite. Applicant has THREE MONTHS from the issue date to file a request for reconsideration or a notice of appeal.\n\nGoods and services: Class 25: knitted outerwear and headwear.\n\nEarlier application cited: 97/302,702.\n\nTrademark examining attorneys communicate by electronic mail; replies are filed through the electronic system."
+    }
+  ],
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.TM.OA.FINAL.ISSUED",
+    "ipType": "TRADEMARK",
+    "office": "US",
+    "recognition": {
+      "expected": "titlePhrase",
+      "signals": [
+        {
+          "kind": "titlePhrase",
+          "value": "Final Office Action",
+          "span": {
+            "part": "email.subject",
+            "start": 0,
+            "end": 19,
+            "text": "Final Office Action"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "notificationDate",
+      "value": "2026-03-24",
+      "span": {
+        "part": "attachment.0",
+        "start": 117,
+        "end": 128,
+        "text": "24 Mar 2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "responsePeriod",
+        "value": "P3M",
+        "span": {
+          "part": "attachment.0",
+          "start": 314,
+          "end": 326,
+          "text": "THREE MONTHS"
+        }
+      },
+      {
+        "name": "refusalGrounds",
+        "value": [
+          "IDENTIFICATION_INDEFINITE"
+        ],
+        "span": {
+          "part": "attachment.0",
+          "start": 257,
+          "end": 298,
+          "text": "the identification of goods is indefinite"
+        }
+      },
+      {
+        "name": "markText",
+        "value": "BRAMBLEFORD",
+        "span": {
+          "part": "attachment.0",
+          "start": 93,
+          "end": 104,
+          "text": "BRAMBLEFORD"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "serialNumber",
+      "normalised": "97698724",
+      "span": {
+        "part": "email.subject",
+        "start": 29,
+        "end": 38,
+        "text": "97/698724"
+      },
+      "distractors": [
+        {
+          "numberKind": "serialNumber",
+          "normalised": "97302702",
+          "span": {
+            "part": "attachment.0",
+            "start": 499,
+            "end": 509,
+            "text": "97/302,702"
+          }
+        }
+      ]
+    },
+    "variant": [
+      "multi-number",
+      "day-month-date",
+      "attachment"
+    ]
+  }
+}

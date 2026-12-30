@@ -107,7 +107,18 @@ public class BillingExportClaimWriterOnlyTests
         foreach (var key in new[] { "_value", "_VALUE", "__value", "_", "", "  " })
         {
             RecordTableRules.RefuseWriterOnlyColumns(Invoice, [key]).Should().BeNull(key);
-            InheritedAccessPermission.RefuseAppOnlyWrite(Invoice, [key], InheritedAccessPermission.WriteIdentity.Caller).Should().BeNull(key);
+
+            // Data-onboarding task 015 slice 4b commit 3: uac-r2 item 3 makes a key with no column in it (the bare _value, __value,
+            // the empty or blank key) malformed, so the app-only refusal now refuses it with column_key_malformed, for every
+            // identity. It still names no writer-only column and never throws. A lone "_" is a well-formed name and stays null.
+            var refusal = InheritedAccessPermission.RefuseAppOnlyWrite(Invoice, [key], InheritedAccessPermission.WriteIdentity.Caller);
+            if (key == "_")
+                refusal.Should().BeNull(key);
+            else
+                refusal?.RefusalCode.Should().Be(InheritedAccessPermission.ColumnKeyMalformedReasonCode, key);
+            refusal?.RefusalCode.Should().NotBe(RecordTableRules.ChangedOnlyByItsWriterColumnReasonCode, key);
+            if (key != "_")
+                refusal.Should().NotBeNull(key);
         }
     }
 
@@ -117,7 +128,18 @@ public class BillingExportClaimWriterOnlyTests
         RecordTableRules.Get(Invoice).WriterOnlyColumns.Should().BeEquivalentTo([Claim]);
         RecordTableRules.Get(Invoice).MappingProtectedColumns.Should().Contain(Claim);
         // DEF-061 added the Procedure Version's publish stamp; the claim is still the invoice's only (ProcedureVersionPublishedOnWriterOnlyTests).
-        RecordTableRules.All.Where(r => r.WriterOnlyColumns.Count > 0).Select(r => r.Table).Should().Equal(Invoice, "sprk_procedureversion");
+        // sprk_event: the engine stamps (spaarke-rules-engine-r1 task 305). Consolidation task 062 (uac-r2 review) added the run row's six read-decision columns (PlaybookRunDecisionColumnsWriterOnlyTests).
+        // sprk_communication: #4311, its access record. spaarke-ip-module-r1 tasks 021/030: an IP family's and right's reference number
+        // (and a right's lifecycle) are writer-only too. The policy pair: rules-engine task 418.
+        RecordTableRules.All.Where(r => r.WriterOnlyColumns.Count > 0).Select(r => r.Table)
+            .Should().Equal("sprk_event", Invoice, "sprk_procedureversion", "sprk_procedure", "sprk_ratecard", "sprk_playbookrun", "sprk_communication", "sprk_ipfamily", "sprk_ipright",
+                // spaarke-ip-module-r1 task 029d: onboarding's landing columns are writer-only on every IP record table.
+                "sprk_iprightlink", "sprk_ipinventor", "sprk_ipinventorlink", "sprk_ipownership",
+                // spaarke-ip-module-r1 task 051: the class rows and design items (landing columns; a design item's normalised number).
+                "sprk_iptrademarkclass", "sprk_ipdesignitem",
+                // spaarke-ip-module-r1 task 063b: the renewal period (landing columns; who decided, W5's).
+                "sprk_iprenewal",
+                "sprk_policy", "sprk_policyversion");
 
         RecordTableRules.RefuseWriterOnlyColumns(Invoice, ["sprk_description"]).Should().BeNull();
         RecordTableRules.RefuseWriterOnlyColumns(null, [Claim]).Should().BeNull();

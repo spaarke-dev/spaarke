@@ -1,0 +1,48 @@
+{
+  "table": "sprk_reportingentity",
+  "entitySet": "sprk_reportingentities",
+  "primaryKey": "sprk_reportingentityid",
+  "columns": [
+    "sprk_displaynameplural",
+    "sprk_logicalname",
+    "sprk_name",
+    "sprk_schemaname"
+  ],
+  "rows": [
+    {
+      "sprk_reportingentityid": "3dbaa15d-bfe5-f011-8406-7ced8d1dc988",
+      "sprk_displaynameplural": "Projects",
+      "sprk_logicalname": "sprk_project",
+      "sprk_name": "Project",
+      "sprk_schemaname": "sprk_Project"
+    },
+    {
+      "sprk_reportingentityid": "904a1f51-bfe5-f011-8406-7ced8d1dc988",
+      "sprk_displaynameplural": "Matters",
+      "sprk_logicalname": "sprk_matter",
+      "sprk_name": "Matter",
+      "sprk_schemaname": "sprk_Matter"
+    },
+    {
+      "sprk_reportingentityid": "9968bb75-bfe5-f011-8406-7ced8d1dc988",
+      "sprk_displaynameplural": "Documents",
+      "sprk_logicalname": "sprk_document",
+      "sprk_name": "Document",
+      "sprk_schemaname": "sprk_Document"
+    },
+    {
+      "sprk_reportingentityid": "c43eae87-bfe5-f011-8406-7ced8d1dc988",
+      "sprk_displaynameplural": "Events",
+      "sprk_logicalname": "sprk_event",
+      "sprk_name": "Event",
+      "sprk_schemaname": "sprk_Event"
+    },
+    {
+      "sprk_reportingentityid": "f9d99a63-bfe5-f011-8406-7ced8d1dc988",
+      "sprk_displaynameplural": "Invoices",
+      "sprk_logicalname": "sprk_invoice",
+      "sprk_name": "Invoice",
+      "sprk_schemaname": "sprk_Invoice"
+    }
+  ]
+}

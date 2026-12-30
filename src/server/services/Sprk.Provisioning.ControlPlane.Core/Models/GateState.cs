@@ -108,4 +108,16 @@ public sealed class GateEntry
     [JsonPropertyName("failureOfHandler")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? FailureOfHandler { get; set; }
+
+    /// <summary>
+    /// UTC time an operator last advanced THIS gate (<c>POST /api/runs/{id}/gates/{gateId}/advance</c>, set by
+    /// <c>RunControlService.AdvanceGateAsync</c> while the gate is <see cref="GateState.Pending"/>). A handler that writes
+    /// the gate Pending again writes a new entry, so the mark never outlives the gate it was given for. Most gates ignore
+    /// it (their verifier re-checks its own condition); a gate whose approval IS the operator's advance reads it — H11b's
+    /// <c>h11b-other-tenant-guests-review</c> — because a re-dispatch of the verifier alone (a crash recovery, or the
+    /// advance of a different gate) is not that approval. Null until advanced.
+    /// </summary>
+    [JsonPropertyName("advanceRequestedAt")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DateTimeOffset? AdvanceRequestedAt { get; set; }
 }

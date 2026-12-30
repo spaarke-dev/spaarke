@@ -68,8 +68,10 @@ public sealed class PlaybookRunAnalysisSaveTests
             .ReturnsAsync(true);
         _workingDocument.Setup(x => x.UpdateWorkingDocumentAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .Returns(Task.CompletedTask);
+        _workingDocument.Setup(x => x.CompleteWithoutOutputAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
         _workingDocument.Setup(x => x.FinalizeAnalysisAsync(It.IsAny<Guid>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
-            .Returns(Task.CompletedTask);
+            .ReturnsAsync(true);
     }
 
     // ── (b) node mode ───────────────────────────────────────────────────────────────────────────────────────
@@ -146,7 +148,7 @@ public sealed class PlaybookRunAnalysisSaveTests
         dataverse.Verify(x => x.UpdateAsync("sprk_analysis", AnalysisId,
             It.Is<Dictionary<string, object>>(f => f.ContainsKey("sprk_workingdocument")), It.IsAny<CancellationToken>()), Times.Once);
         dataverse.Verify(x => x.UpdateAsync("sprk_analysis", AnalysisId,
-            It.Is<Dictionary<string, object>>(f => f.ContainsKey("statuscode")), It.IsAny<CancellationToken>()), Times.Never,
+            It.Is<Dictionary<string, object>>(f => f.ContainsKey(WorkingDocumentService.AnalysisStatusColumn)), It.IsAny<CancellationToken>()), Times.Never,
             "an analysis whose content was not written is not marked Completed");
     }
 
@@ -212,7 +214,7 @@ public sealed class PlaybookRunAnalysisSaveTests
         var events = await RunAsync(NewEngine(), AnalysisId);
 
         events[^1].Type.Should().Be(PlaybookEventType.RunCompleted);
-        _workingDocument.Verify(x => x.UpdateWorkingDocumentAsync(
+        _workingDocument.Verify(x => x.TryUpdateWorkingDocumentAsync(
             AnalysisId, It.Is<string>(s => s.Contains("Risk: low")), It.IsAny<CancellationToken>()), Times.Once);
         _workingDocument.Verify(x => x.FinalizeAnalysisAsync(AnalysisId, It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Once);
         _workingDocument.VerifyNoOtherCalls();
@@ -225,8 +227,60 @@ public sealed class PlaybookRunAnalysisSaveTests
 
         await RunAsync(NewEngine(), analysisId: null);
 
-        var written = _workingDocument.Invocations.Single(i => i.Method.Name == nameof(IWorkingDocumentService.UpdateWorkingDocumentAsync));
+        var written = _workingDocument.Invocations.Single(i => i.Method.Name == nameof(IWorkingDocumentService.TryUpdateWorkingDocumentAsync));
         ((Guid)written.Arguments[0]).Should().NotBe(Guid.Empty).And.NotBe(AnalysisId);
+    }
+
+    [Fact(DisplayName = "#3757 F1: the tool branch writes the output with the reporting write, clipped, and finalizes only after it succeeded")]
+    public async Task LegacyRun_GoodOutput_IsWrittenThenFinalized()
+    {
+        LegacyPlaybookWithOneTool("Risk: low");
+
+        await RunAsync(NewEngine(), AnalysisId);
+
+        var calls = _workingDocument.Invocations.Select(i => i.Method.Name).ToList();
+        calls.Should().ContainInOrder(nameof(IWorkingDocumentService.TryUpdateWorkingDocumentAsync), nameof(IWorkingDocumentService.FinalizeAnalysisAsync));
+        _workingDocument.Verify(x => x.CompleteWithoutOutputAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact(DisplayName = "#3757 F1: the tool branch clips an oversize output to the column limit before writing it")]
+    public async Task LegacyRun_OversizeOutput_IsClippedBeforeTheWrite_ThenFinalized()
+    {
+        LegacyPlaybookWithOneTool(new string('a', 150_000));
+
+        await RunAsync(NewEngine(), AnalysisId);
+
+        _workingDocument.Verify(x => x.TryUpdateWorkingDocumentAsync(
+            AnalysisId,
+            It.Is<string>(s => s.Length == AnalysisResultPersistence.WorkingDocumentMaxChars
+                               && s.EndsWith(AnalysisResultPersistence.WorkingDocumentTruncatedMarker, StringComparison.Ordinal)),
+            It.IsAny<CancellationToken>()), Times.Once);
+        _workingDocument.Verify(x => x.FinalizeAnalysisAsync(AnalysisId, It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact(DisplayName = "#3757 F1: the tool branch does not finalize when the working document write fails")]
+    public async Task LegacyRun_FailedWrite_IsNotFinalized()
+    {
+        _workingDocument.Setup(x => x.TryUpdateWorkingDocumentAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(false);
+        LegacyPlaybookWithOneTool("Risk: low");
+
+        await RunAsync(NewEngine(), AnalysisId);
+
+        _workingDocument.Verify(x => x.FinalizeAnalysisAsync(It.IsAny<Guid>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
+        _workingDocument.Verify(x => x.CompleteWithoutOutputAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact(DisplayName = "#3757 F1/F1-low: a tool run that produced no output writes no document, is not finalized as Completed, and records only its completion time")]
+    public async Task LegacyRun_NoOutput_WritesOnlyTheCompletionTime()
+    {
+        LegacyPlaybookWithOneTool("unused", toolFails: true);
+
+        await RunAsync(NewEngine(), AnalysisId);
+
+        _workingDocument.Verify(x => x.TryUpdateWorkingDocumentAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        _workingDocument.Verify(x => x.FinalizeAnalysisAsync(It.IsAny<Guid>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
+        _workingDocument.Verify(x => x.CompleteWithoutOutputAsync(AnalysisId, It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact(DisplayName = "037 re-check K3: a fault resolving the analysis persistence gives the run's own writer, so the run still ends")]
@@ -353,7 +407,7 @@ public sealed class PlaybookRunAnalysisSaveTests
     }
 
     /// <summary>A playbook with no nodes (legacy mode) and one tool whose handler returns <paramref name="summary"/>.</summary>
-    private void LegacyPlaybookWithOneTool(string summary)
+    private void LegacyPlaybookWithOneTool(string summary, bool toolFails = false)
     {
         var tool = new AnalysisTool { Id = Guid.NewGuid(), Name = "Risk scan", Type = ToolType.Custom };
         _nodes.Setup(x => x.GetNodesAsync(PlaybookId, It.IsAny<CancellationToken>())).ReturnsAsync([]);
@@ -368,7 +422,9 @@ public sealed class PlaybookRunAnalysisSaveTests
         handler.SetupGet(h => h.HandlerId).Returns("RiskScanHandler");
         handler.Setup(h => h.Validate(It.IsAny<ToolExecutionContext>(), tool)).Returns(ToolValidationResult.Success());
         handler.Setup(h => h.ExecuteAsync(It.IsAny<ToolExecutionContext>(), tool, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(ToolResult.Ok("RiskScanHandler", tool.Id, tool.Name, new { level = "low" }, summary));
+            .ReturnsAsync(toolFails
+                ? ToolResult.Error("RiskScanHandler", tool.Id, tool.Name, "tool refused (test)", "TOOL_FAILED")
+                : ToolResult.Ok("RiskScanHandler", tool.Id, tool.Name, new { level = "low" }, summary));
         _toolHandlers.Setup(r => r.GetHandlersByType(tool.Type)).Returns([handler.Object]);
     }
 

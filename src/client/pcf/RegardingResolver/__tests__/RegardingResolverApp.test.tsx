@@ -167,7 +167,9 @@ jest.mock('@spaarke/ui-components/dist/utils/adapters/oobModalSizes', () => ({
 
 // v1.6.0 (UAC-r2 task 147 r1): a SAVED host's regarding write is re-filed through the BFF (bffWrites.refileThroughBff),
 // never written through context.webAPI. The suites record the re-file; the secure-flag reader stays real.
-const mockRefileThroughBff = jest.fn((..._args: unknown[]) => Promise.resolve());
+const mockRefileThroughBff = jest.fn(
+  (..._args: unknown[]): Promise<{ documentsStillFiling?: true } | void> => Promise.resolve()
+);
 jest.mock('../RegardingResolver/handlers/bffWrites', () => ({
   ...jest.requireActual('../RegardingResolver/handlers/bffWrites'),
   refileThroughBff: (...args: unknown[]) => mockRefileThroughBff(...args),
@@ -2063,6 +2065,48 @@ describe('RegardingResolverApp v1.3 — 2-row layout', () => {
       expect(hostEntity).toBe('sprk_todo');
       expect(hostId).toBe('11111111-1111-1111-1111-111111111111');
       expect(updateRecordMock).not.toHaveBeenCalled();
+    });
+
+    // spaarkeai-word-add-in-r1 task 158 fix round 3 (item 4): a re-file the BFF saved with some of the email's documents
+    // still being filed (409 refile_unfinished) is no refusal — no error, the warning, and the form refresh still runs.
+    test('task 158 fix 3 item 4: a selection saved with documents still being filed shows the warning, not an error, and refreshes', async () => {
+      mockRefileThroughBff.mockReset();
+      mockRefileThroughBff.mockResolvedValueOnce({ documentsStillFiling: true });
+      const refreshMock = jest.fn().mockResolvedValue(undefined);
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      (window as any).Xrm = {
+        WebApi: xrmWebApiStub(),
+        Page: {
+          ui: { getFormType: () => 2 },
+          data: {
+            entity: {
+              save: jest.fn().mockResolvedValue(undefined),
+              getId: () => '{11111111-1111-1111-1111-111111111111}',
+            },
+            refresh: refreshMock,
+          },
+        },
+      };
+
+      const { context } = buildContext();
+      renderWithProvider(
+        <RegardingResolverApp
+          context={context as unknown as Parameters<typeof RegardingResolverApp>[0]['context']}
+          readOnly={false}
+          onRecordTypeChanged={() => undefined}
+          version="1.6.0"
+        />
+      );
+
+      fireEvent.click(screen.getByTestId('polymorphic-picker-trigger'));
+
+      expect(await screen.findByTestId('regarding-resolver-still-filing-warning')).toHaveTextContent(
+        'Some documents from this email are still being filed.'
+      );
+      expect(screen.queryByTestId('regarding-resolver-error')).not.toBeInTheDocument();
+      await waitFor(() => expect(refreshMock).toHaveBeenCalledWith(true));
+      mockRefileThroughBff.mockReset();
+      mockRefileThroughBff.mockImplementation(() => Promise.resolve());
     });
 
     test('UPDATE mode (formType 2) — auto-refresh invoked (save + refresh(true) called)', async () => {

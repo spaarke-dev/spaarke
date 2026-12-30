@@ -13,42 +13,18 @@
  */
 
 import * as React from 'react';
-import { makeStyles, tokens } from '@fluentui/react-components';
-import { createXrmNavigationService, getXrm, parseDataParams, ThemeToggle } from '@spaarke/ui-components';
-import { useCodePageBootstrap } from '../../_ebilling-shared/codePageBootstrap';
+import { createXrmNavigationService, getXrm, parseDataParams, CodePageThemeBarFrame, useCodePageBootstrap } from '@spaarke/ui-components';
 import { CodePageMessage, CodePageSpinner, CodePageSurface } from '../../_ebilling-shared/codePageChrome';
 import { mountWizardPage } from '@spaarke/ui-components/utils/mountWizardPage';
 import { App } from './App';
 import { setRuntimeConfig, getBffBaseUrl } from './config/runtimeConfig';
 import { ensureAuthInitialized, authenticatedFetch } from './services/authInit';
 import { createRuleSetApi } from './services/ruleSetApi';
-import { createFirmLookup } from './services/firmLookup';
+import { createFirmLookup, createReadOnlyDataService } from './services/firmLookup';
+import { createProcedureLinks } from './services/procedureLinks';
 import { parseRuleSetLaunch } from './services/launch';
 
-const useStyles = makeStyles({
-  // FR-19 (spaarke-mda-darkmode-theme-r3): full page only. A slim right-aligned strip holds the Light/Dark toggle.
-  page: {
-    display: 'flex',
-    flexDirection: 'column',
-    height: '100%',
-  },
-  themeBar: {
-    display: 'flex',
-    justifyContent: 'flex-end',
-    alignItems: 'center',
-    flexShrink: 0,
-    paddingInline: tokens.spacingHorizontalS,
-    paddingBlock: tokens.spacingVerticalXXS,
-  },
-  pageContent: {
-    flexGrow: 1,
-    minHeight: 0,
-    overflow: 'hidden',
-  },
-});
-
 function Root() {
-  const s = useStyles();
   // DEF-069: the rule set form's "Rule Review" command passes `ruleSetId`; read once at launch. Absent or invalid, the list opens as before.
   const initialRuleSetId = React.useMemo(() => parseRuleSetLaunch(parseDataParams()), []);
   // FR-19: the Light/Dark toggle shows at full page only. The sitemap entry carries no launch data; the rule set form's
@@ -72,6 +48,7 @@ function Root() {
             api: createRuleSetApi(authenticatedFetch, getBffBaseUrl()),
             // D-219 Q5: the Firm picker opens the Dataverse side pane when this frame can reach Xrm.Utility.lookupObjects.
             firmLookup: createFirmLookup(undefined, getXrm('lookupObjects')?.Utility?.lookupObjects ? createXrmNavigationService() : undefined),
+            procedureLinks: createProcedureLinks(createReadOnlyDataService()),
           }
         : null,
     [ready]
@@ -91,18 +68,13 @@ function Root() {
   } else if (!services) {
     body = <CodePageSpinner testId="rulereview-loading" label="Loading Rule Review..." density="roomy" />;
   } else {
-    body = <App api={services.api} firmLookup={services.firmLookup} initialRuleSetId={initialRuleSetId} />;
+    body = <App api={services.api} firmLookup={services.firmLookup} procedureLinks={services.procedureLinks} initialRuleSetId={initialRuleSetId} />;
   }
 
   return (
     <CodePageSurface theme={theme} surfaceName="Rule Review">
       {isFullPage ? (
-        <div className={s.page}>
-          <div className={s.themeBar}>
-            <ThemeToggle />
-          </div>
-          <div className={s.pageContent}>{body}</div>
-        </div>
+        <CodePageThemeBarFrame>{body}</CodePageThemeBarFrame>
       ) : (
         body
       )}

@@ -27,7 +27,7 @@
  */
 
 import * as React from 'react';
-import { Skeleton, SkeletonItem, makeStyles, shorthands, tokens } from '@fluentui/react-components';
+import { Skeleton, SkeletonItem, makeStyles, mergeClasses, shorthands, tokens } from '@fluentui/react-components';
 
 import { HeaderToolbar } from '../HeaderToolbar';
 import type { IRecordHeaderShellProps } from './types';
@@ -83,6 +83,14 @@ const useStyles = makeStyles({
     display: 'flex',
     flexDirection: 'column',
     minWidth: 0,
+  },
+
+  /**
+   * Collapsed body (ebilling-r1 task 200). The body class sets display:flex,
+   * which outranks the UA [hidden] rule, so collapse needs its own display:none.
+   */
+  bodyCollapsed: {
+    display: 'none',
   },
 
   /**
@@ -203,6 +211,11 @@ export const RecordHeaderShell: React.FC<IRecordHeaderShellProps> = ({
   // undefined) resolves to the original 3-column default — backward compatible.
   const resolvedColumns: 2 | 3 = columns === 2 ? 2 : 3;
   const skeletonClassName = resolvedColumns === 2 ? styles.skeletonTwoColumn : styles.skeleton;
+  // Collapse is driven by the toolbar's optional `collapse` prop so the button
+  // and the body share ONE id and ONE state. Without it the body markup is
+  // exactly what it always was (no id, no hidden).
+  const collapse = toolbar.collapse;
+  const isCollapsed = collapse?.collapsed === true;
 
   return (
     <div
@@ -211,8 +224,13 @@ export const RecordHeaderShell: React.FC<IRecordHeaderShellProps> = ({
       data-borderless={borderless === true ? 'true' : 'false'}
     >
       <HeaderToolbar {...toolbar} />
-      <div className={styles.body} data-testid="record-header-shell-body">
-        {isLoading ? (
+      <div
+        className={isCollapsed ? mergeClasses(styles.body, styles.bodyCollapsed) : styles.body}
+        data-testid="record-header-shell-body"
+        {...(collapse ? { id: collapse.controlsId } : {})}
+        {...(isCollapsed ? { hidden: true } : {})}
+      >
+        {isCollapsed ? null : isLoading ? (
           <LoadingSkeleton
             className={skeletonClassName}
             cellClassName={styles.skeletonCell}

@@ -154,3 +154,7 @@ Run in the owner's signed-in Chrome, from the "Create Event" command on Matter P
 **Dark mode: left for the owner.** The page's `themeOption=darkmode` flag turns the form dark, but the wizard stays light. The browser holds the user's explicit Spaarke preference `spaarke-theme` = `light`, which wins by design (`themeStorage.getEffectiveDarkMode`, ADR-021). Switching it would also change the theme for another session working on the same origin, so the owner checks by setting the Spaarke theme to dark and opening the wizard.
 
 Rows left on dev for later cleanup: events `e6a65599-be22-42e0-9f94-a8e744dab467` and `4290d1ce-d191-4165-ad8a-1cf8ed848d17`.
+
+## Owner's dark-mode look (2026-11-29)
+
+PASS for the wizard: the owner switched the Spaarke theme light → dark → light, and the wizard followed it. Seen with the issues it shares with the other wizards: when launched from a record, the platform dialog frame stays light (#3360, DI-057), and the step title and subtitle run together (#3358, DI-055). Neither is caused by this task.

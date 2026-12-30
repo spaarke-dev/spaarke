@@ -598,6 +598,47 @@ public sealed class IntakeSchemaProfileParityTests
     }
 
     /// <summary>
+    /// P2 B (H11b): customerStaffSystemUserIds is OPTIONAL, an array of 1..MaxUsers distinct non-zero GUIDs — the bounds
+    /// POST /api/runs and H11b apply (CustomerStaffSystemUsersRule) — and a value shaped as the schema allows, sent as the
+    /// skill sends it (the JSON array as a string), passes that rule while one the schema refuses is refused there too.
+    /// </summary>
+    [Fact]
+    public void P2B_CustomerStaffSystemUserIds_IsOptional_WithTheIntakeBounds_AndTheRuleAgrees()
+    {
+        using var doc = JsonDocument.Parse(File.ReadAllText(ResolveRepoRelativePath(IntakeSchemaRelativePath)));
+        var key = Sprk.Provisioning.ControlPlane.Models.IntakeParameterCatalog.CustomerStaffSystemUserIds;
+        var property = doc.RootElement.GetProperty("properties").GetProperty(key);
+
+        ReadStringArrayFromSchema("required").Should().NotContain(key, "no listed staff is the default");
+        property.GetProperty("type").GetString().Should().Be("array");
+        property.GetProperty("minItems").GetInt32().Should().Be(1);
+        property.GetProperty("maxItems").GetInt32()
+            .Should().Be(Sprk.Provisioning.ControlPlane.Core.Models.CustomerStaffSystemUsersRule.MaxUsers);
+        property.GetProperty("uniqueItems").GetBoolean().Should().BeTrue();
+        var items = property.GetProperty("items");
+        items.GetProperty("format").GetString().Should().Be("uuid");
+        items.GetProperty("not").GetProperty("const").GetString().Should().Be("00000000-0000-0000-0000-000000000000");
+
+        Sprk.Provisioning.ControlPlane.Core.Models.CustomerStaffSystemUsersRule
+            .Validate("[\"0b0b0b0b-0000-4000-8000-000000000001\",\"0b0b0b0b-0000-4000-8000-000000000002\"]")
+            .Should().BeOfType<Sprk.Provisioning.ControlPlane.Core.Models.CustomerStaffSystemUsersOutcome.Valid>();
+        Sprk.Provisioning.ControlPlane.Core.Models.CustomerStaffSystemUsersRule.Validate(null)
+            .Should().BeOfType<Sprk.Provisioning.ControlPlane.Core.Models.CustomerStaffSystemUsersOutcome.Absent>();
+        foreach (var refused in new[]
+                 {
+                     "[]",
+                     "[\"00000000-0000-0000-0000-000000000000\"]",
+                     "[\"0b0b0b0b-0000-4000-8000-000000000001\",\"0b0b0b0b-0000-4000-8000-000000000001\"]",
+                     "[\"not-a-guid\"]",
+                     "\"0b0b0b0b-0000-4000-8000-000000000001\"",
+                 })
+        {
+            Sprk.Provisioning.ControlPlane.Core.Models.CustomerStaffSystemUsersRule.Validate(refused)
+                .Should().BeOfType<Sprk.Provisioning.ControlPlane.Core.Models.CustomerStaffSystemUsersOutcome.Invalid>(refused);
+        }
+    }
+
+    /// <summary>
     /// T259 (ISS-010): displayName — the customer business unit's name H10 creates — is sent to POST /api/runs under the
     /// same key and refused there by CustomerBusinessUnitIntake. The schema keeps it optional (the skill defaults it to the
     /// customerId, which always passes), with the same length limit, no leading/trailing whitespace or control character, and

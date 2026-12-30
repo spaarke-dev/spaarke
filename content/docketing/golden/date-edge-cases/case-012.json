@@ -1,0 +1,109 @@
+{
+  "schemaVersion": "golden-case-v1",
+  "id": "case-012",
+  "title": "USPTO: federal holiday on a Saturday observed on Friday; on a Sunday observed on Monday",
+  "category": "closed-days",
+  "origin": {
+    "kind": "research-3.3",
+    "item": "12"
+  },
+  "jurisdiction": "US",
+  "assurance": "authored-draft",
+  "status": "unconfirmed",
+  "statusReason": "Not confirmed from a primary source this session that the USPTO treats the observed Friday (and observed Monday) as a 'Federal holiday within the District of Columbia' for 35 U.S.C. 21(b). MPEP 505 speaks only of Federal holidays generally.",
+  "phase": 1,
+  "operatorChain": [
+    {
+      "op": "anchor",
+      "from": "actionBaseDate"
+    },
+    {
+      "op": "plus",
+      "period": "P3M"
+    },
+    {
+      "op": "roll",
+      "mode": "forward",
+      "calendar": "FIX-USPTO"
+    }
+  ],
+  "inputs": {
+    "dates": {
+      "actionBaseDate": "2027-03-18"
+    },
+    "calendarKnownAt": "2026-12-08T00:00:00Z"
+  },
+  "calendarRefs": [
+    "FIX-USPTO"
+  ],
+  "expected": {
+    "computed": "2027-06-18",
+    "rolled": "2027-06-21",
+    "rollReason": "2027-06-18 Juneteenth observed (19 June is a Saturday); 19-20 weekend"
+  },
+  "variants": [
+    {
+      "key": "sunday-observed-monday",
+      "title": "Independence Day on Sunday, observed Monday 5 July",
+      "inputs": {
+        "dates": {
+          "actionBaseDate": "2027-04-05"
+        },
+        "calendarKnownAt": "2026-12-08T00:00:00Z"
+      },
+      "expected": {
+        "computed": "2027-07-05",
+        "rolled": "2027-07-06",
+        "rollReason": "2027-07-05 Independence Day observed"
+      }
+    },
+    {
+      "key": "new-year-observed-dec31",
+      "title": "New Year's Day 2028 on Saturday, observed Friday 31 Dec 2027",
+      "inputs": {
+        "dates": {
+          "actionBaseDate": "2027-10-31"
+        },
+        "calendarKnownAt": "2026-12-08T00:00:00Z"
+      },
+      "operatorChain": [
+        {
+          "op": "anchor",
+          "from": "actionBaseDate"
+        },
+        {
+          "op": "plus",
+          "period": "P2M"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "FIX-USPTO"
+        }
+      ],
+      "expected": {
+        "computed": "2027-12-31",
+        "rolled": "2028-01-03",
+        "rollReason": "2027-12-31 New Year's Day observed; 2028-01-01/02 weekend"
+      }
+    }
+  ],
+  "source": [
+    {
+      "kind": "statute",
+      "citation": "35 U.S.C. 21(b); 37 CFR 1.7(a)",
+      "evidence": "K",
+      "url": "https://www.law.cornell.edu/uscode/text/35/21",
+      "note": "Saturday, Sunday or Federal holiday within the District of Columbia: next succeeding business day."
+    },
+    {
+      "kind": "statute",
+      "citation": "5 U.S.C. 6103(a)-(b); Executive Order 11582 (observance of holidays falling on Saturday or Sunday)",
+      "evidence": "K",
+      "url": "https://www.law.cornell.edu/uscode/text/5/6103"
+    }
+  ],
+  "openQuestions": [
+    "Confirm (MPEP, a USPTO notice or 37 CFR) that a holiday observed on the preceding Friday or following Monday is a Federal holiday for 35 U.S.C. 21(b). No other case in this corpus depends on an observed day."
+  ]
+}

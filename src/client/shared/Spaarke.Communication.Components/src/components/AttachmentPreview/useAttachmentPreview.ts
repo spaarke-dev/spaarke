@@ -39,8 +39,10 @@ export interface IUseAttachmentPreviewOptions {
   onOpenRecord: (documentId: string) => void;
   /** Called when "Open in desktop" fails (host decides how to surface it); also called with `null` before each attempt. */
   onOpenDesktopError?: (message: string | null) => void;
-  /** Close the dialog when "Open in desktop" fails (use when the host shows the error behind the dialog). */
+  /** Close the dialog when "Open in desktop" / `onOpenError` fires (use when the host shows the error behind the dialog). */
   closeOnOpenDesktopError?: boolean;
+  /** Called with a plain message when "Open in web" or "Copy link" cannot resolve the open links (403/404/network). */
+  onOpenError?: (message: string) => void;
   /** Opens the web URL ("Open in web"). Default: a new browser tab; a PCF passes its Xrm `openUrl`. */
   openExternal?: (url: string) => void;
 }
@@ -83,6 +85,7 @@ export function useAttachmentPreview(opts: IUseAttachmentPreviewOptions): IUseAt
     onOpenRecord,
     onOpenDesktopError,
     closeOnOpenDesktopError,
+    onOpenError,
     openExternal = openInNewTab,
   } = opts;
   const [previewItem, setPreviewItem] = React.useState<IAttachmentItem | null>(null);
@@ -125,6 +128,10 @@ export function useAttachmentPreview(opts: IUseAttachmentPreviewOptions): IUseAt
         const links = await apiService.getOpenLinks(documentId);
         if (mode !== 'desktop') {
           if (links?.webUrl) openExternal(links.webUrl);
+          else {
+            onOpenError?.('Could not open the file.');
+            if (closeOnOpenDesktopError) setPreviewItem(null);
+          }
           return;
         }
         // Office files open in the Office app; anything else downloads through the BFF (ISS-004) — not the
@@ -153,6 +160,11 @@ export function useAttachmentPreview(opts: IUseAttachmentPreviewOptions): IUseAt
       void (async () => {
         const links = await apiService.getOpenLinks(documentId);
         const url = links?.webUrl;
+        if (!url) {
+          onOpenError?.('Could not copy the link.');
+          if (closeOnOpenDesktopError) setPreviewItem(null);
+          return;
+        }
         // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- navigator.clipboard is absent in insecure contexts and some hosts, though the DOM lib types it as always present
         if (url && navigator.clipboard?.writeText) {
           await navigator.clipboard.writeText(url);

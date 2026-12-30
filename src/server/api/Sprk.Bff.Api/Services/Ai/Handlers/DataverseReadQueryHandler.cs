@@ -332,7 +332,8 @@ public sealed class DataverseReadQueryHandler : IToolHandler
             // to their Web-API `_{name}_value` form — selecting a lookup by its logical name
             // (e.g. sprk_practicearea on sprk_matter) previously failed the whole query with
             // "property does not exist", which the model relayed as a broken column.
-            var metaResponse = await _dataverse.GetAsync(
+            // Task 011: asked once per request, still as the caller (ChatToolMetadataReads); the query stays on the caller's client.
+            var metaResponse = await ChatToolMetadataReads.For(_dataverse, _httpContextAccessor).GetAsync(
                 $"EntityDefinitions(LogicalName='{translation.EntityLogicalName}')?$select=EntitySetName,PrimaryIdAttribute" +
                 "&$expand=Attributes($select=LogicalName,AttributeType)",
                 cancellationToken).ConfigureAwait(false);

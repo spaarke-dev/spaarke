@@ -163,10 +163,9 @@ describe('Briefing widget: no opening result', () => {
 
     expect(await screen.findByText('Acme v. Globex')).toBeInTheDocument();
     expect(callTool).toHaveBeenCalledTimes(1);
-    // The component asks for its default windows (5 days, 7 days = 168 hours of recency). The tool's own defaults for an absent window are
-    // the same two values (GetBriefingTool.DefaultDueWithinDays / DefaultRecencyHours; GetBriefingToolTests pins them), so this read and a
-    // model's call with no arguments show the same briefing.
-    expect(callTool).toHaveBeenCalledWith('spaarke_get_briefing', { dueWithinDays: 5, recencyHours: 168 });
+    // No windows: the tool applies the caller's saved Daily Digest windows, else its defaults (#3232), so this read and a model's call
+    // with no arguments show the same briefing.
+    expect(callTool).toHaveBeenCalledWith('spaarke_get_briefing', {});
     noNetworkOrXrm();
   });
 

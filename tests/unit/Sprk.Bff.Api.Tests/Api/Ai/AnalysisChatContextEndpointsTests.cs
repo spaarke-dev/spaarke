@@ -1,38 +1,32 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using FluentAssertions;
-using Microsoft.AspNetCore.Routing;
-using Sprk.Bff.Api.Api.Ai;
 using Sprk.Bff.Api.Models.Ai.Chat;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Api.Ai;
 
-// Task 070 (2026-05-31) → Task 023 r2 (2026-06-01): class-level trait "repaired" now
-// reflects ALL 10 tests in the class. RB-T070-03 closed via Path 1 (owner-approved
-// 2026-06-01, decision D-12) — a config-key-gated test seam (Analysis:UseStubResolver)
-// in AnalysisChatContextResolver restores canned-response behavior for non-GUID
-// analysisIds in the in-process CustomWebAppFactory. Production traffic is unaffected
-// (production never sets the seam key). The 7 affected tests are flipped Skip→Pass
-// and their per-test "real-bug-pending-fix" trait is replaced with "repaired".
+// Task 070 (2026-05-31) → Task 023 r2 (2026-06-01): class-level trait "repaired".
+// GitHub #4309: the route is now {analysisId:guid} behind the analysis-read rule (the same rule as
+// GET /api/ai/analysis/{analysisId:guid}). The non-GUID resolver test seam is removed (it could no longer be
+// reached through HTTP), so the response-shape tests that relied on it now run against a GUID in the
+// AnalysisAuthHost, with the read rule allowing the caller (as the GET analysis contract tests do).
 [Trait("status", "repaired")]
 
 /// <summary>
-/// Tests for the GET /api/ai/chat/context-mappings/analysis/{analysisId} endpoint.
+/// Tests for the GET /api/ai/chat/context-mappings/analysis/{analysisId:guid} endpoint.
 ///
 /// Tests cover:
-/// - Endpoint registration and route structure (ADR-001: Minimal API)
+/// - Endpoint registration and route structure (ADR-001: Minimal API), through the real Program pipeline
 /// - Authentication/authorization enforcement (ADR-008: endpoint filters)
-/// - HTTP GET with a valid analysisId returns 200 with <see cref="AnalysisChatContextResponse"/>
-/// - HTTP GET with an analysisId that cannot be resolved returns 404
-/// - Missing auth returns 401
+/// - A caller the read rule allows gets 200 with <see cref="AnalysisChatContextResponse"/>
+/// - Missing auth is not 200; a non-GUID id does not match the route
 /// - Response model structure (inline actions, playbook info, analysis context)
 ///
-/// NOTE: The endpoint uses a stub <see cref="AnalysisChatContextResolver"/> (pending task 021
-/// Dataverse integration). All GET requests with any analysisId return a 200 with the default
-/// stub response. The 404 path cannot be exercised until the Dataverse implementation is complete.
-/// Tests for that scenario are marked Skip with an explanatory note.
+/// The authorization decisions themselves (deny cases, uniform 404, withholding) are in
+/// <c>AnalysisEndpointsAuthorizationContractTests</c> (#4309 region).
 /// </summary>
 public class AnalysisChatContextEndpointsTests : IClassFixture<CustomWebAppFactory>
 {
@@ -42,10 +36,6 @@ public class AnalysisChatContextEndpointsTests : IClassFixture<CustomWebAppFacto
         PropertyNameCaseInsensitive = true,
     };
 
-    // Task 059: the endpoint reads tenantId from the `tid` JWT claim and nothing else. This is the
-    // value FakeAuthHandler now injects (WorkspaceTestConstants.TestTenantId).
-    private const string TestTenantId = "test-tenant-001";
-
     private readonly HttpClient _client;
 
     public AnalysisChatContextEndpointsTests(CustomWebAppFactory factory)
@@ -53,20 +43,8 @@ public class AnalysisChatContextEndpointsTests : IClassFixture<CustomWebAppFacto
         _client = factory.CreateClient();
     }
 
-    /// <summary>
-    /// Pass-through retained so the call sites below still read as "this request carries a tenant".
-    /// It no longer SETS anything: task 059 gave FakeAuthHandler the `tid` claim a real Entra token
-    /// always carries, so the tenant now arrives the way production delivers it.
-    /// </summary>
-    private static HttpRequestMessage WithTenantHeader(HttpRequestMessage request) => request;
-
     // =========================================================================
-    // Endpoint Registration Tests (ADR-001 — Minimal API)
-    // =========================================================================
-
-
-    // =========================================================================
-    // Authentication Tests (ADR-008)
+    // Authentication and routing through the real Program pipeline (ADR-001, ADR-008)
     // =========================================================================
 
     [Fact]
@@ -75,7 +53,7 @@ public class AnalysisChatContextEndpointsTests : IClassFixture<CustomWebAppFacto
         // Arrange — no Authorization header (FakeAuthHandler rejects unauthenticated requests)
 
         // Act
-        var response = await _client.GetAsync("/api/ai/chat/context-mappings/analysis/analysis-001");
+        var response = await _client.GetAsync($"/api/ai/chat/context-mappings/analysis/{Guid.NewGuid()}");
 
         // Assert
         response.StatusCode.Should().BeOneOf(
@@ -84,172 +62,157 @@ public class AnalysisChatContextEndpointsTests : IClassFixture<CustomWebAppFacto
     }
 
     [Fact]
-    public async Task GetAnalysisChatContext_WithAuth_DoesNotReturn404()
+    public async Task GetAnalysisChatContext_WithAuth_IsRoutedToTheAnalysisReadRule()
     {
         // Arrange
         _client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "test-token");
 
-        // Act
-        var response = await _client.GetAsync("/api/ai/chat/context-mappings/analysis/analysis-001");
+        // Act — an analysis the fixture's Dataverse cannot show the caller
+        var response = await _client.GetAsync($"/api/ai/chat/context-mappings/analysis/{Guid.NewGuid()}");
 
-        // Assert — endpoint is registered and reachable
-        response.StatusCode.Should().NotBe(HttpStatusCode.NotFound,
-            "endpoint /api/ai/chat/context-mappings/analysis/{analysisId} must be registered");
-        response.StatusCode.Should().NotBe(HttpStatusCode.MethodNotAllowed,
-            "endpoint must support GET");
-    }
-
-    // =========================================================================
-    // Successful Resolution Tests (200 OK)
-    // =========================================================================
-
-    // RB-T070-03 repaired 2026-06-01 (task 023 Path 1 / D-12):
-    // Test seam Analysis:UseStubResolver=true is set in CustomWebAppFactory; non-GUID
-    // analysisIds return a canned AnalysisChatContextResponse so this assertion holds.
-    [Fact]
-    [Trait("status", "repaired")]
-    public async Task GetAnalysisChatContext_WithAuth_Returns200_WithStubResolver()
-    {
-        // Arrange
-        _client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "test-token");
-
-        // Act — stub Dataverse resolver always returns a non-null response
-        var response = await _client.SendAsync(WithTenantHeader(new HttpRequestMessage(HttpMethod.Get,
-            "/api/ai/chat/context-mappings/analysis/analysis-stub-001")));
-
-        // Assert
-        response.StatusCode.Should().Be(HttpStatusCode.OK,
-            "stub resolver returns a non-null response for any analysisId");
+        // Assert — the endpoint is registered and the read rule answered: the uniform 404 carries a reasonCode,
+        // a route miss does not.
+        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        var body = JsonNode.Parse(await response.Content.ReadAsStringAsync())!;
+        body["reasonCode"]!.GetValue<string>().Should().Be("sdap.access.deny.record_unavailable",
+            "the analysis-read rule refuses with the uniform 404, so an unknown id and a refused id look alike");
     }
 
     [Fact]
-    [Trait("status", "repaired")]
-    public async Task GetAnalysisChatContext_WithAuth_ResponseDeserializesTo_AnalysisChatContextResponse()
+    public async Task GetAnalysisChatContext_NonGuidId_DoesNotMatchTheRoute()
     {
         // Arrange
         _client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "test-token");
-        const string analysisId = "analysis-stub-deserialize";
 
-        // Act
-        var response = await _client.SendAsync(WithTenantHeader(new HttpRequestMessage(HttpMethod.Get,
-            $"/api/ai/chat/context-mappings/analysis/{analysisId}")));
+        // Act — the former stub path (non-GUID id) is no longer reachable through HTTP
+        var response = await _client.GetAsync("/api/ai/chat/context-mappings/analysis/analysis-stub-001");
 
         // Assert
+        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await response.Content.ReadAsStringAsync()).Should().BeEmpty("no endpoint matched, so nothing ran");
+    }
+
+    // =========================================================================
+    // Successful Resolution Tests (200 OK) — a GUID the read rule allows
+    // =========================================================================
+
+    /// <summary>
+    /// Starts an <see cref="AnalysisAuthHost"/> with an analysis on a document the caller may Read and no playbook
+    /// (so the resolver falls back to all seven capabilities), and GETs its chat context.
+    /// </summary>
+    private static async Task<(HttpResponseMessage Response, Guid AnalysisId, AnalysisAuthHost Host)> GetAllowedAsync()
+    {
+        var host = await AnalysisAuthHost.StartAsync();
+        var analysisId = Guid.NewGuid();
+        var documentId = Guid.NewGuid();
+        host.SeedAnalysis(analysisId, new() { ["sprk_documentid"] = ("sprk_document", documentId) });
+        host.Access.Grant("sprk_documents", documentId, Spaarke.Dataverse.AccessRights.Read);
+
+        var request = new HttpRequestMessage(HttpMethod.Get, $"/api/ai/chat/context-mappings/analysis/{analysisId}");
+        request.Headers.Add(AnalysisAuthzTestAuthHandler.CallerHeader, "1");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", "caller-token");
+        return (await host.SendAsync(request), analysisId, host);
+    }
+
+    private static async Task<AnalysisChatContextResponse> ReadContextAsync(HttpResponseMessage response)
+    {
         response.StatusCode.Should().Be(HttpStatusCode.OK);
-        var json = await response.Content.ReadAsStringAsync();
-        var context = JsonSerializer.Deserialize<AnalysisChatContextResponse>(json, JsonOptions);
-
+        var context = JsonSerializer.Deserialize<AnalysisChatContextResponse>(
+            await response.Content.ReadAsStringAsync(), JsonOptions);
         context.Should().NotBeNull("response should deserialize to AnalysisChatContextResponse");
-        context!.AnalysisContext.Should().NotBeNull("response must include AnalysisContext");
+        return context!;
+    }
+
+    [Fact]
+    [Trait("status", "repaired")]
+    public async Task GetAnalysisChatContext_AllowedReader_Returns200()
+    {
+        var (response, _, host) = await GetAllowedAsync();
+        await using var hostScope = host;
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK,
+            "a caller the analysis-read rule allows gets the resolved context");
+    }
+
+    [Fact]
+    [Trait("status", "repaired")]
+    public async Task GetAnalysisChatContext_AllowedReader_ResponseDeserializesTo_AnalysisChatContextResponse()
+    {
+        var (response, _, host) = await GetAllowedAsync();
+        await using var hostScope = host;
+
+        var context = await ReadContextAsync(response);
+
+        context.AnalysisContext.Should().NotBeNull("response must include AnalysisContext");
         context.InlineActions.Should().NotBeNull("response must include InlineActions list");
     }
 
     [Fact]
     [Trait("status", "repaired")]
-    public async Task GetAnalysisChatContext_WithAuth_ResponseContainsAnalysisId()
+    public async Task GetAnalysisChatContext_AllowedReader_ResponseContainsAnalysisId()
     {
-        // Arrange
-        _client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "test-token");
-        const string analysisId = "analysis-id-roundtrip-test";
+        var (response, analysisId, host) = await GetAllowedAsync();
+        await using var hostScope = host;
 
-        // Act
-        var response = await _client.SendAsync(WithTenantHeader(new HttpRequestMessage(HttpMethod.Get,
-            $"/api/ai/chat/context-mappings/analysis/{analysisId}")));
+        var context = await ReadContextAsync(response);
 
-        // Assert — analysisId is echoed back in the AnalysisContext
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
-        var json = await response.Content.ReadAsStringAsync();
-        var context = JsonSerializer.Deserialize<AnalysisChatContextResponse>(json, JsonOptions);
-
-        context!.AnalysisContext.AnalysisId.Should().Be(analysisId,
+        context.AnalysisContext.AnalysisId.Should().Be(analysisId.ToString(),
             "AnalysisContext.AnalysisId must match the route parameter");
     }
 
     [Fact]
     [Trait("status", "repaired")]
-    public async Task GetAnalysisChatContext_WithAuth_ResponseHasNonEmptyDefaultPlaybookName()
+    public async Task GetAnalysisChatContext_AllowedReader_ResponseHasNonEmptyDefaultPlaybookName()
     {
-        // Arrange
-        _client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "test-token");
+        var (response, _, host) = await GetAllowedAsync();
+        await using var hostScope = host;
 
-        // Act
-        var response = await _client.SendAsync(WithTenantHeader(new HttpRequestMessage(HttpMethod.Get,
-            "/api/ai/chat/context-mappings/analysis/analysis-stub-playbook")));
+        var context = await ReadContextAsync(response);
 
-        // Assert — stub returns "Default Analysis Playbook"
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
-        var json = await response.Content.ReadAsStringAsync();
-        var context = JsonSerializer.Deserialize<AnalysisChatContextResponse>(json, JsonOptions);
-
-        context!.DefaultPlaybookName.Should().NotBeNullOrWhiteSpace(
+        context.DefaultPlaybookName.Should().NotBeNullOrWhiteSpace(
             "DefaultPlaybookName must be present so the AnalysisWorkspace UI can display it");
     }
 
     [Fact]
     [Trait("status", "repaired")]
-    public async Task GetAnalysisChatContext_WithAuth_StubResponse_ContainsAllSevenInlineActions()
+    public async Task GetAnalysisChatContext_AllowedReader_NoPlaybook_ContainsAllSevenInlineActions()
     {
-        // Arrange
-        _client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "test-token");
+        var (response, _, host) = await GetAllowedAsync();
+        await using var hostScope = host;
 
-        // Act — stub resolver maps all 7 capabilities to inline actions
-        var response = await _client.SendAsync(WithTenantHeader(new HttpRequestMessage(HttpMethod.Get,
-            "/api/ai/chat/context-mappings/analysis/analysis-stub-actions")));
+        var context = await ReadContextAsync(response);
 
-        // Assert
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
-        var json = await response.Content.ReadAsStringAsync();
-        var context = JsonSerializer.Deserialize<AnalysisChatContextResponse>(json, JsonOptions);
-
-        context!.InlineActions.Should().HaveCount(7,
-            "stub resolver includes all 7 capability actions so the UI can render QuickActionChips during development");
+        context.InlineActions.Should().HaveCount(7,
+            "an analysis with no playbook falls back to all 7 capability actions so the UI can render QuickActionChips");
     }
 
     [Fact]
     [Trait("status", "repaired")]
-    public async Task GetAnalysisChatContext_WithAuth_StubResponse_IncludesSelectionReviseWithDiffType()
+    public async Task GetAnalysisChatContext_AllowedReader_IncludesSelectionReviseWithDiffType()
     {
-        // Arrange
-        _client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "test-token");
+        var (response, _, host) = await GetAllowedAsync();
+        await using var hostScope = host;
 
-        // Act
-        var response = await _client.SendAsync(WithTenantHeader(new HttpRequestMessage(HttpMethod.Get,
-            "/api/ai/chat/context-mappings/analysis/analysis-stub-diff")));
-
-        // Assert — selection_revise action must be present with actionType='diff'
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
-        var json = await response.Content.ReadAsStringAsync();
-        var context = JsonSerializer.Deserialize<AnalysisChatContextResponse>(json, JsonOptions);
-
-        var selectionRevise = context!.InlineActions
+        var context = await ReadContextAsync(response);
+        var selectionRevise = context.InlineActions
             .FirstOrDefault(a => a.Id == PlaybookCapabilities.SelectionRevise);
 
-        selectionRevise.Should().NotBeNull("selection_revise action must be present in stub response");
+        selectionRevise.Should().NotBeNull("selection_revise action must be present");
         selectionRevise!.ActionType.Should().Be("diff",
             "selection_revise must be of actionType 'diff' to trigger DiffReviewPanel");
     }
 
     [Fact]
     [Trait("status", "repaired")]
-    public async Task GetAnalysisChatContext_WithAuth_ContentType_IsApplicationJson()
+    public async Task GetAnalysisChatContext_AllowedReader_ContentType_IsApplicationJson()
     {
-        // Arrange
-        _client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "test-token");
+        var (response, _, host) = await GetAllowedAsync();
+        await using var hostScope = host;
 
-        // Act
-        var response = await _client.SendAsync(WithTenantHeader(new HttpRequestMessage(HttpMethod.Get,
-            "/api/ai/chat/context-mappings/analysis/analysis-stub-ct")));
-
-        // Assert
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         response.Content.Headers.ContentType?.MediaType.Should().Be("application/json",
             "endpoint response must be application/json for JSON deserialization by the client");
     }
-
-    // The 404-path test lived here. It asserted an unimplemented behavior against a stub resolver
-    // that always returns non-null, so it could never run without live Dataverse. Removed rather
-    // than left permanently skipped: the 404 contract belongs in a contract test written WITH
-    // `ResolveFromDataverseAsync`, not in a placeholder that reads as coverage.
 }
 
 /// <summary>

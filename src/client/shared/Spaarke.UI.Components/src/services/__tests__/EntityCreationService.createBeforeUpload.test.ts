@@ -111,4 +111,41 @@ describe('EntityCreationService.uploadFilesToSpe — create-before-upload contra
     expect(url).toContain('/api/obo/records/sprk_matter/11111111-1111-1111-1111-111111111111/files/brief.docx');
     expect(url).not.toContain('/api/obo/me/files/');
   });
+
+  it.each([
+    ['with a record', { entityLogicalName: 'sprk_matter', recordId: '11111111-1111-1111-1111-111111111111' }],
+    ['with no record yet', null],
+  ])(
+    "%s, keeps both files when the name is taken and the user's name on the document (GitHub #4623)",
+    async (_case, upload) => {
+      const authFetch = jest.fn(async (url: string, _init?: RequestInit) =>
+        url.includes('/files/')
+          ? ({
+              ok: true,
+              status: 200,
+              json: async () => ({ id: 'item-1', name: 'brief 1.docx', size: 1, driveId: 'drive-1' }),
+            } as unknown as Response)
+          : ({
+              ok: true,
+              status: 201,
+              json: async () => ({ id: 'doc-1' }),
+              text: async () => '{}',
+            } as unknown as Response)
+      );
+      const service = new EntityCreationService(stubWebApi(), authFetch, 'https://bff.example.com');
+
+      await service.uploadAndCreateDocuments(upload, [uploadedFile()], {
+        parentEntityName: 'sprk_matters',
+        parentEntityId: '11111111-1111-1111-1111-111111111111',
+        navigationProperty: 'sprk_Matter',
+      });
+
+      expect(authFetch.mock.calls[0][0]).toContain('conflictBehavior=rename');
+      const create = authFetch.mock.calls.find(([url]) => url.endsWith('/child-records/sprk_document'))!;
+      expect(JSON.parse(String(create[1]!.body))).toMatchObject({
+        sprk_documentname: 'brief.docx',
+        sprk_filename: 'brief 1.docx',
+      });
+    }
+  );
 });

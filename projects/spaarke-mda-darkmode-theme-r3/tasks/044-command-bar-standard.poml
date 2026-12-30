@@ -1,0 +1,104 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="044" project="spaarke-mda-darkmode-theme-r3">
+  <metadata>
+    <title>Command-bar standard: author the owner-approved command bars per table (source only)</title>
+    <phase>4 Theme switch reach</phase>
+    <gate>blocked: needs 040 (merge script); 043 done and the review page approved 2026-12-04</gate>
+    <status>completed</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Changes shared entity-ribbon content on many tables (other projects' commands live there), adds icon web resources and extends a deployment script's input with tests</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Literal translation of an owner-approved per-table spec into ribbon XML and a JSON input, with 040's merge script as the reference</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>After 043 (approved spec) and 040 (the merge script it feeds); deploys with 041 so each table is imported once</parallel-reason>
+    <deps>040, 043</deps>
+    <tags>ribbon, dataverse, infrastructure, testing</tags>
+    <estimated-effort>4-6 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Turn the owner-approved review page (task 043's `command-bars.json`, approved rows only) into `infrastructure/dataverse/ribbon/ThemeSwitch/command-bar-standard.json` and any ribbon XML it needs (HideCustomAction entries, relabelled/re-iconned Spaarke buttons, the form `Create` menu), so that 040's `Set-ThemeSwitchRibbon.ps1` applies it in the same per-table merge. Source only: no Dataverse write.</prompt>
+  <role>SPAARKE platform developer. Expert in Dataverse RibbonDiffXml (HideCustomAction, FlyoutAnchor/Menu/MenuSection, Sequence), web resources and PowerShell with Pester.</role>
+  <goal>`command-bar-standard.json` and its XML implement every approved row; the 040 dry run and Pester pass with it; a fixture per change kind (hide, relabel, icon, move, group) proves the merge; rows needing another project's agreement are applied only where that project agreed in writing (issue comment).</goal>
+
+  <context>
+    <background>Owner approved the review page on 2026-12-04 (notes/decisions.md#ribbon-review-answers): every row on the page plus the rows decisions 2, 6 and 10 add; Create To Do uses the Microsoft To Do icon (decision 4: the existing web resource `sprk_/icons/apps/microsoft-to-do.svg`, unmodified; add no copy); New first only (decision 3); the 87 default-bar tables are out (decision 12). Owner 2026-12-04 (notes/decisions.md#ribbon-route): command-bar standard from the Matter and Project list views and the Matter form; one review page for every table (task 043); the cleanup ships in the same per-table merge as the Theme switch (040/041).</background>
+    <relevant-files>
+      <file role="new">infrastructure/dataverse/ribbon/ThemeSwitch/command-bar-standard.json</file>
+      <file role="new">infrastructure/dataverse/ribbon/ThemeSwitch/fixtures/command-bar/ (one fixture per change kind)</file>
+      <file role="modify">tests/scripts/Set-ThemeSwitchRibbon.Tests.ps1 (cases for command-bar-standard.json)</file>
+      <file role="new">src/client/webresources/icons/ (only the Fluent icons the approved rows name and that do not exist yet as sprk_ SVG web resources)</file>
+      <file role="canonical-reference">projects/spaarke-mda-darkmode-theme-r3/notes/ribbon-review/command-bars.json (approved rows) and notes/ribbon-review.md</file>
+      <file role="canonical-reference">infrastructure/dataverse/ribbon/ThemeSwitch/Set-ThemeSwitchRibbon.ps1 (task 040; the merge this input feeds)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="043" status="pending">Review page data, approved by the owner</dependency>
+      <dependency task="040" status="pending">Per-table merge script that reads command-bar-standard.json</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Applies to every change: only rows the owner approved on the review page; nothing by analogy that the owner did not approve.</constraint>
+    <constraint source="project">Applies to buttons owned by another project's ribbon family (e.g. Access/Check Access, Playbook Library, Summarize Files, Find Similar): change only after that project agreed on the filed issue; otherwise leave unchanged and list it in task notes.</constraint>
+    <constraint source="project">Applies to icons: Fluent UI icons as sprk_ SVG web resources; no third-party or product brand logo unless the owner approved a specific asset.</constraint>
+    <constraint source="project">Applies to this task's execution: no Dataverse write (deploy is 041 with the owner's go).</constraint>
+    <constraint source="ADR-006">Applies to ribbon commands: existing command functions only; no new logic in ribbon XML.</constraint>
+    <constraint source="ADR-038">Applies to the tests: cover each change kind and the negatives below; anything beyond needs a one-line justification in task notes.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/skills/ribbon-edit/SKILL.md</file>
+      <file>.claude/constraints/plugins.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/adr/ADR-006-pcf-over-webresources.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>projects/spaarke-mda-darkmode-theme-r3/notes/decisions.md (#ribbon-route)</file>
+      <file>projects/spaarke-mda-darkmode-theme-r3/notes/ribbon-review.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read the approved rows and the agreements on other projects' issues; record in task notes what is in and what waits.</step>
+    <step order="2">Write command-bar-standard.json (per table and bar: hide, relabel, icon, sequence, group) and the XML snippets it references.</step>
+    <step order="3">Add the missing icon web resources (Fluent SVGs) named by approved rows.</step>
+    <step order="4">Add fixtures and Pester cases; run the 040 dry run and Pester.</step>
+    <step order="5">Update TASK-INDEX.md: status `✅ [done]`; run the drift check.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If a row is not approved, or another project has not agreed to a change to its button, STOP for that row; do not guess.</trigger>
+    <trigger>If a change cannot be expressed in the table's entity ribbon (e.g. a system app action that only an app-level setting hides), STOP and report the mechanism needed.</trigger>
+    <trigger>If any step would write to Dataverse, STOP: that is 041 with the owner's go.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>CAPABILITY-INDEX: no command-bar-standard row. Today each table's buttons are hand-edited in SpaarkeMaster RibbonDiff and infrastructure/dataverse/ribbon/* sources.</existing>
+    <extension>Yes: it is an input to 040's merge script, not a new tool; the only new files are the JSON, fixtures and missing icons.</extension>
+    <cost-of-doing-nothing>The owner's command-bar standard stays unimplemented: "+New" labels, missing icons, Show Chart / Email a Link / Flow / queue buttons visible, inconsistent order across tables.</cost-of-doing-nothing>
+  </justification>
+
+  <outputs>
+    <output type="code">infrastructure/dataverse/ribbon/ThemeSwitch/command-bar-standard.json</output>
+    <output type="test">infrastructure/dataverse/ribbon/ThemeSwitch/fixtures/command-bar/</output>
+    <output type="test">tests/scripts/Set-ThemeSwitchRibbon.Tests.ps1</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Every approved row in the review data has a matching entry in command-bar-standard.json, and no entry exists without an approved row.</criterion>
+    <criterion testable="true">Given a fixture per change kind (hide, relabel, icon, move, group), when merged, then exactly that change is present and every other node is unchanged.</criterion>
+    <criterion testable="true">Negative: a row touching another project's button without a recorded agreement is skipped and reported by the dry run.</criterion>
+    <criterion testable="true">Negative: merging twice gives the same output (idempotent).</criterion>
+    <criterion testable="true">The 040 dry run exits 0 and `Invoke-Pester tests/scripts/Set-ThemeSwitchRibbon.Tests.ps1` passes.</criterion>
+    <criterion testable="true">No Dataverse write during this task.</criterion>
+  </acceptance-criteria>
+
+  <notes>Owner examples 2026-12-04: Matter list ("+New Matter" label/icon; hide Show Chart, Email a Link, Flow), Project list (same, plus order), Matter form (New after Save; Create menu with Create Event, Create Project, Create To Do, Summarize Files, Find Similar; icons; remove Playbook Library; hide Check Access, Add to Queue, Queue Item Details).
+  Completed 2026-12-04: see notes/task-044-notes.md (338 hides applied now, 25 rows held for owners; decision-10 unhides and the cross-group move escalated). rework: none task 044</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

@@ -57,6 +57,7 @@ public class DocumentEmailIdentityFilterTests
 
     private List<Entity> _archiveRows = new();
     private List<Entity> _standaloneRows = new();
+    private readonly List<Entity> _sentWithRows = new();
     private Exception? _archiveFault;
     private Exception? _standaloneFault;
     private Func<Guid, AuthorizationResult> _decide = _ => Allow;
@@ -78,6 +79,13 @@ public class DocumentEmailIdentityFilterTests
             .Setup(e => e.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
             .Returns((QueryExpression q, CancellationToken ct) =>
             {
+                // Task 157a: the email's communication lookup (also TopCount 1) finds none.
+                if (q.EntityName == "sprk_communication")
+                    return Task.FromResult(new EntityCollection());
+
+                if (q.EntityName == "sprk_communicationattachment")
+                    return Task.FromResult(new EntityCollection(_sentWithRows));
+
                 if (q.TopCount == 1)
                 {
                     _archiveQueries.Add(q);
@@ -678,6 +686,44 @@ public class DocumentEmailIdentityFilterTests
         saved.Counts["Child.pdf"].Should().Be(1, "listed by both lookups, it is one document");
         _checks.Select(c => c.ResourceId).Should().Equal(Id(1).ToString(), Id(2).ToString());
         _documents.Verify(d => d.GetDocumentsByParentAsync(emlId, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    /// <summary>
+    /// Task 171: archiving a sent email also saves a copy of each attachment, so one attachment can be found twice. The sizes are those of
+    /// the copies saved under the .eml (0: none recorded) and of the documents the email was sent with, all named the same.
+    /// </summary>
+    [Theory]
+    [InlineData(new[] { 100 }, new[] { 100 }, 1, "the copy has the size of the document it was sent from")]
+    [InlineData(new[] { 0 }, new[] { 100 }, 1, "a copy of unknown size stands for the document")]
+    [InlineData(new[] { 200 }, new[] { 100 }, 2, "a file of another size is another file")]
+    [InlineData(new[] { 100 }, new[] { 100, 100 }, 2, "one copy stands for one document only")]
+    [InlineData(new[] { 0 }, new[] { 100, 300 }, 2, "one copy of unknown size stands for one document only")]
+    [InlineData(new int[0], new[] { 100 }, 1, "a document sent with the email and not copied is saved")]
+    public async Task ReadSaved_AnAttachmentFoundAsACopyAndAsTheDocumentItWasSentFrom_CountsOnce(
+        int[] copies, int[] sentWith, int expected, string because)
+    {
+        var (emlId, communication) = (Id(0xE1), Id(0xC1));
+        _documents
+            .Setup(d => d.GetDocumentsByParentAsync(emlId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(copies.Select((size, i) => new DocumentEntity
+            {
+                Id = Id(0x10 + i).ToString("D"),
+                Name = "A.pdf",
+                FileSize = size == 0 ? null : size,
+            }).ToList());
+        _sentWithRows.AddRange(sentWith.Select((size, i) => new Entity("sprk_communicationattachment", Id(0x30 + i))
+        {
+            ["sprk_name"] = "A.pdf",
+            ["sprk_document"] = new EntityReference("sprk_document", Id(0x20 + i)),
+            ["doc.sprk_filesize"] = new AliasedValue("sprk_document", "sprk_filesize", size),
+        }));
+
+        var saved = await DocumentEmailIdentityFilter.ReadSavedAttachmentsAsync(
+            emlId, excludedDocumentId: null, new DocumentUrlIdentityResolution.EmailKeys(MessageId, null), Http(), _log, CancellationToken.None,
+            communication);
+
+        saved!.Counts.Should().ContainKey("A.pdf", because).WhoseValue.Should().Be(expected, because);
+        _log.Warnings.Should().BeEmpty();
     }
 
     [Fact]

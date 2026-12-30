@@ -147,6 +147,10 @@ public class AccessTableAppOnlyWriterTests
             // Ontology pass 2 (F1): the lane and the policy pair are typed-writer-only access inputs.
             "sprk_lane", "sprk_policy", "sprk_policyversion",
         ],
+
+        // ebilling-r1 task 197 (#2274): the rule set firm-visibility columns join the app-only access-column refusal set (typed writers only:
+        // RuleSetService, ProcedureService, ProcedureAssignmentService).
+        ["sprk_ruleset"] = ["sprk_visibletofirms", "sprk_scope", "sprk_firm"],
     };
 
     /// <summary>
@@ -173,7 +177,9 @@ public class AccessTableAppOnlyWriterTests
         null,
     };
 
-    private static readonly string[] Roots = ["sprk_matter", "sprk_project", "sprk_workassignment"];
+    // spaarke-ip-module-r1 task 030: the IP family is a registry root (a secure root), so its secure flag, access columns and
+    // container are refused to an app-only generic writer like a matter's.
+    private static readonly string[] Roots = ["sprk_matter", "sprk_project", "sprk_workassignment", "sprk_ipfamily"];
 
     private static readonly string[] RootColumns =
         ["sprk_issecure", "sprk_accesspermission", "sprk_accessinheritance", "sprk_securitybu", "sprk_containerid"];
@@ -325,7 +331,7 @@ public class AccessTableAppOnlyWriterTests
     [InlineData("sprk_todo", "sprk_containerid")]
     [InlineData("sprk_invoice", "sprk_issecure")]
     [InlineData("sprk_servicerequest", "sprk_securitybu")]
-    [InlineData("sprk_communication", "sprk_accesspermission")]
+    [InlineData("sprk_event", "sprk_accesspermission")] // #4311: a communication's is refused now, as its own narrowing (not as a root's)
     [InlineData("contact", "sprk_containerid")]
     [InlineData("businessunit", "sprk_name")]
     public void TheSameColumnOnANonRoot_IsNotRefusedAsASecureRoot(string table, string key) =>
@@ -482,7 +488,7 @@ public class AccessTableAppOnlyWriterTests
         [
             SecureRootInheritance.RecordTypeRefEntity,
             Sprk.Bff.Api.Services.Communication.CommunicationFanOutTargetingService.ParticipantEntity,
-            Sprk.Bff.Api.Services.Communication.Membership.MembershipReconciler.ChannelRefEntity,
+            "sprk_communicationchannelref", // history table (ADR-046 A1): no writer or reader constant remains after r4 task 023; it must still be refused
             // #2253 fix round 4 (K-4).
             DataverseAllowedIndexesProvider.CatalogEntity,
             Sprk.Bff.Api.Services.Ai.Membership.MembershipJunctionUpdater.JunctionEntityLogicalName,
@@ -663,6 +669,9 @@ public class AccessTableAppOnlyWriterTests
             (Sprk.Bff.Api.Services.Signals.SignalCoreRecordAccess.SignalTable, "sprk_lane"),
             (Sprk.Bff.Api.Services.Signals.SignalCoreRecordAccess.SignalTable, "sprk_policy"),
             (Sprk.Bff.Api.Services.Signals.SignalCoreRecordAccess.SignalTable, "sprk_policyversion"),
+            (Sprk.Bff.Api.Services.Finance.RuleSetService.RuleSetEntity, Sprk.Bff.Api.Services.Finance.Procedures.RecordRuleSet.ScopeColumn),
+            (Sprk.Bff.Api.Services.Finance.RuleSetService.RuleSetEntity, "sprk_visibletofirms"),
+            (Sprk.Bff.Api.Services.Finance.RuleSetService.RuleSetEntity, "sprk_firm"),
         ];
         foreach (var (table, column) in readers)
             Code(table, column).Should().Be(InheritedAccessPermission.AppOnlyAccessColumnWriteReasonCode, $"{column} on {table}");
@@ -725,7 +734,11 @@ public class AccessTableAppOnlyWriterTests
         // Must not fire: the lane and policy columns on the policy tables (RuleSetService, ontology authoring) and on a
         // Decision Record, and the caller's own write.
         Code("sprk_policy", "sprk_lane").Should().BeNull();
-        Code("sprk_policyversion", "sprk_policy").Should().BeNull();
+        // Rules-engine task 418 made a version's policy lookup writer-only (RecordTableRules, sprk_policyversion): an app-only generic
+        // write of it is refused, but by the writer-only rule, never by the Signal access-column rule this test pins.
+        Code("sprk_policyversion", "sprk_policy").Should()
+            .NotBe(InheritedAccessPermission.AppOnlyAccessColumnWriteReasonCode)
+            .And.StartWith(RecordTableRules.ChangedOnlyByItsWriterReasonCode);
         Code("sprk_decisionrecord", "sprk_policyversion").Should().BeNull();
         CallerCode("sprk_signal", "sprk_lane").Should().BeNull("the caller's own privileges decide");
         CallerCode("sprk_signal", "sprk_policy").Should().BeNull("the caller's own privileges decide");
@@ -1190,8 +1203,39 @@ public class AccessTableAppOnlyWriterTests
     [InlineData("sprk_invoice", "sprk_name")]
     [InlineData("sprk_invoiceapproval", "sprk_regardingmatter")]
     [InlineData("sprk_externalidentifier", "sprk_regardingproject")]
+    // ebilling-r1 task 197 (#2274): a rule set's other columns, and a firm lookup on the other billing tables.
+    [InlineData("sprk_ruleset", "sprk_name")]
+    [InlineData("sprk_ruleset", "sprk_effectivefrom")]
+    [InlineData("sprk_procedureassignment", "sprk_firm")]
     public void AnOrdinaryColumn_OrAnAccessColumnOnAnotherTable_IsNotRefused(string table, string key) =>
         Code(table, key).Should().BeNull($"'{key}' on {table} decides no access");
+
+    // ── ebilling-r1 task 197 (#2274): the rule set firm-visibility columns ───────────────────────────────────────
+
+    [Theory]
+    [InlineData("sprk_visibletofirms")]
+    [InlineData("sprk_scope")]
+    [InlineData("sprk_firm")]
+    [InlineData("sprk_Firm@odata.bind")]
+    [InlineData("_sprk_firm_value")]
+    public void ARuleSetFirmVisibilityColumn_IsRefusedToAnAppOnlyOrPlaybookWriter_ButNotAsTheCaller(string key)
+    {
+        // Must fire: an app-only generic writer (and a playbook's Update Record node or output mapping) naming the column is refused.
+        Code("sprk_ruleset", "sprk_name", key).Should().Be(InheritedAccessPermission.AppOnlyAccessColumnWriteReasonCode);
+        (InheritedAccessPermission.RefuseAppOnlyWrite("sprk_ruleset", ["sprk_name", key], InheritedAccessPermission.WriteIdentity.Playbook)?.RefusalCode)
+            .Should().Be(InheritedAccessPermission.AppOnlyAccessColumnWriteReasonCode);
+
+        // Must not fire: a person's own write (the field-mapping push runs as its caller) is left to that person's privileges.
+        CallerCode("sprk_ruleset", "sprk_name", key).Should().BeNull("the caller's own privileges decide");
+    }
+
+    [Fact]
+    public void ARuleSetsOtherColumns_AreNotRefused_ForAnyIdentity()
+    {
+        // Must not fire: the entry names the three columns only; a rule set's name and dates are ordinary data.
+        Code("sprk_ruleset", "sprk_name", "sprk_effectivefrom", "sprk_effectiveto").Should().BeNull();
+        CallerCode("sprk_ruleset", "sprk_name", "sprk_effectivefrom", "sprk_effectiveto").Should().BeNull();
+    }
 
     // ── #2253 fix round 1 (K2): the push asks as its caller ──────────────────────────────────────────────────────
 

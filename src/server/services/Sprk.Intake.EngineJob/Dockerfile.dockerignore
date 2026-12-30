@@ -3,6 +3,6 @@
 # accelerator's answer-key or corpus, other services, secrets) can reach the image or the build cache.
 *
 !src/accelerators/core/engines/*.py
-!src/accelerators/practices/nda/skills/nda-review/assets/summary-intro.md
+!src/accelerators/practices/nda/skills/spaarke-nda-review/assets/summary-intro.md
 !src/server/services/Sprk.Intake.EngineJob/requirements.txt
 !src/server/services/Sprk.Intake.EngineJob/entrypoint/*.py

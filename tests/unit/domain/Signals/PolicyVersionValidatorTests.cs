@@ -677,12 +677,12 @@ public class PolicyVersionValidatorTests
         var errorEntry = logger.Entries.Should().ContainSingle().Subject;
         errorEntry.Level.Should().Be(LogLevel.Error);
         errorEntry.EventId.Id.Should().Be(OntologyWriterEvents.PolicyVersionInvalid.Id);
-        errorEntry.Fields.Keys.Should().BeEquivalentTo(new[] { "PolicyVersionId", "PolicyCode", "Reason", "{OriginalFormat}" });
+        errorEntry.Fields.Keys.Should().BeEquivalentTo(new[] { "PolicyVersionId", "PolicyCode", "Reason", "Detail", "{OriginalFormat}" });
         errorEntry.Field("Reason").Should().Be(expectedReason);
 
         var expectedMessage =
             $"Policy version {PolicyVersionId} ({PolicyCode}) failed rule-body validation at evaluation time; " +
-            $"producing no Signal for it and continuing with the other policies (reason={expectedReason}).";
+            $"producing no Signal for it and continuing with the other policies (reason={expectedReason}, detail={errorEntry.Field("Detail")}).";
         errorEntry.Message.Should().Be(expectedMessage);
         errorEntry.Message.Should().NotContain("SECRET");
     }
@@ -731,7 +731,7 @@ public class PolicyVersionValidatorTests
         reasons().Should().Equal(OntologyWriterFailureReason.InternalError);
         var errorEntry = logger.Entries.Should().ContainSingle().Subject;
         errorEntry.Field("Reason").Should().Be(OntologyWriterFailureReason.InternalError);
-        errorEntry.Fields.Keys.Should().BeEquivalentTo(new[] { "PolicyVersionId", "PolicyCode", "Reason", "{OriginalFormat}" });
+        errorEntry.Fields.Keys.Should().BeEquivalentTo(new[] { "PolicyVersionId", "PolicyCode", "Reason", "Detail", "{OriginalFormat}" });
         errorEntry.Message.Should().NotContain(ThrowingTimeProvider.Marker, "the exception's own message is never logged");
     }
 
@@ -853,6 +853,21 @@ public class PolicyVersionValidatorTests
     }
 
     [Fact]
+    public void TryPrepareForEvaluation_CompilerRefusal_LogsTheRefusalMessage_NotOnlyTheReasonCode()
+    {
+        // ISS-064: the 50301 line carried only "reason=compile_refused", so an operator could not tell WHICH rule fault it was.
+        var logger = new CapturingLogger<PolicyVersionValidator>();
+        const string body = """{"type":"Existence","subject":"sprk_matter","all":[{"exists":"sprk_communication","path":"sprk_regardingbudget","filter":{"a":"b"}}]}""";
+
+        Sut(logger).TryPrepareForEvaluation(Snapshot("Existence", body), subjectId: null, out _);
+
+        var entry = logger.Entries.Should().ContainSingle(e => e.Level == LogLevel.Error).Subject;
+        entry.Field("Reason").Should().Be(OntologyWriterFailureReason.CompileRefused);
+        entry.Field("Detail").Should().BeOfType<string>().Which.Should().Contain("verified");
+        entry.Message.Should().Contain("detail=").And.Contain("verified");
+    }
+
+    [Fact]
     public void TryPrepareForEvaluation_NotExistsOnlyTemplateField_RecordsTemplateTokenOutsideReadSetReasonTag()
     {
         var scope = Guid.NewGuid();
@@ -927,6 +942,83 @@ public class PolicyVersionValidatorTests
         reasons().Should().Equal(OntologyWriterFailureReason.CompileRefused);
         logger.Entries.Should().ContainSingle(e => e.EventId.Id == OntologyWriterEvents.PolicyVersionInvalid.Id);
     }
+
+    // =====================================================================================
+    // TryPrepareForRead() -- ebilling-r1 task 201 fix round 1 (ontology-r1): the read-side entry of the Ontology gate. It
+    // refuses exactly what TryPrepareForEvaluation refuses, but logs nothing and meters nothing, so a per-request read
+    // (the finance alert read) neither repeats the nightly job's refusal as per-call noise nor logs a policy id.
+    // =====================================================================================
+
+    public static TheoryData<string, string?, string?> ReadRefusals() => new()
+    {
+        { "Switch", null, null },
+        { "Existence", "{ not valid json", null },
+        { "Existence", PinnedExistenceBody, "{{sprk-x}}" },
+        { "Existence", PinnedExistenceBody, "{{sprk_receiveddate}}" },
+        { "0", ValidExistenceBody, null },
+    };
+
+    [Theory]
+    [MemberData(nameof(ReadRefusals))]
+    public void TryPrepareForRead_Refusal_LogsNothing_MetersNothing_ControlEvaluationLogsAndMeters(string ruleType, string? body, string? template)
+    {
+        var scope = Guid.NewGuid();
+        PolicyInvalidMetricScope.Value = scope;
+        var (listener, reasons) = ListenPolicyInvalidReasonsScoped(scope);
+        using var listenerScope = listener;
+        var readLog = new CapturingLogger<PolicyVersionValidator>();
+
+        var read = Sut(readLog).TryPrepareForRead(Snapshot(ruleType, body, template), out var compiled);
+
+        read.Should().BeFalse();
+        compiled.Should().BeNull();
+        readLog.Entries.Should().BeEmpty("a read-side refusal logs nothing, so no policy id or code reaches a per-request log");
+        reasons().Should().BeEmpty("a read-side refusal does not count ontology.policy.invalid");
+
+        // Must-fire control: the evaluation entry on the same row, in the same scope, refuses too, and does log and meter.
+        var evalLog = new CapturingLogger<PolicyVersionValidator>();
+        Sut(evalLog).TryPrepareForEvaluation(Snapshot(ruleType, body, template), subjectId: null, out _).Should().BeFalse();
+        evalLog.Entries.Should().ContainSingle(e => e.Level == LogLevel.Error && e.EventId.Id == OntologyWriterEvents.PolicyVersionInvalid.Id);
+        reasons().Should().ContainSingle();
+    }
+
+    [Fact]
+    public void TryPrepareForRead_ValidBody_ReturnsTheSamePredicateAsEvaluation_LogsNothing()
+    {
+        var logger = new CapturingLogger<PolicyVersionValidator>();
+        var sut = Sut(logger);
+
+        sut.TryPrepareForRead(Snapshot("Existence", ValidExistenceBody), out var read).Should().BeTrue();
+        sut.TryPrepareForEvaluation(Snapshot("Existence", ValidExistenceBody), subjectId: null, out var evaluated).Should().BeTrue();
+
+        read!.SubjectEntity.Should().Be(evaluated!.SubjectEntity);
+        read.ReadColumns.Should().BeEquivalentTo(evaluated.ReadColumns);
+        logger.Entries.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void TryPrepareForRead_UnexpectedExceptionInsideValidation_ReturnsFalse_NeverThrows_LogsAndMetersNothing()
+    {
+        var scope = Guid.NewGuid();
+        PolicyInvalidMetricScope.Value = scope;
+        var (listener, reasons) = ListenPolicyInvalidReasonsScoped(scope);
+        using var listenerScope = listener;
+        var logger = new CapturingLogger<PolicyVersionValidator>();
+        var sut = new PolicyVersionValidator(
+            new RuleBodySchemaValidator(),
+            new PredicateCompiler(new RuleBodySchemaValidator(), new ThrowingTimeProvider()),
+            logger);
+
+        var act = () => sut.TryPrepareForRead(Snapshot("Existence", ValidExistenceBody), out _);
+
+        act.Should().NotThrow().Subject.Should().BeFalse();
+        logger.Entries.Should().BeEmpty();
+        reasons().Should().BeEmpty();
+    }
+
+    [Fact]
+    public void TryPrepareForRead_NullSnapshot_IsACallerBug_Throws() =>
+        Sut().Invoking(s => s.TryPrepareForRead(null!, out _)).Should().Throw<ArgumentNullException>();
 
     // =====================================================================================
     // Metric scaffolding — same AsyncLocal-scoped MeterListener pattern as SignalWriterTests

@@ -1,16 +1,19 @@
 #!/usr/bin/env pwsh
 <#
 .SYNOPSIS
-    Locks the eight columns that decide who may read a message (or, for the private-context references, where its two
-    participants see it) with field-level security, so ONLY the BFF writes them while EVERY user still reads their true
-    values (field-mapping-server-write-path-r1 tasks 054b and 056b):
+    Locks the nine columns that decide who may read a message (or, for the private-context references, where its two
+    participants see it; for the document-filing retry marker, whether the email documents of that communication are shown to
+    external callers: while it is set CommunicationOpenThreadGate hides them from every external caller) with
+    field-level security, so ONLY the BFF writes them while EVERY user still reads their true values
+    (field-mapping-server-write-path-r1 tasks 054b and 056b; spaarkeai-word-add-in-r1 task 154):
       sprk_communicationthread : sprk_threadtype, sprk_isdefaultthread
       sprk_communication       : sprk_sentby, sprk_directrecipient, sprk_communicationthread,
-                                 sprk_privatecontextmatter, sprk_privatecontextproject, sprk_privatecontextworkassignment
+                                 sprk_privatecontextmatter, sprk_privatecontextproject, sprk_privatecontextworkassignment,
+                                 sprk_documentfilingpending
     Dry run by default; -Apply writes; -Verify checks (exit 0 = pass, 1 = a gap).
 
 .DESCRIPTION
-    The BFF already refuses all eight on every generic write path, for every identity
+    The BFF already refuses all nine on every generic write path, for every identity
     (InheritedAccessPermission.BffOwnedCommunicationColumns; CommunicationBffOwnedColumnRefusalTests reads THIS script's
     target lines and keeps them equal to that set). This script closes the paths outside the BFF: a user's own Dataverse
     write (a form, the Web API, an import, a flow running as the user).
@@ -23,10 +26,12 @@
     thread would read as unset.
 
     PRECONDITIONS (checked in every mode; -Apply refuses unless all pass):
-      (p0) each of the eight columns exists. Checked first, before any other read or any write; a missing column stops the
-           run in EVERY mode with exit 1 and nothing written. sprk_directrecipient is added by
-           scripts/Set-DirectRecipientSchema.ps1 -Apply and the three sprk_privatecontext* references by
-           scripts/Set-PrivateContextSchema.ps1 -Apply (run them first); the other four come with the SpaarkeMaster import;
+      (p0) each of the nine columns exists. Checked first, before any other read or any write; a missing column stops the
+           run in EVERY mode with exit 1 and nothing written. Eight come with the SpaarkeMaster 1.3.6.0 (#3729) or later
+           import and the retry marker sprk_documentfilingpending with SpaarkeMaster 1.3.7.0 or later; on an older
+           release sprk_directrecipient is added by scripts/Set-DirectRecipientSchema.ps1 -Apply, the three
+           sprk_privatecontext* references by scripts/Set-PrivateContextSchema.ps1 -Apply and the marker by
+           scripts/Set-DocumentFilingMarkerSchema.ps1 -Apply (run them first);
       (p1) both profiles exist and are in -SolutionUniqueName;
       (p2) the reader profile is on EVERY business unit's default team;
       (p3) the writer profile's members are exactly the -BffApplicationIds application users (no human, no team);
@@ -55,18 +60,31 @@
     LIVE ORDER: dev BFF deployed from master -> THIS SCRIPT (-Apply, then -Verify) -> Direct setup (UAC-r2: the
     DirectMessage:* settings) -> 054c Stamp -> piece 3 -> 054c Move.
     PRIVATE-CONTEXT COLUMNS (task 056b): an environment whose -Verify passed before 056 reports (p0) FAIL for the three
-    sprk_privatecontext* columns until scripts/Set-PrivateContextSchema.ps1 -Apply has run there. Live order for 056:
-    Set-PrivateContextSchema.ps1 (-Apply, then -Verify) -> THIS SCRIPT (-Apply, then -Verify) -> the BFF build that writes them.
+    sprk_privatecontext* columns until they exist there: import SpaarkeMaster 1.3.6.0 or later (#3729), which creates them.
+    Only on an environment not on SpaarkeMaster 1.3.6.0 or later (dev) use scripts/Set-PrivateContextSchema.ps1 -Apply
+    instead; on a stamp it would add an unmanaged column under the managed import. Live order for 056: the columns (import,
+    or that script's -Apply then -Verify) -> THIS SCRIPT (-Apply, then -Verify) -> the BFF build that writes them.
+    RETRY-MARKER COLUMN (spaarkeai-word-add-in-r1 task 154): an environment whose -Verify passed before task 154 reports (p0)
+    FAIL for sprk_communication.sprk_documentfilingpending until the column exists there: import SpaarkeMaster 1.3.7.0 or
+    later, which creates it. Only on an environment not on SpaarkeMaster 1.3.7.0 or later (dev, which is unmanaged and never
+    imports SpaarkeMaster) use scripts/Set-DocumentFilingMarkerSchema.ps1 -Apply instead; on a stamp it would add an
+    unmanaged column under the managed import. The BFF writes the marker when a communication's email documents could not all
+    be re-filed with it, and only the alignment pass (task 158) clears it; while it is set the BFF hides that communication's
+    email documents from every external caller (an access-model column). Its absence does not touch the DirectMessage:*
+    binding rule below, but a BFF build that contains task 154 must not run where the column is absent: the external document
+    narrowing's read of the communication selects it and throws, so external callers lose every communication-linked document,
+    and the BFF's marker write fails CRITICAL (deployment guide §7.6 gives the publish order: SpaarkeMaster 1.3.7.0, then the
+    Worker with procedure 15, then the BFF artifact).
 
-    A NEW ENVIRONMENT (not a customer stamp): run this script after the SpaarkeMaster import,
-    scripts/Set-DirectRecipientSchema.ps1 -Apply and scripts/Set-RecordCreatorPersonSchema.ps1 -Apply: dry run, then -Apply,
-    then -Verify (each must exit 0). The import alone is not enough: the solution source marks sprk_sentby, the message's
-    sprk_communicationthread, sprk_threadtype and sprk_isdefaultthread IsSecured and carries both profiles' permissions on
-    them, but the profiles' members (every business unit's default team, the BFF application users) are per environment,
-    and sprk_directrecipient is not in the solution source at all.
+    A NEW ENVIRONMENT (not a customer stamp): run this script after the SpaarkeMaster import and
+    scripts/Set-RecordCreatorPersonSchema.ps1 -Apply: dry run, then -Apply, then -Verify (each must exit 0). The import alone
+    is not enough: the solution source (1.3.6.0 on, #3729, for eight columns; 1.3.7.0 on for the retry marker) marks
+    every column IsSecured and carries both profiles' permissions on them, but the profiles' members (every business unit's
+    default team, the BFF application users) are per environment.
     A CUSTOMER STAMP: provisioning does NOT run this script. H7b adds the profiles' members and its S28 (customer-
-    provisioning-orchestration-r1 task 270) refuses the stamp unless the four packaged columns' lock is whole; the direct
-    recipient is absent there, so the Direct-message feature stays off (deployment guide §7.4).
+    provisioning-orchestration-r1 task 270; procedure 15) refuses the stamp unless all nine columns exist and their lock is
+    whole (eight come with SpaarkeMaster 1.3.6.0, the retry marker with 1.3.7.0). The columns do not turn the Direct-message feature on: the DirectMessage:* settings (binding rule above;
+    deployment guide §7.4) decide that, and provisioning does not set them.
 
     AFTER EVERY SpaarkeMaster IMPORT: run -Verify. A non-zero exit is a gap: -Apply, then -Verify again.
 
@@ -135,7 +153,7 @@ $Api = "$EnvironmentUrl/api/data/v9.2"
 # ── Constants (the target lines are read by CommunicationBffOwnedColumnRefusalTests; keep one target per line) ─────
 $Targets = @(
     @{ Table = 'sprk_communicationthread'; Columns = @('sprk_threadtype', 'sprk_isdefaultthread') }
-    @{ Table = 'sprk_communication'; Columns = @('sprk_sentby', 'sprk_directrecipient', 'sprk_communicationthread', 'sprk_privatecontextmatter', 'sprk_privatecontextproject', 'sprk_privatecontextworkassignment') }
+    @{ Table = 'sprk_communication'; Columns = @('sprk_sentby', 'sprk_directrecipient', 'sprk_communicationthread', 'sprk_privatecontextmatter', 'sprk_privatecontextproject', 'sprk_privatecontextworkassignment', 'sprk_documentfilingpending') }
 )
 $Lookups = @('sprk_sentby', 'sprk_directrecipient', 'sprk_communicationthread', 'sprk_privatecontextmatter', 'sprk_privatecontextproject', 'sprk_privatecontextworkassignment')
 $ReaderProfileName = 'Spaarke BFF-Managed Field Readers'
@@ -203,8 +221,12 @@ foreach ($target in $Targets) {
     foreach ($col in $target.Columns) {
         if ($present -contains $col) { Report 'OK' "(p0) $($target.Table).$col exists" }
         else {
-            $remedy = if ($col -eq 'sprk_directrecipient') { 'run scripts/Set-DirectRecipientSchema.ps1 -Apply first' }
-            elseif ($col -like 'sprk_privatecontext*') { 'run scripts/Set-PrivateContextSchema.ps1 -Apply first' }
+            # SpaarkeMaster 1.3.6.0 (#3729) creates eight of the nine and 1.3.7.0 the retry marker. On a stamp (managed import) a
+            # schema script would add an UNMANAGED column under the managed solution, so the import comes first; the schema
+            # scripts only where the environment is not on the SpaarkeMaster release that carries the column (dev).
+            $remedy = if ($col -eq 'sprk_directrecipient') { 'import SpaarkeMaster 1.3.6.0 or later first (only on an environment not on SpaarkeMaster 1.3.6.0 or later, e.g. dev: run scripts/Set-DirectRecipientSchema.ps1 -Apply)' }
+            elseif ($col -like 'sprk_privatecontext*') { 'import SpaarkeMaster 1.3.6.0 or later first (only on an environment not on SpaarkeMaster 1.3.6.0 or later, e.g. dev: run scripts/Set-PrivateContextSchema.ps1 -Apply)' }
+            elseif ($col -eq 'sprk_documentfilingpending') { 'import SpaarkeMaster 1.3.7.0 or later first (only on an environment not on SpaarkeMaster 1.3.7.0 or later, e.g. dev: run scripts/Set-DocumentFilingMarkerSchema.ps1 -Apply)' }
             else { 'import SpaarkeMaster first' }
             Report 'FAIL' "(p0) $($target.Table).$col does not exist in this environment; $remedy"
             $missingColumns.Add("$($target.Table).$col")
@@ -213,15 +235,25 @@ foreach ($target in $Targets) {
 }
 if ($missingColumns.Count -gt 0) {
     Write-Host "`nREFUSED: $($missingColumns -join ', ') missing. Nothing was written." -ForegroundColor Red
+    $missingFrom1360 = @($missingColumns | Where-Object { $_ -eq 'sprk_communication.sprk_directrecipient' -or $_ -like 'sprk_communication.sprk_privatecontext*' })
+    if ($missingFrom1360.Count -gt 0) {
+        Write-Host '  Import SpaarkeMaster 1.3.6.0 or later (#3729), which creates them, then re-run this script. On a stamp, never use a schema script here: it would add an unmanaged column under the managed import.' -ForegroundColor Red
+    }
     if ($missingColumns -contains 'sprk_communication.sprk_directrecipient') {
-        Write-Host '  Run scripts/Set-DirectRecipientSchema.ps1 -Apply on this environment, then re-run this script.' -ForegroundColor Red
+        Write-Host '  Only on an environment not on SpaarkeMaster 1.3.6.0 or later (dev): run scripts/Set-DirectRecipientSchema.ps1 -Apply instead.' -ForegroundColor Red
     }
     if (@($missingColumns | Where-Object { $_ -like 'sprk_communication.sprk_privatecontext*' }).Count -gt 0) {
-        Write-Host '  Run scripts/Set-PrivateContextSchema.ps1 -Apply on this environment, then re-run this script.' -ForegroundColor Red
+        Write-Host '  Only on an environment not on SpaarkeMaster 1.3.6.0 or later (dev): run scripts/Set-PrivateContextSchema.ps1 -Apply instead.' -ForegroundColor Red
+    }
+    if ($missingColumns -contains 'sprk_communication.sprk_documentfilingpending') {
+        Write-Host '  Import SpaarkeMaster 1.3.7.0 or later, which creates sprk_communication.sprk_documentfilingpending, then re-run this script. On a stamp, never use a schema script here: it would add an unmanaged column under the managed import.' -ForegroundColor Red
+        Write-Host '  Only on an environment not on SpaarkeMaster 1.3.7.0 or later (dev): run scripts/Set-DocumentFilingMarkerSchema.ps1 -Apply instead.' -ForegroundColor Red
     }
     # The DirectMessage:* binding rule is 054b's: it applies while a 054b column is missing. An environment missing only the
-    # fm task 056 private-context columns may already run Direct messages; it is told only to run the 056 schema script.
-    $missingBefore056 = @($missingColumns | Where-Object { $_ -notlike 'sprk_communication.sprk_privatecontext*' })
+    # fm task 056 private-context columns or the task 154 retry marker may already run Direct messages; it is told only to
+    # create those.
+    $missingBefore056 = @($missingColumns | Where-Object {
+            $_ -notlike 'sprk_communication.sprk_privatecontext*' -and $_ -ne 'sprk_communication.sprk_documentfilingpending' })
     if (($Verify -or $Apply) -and $missingBefore056.Count -gt 0) {
         Write-Host "PRECONDITION NOT MET: leave DirectMessage:BusinessUnitName and DirectMessage:OwnerTeamName UNSET on $EnvironmentUrl (fm task 054b binding rule)." -ForegroundColor Red
     }
@@ -258,13 +290,14 @@ if ($reader) {
     $onReader = @($reader.teamprofiles_association | ForEach-Object { $_.teamid.ToString().ToLowerInvariant() })
     $allDefaultTeams = @((Invoke-DvGet 'teams?$select=teamid,name,_businessunitid_value&$filter=isdefault eq true&$expand=businessunitid($select=name)').value)
     if ($allDefaultTeams.Count -eq 0) { Report 'FAIL' '(p2) no business-unit default team was read; the query is wrong' }
-    # Every default team but the ontology writer unit's belongs on the reader profile; that one must be in NO field-security
-    # profile (H7b S24), so finding it there is a FAIL. The rule applies in every mode (-Apply refuses on a FAIL here).
+    # Every default team but the reserved units' (the ontology writer unit's, H7b S24; the External Collaborators unit's, OQ-1 (a))
+    # belongs on the reader profile; those must be in NO field-security profile, so finding one there is a FAIL. The rule applies in every mode (-Apply refuses on a FAIL here).
     $defaultTeamSplit = Split-DvDefaultTeamsByOntologyWriterUnit -Api $Api -Headers $headers -DefaultTeams $allDefaultTeams
     $defaultTeams = $defaultTeamSplit.ReaderTeams
     foreach ($t in $defaultTeamSplit.WriterUnitTeams) {
-        if ($onReader -contains $t.teamid.ToString().ToLowerInvariant()) { Report 'FAIL' "(p2) default team '$($t.name)' of the '$OntologyWriterBusinessUnitName' business unit is on the reader profile; the ontology writer's unit team must be in NO field-security profile (H7b S24 refuses it). Remove it by hand" }
-        else { Report 'OK' "(p2) the '$OntologyWriterBusinessUnitName' business unit's default team is not on the reader profile" }
+        $ru = Get-DvReservedUnitOfTeam -Split $defaultTeamSplit -Team $t
+        if ($onReader -contains $t.teamid.ToString().ToLowerInvariant()) { Report 'FAIL' "(p2) default team '$($t.name)' of the '$($ru.Name)' business unit is on the reader profile; $($ru.Reason). Remove it by hand" }
+        else { Report 'OK' "(p2) the '$($ru.Name)' business unit's default team is not on the reader profile" }
     }
     foreach ($t in $defaultTeams) {
         if ($onReader -contains $t.teamid.ToString().ToLowerInvariant()) { Report 'OK' "(p2) reader profile on default team '$($t.name)' (BU '$($t.businessunitid.name)')" }
@@ -537,7 +570,7 @@ if ($Apply) {
 
 if ($Verify -or $Apply) {
     if ($gaps.Count -eq 0) {
-        Write-Host "`nPASS: the eight columns are locked, every business unit's default team reads them, and only the BFF (and System Administrator) can write them." -ForegroundColor Green
+        Write-Host "`nPASS: the nine columns are locked, every business unit's default team reads them, and only the BFF (and System Administrator) can write them." -ForegroundColor Green
         Write-Host "PRECONDITION MET: DirectMessage:BusinessUnitName and DirectMessage:OwnerTeamName may now be set on $EnvironmentUrl (fm task 054b binding rule)." -ForegroundColor Green
         exit 0
     }

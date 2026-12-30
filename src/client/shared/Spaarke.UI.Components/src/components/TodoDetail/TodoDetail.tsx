@@ -43,6 +43,7 @@ import {
   MessageBar,
   MessageBarBody,
 } from '@fluentui/react-components';
+import { thinScrollbarStyle } from '../../theme/scrollbar';
 import type {
   SliderOnChangeData,
   ComboboxProps,
@@ -127,6 +128,7 @@ const useStyles = makeStyles({
   content: {
     flex: '1 1 0',
     overflowY: 'auto',
+    ...thinScrollbarStyle,
     paddingTop: tokens.spacingVerticalS,
     paddingBottom: tokens.spacingVerticalS,
     paddingLeft: tokens.spacingHorizontalL,

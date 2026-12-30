@@ -19,10 +19,10 @@ describe('attachmentsAddedNotice (task 138)', () => {
 
   it('describes one and several attachments as being added, never as added', () => {
     expect(describeAttachmentsAdded(1)).toBe(
-      "Adding 1 attachment to the saved email. If it doesn't appear on the record in a few minutes, save the email again."
+      "Adding 1 attachment to the saved email. If it doesn't appear on the record in a few minutes, reopen the email and add it again."
     );
     expect(describeAttachmentsAdded(3)).toBe(
-      "Adding 3 attachments to the saved email. If they don't appear on the record in a few minutes, save the email again."
+      "Adding 3 attachments to the saved email. If they don't appear on the record in a few minutes, reopen the email and add them again."
     );
   });
 

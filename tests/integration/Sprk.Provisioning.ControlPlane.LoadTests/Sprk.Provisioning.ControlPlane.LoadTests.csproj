@@ -177,5 +177,8 @@
     <!-- Shared\Signals holds BFF-only Signals test helpers (the ScriptedWorkItemClaimHandler double of IWorkItemClaimHandler,
          spaarke-intake-pipeline-r1 task 025); same reason. -->
     <Compile Remove="..\Shared\Signals\**\*.cs" />
+    <!-- Shared\Rules holds BFF-only rules-engine fact test helpers (RulesFactTestSupport, spaarke-rules-engine-r1 task 400);
+         same reason. -->
+    <Compile Remove="..\Shared\Rules\**\*.cs" />
   </ItemGroup>
 </Project>

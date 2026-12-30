@@ -1,0 +1,462 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.spaarke.com/docketing/1.0/settings.schema.json",
+  "title": "Spaarke docketing settings, schema v1 (draft)",
+  "description": "The body of the docketing settings policy (sprk_policy code DK-SETTINGS, rule type DocketingSettings, domain Docketing): one JSON document per settings version, held in sprk_policyversion.sprk_rulebody (at most 100,000 characters). It carries the FR-26 administrator controls and the engine's tenant switches. It is configuration, not a predicate: it is never authored as a rule and never evaluated. The docketing settings service (task 418) is the only writer; it validates every save against this schema, bumps the settings version (effective-dated, audited, previewed before save) and owns sprk_currentversion and sprk_inforceto on DK- rows (the ontology D-14 admin stamps are Ontology-only). content/docketing/settings/default-settings.json is the seed and must validate against this file. Closed: additionalProperties:false everywhere, so an unknown key or a wrong type is an error, never ignored. What the schema cannot say is enforced by the service and listed per property: a Mandatory rule cannot be disabled, a gate can only be lowered, a disable needs a fresh impact preview, and ids must resolve against the applied rules release. Wording: 'rules release', never a bare 'release' (an onboarding import batch is also called a release elsewhere).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "profile",
+    "releaseApply",
+    "ruleApplicability",
+    "recordScope",
+    "fieldWriteControl",
+    "gateOverrides",
+    "manualValuesWin",
+    "recalculation",
+    "projection",
+    "reminders",
+    "killSwitches",
+    "severityOverrides"
+  ],
+  "properties": {
+    "schemaVersion": { "$ref": "rule.schema.json#/$defs/schemaVersion" },
+    "description": { "$ref": "rule.schema.json#/$defs/longDisplayText" },
+    "profile": {
+      "enum": ["Essential", "Standard", "Comprehensive"],
+      "description": "Preset that decides which rules are on before the per-rule exceptions in ruleApplicability apply (FR-26, design 14.2). The Mandatory / Recommended / Optional classification of each rule is fixed by the official pack and is never a setting."
+    },
+    "releaseApply": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mode", "impactReportRequired"],
+      "properties": {
+        "mode": {
+          "enum": ["Approve", "Auto"],
+          "description": "Approve: a new rules release waits for an administrator's approval (default). Auto: it applies by itself, still only after its tenant impact report exists (D-DK-13)."
+        },
+        "impactReportRequired": {
+          "const": true,
+          "description": "A rules release is always applied after its tenant impact report (FR-26). Cannot be turned off."
+        },
+        "pinnedRelease": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["releaseId", "until"],
+          "properties": {
+            "releaseId": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9]*(/[a-z][a-z0-9]*)+/[A-Za-z0-9][A-Za-z0-9._-]*$",
+              "maxLength": 100,
+              "description": "A rules release id as the manifest writes it (docketing/us/2027.Q1.1). Must name an imported rules release (service check)."
+            },
+            "until": {
+              "$ref": "rule.schema.json#/$defs/date",
+              "description": "Last day the pin holds; afterwards the applied rules release follows the mode above."
+            }
+          },
+          "description": "Keep the tenant on one imported rules release for a period. Absent: no pin."
+        }
+      },
+      "description": "How a new rules release is applied (FR-26, design 14.1 'Release apply')."
+    },
+    "ruleApplicability": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["entries", "excludedRuleKeys"],
+      "properties": {
+        "entries": {
+          "type": "array",
+          "maxItems": 500,
+          "items": { "$ref": "#/$defs/applicabilityEntry" },
+          "description": "Enable or disable rules in bulk by jurisdiction, IP type, rule type or practice group, as exceptions to the profile. Most specific scope wins (FR-26; the precedence table of Helios review R14 is task 418's acceptance test). Disabling needs a fresh impact preview id (task 414) and never reaches a Mandatory rule (service check, 400)."
+        },
+        "excludedRuleKeys": {
+          "type": "array",
+          "maxItems": 500,
+          "uniqueItems": true,
+          "items": { "$ref": "rule.schema.json#/$defs/ruleKey" },
+          "description": "Individual rule keys switched off. Each must exist in the applied rules release and must not be Mandatory (service check, 400)."
+        }
+      },
+      "description": "Rule applicability (FR-26, design 14.1). A per-rule setting lives here, never as sprk_procedureassignment rows (billing's resolver throws on rows it does not know)."
+    },
+    "recordScope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["exclusions"],
+      "properties": {
+        "exclusions": {
+          "type": "array",
+          "maxItems": 500,
+          "items": { "$ref": "#/$defs/scopeExclusion" },
+          "description": "Records the engine does not manage, per client or per record type. Everything else active and in force is engine-managed. Closed records are never evaluated, whatever is set here."
+        }
+      },
+      "description": "Record scope (FR-26, design 14.1 'Record scope'). A per-record scope is not held here: a single right's engine scope belongs on the IP right record (design 14.2; open with spaarke-ip-module-r1), because one JSON body cannot hold a portfolio's worth of records."
+    },
+    "fieldWriteControl": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["legalStatusFields", "otherFields", "fields"],
+      "properties": {
+        "legalStatusFields": {
+          "$ref": "#/$defs/fieldWrite",
+          "description": "Default for a legal-status field the engine can write (design 14.1: Confirm). Never raised above the rule's own gate (service check)."
+        },
+        "otherFields": { "$ref": "#/$defs/fieldWrite", "description": "Default for every other allow-listed field." },
+        "fields": {
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["field", "write"],
+            "properties": {
+              "field": {
+                "type": "string",
+                "pattern": "^asset(\\.[a-z][A-Za-z0-9]*)+$",
+                "maxLength": 120,
+                "description": "An asset fact path the engine may write (must be on the field-write allow-list of task 404; service check)."
+              },
+              "write": { "$ref": "#/$defs/fieldWrite" }
+            },
+            "description": "A per-field exception to the two defaults. A field set to Never is only ever suggested."
+          }
+        }
+      },
+      "description": "Field write control (FR-26): for each field the engine can write, Auto, Confirm or Never."
+    },
+    "gateOverrides": {
+      "type": "array",
+      "maxItems": 500,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["ruleKey", "gate"],
+        "properties": {
+          "ruleKey": { "$ref": "rule.schema.json#/$defs/ruleKey" },
+          "outcomeType": {
+            "enum": [
+              "CreateEvent",
+              "CloseEvent",
+              "SupersedeEvent",
+              "UpdateField",
+              "CreateRecord",
+              "CreateFamilyMembers",
+              "Notify",
+              "Email"
+            ],
+            "description": "Limit the override to one outcome type of the rule. Absent: every outcome of the rule."
+          },
+          "gate": { "$ref": "rule.schema.json#/$defs/gate" }
+        },
+        "description": "A tenant gate for one rule. Tightening only, in the engine's order (GatePolicy.Rank: Auto, Draft, Confirm, Manual, least to most strict): an override less strict than the gate of any outcome it covers is refused with 400 (service check, task 418; so Confirm to Auto and Confirm to Draft are both refused)."
+      },
+      "description": "Gate overrides (FR-26). Empty by default: every rule runs at the gate its pack gives it."
+    },
+    "manualValuesWin": {
+      "const": true,
+      "description": "A value a person entered is never overwritten by a rule, a feed or a family update without a Confirm showing old and new values (FR-26, D-DK-12, FR-17). Present so the control is visible; cannot be turned off."
+    },
+    "recalculation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["approvalRole", "previewRequired"],
+      "properties": {
+        "approvalRole": {
+          "$ref": "rule.schema.json#/$defs/code",
+          "description": "Role code that may approve a recalculation of open items after a rule, calendar or settings change (design 14.1: the docketing administrator role)."
+        },
+        "previewRequired": {
+          "const": true,
+          "description": "A recalculation always runs as a previewed change set that can be rolled back. Cannot be turned off."
+        }
+      },
+      "description": "Recalculation approval (FR-26, FR-24)."
+    },
+    "projection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["horizon", "maxSteps", "expectations"],
+      "properties": {
+        "horizon": {
+          "$ref": "rule.schema.json#/$defs/period",
+          "description": "How far ahead of the as-of date the projected timeline looks (task 114, task 420). The default covers a 20-year patent term."
+        },
+        "maxSteps": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000,
+          "description": "The most evaluations one projection takes (task 114 HardMaxSteps 1000)."
+        },
+        "expectations": {
+          "type": "array",
+          "maxItems": 100,
+          "items": { "$ref": "#/$defs/expectedAction" },
+          "description": "Actions the profile expects a right to record, and when: an anchor fact plus a lag. Every date derived from one is labelled Estimated and no Task is ever created from it. Open owner question O-114-1: this table may move to content; empty until decided."
+        }
+      },
+      "description": "Projected-timeline bounds (task 114, task 420, FR-20)."
+    },
+    "reminders": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["dispatchHorizon", "digestLowUrgency", "defaultDelivery", "suppressedReminderSets"],
+      "properties": {
+        "dispatchHorizon": {
+          "$ref": "rule.schema.json#/$defs/period",
+          "description": "How far ahead of today the reminder sweep reads open Tasks by due date (design 8.3). It must be at least the longest reminder offset in use."
+        },
+        "digestLowUrgency": {
+          "type": "boolean",
+          "description": "Low-urgency reminders go to the Daily Briefing digest instead of a separate notification (design 8.3)."
+        },
+        "defaultDelivery": {
+          "enum": ["inApp", "email", "digest"],
+          "description": "Delivery for a reminder whose set names none."
+        },
+        "suppressedReminderSets": {
+          "type": "array",
+          "maxItems": 100,
+          "uniqueItems": true,
+          "items": { "$ref": "rule.schema.json#/$defs/reminderSetCode" },
+          "description": "Reminder sets switched off for the tenant. A Mandatory rule's minimum reminder set cannot be suppressed (service check, 400; the sweep re-checks)."
+        }
+      },
+      "description": "Reminder defaults (FR-22, FR-26). Reminders are computed by a sweep, not stored as rows."
+    },
+    "killSwitches": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "engine",
+        "missSweep",
+        "reminderSweep",
+        "usptoOdpPoller",
+        "usptoTsdrPoller",
+        "aiExtraction",
+        "aiInterpreter"
+      ],
+      "properties": {
+        "engine": {
+          "type": "boolean",
+          "description": "Master switch. Off: the engine evaluates and plans nothing and writes nothing for this tenant."
+        },
+        "missSweep": {
+          "type": "boolean",
+          "description": "Off: no Task is marked missed and no TaskMissed Action is raised."
+        },
+        "reminderSweep": { "type": "boolean", "description": "Off: no reminder is dispatched." },
+        "usptoOdpPoller": {
+          "type": "boolean",
+          "description": "Off: the USPTO Open Data Portal poller does not run for this tenant."
+        },
+        "usptoTsdrPoller": {
+          "type": "boolean",
+          "description": "Off: the USPTO TSDR poller does not run for this tenant."
+        },
+        "aiExtraction": {
+          "type": "boolean",
+          "description": "Off: document field extraction uses its Null implementation (items go to the red manual queue; NFR-09)."
+        },
+        "aiInterpreter": {
+          "type": "boolean",
+          "description": "Off: the AI signal interpreter uses its Null implementation (items go to the red manual queue; NFR-09)."
+        }
+      },
+      "description": "Tenant kill switches. true = the part runs. They sit on top of the deployment feature flags (ADR-018, ADR-032): a part runs only when both allow it, so a tenant switch can only turn a part off."
+    },
+    "severityOverrides": {
+      "type": "object",
+      "additionalProperties": { "enum": ["Error", "Warning"] },
+      "propertyNames": { "pattern": "^SA[0-9]{3}$" },
+      "description": "Static-analysis severity per check id (task 110). Maps one to one onto AnalysisSettings.Create(severityOverrides): an id that is not a registered check, or one given twice, is an error at /severityOverrides/{id}, never ignored. The schema checks the id's shape only; the registry is the C# check."
+    },
+    "creationTimeDateFacts": {
+      "type": "array",
+      "maxItems": 20,
+      "uniqueItems": true,
+      "items": { "$ref": "rule.schema.json#/$defs/assetDateFact" },
+      "description": "Asset-date facts known when a right is created, so SA131 asks no milestone Action for them (task 110, owner question OQ-110-2). Maps onto AnalysisSettings.Create(creationTimeDateFacts). Absent: the core's default (asset.dates.earliestPriority, asset.dates.filing)."
+    },
+    "taskAssignment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["overrides"],
+      "properties": {
+        "overrides": {
+          "type": "array",
+          "maxItems": 500,
+          "items": { "$ref": "#/$defs/taskAssignmentOverride" },
+          "description": "Overrides of the rules' Task assignee maps. Empty or absent: every Task uses its rule's map."
+        }
+      },
+      "description": "Task assignee roles (task 421, owner decision 2026-12-10). Which role fills Assigned To, Assigned To 1 and Assigned To 2 on the Tasks the engine creates. Role CODES only, from the closed set of rule.schema.json $defs/assigneeRole: never a column, never a contact. The engine reads each role's contact from the record the Task is about when it creates the Task; an empty role leaves its slot blank, and Assigned To then falls back to the responsible internal contact. Service checks (task 418): an override's rule key must be in the applied rules release, its Task type must be one a rule of that release creates, and a Task type or rule key is named at most once. Absent: no overrides."
+    },
+    "noticeGroups": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["groups"],
+      "properties": {
+        "groups": {
+          "type": "array",
+          "maxItems": 50,
+          "items": { "$ref": "#/$defs/noticeGroup" },
+          "description": "One entry per team role code. A team role code with no entry falls back to Assigned Paralegal 1 (owner decision 2026-12-13)."
+        },
+        "maxMembers": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 500,
+          "default": 50,
+          "description": "The most members a notice group may have (owner decision 2026-12-13: adjustable, default 50). 500 is the hard maximum (NoticeGroups.HardMaxMembers): the run loader refuses a larger value and the engine never reads more. A larger group is never truncated: the notice falls back to Assigned Paralegal 1."
+        }
+      },
+      "description": "Notice groups (task 407c, owner decision 2026-12-13, uac-r2 round 2 item 9 amended): which Dataverse team receives a Notify outcome whose recipientRole is a TEAM role code (ANNUITY_TEAM, DOCKETING_TEAM). A notice group is an administrator-managed Access team that grants nothing: no security role, no owned row, never a uac-r2 security team (a business unit's default team, Secure Record Owners, the content owner teams). The engine checks the team at every delivery and falls back to Assigned Paralegal 1 when the team is missing, ineligible, empty or unreadable, and when it has more than maxMembers members (default 50, hard maximum 500; never truncated). A closed team role code with no group here also falls back to Assigned Paralegal 1. Every member passes the same per-recipient gates as any Notify recipient. Service checks (task 407c): a role is named at most once, and each mapped team exists and is an eligible notice group at save (advisory: delivery re-checks). scripts/Test-NoticeGroups.ps1 -Verify checks the teams in an environment. Absent: no group is configured, so every team role notice falls back to Assigned Paralegal 1."
+    }
+  },
+  "$defs": {
+    "noticeGroup": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["role", "teamId"],
+      "properties": {
+        "role": {
+          "$ref": "rule.schema.json#/$defs/teamRole",
+          "description": "The notice team role code a rule's Notify outcome or a reminder names as its recipientRole: one of the closed rule.schema.json teamRole codes (the same list RV074 and the parameters loader accept), never a person role code."
+        },
+        "teamId": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "description": "The notice group team's canonical lower-case GUID (ADR-044): a user-created Access team (teamtype 1), not system-managed, holding no role."
+        }
+      },
+      "description": "One notice group: a team role code and the team whose members receive that role's notices."
+    },
+    "taskAssignmentOverride": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["assignees"],
+      "properties": {
+        "taskType": { "$ref": "rule.schema.json#/$defs/taskTypeCode", "description": "The Task type whose Tasks the map applies to, in every rule." },
+        "ruleKey": { "$ref": "rule.schema.json#/$defs/ruleKey", "description": "The rule whose Tasks the map applies to." },
+        "assignees": { "$ref": "rule.schema.json#/$defs/taskAssignees" }
+      },
+      "oneOf": [{ "required": ["taskType"] }, { "required": ["ruleKey"] }],
+      "description": "One assignee override: exactly one of a Task type or a rule key, and the slot map that replaces the rule's whole map for those Tasks (a slot it leaves out is not mapped). A Task type override wins over a rule key override."
+    },
+    "fieldWrite": {
+      "enum": ["Auto", "Confirm", "Never"],
+      "description": "Auto: the engine writes the field. Confirm: a person confirms old and new values first. Never: the engine only suggests."
+    },
+    "ruleType": {
+      "enum": ["DeadlineFamily", "Watch", "CycleSchedule", "FieldDerivation", "Notice"],
+      "description": "Rule type of the rules pack (rule.schema.json ruleType)."
+    },
+    "applicabilityEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["scopeKind", "values", "enabled"],
+      "properties": {
+        "scopeKind": { "enum": ["jurisdiction", "ipType", "ruleType", "practiceGroup"] },
+        "values": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 200,
+          "uniqueItems": true,
+          "items": { "type": "string" }
+        },
+        "enabled": { "type": "boolean" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "scopeKind": { "const": "jurisdiction" } }, "required": ["scopeKind"] },
+          "then": { "properties": { "values": { "items": { "$ref": "rule.schema.json#/$defs/officeCode" } } } }
+        },
+        {
+          "if": { "properties": { "scopeKind": { "const": "ipType" } }, "required": ["scopeKind"] },
+          "then": { "properties": { "values": { "items": { "$ref": "rule.schema.json#/$defs/ipType" } } } }
+        },
+        {
+          "if": { "properties": { "scopeKind": { "const": "ruleType" } }, "required": ["scopeKind"] },
+          "then": { "properties": { "values": { "items": { "$ref": "#/$defs/ruleType" } } } }
+        },
+        {
+          "if": { "properties": { "scopeKind": { "const": "practiceGroup" } }, "required": ["scopeKind"] },
+          "then": { "properties": { "values": { "items": { "$ref": "rule.schema.json#/$defs/code" } } } }
+        }
+      ],
+      "description": "One bulk enable or disable. values hold ST.3 office codes, IP types, rule types or practice-group codes, by scopeKind."
+    },
+    "scopeExclusion": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["scopeKind", "value"],
+      "properties": {
+        "scopeKind": { "enum": ["client", "recordType"] },
+        "value": { "type": "string", "maxLength": 36 },
+        "ruleTypes": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 5,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/ruleType" },
+          "description": "Switch off only these rule types for the scope (for example CycleSchedule for a client whose renewals an annuity provider handles). Absent: the engine is off entirely for the scope."
+        },
+        "reason": {
+          "$ref": "rule.schema.json#/$defs/displayText",
+          "description": "Why. Display only; a code or an id, never client data (ADR-015)."
+        }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "scopeKind": { "const": "client" } }, "required": ["scopeKind"] },
+          "then": {
+            "properties": {
+              "value": {
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+                "description": "The client's canonical lower-case GUID (ADR-044). Must resolve to a client (service check)."
+              }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "scopeKind": { "const": "recordType" } }, "required": ["scopeKind"] },
+          "then": { "properties": { "value": { "$ref": "rule.schema.json#/$defs/ipType" } } }
+        }
+      ]
+    },
+    "expectedAction": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["actionTypeCode", "anchorFact", "lag"],
+      "properties": {
+        "actionTypeCode": { "$ref": "rule.schema.json#/$defs/actionTypeCode" },
+        "anchorFact": { "$ref": "rule.schema.json#/$defs/assetDateFact" },
+        "lag": { "$ref": "rule.schema.json#/$defs/period" },
+        "whenStageCodes": {
+          "type": "array",
+          "maxItems": 30,
+          "uniqueItems": true,
+          "items": { "$ref": "rule.schema.json#/$defs/code" }
+        },
+        "setsCodes": {
+          "type": "array",
+          "maxItems": 10,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["fact", "code"],
+            "properties": {
+              "fact": { "$ref": "rule.schema.json#/$defs/factPath" },
+              "code": { "$ref": "rule.schema.json#/$defs/code" }
+            }
+          }
+        }
+      },
+      "description": "One expected Action (task 114 ExpectedActionSpec): the Action type code, the date fact it counts from, the lag, the stages it is expected in and the code facts it sets."
+    }
+  }
+}

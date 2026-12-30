@@ -99,6 +99,7 @@ using Microsoft.Extensions.Options;
 using Sprk.Provisioning.ControlPlane.Enqueue;
 using Sprk.Provisioning.ControlPlane.Handlers;
 using Sprk.Provisioning.ControlPlane.Handlers.BffDeploy;
+using Sprk.Provisioning.ControlPlane.Handlers.CustomerOwnerTeams;
 using Sprk.Provisioning.ControlPlane.Models;
 using Sprk.Provisioning.ControlPlane.Repositories;
 using Xunit;
@@ -138,6 +139,50 @@ public sealed class H9BffDeployHandlerTests : IDisposable
         }
     }
 
+    // ---------- P3: the build's commit and required-ancestors map (uac-r2 ruling 5) ----------
+
+    [Fact]
+    public async Task P3_HappyPath_SavesTheManifestShaAndRequiredAncestorsMap_ForH11c()
+    {
+        var run = BuildRun();
+        var repo = new FakeRepository(run, etag: "etag-1");
+        var ancestors = new Dictionary<string, BffRequiredAncestor>(StringComparer.Ordinal)
+        {
+            ["placement-job-3786"] = new("e92d5898167646344595fe9b430612a83c5fd1d5", IsAncestor: true),
+        };
+        var handler = BuildHandler(repo, FakeManifestVerifier.Verified(BuildId, ArtifactBlobName, ancestors),
+            FakeArtifactDownloader.Success(_tempLocalZip), FakeKuduDeployer.Success(), FakeSlotSwapper.Success(),
+            FakeHealthProbe.Success(), FakeSizeReporter.Ok(bytes: 44_000_000L), slotGuard: FakeSlotGuard.Success());
+
+        (await handler.HandleAsync(BuildEnvelope(), CancellationToken.None)).Should().BeOfType<HandlerResult.Success>();
+
+        var state = repo.LastWrittenRun!.InterStepState;
+        state.BffSourceSha.Should().Be("sha-test-abc123");
+        state.BffRequiredAncestors.Should().NotBeNull();
+        state.BffRequiredAncestors!["placement-job-3786"].Should().Be(ancestors["placement-job-3786"]);
+    }
+
+    [Fact]
+    public async Task P3_AManifestWithoutTheMap_SucceedsAndClearsAnOlderBuildsMap()
+    {
+        // A build published before P3 has no map: never an error in H9 (H11c refuses at its own gate), and a map an
+        // earlier deploy in this run saved must not outlive its build.
+        var run = BuildRun();
+        run.InterStepState.BffRequiredAncestors = new Dictionary<string, BffRequiredAncestor>
+        {
+            ["placement-job-3786"] = new("e92d5898167646344595fe9b430612a83c5fd1d5", IsAncestor: true),
+        };
+        var repo = new FakeRepository(run, etag: "etag-1");
+        var handler = BuildHandler(repo, FakeManifestVerifier.Verified(BuildId, ArtifactBlobName),
+            FakeArtifactDownloader.Success(_tempLocalZip), FakeKuduDeployer.Success(), FakeSlotSwapper.Success(),
+            FakeHealthProbe.Success(), FakeSizeReporter.Ok(bytes: 44_000_000L), slotGuard: FakeSlotGuard.Success());
+
+        (await handler.HandleAsync(BuildEnvelope(), CancellationToken.None)).Should().BeOfType<HandlerResult.Success>();
+
+        repo.LastWrittenRun!.InterStepState.BffRequiredAncestors.Should().BeNull();
+        repo.LastWrittenRun.InterStepState.BffSourceSha.Should().Be("sha-test-abc123");
+    }
+
     // ---------- AC-1 happy path ----------
 
     [Fact]
@@ -162,7 +207,7 @@ public sealed class H9BffDeployHandlerTests : IDisposable
         repo.LastWrittenRun.Should().NotBeNull();
         repo.LastWrittenRun!.Status.Should().Be(RunStatus.Running);
         repo.LastWrittenRun.CurrentPhase.Should().Be("H9");
-        repo.LastWrittenRun.CompletedPhases.Should().ContainSingle().Which.Phase.Should().Be("H9");
+        repo.LastWrittenRun.CompletedPhases.Should().ContainSingle(cp => cp.Phase == H9BffDeployHandler.HandlerIdentifier).Which.Phase.Should().Be("H9");
         repo.LastWrittenRun.GateStates.Should().ContainKey("h9-nfr01-publish-size");
         repo.LastWrittenRun.GateStates["h9-nfr01-publish-size"].Status.Should().Be(GateState.Verified);
         // Task 245b: H9 publishes what H7 / H13 / H14 read — the production URL it probed, the build it deployed —
@@ -877,6 +922,180 @@ public sealed class H9BffDeployHandlerTests : IDisposable
         seams.Kudu.CallCount.Should().Be(0);
     }
 
+    // ---------- the Direct message settings (steps 6b, 8b) ----------
+
+    [Fact]
+    public async Task DirectSettings_AreWrittenTogether_OnBothSlots_AfterTheSlotGuard_BeforeTheZipDeploy_KeepingEveryOtherSetting()
+    {
+        var callLog = new List<string>();
+        var guard = FakeSlotGuard.Success();
+        guard.CallLog = callLog;
+        var kudu = FakeKuduDeployer.Success();
+        kudu.CallLog = callLog;
+        var settings = new FakeAppServiceSettings { CallLog = callLog };
+        var seams = FreshGreenSeams(overrideKudu: kudu);
+        var handler = BuildHandler(new FakeRepository(BuildRun(), etag: "etag-dm1"), seams.Verifier, seams.Downloader, seams.Kudu,
+            seams.Swapper, seams.Probe, seams.Sizer, slotGuard: guard, settings: settings);
+
+        (await handler.HandleAsync(BuildEnvelope(), CancellationToken.None)).Should().BeOfType<HandlerResult.Success>();
+
+        callLog.Should().Equal(FakeSlotGuard.LogEntry, FakeAppServiceSettings.MergeLogEntry, FakeKuduDeployer.LogEntry);
+        var request = settings.Merges.Should().ContainSingle("both settings go in ONE write").Subject;
+        (request.SubscriptionId, request.ResourceGroupName, request.AppServiceName).Should().Be((SubscriptionId, ResourceGroupName, AppServiceName));
+        request.ExclusiveListKeys.Should().BeNull("H9 removes nothing");
+        request.Settings.Should().BeEquivalentTo(new Dictionary<string, string>
+        {
+            ["DirectMessage__BusinessUnitName"] = "Spaarke Direct Messages",
+            ["DirectMessage__OwnerTeamName"] = "Spaarke Direct Message Owners",
+        });
+        settings.Slots.Values.Should().OnlyContain(slot => slot["Existing__Setting"] == "kept" && slot.Count == 3);
+        settings.Slots["production"].Should().BeEquivalentTo(settings.Slots["staging"]);
+    }
+
+    [Theory]
+    [InlineData("H7b")]
+    [InlineData("H7c")]
+    [InlineData("H7c at an earlier version")]
+    public async Task DirectSettings_WhenTheSetupDidNotCompleteInThisRun_NeitherIsWritten_AndNothingIsDeployed(string missing)
+    {
+        var run = BuildRun();
+        if (missing.Length == 3)
+        {
+            Forget(run, missing);
+        }
+        else
+        {
+            Complete(run, HandlerIds.H7c, H7cCustomerOwnerTeamsHandler.BuildIdempotencyKey(CustomerId, "an-earlier-hash"));
+        }
+        var settings = new FakeAppServiceSettings();
+        var guard = FakeSlotGuard.Success();
+        var seams = FreshGreenSeams();
+        var handler = BuildHandler(new FakeRepository(run, etag: "etag-dm2"), seams.Verifier, seams.Downloader, seams.Kudu,
+            seams.Swapper, seams.Probe, seams.Sizer, slotGuard: guard, settings: settings);
+
+        var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        var failure = result.Should().BeOfType<HandlerResult.Failure>().Subject;
+        failure.RejectionCode.Should().Be(BffDeployRejectionCodes.DirectMessageSetupIncomplete);
+        failure.Class.Should().Be(FailureClass.Resumable);
+        failure.Diagnostic.Should().Contain(missing[..3]).And.Contain("Do not cancel this run or start a new one").And.Contain("Resume it");
+        run.FailedHandlers.Should().Contain(missing[..3], "a resume of this run dispatches every failed handler, so it repeats the step");
+        settings.Merges.Should().BeEmpty();
+        settings.Slots.Values.Should().OnlyContain(slot => slot.Count == 1);
+        (guard.CallCount, seams.Downloader.CallCount, seams.Kudu.CallCount, seams.Swapper.CallCount).Should().Be((0, 0, 0, 0));
+    }
+
+    [Theory]
+    [InlineData("refuse-production")]
+    [InlineData("refuse-staging")]
+    [InlineData("not-kept-on-staging")]
+    [InlineData("read-fails")]
+    [InlineData("read-back-fails")]
+    [InlineData("throws")]
+    public async Task DirectSettings_NotInPlaceOnBothSlots_BlocksTheDeploy_AndARetryConverges(string fault)
+    {
+        var settings = new FakeAppServiceSettings();
+        switch (fault)
+        {
+            case "refuse-production": settings.RefuseWriteOf = "production"; break;
+            case "refuse-staging": settings.RefuseWriteOf = "staging"; break;
+            case "not-kept-on-staging": settings.IgnoreWriteOf = "staging"; break;
+            case "read-fails": settings.ReadFailure = "HTTP 503"; break;
+            case "read-back-fails": settings.ReadFailureAfterMerge = "HTTP 503"; break;
+            case "throws": settings.Throws = new TimeoutException("ARM timed out"); break;
+        }
+        var seams = FreshGreenSeams();
+        var handler = BuildHandler(new FakeRepository(BuildRun(), etag: "etag-dm3"), seams.Verifier, seams.Downloader, seams.Kudu,
+            seams.Swapper, seams.Probe, seams.Sizer, settings: settings);
+
+        var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        var failure = result.Should().BeOfType<HandlerResult.Failure>().Subject;
+        failure.RejectionCode.Should().Be(fault is "throws" or "read-fails"
+            ? BffDeployRejectionCodes.DirectMessageSettingsInfraFault
+            : BffDeployRejectionCodes.DirectMessageSettingsWriteFailed);
+        failure.Class.Should().Be(FailureClass.RetryableWithCleanup);
+        (seams.Kudu.CallCount, seams.Swapper.CallCount).Should().Be((0, 0), "the new build never starts without the settings");
+        // Per slot, both or neither: a slot never holds one of the two.
+        settings.Slots.Values.Should().OnlyContain(slot => slot.Count == 1 || slot.Count == 3);
+
+        (settings.RefuseWriteOf, settings.IgnoreWriteOf, settings.ReadFailure, settings.Throws) = (null, null, null, null);
+        settings.ReadFailureAfterMerge = null;
+        (await handler.HandleAsync(BuildEnvelope(), CancellationToken.None)).Should().BeOfType<HandlerResult.Success>();
+        settings.Slots.Values.Should().OnlyContain(slot => slot.Count == 3 && slot["Existing__Setting"] == "kept");
+    }
+
+    [Theory]
+    [InlineData("DirectMessage__BusinessUnitName", "production")]
+    [InlineData("DirectMessage__BusinessUnitName", "staging")]
+    [InlineData("DirectMessage__OwnerTeamName", "production")]
+    [InlineData("DirectMessage__OwnerTeamName", "staging")]
+    public async Task DirectSettings_SetToAnotherValueThanTheSetupH7cVerified_StopH9_AndNothingIsOverwritten(string name, string slot)
+    {
+        const string another = "Another name entirely";
+        var settings = FakeAppServiceSettings.Configured();
+        settings.Slots[slot][name] = another;
+        var guard = FakeSlotGuard.Success();
+        var seams = FreshGreenSeams();
+        var repo = new FakeRepository(BuildRun(), etag: "etag-dm4");
+        var handler = BuildHandler(repo, seams.Verifier, seams.Downloader, seams.Kudu,
+            seams.Swapper, seams.Probe, seams.Sizer, slotGuard: guard, settings: settings);
+
+        var failure = (await handler.HandleAsync(BuildEnvelope(), CancellationToken.None)).Should().BeOfType<HandlerResult.Failure>().Subject;
+
+        failure.RejectionCode.Should().Be(BffDeployRejectionCodes.DirectMessageSettingsDiffer);
+        failure.Class.Should().Be(FailureClass.QuarantineRequired);
+        failure.Diagnostic.Should().Contain($"{name} on the {slot} slot").And.NotContain(another, "a setting's value is never shown");
+        System.Text.Json.JsonSerializer.Serialize(repo.LastWrittenRun).Should().NotContain(another);
+        settings.Merges.Should().BeEmpty();
+        settings.Slots[slot][name].Should().Be(another);
+        (guard.CallCount, seams.Kudu.CallCount, seams.Swapper.CallCount).Should().Be((0, 0, 0));
+    }
+
+    [Theory]
+    [InlineData("DirectMessage__BusinessUnitName", null)]
+    [InlineData("DirectMessage__OwnerTeamName", " ")]
+    public async Task DirectSettings_OnlyOneOfTheTwoSet_WithTheRightValue_IsCompletedOnBothSlots(string lacking, string? value)
+    {
+        var settings = FakeAppServiceSettings.Configured();
+        foreach (var slot in settings.Slots.Values)
+        {
+            slot.Remove(lacking);
+            if (value is not null)
+            {
+                slot[lacking] = value;
+            }
+        }
+        var seams = FreshGreenSeams();
+        var handler = BuildHandler(new FakeRepository(BuildRun(), etag: "etag-dm5"), seams.Verifier, seams.Downloader, seams.Kudu,
+            seams.Swapper, seams.Probe, seams.Sizer, settings: settings);
+
+        (await handler.HandleAsync(BuildEnvelope(), CancellationToken.None)).Should().BeOfType<HandlerResult.Success>();
+
+        settings.Merges.Should().ContainSingle();
+        settings.Slots.Values.Should().OnlyContain(slot => slot["DirectMessage__BusinessUnitName"] == "Spaarke Direct Messages"
+            && slot["DirectMessage__OwnerTeamName"] == "Spaarke Direct Message Owners");
+    }
+
+    [Theory]
+    [InlineData("read")]
+    [InlineData("write")]
+    [InlineData("slot guard")]
+    public async Task SettingsCalls_ThatThrow_LeaveArmsTextOutOfTheErrorAndTheRun(string call)
+    {
+        var fault = new Azure.RequestFailedException(400, "Some__Name = zq7", "BadRequest", new InvalidOperationException("zq7"));
+        var settings = new FakeAppServiceSettings { ReadThrows = call == "read" ? fault : null, Throws = call == "write" ? fault : null };
+        var seams = FreshGreenSeams();
+        var repo = new FakeRepository(BuildRun(), etag: "etag-dm6");
+        var handler = BuildHandler(repo, seams.Verifier, seams.Downloader, seams.Kudu, seams.Swapper, seams.Probe, seams.Sizer,
+            slotGuard: call == "slot guard" ? FakeSlotGuard.Throws(fault) : FakeSlotGuard.Success(), settings: settings);
+
+        var failure = (await handler.HandleAsync(BuildEnvelope(), CancellationToken.None)).Should().BeOfType<HandlerResult.Failure>().Subject;
+
+        failure.Diagnostic.Should().Contain("HTTP 400, BadRequest").And.NotContain("zq7");
+        System.Text.Json.JsonSerializer.Serialize(repo.LastWrittenRun).Should().Contain("HTTP 400, BadRequest").And.NotContain("zq7");
+    }
+
     // ---------- helpers ----------
 
     private H9BffDeployHandler BuildHandler(
@@ -888,7 +1107,8 @@ public sealed class H9BffDeployHandlerTests : IDisposable
         IHealthProbe probe,
         IBffPublishSizeReporter sizer,
         ISlotStickyAppSettingWriter? slotGuard = null,
-        Action<BffDeployOptions>? configureOptions = null)
+        Action<BffDeployOptions>? configureOptions = null,
+        FakeAppServiceSettings? settings = null)
     {
         var options = new BffDeployOptions
         {
@@ -898,9 +1118,10 @@ public sealed class H9BffDeployHandlerTests : IDisposable
             ProvisioningArtifactsContainerUri = "https://faketest.blob.core.windows.net/provisioning-artifacts",
         };
         configureOptions?.Invoke(options);
+        settings ??= new FakeAppServiceSettings();
 
         return new H9BffDeployHandler(
-            repo, verifier, downloader, slotGuard ?? FakeSlotGuard.Success(), kudu, swapper, probe, sizer,
+            repo, verifier, downloader, slotGuard ?? FakeSlotGuard.Success(), settings, settings, kudu, swapper, probe, sizer,
             Options.Create(options),
             NullLogger<H9BffDeployHandler>.Instance);
     }
@@ -957,7 +1178,25 @@ public sealed class H9BffDeployHandlerTests : IDisposable
         run.InterStepState.ResourceGroupName = ResourceGroupName;
         run.InterStepState.AppServiceName = AppServiceName;
         run.InterStepState.AppServiceStagingSlotName = StagingSlotName;
+        // The DAG runs H7b and H7c first; H9 asserts it (step 6b).
+        Complete(run, HandlerIds.H7b, "secure-record-setup");
+        Complete(run, HandlerIds.H7c, H7cCustomerOwnerTeamsHandler.BuildIdempotencyKey(
+            CustomerId, H7cCustomerOwnerTeamsHandler.ComputeSetHash(CustomerOwnerRoleSet.Embedded)));
         return run;
+    }
+
+    private static void Forget(ProvisioningRun run, string phase)
+    {
+        foreach (var completed in run.CompletedPhases.Where(cp => cp.Phase == phase).ToArray())
+        {
+            run.CompletedPhases.Remove(completed);
+        }
+    }
+
+    private static void Complete(ProvisioningRun run, string phase, string idempotencyKey)
+    {
+        Forget(run, phase);
+        run.CompletedPhases.Add(new CompletedPhase { Phase = phase, IdempotencyKey = idempotencyKey, CompletedAt = DateTimeOffset.UtcNow });
     }
 
     // ---------- fakes ----------
@@ -1004,7 +1243,8 @@ public sealed class H9BffDeployHandlerTests : IDisposable
             _throwOnCall = throwOnCall;
         }
 
-        public static FakeManifestVerifier Verified(string buildId, string artifactBlobName)
+        public static FakeManifestVerifier Verified(
+            string buildId, string artifactBlobName, IReadOnlyDictionary<string, BffRequiredAncestor>? requiredAncestors = null)
             => new(new ArtifactManifestVerificationResult.Verified(
                 new ArtifactManifest(
                     buildId,
@@ -1018,7 +1258,8 @@ public sealed class H9BffDeployHandlerTests : IDisposable
                         ["archTests"] = "Passed",
                         ["namingConformance"] = "Passed",
                         ["graphAppRoleParity"] = "Skipped",
-                    })), null);
+                    },
+                    requiredAncestors)), null);
 
         public static FakeManifestVerifier Rejected(string diagnostic)
             => new(new ArtifactManifestVerificationResult.Rejected(diagnostic), null);

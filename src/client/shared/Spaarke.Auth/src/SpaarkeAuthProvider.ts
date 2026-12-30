@@ -2,7 +2,13 @@ import type { IAuthConfig } from './types';
 import { AuthError } from './errors';
 import { resolveConfig, discoverTenantSync, PROACTIVE_REFRESH_INTERVAL_MS } from './config';
 import { normalizeTenant, tenantFromAuthority } from './tenant';
-import type { AuthStrategy } from './strategies/AuthStrategy';
+import type {
+  AuthStrategy,
+  AutomaticPopupHoldOptions,
+  InteractiveSignInFailure,
+  PopupInProgress,
+  SignInResult,
+} from './strategies/AuthStrategy';
 import { BrowserMsalStrategy } from './strategies/BrowserMsalStrategy';
 import { InMemoryCache } from './strategies/InMemoryCache';
 import { broadcastLogout, onAuthBroadcast } from './broadcastChannel';
@@ -85,6 +91,60 @@ export class SpaarkeAuthProvider {
       bffBaseUrl: this._config.bffBaseUrl,
     });
     return '';
+  }
+
+  /**
+   * User-initiated sign-in (#4110): open the sign-in popup and cache the token. Call it
+   * DIRECTLY inside a click handler — a popup that no gesture asked for is blocked by the
+   * browser, which is why `getAccessToken()`'s own last-resort popup cannot recover a page
+   * whose silent sign-in failed (spaarke-sso-binding INV-10: popups only from a user action). Do
+   * not `await` anything before calling it.
+   *
+   * Resolves `{ ok: true }` once a token for the signed-in user is cached. Otherwise (and it logs)
+   * `{ ok: false, failure }`: the strategy has no interactive path ('unsupported'), the popup was
+   * blocked, closed or failed ('failed'), the account is not the signed-in Dataverse user's
+   * ('account_mismatch'), that user could not be read so no popup was opened ('user_unverified'),
+   * another acquisition was still running after a short wait ('busy'), or a logout landed while
+   * the popup was open ('failed'). Never rejects. Waits (bounded) for an in-flight acquisition
+   * first, so it cannot collide with it (`interaction_in_progress`).
+   */
+  async signInInteractive(): Promise<SignInResult> {
+    if (this._successor) return this._successor.signInInteractive();
+    let failure: InteractiveSignInFailure;
+    try {
+      const result = await this._cache.acquireInteractive();
+      if (result.accessToken) {
+        console.info(`[SpaarkeAuth] User-initiated sign-in succeeded via ${this._cache.name}`);
+        return { ok: true };
+      }
+      failure = result.failure ?? 'failed';
+    } catch (err) {
+      failure = 'failed';
+      console.warn(`[SpaarkeAuth] ${this._cache.name} user-initiated sign-in threw:`, err);
+    }
+    console.warn(`[SpaarkeAuth] User-initiated sign-in did not complete: ${failure}`);
+    return { ok: false, failure };
+  }
+
+  /**
+   * The sign-in popup this page is waiting for, or `null`. 'blocking' (msal-browser 3/4): its window is still open and a
+   * click cannot open another, so do not offer one. 'replaceable' (msal-browser 5): the window may be long closed, and a
+   * click opens a new one.
+   */
+  popupInProgress(): PopupInProgress | null {
+    if (this._successor) return this._successor.popupInProgress();
+    return this._cache.popupInProgress();
+  }
+
+  /**
+   * Until the returned function is called, `getAccessToken()` tries silently and opens no popup of its own. A page that
+   * shows a Sign in button calls it with `{ allowFirst: true }`: one popup may then still open by itself if none has yet,
+   * which saves the user the click where the browser allows pop-ups; later ones would only get in the way of the click.
+   * After a sign-in click none opens by itself, whatever came of the click. `signInInteractive()` is not affected.
+   */
+  holdAutomaticPopups(options?: AutomaticPopupHoldOptions): () => void {
+    if (this._successor) return this._successor.holdAutomaticPopups(options);
+    return this._cache.holdAutomaticPopups(options);
   }
 
   /**
@@ -245,7 +305,7 @@ export class SpaarkeAuthProvider {
       // one (2026-08-10). With no cached token there is nothing to refresh, and a
       // cold acquire here would fall through the strategy's silent chain to an
       // interactive `acquireTokenPopup` fired from a BACKGROUND timer — out of any
-      // user gesture (violates ADR-028 INV-5) and, with concurrent callers,
+      // user gesture (violates spaarke-sso-binding INV-10) and, with concurrent callers,
       // colliding as MSAL `interaction_in_progress`. Gate on an existing session:
       // when one is present, the re-acquire below is refresh-token-backed and stays
       // silent; when absent, skip until an on-demand (user-driven) acquisition

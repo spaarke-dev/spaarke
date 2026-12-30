@@ -3,6 +3,7 @@ using Spaarke.Dataverse;
 using Sprk.Bff.Api.Infrastructure.Auth;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Models.Office;
+using Sprk.Bff.Api.Services.Dataverse.FieldMapping;
 using Sprk.Bff.Api.Services.Office;
 
 namespace Sprk.Bff.Api.Api.Filters;
@@ -95,9 +96,6 @@ public static class TodoSourceAccessFilterExtensions
 /// </remarks>
 public sealed class TodoSourceAccessFilter : IEndpointFilter
 {
-    /// <summary>The existing <see cref="OperationAccessPolicy"/> key for reading a record (<see cref="AccessRights.Read"/>).</summary>
-    internal const string ReadOperation = "read";
-
     /// <summary>The Office error-code taxonomy's "access denied" code — the same one <see cref="EntityAccessFilter"/> emits.</summary>
     private const string AccessDeniedErrorCode = "OFFICE_009";
 
@@ -179,22 +177,14 @@ public sealed class TodoSourceAccessFilter : IEndpointFilter
                 return Deny(httpContext);
             }
 
-            AccessRights rights;
-            try
+            // THE caller-Read decision (#2137), not a second copy of it: the equalised gate probe, then Read under the
+            // "read" key. It throws only for a client abort, which is cancellation and not a denial.
+            var read = await MappingSourceReadProbe.CheckCallerReadOnSetAsync(
+                _probe, callerToken, entitySet, recordId, httpContext.RequestAborted);
+
+            if (read.Decision == CallerReadDecision.ProbeFailed)
             {
-                rights = await _probe.GetCallerRightsForAuthorizationGateAsync(
-                    callerToken, entitySet, recordId, httpContext.RequestAborted);
-            }
-            catch (OperationCanceledException) when (httpContext.RequestAborted.IsCancellationRequested)
-            {
-                // A client abort is cancellation, not a denial.
-                throw;
-            }
-            catch (Exception ex)
-            {
-                // Covers the AUTHORIZATION DECISION only — never next(), so downstream faults are not
-                // relabelled as access denials.
-                _logger?.LogError(ex,
+                _logger?.LogError(read.Failure,
                     "[TODO-SOURCE-AUTH] The caller-rights probe threw for {EntitySet}({RecordId}). Denying. "
                     + "CorrelationId: {CorrelationId}",
                     entitySet, recordId, httpContext.TraceIdentifier);
@@ -202,12 +192,12 @@ public sealed class TodoSourceAccessFilter : IEndpointFilter
                 return Deny(httpContext);
             }
 
-            if (!OperationAccessPolicy.HasRequiredRights(rights, ReadOperation))
+            if (!read.IsAllowed)
             {
                 _logger?.LogWarning(
                     "[TODO-SOURCE-AUTH] Denied: caller cannot read {EntitySet}({RecordId}). Holds {Rights}. "
                     + "CorrelationId: {CorrelationId}",
-                    entitySet, recordId, rights, httpContext.TraceIdentifier);
+                    entitySet, recordId, read.Rights, httpContext.TraceIdentifier);
 
                 return Deny(httpContext);
             }

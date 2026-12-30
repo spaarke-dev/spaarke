@@ -1,0 +1,119 @@
+{
+  "schemaVersion": "rule-golden-v1",
+  "ruleKey": "AU-PAT-ANNUITY-PCT-NEXT",
+  "description": "Draft - not counsel-verified. Synthetic rights (no client data). Expected dates come from the cited law, not from the engine.",
+  "calendarKnownAt": "2026-12-09T00:00:00Z",
+  "facts": { "asset.renewalScope.code": "ENGINE_MANAGED", "asset.renewalInstruction.code": "ASK", "asset.renewalInstruction.source": "DEFAULT", "asset.renewalInstruction.fromPeriod": null },
+  "cases": [
+    {
+      "key": "anniversary-five-saturday",
+      "title": "Anniversary 5: Saturday 2025-03-15, late period to 2025-09-15",
+      "source": "Patents Regulations 1991, regulations 13.3 and 13.6",
+      "action": { "typeCode": "COMPLETION.PAY_ANNUAL_MAINTENANCE_FEE", "baseDate": "2024-03-10" },
+      "asOf": "2024-03-10",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "AU",
+        "asset.filingType.code": "XX-PAT-NP",
+        "asset.status.stageCode": "GRANTED",
+        "asset.parent.filingTypeCode": "WO-PAT-PCT",
+        "asset.parent.dates.filing": "2020-03-15",
+        "asset.dates.filing": "2020-03-15",
+        "asset.dates.nationalPhaseEntry": "2021-10-12",
+        "asset.dates.earliestPriority": "2019-03-20",
+        "asset.renewal.lastRecordedPeriod": 4,
+        "asset.renewal.lastPaidPeriod": 4,
+        "asset.renewal.openPeriodNumber": null
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "period:5/due",
+            "taskType": "TASK.PAY_ANNUAL_MAINTENANCE_FEE",
+            "class": "Mandatory",
+            "computed": "2025-03-15",
+            "due": "2025-03-15",
+            "finalDue": "2025-09-15"
+          }
+        ],
+        "renewals": [
+          {
+            "member": "period:5",
+            "period": 5,
+            "periodKind": "ANNUITY",
+            "basisDate": "2020-03-15",
+            "due": "2025-03-15",
+            "graceEnd": "2025-09-15",
+            "nextRenewal": "2025-03-15"
+          }
+        ]
+      }
+    },
+    {
+      "key": "anniversary-nineteen-last-fee",
+      "title": "The last fee is due on anniversary 19, 2039-03-15",
+      "source": "Patents Regulations 1991, regulations 13.3 and 13.6",
+      "action": { "typeCode": "COMPLETION.PAY_ANNUAL_MAINTENANCE_FEE", "baseDate": "2038-03-10" },
+      "asOf": "2038-03-10",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "AU",
+        "asset.filingType.code": "XX-PAT-NP",
+        "asset.status.stageCode": "GRANTED",
+        "asset.parent.filingTypeCode": "WO-PAT-PCT",
+        "asset.parent.dates.filing": "2020-03-15",
+        "asset.dates.filing": "2020-03-15",
+        "asset.dates.nationalPhaseEntry": "2021-10-12",
+        "asset.dates.earliestPriority": "2019-03-20",
+        "asset.renewal.lastRecordedPeriod": 18,
+        "asset.renewal.lastPaidPeriod": 18,
+        "asset.renewal.openPeriodNumber": null
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "period:19/due",
+            "taskType": "TASK.PAY_ANNUAL_MAINTENANCE_FEE",
+            "class": "Mandatory",
+            "computed": "2039-03-15",
+            "due": "2039-03-15",
+            "finalDue": "2039-09-15"
+          }
+        ],
+        "renewals": [
+          {
+            "member": "period:19",
+            "period": 19,
+            "periodKind": "ANNUITY",
+            "basisDate": "2020-03-15",
+            "due": "2039-03-15",
+            "graceEnd": "2039-09-15",
+            "nextRenewal": "2039-03-15"
+          }
+        ]
+      }
+    },
+    {
+      "key": "neg-after-anniversary-nineteen",
+      "title": "Nothing after anniversary 19",
+      "source": "Patents Regulations 1991, regulations 13.3 and 13.6",
+      "action": { "typeCode": "COMPLETION.PAY_ANNUAL_MAINTENANCE_FEE", "baseDate": "2039-03-10" },
+      "asOf": "2039-03-10",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "AU",
+        "asset.filingType.code": "XX-PAT-NP",
+        "asset.status.stageCode": "GRANTED",
+        "asset.parent.filingTypeCode": "WO-PAT-PCT",
+        "asset.parent.dates.filing": "2020-03-15",
+        "asset.dates.filing": "2020-03-15",
+        "asset.dates.nationalPhaseEntry": "2021-10-12",
+        "asset.dates.earliestPriority": "2019-03-20",
+        "asset.renewal.lastRecordedPeriod": 19,
+        "asset.renewal.lastPaidPeriod": 19,
+        "asset.renewal.openPeriodNumber": null
+      },
+      "expect": { "tasks": [], "renewals": [], "reason": "SeriesComplete" }
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "tables": {
+    "sprk_matter": [
+      { "kind": "add", "bar": "Form", "row": "fx-add-waiting", "fragment": "infrastructure/dataverse/ribbon/ThemeSwitch/fixtures/command-bar/add-fragment.xml", "customActions": ["sprk.Fx.Matter.AddTodo.CustomAction"], "ownedBy": "smart-todo" }
+    ]
+  }
+}

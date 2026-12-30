@@ -80,8 +80,11 @@ public class DecisionGateTierTests
         // D-52: no chat session and no ConfirmationPolicyEngine state; only the PublicContracts facade from the AI module.
         // The one other allowance is the identity service (Ai.Membership: user -> linked contact, task 141), which is neither a chat
         // gate nor a session; the commit records the deciding user's contact on the Decision Record (D-129).
+        // #4478: and one TYPE of Ai.Context, the caller's systemuser resolver (who the caller is); the rest of that namespace stays refused.
         var parameters = typeof(Sprk.Bff.Api.Services.Signals.DecisionCommitService).GetConstructors()
-            .SelectMany(c => c.GetParameters()).Select(p => p.ParameterType.Namespace ?? string.Empty);
+            .SelectMany(c => c.GetParameters())
+            .Where(p => p.ParameterType != typeof(Sprk.Bff.Api.Services.Ai.Context.ICallerSystemUserResolver))
+            .Select(p => p.ParameterType.Namespace ?? string.Empty);
         parameters.Should().NotContain(ns => ns.StartsWith("Sprk.Bff.Api.Services.Ai", StringComparison.Ordinal)
                                              && ns != "Sprk.Bff.Api.Services.Ai.PublicContracts"
                                              && ns != "Sprk.Bff.Api.Services.Ai.Membership");

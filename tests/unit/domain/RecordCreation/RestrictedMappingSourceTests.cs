@@ -1,5 +1,6 @@
 using FluentAssertions;
 using Microsoft.Xrm.Sdk;
+using Spaarke.Dataverse.FieldMapping;
 using Sprk.Bff.Api.Services.Access;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.RecordCreation;
@@ -60,8 +61,8 @@ public class RestrictedMappingSourceTests
         RecordCreationService.MappingSourceAccessColumns(agreement).Should().Equal(InheritedAccessPermission.Column);
         RecordCreationService.MappingSourceAccessOf(agreement,
                 new Entity(agreement, Id) { [InheritedAccessPermission.Column] = new OptionSetValue(InheritedAccessPermission.Restricted) })
-            .Should().Be(RecordCreationService.MappingSourceAccess.Restricted);
-        RecordCreationService.MappingSourceAccessOf(agreement, null).Should().Be(RecordCreationService.MappingSourceAccess.Unreadable);
+            .Should().Be(MappingSourceAccess.Restricted);
+        RecordCreationService.MappingSourceAccessOf(agreement, null).Should().Be(MappingSourceAccess.Unreadable);
 
         InheritedAccessPermission.CarriesColumn(agreement).Should().BeFalse("a new agreement is never Restricted");
         InheritedAccessPermission.TablesCarryingColumn().Should().NotContain(agreement);
@@ -93,17 +94,17 @@ public class RestrictedMappingSourceTests
     public void ASourceRowWithoutTheValue_CountsAsStandard_TheWalksOwnRule()
     {
         RecordCreationService.MappingSourceAccessOf(Matter, new Entity(Matter, Id)).Should()
-            .Be(RecordCreationService.MappingSourceAccess.NotRestricted);
+            .Be(MappingSourceAccess.NotRestricted);
         RecordCreationService.MappingSourceAccessOf(Matter, new Entity(Matter, Id) { [InheritedAccessPermission.Column] = null })
-            .Should().Be(RecordCreationService.MappingSourceAccess.NotRestricted);
+            .Should().Be(MappingSourceAccess.NotRestricted);
     }
 
     [Fact]
     public void NoRead_OrAValueOfAnotherType_IsUnreadable_FailClosed()
     {
-        RecordCreationService.MappingSourceAccessOf(Matter, null).Should().Be(RecordCreationService.MappingSourceAccess.Unreadable);
+        RecordCreationService.MappingSourceAccessOf(Matter, null).Should().Be(MappingSourceAccess.Unreadable);
         RecordCreationService.MappingSourceAccessOf(Matter, new Entity(Matter, Id) { [InheritedAccessPermission.Column] = "Restricted" })
-            .Should().Be(RecordCreationService.MappingSourceAccess.Unreadable);
+            .Should().Be(MappingSourceAccess.Unreadable);
     }
 
     [Fact]
@@ -111,7 +112,7 @@ public class RestrictedMappingSourceTests
     {
         var read = new Entity("sprk_invoice", Id) { [InheritedAccessPermission.Column] = new OptionSetValue(InheritedAccessPermission.Restricted) };
 
-        RecordCreationService.MappingSourceAccessOf("sprk_invoice", read).Should().Be(RecordCreationService.MappingSourceAccess.NoColumn);
+        RecordCreationService.MappingSourceAccessOf("sprk_invoice", read).Should().Be(MappingSourceAccess.NoColumn);
     }
 
     /// <summary>Review K2: a mapped value with no source read is checked as not told before the table is looked at — even a
@@ -119,8 +120,8 @@ public class RestrictedMappingSourceTests
     [Fact]
     public void NoRead_IsUnreadable_BeforeTheTableIsLookedAt_AndAnUnknownSourceTableToo()
     {
-        RecordCreationService.MappingSourceAccessOf("sprk_invoice", null).Should().Be(RecordCreationService.MappingSourceAccess.Unreadable);
-        RecordCreationService.MappingSourceAccessOf(null, null).Should().Be(RecordCreationService.MappingSourceAccess.Unreadable);
+        RecordCreationService.MappingSourceAccessOf("sprk_invoice", null).Should().Be(MappingSourceAccess.Unreadable);
+        RecordCreationService.MappingSourceAccessOf(null, null).Should().Be(MappingSourceAccess.Unreadable);
     }
 
     // ── The row's own payload value ────────────────────────────────────────────────────────────────────────────────────
@@ -332,5 +333,101 @@ public class RestrictedMappingSourceTests
         decided.Stop.Should().BeNull();
         decided.TargetPermission.Should().Be(InheritedAccessPermission.Restricted);
         decided.Tighten.Should().BeTrue();
+    }
+
+    /// <summary>#3705: a parent value that is no known level ranks as Restricted for the readers, but the cascade never writes
+    /// a value because of one: the record is left as it is and reported (undetermined).</summary>
+    [Theory]
+    [InlineData(100000003)]
+    [InlineData(1)]
+    public void TheCascade_UnderAParentWithAnUnknownValue_IsUndetermined_AndWritesNothing(int unknown)
+    {
+        var ancestry = new SecureParentsAnswer([], null)
+        {
+            StrictestPermission = new FilingPermission(unknown, AMatter),
+            DirectParents = [new FilingParentState(AMatter, EffectiveSecure: false, EffectiveRank: FilingPermission.Rank(unknown))],
+        };
+
+        var decided = SecureRootInheritance.Decide(storedSecure: false, storedPermission: null, markerText: null, ancestry);
+
+        decided.Stop.Should().Be(FollowParentsOutcome.Undetermined);
+        decided.ReasonCode.Should().Be(SecureRootInheritance.ReasonPermissionUnknown);
+        decided.Tighten.Should().BeFalse("nothing is raised because of an unknown value");
+        decided.Loosen.Should().BeFalse();
+    }
+
+    /// <summary>#3705 must-not-fire: a known strictest value still decides the cascade as before.</summary>
+    [Theory]
+    [InlineData(InheritedAccessPermission.Limited, InheritedAccessPermission.Limited)]
+    [InlineData(InheritedAccessPermission.Restricted, InheritedAccessPermission.Restricted)]
+    public void TheCascade_UnderAKnownParentValue_FollowsIt(int parent, int target)
+    {
+        var ancestry = new SecureParentsAnswer([], null)
+        {
+            StrictestPermission = new FilingPermission(parent, AMatter),
+            DirectParents = [new FilingParentState(AMatter, EffectiveSecure: false, EffectiveRank: FilingPermission.Rank(parent))],
+        };
+
+        var decided = SecureRootInheritance.Decide(storedSecure: false, storedPermission: null, markerText: null, ancestry);
+
+        decided.Stop.Should().BeNull();
+        decided.TargetPermission.Should().Be(target);
+    }
+
+    /// <summary>#3705 round 2: the create's floor lets Restricted source values INTO the new row, so an unknown parent value is
+    /// not Restricted there, and it is not a decided floor either: the create reports that the check could not be made.</summary>
+    [Fact]
+    public void ThePlansFloor_WithAnUnknownValue_IsUndecided_AndTheCreateCannotTell()
+    {
+        var unknown = new SecureParentsAnswer([], null) { StrictestPermission = new FilingPermission(100000003, AMatter) };
+
+        var floor = AccessPermissionFloor.Of(unknown);
+
+        floor.Decided.Should().BeFalse("a parent value that is no known level is not a decided floor");
+        floor.IsRestricted.Should().BeFalse();
+        var access = RecordCreationService.RootAccessPermission(true, false, floor);
+        access.EndsRestricted.Should().BeFalse();
+        access.Undetermined.Should().BeTrue("the create reports the check could not be made");
+    }
+
+    /// <summary>#3705 round 2 must-not-fire: a known strictest value is a decided floor, as before.</summary>
+    [Theory]
+    [InlineData(InheritedAccessPermission.Standard, false)]
+    [InlineData(InheritedAccessPermission.Limited, false)]
+    [InlineData(InheritedAccessPermission.Restricted, true)]
+    public void ThePlansFloor_WithAKnownValue_IsDecided(int value, bool restricted)
+    {
+        var known = new SecureParentsAnswer([], null) { StrictestPermission = new FilingPermission(value, AMatter) };
+
+        var floor = AccessPermissionFloor.Of(known);
+
+        floor.Decided.Should().BeTrue();
+        floor.IsRestricted.Should().Be(restricted);
+        RecordCreationService.RootAccessPermission(true, false, floor).Undetermined.Should().BeFalse();
+    }
+
+    [Theory(DisplayName = "#3705 round 2: FilingPermission.Stricter keeps the Restricted value on an equal rank with an unknown value, in either order")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void FilingPermissionStricter_RestrictedBesideUnknown_IsRestricted_InEitherOrder(bool restrictedFirst)
+    {
+        var restricted = new FilingPermission(100000002, new SecureFilingParent("sprk_matter", Guid.NewGuid()));
+        var unknown = new FilingPermission(100000003, new SecureFilingParent("sprk_project", Guid.NewGuid()));
+
+        var stricter = restrictedFirst ? FilingPermission.Stricter(restricted, unknown) : FilingPermission.Stricter(unknown, restricted);
+
+        stricter.Should().BeSameAs(restricted, "a known Restricted value is preferred over an unknown one of the same rank");
+    }
+
+    [Theory(DisplayName = "#3705 round 2 must-not-fire: FilingPermission.Stricter still keeps the higher rank, and the first of two equal known values")]
+    [InlineData(100000001, 100000000, true)]
+    [InlineData(100000000, 100000001, false)]
+    [InlineData(100000000, 100000000, true)]
+    [InlineData(100000002, 100000002, true)]
+    public void FilingPermissionStricter_KnownValues_AreUnchanged(int a, int b, bool firstWins)
+    {
+        var (first, second) = (new FilingPermission(a, new SecureFilingParent("sprk_matter", Guid.NewGuid())), new FilingPermission(b, new SecureFilingParent("sprk_project", Guid.NewGuid())));
+
+        FilingPermission.Stricter(first, second).Should().BeSameAs(firstWins ? first : second);
     }
 }

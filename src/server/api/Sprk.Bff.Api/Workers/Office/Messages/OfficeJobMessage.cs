@@ -32,8 +32,8 @@ public record OfficeJobMessage
     public required string CorrelationId { get; init; }
 
     /// <summary>
-    /// Idempotency key for duplicate detection.
-    /// Format: SHA256 hash of canonical payload.
+    /// The key the job's worker recognizes work it already did by. One per job, kept by a retry: see
+    /// <see cref="Sprk.Bff.Api.Services.Office.OfficeJobQueue.MessageKey"/> for a save.
     /// </summary>
     public required string IdempotencyKey { get; init; }
 
@@ -46,6 +46,19 @@ public record OfficeJobMessage
     /// Maximum retry attempts.
     /// </summary>
     public int MaxAttempts { get; init; } = 3;
+
+    /// <summary>
+    /// #4868: how many times the broker has delivered this message (Service Bus <c>DeliveryCount</c>), set by the worker that received
+    /// it. Not part of the message: a value in the body is not read, and a retry's message starts again at 1.
+    /// </summary>
+    [JsonIgnore]
+    public int DeliveryCount { get; init; } = 1;
+
+    /// <summary>
+    /// #4868: an earlier run of this job may have done part of it: a later attempt, or this message delivered again.
+    /// </summary>
+    [JsonIgnore]
+    public bool MayHaveRunBefore => Attempt > 1 || DeliveryCount > 1;
 
     /// <summary>
     /// User ID who initiated the job.
@@ -211,6 +224,104 @@ public record UploadFinalizationPayload
     /// <remarks>Omitted from the JSON when false, so every other message is byte-identical to before.</remarks>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool AttachmentsOnly { get; init; }
+
+    /// <summary>
+    /// spaarkeai-word-add-in-r1 task 171: the save accepted this attachments-only add because Spaarke itself keeps the <c>.eml</c> in
+    /// the shared email archive, so the archive must still be allowed when the worker asks again right before it stores
+    /// (<c>RecordContainerResolver.MayStillStoreBesideEmlAsync</c>, asked before every store of attachments).
+    /// </summary>
+    /// <remarks>Omitted from the JSON when false, so every other message is byte-identical to before.</remarks>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool BesideArchivedEml { get; init; }
+
+    /// <summary>
+    /// spaarkeai-word-add-in-r1 task 155c (#3879): the filing and Access Permission the Outlook email save decided for its
+    /// <c>.eml</c> under the communication <see cref="RelatedCommunicationId"/> (task 155b-2), carried so every document the worker
+    /// creates for the save — each attachment child, and the fallback create — takes EXACTLY that decision. The worker never
+    /// recomputes it.
+    /// </summary>
+    /// <remarks>
+    /// Null for every save that decides none (a Word save, an attachment save, an add, a submission's .eml) and for a message
+    /// enqueued before this field existed: the worker then creates its documents as before (the payload's association; linked,
+    /// with no Access Permission written). Used only with a communication; ignored without one. Omitted from the JSON when null,
+    /// so every other message is byte-identical to before.
+    /// </remarks>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public EmailFilingDecisionPayload? EmailFilingDecision { get; init; }
+}
+
+/// <summary>
+/// Task 155c: what an Outlook email save decided for its <c>.eml</c> under its communication C, as the job payload carries it
+/// (<see cref="UploadFinalizationPayload.EmailFilingDecision"/>). Written only by <c>OfficeService.SaveAsync</c> (through
+/// <c>EmailFilingAtCreate.ToPayload</c>) and read only by the worker (<c>EmailFilingAtCreate.FromPayload</c>).
+/// </summary>
+/// <remarks>Component Justification (CLAUDE.md §11): (1) Existing — <see cref="UploadFinalizationPayload.OwningTeamId"/> and
+/// <see cref="UploadFinalizationPayload.RelatedCommunicationId"/> carry the save's owner and link the same way; the decision itself is
+/// <c>EmailFilingAtCreate</c>, which holds an SDK <c>EntityReference</c> map and does not serialise. (2) Extension — this is that
+/// decision in a serialisable shape beside them; nothing is decided again. (3) Cost of doing nothing — an email's attachment
+/// documents are filed to the pane's pick with no Access Permission while its .eml is filed like its Resolved communication (owner
+/// rule: an email and its documents are always filed alike), and a D3 .eml's provisional Restricted is not carried to them.</remarks>
+public record EmailFilingDecisionPayload
+{
+    /// <summary>Which of the save's three outcomes this is.</summary>
+    [JsonConverter(typeof(JsonStringEnumConverter))]
+    public required EmailFilingDecisionOutcome Outcome { get; init; }
+
+    /// <summary><see cref="EmailFilingDecisionOutcome.Filed"/>: C's filing as the <c>.eml</c>'s create wrote it, one entry per
+    /// <c>sprk_document</c> lookup column (the primary in its direct column, the others in their related columns). Task 155e (F3):
+    /// also on a <see cref="EmailFilingDecisionOutcome.Pick"/> written by an attachments add — the existing <c>.eml</c> row's own
+    /// filing lookups, copied onto its new children; a first save's <see cref="EmailFilingDecisionOutcome.Pick"/> carries none.</summary>
+    public IReadOnlyList<RecordLinkPayload>? Targets { get; init; }
+
+    /// <summary>The decided Access Permission (<c>sprk_accesspermission</c>); null when none is written.</summary>
+    public int? AccessPermission { get; init; }
+
+    /// <summary>The record written with it (<c>sprk_accessinheritance</c>); null when none is written.</summary>
+    public string? AccessRecord { get; init; }
+
+    /// <summary><see cref="EmailFilingDecisionOutcome.Filed"/> only: C as the save's plan read it (its regarding lookups, pair and
+    /// association status), so the create helper's after-create check of each new document compares against the same C as the
+    /// <c>.eml</c>'s did.</summary>
+    public CommunicationFilingSnapshotPayload? PlannedOn { get; init; }
+}
+
+/// <summary>Task 155c: the three outcomes of an Outlook email save's filing decision for its <c>.eml</c>.</summary>
+public enum EmailFilingDecisionOutcome
+{
+    /// <summary>C is a Resolved email: the documents take C's filing, owner and Access Permission.</summary>
+    Filed,
+
+    /// <summary>Owner D3: the documents stay on the pane's pick, with the decided Access Permission. Task 155e (F3): an attachments
+    /// add writes it with <see cref="EmailFilingDecisionPayload.Targets"/> — the existing <c>.eml</c>'s filing lookups and its Access
+    /// Permission with its record, copied onto the new children (no plan of C, so no after-create step).</summary>
+    Pick,
+
+    /// <summary>Owner D3 with an Access Permission not decided: the documents stay on the pick, linked to C, provisional
+    /// Restricted.</summary>
+    Provisional,
+}
+
+/// <summary>Task 155c: one lookup column and the record it names.</summary>
+public record RecordLinkPayload
+{
+    public required string Column { get; init; }
+
+    public required string LogicalName { get; init; }
+
+    public required Guid Id { get; init; }
+}
+
+/// <summary>Task 155c: the columns of C the create helper's after-create check compares (<c>CreateFiling.BindingOf</c>).</summary>
+public record CommunicationFilingSnapshotPayload
+{
+    /// <summary>C's regarding lookups that hold a record.</summary>
+    public IReadOnlyList<RecordLinkPayload> Regarding { get; init; } = Array.Empty<RecordLinkPayload>();
+
+    /// <summary>C's <c>sprk_regardingrecordid</c> as stored.</summary>
+    public string? PairId { get; init; }
+
+    /// <summary>C's <c>sprk_associationstatus</c>.</summary>
+    public int? AssociationStatus { get; init; }
 }
 
 /// <summary>

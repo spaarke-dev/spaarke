@@ -47,7 +47,11 @@ describe('unified package: shared mailbox support (task 147)', () => {
   it('mergeUnifiedManifest_SourceManifests_KeepsTheItemAndDocumentPermissions', () => {
     const names = permissionsOf(build()).map(p => `${p.name}|${p.type}`);
     expect(names.sort()).toEqual(
-      ['Document.ReadWrite.User|Delegated', 'Mailbox.SharedFolder|Delegated', 'MailboxItem.ReadWrite.User|Delegated'].sort()
+      [
+        'Document.ReadWrite.User|Delegated',
+        'Mailbox.SharedFolder|Delegated',
+        'MailboxItem.ReadWrite.User|Delegated',
+      ].sort()
     );
   });
 

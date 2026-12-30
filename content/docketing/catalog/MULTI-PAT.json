@@ -1,0 +1,503 @@
+{
+  "schemaVersion": "1.0",
+  "catalogId": "MULTI-PAT",
+  "description": "Draft - not counsel-verified. Action types the task 512 signal maps map to, copied unchanged (code, label, kind, scope, migratedFrom) from the task 203 draft catalog drafts/catalog/MIGRATED-PAT.json, so the maps validate against the release catalog (G512-01). Actions whose scope names several offices are held here. Codes and labels are legacy-derived proposals; identity is by code and labels are display only.",
+  "assurance": "migrated-draft",
+  "gaps": ["G512-01", "MG-08"],
+  "actionTypes": [
+    {
+      "code": "ACTION.DECISION_OF_FINAL_REJECTION_RECEIVED",
+      "label": "Decision of Final Rejection Received",
+      "kind": "office",
+      "scope": {
+        "offices": ["AP", "CN", "DE", "EA", "IN", "JP", "OA", "TW"],
+        "ipTypes": ["PATENT", "DESIGN"]
+      },
+      "migratedFrom": [
+        196, 810, 811, 1084, 1390, 1497, 1597, 1836, 1837, 2378, 2438, 2915, 2916, 2917, 2918, 2919, 2920
+      ]
+    },
+    {
+      "code": "ACTION.DECISION_TO_GRANT_RECEIVED",
+      "label": "Decision to Grant Received",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "AM",
+          "AP",
+          "AT",
+          "BG",
+          "BR",
+          "BW",
+          "BY",
+          "CN",
+          "CU",
+          "CZ",
+          "ET",
+          "GB",
+          "GE",
+          "KG",
+          "KH",
+          "KP",
+          "KR",
+          "KZ",
+          "MN",
+          "MX",
+          "PL",
+          "RO",
+          "RU",
+          "TH",
+          "TR",
+          "TW",
+          "UG",
+          "UY",
+          "UZ",
+          "VN"
+        ],
+        "ipTypes": ["PATENT", "UTILITY_MODEL", "DESIGN", "TRADEMARK"]
+      },
+      "migratedFrom": [2300, 2302, 2393, 2744, 3457]
+    },
+    {
+      "code": "ACTION.DECISION_TO_REFUSE_EUROPEAN_PATENT_APPLICATION_PURSUANT_TO_ARTICLE_90_5_EPO_FORM_1088_1088A",
+      "label": "Decision to refuse European patent application pursuant to Article 90(5) [EPO Form 1088/1088A]",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP", "UP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [2923, 3541]
+    },
+    {
+      "code": "ACTION.DIRECTION_TO_REQUEST_EXAMINATION_RECEIVED",
+      "label": "Direction to Request Examination Received",
+      "kind": "office",
+      "scope": {
+        "offices": ["AU", "NZ"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [1458, 1461, 4032]
+    },
+    {
+      "code": "ACTION.EXAMINATION_REPORT_RECEIVED",
+      "label": "Examination Report Received",
+      "kind": "office",
+      "scope": {
+        "offices": ["AT", "EM"],
+        "ipTypes": ["PATENT", "DESIGN", "TRADEMARK"]
+      },
+      "migratedFrom": [1413, 1414, 2145, 2146, 2455, 2456]
+    },
+    {
+      "code": "ACTION.FIRST_EXAMINERS_REPORT_RECEIVED",
+      "label": "First Examiners Report Received",
+      "kind": "office",
+      "scope": {
+        "offices": ["GB", "IN"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [2910, 2911, 2912, 3797]
+    },
+    {
+      "code": "ACTION.INVITATION_TO_REMEDY_DEFICIENCIES_IN_APPLICATION_DOCUMENTS",
+      "label": "Invitation to Remedy Deficiencies in Application Documents",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "AE",
+          "AL",
+          "AM",
+          "AP",
+          "AT",
+          "AZ",
+          "BE",
+          "BG",
+          "BO",
+          "BY",
+          "CL",
+          "CN",
+          "CO",
+          "CR",
+          "CU",
+          "DK",
+          "DM",
+          "DO",
+          "DZ",
+          "EC",
+          "EE",
+          "ET",
+          "FI",
+          "GH",
+          "GT",
+          "HR",
+          "KG",
+          "KH",
+          "KR",
+          "KZ",
+          "LA",
+          "LS",
+          "MN",
+          "MO",
+          "MX",
+          "MY",
+          "MZ",
+          "NI",
+          "NZ",
+          "OA",
+          "OM",
+          "PE",
+          "PL",
+          "PY",
+          "RO",
+          "RU",
+          "SA",
+          "SG",
+          "SK",
+          "TO",
+          "TZ",
+          "UA",
+          "UG",
+          "UY",
+          "UZ",
+          "VC",
+          "ZA",
+          "ZN"
+        ],
+        "ipTypes": ["PATENT", "UTILITY_MODEL", "DESIGN", "TRADEMARK"]
+      },
+      "migratedFrom": [
+        2158, 2159, 2235, 2236, 2348, 2349, 2478, 2492, 2496, 2514, 2538, 2581, 2706, 2708, 2711, 2796, 3391, 3392,
+        3393, 3408, 3448
+      ]
+    },
+    {
+      "code": "ACTION.NOTICE_OF_FINAL_REJECTION_RECEIVED",
+      "label": "Notice of Final Rejection Received",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "AE",
+          "AG",
+          "AL",
+          "AM",
+          "AO",
+          "AP",
+          "AR",
+          "AS",
+          "AT",
+          "AZ",
+          "BF",
+          "BG",
+          "BI",
+          "BJ",
+          "BO",
+          "BR",
+          "BW",
+          "BY",
+          "BZ",
+          "CF",
+          "CG",
+          "CH",
+          "CI",
+          "CL",
+          "CM",
+          "CN",
+          "CO",
+          "CR",
+          "CU",
+          "CV",
+          "CZ",
+          "DE",
+          "DK",
+          "DM",
+          "DO",
+          "EC",
+          "EE",
+          "EG",
+          "EH",
+          "ES",
+          "ET",
+          "FI",
+          "FO",
+          "FR",
+          "GA",
+          "GE",
+          "GH",
+          "GL",
+          "GM",
+          "GN",
+          "GQ",
+          "GR",
+          "GT",
+          "GW",
+          "HN",
+          "HR",
+          "HU",
+          "IQ",
+          "IS",
+          "IT",
+          "JP",
+          "KE",
+          "KG",
+          "KH",
+          "KM",
+          "KN",
+          "KP",
+          "KR",
+          "KW",
+          "LA",
+          "LS",
+          "MD",
+          "ML",
+          "MN",
+          "MO",
+          "MR",
+          "MU",
+          "MV",
+          "MX",
+          "MY",
+          "MZ",
+          "NE",
+          "NI",
+          "NL",
+          "OA",
+          "OM",
+          "PA",
+          "PE",
+          "PH",
+          "PL",
+          "PT",
+          "PY",
+          "RO",
+          "RU",
+          "RW",
+          "SC",
+          "SE",
+          "SK",
+          "SL",
+          "SM",
+          "SN",
+          "ST",
+          "SV",
+          "SY",
+          "TD",
+          "TG",
+          "TH",
+          "TO",
+          "TR",
+          "TT",
+          "TW",
+          "TZ",
+          "UA",
+          "UG",
+          "UY",
+          "UZ",
+          "VC",
+          "VE",
+          "VN",
+          "WO",
+          "WS",
+          "YE",
+          "ZN"
+        ],
+        "ipTypes": ["PATENT", "UTILITY_MODEL"]
+      },
+      "migratedFrom": [
+        1835, 2008, 2017, 2022, 2033, 2430, 2431, 2432, 2433, 2451, 2452, 2510, 2542, 2554, 2572, 2579, 2582, 2599,
+        2610, 2612, 2613, 2614, 3050, 3052, 3679
+      ]
+    },
+    {
+      "code": "ACTION.NOTICE_OF_REFUSAL_RECEIVED",
+      "label": "Notice of Refusal Received",
+      "kind": "office",
+      "scope": {
+        "offices": ["AP", "CH", "EA", "EM", "FR", "HR", "IL", "IT", "NL", "OA", "SE", "SG"],
+        "ipTypes": ["PATENT", "DESIGN", "TRADEMARK"]
+      },
+      "migratedFrom": [
+        1383, 1406, 1415, 1416, 1417, 1572, 1839, 1840, 1841, 1842, 2163, 2164, 2165, 2166, 2241, 2242, 2541, 2551,
+        2584, 2585, 2586, 2618, 2619, 2621, 3136
+      ]
+    },
+    {
+      "code": "ACTION.NOTIFICATION_OF_REASONS_FOR_REJECTION_RECEIVED",
+      "label": "Notification of Reasons for Rejection Received",
+      "kind": "office",
+      "scope": {
+        "offices": ["CZ", "JP"],
+        "ipTypes": ["PATENT", "DESIGN"]
+      },
+      "migratedFrom": [1386, 1387, 2556, 2913]
+    },
+    {
+      "code": "ACTION.NOTIFICATION_OF_RECEIPT_OF_RECORD_COPY_RO_301",
+      "label": "Notification of Receipt of Record Copy (RO/301)",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP", "WO"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [856]
+    },
+    {
+      "code": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_1043A",
+      "label": "Noting of loss of rights pursuant to Rule 112 (1) EPC [EPO Form 1043A]",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP", "UP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [2923, 3987]
+    },
+    {
+      "code": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_1066",
+      "label": "Noting of loss of rights pursuant to Rule 112 (1) EPC [EPO Form 1066]",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP", "UP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [1810, 2927, 2928]
+    },
+    {
+      "code": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_1090",
+      "label": "Noting of loss of rights pursuant to Rule 112 (1) EPC [EPO Form 1090]",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP", "UP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [1810, 2928, 2930]
+    },
+    {
+      "code": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_1092",
+      "label": "Noting of loss of rights pursuant to Rule 112 (1) EPC [EPO Form 1092]",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP", "UP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [897, 2923]
+    },
+    {
+      "code": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_1097",
+      "label": "Noting of loss of rights pursuant to Rule 112 (1) EPC [EPO Form 1097]",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP", "UP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [1810, 2928, 2935]
+    },
+    {
+      "code": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_1205A",
+      "label": "Noting of loss of rights pursuant to Rule 112 (1) EPC [EPO Form 1205A]",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP", "UP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [1810, 2928, 2941]
+    },
+    {
+      "code": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_1205N",
+      "label": "Noting of loss of rights pursuant to Rule 112 (1) EPC [EPO Form 1205N]",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP", "UP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [1810, 2928, 3986]
+    },
+    {
+      "code": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_2015C",
+      "label": "Noting of loss of rights pursuant to Rule 112 (1) EPC [EPO Form 2015C]",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP", "UP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [1809, 1810, 2928]
+    },
+    {
+      "code": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_2593",
+      "label": "Noting of loss of rights pursuant to Rule 112 (1) EPC [EPO Form 2593]",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP", "UP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [1810, 2928, 3574]
+    },
+    {
+      "code": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_2594",
+      "label": "Noting of loss of rights pursuant to Rule 112 (1) EPC [EPO Form 2594]",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP", "UP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [1810, 2928, 3575]
+    },
+    {
+      "code": "ACTION.PUBLICATION_OF_NOTICE_OF_ACCEPTANCE_RECEIVED",
+      "label": "Publication of Notice of Acceptance Received",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "AO",
+          "AT",
+          "AU",
+          "BD",
+          "BH",
+          "CL",
+          "EG",
+          "GB",
+          "GD",
+          "GY",
+          "GZ",
+          "HU",
+          "IL",
+          "IN",
+          "IQ",
+          "JO",
+          "KN",
+          "LC",
+          "NZ",
+          "OM",
+          "PK",
+          "SA",
+          "TC",
+          "TO",
+          "WE",
+          "ZA",
+          "ZW"
+        ],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [1454]
+    },
+    {
+      "code": "ACTION.RECEIPT_OF_FIRST_EXAMINERS_REPORT",
+      "label": "Receipt of First Examiners Report",
+      "kind": "office",
+      "scope": {
+        "offices": ["AU", "CA", "HK", "IN", "KW", "MA", "MY", "NZ"],
+        "ipTypes": ["PATENT", "UTILITY_MODEL"]
+      },
+      "migratedFrom": [1457, 1463, 1464, 2031, 2032, 2034, 2374, 2375, 2376, 3120, 3121, 3375, 3988]
+    },
+    {
+      "code": "ACTION.RECEIPT_OF_NOTICE_OF_OPPOSITION_RECEIVED",
+      "label": "Receipt of Notice of Opposition Received",
+      "kind": "office",
+      "scope": {
+        "offices": ["AL", "EM", "NR"],
+        "ipTypes": ["PATENT", "TRADEMARK"]
+      },
+      "migratedFrom": [2481, 3631, 3647]
+    }
+  ],
+  "taskTypes": []
+}

@@ -4,6 +4,7 @@
 // loginRedirect is recorded. Every assertion is about what goes over the wire and what the page shows.
 import * as React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { warmHeavyImportsBeforeAll } from './warmHeavyImports';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 
@@ -145,6 +146,9 @@ const ROOTS: Array<[string, string]> = [
   ['sprk_servicerequest', 'servicerequests'],
 ];
 
+// The cold load of Fluent and the icon set, under a 180 s hook budget instead of the first test's 30/60 s (#2964).
+warmHeavyImportsBeforeAll();
+
 describe('DocumentUploadPage — external document routes (task 031) via bffApiCall', () => {
   it.each(['workforce', 'ciam'] as const)(
     '%s plane: uploads through POST /api/v1/external/{root}/{id}/documents on the active backend with its token',
@@ -230,7 +234,10 @@ describe('DocumentUploadPage — refusals', () => {
 
       expect(await screen.findByTestId('bff-access-signin')).toBeTruthy();
       expect(sent).toHaveLength(2); // the request and bff-client's single retry
-      fireEvent.click(screen.getByRole('button', { name: 'Sign in again' }));
+      // findByRole, not getByRole: the refusal replaces the upload dialog in one commit, and the dialog's focus trap
+      // (tabster's modalizer) takes `aria-hidden` off the rest of the page on its next timer tick, not synchronously.
+      // Until then the button is in the DOM but not yet accessible (#1906, nightly 2026-12-06).
+      fireEvent.click(await screen.findByRole('button', { name: 'Sign in again' }));
       // select_account: the IdP must not silently hand back the session whose token was just refused.
       expect(h.loginRedirect).toHaveBeenCalledWith({
         scopes: [`api://${CONTOSO.bffAppId}/user_impersonation`],

@@ -227,6 +227,13 @@ public sealed partial class SecureChildOwnershipAiToolTests
     /// Signal trigger the handler resolves for a re-filed communication (the trigger is left unregistered when null).</summary>
     private Task<Sprk.Bff.Api.Services.Ai.ToolResult> UpdateRecordWithTrigger(
         string table, Guid id, IGenericEntityService entities, SignalEvaluationTrigger? trigger,
+        params (string Column, JsonElement Value)[] item) =>
+        UpdateRecordThrough(_world.Resolver(), table, id, entities, trigger, item);
+
+    /// <summary><see cref="UpdateRecordWithTrigger"/> over <paramref name="ownership"/> (task 154: the mirror's answer stood in for).</summary>
+    private Task<Sprk.Bff.Api.Services.Ai.ToolResult> UpdateRecordThrough(
+        Sprk.Bff.Api.Services.Dataverse.IRecordOwnershipResolver ownership, string table, Guid id, IGenericEntityService entities,
+        SignalEvaluationTrigger? trigger,
         params (string Column, JsonElement Value)[] item)
     {
         var services = new ServiceCollection();
@@ -240,7 +247,7 @@ public sealed partial class SecureChildOwnershipAiToolTests
                 _user,
                 new Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping.StampWorld().AfterWriteRestamp,
                 NullLogger<Sprk.Bff.Api.Services.Ai.Handlers.DataverseUpdateRecordHandler>.Instance,
-                _world.Resolver(),
+                ownership,
                 Sprk.Bff.Api.Tests.TestInfrastructure.SecureRootFilingGateFixtures.NothingSecure(),
                 scopes,
                 appOnlyEntities: GuardReaderOverTheWorld())

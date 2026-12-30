@@ -7,6 +7,158 @@ This file tracks changes to the agent-procedure surface — `.claude/skills/`, `
 Format follows [Keep a Changelog](https://keepachangelog.com/) conventions.
 
 ---
+###### 2026-12-28 - Examples no longer name the deleted production app
+
+- **`spaarke-bff-prod` and `api.spaarke.com`** went with the shared production stack on 2026-08-31 (owner, 2026-12-28: clean up). Updated: the skills `deploy-new-release` (URL examples) and `provision-environment` (consent URL example), and `constraints/webresource.md` (no production entry; a customer's API address is in `sprk_BffApiBaseUrl`; dev address corrected).
+- The incident, monitoring, rotation, release and quick-start guides under `docs/` were corrected in the same change.
+
+###### 2026-12-27 - `deploy-bff-api.yml` deleted
+
+- **The workflow deployed only to the shared production App Service**, decommissioned 2026-08-31 (owner, 2026-12-27: remove it). Customers get the BFF from `publish-bff-artifact.yml` plus the control plane's H9 step; dev from `scripts/Deploy-BffApi.ps1`.
+- Updated: `constraints/bff-extensions.md` F.4 (it still described a deploy on push to master), ADR-036 (the slot rule itself is unchanged), and the skills `azure-deploy` and `ci-cd`.
+- `settings.json` still asks before `gh workflow run deploy-bff-api*`. The rule is harmless and covers an old branch that still has the file.
+
+###### 2026-12-27 - The machine cleanup removes a temporary folder only when its owner is known and finished
+
+- **`Clean-DevMachine.ps1`** (owner, 2026-12-27: "keep folders for open projects/sessions"; the runs of 12-26 and 12-27 had removed 26 merged `C:\wt\ip*` worktrees of the open IP module): a temporary worktree or scratch folder goes only when an archived session owned it, every session that started that one is archived, and no open project is involved. The owner comes from the note `session-worktrees.py` leaves and from the desktop app's session records. No known owner: kept, with the reason in the log. Enforced by: `tests/scripts/Clean-DevMachine.Tests.ps1` (CI `agent-guard-tests`).
+
+###### 2026-12-25 - The machine cleanup never removes an open project's worktree
+
+- **`Clean-DevMachine.ps1`** (owner, 2026-12-25: open projects can be quiet for weeks): a project worktree is removable only when `projects/<name>/.archived` on master marks it finished and names that folder and branch, and `projects/INDEX.md` no longer lists it. INDEX-listed folders and branches count as project worktrees whatever their name. Unreadable register: every worktree is kept.
+- It also keeps folders that a desktop session which is not archived has worked in, and folders any session was started in within 14 days. A scratch folder that denies access is now "kept", not a failure.
+- `devops-project-archive` says that the script reads the marker's exact wording. Enforced by: `tests/scripts/Clean-DevMachine.Tests.ps1` (CI `agent-guard-tests`).
+
+###### 2026-12-25 - New customer environments keep deleted records
+
+Root `CLAUDE.md` unchanged (0 bytes). Owner decision, 2026-12-25.
+
+- **`provision-environment` Step 6e** runs the new `PRQ-C-15` check a second time after the run ("Keep deleted Dataverse records", 30 days). Enforced by: the prerequisite recipe in `scripts/provisioning-prereqs/prereqs.yaml`, which stops a run for a new environment without it.
+
+###### 2026-12-24 - Sessions remove their own merged worktrees
+
+Root `CLAUDE.md` +279 bytes (one sentence in §16).
+
+- **Each session removes the temporary worktrees it created** once their PR has merged (owner, 2026-12-24: C: keeps filling up). Steps: `docs/procedures/parallel-claude-sessions.md` "Remove your temporary worktrees"; pointers in `task-execute` Step 11 and `merge-to-master` Step 6. Enforced by: prose for the removal, because no hook can judge that a worktree is no longer needed.
+- **New hook `scripts/quality/session-worktrees.py`** records which session ran `git worktree add` and lists its merged worktrees still on disk. Advisory; it never deletes. Controls: `scripts/quality/tests/test_session_worktrees.py`.
+- **`Clean-DevMachine.ps1`**: temporary worktrees now wait 3 days (was 14), project worktrees still 14; the home folder of a Claude desktop session that is not archived is kept; one folder walk per removed worktree instead of two, and far fewer `git` calls.
+- Four documents that still recommended plain `git worktree remove`, or named no removal step, now name `Remove-WorktreeSafe.ps1`.
+
+###### 2026-12-24 - Test data on dev needs no approval
+
+Root `CLAUDE.md` +505 bytes (one paragraph in §6).
+
+- **Standing permission for test data on dev** (owner, 2026-12-24): sessions create, publish, retire and delete their own marked test records, submit made-up documents and message test users without asking. Other people's records, real recipients, roles, schema, settings, secrets and other environments still need the owner. Enforced by: prose, because no hook can tell whose record a call touches.
+
+###### 2026-12-23 - PCF: one build and deploy procedure
+
+Root `CLAUDE.md` unchanged (0 bytes). Owner, 2026-12-23: "we need THE canonical approach".
+
+- **`pcf-deploy` is the only PCF procedure.** Three documents each held a full procedure and disagreed in nine places (bundle size, version locations, import command, `pac pcf push`, schema names, copy paths).
+- **`dataverse-deploy`** holds no PCF steps any more (795 to 294 lines; removed from the skill-length baseline). **`docs/guides/PCF-DEPLOYMENT-GUIDE.md`** is reference material only; its rules and nine-step workflow are gone, and the platform-library section moved there.
+- **Corrected against the 19 controls:** expected bundle size is the control's committed bundle (13 KB to 1.2 MB in the repo, not "400-600 KB"); the Solution copy of `ControlManifest.xml` is never hand-edited; a table gives each control's manifest location and solution name; Custom Page differences, orphaned-control and empty-solution fixes are in the skill.
+- Guides that told readers to run `pac pcf push` or carried their own steps now point to the skill. Enforced by: the `pac pcf push` permission rule (PR 4537); prose for the rest. Not verified by a real deploy.
+###### 2026-12-23 - Release coordinator; master check at push, PR and merge
+
+Root `CLAUDE.md` +385 bytes (§6: the last sentence now names the release coordinator).
+
+- **One session deploys** (owner, 2026-12-23): the release coordinator, a standing role with its own folder `projects/release-coordinator/` (rules, state, deploy log, lessons) and charter `docs/procedures/release-coordination.md`. It deploys dev on its own decision when the gates pass and the owning projects agree, rolls dev back when a read-back fails, coordinates merge flow and oversees CI. Production still needs the owner's go. Replaces uac-r2 as orchestrator in `dev-bff-deploy-coordination.md` (gate 1 is no longer a per-commit owner go), `master-deploy`, `bff-extensions.md` and FAILURE-MODES.
+- **`master-currency.py` fires on events**: before `gh pr create` it fetches master and denies the call from a branch 40 merges or 2 days behind; after `git push`, `gh pr create` and `gh pr merge` it says when the branch is behind. Enforced by: hook, 16 controls in `scripts/quality/tests/test_master_currency.py`.
+
+###### 2026-12-23 - BFF size check in CI; production confirmation rules; Key Vault hold extended
+
+Root `CLAUDE.md` +440 bytes (one sentence in §16 for the new hook).
+
+- **BFF package size is now enforced.** `ci-standalone-checks.yml` zips the publish folder after `dotnet publish`: 55 MB or more warns, 60 MB or more fails. Until now the limit was prose only. Enforced by: CI step. The per-task delta against a fresh master build stays a `task-execute` duty.
+- **Production commands ask the owner** (`.claude/settings.json` `permissions.ask`): `az` against `rg-spaarke-*-prod` or `spaarke-bff-prod`, `pac` against `spaarke-prod`, and `gh workflow run` for `deploy-bff-api`, `deploy-promote` and any workflow with `production` in its name. Enforced by: permission rule. The dead `Glob(**)` allow rule is removed.
+- **Every session is told when its branch is behind master.** New hook `scripts/quality/master-currency.py` (SessionStart and, at most every 4 hours, UserPromptSubmit) counts the master merges the branch lacks and tells the agent to merge master; 40 merges or 2 days behind reads as "before any new work". Enforced by: hook, with 10 must-fire / must-not-fire controls. On 2026-12-23, 25 of 49 project worktrees were more than 120 merges behind.
+- **`pac pcf push` asks the owner** (`permissions.ask`): it is not a deploy path.
+- **Key Vault rollback hold extended to 2027-03-23** (owner, 2026-12-23; was 2026-11-23). `provisioning.md` gains an "In short" paragraph: a new environment gets managed identity only and neither client secret.
+
+###### 2026-12-23 - Prompt-audit fixes (prune group 4)
+
+From `/doctor prompt-audit` (`projects/claude-code-autonomy-r1/notes/prompt-audit-2026-12.md`). Root `CLAUDE.md` -2 bytes ("Sonnet 5" is now "Sonnet"), no new lines.
+
+- **`task-execute`**: Steps 4, 4a, 8.5 and 9.5 no longer say MANDATORY / NOT optional; the Step 0.5 rigor table decides their depth, as it always claimed to.
+- **12 files deleted from `.claude/commands/`**: each had a skill of the same name, and the skill wins (Claude Code docs), so they were never loaded. `/project-status` stays and gets a description.
+- **`pac pcf push`** has one rule: not a deploy path; dev diagnosis of an empty solution import only, then redeploy through `/pcf-deploy` (`dataverse-deploy`).
+- **`master-deploy`** gets frontmatter and names the deploy orchestrator (`docs/procedures/dev-bff-deploy-coordination.md`) instead of "whoever lands the last PR".
+- **`disable-model-invocation: true`** on `deploy-new-release`, `provision-environment`, `devops-portfolio-setup`: the owner starts them with `/name`; a session cannot start them itself. `_template` no longer lists as a skill.
+- Stale references and emphasis markers removed (`researcher` ADR path, `pcf-deploy`, `dataverse-deploy`, one name for the Sonnet tier).
+- Not changed, owner decision pending: the Key Vault rollback hold that passed its 2026-11-23 sunset.
+- Enforced by: Claude Code itself for the invocation flags and command precedence; prose for the rest.
+
+###### 2026-12-23 — A blocked task no longer ends the wave (prune group 3)
+
+- **`task-create`** (Step 3.5.5c, POML template, checklist): an `<escalation><trigger>` names an approval boundary from root `CLAUDE.md` §6 and is worded "ask for approval before X, because Y", not "STOP and escalate". A choice §6 leaves to the executor gets no trigger.
+- **`task-create/references/goal-condition.md`**, **`task-execute/references/goal-wave-loop.md`**, **`project-pipeline`** Step 5: a fired trigger blocks its task and the tasks that depend on it; the wave runs on until every other task is complete. The owner gets the question when it arises. `BLOCKED.md` has one section per blocked task.
+- Existing POMLs keep their old trigger wording; root §6 governs how they are read. Root `CLAUDE.md` unchanged.
+- Enforced by: prose — a judgment about when to ask cannot be checked mechanically.
+
+###### 2026-12-23 — Prune group 2; §6 states what is checked before auto-merge
+
+`uac-r2` pointed out that "the required checks decide" was wrong: the unit-test job shows green when tests fail. Root `CLAUDE.md` +649 bytes, no new lines.
+
+- **Root `CLAUDE.md` §6** and **`merge-to-master` Path A step A.4**: auto-merge only when every check is green, the unit-test verdict reads pass, and a review another project owns for the touched paths is done at the head commit.
+- **`task-execute`** (Step 9.7, Step 11 overlap, `references/ui-testing.md`, worked example), **`project-continue`**, **`push-to-github`**, **`context-handoff`**: UI tests, conflict resolution, pre-commit quality checks, the checkpoint commit and an ambiguous resume point no longer ask.
+- **Test rule (owner, 2026-12-23)** in §6: a failing test is fixed in the same PR, or deleted there when what it covers is gone; never skipped, weakened or deferred.
+- Enforced by: the `Router` check fails on a unit-test verdict of `fail` once PR #4518 merges (`ci-router.yml` "Unit-test verdict" step; controls in `tests/scripts/Select-BlockingFailures.Tests.ps1`). Until then, and for the review condition: prose.
+
+###### 2026-12-23 — `deploy-bff-api.yml` dev runs deployed to production
+
+- **`constraints/bff-extensions.md`** dev-deploy rule 2 told sessions to prefer `gh workflow run deploy-bff-api.yml -f environment=dev`. Every job in that workflow targets `spaarke-bff-prod`. The rule now names `scripts/Deploy-BffApi.ps1`; the workflow's `dev` option is removed.
+
+###### 2026-12-23 — Decision authority replaces stop-and-ask (prune group 1)
+
+Research for `projects/claude-code-autonomy-r1` found that accumulated stop-and-ask instructions are the main cause of sessions ending a turn with a question (baseline: 15% and 27% of turns in two projects, most about merge, PR or continuing). Root `CLAUDE.md` +1,314 bytes, +4 lines.
+
+- **Root `CLAUDE.md` §6** is now "Decision authority and escalation": the routine steps that need no approval, a closed list of what needs the owner, and "carry on with tasks that do not depend on the answer". "Security-sensitive code" narrows to loosening a security control; "scope beyond the task" narrows to work the spec does not cover.
+- **`task-execute`**: no "Ready to begin? [Y/N]" between tasks, no "Merge now? [y/n]" after the last task (it runs `merge-to-master` Path A), no prompt to mark the project complete or to switch task; a cheap-to-reverse product choice is decided and recorded; a fix outside the task's files is filed, not asked about.
+- **`project-continue`**: fixes failing CI, checks a blocker from evidence, starts the next task without asking.
+- **`push-to-github`**: no commit, commit-message or create-PR confirmation.
+- **`worktree-sync`**, **`merge-to-master`**: no untracked-files or merge-vs-rebase question; conflicts are resolved in the branch.
+- Unchanged: production, provisioning, destructive and dev-deploy confirmations; design and spec stages; ADR conflict paths (§6.5).
+- Enforced by: prose. A decision rule cannot be mechanised; the hard limits it names stay in `permissions.ask`, hooks and the master ruleset.
+
+###### 2026-12-11 — Dev machine cleanup; publish-size copies go in one folder and are deleted
+
+C: reached 22 GB free on 2026-12-10 (finished worktrees and publish-size scratch copies).
+
+- **`constraints/azure-deployment.md`** "BFF Publish-Size Per-Task Verification Rule" and **`rules/bff-hygiene.md`** item 4: both sides are built under `C:\tmp\pubsize\<id>` and removed after measuring, in a copy-paste block with `finally` cleanup.
+- **New `scripts/worktree/Clean-DevMachine.ps1`** (`-WhatIf`): finished worktrees anywhere and idle scratch folders. Controls: `tests/scripts/Clean-DevMachine.Tests.ps1` in CI `agent-guard-tests`.
+
+###### 2026-12-09 — Hook: refuse workspace-mode `dotnet format` (orphaned BuildHosts)
+
+The system monitor found three orphaned dotnet-format BuildHosts on one day (five on 2026-11-26). Session transcripts showed the cause: sub-agents checking formatting with `dotnet format <csproj> --verify-no-changes`, whose BuildHost outlives a run that is cut off. Root `CLAUDE.md` +111 bytes, no new lines.
+
+- **New PreToolUse hook** `scripts/quality/guard-dotnet-format-workspace.py` (Bash and PowerShell, registered in `.claude/settings.json`): denies `dotnet format` unless the command has `whitespace` and `--folder`, and names that form. About 100 ms per call. Controls in `scripts/quality/tests/test_guard_dotnet_format_workspace.py` (CI `agent-guard-tests`).
+- **Root `CLAUDE.md` §12** "Format C#" now gives `dotnet format whitespace . --folder --include <files>`; it said `dotnet format`.
+- **`code-review` skill** (`SKILL.md`, `references/report-template.md`): the same fix command.
+- **`FAILURE-MODES.md` G-26**: a rule line for this leak shape, and the hook under "Enforced by".
+
+###### 2026-12-08 — Root CLAUDE.md: write-path entry point and field-mapping trigger
+
+`field-mapping-server-write-path-r1` task 062 (spec FR-28). Root `CLAUDE.md` +262 bytes, no new lines.
+
+- **Root `CLAUDE.md` §13**: the "Dataverse write path" entry point is now `Services/RecordCreation/RecordCreationService.cs` (the create pipeline that maps, owns and stamps), with `RecordTableRules.cs` as the table registry; it was `CoreAncestorResolver.cs`, one of its steps.
+- **Root `CLAUDE.md` §17** "Touch field mapping": adds the maker guide `docs/guides/FIELD-MAPPING-ADMIN-GUIDE.md` and a guard: mapping runs only on the server, fill-only, and no client `createRecord` of a registry table. Enforced by: `noClientFieldMapping.test.ts`, `noClientRegistryCreate.test.ts` and `RecordOwnerAssignmentCensusTests` (task 061).
+- **`.claude/patterns/pcf/pcf-build-scaffold.md`**: dropped a reference to `AssociationResolver/handlers/FieldMappingHandler.ts`, deleted with that control.
+
+###### 2026-12-03 — Code page `index.html` scrollbars: hidden until hover, theme-aware
+
+ADR-051 A1 follow-up, approved by the owner (2026-12-03).
+
+- **`.claude/patterns/ui/thin-scrollbar.md`** (Non-React section): the code page `index.html` form. The page scrolls in the `FluentProvider` div (`#root > div`), where the Fluent tokens resolve, and uses `var()` tokens with light-theme fallbacks. The `*` form is for a whole-page global (LegalWorkspace).
+
+###### 2026-12-03 — SPA deploys only from a deploy tag; PR file lists are paginated (FAILURE-MODES G-28, G-29)
+
+`spaarke-SPA-external-access-platform-r4` lessons L-6 and L-8, promoted on the owner's direction (2026-12-03).
+
+- **`.claude/FAILURE-MODES.md`**: G-28 (a dispatched deploy builds its ref at run time, not the approved commit) and G-29 (`gh pr view|list --json files` stops at 100 files per PR, silently).
+- **`.github/workflows/deploy-external-spa.yml`**: new step "Check the deploy ref" runs `scripts/quality/Assert-SpaDeployRef.ps1`, which fails a run not dispatched from `external-spa-<env>-[rollback-]<sha>` on the commit it builds. Controls: `tests/scripts/Assert-SpaDeployRef.Tests.ps1`, added to CI `agent-guard-tests` (`ci-standalone-checks.yml`).
+- **`.claude/settings.json`**: PreToolUse hook `scripts/quality/guard-gh-pr-files.py` on Bash and PowerShell. It denies `gh pr view|list` with `files` in `--json` and names `gh api --paginate repos/{owner}/{repo}/pulls/<n>/files`. It fails open. Controls: `scripts/quality/tests/test_guard_gh_pr_files.py`.
+- **Skills** `conflict-check`, `project-pipeline`, `worktree-setup`, `code-review` and `SKILL-INTERACTION-GUIDE.md`: the per-PR file lists now use the paginated call.
+- **Docs**: `docs/guides/EXTERNAL-ACCESS-TEAMS-APP-GUIDE.md` (deploy step 3) and `docs/procedures/ci-cd-workflow.md` (`deploy-external-spa.yml`).
+
 ###### 2026-11-30 — Copilot registration rules R1–R8 become binding (dev tenant)
 
 `copilot-platform-coordination` (Issue #3006). The owner approved the rules on 2026-11-30 for the dev tenant only, not customer tenants.

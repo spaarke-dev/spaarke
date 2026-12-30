@@ -1,0 +1,1 @@
+Propose a new ip.right record, related to the parent as continuation; gate Confirm (a person confirms first)

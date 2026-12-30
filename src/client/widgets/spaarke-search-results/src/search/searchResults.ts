@@ -11,6 +11,12 @@
  * `nextOffset` (null: none is advised). A document search over every record never advises one; the tool tells the model to narrow the search
  * to one matter, project or invoice, and this widget says the same.
  *
+ * Opening a document (the "Open in browser" button on a document hit): the widget also calls `spaarke_get_document` ({ documentId }), whose
+ * `structuredContent` is `{ document, regardingMatter?, regardingProject?, links?: { desktopUrl?, webUrl? }, linksError?: { reasonCode, message } }`
+ * (camelCase; one of `links` / `linksError` is set) or, for a failure, `{ reasonCode, message, status, correlationId? }`. Only `webUrl` is used,
+ * checked here before it reaches the host's `openLink`. `desktopUrl` (an `ms-word:` Office protocol link) is ignored: Copilot blocks those
+ * links "for safety" (dev check 2026-12-04), and Word Online's own "Open in Desktop App" opens the same document in place.
+ *
  * Gaps against the component's props (`SearchResultItem`: `id, title, excerpt, score, url?`; `SearchResultsData`: `query, results`):
  *  - There is NO score: the tools expose none (ADR-015, 022). `score` is a required number, so this module sets it to 0 and the shell hides the
  *    badge (a "0%" badge would say the hit is irrelevant). See notes/035-decisions.md D-035-score.
@@ -22,6 +28,8 @@ import type { SearchResultItem } from '../../../../shared/Spaarke.AI.Widgets/src
 
 export const SEARCH_DOCUMENTS_TOOL = 'spaarke_search_documents';
 export const FIND_RECORDS_TOOL = 'spaarke_find_records';
+/** The tool the Open buttons call for a document's links (read-only; the same access check as the search). */
+export const GET_DOCUMENT_TOOL = 'spaarke_get_document';
 
 /** The index's warning code for a page that may be incomplete (`SearchWarningCode.PartialResults`). */
 export const PARTIAL_RESULTS_CODE = 'PARTIAL_RESULTS';
@@ -170,6 +178,33 @@ export function parseSearchResult(
   // A failure the tool described (its message says what to fix, never record text), or the transport's fixed text.
   const message = (isRecord(structured) ? text(structured.message) : undefined) ?? text(failure?.message);
   return { status: 'error', message: message ?? COULD_NOT_LOAD };
+}
+
+/** What to tell the reader when a document's links cannot be had and the tool gave no text of its own. */
+export const DOCUMENT_NOT_OPENABLE = "This document can't be opened from here. Open it from the Spaarke Console.";
+
+export type ParsedDocumentLinks = { status: 'links'; webUrl?: string } | { status: 'error'; message: string };
+
+/**
+ * Reads the answer of `spaarke_get_document`. `links` is read only from a successful call; its `webUrl` is checked (`safeLink`) and dropped if
+ * it fails the check. Anything else is an error carrying the text to show: the tool's `linksError.message`, a failure's `message`, the
+ * transport's text, or a fixed sentence.
+ */
+export function parseDocumentLinks(
+  structured: unknown,
+  failure?: { isError?: boolean; message?: string }
+): ParsedDocumentLinks {
+  if (isRecord(structured) && failure?.isError !== true && isRecord(structured.links)) {
+    return {
+      status: 'links',
+      webUrl: safeLink(structured.links.webUrl),
+    };
+  }
+  const message =
+    (isRecord(structured) && isRecord(structured.linksError) ? text(structured.linksError.message) : undefined) ??
+    (isRecord(structured) ? text(structured.message) : undefined) ??
+    text(failure?.message);
+  return { status: 'error', message: message ?? DOCUMENT_NOT_OPENABLE };
 }
 
 /** The component's props for the hits shown so far. `score` is 0 and never shown (see the file header). */

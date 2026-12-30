@@ -195,7 +195,8 @@ const EXPECTED_WIDGETS = [
     type: 'SearchResults',
     displayName: 'Search Results',
     category: 'search',
-    allowMultiple: true,
+    // #4237: one results tab; the Assistant's next search refreshes it (WorkspacePane widget_load reuse rule).
+    allowMultiple: false,
     defaultOrder: 20,
   },
   {
@@ -772,5 +773,127 @@ describe('worklist — registration (task 059)', () => {
     const resolved = await registry.resolveWorkspaceWidget('worklist');
     expect(resolved).not.toBe(MockGenericText);
     expect(resolved).toBe(require('../WorklistWorkspaceWidget').WorklistWorkspaceWidget);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Tests: docket-timeline - the docket timeline of an IP right or family (spaarke-rules-engine-r1 task 601)
+// ---------------------------------------------------------------------------
+
+describe('docket-timeline - registration (rules-engine task 601)', () => {
+  beforeEach(() => {
+    loadRegistrations();
+  });
+
+  it('is registered once, one tab per right or family', () => {
+    expect(registry.getAllWorkspaceWidgetTypes().filter((t: string) => t === 'docket-timeline')).toEqual([
+      'docket-timeline',
+    ]);
+    const meta = registry.getWorkspaceWidgetMetadata('docket-timeline');
+    expect(meta).toBeDefined();
+    expect(meta!.displayName).toBe('Docket timeline');
+    expect(meta!.allowMultiple).toBe(true);
+  });
+
+  it('its defaultOrder does not collide with any other registration', () => {
+    const order = registry.getWorkspaceWidgetMetadata('docket-timeline')!.defaultOrder;
+    const same = registry
+      .getAllWorkspaceWidgetTypes()
+      .filter((t: string) => registry.getWorkspaceWidgetMetadata(t)?.defaultOrder === order);
+    expect(same).toEqual(['docket-timeline']);
+  });
+
+  it('declares an explicit Assistant-contract opt-out with a reason (FR-15)', () => {
+    const declared = registry.getWorkspaceWidgetMetadata('docket-timeline')!.assistantContract as {
+      optOut?: boolean;
+      reason?: string;
+    };
+    expect(declared.optOut).toBe(true);
+    expect(declared.reason).toMatch(/rules timeline route/);
+    expect(registry.getWidgetAssistantContract('docket-timeline')).toBeUndefined();
+  });
+
+  it('resolves to the real DocketTimelineWidget, not the GenericTextWidget fallback', async () => {
+    const resolved = await registry.resolveWorkspaceWidget('docket-timeline');
+    expect(resolved).not.toBe(MockGenericText);
+    expect(resolved).toBe(require('../DocketTimelineWidget').DocketTimelineWidget);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Tests: docket-review-queue - the docket review queue (spaarke-rules-engine-r1 task 600)
+// ---------------------------------------------------------------------------
+
+describe('docket-review-queue - registration (rules-engine task 600)', () => {
+  beforeEach(() => {
+    loadRegistrations();
+  });
+
+  it('is registered once, one tab for the queue', () => {
+    expect(registry.getAllWorkspaceWidgetTypes().filter((t: string) => t === 'docket-review-queue')).toEqual([
+      'docket-review-queue',
+    ]);
+    const meta = registry.getWorkspaceWidgetMetadata('docket-review-queue');
+    expect(meta).toBeDefined();
+    expect(meta!.displayName).toBe('Docket review queue');
+    expect(meta!.allowMultiple).toBe(false);
+  });
+
+  it('its defaultOrder does not collide with any other registration', () => {
+    const order = registry.getWorkspaceWidgetMetadata('docket-review-queue')!.defaultOrder;
+    const same = registry
+      .getAllWorkspaceWidgetTypes()
+      .filter((t: string) => registry.getWorkspaceWidgetMetadata(t)?.defaultOrder === order);
+    expect(same).toEqual(['docket-review-queue']);
+  });
+
+  it('declares an explicit Assistant-contract opt-out with a reason (FR-15)', () => {
+    const declared = registry.getWorkspaceWidgetMetadata('docket-review-queue')!.assistantContract as {
+      optOut?: boolean;
+      reason?: string;
+    };
+    expect(declared.optOut).toBe(true);
+    expect(declared.reason).toMatch(/a person decides each suggestion/);
+    expect(registry.getWidgetAssistantContract('docket-review-queue')).toBeUndefined();
+  });
+
+  it('resolves to the real DocketReviewQueueWidget, not the GenericTextWidget fallback', async () => {
+    const resolved = await registry.resolveWorkspaceWidget('docket-review-queue');
+    expect(resolved).not.toBe(MockGenericText);
+    expect(resolved).toBe(require('../DocketReviewQueueWidget').DocketReviewQueueWidget);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Tests: docketing - the Docketing tab (spaarke-rules-engine-r1 task 609)
+// ---------------------------------------------------------------------------
+
+describe('docketing - registration (rules-engine task 609)', () => {
+  beforeEach(() => {
+    loadRegistrations();
+  });
+
+  it('is registered as one tab with an order of its own', () => {
+    const meta = registry.getWorkspaceWidgetMetadata('docketing')!;
+    expect(meta.displayName).toBe('Docketing');
+    expect(meta.allowMultiple).toBe(false);
+    const same = registry
+      .getAllWorkspaceWidgetTypes()
+      .filter((t: string) => registry.getWorkspaceWidgetMetadata(t)?.defaultOrder === meta.defaultOrder);
+    expect(same).toEqual(['docketing']);
+  });
+
+  it('declares an explicit Assistant-contract opt-out with a reason (FR-15)', () => {
+    const declared = registry.getWorkspaceWidgetMetadata('docketing')!.assistantContract as {
+      optOut?: boolean;
+      reason?: string;
+    };
+    expect(declared.optOut).toBe(true);
+    expect(declared.reason).toMatch(/end only when the person dismisses them/);
+  });
+
+  it('resolves to the real DocketingWidget, not the GenericTextWidget fallback', async () => {
+    const resolved = await registry.resolveWorkspaceWidget('docketing');
+    expect(resolved).toBe(require('../DocketingWidget').DocketingWidget);
   });
 });

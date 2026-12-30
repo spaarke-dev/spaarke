@@ -1,5 +1,5 @@
 using System.Xml.Linq;
-using Sprk.Bff.Api.Services.Dataverse.FieldMapping;
+using Spaarke.Dataverse.FieldMapping;
 using Xunit;
 
 namespace Spaarke.ArchTests;
@@ -27,7 +27,8 @@ public class AccessModelSourceColumnsGuardTests
     /// <summary>
     /// The field-secured columns on the scoped tables that are BUSINESS data, copied from the filing parent (task 067), keyed
     /// <c>"{table}.{column}"</c> (lower case), each with its reason. Every entry must still be field-secured in the solution XML
-    /// (<see cref="StaleBusinessColumns"/>) and must not be on the access-model list.
+    /// (<see cref="StaleBusinessColumns"/>) and must not be on the access-model list. An IP right's are in
+    /// <see cref="IpRightSourceColumnsGuardTests.CopiedToFiledRecords"/>.
     /// </summary>
     internal static readonly IReadOnlyDictionary<string, string> BusinessColumns = new Dictionary<string, string>(StringComparer.Ordinal)
     {
@@ -52,21 +53,31 @@ public class AccessModelSourceColumnsGuardTests
         ["sprk_document.sprk_filename"] = "the file's name (descriptive)",
         ["sprk_document.sprk_relocatedversions"] = "the relocation's version record (the target side is copy-invariant)",
         ["sprk_document.sprk_relocationpending"] = "the relocator's ledger (the target side is copy-invariant)",
+        ["sprk_document.sprk_parentdocument"] = "the parent document (a lookup; the target side keeps its own rules; secured so only the BFF writes it, as sprk_communication.sprk_communicationthread)",
+        ["sprk_document.sprk_relatedcommunication"] = "the related message (a lookup; the target side keeps its own rules; secured so only the BFF writes it, as sprk_communication.sprk_communicationthread)",
         ["sprk_communication.sprk_communicationthread"] = "the message's thread (a lookup; the target side keeps its own rules)",
         ["sprk_communication.sprk_createdbycontact"] = "the creator's contact (descriptive; the target side is copy-invariant)",
         ["sprk_communication.sprk_createdbyperson"] = "the creator's person (descriptive; the target side is copy-invariant)",
         ["sprk_communication.sprk_sentby"] = "who sent the message (descriptive)",
+        ["sprk_communication.sprk_directrecipient"] = "who a Direct message is to (descriptive; the other participant, as sprk_sentby)",
+        ["sprk_communication.sprk_privatecontextmatter"] = "the matter a private message is about (a display reference, never a filing; PrivateContextColumns)",
+        ["sprk_communication.sprk_privatecontextproject"] = "the project a private message is about (a display reference, never a filing; PrivateContextColumns)",
+        ["sprk_communication.sprk_privatecontextworkassignment"] = "the work assignment a private message is about (a display reference, never a filing; PrivateContextColumns)",
     };
 
     /// <summary>The access-model list as UAC-r2 condition C3 states it. A change to <see cref="AccessModelSourceColumns"/> must
     /// change this too, so removing an entry is a red build.</summary>
     private static readonly string[] PinnedAccessModelColumns =
     [
-        "adx_identity_logonenabled", "adx_identity_passwordhash", "sprk_accessinheritance", "sprk_accesspermissiongrant",
-        "sprk_externalaccessremovedon", "sprk_externalinvitecodehash", "sprk_externalinvitedemailhash", "sprk_externalinvitedon",
-        "sprk_externalinvitedtenantid", "sprk_externalobjectid", "sprk_externaltenantid", "sprk_firmhold", "sprk_graphdriveid", "sprk_graphitemid",
-        "sprk_graphitemidbound", "sprk_homeobjectid", "sprk_hometenantid", "sprk_identityplane", "sprk_issecure",
-        "sprk_primarycontact", "sprk_restrictedbysubmission", "sprk_standinggrant", "sprk_vendororg",
+        "accessmode", "adx_identity_logonenabled", "adx_identity_passwordhash", "applicationid", "azureactivedirectoryobjectid",
+        "businessunitid", "domainname", "internalemailaddress", "isdisabled", "parentsystemuserid", "positionid", "sprk_accessinheritance",
+        "sprk_accesspermission", "sprk_accesspermissiongrant", "sprk_documentfilingpending", "sprk_externalaccessremovedon", "sprk_externalinvitecodehash",
+        "sprk_externalinvitedemailhash", "sprk_externalinvitedon", "sprk_externalinvitedtenantid", "sprk_externalobjectid",
+        "sprk_externalobjectidkey", "sprk_externaltenantid", "sprk_firmhold", "sprk_graphdriveid", "sprk_graphitemid",
+        "sprk_graphitemidbound", "sprk_homeobjectid", "sprk_homeobjectidkey", "sprk_hometenantid", "sprk_hometenantidkey",
+        "sprk_identitycollisionoid", "sprk_identitycollisionon", "sprk_identitycollisionparties", "sprk_identitycollisionplane",
+        "sprk_identitycollisionreason", "sprk_identityplane", "sprk_isexternal", "sprk_isinternalonly", "sprk_issecure", "sprk_primarycontact",
+        "sprk_restrictedbysubmission", "sprk_standinggrant", "sprk_vendororg",
     ];
 
     private static readonly string[] AlwaysScopedTables = ["contact", "systemuser", "sprk_document", "sprk_communication"];
@@ -141,7 +152,7 @@ public class AccessModelSourceColumnsGuardTests
             .ToList();
     }
 
-    private static IEnumerable<(string File, string Xml)> RepoEntityFiles() =>
+    internal static IEnumerable<(string File, string Xml)> RepoEntityFiles() =>
         Directory.EnumerateFiles(Path.Combine(SourceScan.RepoRoot, "src", "dataverse", "solutions"), "Entity.xml", SearchOption.AllDirectories)
             .Select(f => (SourceScan.Relative(f).Replace('\\', '/'), File.ReadAllText(f)));
 
@@ -155,7 +166,7 @@ public class AccessModelSourceColumnsGuardTests
         Assert.True(secured.Count > 0, "The scan found no field-secured column at all; it no longer reads IsSecured.");
         Assert.Contains(secured, c => c.Table == "contact" && c.Column == "sprk_externalinvitecodehash");
 
-        var unclassified = Unclassified(secured, BusinessColumns);
+        var unclassified = Unclassified(secured, BusinessColumns.Concat(IpRightSourceColumnsGuardTests.BusinessColumns).ToDictionary());
         Assert.True(unclassified.Count == 0,
             "A field-secured column is neither an access-model column (AccessModelSourceColumns) nor a pinned business column " +
             "(AccessModelSourceColumnsGuardTests.BusinessColumns). Decide which: an access-model column is never copied past the " +
@@ -167,6 +178,22 @@ public class AccessModelSourceColumnsGuardTests
     {
         var stale = StaleBusinessColumns(ScanEntities(RepoEntityFiles()).Secured, BusinessColumns);
         Assert.True(stale.Count == 0, "Fix or remove these BusinessColumns entries (the ratchet): " + string.Join(", ", stale));
+    }
+
+    [Fact(DisplayName = "#4409: every contact access column of the shared set is an access-model source column")]
+    public void EveryContactAccessColumn_IsAnAccessModelSourceColumn()
+    {
+        Assert.Empty(Spaarke.Dataverse.Invariants.RecordColumnSets.ContactAccessColumns
+            .Where(c => !AccessModelSourceColumns.Contains(c)).Order(StringComparer.Ordinal));
+        Assert.True(AccessModelSourceColumns.Contains(" SPRK_ExternalObjectIdKey "), "the identity uniqueness mirror is denied in any case and padding");
+    }
+
+    [Fact(DisplayName = "#4409 review: every systemuser access column (InheritedAccessPermission.AccessColumns) is an access-model source column")]
+    public void EverySystemUserAccessColumn_IsAnAccessModelSourceColumn()
+    {
+        Assert.Empty(Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.AccessColumns["systemuser"]
+            .Where(c => !AccessModelSourceColumns.Contains(c)).Order(StringComparer.Ordinal));
+        Assert.True(AccessModelSourceColumns.Contains(" SPRK_HomeObjectIdKey "), "the home-link uniqueness mirror is denied in any case and padding");
     }
 
     [Fact(DisplayName = "Task 067 (C3): the access-model list is exactly the pinned set, with the identity-collision prefix")]
@@ -186,6 +213,15 @@ public class AccessModelSourceColumnsGuardTests
         Assert.True(AccessModelSourceColumns.Contains("sprk_vendororg"));
         Assert.True(AccessModelSourceColumns.Contains(" SPRK_FirmHold "));
         Assert.True(AccessModelSourceColumns.Contains("sprk_primarycontact"));
+
+        // Must fire (word-add-in-r1 task 154, uac-r2 ruling 2026-12-06): the email-document filing retry marker. While it is set
+        // CommunicationOpenThreadGate hides that communication's email documents from every external caller, so it gates their
+        // external view and field mapping keeps the caller's view of it, never lifting it app-only from a filing parent.
+        Assert.True(AccessModelSourceColumns.Contains(" SPRK_DocumentFilingPending "));
+
+        // Must fire: the Access Permission and the internal-only flag (they take part in deciding who sees a record).
+        Assert.True(AccessModelSourceColumns.Contains(" SPRK_AccessPermission "));
+        Assert.True(AccessModelSourceColumns.Contains(" SPRK_IsInternalOnly "));
 
         // Must not fire (owner 2026-11-27: a mapped business column is copied whatever the caller can read): the invoice amounts
         // and review label, a business column, a name that only contains an access-model name, nothing.

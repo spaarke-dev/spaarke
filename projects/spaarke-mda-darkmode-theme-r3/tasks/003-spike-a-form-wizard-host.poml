@@ -4,7 +4,7 @@
     <title>Spike A: form-level wizard host on Matter</title>
     <phase>0 Evidence and spikes</phase>
     <gate>startable</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Tags include pcf and auth; writes .ts/.tsx spike code; dev writes; 6+ steps</rigor-reason>
     <model-tier>opus</model-tier>

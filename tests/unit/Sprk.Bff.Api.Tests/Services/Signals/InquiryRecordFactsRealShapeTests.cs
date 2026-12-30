@@ -73,7 +73,7 @@ public sealed class InquiryRecordFactsRealShapeTests
     public async Task The_real_reader_hands_a_choice_back_in_a_shape_the_label_test_reads()
     {
         // The cause of DI-185, pinned from the reader's side: whatever number type the Web API reader boxes a choice as, the label test
-        // must accept it. (Today it is a double; a future fix of the reader to a long keeps this passing.)
+        // must accept it. (It was a double until DI-189; it is a long now. RecordReadValueTypeTests pins the exact type.)
         var rig = new Rig();
 
         var row = await rig.ReadMatterAsync();
@@ -110,7 +110,7 @@ public sealed class InquiryRecordFactsRealShapeTests
         (await empty.ResolveAsync("a@spaarke.example")).RecordLabel.Should().Be(Label);
         (await cached.ResolveAsync("a@spaarke.example")).RecordLabel.Should().Be(Label);
         empty.ExternalityReads.Should().Be(1);
-        cached.ExternalityReads.Should().Be(0, "the cached answer is used");
+        cached.ExternalityReads.Should().Be(1, "a cached internal answer is a miss and is read live (issue #3732)");
     }
 
     [Fact]
@@ -683,6 +683,7 @@ public sealed class InquiryRecordFactsRealShapeTests
     private sealed class Rig
     {
         private readonly List<(string Email, Guid Id, string? InternalEmail, bool? External)> _users = [];
+        private const string CacheTenant = "3732cccc-0000-0000-0000-000000000003";
         private readonly IDistributedCache _cache = new MemoryDistributedCache(Options.Create(new MemoryDistributedCacheOptions()));
         private readonly Logs _log = new();
         private int _externalityReads;
@@ -730,9 +731,10 @@ public sealed class InquiryRecordFactsRealShapeTests
             return this;
         }
 
+        /// <summary>An answer already in the tenant-scoped externality cache (issue #3732), under the rig's caller tenant.</summary>
         public Rig WithCachedExternality(Guid id, bool external)
         {
-            _cache.Set($"identity:sysuser-isexternal:{id:D}", [(byte)(external ? 1 : 0)]);
+            _cache.Set($"tenant:{CacheTenant}:sysuser-isexternal:{id:D}:v1", Encoding.UTF8.GetBytes(external ? "true" : "false"));
             return this;
         }
 
@@ -793,7 +795,15 @@ public sealed class InquiryRecordFactsRealShapeTests
                         throw new InvalidOperationException("dataverse down");
                     return SystemUserRow(query);
                 });
-            var resolver = new SystemUserIdentityResolver(dataverse.Object, _cache, NullLogger<SystemUserIdentityResolver>.Instance);
+            var http = new Mock<IHttpContextAccessor>();
+            http.SetupGet(a => a.HttpContext).Returns(new DefaultHttpContext
+            {
+                User = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity(
+                    [new System.Security.Claims.Claim("tid", CacheTenant)], "test")),
+            });
+            var resolver = new SystemUserIdentityResolver(dataverse.Object, _cache, NullLogger<SystemUserIdentityResolver>.Instance,
+                new Sprk.Bff.Api.Infrastructure.Cache.TenantCache(_cache, NullLogger<Sprk.Bff.Api.Infrastructure.Cache.TenantCache>.Instance),
+                http.Object);
 
             return new InquiryRecordFacts(Reader(), store, resolver, customer, config,
                 Options.Create(new DataverseOptions { EnvironmentUrl = Env }), _log)

@@ -875,7 +875,7 @@ public class ContactCreateOwnerPolicyGuardTests
 
     private static readonly Lazy<IReadOnlyList<ServerFile>> ServerTree = new(() =>
         SourceScan.ServerSourceFiles()
-            .Select(f => new ServerFile(SourceScan.Relative(f).Replace('\\', '/'), Parse(File.ReadAllText(f)).GetRoot()))
+            .Select(f => new ServerFile(SourceScan.Relative(f).Replace('\\', '/'), Parse(SourceScan.ReadText(f)).GetRoot()))
             .ToList());
 
     private static IReadOnlyList<string> AllContactConstantNames(IEnumerable<ServerFile> files)
@@ -935,7 +935,7 @@ public class ContactCreateOwnerPolicyGuardTests
         {
             var path = Path.Combine(SourceScan.RepoRoot, seam.File.Replace('/', Path.DirectorySeparatorChar));
             Assert.True(File.Exists(path), $"{seam.File} moved: update UndetectableSeams (the record-first chat create).");
-            Assert.Contains(seam.MemberDeclaration, File.ReadAllText(path), StringComparison.Ordinal);
+            Assert.Contains(seam.MemberDeclaration, SourceScan.ReadText(path), StringComparison.Ordinal);
         }
     }
 

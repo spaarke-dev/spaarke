@@ -21,6 +21,8 @@ _TODO: senior engineer to fill in. Cover: when to pick Foundry Agent Service ove
 
 ## Foundry Memory — agent state persistence, custom user-scope headers, cost model
 
+> ⚠️ REVIEW (2026-12-11 refresh): the premise below ("no dedicated concept doc was published") is out of date. Microsoft published the Foundry memory concept and how-to pages; the concept page is now snapshotted in [`docs/memory-concepts.md`](./docs/memory-concepts.md) and `docs/GAP-memory.md` is marked RESOLVED. New since the original curation: procedural memory, item-level CRUD, default TTL, direct remember/forget commands. Spaarke-specific analysis: [`../foundry-memory-patterns/README.md`](../foundry-memory-patterns/README.md).
+
 _TODO: senior engineer to fill in. Memory is a preview built-in tool per [`docs/overview.md`](./docs/overview.md), but no dedicated concept doc was published as of 2026-05-14 ([`docs/GAP-memory.md`](./docs/GAP-memory.md)). Annotate once Microsoft publishes the spec: (a) scoping (user / thread / agent), (b) custom user-scope headers, (c) cost model and how it compares to bring-your-own memory (e.g., third-party Mem0 — see the `ai-foundry-agents-samples/examples/mem0/` reference, which we deliberately did NOT curate since it is not the Foundry memory tool)._
 
 ## Spaarke's multi-step legal workflows — mapping to Foundry workflows

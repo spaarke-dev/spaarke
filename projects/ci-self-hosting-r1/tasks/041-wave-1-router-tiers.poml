@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="041" project="ci-self-hosting-r1">
+  <metadata>
+    <title>Wave 1: router and both tiers on self-hosted runners</title>
+    <phase>5 Cutover and migration</phase>
+    <gate>blocked until 040 is complete</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Live configuration change with an observation period; has explicit constraints</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Prescriptive switch and measurement with defined pass conditions</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Live switch of the required check's runners; coordinator session only</parallel-reason>
+    <deps>040</deps>
+    <tags>ci-cd, devops, config</tags>
+  </metadata>
+
+  <prompt>Set CI_SELF_HOSTED to true so the router and both tiers run on the self-hosted runners, watch three days of runs, and write the wave report that decides whether wave 2 starts.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Release coordinator operating CI.</role>
+  <goal>ci-router.yml, ci-tier1-blocking.yml and ci-tier2-advisory.yml run on `spaarke-ci` and `spaarke-ci-light`; notes/wave-1-report.md shows three days with no runner-caused Router failure and a median Router time no worse than the hosted baseline, or records the rollback and its cause.</goal>
+
+  <context>
+    <background>Only the three router workflows carry the runner expression at this point, so setting the variable moves exactly them. Spec FR-18, design section 5.2 step 4.</background>
+    <relevant-files>
+      <file role="canonical-reference">projects/ci-self-hosting-r1/notes/baseline-2026-12.md</file>
+      <file role="canonical-reference">projects/ci-self-hosting-r1/design.md</file>
+      <file role="canonical-reference">scripts/ci/runner-minutes.py</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="040" status="pending">Cutover day: Pro, private, verify, register, canary</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">A Router failure is runner-caused when the same commit passes on a hosted re-run or the failure is in checkout, tool setup, restore, disk, a leftover process or a port. Each one is recorded with both run links and an issue; the first one during the gate period triggers Level 1 rollback (set the variable to false, cancel and re-run queued runs) until its cause is fixed.</constraint>
+    <constraint source="project">A test that fails on the runner is never added to tests/.known-unit-test-failures.json, skipped or retried into green to keep the wave going (root CLAUDE.md §6).</constraint>
+    <constraint source="project">The variable is set by the owner, or by the coordinator session after the owner has said in this conversation that the coordinator may flip it from now on. Record which in the report.</constraint>
+    <constraint source="project">This task does not weaken, skip or delete a test or a CI check to make something pass; a failing test is fixed in this task's PR (root CLAUDE.md section 6; spec NFR-01).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/ci-self-hosting-r1/CLAUDE.md</file>
+      <file>projects/ci-self-hosting-r1/spec.md</file>
+      <file>projects/ci-self-hosting-r1/design.md</file>
+      <file>.claude/skills/ci-cd/SKILL.md</file>
+      <file>docs/procedures/workflow-incident-response.md</file>
+      <file>scripts/ci-runners/README.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">Confirm the canary and runner-health are green and no production deploy is running.</step>
+    <step order="2">Set the repository variable CI_SELF_HOSTED to `true` (owner, or coordinator with standing permission).</step>
+    <step order="3">Open a ready scratch PR that touches a .cs file; confirm every Linux job of the router logs a self-hosted runner, cache steps are skipped, the test count equals the baseline, and the Router is green. Close it.</step>
+    <step order="4">For three days, twice a day: read runner-health, the Router results on master and on PRs, and queue time. Classify every Router failure as PR-caused or runner-caused per the constraint.</step>
+    <step order="5">On a runner-caused failure: Level 1 rollback, file an issue, fix through the bootstrap or hooks (a new PR), re-image, set the variable back, restart the three-day count.</step>
+    <step order="6">After three clean days run scripts/ci/runner-minutes.py for the period and write notes/wave-1-report.md: runner-caused failures (zero to proceed), Router median and p90 against the baseline, queue median and p90, hosted minutes still billed, VM CPU and disk peaks.</step>
+    <step order="7">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="8">If any deviations from plan, document in projects/ci-self-hosting-r1/notes/.</step>
+  </steps>
+
+  <escalation>
+    <trigger>Ask for the owner's approval before setting CI_SELF_HOSTED the first time, because it moves the required check onto new machines (root CLAUDE.md §6). Rolling back to `false` needs no approval.</trigger>
+    <trigger>Ask for the owner's approval before resizing the VM or adding a second one if queue time misses NFR-03, because that changes monthly spend (root CLAUDE.md §6).</trigger>
+  </escalation>
+
+  <tools>
+    <tool name="gh">GitHub CLI: read runs, jobs and settings; open PRs</tool>
+    <tool name="dotnet">Build and run ArchTests and unit tests</tool>
+    <tool name="terminal">pwsh, bash, az, actionlint</tool>
+  </tools>
+
+  <outputs>
+    <output type="docs">projects/ci-self-hosting-r1/notes/wave-1-report.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">A ready PR's router jobs run on self-hosted runners and execute the baseline test count.</criterion>
+    <criterion testable="true">notes/wave-1-report.md covers three consecutive days with zero runner-caused Router failures, or records each rollback with its cause, fix and the restarted count.</criterion>
+    <criterion testable="true">Median Router duration on ready PRs with unit tests is no worse than the hosted baseline; the report states it against the 15-minute target.</criterion>
+    <criterion testable="true">Negative: no test was skipped, known-failure-listed or weakened during the wave (diff of tests/ and tests/.known-unit-test-failures.json over the period reviewed in the report).</criterion>
+    <criterion testable="true">Negative: with the variable set back to `false` in a drill or a real rollback, the next run logs hosted runners.</criterion>
+  </acceptance-criteria>
+
+  <notes>Jobs queued before a variable change keep their label: cancel and re-run them after a rollback.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

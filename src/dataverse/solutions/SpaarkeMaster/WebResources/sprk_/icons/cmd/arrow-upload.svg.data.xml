@@ -1,0 +1,15 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<WebResource xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <WebResourceId>{1f56e2d1-7ada-4491-ba7a-0f86652c0a0a}</WebResourceId>
+  <Name>sprk_/icons/cmd/arrow-upload.svg</Name>
+  <DisplayName>Arrow Upload Icon</DisplayName>
+  <Description>Fluent UI icon: ArrowUpload20Regular - Upload Documents button on the Matter form command bar</Description>
+  <WebResourceType>11</WebResourceType>
+  <IntroducedVersion>1.0.0.0</IntroducedVersion>
+  <IsEnabledForMobileClient>1</IsEnabledForMobileClient>
+  <IsAvailableForMobileOffline>0</IsAvailableForMobileOffline>
+  <IsCustomizable>1</IsCustomizable>
+  <CanBeDeleted>1</CanBeDeleted>
+  <IsHidden>0</IsHidden>
+  <FileName>/WebResources/sprk_iconscmdarrow-uploadsvg1F56E2D1-7ADA-4491-BA7A-0F86652C0A0A</FileName>
+</WebResource>

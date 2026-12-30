@@ -115,7 +115,7 @@ public class OfficeSaveSelectedAttachmentsContractTests
         var queue = new OfficeJobQueue(client.Object, Options.Create(new ServiceBusOptions()), NullLogger<OfficeJobQueue>.Instance);
 
         await queue.QueueUploadFinalizationAsync(
-            Guid.NewGuid(), "idem-145", "corr-145", "user-145",
+            Guid.NewGuid(), "corr-145", "user-145",
             new SaveRequest { ContentType = SaveContentType.Email, Email = email },
             "b!drive", "item-eml", "Status.eml", 1_000, Guid.NewGuid(), isVersionSave: false, owningTeamId: null, CancellationToken.None);
 

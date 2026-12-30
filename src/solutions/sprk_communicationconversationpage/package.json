@@ -15,6 +15,7 @@
     "@fluentui/react-components": "^9.46.2",
     "@fluentui/react-icons": "^2.0.200",
     "@spaarke/auth": "file:../../client/shared/Spaarke.Auth",
+    "@spaarke/communication-components": "file:../../client/shared/Spaarke.Communication.Components",
     "@spaarke/ui-components": "file:../../client/shared/Spaarke.UI.Components"
   },
   "devDependencies": {

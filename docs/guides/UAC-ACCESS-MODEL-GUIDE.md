@@ -164,6 +164,19 @@ service requests, and only where `ExternalAccess:PartnerServiceRequestsEnabled` 
 `scripts/Set-ExternalFlagForB2BGuests.ps1` (blank means internal). The flag matters on Restricted records (§3) and for
 container roles.
 
+Since task 191 (#2179), a flagged user sees the same rows in the model-driven app, the Web API and Dataverse search as
+through the BFF: nothing internal-only. How that works:
+- **Placement.** A placement job moves each flagged user into the **External Collaborators** business unit, which owns no
+  rows, and gives them only the **Spaarke External Collaborator** role: Basic depth, with no Share, Assign or Delete.
+- **The team share.** They read a matter's ordinary rows only through a Read + AppendTo share to that unit's team. The
+  share exists only while the one predicate (`ExternalVisibility`) shows the row. A Restricted or internal-only row, a
+  Private-thread message, and a document or record about a hidden one never get it, and it is withdrawn within 2 minutes
+  plus the job's run when a row becomes hidden.
+- **Locked markers.** They cannot change Access Permission, Internal Only or a thread's privacy (field security).
+- **Office.** An Office edit gives them a permission on that one file, never a container role.
+
+The setup order for each environment is in the deployment guide's "Flagged-external users inside Dataverse" checklist.
+
 ### Caching (why a change can take a minute to show)
 
 | Data | Cached for | Cleared early by |
@@ -364,7 +377,7 @@ never looser.
 |---|---|---|---|---|
 | **Standard** | Roles and shares as usual | As usual (own access + linked contact's grants) | All grant types count: direct, organization, standing, expansion | Direct and organization grants count |
 | **Limited** | Unchanged | Own access unchanged; linked contact counts direct grants only | Direct grants only | Direct grants only; organization grants refused at write time |
-| **Restricted** | Unchanged, **except** users flagged `sprk_isexternal`: their shares are removed (by the form's post-save Update Access call and by the 5-minute job) and new shares are refused; the platform Share button is hidden | Own access survives; everything through the linked contact is removed; a user flagged external gets nothing | Nothing | Nothing — even an explicit Full Access grant confers nothing; new grants are refused |
+| **Restricted** | Unchanged, **except** users flagged `sprk_isexternal`: their shares are removed (by the form's post-save Update Access call and by the 5-minute job) and new shares are refused; the platform Share button is hidden. Since task 191 they also have no role reach to it (§2, "Users flagged external") | Own access survives; everything through the linked contact is removed; a user flagged external gets nothing | Nothing | Nothing — even an explicit Full Access grant confers nothing; new grants are refused |
 
 **Secure** behaves like **Limited** for contacts (direct grants only), on top of its ownership isolation (§8–§9).
 When a record is both, **Restricted wins**.
@@ -493,7 +506,7 @@ Assigned-To automatic grants are not limited by anyone's role.
 | **Spaarke Basic User** | Read and AppendTo at Deep on matter, project, work assignment and document; Read on the grant table; Read and Share only on `sprk_contactorganization`; no Write or Share | Default role for B2B guest users; cannot manage access |
 | **Spaarke Access Administrator** | Create, Read, Write, Append, AppendTo on `sprk_noaccessentry` at Global; Create, Read, Write, Append on `sprk_contactorganization` at Global | Authors No Access entries; adds and ends contact-organization memberships (no other Spaarke role writes them); assigned together with a role that holds Share |
 | **Secure Record Owner** | User (Basic) depth on the secure table set | Held only by the Secure Record Owners team; created by provisioning, not in the solution |
-| **Restricted Content Owner** | Read at User (Basic) depth on exactly the five hard-deny tables (`config/restricted-content-owner-role.json`) | Created once in the root business unit (Dataverse copies it into every unit); each customer unit's copy is held only by that unit's memberless Spaarke Restricted Content Owners team. Set up per customer unit by `scripts/Set-CustomerOwnerTeams.ps1`, not in the solution |
+| **Restricted Content Owner** | Read at User (Basic) depth on exactly the tables listed in `config/restricted-content-owner-role.json`: the hard-deny tables, plus the tables this team owns through a question of their own (rule simulations; Procedures and Procedure Versions, ebilling-r1 ISS-080) | Created once in the root business unit (Dataverse copies it into every unit); each customer unit's copy is held only by that unit's memberless Spaarke Restricted Content Owners team. Set up per customer unit by `scripts/Set-CustomerOwnerTeams.ps1`, not in the solution |
 | **Customer Configuration Owner** | Read at User (Basic) depth on exactly the declared customer configuration tables (`sprk_aisearchindex`, `sprk_fieldmappingprofile`, `sprk_fieldmappingrule`; `config/customer-configuration-owner-role.json`) | Created once in the root business unit; each customer unit's copy is held only by that unit's memberless Spaarke Customer Configuration Owners team, so Dataverse accepts the team as the owner of the customer's configuration rows. Set up by the same run of `scripts/Set-CustomerOwnerTeams.ps1`, not in the solution |
 
 Partners are contacts, not systemusers, and hold no Dataverse role.
@@ -553,6 +566,13 @@ least as strict as the matter.
   hard-deny row owned by a non-default team other than the restricted-content team is always reported, by id. A mirrored
   share on a hard-deny row (a Secure root's sharee on its `sprk_policy` or `sprk_policyversion` child) carries Read only,
   whatever the root share carries (#2560); the share reconcile narrows a wider one and logs `HardDenyRowShareWiderThanRead`.
+- **Where a billing administrator is homed (ebilling-r1 ISS-080 / ISS-082, uac-r2 2026-12-22).** Give `Spaarke Billing
+  Administrator` to people homed in the customer's top business unit. In the root unit, creating a Procedure or a version is
+  refused by design (its rows are never owned in the root). In a unit below the top unit, drafting a version's rules is refused:
+  it needs Read on the Procedure's rule set, held at Deep and owned in the top unit (EB-D-162). The page then offers no Draft.
+  The right to change a version's file, draft its rules or import a rate card into it is the caller's Write on its Procedure
+  plus Read on the version. Changing its dates, publishing it and retiring it ask Write on the Procedure (and the route's table
+  privileges), not Read on the version. No role holds Write on `sprk_procedureversion`.
 - **Reading billing rules across the customer (`Billing Rule Reader`; ebilling-r1 task 089d, owner 2026-11-03 and
   2026-11-04).** A billing rule (`sprk_policy`) sits in the customer's top business unit, and Billing Administrator reads rules
   at Deep from the admin's own unit, so an admin homed in a child unit cannot read it, and the rule-exclude route refuses that
@@ -601,7 +621,8 @@ not in the displayed family; it is reached only through its document, invoice or
 Full Access on the root already lets a person delete the root's children, so it also lets them delete a Stored File under
 one of its invoices; 086 adds no new delete right.
 
-**Where in the code**: `Services/Dataverse/CoreAncestorResolver.cs` (core / child lists, stamps),
+**Where in the code**: `Spaarke.Dataverse/CoreAncestorTaxonomy.cs` (core / child lists),
+`Services/Dataverse/CoreAncestorResolver.cs` (stamps),
 `Services/Dataverse/RecordOwnershipResolver.cs` (ownership), `Services/Access/SecureChildLineage.cs`,
 `Infrastructure/Dataverse/RecordContainerResolver.cs` (containers), `Infrastructure/ExternalAccess/ExternalModuleRegistry.cs`.
 
@@ -883,16 +904,17 @@ teams.)
 |---|---|---|
 | **Secure Record Owners** (named, non-default, in the Secure Record business unit) | Every Secure record, its family, and the grant rows on it | **None, ever** — that is what makes the record reachable only by shares. Spaarke refuses to add anyone to a team in that business unit. |
 | A business unit's **default owner team** | Ordinary records, children created through Spaarke, grant rows on ordinary records, contacts created by registration (the customer business unit's team) | Everyone in the business unit (managed by the platform) |
-| **Spaarke Restricted Content Owners** (named, non-default, one in EACH customer's top business unit; never the root) | Ordinary rows of the five hard-deny tables (stored files, procedure assignments, rule sets, rules, rule versions) under that customer unit | **None, ever.** Its copy of the role holds Read at Basic on those five tables only. |
-| **Spaarke Customer Configuration Owners** (named, non-default, one in EACH customer's top business unit; never the root) | The customer's configuration rows of the declared tables (AI Search indexes, field-mapping profiles and rules). Provisioning's H12b creates new field-mapping rows owned by this team and re-owns to it the existing ones it matches; other rows keep the seeding identity until a new run or an operator re-owns them | **None, ever.** Its copy of the role holds Read at Basic on those tables only. |
+| **Spaarke Restricted Content Owners** (named, non-default, one in EACH customer's top business unit; never the root) | Ordinary rows of the hard-deny tables (stored files, procedure assignments, rule sets, rules, rule versions), and rows of the other tables in the role file (rule simulations; Procedures and Procedure Versions, ebilling-r1 ISS-080), under that customer unit | **None, ever.** Its copy of the role holds Read at Basic on the tables listed in the role file only. |
+| **Spaarke Customer Configuration Owners** (named, non-default, one in EACH customer's top business unit; never the root) | The customer's configuration rows of the declared tables (AI Search indexes, field-mapping profiles and rules). Provisioning's H12b creates new field-mapping rows and the Semantic Search index picker rows owned by this team, and re-owns to it the existing rows it matches; other rows keep the seeding identity until a new run or an operator re-owns them | **None, ever.** Its copy of the role holds Read at Basic on those tables only. |
 
 **Customer configuration rows** (R4b-3b, field-mapping #2399) are owned in the customer's top business unit, never the
 root, which holds only Spaarke product data. Dataverse refuses to assign a row to a principal whose roles lack Read on
 the table (`0x80040299`), and the unit's default team is not an acceptable owner (a role on it reaches every member of
 the unit), so the owner is this second memberless team. The BFF does not resolve it. Provisioning's H12b creates new
-field-mapping rows owned by this team (FR-39, #2429) and re-owns to it the existing field-mapping rows it matches (owner
-only). Other rows (another seeder's, such as field-mapping's task 004, or a stamp whose H12b ran before this change) keep
-the seeding identity until a new run or an operator re-owns them to this team. Users keep reading the rows through their own roles: Spaarke Core User holds Read on these tables at
+field-mapping rows (FR-39, #2429) and the Semantic Search index picker rows (#3515) owned by this team, and re-owns to it
+the existing rows of those it matches (owner only). Other rows (another seeder's, such as field-mapping's task 004, an
+administrator's own picker rows, or a stamp whose H12b ran before this change) keep the seeding identity until a new run
+or an operator re-owns them to this team. Users keep reading the rows through their own roles: Spaarke Core User holds Read on these tables at
 Deep, which reaches the rows for a user homed in the customer's top unit or above it (the root); a user homed in a unit
 below it does not reach them.
 
@@ -943,7 +965,7 @@ code already does; deviating needs an ADR conflict resolution (CLAUDE.md §6.5).
 4. **`sprk_issecure` is written only by Make Secure / Remove Secure.** Generic writers are refused
    (`secure_flag_transition_only`).
 5. **Records are owned by a team, never the app identity.** Use `RecordOwnershipResolver`; refuse when it cannot resolve.
-6. **A new child table** must be added to the core-ancestor taxonomy (`CoreAncestorResolver`) and, if it holds record data,
+6. **A new child table** must be added to the core-ancestor taxonomy (`CoreAncestorTaxonomy`) and, if it holds record data,
    to the Secure family (`config/secure-record-owner-role.json` and `SecureChildLineage`) so that Make Secure moves it
    and the census guards it.
 7. **New relationships stay `NoCascade`** for Assign, Reparent and Share; family-wide effects belong to the BFF and its jobs.

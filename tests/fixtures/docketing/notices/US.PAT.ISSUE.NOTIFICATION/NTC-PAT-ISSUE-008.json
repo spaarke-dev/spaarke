@@ -1,0 +1,70 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-PAT-ISSUE-008",
+  "synthetic": true,
+  "channel": "pdfText",
+  "document": {
+    "fileName": "notice-pat-issue-008.pdf",
+    "text": "United States Patent and Trademark Office\nOffice Communication\nMail Date: 10/19/2026\nApplication No.: 19/856,428\nExaminer: Isolde Brannock    Art Unit: 3656\nApplicant: Ardenwick Foods Technology LLC\nAttorney Docket No.: TSM-8264\n\nThe patent office says the application is about to become a patent. It is expected to grant on 11/10/2026 under number US 11,706,737 B2. The patentee should check the details.\n\n[scan quality: reduced; page 1 of 1]\n\nPlease reply to: Commissioner for Patents, Office of Correspondence."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.PAT.ISSUE.NOTIFICATION",
+    "ipType": "PATENT",
+    "office": "US",
+    "recognition": {
+      "expected": "interpreter",
+      "signals": []
+    },
+    "baseDate": {
+      "kind": "mailDate",
+      "value": "2026-10-19",
+      "span": {
+        "part": "document",
+        "start": 74,
+        "end": 84,
+        "text": "10/19/2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "issueDate",
+        "value": "2026-11-10",
+        "span": {
+          "part": "document",
+          "start": 325,
+          "end": 335,
+          "text": "11/10/2026"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "applicationNumber",
+      "normalised": "19856428",
+      "span": {
+        "part": "document",
+        "start": 102,
+        "end": 112,
+        "text": "19/856,428"
+      },
+      "alternates": [
+        {
+          "numberKind": "patentNumber",
+          "normalised": "11706737",
+          "span": {
+            "part": "document",
+            "start": 349,
+            "end": 365,
+            "text": "US 11,706,737 B2"
+          }
+        }
+      ]
+    },
+    "variant": [
+      "interpreter-only",
+      "scan-pdf",
+      "numeric-date",
+      "no-code-no-title"
+    ]
+  }
+}

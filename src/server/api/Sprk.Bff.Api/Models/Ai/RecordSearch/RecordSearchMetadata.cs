@@ -24,4 +24,12 @@ public sealed record RecordSearchMetadata
     /// </summary>
     [JsonPropertyName("hybridMode")]
     public required string HybridMode { get; init; }
+
+    /// <summary>
+    /// Warnings about the page, the same shape and codes as document search. <c>ACCESS_CHECK_UNAVAILABLE</c>: some records were
+    /// withheld because their access could not be checked (Dataverse unreachable or too slow), so a short or empty page means
+    /// "not checked", not "no match" (GitHub #3701). Null when there is none.
+    /// </summary>
+    [JsonPropertyName("warnings")]
+    public IReadOnlyList<Sprk.Bff.Api.Models.Ai.SemanticSearch.SearchWarning>? Warnings { get; init; }
 }

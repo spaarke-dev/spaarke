@@ -26,6 +26,7 @@
  */
 
 import { MSAL_TENANT_ID, getWorkforceEnvConfig, isTenantId, readOptionalEnv } from '../config';
+import { forgetCallerContext } from './recentCallerContext';
 import type { Realm } from './realm';
 
 // ---------------------------------------------------------------------------
@@ -602,6 +603,7 @@ let activeBackend: ActiveBackend | null = null;
  */
 export function activateBackend(plane: BackendPlane, backend: Backend): ActiveBackend {
   const valid = validateBackend(backend);
+  forgetCallerContext(); // #4817: the kept /me answer belongs to one backend
   activeBackend = {
     plane,
     customerKey: valid.customerKey,
@@ -623,6 +625,7 @@ export function chooseBackend(plane: BackendPlane, options: readonly Backend[], 
 
 /** Forget the active backend (e.g. "choose a different sign-in"). The remembered keys stay. */
 export function clearActiveBackend(): void {
+  forgetCallerContext();
   activeBackend = null;
   clearStoredActiveKey();
 }
@@ -636,11 +639,19 @@ export function getActiveBackend(): ActiveBackend {
 }
 
 /**
- * The active backend's plane, or `null` when none is active. Never throws: for display rules only (SPA-r4 task 040, the
- * "Submit invoice" plane rule in `components/record/recordAccess.ts`). Requests still go through {@link getActiveBackend}.
+ * The active customer's key, for a link that must reopen under the same customer (`?customer={key}`, as the grant
+ * email's link carries it; #2693). Never throws. `null` when there is nothing to carry: no backend is active, the active
+ * one is the one-entry `VITE_BFF_API_URL` fallback ({@link DEFAULT_CUSTOMER_KEY}; dev configuration only), or the plane has a single configured
+ * backend (a link opened there cannot land on another customer). A key only chooses among the backends the directory or
+ * config returns when the link is opened ({@link resolveBackendSelection}); it is never a host, URL or scope.
  */
-export function activePlaneOrNull(): BackendPlane | null {
-  return activeBackend?.plane ?? null;
+export function activeCustomerKeyForLinkOrNull(): string | null {
+  if (!activeBackend) return null;
+  // Only the `VITE_BFF_API_URL` fallback is a non-customer "default"; a configured or directory customer may use the key.
+  const isFallback = !isDirectoryServiceEnabled() && !readOptionalEnv('VITE_BACKENDS');
+  if (isFallback && activeBackend.customerKey === DEFAULT_CUSTOMER_KEY) return null;
+  if (hasSingleConfiguredBackend(activeBackend.plane)) return null;
+  return isCustomerKey(activeBackend.customerKey) ? activeBackend.customerKey : null;
 }
 
 /**

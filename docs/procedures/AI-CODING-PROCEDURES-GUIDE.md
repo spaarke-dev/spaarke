@@ -588,7 +588,7 @@ The following 7 scenarios use the 9 `/devops-*` skills + hook automation. Each f
 - On Y: `/devops-project-archive --status Completed --pr-number #M` runs:
   1. Sets `Project Status = Completed`
   2. Closes Issue with `Status=Done`
-  3. **Preserves the local git worktree** (operator workflow; remove it separately with `git worktree remove`)
+  3. **Preserves the local git worktree** (operator workflow; remove it separately with `scripts/worktree/Remove-WorktreeSafe.ps1`)
   4. Retains `projects/{name}/` folder with new `.archived` marker file. Archiving never renames the folder (no `x-` prefix)
   5. Preserves the remote branch (NFR-09)
 

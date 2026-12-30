@@ -32,7 +32,7 @@ namespace Spaarke.ArchTests;
 /// shapes that are not creates.</para>
 /// <para><b>No DI resolution anywhere in this file</b> (ADR-038 ban B3).</para>
 /// </remarks>
-public class RecordOwnerAssignmentCensusTests
+public partial class RecordOwnerAssignmentCensusTests
 {
     /// <summary>
     /// The child and content tables, from LIVE metadata (spaarkedev1, 2026-10-01: the OneToMany relationships of
@@ -63,6 +63,21 @@ public class RecordOwnerAssignmentCensusTests
         // ebilling-r1 task 086 (procedure model 5.2): an invoice's Stored File is its invoice's child (a leaf; SecureChildLineage). The
         // table also holds Procedure-source and export files, which name no invoice; every create of the table is censused.
         "sprk_storedfile",
+        // spaarke-data-onboarding-r1 task 048 (uac-r2 2026-12-08: "counted in the census"): an import batch, a non-secure core like the
+        // service request; census-only (no lineage row, no role entry). Its one create routes its owner (owner D-ON-24).
+        "sprk_importbatch",
+        // spaarke-ip-module-r1 task 030 (uac-r2 conditions §3a): the IP family's children with a write path (task 021), each
+        // created through RecordCreationService (Routed below). The family itself is a root (SecureChildLineage.NonGrantRoots).
+        "sprk_ipright", "sprk_iprightlink", "sprk_ipinventorlink", "sprk_ipownership",
+        // spaarke-ip-module-r1 task 050: the right's class rows and design item rows. No server create exists yet; task 051's
+        // write path creates them through RecordCreationService, like the rows above.
+        "sprk_iptrademarkclass", "sprk_ipdesignitem",
+        // spaarke-ip-module-r1 task 060: the right's renewal period rows. Task 063's W3 writer (IpRenewalPeriodWriter, Routed below)
+        // creates them as the application with a deterministic id, through the resolver.
+        "sprk_iprenewal",
+        // spaarke-ip-module-r1 task 037b (b1): the family's wizard run rows, created only by IpWizardRunWriter as the application,
+        // owned through the resolver as the family's child (Routed below).
+        "sprk_ipwizardrun",
     };
 
     private enum Disposition
@@ -101,8 +116,8 @@ public class RecordOwnerAssignmentCensusTests
     //   3. Never add a Waived entry to make a build green. A row that carries a secure record's content or names its
     //      participants is a child and is routed, not waived (task 146 constraint).
     //   4. KNOWN LIMITS (b2-r1, verifier b2 items 5 and 6) — shapes neither census sees. In src/server today (Grep,
-    //      2026-10-02) none of them creates a listed child table or writes an owner, except SpendSnapshotService's keyed
-    //      UpsertRequest, which is listed in UnscannedWriters (the other KeyAttributeCollection uses are keyed READS or a
+    //      2026-10-02) none of them creates a listed child table or writes an owner (the keyed UpsertRequest of the spend snapshot
+    //      writer was retired in ebilling-r1 task 197; the other KeyAttributeCollection uses are keyed READS or a
     //      non-child junction). A writer that needs one must list itself in UnscannedWriters (which must call the
     //      resolver) or extend the scanner with a negative control, never rely on the gap:
     //        - creates: a table name that is neither a literal nor a const (a variable / a computed entity set), a keyed
@@ -125,7 +140,12 @@ public class RecordOwnerAssignmentCensusTests
     //          request.MatterId;`) does not clear it (verifier b2-r1 item 5 seed 3); an owner value is accepted when it
     //          MENTIONS one resolved name, so a conditional or coalesce whose other branch is not a resolution (`c ? other
     //          : team`, `other ?? team`) passes (seed 2 — b2-r2 refuses a value that parses a GUID from text,
-    //          `Guid.TryParse` included, but not every such branch).
+    //          `Guid.TryParse` included, but not every such branch);
+    //        - table resolution (uac-r2 review of spaarke-data-onboarding-r1 task 014, round 1, 2026-12-08): (i) a BARE
+    //          identifier table name still falls back to another file's const of the same name (only a member access was
+    //          fixed); no live mis-resolution was found. (ii) In a file already named in Seams or UnscannedWriters, a qualified
+    //          table (`Type.Const`) that no longer resolves drops out SILENTLY — from this census and from the task 061
+    //          registry scan alike — because EveryComputedTableCreateIsInANamedFile reports only files that are not named.
     //      Behaviour tests (SecureChildOwnership*Tests, InvoiceReviewWritePathTests, TodoGenerationAssignedToTests) pin
     //      each EXISTING writer's owner; these limits bite only on new code.
     // =============================================================================================
@@ -168,8 +188,8 @@ public class RecordOwnerAssignmentCensusTests
             "CreateDocumentAsync — throws when CreateDocumentRequest.OwningTeamId is absent; every caller resolves the "
             + "team (Office save, upload finalization, email attachments, POST /api/v1/documents)."),
         new CensusEntry("DataverseServiceClientImpl.cs", "sprk_analysis", 1, Disposition.Seam,
-            "CreateAnalysisAsync — throws without an owning team; AnalysisEndpoints, AnalysisResultPersistence, NdaIntakeHarness and "
-            + "AppOnlyAnalysisService resolve it from the document / regarding record."),
+            "CreateAnalysisAsync — throws without an owning team; AnalysisEndpoints, AnalysisResultPersistence and NdaIntakeHarness "
+            + "resolve it from the document / regarding record (AppOnlyAnalysisService no longer creates one: consolidation-r1 task 066)."),
         new CensusEntry("DataverseServiceClientImpl.cs", "sprk_analysisoutput", 1, Disposition.Seam,
             "CreateAnalysisOutputAsync — throws without AnalysisOutputEntity.OwningTeamId; the output is content of its "
             + "analysis (AI output about a possibly secure document) and is owned like it."),
@@ -193,7 +213,8 @@ public class RecordOwnerAssignmentCensusTests
             OwnerFile: "DataverseObservationMirror.cs"),
         new CensusEntry("CommunicationService.cs", "sprk_communication", 4, Disposition.Routed,
             "Outbound email, message and shared sends, and the external thread post (spaarke-SPA-external-access-platform-r3 "
-            + "task 034, PostToRecordThreadAsync): ForChild over every parent lookup on the row (secure-if-any); an unfiled "
+            + "task 034, PostToRecordThreadAsync): ForChild over every parent lookup on the row (secure-if-any); a "
+            + "Message filed under no record is the Direct message owner team's (UnfiledOwnership.DirectMessageTeam), any other unfiled "
             + "send keeps its creator (E1); a refusal throws before the create."),
         new CensusEntry("CommunicationService.cs", "sprk_document", 3, Disposition.Routed,
             "Archived .eml and attachment documents — content of the communication (ContentOf), resolved before the SPE "
@@ -212,17 +233,42 @@ public class RecordOwnerAssignmentCensusTests
             "Inbound attachment rows — owned like the email (the owner resolved before its create)."),
         new CensusEntry("MessageAttachmentMaterializer.cs", "sprk_document", 1, Disposition.Routed,
             "Chat attachment document — content of the message (ContentOf), resolved before the SPE upload; a refusal is "
-            + "a 409 rejection."),
+            + "a 409 rejection. #3880: a group message's attachment is created through EmailDocumentFilingMirror.CreateFiling, "
+            + "which, while the message is Resolved, replaces that owner with the resolver's ForChild answer for the document "
+            + "(filed like the message); a Direct message's keeps the ContentOf owner."),
         new CensusEntry("MessageAttachmentMaterializer.cs", "sprk_communicationattachment", 1, Disposition.Routed,
             "Chat attachment link row — content of the message, same owner as its document."),
+        new CensusEntry("IpWizardRunWriter.cs", "sprk_ipwizardrun", 1, Disposition.Routed,
+            "spaarke-ip-module-r1 task 037b (b1): a family wizard run row is the family's child (RecordOwnershipContext.ForChild: the basis "
+            + "right is a citation, the users are not parents); a refusal writes nothing (OwnerRefused)."),
+        new CensusEntry("IpWizardLinkWriter.cs", "sprk_iprightlink", 1, Disposition.Routed,
+            "spaarke-ip-module-r1 task 037b (b3a; uac-r2 b3a ruling 1): the family wizard run job's fixed-body, app-only priority link "
+            + "writer, a named exception to FR-27 (its only caller is the run job, IpWizardRunJobWriterGuardTests). The link is a child of "
+            + "its rows (RecordOwnershipContext.ForChild, the same question as a caller-made link), so a Secure family's link is the Secure "
+            + "owners'; any answer that is not Owned throws RecordOwnerUnresolvedException and the delivery is retried."),
+        new CensusEntry("IpCreatingActionWriter.cs", "sprk_event", 1, Disposition.Routed,
+            "spaarke-ip-module-r1 task 062 (uac-r2 rulings 2026-12-15 Q1-4, 2026-12-16 1d): the fixed-body, app-only writer of a right's "
+            + "creating Action (createdonbehalfby null; its only caller is IpCreatingActionRaiser, after the acting user's AppendTo check, "
+            + "IpCreatingActionWriterGuardTests). The Action is the right's child (RecordOwnershipContext.ForChild over sprk_regardingipright, "
+            + "secure-if-any), so a Secure family's Action is the Secure owners'; any answer that is not Owned throws RecordOwnerUnresolvedException "
+            + "and nothing is written. No requester is named, so no creator person is stamped."),
+        new CensusEntry("IpRenewalPeriodWriter.cs", "sprk_iprenewal", 1, Disposition.Routed,
+            "spaarke-ip-module-r1 task 063 (slice 063a; contract §3.3 W3, uac-r2 conditions 2026-12-17): THE app-only writer of the rules engine's "
+            + "renewal period row (createdonbehalfby null; no principal; its callers pinned empty until rules task 405, "
+            + "IpRenewalPeriodWriterCallerGuardTests). The row is the right's child (RecordOwnershipContext.ForChild over sprk_rightid and the family "
+            + "stamp, secure-if-any), resolved at write time; an answer that is not Owned is refused (ip_renewal.owner_unresolved) and nothing is "
+            + "written. No requester is named, so no creator person is stamped."),
         new CensusEntry("CommunicationParticipantIndexer.cs", "sprk_communicationparticipant", 1, Disposition.Routed,
             "Participant index rows name the people on a message — content of it (ContentOf); a refusal writes none "
             + "(best-effort index, self-heals next pass)."),
-        new CensusEntry("CommunicationEnrichmentService.cs", "sprk_emailreviewlog", 6, Disposition.Routed,
+        new CensusEntry("CommunicationEnrichmentService.cs", "sprk_emailreviewlog", 7, Disposition.Routed,
             "AI review-log rows carry the message's suggestions — content of the communication (ContentOf); a refusal "
-            + "throws inside the best-effort enrichment step."),
+            + "throws inside the best-effort enrichment step. The seventh is the \"Submit as request\" suggestion "
+            + "(spaarke-intake-pipeline-r1 task 041): the same CreateReviewLogAsync, so the same owner and refusal."),
         new CensusEntry("CommunicationProposalApplyService.cs", "sprk_emailreviewlog", 3, Disposition.Routed,
             "Apply / dismiss / undo audit rows — owner resolved BEFORE the target write; a refusal is a 409."),
+        new CensusEntry("SubmitAsRequestAccept.cs", "sprk_emailreviewlog", 1, Disposition.Routed,
+            "The accepted \"Submit as request\" audit row (spaarke-intake-pipeline-r1 task 041) — owner resolved BEFORE the request is created; a refusal is a 409."),
         new CensusEntry("CommunicationCreateTaskApplyService.cs", "sprk_emailreviewlog", 3, Disposition.Routed,
             "Create-task / ad-hoc / undo audit rows — owner resolved BEFORE the task is created; a refusal is a 409."),
         new CensusEntry("ThreadResolver.cs", "sprk_communicationthread", 3, Disposition.Routed,
@@ -231,14 +277,62 @@ public class RecordOwnerAssignmentCensusTests
             + "re-filed under its record (ReparentAsync)."),
         new CensusEntry("ComposeCreateOnSavePromoter.cs", "sprk_document", 1, Disposition.Routed,
             "Compose promote: owned from the inherited filing links (secure-if-any) or the caller; the SPE alternate "
-            + "key is NOT relaxed; a refusal is a 409."),
+            + "key is NOT relaxed; a refusal writes no row and the save answers partially-recorded."),
         new CensusEntry("TaskActionCore.cs", "sprk_event", 1, Disposition.Routed,
             "AI create-task: ForChild over the stamped parents; the caller-supplied owner no longer owns a filed task "
             + "(B2: the assignee belongs in Assigned To, task 152)."),
         new CensusEntry("IntakeRunStore.cs", "sprk_processingjob", 1, Disposition.Routed,
-            "spaarke-intake-pipeline-r1 task 013: CreateRunAsync, the intake run of a service request (a pass of the orchestrator). "
+            "spaarke-intake-pipeline-r1 task 013: TryCreateRunAsync (task 021 review; was CreateRunAsync), the intake run of a service request (a pass of the orchestrator). "
             + "ForChild over the row's lookups (its request, secure-if-any); a refusal throws IntakeRunOwnerRefusedException and "
             + "creates nothing. Unlike the Office job row it names a core record, so it is routed, not waived."),
+        new CensusEntry("OnboardingStageRunCreator.cs", "sprk_processingjob", 1, Disposition.Routed,
+            "spaarke-data-onboarding-r1 task 036b round 2 (uac-r2 2026-12-08): CreateRunAsync, the stage run of an onboarding batch (job type 8, "
+            + "Queued), the ONLY stage-run create (the job creates none; ImportBatchStageRuns has no create). ForChild over the row's own "
+            + "sprk_importbatch lookup (036a's rule: the configured batch approver team); no method takes an owner id; a refusal throws "
+            + "OnboardingStageRunOwnerRefusedException and creates nothing. Replaces round 1's create in ImportBatchStageRuns.cs."),
+        new CensusEntry("ImportBatchSignalClaim.cs", "sprk_processingjob", 1, Disposition.Waived,
+            "spaarke-data-onboarding-r1 task 063 (ADR-004 A2 / Path C): TryClaimAsync, the receive-side ATOMIC CLAIM of a batch signal by a "
+            + "consumer (the rules engine's docket build). One create of a job type 8 marker row whose primary id is derived from the consumer "
+            + "and the signal key; a second create of that id is refused by Dataverse (DuplicateRecord), so the row IS the claim, held as a "
+            + "lease (2026-12-13): a duplicate answers Done, Held or, once the lease expired, takes the row back with one row-version-conditional "
+            + "update of its nonce, start date and status (never its owner). "
+            + "It carries ids, the signal key, a nonce, a status and dates only (no content, no participants) and is never shown to a person, so it "
+            + "is a transport marker like the ACS thread-key mapping row, not a record of the batch's audience: it names no owner and no "
+            + "person (the creating application identity owns it). It is a type 8 row of the batch, so it IS visible to readers that list the "
+            + "batch's job rows: it is never a stage run (its stage is signal-{type} and its key starts onb-sig:), and the batch approval's "
+            + "stage run query excludes it through ImportBatchStageRuns.IsSignalClaim (review F2). On a duplicate id the claim reads createdby "
+            + "and accepts only its own application user's row (ONBOARDING_SIGNAL_CLAIM_FOREIGN_ROW otherwise). Waiver ACCEPTED by uac-r2 "
+            + "on 2026-12-13, on that condition.",
+            WaiverKind.Permanent),
+        new CensusEntry("OnboardingBatchCreateService.cs", "sprk_importbatch", 1, Disposition.Waived,
+            "spaarke-data-onboarding-r1 task 048 (uac-r2 2026-12-08/09, owner D-ON-24): CreateAsync, the ONLY create of an import batch "
+            + "(POST /api/admin/onboarding/batches). Like the Console door's service request it is a non-secure ROOT that names no parent "
+            + "record: its owner is still the resolver's answer (ForChild over the row; the resolver's table rule gives the configured batch "
+            + "approver team, bound by its id; OwnerWriteEntry below), no method takes an owner id, and a refusal creates nothing (409 "
+            + "ONBOARDING_OWNER_UNRESOLVED). It is never Secure-owned (the table rule returns before any fallback and the row has no parent), "
+            + "so it is not in the Secure Record Owner role set; it IS in the creator-person set (StampedOutsideCodifiedChildren).",
+            WaiverKind.Permanent),
+        new CensusEntry("RunRecorder.cs", "sprk_processingjob", 1, Disposition.Routed,
+            "spaarke-rules-engine-r1 task 401: StartAsync, the run record of one rules evaluation (job type RulesEvaluation, deterministic id). "
+            + "Owned through RecordOwnershipContext.ContentOf over its source Action (sprk_event): the Action's team, the teams of the records it is filed under, or the "
+            + "creator only while the Action is unfiled; a refusal throws RulesRunOwnerRefusedException and creates nothing. No person asked (the engine)."),
+        new CensusEntry("IpProcessingJobStore.cs", "sprk_processingjob", 2, Disposition.Waived,
+            "spaarke-ip-module-r1 (PCT filing date, slice 3): the change request of a right's filing date, parent or filing type (job type 10), owned by the "
+            + "Secure Record owner team. KeepBeforeChangeAsync: a row of the application's own store, the second change request of a parent change whose owner was not settled. "
+            + "RowForTransaction: in the transaction of the change it is about (the base-date change, a key-field change with another "
+            + "parent, filing type or filing date, a late move of a creating Action). Without exactly one team nothing is written.",
+            WaiverKind.Permanent),
+        new CensusEntry("RunRecorder.Candidate.cs", "sprk_processingjob", 1, Disposition.Waived,
+            "spaarke-rules-engine-r1 task 500b: OpenCandidateAsync, the register entry of a docket candidate (job type RulesEvaluation, deterministic id): "
+            + "a row of the application's own store, created before the candidate it is about. It holds ids, codes and states only and names no person. "
+            + "Its shape: RunRowLines.",
+            WaiverKind.Permanent),
+        new CensusEntry("RunRecorder.Deletion.cs", "sprk_processingjob", 1, Disposition.Waived,
+            "spaarke-rules-engine-r1 task 405an (uac-r2 2026-12-26): DeletionMarkRequest, the mark that a person deleted an Action or the Action of a "
+            + "renewal period (job type RulesEvaluation, fixed id), created in the delete's own transaction and so not through RecordCreationService. It "
+            + "holds ids, a period, the key of an outcome and a moment, no name and no business text. Its owner is the Secure Record owner team (SecureTeamRunRow, RunRowLines); "
+            + "without that one team nothing is prepared, so nothing is written or deleted.",
+            WaiverKind.Permanent),
         new CensusEntry("InquiryReplyTodoCreator.cs", "sprk_todo", 1, Disposition.Routed,
             "Ontology task 071 (D-111): the \"Record the outcome of the budget inquiry\" To Do raised when a reply arrives: ForChild "
             + "over the matter it is filed against (secure-if-any); the person it is for is Assigned To (task 152's rule); a "
@@ -260,29 +354,23 @@ public class RecordOwnerAssignmentCensusTests
             + "(D-87). Its owner is ResolveOwnerAsync ForParents over the one core record it is filed against (secure-if-any) and "
             + "applied with RecordOwnerResolution.ApplyTo; an unresolved owner refuses (409) before the PDF is staged (task 092: to "
             + "the Finance file store, no SPE document) or any write."),
-        new CensusEntry("SignalEvaluationService.cs", "sprk_spendsignal", 1, Disposition.Routed,
-            "Spend signals: a deterministic-id PATCH (idempotent upsert) whose field map binds the matter's team, "
-            + "resolved by the caller of UpsertSignalAsync; a refusal skips the evaluation."),
 
         // ── Waived─────────────────────────────────────────────────────────────────────────────────────────────
-        new CensusEntry("MessagingIngestor.cs", "sprk_communication", 1, Disposition.Waived,
-            "An inbound chat message names no parent at create, so it keeps its creator: task 146 escalation E1, ACCEPTED "
-            + "by owner round 10 item 8 (2026-10-03) — unfiled communications (inbound, chat, outbound naming no record) "
-            + "keep their creator as owner; filed ones are routed secure-if-any. The per-user master thread keys on the "
-            + "message's owner and Direct-thread privacy rests on per-participant shares. It is filed only by joining a "
-            + "record thread, which re-derives its owner (ThreadResolver JOIN → ReparentAsync). The registry names this "
-            + "rule UnfiledCommunicationKeepsCreator (the unified service refuses such a create); this file is its only "
-            + "creator on the chat path, pinned by InboundIngestionCreatorsGuardTests (task 034). The Direct owner rule is "
-            + "not this file's: after the join the only owner change is DirectMessageOwnerStep (fm 054 piece 3a), called "
-            + "from here and pinned by the same guard.",
-            WaiverKind.Permanent),
         new CensusEntry("DirectThreadAccessService.cs", "sprk_communicationthread", 1, Disposition.Waived,
             "A Direct (two-party) thread has no regarding record and is private by per-participant shares — per-user by "
             + "design (task 146 constraint 'per-user artifacts'; escalation E2).",
             WaiverKind.Permanent),
-        new CensusEntry("MessagingThreadKeyStrategy.cs", "sprk_communicationchannelref", 1, Disposition.Waived,
-            "The ACS thread-key mapping row: a transport key (ACS thread id → thread), no record content or "
-            + "participants; read only by the BFF app-only.",
+        new CensusEntry("IntakeRequestSubmitService.cs", "sprk_servicerequest", 1, Disposition.Waived,
+            "spaarke-intake-pipeline-r1 task 022 (FR-14): the Console door's request is a ROOT that names no parent record at create (the "
+            + "chat-session upload is the only input; the file is filed on the request afterwards, not the request on a record). Like "
+            + "ExternalIntakeEndpoints (UnscannedWriters: the Front Door's own request, owned by the requester's business unit default "
+            + "team) it is owned by the acting user's default team, resolved by the one owner question BEFORE the create "
+            + "(RecordOwnershipContext WhenUnfiled = ActingUserTeam; OwnerWriteEntry below); a refusal creates nothing (403 / 500). It is "
+            + "never a secure child, so it is not in the Secure Record Owner role set or the creator-person set; the requester is recorded on "
+            + "the run (sprk_initiatedby) and the document (sprk_createdbyperson). OWNER DECISION NEEDED if a Console request may be "
+            + "filed under a secure record later: then it becomes Routed and needs the role-set and creator-person columns. Task 040: the same "
+            + "create serves the email door, where nobody is signed in: the request is owned by the default team of the MAILBOX's business "
+            + "unit (the resolver's own-row question over sprk_communicationaccount), and a refusal creates nothing and retries the job.",
             WaiverKind.Permanent),
         new CensusEntry("DataverseServiceClientImpl.cs", "sprk_processingjob", 1, Disposition.Waived,
             "An Office job-tracking row (status and progress), authorized by its sprk_initiatedby creator lookup and "
@@ -291,6 +379,17 @@ public class RecordOwnerAssignmentCensusTests
         new CensusEntry("InvoiceSubmissionService.cs", "sprk_document", 1, Disposition.Waived,
             "ebilling-r1 task 095 (review K2): ResolveCommunicationFilingAsync's in-memory probe of a document linked only to the "
             + "communication, handed to the filing walk, which reads its columns; it is never written, so there is no row to own.",
+            WaiverKind.Permanent),
+        new CensusEntry("EngineEventCreator.cs", "sprk_event", 1, Disposition.Waived,
+            "spaarke-rules-engine-r1 task 404 (uac-r2 accepted 2026-12-10): probe passed to AssignedToDefaults, never written. DecideAssigneeAsync's in-memory row handed to AssignedToDefaults.ApplyAsync, which only "
+            + "sets sprk_assignedto on it; it is never written, so there is no row to own. The engine row itself is created through "
+            + "RecordCreationService (the ownership resolver over the source Action).",
+            WaiverKind.Permanent),
+        new CensusEntry("OfficeService.cs", "sprk_document", 2, Disposition.Waived,
+            "spaarkeai-word-add-in-r1 task 155b-2: DecideEmailSaveFilingAsync's two in-memory rows, never written — the probe .eml the "
+            + "create helper plans (EmailDocumentFilingMirror.CreateFiling.PlanAsync) and the staged row its Access Permission decision "
+            + "reads (DecideAccessOnlyAsync). The .eml itself is created by OfficeDocumentPersistence (G1/G3/G6 of OfficeDocumentSaveGuardTests), "
+            + "team-owned by the owner question the save asks before any write, so there is no row here to own.",
             WaiverKind.Permanent),
         // ebilling-r1 (waiver agreed with spaarke-ontology-platform-r1 2026-10-20; task 089a narrowed it to Procedure rule sets and made
         // it Permanent, model 5.2): the census keys on (file, table), so the one waiver is two entries with one text: sprk_policy (1
@@ -320,6 +419,22 @@ public class RecordOwnerAssignmentCensusTests
             + "the set with its one core-record lookup and record scope (RecordRuleSet.RequireOneHome), asks the row's own question "
             + "(ForChild: the core record is its one parent; the firm is no ownership parent) with the caller as RequestedBy, refuses before any "
             + "write when no team is resolved, and writes the answer with ApplyTo."),
+        // spaarke-rules-engine-r1 task 210 (FR-13): the rules release import writes the release's Official-scope manifest row.
+        new CensusEntry("ReleaseImporter.cs", "sprk_ruleset", 1, Disposition.Routed,
+            "spaarke-rules-engine-r1 task 210: CreateRowAsync is the one release-row create (POST /api/rules/releases, SystemAdmin). The row is an Official "
+            + "Docketing rule set with no record lookup, so its owner question is the row's own (RuleSetService.ContentOwnerContext: ForRow on the "
+            + "hard-deny sprk_ruleset, the caller's object id as RequestedBy), asked of IRecordOwnershipResolver before any write; a refusal ends the "
+            + "import with the resolver's own code and nothing is written (ReleaseImporterTests.OwnerRefused_NothingWritten). The answer is written with ApplyTo."),
+        // spaarke-rules-engine-r1 task 418: the docketing settings admin service (SystemAdmin + the docketing administrator marker).
+        new CensusEntry("DocketingSettingsService.cs", "sprk_policy", 1, Disposition.Routed,
+            "spaarke-rules-engine-r1 task 418: EnsureSeededAsync is the one DK-SETTINGS sprk_policy create, only when no Docketing-domain DK-SETTINGS "
+            + "policy exists (the seeder's fixed id, so a second policy is never made). The row has no record lookup, so it asks its own question "
+            + "(ForRow on sprk_policy, the caller as RequestedBy) of IRecordOwnershipResolver before any write; a refusal returns 409 "
+            + "owner_unresolved and nothing is written (DocketingSettingsServiceTests). The answer is written with ApplyTo."),
+        new CensusEntry("DocketingSettingsService.cs", "sprk_policyversion", 1, Disposition.Routed,
+            "spaarke-rules-engine-r1 task 418: CreateVersionAsync is the one settings-version create (the seeded v1 and each proposal, not in force "
+            + "until apply). It asks ForRow on sprk_policyversion with its policy (sprk_policy lookup) as the ownership parent and the caller as RequestedBy, refuses before any write (409 owner_unresolved), "
+            + "and writes the answer with ApplyTo."),
         new CensusEntry("ProcedureAssignmentService.cs", "sprk_policy", 1, Disposition.Routed,
             "ebilling-r1 task 089c: RecordRuleCreateAsync is the one record-rule sprk_policy create (a change rule's stage 2, after its set "
             + "exists). It asks the row's own question (ForChild: the record-scoped set is its parent, so the rule follows its record) with the "
@@ -384,6 +499,23 @@ public class RecordOwnerAssignmentCensusTests
             "transaction UpsertRequest of one sprk_invoicecorrection row (Corrected or Confirmed individually) built with a deterministic id",
             "ebilling-r1 task 101 part B1: ResolveOwnerAsync over the row's own question (RecordOwnershipContext.ForChild, the same one the "
             + "secure-child reconciler asks), applied with RecordOwnerResolution.ApplyTo; an unresolved owner refuses before the write, so nothing is created."),
+        // ── spaarke-rules-engine-r1 task 413a-2 (D4): sprk_rulesimulation is a writer-only registry table (CreatedOnlyByItsWriter); not a
+        // child table (uac-r2 review 10.2: no census, lineage or secure-role entry), so it is named here as its typed writer ──────────────
+        new UnscannedWriter("ChangeSetStore.cs",
+            "app-only create of one sprk_rulesimulation row (a recalculation change set) with a deterministic id from the run id",
+            "spaarke-rules-engine-r1 task 413a-2b (D6): ResolveOwnerAsync over RecordOwnershipContext.ForRulesChangeSet(sprk_rulesimulation) "
+            + "(ChangeSetStore.OwnerQuestionOf: no parent, no caller; the customer's restricted-content owner team above the application user's "
+            + "own business unit), asked at write time, applied with RecordOwnerResolution.ApplyTo; a refusal writes nothing. The report is a "
+            + "Stored File created through StoredFileService.CreateRulesChangeSetReportFileAsync, asked the same question for sprk_storedfile "
+            + "(RulesChangeSetOwnerCallerGuardTests)."),
+        // ── spaarke-rules-engine-r1 task 412: sprk_docketreminder is a writer-only registry table, owned like a rules change set. It holds a
+        // lookup to its Task but is deliberately NOT in SecureChildLineage or ChildTables (uac-r2 ruling 2026-12-22): no person holds Read on it,
+        // so nothing needs to follow the Task when it turns Secure or is re-owned. Do not add it there; giving a person Read reopens the ruling ──
+        new UnscannedWriter("ReminderStore.cs",
+            "app-only create of one sprk_docketreminder row per (Task, offset, due date, recipient key), held to one by the table's unique key: the delivery log (task 412) and a person's snooze, suppression or override (#4473)",
+            "spaarke-rules-engine-r1 task 412 (uac-r2 ruling 2026-12-22): ResolveOwnerAsync over RecordOwnershipContext.ForRulesReminder "
+            + "(ReminderStore.OwnerQuestionOf: no parent, no caller; the customer's restricted-content owner team), asked at write time, applied "
+            + "with RecordOwnerResolution.ApplyTo; a refusal writes nothing: the delivery job retries, a person's request is a 503 (RulesChangeSetOwnerCallerGuardTests)."),
         new UnscannedWriter("InvoiceAdjustmentService.cs",
             "transaction CreateRequest of one sprk_billingevent Adjustment line built with a deterministic id",
             "ebilling-r1 task 102: ResolveOwnerAsync ForParents over the invoice's one core record (secure-if-any), applied with "
@@ -392,8 +524,6 @@ public class RecordOwnerAssignmentCensusTests
             "transaction CreateRequest of one sprk_billingevent Fee or Expense line built with a deterministic id (ExtractionProvenance.AddedLineIdFor)",
             "ebilling-r1 task 164: ResolveOwnerAsync over the row's own question (RecordOwnershipContext.ForChild), applied with "
             + "RecordOwnerResolution.ApplyTo; an unresolved owner refuses before the write, so nothing is created."),
-        new UnscannedWriter("SpendSnapshotService.cs", "keyed UpsertRequest (sprk_spendsnapshot)",
-            "Owned by the parent matter/project's team; a refusal skips the snapshot."),
         new UnscannedWriter("ExternalProjectDataEndpoints.cs", "Web API POST to a computed URL (document, event, to-do)",
             "The external routes resolve the root's owner before the create; ExternalDataService refuses an empty team."),
         new UnscannedWriter("ExternalIntakeEndpoints.cs", "Web API POST of a sprk_servicerequest (the Legal Front Door intake)",
@@ -408,8 +538,6 @@ public class RecordOwnerAssignmentCensusTests
             + "task 031). A refusal is a 409 (the fork route was deleted by task 162)."),
         new UnscannedWriter("AnalysisResultPersistence.cs", "seam caller (CreateAnalysisAsync, CreateAnalysisOutputAsync)",
             "Outputs are owned like their analysis; a refusal skips the analysis and its outputs."),
-        new UnscannedWriter("AppOnlyAnalysisService.cs", "seam caller (CreateAnalysisAsync, CreateAnalysisOutputAsync)",
-            "App-only profile analyses owned from the document; a refusal skips (best-effort shape)."),
         new UnscannedWriter("NdaIntakeHarness.cs", "seam caller (CreateAnalysisAsync, CreateAnalysisOutputAsync, CreateDocumentAsync)",
             "spaarke-intake-pipeline-r1 task 015: the NDA review regarding its service request and of the submitted draft, its clause "
             + "table, and the output documents, each owned from ForChild over its own lookups (secure-if-any) before the create; a "
@@ -418,8 +546,15 @@ public class RecordOwnerAssignmentCensusTests
             "ForChild over the mirrored row; a refusal skips the mirror."),
         new UnscannedWriter("UploadFinalizationWorker.cs", "seam caller (CreateDocumentAsync, artifact creates)",
             "Office upload documents and their artifacts carry the resolved / carried team."),
-        new UnscannedWriter("DataverseDocumentsEndpoints.cs", "seam caller (POST) + PUT re-file",
-            "An update that files the document under a record is a reparent."),
+        new UnscannedWriter("DataverseDocumentsEndpoints.cs", "seam caller (POST)",
+            "The created document carries the resolved team; the PUT re-file runs through DocumentRefileCore (task 159)."),
+        new UnscannedWriter("DocumentRefileCore.cs", "document re-file core (ReparentAsync)",
+            "Task 159 (word-add-in-r1): an update that files the document under a record is a reparent, in the one document re-file core."),
+        new UnscannedWriter("IpKeyFieldChange.cs", "run-as-user version-conditional PATCH of an IP right's or family's key fields",
+            "spaarke-ip-module-r1 task 030: the family is a secure root, so a right's family move (sprk_familyid, with its "
+            + "sprk_regardingipfamily stamp) is a re-file: ReparentAsync decides the right's owner over the new family BEFORE the "
+            + "caller's PATCH runs inside it, and refuses without writing. The other key fields (office, filing type, numbers, IP "
+            + "type) are lookups to reference rows and scalars: no ownership parent, so they file nothing."),
         // (RecordMatchEndpoints.cs — the associate-record re-file — left with its routes: task 164, owner round 10 item 1.)
         new UnscannedWriter("DataverseUpdateHandler.cs", "generic update re-file (EntityReference values)",
             "An EntityReference onto a parent of a child table is a reparent."),
@@ -446,12 +581,14 @@ public class RecordOwnerAssignmentCensusTests
         new UnscannedWriter("RecordCreationService.cs", "app-only create-by-upsert of any registered table (task 013, FR-06)",
             "The unified create (Services/RecordCreation): the table is a parameter, so the scanner sees no create site; the "
             + "owner is the resolver's (DecideOwnerAsync) or the secure-create plan's named team, after the as-the-caller checks."),
-        new UnscannedWriter("DataverseUpdateRecordHandler.cs", "run-as-user PATCH of any table (lookups allowed)",
+        new UnscannedWriter("RecordUpdateService.cs", "run-as-user PATCH of any table (lookups allowed)",
             "A lookup change on a CHILD table is a re-file (ReparentAsync: the caller's PATCH, then the owner assigned and "
             + "read back); any other table moved under a SECURE record is refused. Since task 147 r1 through the shared "
             + "OwnedChildWrite.RefileAsync. #1616: a project's BFF-managed (field-secured) pair is written update-only by the "
             + "application after the caller's AppendTo/Write/Append checks, conditioned on the row version (task 195: ProjectMatterFiling.FileAsync); "
-            + "the owner is never written there."),
+            + "the owner is never written there. Task 041 (spaarkeai-mcp-bff-api-r3) moved this write out of "
+            + "DataverseUpdateRecordHandler into RecordUpdateService, shared with the Copilot record tools, whose versioned PATCH "
+            + "refuses every reparentable child, so it never re-files."),
 
         // ── task 147 r1 (owner round 28 item 1): the browser's child writers, through the BFF ─────────────────────────
         new UnscannedWriter("ChildRecordEndpoints.cs", "app-only create (G5) + run-as-user re-file PATCH of a child table",
@@ -477,11 +614,17 @@ public class RecordOwnerAssignmentCensusTests
         // another file (RuleSetService.NewProcedureRuleSet, a two-argument construction) and created through a CreateRequest batch ──
         new UnscannedWriter("ProcedureService.cs",
             "CreateRequest batch of a Procedure and its sprk_ruleset (RuleSetService.NewProcedureRuleSet, caller-chosen id)",
-            "CreateAsync asks IRecordOwnershipResolver two questions before anything is written: the Procedure is the caller's "
-            + "business-unit team's (RuleSetService.CallerOwnerContext) and its rule set is a hard-deny row "
+            "CreateAsync asks IRecordOwnershipResolver two questions before anything is written: the Procedure is the "
+            + "customer's restricted-content owner team's (ProcedureService.OwnerQuestionOf, ISS-080) and its rule set is a hard-deny row "
             + "(RuleSetService.ContentOwnerContext, EB-D-168a: the restricted-content owner team); a refusal of either writes nothing. "
             + "A Procedure rule set names no core record, so it is not a secure child (model 5.2) and falls under the RuleSetService "
             + "waiver's conditions (WaivedRuleFamilyWritersNameNoRecordScope scans this file too)."),
+        // ── ebilling-r1 #4482: sprk_ratecard is registered (its publish stamp), so the typed writer that always created it is named here ──
+        new UnscannedWriter("RateCardImportService.cs",
+            "creates of a Draft sprk_ratecard with its rates (the import), and the copy planned for a Procedure's next version (PlanCopyForwardAsync)",
+            "ImportAsync asks IRecordOwnershipResolver with no parents (CardOwnerContext: a card is reusable, not a core record's child) and "
+            + "refuses before anything is written when no owner resolves; the copy takes the owner its caller resolved the same way. The card "
+            + "names no core record, so it is not a secure child."),
         // ── spaarke-ontology-platform-r1 task 042b (D-169): the gate Decision Record follows its communication's filing ──────
         new UnscannedWriter("GateDecisionRecordSharing.cs", "AssignRequest re-own of a filed communication's gate Decision Record",
             "Called once per communication re-file from SecureChildReconciler.AfterRefileAsync (after UAC's own steps; 042b round 2). "
@@ -491,6 +634,21 @@ public class RecordOwnerAssignmentCensusTests
             + "(ontology D-215): a gate record of an unfiled Direct-team-owned message is assigned to the Direct-message owner team "
             + "(ReownToDirectAsync: at write, on a grant of the message, and on a re-file that unfiles it back to Direct), read back "
             + "before its participants are granted and any other share revoked; filing a Direct record keeps its participants' Read."),
+    };
+
+    /// <summary>
+    /// The typed writers of a writer-only PER-USER registry table, by (file, table): a table <c>RecordTableRule.GenericCreateRefused</c>
+    /// flags (so the service refuses it) whose rows are owned by their one user by design (<c>OwnedChildWrite.PerUserTables</c>), so its
+    /// writer asks no resolver and cannot be an <see cref="UnscannedWriters"/> entry. Task 061 excuses the pair only; each entry must
+    /// also have a <see cref="OwnerWriteKind.PerUser"/> owner-write entry for its file (<see cref="EveryPerUserWriterOnlyCreatorIsConsistent"/>).
+    /// </summary>
+    private sealed record PerUserWriterOnlyCreator(string FileName, string Table, string Reason);
+
+    private static readonly IReadOnlyList<PerUserWriterOnlyCreator> PerUserWriterOnlyCreators = new[]
+    {
+        new PerUserWriterOnlyCreator("OutboxService.cs", "sprk_notificationoutbox",
+            "See #4168: the notification outbox is writer-only (the chat create tool posted forged rows as the caller). OutboxService.WriteAsync "
+            + "creates each row app-only, owned by its recipient user (the PerUser owner write), and is the table's only creator."),
     };
 
     /// <summary>Seams that must refuse an owner-less create, by the method that builds the row.</summary>
@@ -516,6 +674,13 @@ public class RecordOwnerAssignmentCensusTests
         // ISS-005 (#1673 review F1): the invite's contact create binds the customer business unit's default team, or refuses.
         // Slice C2c: that create is the binder's guarded invite create (the invite service calls it).
         new OwnerSeam("ContactIdentityBinder.cs", "CreateInviteContactGuardedAsync", Refusal),
+        // spaarke-data-onboarding-r1 task 014 (invariant registry contract rev. 4.1 §2.8): the onboarding bulk writer builds its
+        // Create target ONLY here. It refuses a row with no team as owner (BulkWriteRow.Owner, the caller's answer; the row is then
+        // rejected onboarding.owner_unbound and never sent) and binds the owner as given. The writer's table is the request's
+        // (computed), so the child census and the task 061 registry scan cannot see this create; this entry and
+        // BulkRecordWriterSendGuardTests (every send only after the registry ran on the chunk) are what pin it.
+        new OwnerSeam("BulkRecordWriter.cs", "BuildCreateTarget", RefusesAndBindsTheOwner),
+        new OwnerSeam("BulkRecordWriter.cs", "RequireOwner", RefusesAnUnboundOwner),
     };
 
     /// <summary>The refusal every seam throws: "... refusing to create ... app-owned ..." (a stray throw elsewhere in
@@ -554,6 +719,10 @@ public class RecordOwnerAssignmentCensusTests
 
         /// <summary>An owner set only on a row filed under NOTHING — asserted: the member checks the filing first.</summary>
         UnfiledOnly,
+
+        /// <summary>An owner on a row that rules judge and that is never sent — asserted: the file is in
+        /// <see cref="JudgedAndNeverSent"/>, so it calls nothing that writes.</summary>
+        JudgedOnly,
 
         /// <summary>
         /// Task 148 r1: puts a row back on the owner it had when the SAME pass began (read by that pass before its own
@@ -604,8 +773,9 @@ public class RecordOwnerAssignmentCensusTests
         RestrictedContentConfiguration,
 
         /// <summary>
-        /// #2429 (H12b field-mapping seed), field-mapping-server-write-path-r1 design §13.3a FR-39: a NEW <c>sprk_fieldmappingprofile</c>
-        /// or <c>sprk_fieldmappingrule</c> row that the provisioning control plane creates on a customer environment is owned by that customer's memberless "Spaarke
+        /// #2429 (H12b field-mapping seed), field-mapping-server-write-path-r1 design §13.3a FR-39, and #3515 (H12b search-index catalog
+        /// seed, owner decision 2026-10-29 (B)): a NEW <c>sprk_fieldmappingprofile</c>, <c>sprk_fieldmappingrule</c> or
+        /// <c>sprk_aisearchindex</c> row that the provisioning control plane creates on a customer environment is owned by that customer's memberless "Spaarke
         /// Customer Configuration Owners" team in its top business unit (customer configuration belongs there, never the root: UAC
         /// round 136). H7c creates and verifies the team and hands its id to H12b through
         /// <c>InterStepState.CustomerConfigurationOwnerTeamId</c>; the seeds never resolve it themselves. Why the resolver does not
@@ -613,9 +783,21 @@ public class RecordOwnerAssignmentCensusTests
         /// else is re-owned to the team (design §13.3a; owner decision 2026-12-01) through an owner-only member, so nothing else of it
         /// is written. The sibling of <see cref="RestrictedContentConfiguration"/>: another team, other tables. Asserted
         /// (<see cref="EveryCustomerConfigurationWriteIsNarrow"/>): the member's owner value is the team id parsed from
-        /// <c>CustomerConfigurationOwnerTeamId</c>, the file creates only rows of those two tables, and a PATCH carries an owner only through an owner-only member.
+        /// <c>CustomerConfigurationOwnerTeamId</c>, the file creates only rows of those three tables, and a PATCH carries an owner only through an owner-only member.
         /// </summary>
         CustomerConfiguration,
+
+        /// <summary>
+        /// spaarke-rules-engine-r1 task 405an (uac-r2 2026-12-26): a <c>sprk_processingjob</c> row of a listed job type, created owned by the Secure
+        /// Record owner team, outside RecordCreationService, by one of two routes (<see cref="RunRowRoute"/>): in the transaction of the change it is
+        /// about, or alone before it, by the one method of a store for all its callers. Required: the row is of the application's own store, and maintenance rule 3
+        /// above holds for it as for every waived row; no other table and no unlisted job type; the team is the answer of
+        /// <c>SecureChildShareSynchronizer.ResolveSecureOwnerTeamAsync</c>, asked in the same method, with no other source; with no team, or several,
+        /// nothing is written; the owner is in the create, the id is fixed, and a row that is found under it is used only when it is intact and of the same
+        /// job type. Each line (<see cref="RunRowLines"/>) names file, method, route, job types, callers and its own reason, and has its own review by
+        /// uac-r2. Asserted (<see cref="EverySecureTeamRunRowKeepsItsShape"/>).
+        /// </summary>
+        SecureTeamRunRow,
 
         /// <summary>
         /// Task 182: a write the contract forbids, listed only until the named ontology task removes it. Used only by
@@ -628,6 +810,9 @@ public class RecordOwnerAssignmentCensusTests
 
     private static readonly IReadOnlyList<OwnerWriteEntry> OwnerWrites = new[]
     {
+        new OwnerWriteEntry("InvariantCheck.cs", "BindOwnerToJudge", 1, OwnerWriteKind.JudgedOnly,
+            "The validation of an onboarding batch gives the row that the record rules judge the owner that the load would give it "
+            + "(data-onboarding task 034 slice 8b). The row is not sent; the load asks for the owner anew."),
         new OwnerWriteEntry("RecordOwnershipResolver.cs", "ApplyTo", 1, OwnerWriteKind.Resolver,
             "Writes the resolved team onto a row about to be created; refuses to apply a refusal."),
         new OwnerWriteEntry("RecordOwnershipResolver.cs", "SettleOwnerAsync", 2, OwnerWriteKind.Resolver,
@@ -668,6 +853,9 @@ public class RecordOwnerAssignmentCensusTests
             + "creates (first sign-in, licensed-user link) are owned by the same team, resolved by the same binder lookup and "
             + "refused the same way when it does not resolve; a binder over ANOTHER environment binds none. The rule is "
             + "plane-independent (the CIAM plane creates nothing today); CreatePayload throws on an empty team on any plane."),
+        new OwnerWriteEntry("BulkRecordWriter.cs", "BuildCreateTarget", 1, OwnerWriteKind.Seam,
+            "spaarke-data-onboarding-r1 task 014: the owner the caller answered for the onboarding row (BulkWriteRow.Owner, a "
+            + "team) — RequireOwner refuses the row (onboarding.owner_unbound) when there is none; the Update target never sets it."),
         new OwnerWriteEntry("ContactIdentityBinder.cs", "CreateInviteContactGuardedAsync", 1, OwnerWriteKind.Seam,
             "ISS-005 (#1673 review F1; slice C2c moved the create into the binder's guarded invite create, which checks for a "
             + "removal immediately before it writes): the invite's new contact is owned by the default team of the customer business unit "
@@ -675,18 +863,35 @@ public class RecordOwnerAssignmentCensusTests
             + "invite is refused (sdap.access.registration_owner_unconfigured) when it does not resolve, and the builder throws on an "
             + "empty team. A contact the invite reuses is never re-owned."),
 
-        new OwnerWriteEntry("IntakeRunStore.cs", "CreateRunAsync", 1, OwnerWriteKind.Routed,
-            "spaarke-intake-pipeline-r1 task 013: an intake run is owned from its service request (ForChild, secure-if-any)."),
+        new OwnerWriteEntry("IntakeRunStore.cs", "TryCreateRunAsync", 1, OwnerWriteKind.Routed,
+            "spaarke-intake-pipeline-r1 task 013: an intake run is owned from its service request (ForChild, secure-if-any). Task 021 "
+            + "review: the create moved from CreateRunAsync (now a wrapper) so it can say whether it created the row; same owner write."),
+        new OwnerWriteEntry("OnboardingStageRunCreator.cs", "CreateRunAsync", 1, OwnerWriteKind.Routed,
+            "spaarke-data-onboarding-r1 task 036b round 2 (uac-r2 2026-12-08): a stage run is owned from its import batch (ForChild over its "
+            + "sprk_importbatch lookup, 036a's approver-team rule); the caller passes no owner and a refusal writes no row."),
+        new OwnerWriteEntry("OnboardingBatchCreateService.cs", "CreateAsync", 1, OwnerWriteKind.Routed,
+            "spaarke-data-onboarding-r1 task 048 (owner D-ON-24): an import batch is owned by the team the resolver's sprk_importbatch table "
+            + "rule returned (the configured approver team, by id only); CreateAsync refuses when the resolution is not owned."),
+        new OwnerWriteEntry("RunRecorder.cs", "StartAsync", 1, OwnerWriteKind.Routed,
+            "spaarke-rules-engine-r1 task 401: a rules run is owned over its source Action (ContentOf sprk_event, asked at write time); a refusal creates nothing."),
+        new OwnerWriteEntry("IpProcessingJobStore.cs", "KeepBeforeChangeAsync", 1, OwnerWriteKind.SecureTeamRunRow,
+            "spaarke-ip-module-r1: the second change request of a parent change, owned by the Secure Record owner team the method asks for; none or several creates nothing."),
+        new OwnerWriteEntry("IpProcessingJobStore.cs", "RowForTransaction", 1, OwnerWriteKind.SecureTeamRunRow,
+            "spaarke-ip-module-r1: the change request of a base-date or key-field change, owned by the Secure Record owner team its caller asked for in the same method."),
+        new OwnerWriteEntry("RunRecorder.Candidate.cs", "OpenCandidateAsync", 1, OwnerWriteKind.SecureTeamRunRow,
+            "spaarke-rules-engine-r1 task 500b: the register entry of a docket candidate; the Secure Record owner team, asked in the method; none or several creates nothing."),
+        new OwnerWriteEntry("RunRecorder.Deletion.cs", "DeletionMarkRequest", 1, OwnerWriteKind.SecureTeamRunRow,
+            "spaarke-rules-engine-r1 task 405an (uac-r2 2026-12-26): the mark \"deleted by a person\", in the delete's own transaction; its caller asks for the "
+            + "Secure Record owner team and prepares nothing without it."),
+        new OwnerWriteEntry("IntakeRequestSubmitService.cs", "CreateRequestAsync", 1, OwnerWriteKind.Routed,
+            "spaarke-intake-pipeline-r1 task 022 (FR-14): the Console door's service request is owned by the team the resolver returned for the "
+            + "acting user (ActingUserTeam; the caller is an internal user with no contact), and the email door's (task 040) by the team it returned for the mailbox's "
+            + "business unit; an email a person accepted (task 041) by the acting user's team, as the Console door's. CreateRequestAsync refuses when "
+            + "the resolution is not owned."),
         new OwnerWriteEntry("DocumentCheckoutService.cs", "CreateFileVersionAsync", 1, OwnerWriteKind.Routed,
             "A file version is content of its document (ContentOf)."),
         new OwnerWriteEntry("TodoGenerationService.cs", "CreateTodoAsync", 1, OwnerWriteKind.Routed,
             "Generated to-dos owned from their source event."),
-        new OwnerWriteEntry("SpendSnapshotService.cs", "GenerateAsync", 1, OwnerWriteKind.Routed,
-            "Matter spend snapshots — owned by the matter's team."),
-        new OwnerWriteEntry("SpendSnapshotService.cs", "GenerateForProjectAsync", 1, OwnerWriteKind.Routed,
-            "Project spend snapshots — owned by the project's team."),
-        new OwnerWriteEntry("SignalEvaluationService.cs", "UpsertSignalAsync", 1, OwnerWriteKind.Routed,
-            "Owned by the matter's team."),
         new OwnerWriteEntry("ExternalTeamShareSynchronizer.cs", "ReownAsync", 1, OwnerWriteKind.Routed,
             "uac-r2 task 191c (design v2 §3.8): a row a user flagged sprk_isexternal = true owns is re-owned to the answer of "
             + "its own I-6 question (ForExistingRowAsync over the row, the flagged owner as the acting user), conditional on the "
@@ -804,6 +1009,9 @@ public class RecordOwnerAssignmentCensusTests
             "appnotification from a playbook — owned by its recipient."),
         new OwnerWriteEntry("DirectThreadAccessService.cs", "FindOrCreateDirectThreadAsync", 1, OwnerWriteKind.PerUser,
             "A Direct (two-party) thread — per-participant by design (E2)."),
+        new OwnerWriteEntry("ThreadResolver.cs", "OwnDirectThreadBy", 1, OwnerWriteKind.PerUser,
+            "messaging-r4 task 022 (owner 2026-12-11, uac-r2 F2): the new Direct thread of an unfiled Message not routed to a pair — "
+            + "owned by its sender so the Direct grant lets them read what they sent (E2); never a record thread (no anchor)."),
         new OwnerWriteEntry("PlaybookService.cs", "BuildCreatePayload", 1, OwnerWriteKind.PerUser,
             "sprk_analysisplaybook — a playbook definition owned by the person who created it, so task 164's OwnerOnly "
             + "(caller systemuserid == _ownerid_value) admits its creator; never a business record's child (dev gate D-G6-2)."),
@@ -828,11 +1036,13 @@ public class RecordOwnerAssignmentCensusTests
             "FR-E7 category routing — a communication FILED under a record is the resolver's (r2): routing applies only to "
             + "a row filed under nothing (IsFiledOrUnreadableAsync first)."),
         new OwnerWriteEntry("DirectMessageOwnerStep.cs", "WriteDirectTeamOwnerAsync", 1, OwnerWriteKind.DirectMessageTeam,
-            "The Direct owner rule's one writer (fm 054 pieces 3a and 3b): a Direct 1:1 message filed under no record, and the content "
+            "The Direct owner rule's one writer over an existing row (fm 054 pieces 3a and 3b): a Direct message filed under no record, and the content "
             + "rows that had its owner, to the resolved Direct message owner team. Reached from the join (GrantAtJoinAsync / "
-            + "OwnDirectAfterContentAsync, MessagingIngestor and CommunicationService) and from an unfile (AfterReparentAsync, behind "
-            + "UnfiledOwnershipFor on the four re-file writers). Owner only, conditional on the row version, evicted and read back; no "
-            + "other member of the server assigns a communication to the Direct team (DirectMessageOwnerStepGuardTests)."),
+            + "OwnDirectAfterContentAsync, from CommunicationService) and from an unfile (AfterReparentAsync, behind "
+            + "UnfiledOwnershipFor on the four re-file writers), and from the share job for a shared Message an application user still "
+            + "owns (MoveSharedMessageAsync). Owner only, conditional on the row version, evicted and read back; no other member of the "
+            + "server assigns an existing communication to the Direct team (DirectMessageOwnerStepGuardTests). A new Message row filed "
+            + "under no record takes that owner in its create, from the record ownership resolver's answer (ApplyTo)."),
 
         // #2300, decision D-197 (policy rows on a customer environment are owned by its Restricted Content Owners team); EB-D-168a (the
         // same team the resolver gives a row with no parent). The control plane cannot reach IRecordOwnershipResolver (no BFF reference).
@@ -843,6 +1053,14 @@ public class RecordOwnerAssignmentCensusTests
         new OwnerWriteEntry("DataverseWebApiPolicySeeder.cs", "VersionCreateBody", 1, OwnerWriteKind.RestrictedContentConfiguration,
             "H12b policies seed (#2300): a NEW sprk_policyversion row of an ontology policy is created owned by the same Restricted Content "
             + "Owners team as its policy (D-197); an existing version is never re-owned."),
+        // spaarke-rules-engine-r1 task 304: the docketing settings policy is a policy row like the ontology ones (D-197, U-06 Q5).
+        new OwnerWriteEntry("DataverseWebApiDocketingSettingsSeeder.cs", "PolicyBody", 1, OwnerWriteKind.RestrictedContentConfiguration,
+            "H12b docketing-settings seed (rules-engine task 304): the NEW DK-SETTINGS sprk_policy row (Docketing domain, no core record) is "
+            + "created owned by the customer's memberless Restricted Content Owners team (InterStepState.RestrictedContentOwnerTeamId, "
+            + "re-checked before any write), as D-197 gives policy rows; an existing row is never re-owned."),
+        new OwnerWriteEntry("DataverseWebApiDocketingSettingsSeeder.cs", "VersionBody", 1, OwnerWriteKind.RestrictedContentConfiguration,
+            "H12b docketing-settings seed (rules-engine task 304): the NEW version 1 of DK-SETTINGS is created owned by the same Restricted "
+            + "Content Owners team as its policy (D-197); later versions belong to the docketing settings service (task 418)."),
 
         // #2429; field-mapping design §13.3a FR-39 (the seeder owns its rows to the Customer Configuration Owners team, on the create).
         // The control plane cannot reach IRecordOwnershipResolver (no BFF reference), and these rows name no core record.
@@ -858,6 +1076,17 @@ public class RecordOwnerAssignmentCensusTests
             + "decision 2026-12-01): an EXISTING profile or rule owned by anyone else (pre-FR-39 rows are root-owned by the control-plane "
             + "identity, which users of the customer's business units cannot read, #2399) is re-owned to the same Customer Configuration "
             + "Owners team by a conditional PATCH (If-Match: *) whose body is this owner bind alone; the owner is read back."),
+        // #3515; owner decision 2026-10-29 (B) (provisioning seeds the sprk_aisearchindex picker rows, owned by the same team, design
+        // §13.3a). The control plane cannot reach IRecordOwnershipResolver (no BFF reference), and these rows name no core record.
+        new OwnerWriteEntry("DataverseWebApiSearchIndexCatalogSeeder.cs", "IndexRowCreateBody", 1, OwnerWriteKind.CustomerConfiguration,
+            "H12b search-index catalog seed (#3515, owner decision 2026-10-29 (B)): a NEW sprk_aisearchindex picker row (files: Document; "
+            + "records: Matter, Project, Invoice) is created owned by the Customer Configuration Owners team (design §13.3a: whatever "
+            + "creates these rows follows FR-39's rules); read back (a mis-owned run's rows are deleted); an existing row is never "
+            + "overwritten; one owned by anyone else is re-owned through ReownBody."),
+        new OwnerWriteEntry("DataverseWebApiSearchIndexCatalogSeeder.cs", "ReownBody", 1, OwnerWriteKind.CustomerConfiguration,
+            "H12b search-index catalog seed re-own (design §13.3a; owner decision 2026-12-01): an EXISTING sprk_aisearchindex row of a "
+            + "seeded key owned by anyone else is re-owned to the Customer Configuration Owners team by a conditional PATCH (If-Match: *) "
+            + "whose body is this owner bind alone, before any create; the owner is read back. Rows of other keys are never touched."),
     };
 
     /// <summary>The gate an <see cref="OwnerWriteKind.UnfiledOnly"/> member must call before its owner write.</summary>
@@ -1097,14 +1326,14 @@ public class RecordOwnerAssignmentCensusTests
 
     // #2429 / FR-39: a CustomerConfiguration owner write has the same narrow shape as a RestrictedContentConfiguration one, with its own
     // team and tables: the owner value is the team id the file parsed from CustomerConfigurationOwnerTeamId (H7c's Customer Configuration
-    // Owners team, handed over in InterStepState), the file's creates are literal POSTs to the field-mapping tables only, and a PATCH
-    // carries an owner only through an OWNER-ONLY member (design §13.3a re-own, owner decision 2026-12-01): its body writes the owner
-    // key and nothing else, so re-owning an existing row never writes another column of it.
+    // Owners team, handed over in InterStepState), the file's creates are literal POSTs to the field-mapping and search-index catalog
+    // tables only, and a PATCH carries an owner only through an OWNER-ONLY member (design §13.3a re-own, owner decision 2026-12-01): its
+    // body writes the owner key and nothing else, so re-owning an existing row never writes another column of it.
     private static readonly Regex CustomerConfigurationTeamParse = new(
         @"\bGuid\.TryParse\s*\(\s*[\w.]*\bCustomerConfigurationOwnerTeamId\s*,\s*out\s+(?:var|Guid)\s+(?<name>\w+)\s*\)", RegexOptions.Compiled);
 
     private static readonly string[] CustomerConfigurationSets =
-        { "\"sprk_fieldmappingprofiles\"", "\"sprk_fieldmappingrules\"" };
+        { "\"sprk_fieldmappingprofiles\"", "\"sprk_fieldmappingrules\"", "\"sprk_aisearchindexes\"" };
 
     /// <summary>One team-owned configuration kind's narrow shape: the kind, the team id it parses, the only tables it creates, and
     /// whether an existing row may be re-owned to the team through an owner-only member.</summary>
@@ -1262,7 +1491,7 @@ public class RecordOwnerAssignmentCensusTests
         var files = ServerFiles();
         var globalKeys = GlobalOwnerKeys(files);
         var entries = OwnerWrites.Where(e => e.Kind == OwnerWriteKind.CustomerConfiguration).ToList();
-        Assert.NotEmpty(entries); // the H12b field-mapping seed is censused
+        Assert.NotEmpty(entries); // the H12b field-mapping and search-index catalog seeds are censused
         var problems = entries
             .SelectMany(e => CodeOf(files, e.FileName) is { } code
                 ? TeamConfigurationProblems(code, e.FileName, e.Member, globalKeys, CustomerConfigurationShape)
@@ -1273,7 +1502,7 @@ public class RecordOwnerAssignmentCensusTests
             "CustomerConfiguration owner writes outside their narrow shape (#2429, FR-39):" + Environment.NewLine +
             string.Join(Environment.NewLine, problems));
 
-        // Must-not-fire controls: the sanctioned shape, for each of the two tables.
+        // Must-not-fire controls: the sanctioned shape, for each of the three tables.
         const string parse = "if (!Guid.TryParse(input.CustomerConfigurationOwnerTeamId, out var teamId)) return; ";
         const string member = "private static Dictionary<string, object?> Body(string n, Guid teamId) => new() { [\"sprk_name\"] = n, [\"ownerid@odata.bind\"] = $\"/teams({teamId:D})\" };";
         static string Sanctioned(string set) =>
@@ -2159,6 +2388,9 @@ public class RecordOwnerAssignmentCensusTests
                 problems.Add($"{entry.FileName}.{entry.Member}: UnfiledOnly, but it does not call {UnfiledGate} before its owner write");
         }
 
+        problems.AddRange(OwnerWrites.Where(e => e.Kind == OwnerWriteKind.JudgedOnly && !JudgedAndNeverSent.ContainsKey(e.FileName))
+            .Select(e => $"{e.FileName}.{e.Member}: JudgedOnly, but the file is not in {nameof(JudgedAndNeverSent)}"));
+
         Assert.True(problems.Count == 0, "Owner writes that no longer keep their kind:\n" + string.Join("\n", problems));
     }
 
@@ -2525,7 +2757,7 @@ public class RecordOwnerAssignmentCensusTests
     /// the member itself always did, so any parameter passed — proven by the verifier with
     /// <c>anchor!.RecordId</c> and <c>ParseKey(keyId)</c> in <c>ThreadResolver.FindOrCreateDefaultThreadAsync</c>.
     /// Calls from OTHER files are not followed: a builder whose owner rests on its parameters must be private to the
-    /// file in practice (the one today: <c>SignalEvaluationService.UpsertSignalAsync</c>; <c>InvoiceReviewService.BuildInvoiceCreateFields</c>
+    /// file in practice (none today: the spend signal writer's <c>UpsertSignalAsync</c> was retired in ebilling-r1 task 197; <c>InvoiceReviewService.BuildInvoiceCreateFields</c>
     /// went with ebilling-r1 050a).
     /// </summary>
     private static IReadOnlySet<string> ParametersFedByResolution(string code, string member)
@@ -2890,8 +3122,91 @@ public class RecordOwnerAssignmentCensusTests
 
     /// <summary>An external payload builder that refuses an empty team (<c>RequireOwner(owningTeamId, …)</c>) AND writes
     /// <c>[OwnerBindKey] = $"/teams({owningTeamId})"</c> — the very team it was handed, onto the payload it returns.</summary>
+    /// <remarks>spaarke-data-onboarding-r1 task 014: or the SDK shape of the same rule, pinned WHOLE (uac-r2 review round 1 item 5;
+    /// it used to check only that the text was present): the method body is exactly the refusal
+    /// <c>if (RequireOwner(row.Owner, out var o) is { } c) { refusal = c; return null; }</c>, then <c>var t = new Entity(…);</c>,
+    /// then straight-line statements (no branch, loop, <c>?</c>, block or preprocessor line; no reassignment or member write of
+    /// <c>o</c>, no reassignment of <c>t</c>), then <c>t[OwnerColumn] = o;</c> — the target's LAST owner assignment — then only
+    /// statements that touch neither <c>t</c>, <c>o</c>, an indexer nor an owner key, then <c>return t;</c>.</remarks>
     private static Regex RefusesAndBindsTheOwner => new(
-        @"(?s)^(?=.*\bRequireOwner\s*\(\s*owningTeamId\b)(?=.*\[\s*OwnerBindKey\s*\]\s*=\s*\$""/teams\(\{owningTeamId\}\)"")");
+        @"(?s)^(?:(?=.*\bRequireOwner\s*\(\s*owningTeamId\b)(?=.*\[\s*OwnerBindKey\s*\]\s*=\s*\$""/teams\(\{owningTeamId\}\)"")"
+        + @"|[^{]*\{\s*"
+        + @"if\s*\(\s*RequireOwner\s*\(\s*row\s*\.\s*Owner\s*,\s*out\s+var\s+(?<owner>\w+)\s*\)\s*is\s*\{\s*\}\s*(?<code>\w+)\s*\)\s*"
+        + @"\{\s*refusal\s*=\s*\k<code>\s*;\s*return\s+null\s*;\s*\}\s*"
+        + @"var\s+(?<target>\w+)\s*=\s*new\s+Entity\s*\([^;{}]*\)\s*;"
+        + @"(?:(?!" + StraightLineBreaker + @"|\b\k<owner>\s*(?:[-+*/%&|^?]?=(?!=)|\+\+|--|\.\s*\w+\s*=(?!=))|\b(?:ref|out)\s+\k<owner>\b"
+        + @"|\b\k<target>\s*=(?!=))[^{}#])*?"
+        + @"\b\k<target>\s*\[\s*OwnerColumn\s*\]\s*=\s*\k<owner>\s*;"
+        + @"(?:(?!" + StraightLineBreaker + @"|\b\k<target>\b|\b\k<owner>\b|\[|OwnerColumn|ownerid|Attributes)[^{}#])*?"
+        + @"\breturn\s+\k<target>\s*;\s*\}\s*$)");
+
+    /// <summary>A token that ends straight-line code: a branch, a loop, a jump, a handler, or a conditional operator.</summary>
+    private const string StraightLineBreaker =
+        @"\b(?:if|else|switch|case|when|while|for|foreach|do|goto|return|yield|throw|try|catch|finally|lock|using)\b|\?";
+
+    /// <summary>spaarke-data-onboarding-r1 task 014: the bulk writer's owner check, pinned WHOLE (uac-r2 review round 1 item 5):
+    /// it reads the owner captured at classification (a <c>CapturedOwner?</c> value), accepts only a team AND a
+    /// non-empty id, answers a NEW <c>EntityReference</c> built from that value, and otherwise answers the stable refusal code.</summary>
+    private static Regex RefusesAnUnboundOwner => new(
+        @"(?s)^[^{(]*\(\s*CapturedOwner\s*\?\s*(?<in>\w+)\s*,\s*out\s+EntityReference\s+owner\s*\)\s*\{\s*"
+        + @"if\s*\(\s*\k<in>\s+is\s*\{\s*Table\s*:\s*""team""\s*\}\s*(?<b>\w+)\s*&&\s*\k<b>\s*\.\s*Id\s*!=\s*Guid\s*\.\s*Empty\s*\)\s*"
+        + @"\{\s*owner\s*=\s*new\s+EntityReference\s*\(\s*\k<b>\s*\.\s*Table\s*,\s*\k<b>\s*\.\s*Id\s*\)\s*;\s*return\s+null\s*;\s*\}\s*"
+        + @"owner\s*=\s*null!\s*;\s*return\s+BulkWriteCodes\s*\.\s*OwnerUnbound\s*;\s*\}\s*$");
+
+    [Fact(DisplayName = "Task 014: the owner-seam guards fire on the bulk writer's SDK shape and on nothing weaker")]
+    public void OwnerSeamGuards_MatchTheSdkShapeOnly()
+    {
+        const string seam = "private static Entity? BuildCreateTarget(RunContext run, PreparedRow row, out string? refusal)\n    {\n"
+            + "        if (RequireOwner(row.Owner, out var owner) is { } code)\n        {\n            refusal = code;\n            return null;\n        }\n\n"
+            + "        var target = new Entity(run.Request.Table);\n        CopyPayload(run, row, target);\n        target[OwnerColumn] = owner;\n"
+            + "        refusal = null;\n        return target;\n    }";
+        const string bind = "        target[OwnerColumn] = owner;\n";
+        Assert.Matches(RefusesAndBindsTheOwner, seam);                                                       // must not fire
+        Assert.Matches(RefusesAndBindsTheOwner, seam.Replace("\n", " "));                                     // must not fire: one line
+
+        // Must fire: the bind dropped, another value bound, the refusal ignored, or no check at all.
+        Assert.DoesNotMatch(RefusesAndBindsTheOwner, seam.Replace(bind, ""));
+        Assert.DoesNotMatch(RefusesAndBindsTheOwner, seam.Replace("target[OwnerColumn] = owner;", "target[OwnerColumn] = fallback;"));
+        Assert.DoesNotMatch(RefusesAndBindsTheOwner, seam.Replace("refusal = code;\n            return null;", "refusal = code;"));
+        Assert.DoesNotMatch(RefusesAndBindsTheOwner, seam.Replace("if (RequireOwner(row.Owner, out var owner) is { } code)\n        {\n            refusal = code;\n            return null;\n        }",
+            "var owner = row.Attributes[OwnerColumn];"));
+
+        // uac-r2 review round 1 item 5. Must fire: the owner replaced between the check and the bind; the bind on another
+        // entity; the bind in a dead branch (braced, unbraced, preprocessor); the bind not the target's last owner assignment;
+        // the owner mutated after the bind; the check reading the caller's attributes instead of the captured owner.
+        Assert.DoesNotMatch(RefusesAndBindsTheOwner, seam.Replace(bind, "        owner = run.FallbackOwner;\n" + bind));
+        Assert.DoesNotMatch(RefusesAndBindsTheOwner, seam.Replace(bind, "        owner.Id = run.FallbackOwnerId;\n" + bind));
+        Assert.DoesNotMatch(RefusesAndBindsTheOwner, seam.Replace(bind, "        var scratch = new Entity(run.Request.Table);\n        scratch[OwnerColumn] = owner;\n"));
+        Assert.DoesNotMatch(RefusesAndBindsTheOwner, seam.Replace(bind, bind + "        scratch[OwnerColumn] = owner;\n"));
+        Assert.DoesNotMatch(RefusesAndBindsTheOwner, seam.Replace(bind, "        if (false)\n        {\n    " + bind + "        }\n"));
+        Assert.DoesNotMatch(RefusesAndBindsTheOwner, seam.Replace(bind, "        if (run.Never) target[OwnerColumn] = owner;\n"));
+        Assert.DoesNotMatch(RefusesAndBindsTheOwner, seam.Replace(bind, "#if NEVER\n" + bind + "#endif\n"));
+        Assert.DoesNotMatch(RefusesAndBindsTheOwner, seam.Replace(bind, "        target[OwnerColumn] = run.Never ? owner : fallback;\n"));
+        Assert.DoesNotMatch(RefusesAndBindsTheOwner, seam.Replace(bind, bind + "        target[OwnerColumn] = fallback;\n"));
+        Assert.DoesNotMatch(RefusesAndBindsTheOwner, seam.Replace(bind, bind + "        target.Attributes[\"ownerid\"] = fallback;\n"));
+        Assert.DoesNotMatch(RefusesAndBindsTheOwner, seam.Replace(bind, bind + "        Rebind(target);\n"));
+        Assert.DoesNotMatch(RefusesAndBindsTheOwner, seam.Replace(bind, bind + "        target = other;\n"));
+        Assert.DoesNotMatch(RefusesAndBindsTheOwner, seam.Replace("return target;", "return other;"));
+        Assert.DoesNotMatch(RefusesAndBindsTheOwner, seam.Replace("RequireOwner(row.Owner,", "RequireOwner(row.Attributes,"));
+
+        const string check = "private static string? RequireOwner(CapturedOwner? captured, out EntityReference owner)\n    {\n"
+            + "        if (captured is { Table: \"team\" } bound && bound.Id != Guid.Empty)\n        {\n"
+            + "            owner = new EntityReference(bound.Table, bound.Id);\n            return null;\n        }\n\n"
+            + "        owner = null!;\n        return BulkWriteCodes.OwnerUnbound;\n    }";
+        Assert.Matches(RefusesAnUnboundOwner, check);                                                         // must not fire
+        Assert.DoesNotMatch(RefusesAnUnboundOwner, check.Replace(" && bound.Id != Guid.Empty", ""));            // must fire
+        Assert.DoesNotMatch(RefusesAnUnboundOwner, check.Replace("{ Table: \"team\" } ", "{ } "));
+        Assert.DoesNotMatch(RefusesAnUnboundOwner, check.Replace("return BulkWriteCodes.OwnerUnbound;", "return null;"));
+
+        // uac-r2 review round 1 item 5. Must fire: `||` for `&&`; another principal beside the team, a system user included, or in its place; the shared object handed
+        // back instead of a new reference; a second exit; the check reading something other than the captured value.
+        Assert.DoesNotMatch(RefusesAnUnboundOwner, check.Replace("&& bound.Id", "|| bound.Id"));
+        Assert.DoesNotMatch(RefusesAnUnboundOwner, check.Replace("\"team\"", "\"team\" or \"systemuser\""));
+        Assert.DoesNotMatch(RefusesAnUnboundOwner, check.Replace("\"team\"", "\"systemuser\""));
+        Assert.DoesNotMatch(RefusesAnUnboundOwner, check.Replace("new EntityReference(bound.Table, bound.Id)", "fallback"));
+        Assert.DoesNotMatch(RefusesAnUnboundOwner, check.Replace("        owner = null!;", "        if (lenient) { owner = fallback; return null; }\n        owner = null!;"));
+        Assert.DoesNotMatch(RefusesAnUnboundOwner, check.Replace("if (captured is", "if (other is"));
+    }
 
 
     /// <summary>A resolver call — the ONE owner (task 146 constraint: no writer computes a team itself). Field-mapping task
@@ -3092,7 +3407,14 @@ public class RecordOwnerAssignmentCensusTests
                                           + "application writes after the caller's Write/Append/AppendTo checks; the owner is never written. "
                                           + "It only splits the body its caller built: a re-file's is OwnedChildWrite.RefileAsync's (an "
                                           + "UnscannedWriter, ReparentAsync re-derives the owner after it), and the ordinary updates of "
-                                          + "ChildRecordEndpoints and DataverseUpdateRecordHandler are PATCHes that file nothing.",
+                                          + "ChildRecordEndpoints and RecordUpdateService (task 041) are PATCHes that file nothing.",
+        ["IpAdminService.cs"] = "spaarke-ip-module-r1 task 027: the caller's own version-conditional PATCH of a family's or right's reference number, key copy and "
+                                + "alias (text), and the application's version-conditional update of a filing type's three firm columns (a name, a flag, a suffix). No lookup is "
+                                + "written, so neither files the row under anything or decides an owner.",
+        ["IpPartyChange.cs"] = "spaarke-ip-module-r1 task 035 (DEF-6): the caller's own version-conditional PATCH of an inventor link's or ownership "
+                               + "row's order, share, period and owner (an organisation or a contact, a party, not an ownership parent) and its "
+                               + "inherited flag. The row's right and family are fixed (ParseChange refuses both; FixedAfterCreateColumns), "
+                               + "so the PATCH files the row under nothing and decides no owner; the owner lookups name who holds the right.",
         ["DataverseSearchDataHandler.cs"] = "POSTs to the Dataverse search action (searchquery) — a READ; writes no row.",
         ["InquiryDispositionService.cs"] = "Ontology task 071 (D-111): the caller's own PATCHes of scalar columns only (the inquiry's "
                                            + "disposition and state, the reply's association status, the outcome To Do's state): no lookup "
@@ -3251,6 +3573,442 @@ public class RecordOwnerAssignmentCensusTests
             problems.Count == 0,
             "Every entry needs a substantive reason, a known child table, and — exactly when waived — a Pending or "
             + "Permanent kind: " + string.Join(", ", problems));
+    }
+
+    // =============================================================================================
+    // field-mapping-server-write-path-r1 task 061 (spec FR-27): every server create of a registry table goes through
+    // RecordCreationService, or is a named exception.
+    // ---------------------------------------------------------------------------------------------
+    // The table list is the registry's own (RecordTableRules.All), never a second list. The scan is the census scanner
+    // (ScanSites) run over those tables instead of ChildTables, so it also sees the roots and platform tables the child
+    // census does not name (sprk_matter, sprk_project, task, contact, account, sprk_procedureversion).
+    // A create of a registry table outside the service's own files is accepted only when it is a NAMED exception:
+    //   (a) a Census entry for (file, table): a Seam, Routed or Waived writer with its reason (EveryEntryIsExplained holds the
+    //       reason to 60 characters), or
+    //   (b) the table is writer-only in the registry (RecordTableRule.GenericCreateRefused: the service refuses it, so its typed
+    //       writer is the only creator) and the file is an UnscannedWriters entry, which carries a reason and must call the resolver.
+    // The registry has no per-creator exception surface (its NamedRule exceptions are ownership and mapping rules), and adding
+    // one is production surface this test-only task does not add; the census is the one list of creators outside the service.
+    // ROOT AND PLATFORM TABLES (sprk_matter, sprk_project, task, contact, account) CANNOT BE CENSUS-EXCUSED. The census lists
+    // child tables only (ChildTables; EveryEntryIsExplained refuses an entry for any other table), and exception (a) applies to
+    // a child table only, so a create of one of them outside the service fails here. They must go through RecordCreationService,
+    // or, if the registry makes them writer-only (GenericCreateRefused), through a typed writer named in UnscannedWriters.
+    // Known limit of (b): UnscannedWriters names a file, not tables, so it excuses any writer-only table that file creates.
+    // The service's own files are the exact RecordCreationServiceFileNames, kept equal to the folder's partial declarations.
+    // Anything else is a create the service does not own: route it through RecordCreationService, or name it in the census.
+    // Enforced by: the tests below (the `Task 061` group), run by `dotnet test tests/Spaarke.ArchTests`.
+    // =============================================================================================
+
+    /// <summary>A registry entry in <c>RecordTableRules.cs</c>: <c>Table = "name"</c>. The client guard
+    /// (<c>noClientRegistryCreate.test.ts</c>) reads the table list with the same pattern; <see cref="RegistryTableListParsedFromSource_MatchesTheRegistry"/> pins it.</summary>
+    private static readonly Regex RegistryTableEntry = new(
+        @"\bTable\s*=\s*""(?<t>[A-Za-z_][A-Za-z0-9_]*)""", RegexOptions.Compiled);
+
+    /// <summary>The tables a registry source declares, lower-case, in order, without repeats.</summary>
+    private static List<string> RegistryTablesParsedFrom(string registrySource)
+        => RegistryTableEntry.Matches(SourceScan.CodeText(registrySource.Split('\n')))
+            .Select(m => m.Groups["t"].Value.ToLowerInvariant())
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+
+    /// <summary>The service's own files, by exact name: the class and its partials in <c>Services/RecordCreation</c>. Creating is its job,
+    /// so they are not scanned. <see cref="RecordCreationServiceFiles_AreExactlyThePartialDeclarations"/> keeps the list equal to the
+    /// folder's partial declarations, so a new partial is a decision here, never a silent exemption.</summary>
+    private static readonly string[] RecordCreationServiceFileNames =
+    {
+        "RecordCreationService.cs", "RecordCreationService.Mapping.cs", "RecordCreationService.Repair.cs",
+        "RecordCreationService.RouteAuthorized.cs", "RecordCreationService.SecureFromCreation.cs",
+        // spaarke-rules-engine-r1 task 402: the engine route (uac-r2 C2/C3) and the origin refusal (Q-305-1); it creates nothing itself.
+        "RecordCreationService.EngineRoute.cs",
+        // spaarke-ip-module-r1 task 037b (uac-r2 b2b pass 1, F4 (b)): the wizard member's run-key channel (an argument rule and a column filter); it creates nothing itself.
+        "RecordCreationService.IpWizardRunKey.cs",
+    };
+
+    private static bool IsRecordCreationServiceFile(string path)
+    {
+        var normalized = path.Replace('\\', '/');
+        return RecordCreationServiceFileNames.Any(name =>
+            normalized.EndsWith("/Services/RecordCreation/" + name, StringComparison.Ordinal));
+    }
+
+    /// <summary>File name → comment-stripped code for every server source file except the service's own (same keying as <see cref="ServerFiles"/>).</summary>
+    private static Dictionary<string, string> ServerFilesOutsideTheService()
+    {
+        var files = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var path in SourceScan.ServerSourceFiles().Where(p => !IsRecordCreationServiceFile(p)))
+        {
+            var name = Path.GetFileName(path);
+            var code = SourceScan.CodeText(SourceScan.ReadLines(path));
+            files[name] = files.TryGetValue(name, out var existing) ? existing + "\n" + code : code;
+        }
+
+        return files;
+    }
+
+    /// <summary>
+    /// The problems of one scan: every create of a registry table in <paramref name="files"/> that is neither a Census exception
+    /// <paramref name="censusExceptions"/> nor (for a table in <paramref name="writerOnlyTables"/>) in a file of
+    /// <paramref name="unscannedWriterFiles"/>. The caller leaves the service's own files out of <paramref name="files"/>.
+    /// </summary>
+    private static List<string> RegistryCreateProblems(
+        IReadOnlyDictionary<string, string> files,
+        IReadOnlyCollection<string> registryTables,
+        IReadOnlySet<string> writerOnlyTables,
+        IReadOnlySet<(string File, string Table)> censusExceptions,
+        IReadOnlySet<string> unscannedWriterFiles,
+        IReadOnlySet<(string File, string Table)>? perUserWriters = null,
+        IReadOnlySet<string>? perUserTables = null)
+    {
+        var problems = new List<string>();
+        foreach (var ((fileName, table), lines) in ScanSites(files, registryTables)
+                     .OrderBy(kv => kv.Key.Table, StringComparer.Ordinal).ThenBy(kv => kv.Key.File, StringComparer.Ordinal))
+        {
+            // A census entry excuses a CHILD table only (the census is the child-record census: EveryEntryIsExplained refuses an entry for
+            // any other table). A root or platform table has no census exception, whatever a caller passes in.
+            var namedByCensus = ChildTables.Contains(table) && censusExceptions.Contains((fileName, table));
+            // Known limit: an UnscannedWriters entry names a FILE (Shape and Reason are prose, with no table list), so it excuses any
+            // writer-only table the scanner sees that file create, not one named table. The scanner only reports tables the file
+            // actually creates, and a writer-only table has no other legitimate creator, so the gap is a second writer-only table
+            // created in a file that is already a named typed writer. A per-table list would be a second list; not added.
+            var namedAsItsWriter = writerOnlyTables.Contains(table) && unscannedWriterFiles.Contains(fileName);
+            // See #4168: a writer-only PER-USER table's typed writer, by (file, table) — never a file-wide pass, never a team-owned table.
+            var namedAsItsPerUserWriter = writerOnlyTables.Contains(table)
+                && perUserTables is not null && perUserTables.Contains(table)
+                && perUserWriters is not null && perUserWriters.Contains((fileName, table));
+            if (!namedByCensus && !namedAsItsWriter && !namedAsItsPerUserWriter)
+                problems.Add($"{fileName} creates {table} (line{(lines.Count > 1 ? "s" : string.Empty)} {string.Join(", ", lines)})");
+        }
+
+        return problems;
+    }
+
+    private static IReadOnlyList<Sprk.Bff.Api.Services.RecordCreation.RecordTableRule> RegistryRules()
+        => Sprk.Bff.Api.Services.RecordCreation.RecordTableRules.All;
+
+    /// <summary>The real exception sets, read from the registry, the census and the unscanned-writer list.</summary>
+    private static List<string> RealRegistryCreateProblems(IReadOnlyDictionary<string, string> files)
+    {
+        var rules = RegistryRules();
+        return RegistryCreateProblems(
+            files,
+            rules.Select(r => r.Table).ToList(),
+            rules.Where(r => r.GenericCreateRefused).Select(r => r.Table).ToHashSet(StringComparer.Ordinal),
+            Census.Where(e => !string.IsNullOrWhiteSpace(e.Reason)).Select(e => (e.FileName, e.Table)).ToHashSet(),
+            UnscannedWriters.Where(w => !string.IsNullOrWhiteSpace(w.Reason)).Select(w => w.FileName).ToHashSet(StringComparer.Ordinal),
+            PerUserWriterOnlyCreators.Where(w => !string.IsNullOrWhiteSpace(w.Reason)).Select(w => (w.FileName, w.Table)).ToHashSet(),
+            Sprk.Bff.Api.Services.Dataverse.OwnedChildWrite.PerUserTables.ToHashSet(StringComparer.Ordinal));
+    }
+
+    [Fact(DisplayName = "#4168: every per-user writer-only creator names a writer-only per-user table and a PerUser owner write in its file")]
+    public void EveryPerUserWriterOnlyCreatorIsConsistent()
+    {
+        Assert.NotEmpty(PerUserWriterOnlyCreators);
+        var problems = new List<string>();
+        foreach (var w in PerUserWriterOnlyCreators)
+        {
+            if (string.IsNullOrWhiteSpace(w.Reason) || w.Reason.Trim().Length < 60)
+                problems.Add($"{w.FileName}/{w.Table}: no substantive reason");
+            if (Sprk.Bff.Api.Services.RecordCreation.RecordTableRules.Find(w.Table) is not { GenericCreateRefused: true })
+                problems.Add($"{w.FileName}/{w.Table}: the table is not writer-only in the registry (RecordTableRule.GenericCreateRefused)");
+            if (!Sprk.Bff.Api.Services.Dataverse.OwnedChildWrite.PerUserTables.Contains(w.Table))
+                problems.Add($"{w.FileName}/{w.Table}: the table is not per-user (OwnedChildWrite.PerUserTables)");
+            if (!OwnerWrites.Any(o => o.FileName == w.FileName && o.Kind == OwnerWriteKind.PerUser))
+                problems.Add($"{w.FileName}/{w.Table}: no PerUser owner-write entry for the file");
+        }
+
+        Assert.True(problems.Count == 0, "A per-user writer-only creator is not what it claims:\n  " + string.Join("\n  ", problems));
+    }
+
+    [Fact(DisplayName = "#4168: control — a per-user writer-only creator excuses its own (file, table) only, and only for a writer-only per-user table")]
+    public void RegistryCreateGuard_PerUserWriterExcusesItsOwnPairOnly()
+    {
+        var registry = new[] { "sprk_notificationoutbox", "sprk_signal", "sprk_workspacelayout" };
+        var files = new Dictionary<string, string>
+        {
+            // must not fire: the listed pair.
+            ["OutboxService.cs"] = SourceScan.CodeText(new[]
+            {
+                "internal sealed class OutboxService",
+                "{",
+                "    void A() { var o = new Entity(\"sprk_notificationoutbox\"); }",
+                // must fire: the same file creating another writer-only table (not per-user).
+                "    void B() { var s = new Entity(\"sprk_signal\"); }",
+                "}",
+            }),
+            // must fire: the per-user writer-only table created by a file that is not its listed writer.
+            ["Forger.cs"] = SourceScan.CodeText(new[] { "internal sealed class Forger", "{", "    void A() { var o = new Entity(\"sprk_notificationoutbox\"); }", "}" }),
+            // must fire: a listed pair whose table is per-user but NOT writer-only.
+            ["LayoutWriter.cs"] = SourceScan.CodeText(new[] { "internal sealed class LayoutWriter", "{", "    void A() { var l = new Entity(\"sprk_workspacelayout\"); }", "}" }),
+        };
+
+        var problems = RegistryCreateProblems(
+            files, registry,
+            writerOnlyTables: new HashSet<string> { "sprk_notificationoutbox", "sprk_signal" },
+            censusExceptions: new HashSet<(string, string)>(),
+            unscannedWriterFiles: new HashSet<string>(),
+            perUserWriters: new HashSet<(string, string)> { ("OutboxService.cs", "sprk_notificationoutbox"), ("LayoutWriter.cs", "sprk_workspacelayout") },
+            perUserTables: new HashSet<string> { "sprk_notificationoutbox", "sprk_workspacelayout" });
+
+        Assert.Equal(3, problems.Count);
+        Assert.Contains(problems, p => p.StartsWith("OutboxService.cs creates sprk_signal", StringComparison.Ordinal));
+        Assert.Contains(problems, p => p.StartsWith("Forger.cs creates sprk_notificationoutbox", StringComparison.Ordinal));
+        Assert.Contains(problems, p => p.StartsWith("LayoutWriter.cs creates sprk_workspacelayout", StringComparison.Ordinal));
+        Assert.DoesNotContain(problems, p => p.StartsWith("OutboxService.cs creates sprk_notificationoutbox", StringComparison.Ordinal));
+
+        // must fire: the listed pair is not excused when the table is not per-user.
+        Assert.Contains(
+            RegistryCreateProblems(files, registry, new HashSet<string> { "sprk_notificationoutbox", "sprk_signal" }, new HashSet<(string, string)>(),
+                new HashSet<string>(), new HashSet<(string, string)> { ("OutboxService.cs", "sprk_notificationoutbox") }, new HashSet<string>()),
+            p => p.StartsWith("OutboxService.cs creates sprk_notificationoutbox", StringComparison.Ordinal));
+    }
+
+    [Fact(DisplayName = "Task 061 (FR-27): every server create of a registry table goes through RecordCreationService or is a named exception")]
+    public void EveryRegistryTableCreateIsTheServiceOrANamedException()
+    {
+        var problems = RealRegistryCreateProblems(ServerFilesOutsideTheService());
+
+        Assert.True(
+            problems.Count == 0,
+            "A server create of a table in the record-table registry (RecordTableRules) that neither goes through "
+            + "RecordCreationService nor is a named exception (field-mapping-server-write-path-r1 task 061, FR-27). The service "
+            + "decides the owner, applies field mapping and stamps the filing; a create beside it skips all three. Route the create "
+            + "through RecordCreationService.CreateAsync. A creator that must stay outside it (a typed writer, an ingestor) is named: "
+            + "list it in the census above (Seam / Routed / Waived, with its reason) and pin the owner classes it calls, or, for a "
+            + "writer-only registry table, in UnscannedWriters:\n  " + string.Join("\n  ", problems));
+    }
+
+    [Fact(DisplayName = "Task 061 (FR-27): the scan is not vacuous — it sees registry creates outside the service and callers of the service")]
+    public void RegistryCreateScanIsNotVacuous()
+    {
+        var rules = RegistryRules();
+        var files = ServerFilesOutsideTheService();
+        var sites = ScanSites(files, rules.Select(r => r.Table).ToList());
+
+        // The scan reads the roots and platform tables the child census never named, and the census's own tables.
+        Assert.True(rules.Count >= 20, $"the registry holds {rules.Count} tables; a registry read that finds fewer than 20 read the wrong thing");
+        Assert.True(sites.Select(kv => kv.Key.Table).Distinct().Count() >= 8,
+            "the scan saw creates of fewer than 8 registry tables outside the service: it is not reading the server sources");
+
+        // Positive evidence of "goes through the service": files that depend on it, outside its own files.
+        var callers = files.Where(f => Regex.IsMatch(f.Value, @"\bRecordCreationService\b")).Select(f => f.Key).OrderBy(n => n, StringComparer.Ordinal).ToList();
+        Assert.True(callers.Count >= 8,
+            "fewer than 8 server files outside the service depend on RecordCreationService (found: " + string.Join(", ", callers) + ")");
+        Assert.Contains("ChildRecordEndpoints.cs", callers);
+        Assert.Contains("DataverseCreateRecordHandler.cs", callers);
+    }
+
+    [Fact(DisplayName = "Task 061 (FR-27): the table list the client guard parses from RecordTableRules.cs equals the registry")]
+    public void RegistryTableListParsedFromSource_MatchesTheRegistry()
+    {
+        // The registry and its partial declarations beside it (RecordTableRules.{Area}.cs: the IP tables live in
+        // RecordTableRules.Ip.cs, spaarke-ip-module-r1 task 021), read as the client guard reads them (REGISTRY_PARTIAL_PATTERN).
+        var folder = Path.Combine(SourceScan.RepoRoot, "src", "server", "api", "Sprk.Bff.Api", "Services", "RecordCreation");
+        var partials = Directory.EnumerateFiles(folder, "RecordTableRules.*.cs")
+            .Where(p => Regex.IsMatch(Path.GetFileName(p), @"^RecordTableRules\.[A-Za-z0-9]+\.cs$"))
+            .OrderBy(p => p, StringComparer.Ordinal);
+        var source = string.Join("\n", new[] { Path.Combine(folder, "RecordTableRules.cs") }.Concat(partials).Select(SourceScan.ReadText));
+
+        var parsed = RegistryTablesParsedFrom(source);
+        var registry = RegistryRules().Select(r => r.Table.ToLowerInvariant()).Distinct(StringComparer.Ordinal).ToList();
+        Assert.Contains("sprk_ipright", parsed); // declared only in RecordTableRules.Ip.cs: the partials are read
+
+        // Set equality: the client reads a set of tables, so the declaration order of RecordTableRules.All does not matter.
+        Assert.True(
+            parsed.ToHashSet(StringComparer.Ordinal).SetEquals(registry),
+            "The client guard (src/client/shared/Spaarke.UI.Components/src/__tests__/architecture/noClientRegistryCreate.test.ts) "
+            + "reads the registry's tables from RecordTableRules.cs with the pattern Table = \"name\". That text no longer yields the live "
+            + "registry's tables, so the client guard would scan the wrong list. Keep every registry entry in the form "
+            + "`Table = \"name\"` (in RecordTableRules.cs or a RecordTableRules.{Area}.cs partial beside it), or fix both parsers.\n  parsed:   " + string.Join(", ", parsed) + "\n  registry: " + string.Join(", ", registry));
+    }
+
+    [Fact(DisplayName = "Task 061 (FR-27): the service's file list is exactly the folder's partial declarations of RecordCreationService")]
+    public void RecordCreationServiceFiles_AreExactlyThePartialDeclarations()
+    {
+        var folder = Path.Combine(
+            SourceScan.RepoRoot, "src", "server", "api", "Sprk.Bff.Api", "Services", "RecordCreation");
+        var declaring = Directory.EnumerateFiles(folder, "*.cs")
+            .Where(f => Regex.IsMatch(SourceScan.CodeText(SourceScan.ReadLines(f)), @"\bpartial\s+class\s+RecordCreationService\b"))
+            .Select(f => Path.GetFileName(f))
+            .OrderBy(n => n, StringComparer.Ordinal)
+            .ToList();
+
+        Assert.Equal(RecordCreationServiceFileNames.OrderBy(n => n, StringComparer.Ordinal).ToList(), declaring);
+    }
+
+    [Fact(DisplayName = "Task 061 (FR-27): control — a census exception never excuses a root or platform table; the service's list rejects lookalikes (must fire)")]
+    public void RegistryCreateGuard_RootTablesAreNotCensusExcused()
+    {
+        var registry = new[] { "sprk_matter", "task", "sprk_event" };
+        var files = new Dictionary<string, string>
+        {
+            ["ListedWriter.cs"] = SourceScan.CodeText(new[]
+            {
+                "internal sealed class ListedWriter",
+                "{",
+                "    void A() { var m = new Entity(\"sprk_matter\"); }",
+                "    void B() { var t = new Entity(\"task\"); }",
+                "    void C() { var e = new Entity(\"sprk_event\"); }",
+                "}",
+            }),
+        };
+
+        // Even with (file, table) pairs passed as census exceptions, only the child table (sprk_event) is excused.
+        var problems = RegistryCreateProblems(
+            files, registry,
+            writerOnlyTables: new HashSet<string>(),
+            censusExceptions: new HashSet<(string, string)> { ("ListedWriter.cs", "sprk_matter"), ("ListedWriter.cs", "task"), ("ListedWriter.cs", "sprk_event") },
+            unscannedWriterFiles: new HashSet<string>());
+
+        Assert.Equal(2, problems.Count);
+        Assert.Contains(problems, p => p.StartsWith("ListedWriter.cs creates sprk_matter", StringComparison.Ordinal));
+        Assert.Contains(problems, p => p.StartsWith("ListedWriter.cs creates task", StringComparison.Ordinal));
+
+        // The real census holds no entry for a table outside ChildTables, so none can be passed in for real.
+        Assert.DoesNotContain(Census, e => !ChildTables.Contains(e.Table));
+    }
+
+    [Fact(DisplayName = "Task 061 (FR-27): the client guard exists and reads the registry from its source")]
+    public void ClientRegistryCreateGuardExists()
+    {
+        var guard = Path.Combine(
+            SourceScan.RepoRoot, "src", "client", "shared", "Spaarke.UI.Components", "src", "__tests__", "architecture", "noClientRegistryCreate.test.ts");
+
+        Assert.True(File.Exists(guard), "the FR-27 client guard is missing: " + guard);
+        var text = SourceScan.ReadText(guard);
+        Assert.Contains("RecordCreation/RecordTableRules.cs", text);
+        Assert.Contains("bffChildWriteAdapter.ts", text);
+    }
+
+    [Fact(DisplayName = "Task 061 (FR-27): control — a direct create of a registry table fails the guard, whatever its shape (must fire)")]
+    public void RegistryCreateGuard_MustFire()
+    {
+        var registry = new[] { "sprk_matter", "sprk_event", "task", "contact", "sprk_procedureversion" };
+        var files = new Dictionary<string, string>
+        {
+            // Comment-stripped exactly as ServerFiles() strips the real source.
+            ["Seeded.cs"] = SourceScan.CodeText(new[]
+            {
+                "internal sealed class Seeded",
+                "{",
+                "    private const string ContactTable = \"contact\";",
+                "    void A() { var root = new Entity(\"sprk_matter\"); }",
+                "    void B() { var child = new DataverseEntity(\"sprk_event\"); }",
+                "    void C() { _ = SendPostAsJsonAsync(\"tasks\", payload, ct); }",
+                "    void D() { var c = new Entity(ContactTable); }",
+                "    void E() { var v = new Entity(\"sprk_procedureversion\"); }",
+                "}",
+            }),
+        };
+
+        var problems = RegistryCreateProblems(
+            files, registry,
+            writerOnlyTables: new HashSet<string> { "sprk_procedureversion" },
+            censusExceptions: new HashSet<(string, string)>(),
+            unscannedWriterFiles: new HashSet<string> { "SomeOtherWriter.cs" });
+
+        Assert.Equal(5, problems.Count);
+        Assert.All(new[] { "sprk_matter", "sprk_event", "task", "contact", "sprk_procedureversion" },
+            table => Assert.Contains(problems, p => p.Contains($"Seeded.cs creates {table}", StringComparison.Ordinal)));
+    }
+
+    [Fact(DisplayName = "Task 061 (FR-27): control — a census exception, a writer-only table's unscanned writer, a non-registry table and a non-create pass (must not fire)")]
+    public void RegistryCreateGuard_MustNotFire()
+    {
+        var registry = new[] { "sprk_matter", "sprk_event", "sprk_procedureversion" };
+        var files = new Dictionary<string, string>
+        {
+            // A named census exception: a (file, table) pair the census lists.
+            ["ListedWriter.cs"] = SourceScan.CodeText(new[] { "internal sealed class ListedWriter", "{", "    void A() { var e = new Entity(\"sprk_event\"); }", "}" }),
+            // A writer-only registry table created by its unscanned writer.
+            ["TypedWriter.cs"] = SourceScan.CodeText(new[] { "internal sealed class TypedWriter", "{", "    void A() { var v = new Entity(\"sprk_procedureversion\"); }", "}" }),
+            // Not creates, or not registry tables.
+            ["NotACreate.cs"] = SourceScan.CodeText(new[]
+            {
+                "internal sealed class NotACreate",
+                "{",
+                "    void A(Guid id) { var update = new Entity(\"sprk_matter\", id); }",
+                "    // var commented = new Entity(\"sprk_matter\");",
+                "    void B() { var other = new Entity(\"appnotification\"); }",
+                "    void C() { var s = \"sprk_matter\"; }",
+                "}",
+            }),
+        };
+
+        var problems = RegistryCreateProblems(
+            files, registry,
+            writerOnlyTables: new HashSet<string> { "sprk_procedureversion" },
+            censusExceptions: new HashSet<(string, string)> { ("ListedWriter.cs", "sprk_event") },
+            unscannedWriterFiles: new HashSet<string> { "TypedWriter.cs" });
+
+        Assert.Empty(problems);
+    }
+
+    [Fact(DisplayName = "Task 061 (FR-27): control — an unscanned writer is an exception only for a writer-only table; a census entry only for its own table (must fire)")]
+    public void RegistryCreateGuard_ExceptionsAreNotBlanketPasses()
+    {
+        var registry = new[] { "sprk_matter", "sprk_event", "sprk_procedureversion" };
+        var files = new Dictionary<string, string>
+        {
+            // The unscanned writer's file creating an ordinary registry table (not writer-only): not excused.
+            ["TypedWriter.cs"] = SourceScan.CodeText(new[] { "internal sealed class TypedWriter", "{", "    void A() { var m = new Entity(\"sprk_matter\"); }", "}" }),
+            // The census lists this file for sprk_event only: a create of sprk_matter in it is not covered.
+            ["ListedWriter.cs"] = SourceScan.CodeText(new[]
+            {
+                "internal sealed class ListedWriter",
+                "{",
+                "    void A() { var e = new Entity(\"sprk_event\"); }",
+                "    void B() { var m = new Entity(\"sprk_matter\"); }",
+                "}",
+            }),
+            // The writer-only table created by a file that is NOT an unscanned writer.
+            ["Rogue.cs"] = SourceScan.CodeText(new[] { "internal sealed class Rogue", "{", "    void A() { var v = new Entity(\"sprk_procedureversion\"); }", "}" }),
+        };
+
+        var problems = RegistryCreateProblems(
+            files, registry,
+            writerOnlyTables: new HashSet<string> { "sprk_procedureversion" },
+            censusExceptions: new HashSet<(string, string)> { ("ListedWriter.cs", "sprk_event") },
+            unscannedWriterFiles: new HashSet<string> { "TypedWriter.cs" });
+
+        Assert.Equal(3, problems.Count);
+        Assert.Contains(problems, p => p.StartsWith("TypedWriter.cs creates sprk_matter", StringComparison.Ordinal));
+        Assert.Contains(problems, p => p.StartsWith("ListedWriter.cs creates sprk_matter", StringComparison.Ordinal));
+        Assert.Contains(problems, p => p.StartsWith("Rogue.cs creates sprk_procedureversion", StringComparison.Ordinal));
+    }
+
+    [Fact(DisplayName = "Task 061 (FR-27): control — the service's own files are not scanned; a lookalike file name is (must fire)")]
+    public void RegistryCreateGuard_ServiceFilesAreExemptByPathOnly()
+    {
+        const string ServiceDir = "C:\\repo\\src\\server\\api\\Sprk.Bff.Api\\Services\\RecordCreation\\";
+        Assert.True(IsRecordCreationServiceFile(ServiceDir + "RecordCreationService.cs"));
+        Assert.True(IsRecordCreationServiceFile(ServiceDir + "RecordCreationService.Mapping.cs"));
+        Assert.True(IsRecordCreationServiceFile("/repo/src/server/api/Sprk.Bff.Api/Services/RecordCreation/RecordCreationService.Repair.cs"));
+        Assert.False(IsRecordCreationServiceFile(ServiceDir + "RecordCreationServiceExtras.cs")); // a lookalike in the same folder
+        Assert.False(IsRecordCreationServiceFile(ServiceDir + "RecordCreationService.Unknown.cs")); // a new partial is not exempt until listed
+        Assert.False(IsRecordCreationServiceFile(ServiceDir + "RecordRepairPassJob.cs"));
+        Assert.False(IsRecordCreationServiceFile(ServiceDir + "RecordTableRules.cs"));
+        Assert.False(IsRecordCreationServiceFile("C:\\repo\\src\\server\\api\\Sprk.Bff.Api\\Services\\Office\\RecordCreationService.cs"));
+    }
+
+    [Fact(DisplayName = "Task 061 (FR-27): control — the registry parse reads every entry and ignores comments; a drifted source differs from the registry (must fire)")]
+    public void RegistryTableParse_Control()
+    {
+        var source = string.Join("\n", new[]
+        {
+            "new RecordTableRule { Table = \"sprk_Memo\", Kind = RecordTableKind.Child },",
+            "new RecordTableRule",
+            "{",
+            "    Table = \"sprk_matter\",",
+            "},",
+            "// new RecordTableRule { Table = \"sprk_commented\", Kind = RecordTableKind.Child },",
+            "new RecordTableRule { Table = \"sprk_matter\", Kind = RecordTableKind.Root },",
+        });
+
+        Assert.Equal(new[] { "sprk_memo", "sprk_matter" }, RegistryTablesParsedFrom(source));
+        Assert.Empty(RegistryTablesParsedFrom("public record PreWriteRow(string TableName); var x = Tables[\"sprk_matter\"];"));
+
+        // A registry entry written in another form is not parsed, so the parity test would fail on it.
+        Assert.DoesNotContain("sprk_other", RegistryTablesParsedFrom("new RecordTableRule { Kind = Root, Table=Name(\"sprk_other\") }"));
     }
 
     // =============================================================================================
@@ -3631,8 +4389,170 @@ public class RecordOwnerAssignmentCensusTests
         // Every table here is a census child table, so each assertion can fire.
         Assert.Single(sites[("Writer.cs", "sprk_storedfile")]);           // must fire: A resolved in StoredFileSchema
         Assert.False(sites.ContainsKey(("Writer.cs", "sprk_document")));   // never OtherSchema.Entity (same name, another type)
-        // A did not take the local const; B (a type no file declares) falls back to it, as before this fix.
-        Assert.Single(sites[("Writer.cs", "sprk_todo")]);
+        // A did not take the local const. Task 014: neither does B — a type no file declares resolves to nothing (a computed
+        // table), where it used to fall back to the local const by its last segment.
+        Assert.False(sites.ContainsKey(("Writer.cs", "sprk_todo")));
+        var computed = new List<(string File, int Index)>();
+        ScanSiteIndexes(files, computed: computed);
+        Assert.Equal(new[] { "Writer.cs" }, computed.Select(c => c.File).Distinct());
+        Assert.Single(computed);
+    }
+
+    // =============================================================================================
+    // spaarke-data-onboarding-r1 task 014: a create whose table the scanner cannot resolve is a known limit — never silent.
+    // ---------------------------------------------------------------------------------------------
+    // The census and the task 061 registry scan count creates by table. A create that names its table through a parameter, a
+    // local or a member access (`new Entity(run.Request.Table)`) has no table to count, so it is invisible to both. Each such
+    // file must therefore be a NAMED writer: an OwnerSeam (its owner rule pinned by method) or an UnscannedWriter (its
+    // resolver call pinned). A part of a partial class (`X.Part.cs`) is named through its main file (`X.cs`).
+    // Scope: the Entity-construction shapes. A Web API POST's first argument is a URL, almost always computed (probes,
+    // `$ref` associations), so a computed one stays the census's existing known limit rather than a named-file demand.
+    // Ratchet: ComputedTableBaseline lists the files that already had such a create when the rule landed, each with its
+    // reason; a new file fails, and a baseline file that no longer has one fails until its entry is removed.
+    // =============================================================================================
+
+    /// <summary>Files that already built a computed-table create when the task 014 rule landed (ratchet; work down, never add).</summary>
+    private static readonly IReadOnlyDictionary<string, string> ComputedTableBaseline = new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+        ["InvoiceLifecycleService.cs"] =
+            "ebilling-r1 task 014's BuildInvoiceCreateRequest copies the caller's sprk_invoice row (new Entity(invoice.LogicalName, "
+            + "invoice.Id)) into a CreateRequest. Its one caller is InvoiceSubmissionPersister (an UnscannedWriter, which applies the "
+            + "resolver's owner to every row). Before task 014 the scanner read invoice.LogicalName as an unrelated column const, so "
+            + "this create was never seen; naming it is a follow-up for the ebilling owner (spaarke-data-onboarding-r1 task 014 notes). "
+            + "Tracked by #3934 (ebilling-r1 names the create via an OwnerSeam, then deletes this entry).",
+    };
+
+    /// <summary>
+    /// Files that build a row of a computed table which is judged and never sent. Such a file calls nothing that writes to Dataverse
+    /// (<see cref="WriteCall"/>), so its row is no create; one that starts to write fails here. That the row does not leave the file is
+    /// pinned by <see cref="OnboardingRecordRulesGuardTests"/>.
+    /// </summary>
+    private static readonly IReadOnlyDictionary<string, string> JudgedAndNeverSent = new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+        ["InvariantCheck.cs"] =
+            "The validation of an onboarding batch hands each staged row to the record rules (data-onboarding task 034 slice 8b). The load "
+            + "makes the row again with BulkRecordWriter, which is a named writer.",
+    };
+
+    private static readonly Regex WriteCall = new(
+        @"(?<!\bKeyValuePair)\.\s*(?:Create|Upsert|Update|BulkUpdate|Delete|Associate|Execute|Assign|Send|Post|Patch|Put)\w*(?:\s*\(|Async\b)|\b(?:Create|Upsert|Update|Assign)\w*Request\b|\bBulkRecordWriter\b",
+        RegexOptions.CultureInvariant);
+
+    [Fact(DisplayName = "A row that is judged and never sent is built only in a listed file that writes nothing")]
+    public void AJudgedRow_IsBuiltOnlyInAFileThatWritesNothing()
+    {
+        var files = ServerFiles();
+        foreach (var (file, reason) in JudgedAndNeverSent)
+        {
+            Assert.True(reason.Trim().Length >= 60, $"{file} carries its reason");
+            Assert.True(ComputedTableProblems(files, new HashSet<string>()).Any(p => p.StartsWith(file + " line ", StringComparison.Ordinal)),
+                $"{file} builds no row of a computed table any more: remove its entry");
+            Assert.False(WriteCall.IsMatch(files[file]), $"{file} calls '{WriteCall.Match(files[file]).Value}': it is a writer, and belongs in Seams or UnscannedWriters");
+        }
+
+        // Controls: what a write looks like, and what the listed file does say.
+        Assert.All(
+            new[] { "await _s.CreateAsync(row, ct);", "x.UpsertMultipleAsync(rows)", "new CreateRequest { Target = row }", "service.Execute(request)", "new BulkRecordWriter(a)", "Run(dataverse.CreateAsync)" },
+            code => Assert.Matches(WriteCall, code));
+        Assert.DoesNotMatch(WriteCall, "new InvariantRow(entity, InvariantOperation.Create) { MappedCreatorId = id }");
+        Assert.DoesNotMatch(WriteCall, "KeyValuePair.Create(line.Key, line.Value)");
+    }
+
+    [Fact(DisplayName = "Task 014: every create of a computed table is in a file named in Seams or UnscannedWriters")]
+    public void EveryComputedTableCreateIsInANamedFile()
+    {
+        var files = ServerFiles();
+        var named = Seams.Select(s => s.FileName).Concat(UnscannedWriters.Select(w => w.FileName)).ToHashSet(StringComparer.Ordinal);
+        var problems = ComputedTableProblems(files, named)
+            .Where(p => p[..p.IndexOf(" line ", StringComparison.Ordinal)] is var file && !ComputedTableBaseline.ContainsKey(file) && !JudgedAndNeverSent.ContainsKey(file))
+            .ToList();
+        var stale = ComputedTableBaseline.Keys
+            .Where(f => !ComputedTableProblems(files, named).Any(p => p.StartsWith(f + " line ", StringComparison.Ordinal)))
+            .ToList();
+
+        Assert.True(problems.Count == 0,
+            "A create whose table the census scanner cannot resolve (a parameter, a local or a member access of no declaring type) "
+            + "is invisible to the child census and the task 061 registry scan. Name its table with a literal or a findable "
+            + "Type.Const, or list the file as an OwnerSeam (with its owner guard) or an UnscannedWriter (it must call the "
+            + "resolver):\n  " + string.Join("\n  ", problems));
+        Assert.True(stale.Count == 0,
+            "ComputedTableBaseline entries with no computed-table create left (remove them; the ratchet only shrinks): "
+            + string.Join(", ", stale));
+        Assert.All(ComputedTableBaseline.Values, reason => Assert.True(reason.Trim().Length >= 60, "every baseline entry carries its reason"));
+    }
+
+    [Fact(DisplayName = "Task 014: controls — a member access is computed, not an unrelated const; a named file passes")]
+    public void ComputedTableControls()
+    {
+        var files = new Dictionary<string, string>
+        {
+            ["Decisions.cs"] = SourceScan.CodeText(new[]
+            {
+                "public sealed class DecisionStore", "{", "    private const string Table = \"sprk_todo\";",
+                "    public Entity Make() => new Entity(Table);", "}",
+            }),
+            ["BulkWriter.cs"] = SourceScan.CodeText(new[]
+            {
+                "public sealed class BulkWriter", "{",
+                "    private static Entity Build(RunContext run) { var row = new Entity(run.Request.Table); return row; }", "}",
+            }),
+            ["Generic.cs"] = SourceScan.CodeText(new[]
+            {
+                "public sealed class Generic", "{",
+                "    public Task CreateAsync(string entityName) { var e = new Entity(entityName); return _svc.CreateAsync(e); }", "}",
+            }),
+        };
+
+        // The member access no longer reads as the other file's `Table` const: only Decisions.cs's bare const counts.
+        var sites = ScanSites(files);
+        Assert.Single(sites[("Decisions.cs", "sprk_todo")]);
+        Assert.False(sites.ContainsKey(("BulkWriter.cs", "sprk_todo")));
+
+        // Must fire: two computed-table files, neither named.
+        Assert.Equal(new[] { "BulkWriter.cs line 3", "Generic.cs line 3" },
+            ComputedTableProblems(files, new HashSet<string>(StringComparer.Ordinal)));
+
+        // Must not fire: both named; the literal-table file is never a problem.
+        Assert.Empty(ComputedTableProblems(files, new HashSet<string>(StringComparer.Ordinal) { "BulkWriter.cs", "Generic.cs" }));
+
+        // A partial-class part is named through its main file; a different type's file is not.
+        var parts = new Dictionary<string, string>
+        {
+            ["Generic.Mapping.cs"] = files["Generic.cs"],
+            ["GenericOther.cs"] = files["Generic.cs"],
+        };
+        Assert.Equal(new[] { "GenericOther.cs line 3" },
+            ComputedTableProblems(parts, new HashSet<string>(StringComparer.Ordinal) { "Generic.cs" }));
+
+        // Out of scope (known limit): a Web API POST to a computed URL is not an entity-table create.
+        var post = new Dictionary<string, string>
+        {
+            ["Probe.cs"] = SourceScan.CodeText(new[]
+            {
+                "public sealed class Probe", "{",
+                "    public Task RunAsync(string relativeUri) => _client.PostAsJsonAsync(relativeUri, body, ct);", "}",
+            }),
+        };
+        Assert.Empty(ComputedTableProblems(post, new HashSet<string>(StringComparer.Ordinal)));
+    }
+
+    /// <summary><c>X.Part.cs</c> → <c>X.cs</c> (a part of a partial class); any other name is returned unchanged.</summary>
+    private static string MainFileOfPartial(string fileName)
+    {
+        var segments = fileName.Split('.');
+        return segments.Length > 2 ? segments[0] + ".cs" : fileName;
+    }
+
+    private static List<string> ComputedTableProblems(IReadOnlyDictionary<string, string> files, IReadOnlySet<string> named)
+    {
+        var computed = new List<(string File, int Index)>();
+        ScanSiteIndexes(files, computed: computed);
+        return computed
+            .Where(c => !named.Contains(c.File) && !named.Contains(MainFileOfPartial(c.File)))
+            .Select(c => $"{c.File} line {SourceScan.LineOf(files[c.File], c.Index)}")
+            .Distinct()
+            .OrderBy(p => p, StringComparer.Ordinal)
+            .ToList();
     }
 
     [Fact(DisplayName = "Task 146 b2: negative control — a create-by-upsert or a fresh-id construction is a create; an update is not")]
@@ -3860,7 +4780,7 @@ public class RecordOwnerAssignmentCensusTests
     [Fact(DisplayName = "Task 146 b2: the codified Secure Record Owner role set covers every table the server can hand the Secure team")]
     public void CodifiedSecureOwnerRoleSet_CoversEveryTableTheServerCanHandTheSecureTeam()
     {
-        var missing = MissingFromCodifiedSecureOwnerRoleSet(File.ReadAllText(SecureOwnerRoleConfigPath));
+        var missing = MissingFromCodifiedSecureOwnerRoleSet(SourceScan.ReadText(SecureOwnerRoleConfigPath));
         Assert.True(
             missing.Count == 0,
             "Tables the server can make the Secure Record team own, missing from config/secure-record-owner-role.json — "
@@ -3871,7 +4791,7 @@ public class RecordOwnerAssignmentCensusTests
     [Fact(DisplayName = "UAC 099b r3 F4: negative control — removing the grant table from the role config fails the guard")]
     public void RemovingTheGrantTableFromTheRoleConfig_FailsTheGuard()
     {
-        var config = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(SecureOwnerRoleConfigPath))!;
+        var config = System.Text.Json.Nodes.JsonNode.Parse(SourceScan.ReadText(SecureOwnerRoleConfigPath))!;
         var tables = config["tables"]!.AsArray();
         tables.Remove(tables.Single(t => (string?)t!["logicalName"] == Sprk.Bff.Api.Services.Access.SecureChildReconciler.GrantTable));
 
@@ -3952,6 +4872,7 @@ public class RecordOwnerAssignmentCensusTests
         new PersonBearingWriter("MessageAttachmentMaterializer.cs", "MaterializeAsync", "the message's sender, when the caller knows them"),
         new PersonBearingWriter("ThreadResolver.cs", "CreateRecordThreadAsync", "the caller creating a record thread"),
         new PersonBearingWriter("CommunicationProposalApplyService.cs", "ResolveAuditRowOwnerAsync", "the confirming user"),
+        new PersonBearingWriter("SubmitAsRequestAccept.cs", "ResolveAuditOwnerAsync", "the accepting user"),
         new PersonBearingWriter("CommunicationCreateTaskApplyService.cs", "ResolveAuditRowOwnerAsync", "the confirming user"),
         new PersonBearingWriter("CommunicationCreateTaskApplyService.cs", "ApplyAsync", "the confirming user, on the task it creates"),
         new PersonBearingWriter("TaskActionCore.cs", "CreateAsync", "the person who asked for the task (RequestedBySystemUserId)"),
@@ -3974,7 +4895,7 @@ public class RecordOwnerAssignmentCensusTests
         new PersonBearingWriter("UpdateRecordActionCore.cs", "UpdateAsync", "the impersonated user, for F3 (owner round 13 item 8)"),
         new PersonBearingWriter("DataverseUpdateHandler.cs", "UpdateAsync", "the impersonated user, for F3 (#2257)"),
         new PersonBearingWriter("DecisionActionExecutors.cs", "PlanAsync", "the caller whose decision commit revises the budget (ontology task 147, #1777)"),
-        new PersonBearingWriter("DecisionRecordWriter.cs", "OwnershipContextOf", "the deciding user (ConfirmedByUserId) of the Decision Record (ontology task 142, #1783); none for a communications-gate decision (task 042: Guid.Empty, no person) or a condition-cleared closure (task 153: the nightly job asks for nobody)"),
+        new PersonBearingWriter("DecisionRecordWriter.cs", "OwnershipContextOf", "the deciding user (ConfirmedByUserId) of the Decision Record (ontology task 142, #1783); none for a communications-gate decision (task 042: Guid.Empty, no person), a condition-cleared closure (task 153: the nightly job asks for nobody), or a standing-instruction renewal decision (IP task 064a: nobody asked; W5's standing path, ConfirmedByUserId Guid.Empty, no requester)"),
         new PersonBearingWriter("SignalWriter.cs", "OwnershipContextOf", "the person who asked for the Signal (SignalWriteRequest.RequestedBy; null for every job-raised Signal) (ontology task 143, #1783)"),
         new PersonBearingWriter("DataverseServiceClientImpl.cs", "CreateDocumentAsync", "seam: writes CreatedByPersonId"),
         new PersonBearingWriter("DataverseServiceClientImpl.cs", "BuildAnalysisForCreateAsync", "seam: writes CreatedByPersonId"),
@@ -3987,13 +4908,19 @@ public class RecordOwnerAssignmentCensusTests
         new PersonBearingWriter("DataverseServiceClientImpl.cs", "CreateAttachmentArtifactAsync", "seam: maps CreatedByPersonId"),
         new PersonBearingWriter("DataverseWebApiService.cs", "CreateEventLogAsync", "seam: binds createdByPersonId"),
         // ebilling-r1 task 081 (procedure model 13, O-23): the calling admin creates Procedures, their versions and the copied policy
-        // versions, and RuleSetService's uploads and drafts. EB-D-168a: both services ask through RuleSetService's two questions — the
-        // caller's team (a Procedure, its versions, a source document) and a hard-deny row's (a rule set, a policy, a version) — and each
+        // versions, and RuleSetService's uploads and drafts. Two questions: a Procedure's or its version's
+        // (ProcedureService.OwnerQuestionOf, ISS-080) and a hard-deny row's (a rule set, a policy, a version; EB-D-168a). Each
         // names the caller (RequestedBy), which ApplyTo stamps.
-        new PersonBearingWriter("RuleSetService.cs", "CallerOwnerContext", "the calling admin (oid) of a Procedure, version or source-document create"),
+        new PersonBearingWriter("ProcedureService.cs", "OwnerQuestionOf", "the calling admin (oid) of a Procedure or Procedure Version create"),
         new PersonBearingWriter("RuleSetService.cs", "ContentOwnerContext", "the calling admin (oid) of a rule set, policy or policy version create"),
         // ebilling-r1 task 086: every Stored File records the person who asked (none for a job or a contact uploader, model 5.2 K6).
         new PersonBearingWriter("StoredFileService.cs", "StageCreateFlipAsync", "the caller (or the app create's requestedBy) as RequestedBy of the file's owner"),
+        // spaarke-rules-engine-r1 Q-700-1: an Official rules release's files and row record the approving administrator (RequestedBy).
+        new PersonBearingWriter("StoredFileService.cs", "OfficialRulesReleaseQuestionOf", "the approving administrator (requestedBy) of an Official rules release file"),
+        new PersonBearingWriter("ReleaseImporter.cs", "OwnerQuestionOf", "the approving administrator (oid) of an Official rules release row"),
+        // spaarke-rules-engine-r1 413a-2b (D6): a rules change set's row and report record the person who started it (RequestedBy; none for a job).
+        new PersonBearingWriter("StoredFileService.cs", "RulesChangeSetQuestionOf", "the person who started a rules change set (requestedBy) of its report file"),
+        new PersonBearingWriter("ChangeSetStore.cs", "OwnerQuestionOf", "the person who started a rules change set (requestedBy) of its simulation row"),
         // ebilling-r1 task 089b: an override row records the calling billing admin (the owner question's RequestedBy, which ApplyTo stamps).
         new PersonBearingWriter("ProcedureAssignmentService.cs", "AssignmentCreateAsync", "the calling billing admin (oid) of an assignment, rule Exclude or rule change"),
         // ebilling-r1 task 089c: a change rule's record-scoped set, record rule and version record the calling billing admin too.
@@ -4001,6 +4928,11 @@ public class RecordOwnerAssignmentCensusTests
         new PersonBearingWriter("ProcedureAssignmentService.cs", "RecordRuleCreateAsync", "the calling billing admin (oid) of a record rule"),
         new PersonBearingWriter("ProcedureAssignmentService.cs", "RecordRuleVersionCreateAsync", "the calling billing admin (oid) of a record rule's version"),
         new PersonBearingWriter("StoredFileService.cs", "BuildRow", "the person handed in (creatorPersonId), stamped with RecordCreatorPerson"),
+        // spaarke-data-onboarding-r1 task 036b round 2 (uac-r2 2026-12-08): the BFF create of a stage run records the calling person in
+        // sprk_createdbyperson (and sprk_initiatedby); the approval's four-eyes check (task 036c) reads it on every run of the batch.
+        new PersonBearingWriter("OnboardingStageRunCreator.cs", "CreateRunAsync", "the person starting the stage (callingPerson, the systemuser of the caller)"),
+        // spaarke-data-onboarding-r1 task 048: the batch create records the calling operator, resolved by the route's filter from their own token.
+        new PersonBearingWriter("OnboardingBatchCreateService.cs", "CreateAsync", "the operator creating the batch (callingPerson, the systemuser of the caller)"),
     };
 
     /// <summary>
@@ -4014,6 +4946,8 @@ public class RecordOwnerAssignmentCensusTests
             ["sprk_procedure"] = "ebilling-r1 task 081: a Procedure is a billing document filed under no record (model 5.1: owned by the "
                 + "admin's business-unit team, no parents); it records the admin who created it (model 13, O-23)",
             ["sprk_procedureversion"] = "ebilling-r1 task 081: a version of a Procedure, owned and recorded as the Procedure is",
+            ["sprk_importbatch"] = "spaarke-data-onboarding-r1 task 048: an import batch is a non-secure core owned by the configured approver "
+                + "team (owner D-ON-24), filed under no record; it records the operator who created it",
             // ebilling-r1 task 089a: sprk_ruleset and sprk_procedureassignment left this list; they are codified secure children now.
         };
 
@@ -4043,18 +4977,23 @@ public class RecordOwnerAssignmentCensusTests
     /// </summary>
     private static readonly IReadOnlyDictionary<string, string> PersonLessWriters = new Dictionary<string, string>(StringComparer.Ordinal)
     {
+        ["RunRecorder.cs"] = "rules evaluation run record (task 401): written by the rules.evaluate job for the engine; no person started the chain",
+        ["RunRecorder.Candidate.cs"] = "register entry of a docket candidate (task 500b): written by the candidate store for the engine; no person started the chain",
         ["IncomingCommunicationProcessor.cs"] = "inbound mail: nobody in the organisation asked for it (the sender is outside it)",
-        ["MessagingIngestor.cs"] = "inbound channel message (E1, keeps the application as creator): no BFF caller",
         ["CommunicationParticipantIndexer.cs"] = "derived index rows of a communication: system work",
         ["CommunicationEnrichmentService.cs"] = "background enrichment and its review logs: system work",
         ["TodoGenerationService.cs"] = "scheduled to-do generation: system work",
-        ["SignalEvaluationService.cs"] = "scheduled spend signals: system work",
-        ["SpendSnapshotService.cs"] = "scheduled spend snapshots: system work",
         ["DataverseObservationMirror.cs"] = "insight observation mirror: system work",
-        ["AppOnlyAnalysisService.cs"] = "background document profile: system work",
         ["DirectThreadAccessService.cs"] = "Direct thread (E2): owned by the caller themselves, never filed under a record",
+        ["IpRenewalPeriodWriter.cs"] = "scheduled renewal periods: nobody asked (the rules engine's W3 output, app-only, no principal; "
+            + "spaarke-ip-module-r1 task 063, uac-r2 condition f)",
+        ["IpRenewalCompletionIntake.cs"] = "a renewal period IP recorded (rules engine task 405b): closes that period's engine Tasks and records its completion "
+            + "Action as the system; the payload's actor kind names nobody, so no person is recorded",
         ["SignalReevaluationJob.cs"] = "job-raised Signals (the nightly pass and the event triggers, through the same evaluate-plan-write path): "
             + "nobody asked, so SignalWriteRequest.RequestedBy is null (ontology task 143)",
+        ["ImportBatchStageRuns.cs"] = "the onboarding job's side of a stage run (find the queued run, adopt it, complete it): the job acts for "
+            + "nobody and writes no person column. The run's person is stamped by the BFF's OnboardingStageRunCreator at create "
+            + "(spaarke-data-onboarding-r1 task 036b round 2, uac-r2 2026-12-08)",
     };
 
     private static readonly Regex PersonToken = new(
@@ -4097,7 +5036,6 @@ public class RecordOwnerAssignmentCensusTests
     {
         var stamped = Sprk.Bff.Api.Services.Dataverse.RecordCreatorPerson.StampedChildTables;
         var created = Census.Where(e => e.Disposition is Disposition.Routed or Disposition.Seam).Select(e => e.Table)
-            .Append("sprk_spendsnapshot") // an unscanned keyed UpsertRequest (SpendSnapshotService) — see UnscannedWriters
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         var missing = MissingCreatorPersonColumn(created, stamped);
         Assert.True(missing.Count == 0,
@@ -4105,7 +5043,7 @@ public class RecordOwnerAssignmentCensusTests
             + "StampedChildTables (and scripts/Set-ChildRecordCreatorPersonSchema.ps1): " + string.Join(", ", missing));
 
         using var config = System.Text.Json.JsonDocument.Parse(
-            File.ReadAllText(Path.Combine(SourceScan.RepoRoot, "config", "secure-record-owner-role.json")));
+            SourceScan.ReadText(Path.Combine(SourceScan.RepoRoot, "config", "secure-record-owner-role.json")));
         var codifiedChildren = config.RootElement.GetProperty("tables").EnumerateArray()
             .Where(t => t.GetProperty("kind").GetString() == "child")
             .Select(t => t.GetProperty("logicalName").GetString()!)
@@ -4252,18 +5190,21 @@ public class RecordOwnerAssignmentCensusTests
         Assert.Contains(scanned, f => f.Contains("Spaarke.Dataverse", StringComparison.Ordinal));
         Assert.Contains(scanned, f => f.Contains("Sprk.Bff.Api", StringComparison.Ordinal));
         Assert.Contains(scanned, f => f.Contains("Spaarke.Core", StringComparison.Ordinal));
+        // spaarke-data-onboarding-r1 036b review: the onboarding job is under src/server/services, inside the scan root, so a
+        // sprk_processingjob create there is a census row too (OnboardingStageRunCreateBoundaryTests pins that it has none).
+        Assert.Contains(scanned, f => f.Contains("Sprk.Onboarding.Job", StringComparison.Ordinal));
     }
 
     // =============================================================================================
 
     /// <summary>File name → comment-stripped code, for every server source file.</summary>
-    private static Dictionary<string, string> ServerFiles()
+    internal static Dictionary<string, string> ServerFiles()
     {
         var files = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var path in SourceScan.ServerSourceFiles())
         {
             var name = Path.GetFileName(path);
-            var code = SourceScan.CodeText(File.ReadAllLines(path));
+            var code = SourceScan.CodeText(SourceScan.ReadLines(path));
             // Same-named files in different folders are concatenated: the census keys on file NAME (as the
             // credential census does), and a duplicate name must not hide one file's sites behind the other's.
             files[name] = files.TryGetValue(name, out var existing) ? existing + "\n" + code : code;
@@ -4276,8 +5217,11 @@ public class RecordOwnerAssignmentCensusTests
         => files.TryGetValue(fileName, out var code) ? code : null;
 
     /// <summary>(file, table) → the 1-based lines of each create site.</summary>
-    private static Dictionary<(string File, string Table), List<int>> ScanSites(IReadOnlyDictionary<string, string> files)
-        => ScanSiteIndexes(files).ToDictionary(
+    /// <remarks>Task 061 (field-mapping-server-write-path-r1, FR-27): <paramref name="tables"/> is the set of tables whose creates are
+    /// counted; it defaults to <see cref="ChildTables"/>, so every existing caller is unchanged.</remarks>
+    internal static Dictionary<(string File, string Table), List<int>> ScanSites(
+        IReadOnlyDictionary<string, string> files, IReadOnlyCollection<string>? tables = null)
+        => ScanSiteIndexes(files, tables).ToDictionary(
             kv => kv.Key,
             kv => kv.Value.Select(index => SourceScan.LineOf(files[kv.Key.File], index)).ToList());
 
@@ -4439,8 +5383,20 @@ public class RecordOwnerAssignmentCensusTests
     }
 
     /// <summary>(file, table) → the character index of each create site.</summary>
-    private static Dictionary<(string File, string Table), List<int>> ScanSiteIndexes(IReadOnlyDictionary<string, string> files)
+    /// <remarks>Task 061 (FR-27): <paramref name="tables"/> is the set of tables whose creates are counted, <see cref="ChildTables"/> when
+    /// <c>null</c> (every census caller); the registry guard passes the registry's tables.</remarks>
+    /// <remarks>spaarke-data-onboarding-r1 task 014: a qualified name (<c>X.Table</c>, <c>request.Table</c>) resolves ONLY in the type
+    /// it names. It used to fall back to any const of its last segment, so the bulk writer's <c>new Entity(run.Request.Table)</c>
+    /// read as a create of an unrelated <c>const string Table</c> (sprk_decisionrecord). A create whose table resolves to nothing
+    /// — a member access of no declaring type, a parameter, a local — is a COMPUTED table, the scanner's known limit; when
+    /// <paramref name="computed"/> is given, each such site is added to it so its file can be required to be named
+    /// (<see cref="EveryComputedTableCreateIsInANamedFile"/>).</remarks>
+    private static Dictionary<(string File, string Table), List<int>> ScanSiteIndexes(
+        IReadOnlyDictionary<string, string> files, IReadOnlyCollection<string>? tables = null,
+        List<(string File, int Index)>? computed = null)
     {
+        IReadOnlyCollection<string> counted = tables ?? ChildTables;
+
         // Constants are resolved within the file first, then across the server (a qualified ComposeService.X).
         var globalConsts = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var code in files.Values)
@@ -4467,14 +5423,23 @@ public class RecordOwnerAssignmentCensusTests
                     return m.Groups["lit"].Value;
                 var parts = m.Groups["id"].Value.Split('.');
                 var name = parts[^1];
-                if (parts.Length > 1 && typeConsts.TryGetValue(parts[^2], out var scoped) && scoped.TryGetValue(name, out var qualified))
-                    return qualified;
+                if (parts.Length > 1)
+                    return typeConsts.TryGetValue(parts[^2], out var scoped) && scoped.TryGetValue(name, out var qualified) ? qualified : null;
                 return localConsts.TryGetValue(name, out var v) ? v : globalConsts.GetValueOrDefault(name);
+            }
+
+            // A create whose table expression resolves to nothing is recorded as computed (task 014).
+            string? Track(Match m, int index)
+            {
+                var table = Resolve(m);
+                if (table is null && m.Groups["id"].Success)
+                    computed?.Add((fileName, index));
+                return table;
             }
 
             void Add(string? table, int index)
             {
-                if (table is null || !ChildTables.Contains(table))
+                if (table is null || !counted.Contains(table))
                     return;
                 var key = (fileName, table);
                 if (!sites.TryGetValue(key, out var list))
@@ -4483,13 +5448,13 @@ public class RecordOwnerAssignmentCensusTests
             }
 
             foreach (Match m in EntityCreate.Matches(code))
-                Add(Resolve(m), m.Index);
+                Add(Track(m, m.Index), m.Index);
 
             foreach (Match m in WebApiPost.Matches(code))
-                Add(TableOfEntitySet(Resolve(m)), m.Index);
+                Add(TableOfEntitySet(Resolve(m), counted), m.Index);
 
             foreach (Match m in HttpPost.Matches(code))
-                Add(TableOfEntitySet(Resolve(m)), m.Index);
+                Add(TableOfEntitySet(Resolve(m), counted), m.Index);
 
             // Task 146 b2 (verifier AC10): creates the literal shapes above cannot see, proven blind by seeding —
             // a create-by-upsert (a PATCH of a FRESH id — Guid.NewGuid(), or a variable assigned one or a generated id in
@@ -4498,14 +5463,14 @@ public class RecordOwnerAssignmentCensusTests
             foreach (Match m in CreateByUpsert.Matches(code))
             {
                 if (IsFreshId(code, members, m.Index, m.Groups["rid"].Value))
-                    Add(Resolve(m), m.Index);
+                    Add(Track(m, m.Index), m.Index);
             }
 
             // b2-r2 (verifier b2-r1 item 5 seed 4): a construction with a CALLER-CHOSEN id handed to a create is a create.
             foreach (Match m in FreshEntityCreate.Matches(code))
             {
                 if (IsFreshId(code, members, m.Index, m.Groups["rid"].Value) || HandedToACreate(code, members, m.Index))
-                    Add(Resolve(m), m.Index);
+                    Add(Track(m, m.Index), m.Index);
             }
 
             // Task 146 b2-r1 (verifier b2 item 6): a construction that names its table through LogicalName — in its
@@ -4523,7 +5488,7 @@ public class RecordOwnerAssignmentCensusTests
                 var id = InitializerId.Match(initializer);
                 if (!id.Success || IsFreshId(code, members, m.Index, id.Groups["rid"].Value)
                     || HandedToACreate(code, members, m.Index))
-                    Add(Resolve(named), m.Index);
+                    Add(Track(named, m.Index), m.Index);
             }
 
             foreach (Match m in LogicalNameAssignment.Matches(code))
@@ -4541,7 +5506,7 @@ public class RecordOwnerAssignmentCensusTests
                 var id = Regex.Match(member, $@"\b{v}\s*\.\s*Id\s*=\s*(?<rid>Guid\.NewGuid\(\)|[A-Za-z_][\w\.]*)");
                 if (!id.Success || IsFreshId(code, members, m.Index, id.Groups["rid"].Value)
                     || HandedToACreate(code, members, m.Index, row: m.Groups["v"].Value))
-                    Add(Resolve(m), m.Index);
+                    Add(Track(m, m.Index), m.Index);
             }
         }
 
@@ -4612,7 +5577,7 @@ public class RecordOwnerAssignmentCensusTests
         RegexOptions.Compiled);
 
     /// <summary>True when <paramref name="id"/> is <c>Guid.NewGuid()</c>, or a variable the same member assigns from
-    /// <c>Guid.NewGuid()</c> or a generated id (a deterministic upsert key, as SignalEvaluationService's).</summary>
+    /// <c>Guid.NewGuid()</c> or a generated id (a deterministic upsert key).</summary>
     private static bool IsFreshId(string code, IReadOnlyList<int> members, int index, string id)
     {
         if (id.StartsWith("Guid.NewGuid", StringComparison.Ordinal))
@@ -4659,13 +5624,13 @@ public class RecordOwnerAssignmentCensusTests
             $@"\b(?:Create|Create\w*Async)\s*\(\s*{v}\s*[,)]|\bnew\s+CreateRequest\b[^;]*?\bTarget\s*=\s*{v}\b");
     }
 
-    private static string? TableOfEntitySet(string? entitySet)
+    private static string? TableOfEntitySet(string? entitySet, IReadOnlyCollection<string> tables)
     {
         if (string.IsNullOrEmpty(entitySet))
             return null;
         if (entitySet == "sprk_analyses")
             return "sprk_analysis";
-        return entitySet.EndsWith('s') && ChildTables.Contains(entitySet[..^1]) ? entitySet[..^1] : null;
+        return entitySet.EndsWith('s') && tables.Contains(entitySet[..^1]) ? entitySet[..^1] : null;
     }
 
     /// <summary>The text of the first method named <paramref name="method"/> (declaration to its closing brace).</summary>

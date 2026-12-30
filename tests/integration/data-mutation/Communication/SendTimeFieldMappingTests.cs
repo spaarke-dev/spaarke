@@ -13,12 +13,13 @@ using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using Spaarke.Dataverse;
+using Spaarke.Dataverse.FieldMapping;
 using Sprk.Bff.Api.Api.Filters;
 using Sprk.Bff.Api.Configuration;
-using Sprk.Bff.Api.Infrastructure.Exceptions;
-using Sprk.Bff.Api.Infrastructure.Graph;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
+using Sprk.Bff.Api.Infrastructure.Exceptions;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
+using Sprk.Bff.Api.Infrastructure.Graph;
 using Sprk.Bff.Api.Services.Ai.Context;
 using Sprk.Bff.Api.Services.Communication;
 using Sprk.Bff.Api.Services.Communication.Channels;
@@ -387,6 +388,51 @@ public class SendTimeFieldMappingTests
         _log.Messages.Should().NotContain(m => m.Contains(AnalysisTitle) || m.Contains(AnalysisSummary), "a log line never carries the value");
     }
 
+    /// <summary>#4673: two rules on the subject. The copy log names the rule whose value was sent, not the one it replaced.</summary>
+    [Fact]
+    public async Task OfTwoRulesOnOneColumn_TheCopyLogNamesTheOneWhoseValueIsSent()
+    {
+        var replaced = CopyRule("sprk_name", "sprk_subject", 0);
+        replaced.Id = Guid.NewGuid();
+        var kept = CopyRule("sprk_description", "sprk_subject", 1);
+        kept.Id = Guid.NewGuid();
+        _profiles
+            .Setup(p => p.GetFieldMappingProfileWithRulesAsync("sprk_analysis", "sprk_communication", true, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new FieldMappingProfileEntity
+            {
+                Id = Guid.NewGuid(),
+                Name = "Two rules on the subject",
+                SourceEntity = "sprk_analysis",
+                TargetEntity = "sprk_communication",
+                IsActive = true,
+                Rules = [replaced, kept],
+            });
+        _callerRead = MappingSourceCallerReadDouble.MirroringAppReads(_entities);
+        _log = new Sprk.Bff.Api.Tests.Integration.DataMutation.RecordOwnership.CapturingLog<CommunicationService>();
+
+        await Sut().SendAsync(Email(subject: "", body: "<p>b</p>", Analysed()), Http());
+
+        _stored!["sprk_subject"].Should().Be(AnalysisSummary);
+        _log.Entries.Where(e => e.Message.Contains("without the caller's column read")).Should().ContainSingle()
+            .Which.Message.Should().Contain(kept.Id.ToString()).And.Contain("sprk_analysis.sprk_description");
+    }
+
+    /// <summary>#4673: a value too long for the subject is not sent, so the copy log does not name its rule.</summary>
+    [Fact]
+    public async Task AValueThatDoesNotFit_IsNotLoggedAsCopied()
+    {
+        SubjectAndBodyProfile();
+        _analysis!["sprk_name"] = new string('s', SendTimeFieldMapping.MaxSubjectLength + 1);
+        _callerRead = MappingSourceCallerReadDouble.MirroringAppReads(_entities);
+        _log = new Sprk.Bff.Api.Tests.Integration.DataMutation.RecordOwnership.CapturingLog<CommunicationService>();
+
+        // The send itself is refused for want of a subject; only what the mapping logged is asked here.
+        await FluentActions.Awaiting(() => Sut().SendAsync(Email(subject: "", body: "", Analysed()), Http())).Should().ThrowAsync<Exception>();
+
+        _log.Entries.Where(e => e.Message.Contains("without the caller's column read")).Should().ContainSingle()
+            .Which.Message.Should().Contain("into sprk_body");
+    }
+
     /// <summary>
     /// Task 067 C2, must not fire: an analysis that is an association but not the PRIMARY one is not the email's filing parent, so
     /// the read is masked as before (#2188) and a column the caller cannot read is not copied.
@@ -466,6 +512,47 @@ public class SendTimeFieldMappingTests
         _callerRead.Paths.Should().ContainSingle("the access-model column is judged by the caller's read");
         _log.Entries.Should().Contain(e => e.Level == LogLevel.Warning
                                            && e.Message.Contains(AccessModelSourceColumns.ReadAsTheCallerWarning("sprk_subject")));
+        _log.Messages.Should().NotContain(m => m.Contains("not-to-be-copied"));
+    }
+
+    /// <summary>
+    /// A later rule for the same target reads the access-model column: the caller cannot read it, so it copies nothing and the body
+    /// keeps the business rule's value, and a field-secured business column of the filing parent still fills the subject.
+    /// </summary>
+    [Theory]
+    [InlineData("sprk_isinternalonly")]
+    [InlineData("sprk_accesspermission")]
+    public async Task ARuleReadingAnAccessModelColumn_TheCallerCannotRead_CopiesNothing_AndTheBusinessColumnsStillFill(string accessColumn)
+    {
+        _profiles
+            .Setup(p => p.GetFieldMappingProfileWithRulesAsync("sprk_analysis", "sprk_communication", true, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new FieldMappingProfileEntity
+            {
+                Name = "Analysis to Communication",
+                SourceEntity = "sprk_analysis",
+                TargetEntity = "sprk_communication",
+                IsActive = true,
+                Rules =
+                [
+                    CopyRule("sprk_name", "sprk_subject", 0),
+                    CopyRule("sprk_description", "sprk_body", 1),
+                    CopyRule(accessColumn, "sprk_body", 2),
+                ],
+            });
+        _analysis = Analysis(AnalysisId);
+        _analysis[accessColumn] = "not-to-be-copied";
+        _callerRead = MappingSourceCallerReadDouble.MirroringAppReads(_entities);
+        _callerRead.Secured.Add(accessColumn);
+        _callerRead.Secured.Add("sprk_name");
+        _log = new Sprk.Bff.Api.Tests.Integration.DataMutation.RecordOwnership.CapturingLog<CommunicationService>();
+
+        await Sut().SendAsync(Email(subject: "", body: "", Analysed()), Http());
+
+        var message = _graph.SendMailBody().Prop("message");
+        message.Prop("subject").GetString().Should().Be(AnalysisTitle, "a business column of the filing parent is copied");
+        message.Prop("body").Prop("content").GetString().Should().Be(AnalysisSummary, "nothing was copied from the access-model column");
+        _log.Entries.Should().Contain(e => e.Level == LogLevel.Warning
+                                           && e.Message.Contains(AccessModelSourceColumns.ReadAsTheCallerWarning("sprk_body")));
         _log.Messages.Should().NotContain(m => m.Contains("not-to-be-copied"));
     }
 
@@ -579,7 +666,7 @@ public class SendTimeFieldMappingTests
         _callerExternal = true;
         _entities
             .Setup(s => s.RetrieveAsync(
-                "sprk_analysis", AnalysisId, It.Is<string[]>(c => c.SequenceEqual(AnalysisAuthorizationFilter.AnalysisDocumentColumns)),
+                "sprk_analysis", AnalysisId, It.Is<string[]>(c => c.SequenceEqual(AnalysisAuthorizationFilter.AnalysisWithholdingColumns)),
                 It.IsAny<CancellationToken>()))
             .ThrowsAsync(new HttpRequestException("link read failed: upstream-secret"));
 
@@ -708,6 +795,20 @@ public class SendTimeFieldMappingTests
             It.IsAny<string>(), It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
+    /// <summary>spaarke-ip-module-r1: an analysis is the only source of a sent email's values. An IP right it is about is none.</summary>
+    [Fact]
+    public async Task WithAnIpRightAssociation_NoProfileIsLookedUp()
+    {
+        SubjectAndBodyProfile();
+        var right = Matter() with { EntityType = "sprk_ipright" };
+
+        var send = () => Sut().SendAsync(Email(subject: "", body: "<p>b</p>", right), Http());
+
+        await send.Should().ThrowAsync<SdapProblemException>();
+        _profiles.Verify(p => p.GetFieldMappingProfileWithRulesAsync(
+            It.IsAny<string>(), It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
     [Fact]
     public async Task WithTwoAnalysisAssociations_NoProfileIsLookedUp()
     {
@@ -797,7 +898,7 @@ public class SendTimeFieldMappingTests
     private void NothingOfTheAnalysisWasReadBeyondItsDocumentLinks() => _entities.Verify(
         e => e.RetrieveAsync(
             "sprk_analysis", It.IsAny<Guid>(),
-            It.Is<string[]>(c => !c.SequenceEqual(AnalysisAuthorizationFilter.AnalysisDocumentColumns)), It.IsAny<CancellationToken>()),
+            It.Is<string[]>(c => !c.SequenceEqual(AnalysisAuthorizationFilter.AnalysisWithholdingColumns)), It.IsAny<CancellationToken>()),
         Times.Never);
 
     // ── Doubles ──────────────────────────────────────────────────────────────────────────────────────────────

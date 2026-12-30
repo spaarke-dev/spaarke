@@ -45,6 +45,8 @@ import {
   DocumentSearchRegular,
   TaskListSquareLtrRegular,
   DocumentBulletListClockRegular,
+  CertificateRegular,
+  CalendarClockRegular,
 } from '@fluentui/react-icons';
 import type { SectionCategory } from './types';
 
@@ -338,6 +340,29 @@ export const SECTION_METADATA_CATALOG: readonly SectionMetadata[] = [
     category: 'ai',
     icon: DocumentSearchRegular,
     defaultHeight: '640px',
+  },
+  // spaarke-ip-module-r1 task 041 (FR-25, 2026-12-10): IP section — one grid of sprk_ipright across every IP type with a
+  // type filter chip; the shared DataverseEntityViewWidget (Pattern D, as matters). New opens the IP create wizard.
+  {
+    id: 'ip',
+    label: 'IP',
+    description: 'Your patents, trademarks, designs and other IP rights',
+    category: 'data',
+    icon: CertificateRegular,
+    defaultHeight: '480px',
+    contentSizing: 'clamped',
+    widthPreference: 'full',
+    entityName: 'sprk_ipright',
+  },
+  // spaarke-rules-engine-r1 task 609: Docketing section - the person's rules notices and the suggested Actions (Pattern D dual-use
+  // with the `docketing` direct widget).
+  {
+    id: 'docketing',
+    label: 'Docketing',
+    description: 'Your docketing notices and the suggested Actions that wait for a review',
+    category: 'data',
+    icon: CalendarClockRegular,
+    defaultHeight: '480px',
   },
 ] as const;
 

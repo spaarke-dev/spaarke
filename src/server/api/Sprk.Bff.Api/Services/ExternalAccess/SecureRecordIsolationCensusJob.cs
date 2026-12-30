@@ -134,7 +134,7 @@ public sealed class SecureRecordIsolationCensusJob : IScheduledJob
             try
             {
                 var dataverse = scope.ServiceProvider.GetRequiredService<IGenericEntityService>();
-                placement = await ExternalCollaboratorPlacement.EvaluateCensusAsync(dataverse, cancellationToken)
+                placement = await ExternalCollaboratorPlacement.EvaluateCensusAsync(dataverse, _configuration, cancellationToken)
                     .ConfigureAwait(false);
                 placementStatus = placement.Status;
             }

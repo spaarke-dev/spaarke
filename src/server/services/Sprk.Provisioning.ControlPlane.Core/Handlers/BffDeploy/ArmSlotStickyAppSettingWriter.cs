@@ -41,6 +41,7 @@ using Azure.ResourceManager;
 using Azure.ResourceManager.AppService;
 using Azure.ResourceManager.AppService.Models;
 using Microsoft.Extensions.Options;
+using Sprk.Provisioning.ControlPlane.Handlers.BulkAppSettings;
 
 namespace Sprk.Provisioning.ControlPlane.Handlers.BffDeploy;
 
@@ -67,7 +68,7 @@ namespace Sprk.Provisioning.ControlPlane.Handlers.BffDeploy;
 /// writes (production site only — Redis, the UAMI pin, AI endpoints) are absent on staging, the BFF there aborts at
 /// startup, and a swap would strip them from production. H4b's own staging write covers only H4b's settings.
 /// </remarks>
-public sealed class ArmSlotStickyAppSettingWriter : ISlotStickyAppSettingWriter
+public sealed class ArmSlotStickyAppSettingWriter : ISlotStickyAppSettingWriter, ISlotStickyNameWriter
 {
     private static readonly Uri ArmEndpoint = new("https://management.azure.com");
 
@@ -77,11 +78,13 @@ public sealed class ArmSlotStickyAppSettingWriter : ISlotStickyAppSettingWriter
     private readonly ArmClient _armClient;
     private readonly BffDeployOptions _options;
     private readonly ILogger<ArmSlotStickyAppSettingWriter> _logger;
+    private readonly TimeProvider _timeProvider;
 
     public ArmSlotStickyAppSettingWriter(
         ArmClient armClient,
         IOptions<BffDeployOptions> options,
-        ILogger<ArmSlotStickyAppSettingWriter> logger)
+        ILogger<ArmSlotStickyAppSettingWriter> logger,
+        TimeProvider? timeProvider = null)
     {
         ArgumentNullException.ThrowIfNull(armClient);
         ArgumentNullException.ThrowIfNull(options);
@@ -89,6 +92,7 @@ public sealed class ArmSlotStickyAppSettingWriter : ISlotStickyAppSettingWriter
         _armClient = armClient;
         _options = options.Value;
         _logger = logger;
+        _timeProvider = timeProvider ?? TimeProvider.System;
     }
 
     /// <inheritdoc/>
@@ -113,7 +117,7 @@ public sealed class ArmSlotStickyAppSettingWriter : ISlotStickyAppSettingWriter
         IReadOnlyList<string> mirroredNames = [];
         // ISS-033: while a swap is in flight on the site, ARM refuses every write to the slot with 409 "prepared for
         // swap". Wait for the swap (it completes on its own) rather than fail into a retry that hits the same 409.
-        var swapWait = System.Diagnostics.Stopwatch.StartNew();
+        var swapWaitStarted = _timeProvider.GetTimestamp();
         while (true)
         {
             try
@@ -121,36 +125,9 @@ public sealed class ArmSlotStickyAppSettingWriter : ISlotStickyAppSettingWriter
                 // (1) STICKY FIRST (see ISlotStickyAppSettingWriter): make the name
                 //     slot-sticky on the parent site before any value exists on the
                 //     slot, so no intermediate state lets a swap carry it.
-                //     Raw JSON, not SlotConfigNamesResource (T186 L43): on a site that
-                //     has never had a sticky name ARM answers `"id": null`, and the
-                //     SDK's SlotConfigNamesResourceData deserializer (1.5.0, the latest)
-                //     builds a ResourceIdentifier from it and throws
-                //     ArgumentNullException('resourceId') — so the typed GET can never
-                //     succeed on a new customer site.
-                var slotConfigNamesUri = new Uri(
-                    ArmEndpoint, $"{siteResource.Id}/config/slotConfigNames?api-version={SlotConfigNamesApiVersion}");
-                var namesObject = await WithTimeoutAsync(
-                    ct => SendSlotConfigNamesAsync(siteResource.Id, RequestMethod.Get, slotConfigNamesUri, null, ct),
-                    timeout, cancellationToken).ConfigureAwait(false);
-                var namesProperties = namesObject["properties"] as JsonObject ?? new JsonObject();
-
-                var mergedNames = MergeStickyAppSettingNames(ReadStringArray(namesProperties["appSettingNames"]), request.SettingName);
-                if (mergedNames.Changed)
-                {
-                    stickyNameAdded = true;
-                    // The PUT replaces the whole object: only appSettingNames changes;
-                    // connectionStringNames and azureStorageConfigNames go back exactly as read.
-                    var putProperties = new JsonObject();
-                    foreach (var property in namesProperties)
-                    {
-                        putProperties[property.Key] = property.Value?.DeepClone();
-                    }
-                    putProperties["appSettingNames"] = new JsonArray(mergedNames.Names.Select(n => (JsonNode?)JsonValue.Create(n)).ToArray());
-                    var putBody = new JsonObject { ["properties"] = putProperties };
-                    await WithTimeoutAsync(
-                        ct => SendSlotConfigNamesAsync(siteResource.Id, RequestMethod.Put, slotConfigNamesUri, putBody, ct),
-                        timeout, cancellationToken).ConfigureAwait(false);
-                }
+                var mergedNames = await EnsureNamesStickyAsync(siteResource, [request.SettingName], timeout, cancellationToken)
+                    .ConfigureAwait(false);
+                stickyNameAdded |= mergedNames.Changed;
 
                 // (2) The slot's settings: production's non-sticky settings (what a swap carries into production),
                 //     the slot's own sticky settings, and the guard — read both, build, write back whole (T186 L46).
@@ -184,30 +161,32 @@ public sealed class ArmSlotStickyAppSettingWriter : ISlotStickyAppSettingWriter
             }
             catch (RequestFailedException ex) when (IsSlotPreparedForSwap(ex))
             {
-                if (swapWait.Elapsed >= _options.SlotSwapTimeout)
+                var waited = _timeProvider.GetElapsedTime(swapWaitStarted);
+                if (waited >= _options.SlotSwapTimeout)
                 {
-                    _logger.LogWarning(ex,
+                    _logger.LogWarning(
                         "H9 slot-sticky app setting: a swap is still in flight after {Waited}: appService={AppService} slot={Slot}",
-                        swapWait.Elapsed, request.AppServiceName, request.SlotName);
+                        waited, request.AppServiceName, request.SlotName);
                     return new SlotStickyAppSettingResult.SlotSwapInProgress(
                         $"ARM still refuses slot '{request.SlotName}' of App Service '{request.AppServiceName}' after " +
-                        $"{swapWait.Elapsed:hh\\:mm\\:ss} because a swap is in flight (HTTP 409: configuration settings have been " +
+                        $"{waited:hh\\:mm\\:ss} because a swap is in flight (HTTP 409: configuration settings have been " +
                         "prepared for swap). Complete or cancel that swap (a swap with preview left half-way), then resume.");
                 }
 
                 _logger.LogInformation(
                     "H9 slot-sticky app setting: slot {Slot} of {AppService} is prepared for a swap in flight — waiting {Interval} (waited {Waited})",
-                    request.SlotName, request.AppServiceName, _options.SlotSwapInProgressPollInterval, swapWait.Elapsed);
-                await Task.Delay(_options.SlotSwapInProgressPollInterval, cancellationToken).ConfigureAwait(false);
+                    request.SlotName, request.AppServiceName, _options.SlotSwapInProgressPollInterval, waited);
+                await Task.Delay(_options.SlotSwapInProgressPollInterval, _timeProvider, cancellationToken).ConfigureAwait(false);
             }
             catch (RequestFailedException ex)
             {
-                _logger.LogWarning(ex,
-                    "H9 slot-sticky app setting failed: appService={AppService} slot={Slot} setting={SettingName} status={Status} errorCode={ErrorCode}",
-                    request.AppServiceName, request.SlotName, request.SettingName, ex.Status, ex.ErrorCode);
+                var fault = SettingsCallFault.Of(ex); // This writes the slot's whole set of settings: ARM's text goes nowhere.
+                _logger.LogWarning(
+                    "H9 slot-sticky app setting failed: appService={AppService} slot={Slot} setting={SettingName} fault={Fault}",
+                    request.AppServiceName, request.SlotName, request.SettingName, fault);
                 return new SlotStickyAppSettingResult.Failure(
                     $"ARM rejected setting slot-sticky app setting '{request.SettingName}' on slot '{request.SlotName}' of " +
-                    $"App Service '{request.AppServiceName}' (HTTP {ex.Status}, {ex.ErrorCode ?? "no-error-code"}): {ex.Message}");
+                    $"App Service '{request.AppServiceName}': {fault}.");
             }
         }
 
@@ -219,6 +198,79 @@ public sealed class ArmSlotStickyAppSettingWriter : ISlotStickyAppSettingWriter
             string.Join(",", mirroredNames));
 
         return new SlotStickyAppSettingResult.Success(stickyNameAdded, settingWritten);
+    }
+
+    /// <inheritdoc/>
+    public async Task<SlotStickyAppSettingResult> EnsureStickyNamesAsync(
+        string subscriptionId, string resourceGroupName, string appServiceName, IReadOnlyList<string> settingNames,
+        CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(subscriptionId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(resourceGroupName);
+        ArgumentException.ThrowIfNullOrWhiteSpace(appServiceName);
+        ArgumentNullException.ThrowIfNull(settingNames);
+
+        var siteResource = _armClient.GetWebSiteResource(WebSiteResource.CreateResourceIdentifier(
+            subscriptionId, resourceGroupName, appServiceName));
+        try
+        {
+            var (_, changed) = await EnsureNamesStickyAsync(siteResource, settingNames, _options.SlotSwapTimeout, cancellationToken)
+                .ConfigureAwait(false);
+            _logger.LogInformation("Slot-sticky names in place: appService={AppService} names={Names} added={Added}",
+                appServiceName, string.Join(",", settingNames), changed);
+            return new SlotStickyAppSettingResult.Success(StickyNameAdded: changed, SettingWritten: false);
+        }
+        catch (RequestFailedException ex)
+        {
+            _logger.LogWarning(ex, "Slot-sticky names failed: appService={AppService} names={Names} status={Status}",
+                appServiceName, string.Join(",", settingNames), ex.Status);
+            return new SlotStickyAppSettingResult.Failure(
+                $"ARM rejected making {string.Join(", ", settingNames)} slot-sticky on App Service '{appServiceName}' " +
+                $"(HTTP {ex.Status}, {ex.ErrorCode ?? "no-error-code"}).");
+        }
+    }
+
+    /// <summary>Reads the site's sticky names and, when one of <paramref name="settingNames"/> is missing, writes them back with it.</summary>
+    private async Task<(IReadOnlyList<string> Names, bool Changed)> EnsureNamesStickyAsync(
+        WebSiteResource siteResource, IReadOnlyList<string> settingNames, TimeSpan timeout, CancellationToken cancellationToken)
+    {
+        // Raw JSON, not SlotConfigNamesResource (T186 L43): on a site that has never had a sticky name ARM answers
+        // `"id": null`, and the SDK's SlotConfigNamesResourceData deserializer (1.5.0, the latest) builds a
+        // ResourceIdentifier from it and throws ArgumentNullException('resourceId') — so the typed GET can never succeed
+        // on a new customer site.
+        var slotConfigNamesUri = new Uri(
+            ArmEndpoint, $"{siteResource.Id}/config/slotConfigNames?api-version={SlotConfigNamesApiVersion}");
+        var namesObject = await WithTimeoutAsync(
+            ct => SendSlotConfigNamesAsync(siteResource.Id, RequestMethod.Get, slotConfigNamesUri, null, ct),
+            timeout, cancellationToken).ConfigureAwait(false);
+        var namesProperties = namesObject["properties"] as JsonObject ?? new JsonObject();
+
+        IReadOnlyList<string> names = ReadStringArray(namesProperties["appSettingNames"])?.ToList() ?? [];
+        var changed = false;
+        foreach (var settingName in settingNames)
+        {
+            var merged = MergeStickyAppSettingNames(names, settingName);
+            names = merged.Names;
+            changed |= merged.Changed;
+        }
+        if (!changed)
+        {
+            return (names, false);
+        }
+
+        // The PUT replaces the whole object: only appSettingNames changes;
+        // connectionStringNames and azureStorageConfigNames go back exactly as read.
+        var putProperties = new JsonObject();
+        foreach (var property in namesProperties)
+        {
+            putProperties[property.Key] = property.Value?.DeepClone();
+        }
+        putProperties["appSettingNames"] = new JsonArray(names.Select(n => (JsonNode?)JsonValue.Create(n)).ToArray());
+        var putBody = new JsonObject { ["properties"] = putProperties };
+        await WithTimeoutAsync(
+            ct => SendSlotConfigNamesAsync(siteResource.Id, RequestMethod.Put, slotConfigNamesUri, putBody, ct),
+            timeout, cancellationToken).ConfigureAwait(false);
+        return (names, true);
     }
 
     /// <summary>

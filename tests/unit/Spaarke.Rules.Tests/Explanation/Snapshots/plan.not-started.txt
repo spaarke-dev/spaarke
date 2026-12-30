@@ -1,0 +1,11 @@
+Outcome plan for the Action US.PAT.OA.NONFINAL.MAILED (Action id action-0001)
+As of: 8 Dec 2026
+Release: none (not from a release bundle)
+Engine version: 1.0.0
+Calendars: none
+Assurance: draft - not counsel-verified (no outcome was decided, so no rule version is named)
+
+Outcomes: none
+
+Reasons nothing was decided (1):
+  1. Not started (information only, not for review) (rule US-TM-RENEWAL): Not started: the Action US.TM.REGISTERED arrived while the right is at stage PUBLISHED_FOR_OPPOSITION, and the series starts only at REGISTERED, IN_GRACE_PERIOD. Nothing is planned for it; information only. No outcome is created for it.

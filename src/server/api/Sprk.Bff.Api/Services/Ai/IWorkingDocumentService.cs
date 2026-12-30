@@ -36,18 +36,29 @@ public interface IWorkingDocumentService
         CancellationToken cancellationToken);
 
     /// <summary>
-    /// Mark analysis as completed and copy working document to final output.
-    /// Updates status, timestamps, and token usage.
+    /// Marks the analysis Completed: writes its own workflow status (<c>sprk_analysisstatus</c> = Completed, as an
+    /// <c>OptionSetValue</c>) and <c>sprk_completedon</c> (UTC now). It does NOT write <c>statuscode</c> or <c>statecode</c>, so the
+    /// record stays active and editable. The token counts are logged, not stored.
     /// </summary>
     /// <param name="analysisId">The analysis record ID.</param>
     /// <param name="inputTokens">Input token count.</param>
     /// <param name="outputTokens">Output token count.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
-    Task FinalizeAnalysisAsync(
+    /// <returns><c>true</c> when the analysis was marked Completed; <c>false</c> when the write failed (logged with the exception type only).</returns>
+    Task<bool> FinalizeAnalysisAsync(
         Guid analysisId,
         int inputTokens,
         int outputTokens,
         CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Marks a run that finished but produced no content by design (for example, side-effect nodes only): writes ONLY
+    /// <c>sprk_completedon</c> (UTC now). <c>sprk_analysisstatus</c> stays as it was (it is not set to Completed: there is no result),
+    /// and <c>statuscode</c>/<c>statecode</c> are not written. The results reader reads the set completion time as "the run finished
+    /// and had nothing to save", as opposed to a save that failed.
+    /// </summary>
+    /// <returns><c>true</c> when written; <c>false</c> when the write failed (logged with the exception type only).</returns>
+    Task<bool> CompleteWithoutOutputAsync(Guid analysisId, CancellationToken cancellationToken);
 
     // unified-access-control-r2 task 162 (owner round 10 item 1): SaveToSpeAsync was DELETED with its only
     // caller, POST /api/ai/analysis/{analysisId}/save (no caller in the repo, not in any published API description).

@@ -15,6 +15,7 @@ import { isDevMockEnabled } from './dev-mock';
 import { clearStoredRealm } from './auth/realm';
 import { clearInviteCode } from './auth/invite-code';
 import { clearActiveBackend } from './auth/backend-selection';
+import { clearGridClientCache } from './services/gridDataverseClient';
 import { accountsForActivePlane, isWorkforceHomePlaneActive } from './auth/msal-auth';
 import { AppHeader, portalTitleFor } from './components/AppHeader';
 import { AuthGuard } from './components/AuthGuard';
@@ -213,6 +214,7 @@ export const App: React.FC<{ teamsHost?: boolean }> = ({ teamsHost = false }) =>
     clearInviteCode(); // task 185: the invite code is per tab and per sign-in
     // The tab's active customer key goes with the realm, so the next sign-in re-selects the customer (task 041).
     clearActiveBackend();
+    clearGridClientCache(); // D-59: the grid configuration / metadata session cache ends with the session
     void instance.logoutRedirect();
   }, [instance]);
 

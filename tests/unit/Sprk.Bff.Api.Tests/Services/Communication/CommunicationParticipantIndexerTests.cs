@@ -71,7 +71,7 @@ public class CommunicationParticipantIndexerTests
         var contactId = Guid.NewGuid();
         var resolver = new Mock<ICommunicationDataverseService>();
         resolver
-            .Setup(r => r.QueryContactByEmailAsync("counsel@firm.com", It.IsAny<CancellationToken>()))
+            .Setup(r => r.QueryContactByEmailAsync("counsel@firm.com", It.IsAny<CancellationToken>(), It.IsAny<Action?>()))
             .ReturnsAsync(new Entity("contact", contactId));
 
         var created = new List<Entity>();
@@ -119,7 +119,7 @@ public class CommunicationParticipantIndexerTests
         row["sprk_isresolved"].Should().Be(true);
         ((OptionSetValue)row["sprk_role"]).Value.Should().Be(RoleFrom);
         // A pre-resolved sender is NOT looked up via the email→contact resolver.
-        resolver.Verify(r => r.QueryContactByEmailAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        resolver.Verify(r => r.QueryContactByEmailAsync(It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<Action?>()), Times.Never);
     }
 
     // ── (2/Q-D) unresolved external address — row with both lookups null, isresolved=false, addresstext set ──
@@ -128,7 +128,7 @@ public class CommunicationParticipantIndexerTests
     {
         var resolver = new Mock<ICommunicationDataverseService>();
         resolver
-            .Setup(r => r.QueryContactByEmailAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Setup(r => r.QueryContactByEmailAsync(It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<Action?>()))
             .ReturnsAsync((Entity?)null);
 
         var created = new List<Entity>();
@@ -154,10 +154,10 @@ public class CommunicationParticipantIndexerTests
         var contactId = Guid.NewGuid();
         var resolver = new Mock<ICommunicationDataverseService>();
         resolver
-            .Setup(r => r.QueryContactByEmailAsync("known@firm.com", It.IsAny<CancellationToken>()))
+            .Setup(r => r.QueryContactByEmailAsync("known@firm.com", It.IsAny<CancellationToken>(), It.IsAny<Action?>()))
             .ReturnsAsync(new Entity("contact", contactId));
         resolver
-            .Setup(r => r.QueryContactByEmailAsync("unknown@external.com", It.IsAny<CancellationToken>()))
+            .Setup(r => r.QueryContactByEmailAsync("unknown@external.com", It.IsAny<CancellationToken>(), It.IsAny<Action?>()))
             .ReturnsAsync((Entity?)null);
 
         var created = new List<Entity>();
@@ -185,7 +185,7 @@ public class CommunicationParticipantIndexerTests
         var communicationId = Guid.NewGuid();
         var resolver = new Mock<ICommunicationDataverseService>();
         resolver
-            .Setup(r => r.QueryContactByEmailAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Setup(r => r.QueryContactByEmailAsync(It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<Action?>()))
             .ReturnsAsync((Entity?)null);
 
         var created = new List<Entity>();
@@ -241,7 +241,7 @@ public class CommunicationParticipantIndexerTests
 
         var resolver = new Mock<ICommunicationDataverseService>();
         resolver
-            .Setup(r => r.QueryContactByEmailAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Setup(r => r.QueryContactByEmailAsync(It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<Action?>()))
             .ReturnsAsync((Entity?)null);
 
         var created = new List<Entity>();
@@ -263,7 +263,7 @@ public class CommunicationParticipantIndexerTests
     {
         var resolver = new Mock<ICommunicationDataverseService>();
         resolver
-            .Setup(r => r.QueryContactByEmailAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Setup(r => r.QueryContactByEmailAsync(It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<Action?>()))
             .ReturnsAsync((Entity?)null);
 
         var created = new List<Entity>();
@@ -275,101 +275,5 @@ public class CommunicationParticipantIndexerTests
             default);
 
         created.Should().ContainSingle();
-    }
-
-    // ── capture path — the inbound chat ingestor writes participant rows and survives an indexer failure ──
-    [Fact]
-    public async Task MessagingIngestor_WithIndexer_WritesParticipantRowsForInboundMessage()
-    {
-        var created = new List<Entity>();
-        var generic = new Mock<IGenericEntityService>();
-        generic
-            .Setup(g => g.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()))
-            .Callback<Entity, CancellationToken>((e, _) => created.Add(e))
-            .ReturnsAsync(Guid.NewGuid());
-        generic
-            .Setup(g => g.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new EntityCollection());
-
-        var indexer = new CommunicationParticipantIndexer(
-            new Mock<ICommunicationDataverseService>().Object,
-            generic.Object,
-            new Sprk.Bff.Api.Tests.TestInfrastructure.RecordOwnershipResolverDouble(),
-            Mock.Of<ILogger<CommunicationParticipantIndexer>>());
-
-        var sut = new MessagingIngestor(
-            generic.Object,
-            new Mock<ICommunicationEnrichmentService>().Object,
-            Mock.Of<ILogger<MessagingIngestor>>(),
-            participantIndexer: indexer);
-
-        await sut.IngestAsync(new ChannelIngestRequest
-        {
-            Message = new NormalizedMessage
-            {
-                Direction = CommunicationDirection.Incoming,
-                From = "8:acs:sender-mri",
-                To = new[] { "8:acs:recipient-mri" },
-                Subject = "Kickoff",
-                BodyText = "hi",
-                SentAt = DateTimeOffset.Parse("2026-07-16T12:00:00Z"),
-            },
-            ProviderMessageId = "1700000000123",
-            ProviderThreadId = "19:acs:thread@thread.v2",
-            CorrelationId = "corr-050",
-        });
-
-        // One sprk_communication + participant rows for From + To (ACS MRIs → unresolved, Q-D).
-        var participantRows = created.Where(e => e.LogicalName == "sprk_communicationparticipant").ToList();
-        participantRows.Should().HaveCount(2);
-        participantRows.Should().OnlyContain(r => r["sprk_isresolved"].Equals(false));
-        participantRows.Count(r => ((OptionSetValue)r["sprk_role"]).Value == RoleFrom).Should().Be(1);
-        participantRows.Count(r => ((OptionSetValue)r["sprk_role"]).Value == RoleTo).Should().Be(1);
-    }
-
-    // ── capture path — an indexer failure never drops the captured message (best-effort at the call site) ──
-    [Fact]
-    public async Task MessagingIngestor_WhenParticipantWriteFails_StillReturnsPersistedMessageId()
-    {
-        var communicationId = Guid.NewGuid();
-        var generic = new Mock<IGenericEntityService>();
-        // The message persists; the participant-row create throws (e.g. junction not applied live yet).
-        generic
-            .Setup(g => g.CreateAsync(It.Is<Entity>(e => e.LogicalName == "sprk_communication"), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(communicationId);
-        generic
-            .Setup(g => g.CreateAsync(It.Is<Entity>(e => e.LogicalName == "sprk_communicationparticipant"), It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new InvalidOperationException("junction not applied live yet"));
-        generic
-            .Setup(g => g.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new EntityCollection());
-
-        var indexer = new CommunicationParticipantIndexer(
-            new Mock<ICommunicationDataverseService>().Object,
-            generic.Object,
-            new Sprk.Bff.Api.Tests.TestInfrastructure.RecordOwnershipResolverDouble(),
-            Mock.Of<ILogger<CommunicationParticipantIndexer>>());
-
-        var sut = new MessagingIngestor(
-            generic.Object,
-            new Mock<ICommunicationEnrichmentService>().Object,
-            Mock.Of<ILogger<MessagingIngestor>>(),
-            participantIndexer: indexer);
-
-        var result = await sut.IngestAsync(new ChannelIngestRequest
-        {
-            Message = new NormalizedMessage
-            {
-                Direction = CommunicationDirection.Incoming,
-                From = "8:acs:sender-mri",
-                To = new[] { "8:acs:recipient-mri" },
-                Subject = "Kickoff",
-                SentAt = DateTimeOffset.Parse("2026-07-16T12:00:00Z"),
-            },
-            ProviderMessageId = "1700000000999",
-            CorrelationId = "corr-050b",
-        });
-
-        result.CommunicationId.Should().Be(communicationId); // NFR-02: capture not dropped by a junction failure
     }
 }

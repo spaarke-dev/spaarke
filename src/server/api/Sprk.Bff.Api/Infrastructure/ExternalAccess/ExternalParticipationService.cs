@@ -1159,7 +1159,9 @@ public class ExternalParticipationService
     /// a failed read gets, with its unreadable marker, so the write-time grant policy reports "could not be read".
     /// Every consumer of this reader inherits it (the read-time evaluator, the grant policy, the internal user-share
     /// last-reader rule).</para>
-    /// <para>A null <c>sprk_accesspermission</c> is Standard — today's behaviour, unchanged (task 138).</para>
+    /// <para>A null <c>sprk_accesspermission</c> is Standard — today's behaviour, unchanged (task 138). #3705: a value that is
+    /// no known level (not Standard, Limited or Restricted) is Restricted, the most restrictive level (fail closed,
+    /// <see cref="Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.RanksAsRestricted"/>); it is never Limited.</para>
     /// <para><b>Task 137 · defect C5 — the root's own state.</b> Only <c>statecode</c> 0 is active. A non-zero OR
     /// NULL state is INACTIVE (fail closed, NFR-01): Dataverse never writes a null <c>statecode</c>, so a row
     /// without one is a row whose state was not read. No default for the parameter — every caller says what it
@@ -1170,7 +1172,7 @@ public class ExternalParticipationService
             ? RootRecordFlags.Unreadable
             : new(
                 IsSecure: isSecure == true,
-                IsRestricted: accessPermission == AccessPermissionRestricted,
+                IsRestricted: Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.RanksAsRestricted(accessPermission),
                 IsLimited: accessPermission == AccessPermissionLimited,
                 IsInactive: stateCode != 0);
 

@@ -37,16 +37,9 @@ import { fieldValue, withValue } from '../decisionDraft';
 import type { StepScope } from '../decisionDraft';
 import { useDecisionItem } from '../decisionItemContext';
 import type { DecisionAction } from '../decisionWizardTypes';
+import { EMAIL_COPY_CODES, EMAIL_MESSAGE_CODES, declaresCopies } from '../emailActionParameters';
 
-/** The parameter codes the composer edits. */
-export const EMAIL_MESSAGE_CODES: readonly string[] = ['to', 'subject', 'body'];
-
-/** Task 190 (D-222): the copy-line codes an action may declare; the composer edits them when it declares both. */
-export const EMAIL_COPY_CODES: readonly string[] = ['cc', 'bcc'];
-
-/** True when the action declares `cc` and `bcc`, so the composer's Cc and Bcc are committed (and sent) rather than warned about. */
-export const declaresCopies = (action: Pick<DecisionAction, 'parameters'>): boolean =>
-  EMAIL_COPY_CODES.every(code => action.parameters.some(p => p.code === code));
+export { EMAIL_COPY_CODES, EMAIL_MESSAGE_CODES, declaresCopies };
 
 const SEPARATORS = /[;,\s]+/;
 

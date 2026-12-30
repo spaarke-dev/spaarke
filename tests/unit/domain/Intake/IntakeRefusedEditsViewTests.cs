@@ -68,6 +68,31 @@ public sealed class IntakeRefusedEditsViewTests
     }
 
     [Fact]
+    public void From_TwoSubjects_TheSameIndexInEachSubject_IsShownTwice_BySubjectThenIndex_EachNamingItsSubject()
+    {
+        // Task 021c-3: each subject numbers its edits from 0, so the same index in two subjects is two edits (they collapsed into one).
+        var state = StateWith(4,
+            new IntakeRefusedEdit(IntakeRefusedEdit.Sources.Engine, 3, "not_found", "nda.assignment", 1),
+            new IntakeRefusedEdit(IntakeRefusedEdit.Sources.Engine, 3, "not_unique", "nda.term", 0),
+            new IntakeRefusedEdit(IntakeRefusedEdit.Sources.Precheck, 1, "edit_invalid", "nda.term", 1),
+            new IntakeRefusedEdit(IntakeRefusedEdit.Sources.Engine, 3, "not_found", "nda.assignment", 1));
+
+        var shown = IntakeRefusedEditsView.From(state)!;
+
+        shown.Edits.Should().Equal(
+            new DecisionPlanRefusedEdit(3, "not_unique", "nda.term", 0),
+            new DecisionPlanRefusedEdit(1, "edit_invalid", "nda.term", 1),
+            new DecisionPlanRefusedEdit(3, "not_found", "nda.assignment", 1));
+        shown.Shown.Should().Be(3, "a repeated (subject, index) pair is shown once");
+        shown.Count.Should().Be(4);
+
+        // The subject is a member only when the run stored one; a run with one subject serializes exactly as before (above).
+        using var json = JsonDocument.Parse(JsonSerializer.Serialize(shown, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+        json.RootElement.GetProperty("edits")[0].EnumerateObject().Select(p => p.Name).Should().Equal("index", "code", "topicId", "subject");
+        json.RootElement.GetProperty("edits")[0].GetProperty("subject").GetInt32().Should().Be(0);
+    }
+
+    [Fact]
     public void From_TheRunCapsTheStoredList_ButTheCountStaysExact_AndShownSaysSo()
     {
         var stored = Enumerable.Range(0, IntakePersistedOutputs.MaxStoredRefusedEdits)

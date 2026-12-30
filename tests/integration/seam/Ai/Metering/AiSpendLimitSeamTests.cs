@@ -53,6 +53,8 @@ public sealed class AiSpendLimitSeamTests
                 [new OpenAiChat.UserChatMessage("p")], BinaryData.FromString("{}"), "s", "gpt-4o"),
             [nameof(OpenAiClient.GetStructuredCompletionRawAsync)] = c => c.GetStructuredCompletionRawAsync(
                 "p", BinaryData.FromString("{}"), "s"),
+            [nameof(OpenAiClient.GetStructuredCompletionWithProbabilitiesAsync)] = c => c.GetStructuredCompletionWithProbabilitiesAsync(
+                "p", BinaryData.FromString("{}"), "s"),
             [nameof(OpenAiClient.StreamStructuredCompletionAsync)] = c => Drain(c.StreamStructuredCompletionAsync(
                 [new OpenAiChat.UserChatMessage("p")], BinaryData.FromString("{}"), "s")),
         };

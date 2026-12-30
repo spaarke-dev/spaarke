@@ -1,4 +1,5 @@
 ---
+disable-model-invocation: true
 description: Interactive production release deployment — pre-flight, environment selection, change detection, confirmation gate, script execution, and release tagging
 tags: [deploy, release, production, operations]
 techStack: [powershell, azure, dataverse, pac-cli]
@@ -92,10 +93,9 @@ pac org who
 Read `config/environments.json` and validate that **every** `bffApiUrl` value is host-only:
 
 ```
-OK:    https://spe-api-dev-67e2xz.azurewebsites.net
-OK:    https://api.spaarke.com
-FAIL:  https://api.spaarke.com/api        <-- MUST NOT end with /api
-FAIL:  https://api.spaarke.com/           <-- MUST NOT have trailing slash
+OK:    https://spaarke-bff-dev.azurewebsites.net
+FAIL:  https://spaarke-bff-dev.azurewebsites.net/api   <-- MUST NOT end with /api
+FAIL:  https://spaarke-bff-dev.azurewebsites.net/      <-- MUST NOT have trailing slash
 ```
 
 #### Report to Operator
@@ -332,7 +332,7 @@ If `Deploy-Release.ps1` reports a failure:
 | Phase 1 (Build) | No rollback needed — nothing was deployed. Fix the build error and re-run. |
 | Phase 2 (BFF API) | If `-UseSlotDeploy` was used, the script auto-rolls back. Otherwise: `az webapp deployment slot swap` to swap back. |
 | Phase 3 (Solutions) | SpaarkeMaster is never downgraded — roll forward (fix in dev, higher version, export, CI publish, re-run). A **refused** import (type switch / downgrade) changed nothing. See `docs/procedures/production-release.md` "Dataverse Solution Rollback". |
-| Phase 4 (Web Resources) | `dist/` is not committed, so rebuild from the previous tag in a separate worktree (`git worktree add --detach <path> <tag>`), then re-run the web resource scripts from there. Faster: before deploying, download each target's current content (`webresourceset?$select=name,content`) as a restore point and re-upload it. |
+| Phase 4 (Web Resources) | `dist/` is not committed, so rebuild from the previous tag in a separate worktree (`git worktree add --detach <path> <tag>`), then re-run the web resource scripts from there and remove that worktree with `scripts/worktree/Remove-WorktreeSafe.ps1`. Faster: before deploying, download each target's current content (`webresourceset?$select=name,content`) as a restore point and re-upload it. |
 | Phase 5 (Validation) | Validation failure means something is misconfigured. Check the validation output for specifics. Do NOT tag the release. |
 
 ---

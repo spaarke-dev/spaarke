@@ -1,8 +1,8 @@
 # Test Architecture
 
-> **Last Updated**: 2026-06-26
-> **Last Reviewed**: 2026-06-26
-> **Reviewed By**: ci-cd-unit-test-remediation-r1 (task CICD-023, spec FR-B04)
+> **Last Updated**: 2026-12-09
+> **Last Reviewed**: 2026-12-09
+> **Reviewed By**: bff-test-host-sharing-r1 (task 006, spec FR-16); first version: ci-cd-unit-test-remediation-r1 (task CICD-023, spec FR-B04)
 > **Status**: New
 > **Applies To**: All .NET test projects (`tests/unit/**`, `tests/integration/**`). React/PCF Jest is OUT of scope.
 > **Supersedes**: The coverage-% gating culture previously codified in `tests/CLAUDE.md` (80/70/90% targets), `.claude/constraints/testing.md` (80% line coverage MUST rule, "<100ms per test" rule, "mock all I/O" rule). This document is the binding cross-cutting reference for what good Spaarke tests look like — concrete patterns to use, concrete anti-patterns to refuse.
@@ -23,6 +23,7 @@ Spaarke deliberately rejects coverage-percentage as a quality signal. Coverage i
 4. **MUST** mock at module boundaries only — never at the HTTP-handler level or DI-registration level (per §5)
 5. **MUST NOT** introduce coverage-% targets or "<N ms per test" rules to any directive file
 6. **MUST NOT** add tests in the explicit ban list (per §5)
+7. **MUST** build one host per test class and reset per-test state through the fixture; **MUST NOT** build a host inside a test (per §2, "One host per class")
 
 ---
 
@@ -54,6 +55,19 @@ Spaarke inverts the classical unit-heavy pyramid. The shape is:
 - New code with a meaningful integration surface (endpoint, service that talks to Dataverse, auth path, tenant-scoped query) **MUST** ship with an integration test, not a unit test.
 - Pure logic (transforms, validators, parsers, FormatX helpers) **MUST** go under `tests/unit/domain/**` as a fast in-process unit test.
 - Anything between — a service with one mockable dependency — defaults to integration. If you cannot articulate why a unit test is more valuable than an integration test, write the integration test.
+
+### One host per class; per-test state through the fixture's reset
+
+A `WebApplicationFactory<Program>` builds a whole BFF host: the DI graph, options and middleware. Building one per test is the main cost of the BFF test run, and a host built per test also hides which state a test depends on. The rule:
+
+- **One host per test class.** The class takes its factory as an `IClassFixture` (an `ICollectionFixture` only when several classes share the same configuration and measured numbers justify it: sharing trades parallelism for host starts). A test never builds a factory (`new XFactory()`) and never calls `WithWebHostBuilder`.
+- **Per-test state goes through the fixture's reset.** The factory implements `ISharedHostFixture` and holds a `SharedHostFixture`. It registers once everything a test can change: `CreateSlot<T>()` for a double a test swaps (unset before every test; calling it while unset throws `SlotNotSetException`), and `Register(Action)` for a mock reset, a cache clear or an in-memory world. The test class derives from `SharedHostTest<TFixture>`, whose constructor runs every reset (`BeginTest()`) and whose `Dispose` ends the test; two tests using one host at once throw `SharedHostOverlapException`.
+- **A different configuration is a different fixture.** Options, feature flags, an environment or an authentication scheme registered differently cannot be per-test state.
+- **Keeps its own host.** A test whose assertion is about start-up itself (option validation failing the start, `ValidateOnBuild`, a missing setting refusing to boot, hosting-startup behaviour) builds a host per test and says why in a one-line comment (`// Keeps its own host: <reason>`).
+- **Leak check.** Sharing is correct only if no test depends on another. `scripts/quality/Invoke-TestLeakCheck.ps1 -Class <Namespace.ClassName>` runs the class normally, in reverse order (`SPRK_TEST_ORDER=reverse`, selecting `ReverseOrderTestCaseOrderer`) and each test alone, and reports `IDENTICAL` or `DIFFERENT`. Run it for every class converted to a shared host and after any change to a fixture's reset.
+- **Ratchet.** `tests/Spaarke.ArchTests/WithWebHostBuilderRatchetTests.cs` lists today's per-test `WithWebHostBuilder` sites; a new one fails the test, and a site that is removed must also leave the list.
+
+The building blocks are in `tests/unit/Sprk.Bff.Api.Tests/TestInfrastructure/SharedHost/`. The class-fixture template with code is in [`tests/CLAUDE.md`](../../tests/CLAUDE.md), "Authoring Template — Integration-First".
 
 ---
 
@@ -207,7 +221,7 @@ This standard is binding because three mechanisms enforce it at the points where
 
 | Reference | What it adds |
 |-----------|--------------|
-| [`tests/CLAUDE.md`](../../tests/CLAUDE.md) | Per-test-tree authoring guidance (integration-first AAA template, "every bug = regression test", "every new endpoint = ≥1 integration test"). Cites this document as the cross-cutting standard. |
+| [`tests/CLAUDE.md`](../../tests/CLAUDE.md) | Per-test-tree authoring guidance (integration-first class-fixture template, one host per class, "every bug = regression test", "every new endpoint = ≥1 integration test"). Cites this document as the cross-cutting standard. |
 | [`.claude/constraints/testing.md`](../../.claude/constraints/testing.md) | Binding MUST/MUST NOT rules in constraint form (path conventions, ban list, no coverage targets). Cites this document for definitions and examples. |
 | [`docs/adr/ADR-038-testing-strategy.md`](../adr/ADR-038-testing-strategy.md) | Standalone testing-strategy ADR recording the policy reversal away from coverage-% gating. NOT a supersession of ADR-022 (which is PCF Platform Libraries). |
 | [`docs/procedures/testing-and-code-quality.md`](../procedures/testing-and-code-quality.md) | Day-to-day testing workflow: how to run, how to debug, how to file new tests in the right path. |

@@ -7,6 +7,7 @@ using Microsoft.Extensions.Caching.Distributed;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
+using Spaarke.Dataverse.Onboarding;
 using Spaarke.Scheduling;
 using Sprk.Bff.Api.Services.Jobs;
 
@@ -59,7 +60,8 @@ namespace Sprk.Bff.Api.Services.Dataverse;
 /// <see cref="ReportOnlyTablesConfigKey"/> (default <see cref="DefaultReportOnlyTables"/>: Signals and Decision Records) are
 /// scanned, counted and sampled, but the job never writes them, neither as a direct repair nor in the cascade below another
 /// row it repairs. Every other table keeps repairing (the storage resolver's 409-stale recovery depends on it). Set the key
-/// to an empty value to let the job write them; the BFF's own re-file paths re-stamp them regardless.</para>
+/// to an empty value to let the job write them. The BFF's own re-file paths write them regardless, but a stale row of a held table
+/// that such a path left is repaired by nothing until the hold is lifted; a run says so when it found one.</para>
 ///
 /// <para><b>Placement</b> (ADR-052; CLAUDE.md §10): in the BFF on the in-process <c>Spaarke.Scheduling</c> host — BFF
 /// domain code (<see cref="CoreAncestorResolver"/>, the restamper) over BFF-owned tables, BFF identity, low volume (live
@@ -172,12 +174,21 @@ public sealed class CoreAncestorStampReconciliationJob : IScheduledJob
         }
     }
 
-    public async Task<JobRunResult> ExecuteAsync(JobRunContext context, CancellationToken cancellationToken)
+    public Task<JobRunResult> ExecuteAsync(JobRunContext context, CancellationToken cancellationToken)
+        => ExecuteAsync(context, checkOnlyBatchId: null, cancellationToken);
+
+    /// <summary>
+    /// The run, with the data onboarding seam for task 061's check-only verify (task 016, FR-19). Rows of an unreleased import
+    /// batch, and migrated events, are skipped (<see cref="MigrationGuard"/>). <paramref name="checkOnlyBatchId"/> lifts that
+    /// for the one named batch and makes the whole run report-only, so the verify sees the batch's stale stamps and writes
+    /// nothing. Scheduled runs pass null.
+    /// </summary>
+    internal async Task<JobRunResult> ExecuteAsync(JobRunContext context, Guid? checkOnlyBatchId, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(context);
 
         var started = _timeProvider.GetTimestamp();
-        var writesEnabled = WritesEnabled;
+        var writesEnabled = WritesEnabled && checkOnlyBatchId is null;
         var reportOnlyTables = ReportOnlyTables;
         var counts = new RunCounts();
         var problems = new List<string>();
@@ -212,8 +223,9 @@ public sealed class CoreAncestorStampReconciliationJob : IScheduledJob
             // Where a truncated scan continues next run (the BFF's distributed cache — the store the idempotency claims
             // already use). Absent or failing → every run starts at the top (reported, never silent).
             var cursors = scope.ServiceProvider.GetService<IDistributedCache>();
+            var guard = scope.ServiceProvider.GetRequiredService<MigrationGuard>();
 
-            var stale = await FindStaleAsync(entityService, cursors, counts, problems, context, cancellationToken)
+            var stale = await FindStaleAsync(entityService, guard, checkOnlyBatchId, cursors, counts, problems, context, cancellationToken)
                 .ConfigureAwait(false);
 
             counts.Stale = stale.Count;
@@ -238,6 +250,15 @@ public sealed class CoreAncestorStampReconciliationJob : IScheduledJob
                     }
 
                     await RepairAsync(idempotency, row, counts, reportOnlyTables, context, cancellationToken).ConfigureAwait(false);
+                }
+
+                if (counts.ReportedOnly > 0)
+                {
+                    _logger.LogInformation(
+                        "{Prefix} {ReportedOnly} stale rows are in tables held back by {Key} ([{ReportOnlyTables}]); nothing repairs them "
+                        + "until the hold is lifted. correlationId={CorrelationId}",
+                        LogPrefix, counts.ReportedOnly, ReportOnlyTablesConfigKey,
+                        string.Join(",", reportOnlyTables.Order(StringComparer.Ordinal)), context.CorrelationId);
                 }
             }
         }
@@ -311,6 +332,8 @@ public sealed class CoreAncestorStampReconciliationJob : IScheduledJob
                     counts.ScanFailures,
                     counts.Truncated,
                     counts.Resumed,
+                    counts.Suppressed,
+                    counts.SuppressedFlagWithoutBatch,
                     sampleStale = counts.StaleSample,
                 },
                 ResultJsonOptions));
@@ -322,6 +345,8 @@ public sealed class CoreAncestorStampReconciliationJob : IScheduledJob
     /// </summary>
     private async Task<List<StaleRow>> FindStaleAsync(
         IGenericEntityService entityService,
+        MigrationGuard guard,
+        Guid? checkOnlyBatchId,
         IDistributedCache? cursors,
         RunCounts counts,
         List<string> problems,
@@ -372,6 +397,14 @@ public sealed class CoreAncestorStampReconciliationJob : IScheduledJob
             }
 
             var columns = CoreAncestorRestamper.ChildColumns(childTable, host, withPairType: true);
+
+            // Data onboarding task 016: the MigrationGuard facts of a landing table, when the environment has them.
+            var guardColumns = MigrationGuard.ColumnsFor(childTable).Where(c => host.Contains(c) && !columns.Contains(c)).ToArray();
+            if (guardColumns.Length > 0)
+            {
+                columns = [.. columns, .. guardColumns];
+            }
+
             var parties = CoreAncestorResolver.PartyRegardingColumnNames(childTable);
             var orphans = OrphanClauseFor(sources, host, recordTypes);
 
@@ -415,6 +448,23 @@ public sealed class CoreAncestorStampReconciliationJob : IScheduledJob
             foreach (var row in scan.Rows)
             {
                 counts.Scanned++;
+
+                // Data onboarding task 016 (FR-19): a row of an unreleased import batch, or a migrated event, is not repaired
+                // or reported; the batch's own load stamps it. Checked from the scanned row (a batch status read is cached).
+                var suppression = await guard
+                    .GetSuppressionAsync(MigrationGuardRow.From(row, childTable, columns), checkOnlyBatchId, ct)
+                    .ConfigureAwait(false);
+                if (suppression.IsSuppressed)
+                {
+                    counts.Suppressed++;
+                    if (suppression.ReasonCode == MigrationGuard.ReasonFlagWithoutBatch)
+                    {
+                        counts.SuppressedFlagWithoutBatch++;
+                    }
+
+                    continue;
+                }
+
                 var decision = CoreAncestorResolver.ClassifyStampSource(childTable, row, parties);
 
                 string intermediate;
@@ -862,6 +912,10 @@ public sealed class CoreAncestorStampReconciliationJob : IScheduledJob
         public int ScanFailures;
         public bool Truncated;
         public bool Resumed;
+        public int Suppressed;
+
+        /// <summary>Of <see cref="Suppressed"/>: migrated events with no import batch (<see cref="MigrationGuard.ReasonFlagWithoutBatch"/>).</summary>
+        public int SuppressedFlagWithoutBatch;
         public List<string> StaleSample { get; } = [];
     }
 }

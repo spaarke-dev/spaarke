@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "tables": {
+    "sprk_matter": [
+      { "kind": "move", "bar": "Form", "row": "fx-move-form-save", "control": "sprk.Wizard.Matter.FindSimilar.Button", "location": "Mscrm.Form.sprk_matter.MainTab.Save.Controls._children", "sequence": "11", "ownedBy": "wizard ribbon family", "agreement": "https://github.com/spaarke-dev/spaarke/issues/3000#issuecomment-1" },
+      { "kind": "move", "bar": "HomepageGrid", "row": "fx-move-grid-management", "control": "sprk.Matter.NewWizard.Grid.Button", "location": "Mscrm.HomepageGrid.sprk_matter.MainTab.Management.Controls._children", "sequence": "3", "ownedBy": "wizard ribbon family", "agreement": "https://github.com/spaarke-dev/spaarke/issues/3000#issuecomment-1" }
+    ]
+  }
+}

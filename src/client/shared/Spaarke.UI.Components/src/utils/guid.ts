@@ -42,3 +42,13 @@ export function normalizeRecordRef(entityType: unknown, id: unknown): { entityTy
   if (!LOGICAL_NAME.test(normalizedType) || !BARE_GUID.test(normalizedId)) return undefined;
   return { entityType: normalizedType, id: normalizedId };
 }
+
+/**
+ * An id from untrusted text as a bare lowercase GUID (braces stripped, lower-cased), or `''` when it is not exactly one. Every id a
+ * client puts into a URL path, a request body or a read passes here first (uac-r2): `cleanGuid` alone only strips braces, so
+ * `x/../../<route>` or `<guid>/x` would reach a path. The check is this file's one validator ({@link normalizeRecordRef}, #2908); the
+ * table name it also takes is only a well-formed placeholder.
+ */
+export function bareGuidOrEmpty(value: unknown): string {
+  return normalizeRecordRef('sprk_ipright', value)?.id ?? '';
+}

@@ -26,7 +26,7 @@ namespace Spaarke.ArchTests;
 ///   <item><b>HandlerDecision</b> — a per-route declaration (<see cref="HandlerDecisions"/>) whose handler BODY
 ///   (never its signature), followed through at most two named hops (three for the routes in ThreeHopHandlerDecisionRoutes), reaches a decision seam. Verified in source,
 ///   not trusted.</item>
-///   <item><b>Admin</b> — one of exactly four admin mechanisms (<see cref="AdminMechanisms"/>), on a route in
+///   <item><b>Admin</b> — one of exactly seven admin mechanisms (<see cref="AdminMechanisms"/>), on a route in
 ///   the pinned <see cref="AdminOnlyRoutes"/> set.</item>
 ///   <item><b>Waiver</b> — Permanent with a basis from a closed set, or Pending with an owning task
 ///   (<see cref="Waivers"/>).</item>
@@ -552,7 +552,7 @@ public partial class RouteAuthorizationGuardTests
     private static string? ReadRepoFile(string repoRelative)
     {
         var path = Path.Combine(SourceScan.RepoRoot, repoRelative.Replace('/', Path.DirectorySeparatorChar));
-        return File.Exists(path) ? File.ReadAllText(path) : null;
+        return File.Exists(path) ? SourceScan.ReadText(path) : null;
     }
 
     private static IEnumerable<string> ProofTestViolations(SweepFinding entry, Func<string, string?> readTestFile)
@@ -1455,7 +1455,7 @@ public partial class RouteAuthorizationGuardTests
         var others = SourceScan.ServerSourceFiles()
             .Where(f => !Path.GetFullPath(f).StartsWith(Path.GetFullPath(BffRoot) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
             .OrderBy(f => f, StringComparer.Ordinal)
-            .Select(f => new SourceUnit(SourceScan.Relative(f).Replace(Path.DirectorySeparatorChar, '/'), File.ReadAllText(f)));
+            .Select(f => new SourceUnit(SourceScan.Relative(f).Replace(Path.DirectorySeparatorChar, '/'), SourceScan.ReadText(f)));
         return bff.Concat(others).ToList();
     }, LazyThreadSafetyMode.ExecutionAndPublication);
 
@@ -1921,6 +1921,22 @@ public partial class RouteAuthorizationGuardTests
                            && !ConsultsAny(body, PlaybookRecordDecisionCalls);
                 }
 
+            case "AddEndpointFilter(RequireInternalCallerAsync)":
+                {
+                    // spaarke-rules-engine-r1 task 422 (uac-r2 K1): an identity precondition by design. It asks the one externality
+                    // definition and passes an internal caller to next; it asks nothing about a record (the route's record decisions are
+                    // its two AddRecordRouteAccessAuthorizationFilter calls after it).
+                    // Task 604 (uac-r2 pass 1 K1): the classification lives in ONE method the filter calls, ClassifyInternalCallerAsync, which
+                    // the MCP rules tools reach too; both bodies are held to the same evidence.
+                    var body = MethodBody(code, "RequireInternalCallerAsync");
+                    var classify = MethodBody(code, "ClassifyInternalCallerAsync");
+                    return Regex.IsMatch(body, @"ClassifyInternalCallerAsync\s*\(")
+                           && Regex.IsMatch(classify, @"CallerExternality\s*\.\s*ClassifyCallerAsync\s*\(")
+                           && Regex.IsMatch(body, @"return\s+await\s+next\s*\(")
+                           && !ConsultsAny(body, RecordLevelTokens)
+                           && !ConsultsAny(classify, RecordLevelTokens);
+                }
+
             case "AddEndpointFilter<CommunicationAuthorizationFilter>":
             case "AddEndpointFilter<WorkspaceAuthorizationFilter>":
             case "AddCallerPrincipalAuthorizationFilter":
@@ -1964,7 +1980,7 @@ public partial class RouteAuthorizationGuardTests
             + "  1. Attach a credited per-resource filter (CreditedForms) — e.g. .AddDocumentAuthorizationFilter(\"read\").\n"
             + "  2. If the decision lives in the handler, add a HandlerDecisions entry naming the handler, its seam and\n"
             + "     up to two hops; the guard verifies the seam is reached.\n"
-            + "  3. If the route is an operator surface, gate it with one of the four AdminMechanisms and pin it in\n"
+            + "  3. If the route is an operator surface, gate it with one of the seven AdminMechanisms and pin it in\n"
             + "     AdminOnlyRoutes with the group's reason.\n"
             + "  4. If the route should not exist, DELETE it (owner round 10 item 1: no caller and not published).\n"
             + "  5. Otherwise a Waiver: Permanent with a PermanentBasis whose reason cites the handler file:line that\n"
@@ -2052,7 +2068,7 @@ public partial class RouteAuthorizationGuardTests
     }
 
     /// <summary>Every route of an <see cref="AdminOnlyRoutes"/> group carries the group's declared mechanism, which is one
-    /// of the four <see cref="AdminMechanisms"/>; a route appears in one group only.</summary>
+    /// of the seven <see cref="AdminMechanisms"/>; a route appears in one group only.</summary>
     private static List<string> AdminOnlyMechanismViolations(IReadOnlyList<Assessment> routes, IReadOnlyList<AdminOnlyGroup> groups)
     {
         var byKey = routes.GroupBy(a => a.Key, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
@@ -2061,7 +2077,7 @@ public partial class RouteAuthorizationGuardTests
         {
             if (!AdminMechanisms.Any(m => m.Form == group.Mechanism))
             {
-                violations.Add($"{group.File}: '{group.Mechanism}' is not one of the four admin mechanisms");
+                violations.Add($"{group.File}: '{group.Mechanism}' is not one of the seven admin mechanisms");
             }
 
             foreach (var route in group.Routes)
@@ -2273,7 +2289,7 @@ public partial class RouteAuthorizationGuardTests
     public void NonDecidingAttachmentStillPassesThrough(string form)
     {
         var entry = NonDecidingAttachments.Single(n => n.Form == form);
-        var raw = File.ReadAllText(Path.Combine(BffRoot, entry.FilterFile.Replace('/', Path.DirectorySeparatorChar)));
+        var raw = SourceScan.ReadText(Path.Combine(BffRoot, entry.FilterFile.Replace('/', Path.DirectorySeparatorChar)));
 
         Assert.True(
             PassThroughStillPresent(form, raw),
@@ -2308,7 +2324,7 @@ public partial class RouteAuthorizationGuardTests
                 continue;
             }
 
-            if (ConsultsDecisionService(CodeOf(File.ReadAllText(file))))
+            if (ConsultsDecisionService(CodeOf(SourceScan.ReadText(file))))
             {
                 continue;
             }
@@ -2862,6 +2878,12 @@ public partial class RouteAuthorizationGuardTests
     /// <c>Configure&lt;AuthorizationOptions&gt;</c> re-registration replaces a policy just the same (task 167 f2).</summary>
     private static readonly Regex NonAuthorizationPolicyHost = new(@"(?<![\w])(?:AddRateLimiter|AddCors)\s*\(", RegexOptions.Compiled);
 
+    /// <summary>The two arguments of System.ClientModel's <c>AddPolicy(new SomePolicy(...), PipelinePosition.PerTry)</c>: an HTTP
+    /// pipeline step of a client library (OpenAiClient's retry log), not an authorization policy. Both arguments must have
+    /// exactly this shape: an authorization registration takes a name first and a builder or a policy second, so it cannot.</summary>
+    private static readonly Regex ClientPipelinePolicy = new(@"^\s*new\s+\w+Policy\s*\(", RegexOptions.Compiled);
+    private static readonly Regex ClientPipelinePosition = new(@"^\s*PipelinePosition\.(?:PerCall|PerTry|BeforeTransport)\s*$", RegexOptions.Compiled);
+
     /// <summary><c>DefaultPolicy = …</c> / <c>FallbackPolicy = …</c> (an assignment, not <c>==</c> or <c>=&gt;</c>), and the
     /// AuthorizationBuilder forms <c>SetDefaultPolicy(…)</c> / <c>SetFallbackPolicy(…)</c>.</summary>
     private static readonly Regex PolicySlotAssignment = new(
@@ -2958,6 +2980,12 @@ public partial class RouteAuthorizationGuardTests
                 }
 
                 var nameText = unit.Text[args[0].Start..args[0].End];
+                if (args.Count == 2 && !p.Groups["slot"].Success
+                    && ClientPipelinePolicy.IsMatch(nameText) && ClientPipelinePosition.IsMatch(unit.Text[args[1].Start..args[1].End]))
+                {
+                    continue;   // a client library's HTTP pipeline step
+                }
+
                 var requires = PolicyBuilderRequiresAuthenticatedUser(unit.Text[args[1].Start..args[1].End], shadowed);
                 if (p.Groups["slot"].Success)
                 {
@@ -3560,6 +3588,28 @@ public partial class RouteAuthorizationGuardTests
             + "        services.AddCors(o => o.AddPolicy(CorsName, b => b.AllowAnyOrigin()));\n");
         Assert.Empty(hosts.Unresolved);
         Assert.True(SystemAdminIsSignIn(hosts));
+
+        // Nor is a client library's HTTP pipeline step (System.ClientModel) — in its exact shape only: with a name first, another
+        // second argument, a third one, or in a default / fallback slot, it is read as a registration and stops the proof.
+        var pipeline = Catalog(proven, "        clientOptions.AddPolicy(new RetryLogPolicy(_logger), PipelinePosition.PerTry);\n");
+        Assert.Empty(pipeline.Unresolved);
+        Assert.True(SystemAdminIsSignIn(pipeline));
+        foreach (var call in new[]
+                 {
+                     "AddPolicy(new RetryLogPolicy(_logger), p => p.RequireAssertion(_ => true))",
+                     "AddPolicy(new RetryLogPolicy(_logger), PipelinePosition.Permissive)",
+                     "AddPolicy(new RetryLogPolicy(_logger), PipelinePosition.PerTry.Permissive())",
+                     "AddPolicy(new RetryLogPolicy(_logger), PipelinePosition.PerTry, p => p.RequireAssertion(_ => true))",
+                     "AddPolicy(new string(name), PipelinePosition.PerTry)",
+                     "AddPolicy(NameOf(new RetryLogPolicy(_logger)), PipelinePosition.PerTry)",
+                     "AddDefaultPolicy(new RetryLogPolicy(_logger), PipelinePosition.PerTry)",
+                     "AddFallbackPolicy(new RetryLogPolicy(_logger), PipelinePosition.PerTry)",
+                 })
+        {
+            var catalog = Catalog(proven, $"        options.{call};\n");
+            Assert.True(catalog.Unresolved.Count == 1, call);
+            Assert.False(SystemAdminIsSignIn(catalog), call);
+        }
     }
 
     // =============================================================================================
@@ -4449,7 +4499,7 @@ public partial class RouteAuthorizationGuardTests
     {
         var units = SourceScan.TestSourceFiles()
             .OrderBy(f => f, StringComparer.Ordinal)
-            .Select(f => new SourceUnit(SourceScan.Relative(f).Replace(Path.DirectorySeparatorChar, '/'), File.ReadAllText(f)))
+            .Select(f => new SourceUnit(SourceScan.Relative(f).Replace(Path.DirectorySeparatorChar, '/'), SourceScan.ReadText(f)))
             .ToList();
         var violations = AnonymousPresenceProofViolations(units);
         Assert.True(
@@ -5076,7 +5126,8 @@ public partial class RouteAuthorizationGuardTests
         Assert.Contains(WebhookSignatureControl(), ActualControls(byKey["POST /api/communications/incoming-webhook"]).Controls);
         Assert.Contains(DevelopmentOnlyControl(), ActualControls(byKey["POST /api/office/save-debug"]).Controls);
         // 16 -> 15 at the task-167 integration (2026-10-05): task 166 deleted GET /healthz/dataverse/doc/{id}.
-        Assert.Equal(15, ExplicitlyAnonymousRoutes.Count);
+        // 15 -> 14 (2026-12-11): POST /api/communications/acs/eventgrid deleted with the ACS removal (messaging-communication-app-r4 task 023).
+        Assert.Equal(14, ExplicitlyAnonymousRoutes.Count);
     }
 
     [Fact(DisplayName = "Task 167 f2-v1 controls: a removed, swapped, unpinned, doubled or unseen anonymous-route control fails; the pinned shapes pass")]
@@ -5716,7 +5767,7 @@ public partial class RouteAuthorizationGuardTests
         Assert.True(ContainsToken(CodeOf("var x = Spaarke.Dataverse.AccessRights.Read;"), "AccessRights"));
 
         // Positive: AnalysisAuthorizationFilter.cs (its DocumentAccess path) satisfies "IAiAuthorizationService".
-        var analysis = CodeOf(File.ReadAllText(Path.Combine(BffRoot, "Api", "Filters", "AnalysisAuthorizationFilter.cs")));
+        var analysis = CodeOf(SourceScan.ReadText(Path.Combine(BffRoot, "Api", "Filters", "AnalysisAuthorizationFilter.cs")));
         Assert.True(ContainsToken(analysis, "IAiAuthorizationService"));
         Assert.Contains("IAiAuthorizationService", DecisionServices);
         Assert.Empty(KnownDecorativeFilters);
@@ -5837,7 +5888,7 @@ public partial class RouteAuthorizationGuardTests
     {
         // A copy of the REAL FileAccessEndpoints.cs with one .AddDocumentAuthorizationFilter("read") removed,
         // bound to a root the way Program.cs binds the real one.
-        var real = File.ReadAllText(Path.Combine(BffRoot, "Api", "FileAccessEndpoints.cs"));
+        var real = SourceScan.ReadText(Path.Combine(BffRoot, "Api", "FileAccessEndpoints.cs"));
         var marker = ".AddDocumentAuthorizationFilter(\"read\")";
         // Searched in the comment-blanked text (same offsets as the raw file): the file's prose names this very
         // call above a route, and removing a comment would prove nothing.
@@ -6400,7 +6451,7 @@ public partial class RouteAuthorizationGuardTests
         Assert.Contains(AdminOnlyMechanismViolations(new[] { ragKey }, With(SystemAdminPolicy).TakeLast(1).ToList()),
             v => v.StartsWith(route + " is in the Api/Admin/RecordMatchingAdminEndpoints.cs group gated by", StringComparison.Ordinal));
         Assert.Contains(AdminOnlyMechanismViolations(Array.Empty<Assessment>(), new[] { new AdminOnlyGroup("Api/X.cs", "AddFooFilter", reason, Array.Empty<string>()) }),
-            v => v.Contains("is not one of the four admin mechanisms", StringComparison.Ordinal));
+            v => v.Contains("is not one of the seven admin mechanisms", StringComparison.Ordinal));
         Assert.Contains(AdminOnlyMechanismViolations(Array.Empty<Assessment>(), With(SystemAdminPolicy).Append(
                 new AdminOnlyGroup("Api/Y.cs", SpeAdminPolicy, reason, new[] { route })).ToList()),
             v => v.Contains("is listed in 2 AdminOnlyRoutes groups", StringComparison.Ordinal));
@@ -6463,17 +6514,26 @@ public partial class RouteAuthorizationGuardTests
         Assert.Empty(UnusedEntryViolations(used, CreditedForms.Select(c => c.Form)));
     }
 
-    [Fact(DisplayName = "Task 167 controls: admin credit is exactly six mechanisms, and the admin pin fires both ways")]
-    public void Admin_NegativeControl_PinFiresAndOnlySixMechanismsCount()
+    [Fact(DisplayName = "Task 167 controls: admin credit is exactly nine mechanisms, and the admin pin fires both ways")]
+    public void Admin_NegativeControl_PinFiresAndOnlyNineMechanismsCount()
     {
         // Five since customer-provisioning task 230b added AddKeylessProofAuthorizationFilter (an application role on
         // an app-only token, held only by the L2 Worker identity). Six since external-access-r3 slice C3 added
         // AddExternalAccessAdministratorAuthorizationFilter (standing-grant administrators profile membership, direct or
-        // through a team, the caller from WhoAmI over their own token; reviewed with that slice). A seventh needs the same review.
+        // through a team, the caller from WhoAmI over their own token; reviewed with that slice). Seven since
+        // spaarke-data-onboarding-r1 task 036c added AddImportBatchAuthorizationFilter (configured batch approver team
+        // membership, the caller from WhoAmI over their own token, membership read app-only; reviewed with that task).
+        // Eight since spaarke-data-onboarding-r1 task 015 slice 4e-2 added AddOwnerAnswersAuthorizationFilter (an application role of its own
+        // on an app-only token, and one enabled application user, held by the migration identity; reviewed with that slice).
+        // Nine since spaarke-ip-module-r1 task 027 added AddIpAdministratorAuthorizationFilter (the IP Administrator role, named in configuration,
+        // assigned to the caller directly). A tenth needs the same review.
         Assert.Equal(new[]
         {
             "AddExternalAccessAdministratorAuthorizationFilter",
+            "AddImportBatchAuthorizationFilter",
+            "AddIpAdministratorAuthorizationFilter",
             "AddKeylessProofAuthorizationFilter",
+            "AddOwnerAnswersAuthorizationFilter",
             "AddRegistrationAuthorizationFilter", "AddSpeAdminAuthorizationFilter",
             "RequireAuthorization(\"SystemAdmin\")", "RequireAuthorization(AuthPolicies.RagApiKey)",
         }, AdminMechanisms.Select(a => a.Form).OrderBy(f => f, StringComparer.Ordinal));
@@ -6841,7 +6901,7 @@ public partial class RouteAuthorizationGuardTests
     {
         foreach (var entry in NonDecidingAttachments)
         {
-            var raw = File.ReadAllText(Path.Combine(BffRoot, entry.FilterFile.Replace('/', Path.DirectorySeparatorChar)));
+            var raw = SourceScan.ReadText(Path.Combine(BffRoot, entry.FilterFile.Replace('/', Path.DirectorySeparatorChar)));
             Assert.True(PassThroughStillPresent(entry.Form, raw), $"{entry.Form}: the real source must still pass through");
 
             var fixed_ = WithDecision(entry.Form, raw);
@@ -6872,6 +6932,9 @@ public partial class RouteAuthorizationGuardTests
         "AddPlaybookPublicFlagShareFilter" => Regex.Replace(raw,
             @"AuthorizeCallerTablePrivilegeAsync\s*\(\s*context\s*,\s*next\s*,\s*SharePlaybookPrivilege\s*\)",
             "AuthorizeRecordRightsAsync(context, next, GetCallerRecordAccessAsync)"),
+        "AddEndpointFilter(RequireInternalCallerAsync)" => Regex.Replace(raw,
+            @"(http\.Items\[InternalCallerItemKey\]\s*=\s*systemUserId\s*;\s*)",
+            "$1var rights = await http.RequestServices.GetRequiredService<CallerRecordAccessProbe>().GetCallerRightsAsync(token, set, id, ct);\n        "),
         _ => raw + "\ninternal sealed class SeededDecision { private readonly CallerRecordAccessProbe _probe = null!; "
                  + "private readonly AuthorizationService _authorizationService = null!; void M() { _ = RetrievePrincipalAccess; } }",
     };
@@ -6950,15 +7013,36 @@ public partial class RouteAuthorizationGuardTests
             Assert.Equal(PermanentBasis.CallerScopedOnly, WaiverOf(key)!.Basis);
         }
 
-        // The task-167 UNOWNED-NEW findings were assigned at the integration (2026-10-05).
-        Assert.Equal("164", WaiverOf("GET /api/ai/chat/context-mappings/analysis/{analysisId}")!.OwningTask);
+        // The task-167 UNOWNED-NEW findings were assigned at the integration (2026-10-05). GitHub #4309 resolved the
+        // analysis chat-context route: re-keyed to {analysisId:guid} behind the analysis-read rule of GET
+        // /api/ai/analysis/{analysisId:guid} — credited per resource, no waiver, and the old key is gone.
+        var chatContext = "GET /api/ai/chat/context-mappings/analysis/{analysisId:guid}";
+        Assert.Equal(Credit.PerResource, byKey[chatContext].Credit);
+        Assert.Contains(byKey[chatContext].Route.Chain, c => c.Name == "AddAnalysisRecordAuthorizationFilter");
+        Assert.DoesNotContain(byKey[chatContext].Route.Chain, c => c.Name == "AddAiAuthorizationFilter");
+        Assert.Null(WaiverOf(chatContext));
+        Assert.False(byKey.ContainsKey("GET /api/ai/chat/context-mappings/analysis/{analysisId}"));
+        Assert.Null(WaiverOf("GET /api/ai/chat/context-mappings/analysis/{analysisId}"));
+        // The lookup of a session by Analysis asks for the caller's Read on the Analysis: the same filter, credited per resource.
+        var sessionByAnalysis = "GET /api/ai/chat/sessions/by-analysis/{analysisId:guid}";
+        Assert.Equal(Credit.PerResource, byKey[sessionByAnalysis].Credit);
+        Assert.Contains(byKey[sessionByAnalysis].Route.Chain, c => c.Name == "AddAnalysisRecordAuthorizationFilter");
+        Assert.Null(WaiverOf(sessionByAnalysis));
         // GET /api/reporting/reports: task 166 r1 runs its query AS THE CALLER — a verified HandlerDecision, no waiver.
         Assert.Equal(Credit.HandlerDecision, byKey["GET /api/reporting/reports"].Credit);
         Assert.Null(WaiverOf("GET /api/reporting/reports"));
+        // Consolidation task 031 (FR-15), uac-r2 review F4: an administrator or a document/record reader reads a run by a runId they
+        // choose, so the three run READ routes are a verified HandlerDecision (PlaybookRunRecordStore.DecideReadAsync through its read,
+        // GetOwnedRunAsync), not CallerScopedOnly, and carry no waiver. Cancel is the starter's only and stays CallerScopedOnly.
         foreach (var run in new[] { "", "/stream", "/detail" })
         {
-            Assert.Equal(PermanentBasis.CallerScopedOnly, WaiverOf($"GET /api/ai/playbooks/runs/{{runId:guid}}{run}")!.Basis);
+            var key = $"GET /api/ai/playbooks/runs/{{runId:guid}}{run}";
+            Assert.Equal(Credit.HandlerDecision, byKey[key].Credit);
+            Assert.Null(WaiverOf(key));
+            Assert.Equal("GetOwnedRunAsync", HandlerDecisions.Single(d => d.Route == key).Seam);
         }
+
+        Assert.Equal(PermanentBasis.CallerScopedOnly, WaiverOf("POST /api/ai/playbooks/runs/{runId:guid}/cancel")!.Basis);
 
         // The anonymous document read the sweep did not cover — task 166 (amendment a) DELETED it. At the task-167
         // integration (2026-10-05) its waiver and its ExplicitlyAnonymousRoutes line went with it; the route stays gone.

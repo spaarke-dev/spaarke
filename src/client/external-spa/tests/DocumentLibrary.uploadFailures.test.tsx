@@ -4,7 +4,6 @@
 // ("Record owner unresolved"), and threw away the detail of a 503 / 413 / 502. The real dialog and the real
 // bff-client `problemMessage` run; only the network seam (bffApiCall) is substituted, answering with an ApiError
 // whose message is the raw ProblemDetails body, exactly as bff-client builds it.
-import * as React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { FluentProvider, webLightTheme } from '@fluentui/react-components';

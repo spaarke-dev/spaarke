@@ -97,6 +97,11 @@ public interface IBicepDeployRunner
 /// sent as customer.bicep's <c>deployEbilling</c> — the eBilling file store and the Content Understanding account
 /// (closes #2232 / #1915). Default <c>false</c>: a stamp without eBilling is unchanged.
 /// </param>
+/// <param name="ExistingAppSettings">
+/// Every app setting production holds now, by name, which the redeploy keeps (customer.bicep's secure parameter
+/// <c>existingAppSettings</c>): an upgrade keeps the existing app settings. Null or empty = there is no App Service yet, and the
+/// parameter is not sent. Values go to ARM only: no log, no run state, no message (<see cref="BulkAppSettings.SettingsCallFault"/>).
+/// </param>
 public sealed record BicepDeployRequest(
     string CustomerId,
     string TenantId,
@@ -107,7 +112,8 @@ public sealed record BicepDeployRequest(
     string Location,
     bool SignalREnabled,
     string? OpenAiLocation = null,
-    bool EbillingEnabled = false)
+    bool EbillingEnabled = false,
+    IReadOnlyDictionary<string, string>? ExistingAppSettings = null)
 {
     /// <summary>The template's content version — the <c>bicepVer</c> of <c>infra-{customerId}-{bicepVer}</c>.</summary>
     public string BicepVersion => Template.Version;

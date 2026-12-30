@@ -58,6 +58,7 @@
 import { acquireActiveBffToken, type BffTokenAcquireOptions } from './msal-auth';
 import { bffRequestUrl, getActiveBackend } from './backend-selection';
 import { INVITE_CODE_HEADER, clearInviteCode, inviteCodeFor } from './invite-code';
+import { forgetCallerContext, forgetWhenRefused } from './recentCallerContext';
 import { ApiError } from '../types';
 import { getMockResponse } from '../mocks/mock-service';
 import { isDevMockEnabled } from '../dev-mock';
@@ -157,7 +158,9 @@ export interface ExternalUserContextResponse {
   /**
    * The firms the caller can submit invoices for (ebilling-r1 task 051): only the caller's own, id and name. `[]` means
    * the caller belongs to no firm; `null` or absent (a BFF that predates it, eBilling off, or a read that failed) means
-   * unknown, never "no firm". Read only by the invoice submission firm step.
+   * unknown, never "no firm". Read by the invoice submission firm step, by the firm-records reads of the record view's
+   * "Submit invoice" (`submitInvoiceRightOf`) and of `SubmitInvoiceAction`'s record check, and — whether any firm is listed —
+   * by the Invoices grid command (`callerMaySubmitInvoices`).
    */
   firms?: Array<{ firmId: string; name: string }> | null;
   /**
@@ -167,26 +170,51 @@ export interface ExternalUserContextResponse {
    */
   writeAccessPerRecord?: boolean;
   /** List of projects the user can access, with their current access level */
-  projects: Array<{
-    /** Secure Project record ID */
-    projectId: string;
-    /** Access level label (e.g., "ViewOnly", "Collaborate", "FullAccess") */
-    accessLevel: string;
-  }>;
+  projects: Array<
+    MeActionFlags & {
+      /** Secure Project record ID */
+      projectId: string;
+      /** Access level label (e.g., "ViewOnly", "Collaborate", "FullAccess") */
+      accessLevel: string;
+    }
+  >;
   /**
    * The caller's access level on each MATTER and WORK ASSIGNMENT they can read (R4 task 008, uac-r2 condition A). Same
    * display strings as `projects`. For the header's "Your access" only: for a `writeAccessPerRecord` caller it is the
    * composed READ view and never decides a write action. A record absent here has no level to show. Absent (a BFF that
    * predates it) is "not said", never a level.
    */
-  records?: Array<{
-    /** `"matter"` or `"workassignment"`. */
-    recordType: string;
-    /** The record's Dataverse id. */
-    recordId: string;
-    /** "ViewOnly", "Collaborate" or "FullAccess". */
-    accessLevel: string;
-  }>;
+  records?: Array<
+    MeActionFlags & {
+      /** `"matter"` or `"workassignment"`. */
+      recordType: string;
+      /** The record's Dataverse id. */
+      recordId: string;
+      /** "ViewOnly", "Collaborate" or "FullAccess". */
+      accessLevel: string;
+    }
+  >;
+}
+
+/**
+ * What the routes behind three actions would answer for the caller on ONE `/me` entry (R4, #3576 / #3159), computed by the
+ * BFF with the same decision each route enforces (its Workforce-role ceiling, then its own filter). They authorize nothing:
+ * they decide only what the SPA OFFERS, and every route re-checks. Only an explicit `true` offers the action; `false`, `null`
+ * and absent (a read the BFF could not complete, eBilling off, or a BFF that predates them) all hide it, silently.
+ */
+export interface MeActionFlags {
+  /** `POST /contact-grants` for this record would be admitted ("Invite user"). */
+  canInvite?: boolean | null;
+  /** `GET /contact-grants` for this record would be admitted ("Access you granted"). */
+  canListIssuedGrants?: boolean | null;
+  /** `POST /contact-grants/revoke` for a grant the caller issued on this record would be admitted (each row's "Revoke"). */
+  canRevokeIssuedGrants?: boolean | null;
+  /**
+   * The submission flow for this record would be admitted ("Submit invoice"; eBilling only): the ceilings of
+   * `GET /invoice-submissions/firm-records`, `POST /{core}/{id}/invoice-submissions` and the status read after it, then the
+   * submit route's caller-and-record checks. The firm's link to the record is still per firm: the firm-records read decides it.
+   */
+  canSubmitInvoice?: boolean | null;
 }
 
 // Token acquisition is delegated to msal-auth.ts (acquireActiveBffToken — host-selected strategy)
@@ -194,6 +222,14 @@ export interface ExternalUserContextResponse {
 // ---------------------------------------------------------------------------
 // Core fetch wrapper
 // ---------------------------------------------------------------------------
+
+/** The module data read is a POST only because it carries FetchXML; every record window sends one. */
+const READ_BY_POST = '/api/v1/external/api/dataverse/fetch';
+
+function isWrite(path: string, options: RequestInit): boolean {
+  const method = (options.method ?? 'GET').toUpperCase();
+  return method !== 'GET' && path !== READ_BY_POST;
+}
 
 /**
  * Make an authenticated call to the BFF API.
@@ -219,7 +255,12 @@ export async function bffApiCall<T>(
     return getMockResponse<T>(path, options);
   }
 
-  return parseResponse<T>(await authorizedFetch(path, options, auth));
+  try {
+    return await parseResponse<T>(await authorizedFetch(path, options, auth));
+  } finally {
+    // #4817: a write can change what the caller may do, also when its answer was lost.
+    if (isWrite(path, options)) forgetCallerContext();
+  }
 }
 
 /**
@@ -384,10 +425,7 @@ async function executeFetch(
     delete headers['Content-Type'];
   }
 
-  return fetch(url, {
-    ...options,
-    headers,
-  });
+  return forgetWhenRefused(await fetch(url, { ...options, headers }));
 }
 
 /**

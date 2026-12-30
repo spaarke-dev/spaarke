@@ -393,6 +393,25 @@ public sealed class H12bAppConfigSeedHandlerTests
     }
 
     [Fact]
+    public async Task SeederInput_CarriesH2aEndpointAndH2bIndexNames_ToTheSearchIndexCatalogSeeder()
+    {
+        // #3515: the catalog rows name H2a's search endpoint, for indexes H2b verified; a stamp without them carries null (fail closed).
+        var run = BuildRun();
+        run.InterStepState.AiSearchEndpoint = "https://srch-acme.search.windows.net";
+        run.InterStepState.AiSearchIndexNames = new List<string> { "spaarke-files-index", "spaarke-records-index" };
+        var seeder = FakeSeeder.Ok(AppConfigSeedScopes.SearchIndexCatalog);
+        var bare = FakeSeeder.Ok(AppConfigSeedScopes.SearchIndexCatalog);
+
+        await NewHandler(new FakeRepository(run, etag: "etag-1"), new IAppConfigSeeder[] { seeder }).HandleAsync(BuildEnvelope(), CancellationToken.None);
+        await NewHandler(new FakeRepository(BuildRun(), etag: "etag-1"), new IAppConfigSeeder[] { bare }).HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        seeder.LastInput!.AiSearchEndpoint.Should().Be("https://srch-acme.search.windows.net");
+        seeder.LastInput.AiSearchIndexNames.Should().Equal("spaarke-files-index", "spaarke-records-index");
+        bare.LastInput!.AiSearchEndpoint.Should().BeNull();
+        bare.LastInput.AiSearchIndexNames.Should().BeNull();
+    }
+
+    [Fact]
     public async Task SeederInput_WithoutAnH7cConfigurationTeam_CarriesNull_SoTheFieldMappingSeederFailsClosed()
     {
         var seeder = FakeSeeder.Ok(AppConfigSeedScopes.FieldMapping);

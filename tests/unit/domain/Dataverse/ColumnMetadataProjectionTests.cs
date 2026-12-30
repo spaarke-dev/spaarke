@@ -26,6 +26,17 @@ public sealed class ColumnMetadataProjectionTests
         column.IsValidForUpdate.Should().BeTrue();
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    [InlineData(null)]
+    public void AColumn_CarriesWhetherACreateMaySetIt_AsStated(bool? stated)
+    {
+        DataverseServiceClientImpl.ColumnMetadataOf(Entity(
+                new StringAttributeMetadata { LogicalName = "sprk_name", IsValidForCreate = stated, IsValidForUpdate = true }))
+            ["sprk_name"].IsValidForCreate.Should().Be(stated);
+    }
+
     [Fact]
     public void AMemoColumn_CarriesItsMaxLength()
     {
@@ -138,6 +149,15 @@ public sealed class ColumnMetadataProjectionTests
             .Should().Be(new TableAuditMetadata(null, null), "a fact the metadata does not state is unknown, and the report fails closed on it");
         DataverseServiceClientImpl.TableAuditMetadataOf(null).Should().Be(new TableAuditMetadata(null, null));
     }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(0)]
+    [InlineData(ColumnMetadata.Calculated)]
+    [InlineData(ColumnMetadata.Rollup)]
+    public void WhereAColumnsValueComesFrom_IsCarried(int? source) =>
+        DataverseServiceClientImpl.ColumnMetadataOf(Entity(new DecimalAttributeMetadata { LogicalName = "sprk_total", SourceType = source }))["sprk_total"]
+            .SourceType.Should().Be(source);
 
     private static EntityMetadata Entity(params AttributeMetadata[] attributes)
     {

@@ -1,5 +1,6 @@
 using System.Text;
 using System.Threading.Channels;
+using Sprk.Bff.Api.Services.Ai.Nodes;
 
 namespace Sprk.Bff.Api.Services.Ai;
 
@@ -18,18 +19,27 @@ namespace Sprk.Bff.Api.Services.Ai;
 //     wrapper's accumulation and status rules would fork them (F2), so they move here and both call them.
 //   Cost of doing nothing: a Copilot run's Deliver Output reaches no record the caller can read (037-decisions §1.2, kind A).
 // =====================================================================================================================
-
 /// <summary>
 /// What a node run's event stream says its result is, as the Analysis wrapper has always read it: the Deliver Output node's text (the
-/// last one that completed with text), the streamed text of every node (the fallback when no Deliver Output node produced text), whether
-/// a node failed, the run's token counts and whether the run failed. Feed it every <see cref="PlaybookStreamEvent"/> of the run, in order.
+/// last one that completed with text), the streamed text of every node (the fallback when no Deliver Output node produced text), every
+/// successful AI node's output (the last fallback: a non-streaming AI node), whether a node failed, the run's token counts and whether the
+/// run failed. Feed it every <see cref="PlaybookStreamEvent"/> of the run, in order.
 /// </summary>
-/// <remarks>Safe for the engine's parallel node writes (one lock). Holds output text in memory for the run only; never logs it.</remarks>
+/// <remarks>Safe for the engine's parallel node writes (one lock). Holds output text in memory for the run only; never logs it.
+/// <para><b>AI-output fallback.</b> The outputs are joined with a blank line in COMPLETION order (the event carries no node order or
+/// index), as the Deliver Output node's auto-assembly joins them. <b>Known limit:</b> the priority is Deliver Output, then streamed text,
+/// then the AI outputs; when some node streamed text and another AI node did not, the streamed text wins and the non-streamed AI
+/// output is not saved.</para></remarks>
 public sealed class NodeRunResultCollector
 {
     private readonly Lock _gate = new();
     private readonly StringBuilder _streamed = new();
     private string? _deliverOutput;
+    private readonly List<string> _aiOutputs = [];
+
+    /// <summary>Between the AI nodes' outputs in the fallback (a blank line, as the Deliver Output node's auto-assembly separates them).</summary>
+    internal const string AiOutputSeparator = "\n\n";
+
     private bool _hasFailedNodes;
     private bool _runFailed;
     private int _tokensIn;
@@ -54,6 +64,17 @@ public sealed class NodeRunResultCollector
                 && !string.IsNullOrEmpty(deliverOutput.TextContent))
             {
                 _deliverOutput = deliverOutput.TextContent;
+            }
+
+            // Every successful AI node's output, in completion order (the event carries no node order or index): the fallback for a run whose AI nodes did not stream (a non-streaming AI completion node) and
+            // that has no Deliver Output node. IsAiOutput, not "any text" - the same reason as above. A structured output is rendered
+            // as the Deliver Output node's auto-assembly renders it (a narrative field, else the fields as Markdown); a node with no
+            // structured data contributes its text as is (issue #3757).
+            if (evt.Type == PlaybookEventType.NodeCompleted
+                && evt.NodeOutput is { IsAiOutput: true, Success: true } aiOutput
+                && AiOutputText(aiOutput) is { Length: > 0 } aiText)
+            {
+                _aiOutputs.Add(aiText);
             }
 
             if (evt.Type == PlaybookEventType.NodeFailed)
@@ -87,12 +108,26 @@ public sealed class NodeRunResultCollector
     }
 
     /// <summary>The run's result as the save reads it (a snapshot).</summary>
-    internal (string? DeliverOutput, string Streamed, bool HasFailedNodes, bool RunFailed, int TokensIn, int TokensOut) Snapshot()
+    internal (string? DeliverOutput, string Streamed, string? AiOutput, bool HasFailedNodes, bool RunFailed, int TokensIn, int TokensOut) Snapshot()
     {
         lock (_gate)
         {
-            return (_deliverOutput, _streamed.ToString(), _hasFailedNodes, _runFailed, _tokensIn, _tokensOut);
+            return (_deliverOutput, _streamed.ToString(), _aiOutputs.Count > 0 ? string.Join(AiOutputSeparator, _aiOutputs) : null, _hasFailedNodes, _runFailed, _tokensIn, _tokensOut);
         }
+    }
+
+    private static string AiOutputText(NodeOutput output)
+    {
+        if (output.StructuredData is { } data)
+        {
+            var rendered = DeliverOutputNodeExecutor.RenderStructuredDataAsMarkdown(data);
+            if (!string.IsNullOrWhiteSpace(rendered))
+            {
+                return rendered;
+            }
+        }
+
+        return output.TextContent ?? string.Empty;
     }
 }
 

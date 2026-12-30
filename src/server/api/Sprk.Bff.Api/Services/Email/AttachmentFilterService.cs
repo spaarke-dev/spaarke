@@ -168,7 +168,7 @@ public class AttachmentFilterService
             }
             catch (RegexMatchTimeoutException)
             {
-                _logger.LogWarning("Regex timeout checking signature pattern for '{FileName}'", fileName);
+                _logger.LogWarning("Regex timeout checking the signature pattern {Pattern}", pattern);
             }
         }
         return false;
@@ -188,7 +188,7 @@ public class AttachmentFilterService
             }
             catch (RegexMatchTimeoutException)
             {
-                _logger.LogWarning("Regex timeout checking tracking pixel pattern for '{FileName}'", fileName);
+                _logger.LogWarning("Regex timeout checking the tracking pixel pattern {Pattern}", pattern);
             }
         }
         return false;

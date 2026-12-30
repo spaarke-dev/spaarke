@@ -1,0 +1,21 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-NEG-MKT-002",
+  "synthetic": true,
+  "channel": "email",
+  "email": {
+    "from": "Marketing <news@vendor2.example>",
+    "to": [
+      "docketing@pcd-ip.example"
+    ],
+    "sentAt": "2026-09-01T10:31:00Z",
+    "subject": "Webinar: trends in office actions and how to answer them",
+    "body": "Join our complimentary webinar on December 3. We will discuss recent trends in non-final rejections, final rejections and restriction requirements, and share tips for efficient responses. Register through the link below.\n\nCPD credits available."
+  },
+  "label": {
+    "kind": "negative",
+    "negativeCategory": "marketing",
+    "route": "ignore",
+    "routeReason": "Vendor or event marketing; not an office or associate communication."
+  }
+}

@@ -316,12 +316,31 @@ public sealed class TimekeeperMatcherTests
         _embedded.Should().BeEmpty();
     }
 
-    [Fact]
-    public async Task ATimekeeperWithNoFirm_IsNeverMatched()
+    [Theory(DisplayName = "ISS-084: a timekeeper with no firm is never matched at any stage, whatever its status, and is never embedded")]
+    [InlineData((int)TimekeeperStatus.Approved)]
+    [InlineData((int)TimekeeperStatus.Pending)]
+    [InlineData((int)TimekeeperStatus.Inactive)]
+    [InlineData(null)]
+    public async Task ATimekeeperWithNoFirm_IsNeverMatched(int? status)
     {
-        var result = await MatchOne("Jane Doe", [Person("Jane Doe") with { FirmId = null }]);
+        GivenNameVector("janet doe");
+        _vectors["jane doe"] = Vec(0.99);
+        foreach (var billed in new[] { "Jane Doe", "Doe, Jane", "Janet Doe" }) // the exact, normalized and AI-assisted stages
+        {
+            var noFirm = Person("Jane Doe") with { FirmId = null, StatusCode = status };
 
-        result.IsMatched.Should().BeFalse();
+            var result = await MatchOne(billed, [noFirm]);
+
+            result.IsMatched.Should().BeFalse();
+            result.TimekeeperId.Should().BeNull();
+            result.Reason.Should().Be(TimekeeperUnmatchedReason.NotOnRoster, "the row is dropped before any stage");
+            _embedded.Should().BeEmpty();
+
+            // Must-not-fire control: the same row with the firm set does match when it is Approved.
+            var withFirm = await MatchOne(billed, [noFirm with { FirmId = Firm }]);
+            withFirm.IsMatched.Should().Be(status == (int)TimekeeperStatus.Approved);
+            _embedded.Clear();
+        }
     }
 
     [Theory]

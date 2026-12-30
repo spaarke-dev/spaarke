@@ -2,6 +2,7 @@
 
 > **Version**: 1.2
 > **Date**: December 30, 2025
+> **Last Reviewed**: 2026-12-12
 > **Purpose**: Comprehensive guide to the Spaarke repository structure for developers and AI coding agents
 
 ---
@@ -89,7 +90,6 @@ spaarke/
 |---------|---------|
 | `AIMetadataExtractor/` | AI-powered document metadata extraction |
 | `SpeFileViewer/` | Document preview and Office Online editing |
-| `ThemeEnforcer/` | Dark mode theme enforcement |
 | `UniversalDatasetGrid/` | Generic dataset grid control |
 | `UniversalQuickCreate/` | Form-embedded document upload (legacy; see DocumentUploadWizard Code Page) |
 
@@ -350,6 +350,7 @@ Before submitting code:
 | Workflow | Trigger | Purpose |
 |----------|---------|---------|
 | `ci-router.yml` (+ `ci-tier1-blocking.yml`, `ci-tier2-advisory.yml`) | PR / push to master | Required `Router` check: compile, arch tests, eval gate (Tier 1, blocking); format, lint, unit tests (Tier 2, advisory). Replaced the retired `sdap-ci.yml` (2026-10-14) |
+| `ci-master-full-tests.yml` | Hourly, manual | The unit tests on master; a push does not run them |
 | `ci-standalone-checks.yml` | PR / push to master | Dependency audit, Release build + BFF publish, Compose client gate, shared-lib `tsc` (not required) |
 | `deploy-staging.yml` | Push to main | Deploy to staging |
 | `deploy-to-azure.yml` | Manual | Production deployment |

@@ -1,0 +1,167 @@
+{
+  "schemaVersion": "rule-golden-v1",
+  "ruleKey": "GB-PAT-ANNUITY-VALIDATION-NEXT",
+  "description": "Draft - not counsel-verified. Synthetic rights (no client data). Expected dates come from the cited law, not from the engine.",
+  "calendarKnownAt": "2026-12-09T00:00:00Z",
+  "facts": { "asset.renewalScope.code": "ENGINE_MANAGED", "asset.renewalInstruction.code": "ASK", "asset.renewalInstruction.source": "DEFAULT", "asset.renewalInstruction.fromPeriod": null },
+  "cases": [
+    {
+      "key": "year-six",
+      "title": "Year 6: last day 2025-03-31",
+      "source": "Patents Rules 2007, rules 37 and 38; Patents Act 1977, section 25(4)",
+      "action": { "typeCode": "COMPLETION.PAY_ANNUAL_MAINTENANCE_FEE", "baseDate": "2024-03-20" },
+      "asOf": "2024-03-20",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "GB",
+        "asset.filingType.code": "XX-PAT-VAL",
+        "asset.status.stageCode": "GRANTED",
+        "asset.parent.filingTypeCode": "EP-PAT-APP",
+        "asset.parent.dates.filing": "2020-03-15",
+        "asset.parentChain.firstApplication.filingTypeCode": "EP-PAT-APP",
+        "asset.parentChain.firstApplication.filingDate": "2020-03-15",
+        "asset.dates.grant": "2023-06-10",
+        "asset.parent.lastPaidPeriod": 4,
+        "asset.renewal.lastRecordedPeriod": 5,
+        "asset.renewal.lastPaidPeriod": 5,
+        "asset.renewal.openPeriodNumber": null
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "period:6/due",
+            "taskType": "TASK.PAY_ANNUAL_MAINTENANCE_FEE",
+            "class": "Mandatory",
+            "computed": "2025-03-31",
+            "due": "2025-03-31",
+            "finalDue": "2025-09-30"
+          }
+        ],
+        "renewals": [
+          {
+            "member": "period:6",
+            "period": 6,
+            "periodKind": "ANNUITY",
+            "basisDate": "2020-03-15",
+            "due": "2025-03-31",
+            "graceEnd": "2025-09-30",
+            "nextRenewal": "2025-03-31"
+          }
+        ]
+      }
+    },
+    {
+      "key": "euro-pct-after-year-six",
+      "title": "From the PCT, filed 2018-09-20, granted 2022-10-05, year 6 paid: year 7",
+      "source": "Patents Rules 2007, rules 37 and 38; Patents Act 1977, section 25(4)",
+      "action": { "typeCode": "COMPLETION.PAY_ANNUAL_MAINTENANCE_FEE", "baseDate": "2023-09-10" },
+      "asOf": "2023-09-10",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "GB",
+        "asset.filingType.code": "XX-PAT-VAL",
+        "asset.status.stageCode": "GRANTED",
+        "asset.parent.filingTypeCode": "EP-PAT-EPCT",
+        "asset.parent.dates.filing": "2018-09-20",
+        "asset.parentChain.firstApplication.filingTypeCode": "WO-PAT-PCT",
+        "asset.parentChain.firstApplication.filingDate": "2018-09-20",
+        "asset.dates.grant": "2022-10-05",
+        "asset.parent.lastPaidPeriod": 5,
+        "asset.renewal.lastRecordedPeriod": 6,
+        "asset.renewal.lastPaidPeriod": 6,
+        "asset.renewal.openPeriodNumber": null
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "period:7/due",
+            "taskType": "TASK.PAY_ANNUAL_MAINTENANCE_FEE",
+            "class": "Mandatory",
+            "computed": "2024-09-30",
+            "due": "2024-09-30",
+            "finalDue": "2025-03-31"
+          }
+        ],
+        "renewals": [
+          {
+            "member": "period:7",
+            "period": 7,
+            "periodKind": "ANNUITY",
+            "basisDate": "2018-09-20",
+            "due": "2024-09-30",
+            "graceEnd": "2025-03-31",
+            "nextRenewal": "2024-09-30"
+          }
+        ]
+      }
+    },
+    {
+      "key": "neg-grant-date-missing",
+      "title": "A payment is recorded and the grant date is not: said, nothing planned until it is",
+      "source": "Patents Rules 2007, rules 37 and 38; Patents Act 1977, section 25(4)",
+      "action": { "typeCode": "COMPLETION.PAY_ANNUAL_MAINTENANCE_FEE", "baseDate": "2023-09-10" },
+      "asOf": "2023-09-10",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "GB",
+        "asset.filingType.code": "XX-PAT-VAL",
+        "asset.status.stageCode": "GRANTED",
+        "asset.parent.filingTypeCode": "EP-PAT-EPCT",
+        "asset.parent.dates.filing": "2018-09-20",
+        "asset.parentChain.firstApplication.filingTypeCode": "WO-PAT-PCT",
+        "asset.parentChain.firstApplication.filingDate": "2018-09-20",
+        "asset.dates.grant": null,
+        "asset.parent.lastPaidPeriod": 5,
+        "asset.renewal.lastRecordedPeriod": 6,
+        "asset.renewal.lastPaidPeriod": 6,
+        "asset.renewal.openPeriodNumber": null
+      },
+      "expect": { "tasks": [], "renewals": [], "missingFacts": ["asset.dates.grant"] }
+    },
+    {
+      "key": "year-six-planned-late",
+      "title": "Planned on 2025-10-15, after the late period of year 6: year 5 is the last one on record, so year 6 is still the next one",
+      "source": "Patents Rules 2007, rules 37 and 38; Patents Act 1977, section 25(4)",
+      "action": { "typeCode": "COMPLETION.PAY_ANNUAL_MAINTENANCE_FEE", "baseDate": "2024-03-20" },
+      "asOf": "2025-10-15",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "GB",
+        "asset.filingType.code": "XX-PAT-VAL",
+        "asset.status.stageCode": "GRANTED",
+        "asset.parent.filingTypeCode": "EP-PAT-APP",
+        "asset.parent.dates.filing": "2020-03-15",
+        "asset.parentChain.firstApplication.filingTypeCode": "EP-PAT-APP",
+        "asset.parentChain.firstApplication.filingDate": "2020-03-15",
+        "asset.dates.grant": "2023-06-10",
+        "asset.parent.lastPaidPeriod": 4,
+        "asset.renewal.lastRecordedPeriod": 5,
+        "asset.renewal.lastPaidPeriod": 5,
+        "asset.renewal.openPeriodNumber": null
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "period:6/due",
+            "taskType": "TASK.PAY_ANNUAL_MAINTENANCE_FEE",
+            "class": "Mandatory",
+            "computed": "2025-03-31",
+            "due": "2025-03-31",
+            "finalDue": "2025-09-30"
+          }
+        ],
+        "renewals": [
+          {
+            "member": "period:6",
+            "period": 6,
+            "periodKind": "ANNUITY",
+            "basisDate": "2020-03-15",
+            "due": "2025-03-31",
+            "graceEnd": "2025-09-30",
+            "nextRenewal": "2025-03-31"
+          }
+        ]
+      }
+    }
+  ]
+}

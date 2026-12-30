@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<manifest>
+  <!-- THROWAWAY spike (spaarke-mda-darkmode-theme-r3 task 003, Spike A). Not shipped.
+       Skeleton copied from src/client/pcf/MatterHeader/control/ControlManifest.Input.xml. -->
+  <control namespace="Spaarke.Spike" constructor="SpikeAWizardHost" version="0.0.2"
+           display-name-key="Spike A Wizard Host"
+           description-key="SPIKE ONLY. Mounts the shared InAppWizardHost on a form and hands an opener to the ribbon script through the sprkOpenerReady custom event."
+           control-type="virtual">
+
+    <!-- Bound to any SingleLine.Text column so the control can be placed on the Matter form.
+         The value is not used. -->
+    <property name="boundField" display-name-key="Bound field"
+              description-key="Any SingleLine.Text column on the host table. The value is not used."
+              of-type="SingleLine.Text" usage="bound" required="true" />
+
+    <!-- Q1 hand-off (research-q1-q6.md section 2.2, path e3): the control raises this event with
+         a payload { open(name, data) }; the form OnLoad script subscribes with
+         formContext.getControl(name).addEventHandler("sprkOpenerReady", cb). -->
+    <event name="sprkOpenerReady" display-name-key="Opener ready"
+           description-key="Raised with a payload carrying open(name, data), which opens a supported wizard in the in-app host." />
+
+    <resources>
+      <code path="index.ts" order="1"/>
+      <!-- Platform-provided libraries (not bundled) per ADR-022 -->
+      <platform-library name="React" version="16.14.0" />
+      <platform-library name="Fluent" version="9.46.2" />
+    </resources>
+
+    <feature-usage>
+      <uses-feature name="WebAPI" required="true" />
+      <uses-feature name="Utility" required="true" />
+      <uses-feature name="Navigation" required="true" />
+    </feature-usage>
+  </control>
+</manifest>

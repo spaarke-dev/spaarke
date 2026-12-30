@@ -453,6 +453,17 @@ describe('results', () => {
     expect(screen.getByText('There are no results to show for this run.')).toBeInTheDocument();
   });
 
+  it('a timed-out run (#3178): the Timed out badge and the start-it-again sentence', async () => {
+    const h = host(status('failed'), {
+      [RESULTS_TOOL]: [ok(results({ status: 'failed', outcome: 'timed_out', results: 'none', sections: [] }))],
+    });
+    renderWith(h.connection);
+    await advance(0);
+    expect(screen.getByText('Timed out')).toBeInTheDocument();
+    expect(screen.getByText(/did not finish in time/)).toBeInTheDocument();
+    expect(screen.getByText(/Start it again in the chat/)).toBeInTheDocument();
+  });
+
   it('"pending": says the results are still being saved; "Check again" asks the results tool again (never polled)', async () => {
     const h = host(status('completed'), {
       [RESULTS_TOOL]: [

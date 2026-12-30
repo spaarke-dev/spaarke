@@ -175,11 +175,34 @@ export interface SaveResponse {
    */
   attachmentsNotSaveable?: string[];
   /**
+   * Task 155 / 157c: the record the save filed the email's documents to when that is NOT the record the pane picked (the
+   * email was already in Spaarke, filed elsewhere; a save never moves it — owner Q3). Read-checked by the server; omitted
+   * otherwise. Read through {@link readEmailFiledTo}.
+   */
+  emailFiledTo?: EmailFiledTo;
+  /**
    * The saved document. Task 141: an add to a saved email that adds nothing (every name already saved, or only names the
    * stored email does not hold) answers 200 with `duplicate: true`, NO job, and this naming the saved `.eml` — the save
    * completes on it directly.
    */
   artifact?: JobResultArtifact;
+}
+
+/** Task 157c: `SaveResponse.emailFiledTo` (the server's `EmailFiledToReference`). */
+export interface EmailFiledTo {
+  /** Logical name, e.g. `sprk_matter`. */
+  entityType: string;
+  id: string;
+  name: string;
+}
+
+/** Task 157c: the response's `emailFiledTo`, or `undefined` when absent or malformed. Exported for its unit tests. */
+export function readEmailFiledTo(value: unknown): EmailFiledTo | undefined {
+  const raw = value as { entityType?: unknown; id?: unknown; name?: unknown } | null | undefined;
+  const id = typeof raw?.id === 'string' ? cleanGuid(raw.id) : '';
+  return typeof raw?.entityType === 'string' && raw.entityType && id && typeof raw.name === 'string' && raw.name
+    ? { entityType: raw.entityType, id, name: raw.name }
+    : undefined;
 }
 
 /**
@@ -276,6 +299,12 @@ export interface AttachmentsOnlyOutcome {
    * `failed` (Outlook could not read them to tell them apart from a same-name attachment): the others were sent.
    */
   alongsideAdd?: true;
+  /**
+   * Task 157c (owner Q9): the saved attachments KNOWN to have no record — saved with none picked and no `emailFiledTo` in
+   * their answer — with the document each became (read from its job's result). The pane offers "File to record" for them.
+   * A saved one whose document could not be read is not here (there is nothing to file). Absent when none.
+   */
+  unfiledDocuments?: Array<{ name: string; documentId: string }>;
 }
 
 /**
@@ -565,6 +594,17 @@ export interface SaveAttachmentsAnswer {
   notSaveable: string[];
   /** Round 2: the job creating `added`, present only when the save is an add that queued names (kept so a watch can resume). */
   jobId?: string;
+  /**
+   * Task 151: the ids of the attachments an email save (not an add) SENT to become documents — the ticked ones the capture
+   * carried — present only when the server queued a job for it. What the pane sent, never a saved claim: the caller shows
+   * them "Adding…" until the server lists them.
+   */
+  sentIds?: string[];
+  /**
+   * Task 157c: the save response's `emailFiledTo` (task 155) — the record the email is filed to when it is not the pick.
+   * Kept with this answer because it is read by the same completion handler, for the same save.
+   */
+  emailFiledTo?: EmailFiledTo;
 }
 
 /**
@@ -888,6 +928,8 @@ export function useSaveFlow(options: UseSaveFlowOptions): UseSaveFlowResult {
   const attachmentsAddedRef = useRef(0);
   // Task 138 (#2209): the names the CURRENT save was asked to add that the stored email does not hold. Empty = none.
   const attachmentsNotStoredRef = useRef<string[]>([]);
+  // Task 151: the attachment ids the current email save sent to become documents (see SaveAttachmentsAnswer.sentIds).
+  const sentAttachmentIdsRef = useRef<string[]>([]);
   // Task 141 review (F2): the job of the CURRENT add-attachments save, when its answer queued names; read (and cleared)
   // when that save completes, to start watching the job until the add has finished. Cleared when a save starts.
   const pendingAddJobRef = useRef<{ jobId: string; names: string[] } | null>(null);
@@ -1434,6 +1476,7 @@ export function useSaveFlow(options: UseSaveFlowOptions): UseSaveFlowResult {
       emailFilingProblemRef.current = null;
       attachmentsAddedRef.current = 0;
       attachmentsNotStoredRef.current = [];
+      sentAttachmentIdsRef.current = [];
 
       try {
         // Auth v2 (D-AUTH-7 / task 082): no top-level token snapshot.
@@ -1608,6 +1651,13 @@ export function useSaveFlow(options: UseSaveFlowOptions): UseSaveFlowResult {
                     .map(id => context.attachments.find(a => a.id === id)?.name)
                     .filter((name): name is string => !!name)
                 : undefined;
+          // Task 151: the ids of the attachments this email save sends to become documents — the ticked ones the capture
+          // carried (a skipped one is not in the .eml). Without the capture's ids: the ticked ones.
+          if (!addTarget) {
+            sentAttachmentIdsRef.current = captured?.selectedAttachments
+              ? captured.selectedAttachments.map(a => a.attachmentId).filter((id): id is string => !!id)
+              : context.attachments.filter(a => selectedAttachmentIds.has(a.id)).map(a => a.id);
+          }
 
           const typedEmailName = context.documentName?.trim();
           serverRequest.email = {
@@ -1852,6 +1902,13 @@ export function useSaveFlow(options: UseSaveFlowOptions): UseSaveFlowResult {
         attachmentsAnswerRef.current = {
           added: readAttachmentsAdded(saveResponse?.attachmentsAdded),
           notSaveable: readAttachmentsNotSaveable(saveResponse?.attachmentsNotSaveable),
+          // Task 151: only when a job was queued — with none, no worker will create anything to wait for.
+          ...(saveResponse?.jobId && sentAttachmentIdsRef.current.length > 0
+            ? { sentIds: [...sentAttachmentIdsRef.current] }
+            : {}),
+          ...(readEmailFiledTo(saveResponse?.emailFiledTo)
+            ? { emailFiledTo: readEmailFiledTo(saveResponse?.emailFiledTo) as EmailFiledTo }
+            : {}),
         };
 
         // Task 141: an answer with NO job that names the saved document completes here — nothing was queued to track
@@ -1947,6 +2004,25 @@ export function useSaveFlow(options: UseSaveFlowOptions): UseSaveFlowResult {
       const saved: string[] = [];
       const failed: AttachmentsOnlyOutcome['failed'] = [];
       const alreadyInSpaarke: NonNullable<AttachmentsOnlyOutcome['alreadyInSpaarke']> = [];
+      const unfiledDocuments: NonNullable<AttachmentsOnlyOutcome['unfiledDocuments']> = [];
+      // Task 157c: the document an accepted attachment save became — its job's result names it (the save completes the job
+      // with the document before it answers). One read; any failure is "not known" (that attachment is not offered).
+      const documentIdOfJob = async (jobId: string): Promise<string | undefined> => {
+        try {
+          const res = await authenticatedJsonFetch(
+            `${apiBaseUrl}/api/office/jobs/${jobId}`,
+            { signal },
+            await getAccessToken(),
+            { getRetryToken: getAccessToken }
+          );
+          if (!res.ok) return undefined;
+          const status = (await res.json()) as Partial<JobStatus> | null;
+          const id = status?.result?.artifact?.id;
+          return typeof id === 'string' && cleanGuid(id) ? cleanGuid(id) : undefined;
+        } catch {
+          return undefined;
+        }
+      };
 
       // Each attachment is read on its OWN request budget (body + that one file), because each is sent in its own request:
       // one shared read would carry an email save's combined limit, so two files that each fit would leave the second
@@ -2077,6 +2153,13 @@ export function useSaveFlow(options: UseSaveFlowOptions): UseSaveFlowResult {
             alreadyInSpaarke.push({ name: attachment.fileName, ...(existing ? { existing } : {}) });
           } else if (response.ok) {
             saved.push(attachment.fileName); // accepted, or (200 duplicate) already saved
+            // Task 157c (owner Q9): saved with no record — none picked, and the server did not file it elsewhere (a
+            // standalone attachment follows its email's Resolved C, task 155g, and then the answer names it).
+            const answer = responseData as { jobId?: unknown; emailFiledTo?: unknown } | undefined;
+            if (!target && !readEmailFiledTo(answer?.emailFiledTo) && typeof answer?.jobId === 'string') {
+              const documentId = await documentIdOfJob(answer.jobId);
+              if (documentId) unfiledDocuments.push({ name: attachment.fileName, documentId });
+            }
           } else if (isProblemDetails(responseData)) {
             recordFailure(describeCollisionFailure(responseData).message);
           } else {
@@ -2088,7 +2171,12 @@ export function useSaveFlow(options: UseSaveFlowOptions): UseSaveFlowResult {
         }
       }
 
-      setAttachmentsOnlyOutcome({ saved, failed, ...(alreadyInSpaarke.length > 0 ? { alreadyInSpaarke } : {}) });
+      setAttachmentsOnlyOutcome({
+        saved,
+        failed,
+        ...(alreadyInSpaarke.length > 0 ? { alreadyInSpaarke } : {}),
+        ...(unfiledDocuments.length > 0 ? { unfiledDocuments } : {}),
+      });
       setFlowState('idle');
     },
     [apiBaseUrl, captureEmailContent, cleanup, getAccessToken, processingOptions, selectedAttachmentIds, selectedEntity]

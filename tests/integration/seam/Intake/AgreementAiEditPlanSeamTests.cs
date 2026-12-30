@@ -137,11 +137,13 @@ public sealed class AgreementAiEditPlanSeamTests
         plan.TopicIds.Should().OnlyContain(t => topicIds.Contains(t));
 
         plan.StandardName.Should().Be("Spaarke NDA – Mutual");
-        plan.StandardVersion.Should().Be("1.2");
+        plan.StandardVersion.Should().Be("1.3");
         var basis = json.RootElement.GetProperty("review_basis");
-        basis.GetProperty("playbook").GetString().Should().Be("Spaarke NDA – Mutual");
-        basis.GetProperty("version").GetString().Should().Be("1.2");
-        json.RootElement.GetProperty("provenance").GetString().Should().Contain("Spaarke NDA – Mutual v1.2");
+        basis.GetProperty("playbook").ValueKind.Should().Be(JsonValueKind.Null, "page 1 must not name a playbook under 'Spaarke baseline positions (not tailored)' (the engine's summary intro reads playbook first)");
+        basis.GetProperty("version").GetString().Should().Be("1.3");
+        basis.GetProperty("source").GetString().Should().Be("spaarke-baseline", "the pinned standard is the Spaarke baseline, not a customer's playbook");
+        json.RootElement.GetProperty("provenance").GetString().Should().Contain("Spaarke baseline positions (not tailored) v1.3")
+            .And.NotContain("customer playbook");
         json.RootElement.GetProperty("date").GetString().Should().Be("2026-11-26T09:30:00Z", "the plan carries the review time of the injected clock");
         json.RootElement.GetProperty("author").GetString().Should().Be(AgreementEditPlanRequest.DefaultAuthor);
         plan.EditCount.Should().Be(json.RootElement.GetProperty("edits").GetArrayLength()).And.BeGreaterThan(0);
@@ -198,12 +200,12 @@ public sealed class AgreementAiEditPlanSeamTests
         sent.Select(s => s.GetProperty("text").GetString()).Should().Equal(expected.Select(s => s.GetProperty("text").GetString()));
         sent.Should().OnlyContain(s => s.EnumerateObject().Select(p => p.Name).SequenceEqual(new[] { "index", "number", "heading", "para_key", "text" }));
         input.GetProperty("standard").GetProperty("name").GetString().Should().Be("Spaarke NDA – Mutual");
-        input.GetProperty("standard").GetProperty("version").GetString().Should().Be("1.2");
+        input.GetProperty("standard").GetProperty("version").GetString().Should().Be("1.3");
         var topics = input.GetProperty("topics").EnumerateArray().ToList();
         topics.Select(t => t.GetProperty("id").GetString()).Should().BeEquivalentTo(AcceleratorTopicIds());
         topics.Should().OnlyContain(t => t.GetProperty("position").GetString()!.Contains("Preferred:"));
         topics.Single(t => t.GetProperty("id").GetString() == "nda.term").GetProperty("position").GetString()
-            .Should().Contain("provided that obligations with respect to trade secrets continue", "the position's model language is what the model is shown");
+            .Should().Contain("for any Confidential Information that is a trade secret, for as long as it remains a trade secret under applicable law", "the position's model language is what the model is shown");
 
         var schema = JsonDocument.Parse(rig.Schemas.Single()).RootElement;
         schema.GetProperty("properties").EnumerateObject().Select(p => p.Name).Should().Equal("edits", "unplaceable");
@@ -316,6 +318,97 @@ public sealed class AgreementAiEditPlanSeamTests
         var summary = json.RootElement.GetProperty("edits")[0].GetProperty("summary");
         summary.EnumerateObject().Select(p => p.Name).Should().BeEquivalentTo(["n", "section", "bookmark", "issue", "revision", "priority"]);
         summary.GetProperty("section").GetString().Should().Be("§6 Compelled Disclosure");
+    }
+
+    // The engine writes an insertion exactly as given, right after its anchor, so the plan must carry the space that belongs there.
+    // Each case is the clause as the engine leaves it, so a word glued on at either end shows.
+    [Theory]
+    [InlineData("3. Use. Keep it secret. Then return it.", "Keep it secret.", "The Recipient tells no one.", "3. Use. Keep it secret. The Recipient tells no one. Then return it.")]
+    [InlineData("3. Use. Keep it secret. Then return it.", "Keep it secret", "at all times", "3. Use. Keep it secret at all times. Then return it.")]
+    [InlineData("3. Use. Keep it (all of it). Then return it.", "(all of it)", "secret", "3. Use. Keep it (all of it) secret. Then return it.")]
+    [InlineData("3. Use. Keep it secret. Then return it.", "Keep it secret.", "\"Purpose\" means the talks.", "3. Use. Keep it secret. \"Purpose\" means the talks. Then return it.")]
+    [InlineData("3. Use. Keep it secret. Then return it.", "Keep it secret.", "(a) The Recipient tells no one.", "3. Use. Keep it secret. (a) The Recipient tells no one. Then return it.")]
+    [InlineData("3. Use. Keep it secret. Then return it.", "Keep it", "(as defined below)", "3. Use. Keep it (as defined below) secret. Then return it.")]
+    [InlineData("3. Use. It is “secret.” Then return it.", "“secret.”", "“Purpose” means the talks.", "3. Use. It is “secret.” “Purpose” means the talks. Then return it.")]
+    [InlineData("3. Use. Pay up to the cap. Then return it.", "Pay up to", "$50,000, which is", "3. Use. Pay up to $50,000, which is the cap. Then return it.")]
+    [InlineData("3. Use. Get the Parties' consent. Then return it.", "the Parties'", "prior", "3. Use. Get the Parties' prior consent. Then return it.")]
+    [InlineData("3. Use. Keep it secret. Then return it.", "Keep it secret. ", "The Recipient tells no one.", "3. Use. Keep it secret. The Recipient tells no one. Then return it.")]
+    [InlineData("3. Use. Keep it secret. Then return it.", "Keep it ", "strictly", "3. Use. Keep it strictly secret. Then return it.")]
+    [InlineData("3. Use. Keep it (all of it). Then return it.", "Keep it (", "nearly", "3. Use. Keep it (nearly all of it). Then return it.")]
+    // the model wrote the space itself, or none belongs there
+    [InlineData("3. Use. Keep it secret. Then return it.", "Keep it secret.", " The Recipient tells no one.", "3. Use. Keep it secret. The Recipient tells no one. Then return it.")]
+    [InlineData("3. Use. Keep it secret. Then return it.", "Keep it secret. ", "The Recipient tells no one. ", "3. Use. Keep it secret. The Recipient tells no one. Then return it.")]
+    [InlineData("3. Use. Keep it secret. Then return it.", "Keep it secret", ", and safe", "3. Use. Keep it secret, and safe. Then return it.")]
+    [InlineData("3. Use. See Section 9. Then return it.", "Section 9", "(a)", "3. Use. See Section 9(a). Then return it.")]
+    [InlineData("3. Use. Tell the Affiliate. Then return it.", "the Affiliate", "(s)", "3. Use. Tell the Affiliate(s). Then return it.")]
+    [InlineData("3. Use. Keep the non-public part. Then return it.", "the non-", "very-", "3. Use. Keep the non-very-public part. Then return it.")]
+    public async Task BuildEditPlan_SeparatesAnInsertionFromTheWordsAroundIt(string clause, string after, string insert, string expected)
+    {
+        var rig = new Rig(_ => Edits(Edit("nda.term", "3. Use.", after: after, insert: insert)));
+
+        var plan = await rig.Ai.BuildEditPlanAsync(Request(InlineSegmentation((0, "3. Use.", clause))));
+
+        plan.RefusedEdits.Should().BeEmpty();
+        using var json = JsonDocument.Parse(plan.PlanJson);
+        var edit = json.RootElement.GetProperty("edits")[0];
+        edit.GetProperty("after").GetString().Should().Be(after, "the anchor is a quote and never changes");
+        clause.Insert(clause.IndexOf(after, StringComparison.Ordinal) + after.Length, edit.GetProperty("insert").GetString()!).Should().Be(expected);
+    }
+
+    // Issue 4921: the inserted words and the full stop at the anchor must make one sentence or two, never "stop. except that" or "secret The".
+    // Each case is the clause as the engine leaves it.
+    [Theory]
+    // a fragment anchored through the full stop goes before it
+    [InlineData("3. Use. The courts have exclusive jurisdiction.", "have exclusive jurisdiction.", "except that a party may seek relief in any court.", "3. Use. The courts have exclusive jurisdiction, except that a party may seek relief in any court.")]
+    [InlineData("3. Use. Keep it secret. Then return it.", "Keep it secret.", "at all times", "3. Use. Keep it secret at all times. Then return it.")]
+    [InlineData("3. Use. Keep it secret. Then return it.", "Keep it secret. ", "provided that the law allows it. ", "3. Use. Keep it secret, provided that the law allows it. Then return it.")]
+    [InlineData("3. Use. Keep it secret. Then return it.", "Keep it secret.", ", and safe.", "3. Use. Keep it secret, and safe. Then return it.")]
+    [InlineData("3. Use. Keep it. Then return it. You must keep it.", "return it.", "except copies.", "3. Use. Keep it. Then return it, except copies. You must keep it.")]
+    // the shorter quote also stands elsewhere, so it grows to the left until it is unique
+    [InlineData("3. Use. Tell no one, and tell no one of it. Then tell no one.", "no one.", "except advisers.", "3. Use. Tell no one, and tell no one of it. Then tell no one, except advisers.")]
+    // a whole sentence anchored before the full stop goes after it
+    [InlineData("3. Use. Keep it secret. Then return it.", "Keep it secret", "The Recipient tells no one.", "3. Use. Keep it secret. The Recipient tells no one. Then return it.")]
+    [InlineData("3. Use. Keep it secret.", "Keep it secret", " \"Purpose\" means the talks only.", "3. Use. Keep it secret. \"Purpose\" means the talks only.")]
+    // other words that bring their own full stop to one that is there
+    [InlineData("3. Use. Keep it secret. Then return it.", "Keep it secret", "at all times.", "3. Use. Keep it secret at all times. Then return it.")]
+    [InlineData("3. Use. The courts of New York. Then return it.", "of New York", "County.", "3. Use. The courts of New York County. Then return it.")]
+    // a full stop that does not end the sentence is no reason to move anything
+    [InlineData("3. Use. Tell Acme Inc. and its staff. Then return it.", "Acme Inc.", "or its affiliates", "3. Use. Tell Acme Inc. or its affiliates and its staff. Then return it.")]
+    [InlineData("3. Use. Tell Acme Inc. Then return it.", "Acme Inc.", "or its affiliates.", "3. Use. Tell Acme Inc. or its affiliates. Then return it.")]
+    [InlineData("3. Use. See Section 9.2 below. Then return it.", "Section 9", "The Recipient tells no one.", "3. Use. See Section 9 The Recipient tells no one..2 below. Then return it.")]
+    [InlineData("3. Use. Tell ACME CORP. (\"Discloser\") first.", "Tell ACME CORP.", ", a Delaware corporation", "3. Use. Tell ACME CORP., a Delaware corporation (\"Discloser\") first.")]
+    [InlineData("3. Use. a. keep it secret. b. return it.", "return it.", "c. destroy all copies.", "3. Use. a. keep it secret. b. return it. c. destroy all copies.")]
+    [InlineData("3. Use. See the talks in Exhibit A. Then return it.", "in Exhibit A.", "except that copies may be kept.", "3. Use. See the talks in Exhibit A, except that copies may be kept. Then return it.")]
+    [InlineData("3. Use. Keep it secret. Then return it.", "Keep it secret", "This clause survives.", "3. Use. Keep it secret. This clause survives. Then return it.")]
+    [InlineData("3. Use. Keep it secret. Then return it.", "Keep it secret", "5.2 The Recipient tells no one.", "3. Use. Keep it secret. 5.2 The Recipient tells no one. Then return it.")]
+    [InlineData("3. Use. Keep it secret. Then return it.", "Keep it secret", "“Purpose” means “the talks.”", "3. Use. Keep it secret. “Purpose” means “the talks.” Then return it.")]
+    [InlineData("3. Use. Keep it secret. Then return it.", "Keep it secret.", "(including any copies).", "3. Use. Keep it secret (including any copies). Then return it.")]
+    [InlineData("3. Use. Keep it secret. Then return it.", "Keep it secret.", "(ii) the Recipient tells no one.", "3. Use. Keep it secret. (ii) the Recipient tells no one. Then return it.")]
+    [InlineData("3. Use. Keep the Information. Then return it.", "the Information.", "provided by the Discloser.", "3. Use. Keep the Information provided by the Discloser. Then return it.")]
+    [InlineData("3. Use. Keep it secret. Then return it.", "Keep it secret.", "provided, however, that the law allows it.", "3. Use. Keep it secret, provided, however, that the law allows it. Then return it.")]
+    public async Task BuildEditPlan_FitsAnInsertionToTheFullStopAtItsAnchor(string clause, string after, string insert, string expected)
+    {
+        var rig = new Rig(_ => Edits(Edit("nda.term", "3. Use.", after: after, insert: insert)));
+
+        var plan = await rig.Ai.BuildEditPlanAsync(Request(InlineSegmentation((0, "3. Use.", clause))));
+
+        plan.RefusedEdits.Should().BeEmpty();
+        using var json = JsonDocument.Parse(plan.PlanJson);
+        var edit = json.RootElement.GetProperty("edits")[0];
+        var anchor = edit.GetProperty("after").GetString()!;
+        clause.Split(anchor).Should().HaveCount(2, "the engine needs an anchor that occurs exactly once");
+        clause.Insert(clause.IndexOf(anchor, StringComparison.Ordinal) + anchor.Length, edit.GetProperty("insert").GetString()!).Should().Be(expected);
+    }
+
+    [Fact]
+    public async Task BuildEditPlan_WhenTheQuotedAnchorIsNotUnique_StillRefusesIt_EvenWhenOnlyOneIsBeforeAFullStop()
+    {
+        var rig = new Rig(_ => Edits(Edit("nda.term", "3. Use.", after: "keep it", insert: "The Recipient tells no one.")));
+
+        var plan = await rig.Ai.BuildEditPlanAsync(Request(InlineSegmentation((0, "3. Use.", "3. Use. You keep it safe. Always keep it."))));
+
+        plan.EditCount.Should().Be(0);
+        plan.RefusedEdits.Should().ContainSingle().Which.Code.Should().Be(AgreementRefusalCodes.NotUnique);
     }
 
     // ── Faults of the output as a whole: a typed failure, never a returned plan ─────────────────
@@ -726,6 +819,35 @@ public sealed class AgreementAiEditPlanSeamTests
         rig.RegistryReader.Setup(r => r.GetRowsAsync(It.IsAny<CancellationToken>())).ThrowsAsync(new InvalidOperationException("dataverse"));
 
         var act = () => rig.Ai.ClassifyAsync(Classify("text"));
+
+        (await act.Should().ThrowAsync<AgreementAiException>()).Which.ReasonCode.Should().Be(AgreementAiException.CompletionFailed);
+    }
+
+    // Task 021c-4: the intake classifier reads the registry through the facade for its label, threshold and cache key.
+    [Fact]
+    public async Task GetAgreementTypes_GivesEveryRegistryRow_WithItsLabelThresholdCueAndFallback()
+    {
+        var rig = new Rig(_ => NdaClassification,
+        [
+            new("nda", "NDA Confidentiality", "Mutual or one-way nondisclosure terms.", false, 0.9m),
+            new("general", "General Agreement", "Any other agreement.", true, null),
+        ]);
+
+        var types = await rig.Ai.GetAgreementTypesAsync();
+
+        types.Should().Equal(
+            new AgreementTypeInfo("nda", "NDA Confidentiality", 0.9, "Mutual or one-way nondisclosure terms.", false),
+            new AgreementTypeInfo("general", "General Agreement", null, "Any other agreement.", true));
+        rig.Prompts.Should().BeEmpty("reading the registry is not a model call");
+    }
+
+    [Fact]
+    public async Task GetAgreementTypes_WhenTheRegistryReadFails_ThrowsCompletionFailed()
+    {
+        var rig = new Rig(_ => NdaClassification);
+        rig.RegistryReader.Setup(r => r.GetRowsAsync(It.IsAny<CancellationToken>())).ThrowsAsync(new InvalidOperationException("dataverse"));
+
+        var act = () => rig.Ai.GetAgreementTypesAsync();
 
         (await act.Should().ThrowAsync<AgreementAiException>()).Which.ReasonCode.Should().Be(AgreementAiException.CompletionFailed);
     }

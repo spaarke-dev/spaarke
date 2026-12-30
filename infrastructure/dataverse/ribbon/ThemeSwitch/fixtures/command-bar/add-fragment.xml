@@ -1,0 +1,120 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Test fixture for the `add` kind (Set-ThemeSwitchRibbon.Tests.ps1): a source-only ribbon fragment in the shape the per-family ribbon
+  sources use (ImportExportXml > Entities > Entity > RibbonDiffXml). sprk.Fx.Matter.AddTodo.CustomAction is the one the tests add;
+  sprk.Fx.Matter.NotListed.CustomAction is never listed and must never be merged. The sprk_project Entity has the same CustomAction id
+  on the sprk_project bar, so a test can show the Entity is chosen by the table.
+-->
+<ImportExportXml>
+  <Entities>
+    <Entity>
+      <Name>sprk_matter</Name>
+      <RibbonDiffXml>
+        <CustomActions>
+          <!-- the button the tests add -->
+          <CustomAction Id="sprk.Fx.Matter.AddTodo.CustomAction"
+                        Location="Mscrm.Form.sprk_matter.MainTab.Actions.Controls._children"
+                        Sequence="220">
+            <CommandUIDefinition>
+              <Button Id="sprk.Fx.Matter.AddTodo.Button"
+                      Command="sprk.Fx.Matter.AddTodo.Command"
+                      LabelText="$LocLabels:sprk.Fx.AddTodo.Label"
+                      Alt="$LocLabels:sprk.Fx.AddTodo.Label"
+                      ToolTipTitle="$LocLabels:sprk.Fx.AddTodo.ToolTipTitle"
+                      Image16by16="/_imgs/ribbon/newrecord16.png"
+                      Image32by32="/_imgs/ribbon/newrecord32.png"
+                      TemplateAlias="o1" />
+            </CommandUIDefinition>
+          </CustomAction>
+          <CustomAction Id="sprk.Fx.Matter.NotListed.CustomAction"
+                        Location="Mscrm.Form.sprk_matter.MainTab.Actions.Controls._children"
+                        Sequence="230">
+            <CommandUIDefinition>
+              <Button Id="sprk.Fx.Matter.NotListed.Button" Command="sprk.Fx.Matter.NotListed.Command" LabelText="$LocLabels:sprk.Fx.NotListed.Label" TemplateAlias="o1" />
+            </CommandUIDefinition>
+          </CustomAction>
+        </CustomActions>
+        <Templates>
+          <RibbonTemplates Id="Mscrm.Templates"></RibbonTemplates>
+        </Templates>
+        <CommandDefinitions>
+          <CommandDefinition Id="sprk.Fx.Matter.AddTodo.Command">
+            <EnableRules>
+              <EnableRule Id="sprk.Fx.Matter.Form.EnableRule" />
+              <EnableRule Id="Mscrm.AvailableOnForm" />
+            </EnableRules>
+            <DisplayRules>
+              <DisplayRule Id="sprk.Fx.Matter.Form.DisplayRule" />
+              <DisplayRule Id="sprk.CreatePrivilege.sprk_todo.DisplayRule" />
+            </DisplayRules>
+            <Actions>
+              <JavaScriptFunction Library="$webresource:sprk_wizard_commands"
+                                  FunctionName="Spaarke.Commands.Wizards.openCreateTodoWizard">
+                <CrmParameter Value="PrimaryControl" />
+              </JavaScriptFunction>
+            </Actions>
+          </CommandDefinition>
+          <CommandDefinition Id="sprk.Fx.Matter.NotListed.Command">
+            <EnableRules />
+            <DisplayRules>
+              <DisplayRule Id="sprk.Fx.Matter.NotListed.DisplayRule" />
+            </DisplayRules>
+            <Actions />
+          </CommandDefinition>
+        </CommandDefinitions>
+        <RuleDefinitions>
+          <TabDisplayRules />
+          <DisplayRules>
+            <!-- only on saved records -->
+            <DisplayRule Id="sprk.Fx.Matter.Form.DisplayRule">
+              <FormStateRule State="Existing" />
+            </DisplayRule>
+            <DisplayRule Id="sprk.CreatePrivilege.sprk_todo.DisplayRule">
+              <EntityPrivilegeRule EntityName="sprk_todo" PrivilegeType="Create" PrivilegeDepth="Basic" />
+            </DisplayRule>
+            <DisplayRule Id="sprk.Fx.Matter.NotListed.DisplayRule">
+              <FormStateRule State="Create" />
+            </DisplayRule>
+          </DisplayRules>
+          <EnableRules>
+            <EnableRule Id="sprk.Fx.Matter.Form.EnableRule">
+              <FormStateRule State="Existing" Default="true" />
+            </EnableRule>
+          </EnableRules>
+        </RuleDefinitions>
+        <LocLabels>
+          <LocLabel Id="sprk.Fx.AddTodo.Label">
+            <Titles>
+              <Title languagecode="1033" description="Add To Do" />
+            </Titles>
+          </LocLabel>
+          <LocLabel Id="sprk.Fx.AddTodo.ToolTipTitle">
+            <Titles>
+              <Title languagecode="1033" description="Add a to-do" />
+            </Titles>
+          </LocLabel>
+          <LocLabel Id="sprk.Fx.NotListed.Label">
+            <Titles>
+              <Title languagecode="1033" description="Not listed" />
+            </Titles>
+          </LocLabel>
+        </LocLabels>
+      </RibbonDiffXml>
+    </Entity>
+    <Entity>
+      <Name>sprk_project</Name>
+      <RibbonDiffXml>
+        <CustomActions>
+          <CustomAction Id="sprk.Fx.Matter.AddTodo.CustomAction" Location="Mscrm.Form.sprk_project.MainTab.Actions.Controls._children" Sequence="220">
+            <CommandUIDefinition>
+              <Button Id="sprk.Fx.Project.AddTodo.Button" Command="sprk.Fx.Project.AddTodo.Command" TemplateAlias="o1" />
+            </CommandUIDefinition>
+          </CustomAction>
+        </CustomActions>
+        <CommandDefinitions>
+          <CommandDefinition Id="sprk.Fx.Project.AddTodo.Command"><EnableRules /><DisplayRules /><Actions /></CommandDefinition>
+        </CommandDefinitions>
+      </RibbonDiffXml>
+    </Entity>
+  </Entities>
+</ImportExportXml>

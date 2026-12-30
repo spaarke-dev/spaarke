@@ -155,6 +155,30 @@ if ($WhatIfOnly) {
 # ─────────────────────────────────────────────────────────────────────────────
 
 if (-not $SkipBuild) {
+    # These pages consume @spaarke/ui-components as the built package (its dist/, through a file: dependency), not as
+    # source, so a stale dist/ silently ships old shared code or fails on a new export (e.g. MatterDrillThroughPage,
+    # #3052). Build the library first.
+    $uiComponents = Join-Path $RepoRoot 'src\client\shared\Spaarke.UI.Components'
+    Write-Host "[Phase 1/3] Building @spaarke/ui-components (consumed as dist/)..."
+    Push-Location $uiComponents
+    try {
+        if (-not $SkipInstall -and -not (Test-Path (Join-Path $uiComponents 'node_modules'))) {
+            npm install --legacy-peer-deps --no-audit --no-fund 2>&1 | Out-Null
+            if ($LASTEXITCODE -ne 0) {
+                Write-Error "npm install failed for @spaarke/ui-components"
+                exit 1
+            }
+        }
+        $libOutput = npm run build 2>&1
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host $libOutput
+            Write-Error "npm run build failed for @spaarke/ui-components"
+            exit 1
+        }
+    } finally {
+        Pop-Location
+    }
+
     Write-Host "[Phase 1/3] Building $($Consumers.Count) consumer(s)..."
     foreach ($c in $Consumers) {
         $dir = Join-Path $RepoRoot $c.SolutionDir

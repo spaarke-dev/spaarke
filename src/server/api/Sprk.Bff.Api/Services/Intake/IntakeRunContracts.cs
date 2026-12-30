@@ -1,12 +1,19 @@
+using System.Reflection;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
+using Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner;
 using Sprk.Bff.Api.Services.Intake.Harnesses;
 
 namespace Sprk.Bff.Api.Services.Intake;
 
 // The intake run's stored shape (spaarke-intake-pipeline-r1 task 013, FR-07). Every value is an id, a key, a token, a
 // number or a time — never document text, classification reasoning or plan content (ADR-015): the state is stored on
-// the run row (sprk_processingjob.sprk_stagestatus, 10 000 characters) and read by operators.
+// the run row (sprk_processingjob.sprk_stagestatus, 20 000 characters; 10 000 on an environment not yet enlarged, which the
+// stored form still fits, task 021 review F1) and read by operators. One exception (task 021c-5, no
+// existing feedback sink fits without a schema change): IntakeRunState.AssertionReasons holds the requester's own short note,
+// length-bounded, which no route returns and nothing logs or prompts with.
 
 /// <summary>The ten stages of an intake run (spec FR-07), in order. The name is what <c>sprk_currentstage</c> shows.</summary>
 public enum IntakeRunStage
@@ -32,6 +39,14 @@ public static class IntakeRequestStages
     public const int AwaitingApproval = 100000003;
     public const int Returned = 100000004;
     public const int Closed = 100000005;
+
+    /// <summary>
+    /// THE set of stages a claim is possible in: Awaiting approval (the approval's claim) and Needs triage (the triage's claim). These are the
+    /// two stages <see cref="IntakeApprovalService"/>'s claim chain accepts (its approval and triage state checks); any other stage refuses a
+    /// claim as wrong state. The claim describer keys "this item needs a claim" on it (issue #3449), so a screen never offers or holds on a
+    /// claim the claim write would refuse.
+    /// </summary>
+    public static bool IsClaimable(int? stage) => stage is AwaitingApproval or NeedsTriage;
 }
 
 /// <summary><c>sprk_servicerequest.sprk_intakechannel</c> option values (notes/decisions.md 2026-11-27).</summary>
@@ -73,15 +88,109 @@ public static class IntakeRunCodes
     public const string TriageLowConfidence = "triage.low_confidence";
     public const string TriageNoHarness = "triage.no_harness";
 
+    /// <summary>
+    /// Task 021c-1 (design §4, owner Q2): a run with no door-fixed subjects where the classifier found more subject documents than
+    /// <c>IntakePipeline:MaxSubjectsPerRun</c> allows. A person decides which ones are reviewed.
+    /// </summary>
+    public const string TriageTooManySubjects = "intake.triage.too_many_subjects";
+
     /// <summary>Task 016: the triage step's Signal trigger could not be queued; retried, then held (never Completed without it).</summary>
     public const string TriageTriggerNotQueued = "intake.triage_trigger_not_queued";
 
     /// <summary>Task 016 follow-up: the approval step's Signal trigger could not be queued; retried, then held (never marked as waiting without it).</summary>
     public const string ApprovalTriggerNotQueued = "intake.approval_trigger_not_queued";
+
+    /// <summary>
+    /// Task 021a: a door created the run but its first <c>IntakeRun</c> job could not be sent. The run is held at Receive (status stays
+    /// Pending, nothing ran) so an administrator's run re-drive (task 023, <c>requireHeld</c>) sends it.
+    /// </summary>
+    public const string EnqueueFailed = "intake.enqueue_failed";
+
+    /// <summary>
+    /// Task 040: a reply arrived by email while an earlier run of its request is still open. An approval acts on the request's current run
+    /// only, so the reply's run is created and held at Receive; the re-drive starts it once the open review has ended.
+    /// </summary>
+    public const string ReplyWaitsForOpenReview = "intake.reply_waits_for_open_review";
+
+    /// <summary>Task 040: the email door refused the email of a run that was made but never sent. The re-drive asks the door again.</summary>
+    public const string EmailNotTaken = "intake.email_not_taken";
+
+    /// <summary>
+    /// Task 021b: the Front Door's Return could not release the approved outputs (a document is not the run's approved output, its
+    /// version changed since approval, the release could not be decided, or its all-or-nothing write failed). Nothing was released.
+    /// </summary>
+    public const string ReturnReleaseFailed = "intake.return_release_failed";
+
+    /// <summary>
+    /// Task 021b: the outputs were released but the return message could not be posted (no author, the thread step failed, or a fault).
+    /// A re-drive counts the release as done and posts the message once. Task 043: also the email door's return email; when an input
+    /// of it is missing or the outputs are too large to email, nothing is released either.
+    /// </summary>
+    public const string ReturnMessageFailed = "intake.return_message_failed";
 }
 
 /// <summary>The classification the run stored (FR-07 stage 3). The model's reasoning is never stored.</summary>
 public sealed record IntakeClassification(bool IsAgreement, string? SubDomain, double Confidence);
+
+/// <summary>
+/// Task 021c-1 (design §3): the one key convention of a run with several subject documents. Every per-subject key (a stored step, an
+/// output role, an output kind) is <c>name</c> for subject 0 and <c>name@k</c> for subject k ≥ 1, so a run with one subject stores
+/// exactly the keys it stored before subjects existed.
+/// </summary>
+public static class IntakeSubjectKeys
+{
+    /// <summary>The separator between a key's name and its subject number.</summary>
+    public const char Separator = '@';
+
+    /// <summary><paramref name="name"/> for subject 0, <c>name@k</c> for subject k ≥ 1.</summary>
+    public static string Scope(string name, int subject)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(subject);
+        return subject == 0 ? name : $"{name}{Separator}{subject.ToString(System.Globalization.CultureInfo.InvariantCulture)}";
+    }
+
+    /// <summary>
+    /// The name and subject of a key made by <see cref="Scope"/>. Only a suffix of <c>@</c> and a positive number with no sign and no
+    /// leading zero is a subject; any other key (including <c>name@</c>, <c>name@0</c>, <c>name@x</c>) is a subject 0 name as written.
+    /// </summary>
+    public static (string Name, int Subject) Split(string key)
+    {
+        ArgumentNullException.ThrowIfNull(key);
+        var at = key.LastIndexOf(Separator);
+        if (at <= 0 || at == key.Length - 1 || key[at + 1] is < '1' or > '9')
+        {
+            return (key, 0);
+        }
+
+        for (var i = at + 1; i < key.Length; i++)
+        {
+            if (key[i] is < '0' or > '9')
+            {
+                return (key, 0);
+            }
+        }
+
+        return int.TryParse(key.AsSpan(at + 1), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var subject)
+            ? (key[..at], subject)
+            : (key, 0);
+    }
+
+    /// <summary>The entries of <paramref name="scoped"/> that belong to <paramref name="subject"/>, keyed by their name (suffix stripped).</summary>
+    public static Dictionary<string, T> OfSubject<T>(IReadOnlyDictionary<string, T> scoped, int subject)
+    {
+        var view = new Dictionary<string, T>(StringComparer.Ordinal);
+        foreach (var (key, value) in scoped)
+        {
+            var (name, k) = Split(key);
+            if (k == subject)
+            {
+                view[name] = value;
+            }
+        }
+
+        return view;
+    }
+}
 
 /// <summary>The routing decision the run stored (stage 4): a harness key, or a triage code.</summary>
 public sealed record IntakeRouteDecision(string? RequestType, string? DocumentType, string? HarnessKey, string? TriageCode);
@@ -96,7 +205,10 @@ public sealed record IntakeAwaitingStep(string Step, DateTimeOffset Since, bool 
 /// <summary>What the persist hook wrote (stage 7), by id.</summary>
 /// <param name="SourceStandard">Task 015 (NFR-09): the standard name and version the outputs were produced against; null when none.</param>
 /// <param name="RefusedEditCount">Task 015 (FR-09f): how many edits were left for the attorney to make by hand (exact).</param>
-/// <param name="RefusedEdits">Those edits, codes and ids only, capped at <see cref="MaxStoredRefusedEdits"/> (the state column is 10 000 characters).</param>
+/// <param name="RefusedEdits">
+/// Those edits, codes and ids only, capped at <see cref="MaxStoredRefusedEdits"/> (the state column holds the run). Stored grouped by
+/// subject and source (<see cref="IntakeRefusedEditListConverter"/>, task 021 review F1).
+/// </param>
 public sealed record IntakePersistedOutputs(
     IReadOnlyDictionary<string, Guid> DocumentIdsByRole,
     IReadOnlyDictionary<string, Guid> ResultIdsByKind,
@@ -105,14 +217,55 @@ public sealed record IntakePersistedOutputs(
     IReadOnlyList<string> ReturnDocumentRoles,
     string? SourceStandard = null,
     int RefusedEditCount = 0,
-    IReadOnlyList<IntakeRefusedEdit>? RefusedEdits = null)
+    [property: JsonConverter(typeof(IntakeRefusedEditListConverter))] IReadOnlyList<IntakeRefusedEdit>? RefusedEdits = null)
 {
     /// <summary>The most refused edits stored on the run; <see cref="RefusedEditCount"/> stays exact beyond it.</summary>
     public const int MaxStoredRefusedEdits = 25;
 }
 
 /// <summary>Why a run stopped for an administrator.</summary>
-public sealed record IntakeRunHold(string Stage, string Code, DateTimeOffset At);
+/// <param name="AwaitsDecision">The run is held at Return and waits for a decision
+/// (<see cref="IntakeDoorReturnBase.DecisionHolds"/>): return again, or finish without documents.</param>
+/// <param name="DecidedBy">Who decided, until a delivery takes the run up and the hold ends.</param>
+/// <param name="DecidedAt">When.</param>
+public sealed record IntakeRunHold(
+    string Stage, string Code, DateTimeOffset At,
+    [property: JsonPropertyName("ad"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool AwaitsDecision = false,
+    [property: JsonPropertyName("db")] string? DecidedBy = null,
+    [property: JsonPropertyName("da")] DateTimeOffset? DecidedAt = null);
+
+/// <summary>An administrator's decision to finish a run without documents: who (the Entra object id) and when.</summary>
+public sealed record IntakeWithoutDocuments(string By, DateTimeOffset At);
+
+/// <summary>
+/// Task 021c-5: what a door that lets the requester pick the documents writes into a new run's state at create
+/// (<see cref="IntakeRunStore.CreateRunAsync"/>): the ticked subjects in tick order, the classifications it already has (the picker's
+/// cache hits), the subjects among them not classified as the request type, and the requester's bounded notes.
+/// </summary>
+public sealed record IntakeRunSeed(
+    IReadOnlyList<Guid> SubjectDocumentIds,
+    IReadOnlyDictionary<Guid, IntakeClassification?>? Classifications = null,
+    IReadOnlyList<Guid>? AssertedSubjectIds = null,
+    IReadOnlyDictionary<Guid, string>? AssertionReasons = null);
+
+/// <summary>
+/// What <see cref="IntakeRunStore.TryCreateRunAsync"/> did (task 021 review): the run's id, and whether this call wrote the row (false: the
+/// row already existed for the same request, with whatever state its creator gave it).
+/// </summary>
+public sealed record IntakeRunCreation(Guid RunId, bool Created);
+
+/// <summary>What <see cref="IntakeRunStore.OpenRequestAsync"/> found or did (task 021c-5).</summary>
+public enum IntakeRequestOpenOutcome
+{
+    /// <summary>The request is (now) Submitted on the door's channel.</summary>
+    Open,
+
+    /// <summary>The request already has another intake stage or channel; nothing was written.</summary>
+    Elsewhere,
+
+    /// <summary>The request does not exist.</summary>
+    Missing,
+}
 
 /// <summary>How an external step's wait ends without a result (<c>IntakeRunStore.StopAwaitedStepAsync</c>, task 014).</summary>
 public enum IntakeExternalStopKind
@@ -153,7 +306,11 @@ public sealed record IntakeRunClaim(string Owner, DateTimeOffset At);
 /// The run's stored state (<c>sprk_stagestatus</c>). Stage results are written here BEFORE the run advances, so a
 /// resumed run reads them instead of computing them again (FR-07a).
 /// </summary>
-public sealed class IntakeRunState
+/// <remarks>
+/// The runner core reads and writes it through <see cref="IDurableRunState"/> (task 063c). That interface is implemented EXPLICITLY, so the
+/// serializer never sees those members and the stored form is unchanged.
+/// </remarks>
+public sealed class IntakeRunState : IDurableRunState
 {
     public int Version { get; set; } = 1;
 
@@ -163,11 +320,112 @@ public sealed class IntakeRunState
     /// <summary>The run's input: the request's filed documents the door named at create; verified by Store.</summary>
     public List<Guid> ContentDocumentIds { get; set; } = new();
 
+    /// <summary>
+    /// Task 021c-1 (design §3–§4): the documents the run reviews, subject 0 first. Set by the door when the requester ticked them (the
+    /// subjects are then FIXED: always reviewed, whatever the classifier says); otherwise null until Classify, which selects them and
+    /// stores the selection here in the write that completes the stage. Null after Classify only on a state stored before subjects
+    /// existed: that run has one subject and passes all its content to the harness, as it did then.
+    /// </summary>
+    public List<Guid>? SubjectDocumentIds { get; set; }
+
+    /// <summary>
+    /// Task 021c-1: the classification of each document Classify read, by document id (null value: no readable text, or, task 021c-4, a request type with no classifier). One write per
+    /// document; a document with an entry is never classified again. Ids, tokens and numbers only (ADR-015).
+    /// </summary>
+    public Dictionary<Guid, IntakeClassification?>? Classifications { get; set; }
+
+    /// <summary>
+    /// Task 021c-1 (owner Q1, 2026-12-02): the fixed subjects the classifier does not rate as the request type's document at or above
+    /// the threshold. They are reviewed anyway (the requester's tick wins) and listed here for the approval view and the classifier
+    /// feedback. Null when there is none.
+    /// </summary>
+    public List<Guid>? AssertedSubjectIds { get; set; }
+
+    /// <summary>
+    /// Task 021c-5 (design §8, owner Q1): the requester's own note on a ticked document ("why this is the request type's document"), by
+    /// document id, stored as a classifier signal. Data only: never shown to another user by any route, never put in a prompt, never
+    /// logged. A note is at most <see cref="MaxStoredAssertionReasonLength"/> characters of stored JSON (<see cref="StoredReasonLength"/>):
+    /// the submit route refuses a longer one and never trims it (<see cref="BoundReason"/> is the defensive bound for other callers), so
+    /// the notes of a run at the subject cap fit the state column. Null when there is none.
+    /// </summary>
+    public Dictionary<Guid, string>? AssertionReasons { get; set; }
+
+    /// <summary>
+    /// The most characters one stored note takes in the state's JSON, escapes included (<see cref="StoredReasonLength"/>): three at the
+    /// subject cap add under 700 characters to the state, which stays under 9 600 characters at its three-subject worst case (measured
+    /// 9 581; the worst-case seam test pins it under 9 600, the legacy 10 000-character column less a 400 margin), so it fits a column not
+    /// yet enlarged to 20 000. The submit route's input limit is this same measure (<see cref="FrontDoorIntake.MaxAssertionReasonLength"/>),
+    /// so an accepted note is stored whole.
+    /// </summary>
+    public const int MaxStoredAssertionReasonLength = 150;
+
+    /// <summary>
+    /// The one measure of a note's length: the characters of its JSON string form under the state's own serializer, without the surrounding
+    /// quotes. The state serializer's relaxed encoder writes an apostrophe, <c>&amp;</c>, angle brackets and <c>+</c> as themselves, so only a
+    /// quote, a backslash and a control character take more than one character (two or six). A character outside the Basic Multilingual
+    /// Plane (an emoji) is written as two six-character escapes, so it takes twelve; the clients add ten per such character to
+    /// <c>JSON.stringify(text).length - 2</c> so they count it the same, and the server is the authority. The route refuses a note over <see cref="MaxStoredAssertionReasonLength"/> by
+    /// this measure; the clients show the same count.
+    /// </summary>
+    public static int StoredReasonLength(string text) => JsonSerializer.Serialize(text, Json).Length - 2;
+
+    /// <summary>
+    /// <paramref name="reason"/> trimmed and cut to the longest prefix whose <see cref="StoredReasonLength"/> is at most
+    /// <see cref="MaxStoredAssertionReasonLength"/>, never splitting a surrogate pair. Null for a blank reason. The submit route refuses a
+    /// longer note before it gets here, so on that path nothing is cut; this is the defensive bound for any other caller.
+    /// </summary>
+    public static string? BoundReason(string? reason)
+    {
+        var text = reason?.Trim();
+        if (string.IsNullOrEmpty(text))
+        {
+            return null;
+        }
+
+        // An escape is never shorter than its character, so no longer prefix than the limit can fit.
+        var length = Math.Min(text.Length, MaxStoredAssertionReasonLength);
+        if (length < text.Length && char.IsHighSurrogate(text[length - 1]))
+        {
+            length--;
+        }
+
+        while (length > 0 && StoredReasonLength(text[..length]) > MaxStoredAssertionReasonLength)
+        {
+            length--;
+            if (length > 0 && char.IsHighSurrogate(text[length - 1]))
+            {
+                length--;
+            }
+        }
+
+        var bounded = text[..length].TrimEnd();
+        return bounded.Length == 0 ? null : bounded;
+    }
+
+    /// <summary>Subject 0's classification (or, with no subject, the first content document's): what tasks 023/024 read.</summary>
     public IntakeClassification? Classification { get; set; }
+
+    /// <summary>
+    /// Owner decision 2026-12-10: the request-type token (e.g. <c>nda</c>) Classify inferred for an UNTYPED request (no
+    /// <c>sprk_requesttype</c>) from subject 0's classification, written in the write that completes Classify; Route routes on it, so a
+    /// resumed run never classifies again. Null for a typed request, and for an untyped one whose type could not be inferred.
+    /// </summary>
+    public string? InferredRequestType { get; set; }
+
+    /// <summary>
+    /// The triage code of an UNTYPED request whose type was not inferred (not an agreement, low confidence, unreadable, a sub-domain no
+    /// request type maps to, a subject 0 its inferred type's harness cannot review, or agreement AI switched off), decided at Classify with
+    /// the threshold Classify used and stored in the write that completes it, so Route never re-reads a threshold that may have changed.
+    /// Null (omitted) otherwise.
+    /// </summary>
+    public string? UntypedTriageCode { get; set; }
 
     public IntakeRouteDecision? Route { get; set; }
 
-    /// <summary>Stored harness step results by step name (stages 5–6). A stored step never runs again.</summary>
+    /// <summary>
+    /// Stored harness step results by step key (stages 5–6): <see cref="IntakeSubjectKeys.Scope"/>(step name, subject). A stored step
+    /// never runs again.
+    /// </summary>
     public Dictionary<string, IntakeHarnessResultReference> Steps { get; set; } = new(StringComparer.Ordinal);
 
     public IntakeAwaitingStep? Awaiting { get; set; }
@@ -189,6 +447,20 @@ public sealed class IntakeRunState
     /// id), written in the same write as <see cref="ApprovedOn"/>. Ids only.</summary>
     public Dictionary<Guid, string>? ApprovedVersions { get; set; }
 
+    /// <summary>Task 043: the contact who approved, written in the same write as <see cref="ApprovedOn"/>. Null on a run approved before it
+    /// was stored.</summary>
+    public Guid? ApprovedByContactId { get; set; }
+
+    /// <summary>Task 043: which files were approved (<see cref="IntakeApprovalFingerprint.OfFiles"/> over the documents of
+    /// <see cref="ApprovedVersions"/>), written with <see cref="ApprovedOn"/>. Null on a run approved before it was stored.</summary>
+    [JsonPropertyName("af")]
+    public string? ApprovedFiles { get; set; }
+
+    /// <summary>Task 043: who the approved documents of an Email request go to (<see cref="IntakeApprovalFingerprint.OfRecipient"/>), written
+    /// with <see cref="ApprovedOn"/>. Null on another door's run, and when the requester could not be read at the approval.</summary>
+    [JsonPropertyName("ar")]
+    public string? ApprovedRecipient { get; set; }
+
     /// <summary>Task 017: set when the attorney rejected the run (the run then ends Cancelled, never Failed, and the request goes back
     /// to In review).</summary>
     public DateTimeOffset? RejectedOn { get; set; }
@@ -197,6 +469,11 @@ public sealed class IntakeRunState
     public Dictionary<string, string> Markers { get; set; } = new(StringComparer.Ordinal);
 
     public IntakeRunHold? Held { get; set; }
+
+    /// <summary>Set by an administrator's re-drive of a run that waits for this decision (<see cref="IntakeRunHold.AwaitsDecision"/>): Return
+    /// releases nothing and tells the requester so. Kept with the run, over every retry.</summary>
+    [JsonPropertyName("wd")]
+    public IntakeWithoutDocuments? WithoutDocuments { get; set; }
 
     /// <summary>
     /// Task 020 (FR-12): the status emails that could not be sent, keyed <c>status-email-failed:{stage}</c> (the request stage the email
@@ -291,18 +568,292 @@ public sealed class IntakeRunState
         }
     }
 
+    // ── The runner core's view (explicit, over the members above) ─────────────────────────────────────────────────
+
+    DurableRunClaim? IDurableRunState.Claim
+    {
+        get => Claim is { } claim ? new DurableRunClaim(claim.Owner, claim.At) : null;
+        set => Claim = value is null ? null : new IntakeRunClaim(value.Owner, value.At);
+    }
+
+    DurableRunHold? IDurableRunState.Held
+    {
+        get => Held is { } held ? new DurableRunHold(held.Stage, held.Code, held.At) : null;
+        set => Held = value is null ? null : new IntakeRunHold(value.Stage, value.Code, value.At);
+    }
+
+    DurableRunAwaiting? IDurableRunState.Awaiting
+    {
+        get => Awaiting is { } awaiting ? new DurableRunAwaiting(awaiting.Step, awaiting.Since, awaiting.Dispatched) : null;
+        set => Awaiting = value is null ? null : new IntakeAwaitingStep(value.Step, value.Since, value.Dispatched);
+    }
+
+    IDictionary<string, string> IDurableRunState.Markers => Markers;
+
+    IReadOnlyList<string> IDurableRunState.Completed => Completed;
+
+    IReadOnlyCollection<string> IDurableRunState.Steps => Steps.Keys;
+
+    IReadOnlyDictionary<string, int> IDurableRunState.DispatchAttempts => DispatchAttempts;
+
+    bool IDurableRunState.HasStepResult(string step) => Steps.ContainsKey(step);
+
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
+        // The state is stored in a Dataverse column and never embedded in HTML, so it is written without the HTML-safe escaping that
+        // would turn an apostrophe or an ampersand into a six-character escape. Reading an older row that has those escapes is unchanged.
+        // If the raw column is ever returned to a browser, re-encode it there with the default (HTML-safe) encoder; never serve it as is.
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+        TypeInfoResolver = new DefaultJsonTypeInfoResolver { Modifiers = { OmitEmptyCollections } },
     };
 
+    /// <summary>
+    /// The collections every state has from its initializer (task 021 review F1): written only when they hold something. An absent one
+    /// reads as its initial value, so <see cref="Steps"/>, <see cref="DispatchAttempts"/> and <see cref="Markers"/> keep their ordinal
+    /// comparer either way. The nullable collections are untouched: their null means "none" and is already not written.
+    /// </summary>
+    private static readonly HashSet<string> CollectionsOmittedWhenEmpty = new(StringComparer.Ordinal)
+    {
+        nameof(Completed), nameof(ContentDocumentIds), nameof(Steps), nameof(DispatchAttempts), nameof(Markers),
+    };
+
+    private static void OmitEmptyCollections(JsonTypeInfo info)
+    {
+        if (info.Type != typeof(IntakeRunState))
+        {
+            return;
+        }
+
+        foreach (var property in info.Properties)
+        {
+            if (property.AttributeProvider is MemberInfo member && CollectionsOmittedWhenEmpty.Contains(member.Name))
+            {
+                property.ShouldSerialize = static (_, value) => value is not System.Collections.ICollection { Count: 0 };
+            }
+        }
+    }
+
+    /// <summary>
+    /// The state as JSON, with every step reference as it is in memory. The run's own row is written with <see cref="Serialize(Guid)"/>.
+    /// </summary>
     public string Serialize() => JsonSerializer.Serialize(this, Json);
 
-    /// <summary>Reads the stored state; an empty column is a fresh state. A column that is not this shape throws.</summary>
+    /// <summary>
+    /// The stored form of the run <paramref name="runId"/>'s state (task 021 review F1): a step reference to one of the run's own staged
+    /// blobs is written relative to the run's staging root (<c>out/redline/2/</c>, not <c>{runId}/out/redline/2/</c>), because the run id
+    /// is already the row's id. <see cref="Parse(string?, Guid)"/> rebuilds the full path, so in memory a reference is always the full
+    /// path the engine contract and the harness compare against. Every other reference (a token, a target) is written as it is.
+    /// </summary>
+    public string Serialize(Guid runId)
+    {
+        var root = StagingRoot(runId);
+        if (!Steps.Values.Any(step => IsUnderStagingRoot(step.Reference, root)))
+        {
+            return Serialize();
+        }
+
+        var stored = (IntakeRunState)MemberwiseClone();
+        stored.Steps = Steps.ToDictionary(
+            step => step.Key,
+            step => IsUnderStagingRoot(step.Value.Reference, root) ? step.Value with { Reference = step.Value.Reference[root.Length..] } : step.Value,
+            StringComparer.Ordinal);
+        return JsonSerializer.Serialize(stored, Json);
+    }
+
+    /// <summary>Reads the stored state; an empty column is a fresh state. A column that is not this shape throws. Step references as stored.</summary>
     public static IntakeRunState Parse(string? json) =>
         string.IsNullOrWhiteSpace(json)
             ? new IntakeRunState()
             : JsonSerializer.Deserialize<IntakeRunState>(json, Json) ?? new IntakeRunState();
+
+    /// <summary>
+    /// Reads the run <paramref name="runId"/>'s stored state (<see cref="Serialize(Guid)"/>): a step reference stored relative to the run's
+    /// staging root gets the root back. A reference stored as a full path (a state written before task 021 review F1) starts with the run
+    /// id, not with a staging folder, and is used as it is, so old and new states read the same.
+    /// </summary>
+    public static IntakeRunState Parse(string? json, Guid runId)
+    {
+        var state = Parse(json);
+        var relative = state.Steps.Where(step => IsRelativeToStagingRoot(step.Value.Reference)).Select(step => step.Key).ToList();
+        if (relative.Count > 0)
+        {
+            var root = StagingRoot(runId);
+            foreach (var key in relative)
+            {
+                state.Steps[key] = state.Steps[key] with { Reference = root + state.Steps[key].Reference };
+            }
+        }
+
+        return state;
+    }
+
+    /// <summary>
+    /// The folders directly under a run's staging root (<c>{runId}/</c>) that hold its staged blobs: <c>in/</c> (sources, plans, dispatch
+    /// markers: <see cref="Engine.IntakeEngineDispatchId"/>, <c>NdaIntakeHarness.PlanBlob</c>) and <c>out/</c> (engine outputs,
+    /// <see cref="Engine.IntakeEngineDispatchId.OutPrefix"/>). No token or other reference a step stores starts with one of them.
+    /// </summary>
+    private static readonly string[] StagingFolders = ["in/", "out/"];
+
+    private static string StagingRoot(Guid runId) => $"{runId:D}/";
+
+    private static bool IsUnderStagingRoot(string? reference, string root) =>
+        reference is not null && reference.StartsWith(root, StringComparison.Ordinal) && IsRelativeToStagingRoot(reference[root.Length..]);
+
+    private static bool IsRelativeToStagingRoot(string? reference) =>
+        reference is not null && StagingFolders.Any(folder => reference.StartsWith(folder, StringComparison.Ordinal));
+}
+
+/// <summary>
+/// The stored form of <see cref="IntakePersistedOutputs.RefusedEdits"/> (task 021 review F1): the largest block of a run's state, so the
+/// subject and the source an edit shares with its neighbours are written once per group instead of once per edit. Every field the approval
+/// view (<see cref="IntakeRefusedEditsView"/>) and the decision plan show is kept, by its full name:
+/// <code>[{"subject":1,"engine":[{"edit":3,"code":"not_found","topicId":"nda.term"}],"precheck":[{"edit":21,"code":"para_not_found"}]}]</code>
+/// A group holds consecutive edits of one subject (no <c>subject</c> for a run with one subject, whose edits have none), one array per
+/// source in the order stored; a source seen again after another starts a new group, so the order is kept exactly. An empty topic id is
+/// not written (absent reads as empty). An edit whose source cannot be a group's property name (empty, <c>subject</c>, or <c>source</c>,
+/// which marks the flat form) is written in the flat form. Reads both forms: the flat form (one object per edit with its <c>source</c>
+/// and <c>subject</c>) is what states written before this change hold.
+/// </summary>
+internal sealed class IntakeRefusedEditListConverter : JsonConverter<IReadOnlyList<IntakeRefusedEdit>>
+{
+    private const string SubjectName = "subject";
+    private const string SourceName = "source";
+
+    public override IReadOnlyList<IntakeRefusedEdit>? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        if (reader.TokenType == JsonTokenType.Null)
+        {
+            return null;
+        }
+
+        using var document = JsonDocument.ParseValue(ref reader);
+        if (document.RootElement.ValueKind != JsonValueKind.Array)
+        {
+            throw new JsonException("The stored refused edits are not a list.");
+        }
+
+        var edits = new List<IntakeRefusedEdit>();
+        foreach (var item in document.RootElement.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object)
+            {
+                throw new JsonException("A stored refused edit is not an object.");
+            }
+
+            if (IsFlat(item))
+            {
+                edits.Add(Edit(item, options));
+                continue;
+            }
+
+            int? subject = null;
+            foreach (var property in item.EnumerateObject())
+            {
+                if (IsSubject(property.Name) && property.Value.ValueKind != JsonValueKind.Null)
+                {
+                    subject = property.Value.GetInt32();
+                }
+            }
+
+            foreach (var property in item.EnumerateObject())
+            {
+                if (IsSubject(property.Name))
+                {
+                    continue;
+                }
+
+                if (property.Value.ValueKind != JsonValueKind.Array)
+                {
+                    throw new JsonException("A stored refused-edit group holds something that is not a list.");
+                }
+
+                foreach (var edit in property.Value.EnumerateArray())
+                {
+                    edits.Add(Edit(edit, options) with { Source = property.Name, Subject = subject });
+                }
+            }
+        }
+
+        return edits;
+    }
+
+    public override void Write(Utf8JsonWriter writer, IReadOnlyList<IntakeRefusedEdit> value, JsonSerializerOptions options)
+    {
+        writer.WriteStartArray();
+        for (var i = 0; i < value.Count;)
+        {
+            if (!CanGroup(value[i]))
+            {
+                WriteFlat(writer, value[i++]);
+                continue;
+            }
+
+            var subject = value[i].Subject;
+            var sources = new HashSet<string>(StringComparer.Ordinal);
+            writer.WriteStartObject();
+            if (subject is { } number)
+            {
+                writer.WriteNumber(SubjectName, number);
+            }
+
+            while (i < value.Count && CanGroup(value[i]) && value[i].Subject == subject && sources.Add(value[i].Source))
+            {
+                var source = value[i].Source;
+                writer.WriteStartArray(source);
+                while (i < value.Count && value[i].Subject == subject && string.Equals(value[i].Source, source, StringComparison.Ordinal))
+                {
+                    writer.WriteStartObject();
+                    WriteFields(writer, value[i++]);
+                    writer.WriteEndObject();
+                }
+
+                writer.WriteEndArray();
+            }
+
+            writer.WriteEndObject();
+        }
+
+        writer.WriteEndArray();
+    }
+
+    private static bool CanGroup(IntakeRefusedEdit edit) =>
+        !string.IsNullOrEmpty(edit.Source) && !IsSubject(edit.Source) && !string.Equals(edit.Source, SourceName, StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsSubject(string name) => string.Equals(name, SubjectName, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>An edit in the flat form names its source; a group never has a <c>source</c> property (its sources are its property names).</summary>
+    private static bool IsFlat(JsonElement item) =>
+        item.EnumerateObject().Any(property => string.Equals(property.Name, SourceName, StringComparison.OrdinalIgnoreCase));
+
+    private static IntakeRefusedEdit Edit(JsonElement item, JsonSerializerOptions options)
+    {
+        var edit = item.Deserialize<IntakeRefusedEdit>(options) ?? throw new JsonException("A stored refused edit is empty.");
+        return edit.TopicId is null ? edit with { TopicId = string.Empty } : edit;
+    }
+
+    private static void WriteFlat(Utf8JsonWriter writer, IntakeRefusedEdit edit)
+    {
+        writer.WriteStartObject();
+        writer.WriteString(SourceName, edit.Source);
+        WriteFields(writer, edit);
+        if (edit.Subject is { } subject)
+        {
+            writer.WriteNumber(SubjectName, subject);
+        }
+
+        writer.WriteEndObject();
+    }
+
+    private static void WriteFields(Utf8JsonWriter writer, IntakeRefusedEdit edit)
+    {
+        writer.WriteNumber("edit", edit.Edit);
+        writer.WriteString("code", edit.Code);
+        if (!string.IsNullOrEmpty(edit.TopicId))
+        {
+            writer.WriteString("topicId", edit.TopicId);
+        }
+    }
 }
 
 /// <summary>The run row as one delivery read it.</summary>
@@ -374,6 +925,9 @@ public sealed record IntakeRunAdminView
 /// <summary>One page of <see cref="IntakeRunAdminView"/> rows, newest first.</summary>
 public sealed record IntakeRunAdminPage(IReadOnlyList<IntakeRunAdminView> Runs, bool HasMore);
 
+/// <summary>Task 041: a request a person started from an email, with no current run. Ids and the creation time only.</summary>
+public sealed record IntakeRequestWithoutRun(Guid RequestId, Guid CommunicationId, DateTimeOffset? CreatedOn);
+
 /// <summary>How <c>IntakeRunStore.RecordRedriveAsync</c> ended.</summary>
 public enum IntakeRedriveMarkOutcome
 {
@@ -391,6 +945,9 @@ public enum IntakeRedriveMarkOutcome
 
     /// <summary>The marker was asked for a held run only, and the run is not held (it is running, waiting or was resumed): nothing was written.</summary>
     NotHeld = 4,
+
+    /// <summary>The run was to finish without documents, but its hold does not wait for that decision: nothing was written.</summary>
+    NotAwaitingDecision = 5,
 }
 
 /// <summary>The answer of <c>IntakeRunStore.RecordRedriveAsync</c>; <see cref="RedriveCount"/> is the count after a <see cref="IntakeRedriveMarkOutcome.Marked"/>.</summary>
@@ -408,6 +965,9 @@ public sealed record IntakeRequestSnapshot
     public int? Channel { get; init; }
     public Guid? CurrentRunId { get; init; }
 
+    /// <summary>The request is closed, returned or inactive: an email does not reopen it (task 040).</summary>
+    public bool IsEnded { get; init; }
+
     /// <summary>The <c>versionnumber</c> read, for the conditional stage write.</summary>
     public string? RowVersion { get; init; }
 }
@@ -422,6 +982,8 @@ public sealed record IntakeApprovalRequestSnapshot
     public int? IntakeStage { get; init; }
     public Guid? CurrentRunId { get; init; }
     public Guid? ClaimedByContactId { get; init; }
+    public int? Channel { get; init; }
+    public Guid? RequestedByContactId { get; init; }
 
     /// <summary>The owning team, or null when the row is owned by a user (or the owner was not returned): no team, no approver.</summary>
     public Guid? OwningTeamId { get; init; }
@@ -460,6 +1022,63 @@ public sealed record IntakeReturnContext
     public IReadOnlyDictionary<string, Guid> DocumentIdsByRole { get; init; } = new Dictionary<string, Guid>();
     public IReadOnlyList<string> ReturnDocumentRoles { get; init; } = Array.Empty<string>();
     public string? CorrelationId { get; init; }
+
+    /// <summary>
+    /// Task 021 review: how many subject documents the run reviewed (<see cref="IntakeRunState.SubjectDocumentIds"/>; 1 when the state has
+    /// none). The door returns the outputs of subjects 0 to N-1, so a subject with no stored output holds the run instead of being missed.
+    /// </summary>
+    public int SubjectCount { get; init; } = 1;
+
+    /// <summary>The documents the run reviewed: its subjects, or all its content documents when its state names no subject. The returned
+    /// outputs are never looser than the strictest of them; with none here nothing is released.</summary>
+    public IReadOnlyList<Guid> SubjectDocumentIds { get; init; } = Array.Empty<Guid>();
+
+    /// <summary>An administrator decided to finish the run without documents (<see cref="IntakeRunState.WithoutDocuments"/>): the door
+    /// releases nothing and tells the requester that none are returned.</summary>
+    public bool WithoutDocuments { get; init; }
+
+    /// <summary>Task 021b: the SPE version id of each output document when it was approved (<see cref="IntakeRunState.ApprovedVersions"/>,
+    /// document id → version id). A document with no entry was not approved.</summary>
+    public IReadOnlyDictionary<Guid, string> ApprovedVersions { get; init; } = new Dictionary<Guid, string>();
+
+    /// <summary>Task 043: the contact who approved the run (<see cref="IntakeRunState.ApprovedByContactId"/>), or null when it is not stored.</summary>
+    public Guid? ApprovedByContactId { get; init; }
+
+    /// <summary>Task 043: which files were approved (<see cref="IntakeRunState.ApprovedFiles"/>), or null when it is not stored.</summary>
+    public string? ApprovedFiles { get; init; }
+
+    /// <summary>Task 043: who the email door may return to (<see cref="IntakeRunState.ApprovedRecipient"/>), or null when it is not stored.</summary>
+    public string? ApprovedRecipient { get; init; }
+
+    /// <summary>Task 021b: the run's markers as read before the door was called (marker name → key).</summary>
+    public IReadOnlyDictionary<string, string> Markers { get; init; } = new Dictionary<string, string>();
+
+    /// <summary>
+    /// Task 021b: writes (key) or removes (null) one run marker through the delivery's own fenced run write, so a door can put its
+    /// marker down BEFORE a send and take it back when the send is known not to have happened.
+    /// </summary>
+    public required Func<string, string?, CancellationToken, Task> WriteMarkerAsync { get; init; }
+}
+
+/// <summary>Task 021b: how a door's return ended. <see cref="HoldCode"/> set (an <see cref="IntakeRunCodes"/> value): the run is held at
+/// Return with admin attention, never reported as returned.</summary>
+public sealed record IntakeDoorReturnOutcome
+{
+    public string? HoldCode { get; private init; }
+
+    /// <summary>A closed sub-code for the admin-attention text (never content).</summary>
+    public string? Detail { get; private init; }
+
+    /// <summary>Task 043: a run marker the hold sets, in the hold's own state write; null for none.</summary>
+    public (string Name, string Value)? Marker { get; private init; }
+
+    public static IntakeDoorReturnOutcome Returned { get; } = new();
+
+    public static IntakeDoorReturnOutcome Held(string code, string? detail = null, (string Name, string Value)? marker = null)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(code);
+        return new IntakeDoorReturnOutcome { HoldCode = code, Detail = detail, Marker = marker };
+    }
 }
 
 /// <summary>
@@ -478,5 +1097,7 @@ public interface IIntakeDoorReturn
     /// <summary>The <see cref="IntakeChannels"/> value this door returns through.</summary>
     int Channel { get; }
 
-    Task ReturnAsync(IntakeReturnContext context, CancellationToken cancellationToken);
+    /// <summary>Returns the run through the door. Task 021b: <see cref="IntakeDoorReturnOutcome.Held"/> holds the run at Return (the
+    /// orchestrator writes the hold); an exception is a retryable failure of the delivery, as before.</summary>
+    Task<IntakeDoorReturnOutcome> ReturnAsync(IntakeReturnContext context, CancellationToken cancellationToken);
 }

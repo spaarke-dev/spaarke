@@ -197,6 +197,9 @@ public class ProvisionProjectTestFixture : WorkspaceTestFixture
     /// <summary>Task 114: records whose <c>sprk_accesspermission</c> reads Restricted (100000002).</summary>
     public HashSet<Guid> RestrictedRecords { get; } = new();
 
+    /// <summary>#3705: records whose <c>sprk_accesspermission</c> reads a value that is no known level (100000003).</summary>
+    public HashSet<Guid> UnknownAccessPermissionRecords { get; } = new();
+
     /// <summary>When false, a systemuser read by id throws (task 133: an unreadable createdby).</summary>
     public bool SystemUserByIdReadSucceeds { get; set; } = true;
 
@@ -409,6 +412,12 @@ public class ProvisionProjectTestFixture : WorkspaceTestFixture
     /// the grant table unless a test says otherwise). Read at call time; reset per test.
     /// </summary>
     internal Sprk.Bff.Api.Tests.TestInfrastructure.TeamPrivilegeCheckerDouble OwnerPrivileges { get; set; } = new();
+
+    /// <summary>
+    /// #4398 (uac-r2 pass 1): the child pass's logger, when a test supplies one (a capturing logger whose intercept throws stands
+    /// in for a fault inside the pass). Read when the request scope builds the reconciler; reset per test.
+    /// </summary>
+    internal Microsoft.Extensions.Logging.ILogger<SecureChildReconciler>? ReconcilerLogger { get; set; }
 
     /// <summary>
     /// One recorded POA operation. <c>AccessRightsCsv</c> is null for a revoke. <c>Sequence</c> shares
@@ -892,6 +901,7 @@ public class ProvisionProjectTestFixture : WorkspaceTestFixture
         SystemUsers[CallerSystemUserId] = (false, false);
         ExternalUsers.Clear();
         RestrictedRecords.Clear();
+        UnknownAccessPermissionRecords.Clear();
         SystemUserByIdReadSucceeds = true;
         SystemUserReadFailsFor = null;
         SystemUserReadFailsWith = null;
@@ -944,6 +954,7 @@ public class ProvisionProjectTestFixture : WorkspaceTestFixture
         Logs.Clear();
         ChildWorld = SecureChildShareWorld.WithoutSecureBusinessUnit();
         OwnerPrivileges = new();
+        ReconcilerLogger = null;
         _childWorldMirrorsRoots = false;
     }
 
@@ -995,7 +1006,8 @@ public class ProvisionProjectTestFixture : WorkspaceTestFixture
                 // Batch-4 integration, 148 × 132: the child owner-change eviction, through the host's hook as in production.
                 accessCacheInvalidator: sp.GetService<Sprk.Bff.Api.Services.Ai.Membership.IMembershipCacheInvalidator>(),
                 // UAC task 099b review round 2: read when the request scope builds the reconciler, after the test set it.
-                ownerPrivileges: OwnerPrivileges));
+                ownerPrivileges: OwnerPrivileges,
+                logger: ReconcilerLogger));
 
             // Round 26 item 3 (batch-4 integration): the Make Secure file relocator — the test's, when it supplies one.
             services.RemoveAll<Sprk.Bff.Api.Services.Documents.DocumentContainerRelocator>();
@@ -1612,6 +1624,8 @@ public class ProvisionProjectTestFixture : WorkspaceTestFixture
 
                     if (RestrictedRecords.Contains(seeded.Id))
                         row["sprk_accesspermission"] = 100000002;
+                    else if (UnknownAccessPermissionRecords.Contains(seeded.Id))
+                        row["sprk_accesspermission"] = 100000003;
 
                     if (seeded.LegacySecurityBuId is { } legacy)
                         row["_sprk_securitybu_value"] = legacy;

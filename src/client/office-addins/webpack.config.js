@@ -217,15 +217,28 @@ module.exports = async (env, options) => {
       // Commands (function files)
       'outlook/commands': './outlook/commands/index.ts',
       'word/commands': './word/commands/index.ts',
+      // Task 157b: the Change / Clear filing dialog page (one bundle, served per host below).
+      'shared/refile-dialog': './shared/commands/refile-dialog/index.tsx',
     },
     output: {
       path: path.resolve(__dirname, 'dist'),
-      filename: '[name].bundle.js',
+      // Task 152: a production build names every script by its content, so a deploy changes a file's URL exactly when
+      // its bytes change and a client can never pair a new page with an old chunk. Everything built goes under `js/`
+      // (and `css/` below) so staticwebapp.config.json can mark just that folder as cacheable forever (`/js/*`); files
+      // outside it keep fixed names (pages, manifests, icons) and are served `no-cache`. `[name]` is the entry name,
+      // the split-chunk name (`vendors`) or the numeric chunk id. Dev builds keep stable names for HMR.
+      filename: mode === 'production' ? 'js/[name].[contenthash:12].js' : 'js/[name].js',
       clean: true,
     },
     resolve: {
       extensions: ['.ts', '.tsx', '.js', '.jsx'],
       alias: {
+        // #3891: the bundle takes MSAL from THIS package (pinned in package.json), not from @spaarke/auth's own copy.
+        // `@spaarke/auth` is a `file:` link and webpack resolves a link to its real path, so without this alias the
+        // library's `import('@azure/msal-browser')` binds to src/client/shared/Spaarke.Auth/node_modules: a version
+        // bump in the library would silently ship a new MSAL major to the add-ins, whose redirect page
+        // (public/auth-callback.html) works with msal-browser 3.x and 4.x only. Exact ($) match for the main entry.
+        '@azure/msal-browser$': path.resolve(__dirname, 'node_modules/@azure/msal-browser'),
         '@shared': path.resolve(__dirname, 'shared'),
         '@outlook': path.resolve(__dirname, 'outlook'),
         '@word': path.resolve(__dirname, 'word'),
@@ -250,7 +263,7 @@ module.exports = async (env, options) => {
         // (`EmailComposer`), through its pane wrapper `SendEmailPane` (ADR-045: every send UX goes
         // through a thin wrapper over the one engine). Exact ($) match to the WRAPPER FILE only —
         // never the `@spaarke/ui-components` barrel, which would pull in the library's Xrm-bound
-        // components (the ADR-012 Path A reason this package does not consume the barrel). The
+        // components (why this package takes ui-components only through exact-path aliases). The
         // wrapper's import closure (22 files) has no Xrm/host dependency; its third-party imports
         // (react, Fluent v9, lexical) resolve from THIS package's node_modules — see the first rule
         // under `module.rules`.
@@ -267,6 +280,12 @@ module.exports = async (env, options) => {
         '@spaarke/ui-components/lookup-field$': path.resolve(
           __dirname,
           '../shared/Spaarke.UI.Components/src/components/LookupField/LookupField.tsx'
+        ),
+        // #3102: the Microsoft To Do mark on the "To Do" tab is the shared icon (host-agnostic: Fluent tokens + an inline
+        // SVG, no Xrm), not a local copy. Exact ($) match to the icon FILE, never the barrel.
+        '@spaarke/ui-components/microsoft-todo-icon$': path.resolve(
+          __dirname,
+          '../shared/Spaarke.UI.Components/src/icons/MicrosoftToDoIcon.tsx'
         ),
       },
     },
@@ -344,6 +363,18 @@ module.exports = async (env, options) => {
         template: './word/commands/commands.html',
         filename: 'word/commands.html',
         chunks: ['word/commands'],
+      }),
+      // Task 157b: the Outlook Change / Clear filing dialog page (`shared/commands/refileDialog.ts` opens it). Same origin
+      // as the pane, one page per host folder as Quick Save's notify page; no manifest change.
+      new HtmlWebpackPlugin({
+        template: './shared/commands/refile-dialog/refile-dialog.html',
+        filename: 'outlook/refile-dialog.html',
+        chunks: ['shared/refile-dialog'],
+      }),
+      new HtmlWebpackPlugin({
+        template: './shared/commands/refile-dialog/refile-dialog.html',
+        filename: 'word/refile-dialog.html',
+        chunks: ['shared/refile-dialog'],
       }),
       // Copy manifests and assets
       new CopyWebpackPlugin({
@@ -457,7 +488,9 @@ module.exports = async (env, options) => {
       ...(mode === 'production'
         ? [
             new MiniCssExtractPlugin({
-              filename: '[name].css',
+              // Task 152: content-hashed, under `css/` (see output.filename).
+              filename: 'css/[name].[contenthash:12].css',
+              chunkFilename: 'css/[id].[contenthash:12].css',
             }),
           ]
         : []),

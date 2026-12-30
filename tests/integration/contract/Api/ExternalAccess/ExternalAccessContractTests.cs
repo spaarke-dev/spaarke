@@ -897,7 +897,7 @@ public sealed class ExternalAccessContractTests : IClassFixture<ExternalAccessCo
 /// JwtBearer scheme + <c>CiamGraphClientFactory</c> construct at startup, then swaps the Dataverse-backed
 /// services + SPE facade for module-boundary doubles that scenarios drive via request headers.
 /// </summary>
-public sealed class ExternalAccessContractFixture : WebApplicationFactory<Program>
+public class ExternalAccessContractFixture : WebApplicationFactory<Program>
 {
     private const string TestScheme = "TestExternalAuth";
 
@@ -991,7 +991,6 @@ public sealed class ExternalAccessContractFixture : WebApplicationFactory<Progra
                 ["DocumentIntelligence:AiSearchKey"] = "test-search-key",
                 ["DocumentIntelligence:RecordMatchingEnabled"] = "true",
                 ["Analysis:Enabled"] = "true",
-                ["Analysis:UseStubResolver"] = "true",
                 ["OfficeRateLimit:Enabled"] = "false",
                 ["Redis:Enabled"] = "false",
                 ["Redis:AllowInMemoryFallback"] = "true",
@@ -1326,7 +1325,7 @@ internal sealed class ExternalTestAuthHandler : AuthenticationHandler<Authentica
 /// methods added in task 030). <c>X-Test-Contact</c> = "none" ⇒ unresolvable Contact; <c>X-Test-Projects</c> =
 /// comma-separated project GUIDs the caller may access.
 /// </summary>
-internal sealed class StubExternalParticipationService : ExternalParticipationService
+internal class StubExternalParticipationService : ExternalParticipationService
 {
     private readonly IHttpContextAccessor _accessor;
 
@@ -1585,11 +1584,15 @@ internal sealed class PowerlessProjectCiamStrategy : ICallerPrincipalStrategy
 
     public CallerPrincipalPlane Plane => CallerPrincipalPlane.CiamContact;
 
-    public Task<CallerPrincipalResolution> ResolveAsync(HttpContext httpContext, CancellationToken ct)
+    public Task<CallerPrincipalResolution> ResolveAsync(HttpContext httpContext, CancellationToken ct) =>
+        ResolveAsync(httpContext, ct, RootTypesNeeded.All);
+
+    // #4817: the route's declared root types reach the real strategy, as in production.
+    public Task<CallerPrincipalResolution> ResolveAsync(HttpContext httpContext, CancellationToken ct, RootTypesNeeded rootTypes)
     {
         if (!Guid.TryParse(httpContext.Request.Headers["X-Test-PowerlessProject"].ToString(), out var projectId))
         {
-            return _inner.ResolveAsync(httpContext, ct);
+            return _inner.ResolveAsync(httpContext, ct, rootTypes);
         }
 
         return Task.FromResult(CallerPrincipalResolution.Resolved(new CallerPrincipal

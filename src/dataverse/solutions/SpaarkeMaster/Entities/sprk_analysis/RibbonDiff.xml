@@ -1,7 +1,13 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <RibbonDiffXml xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
   <CustomActions>
+    <HideCustomAction HideActionId="sprk.AccessChecker.OpenDialog.sprk_analysis.Button.Hide" Location="AccessChecker.OpenDialog.sprk_analysis.Button" />
+    <HideCustomAction HideActionId="sprk.Mscrm.Form.sprk_analysis.AddToQueue.Hide" Location="Mscrm.Form.sprk_analysis.AddToQueue" />
+    <HideCustomAction HideActionId="sprk.Mscrm.Form.sprk_analysis.Assign.Hide" Location="Mscrm.Form.sprk_analysis.Assign" />
+    <HideCustomAction HideActionId="sprk.Mscrm.Form.sprk_analysis.QueueItemDetail.Hide" Location="Mscrm.Form.sprk_analysis.QueueItemDetail" />
+    <HideCustomAction HideActionId="sprk.Mscrm.Form.sprk_analysis.SendSelected.Hide" Location="Mscrm.Form.sprk_analysis.SendSelected" />
     <HideCustomAction HideActionId="sprk.Mscrm.HomepageGrid.sprk_analysis.Activate.Hide" Location="Mscrm.HomepageGrid.sprk_analysis.Activate" />
+    <HideCustomAction HideActionId="sprk.Mscrm.HomepageGrid.sprk_analysis.Assign.Hide" Location="Mscrm.HomepageGrid.sprk_analysis.Assign" />
     <HideCustomAction HideActionId="sprk.Mscrm.HomepageGrid.sprk_analysis.Charts.Hide" Location="Mscrm.HomepageGrid.sprk_analysis.Charts" />
     <HideCustomAction HideActionId="sprk.Mscrm.HomepageGrid.sprk_analysis.Deactivate.Hide" Location="Mscrm.HomepageGrid.sprk_analysis.Deactivate" />
     <HideCustomAction HideActionId="sprk.Mscrm.HomepageGrid.sprk_analysis.DocumentTemplate.Hide" Location="Mscrm.HomepageGrid.sprk_analysis.DocumentTemplate" />
@@ -13,11 +19,13 @@
     <HideCustomAction HideActionId="sprk.Mscrm.HomepageGrid.sprk_analysis.ImportDataFromExcel.Hide" Location="Mscrm.HomepageGrid.sprk_analysis.ImportDataFromExcel" />
     <HideCustomAction HideActionId="sprk.Mscrm.HomepageGrid.sprk_analysis.MainTab.QuickPowerBI.Button.Hide" Location="Mscrm.HomepageGrid.sprk_analysis.MainTab.QuickPowerBI.Button" />
     <HideCustomAction HideActionId="sprk.Mscrm.HomepageGrid.sprk_analysis.RunReport.Hide" Location="Mscrm.HomepageGrid.sprk_analysis.RunReport" />
+    <HideCustomAction HideActionId="sprk.Mscrm.HomepageGrid.sprk_analysis.Send.Hide" Location="Mscrm.HomepageGrid.sprk_analysis.Send" />
     <HideCustomAction HideActionId="sprk.Mscrm.HomepageGrid.sprk_analysis.WordTemplate.Hide" Location="Mscrm.HomepageGrid.sprk_analysis.WordTemplate" />
     <HideCustomAction HideActionId="sprk.Mscrm.SubGrid.sprk_analysis.Activate.Hide" Location="Mscrm.SubGrid.sprk_analysis.Activate" />
     <HideCustomAction HideActionId="sprk.Mscrm.SubGrid.sprk_analysis.AddExistingAssoc.Hide" Location="Mscrm.SubGrid.sprk_analysis.AddExistingAssoc" />
     <HideCustomAction HideActionId="sprk.Mscrm.SubGrid.sprk_analysis.AddExistingStandard.Hide" Location="Mscrm.SubGrid.sprk_analysis.AddExistingStandard" />
     <HideCustomAction HideActionId="sprk.Mscrm.SubGrid.sprk_analysis.AddNewStandard.Hide" Location="Mscrm.SubGrid.sprk_analysis.AddNewStandard" />
+    <HideCustomAction HideActionId="sprk.Mscrm.SubGrid.sprk_analysis.Assign.Hide" Location="Mscrm.SubGrid.sprk_analysis.Assign" />
     <HideCustomAction HideActionId="sprk.Mscrm.SubGrid.sprk_analysis.Charts.Hide" Location="Mscrm.SubGrid.sprk_analysis.Charts" />
     <HideCustomAction HideActionId="sprk.Mscrm.SubGrid.sprk_analysis.Deactivate.Hide" Location="Mscrm.SubGrid.sprk_analysis.Deactivate" />
     <HideCustomAction HideActionId="sprk.Mscrm.SubGrid.sprk_analysis.DocumentTemplate.Hide" Location="Mscrm.SubGrid.sprk_analysis.DocumentTemplate" />
@@ -29,15 +37,46 @@
     <HideCustomAction HideActionId="sprk.Mscrm.SubGrid.sprk_analysis.NewRecord.Hide" Location="Mscrm.SubGrid.sprk_analysis.NewRecord" />
     <HideCustomAction HideActionId="sprk.Mscrm.SubGrid.sprk_analysis.OpenAssociatedGridViewStandard.Hide" Location="Mscrm.SubGrid.sprk_analysis.OpenAssociatedGridViewStandard" />
     <HideCustomAction HideActionId="sprk.Mscrm.SubGrid.sprk_analysis.RunReport.Hide" Location="Mscrm.SubGrid.sprk_analysis.RunReport" />
+    <HideCustomAction HideActionId="sprk.Mscrm.SubGrid.sprk_analysis.SendSelected.Hide" Location="Mscrm.SubGrid.sprk_analysis.SendSelected" />
     <HideCustomAction HideActionId="sprk.Mscrm.SubGrid.sprk_analysis.WordTemplate.Hide" Location="Mscrm.SubGrid.sprk_analysis.WordTemplate" />
     <CustomAction Id="sprk.Spaarke.Analysis.NewAnalysisSubgrid.Button.CustomAction" Location="Mscrm.SubGrid.sprk_analysis.MainTab.Management.Controls._children" Sequence="5">
       <CommandUIDefinition>
         <Button Alt="$LocLabels:Spaarke.Analysis.NewAnalysisSubgrid.Button.Alt" Command="Spaarke.Analysis.NewAnalysisSubgrid.Command" Id="Spaarke.Analysis.NewAnalysisSubgrid.Button" Image32by32="/_imgs/ribbon/entity32_add.png" Image16by16="/_imgs/ribbon/AddNew_16.png" LabelText="$LocLabels:Spaarke.Analysis.NewAnalysisSubgrid.Button.LabelText" Sequence="5" TemplateAlias="o1" ToolTipTitle="$LocLabels:Spaarke.Analysis.NewAnalysisSubgrid.Button.ToolTipTitle" ToolTipDescription="$LocLabels:Spaarke.Analysis.NewAnalysisSubgrid.Button.ToolTipDescription" ModernImage="Add" />
       </CommandUIDefinition>
     </CustomAction>
-    <HideCustomAction HideActionId="sprk.Mscrm.Form.sprk_analysis.Assign.Hide" Location="Mscrm.Form.sprk_analysis.Assign" />
-    <HideCustomAction HideActionId="sprk.Mscrm.HomepageGrid.sprk_analysis.Assign.Hide" Location="Mscrm.HomepageGrid.sprk_analysis.Assign" />
-    <HideCustomAction HideActionId="sprk.Mscrm.SubGrid.sprk_analysis.Assign.Hide" Location="Mscrm.SubGrid.sprk_analysis.Assign" />
+    <CustomAction Id="sprk.ThemeSwitch.sprk_analysis.Form.CustomAction" Location="Mscrm.Form.sprk_analysis.MainTab.ExportData.Controls._children" Sequence="1000">
+      <CommandUIDefinition>
+        <FlyoutAnchor Id="sprk.ThemeSwitch.sprk_analysis.Form.Flyout" Sequence="1000" Command="sprk.ThemeSwitch.sprk_analysis.Command" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_analysis.Flyout.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_analysis.Flyout.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_analysis.Flyout.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_analysis.Flyout.ToolTipDescription" Image16by16="$webresource:sprk_ThemeMenu16.svg" Image32by32="$webresource:sprk_ThemeMenu32.svg" ModernImage="$webresource:sprk_ThemeMenu16.svg" PopulateDynamically="false" TemplateAlias="o1">
+          <Menu Id="sprk.ThemeSwitch.sprk_analysis.Form.Menu">
+            <MenuSection Id="sprk.ThemeSwitch.sprk_analysis.Form.Section" Title="$LocLabels:sprk.ThemeSwitch.sprk_analysis.Section.Title" Sequence="10" DisplayMode="Menu16">
+              <Controls Id="sprk.ThemeSwitch.sprk_analysis.Form.Controls">
+                <Button Id="sprk.ThemeSwitch.sprk_analysis.Form.Light" Command="sprk.ThemeSwitch.sprk_analysis.SetLight" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_analysis.Light.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_analysis.Light.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_analysis.Light.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_analysis.Light.ToolTipDescription" Image16by16="$webresource:sprk_ThemeLight16.svg" ModernImage="$webresource:sprk_ThemeLight16.svg" Sequence="20" />
+                <Button Id="sprk.ThemeSwitch.sprk_analysis.Form.Dark" Command="sprk.ThemeSwitch.sprk_analysis.SetDark" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_analysis.Dark.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_analysis.Dark.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_analysis.Dark.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_analysis.Dark.ToolTipDescription" Image16by16="$webresource:sprk_ThemeDark16.svg" ModernImage="$webresource:sprk_ThemeDark16.svg" Sequence="30" />
+              </Controls>
+            </MenuSection>
+          </Menu>
+        </FlyoutAnchor>
+      </CommandUIDefinition>
+    </CustomAction>
+    <CustomAction Id="sprk.ThemeSwitch.sprk_analysis.Grid.CustomAction" Location="Mscrm.HomepageGrid.sprk_analysis.MainTab.ExportData.Controls._children" Sequence="1000">
+      <CommandUIDefinition>
+        <FlyoutAnchor Id="sprk.ThemeSwitch.sprk_analysis.Grid.Flyout" Sequence="1000" Command="sprk.ThemeSwitch.sprk_analysis.Command" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_analysis.Flyout.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_analysis.Flyout.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_analysis.Flyout.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_analysis.Flyout.ToolTipDescription" Image16by16="$webresource:sprk_ThemeMenu16.svg" Image32by32="$webresource:sprk_ThemeMenu32.svg" ModernImage="$webresource:sprk_ThemeMenu16.svg" PopulateDynamically="false" TemplateAlias="o1">
+          <Menu Id="sprk.ThemeSwitch.sprk_analysis.Grid.Menu">
+            <MenuSection Id="sprk.ThemeSwitch.sprk_analysis.Grid.Section" Title="$LocLabels:sprk.ThemeSwitch.sprk_analysis.Section.Title" Sequence="10" DisplayMode="Menu16">
+              <Controls Id="sprk.ThemeSwitch.sprk_analysis.Grid.Controls">
+                <Button Id="sprk.ThemeSwitch.sprk_analysis.Grid.Light" Command="sprk.ThemeSwitch.sprk_analysis.SetLight" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_analysis.Light.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_analysis.Light.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_analysis.Light.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_analysis.Light.ToolTipDescription" Image16by16="$webresource:sprk_ThemeLight16.svg" ModernImage="$webresource:sprk_ThemeLight16.svg" Sequence="20" />
+                <Button Id="sprk.ThemeSwitch.sprk_analysis.Grid.Dark" Command="sprk.ThemeSwitch.sprk_analysis.SetDark" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_analysis.Dark.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_analysis.Dark.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_analysis.Dark.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_analysis.Dark.ToolTipDescription" Image16by16="$webresource:sprk_ThemeDark16.svg" ModernImage="$webresource:sprk_ThemeDark16.svg" Sequence="30" />
+              </Controls>
+            </MenuSection>
+          </Menu>
+        </FlyoutAnchor>
+      </CommandUIDefinition>
+    </CustomAction>
+    <CustomAction Id="sprk.Wizard.Analysis.CreateTodo.CustomAction" Location="Mscrm.Form.sprk_analysis.MainTab.Actions.Controls._children" Sequence="220">
+      <CommandUIDefinition>
+        <Button Id="sprk.Wizard.Analysis.CreateTodo.Button" Command="sprk.Wizard.Analysis.CreateTodo.Command" LabelText="$LocLabels:sprk.Wizard.CreateTodo.Label" Alt="$LocLabels:sprk.Wizard.CreateTodo.Label" ToolTipTitle="$LocLabels:sprk.Wizard.CreateTodo.ToolTipTitle" ToolTipDescription="$LocLabels:sprk.Wizard.CreateTodo.ToolTipDescription" Image16by16="$webresource:sprk_/icons/apps/microsoft-to-do.svg" Image32by32="$webresource:sprk_/icons/apps/microsoft-to-do.svg" TemplateAlias="o1" ModernImage="$webresource:sprk_/icons/apps/microsoft-to-do.svg" />
+      </CommandUIDefinition>
+    </CustomAction>
   </CustomActions>
   <Templates>
     <RibbonTemplates Id="Mscrm.Templates"></RibbonTemplates>
@@ -57,6 +96,47 @@
         </JavaScriptFunction>
       </Actions>
     </CommandDefinition>
+    <CommandDefinition Id="sprk.ThemeSwitch.sprk_analysis.Command">
+      <EnableRules>
+        <EnableRule Id="sprk.ThemeSwitch.sprk_analysis.EnableRule" />
+      </EnableRules>
+      <DisplayRules />
+      <Actions />
+    </CommandDefinition>
+    <CommandDefinition Id="sprk.ThemeSwitch.sprk_analysis.SetDark">
+      <EnableRules />
+      <DisplayRules />
+      <Actions>
+        <JavaScriptFunction Library="$webresource:sprk_ThemeMenu.js" FunctionName="Spaarke.Theme.setTheme">
+          <StringParameter Value="dark" />
+          <CrmParameter Value="PrimaryControl" />
+        </JavaScriptFunction>
+      </Actions>
+    </CommandDefinition>
+    <CommandDefinition Id="sprk.ThemeSwitch.sprk_analysis.SetLight">
+      <EnableRules />
+      <DisplayRules />
+      <Actions>
+        <JavaScriptFunction Library="$webresource:sprk_ThemeMenu.js" FunctionName="Spaarke.Theme.setTheme">
+          <StringParameter Value="light" />
+          <CrmParameter Value="PrimaryControl" />
+        </JavaScriptFunction>
+      </Actions>
+    </CommandDefinition>
+    <CommandDefinition Id="sprk.Wizard.Analysis.CreateTodo.Command">
+      <EnableRules>
+        <EnableRule Id="sprk.Wizard.Analysis.Form.EnableRule" />
+      </EnableRules>
+      <DisplayRules>
+        <DisplayRule Id="sprk.Wizard.Analysis.Form.DisplayRule" />
+        <DisplayRule Id="sprk.CreatePrivilege.sprk_todo.DisplayRule" />
+      </DisplayRules>
+      <Actions>
+        <JavaScriptFunction Library="$webresource:sprk_wizard_commands" FunctionName="Spaarke.Commands.Wizards.openCreateTodoWizard">
+          <CrmParameter Value="PrimaryControl" />
+        </JavaScriptFunction>
+      </Actions>
+    </CommandDefinition>
   </CommandDefinitions>
   <RuleDefinitions>
     <TabDisplayRules />
@@ -67,12 +147,24 @@
       <DisplayRule Id="sprk.CreatePrivilege.sprk_analysis.DisplayRule">
         <EntityPrivilegeRule EntityName="sprk_analysis" PrivilegeType="Create" PrivilegeDepth="Basic" />
       </DisplayRule>
+      <DisplayRule Id="sprk.CreatePrivilege.sprk_todo.DisplayRule">
+        <EntityPrivilegeRule EntityName="sprk_todo" PrivilegeType="Create" PrivilegeDepth="Basic" />
+      </DisplayRule>
+      <DisplayRule Id="sprk.Wizard.Analysis.Form.DisplayRule">
+        <FormStateRule State="Existing" />
+      </DisplayRule>
     </DisplayRules>
     <EnableRules>
       <EnableRule Id="Spaarke.Analysis.NewAnalysisSubgrid.EnableRule">
         <CustomRule FunctionName="Spaarke_EnableNewAnalysisSubgrid" Library="$webresource:sprk_analysis_commands.js" Default="false">
           <CrmParameter Value="SelectedControl" />
         </CustomRule>
+      </EnableRule>
+      <EnableRule Id="sprk.ThemeSwitch.sprk_analysis.EnableRule">
+        <CustomRule FunctionName="Spaarke.Theme.isEnabled" Library="$webresource:sprk_ThemeMenu.js" Default="true" />
+      </EnableRule>
+      <EnableRule Id="sprk.Wizard.Analysis.Form.EnableRule">
+        <FormStateRule State="Existing" Default="true" />
       </EnableRule>
     </EnableRules>
   </RuleDefinitions>
@@ -95,6 +187,56 @@
     <LocLabel Id="Spaarke.Analysis.NewAnalysisSubgrid.Button.ToolTipTitle">
       <Titles>
         <Title description="Create New Analysis" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_analysis.Dark.Label">
+      <Titles>
+        <Title description="Dark" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_analysis.Dark.ToolTipDescription">
+      <Titles>
+        <Title description="Dark background with light text" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_analysis.Flyout.Label">
+      <Titles>
+        <Title description="Dark Mode" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_analysis.Flyout.ToolTipDescription">
+      <Titles>
+        <Title description="Choose your preferred color theme" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_analysis.Light.Label">
+      <Titles>
+        <Title description="Light" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_analysis.Light.ToolTipDescription">
+      <Titles>
+        <Title description="Light background with dark text" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_analysis.Section.Title">
+      <Titles>
+        <Title description="Color Theme" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.Wizard.CreateTodo.Label">
+      <Titles>
+        <Title languagecode="1033" description="Create To Do" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.Wizard.CreateTodo.ToolTipDescription">
+      <Titles>
+        <Title languagecode="1033" description="Create a new to-do item linked to this record" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.Wizard.CreateTodo.ToolTipTitle">
+      <Titles>
+        <Title languagecode="1033" description="Create To Do" />
       </Titles>
     </LocLabel>
   </LocLabels>

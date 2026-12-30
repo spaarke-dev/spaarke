@@ -57,9 +57,54 @@ public sealed class ScopeDimension
     public required string Attribute { get; init; }
 
     /// <summary>The accessible root ids for this dimension, read from the resolved (plane-agnostic)
-    /// principal. A principal with no accessible roots of this type yields an empty set.</summary>
-    public required Func<CallerPrincipal, IReadOnlySet<Guid>> AccessibleIds { get; init; }
+    /// principal. A principal with no accessible roots of this type yields an empty set. For a dimension whose
+    /// <see cref="Source"/> is not <see cref="ScopeDimensionSource.Principal"/> this is the answer every synchronous reader
+    /// gets, and it is EMPTY by construction (D-57 review K4: whatever function was given is not called), so such a dimension
+    /// admits rows only on the module fetch, through the ids resolved for it there.</summary>
+    public required Func<CallerPrincipal, IReadOnlySet<Guid>> AccessibleIds
+    {
+        get => Source == ScopeDimensionSource.Principal ? _accessibleIds : NoSynchronousIds;
+        init => _accessibleIds = value;
+    }
+
+    private readonly Func<CallerPrincipal, IReadOnlySet<Guid>> _accessibleIds = NoSynchronousIds;
+
+    private static readonly IReadOnlySet<Guid> NoIds = new HashSet<Guid>();
+    private static readonly Func<CallerPrincipal, IReadOnlySet<Guid>> NoSynchronousIds = _ => NoIds;
+
+    /// <summary>
+    /// D-57 (#3734): where the dimension's ids come from. <see cref="ScopeDimensionSource.Principal"/> (the default) is
+    /// <see cref="AccessibleIds"/>. Any other source is not on the principal: the module fetch resolves it once per HTTP
+    /// request through a <see cref="PerRequestScopeResolver"/>, before it builds the scope filter, and passes the same ids
+    /// to <see cref="ExternalModuleDescriptor.ScopeRows"/>. Every other reader of the dimension sees <see cref="AccessibleIds"/>.
+    /// </summary>
+    public ScopeDimensionSource Source { get; init; } = ScopeDimensionSource.Principal;
 }
+
+/// <summary>D-57 (#3734): where a <see cref="ScopeDimension"/>'s accessible ids come from.</summary>
+public enum ScopeDimensionSource
+{
+    /// <summary>Read from the resolved principal (<see cref="ScopeDimension.AccessibleIds"/>).</summary>
+    Principal = 0,
+
+    /// <summary>
+    /// The service requests whose documents the caller's own <c>GET /servicerequests/{id}/documents</c> would list: the
+    /// Service Requests module's requester predicate, the request's invoice links and the route's workforce ceiling. Not a
+    /// grant root (never in <see cref="ExternalGrantRootType"/> or <see cref="ExternalModuleDescriptor.RootLinks"/>); read-only.
+    /// </summary>
+    CallerServiceRequests = 1,
+}
+
+/// <summary>
+/// D-57 (#3734): the ids a per-request dimension resolved to. <c>Truncated</c>: the set may be missing ids the caller is
+/// entitled to (a read was cut short, or a decision faulted), so the fetch response says "may be incomplete".
+/// </summary>
+public readonly record struct PerRequestScopeIds(IReadOnlySet<Guid> Ids, bool Truncated);
+
+/// <summary>D-57 (#3734): resolves a per-request <see cref="ScopeDimension"/> (one whose <see cref="ScopeDimension.Source"/>
+/// is not the principal) for one caller. A throw is a fault the fetch pipeline answers as an empty, truncated dimension.</summary>
+public delegate Task<PerRequestScopeIds> PerRequestScopeResolver(
+    ScopeDimensionSource source, CallerPrincipal principal, CancellationToken ct);
 
 /// <summary>
 /// A registered module (widget) on the dual-plane external module-host platform (ADR-028 A3 / FR-22).
@@ -97,6 +142,17 @@ public sealed class ExternalModuleDescriptor
     /// <summary>Multi-dimension form (task 028): the OR'd scope dimensions. A row is accessible if ANY
     /// dimension matches. Use for child modules that roll up to more than one kind of root.</summary>
     public IReadOnlyList<ScopeDimension>? ScopeDimensions { get; init; }
+
+    /// <summary>
+    /// #4817: the root types this module's scope reads from the principal, when they are fewer than all three. The module read
+    /// routes then compose only those. Null (no statement) means all three. <see cref="ExternalModuleRegistry.Register"/>
+    /// refuses a narrower statement on a module whose rows are also judged by other roots; a read outside the statement fails
+    /// the request (<see cref="RootTypeNotComposedException"/>).
+    /// </summary>
+    public IReadOnlySet<ExternalGrantRootType>? StatedRootTypes { get; init; }
+
+    /// <summary>The root types composed for this module's reads: <see cref="StatedRootTypes"/>, else all three.</summary>
+    public IReadOnlySet<ExternalGrantRootType> RootTypesRead => StatedRootTypes ?? ExternalRootTypes.All;
 
     /// <summary>
     /// The primary-NAME attribute of <see cref="RecordEntity"/> (Dataverse
@@ -286,6 +342,32 @@ public sealed class ExternalModuleDescriptor
     }
 
     /// <summary>
+    /// D-57 (#3734): the attributes of the module's per-request dimensions (<see cref="ScopeDimension.Source"/> not the
+    /// principal). Empty for every module but the documents module.
+    /// </summary>
+    public IReadOnlyList<string> PerRequestAttributes =>
+        EffectiveDimensions.Where(d => d.Source != ScopeDimensionSource.Principal).Select(d => d.Attribute).ToArray();
+
+    private static readonly IReadOnlySet<Guid> NoIds = new HashSet<Guid>();
+
+    /// <summary>
+    /// Each dimension's accessible set for <paramref name="principal"/>, in dimension order: a principal dimension's
+    /// <see cref="ScopeDimension.AccessibleIds"/>, and a per-request dimension's ids from <paramref name="perRequestIds"/>
+    /// (D-57; none given, or none for that attribute, is the empty set). The module fetch builds its scope filter and
+    /// <see cref="ScopeRows"/> from this one answer, so both admit the same rows.
+    /// </summary>
+    public IReadOnlyList<(string Attribute, IReadOnlySet<Guid> Ids)> AccessibleSets(
+        CallerPrincipal principal, IReadOnlyDictionary<string, IReadOnlySet<Guid>>? perRequestIds = null)
+    {
+        ArgumentNullException.ThrowIfNull(principal);
+        return EffectiveDimensions
+            .Select(d => (d.Attribute, d.Source == ScopeDimensionSource.Principal
+                ? d.AccessibleIds(principal)
+                : perRequestIds is not null && perRequestIds.TryGetValue(d.Attribute, out var ids) && ids is not null ? ids : NoIds))
+            .ToList();
+    }
+
+    /// <summary>
     /// The Tier-2 enforcement check for a record-scoped read: is <paramref name="recordId"/> in ANY of
     /// the principal's accessible dimension sets? A <c>false</c> result MUST be enforced as a DENY by the
     /// caller. (For a root/config module the single dimension's attribute is the entity's own id, so this
@@ -324,9 +406,12 @@ public sealed class ExternalModuleDescriptor
     /// <param name="liveParents">Task 187: the live roots read for these rows' parents
     /// (<see cref="ExternalMultiRootRule.ReadLiveParentsAsync"/> over <see cref="LiveParents"/>). <c>null</c> resolves nothing:
     /// a row naming a parent is withheld (fail closed).</param>
+    /// <param name="perRequestIds">D-57: the ids the fetch resolved for the module's per-request dimensions, by attribute
+    /// (<see cref="AccessibleSets"/>). <c>null</c> resolves none: such a dimension admits nothing.</param>
     public IReadOnlyList<IReadOnlyDictionary<string, object?>> ScopeRows(
         CallerPrincipal principal, IEnumerable<IReadOnlyDictionary<string, object?>> rows,
-        SecureRootFlags? secureRootFlags = null, LiveParentRoots? liveParents = null)
+        SecureRootFlags? secureRootFlags = null, LiveParentRoots? liveParents = null,
+        IReadOnlyDictionary<string, IReadOnlySet<Guid>>? perRequestIds = null)
     {
         ArgumentNullException.ThrowIfNull(principal);
         ArgumentNullException.ThrowIfNull(rows);
@@ -334,9 +419,7 @@ public sealed class ExternalModuleDescriptor
 
         // Materialize each dimension's accessible set once. Fail-closed: if EVERY dimension is empty the
         // caller can see nothing in this module — return nothing.
-        var resolved = EffectiveDimensions
-            .Select(d => (d.Attribute, Ids: d.AccessibleIds(principal)))
-            .ToList();
+        var resolved = AccessibleSets(principal, perRequestIds);
         var scoped = new List<IReadOnlyDictionary<string, object?>>();
         if (resolved.All(d => d.Ids.Count == 0))
         {
@@ -546,6 +629,7 @@ public sealed class ExternalModuleRegistry
         ValidateReadableColumns(descriptor, dimensions);
         ValidateRootDimensionsAreTyped(descriptor);
         ValidateSavedQueryIds(descriptor);
+        ValidateStatedRootTypes(descriptor);
         if (!_byName.TryAdd(descriptor.Name, descriptor))
         {
             throw new InvalidOperationException(
@@ -610,6 +694,29 @@ public sealed class ExternalModuleRegistry
                     "ExternalModuleDescriptor.RootLinks does not type it, so the secure-roots rule would not see it. " +
                     "Map it in RootTypeOfScopeAttribute or declare it in AdditionalRootLookups.");
             }
+        }
+    }
+
+    /// <summary>
+    /// #4817 rule 5: a module may state fewer than all three root types only when its scope dimensions are the whole decision. It
+    /// is refused for a module with the secure-roots rule, the document narrowing, a per-request dimension or invoice rows:
+    /// each of those reads the caller's access on whatever root a row names.
+    /// </summary>
+    private static void ValidateStatedRootTypes(ExternalModuleDescriptor descriptor)
+    {
+        if (descriptor.RootTypesRead.IsSupersetOf(ExternalRootTypes.All))
+            return;
+
+        var reason = descriptor.RequireReadOnSecureRoots ? "it requires Read on secure roots"
+            : descriptor.NarrowsDocuments ? "it narrows documents"
+            : descriptor.PerRequestAttributes.Count > 0 ? "it has a per-request scope dimension"
+            : ExternalInvoiceVisibility.IsInvoiceFamilyTable(descriptor.RecordEntity) ? "its rows are invoice rows"
+            : null;
+        if (reason is not null)
+        {
+            throw new InvalidOperationException(
+                $"External module '{descriptor.Name}' states only the root types [{string.Join(", ", descriptor.RootTypesRead.Order())}], " +
+                $"but {reason}, so it reads all three. Remove StatedRootTypes.");
         }
     }
 

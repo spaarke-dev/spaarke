@@ -1,0 +1,33 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "XX-TEST-TM-RENEWAL-NEXT",
+  "version": 1,
+  "title": "Test fixture: the next renewal, anchored on the current-term expiry",
+  "description": "Test fixture (task 108). SYNTHETIC - not legal content. Stands in for the CycleSchedule next-period rule (task 109): fired by the renewal-filed completion Action, due on the right's current-term expiry, never on the completion date (design 8.8). With the completion Action TM.RENEWAL -> US.TM.RENEWAL.FILED -> TM.RENEWAL this is a cycle through a person's completion (task 111 fixture: must not be reported as an automatic loop).",
+  "ruleType": "DeadlineFamily",
+  "assurance": "authored-draft",
+  "effective": { "from": "2000-01-01" },
+  "governingDate": { "kind": "actionBaseDate" },
+  "scope": { "offices": ["US"], "ipTypes": ["TRADEMARK"] },
+  "match": { "trigger": "US.TM.RENEWAL.FILED", "tests": [] },
+  "hitPolicy": "Unique",
+  "slot": "XX-TEST-TM-RENEWAL-NEXT",
+  "members": [
+    {
+      "key": "renewal",
+      "taskType": "TM.RENEWAL",
+      "class": "Mandatory",
+      "closureGroup": "RENEWAL",
+      "closeMode": "quick",
+      "activation": { "on": "trigger" },
+      "gate": "Auto",
+      "formula": [
+        { "op": "anchor", "kind": "assetDate", "fact": "asset.dates.expiry" },
+        { "op": "roll", "mode": "none" }
+      ]
+    }
+  ],
+  "closureGroups": [{ "code": "RENEWAL", "policy": "each", "closeGate": "Auto" }],
+  "sources": [{ "authorityCode": "SYNTHETIC", "part": "general", "locator": "Test fixture; no authority" }]
+}

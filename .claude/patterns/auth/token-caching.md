@@ -28,7 +28,7 @@ Implementing or debugging token caching for OBO flows (server-side Redis or clie
 
 ## Client-side (MSAL — v2, per ADR-028)
 - MSAL cache: `localStorage` (NOT `sessionStorage` — must survive tab close so neighbor tabs don't re-prompt) — **INV-1**
-- Cookie state enabled (`storeAuthStateInCookie: true`) for `ssoSilent` under 3rd-party cookie blocking — **INV-2**
+- Cookie state enabled (`storeAuthStateInCookie: true`) on msal-browser 3.x/4.x for `ssoSilent` under 3rd-party cookie blocking; the option does not exist in 5.x — **INV-2**
 - Cross-iframe sharing: **MSAL's built-in `localStorage` cache** is the sharing mechanism (same-origin browser security boundary). The pre-v2 `SessionStorageStrategy` (`__spaarke_bff_token_cache__`) and `BridgeStrategy` (`window.__SPAARKE_BFF_TOKEN__`) were retired in Phase A — MSAL.localStorage covers their use cases more cleanly.
 - BroadcastChannel (`spaarke-auth-events`) is used for **invalidation events only** (logout/revocation broadcasts) — never for token transport.
 - In-memory cache wrapper validates JWT `exp` with 5-min buffer before returning a cached token; otherwise re-acquires via MSAL.

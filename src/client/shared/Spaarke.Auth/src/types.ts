@@ -48,7 +48,7 @@ export interface IAuthConfig {
    * isolated MSAL cache (e.g. `WorkspaceLayoutWizard` opened via
    * `Xrm.Navigation.navigateTo({ target: 2 })`). The popup's empty cache
    * would otherwise force `acquireTokenPopup` on first `initAuth()`, which
-   * violates ADR-028 INV-5 ("popup only when user explicitly triggers an
+   * violates spaarke-sso-binding INV-10 ("popup only when user explicitly triggers an
    * auth-dependent action"). Setting this flag accepts a degraded steady
    * state (BFF calls may 401 once until the silent path succeeds) in
    * exchange for no involuntary sign-in popups.

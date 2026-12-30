@@ -5,6 +5,7 @@ using System.Text.Json;
 using FluentAssertions;
 using Sprk.Bff.Api.Models.Office;
 using Sprk.Bff.Api.Tests.Api.Office;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave;
@@ -35,7 +36,15 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave;
 /// </remarks>
 [Trait("status", "repaired")]
 public class OfficeTypedNameCollisionTests
+    : SharedHostTest<OfficeVersionSaveSharedHost>, IClassFixture<OfficeVersionSaveSharedHost>
 {
+    // bff-test-host-sharing-r1 task 013: one host for the class; each test takes its own world (Fixture.UseWorld(..)) and the fixture
+    // empties the caches between tests.
+    public OfficeTypedNameCollisionTests(OfficeVersionSaveSharedHost fixture)
+        : base(fixture)
+    {
+    }
+
     /// <summary>Where a matter-targeted save lands in this fixture (<c>EmailProcessing:DefaultContainerId</c>).</summary>
     private const string SaveContainer = "b!test-office-save-drive";
 
@@ -100,8 +109,8 @@ public class OfficeTypedNameCollisionTests
     public async Task TwoDifferentEmails_UnderTheSameTypedName_LeaveTheFirstEmailsFileIntact_AndRefuseTheSecond()
     {
         var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        Fixture.UseWorld(world);
+        var client = Fixture.CreateClient();
         var record = NewRecord();
 
         (await client.PostAsJsonAsync("/api/office/save", TypedNameEmailSave(record, "<first@test.com>", "First reply.")))
@@ -148,9 +157,9 @@ public class OfficeTypedNameCollisionTests
         var record = NewRecord();
         var (existingId, existingItemId) = world.SeedDocument(
             SaveContainer, TypedName, ExhibitBytes, matterId: record.EntityId);
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
+        Fixture.UseWorld(world);
 
-        var response = await factory.CreateClient().PostAsJsonAsync(
+        var response = await Fixture.CreateClient().PostAsJsonAsync(
             "/api/office/save", TypedNameEmailSave(record, "<collides@test.com>", "A different reply."));
 
         response.StatusCode.Should().Be(HttpStatusCode.Conflict);
@@ -181,8 +190,8 @@ public class OfficeTypedNameCollisionTests
         var request = TypedNameEmailSave(NewRecord(), "<same-capture@test.com>", "The same reply.");
         var emlBytes = EmlBytesOf(request);
         var (canonicalId, canonicalItemId) = world.SeedDocument(SaveContainer, TypedName, emlBytes);
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        Fixture.UseWorld(world);
+        var client = Fixture.CreateClient();
 
         var response = await client.PostAsJsonAsync("/api/office/save", request);
 
@@ -209,9 +218,9 @@ public class OfficeTypedNameCollisionTests
         var world = new OfficeVersionSaveWorld { FailDownloads = true };
         var request = TypedNameEmailSave(NewRecord(), "<unreadable@test.com>", "The same reply.");
         var (_, existingItemId) = world.SeedDocument(SaveContainer, TypedName, EmlBytesOf(request));
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
+        Fixture.UseWorld(world);
 
-        var response = await factory.CreateClient().PostAsJsonAsync("/api/office/save", request);
+        var response = await Fixture.CreateClient().PostAsJsonAsync("/api/office/save", request);
 
         response.StatusCode.Should().Be(HttpStatusCode.Conflict,
             "unreadable content cannot prove the save is a duplicate, so it is not treated as one");
@@ -231,9 +240,9 @@ public class OfficeTypedNameCollisionTests
         var world = new OfficeVersionSaveWorld();
         world.SeedDocument(SaveContainer, TypedName, ExhibitBytes, withPointers: false);
         var orphanItemId = world.SpeItems.Values.Single(i => i.Name == TypedName).Id;
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
+        Fixture.UseWorld(world);
 
-        var response = await factory.CreateClient().PostAsJsonAsync(
+        var response = await Fixture.CreateClient().PostAsJsonAsync(
             "/api/office/save", TypedNameEmailSave(NewRecord(), "<reclaims@test.com>", "The reclaiming reply."));
 
         response.StatusCode.Should().Be(HttpStatusCode.Accepted, "an unowned name is reclaimed, never refused");

@@ -13,13 +13,13 @@ namespace Sprk.Bff.Api.Services.Communication;
 /// </summary>
 /// <remarks>
 /// <para><b>One floor, two callers.</b> The outbound send (<see cref="CommunicationService"/>) takes the thread decision
-/// from <see cref="IsConfirmedOpen"/>; the three inbound writers (<c>MessagingIngestor</c>,
-/// <c>EmailUploadCaptureService</c>, <c>IncomingCommunicationProcessor</c>) create their row <c>true</c> and call
+/// from <see cref="IsConfirmedOpen"/>; the two inbound writers
+/// (<c>EmailUploadCaptureService</c>, <c>IncomingCommunicationProcessor</c>) create their row <c>true</c> and call
 /// <see cref="LowerWhenSafeAsync"/> once the thread is known. A received item that joins a Private thread, a thread with
 /// no privacy value or an unreadable thread, or that replies to a parent not explicitly shareable, stays <c>true</c>.</para>
 /// <para><b>Fail closed.</b> Every read fault here answers "not safe": the row stays <c>true</c>. No fault is thrown;
 /// cancellation is the one exception and propagates as <see cref="OperationCanceledException"/>, so a caller that must
-/// finish its own work after the row exists catches it (<c>MessagingIngestor</c> does).</para>
+/// finish its own work after the row exists catches it (both inbound writers do).</para>
 /// <para>Visibility to partners then comes from the external read itself (it filters by the regarding record and the
 /// caller's access to it) plus this flag. Workforce contacts and CIAM contacts are both non-systemuser callers, so the one
 /// read-side filter (<c>CommunicationThreadReadService.FilterExternalMessagesAsync</c>) hides <c>true</c>/<c>null</c> from both.</para>

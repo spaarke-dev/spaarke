@@ -1,5 +1,7 @@
 using System.Security.Claims;
 using Spaarke.Core.Auth;
+using Sprk.Bff.Api.Infrastructure.Authentication;
+using Sprk.Bff.Api.Telemetry;
 
 namespace Sprk.Bff.Api.Infrastructure.Logging;
 
@@ -20,6 +22,10 @@ namespace Sprk.Bff.Api.Infrastructure.Logging;
 ///   <item><c>tenantId</c>       — Issuing Azure AD tenant (tid claim).</item>
 ///   <item><c>correlationId</c>  — Request correlation ID (HttpContext.TraceIdentifier — W3C TraceParent).</item>
 /// </list>
+///
+/// <para>It also opens the request's default AI metering scope (<see cref="AiMeteringContext"/>, entry path
+/// <c>request</c>; #3557) from the same caller, so AI spend on a route with no seam of its own is still
+/// recorded against the caller's tenant.</para>
 ///
 /// <para>Security &amp; PII rules (enforced):</para>
 /// <list type="bullet">
@@ -85,10 +91,31 @@ public sealed class AuditEnrichmentMiddleware
             return;
         }
 
+        // #3557: the default AI metering scope for the same caller. OpenAiClient and the Prompt Shield
+        // telemetry take the tenant and user of every token count from AiMeteringContext.Current; only six
+        // seams opened one, so a signed-in route without its own (the proactive Assistant suggestions, Office,
+        // Analysis) metered its AI spend with no tenant. A seam further down still wins as the inner scope.
+        // The user dimension is a person's oid only: an app-only caller's oid is its service principal.
+        using var meteringScope = BeginMeteringScope(context.User);
+
         using (_logger.BeginScope(scope))
         {
             await _next(context);
         }
+    }
+
+    /// <summary>
+    /// The default <see cref="AiMeteringContext"/> scope for an authenticated caller (#3557): tenant from
+    /// <see cref="TenantResolution"/>, user = the delegated user's <c>oid</c> (null for an app-only or
+    /// indeterminate caller), entry path <see cref="AiMeteringContext.EntryPathRequest"/>. Identifiers only.
+    /// </summary>
+    private static IDisposable BeginMeteringScope(ClaimsPrincipal user)
+    {
+        var caller = CallerIdentity.FromPrincipal(user);
+        return AiMeteringContext.Begin(
+            TenantResolution.ResolveTenantId(user),
+            caller.IsUserDelegated ? caller.ObjectId : null,
+            AiMeteringContext.EntryPathRequest);
     }
 
     /// <summary>

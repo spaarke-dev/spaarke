@@ -32,6 +32,7 @@ import { CreateRecordWizard, type ICreateRecordWizardConfig, type IFinishContext
 import type { IWizardSuccessConfig } from '../Wizard/wizardShellTypes';
 
 import { CreateProjectStep } from './CreateProjectStep';
+import { createAiPrefillSession } from '../../hooks/useAiPrefill';
 import { ProjectService } from './projectService';
 import { searchOrganizationsAsLookup } from '../CreateMatterWizard/matterService';
 import { EMPTY_PROJECT_FORM } from './projectFormTypes';
@@ -41,7 +42,7 @@ import { EntityCreationService } from '../../services/EntityCreationService';
 import { discoverNavProps } from '../../services/PolymorphicResolverService';
 import type { IDataService, INavigationService, IUploadService } from '../../types/serviceInterfaces';
 import type { ILookupItem } from '../../types/LookupTypes';
-import type { IUploadedFile, UploadedFileType } from '../FileUpload/fileUploadTypes';
+import type { IHostStagedFile, IUploadedFile, UploadedFileType } from '../FileUpload/fileUploadTypes';
 import { completeOrClose } from '../../services/surfaceHandoff/readHandoff';
 import { describeHeldBackForSecure, provisionSecureProject, type IProvisionProjectResult } from './provisioningService';
 import { SecureProvisioningOutcome } from './SecureProvisioningOutcome';
@@ -49,8 +50,13 @@ import { EventService } from '../CreateEventWizard/eventService';
 import { WorkAssignmentService } from '../CreateWorkAssignmentWizard/workAssignmentService';
 import type { ICreateWorkAssignmentFormState, IAssignWorkState } from '../CreateWorkAssignmentWizard/formTypes';
 import type { AssociationResult } from '../AssociateToStep/types';
-import { fileProjectUnderMatter } from '../../utils/adapters/bffChildWriteAdapter';
-import { EMAIL_NOT_SENT_NO_SERVER, sendComposedEmail } from '../EmailComposer/composeOnlySend';
+import { fileProjectUnderMatter, linkProjectToMatter } from '../../utils/adapters/bffChildWriteAdapter';
+import {
+  EMAIL_NOT_SENT_NO_SERVER,
+  attachWizardFilesToEmail,
+  emailAttachesWizardFiles,
+  sendComposedEmail,
+} from '../EmailComposer/composeOnlySend';
 import type { IEmailComposeHandlers } from '../EmailComposer/composeOnlySend';
 import { createWebApiFromDataService } from '../../utils/adapters/dataServiceWebApiAdapter';
 import { searchContactsAsLookup, searchUsersAsLookup } from '../../services/userLookup';
@@ -58,33 +64,6 @@ import { searchContactsAsLookup, searchUsersAsLookup } from '../../services/user
 // ---------------------------------------------------------------------------
 // Association wiring helpers
 // ---------------------------------------------------------------------------
-
-/**
- * Create the N:N association between a sprk_project and a sprk_matter via the
- * `sprk_Project_Matter_nn` intersect table using the OData $ref endpoint.
- *
- * Uses cookie-authenticated fetch (same origin, Dataverse) — no MSAL needed.
- */
-async function associateProjectWithMatter(projectId: string, matterId: string): Promise<void> {
-  const orgUrl = window.location.origin;
-  const ref = `${orgUrl}/api/data/v9.0/sprk_matters(${matterId})`;
-
-  const response = await fetch(`${orgUrl}/api/data/v9.0/sprk_projects(${projectId})/sprk_Project_Matter_nn/$ref`, {
-    method: 'POST',
-    credentials: 'include',
-    headers: {
-      'Content-Type': 'application/json',
-      'OData-MaxVersion': '4.0',
-      'OData-Version': '4.0',
-    },
-    body: JSON.stringify({ '@odata.id': ref }),
-  });
-
-  if (!response.ok) {
-    const text = await response.text().catch(() => '');
-    throw new Error(`Failed to associate project with matter (HTTP ${response.status}): ${text}`);
-  }
-}
 
 /**
  * Update the sprk_project record to set its account lookup (N:1).
@@ -95,11 +74,13 @@ async function associateProjectWithMatter(projectId: string, matterId: string): 
 async function associateProjectWithAccount(
   dataService: IDataService,
   projectId: string,
-  accountId: string
+  accountId: string,
+  navPropFetch?: typeof fetch
 ): Promise<void> {
   // The nav-prop of the project's account lookup, from the shared discovery (#2909: one query and one cache per
   // entity for the page). It never throws; when metadata is unavailable it returns [] and the known column name stands.
-  const accountRel = (await discoverNavProps('sprk_project')).find(e => e.referencedEntity === 'account');
+  // mcp-r3 task 030: through the host's fetch when it supplied one.
+  const accountRel = (await discoverNavProps('sprk_project', navPropFetch)).find(e => e.referencedEntity === 'account');
   const navPropBind = `${accountRel?.navPropName || 'sprk_Account'}@odata.bind`;
 
   await dataService.updateRecord('sprk_project', projectId, {
@@ -178,10 +159,8 @@ export interface ICreateProjectWizardProps {
    */
   resolveSpeContainerId?: () => Promise<string>;
   /**
-   * AAD tenant ID. Forwarded to `EntityCreationService.indexUploadedFiles()` so
-   * post-upload RAG indexing via the SDAP client (`services/sdap`) can route to the
-   * correct multi-tenant index. When omitted, indexing is skipped (files still
-   * upload to SPE successfully). Typically sourced from solution
+   * AAD tenant ID. No longer read for indexing: the server queues post-upload RAG indexing when a file is attached
+   * (bff-performance-r1, FR-02). Kept so existing hosts keep compiling. Typically sourced from solution
    * `config.tenantId` in `main.tsx`.
    */
   tenantId?: string;
@@ -235,6 +214,29 @@ export interface ICreateProjectWizardProps {
    * (CreateRecordWizard's `lockAssociation`). Defaults to `false`.
    */
   lockAssociation?: boolean;
+  /**
+   * Omits the Next Steps step (and every follow-on action it offers) so Finish completes from Enter Info
+   * (spaarkeai-mcp-bff-api-r3 task 027, FR-16; CreateRecordWizard's `hideNextSteps`). Set by the Microsoft 365
+   * Copilot record-create widget. Defaults to `false` — the Next Steps step is shown, as before.
+   */
+  hideNextSteps?: boolean;
+  /**
+   * Files the host already holds and saves with the project itself (spaarkeai-mcp-bff-api-r3 task 030, FR-04; set by
+   * the Microsoft 365 Copilot record-create widget). Add file(s) lists them as added and read-only, with no drop zone
+   * and no remove; the AI pre-fill runs from them by POSTing `{ "hostFileIds": [...] }` (no bytes) to
+   * `{bffBaseUrl}/api/workspace/projects/pre-fill` through {@link authenticatedFetch}, which the host answers; Finish
+   * uploads nothing and creates no document for them. `initialFileRefs` is then ignored. Omitted — the Add file(s)
+   * step, pre-fill and uploads are as before.
+   */
+  hostStagedFiles?: ReadonlyArray<IHostStagedFile>;
+  /**
+   * The fetch the Finish's nav-prop discovery (`discoverNavProps`: the `/api/data/v9.0/EntityDefinitions(...)`
+   * metadata read) runs through (spaarkeai-mcp-bff-api-r3 task 030, FR-04g), so a host with no Dataverse session
+   * answers it and the global fetch is not called. Covers the project create and its account link; the Next Steps
+   * follow-ons (work assignment, event) keep their own discovery, so such a host also sets {@link hideNextSteps}.
+   * Omitted — the global fetch, as before.
+   */
+  navPropFetch?: typeof fetch;
 }
 
 // ---------------------------------------------------------------------------
@@ -283,12 +285,14 @@ const CreateProjectWizard: React.FC<ICreateProjectWizardProps> = ({
   authenticatedFetch: authFetch,
   bffBaseUrl,
   resolveSpeContainerId,
-  tenantId,
   initialFormValues,
   initialFileRefs,
   onComplete,
   initialAssociation,
   lockAssociation,
+  hideNextSteps,
+  hostStagedFiles,
+  navPropFetch,
 }) => {
   // Assistant hand-off pre-seed (UAT #1): merge the drafted values over the empty
   // defaults so the wizard opens PRE-FILLED. Stable per `initialFormValues` identity
@@ -318,7 +322,8 @@ const CreateProjectWizard: React.FC<ICreateProjectWizardProps> = ({
     }
     const sessionId = initialFileRefs?.sessionId;
     const fileIds = initialFileRefs?.fileIds;
-    if (!sessionId || !fileIds || fileIds.length === 0 || !authFetch || !bffBaseUrl) {
+    // mcp-r3 task 030: with host-staged files the hand-off files are not fetched (the Add file(s) step would ignore them).
+    if (hostStagedFiles || !sessionId || !fileIds || fileIds.length === 0 || !authFetch || !bffBaseUrl) {
       return;
     }
     const fileNames = initialFileRefs?.fileNames;
@@ -347,7 +352,7 @@ const CreateProjectWizard: React.FC<ICreateProjectWizardProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [open, initialFileRefs, authFetch, bffBaseUrl]);
+  }, [open, initialFileRefs, authFetch, bffBaseUrl, hostStagedFiles]);
 
   // Reset form state on open (to the seeded values, not bare empties, so a
   // hand-off-launched wizard re-opens pre-filled).
@@ -357,6 +362,13 @@ const CreateProjectWizard: React.FC<ICreateProjectWizardProps> = ({
       setFormValues(seededFormState);
     }
   }, [open, seededFormState]);
+
+  // #4272: what the AI pre-fill remembers across Back-then-Next (the info step remounts): the files already applied and
+  // the fields the user changed. A new one each time the wizard opens.
+  const prefillSessionRef = React.useRef(createAiPrefillSession());
+  React.useEffect(() => {
+    if (open) prefillSessionRef.current = createAiPrefillSession();
+  }, [open]);
 
   // ── Secure parent (preview only) ────────────────────────────────────────
   // A project under a secure matter is secure too: when the Matter chosen in "Associate To" is secure, the Secure
@@ -440,6 +452,10 @@ const CreateProjectWizard: React.FC<ICreateProjectWizardProps> = ({
       // UAT #1: files the Assistant create-flow drafted from, fetched above and
       // pre-seeded into the Add file(s) step so they attach to the new project.
       initialFiles: handoffFiles,
+      // mcp-r3 task 027 (FR-16): opt-in; omitted → Next Steps shown as before.
+      hideNextSteps,
+      // mcp-r3 task 030: opt-in; omitted → the Add file(s) step as before.
+      hostStagedFiles,
 
       // ── Associate To step (step 1) ──────────────────────────────────────
       // Allows the user to optionally link the new project to an Account or
@@ -470,6 +486,8 @@ const CreateProjectWizard: React.FC<ICreateProjectWizardProps> = ({
             onValidChange={setFormValid}
             onFormValues={setFormValues}
             uploadedFiles={wizardFiles}
+            hostStagedFiles={hostStagedFiles}
+            prefillSession={prefillSessionRef.current}
             initialFormValues={formValues}
             authenticatedFetch={authFetch}
             bffBaseUrl={bffBaseUrl}
@@ -535,7 +553,7 @@ const CreateProjectWizard: React.FC<ICreateProjectWizardProps> = ({
         // values travel; the server maps (fill-only), owns and numbers the project. The AssociateToStep selection is the
         // explicit mapping source, and a secure request is created secure from creation (task 049 fix round 2). Without
         // authFetch/bffBaseUrl the service refuses the create (it never falls back to Xrm.WebApi).
-        const projectService = new ProjectService(dataService, authFetch, bffBaseUrl);
+        const projectService = new ProjectService(dataService, authFetch, bffBaseUrl, navPropFetch);
         const result = await projectService.createProject(
           mergedFormValues,
           undefined,
@@ -619,7 +637,15 @@ const CreateProjectWizard: React.FC<ICreateProjectWizardProps> = ({
         const wantsWorkAssignment =
           context.selectedActions.includes('assign-counsel') && !!context.followOn.assignWorkName.trim();
         if (secureBlocked && wantsWorkAssignment) skippedForSecure.push('the work assignment');
-        if (!secureBlocked && wantsWorkAssignment) {
+        // Task 028: the work assignment is created by the BFF through the injected authenticatedFetch. Without it the create is
+        // not run (never sent unauthenticated through the global fetch); the person is told, as for any other refusal.
+        if (!secureBlocked && wantsWorkAssignment && (!authFetch || !bffBaseUrl)) {
+          warnings.push(
+            'Work assignment could not be created (this screen is not connected to the Spaarke service). ' +
+              'You can create it manually from the project record.'
+          );
+        }
+        if (!secureBlocked && wantsWorkAssignment && authFetch && bffBaseUrl) {
           try {
             const waForm: ICreateWorkAssignmentFormState = {
               recordType: 'project',
@@ -648,9 +674,8 @@ const CreateProjectWizard: React.FC<ICreateProjectWizardProps> = ({
             };
             // authFetch / bffBaseUrl carry the work assignment's create: it POSTs to the BFF
             // (/api/v1/child-records/sprk_workassignment). They are also used for SPE file upload,
-            // which we never trigger here (empty uploadedFiles array). Optional props fall back to
-            // window.fetch / '' so the call is well-formed when they are absent.
-            const waService = new WorkAssignmentService(dataService, authFetch ?? fetch.bind(window), bffBaseUrl ?? '');
+            // which we never trigger here (empty uploadedFiles array).
+            const waService = new WorkAssignmentService(dataService, authFetch, bffBaseUrl);
             const waResult = await waService.createWorkAssignment(waForm, [], [], waAssignWork);
             if (waResult.status === 'error') {
               warnings.push(
@@ -719,8 +744,9 @@ const CreateProjectWizard: React.FC<ICreateProjectWizardProps> = ({
         if (association?.recordId) {
           try {
             if (association.entityType === 'sprk_matter') {
-              // N:N via sprk_Project_Matter_nn intersect — an association; it confers nothing.
-              await associateProjectWithMatter(projectId, association.recordId);
+              // N:N via sprk_Project_Matter_nn intersect — an association; it confers nothing. Task 028 (FR-16): written by the
+              // BFF as the caller, through the injected authenticatedFetch — never a Dataverse request from the browser.
+              await linkProjectToMatter(authFetch, bffBaseUrl, projectId, association.recordId);
               // Task 195 (#2352): then file the project under the matter — its regarding pair, its one filing root,
               // which the BFF writes. A refusal is its own warning: the link above stands, the filing did not happen.
               // A secure-requested project whose securing did not finish is not filed (like the other adds above):
@@ -752,13 +778,26 @@ const CreateProjectWizard: React.FC<ICreateProjectWizardProps> = ({
               }
             } else if (association.entityType === 'account') {
               // N:1 account lookup on the project record
-              await associateProjectWithAccount(dataService, projectId, association.recordId);
+              await associateProjectWithAccount(dataService, projectId, association.recordId, navPropFetch);
             }
           } catch (err) {
             const message = err instanceof Error ? err.message : String(err);
+            // #4588: with no link the matter filing above never ran. A secure-requested project says so in the
+            // held-back warning; otherwise it is said here.
+            let notFiled = '';
+            if (association.entityType === 'sprk_matter') {
+              if (secureBlocked) {
+                skippedForSecure.push('filing it under the matter');
+              } else {
+                notFiled =
+                  ' The project is also not filed under this matter. ' +
+                  'Its access does not follow the matter until it is filed.';
+              }
+            }
             warnings.push(
               `Association with "${association.recordName}" could not be created: ${message} — ` +
-                'You can link the record manually from the project form.'
+                'You can link the record manually from the project form.' +
+                notFiled
             );
           }
         }
@@ -769,86 +808,98 @@ const CreateProjectWizard: React.FC<ICreateProjectWizardProps> = ({
         //     securing, the assigned-access reconciliation job runs it (task 049 fix round 1). The client's
         //     `/assigned-access/sync` call that stood here only repeated that pass.
 
-        // 2. Upload files to SPE + create document records
+        // 2 and 3 overlapped (bff-performance-r1 FR-03, task 033): the files' chains (upload → document → attach per
+        // file) and the email start together, here, once the project is created, secured and filed — the email is filed
+        // under the project, so it does not go out ahead of those steps. An email that attaches wizard files waits for
+        // their documents; one without them does not. Warnings keep their old order (files, then email).
         //
-        // Task 076: keyed on the PROJECT. This is the site finding F-9 named — the wizard uploaded
-        // into the container resolved when it OPENED, so a project that had just been provisioned a
-        // secure container of its own (step 1d above) still had its files written to the shared
-        // business-unit container, and the correct stamp was discarded. Resolving server-side from
-        // `projectId` closes that window: provisioning has already run by the time we get here, so
-        // the server reads the container provisioning just stamped.
+        // #3897: the document created for each wizard file, by the file's id, for the Finish email's attachments. Stays
+        // empty when the files were held back (secure-blocked), and the held-back email is not sent either.
         if (secureBlocked && context.uploadedFiles.length > 0) skippedForSecure.push('the files you attached');
-        if (!secureBlocked && context.uploadedFiles.length > 0 && authFetch && bffBaseUrl) {
-          try {
-            const entityService = new EntityCreationService(webApiAdapter, authFetch, bffBaseUrl);
-
-            const uploadResult = await entityService.uploadFilesToSpe('sprk_project', projectId, context.uploadedFiles);
-
-            if (uploadResult.errors.length > 0) {
-              for (const err of uploadResult.errors) {
-                warnings.push(`File upload failed for "${err.fileName}": ${err.error}`);
-              }
-            }
-
-            if (uploadResult.uploadedFiles.length > 0) {
-              const docResult = await entityService.createDocumentRecords(
-                'sprk_projects',
-                projectId,
-                'sprk_Project',
-                uploadResult.uploadedFiles,
+        const filesStep = (async (): Promise<{
+          warnings: string[];
+          documentIdByFileId: Record<string, string>;
+          documentProfile: Promise<void>;
+        }> => {
+          const stepWarnings: string[] = [];
+          let documentIdByFileId: Record<string, string> = {};
+          let documentProfile: Promise<void> = Promise.resolve();
+          if (!secureBlocked && context.uploadedFiles.length > 0 && authFetch && bffBaseUrl) {
+            // Task 076: keyed on the PROJECT. This is the site finding F-9 named — the wizard uploaded into the
+            // container resolved when it OPENED, so a project that had just been provisioned a secure container of its
+            // own (step 1d above) still had its files written to the shared business-unit container. Resolving
+            // server-side from `projectId` closes that window: provisioning has already run by the time we get here.
+            try {
+              const entityService = new EntityCreationService(webApiAdapter, authFetch, bffBaseUrl);
+              const filed = await entityService.uploadAndCreateDocuments(
+                { entityLogicalName: 'sprk_project', recordId: projectId },
+                context.uploadedFiles,
                 {
-                  // No `containerId` — `sprk_graphdriveid` comes from the server's upload response,
-                  // which for a secure project is its OWN container, not the shared BU one.
-                  parentRecordName: projectName,
+                  parentEntityName: 'sprk_projects',
+                  parentEntityId: projectId,
+                  navigationProperty: 'sprk_Project',
+                  // No `containerId` — `sprk_graphdriveid` comes from the server's upload response, which for a secure
+                  // project is its OWN container, not the shared BU one.
+                  options: { parentRecordName: projectName },
                 }
               );
+              documentProfile = filed.documentProfile;
 
-              if (docResult.warnings.length > 0) {
-                warnings.push(...docResult.warnings);
+              for (const err of filed.upload.errors) {
+                stepWarnings.push(`File upload failed for "${err.fileName}": ${err.error}`);
               }
-
-              // Trigger RAG indexing per file (canonical sync OBO path via
-              // SdapApiClient.indexFile in services/sdap). Non-fatal —
-              // file uploads already succeeded; indexing is best-effort. No index is named (task 022, as task 021
-              // fix round 1): the server's FileIndexRequest has no searchIndexName, the index follows the content
-              // type (FR-40).
-              const indexingWarnings = await entityService.indexUploadedFiles(
-                uploadResult.uploadedFiles,
-                tenantId ?? '',
-                {
-                  entityType: 'sprk_project',
-                  entityId: projectId,
-                  entityName: projectName,
-                },
-                docResult.createdDocumentIds
-              );
-              if (indexingWarnings.length > 0) {
-                warnings.push(...indexingWarnings);
+              if (filed.upload.uploadedFiles.length > 0) {
+                stepWarnings.push(...filed.documents.warnings);
+                documentIdByFileId = filed.documents.documentIdByClientFileId ?? {};
               }
+              // No indexing call here (bff-performance-r1, FR-02): the server queues indexing when the file is attached.
+            } catch (err) {
+              const message = err instanceof Error ? err.message : 'File processing failed';
+              stepWarnings.push(`File pipeline error: ${message}`);
             }
-          } catch (err) {
-            const message = err instanceof Error ? err.message : 'File processing failed';
-            warnings.push(`File pipeline error: ${message}`);
+          } else if (!secureBlocked && context.uploadedFiles.length > 0 && !context.speContainerId) {
+            stepWarnings.push('SPE container not configured — files were not uploaded to SharePoint Embedded.');
           }
-        } else if (!secureBlocked && context.uploadedFiles.length > 0 && !context.speContainerId) {
-          warnings.push('SPE container not configured — files were not uploaded to SharePoint Embedded.');
-        }
+          return { warnings: stepWarnings, documentIdByFileId, documentProfile };
+        })();
 
         // 3. Send email (if selected) — the sent message is recorded against the project, so it is held back too.
         const wantsEmail = context.selectedActions.includes('send-email') && context.followOn.email.to.length > 0;
         if (secureBlocked && wantsEmail) skippedForSecure.push('the email');
-        if (!secureBlocked && wantsEmail && authFetch && bffBaseUrl) {
-          // Task 182 (D-219): the composer's request path (From, To, Cc, Bcc, attachments), filed under the project.
-          const emailResult = await sendComposedEmail(context.followOn.email, {
-            associations: [{ entityType: 'sprk_project', entityId: projectId, entityName: projectName }],
-            authenticatedFetch: authFetch,
-            bffBaseUrl,
-            onResolveShareLink: emailComposeHandlers?.onResolveShareLink,
-          });
-          if (!emailResult.success && emailResult.warning) warnings.push(emailResult.warning);
-        } else if (!secureBlocked && wantsEmail) {
-          warnings.push(EMAIL_NOT_SENT_NO_SERVER);
-        }
+        const emailStep = (async (): Promise<string[]> => {
+          const stepWarnings: string[] = [];
+          if (!secureBlocked && wantsEmail && authFetch && bffBaseUrl) {
+            // Task 182 (D-219): the composer's request path (From, To, Cc, Bcc, attachments), filed under the project.
+            // #3897: attach the wizard files the user kept in the email step, as the documents created from them.
+            const documentIdByFileId = emailAttachesWizardFiles(context.followOn.email, context.uploadedFiles)
+              ? (await filesStep).documentIdByFileId
+              : {};
+            const withFiles = attachWizardFilesToEmail(
+              context.followOn.email,
+              context.uploadedFiles,
+              documentIdByFileId
+            );
+            if (withFiles.warning) stepWarnings.push(withFiles.warning);
+            const emailResult = await sendComposedEmail(withFiles.email, {
+              associations: [{ entityType: 'sprk_project', entityId: projectId, entityName: projectName }],
+              authenticatedFetch: authFetch,
+              bffBaseUrl,
+              onResolveShareLink: emailComposeHandlers?.onResolveShareLink,
+            });
+            if (!emailResult.success && emailResult.warning) stepWarnings.push(emailResult.warning);
+          } else if (!secureBlocked && wantsEmail) {
+            stepWarnings.push(EMAIL_NOT_SENT_NO_SERVER);
+          }
+          return stepWarnings;
+        })();
+
+        // Both settle before either result is read, so no request is left running behind the result screen.
+        await Promise.allSettled([filesStep, emailStep]);
+        const filesOutcome = await filesStep;
+        warnings.push(...filesOutcome.warnings);
+        warnings.push(...(await emailStep));
+        // The Document Profile requests went out when the last document existed; the Finish ends after them.
+        await filesOutcome.documentProfile;
 
         // Surface a provisioning refusal as the designed state the service classified, VERBATIM.
         //
@@ -958,6 +1009,9 @@ const CreateProjectWizard: React.FC<ICreateProjectWizardProps> = ({
       handoffFiles,
       initialAssociation,
       lockAssociation,
+      hideNextSteps,
+      hostStagedFiles,
+      navPropFetch,
       handleAssociationChange,
       parentSecure,
     ]

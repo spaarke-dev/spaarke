@@ -90,12 +90,18 @@ public sealed class GridOverviewHandler : IToolHandler
     private readonly IDataverseUserClient _dataverse;
     private readonly TimeProvider _clock;
     private readonly ILogger<GridOverviewHandler> _logger;
+    private readonly IHttpContextAccessor? _requests;
 
+    /// <param name="requests">bff-performance-r1 task 011: the request whose table-metadata reads are shared
+    /// (<see cref="ChatToolMetadataReads"/>). Registered by AddToolFramework (AddHttpContextAccessor); optional so a test
+    /// composition keeps compiling — absent, each call keeps a memo of its own.</param>
     public GridOverviewHandler(
         IDataverseUserClient dataverse,
         TimeProvider clock,
-        ILogger<GridOverviewHandler> logger)
+        ILogger<GridOverviewHandler> logger,
+        IHttpContextAccessor? requests = null)
     {
+        _requests = requests;
         _dataverse = dataverse ?? throw new ArgumentNullException(nameof(dataverse));
         _clock = clock ?? throw new ArgumentNullException(nameof(clock));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
@@ -335,8 +341,9 @@ public sealed class GridOverviewHandler : IToolHandler
             }
 
             // 4) Resolve entity-set + primary id from metadata (under the user's token; a table the
-            //    user cannot see 404s/403s here — same fail-closed pattern as dataverse.read_query).
-            var metaResponse = await _dataverse.GetAsync(
+            //    user cannot see 404s/403s here — same fail-closed pattern as dataverse.read_query). Task 011: asked once per
+            //    request (ChatToolMetadataReads); the saved query below stays on the caller's own client.
+            var metaResponse = await ChatToolMetadataReads.For(_dataverse, _requests).GetAsync(
                 $"EntityDefinitions(LogicalName='{targetEntity}')?$select=EntitySetName,PrimaryIdAttribute",
                 cancellationToken).ConfigureAwait(false);
             if (!metaResponse.IsSuccess)

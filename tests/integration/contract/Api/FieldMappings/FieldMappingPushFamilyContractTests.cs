@@ -119,6 +119,47 @@ public partial class FieldMappingPushFamilyContractTests
         world.Host.Writes.Should().BeEmpty();
     }
 
+    /// <summary>
+    /// DI-071 (#4657): two rules on one column with one Execution Order. The higher rule id counts in whichever order the profile
+    /// read returned them, on the apply and on the preview, and the preview lists that one value only.
+    /// </summary>
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task TwoRulesOnOneColumnWithOneExecutionOrder_TheHigherRuleIdCounts_WhateverTheReadOrder(bool higherIdFirst, bool preview)
+    {
+        var lower = PushHost.Rule(Column, 0, Column, 0);
+        lower.Id = Guid.Parse("00000000-0000-0000-0000-000000000001");
+        var higher = PushHost.Rule("sprk_matterid", 0, Column, 0);
+        higher.Id = Guid.Parse("00000000-0000-0000-0000-000000000002");
+        await using var world = await World.StartAsync(writable: [ChildA], rules: higherIdFirst ? [higher, lower] : [lower, higher]);
+        world.Dataverse.Current[ChildA] = "OLD";
+
+        var response = await world.PostAsync(new
+        {
+            sourceEntity = "sprk_matter",
+            sourceRecordId = MatterId,
+            targetEntity = "sprk_event",
+            preview,
+            childIds = new[] { ChildA },
+        });
+
+        var body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, body);
+        if (preview)
+        {
+            JsonNode.Parse(body)!["changes"]!.AsArray().Should().ContainSingle().Which!["to"]!.GetValue<string>()
+                .Should().Be(MatterId.ToString());
+            world.Host.Writes.Should().BeEmpty();
+        }
+        else
+        {
+            world.Host.Writes.Should().ContainSingle().Which.Payload[Column].Should().Be(MatterId.ToString());
+        }
+    }
+
     // ───────────────────────── confirmed children ─────────────────────────
 
     [Fact]
@@ -337,6 +378,11 @@ public partial class FieldMappingPushFamilyContractTests
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         var json = JsonNode.Parse(await response.Content.ReadAsStringAsync())!;
         json["skippedRuleCount"]!.GetValue<int>().Should().Be(2);
+        // #2181: the One-time Copy rule is named by its column (warning and structured list); the Default rule is not.
+        json["oneTimeRuleColumns"]!.AsArray().Select(c => c!.GetValue<string>()).Should().Equal(Column);
+        var warnings = json["warnings"]!.AsArray().Select(w => w!.GetValue<string>()).ToArray();
+        warnings.Should().ContainSingle().Which.Should().Be(PushRuleSelection.OneTimeRuleWarning(Column));
+        warnings.Should().NotContain(w => w.Contains("sprk_other", StringComparison.Ordinal));
         json["updatedCount"]!.GetValue<int>().Should().Be(0);
         json["success"]!.GetValue<bool>().Should().BeTrue();
         world.Host.Writes.Should().BeEmpty();
@@ -356,6 +402,51 @@ public partial class FieldMappingPushFamilyContractTests
         json["preview"]!.GetValue<bool>().Should().BeTrue();
         json["changes"]!.AsArray().Should().BeEmpty();
         json["skippedRuleCount"]!.GetValue<int>().Should().Be(1);
+        // #2181: the preview names the One-time rule's column, and the generic sentence is not used.
+        json["oneTimeRuleColumns"]!.AsArray().Select(c => c!.GetValue<string>()).Should().Equal(Column);
+        var warnings = json["warnings"]!.AsArray().Select(w => w!.GetValue<string>()).ToArray();
+        warnings.Should().ContainSingle().Which.Should().Contain($"\"{Column}\"").And.Contain("Manual Refresh");
+        warnings.Should().NotContain("None of this profile's rules is set to be pushed.");
+    }
+
+    /// <summary>
+    /// #2181, the case the issue is about: a profile that pushes something AND has a new rule left at One-time. The preview lists
+    /// the Manual Refresh rule's change and names the One-time rule's column; the apply writes the Manual Refresh column only and
+    /// names the One-time column too. (Covers the preview return and the main apply return, not only the no-rule early return.)
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AProfileThatPushes_WithANewOneTimeRule_NamesIt_OnThePreviewAndTheApply(bool preview)
+    {
+        var manual = PushHost.Rule(Column, 0, Column, 0);
+        manual.SyncMode = SyncMode.ManualRefresh;
+        var oneTime = PushHost.Rule("sprk_other", 0, "sprk_other", 0);
+        oneTime.SyncMode = SyncMode.OneTime;
+        await using var world = await World.StartAsync(writable: [ChildA], rules: [manual, oneTime]);
+        world.Dataverse.Current[ChildA] = "OLD";
+
+        var response = await world.PostAsync(preview
+            ? new { sourceEntity = "sprk_matter", sourceRecordId = MatterId, targetEntity = "sprk_event", preview = true, childIds = (Guid[]?)null }
+            : new { sourceEntity = "sprk_matter", sourceRecordId = MatterId, targetEntity = "sprk_event", preview = false, childIds = (Guid[]?)[ChildA] });
+
+        var body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, body);
+        var json = JsonNode.Parse(body)!;
+        json["skippedRuleCount"]!.GetValue<int>().Should().Be(1);
+        json["oneTimeRuleColumns"]!.AsArray().Select(c => c!.GetValue<string>()).Should().Equal("sprk_other");
+        json["warnings"]!.AsArray().Select(w => w!.GetValue<string>()).Should().ContainSingle(w =>
+            w.Contains("\"sprk_other\"", StringComparison.Ordinal) && w.Contains("Manual Refresh", StringComparison.Ordinal));
+        if (preview)
+        {
+            json["changes"]!.AsArray().Should().ContainSingle().Which!["column"]!.GetValue<string>().Should().Be(Column);
+            world.Host.Writes.Should().BeEmpty("a preview writes nothing");
+        }
+        else
+        {
+            json["updatedCount"]!.GetValue<int>().Should().Be(1);
+            world.Host.Writes.Should().NotBeEmpty().And.OnlyContain(w => w.Payload.ContainsKey(Column) && !w.Payload.ContainsKey("sprk_other"));
+        }
     }
 
     /// <summary>Task 076c: an active profile whose rules are all off returns no rules at all. A preview must still answer AS a
@@ -863,17 +954,20 @@ public partial class FieldMappingPushFamilyContractTests
         public static async Task<World> StartAsync(
             Guid[] writable, AccessRights sourceRights = AccessRights.Read | AccessRights.Write,
             string target = "sprk_event", string targetSet = "sprk_events", FieldMappingRuleEntity[]? rules = null,
-            string? sourceValue = "REF-166", string filingColumn = "sprk_regardingmatter")
+            string? sourceValue = "REF-166", string filingColumn = "sprk_regardingmatter",
+            Action<IServiceCollection>? configure = null)
         {
             var dataverse = new ScriptedDataverse { Table = target, Set = targetSet, FilingColumn = filingColumn };
             dataverse.Children.AddRange([ChildA, ChildB, ChildC]);
             var probe = new FamilyProbe(writable) { SourceRights = sourceRights };
-            var reader = new RecordFamilyReader(dataverse, new EphemeralDataProtectionProvider(), NullLogger<RecordFamilyReader>.Instance);
+            var reader = new RecordFamilyReader(
+                dataverse, new EphemeralDataProtectionProvider(), Sprk.Bff.Api.Tests.TestInfrastructure.TestLandingColumns.AllPresent(), NullLogger<RecordFamilyReader>.Instance);
             var host = await PushHost.StartAsync(configure: services =>
             {
                 services.AddSingleton<IImpersonatedCommunicationQuery>(dataverse);
                 services.AddSingleton<CallerRecordAccessProbe>(probe);
                 services.AddSingleton(reader);
+                configure?.Invoke(services);
             });
             dataverse.Inner = host.Impersonated.Object;
             host.ArrangeHappyPathData(targetEntity: target, targetSet: targetSet, rules: rules, sourceValue: sourceValue);
@@ -902,16 +996,27 @@ public partial class FieldMappingPushFamilyContractTests
 
         public AccessRights SourceRights { get; set; } = AccessRights.Read | AccessRights.Write;
 
+        /// <summary>The source <see cref="SourceRights"/> is about, and every question asked about one record.</summary>
+        public Guid SourceId { get; init; } = MatterId;
+
+        public List<(string Set, Guid Id)> Asked { get; init; } = [];
+
         public override Task<AccessRights> GetCallerRightsAsync(string? callerBearerToken, string entitySet, Guid recordId, CancellationToken ct = default)
-            => Task.FromResult(!string.IsNullOrEmpty(callerBearerToken) && recordId == MatterId ? SourceRights : AccessRights.None);
+        {
+            Asked.Add((entitySet, recordId));
+            return Task.FromResult(!string.IsNullOrEmpty(callerBearerToken) && recordId == SourceId ? SourceRights : AccessRights.None);
+        }
 
         public override Task<Guid?> GetCallerSystemUserIdAsync(string? callerBearerToken, CancellationToken ct = default)
             => Task.FromResult<Guid?>(string.IsNullOrEmpty(callerBearerToken) ? null : CallerSystemUserId);
 
         public override Task<IReadOnlyList<AccessRights>> GetCallerRightsForRecordsAsync(
             string? callerBearerToken, IReadOnlyList<(string EntitySet, Guid RecordId)> targets, CancellationToken ct = default)
-            => Task.FromResult<IReadOnlyList<AccessRights>>(
-                targets.Select(t => _writable.Contains(t.RecordId) ? AccessRights.Read | AccessRights.Write : AccessRights.Read).ToList());
+            => Task.FromResult(Answers(
+                targets.Select(t => _writable.Contains(t.RecordId) ? AccessRights.Read | AccessRights.Write : AccessRights.Read).ToList()));
+
+        /// <summary>The answers of one question about several records, as they come back.</summary>
+        public Func<IReadOnlyList<AccessRights>, IReadOnlyList<AccessRights>> Answers { get; set; } = answers => answers;
     }
 
     /// <summary>
@@ -936,6 +1041,9 @@ public partial class FieldMappingPushFamilyContractTests
 
         public HashSet<string> AttributeNames { get; } = [Column];
 
+        /// <summary>The lookups the target's catalogue lists, besides <see cref="AttributeNames"/>.</summary>
+        public HashSet<string> LookupNames { get; } = [];
+
         /// <summary>Every query that reached the event table (the walk's, the ordinary discovery's, the preview's).</summary>
         public List<string?> Queries { get; } = [];
 
@@ -944,11 +1052,11 @@ public partial class FieldMappingPushFamilyContractTests
         {
             if (entitySetName == $"EntityDefinitions(LogicalName='{Table}')/Attributes")
             {
-                return Task.FromResult<IReadOnlyList<Dictionary<string, JsonElement>>>(AttributeNames
+                return Task.FromResult<IReadOnlyList<Dictionary<string, JsonElement>>>(AttributeNames.Concat(LookupNames)
                     .Select(name => new Dictionary<string, JsonElement>
                     {
                         ["LogicalName"] = JsonSerializer.SerializeToElement(name),
-                        ["AttributeType"] = JsonSerializer.SerializeToElement("String"),
+                        ["AttributeType"] = JsonSerializer.SerializeToElement(LookupNames.Contains(name) ? "Lookup" : "String"),
                         ["IsValidODataAttribute"] = JsonSerializer.SerializeToElement(true),
                     }).ToList());
             }

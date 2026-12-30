@@ -172,7 +172,7 @@ public class EventDateOnlyTests
         var dv = OpenEvent();
         var entities = UserSettings(timeZoneCode: 35, standardName: "Eastern Standard Time");
 
-        var result = await Complete(dv, Resolved(), entities.Object, "2026-06-04T03:49:16Z");
+        var result = await Complete(dv, Resolved(), entities, "2026-06-04T03:49:16Z");
 
         StatusOf(result).Should().Be(StatusCodes.Status200OK);
         dv.Verify(d => d.UpdateEventStatusAsync(EventId, EventStatusCode.Completed, new DateOnly(2026, 6, 3), It.IsAny<CancellationToken>()),
@@ -188,7 +188,7 @@ public class EventDateOnlyTests
         resolver.Setup(r => r.ResolveAsync(It.IsAny<ClaimsPrincipal?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(CallerSystemUserResolution.Unresolved("no-oid-claim"));
 
-        var result = await Complete(dv, resolver.Object, Mock.Of<IGenericEntityService>(), "2026-06-04T03:49:16Z", log);
+        var result = await Complete(dv, resolver.Object, new Mock<IGenericEntityService>(), "2026-06-04T03:49:16Z", log);
 
         StatusOf(result).Should().Be(StatusCodes.Status200OK);
         dv.Verify(d => d.UpdateEventStatusAsync(EventId, EventStatusCode.Completed, new DateOnly(2026, 6, 4), It.IsAny<CancellationToken>()),
@@ -212,7 +212,7 @@ public class EventDateOnlyTests
         entities.Setup(e => e.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new EntityCollection([new Entity("timezonedefinition") { ["standardname"] = standardName }]));
 
-        var result = await Complete(dv, Resolved(), entities.Object, "2026-06-04T03:49:16Z", log);
+        var result = await Complete(dv, Resolved(), entities, "2026-06-04T03:49:16Z", log);
 
         StatusOf(result).Should().Be(StatusCodes.Status200OK);
         dv.Verify(d => d.UpdateEventStatusAsync(EventId, EventStatusCode.Completed, new DateOnly(2026, 6, 4), It.IsAny<CancellationToken>()),
@@ -228,7 +228,7 @@ public class EventDateOnlyTests
         entities.Setup(e => e.RetrieveAsync("usersettings", CallerSystemUserId, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new InvalidOperationException("privilege"));
 
-        var result = await Complete(dv, Resolved(), entities.Object, "2026-06-04T03:49:16Z");
+        var result = await Complete(dv, Resolved(), entities, "2026-06-04T03:49:16Z");
 
         StatusOf(result).Should().Be(StatusCodes.Status200OK, "a completion never fails because its date could not be localised");
         dv.Verify(d => d.UpdateEventStatusAsync(EventId, EventStatusCode.Completed, new DateOnly(2026, 6, 4), It.IsAny<CancellationToken>()),
@@ -241,7 +241,7 @@ public class EventDateOnlyTests
     [InlineData("2026-10-20")]
     [InlineData("2026-10-20T00:00:00.000Z")] // what earlier SPA builds sent: toISOString() of the picked day's UTC midnight
     public void ExternalCreateEventBody_WritesTheDueDateAs_yyyyMMdd(string sent) =>
-        ExternalDataService.BuildEventCreatePayload(ExternalDataService.TodoRootKind.Project, Guid.NewGuid(), new CreateExternalEventRequest { SprkName = "Kick-off", SprkDuedate = sent }, Guid.NewGuid())
+        ExternalDataService.BuildEventCreatePayload(ExternalDataService.TodoRootKind.Project, Guid.NewGuid(), new CreateExternalEventRequest { SprkName = "Kick-off", SprkDuedate = sent }, Guid.NewGuid(), "Project", null)
             ["sprk_duedate"].Should().Be("2026-10-20", "Dataverse answers 400 to a timestamp for a Date Only column");
 
     // ── Schema of record ─────────────────────────────────────────────────────────────────────────────────────
@@ -304,15 +304,16 @@ public class EventDateOnlyTests
     }
 
     private static Task<IResult> Complete(
-        Mock<IEventDataverseService> dv, ICallerSystemUserResolver resolver, IGenericEntityService entities, string utcNow,
+        Mock<IEventDataverseService> dv, ICallerSystemUserResolver resolver, Mock<IGenericEntityService> entities, string utcNow,
         ILogger<Program>? log = null)
     {
         var services = new ServiceCollection()
             .AddSingleton<TimeProvider>(new FakeTimeProvider(DateTimeOffset.Parse(utcNow, CultureInfo.InvariantCulture)))
             .BuildServiceProvider();
         var http = new DefaultHttpContext { RequestServices = services };
+        new Sprk.Bff.Api.Tests.TestInfrastructure.RenewalStampReads().On(entities); // rules-engine task 405b: a person's ordinary event
         return EventEndpoints.CompleteEventAsync(EventId, http, dv.Object,
-            new Sprk.Bff.Api.Tests.TestInfrastructure.RecordOwnershipResolverDouble(), resolver, entities,
+            new Sprk.Bff.Api.Tests.TestInfrastructure.RecordOwnershipResolverDouble(), resolver, entities.Object,
             log ?? NullLogger<Program>.Instance, default);
     }
 

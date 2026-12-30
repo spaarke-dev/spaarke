@@ -185,6 +185,20 @@ describe('SprkModal yieldToSidePane — a blocking modal gives up its backdrop (
     expect(backdropTakesPointer()).toBe(false);
   });
 
+  it('a CENTRED platform dialog (Summarize Files > Work on Analysis, 85% x 85%) is found by its full-window overlay, and ends under it', () => {
+    // The probe point is at the right edge, which a centred dialog's own box does not reach; the platform's overlay
+    // layer (full window, very high z-index) does. Without an overlay the modal docks instead (no pane, above): either
+    // way the wizard takes neither pointer input nor focus, so the dialog stays usable.
+    stubPaneAppearing('1000000');
+    renderWithProviders(blocking(true));
+    act(() => {
+      jest.advanceTimersByTime(300);
+    });
+    expect(pageLayerOf(screen.getByRole('dialog')).style.zIndex).toBe('999999');
+    expect(screen.getByRole('dialog')).toHaveAttribute('inert');
+    expect(backdropTakesPointer()).toBe(false);
+  });
+
   it("layering 'pending' (before the pane appears): no backdrop takes pointer events", () => {
     stubPaneAppearing('1000');
     renderWithProviders(blocking(true));

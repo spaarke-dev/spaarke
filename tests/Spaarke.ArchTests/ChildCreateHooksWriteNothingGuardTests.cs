@@ -106,7 +106,7 @@ public class ChildCreateHooksWriteNothingGuardTests
         var findings = new List<string>();
         foreach (var file in SourceScan.ServerSourceFiles())
         {
-            var source = File.ReadAllText(file);
+            var source = SourceScan.ReadText(file);
             if (!source.Contains("ChildCreateExecutorBase", StringComparison.Ordinal))
                 continue;
 

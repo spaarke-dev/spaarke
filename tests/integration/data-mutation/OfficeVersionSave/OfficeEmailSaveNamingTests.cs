@@ -6,6 +6,7 @@ using System.Text.Json.Nodes;
 using FluentAssertions;
 using Sprk.Bff.Api.Models.Office;
 using Sprk.Bff.Api.Tests.Api.Office;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave;
@@ -26,7 +27,15 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave;
 /// </remarks>
 [Trait("status", "repaired")]
 public class OfficeEmailSaveNamingTests
+    : SharedHostTest<OfficeVersionSaveSharedHost>, IClassFixture<OfficeVersionSaveSharedHost>
 {
+    // bff-test-host-sharing-r1 task 012: one host for the class; each test takes a fresh world (Fixture.UseNewWorld()), and the
+    // fixture empties the distributed and memory caches between tests, so no idempotency replay or finalization mark leaks.
+    public OfficeEmailSaveNamingTests(OfficeVersionSaveSharedHost fixture)
+        : base(fixture)
+    {
+    }
+
     /// <summary>The readable name for subject "Re: Filing" sent 2026-09-14 (':' is stripped by the sanitizer).</summary>
     private const string ReadableName = "2026-09-14_Re Filing.eml";
 
@@ -57,9 +66,8 @@ public class OfficeEmailSaveNamingTests
     [Fact]
     public async Task TwoSystemNamedEmailSaves_WithTheSameSubjectAndDate_ToTheSameContainer_ProduceTwoDistinctFiles()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseNewWorld();
+        var client = Fixture.CreateClient();
         var record = NewRecord();
 
         (await client.PostAsJsonAsync("/api/office/save", EmailSave(record, "<first@test.com>", "First reply.", systemNamed: true)))
@@ -82,8 +90,7 @@ public class OfficeEmailSaveNamingTests
     [InlineData(null)]  // an older client that does not send the flag
     public async Task EmailSave_WhoseNameIsNotSystemDerived_IsStoredUnderTheReadableNameUnchanged(bool? flag)
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
+        var world = Fixture.UseNewWorld();
         var body = JsonSerializer.SerializeToNode(
             EmailSave(NewRecord(), "<typed@test.com>", "Typed.", systemNamed: false),
             new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
@@ -93,7 +100,7 @@ public class OfficeEmailSaveNamingTests
                 "precondition: the older client's body carries no flag at all");
         }
 
-        var response = await factory.CreateClient().PostAsync(
+        var response = await Fixture.CreateClient().PostAsync(
             "/api/office/save", new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json"));
 
         response.StatusCode.Should().Be(HttpStatusCode.Accepted);
@@ -109,12 +116,11 @@ public class OfficeEmailSaveNamingTests
     {
         // #2416 (owner's Outlook check on dev, 2026-10-28): the typed Document Name used to travel as the subject, so it
         // replaced the email's subject in the .eml header, sprk_emailsubject and the communication.
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
+        var world = Fixture.UseNewWorld();
         var request = EmailSave(NewRecord(), "<named@test.com>", "Named.", systemNamed: false);
         request = request with { Email = request.Email! with { DocumentName = "  Email Saved 10-28  " } };
 
-        var response = await factory.CreateClient().PostAsJsonAsync("/api/office/save", request);
+        var response = await Fixture.CreateClient().PostAsJsonAsync("/api/office/save", request);
 
         response.StatusCode.Should().Be(HttpStatusCode.Accepted);
         const string typedName = "2026-09-14_Email Saved 10-28.eml";
@@ -134,12 +140,11 @@ public class OfficeEmailSaveNamingTests
     {
         // A whitespace-only typed name is no name: the file is named from the subject, so it is system-derived and
         // must carry the suffix, or a second same-subject, same-date email would be refused as a collision.
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
+        var world = Fixture.UseNewWorld();
         var request = EmailSave(NewRecord(), "<blank@test.com>", "Blank.", systemNamed: false);
         request = request with { Email = request.Email! with { DocumentName = "   " } };
 
-        var response = await factory.CreateClient().PostAsJsonAsync("/api/office/save", request);
+        var response = await Fixture.CreateClient().PostAsJsonAsync("/api/office/save", request);
 
         response.StatusCode.Should().Be(HttpStatusCode.Accepted);
         EmlItems(world).Should().ContainSingle().Which.Name.Should().MatchRegex(SuffixedNamePattern);
@@ -151,9 +156,8 @@ public class OfficeEmailSaveNamingTests
     {
         // A draft has no Message-ID, so the idempotency key falls back to the subject. Before #2416 the typed name WAS
         // the subject; now it travels separately and must stay in the key, or the second save is answered "Duplicate".
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseNewWorld();
+        var client = Fixture.CreateClient();
         var record = NewRecord();
         SaveRequest Named(string name)
         {
@@ -174,10 +178,9 @@ public class OfficeEmailSaveNamingTests
     [Fact]
     public async Task SystemNamedEmailSave_SuffixesOnlyTheStoredFile_AndKeepsTheDocumentNameReadable()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
+        var world = Fixture.UseNewWorld();
 
-        var response = await factory.CreateClient().PostAsJsonAsync(
+        var response = await Fixture.CreateClient().PostAsJsonAsync(
             "/api/office/save", EmailSave(NewRecord(), "<only@test.com>", "Only.", systemNamed: true));
 
         response.StatusCode.Should().Be(HttpStatusCode.Accepted);

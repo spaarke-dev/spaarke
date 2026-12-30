@@ -1,0 +1,83 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-PAT-MAINT-007",
+  "synthetic": true,
+  "channel": "email",
+  "email": {
+    "from": "USPTO Patent Center Notices <no-reply@notices.uspto.example>",
+    "to": [
+      "docketing@pcd-ip.example"
+    ],
+    "sentAt": "2026-07-23T17:17:00Z",
+    "subject": "Maintenance Fee Reminder - Patent 11,925,110",
+    "body": "A new communication has been issued for patent 11,925,110.\nType: Maintenance Fee Reminder\nDate: 2026-07-23\nFee stage 7.5-year; due 2027-01-13.\n\nThis message was generated automatically. The official document is available in your account."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.PAT.MAINTFEE.REMINDER.MAILED",
+    "ipType": "PATENT",
+    "office": "US",
+    "recognition": {
+      "expected": "titlePhrase",
+      "signals": [
+        {
+          "kind": "titlePhrase",
+          "value": "Maintenance Fee Reminder",
+          "span": {
+            "part": "email.subject",
+            "start": 0,
+            "end": 24,
+            "text": "Maintenance Fee Reminder"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "documentDate",
+      "value": "2026-07-23",
+      "span": {
+        "part": "email.body",
+        "start": 96,
+        "end": 106,
+        "text": "2026-07-23"
+      }
+    },
+    "fields": [
+      {
+        "name": "feeStage",
+        "value": "7.5",
+        "span": {
+          "part": "email.body",
+          "start": 117,
+          "end": 125,
+          "text": "7.5-year"
+        }
+      },
+      {
+        "name": "dueDate",
+        "value": "2027-01-13",
+        "span": {
+          "part": "email.body",
+          "start": 131,
+          "end": 141,
+          "text": "2027-01-13"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "patentNumber",
+      "normalised": "11925110",
+      "span": {
+        "part": "email.subject",
+        "start": 34,
+        "end": 44,
+        "text": "11,925,110"
+      }
+    },
+    "variant": [
+      "notification-email",
+      "iso-date",
+      "number-gap-noise"
+    ]
+  }
+}

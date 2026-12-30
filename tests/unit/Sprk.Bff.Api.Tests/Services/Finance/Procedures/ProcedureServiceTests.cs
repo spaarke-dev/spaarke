@@ -34,6 +34,9 @@ public sealed class ProcedureServiceTests
     private static readonly Guid TeamId = Guid.NewGuid();
     private static readonly Guid CallerOid = Guid.NewGuid();
     private static readonly Guid CallerUserId = Guid.NewGuid();
+
+    /// <summary>#4482: the systemuser a publish, date change or retire is asked by.</summary>
+    private static readonly Guid Person = Guid.NewGuid();
     private static readonly Guid FirmId = Guid.NewGuid();
     private static readonly Guid OtherFirmId = Guid.NewGuid();
     private const string Token = "caller-token";
@@ -299,7 +302,7 @@ public sealed class ProcedureServiceTests
         var procedure = w.H.Rows["sprk_procedure"].Single();
         procedure.GetAttributeValue<OptionSetValue>("sprk_area").Value.Should().Be(RuleDomains.PolicyDomainBilling);
         procedure.GetAttributeValue<OptionSetValue>("sprk_status").Value.Should().Be(ProcedureEntity.StatusActive);
-        procedure.GetAttributeValue<EntityReference>("ownerid").Id.Should().Be(TeamId, "owned by the caller's business-unit team (model 5.1)");
+        procedure.GetAttributeValue<EntityReference>("ownerid").Id.Should().Be(TeamId, "owned by the team the resolver answers");
         procedure.GetAttributeValue<EntityReference>(RecordCreatorPerson.Column).Id.Should().Be(CallerUserId, "creator person = the caller (O-23)");
         var set = w.H.Rows["sprk_ruleset"].Single();
         set.GetAttributeValue<EntityReference>("sprk_procedure").Id.Should().Be(procedure.Id);
@@ -312,12 +315,12 @@ public sealed class ProcedureServiceTests
         set.GetAttributeValue<EntityReference>(RecordCreatorPerson.Column).Id.Should().Be(CallerUserId);
         outcome.Value!.RuleSetId.Should().Be(set.Id);
 
-        // Two owner questions, each with no parents and naming the caller (model 5.1): the Procedure's (the caller's business-unit team) and
-        // the rule set's, a hard-deny row asked for its table (EB-D-168a).
+        // Two owner questions, each with no parents and naming the caller (model 5.1): the Procedure's own
+        // question (ISS-080) and the rule set's, a hard-deny row asked for its table (EB-D-168a).
         w.H.Ownership.Verify(o => o.ResolveOwnerAsync(
-            It.Is<RecordOwnershipContext>(c => !c.Parents.Any() && c.RequestedBy != null && c.ChildEntityLogicalName == null), It.IsAny<CancellationToken>()), Times.Once);
+            It.Is<RecordOwnershipContext>(c => !c.Parents.Any() && c.RequestedBy != null && c.ProcedureRow && c.ChildEntityLogicalName == "sprk_procedure"), It.IsAny<CancellationToken>()), Times.Once);
         w.H.Ownership.Verify(o => o.ResolveOwnerAsync(
-            It.Is<RecordOwnershipContext>(c => !c.Parents.Any() && c.RequestedBy != null && c.ChildEntityLogicalName == "sprk_ruleset"), It.IsAny<CancellationToken>()), Times.Once);
+            It.Is<RecordOwnershipContext>(c => !c.Parents.Any() && c.RequestedBy != null && !c.ProcedureRow && c.ChildEntityLogicalName == "sprk_ruleset"), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     // ── EB-D-168 / EB-D-168a: the rule set and the copied policy versions are hard-deny rows ──
@@ -334,8 +337,8 @@ public sealed class ProcedureServiceTests
     private static Sprk.Bff.Api.Tests.TestInfrastructure.OwnershipDirectory CallerIn(Guid businessUnit) =>
         Sprk.Bff.Api.Tests.TestInfrastructure.OwnershipDirectory.Standard().WithUser(CallerUserId, CallerOid, businessUnit);
 
-    [Fact(DisplayName = "EB-D-168a: a new Procedure's rule set is owned by the restricted-content owner team; the Procedure by the caller's team")]
-    public async Task Create_TheRuleSetIsOwnedByTheRestrictedContentTeam_TheProcedureByTheCallersTeam()
+    [Fact(DisplayName = "ISS-080 must fire: a child-unit caller's Procedure and its rule set are owned by the customer's restricted-content owner team")]
+    public async Task Create_TheProcedureAndItsRuleSetAreOwnedByTheRestrictedContentTeam()
     {
         var w = WithRealOwnership(CallerIn(Sprk.Bff.Api.Tests.TestInfrastructure.OwnershipDirectory.CustomerChildBu));
 
@@ -345,7 +348,7 @@ public sealed class ProcedureServiceTests
         w.H.Rows["sprk_ruleset"].Single().GetAttributeValue<EntityReference>("ownerid").Id
             .Should().Be(Sprk.Bff.Api.Tests.TestInfrastructure.OwnershipDirectory.RestrictedContentTeam);
         w.H.Rows["sprk_procedure"].Single().GetAttributeValue<EntityReference>("ownerid").Id
-            .Should().Be(Sprk.Bff.Api.Tests.TestInfrastructure.OwnershipDirectory.CustomerChildTeam, "sprk_procedure is not a hard-deny table");
+            .Should().Be(Sprk.Bff.Api.Tests.TestInfrastructure.OwnershipDirectory.RestrictedContentTeam, "a default team may hold no Read on sprk_procedure, so Dataverse refuses it as owner");
     }
 
     [Fact(DisplayName = "EB-D-168a (fail closed): a Procedure whose rule set is answered in the root business unit is refused and nothing is written")]
@@ -360,8 +363,8 @@ public sealed class ProcedureServiceTests
         w.H.Transactions.Should().BeEmpty();
     }
 
-    [Fact(DisplayName = "EB-D-168a: a new version's copied policy versions are owned by the restricted-content owner team; the version by the caller's team")]
-    public async Task CreateVersion_TheCopiesAreOwnedByTheRestrictedContentTeam()
+    [Fact(DisplayName = "EB-D-168a: a new version's copied policy versions and the version itself are owned by the restricted-content owner team (ISS-080)")]
+    public async Task CreateVersion_TheVersionAndItsCopiesAreOwnedByTheRestrictedContentTeam()
     {
         var w = WithRealOwnership(CallerIn(Sprk.Bff.Api.Tests.TestInfrastructure.OwnershipDirectory.CustomerChildBu));
         var p = w.Procedure();
@@ -377,7 +380,54 @@ public sealed class ProcedureServiceTests
             .Should().ContainSingle().Which.GetAttributeValue<EntityReference>("ownerid").Id
             .Should().Be(Sprk.Bff.Api.Tests.TestInfrastructure.OwnershipDirectory.RestrictedContentTeam);
         w.H.Row("sprk_procedureversion", v2).GetAttributeValue<EntityReference>("ownerid").Id
-            .Should().Be(Sprk.Bff.Api.Tests.TestInfrastructure.OwnershipDirectory.CustomerChildTeam);
+            .Should().Be(Sprk.Bff.Api.Tests.TestInfrastructure.OwnershipDirectory.RestrictedContentTeam);
+    }
+
+    [Fact(DisplayName = "ISS-080 (fail closed): a version created by a caller in the root business unit is refused and nothing is written")]
+    public async Task CreateVersion_ByACallerInTheRoot_IsRefused_NothingWritten()
+    {
+        var w = WithRealOwnership(CallerIn(Sprk.Bff.Api.Tests.TestInfrastructure.OwnershipDirectory.GeneralBu));
+        var p = w.Procedure();
+        w.RuleSetOf(p);
+
+        var outcome = await w.Service().CreateVersionAsync(p, Mar1, null, CallerOid, w.TypeOf(p), default);
+
+        outcome.Kind.Should().Be(RuleSetOutcomeKind.OwnerRefused);
+        outcome.OwnerRefusal!.RefusalCode.Should().Be(RecordOwnerRefusal.RestrictedContentOwnerTeamUnresolved);
+        w.H.Transactions.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "ISS-080 (fail closed): a Procedure created by a caller in the Secure Record unit is refused before its rule set; nothing is written")]
+    public async Task Create_ByACallerInTheSecureRecordUnit_IsRefused_NothingWritten()
+    {
+        var w = WithRealOwnership(CallerIn(Sprk.Bff.Api.Tests.TestInfrastructure.OwnershipDirectory.SecureBu));
+
+        var outcome = await w.Service().CreateAsync(Create("Guideline", firm: FirmId), CallerOid, default);
+
+        outcome.Kind.Should().Be(RuleSetOutcomeKind.OwnerRefused);
+        outcome.OwnerRefusal!.RefusalCode.Should().Be(RecordOwnerRefusal.RestrictedContentOwnerTeamUnresolved);
+        w.H.Transactions.Should().BeEmpty();
+        w.H.Writes.Should().BeEmpty();
+        w.H.Ownership.Verify(o => o.ResolveOwnerAsync(It.IsAny<RecordOwnershipContext>(), It.IsAny<CancellationToken>()), Times.Once,
+            "the Procedure's own question is asked first and stops the rest");
+    }
+
+    [Fact(DisplayName = "ISS-080 (fail closed): a version created by a caller in the Secure Record unit is refused before its policy copies; nothing is written")]
+    public async Task CreateVersion_ByACallerInTheSecureRecordUnit_IsRefused_NothingWritten()
+    {
+        var w = WithRealOwnership(CallerIn(Sprk.Bff.Api.Tests.TestInfrastructure.OwnershipDirectory.SecureBu));
+        var p = w.Procedure();
+        var set = w.RuleSetOf(p);
+        w.Rule(set, "BILL-A", w.Version(p, 1, ProcedureEntity.VersionStatusActive, Jan1));
+
+        var outcome = await w.Service().CreateVersionAsync(p, Mar1, null, CallerOid, w.TypeOf(p), default);
+
+        outcome.Kind.Should().Be(RuleSetOutcomeKind.OwnerRefused);
+        outcome.OwnerRefusal!.RefusalCode.Should().Be(RecordOwnerRefusal.RestrictedContentOwnerTeamUnresolved);
+        w.H.Transactions.Should().BeEmpty();
+        w.H.Writes.Should().BeEmpty();
+        w.H.Ownership.Verify(o => o.ResolveOwnerAsync(It.IsAny<RecordOwnershipContext>(), It.IsAny<CancellationToken>()), Times.Once,
+            "the Procedure's own question is asked first and stops the rest");
     }
 
     [Theory]
@@ -431,6 +481,58 @@ public sealed class ProcedureServiceTests
 
         outcome.Kind.Should().Be(RuleSetOutcomeKind.OwnerRefused);
         w.H.Transactions.Should().BeEmpty();
+    }
+
+    /// <summary>Refuses the owner of <paramref name="table"/> only; every other owner question is answered.</summary>
+    private static void RefuseTheOwnerOf(World w, string table) =>
+        w.H.Ownership.Setup(o => o.ResolveOwnerAsync(It.Is<RecordOwnershipContext>(c => c.ChildEntityLogicalName == table), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(RecordOwnerResolution.Refused(RecordOwnerRefusal.NoOwnerSource, "no team"));
+
+    [Fact(DisplayName = "ISS-080 (fail closed): when only the rule set's owner is refused, the Procedure is refused with that answer and nothing is written")]
+    public async Task Create_WhenOnlyTheRuleSetOwnerIsRefused_IsRefused_AndWritesNothing()
+    {
+        var w = new World();
+        RefuseTheOwnerOf(w, "sprk_ruleset");
+
+        var outcome = await w.Service().CreateAsync(Create(), CallerOid, default);
+
+        outcome.Kind.Should().Be(RuleSetOutcomeKind.OwnerRefused, "the route maps it to 409");
+        outcome.OwnerRefusal!.RefusalCode.Should().Be(RecordOwnerRefusal.NoOwnerSource);
+        w.H.Transactions.Should().BeEmpty();
+        w.H.Writes.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "ISS-080 (fail closed): when only the copied policy versions' owner is refused, the new version is refused with that answer and nothing is written")]
+    public async Task CreateVersion_WhenOnlyTheCopiesOwnerIsRefused_IsRefused_AndWritesNothing()
+    {
+        var w = new World();
+        var p = w.Procedure();
+        var set = w.RuleSetOf(p);
+        var v1 = w.Version(p, 1, ProcedureEntity.VersionStatusActive, Jan1);
+        w.Rule(set, "BILL-A", v1);
+        RefuseTheOwnerOf(w, "sprk_policyversion");
+
+        var outcome = await w.Service().CreateVersionAsync(p, Mar1, null, CallerOid, w.TypeOf(p), default);
+
+        outcome.Kind.Should().Be(RuleSetOutcomeKind.OwnerRefused, "the route maps it to 409");
+        outcome.OwnerRefusal!.RefusalCode.Should().Be(RecordOwnerRefusal.NoOwnerSource);
+        w.H.Transactions.Should().BeEmpty();
+        w.H.Rows["sprk_procedureversion"].Should().ContainSingle("only v1");
+    }
+
+    [Fact(DisplayName = "ISS-080: a new version's owner question is the Procedure question for sprk_procedureversion, asked once")]
+    public async Task CreateVersion_AsksTheOwnerOfTheVersionTable()
+    {
+        var w = new World();
+        var p = w.Procedure();
+        w.RuleSetOf(p);
+
+        (await w.Service().CreateVersionAsync(p, Mar1, null, CallerOid, w.TypeOf(p), default)).Kind.Should().Be(RuleSetOutcomeKind.Done);
+
+        w.H.Ownership.Verify(o => o.ResolveOwnerAsync(
+            It.Is<RecordOwnershipContext>(c => c.ProcedureRow && c.ChildEntityLogicalName == "sprk_procedureversion"), It.IsAny<CancellationToken>()), Times.Once);
+        w.H.Ownership.Verify(o => o.ResolveOwnerAsync(
+            It.Is<RecordOwnershipContext>(c => c.ChildEntityLogicalName == "sprk_procedure"), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]
@@ -769,6 +871,153 @@ public sealed class ProcedureServiceTests
         w.H.Rows["sprk_ratecard"].Count(c => c.GetAttributeValue<EntityReference>("sprk_procedureversion").Id == v1).Should().Be(3);
     }
 
+    // ═══════════════════════════════════════════════════════════════════════════
+    // ISS-083: a Rate card version is published only when billing can use its rates; a Draft card never blocks; only a Draft is deleted
+    // ═══════════════════════════════════════════════════════════════════════════
+
+    private const int CardPublished = RateCardImportService.CardPublished;
+    private const int CardDraft = RateCardImportService.CardDraft;
+
+    private static (World W, Guid Procedure, Guid Version) RateCardVersion(DateOnly? to = null)
+    {
+        var w = new World();
+        var p = w.Procedure(ProcedureType.RateCard, ProcedureAppliesTo.Firm, FirmId);
+        w.RuleSetOf(p);
+        var v = w.Version(p, 1, ProcedureEntity.VersionStatusDraft, to: to);
+        w.SourceFile(v);
+        return (w, p, v);
+    }
+
+    [Theory(DisplayName = "ISS-083 must-fire: a rate card version without a rate billing can use in its window is refused 409 procedure.rates_missing and nothing is written")]
+    [InlineData("no card")]
+    [InlineData("draft card")]
+    [InlineData("inactive published card")]
+    [InlineData("published card without a rate")]
+    [InlineData("published card with an inactive rate")]
+    [InlineData("published card of another firm")]
+    [InlineData("card that ended before the version starts")]
+    [InlineData("rate that starts after the version ends")]
+    public async Task Publish_OfARateCardVersionWithoutUsableRates_IsRefused(string scene)
+    {
+        var (w, p, v) = RateCardVersion(to: new DateOnly(2027, 6, 1));
+        if (scene != "no card")
+        {
+            var card = CardOf(w, v, scene == "draft card" ? CardDraft : CardPublished, "rates", scene == "inactive published card" ? 1 : 0);
+            if (scene == "published card of another firm") card["sprk_firm"] = new EntityReference("sprk_organization", Guid.NewGuid());
+            if (scene == "card that ended before the version starts") card["sprk_effectiveto"] = new DateTime(2027, 2, 28);
+            if (scene != "published card without a rate")
+            {
+                var rate = RateOf(w, card, 500m, scene == "published card with an inactive rate" ? 1 : 0);
+                if (scene == "rate that starts after the version ends") rate["sprk_effectivefrom"] = new DateTime(2027, 6, 1);
+            }
+        }
+
+        var outcome = await w.Service().PublishVersionAsync(p, v, Mar1, Person, default);
+
+        outcome.StatusCode.Should().Be(409);
+        outcome.ErrorCode.Should().Be("procedure.rates_missing");
+        w.H.Transactions.Should().BeEmpty();
+        w.StatusOf("sprk_procedureversion", v).Should().Be(ProcedureEntity.VersionStatusDraft);
+    }
+
+    [Theory(DisplayName = "ISS-083 must-fire: two Published cards billing could not choose between refuse the version 409 procedure.rates_conflict")]
+    [InlineData("2027-01-01")] // both in force on the first day
+    [InlineData("2027-05-01")] // the second starts later in the window
+    public async Task Publish_WithPublishedCardsThatDisagree_IsRefused(string secondFrom)
+    {
+        var (w, p, v) = RateCardVersion();
+        RateOf(w, CardOf(w, v, CardPublished, "one"), 500m);
+        RateOf(w, CardOf(w, v, CardPublished, "two"), 450m)["sprk_effectivefrom"] = DateTime.Parse(secondFrom, System.Globalization.CultureInfo.InvariantCulture);
+
+        var outcome = await w.Service().PublishVersionAsync(p, v, Mar1, Person, default);
+
+        outcome.StatusCode.Should().Be(409);
+        outcome.ErrorCode.Should().Be("procedure.rates_conflict");
+        w.H.Transactions.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "ISS-083 must-fire (uac-r2): a fault reading the rates refuses the version 503 procedure.rates_unknown, never as missing or in conflict")]
+    public async Task Publish_WhenTheRatesCannotBeRead_IsRefusedAsTemporary()
+    {
+        var (w, p, v) = RateCardVersion();
+        RateOf(w, CardOf(w, v, CardPublished, "rates"), 500m);
+        w.H.AfterQuery = q =>
+        {
+            if (q.EntityName == "sprk_ratecardrate") throw new InvalidOperationException("simulated Dataverse 429");
+        };
+
+        var outcome = await w.Service().PublishVersionAsync(p, v, Mar1, Person, default);
+
+        outcome.StatusCode.Should().Be(503);
+        outcome.ErrorCode.Should().Be("procedure.rates_unknown");
+        w.H.Transactions.Should().BeEmpty();
+    }
+
+    [Theory(DisplayName = "ISS-083 must-not-fire: a rate card version whose Published rates billing can use is published")]
+    [InlineData("one card")]
+    [InlineData("a leftover draft card")]
+    [InlineData("two cards that agree")]
+    [InlineData("two cards one after the other")]
+    [InlineData("two cards that disagree only outside the window")]
+    public async Task Publish_OfARateCardVersionWithUsableRates_IsPublished(string scene)
+    {
+        var (w, p, v) = RateCardVersion(to: new DateOnly(2027, 6, 1));
+        var first = RateOf(w, CardOf(w, v, CardPublished, "rates"), 500m);
+        switch (scene)
+        {
+            case "a leftover draft card":
+                RateOf(w, CardOf(w, v, CardDraft, "leftover"), 450m);
+                break;
+            case "two cards that agree":
+                RateOf(w, CardOf(w, v, CardPublished, "same"), 500m);
+                break;
+            case "two cards one after the other":
+                first["sprk_effectiveto"] = new DateTime(2027, 4, 30);
+                RateOf(w, CardOf(w, v, CardPublished, "next"), 450m)["sprk_effectivefrom"] = new DateTime(2027, 5, 1);
+                break;
+            case "two cards that disagree only outside the window":
+                RateOf(w, CardOf(w, v, CardPublished, "later"), 450m)["sprk_effectivefrom"] = new DateTime(2027, 6, 1); // the version's end is exclusive
+                break;
+        }
+
+        var outcome = await w.Service().PublishVersionAsync(p, v, Mar1, Person, default);
+
+        outcome.Kind.Should().Be(RuleSetOutcomeKind.Done, outcome.Detail);
+        w.StatusOf("sprk_procedureversion", v).Should().Be(ProcedureEntity.VersionStatusActive);
+    }
+
+    [Fact(DisplayName = "ISS-083 must-not-fire: a version of any other type is published without asking about rates")]
+    public async Task Publish_OfAGuidelineVersion_AsksNothingAboutRates()
+    {
+        var s = ScenePublish();
+
+        (await s.W.Service().PublishVersionAsync(s.Procedure, s.V2, Mar1, Person, default)).Kind.Should().Be(RuleSetOutcomeKind.Done);
+
+        s.W.H.Queries.Should().NotContain(q => q.EntityName == "sprk_ratecardrate" || q.EntityName == "sprk_ratecard");
+    }
+
+    [Fact(DisplayName = "ISS-083: the read lists each version's active Draft and Published cards, and none on another type")]
+    public async Task Get_ListsTheCardsOfEachVersion()
+    {
+        var (w, p, v) = RateCardVersion();
+        var draft = CardOf(w, v, CardDraft, "2026 copy");
+        var published = CardOf(w, v, CardPublished, "2027 rates");
+        CardOf(w, v, CardPublished, "inactive", statecode: 1);
+        var other = w.Version(p, 2, ProcedureEntity.VersionStatusDraft);
+        var guideline = w.Procedure();
+        w.RuleSetOf(guideline);
+        w.Version(guideline, 1, ProcedureEntity.VersionStatusDraft);
+
+        var versions = (await w.Service().GetAsync(p, default)).Value!.Versions;
+
+        versions.Single(x => x.Id == v).RateCards.Should().BeEquivalentTo(new[]
+        {
+            new RateCardView(draft.Id, "2026 copy", "Draft", Jan1, null), new RateCardView(published.Id, "2027 rates", "Published", Jan1, null),
+        });
+        versions.Single(x => x.Id == other).RateCards.Should().NotBeNull().And.BeEmpty();
+        (await w.Service().GetAsync(guideline, default)).Value!.Versions.Single().RateCards.Should().BeNull();
+    }
+
     [Fact(DisplayName = "085: a Procedure that is not a Rate card Procedure copies no cards")]
     public async Task CreateVersion_OfAGuideline_CopiesNoCards()
     {
@@ -975,7 +1224,7 @@ public sealed class ProcedureServiceTests
     {
         var s = ScenePublish();
 
-        var outcome = await s.W.Service().PublishVersionAsync(s.Procedure, s.V2, Mar1, default);
+        var outcome = await s.W.Service().PublishVersionAsync(s.Procedure, s.V2, Mar1, Person, default);
 
         outcome.Kind.Should().Be(RuleSetOutcomeKind.Done, outcome.Detail);
         outcome.Value!.SupersededVersionId.Should().Be(s.V1);
@@ -1008,7 +1257,7 @@ public sealed class ProcedureServiceTests
         var s = ScenePublish();
         s.W.Clock = new FakeTimeProvider(PublishInstant);
 
-        var outcome = await s.W.Service().PublishVersionAsync(s.Procedure, s.V2, Mar1, default);
+        var outcome = await s.W.Service().PublishVersionAsync(s.Procedure, s.V2, Mar1, Person, default);
 
         outcome.Kind.Should().Be(RuleSetOutcomeKind.Done, outcome.Detail);
         StampOf(s.W, s.V2).Should().Be(PublishInstant.UtcDateTime);
@@ -1020,13 +1269,108 @@ public sealed class ProcedureServiceTests
             .Should().Be(ProcedureEntity.VersionStatusActive, "the stamp rides the very write that makes the version Active");
     }
 
+    // ── #4482: who and when, in the write that makes the change ──
+
+    /// <summary>The one update of the row in the one transaction, which must carry who and when beside the change itself.</summary>
+    private static void AssertRecorded(World w, string table, Guid id, string changeColumn, string byColumn, string onColumn)
+    {
+        var update = w.H.Transactions.Should().ContainSingle("one BFF operation").Subject.OfType<UpdateRequest>()
+            .Should().ContainSingle(u => u.Target.LogicalName == table && u.Target.Id == id && u.Target.Contains(changeColumn)).Subject.Target;
+        var by = update.GetAttributeValue<EntityReference>(byColumn);
+        by.Should().NotBeNull("the person is saved with the change, not after it");
+        by.LogicalName.Should().Be("systemuser");
+        by.Id.Should().Be(Person);
+        update.GetAttributeValue<DateTime>(onColumn).Should().Be(PublishInstant.UtcDateTime);
+    }
+
+    [Fact(DisplayName = "#4482: publishing a version records who published it and when, on that version alone")]
+    public async Task Publish_RecordsWhoAndWhen()
+    {
+        var s = ScenePublish();
+        s.W.Clock = new FakeTimeProvider(PublishInstant);
+
+        (await s.W.Service().PublishVersionAsync(s.Procedure, s.V2, Mar1, Person, default)).Kind.Should().Be(RuleSetOutcomeKind.Done);
+
+        AssertRecorded(s.W, "sprk_procedureversion", s.V2, ProcedureEntity.VersionStatusColumn,
+            ProcedureEntity.VersionPublishedByColumn, ProcedureEntity.VersionPublishedOnColumn);
+        s.W.H.Row("sprk_procedureversion", s.V1).Contains(ProcedureEntity.VersionPublishedByColumn).Should().BeFalse("the predecessor was not published here");
+    }
+
+    [Fact(DisplayName = "#4482: changing a version's dates records who changed them and when")]
+    public async Task ChangeDates_RecordsWhoAndWhen()
+    {
+        var w = new World { Clock = new FakeTimeProvider(PublishInstant) };
+        var p = w.Procedure();
+        var draft = w.Version(p, 1, ProcedureEntity.VersionStatusDraft, Jan1);
+
+        (await w.Service().ChangeDatesAsync(p, draft, Mar1, null, false, Person, default)).Kind.Should().Be(RuleSetOutcomeKind.Done);
+
+        AssertRecorded(w, "sprk_procedureversion", draft, ProcedureEntity.VersionEffectiveFromColumn,
+            ProcedureEntity.VersionDatesChangedByColumn, ProcedureEntity.VersionDatesChangedOnColumn);
+    }
+
+    [Fact(DisplayName = "#4482: retiring a version records who retired it and when; retiring it again as someone else changes nothing")]
+    public async Task RetireVersion_RecordsWhoAndWhen_Once()
+    {
+        var w = new World { Clock = new FakeTimeProvider(PublishInstant) };
+        var p = w.Procedure();
+        w.RuleSetOf(p);
+        var v1 = w.Version(p, 1, ProcedureEntity.VersionStatusActive, Jan1);
+
+        (await w.Service().RetireVersionAsync(p, v1, Person, default)).Kind.Should().Be(RuleSetOutcomeKind.Done);
+        w.Clock = new FakeTimeProvider(PublishInstant.AddDays(1));
+        (await w.Service().RetireVersionAsync(p, v1, Guid.NewGuid(), default)).Kind.Should().Be(RuleSetOutcomeKind.Done);
+
+        AssertRecorded(w, "sprk_procedureversion", v1, ProcedureEntity.VersionStatusColumn, ProcedureEntity.RetiredByColumn, ProcedureEntity.RetiredOnColumn);
+        w.H.Row("sprk_procedureversion", v1).GetAttributeValue<EntityReference>(ProcedureEntity.RetiredByColumn).Id.Should().Be(Person);
+    }
+
+    [Fact(DisplayName = "#4482: retiring a Procedure records who retired it and when; a second run by someone else that finishes the close keeps them")]
+    public async Task Retire_RecordsWhoAndWhen_Once()
+    {
+        var s = SceneRetire();
+        s.W.Clock = new FakeTimeProvider(PublishInstant);
+        s.W.CloseFailsFor = id => id == s.PolicyB;
+        (await s.W.Service().RetireAsync(s.Procedure, Token, Person, default)).Kind.Should().Be(RuleSetOutcomeKind.Done);
+
+        s.W.CloseFailsFor = null;
+        s.W.Clock = new FakeTimeProvider(PublishInstant.AddDays(1));
+        (await s.W.Service().RetireAsync(s.Procedure, Token, Guid.NewGuid(), default)).Value!.CloseComplete.Should().BeTrue();
+
+        AssertRecorded(s.W, "sprk_procedure", s.Procedure, ProcedureEntity.StatusColumn, ProcedureEntity.RetiredByColumn, ProcedureEntity.RetiredOnColumn);
+        s.W.H.Row("sprk_procedure", s.Procedure).GetAttributeValue<EntityReference>(ProcedureEntity.RetiredByColumn).Id.Should().Be(Person);
+    }
+
+    [Theory(DisplayName = "#4482: without a person each action throws and writes nothing")]
+    [InlineData("publish")]
+    [InlineData("dates")]
+    [InlineData("retire-version")]
+    [InlineData("retire")]
+    public async Task WithoutAPerson_NothingIsWritten(string action)
+    {
+        var s = ScenePublish();
+        var service = s.W.Service();
+
+        Func<Task> act = action switch
+        {
+            "publish" => () => service.PublishVersionAsync(s.Procedure, s.V2, Mar1, Guid.Empty, default),
+            "dates" => () => service.ChangeDatesAsync(s.Procedure, s.V2, Mar1, null, false, Guid.Empty, default),
+            "retire-version" => () => service.RetireVersionAsync(s.Procedure, s.V2, Guid.Empty, default),
+            _ => () => service.RetireAsync(s.Procedure, Token, Guid.Empty, default),
+        };
+
+        await act.Should().ThrowAsync<ArgumentException>();
+        s.W.H.Transactions.Should().BeEmpty();
+        s.W.H.Writes.Should().BeEmpty();
+    }
+
     [Fact(DisplayName = "DEF-061: the stamp is all or nothing with the publish: a publish whose transaction fails leaves the version a Draft with no stamp")]
     public async Task Publish_WhenTheTransactionFails_LeavesNoStamp()
     {
         var s = ScenePublish();
         s.W.H.FailTransactionRequest = r => r is UpdateRequest u && u.Target.Id == s.V1;
 
-        var outcome = await s.W.Service().PublishVersionAsync(s.Procedure, s.V2, Mar1, default);
+        var outcome = await s.W.Service().PublishVersionAsync(s.Procedure, s.V2, Mar1, Person, default);
 
         outcome.ErrorCode.Should().Be("procedure.write_failed");
         StampOf(s.W, s.V2).Should().BeNull();
@@ -1046,7 +1390,7 @@ public sealed class ProcedureServiceTests
         w.SourceFile(v1);
         w.Clock = new FakeTimeProvider(PublishInstant);
 
-        var outcome = await w.Service().PublishVersionAsync(p, v1, Mar1, default);
+        var outcome = await w.Service().PublishVersionAsync(p, v1, Mar1, Person, default);
 
         outcome.StatusCode.Should().Be(409);
         outcome.ErrorCode.Should().Be("procedure.version_not_draft");
@@ -1060,10 +1404,10 @@ public sealed class ProcedureServiceTests
         var s = ScenePublish();
         s.W.Clock = new FakeTimeProvider(PublishInstant);
         var service = s.W.Service();
-        (await service.PublishVersionAsync(s.Procedure, s.V2, Mar1, default)).Kind.Should().Be(RuleSetOutcomeKind.Done);
+        (await service.PublishVersionAsync(s.Procedure, s.V2, Mar1, Person, default)).Kind.Should().Be(RuleSetOutcomeKind.Done);
 
         s.W.Clock = new FakeTimeProvider(PublishInstant.AddDays(30));
-        var again = await s.W.Service().PublishVersionAsync(s.Procedure, s.V2, Mar1, default);
+        var again = await s.W.Service().PublishVersionAsync(s.Procedure, s.V2, Mar1, Person, default);
 
         again.ErrorCode.Should().Be("procedure.version_not_draft");
         StampOf(s.W, s.V2).Should().Be(PublishInstant.UtcDateTime);
@@ -1082,7 +1426,7 @@ public sealed class ProcedureServiceTests
         w.SourceFile(v1);
         w.Clock = new FakeTimeProvider(PublishInstant);
 
-        var outcome = await w.Service().PublishVersionAsync(p, v1, null, default);
+        var outcome = await w.Service().PublishVersionAsync(p, v1, null, Person, default);
 
         outcome.Kind.Should().Be(RuleSetOutcomeKind.Done, outcome.Detail);
         StampOf(w, v1).Should().Be(earlier);
@@ -1101,9 +1445,9 @@ public sealed class ProcedureServiceTests
         w.Clock = new FakeTimeProvider(PublishInstant);
         var service = w.Service();
 
-        (await service.ChangeDatesAsync(p, draft, Mar1, null, false, default)).Kind.Should().Be(RuleSetOutcomeKind.Done);
-        (await service.RetireVersionAsync(p, draft, default)).Kind.Should().Be(RuleSetOutcomeKind.Done);
-        (await service.RetireVersionAsync(p, active, default)).Kind.Should().Be(RuleSetOutcomeKind.Done);
+        (await service.ChangeDatesAsync(p, draft, Mar1, null, false, Person, default)).Kind.Should().Be(RuleSetOutcomeKind.Done);
+        (await service.RetireVersionAsync(p, draft, Person, default)).Kind.Should().Be(RuleSetOutcomeKind.Done);
+        (await service.RetireVersionAsync(p, active, Person, default)).Kind.Should().Be(RuleSetOutcomeKind.Done);
 
         StampOf(w, draft).Should().BeNull("a Draft is never stamped by anything but its publish");
         StampOf(w, active).Should().Be(stamped, "retiring a published version leaves its stamp");
@@ -1173,7 +1517,7 @@ public sealed class ProcedureServiceTests
             case "inactive": w.SourceFile(v1, statecode: 1); break;
         }
 
-        var outcome = await w.Service().PublishVersionAsync(p, v1, null, default);
+        var outcome = await w.Service().PublishVersionAsync(p, v1, null, Person, default);
 
         outcome.Kind.Should().Be(RuleSetOutcomeKind.Invalid);
         outcome.ErrorCode.Should().Be("procedure.publish_invalid");
@@ -1191,7 +1535,7 @@ public sealed class ProcedureServiceTests
         var v1 = w.Version(p, 1, ProcedureEntity.VersionStatusDraft);
         w.SourceFile(v1);
 
-        var outcome = await w.Service().PublishVersionAsync(p, v1, null, default);
+        var outcome = await w.Service().PublishVersionAsync(p, v1, null, Person, default);
 
         outcome.Errors.Should().ContainSingle(e => e.Field == "effectiveFrom");
         w.H.Transactions.Should().BeEmpty();
@@ -1209,7 +1553,7 @@ public sealed class ProcedureServiceTests
         var v3 = w.Version(p, 3, ProcedureEntity.VersionStatusDraft);
         w.SourceFile(v3);
 
-        var outcome = await w.Service().PublishVersionAsync(p, v3, new DateOnly(2027, 2, 1), default);
+        var outcome = await w.Service().PublishVersionAsync(p, v3, new DateOnly(2027, 2, 1), Person, default);
 
         outcome.StatusCode.Should().Be(409);
         outcome.ErrorCode.Should().Be("procedure.version_overlap");
@@ -1229,7 +1573,7 @@ public sealed class ProcedureServiceTests
         var v3 = w.Version(p, 3, ProcedureEntity.VersionStatusDraft, new DateOnly(2027, 2, 1), Jun1);
         w.SourceFile(v3);
 
-        var outcome = await w.Service().PublishVersionAsync(p, v3, null, default);
+        var outcome = await w.Service().PublishVersionAsync(p, v3, null, Person, default);
 
         outcome.ErrorCode.Should().Be("procedure.version_overlap");
         w.H.Transactions.Should().BeEmpty();
@@ -1241,7 +1585,7 @@ public sealed class ProcedureServiceTests
         var s = ScenePublish();
         s.W.H.FailTransactionRequest = r => r is UpdateRequest u && u.Target.Id == s.V1;
 
-        var outcome = await s.W.Service().PublishVersionAsync(s.Procedure, s.V2, Mar1, default);
+        var outcome = await s.W.Service().PublishVersionAsync(s.Procedure, s.V2, Mar1, Person, default);
 
         outcome.ErrorCode.Should().Be("procedure.write_failed");
         s.W.StatusOf("sprk_procedureversion", s.V2).Should().Be(ProcedureEntity.VersionStatusDraft, "the earlier write in the transaction was undone");
@@ -1257,7 +1601,7 @@ public sealed class ProcedureServiceTests
         var s = ScenePublish();
         s.W.H.Row("sprk_policyversion", s.A2)["sprk_proposalstatus"] = new OptionSetValue((int)ProposalState.Proposed);
 
-        var outcome = await s.W.Service().PublishVersionAsync(s.Procedure, s.V2, Mar1, default);
+        var outcome = await s.W.Service().PublishVersionAsync(s.Procedure, s.V2, Mar1, Person, default);
 
         outcome.ErrorCode.Should().Be("procedure.publish_invalid");
         outcome.Errors.Should().ContainSingle(e => e.Field == "state" && e.PolicyId == s.PolicyA);
@@ -1270,7 +1614,7 @@ public sealed class ProcedureServiceTests
         var s = ScenePublish();
         s.W.ChangeProcedureAfterEveryRead(s.Procedure);
 
-        var outcome = await s.W.Service().PublishVersionAsync(s.Procedure, s.V2, Mar1, default);
+        var outcome = await s.W.Service().PublishVersionAsync(s.Procedure, s.V2, Mar1, Person, default);
 
         outcome.ErrorCode.Should().Be("procedure.concurrent_edit");
         s.W.StatusOf("sprk_procedureversion", s.V2).Should().Be(ProcedureEntity.VersionStatusDraft);
@@ -1295,9 +1639,9 @@ public sealed class ProcedureServiceTests
 
         var outcome = operation switch
         {
-            "publish" => (await service.PublishVersionAsync(p, v1, null, default)).ErrorCode,
-            "dates" => (await service.ChangeDatesAsync(p, v1, Mar1, null, false, default)).ErrorCode,
-            _ => (await service.RetireVersionAsync(p, v1, default)).ErrorCode,
+            "publish" => (await service.PublishVersionAsync(p, v1, null, Person, default)).ErrorCode,
+            "dates" => (await service.ChangeDatesAsync(p, v1, Mar1, null, false, Person, default)).ErrorCode,
+            _ => (await service.RetireVersionAsync(p, v1, Person, default)).ErrorCode,
         };
 
         outcome.Should().Be("procedure.concurrent_edit");
@@ -1313,7 +1657,7 @@ public sealed class ProcedureServiceTests
         var s = ScenePublish();
         var other = s.W.Procedure();
 
-        var outcome = await s.W.Service().PublishVersionAsync(other, s.V2, Mar1, default);
+        var outcome = await s.W.Service().PublishVersionAsync(other, s.V2, Mar1, Person, default);
 
         outcome.StatusCode.Should().Be(404);
         outcome.ErrorCode.Should().Be("procedure.version_not_found");
@@ -1326,7 +1670,7 @@ public sealed class ProcedureServiceTests
         var s = ScenePublish();
         s.W.H.Row("sprk_procedure", s.Procedure)["sprk_status"] = new OptionSetValue(ProcedureEntity.StatusRetired);
 
-        var outcome = await s.W.Service().PublishVersionAsync(s.Procedure, s.V2, Mar1, default);
+        var outcome = await s.W.Service().PublishVersionAsync(s.Procedure, s.V2, Mar1, Person, default);
 
         outcome.ErrorCode.Should().Be("procedure.retired");
     }
@@ -1349,7 +1693,7 @@ public sealed class ProcedureServiceTests
 
         var decided = await w.H.Service().DecideAsync(set, b, accept: false, w.H.RowVersions[b2], default, "Not in the 2027 guidelines");
         decided.Kind.Should().Be(RuleSetOutcomeKind.Done, decided.Detail);
-        var outcome = await w.Service().PublishVersionAsync(p, v2, Mar1, default);
+        var outcome = await w.Service().PublishVersionAsync(p, v2, Mar1, Person, default);
 
         outcome.Kind.Should().Be(RuleSetOutcomeKind.Done, outcome.Detail);
         outcome.Value!.RulesRejected.Should().Be(1);
@@ -1374,7 +1718,7 @@ public sealed class ProcedureServiceTests
         w.Version(p, 1, ProcedureEntity.VersionStatusSuperseded, Jan1, Mar1);
         var v2 = w.Version(p, 2, ProcedureEntity.VersionStatusActive, Mar1);
 
-        var outcome = await w.Service().ChangeDatesAsync(p, v2, new DateOnly(2027, 2, 1), null, false, default);
+        var outcome = await w.Service().ChangeDatesAsync(p, v2, new DateOnly(2027, 2, 1), null, false, Person, default);
 
         outcome.ErrorCode.Should().Be("procedure.version_overlap");
         w.H.Transactions.Should().BeEmpty();
@@ -1389,8 +1733,8 @@ public sealed class ProcedureServiceTests
         w.RuleSetOf(p);
         var v1 = w.Version(p, 1, ProcedureEntity.VersionStatusDraft);
 
-        var ok = await w.Service().ChangeDatesAsync(p, v1, Mar1, Jun1, false, default);
-        var inverted = await w.Service().ChangeDatesAsync(p, v1, Jun1, Mar1, false, default);
+        var ok = await w.Service().ChangeDatesAsync(p, v1, Mar1, Jun1, false, Person, default);
+        var inverted = await w.Service().ChangeDatesAsync(p, v1, Jun1, Mar1, false, Person, default);
 
         ok.Kind.Should().Be(RuleSetOutcomeKind.Done);
         w.DateOf(v1, "sprk_effectivefrom").Should().Be(Mar1);
@@ -1406,7 +1750,7 @@ public sealed class ProcedureServiceTests
         w.RuleSetOf(p);
         var v1 = w.Version(p, 1, ProcedureEntity.VersionStatusSuperseded, Jan1, Mar1);
 
-        var outcome = await w.Service().ChangeDatesAsync(p, v1, null, Jun1, false, default);
+        var outcome = await w.Service().ChangeDatesAsync(p, v1, null, Jun1, false, Person, default);
 
         outcome.ErrorCode.Should().Be("procedure.version_not_editable");
     }
@@ -1425,7 +1769,7 @@ public sealed class ProcedureServiceTests
         var (a, _) = w.Rule(set, "BILL-A", v1);
         var signal = w.Signal(a, w.Invoice());
 
-        var outcome = await w.Service().RetireVersionAsync(p, v1, default);
+        var outcome = await w.Service().RetireVersionAsync(p, v1, Person, default);
 
         outcome.Kind.Should().Be(RuleSetOutcomeKind.Done);
         w.StatusOf("sprk_procedureversion", v1).Should().Be(ProcedureEntity.VersionStatusRetired);
@@ -1570,7 +1914,7 @@ public sealed class ProcedureServiceTests
     {
         var s = SceneRetire();
 
-        var outcome = await s.W.Service().RetireAsync(s.Procedure, Token, default);
+        var outcome = await s.W.Service().RetireAsync(s.Procedure, Token, Person, default);
 
         outcome.Kind.Should().Be(RuleSetOutcomeKind.Done);
         outcome.Value!.CloseComplete.Should().BeTrue();
@@ -1595,7 +1939,7 @@ public sealed class ProcedureServiceTests
         var s = SceneRetire();
         s.W.CloseFailsFor = id => id == s.PolicyB;
 
-        var outcome = await s.W.Service().RetireAsync(s.Procedure, Token, default);
+        var outcome = await s.W.Service().RetireAsync(s.Procedure, Token, Person, default);
 
         outcome.Kind.Should().Be(RuleSetOutcomeKind.Done);
         outcome.Value!.CloseComplete.Should().BeFalse();
@@ -1611,7 +1955,7 @@ public sealed class ProcedureServiceTests
         s.W.CloseFailsFor = id => id == s.PolicyA;
         s.W.CloseFault = new TaskCanceledException("simulated HttpClient timeout");
 
-        var outcome = await s.W.Service().RetireAsync(s.Procedure, Token, default);
+        var outcome = await s.W.Service().RetireAsync(s.Procedure, Token, Person, default);
 
         outcome.Kind.Should().Be(RuleSetOutcomeKind.Done);
         outcome.Value!.CloseComplete.Should().BeFalse();
@@ -1626,10 +1970,10 @@ public sealed class ProcedureServiceTests
     {
         var s = SceneRetire();
         s.W.CloseFailsFor = id => id == s.PolicyB;
-        await s.W.Service().RetireAsync(s.Procedure, Token, default);
+        await s.W.Service().RetireAsync(s.Procedure, Token, Person, default);
         s.W.CloseFailsFor = null;
 
-        var again = await s.W.Service().RetireAsync(s.Procedure, Token, default);
+        var again = await s.W.Service().RetireAsync(s.Procedure, Token, Person, default);
 
         again.Value!.CloseComplete.Should().BeTrue();
         s.W.H.Row("sprk_signal", s.Signals[3]).GetAttributeValue<OptionSetValue>("sprk_resolutiontype").Value.Should().Be(SignalWriter.ResolutionPolicyRetired);
@@ -1642,7 +1986,7 @@ public sealed class ProcedureServiceTests
         var s = SceneRetire();
         s.W.ChangeProcedureAfterEveryRead(s.Procedure);
 
-        var outcome = await s.W.Service().RetireAsync(s.Procedure, Token, default);
+        var outcome = await s.W.Service().RetireAsync(s.Procedure, Token, Person, default);
 
         outcome.ErrorCode.Should().Be("procedure.concurrent_edit");
         s.W.ClosedPolicies.Should().BeEmpty();
@@ -1655,7 +1999,7 @@ public sealed class ProcedureServiceTests
         var s = SceneRetire();
         s.W.RightsFault = true;
 
-        var outcome = await s.W.Service().RetireAsync(s.Procedure, Token, default);
+        var outcome = await s.W.Service().RetireAsync(s.Procedure, Token, Person, default);
 
         outcome.Value!.CloseComplete.Should().BeTrue();
         outcome.Value.VisibleOpenInvoices.Should().BeNull();
@@ -1668,7 +2012,7 @@ public sealed class ProcedureServiceTests
         var s = SceneRetire();
         s.W.CallerFault = true; // throws out of the counter (the caller lookup is outside its own catch)
 
-        var outcome = await s.W.Service().RetireAsync(s.Procedure, Token, default);
+        var outcome = await s.W.Service().RetireAsync(s.Procedure, Token, Person, default);
 
         outcome.Kind.Should().Be(RuleSetOutcomeKind.Done, "the Procedure is Retired and its findings closed; a failed count must not read as a failed retire");
         outcome.Value!.CloseComplete.Should().BeTrue();

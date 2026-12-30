@@ -1,0 +1,123 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="033" project="ci-self-hosting-r1">
+  <metadata>
+    <title>Burst VM scaler (conditional on sizing option B)</title>
+    <phase>4 Runner infrastructure</phase>
+    <gate>blocked until 032 is complete and the owner picks option B; otherwise cancel this task</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>New always-on component with an identity; implement-level work</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>New component with an Azure identity and a security boundary to hold</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Depends on the owner's sizing choice; edits the runner stack that task 034 also edits</parallel-reason>
+    <deps>032, 034</deps>
+    <tags>azure, bicep, infrastructure, background</tags>
+  </metadata>
+
+  <prompt>If the owner chose sizing option B, build the timer-triggered function that starts the burst VM when CI jobs queue and deallocates it when idle, with an identity that can do only that.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in Azure Functions (timer trigger, managed identity) and Azure RBAC custom roles.</role>
+  <goal>A function in the runner resource group checks the queue every minute, starts the burst VM when at least a configured number of jobs have waited longer than a configured time, and deallocates it after a configured idle period; its identity can start, deallocate and read exactly that VM.</goal>
+
+  <context>
+    <background>The base VM carries the day; two or three hours a week reach about 30 concurrent jobs. The scaler must not run on a CI machine, which holds no Azure identity. Spec FR-16, design section 2.6.</background>
+    <relevant-files>
+      <file role="new">infrastructure/bicep/modules/ci-burst-scaler.bicep</file>
+      <file role="modify">infrastructure/bicep/stacks/ci-runners.bicep</file>
+      <file role="new">src/server/services/Sprk.CiRunners.Scaler/</file>
+      <file role="new">tests/unit/Sprk.CiRunners.Scaler.Tests/</file>
+      <file role="modify">tests/Spaarke.ArchTests/CiRunnerBicepGuardTests.cs</file>
+      <file role="canonical-reference">.claude/adr/ADR-052-workload-placement.md</file>
+      <file role="canonical-reference">projects/ci-self-hosting-r1/notes/benchmark.md</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="032" status="pending">Benchmark one VM and recommend a size</dependency>
+      <dependency task="034" status="pending">Runner health check, canary workflow, alerts and budget</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-052">Record the placement decision on the ADR's signals in the PR description: scheduled, no user traffic, separate identity and blast radius from the BFF, fewer moving parts than a container job. If the signals point elsewhere than a timer-triggered Function, follow the ADR and say so.</constraint>
+    <constraint source="project">The function's managed identity holds one custom role scoped to the burst VM resource only, with actions Microsoft.Compute/virtualMachines/start/action, deallocate/action and read (plus instanceView read). The runner VMs still have no identity; the guard test is extended to assert the role's scope and action list.</constraint>
+    <constraint source="project">The GitHub token it uses is a fine-grained token with read-only Actions permission on this one repository, stored in Key Vault and read with the function's identity. Read `.claude/constraints/provisioning.md` "KV credential lifecycle" before the Key Vault step. Creating the token and the secret are owner steps.</constraint>
+    <constraint source="project">Fail-safe: on any error reading the queue the function does nothing (it neither starts nor deallocates); it never deallocates a VM that has a job in progress; a setting disables it without redeploying.</constraint>
+    <constraint source="project">The burst VM is registered in advance like the base VM (task 040); the function never registers or removes a runner.</constraint>
+    <constraint source="project">This task does not weaken, skip or delete a test or a CI check to make something pass; a failing test is fixed in this task's PR (root CLAUDE.md section 6; spec NFR-01).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/ci-self-hosting-r1/CLAUDE.md</file>
+      <file>projects/ci-self-hosting-r1/spec.md</file>
+      <file>projects/ci-self-hosting-r1/design.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>.claude/adr/ADR-052-workload-placement.md</file>
+      <file>.claude/constraints/jobs.md</file>
+      <file>.claude/patterns/api/scheduled-jobs.md</file>
+      <file>.claude/constraints/provisioning.md</file>
+      <file>.claude/constraints/azure-deployment.md</file>
+      <file>.claude/skills/azure-deploy/SKILL.md</file>
+    </files>
+    <patterns>
+      <pattern name="unit test structure" location=".claude/patterns/testing/unit-test-structure.md">Arrange-act-assert layout and naming for new test classes</pattern>
+      <pattern name="mocking" location=".claude/patterns/testing/mocking-patterns.md">How external calls are replaced in tests</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Confirm the gate: option B recorded in notes/decisions.md. If not, set this task to cancelled in TASK-INDEX.md and stop.</step>
+    <step order="2">Write the decision logic as a pure function (inputs: queued jobs with wait times, runner busy states, VM power state, settings; output: start, deallocate or none) with unit tests for every branch.</step>
+    <step order="3">Write the timer function around it and the Bicep module (Function on a consumption plan, identity, custom role, Key Vault reference).</step>
+    <step order="4">Extend CiRunnerBicepGuardTests: the only role assignment in the stack belongs to the scaler, is scoped to the burst VM and has exactly the allowed actions.</step>
+    <step order="5">Add the project to Spaarke.sln so its tests run in the `rest` shard.</step>
+    <step order="6">Present the owner steps (token, Key Vault secret, deployment). After approval, deploy and run the two live checks in the acceptance criteria.</step>
+    <step order="7">Run tests and verify all pass.</step>
+    <step order="8">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="9">If any deviations from plan, document in projects/ci-self-hosting-r1/notes/.</step>
+  </steps>
+
+  <escalation>
+    <trigger>Ask for the owner's approval before deploying the function, creating the custom role, the role assignment or the Key Vault secret, because they are Azure resources, an identity with rights and a credential (root CLAUDE.md §6 and §9).</trigger>
+    <trigger>Output ADR Conflict — Resolution Required if ADR-052's signals do not support a Function for this workload; do not pick a different host silently (root CLAUDE.md §6.5).</trigger>
+  </escalation>
+
+  <justification>
+    <existing>No existing component starts or stops a VM on a signal (Grep `virtualMachines/start|deallocate` in src/, scripts/, infrastructure/: no hit; notes/reuse-scan.md row 1). CAPABILITY-INDEX: no row. Scheduled work in the BFF uses ADR-036 IScheduledJob, which this deliberately does not use.</existing>
+    <extension>No. Running it as a BFF scheduled job would give the application's identity rights over CI machines and tie CI capacity to BFF deploys; the CI VMs must hold no identity.</extension>
+    <cost-of-doing-nothing>With option B chosen and no scaler, the burst VM is either always on (about $600 a month instead of about $120) or never on, and peak-hour PRs queue behind 6 slots (spec FR-16, NFR-03).</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="gh">GitHub CLI: read runs, jobs and settings; open PRs</tool>
+    <tool name="dotnet">Build and run ArchTests and unit tests</tool>
+    <tool name="terminal">pwsh, bash, az, actionlint</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">infrastructure/bicep/modules/ci-burst-scaler.bicep</output>
+    <output type="code">src/server/services/Sprk.CiRunners.Scaler/</output>
+    <output type="test">tests/unit/Sprk.CiRunners.Scaler.Tests/</output>
+    <output type="test">tests/Spaarke.ArchTests/CiRunnerBicepGuardTests.cs</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Given 10 jobs queued for 2 minutes and the burst VM deallocated, the VM is running within 4 minutes (live check).</criterion>
+    <criterion testable="true">Given the burst VM running with no job in progress for the idle period, it is deallocated (live check).</criterion>
+    <criterion testable="true">Negative: with a job in progress on the burst VM the function never deallocates it (unit test).</criterion>
+    <criterion testable="true">Negative: a GitHub API error or timeout results in no action (unit test).</criterion>
+    <criterion testable="true">Negative: the function's identity is refused when it tries to start the base VM or read any other resource (live check with `az` as that identity, or the role definition asserted by the guard test).</criterion>
+    <criterion testable="true">Negative: an unauthenticated or unauthorized caller cannot trigger the function: it has no HTTP trigger.</criterion>
+    <criterion testable="true">The guard test fails if the stack gains any other role assignment or the role gains an action.</criterion>
+    <criterion testable="true">All unit tests and ArchTests pass. Test scope: every branch of the decision function and the negative cases above.</criterion>
+  </acceptance-criteria>
+
+  <notes>If the owner picks option A or C, cancel this task and remove the burst rows from the coordinator runbook section in task 050.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

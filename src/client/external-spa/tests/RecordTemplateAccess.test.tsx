@@ -90,10 +90,13 @@ const RECORDS = {
 type RecordKey = keyof typeof RECORDS;
 
 /** One list's answer: rows and `canCreate` (absent = the BFF said nothing), a thrown failure, or a read that never ends. */
-type ListAnswer =
-  | { value: Array<Record<string, unknown>>; canCreate?: boolean; creatableEventTypes?: unknown }
-  | { throws: ApiError }
-  | 'pending';
+type ListRows = {
+  value: Array<Record<string, unknown>>;
+  canCreate?: boolean;
+  canDelete?: boolean;
+  creatableEventTypes?: unknown;
+};
+type ListAnswer = ListRows | { throws: ApiError } | 'pending';
 
 interface Net {
   documents: ListAnswer;
@@ -109,17 +112,17 @@ interface Net {
 
 // An events list names the types the caller may create (`creatableEventTypes`, task 014); a documents or messages list
 // ignores the member, so every answer carries it. `may` = the right AND two types; `silent` = the BFF said nothing.
-const may = (rows: Array<Record<string, unknown>> = []): ListAnswer => ({
+const may = (rows: Array<Record<string, unknown>> = []): ListRows => ({
   value: rows,
   canCreate: true,
   creatableEventTypes: EVENT_TYPES,
 });
-const mayNot = (rows: Array<Record<string, unknown>> = []): ListAnswer => ({
+const mayNot = (rows: Array<Record<string, unknown>> = []): ListRows => ({
   value: rows,
   canCreate: false,
   creatableEventTypes: EVENT_TYPES,
 });
-const silent = (rows: Array<Record<string, unknown>> = []): ListAnswer => ({ value: rows });
+const silent = (rows: Array<Record<string, unknown>> = []): ListRows => ({ value: rows });
 const fails: ListAnswer = { throws: new ApiError(500, JSON.stringify({ status: 500, title: 'broken' })) };
 
 const all = (a: ListAnswer): Pick<Net, 'documents' | 'messages' | 'events'> => ({
@@ -196,9 +199,22 @@ function installNet(key: RecordKey, net: Net): void {
         return row;
       }
       const list = answer(net.events);
-      return created.length > 0 && list && typeof list === 'object' && 'value' in list
-        ? { ...list, value: [...(list as { value: unknown[] }).value, ...created] }
-        : list;
+      const listed =
+        created.length > 0 && list && typeof list === 'object' && 'value' in list
+          ? { ...list, value: [...(list as { value: unknown[] }).value, ...created] }
+          : list;
+      // D-58 (#3744): the BFF answers every event row's own canDelete (the delete route's row decision); this fake answers it as
+      // the list-level answer AND the caller's own stamp, filed nowhere else. A row that names its own is sent as is.
+      if (!listed || typeof listed !== 'object' || !('value' in listed)) return listed;
+      const envelope = listed as { canDelete?: unknown; value: Array<Record<string, unknown>> };
+      return {
+        ...envelope,
+        value: envelope.value.map(row =>
+          'canDelete' in row
+            ? row
+            : { ...row, canDelete: envelope.canDelete === true && row._sprk_createdbycontact_value === ME }
+        ),
+      };
     }
     throw new Error(`unexpected BFF call ${method} ${path}`);
   });
@@ -255,7 +271,10 @@ const actionIdsIn = (el: Element | null): string[] =>
   );
 
 /** The ids of the record header's buttons (`RecordCommandBar`), in order. */
-const toolbarOf = (dialog: HTMLElement): string[] => actionIdsIn(within(dialog).queryByTestId('record-command-bar'));
+const toolbarOf = (dialog: HTMLElement): string[] =>
+  Array.from(
+    within(dialog).queryByTestId('record-command-bar')?.querySelectorAll('[data-testid^="record-action-"]') ?? []
+  ).map(b => (b.getAttribute('data-testid') ?? '').replace('record-action-', ''));
 
 /**
  * Task 009: each section's header actions, by section id (sections without one are left out). Task 034: the Messages thread's
@@ -579,7 +598,10 @@ describe('project: "Your access" is the /me level; a create needs the level and 
     async () => {
       installNet('project', {
         ...all(may()),
-        me: meOf({ projects: [{ projectId: project.id, accessLevel: 'Collaborate' }] }),
+        // #3576: Invite user follows the BFF's own canInvite / canListIssuedGrants on the entry.
+        me: meOf({
+          projects: [{ projectId: project.id, accessLevel: 'Collaborate', canInvite: true, canListIssuedGrants: true }],
+        }),
       });
       const dialog = await openRecord('project');
 
@@ -639,7 +661,10 @@ describe('project: "Your access" is the /me level; a create needs the level and 
         documents: may(),
         messages: may(),
         events: mayNot(),
-        me: meOf({ projects: [{ projectId: project.id, accessLevel: 'Collaborate' }] }),
+        // #3576: Invite user follows the BFF's own canInvite / canListIssuedGrants on the entry.
+        me: meOf({
+          projects: [{ projectId: project.id, accessLevel: 'Collaborate', canInvite: true, canListIssuedGrants: true }],
+        }),
       });
       const dialog = await openRecord('project');
 
@@ -806,10 +831,14 @@ describe('delete-own', () => {
     async () => {
       installNet('matter', {
         ...all(mayNot()),
-        events: mayNot([
-          event(1, 'My hearing', { _sprk_createdbycontact_value: ME }),
-          event(2, 'Their hearing', { _sprk_createdbycontact_value: SOMEONE }),
-        ]),
+        // The list's own `canDelete` (the delete route would admit the caller) is a separate answer from `canCreate`.
+        events: {
+          ...mayNot([
+            event(1, 'My hearing', { _sprk_createdbycontact_value: ME, canDelete: true }),
+            event(2, 'Their hearing', { _sprk_createdbycontact_value: SOMEONE, canDelete: true }),
+          ]),
+          canDelete: true,
+        },
         me: meOf({ writeAccessPerRecord: true }),
       });
       const dialog = await openRecord('matter');
@@ -819,6 +848,26 @@ describe('delete-own', () => {
       expect(within(section).getByRole('button', { name: 'Delete event My hearing' })).toBeTruthy();
       expect(within(section).queryByRole('button', { name: /^Delete event Their/ })).toBeNull();
       expect(actionsOf(dialog)).toEqual(READ_ONLY_TOOLBAR);
+    },
+    SLOW
+  );
+
+  it(
+    "must not fire: the caller's own row is offered no Delete when the list says canDelete is false or says nothing",
+    async () => {
+      for (const canDelete of [false, undefined]) {
+        const own = event(1, 'My hearing', { _sprk_createdbycontact_value: ME });
+        installNet('matter', {
+          ...all(mayNot()),
+          events: { ...mayNot([own]), ...(canDelete === undefined ? {} : { canDelete }) },
+          me: meOf({ writeAccessPerRecord: true }),
+        });
+        const dialog = await openRecord('matter');
+        const section = within(dialog).getByTestId('record-detail-events');
+        await within(section).findByText('My hearing');
+        expect(within(section).queryByRole('button', { name: /^Delete event / }), `canDelete ${canDelete}`).toBeNull();
+        cleanup();
+      }
     },
     SLOW
   );
@@ -1267,9 +1316,9 @@ const typed = (
   stamps: Record<string, unknown> = {}
 ): Record<string, unknown> => event(n, name, { eventTypeId: `type-${typeName}`, eventTypeName: typeName, ...stamps });
 
-/** The title row of the list row named `name` (the row's title, its type badge, status and priority are its children). */
+/** The grid row of the list row named `name` (its title link, type badge, status, priority and the rest are its cells; D-25). */
 const titleRowOf = (list: HTMLElement, name: string): HTMLElement =>
-  within(list).getByText(name).parentElement as HTMLElement;
+  within(list).getByRole('button', { name }).closest('[role="row"]') as HTMLElement;
 const typeBadgeOf = (list: HTMLElement, name: string): string | null =>
   within(titleRowOf(list, name)).queryByTestId('event-type-badge')?.textContent ?? null;
 
@@ -1331,9 +1380,11 @@ describe.each(['matter', 'wa', 'project'] as const)('%s: one Events list, one Ad
       expect(within(titleRowOf(list, 'Draft memo')).getByTestId('event-priority').textContent).toBe('High');
       expect(within(titleRowOf(list, 'Hearing')).getByTestId('event-priority').textContent).toBe('Low');
       // Assignee and description are on the typed row; the row that has none shows none (must-not-fire).
-      expect(within(list).getByText(/Assigned to Sam Other/)).toBeTruthy();
-      expect(within(list).getByText('Draft the memo for the partners')).toBeTruthy();
-      expect(within(list).getAllByTestId('event-description')).toHaveLength(1);
+      expect(within(titleRowOf(list, 'Draft memo')).getByText('Sam Other')).toBeTruthy();
+      expect(within(titleRowOf(list, 'Draft memo')).getByText('Draft the memo for the partners')).toBeTruthy();
+      expect(within(titleRowOf(list, 'Hearing')).queryByText('Sam Other')).toBeNull();
+      expect(within(titleRowOf(list, 'Hearing')).queryByText('Draft the memo for the partners')).toBeNull();
+      expect(within(list).getAllByText('Draft the memo for the partners')).toHaveLength(1);
       // The untyped older event has no type badge, and no row has the old Task badge.
       expect(typeBadgeOf(list, 'Older untyped event')).toBeNull();
       expect(within(list).queryByTestId('event-task-badge')).toBeNull();
@@ -1660,11 +1711,14 @@ describe.each(['matter', 'wa', 'project'] as const)('%s: one Events list, one Ad
     async () => {
       installNet(key, {
         ...all(mayNot()),
-        events: mayNot([
-          typed(1, 'My hearing', 'Meeting', { _sprk_createdbycontact_value: ME }),
-          typed(2, 'My memo', 'Task', { _sprk_createdbycontact_value: ME }),
-          typed(3, 'Their memo', 'Task', { _sprk_createdbycontact_value: SOMEONE }),
-        ]),
+        events: {
+          ...mayNot([
+            typed(1, 'My hearing', 'Meeting', { _sprk_createdbycontact_value: ME, canDelete: true }),
+            typed(2, 'My memo', 'Task', { _sprk_createdbycontact_value: ME, canDelete: true }),
+            typed(3, 'Their memo', 'Task', { _sprk_createdbycontact_value: SOMEONE, canDelete: true }),
+          ]),
+          canDelete: true,
+        },
         me: me(),
       });
       const dialog = await openRecord(key);
@@ -1844,7 +1898,7 @@ describe('EventsCalendar: the busy hold follows the create in flight (task 012, 
   );
 
   it(
-    'after a create the list is read again WITHOUT replacing the rows by a spinner; a failed re-read shows the error bar',
+    'after a create the list is read again (once), and the grid then shows the old and the new row',
     async () => {
       let reads = 0;
       let releaseReread: (v: unknown) => void = () => undefined;
@@ -1871,9 +1925,10 @@ describe('EventsCalendar: the busy hold follows the create in flight (task 012, 
       fireEvent.click(within(child).getByRole('button', { name: 'Create Event' }));
 
       await waitFor(() => expect(reads).toBe(2));
-      // The re-read is in flight: the first row stays on screen and there is no loading state.
-      expect(screen.getByText('Existing')).toBeTruthy();
-      expect(screen.queryByText('Loading events...')).toBeNull();
+      // The re-read is in flight: the create was posted exactly once and the list was read exactly twice (R4 D-25: the shared
+      // grid clears and re-reads on a new row source key, so the rows are not kept on screen while it loads).
+      expect(postsTo(/\/events$/)).toHaveLength(1);
+      expect(reads).toBe(2);
 
       await act(async () =>
         releaseReread({
@@ -1883,13 +1938,15 @@ describe('EventsCalendar: the busy hold follows the create in flight (task 012, 
         })
       );
       await waitFor(() => expect(within(screen.getByTestId('events-list')).getByText('Second')).toBeTruthy());
-      expect(screen.getByText('Existing')).toBeTruthy();
+      expect(await screen.findByText('Existing')).toBeTruthy();
+      expect(reads).toBe(2);
+      expect(postsTo(/\/events$/)).toHaveLength(1);
     },
     SLOW
   );
 
   it(
-    'a re-read after a create that FAILS keeps the rows and shows the error with Try again (the create itself succeeded); Try again re-reads',
+    'a re-read after a create that FAILS shows the error with Try again (the create itself succeeded, posted once); Try again re-reads and lists both rows',
     async () => {
       let reads = 0;
       bffApiCall.mockImplementation(async (path: string, options?: RequestInit) => {
@@ -1919,13 +1976,16 @@ describe('EventsCalendar: the busy hold follows the create in flight (task 012, 
 
       const bar = await screen.findByTestId('events-refresh-error');
       expect(bar.textContent).toContain('Events could not be loaded just now.');
-      // The rows stay (not replaced by the error), and the create was posted exactly once.
-      expect(screen.getByText('Existing')).toBeTruthy();
+      // The create was posted exactly once.
       expect(postsTo(/\/events$/)).toHaveLength(1);
-      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      // While the create dialog closes the page behind it is hidden from the accessibility tree: wait for it to be gone.
+      await waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull(), { timeout: 15000 });
 
-      fireEvent.click(await screen.findByRole('button', { name: 'Try again' }));
-      await waitFor(() => expect(within(screen.getByTestId('events-list')).getByText('Second')).toBeTruthy());
+      fireEvent.click(await screen.findByRole('button', { name: 'Try again' }, { timeout: 15000 }));
+      await waitFor(() => expect(within(screen.getByTestId('events-list')).getByText('Second')).toBeTruthy(), {
+        timeout: 15000,
+      });
+      expect(await screen.findByText('Existing')).toBeTruthy();
       expect(screen.queryByTestId('events-refresh-error')).toBeNull();
       expect(postsTo(/\/events$/)).toHaveLength(1);
     },
@@ -1983,9 +2043,10 @@ describe('EventsCalendar outside the template: a truncated list keeps the create
     async () => {
       renderList({ value: [], truncated: true, canCreate: true, creatableEventTypes: EVENT_TYPES });
       expect(await screen.findByRole('button', { name: 'Create Event' })).toBeTruthy();
+      // The notice first: only once it shows has the list finished loading, so the empty-state check below is not vacuous.
+      expect(await screen.findByTestId('datagrid-truncated-notice', undefined, { timeout: 15000 })).toBeTruthy();
       expect(screen.getAllByRole('button', { name: /^Create / })).toHaveLength(1);
       expect(screen.queryByText('No events yet')).toBeNull();
-      expect(screen.getByTestId('truncated-list-notice')).toBeTruthy();
     },
     SLOW
   );
@@ -2003,7 +2064,7 @@ describe('EventsCalendar outside the template: a truncated list keeps the create
       const list = screen.getByTestId('events-list');
       expect(typeBadgeOf(list, 'A task')).toBe('Task');
       expect(typeBadgeOf(list, 'Plain event')).toBeNull();
-      expect(screen.getByTestId('truncated-list-notice')).toBeTruthy();
+      expect(await screen.findByTestId('datagrid-truncated-notice', undefined, { timeout: 15000 })).toBeTruthy();
     },
     SLOW
   );
@@ -2012,7 +2073,7 @@ describe('EventsCalendar outside the template: a truncated list keeps the create
     '0 rows and truncated, a caller with the right but no creatable type: no Create Event and no empty-state claim (must-not-fire)',
     async () => {
       renderList({ value: [], truncated: true, canCreate: true, creatableEventTypes: [] });
-      await screen.findByTestId('truncated-list-notice');
+      await screen.findByTestId('datagrid-truncated-notice', undefined, { timeout: 15000 });
       expect(screen.queryByRole('button', { name: /^Create / })).toBeNull();
       expect(screen.queryByText('No events yet')).toBeNull();
     },
@@ -2023,9 +2084,11 @@ describe('EventsCalendar outside the template: a truncated list keeps the create
     '0 rows and truncated, a caller who may not create: nothing but the notice (must-not-fire)',
     async () => {
       renderList({ value: [], truncated: true, canCreate: false });
-      await screen.findByTestId('truncated-list-notice');
+      await screen.findByTestId('datagrid-truncated-notice', undefined, { timeout: 15000 });
       expect(screen.queryByRole('button', { name: /^Create / })).toBeNull();
-      expect(screen.queryByTestId('events-list')).toBeNull();
+      // No rows and no empty-state claim: the notice is all the list says.
+      expect(screen.queryAllByRole('gridcell')).toHaveLength(0);
+      expect(screen.queryByText('No events yet')).toBeNull();
     },
     SLOW
   );

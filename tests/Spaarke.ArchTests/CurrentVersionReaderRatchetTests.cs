@@ -30,7 +30,7 @@ public sealed class CurrentVersionReaderRatchetTests
     private static readonly Regex Column = new(@"(?<![A-Za-z0-9])_?sprk_currentversion(?:_value)?(?![A-Za-z0-9])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     private static readonly Regex AppliesRuleDomains = new(
-        @"\bRuleDomains\s*\.\s*(AddBillingFilter|IsBillingRow|IsBilling|AddOntologyPolicyAllowlist|IsOntologyPolicy|IsOntology|AddClosableOnRetirementAllowlist|IsClosableOnRetirement|DomainOf)\s*\(",
+        @"\bRuleDomains\s*\.\s*(AddBillingFilter|IsBillingRow|IsBilling|AddDomainFilter|IsDomainRow|AddOntologyPolicyAllowlist|IsOntologyPolicy|IsOntology|AddClosableOnRetirementAllowlist|IsClosableOnRetirement|DomainOf)\s*\(",
         RegexOptions.CultureInvariant);
 
     /// <summary>
@@ -78,7 +78,7 @@ public sealed class CurrentVersionReaderRatchetTests
         Assert.True(files.Count > 100, $"Only {files.Count} server source files were found; the guard would be vacuous.");
 
         var readers = files
-            .Select(f => (Key: Key(f), Class: Classify(File.ReadAllLines(f))))
+            .Select(f => (Key: Key(f), Class: Classify(SourceScan.ReadLines(f))))
             .Where(x => x.Class.Reads)
             .ToDictionary(x => x.Key, x => x.Class.Applies, StringComparer.Ordinal);
         Assert.True(readers.Count(r => r.Value) >= 5, $"Only {readers.Count(r => r.Value)} readers apply RuleDomains; the scan would be vacuous.");
@@ -124,6 +124,8 @@ public sealed class CurrentVersionReaderRatchetTests
     [InlineData("RuleDomains.AddBillingFilter(query); var current = policy.GetAttributeValue<EntityReference>(\"sprk_currentversion\")?.Id;", true)]
     [InlineData("if (!RuleDomains.IsBillingRow(policy)) return; var c = policy.GetAttributeValue<EntityReference>(\"sprk_currentversion\");", true)]
     [InlineData("RuleDomains.AddOntologyPolicyAllowlist(query); query.ColumnSet.AddColumn(\"sprk_currentversion\");", true)]
+    [InlineData("RuleDomains.AddDomainFilter(query, RuleDomains.PolicyDomainDocketing); query.ColumnSet.AddColumn(\"sprk_currentversion\");", true)]
+    [InlineData("if (!RuleDomains.IsDomainRow(policy, RuleDomains.PolicyDomainDocketing)) return; var c = policy.GetAttributeValue<EntityReference>(\"sprk_currentversion\");", true)]
     [InlineData("var document = row.GetAttributeValue<EntityReference>(\"sprk_currentversionid\");", false)]
     [InlineData("// sprk_currentversion is display only for billing (7.2)", false)]
     public void TheRatchet_StaysQuiet_OnACompliantReader(string planted, bool reads)
@@ -142,12 +144,12 @@ public sealed class CurrentVersionReaderRatchetTests
         foreach (var file in new[] { ServerFile("Signals", "Billing", "BillingFactLoader.cs"), ServerFile("Finance", "RuleSetService.cs"), ServerFile("Signals", "SignalReevaluationJob.cs") })
         {
             Assert.True(File.Exists(file), $"{file} was not found; the control would be vacuous.");
-            Assert.Equal((true, true), Classify(File.ReadAllLines(file)));
+            Assert.Equal((true, true), Classify(SourceScan.ReadLines(file)));
         }
 
         var baseline = ServerFile("Ontology", "OntologyAdminRulesService.cs");
         Assert.True(File.Exists(baseline), $"{baseline} was not found; the control would be vacuous.");
-        Assert.Equal((true, false), Classify(File.ReadAllLines(baseline)));
+        Assert.Equal((true, false), Classify(SourceScan.ReadLines(baseline)));
         Assert.True(Baseline.ContainsKey(Key(baseline)), "a reader without RuleDomains passes only while it is listed");
     }
 }

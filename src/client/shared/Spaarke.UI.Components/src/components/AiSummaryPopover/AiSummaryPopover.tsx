@@ -24,6 +24,7 @@ import {
   Spinner,
   shorthands,
 } from '@fluentui/react-components';
+import { thinScrollbarStyle } from '../../theme/scrollbar';
 import { Sparkle20Filled, CopyRegular } from '@fluentui/react-icons';
 
 /**
@@ -88,6 +89,7 @@ const useStyles = makeStyles({
     width: '480px',
     maxHeight: '400px',
     overflowY: 'auto',
+    ...thinScrollbarStyle,
     display: 'flex',
     flexDirection: 'column',
     gap: tokens.spacingVerticalS,

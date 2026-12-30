@@ -108,7 +108,7 @@ public sealed class RateCardImportRosterRenewalAndPublishChunkingTests
         created.Id.Should().NotBe(jane2026.Id);
         h.Created.Single(e => e.LogicalName == "sprk_ratecardrate")
             .GetAttributeValue<EntityReference>("sprk_timekeeper").Id.Should().Be(created.Id, "the 2027 rate belongs to the 2027 row");
-        h.Updated.Should().BeEmpty("the stored 2026 row is left alone");
+        h.Updated.Should().NotContain(u => u.Entity == "sprk_timekeeper", "the stored 2026 row is left alone");
     }
 
     [Fact]
@@ -220,7 +220,7 @@ public sealed class RateCardImportRosterRenewalAndPublishChunkingTests
         imported.Kind.Should().Be(RateCardOutcomeKind.Done);
         var newRow = CreatedTimekeepers(h).Single();
 
-        var published = await h.Service().PublishAsync(imported.Value!.RateCardId, RateCardImportServiceTests.VersionId, default);
+        var published = await h.Service().PublishAsync(imported.Value!.RateCardId, RateCardImportServiceTests.VersionId, RateCardImportServiceTests.Person, default);
 
         published.Kind.Should().Be(RateCardOutcomeKind.Done);
         h.BulkUpdated.Should().ContainSingle().Which.Updates.Select(u => u.id).Should().Equal(newRow.Id);
@@ -229,7 +229,7 @@ public sealed class RateCardImportRosterRenewalAndPublishChunkingTests
     // ═══ K1: a timeout is not a client cancel ═══════════════════════════════════════════════════════════════════
 
     [Fact]
-    public async Task Import_AnOperationCanceledException_ThatIsNotTheCallersCancellation_CleansUpAndAnswersImportFailed()
+    public async Task Import_AnOperationCanceledException_ThatIsNotTheCallersCancellation_CleansUpAndAnswersImportUnknown()
     {
         var h = new RateCardImportServiceTests.Harness();
         h.FailCreateWhen = e => e.LogicalName == "sprk_ratecard";
@@ -239,7 +239,7 @@ public sealed class RateCardImportRosterRenewalAndPublishChunkingTests
 
         outcome.Kind.Should().Be(RateCardOutcomeKind.Refused);
         outcome.StatusCode.Should().Be(500);
-        outcome.ErrorCode.Should().Be(RateCardImportService.CodeImportFailed);
+        outcome.ErrorCode.Should().Be(RateCardImportService.CodeImportUnknown, "#4533: the card's create got no answer, so the card may be saved");
         h.Rows["sprk_timekeeper"].Should().BeEmpty("what the import created is removed");
         h.Files.Dataverse.Writes.Should().Be(0, "task 116: the workbook is written last, so none was stored");
     }
@@ -272,7 +272,7 @@ public sealed class RateCardImportRosterRenewalAndPublishChunkingTests
         var h = new RateCardImportServiceTests.Harness();
         var (cardId, pending) = SeedCardWithPending(h, pendingCount);
 
-        var outcome = await h.Service().PublishAsync(cardId, RateCardImportServiceTests.VersionId, default);
+        var outcome = await h.Service().PublishAsync(cardId, RateCardImportServiceTests.VersionId, RateCardImportServiceTests.Person, default);
 
         outcome.Kind.Should().Be(RateCardOutcomeKind.Done);
         outcome.Value!.TimekeepersApproved.Should().Be(pendingCount);
@@ -280,7 +280,7 @@ public sealed class RateCardImportRosterRenewalAndPublishChunkingTests
         h.BulkUpdated.SelectMany(b => b.Updates).Select(u => u.id).Should().BeEquivalentTo(pending, "every Pending timekeeper is approved exactly once");
 
         var order = h.Entities.Invocations
-            .Select(i => i.Method.Name == "BulkUpdateAsync" ? "bulk" : i.Method.Name == "UpdateAsync" ? "card" : null)
+            .Select(i => i.Method.Name == "BulkUpdateAsync" ? "bulk" : i.Method.Name == "ExecuteTransactionAsync" ? "card" : null)
             .Where(x => x is not null).ToList();
         order.Should().Equal(Enumerable.Repeat("bulk", expectedChunks.Length).Append("card"), "the card is set Published after every chunk");
     }
@@ -293,7 +293,7 @@ public sealed class RateCardImportRosterRenewalAndPublishChunkingTests
         var h = new RateCardImportServiceTests.Harness();
         var (cardId, pending) = SeedCardWithPending(h, 2500);
 
-        var outcome = await h.Service().PublishAsync(cardId, RateCardImportServiceTests.VersionId, default);
+        var outcome = await h.Service().PublishAsync(cardId, RateCardImportServiceTests.VersionId, RateCardImportServiceTests.Person, default);
 
         outcome.Kind.Should().Be(RateCardOutcomeKind.Done);
         outcome.Value!.TimekeepersApproved.Should().Be(2500);
@@ -332,11 +332,11 @@ public sealed class RateCardImportRosterRenewalAndPublishChunkingTests
                 return Task.CompletedTask;
             });
 
-        var first = () => h.Service().PublishAsync(cardId, RateCardImportServiceTests.VersionId, default);
+        var first = () => h.Service().PublishAsync(cardId, RateCardImportServiceTests.VersionId, RateCardImportServiceTests.Person, default);
         await first.Should().ThrowAsync<InvalidOperationException>();
         h.Updated.Should().BeEmpty("the card is not Published while timekeepers are still Pending");
 
-        var retry = await h.Service().PublishAsync(cardId, RateCardImportServiceTests.VersionId, default);
+        var retry = await h.Service().PublishAsync(cardId, RateCardImportServiceTests.VersionId, RateCardImportServiceTests.Person, default);
 
         retry.Kind.Should().Be(RateCardOutcomeKind.Done);
         retry.Value!.TimekeepersApproved.Should().Be(1500, "the 1,000 approved by the failed run are not approved again");

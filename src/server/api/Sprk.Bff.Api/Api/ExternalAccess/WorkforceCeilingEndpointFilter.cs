@@ -149,6 +149,17 @@ internal sealed class WorkforceCeilingEndpointFilter : IEndpointFilter
     public async ValueTask<object?> InvokeAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
     {
         var httpContext = context.HttpContext;
+        if (httpContext.Items[CallerPrincipal.HttpContextItemsKey] is CallerPrincipal linked
+            && linked.HoldsLinkedContactTerm)
+        {
+            // #3154 (review rounds 1 and 2): a systemuser holding what only its linked WorkforceHome contact's grants give.
+            // That is bound by this route's ceiling exactly as the contact's own sign-in would be; the handler then sees the
+            // principal without it when the role does not admit it (one place, before every route filter and handler).
+            var bound = await BindLinkedContactTermAsync(context, linked).ConfigureAwait(false);
+            if (!ReferenceEquals(bound, linked))
+                httpContext.Items[CallerPrincipal.HttpContextItemsKey] = bound;
+        }
+
         if (httpContext.Items[CallerPrincipal.HttpContextItemsKey] is not CallerPrincipal principal
             || !WorkforceRoleCeilingGate.Applies(principal))
         {
@@ -190,5 +201,39 @@ internal sealed class WorkforceCeilingEndpointFilter : IEndpointFilter
                 httpContext.RequestAborted)
             .ConfigureAwait(false);
         return denied ?? await next(context).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// #3154 (review rounds 1 and 2): the linked-contact term of <paramref name="principal"/> against this endpoint's
+    /// declaration. A fixed or resolved set binds it route-level (<see cref="WorkforceRoleCeilingGate.BindLinkedContactTermAsync"/>:
+    /// all of it, Read included, unless the role meets the set). The in-handler and exempt routes, and a resolved route that
+    /// names no set, bind it per table (<see cref="WorkforceRoleCeilingGate.BindLinkedContactTermPerTableAsync"/>, owner
+    /// decision A: the intersection a contact's own sign-in gets), so module data, <c>/me/entitlements</c> and the
+    /// notification feed see the same narrowed principal without a per-handler copy. An endpoint with NO declaration loses
+    /// all of it (fail closed, as it refuses a workforce contact).
+    /// </summary>
+    private static async Task<CallerPrincipal> BindLinkedContactTermAsync(
+        EndpointFilterInvocationContext context, CallerPrincipal principal)
+    {
+        var httpContext = context.HttpContext;
+        var services = httpContext.RequestServices;
+        var privileges = services.GetRequiredService<IDataversePrivilegeChecker>();
+        var logger = services.GetRequiredService<ILogger<WorkforceCeilingEndpointFilter>>();
+        var declaration = httpContext.GetEndpoint()?.Metadata.GetMetadata<WorkforceCeilingMetadata>();
+        IReadOnlyList<WorkforceCeilingRequirement>? required = declaration?.Coverage switch
+        {
+            WorkforceCeilingCoverage.Route => declaration.Requirements,
+            WorkforceCeilingCoverage.RouteResolved => declaration.Resolve!(context),
+            WorkforceCeilingCoverage.InHandler or WorkforceCeilingCoverage.Exempt => null,
+            _ => Array.Empty<WorkforceCeilingRequirement>(),
+        };
+
+        return required is null
+            ? await WorkforceRoleCeilingGate
+                .BindLinkedContactTermPerTableAsync(principal, privileges, logger, httpContext.RequestAborted)
+                .ConfigureAwait(false)
+            : await WorkforceRoleCeilingGate
+                .BindLinkedContactTermAsync(principal, privileges, required, logger, httpContext.RequestAborted)
+                .ConfigureAwait(false);
     }
 }

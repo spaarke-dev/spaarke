@@ -55,6 +55,11 @@ fi
 # --- Time budget: no new expensive check starts after this many seconds ---
 BUDGET_SECONDS=240
 over_budget() { [ "$SECONDS" -ge "$BUDGET_SECONDS" ]; }
+# The Stop hook's own timeout in .claude/settings.json ("timeout": 420 on this script). Keep the two in step:
+# Gate 4 gives the arch tests whatever is left of it, so a run that would outlast the hook is cut by
+# run_capped (a WARN) instead of by Claude Code killing the hook. Prose, not a guard: a guard would need to
+# parse settings.json from a shell script for one number that changes about once a year.
+HOOK_TIMEOUT_SECONDS=420
 
 # Run a command under a hard time cap, output to a temp file; sets RUN_EXIT
 # (124 on timeout) and RUN_OUTPUT. Two Windows traps this avoids:
@@ -363,12 +368,32 @@ elif over_budget; then
 elif [ -n "$FAILED_GATES" ] && [[ "$FAILED_GATES" == *build* ]]; then
   skip "build failed; architecture tests not run"
 else
-  run_capped 150 dotnet test tests/Spaarke.ArchTests/ -nologo
-  ARCH_EXIT=$RUN_EXIT; ARCH_OUTPUT=$RUN_OUTPUT
+  # Build first, under its own cap, then test with --no-build (bff-test-host-sharing-r1 design §13, R5). The
+  # ArchTests project compiles against the BFF, and that build used to eat the single 150 s cap, so the tests
+  # timed out after every BFF edit. The test run gets what is left of the hook's own timeout, less a margin for
+  # the summary. The suite is never filtered here: a filtered gate would check less.
+  ARCH_EXIT=0; ARCH_OUTPUT=""; ARCH_CAP=0
+  run_capped 150 dotnet build tests/Spaarke.ArchTests/ -nologo -v:q
+  if [ "$RUN_EXIT" -ne 0 ]; then
+    ARCH_EXIT=$RUN_EXIT; ARCH_OUTPUT=$RUN_OUTPUT; ARCH_STEP="build"
+  else
+    ARCH_STEP="run"
+    ARCH_CAP=$((HOOK_TIMEOUT_SECONDS - 20 - SECONDS))
+    if [ "$ARCH_CAP" -lt 60 ]; then
+      ARCH_EXIT=125
+    else
+      run_capped "$ARCH_CAP" dotnet test tests/Spaarke.ArchTests/ --no-build -nologo
+      ARCH_EXIT=$RUN_EXIT; ARCH_OUTPUT=$RUN_OUTPUT
+    fi
+  fi
   if [ "$ARCH_EXIT" -eq 0 ]; then
     pass "architecture tests passed"
+  elif [ "$ARCH_EXIT" -eq 125 ]; then
+    warn "too little of the hook's ${HOOK_TIMEOUT_SECONDS}s left for the architecture tests (${SECONDS}s used), not checked"
+  elif [ "$ARCH_EXIT" -eq 124 ] && [ "$ARCH_STEP" = "build" ]; then
+    warn "architecture test build timed out (150s), not checked"
   elif [ "$ARCH_EXIT" -eq 124 ]; then
-    warn "architecture tests timed out (150s), not checked"
+    warn "architecture tests timed out (${ARCH_CAP}s), not checked"
   elif printf '%s\n' "$ARCH_OUTPUT" | grep -Eq 'Failed:[[:space:]]*[1-9]|: error CS[0-9]+'; then
     fail "architecture tests failed" "arch tests"
     printf '%s\n' "$ARCH_OUTPUT" | grep -E '^[[:space:]]*Failed |Failed:|: error CS[0-9]+' | head -15 || true

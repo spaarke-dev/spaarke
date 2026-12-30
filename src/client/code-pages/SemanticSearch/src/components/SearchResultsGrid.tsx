@@ -112,10 +112,11 @@ function renderByDataType(value: unknown, dataType: string): string {
     case 'Currency': {
       const num = typeof value === 'number' ? value : Number(value);
       if (isNaN(num)) return String(value);
+      // A search result carries no ISO currency code, so the amount is the plain number (locale grouping, two decimals)
+      // with no symbol: never a guessed currency (#3046; the shared DataGrid's rule for a row with no code).
       return new Intl.NumberFormat(undefined, {
-        style: 'currency',
-        currency: 'USD',
         minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
       }).format(num);
     }
     case 'StringArray': {

@@ -1,4 +1,5 @@
 using System.ClientModel;
+using System.ClientModel.Primitives;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Azure;
@@ -83,6 +84,8 @@ public class OpenAiClient : IOpenAiClient
         {
             NetworkTimeout = TimeSpan.FromSeconds(_options.OpenAiNetworkTimeoutSeconds),
         };
+        // The library retries by itself, a timed-out attempt too; each retry is logged. PerTry = inside its retry policy.
+        clientOptions.AddPolicy(new OpenAiRetryLogPolicy(_logger), PipelinePosition.PerTry);
 
         // auth-v4 task 054 (FR-E5): key-or-managed-identity, mirroring the canonical branch already
         // in AiModule for the AzureOpenAI:ApiKey path. This client was unconditionally key-based, so
@@ -873,7 +876,29 @@ public class OpenAiClient : IOpenAiClient
         string? model = null,
         int? maxOutputTokens = null,
         float? temperature = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        (await CompleteStructuredAsync(prompt, jsonSchema, schemaName, model, maxOutputTokens, temperature, withProbabilities: false, cancellationToken)).Json;
+
+    /// <inheritdoc />
+    public Task<StructuredCompletion> GetStructuredCompletionWithProbabilitiesAsync(
+        string prompt,
+        BinaryData jsonSchema,
+        string schemaName,
+        string? model = null,
+        int? maxOutputTokens = null,
+        float? temperature = null,
+        CancellationToken cancellationToken = default) =>
+        CompleteStructuredAsync(prompt, jsonSchema, schemaName, model, maxOutputTokens, temperature, withProbabilities: true, cancellationToken);
+
+    private async Task<StructuredCompletion> CompleteStructuredAsync(
+        string prompt,
+        BinaryData jsonSchema,
+        string schemaName,
+        string? model,
+        int? maxOutputTokens,
+        float? temperature,
+        bool withProbabilities,
+        CancellationToken cancellationToken)
     {
         await EnsureUnderSpendLimitAsync(cancellationToken);
         var deploymentName = model ?? _options.SummarizeModel;
@@ -909,6 +934,10 @@ public class OpenAiClient : IOpenAiClient
         {
             chatOptions.Temperature = effectiveTemperature.Value;
         }
+        if (withProbabilities && !isReasoning)
+        {
+            chatOptions.IncludeLogProbabilities = true;
+        }
 
         var messages = new List<ChatMessage>
         {
@@ -935,11 +964,19 @@ public class OpenAiClient : IOpenAiClient
                     $"Structured raw completion returned empty content for schema '{schemaName}'.");
             }
 
+            if (response.Value.FinishReason == ChatFinishReason.Length)
+            {
+                // The JSON is cut, so the caller's parse fails; without this line the log shows only a parse error.
+                _logger.LogWarning(
+                    "Structured raw completion was cut at the output limit. Model={Model}, Schema={Schema}, MaxOutputTokens={MaxOutputTokens}, ResponseLength={Length}",
+                    deploymentName, schemaName, isReasoning ? null : effectiveMaxTokens, content.Length);
+            }
+
             _logger.LogDebug(
                 "Structured raw completion finished. Model={Model}, Schema={Schema}, ResponseLength={Length}",
                 deploymentName, schemaName, content.Length);
 
-            return content;
+            return new StructuredCompletion(content, withProbabilities ? TokensOf(response.Value) : [], response.Value.Model);
         }
         catch (BrokenCircuitException)
         {
@@ -958,6 +995,11 @@ public class OpenAiClient : IOpenAiClient
             throw;
         }
     }
+
+    private static IReadOnlyList<CompletionToken> TokensOf(ChatCompletion completion) =>
+        completion.ContentTokenLogProbabilities
+            .Select(t => new CompletionToken(t.Utf8Bytes ?? System.Text.Encoding.UTF8.GetBytes(t.Token), t.LogProbability))
+            .ToList();
 
     /// <summary>
     /// Stream a structured completion (json_schema strict mode + streaming).

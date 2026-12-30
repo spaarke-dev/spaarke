@@ -41,11 +41,17 @@ public static class AnalysisAuthorizationFilterExtensions
     /// Adds authorization for an analysis-id route (<see cref="AuthorizationMode.AnalysisAccess"/>): the
     /// analysis-read rule (<see cref="AnalysisAuthorizationFilter.ResolveAnalysisReadTargetsAsync"/>) — Read on EVERY
     /// populated anchor (parent) record, or, for an analysis with no anchor, the caller is the person who created it.
-    /// Any failure answers the uniform 404.
+    /// Any failure answers the uniform 404, unless the route sets <paramref name="faultIsUnavailable"/>.
     /// </summary>
+    /// <param name="builder">The route.</param>
+    /// <param name="faultIsUnavailable">
+    /// <c>true</c> for a route whose 404 means "nothing here for you": a read that failed is then the retryable 503
+    /// (<see cref="AnalysisAuthorizationFilter.AnalysisReadUnavailable"/>) and only a decided refusal is the uniform 404. The default
+    /// keeps the uniform 404 for a fault too. Neither lets the request through.
+    /// </param>
     public static TBuilder AddAnalysisRecordAuthorizationFilter<TBuilder>(
-        this TBuilder builder) where TBuilder : IEndpointConventionBuilder
-        => builder.AddAnalysisAuthorizationFilter(AuthorizationMode.AnalysisAccess);
+        this TBuilder builder, bool faultIsUnavailable = false) where TBuilder : IEndpointConventionBuilder
+        => builder.AddAnalysisAuthorizationFilter(AuthorizationMode.AnalysisAccess, faultIsUnavailable);
 
     /// <summary>
     /// Adds the G5 pre-check for <c>POST /api/ai/analysis/promote</c> (<see cref="AuthorizationMode.AnalysisPromote"/>):
@@ -66,13 +72,13 @@ public static class AnalysisAuthorizationFilterExtensions
         => builder.AddAnalysisAuthorizationFilter(AuthorizationMode.AnalysisRun);
 
     private static TBuilder AddAnalysisAuthorizationFilter<TBuilder>(
-        this TBuilder builder, AuthorizationMode mode) where TBuilder : IEndpointConventionBuilder
+        this TBuilder builder, AuthorizationMode mode, bool faultIsUnavailable = false) where TBuilder : IEndpointConventionBuilder
     {
         return builder.AddEndpointFilter(async (context, next) =>
         {
             var authService = context.HttpContext.RequestServices.GetRequiredService<IAiAuthorizationService>();
             var logger = context.HttpContext.RequestServices.GetService<ILogger<AnalysisAuthorizationFilter>>();
-            var filter = new AnalysisAuthorizationFilter(authService, logger, mode);
+            var filter = new AnalysisAuthorizationFilter(authService, logger, mode, faultIsUnavailable);
             return await filter.InvokeAsync(context, next);
         });
     }
@@ -284,7 +290,7 @@ public class AnalysisAuthorizationFilter : IEndpointFilter
         new("sprk_regardinginvoice", "sprk_invoice", AnalysisLookupRole.RecordAnchor, "typed regarding: invoice"),
         new("sprk_regardingbudget", "sprk_budget", AnalysisLookupRole.RecordAnchor, "typed regarding: budget (no entity set in EntityAccessFilter: denies)"),
         new("sprk_regardingcommunication", "sprk_communication", AnalysisLookupRole.RecordAnchor, "typed regarding: communication (no entity set in EntityAccessFilter: denies)"),
-        new("sprk_regardingservicerequest", "sprk_servicerequest", AnalysisLookupRole.RecordAnchor, "typed regarding: service request (no entity set in EntityAccessFilter: denies)"),
+        new(ServiceRequestAnchorColumn, ServiceRequestLogicalName, AnalysisLookupRole.RecordAnchor, "typed regarding: service request (GitHub #3498: Read on the request; withheld from a caller who is not an internal systemuser)"),
 
         // ── Configuration rows: they confer nothing about this analysis.
         new("sprk_actionid", "sprk_analysisaction", AnalysisLookupRole.NotAnchor, "configuration: the analysis action"),
@@ -332,15 +338,18 @@ public class AnalysisAuthorizationFilter : IEndpointFilter
     private readonly IAiAuthorizationService _authorizationService;
     private readonly ILogger<AnalysisAuthorizationFilter>? _logger;
     private readonly AuthorizationMode _mode;
+    private readonly bool _faultIsUnavailable;
 
     public AnalysisAuthorizationFilter(
         IAiAuthorizationService authorizationService,
         ILogger<AnalysisAuthorizationFilter>? logger,
-        AuthorizationMode mode)
+        AuthorizationMode mode,
+        bool faultIsUnavailable = false)
     {
         _authorizationService = authorizationService ?? throw new ArgumentNullException(nameof(authorizationService));
         _logger = logger;
         _mode = mode;
+        _faultIsUnavailable = faultIsUnavailable;
     }
 
     public async ValueTask<object?> InvokeAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
@@ -467,6 +476,11 @@ public class AnalysisAuthorizationFilter : IEndpointFilter
                 type: "https://tools.ietf.org/html/rfc7231#section-6.5.1");
         }
 
+        if (_faultIsUnavailable)
+        {
+            return await AuthorizeAnalysisAccessReportingFaultsAsync(context, next, analysisId);
+        }
+
         var targets = await ResolveAnalysisReadTargetsAsync(httpContext, analysisId, _logger);
 
         // Task 188 round 4a (F1-3): AFTER the analysis-read rule allowed, an analysis whose source document or output
@@ -478,43 +492,148 @@ public class AnalysisAuthorizationFilter : IEndpointFilter
             targets, FinanceDenial.UniformNotFound);
     }
 
+    /// <summary>
+    /// The same analysis-read rule and document withholding as <see cref="AuthorizeAnalysisAccessAsync"/>, with a read that failed
+    /// answered by <see cref="AnalysisReadUnavailable"/> instead of the uniform 404. Only the allow signal of both reaches the handler.
+    /// </summary>
+    private async ValueTask<object?> AuthorizeAnalysisAccessReportingFaultsAsync(
+        EndpointFilterInvocationContext context, EndpointFilterDelegate next, Guid analysisId)
+    {
+        var httpContext = context.HttpContext;
+        return await DecideAnalysisReadAsync(httpContext, analysisId, _logger) switch
+        {
+            FinanceCheckVerdict.Allowed => await next(context),
+            FinanceCheckVerdict.Denied => FinanceAuthorizationFilter.UniformRecordNotFound(httpContext),
+            _ => AnalysisReadUnavailable(httpContext),
+        };
+    }
+
+    /// <summary>
+    /// The analysis-read rule and the document withholding for one analysis, with "refused" and "could not be decided" kept
+    /// apart: <see cref="AuthorizeAnalysisAccessReportingFaultsAsync"/> and the reopened tabs and drafts of a chat session.
+    /// </summary>
+    internal static async Task<FinanceCheckVerdict> DecideAnalysisReadAsync(HttpContext httpContext, Guid analysisId, ILogger? logger)
+    {
+        var targets = await ResolveAnalysisReadTargetsAsync(httpContext, analysisId, logger, AnalysisReadUnavailable(httpContext));
+
+        // UniformNotFoundFailClosed: only a genuine denial is the 404. Any other refusal is a question that got no answer.
+        var refusal = await EvaluateOutsideFilterAsync(httpContext, targets, FinanceDenial.UniformNotFoundFailClosed, logger);
+        if (refusal is not null)
+        {
+            return refusal is IStatusCodeHttpResult { StatusCode: StatusCodes.Status404NotFound }
+                ? FinanceCheckVerdict.Denied
+                : FinanceCheckVerdict.Faulted;
+        }
+
+        return await DecideWithholdingAsync(httpContext, analysisId, logger, undecidedIs503: true) switch
+        {
+            AnalysisWithholding.Shown => FinanceCheckVerdict.Allowed,
+            AnalysisWithholding.Withheld => FinanceCheckVerdict.Denied,
+            _ => FinanceCheckVerdict.Faulted,
+        };
+    }
+
+    /// <summary>
+    /// The retryable 503 of a route that asks for <c>faultIsUnavailable</c>, shared with that route's handler: something it must read
+    /// could not be read. It names no id and does not say which read failed.
+    /// </summary>
+    internal static IResult AnalysisReadUnavailable(HttpContext httpContext) =>
+        Results.Problem(
+            title: "Service Unavailable",
+            detail: "The request could not be completed right now. Try again shortly.",
+            statusCode: StatusCodes.Status503ServiceUnavailable,
+            type: "https://tools.ietf.org/html/rfc7231#section-6.6.4",
+            extensions: new Dictionary<string, object?>
+            {
+                ["reasonCode"] = FinanceAuthorizationFilter.SystemFailureReasonCode,
+                ["correlationId"] = httpContext.TraceIdentifier,
+            });
+
     /// <summary>The <c>sprk_analysis</c> columns naming the documents its content derives from (task 188, OD-C1; round 4b:
     /// the typed regarding document, <c>sprk_regardingdocument</c>, which the analysis-read rule also treats as an anchor).</summary>
     internal static readonly string[] AnalysisDocumentColumns = ["sprk_documentid", "sprk_outputfileid", "sprk_regardingdocument"];
+
+    /// <summary>The typed regarding service request of <c>sprk_analysis</c> (GitHub #3498).</summary>
+    internal const string ServiceRequestAnchorColumn = "sprk_regardingservicerequest";
+
+    /// <summary><c>sprk_servicerequest</c>'s logical name.</summary>
+    internal const string ServiceRequestLogicalName = "sprk_servicerequest";
+
+    /// <summary>
+    /// <c>sprk_servicerequest</c>'s entity set (live metadata: <c>sprk_servicerequests</c>; the same set
+    /// <c>IntakeApprovalService.RequestEntitySet</c> names). The analysis-read rule's OWN mapping for its service-request anchor
+    /// (GitHub #3498), deliberately not an <see cref="EntityAccessFilter"/> entry: that map is in lockstep with the document
+    /// association map, and a service request is not a document parent on that route.
+    /// </summary>
+    internal const string ServiceRequestEntitySet = "sprk_servicerequests";
+
+    /// <summary>
+    /// The ONE app-only read of the withholding decision (<see cref="IsAnalysisDocumentHiddenFromCallerAsync"/>): the document
+    /// links plus the service-request anchor (GitHub #3498).
+    /// </summary>
+    internal static readonly string[] AnalysisWithholdingColumns = [.. AnalysisDocumentColumns, ServiceRequestAnchorColumn];
 
     /// <summary>The narrowing's log label for the analysis routes (no ids).</summary>
     private const string AnalysisNarrowingSurface = "analysis-derived-content";
 
     /// <summary>
     /// unified-access-control-r2 task 188 round 4a (F1-3): whether analysis <paramref name="analysisId"/> must be withheld
-    /// from the request's caller because THE external document narrowing hides a document its content derives from — its
-    /// source document (<c>sprk_documentid</c>) or its output file (<c>sprk_outputfileid</c>). The ONE helper of
-    /// <c>GET /api/ai/analysis/{analysisId}</c>, the chat analysis host and <c>GET /api/ai/chat/context-mappings/analysis/{analysisId}</c>.
+    /// from the request's caller: because THE external document narrowing hides a document its content derives from — its
+    /// source document (<c>sprk_documentid</c>), its output file (<c>sprk_outputfileid</c>) or its typed regarding document
+    /// (<c>sprk_regardingdocument</c>) — or because it is an analysis on a service request (GitHub #3498: internal only). The ONE
+    /// helper of <c>GET /api/ai/analysis/{analysisId}</c>, the chat analysis host, <c>GET /api/ai/chat/context-mappings/analysis/{analysisId:guid}</c>
+    /// and the send-time field mapping.
     /// </summary>
     /// <remarks>
-    /// <para>A resolved INTERNAL systemuser is never narrowed and nothing is read (false). For any other caller (flagged
-    /// external, unresolved, or a failed lookup) the two links are read app-only (<see cref="IGenericEntityService"/>, as
-    /// the analysis-read rule reads its anchors) and decided by <see cref="InternalPlaneDocumentNarrowing.NarrowForExternalCallerAsync"/>
-    /// in ONE call. True when either document is hidden, when the narrowing faults (it then shows none), or when the links
-    /// cannot be read (undecidable: fail closed). An analysis with neither link populated derives from no document and is
-    /// unaffected.</para>
+    /// <para>A resolved INTERNAL systemuser is never withheld here and nothing is read (false). For any other caller (flagged
+    /// external, unresolved, or a failed lookup) <see cref="AnalysisWithholdingColumns"/> are read app-only in ONE read
+    /// (<see cref="IGenericEntityService"/>, as the analysis-read rule reads its anchors). True when the service-request anchor is
+    /// populated (no further read), when any document is hidden by <see cref="InternalPlaneDocumentNarrowing.NarrowForExternalCallerAsync"/>
+    /// (ONE call), when the narrowing faults (it then shows none), or when the row cannot be read (undecidable: fail closed). An
+    /// analysis with no service request and no document link is unaffected.</para>
     /// <para>Run AFTER the route's own read rule, so a caller the rule refuses costs no app-only read. ADR-015: the log
     /// carries the analysis id (as the rule's own lines do) and a reason code, never a document id.</para>
     /// </remarks>
-    internal static async Task<bool> IsAnalysisDocumentHiddenFromCallerAsync(HttpContext httpContext, Guid analysisId, ILogger? logger)
+    internal static async Task<bool> IsAnalysisDocumentHiddenFromCallerAsync(HttpContext httpContext, Guid analysisId, ILogger? logger) =>
+        await DecideWithholdingAsync(httpContext, analysisId, logger, undecidedIs503: false) != AnalysisWithholding.Shown;
+
+    /// <summary>The answer of <see cref="DecideWithholdingAsync"/>. <see cref="Undecided"/> is the zero value, so <c>default</c> never shows.</summary>
+    private enum AnalysisWithholding
+    {
+        /// <summary>A read failed: withheld, because nothing was decided.</summary>
+        Undecided = 0,
+
+        /// <summary>Decided: withheld from this caller.</summary>
+        Withheld,
+
+        /// <summary>Decided: not withheld.</summary>
+        Shown,
+    }
+
+    /// <summary>
+    /// The decision of <see cref="IsAnalysisDocumentHiddenFromCallerAsync"/>, with "withheld" and "could not be decided" kept apart for
+    /// <see cref="AuthorizeAnalysisAccessReportingFaultsAsync"/>. A caller whose externality could not be read is narrowed as an external
+    /// one, so what that hides is undecided. <paramref name="undecidedIs503"/> states how the route answers
+    /// <see cref="AnalysisWithholding.Undecided"/>, for the log lines.
+    /// </summary>
+    private static async Task<AnalysisWithholding> DecideWithholdingAsync(
+        HttpContext httpContext, Guid analysisId, ILogger? logger, bool undecidedIs503)
     {
         ArgumentNullException.ThrowIfNull(httpContext);
         var ct = httpContext.RequestAborted;
-        if (!await InternalPlaneDocumentNarrowing.IsExternalOrUnknownCallerAsync(httpContext, AnalysisNarrowingSurface, logger, ct))
+        var caller = await InternalPlaneDocumentNarrowing.ClassifyCallerAsync(httpContext, AnalysisNarrowingSurface, logger, ct);
+        if (caller == CallerExternalityState.Internal)
         {
-            return false;
+            return AnalysisWithholding.Shown;
         }
+
+        var withheld = caller == CallerExternalityState.Unknown ? AnalysisWithholding.Undecided : AnalysisWithholding.Withheld;
 
         Entity? row;
         try
         {
             var entityService = httpContext.RequestServices.GetRequiredService<IGenericEntityService>();
-            row = await entityService.RetrieveAsync(AnalysisEntityLogicalName, analysisId, AnalysisDocumentColumns, ct);
+            row = await entityService.RetrieveAsync(AnalysisEntityLogicalName, analysisId, AnalysisWithholdingColumns, ct);
             if (row is null)
             {
                 throw new InvalidOperationException("The analysis row did not come back.");
@@ -529,7 +648,21 @@ public class AnalysisAuthorizationFilter : IEndpointFilter
             logger?.LogWarning(ex,
                 "[ANALYSIS-AUTH] Analysis {AnalysisId}: its document links could not be read for the external document "
                 + "narrowing; withheld (fail closed, reason=source_document_undecidable)", analysisId);
-            return true;
+            return AnalysisWithholding.Undecided;
+        }
+
+        // GitHub #3498 (owner, on the issue): an analysis on a service request is AI output the requester must not read before
+        // attorney approval and return, as the request's output documents are held until return on the external plane. Only an
+        // internal systemuser (returned above, never narrowed) may read it; any other caller is withheld, with no further read.
+        if (row.GetAttributeValue<EntityReference>(ServiceRequestAnchorColumn) is { } request && request.Id != Guid.Empty)
+        {
+            logger?.LogInformation(
+                undecidedIs503 && withheld == AnalysisWithholding.Undecided
+                    ? "[ANALYSIS-AUTH] Analysis {AnalysisId} withheld from a caller who is not an internal systemuser "
+                        + "(reason=service_request_internal_only); 503"
+                    : "[ANALYSIS-AUTH] Analysis {AnalysisId} withheld from a caller who is not an internal systemuser "
+                        + "(reason=service_request_internal_only); uniform 404", analysisId);
+            return withheld;
         }
 
         var documentIds = AnalysisDocumentColumns
@@ -540,20 +673,24 @@ public class AnalysisAuthorizationFilter : IEndpointFilter
             .ToList();
         if (documentIds.Count == 0)
         {
-            return false;
+            return AnalysisWithholding.Shown;
         }
 
         var visibility = await InternalPlaneDocumentNarrowing.NarrowForExternalCallerAsync(
             httpContext, documentIds, AnalysisNarrowingSurface, logger);
         if (documentIds.All(visibility.IsShown))
         {
-            return false;
+            return AnalysisWithholding.Shown;
         }
 
+        var hidden = visibility.Faulted ? AnalysisWithholding.Undecided : withheld;
         logger?.LogInformation(
-            "[ANALYSIS-AUTH] Analysis {AnalysisId} withheld from a caller who is not an internal systemuser "
-            + "(reason=source_document_hidden); uniform 404", analysisId);
-        return true;
+            undecidedIs503 && hidden == AnalysisWithholding.Undecided
+                ? "[ANALYSIS-AUTH] Analysis {AnalysisId} withheld from a caller who is not an internal systemuser "
+                    + "(reason=source_document_hidden); 503"
+                : "[ANALYSIS-AUTH] Analysis {AnalysisId} withheld from a caller who is not an internal systemuser "
+                    + "(reason=source_document_hidden); uniform 404", analysisId);
+        return hidden;
     }
 
     /// <summary>
@@ -572,8 +709,13 @@ public class AnalysisAuthorizationFilter : IEndpointFilter
     ///   are the uniform 404.</item>
     /// </list>
     /// </summary>
+    /// <param name="httpContext">The request.</param>
+    /// <param name="analysisId">The analysis.</param>
+    /// <param name="logger">Optional logger.</param>
+    /// <param name="faultAnswer">The rejection for a read that failed; the default is the uniform 404. An unknown id, a caller without a
+    /// token and every decided refusal stay the uniform 404 whatever this is.</param>
     internal static async Task<FinanceAuthorizationTargets> ResolveAnalysisReadTargetsAsync(
-        HttpContext httpContext, Guid analysisId, ILogger? logger)
+        HttpContext httpContext, Guid analysisId, ILogger? logger, IResult? faultAnswer = null)
     {
         var callerToken = TokenHelper.ExtractBearerTokenOrNull(httpContext);
         if (callerToken is null)
@@ -594,21 +736,22 @@ public class AnalysisAuthorizationFilter : IEndpointFilter
                 return anchored;
             }
 
-            return await BuildCreatorTargetsAsync(httpContext, analysisId, row, callerToken, entityService, logger);
+            return await BuildCreatorTargetsAsync(httpContext, analysisId, row, callerToken, entityService, logger, faultAnswer);
         }
         catch (Exception ex)
         {
-            // Not found and any other fault are ONE answer (ADR-003): never distinguishable to the caller.
+            // Not found and any other fault are ONE answer (ADR-003) unless the route asked for its own fault answer.
             if (RecordContainerResolver.IsRecordNotFound(ex))
             {
                 logger?.LogInformation("[ANALYSIS-AUTH] Analysis {AnalysisId} does not exist; uniform 404", analysisId);
-            }
-            else
-            {
-                logger?.LogWarning(ex, "[ANALYSIS-AUTH] Analysis-read rule for {AnalysisId} faulted; uniform 404 (fail closed)", analysisId);
+                return FinanceAuthorizationTargets.Reject(FinanceAuthorizationFilter.UniformRecordNotFound(httpContext));
             }
 
-            return FinanceAuthorizationTargets.Reject(FinanceAuthorizationFilter.UniformRecordNotFound(httpContext));
+            logger?.LogWarning(ex,
+                faultAnswer is null
+                    ? "[ANALYSIS-AUTH] Analysis-read rule for {AnalysisId} faulted; uniform 404 (fail closed)"
+                    : "[ANALYSIS-AUTH] Analysis-read rule for {AnalysisId} faulted; 503 (fail closed)", analysisId);
+            return FinanceAuthorizationTargets.Reject(faultAnswer ?? FinanceAuthorizationFilter.UniformRecordNotFound(httpContext));
         }
     }
 
@@ -619,25 +762,34 @@ public class AnalysisAuthorizationFilter : IEndpointFilter
     /// its server-stamped <see cref="RecordCreatorPersonColumn.LogicalName"/> (task 146; read in its own query, so a
     /// missing column is "cannot tell", never "allowed"). The creator then needs only the TABLE privilege
     /// <see cref="ReadAnalysisPrivilege"/>, evaluated as the caller. Anything that cannot be verified — no probe, no
-    /// systemuserid, no creator, a failed read — is the uniform 404.
+    /// systemuserid, no creator, a failed read — is the uniform 404, or <paramref name="faultAnswer"/> where the route gave one and
+    /// the question got no answer (no probe, no systemuserid, a failed read).
     /// </summary>
     private static async Task<FinanceAuthorizationTargets> BuildCreatorTargetsAsync(
-        HttpContext httpContext, Guid analysisId, Entity row, string callerToken, IGenericEntityService entityService, ILogger? logger)
+        HttpContext httpContext, Guid analysisId, Entity row, string callerToken, IGenericEntityService entityService, ILogger? logger,
+        IResult? faultAnswer)
     {
         var notFound = FinanceAuthorizationTargets.Reject(FinanceAuthorizationFilter.UniformRecordNotFound(httpContext));
+        var unanswered = faultAnswer is null ? notFound : FinanceAuthorizationTargets.Reject(faultAnswer);
         var ct = httpContext.RequestAborted;
 
         var probe = httpContext.RequestServices.GetService<CallerRecordAccessProbe>();
         if (probe is null)
         {
-            logger?.LogError("[ANALYSIS-AUTH] No-anchor analysis {AnalysisId}: CallerRecordAccessProbe is not registered; uniform 404 (fail closed)", analysisId);
-            return notFound;
+            logger?.LogError(
+                faultAnswer is null
+                    ? "[ANALYSIS-AUTH] No-anchor analysis {AnalysisId}: CallerRecordAccessProbe is not registered; uniform 404 (fail closed)"
+                    : "[ANALYSIS-AUTH] No-anchor analysis {AnalysisId}: CallerRecordAccessProbe is not registered; 503 (fail closed)", analysisId);
+            return unanswered;
         }
 
         if (await probe.GetCallerSystemUserIdAsync(callerToken, ct) is not { } callerSystemUserId || callerSystemUserId == Guid.Empty)
         {
-            logger?.LogWarning("[ANALYSIS-AUTH] No-anchor analysis {AnalysisId}: the caller's systemuserid could not be established; uniform 404", analysisId);
-            return notFound;
+            logger?.LogWarning(
+                faultAnswer is null
+                    ? "[ANALYSIS-AUTH] No-anchor analysis {AnalysisId}: the caller's systemuserid could not be established; uniform 404"
+                    : "[ANALYSIS-AUTH] No-anchor analysis {AnalysisId}: the caller's systemuserid could not be established; 503", analysisId);
+            return unanswered;
         }
 
         if (!IsPerson(row.GetAttributeValue<EntityReference>(CreatedByColumn), callerSystemUserId))
@@ -651,8 +803,10 @@ public class AnalysisAuthorizationFilter : IEndpointFilter
             catch (Exception ex)
             {
                 logger?.LogInformation(ex,
-                    "[ANALYSIS-AUTH] No-anchor analysis {AnalysisId}: the creator person could not be read; uniform 404 (fail closed)", analysisId);
-                return notFound;
+                    faultAnswer is null
+                        ? "[ANALYSIS-AUTH] No-anchor analysis {AnalysisId}: the creator person could not be read; uniform 404 (fail closed)"
+                        : "[ANALYSIS-AUTH] No-anchor analysis {AnalysisId}: the creator person could not be read; 503 (fail closed)", analysisId);
+                return unanswered;
             }
 
             if (!IsPerson(personRow.GetAttributeValue<EntityReference>(RecordCreatorPersonColumn.LogicalName), callerSystemUserId))
@@ -757,10 +911,10 @@ public class AnalysisAuthorizationFilter : IEndpointFilter
                 continue;
             }
 
-            if (!EntityAccessFilter.TryResolveEntitySet(column.TargetLogicalName, out var entitySet))
+            if (!TryResolveAnchorEntitySet(column.TargetLogicalName, out var entitySet))
             {
                 logger?.LogWarning(
-                    "[ANALYSIS-AUTH] Analysis anchor {Column} targets {Target}, which has no entity set in EntityAccessFilter; uniform 404",
+                    "[ANALYSIS-AUTH] Analysis anchor {Column} targets {Target}, which has no entity set for the analysis-read rule; uniform 404",
                     column.Column, column.TargetLogicalName);
                 return FinanceAuthorizationTargets.Reject(FinanceAuthorizationFilter.UniformRecordNotFound(httpContext));
             }
@@ -776,6 +930,26 @@ public class AnalysisAuthorizationFilter : IEndpointFilter
         }
 
         return FinanceAuthorizationTargets.Authorize(checks.ToArray());
+    }
+
+    /// <summary>
+    /// The entity set of a record anchor: <see cref="EntityAccessFilter.TryResolveEntitySet"/>, plus the analysis-read rule's own
+    /// service-request anchor (GitHub #3498, <see cref="ServiceRequestEntitySet"/>). A type in neither has no entity set (deny).
+    /// </summary>
+    private static bool TryResolveAnchorEntitySet(string logicalName, out string entitySet)
+    {
+        if (EntityAccessFilter.TryResolveEntitySet(logicalName, out entitySet))
+        {
+            return true;
+        }
+
+        if (string.Equals(logicalName, ServiceRequestLogicalName, StringComparison.Ordinal))
+        {
+            entitySet = ServiceRequestEntitySet;
+            return true;
+        }
+
+        return false;
     }
 
     /// <summary>POST /promote: the G5 checks that depend only on the BODY (the session-derived ones are in the handler).</summary>
@@ -826,7 +1000,7 @@ public class AnalysisAuthorizationFilter : IEndpointFilter
             if (request.PlaybookId is { } playbookId)
             {
                 var playbookCheck = await PlaybookAuthorizationFilter.BuildPlaybookUseCheckAsync(
-                    context.HttpContext.RequestServices, playbookId, "body.playbookId", context.HttpContext.RequestAborted);
+                    context.HttpContext, playbookId, "body.playbookId", context.HttpContext.RequestAborted);
                 if (playbookCheck is not null)
                 {
                     checks.Add(playbookCheck);
@@ -975,7 +1149,7 @@ public class AnalysisAuthorizationFilter : IEndpointFilter
             if (request.PlaybookId is { } playbookId)
             {
                 var playbookCheck = await PlaybookAuthorizationFilter.BuildPlaybookUseCheckAsync(
-                    httpContext.RequestServices, playbookId, "body.playbookId", ct);
+                    httpContext, playbookId, "body.playbookId", ct);
                 if (playbookCheck is not null)
                 {
                     checks.Add(playbookCheck);
@@ -1118,7 +1292,7 @@ public class AnalysisAuthorizationFilter : IEndpointFilter
             else
             {
                 var playbookCheck = await PlaybookAuthorizationFilter.BuildPlaybookUseCheckAsync(
-                    services, playbookId, "body.playbookId", ct);
+                    httpContext, playbookId, "body.playbookId", ct);
                 if (playbookCheck is not null)
                 {
                     checks.Add(playbookCheck);

@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { Button, Tooltip, makeStyles } from '@fluentui/react-components';
-import { WeatherSunnyRegular, WeatherMoonRegular } from '@fluentui/react-icons';
+import { DarkThemeRegular } from '@fluentui/react-icons';
 import { useTheme, DarkLightMode } from '../../hooks/useTheme';
 
 const useStyles = makeStyles({
@@ -19,18 +19,9 @@ const MODE_LABELS: Record<DarkLightMode, string> = {
   dark: 'Dark theme',
 };
 
-function ThemeIcon({ mode }: { mode: DarkLightMode }): React.ReactElement {
-  switch (mode) {
-    case 'dark':
-      return <WeatherMoonRegular />;
-    case 'light':
-    default:
-      return <WeatherSunnyRegular />;
-  }
-}
-
 /**
- * Theme toggle button — sun/moon icon that cycles light ↔ dark.
+ * Theme toggle button — the half-filled circle the Dark Mode command bar button uses
+ * (owner, 2026-12-06: the same icon everywhere, not a sun or moon); cycles light ↔ dark.
  *
  * Uses the shared `useTheme` hook for state management.
  * Writes to localStorage and dispatches theme change events
@@ -59,7 +50,7 @@ export const ThemeToggle: React.FC = () => {
       <Button
         className={styles.toggleButton}
         appearance="subtle"
-        icon={<ThemeIcon mode={themeMode} />}
+        icon={<DarkThemeRegular />}
         onClick={handleClick}
         aria-label={`Current theme: ${currentLabel}. Click to switch to ${nextLabel}.`}
       />

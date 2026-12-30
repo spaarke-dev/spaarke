@@ -22,6 +22,7 @@
 
 export * from './BarChart';
 export * from './CalendarVisual';
+export * from './ChartThemeBridge';
 export * from './DonutChart';
 export * from './DueDateCard';
 export * from './DueDateCardList';
@@ -32,6 +33,7 @@ export * from './HorizontalStackedBar';
 export * from './LineChart';
 export * from './MetricCardMatrix';
 export * from './MiniTable';
+export * from './StackedBarChart';
 export * from './StatusDistributionBar';
 
 // VisualMetricCard is re-exported explicitly (NOT `export *`) to avoid the

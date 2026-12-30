@@ -67,6 +67,36 @@ Priority: High
 """
 
 
+MSA_CAT = [{"id": "msa.liability-cap", "title": "Limitation of liability (cap)", "question": "How is liability capped?",
+            "look_for": ["aggregate liability"], "sides": ["customer", "supplier"], "default_priority": "High"}]
+MSA_ROW = ("Limitation of liability (msa.liability-cap)", "Cap at 12 months' fees.", "", "")
+
+
+class ContractSideImportTests(unittest.TestCase):
+    """Contract catalogues (D-A13): the represented side comes from the catalogue's sides, not the NDA sides."""
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+
+    def test_side_read_from_the_document(self):
+        p = make(os.path.join(self.tmp, "m.docx"), [MSA_ROW], title="Test MSA Playbook",
+                 pre=("Represented side: Customer.",))
+        md, rep = pi.convert(p, MSA_CAT)
+        self.assertEqual(rep["side"], "customer")
+        self.assertIn("Side: customer", md)
+
+    def test_side_passed_explicitly(self):
+        p = make(os.path.join(self.tmp, "m.docx"), [MSA_ROW], title="Test MSA Playbook", pre=())
+        _, rep = pi.convert(p, MSA_CAT, side="Supplier")
+        self.assertEqual(rep["side"], "supplier")
+
+    def test_nda_side_refused_and_error_names_catalogue_sides(self):
+        p = make(os.path.join(self.tmp, "m.docx"), [MSA_ROW], title="Test mutual MSA Playbook", pre=())
+        with self.assertRaises(pi.BadInput) as cm:
+            pi.convert(p, MSA_CAT)  # "mutual" in the title must not pick an NDA side for an MSA catalogue
+        self.assertIn("pass --side customer|supplier", str(cm.exception))
+        with self.assertRaises(pi.BadInput):
+            pi.convert(p, MSA_CAT, side="mutual")
+
 class PlaybookImportTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()

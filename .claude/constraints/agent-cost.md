@@ -60,7 +60,7 @@ The goal is the best code per dollar: a higher tier where it changes the result,
 
 **Where this deliberately differs from defaults:**
 - **Workflows:** Claude Code's built-in workflow guidance says to omit `model` when unsure. In this repo every `agent()` names one; that is the owner's rule.
-- **Implementation effort:** Anthropic suggests `medium` for well-specified Sonnet 5.5 work. The table keeps `high` for implementation and fixes, because verification matters there (root §8.5) and the owner puts quality first.
+- **Implementation effort:** Anthropic suggests `medium` for well-specified Sonnet work. The table keeps `high` for implementation and fixes, because verification matters there (root §8.5) and the owner puts quality first.
 - **Opus rows:** Opus 5.5's default effort is `medium`. The Opus rows use `high`, because they are the hard-reasoning cases (planning, root cause) where Anthropic's guidance puts `high`.
 
 **Escalate on evidence.** If an agent's result is wrong despite a clear brief, re-run that piece one tier up and say why in a line. If it skipped verification, raise the effort before the model.

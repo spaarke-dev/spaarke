@@ -107,8 +107,11 @@ export interface SearchResult {
    */
   modifiedAt: string | null;
   /**
-   * Name of user who last modified the document. From FR-BFF-01 post-search enrichment
-   * of `_modifiedby_value` formatted-value. Consumed by the list view "Modified by" column.
+   * Name of the person who last changed the document (GitHub #3677): the `modifiedby` user when
+   * that is a person, else the person in `sprk_modifiedbyperson` (stamped by the BFF on changes a
+   * person made), else null — never the BFF application user. Null for a caller who is not an
+   * internal user. A person's form edit followed by a system write shows the earlier stamped person
+   * (or none). Consumed by the list view "Modified by" column.
    */
   modifiedBy: string | null;
   /**
@@ -160,11 +163,25 @@ export interface SearchResult {
 }
 
 /**
+ * A warning from the search (`metadata.warnings`). Read defensively: the field may be absent, and an entry may be a
+ * plain code string.
+ */
+export interface SearchWarning {
+  code: string;
+  message?: string;
+}
+
+/**
  * Metadata about the search execution
  */
 export interface SearchMetadata {
   searchTimeMs: number;
   query: string;
+  /**
+   * Warnings from the server. `ACCESS_CHECK_UNAVAILABLE` (the check of which documents the caller can open could not
+   * run, so rows were withheld) and `PARTIAL_RESULTS` (some rows were withheld) are shown to the user (#3528).
+   */
+  warnings?: SearchWarning[];
   /**
    * Where the next page starts for a search within a record (send as `options.offset`). Null or
    * absent when there is nothing more to load. Always absent for an all-records search, which

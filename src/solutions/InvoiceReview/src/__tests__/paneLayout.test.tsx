@@ -22,6 +22,9 @@ const SPLIT_KEY = 'sprk-invoice-review-pane-split';
 // jsdom normalises the CSS value ("50.0%" reads back "50%"): compare the number.
 const topBasis = () => parseFloat(screen.getByTestId('row-details-top').style.flexBasis);
 const divider = () => screen.getByRole('separator', { name: 'Resize row details and document' });
+// The divider as a handle to press, move or drag: found by its aria-label (a role query over the whole page computes the role of every
+// match, which is slow, #1906). What it does is asserted on the pane's size.
+const dividerHandle = () => screen.getByLabelText('Resize row details and document');
 const pane = () => screen.getByTestId('row-details-pane');
 
 beforeEach(() => {
@@ -34,7 +37,7 @@ describe('hide and show the row details pane', () => {
     await screen.findByTestId('review-title');
     const hide = screen.getByRole('button', { name: 'Hide row details' });
     expect(pane()).toContainElement(hide);
-    const reviewTab = screen.getByRole('tab', { name: 'Review' });
+    const reviewTab = within(pane()).getByRole('tab', { name: 'Review' });
     expect(reviewTab.compareDocumentPosition(hide) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.getByRole('separator', { name: 'Resize panels' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Show row details' })).not.toBeInTheDocument();
@@ -56,24 +59,25 @@ describe('hide and show the row details pane', () => {
     fireEvent.click(within(linePane).getByRole('radio', { name: 'Disallow' }));
     fireEvent.change(within(linePane).getByLabelText('Reason for line 2'), { target: { value: 'Duplicate of line 1' } });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Hide row details' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Show row details' }));
+    // Handles to press: found by test id (a role query over the whole page is slow, #1906); the pane's visibility and the focus assert the outcome.
+    fireEvent.click(screen.getByTestId('hide-row-details'));
+    fireEvent.click(screen.getByTestId('show-row-details'));
 
     expect(pane()).toBeVisible();
     expect(screen.getByLabelText('Reason for line 2')).toHaveValue('Duplicate of line 1');
-    expect(screen.getByRole('button', { name: 'Hide row details' })).toHaveFocus();
+    expect(within(pane()).getByRole('button', { name: 'Hide row details' })).toHaveFocus();
   });
 
   it('the hidden state is remembered for the next open, and Show brings the pane back', async () => {
     const first = renderPage();
     await screen.findByTestId('review-title');
-    fireEvent.click(screen.getByRole('button', { name: 'Hide row details' }));
+    fireEvent.click(screen.getByTestId('hide-row-details'));
     first.unmount();
 
     renderPage();
     await screen.findByTestId('review-title');
     expect(pane()).not.toBeVisible();
-    fireEvent.click(screen.getByRole('button', { name: 'Show row details' }));
+    fireEvent.click(screen.getByTestId('show-row-details'));
     expect(pane()).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Show row details' })).not.toBeInTheDocument();
   });
@@ -86,11 +90,11 @@ describe('the row details / document divider', () => {
     expect(divider()).toHaveAttribute('aria-orientation', 'horizontal');
     expect(topBasis()).toBe(50);
 
-    fireEvent.keyDown(divider(), { key: 'ArrowDown' });
-    fireEvent.keyDown(divider(), { key: 'ArrowDown' });
+    fireEvent.keyDown(dividerHandle(), { key: 'ArrowDown' });
+    fireEvent.keyDown(dividerHandle(), { key: 'ArrowDown' });
     expect(topBasis()).toBe(60);
     expect(divider()).toHaveAttribute('aria-valuenow', '60');
-    fireEvent.keyDown(divider(), { key: 'ArrowUp' });
+    fireEvent.keyDown(dividerHandle(), { key: 'ArrowUp' });
     expect(topBasis()).toBe(55);
     expect(window.localStorage.getItem(SPLIT_KEY)).toBe('0.55');
 
@@ -99,13 +103,13 @@ describe('the row details / document divider', () => {
     await screen.findByTestId('review-title');
     expect(topBasis()).toBe(55);
 
-    fireEvent.keyDown(divider(), { key: 'Enter' });
+    fireEvent.keyDown(dividerHandle(), { key: 'Enter' });
     expect(topBasis()).toBe(50);
-    fireEvent.keyDown(divider(), { key: 'End' });
+    fireEvent.keyDown(dividerHandle(), { key: 'End' });
     expect(topBasis()).toBe(90);
-    fireEvent.keyDown(divider(), { key: 'Home' });
+    fireEvent.keyDown(dividerHandle(), { key: 'Home' });
     expect(topBasis()).toBe(10);
-    fireEvent.doubleClick(divider());
+    fireEvent.doubleClick(dividerHandle());
     expect(topBasis()).toBe(50);
   });
 
@@ -114,8 +118,8 @@ describe('the row details / document divider', () => {
     renderPage();
     await screen.findByTestId('review-title');
     expect(topBasis()).toBe(50);
-    fireEvent.keyDown(divider(), { key: 'ArrowLeft' });
-    fireEvent.keyDown(divider(), { key: 'a' });
+    fireEvent.keyDown(dividerHandle(), { key: 'ArrowLeft' });
+    fireEvent.keyDown(dividerHandle(), { key: 'a' });
     expect(topBasis()).toBe(50);
   });
 
@@ -123,10 +127,10 @@ describe('the row details / document divider', () => {
     renderPage();
     await screen.findByTestId('review-title');
     // The pane body (the divider's parent) measured as a 600 px column starting at the top of the page.
-    const body = divider().parentElement!;
+    const body = dividerHandle().parentElement!;
     jest.spyOn(body, 'getBoundingClientRect').mockReturnValue({ top: 0, height: 600, bottom: 600, left: 0, right: 400, width: 400, x: 0, y: 0, toJSON: () => ({}) });
 
-    fireEvent.mouseDown(divider());
+    fireEvent.mouseDown(dividerHandle());
     expect(document.body.style.cursor).toBe('row-resize');
     fireEvent.mouseMove(document, { clientY: 240 });
     expect(topBasis()).toBe(40);

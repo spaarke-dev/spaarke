@@ -1,0 +1,120 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="090" project="spaarkeai-mcp-bff-api-r3">
+  <metadata>
+    <title>Project wrap-up</title>
+    <phase>3 Wrap-up</phase>
+    <gate>after every other task is done or cancelled</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Runs project-close quality gates and /test-diet (task-create Step 3.7; root CLAUDE.md §7)</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Procedural close-out with fixed steps</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Final task; runs alone after every other task; touches .claude/ — main-session-only (permission boundary) for the optional skill notes</parallel-reason>
+    <deps>080</deps>
+    <tags>docs, testing</tags>
+    <estimated-effort>3-5 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Close the project: final code-review and adr-check on all project code with every F-class finding fixed, /test-diet reconciliation, repository cleanup, README and plan marked complete, lessons learned recorded and promoted, an optional "record widgets" note in the mcp-tool-handler / widget-design skills, deferrals reconciled, and the project archived.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in Spaarke project close-out procedure.</role>
+  <goal>All quality gates pass; tests are reconciled; docs are current; follow-ups are GitHub issues; README and plan show Complete; lessons are recorded; the project is archived.</goal>
+
+  <context>
+    <background>task-create Step 3.7 (seven mandatory steps) and root CLAUDE.md §7 (task-execute runs /test-diet for 090-wrapup tasks). Mirror r2's wrap-up: projects/spaarkeai-mcp-bff-api-r2/tasks/090-wrapup-project-close.poml. Project code: src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/Records/**, Services/Records/**, the MatterPreFillService/ProjectPreFillService overload, the staged-document persist service, DataverseUpdateRecordHandler, Api/Mcp/McpEndpoints.cs, the UIC Create wizards, src/client/widgets/spaarke-record-create/ and spaarke-record-card/, the CI workflows and the tests these tasks added. Skill notes and CAPABILITY-INDEX are under .claude/ (sub-agents cannot write there, root §3).</background>
+    <relevant-files>
+      <file role="modify">projects/spaarkeai-mcp-bff-api-r3/README.md</file>
+      <file role="modify">projects/spaarkeai-mcp-bff-api-r3/plan.md</file>
+      <file role="modify">projects/spaarkeai-mcp-bff-api-r3/CLAUDE.md</file>
+      <file role="new">projects/spaarkeai-mcp-bff-api-r3/notes/lessons-learned.md</file>
+      <file role="modify">projects/spaarkeai-mcp-bff-api-r3/notes/defer-issues.md (created by /project-defer-issue-tracking if absent)</file>
+      <file role="modify">.claude/skills/mcp-tool-handler/SKILL.md (optional "record widgets" note; main session only)</file>
+      <file role="modify">.claude/skills/widget-design/SKILL.md (optional; main session only)</file>
+      <file role="canonical-reference">projects/spaarkeai-mcp-bff-api-r2/tasks/090-wrapup-project-close.poml</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="080" status="pending">Docs and user guidance done</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Every F-class review finding is fixed before close; K-class items and other follow-ups are filed with /project-defer-issue-tracking (notes/defer-issues.md AND a GitHub issue, never one without the other).</constraint>
+    <constraint source="ADR-038">/test-diet classifies every test this project added or changed; scaffolding is deleted; maintained tests stay on KEEP paths (including the 040 frozen-bytes tests, the tenant-isolation tests and the ledger partials).</constraint>
+    <constraint source="project">Edits under .claude/ (skill notes, any CAPABILITY-INDEX correction) run in the main session (root CLAUDE.md §3); a sub-agent running this task stops at that step and hands the text to the main session. Skill notes are added only if a lesson would change how the next record/widget tool is built.</constraint>
+    <constraint source="project">Archive with /devops-project-archive only after the owner confirms close; do not rename or move the project folder; the worktree is preserved.</constraint>
+    <constraint source="project">Confirm with the mcp-r2 session (SendMessage local_78d748ef-bf3a-4c12-8666-8435eaf67108) that no Api/Mcp/** or ledger file this project edited is left in a state that conflicts with its ownership, and record the answer in notes/decisions.md.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>.claude/skills/code-review/SKILL.md</file>
+      <file>.claude/skills/adr-check/SKILL.md</file>
+      <file>.claude/skills/test-diet/SKILL.md</file>
+      <file>.claude/skills/repo-cleanup/SKILL.md</file>
+      <file>.claude/skills/doc-drift-audit/SKILL.md</file>
+      <file>.claude/skills/project-defer-issue-tracking/SKILL.md</file>
+      <file>.claude/skills/devops-project-archive/SKILL.md</file>
+      <file>.claude/FAILURE-MODES.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>projects/spaarkeai-mcp-bff-api-r3/spec.md</file>
+      <file>projects/spaarkeai-mcp-bff-api-r3/CLAUDE.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">Final quality gates: run /code-review and /adr-check on all project code; classify findings per task-execute Step 9.5; fix every F-class finding.</step>
+    <step order="2">Run /test-diet for the project and apply its classification.</step>
+    <step order="3">Repository cleanup: /repo-cleanup projects/spaarkeai-mcp-bff-api-r3; approve removals (notes/debug/, notes/spikes/, notes/drafts/) after copying any spike answer still referenced by docs into notes/decisions.md; archive notes/handoffs/ to .archive/.</step>
+    <step order="4">Run /doc-drift-audit for the project's changed paths; fix drift in the docs 080 wrote.</step>
+    <step order="5">README.md: Status Complete, Last Updated date, Phase Complete, Progress 100 %, Completed Date, all Graduation Criteria checked, Changelog completion entry. plan.md: Status Complete; every milestone ✅.</step>
+    <step order="6">Lessons learned: append to notes/lessons-learned.md, one lesson per entry with a one-line summary, recording corrections and confirmed non-obvious approaches and why they mattered; flag durable ones for doc-drift-audit / ai-procedure-maintenance promotion to .claude/FAILURE-MODES.md or an ADR.</step>
+    <step order="7">Main session: add the "record widgets" note to mcp-tool-handler / widget-design if a lesson warrants it; reconcile notes/defer-issues.md with GitHub issues; prune the project CLAUDE.md; confirm Api/Mcp/** state with mcp-r2.</step>
+    <step order="8">Final verification: every task in TASK-INDEX.md is [done] or [cancelled]; run pwsh scripts/check-task-status-drift.ps1; with the owner's confirmation run /devops-project-archive.</step>
+    <step order="9">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` (the bracketed ASCII token is mandatory: task-create Step 5, FAILURE-MODES G-16), set the POML &lt;status&gt; to completed, and run pwsh scripts/check-task-status-drift.ps1</step>
+    <step order="10">If any deviations from plan, document in projects/spaarkeai-mcp-bff-api-r3/notes/ (decisions go to notes/decisions.md)</step>
+  </steps>
+
+  <escalation>
+    <trigger>If code-review or adr-check finds an F-class defect whose fix changes an approved ADR tension path (A or C) or Console behaviour, STOP and escalate per root CLAUDE.md §6.5 rather than closing.</trigger>
+    <trigger>If the owner has not confirmed close, STOP before /devops-project-archive.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>r2's 090 close-out (projects/spaarkeai-mcp-bff-api-r2/tasks/090-wrapup-project-close.poml); task-create Step 3.7 names notes/lessons-learned.md as the per-project convention.</existing>
+    <extension>Procedure reused; the only new file is this project's lessons-learned note, which the convention requires per project.</extension>
+    <cost-of-doing-nothing>Project-close gates (/test-diet, doc drift, deferral reconciliation) are skipped, so scaffolding tests and unfiled follow-ups outlive the project and the next records project re-learns its gotchas.</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">dotnet build; dotnet test</tool>
+    <tool name="npm">widget and UIC builds/tests</tool>
+    <tool name="gh">issues for follow-ups</tool>
+  </tools>
+
+  <outputs>
+    <output type="docs">projects/spaarkeai-mcp-bff-api-r3/README.md</output>
+    <output type="docs">projects/spaarkeai-mcp-bff-api-r3/plan.md</output>
+    <output type="docs">projects/spaarkeai-mcp-bff-api-r3/notes/lessons-learned.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">code-review and adr-check report no open F-class finding; the BFF builds with 0 warnings; ArchTests (incl. the four Mcp.Records* ledger partials and McpWidgetEmbedListGuardTests), contract, auth, tenant, regression and conformance suites pass; both widget builds and the UIC wizard tests pass.</criterion>
+    <criterion testable="true">/test-diet output is applied and recorded.</criterion>
+    <criterion testable="true">README.md and plan.md show Complete with dates; notes/lessons-learned.md exists with at least the lessons the project produced.</criterion>
+    <criterion testable="true">Every notes/defer-issues.md entry has a GitHub issue link.</criterion>
+    <criterion testable="true">The mcp-r2 confirmation is recorded in notes/decisions.md.</criterion>
+    <criterion testable="true">Negative: no task in TASK-INDEX.md is left [open] or [wip]; check-task-status-drift.ps1 reports no drift; the project folder is not renamed or moved.</criterion>
+  </acceptance-criteria>
+
+  <notes>task-create Step 3.7; root CLAUDE.md §7. Test scope here is reconciliation only: no new tests are written in this task beyond fixes for F-class findings.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

@@ -12,7 +12,7 @@ import {
 } from '@fluentui/react-icons';
 import type { HostType } from './TaskPaneHeader';
 import type { HostCapabilities } from '@shared/adapters';
-import { MicrosoftToDoIcon } from './icons/MicrosoftToDoIcon';
+import { MicrosoftToDoIcon } from '@spaarke/ui-components/microsoft-todo-icon';
 
 /**
  * TaskPaneNavigation — tab DATA + the (unmounted) tab-row component for the Office

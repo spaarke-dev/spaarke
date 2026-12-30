@@ -17,7 +17,10 @@
  *   factory has a non-empty catalog to compare against.
  */
 import * as React from 'react';
-import { getXrm as realGetXrm, getClientUrl as realGetClientUrl } from '../../../Spaarke.UI.Components/src/utils/xrmContext';
+import {
+  getXrm as realGetXrm,
+  getClientUrl as realGetClientUrl,
+} from '../../../Spaarke.UI.Components/src/utils/xrmContext';
 // #1416: the REAL cleanGuid (ADR-044: strip braces, trim, lowercase) — dependency-free deep import,
 // same pattern as realGetXrm. Never re-implement it here: an identity stub hides brace/case bugs.
 import { cleanGuid as realCleanGuid } from '../../../Spaarke.UI.Components/src/utils/guid';
@@ -146,6 +149,12 @@ export const PanelSplitter: React.FC<any> = () => null;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export const useTwoPanelLayout: (...args: any[]) => any = () => ({});
 
+// messaging-communication-app-r4 (tasks 011-013, message attachments): `CommunicationsWorkspaceWidget.tsx` reads the BFF's
+// public `messageAttachments` flag through these two. The stub hook answers "flag off" (no attach control) and the
+// constant mirrors the real value in services/publicFeatureFlags.ts; nothing here mounts the widget.
+export const usePublicFeatureFlag: (...args: unknown[]) => boolean = () => false;
+export const MESSAGE_ATTACHMENTS_FEATURE_FLAG = 'messageAttachments';
+
 // `RichFilePreviewDialog` — DailyBriefingApp.tsx imports it directly.
 export interface IRichFilePreviewDialogMockProps {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -217,6 +226,14 @@ export const createWorklistService: (...args: any[]) => any = () => ({});
 export const launchDecisionWizard: (...args: any[]) => Promise<any> = async () => ({
   opened: false,
   reason: 'no-host',
+});
+// `navigateToWebResourceSurfaceAsync` (ip-module task 041): `ip.registration.ts` opens the IP create wizard through it; inert here (no host).
+export const navigateToWebResourceSurfaceAsync: (params: {
+  webresourceName: string;
+  data: string;
+  title?: string;
+}) => Promise<{ launched: boolean; cancelled?: boolean; failed?: boolean; busy?: boolean }> = async () => ({
+  launched: false,
 });
 // `openInvoiceReview` (ontology task 175): the Worklist's billing-item opener, passed through by `worklist.registration.ts`; inert here.
 export const openInvoiceReview: (...args: unknown[]) => Promise<void> = async () => undefined;
@@ -477,6 +494,8 @@ export const SECTION_METADATA_CATALOG: ReadonlyArray<{ id: string; widthPreferen
   { id: 'decisionRecords' },
   { id: 'analysis' },
   { id: 'communications' },
+  { id: 'ip' },
+  { id: 'docketing' },
 ];
 
 // Drift guard (task 092, 2026-10-04, added per reviewer request after this
@@ -503,6 +522,7 @@ const _driftGuard = {
   DecisionRecordsWidget,
   createWorklistService,
   launchDecisionWizard,
+  navigateToWebResourceSurfaceAsync,
   openInvoiceReview,
   EntityCreationService,
   cleanGuid,
@@ -519,6 +539,8 @@ const _driftGuard = {
   applyResolverFields,
   updateChildRecordViaBff,
   OOB_MODAL_SIZES,
+  usePublicFeatureFlag,
+  MESSAGE_ATTACHMENTS_FEATURE_FLAG,
   // SECTION_METADATA_CATALOG deliberately EXCLUDED — see note below.
 } satisfies Partial<typeof import('@spaarke/ui-components')>;
 void _driftGuard;

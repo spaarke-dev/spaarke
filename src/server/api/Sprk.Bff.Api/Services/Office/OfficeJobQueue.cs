@@ -3,6 +3,7 @@ using Azure.Messaging.ServiceBus;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Sprk.Bff.Api.Configuration;
+using Sprk.Bff.Api.Infrastructure.Auth;
 using Sprk.Bff.Api.Models.Office;
 using Sprk.Bff.Api.Workers.Office;
 using Sprk.Bff.Api.Workers.Office.Messages;
@@ -15,25 +16,37 @@ namespace Sprk.Bff.Api.Services.Office;
 /// </summary>
 public class OfficeJobQueue
 {
-    private readonly ServiceBusClient _serviceBusClient;
+    private readonly ServiceBusSenderCache _senderCache;
     private readonly ServiceBusOptions _serviceBusOptions;
     private readonly ILogger<OfficeJobQueue> _logger;
 
     // Queue names for Office workers
     private const string UploadFinalizationQueueName = "office-upload-finalization";
 
+    /// <param name="senderCache">
+    /// The shared sender cache (the container supplies it). Null builds a private cache over <paramref name="serviceBusClient"/>
+    /// (standalone construction in unit tests).
+    /// </param>
     public OfficeJobQueue(
         ServiceBusClient serviceBusClient,
         IOptions<ServiceBusOptions> serviceBusOptions,
-        ILogger<OfficeJobQueue> logger)
+        ILogger<OfficeJobQueue> logger,
+        ServiceBusSenderCache? senderCache = null)
     {
-        _serviceBusClient = serviceBusClient;
+        _senderCache = senderCache ?? new ServiceBusSenderCache(serviceBusClient);
         _serviceBusOptions = serviceBusOptions.Value;
         _logger = logger;
     }
 
     /// <summary>
-    /// Queues a job to the Service Bus for background processing.
+    /// #4858: the message key of save job <paramref name="jobId"/>, and of no other save. The worker skips every message whose key it
+    /// finished in the last 7 days, so a key shared by two saves (the save's own idempotency key names neither the person nor
+    /// the single save) loses the second one's work. A retry or a second delivery is the same job, so it keeps the key.
+    /// </summary>
+    internal static string MessageKey(Guid jobId) => $"office-save|{jobId:N}";
+
+    /// <summary>
+    /// Queues a job to the Service Bus for background processing, under its own <see cref="MessageKey"/>.
     /// </summary>
     /// <param name="isVersionSave">Task 029: true only on the version-save path. Stamps
     /// <see cref="UploadFinalizationPayload.VersionSaveJobId"/> with <paramref name="jobId"/> so the worker refreshes the
@@ -45,9 +58,12 @@ public class OfficeJobQueue
     /// an email-derived save whose document was created Restricted — the worker then creates its children Restricted.</param>
     /// <param name="attachmentsOnly">Task 138: a re-save that adds the not-yet-saved attachments of the email already saved
     /// as <paramref name="documentId"/> (<see cref="UploadFinalizationPayload.AttachmentsOnly"/>).</param>
+    /// <param name="emailFilingDecision">Task 155c: what the Outlook email save decided for its <c>.eml</c> under the communication
+    /// (<see cref="UploadFinalizationPayload.EmailFilingDecision"/>), so the worker's documents for the save take it. Null for every
+    /// other save (omitted from the payload).</param>
+    /// <param name="besideArchivedEml">Task 171: <see cref="UploadFinalizationPayload.BesideArchivedEml"/>.</param>
     public async Task QueueUploadFinalizationAsync(
         Guid jobId,
-        string idempotencyKey,
         string correlationId,
         string userId,
         SaveRequest request,
@@ -61,7 +77,9 @@ public class OfficeJobQueue
         CancellationToken cancellationToken,
         Guid? createdByPersonId = null,
         Guid? relatedCommunicationId = null,
-        bool attachmentsOnly = false)
+        bool attachmentsOnly = false,
+        EmailFilingDecisionPayload? emailFilingDecision = null,
+        bool besideArchivedEml = false)
     {
         _logger.LogDebug(
             "Queueing upload finalization job {JobId} for {ContentType}",
@@ -142,6 +160,8 @@ public class OfficeJobQueue
             CreatedByPersonId = createdByPersonId, // task 146 c1-r1 — carried with the team
             RelatedCommunicationId = relatedCommunicationId, // task 130 — the children's communication link
             AttachmentsOnly = attachmentsOnly, // task 138 — add missing attachments under the existing .eml only
+            BesideArchivedEml = besideArchivedEml, // task 171 — decided again right before the worker stores
+            EmailFilingDecision = emailFilingDecision, // task 155c — the .eml's filing, for the documents the worker creates
         };
 
         // Create the job message
@@ -151,7 +171,7 @@ public class OfficeJobQueue
             JobType = OfficeJobType.UploadFinalization,
             SubjectId = itemId,
             CorrelationId = correlationId,
-            IdempotencyKey = idempotencyKey,
+            IdempotencyKey = MessageKey(jobId),
             Attempt = 1,
             MaxAttempts = 3,
             UserId = userId,
@@ -159,7 +179,8 @@ public class OfficeJobQueue
         };
 
         // Send to Service Bus
-        var sender = _serviceBusClient.CreateSender(UploadFinalizationQueueName);
+        // The shared per-queue sender: the cache owns its lifetime, so it is not disposed here.
+        var sender = _senderCache.Get(UploadFinalizationQueueName);
 
         var sbMessage = new ServiceBusMessage(JsonSerializer.Serialize(message))
         {
@@ -177,7 +198,6 @@ public class OfficeJobQueue
         };
 
         await sender.SendMessageAsync(sbMessage, cancellationToken);
-        await sender.DisposeAsync();
 
         _logger.LogInformation(
             "Upload finalization job {JobId} queued to Service Bus for {ContentType}",

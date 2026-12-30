@@ -97,12 +97,12 @@ public class AccessInheritanceProvisionalMarkerGuardTests
         foreach (var file in SourceScan.ServerSourceFiles())
         {
             var relative = SourceScan.Relative(file).Replace('\\', '/');
-            var forged = ForgedMarkerWrites(File.ReadAllText(file), relative == RecordFile);
+            var forged = ForgedMarkerWrites(SourceScan.ReadText(file), relative == RecordFile);
             if (forged != 0)
                 problems.Add($"{relative}: {forged} write(s) of OwnProvisional outside {Factory} (and Parse's read-back)");
         }
 
-        var recordSource = File.ReadAllText(Path.Combine(SourceScan.RepoRoot, RecordFile.Replace('/', Path.DirectorySeparatorChar)));
+        var recordSource = SourceScan.ReadText(Path.Combine(SourceScan.RepoRoot, RecordFile.Replace('/', Path.DirectorySeparatorChar)));
         Assert.True(
             DocumentCreateStagesCommunicationFieldsGuardTests.MethodBody(recordSource, Factory) is { } factory
             && SetTrue.Matches(factory).Count == 1,
@@ -119,12 +119,12 @@ public class AccessInheritanceProvisionalMarkerGuardTests
         foreach (var file in SourceScan.ServerSourceFiles())
         {
             var relative = SourceScan.Relative(file).Replace('\\', '/');
-            var outside = FactoryCallsOutsideTheOutcome(File.ReadAllText(file), relative == OutcomeFile);
+            var outside = FactoryCallsOutsideTheOutcome(SourceScan.ReadText(file), relative == OutcomeFile);
             if (outside != 0)
                 problems.Add($"{relative}: {outside} call(s) of {Factory} outside {OutcomeMethod}");
         }
 
-        var outcomeSource = File.ReadAllText(Path.Combine(SourceScan.RepoRoot, OutcomeFile.Replace('/', Path.DirectorySeparatorChar)));
+        var outcomeSource = SourceScan.ReadText(Path.Combine(SourceScan.RepoRoot, OutcomeFile.Replace('/', Path.DirectorySeparatorChar)));
         Assert.True(
             DocumentCreateStagesCommunicationFieldsGuardTests.MethodBody(outcomeSource, OutcomeMethod) is { } body
             && FactoryCall.Matches(body).Count == 1,

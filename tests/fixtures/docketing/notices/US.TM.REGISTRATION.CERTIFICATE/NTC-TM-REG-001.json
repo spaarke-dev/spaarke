@@ -1,0 +1,90 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-TM-REG-001",
+  "synthetic": true,
+  "channel": "pdfText",
+  "document": {
+    "fileName": "notice-tm-reg-001.pdf",
+    "text": "United States Patent and Trademark Office\nRegistration Certificate\nSerial Number: 87/000,101\nMark: SUNDERLING\nRegistration Date: March 17, 2026\nApplicant: Sablecrest Diagnostics Inc.\nAttorney Docket No.: TSM-1783\n\nCertificate of Registration\n\nThe mark shown above is registered on the Principal Register under Registration No. 5,200,101 on March 17, 2026. The registration remains in force for ten years, subject to the filing of the required maintenance documents between the fifth and sixth year.\n\nGoods and services: Class 42: software as a service for laboratory data.\n\nTrademark examining attorneys communicate by electronic mail; replies are filed through the electronic system."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.TM.REGISTRATION.CERTIFICATE",
+    "ipType": "TRADEMARK",
+    "office": "US",
+    "recognition": {
+      "expected": "titlePhrase",
+      "signals": [
+        {
+          "kind": "titlePhrase",
+          "value": "Registration Certificate",
+          "span": {
+            "part": "document",
+            "start": 42,
+            "end": 66,
+            "text": "Registration Certificate"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "documentDate",
+      "value": "2026-03-17",
+      "span": {
+        "part": "document",
+        "start": 129,
+        "end": 143,
+        "text": "March 17, 2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "registrationDate",
+        "value": "2026-03-17",
+        "span": {
+          "part": "document",
+          "start": 340,
+          "end": 354,
+          "text": "March 17, 2026"
+        }
+      },
+      {
+        "name": "markText",
+        "value": "SUNDERLING",
+        "span": {
+          "part": "document",
+          "start": 99,
+          "end": 109,
+          "text": "SUNDERLING"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "serialNumber",
+      "normalised": "87000101",
+      "span": {
+        "part": "document",
+        "start": 82,
+        "end": 92,
+        "text": "87/000,101"
+      },
+      "fixtureRightId": "5b1c2d3e-0000-4000-8000-000000000150",
+      "alternates": [
+        {
+          "numberKind": "registrationNumber",
+          "normalised": "5200101",
+          "span": {
+            "part": "document",
+            "start": 327,
+            "end": 336,
+            "text": "5,200,101"
+          }
+        }
+      ]
+    },
+    "variant": [
+      "clean-pdf",
+      "fixture-number"
+    ]
+  }
+}

@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="020" project="ci-self-hosting-r1">
+  <metadata>
+    <title>Private-readiness inventory and history scan</title>
+    <phase>3 Private-readiness</phase>
+    <gate>startable</gate>
+    <status>in-progress</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Creates new files (reports); read-only investigation with explicit constraints</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Inventory and scan with a fixed list of checks</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>A</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>none</deps>
+    <tags>devops, ci-cd, config</tags>
+  </metadata>
+
+  <prompt>Find everything that breaks or is lost when the repository becomes private, export what cannot be read afterwards, and scan the full git history for secrets.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in GitHub repository settings, the gh CLI and secret scanning.</role>
+  <goal>notes/private-readiness.md lists every anonymous reader of the repository, the exported secret-scanning alerts, the result of a full-history gitleaks scan with each finding classified, Actions storage use, and the current settings the cutover must preserve.</goal>
+
+  <context>
+    <background>Secret-scanning alerts, code-scanning results and anonymous access end when a personal-account repository goes private. The repository has been public since early December 2026. Design section 4.</background>
+    <relevant-files>
+      <file role="canonical-reference">projects/ci-self-hosting-r1/design.md</file>
+      <file role="canonical-reference">docs/guides/GITHUB-ACTIONS-AZURE-OIDC-SETUP.md</file>
+    </relevant-files>
+    <dependencies>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">This task is read-only against GitHub and Azure: `gh api` GET requests and local scans only. It changes no setting and rotates nothing.</constraint>
+    <constraint source="project">The report never contains a secret value: each finding is recorded as file path, commit, line, rule id and the first 4 characters followed by a mask.</constraint>
+    <constraint source="project">gitleaks is run from a downloaded release binary verified against its published checksum, kept outside the repository; it is not committed by this task (task 021 adds it to hooks and CI).</constraint>
+    <constraint source="project">This task does not weaken, skip or delete a test or a CI check to make something pass; a failing test is fixed in this task's PR (root CLAUDE.md section 6; spec NFR-01).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/ci-self-hosting-r1/CLAUDE.md</file>
+      <file>projects/ci-self-hosting-r1/spec.md</file>
+      <file>projects/ci-self-hosting-r1/design.md</file>
+      <file>.claude/skills/ci-cd/SKILL.md</file>
+      <file>docs/guides/GITHUB-ACTIONS-AZURE-OIDC-SETUP.md</file>
+      <file>.claude/constraints/provisioning.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Record current settings with `gh api`: visibility, security_and_analysis, rulesets and the master rules, environments with protection rules and branch policies, repository variables, secret names (not values), runners, Actions permissions, fork count, collaborators.</step>
+    <step order="2">Export open and resolved secret-scanning alerts (`gh api repos/{repo}/secret-scanning/alerts --paginate`): number, state, secret type, location, resolution. Mask values.</step>
+    <step order="3">Export code-scanning alert counts by tool, so the Trivy replacement in task 022 can be compared.</step>
+    <step order="4">Search for anonymous readers of the repository: `raw.githubusercontent.com/spaarke-dev`, `github.com/spaarke-dev/spaarke/(raw|releases|blob|archive)`, badge URLs, `git clone https://github.com/spaarke-dev` without credentials, in src/, scripts/, infrastructure/, docs/, .github/, config/ and deployed app settings templates. Classify each: build-time, runtime, documentation link.</step>
+    <step order="5">Run gitleaks over the full history (`gitleaks git --log-opts=--all`). Classify each finding: test fixture, placeholder, public identifier (client id, tenant id), or real secret.</step>
+    <step order="6">Report Actions storage: artifact and cache usage (`gh api repos/{repo}/actions/cache/usage`, artifact list with sizes and retention).</step>
+    <step order="7">Write notes/private-readiness.md with one section per step and a final list "must fix before the switch" and "owner must rotate".</step>
+    <step order="8">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="9">If any deviations from plan, document in projects/ci-self-hosting-r1/notes/.</step>
+  </steps>
+
+  <escalation>
+    <trigger>Ask for the owner's approval before rotating, revoking or deleting any secret found, because rotation changes live credentials and follows `.claude/constraints/provisioning.md` (root CLAUDE.md §6 and §9). Report the finding at once; finish the inventory meanwhile.</trigger>
+  </escalation>
+
+  <tools>
+    <tool name="gh">GitHub CLI: read runs, jobs and settings; open PRs</tool>
+    <tool name="dotnet">Build and run ArchTests and unit tests</tool>
+    <tool name="terminal">pwsh, bash, az, actionlint</tool>
+  </tools>
+
+  <outputs>
+    <output type="docs">projects/ci-self-hosting-r1/notes/private-readiness.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">notes/private-readiness.md records each setting listed in step 1 with its value on the day of the run.</criterion>
+    <criterion testable="true">Every secret-scanning alert is listed with state and resolution, with values masked.</criterion>
+    <criterion testable="true">Every anonymous-reader hit is classified, and each runtime or build-time reader has a named fix or is on the "must fix before the switch" list.</criterion>
+    <criterion testable="true">Every gitleaks finding is classified; each real secret is on the "owner must rotate" list with where it is used.</criterion>
+    <criterion testable="true">Negative: the note contains no unmasked secret value (verified by running gitleaks on the note itself).</criterion>
+    <criterion testable="true">No repository setting, secret or Azure resource was changed.</criterion>
+  </acceptance-criteria>
+
+  <notes>A first search on 2026-12-23 found raw-URL references only in docs and a skill, none in source. Repository secrets on that day: 11 names, listed in design section 3. 2026-12-23: inventory done; the readiness note is held out of the repository until the owner has finished an action it depends on, then committed. Detail is in the owner's private note.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

@@ -94,7 +94,7 @@ public class AppNotificationOptionsTests
         entities.Setup(e => e.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()))
             .Callback<Entity, CancellationToken>((e, _) => created.Add(e))
             .ReturnsAsync(Guid.NewGuid());
-        return (new NotificationActionCore(entities.Object, NullLogger.Instance), created);
+        return (new NotificationActionCore(entities.Object, () => throw new InvalidOperationException("no regarding record: never asked"), NullLogger.Instance), created);
     }
 
     [Theory]

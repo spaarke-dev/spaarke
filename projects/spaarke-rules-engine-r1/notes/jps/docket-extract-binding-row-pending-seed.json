@@ -1,0 +1,29 @@
+{
+  "$comment": "STAGED sprk_playbookconsumer (Binding) row for docket-extract (spaarke-rules-engine-r1 task 506, FR-32). Deliberately NOT in infra/dataverse/sprk_playbookconsumer-rows.json (a table -> mirror projection; never hand-author routing that does not exist in a live table). A live row without the ConsumerTypes constant trips RoutingConsumerTypeHealthCheck (Unhealthy), and a constant in ConsumerTypes.All without the row reports Degraded, so the row and the constant ship in the same deploy step. Same precedent as docket-interpret-binding-row-pending-seed.json (task 507). A Linear AI Consumer reached only through its facade (IDocketExtractionAi), so every chat-loop / click-path column is null. Until step 3, DocketExtractionAi.ConsumerType holds the key.",
+  "deploySequence": [
+    "1. Create the live sprk_analysisaction row for docket-extract (it does not exist; Deploy-ActionMirrors.ps1 only updates an existing row and reports MISSING ROW otherwise): sprk_actioncode=docket-extract, sprk_name/description from infra/dataverse/actions/docket-extract.action.json, sprk_systemprompt = the JPS subset of that file ($schema, $version, instruction, output, examples, metadata; no $comment*), sprk_outputschemajson = infra/dataverse/outputschemas/docket-extract.schema.json, sprk_modeltier = 100000000 (Fast), sprk_temperature = 0. Then run Deploy-ActionMirrors.ps1 -Filter docket-extract -DryRun to prove zero diff. Needs the owner OK for a live change (task 710).",
+    "2. Insert the row below into infra/dataverse/sprk_playbookconsumer-rows.json in consumerType-alphabetical order, and run scripts/dataverse/Seed-PlaybookConsumers.ps1 against the environment.",
+    "3. In the SAME step add ConsumerTypes.DocketExtract = \"docket-extract\" to src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/ConsumerTypes.cs and to ConsumerTypes.All, and point DocketExtractionAi.ConsumerType at it. Never deploy the constant without the live row, or the row without the constant.",
+    "4. Run scripts/dataverse/Seed-PlaybookConsumers.ps1 -DiffOnly: zero drift.",
+    "5. Only then may Rules:Extraction:Enabled be set true on that environment (owner OK); with it false the BFF never resolves the Action."
+  ],
+  "row": {
+    "consumerType": "docket-extract",
+    "consumerCode": "default",
+    "environment": "*",
+    "name": "Docket Extract (field extraction)",
+    "priority": 500,
+    "enabled": true,
+    "playbookName": null,
+    "actionCode": "docket-extract",
+    "ucid": null,
+    "disposition": null,
+    "risk": null,
+    "captureMode": null,
+    "surfaces": null,
+    "chipTransitions": null,
+    "onEventBindings": null,
+    "matchConditions": null,
+    "toolDescription": null
+  }
+}

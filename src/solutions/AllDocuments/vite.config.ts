@@ -1,24 +1,6 @@
-import { defineConfig } from "vite";
-import react from "@vitejs/plugin-react";
-import { viteSingleFile } from "vite-plugin-singlefile";
+// Code Page build config from the shared factory - see ../vite.wizard.shared.ts
 import path from "path";
+import { fileURLToPath } from "url";
+import { createCodePageViteConfig } from "../vite.wizard.shared";
 
-export default defineConfig({
-  plugins: [react(), viteSingleFile()],
-  resolve: {
-    alias: {
-      "@": path.resolve(__dirname, "./src"),
-    },
-  },
-  build: {
-    outDir: "dist",
-    sourcemap: false,
-    assetsInlineLimit: 100000000,
-    rollupOptions: {
-      output: {
-        manualChunks: undefined,
-      },
-    },
-  },
-  base: "./",
-});
+export default createCodePageViteConfig(path.dirname(fileURLToPath(import.meta.url)), { sharedLibsFromSource: false });

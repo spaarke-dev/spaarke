@@ -36,7 +36,7 @@ The direct import IS safe inside the shared library because webpack processes th
 
 ---
 
-### 2. Manifest layout: `MatterHeader/control/index.ts` vs sibling pattern
+### 2. Manifest layout: `RecordHeader/control/index.ts` vs sibling pattern
 
 **Symptom**: `pcf-scripts build` errors "cannot find manifest"; ControlManifest.xml not emitted; task 023 pack.ps1 can't find the built manifest to copy.
 
@@ -44,7 +44,7 @@ The direct import IS safe inside the shared library because webpack processes th
 - `SemanticSearchControl`, `DocumentRelationshipViewer` — manifest + `index.ts` are SIBLINGS at `PCFName/PCFName/`
 - Documentation examples and some templates — manifest at PCF root, class at `PCFName/control/index.ts`
 
-**Fix**: Pick one, document it in `plan.md`, keep the manifest's `<code path="…" order="1"/>` element consistent with the class location. This project used `MatterHeader/control/index.ts` throughout — see `src/client/pcf/MatterHeader/control/ControlManifest.Input.xml` for the `<code path="index.ts" order="1"/>` element (path relative to the manifest file).
+**Fix**: Pick one, document it in `plan.md`, keep the manifest's `<code path="…" order="1"/>` element consistent with the class location. The record-header PCFs use `control/index.ts` — see `src/client/pcf/RecordHeader/control/ControlManifest.Input.xml` for the `<code path="index.ts" order="1"/>` element (path relative to the manifest file).
 
 Whichever pattern you pick, the manifest's `path` attribute is what pcf-scripts follows.
 
@@ -62,11 +62,11 @@ Property 'contextInfo' does not exist on type 'Mode'.
 **Fix**: Type-cast at the read site:
 
 ```typescript
-// src/client/pcf/MatterHeader/control/index.ts
+// src/client/pcf/RecordHeader/control/index.ts (simplified)
 public updateView(context: ComponentFramework.Context<IInputs>): React.ReactElement {
   const contextInfo = (context.mode as unknown as { contextInfo?: { entityId?: string } }).contextInfo;
   const recordId = contextInfo?.entityId || '';
-  return React.createElement(MatterHeaderHost, { recordId, ... });
+  return React.createElement(RecordHeaderHost, { recordId, ... });
 }
 ```
 
@@ -108,12 +108,12 @@ Cannot find module 'ajv/dist/compile/codegen'
 **Fix**: Wrap the PCF's view in your OWN `<FluentProvider>`. Fluent v9's `applyStylesToPortals` (default `true`) explicitly injects theme variables into portal subtrees.
 
 ```typescript
-// src/client/pcf/MatterHeader/control/MatterHeaderHost.tsx
+// src/client/pcf/RecordHeader/control/RecordHeaderHost.tsx (simplified)
 import { FluentProvider, webLightTheme } from '@fluentui/react-components';
 
-export const MatterHeaderHost: React.FC<Props> = props => (
+export const RecordHeaderHost: React.FC<Props> = props => (
   <FluentProvider theme={webLightTheme} style={{ width: '100%' }}>
-    <MatterHeaderView {...props} />
+    <RecordHeaderView {...props} />
   </FluentProvider>
 );
 ```
@@ -210,7 +210,7 @@ async function saveField(fieldName: string, newValue: string): Promise<void> {
 }
 ```
 
-For lookups the setValue payload is `[{ id, name, entityType }]`. `null` clears. Reference: `AssociationResolver/handlers/FieldMappingHandler.ts` line 440.
+For lookups the setValue payload is `[{ id, name, entityType }]`. `null` clears. (The former reference, `AssociationResolver/handlers/FieldMappingHandler.ts`, was deleted with that control.)
 
 ---
 
@@ -236,7 +236,7 @@ module.exports = {
 };
 ```
 
-3. **Deep-path imports** in `MatterHeaderView.tsx`-equivalents — bypass the top-level `@spaarke/ui-components` barrel which drags `EntityCreationService` → `mammoth` (~550 KiB of docx deps):
+3. **Deep-path imports** in `RecordHeaderView.tsx`-equivalents — bypass the top-level `@spaarke/ui-components` barrel which drags `EntityCreationService` → `mammoth` (~550 KiB of docx deps):
 ```typescript
 // ✅ RIGHT
 import { FieldGrid, TextField } from '@spaarke/ui-components/dist/components/RecordHeader';
@@ -246,7 +246,7 @@ import { LookupField } from '@spaarke/ui-components/dist/components/LookupField/
 import { FieldGrid, TextField, LookupField } from '@spaarke/ui-components';
 ```
 
-R1's MatterHeader dropped from **1.57 MiB → 38 KB** (43× reduction) via this triad. See `projects/record-header-and-notepad-r1/notes/bundle-size.md` for the full accounting.
+R1's MatterHeader (retired 2026-12-07, #3095; RecordHeader replaced it) dropped from **1.57 MiB → 38 KB** (43× reduction) via this triad. See `projects/record-header-and-notepad-r1/notes/bundle-size.md` for the full accounting.
 
 **DEF-06 (in-flight Phase 6)** will replace deep-path imports with clean subpath imports once `@spaarke/ui-components/package.json` gets an `exports` map. Until then, deep-path is required.
 
@@ -259,7 +259,7 @@ R1's MatterHeader dropped from **1.57 MiB → 38 KB** (43× reduction) via this 
 | `SemanticSearchControl` | 3.x | tsconfig.json reference, siblings layout, virtual + platform-library |
 | `DocumentRelationshipViewer` | 2.x | pack.ps1 System.IO.Compression reference, siblings layout |
 | `VisualHost` | 1.4.x | FluentProvider wrap for portal-vars (§6), ThemeProvider.ts (152 LOC) for dark mode |
-| `MatterHeader` | 1.0.11 | ALL 10 gotchas (surfaced this pattern doc) |
+| `RecordHeader` | 1.1.x | Successor to `MatterHeader` (1.0.11 surfaced all 10 gotchas; retired 2026-12-07, #3095) |
 
 ---
 

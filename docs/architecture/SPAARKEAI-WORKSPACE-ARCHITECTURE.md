@@ -80,7 +80,7 @@ The `usePaneEvent('workspace', ...)` subscription in `WorkspacePane` handles `wi
 
 ```
 event.type === 'widget_load' && !event.tabId
-  → manager.addTab(widgetType, widgetData, displayName)  // FIFO eviction at MAX_WORKSPACE_TABS = 8
+  → manager.addTab(widgetType, widgetData, displayName)  // at MAX_WORKSPACE_TABS = 8 the oldest tab without unsaved work closes
   → resolveWorkspaceWidget(widgetType).then(Component)
   → manager.resolveTabComponent(tabId, Component, displayName)
   → dispatch('workspace', { type: 'widget_load', tabId, tabCount })  // ack to ShellStageManager
@@ -138,7 +138,7 @@ The **`'workspace'` widget type** (registration #16, lines 542-566 of `register-
 
 | File | Role |
 |---|---|
-| `WorkspaceTabManager.ts` | Plain TS class — tab state + FIFO eviction at `MAX_WORKSPACE_TABS = 8` + persistence snapshots; `restoreFromPersistence` preserves restored tab ids AND advances `_nextSeq` past them (id-collision fix, G-P3 round 3) |
+| `WorkspaceTabManager.ts` | Plain TS class — tab state + the limit `MAX_WORKSPACE_TABS = 8` (the oldest tab without unsaved work closes; when every tab has unsaved work, no new tab opens and a notice says so) + persistence snapshots; `restoreFromPersistence` preserves restored tab ids AND advances `_nextSeq` past them (id-collision fix, G-P3 round 3) |
 | `WorkspaceTabManagerComponent.tsx` | Renders tab strip + active widget; left/right scroll arrows; close affordance (Task 107) |
 | `WorkspacePaneMenu.tsx` | PaneHeader rightSlot — "Switch Workspace" dropdown; pin toggles; "+ New Workspace" wizard launch; Manage workspaces (Task 093) |
 | `AddToAssistantToggle.tsx` | Per-tab "Visible to assistant" Switch (§3.6) — flips `visibleToAssistant`, dispatches `workspace.tab_edited` (field names only) |
@@ -220,10 +220,10 @@ Authentication: all routes are `RequireAuthorization()` from `WorkspaceLayoutEnd
 | `POST /api/workspace/layouts` | `CreateLayoutAsync` | Max 10 user layouts/user; clears existing default if new one is default. |
 | `PUT /api/workspace/layouts/{id}` | `UpdateLayoutAsync` | Rejects system layouts (hard-coded OR `IsSystem=true` Dataverse). |
 | `DELETE /api/workspace/layouts/{id}` | `DeleteLayoutAsync` | Same system rejection. Hard delete (user confirmed "this cannot be undone"). |
-| `GET /api/ai/chat/sessions/{id}/tabs` | `ChatEndpoints` | NFR-09 tab persistence — restore on mount. 404 = benign (no tabs yet). |
-| `PATCH /api/ai/chat/sessions/{id}/tabs` | `ChatEndpoints` | NFR-09 tab persistence — debounced write-through every ~200ms. |
+| `GET /api/ai/chat/sessions/{id}/tabs` | `ChatEndpoints` | NFR-09 tab persistence — restore on mount. 404 = benign (no tabs yet). Returns ids and settings per widget type (`SessionTabContentRules`); a Compose tab of a document gets the storage ids of the document's own row after the caller's Read check. A tab with `state` `unavailable` or `try-again` has no data. |
+| `PATCH /api/ai/chat/sessions/{id}/tabs` | `ChatEndpoints` | NFR-09 tab persistence — debounced write-through every ~200ms. The body lists every open tab. A stored tab with an unsaved draft is removed only when `closedTabIds` names it or `discardedDraftTabIds` names its draft. When its id comes back with other content, the draft moves to a tab `{id}-held{n}`. A stored tab without a draft that the body leaves out was closed, unless a read withheld it; then `closedTabIds` has to name it (`SessionTabMerge`). 413 `session.tab-draft-too-large` and 400 `session.too-many-tabs` store nothing. |
 | `GET /api/ai/dailybriefing` | `DailyBriefingEndpoints` | LegalWorkspace's Daily Briefing data. |
-| `GET /api/ai/chat/context-mappings/standalone` | `ChatEndpoints` | Recommended playbook for resolved entity context. |
+| `GET /api/ai/chat/context-mappings/standalone` | `ChatEndpoints` | Recommended playbook for resolved entity context. The Console does not call it. |
 
 The SpaarkeAi `useWorkspaceLayouts` hook (`src/solutions/SpaarkeAi/src/hooks/useWorkspaceLayouts.ts`) and LegalWorkspace's `useWorkspaceLayouts` (`src/solutions/LegalWorkspace/src/hooks/useWorkspaceLayouts.ts`) are TWO SEPARATE files that both call `GET /api/workspace/layouts` + `GET /api/workspace/layouts/default`. They differ in fallback strategy and in whether they parse `sectionsJson` into `LayoutJson`. See §1 of the Componentization Audit.
 

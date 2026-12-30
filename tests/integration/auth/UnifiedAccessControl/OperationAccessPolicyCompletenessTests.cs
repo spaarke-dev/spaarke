@@ -172,6 +172,8 @@ public class OperationAccessPolicyCompletenessTests
     [InlineData("event.attach_regarding")] // task 159: literal in AddRecordRouteAccessAuthorizationFilter("…") (EventEndpoints POST /)
     [InlineData("entity.associate_document")]
     [InlineData("memory.pin_matter")] // task 166: HasRequiredRights(rights, PinMatterOperation) const indirection
+    [InlineData("project.link_matter")] // mcp-bff-api-r3 task 028: AddRecordRouteAccessAuthorizationFilter(ChildRecordEndpoints.LinkProjectOperation, …)
+    [InlineData("matter.link_project")] // mcp-bff-api-r3 task 028: the same route's matter decision
     public void SourceScan_DiscoversKnownCallSiteOperation(string operation)
     {
         var discovered = DiscoverCallSites().Select(c => c.Operation).ToHashSet(StringComparer.Ordinal);
@@ -271,6 +273,8 @@ public class OperationAccessPolicyCompletenessTests
     [InlineData("event.attach_regarding", AccessRights.Read | AccessRights.AppendTo)] // task 159: the regarding record is attached TO; #3181 (D-3181): Read as well, the create copies its name and number
     [InlineData("entity.associate_document", AccessRights.AppendTo)]
     [InlineData("memory.pin_matter", AccessRights.AppendTo)] // task 166: a matter pin ATTACHES content to the matter
+    [InlineData("project.link_matter", AccessRights.Read | AccessRights.Append)] // mcp-bff-api-r3 task 028: a symmetric N:N needs Append on both tables (Learn: security-roles-privileges)
+    [InlineData("matter.link_project", AccessRights.Read | AccessRights.Append)] // mcp-bff-api-r3 task 028: same rule, matter side
     public void RegressionA3A20_Operation_ResolvesWithLeastPrivilegeRights(
         string operation, AccessRights expected)
     {
@@ -302,6 +306,8 @@ public class OperationAccessPolicyCompletenessTests
     [InlineData("event.attach_regarding")] // task 159
     [InlineData("entity.associate_document")]
     [InlineData("memory.pin_matter")] // task 166
+    [InlineData("project.link_matter")] // mcp-bff-api-r3 task 028
+    [InlineData("matter.link_project")] // mcp-bff-api-r3 task 028
     public void RegressionA3A20_Operation_DoesNotRequireDeleteOrShare(string operation)
     {
         var rights = OperationAccessPolicy.GetRequiredRights(operation);

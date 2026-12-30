@@ -1,0 +1,33 @@
+{
+  "schemaVersion": "1.0",
+  "calendarId": "FIX-EUIPO",
+  "office": "EM",
+  "kind": "office",
+  "timeZone": "Europe/Madrid",
+  "calendarVersion": "2026.1",
+  "description": "Golden-corpus fixture: weekends plus one synthetic 7-hour IT outage with an extension decision (case-017, unconfirmed, phase 3). EUIPO closing days are NOT modelled. Not convertible and left out: the synthetic 5-hour outage of 2027-03-10 (not a closed day), and the EX-26-17 regional extension of 7-9 Nov 2026 for parties in Poland (case-018), because an attribute-conditioned closed day (appliesWhen) is reserved and calendar.schema.json v1 has no field for it.",
+  "assurance": "authored-draft",
+  "coverage": {
+    "from": "2026-01-01",
+    "to": "2027-12-31"
+  },
+  "weekendDays": [
+    "SATURDAY",
+    "SUNDAY"
+  ],
+  "sources": [
+    {
+      "id": "SYNTHETIC-FIXTURE",
+      "title": "Synthetic fixture entry: no EUIPO publication; invented for golden case-017",
+      "url": "https://euipo.europa.eu/"
+    }
+  ],
+  "closedDays": [
+    {
+      "date": "2027-03-17",
+      "label": "Synthetic 7-hour outage with an Executive Director extension decision [U]",
+      "sourceRef": "SYNTHETIC-FIXTURE",
+      "recordedAt": "2027-03-18T00:00:00Z"
+    }
+  ]
+}

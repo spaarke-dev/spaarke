@@ -17,6 +17,7 @@ using Sprk.Bff.Api.Services.Ai.RecordSearch;
 using Sprk.Bff.Api.Services.Ai.SemanticSearch;
 using Sprk.Bff.Api.Services.Ai.Tools;
 using Sprk.Bff.Api.Services.Identity;
+using Sprk.Bff.Api.Tests.Seam.Ai.Convergence;
 using Sprk.Bff.Api.Tests.Services.Ai.Handlers;
 using Xunit;
 
@@ -52,6 +53,7 @@ public sealed class Issue1511_AiRetrievalAccessTrimTests : TypedToolHandlerTestF
     private readonly AppOnlyDocumentWorld _appOnly = new();
 
     private readonly RetrievalAccessTrim _trim;
+    private readonly HttpContextAccessor _accessor;
 
     public Issue1511_AiRetrievalAccessTrimTests()
     {
@@ -62,9 +64,9 @@ public sealed class Issue1511_AiRetrievalAccessTrimTests : TypedToolHandlerTestF
         _identityResolver
             .Setup(r => r.IsExternalAsync(CallerSystemUserId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(false);
-        var accessor = new HttpContextAccessor { HttpContext = TestHttpContexts.Authenticated(CallerOid) };
+        _accessor = new HttpContextAccessor { HttpContext = TestHttpContexts.Authenticated(CallerOid) };
         _trim = new RetrievalAccessTrim(
-            accessor, _userClient, _callerResolver.Object, _identityResolver.Object, _appOnly.Narrowing, Sprk.Bff.Api.Tests.TestInfrastructure.ExternalVisibilitySeams.AllVisible,
+            _accessor, _userClient, _callerResolver.Object, _identityResolver.Object, _appOnly.Narrowing, Sprk.Bff.Api.Tests.TestInfrastructure.ExternalVisibilitySeams.AllVisible,
             NullLogger<RetrievalAccessTrim>.Instance);
     }
 
@@ -114,7 +116,7 @@ public sealed class Issue1511_AiRetrievalAccessTrimTests : TypedToolHandlerTestF
     };
 
     private DocumentSearchHandler DocumentSearch(IRetrievalAccessTrim? trim = null) =>
-        new(_rag.Object, trim ?? _trim, CreateLogger<DocumentSearchHandler>());
+        new(_rag.Object, trim ?? _trim, _accessor, CreateLogger<DocumentSearchHandler>());
 
     private static string Everything(ToolResult result) =>
         JsonSerializer.Serialize(result.Data) + JsonSerializer.Serialize(result.Metadata) + result.Summary;
@@ -123,7 +125,6 @@ public sealed class Issue1511_AiRetrievalAccessTrimTests : TypedToolHandlerTestF
 
     [Theory]
     [InlineData(DocumentSearchHandler.MethodSearchDocuments)]
-    [InlineData(DocumentSearchHandler.MethodSearchDiscovery)]
     public async Task SecureDocument_DoesNotReachDocumentSearch(string method)
     {
         IndexReturnsSecureThenReadable();
@@ -134,6 +135,24 @@ public sealed class Issue1511_AiRetrievalAccessTrimTests : TypedToolHandlerTestF
         JsonSerializer.Serialize(result.Data).Should().NotContain(Secret);
         JsonSerializer.Serialize(result.Metadata).Should().NotContain(Secret).And.NotContain("Secure merger memo");
         JsonSerializer.Serialize(result.Data).Should().Contain(Visible[..20]);
+    }
+
+    /// <summary>
+    /// Consolidation-r1 task 050: discovery answers through the shared as-caller document search (the REAL trim inside it); a
+    /// secure document under a readable matter still never reaches the text, the citations or the widget.
+    /// </summary>
+    [Fact]
+    public async Task SecureDocument_DoesNotReachDocumentDiscovery()
+    {
+        await using var world = DocumentSearchWorld.For(DocumentSearchParityTests.CallerProfile.InternalPartial);
+        var tool = BuildAnalysisTool(nameof(DocumentSearchHandler), "{\"method\":\"SearchDiscovery\"}");
+
+        var result = await world.Handler().ExecuteChatAsync(world.Chat("{\"query\":\"indemnity cap\"}"), tool, CancellationToken.None);
+
+        var secure = DocumentSearchParityTests.D2.ToString("D");
+        Everything(result).Should().NotContain(secure).And.NotContain(DocumentSearchParityTests.D2.ToString("N"));
+        Everything(result).Should().Contain(DocumentSearchParityTests.D1.ToString("D"));
+        world.UserClient.Reads.Should().NotBeEmpty("the caller-scoped document read ran");
     }
 
     [Theory]
@@ -305,28 +324,18 @@ public sealed class Issue1511_AiRetrievalAccessTrimTests : TypedToolHandlerTestF
     [Fact]
     public async Task HostDropped_DiscoverySearchesTheTenant_ButReturnsOnlyWhatTheCallerCanRead()
     {
-        RagSearchOptions? sent = null;
-        _rag.Setup(r => r.SearchAsync(It.IsAny<string>(), It.IsAny<RagSearchOptions>(), It.IsAny<CancellationToken>()))
-            .Callback<string, RagSearchOptions, CancellationToken>((_, o, _) => sent = o)
-            .ReturnsAsync(new RagSearchResponse
-            {
-                Query = "q",
-                Results = new[]
-                {
-                    Chunk("c-secure", SecureDoc, "Secure merger memo.docx", Secret),
-                    Chunk("c-readable", ReadableDoc, "Engagement letter.docx", Visible),
-                },
-                TotalCount = 2,
-            });
+        // Task 050: discovery is the shared as-caller search; with no host it is scope=all, every row checked as the caller.
+        await using var world = DocumentSearchWorld.For(DocumentSearchParityTests.CallerProfile.InternalPartial);
         var tool = BuildAnalysisTool(nameof(DocumentSearchHandler), "{\"method\":\"SearchDiscovery\"}");
 
         // Task 164 drops an unauthorizable host: the session reaches the tool with no knowledge scope.
-        var result = await DocumentSearch().ExecuteChatAsync(Chat(scope: null), tool, CancellationToken.None);
+        var result = await world.Handler().ExecuteChatAsync(world.Chat("{\"query\":\"indemnity cap\"}"), tool, CancellationToken.None);
 
-        sent!.ParentEntityId.Should().BeNull(because: "with no host the index query is tenant-wide");
-        Everything(result).Should().NotContain(Secret);
-        result.Data!.Value.GetProperty("resultCount").GetInt32().Should().Be(1,
-            because: "the tenant-wide page is trimmed to the caller's readable documents, never returned whole");
+        world.NewRequests.Single().Scope.Should().Be(Sprk.Bff.Api.Models.Ai.SemanticSearch.SearchScope.All,
+            because: "with no host the search is over every document the caller may open");
+        Everything(result).Should().NotContain(DocumentSearchParityTests.D2.ToString("D"));
+        result.Data!.Value.GetProperty("resultCount").GetInt32().Should().Be(3,
+            because: "the tenant-wide page is trimmed to the caller's readable documents under readable parents, never returned whole");
     }
 
     /// <summary>The knowledge scope exactly as PlaybookChatContextProvider builds it from the session's host.</summary>
@@ -337,19 +346,19 @@ public sealed class Issue1511_AiRetrievalAccessTrimTests : TypedToolHandlerTestF
     [Fact]
     public async Task WithAMatterHost_SearchDiscoveryIsBoundToTheMatter()
     {
-        RagSearchOptions? sent = null;
-        _rag.Setup(r => r.SearchAsync(It.IsAny<string>(), It.IsAny<RagSearchOptions>(), It.IsAny<CancellationToken>()))
-            .Callback<string, RagSearchOptions, CancellationToken>((_, o, _) => sent = o)
-            .ReturnsAsync(new RagSearchResponse { Query = "q", Results = Array.Empty<RagSearchResult>(), TotalCount = 0 });
-        var hostId = Guid.NewGuid();
+        await using var world = DocumentSearchWorld.For(DocumentSearchParityTests.CallerProfile.InternalAll);
+        var hostId = DocumentSearchParityTests.MatterA;
         // Production normalization: ChatHostContext runs EntityTypeNormalizer on the type the client sent.
         var host = new ChatHostContext("sprk_matter", "{" + hostId.ToString().ToUpperInvariant() + "}");
         var tool = BuildAnalysisTool(nameof(DocumentSearchHandler), "{\"method\":\"SearchDiscovery\"}");
+        var chat = world.Chat("{\"query\":\"indemnity cap\"}") with { KnowledgeScope = ScopeFor(host) };
 
-        await DocumentSearch().ExecuteChatAsync(Chat(scope: ScopeFor(host)), tool, CancellationToken.None);
+        await world.Handler().ExecuteChatAsync(chat, tool, CancellationToken.None);
 
-        sent!.ParentEntityType.Should().Be("matter", because: "the filter uses the type the index stores");
-        sent.ParentEntityId.Should().Be(hostId.ToString("D"), because: "ADR-044: the AI Search eq filter needs the bare lowercase id");
+        var sent = world.NewRequests.Single();
+        sent.Scope.Should().Be(Sprk.Bff.Api.Models.Ai.SemanticSearch.SearchScope.Entity);
+        sent.EntityType.Should().Be("matter", because: "the filter uses the type the index stores");
+        sent.EntityId.Should().Be(hostId.ToString("D"), because: "ADR-044: the AI Search eq filter needs the bare lowercase id");
     }
 
     /// <summary>
@@ -359,11 +368,8 @@ public sealed class Issue1511_AiRetrievalAccessTrimTests : TypedToolHandlerTestF
     [Theory]
     [InlineData(DocumentSearchHandler.MethodSearchDocuments, "sprk_matter")]
     [InlineData(DocumentSearchHandler.MethodSearchDocuments, "sprk_workassignment")]
-    [InlineData(DocumentSearchHandler.MethodSearchDiscovery, "sprk_workassignment")]
     [InlineData(DocumentSearchHandler.MethodSearchDocuments, "sprk_analysisoutput")]
-    [InlineData(DocumentSearchHandler.MethodSearchDiscovery, "sprk_analysisoutput")]
     [InlineData(DocumentSearchHandler.MethodSearchDocuments, "sprk_document")]
-    [InlineData(DocumentSearchHandler.MethodSearchDiscovery, "sprk_document")]
     public async Task UnboundHosts_GetTheTrimmedTenantSearch_NotAnEmptyOne(string method, string hostType)
     {
         RagSearchOptions? sent = null;
@@ -389,6 +395,26 @@ public sealed class Issue1511_AiRetrievalAccessTrimTests : TypedToolHandlerTestF
         Everything(result).Should().NotContain(Secret);
         JsonSerializer.Serialize(result.Data).Should().Contain(Visible[..20],
             because: "a readable document still comes back, trimmed");
+    }
+
+    /// <summary>Task 050: SearchDiscovery on an unbound host is the access-checked scope=all search, not an empty one.</summary>
+    [Theory]
+    [InlineData("sprk_workassignment")]
+    [InlineData("sprk_analysisoutput")]
+    [InlineData("sprk_document")]
+    public async Task UnboundHosts_DiscoveryGetsTheAccessCheckedTenantSearch_NotAnEmptyOne(string hostType)
+    {
+        await using var world = DocumentSearchWorld.For(DocumentSearchParityTests.CallerProfile.InternalPartial);
+        var tool = BuildAnalysisTool(nameof(DocumentSearchHandler), "{\"method\":\"SearchDiscovery\"}");
+
+        var result = await world.Handler().ExecuteChatAsync(
+            world.Chat("{\"query\":\"indemnity cap\"}", hostType, Guid.NewGuid().ToString()), tool, CancellationToken.None);
+
+        var sent = world.NewRequests.Single();
+        sent.Scope.Should().Be(Sprk.Bff.Api.Models.Ai.SemanticSearch.SearchScope.All, because: $"discovery is not bound to a {hostType} host");
+        sent.EntityId.Should().BeNull();
+        Everything(result).Should().NotContain(DocumentSearchParityTests.D2.ToString("D"));
+        Everything(result).Should().Contain(DocumentSearchParityTests.D1.ToString("D"), because: "a readable document still comes back");
     }
 
     // ── Task 188 round 3 (F1-A): an external systemuser's retrieval is narrowed ─────────────────

@@ -5,13 +5,16 @@
  * Task: spaarke-ontology-platform-r1, task 058.
  */
 
-import { canRecordWithoutSending } from './decisionRecording';
+import { canRecordWithoutSending, detailsNotShown } from './decisionRecording';
+import { splitEmailParameters } from './emailActionParameters';
+import type { WorklistCore } from '../Worklist/types';
 import type {
   DecisionAction,
   DecisionCommitFailure,
   DecisionCommitRef,
   DecisionParameter,
   DecisionPlan,
+  DecisionResolution,
   DismissalReason,
   SuppressionStatus,
 } from './decisionWizardTypes';
@@ -20,6 +23,32 @@ export interface ValueRow {
   code: string;
   label: string;
   text: string;
+}
+
+/** The core record's number (for example "RQST-0034"), or null when it has none or its name already contains it. */
+export function coreNumberToShow(core: WorklistCore | null | undefined): string | null {
+  const number = core?.number?.trim() || null;
+  if (!number) return null;
+  // Whole number only: "100" is not in "1000 Oaks".
+  const escaped = number.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const inName = new RegExp(`(^|[^\\p{L}\\p{N}])${escaped}($|[^\\p{L}\\p{N}])`, 'iu').test(core?.name ?? '');
+  return inName ? null : number;
+}
+
+/** True when the headline is the core record's name, also when the host was given that name cut short ("Long na…"). */
+function isCoreName(headline: string, core: WorklistCore | null | undefined): boolean {
+  const name = core?.name?.trim() ?? '';
+  if (!name) return false;
+  return headline === name || (name.length > 1 && name.endsWith('…') && headline.startsWith(name.slice(0, -1)));
+}
+
+/**
+ * The wizard's title: the item's headline, led by the record's number when the item is about the core record itself (two
+ * requests can carry the same name). An item about something else on that record (an invoice on a matter) keeps its headline.
+ */
+export function wizardTitle(headline: string, core: WorklistCore | null | undefined): string {
+  const number = coreNumberToShow(core);
+  return number && isCoreName(headline, core) ? `${number} · ${headline}` : headline;
 }
 
 /** The text a stored or typed value shows as. Lookup / Person ids show the picked name when it is known. */
@@ -48,7 +77,8 @@ function formatValue(
 }
 
 /**
- * The values of one step as rows, in the catalog's parameter order, then any value the record holds that the plan no longer
+ * The values of one step as rows, in the catalog's parameter order (an email-composer action lists its own fields, such as the
+ * Addressee firm, before To, Subject and Message, as the step shows them), then any value the record holds that the plan no longer
  * describes (shown under its code, so a replay never hides what was sent).
  */
 export function describeValues(
@@ -59,7 +89,8 @@ export function describeValues(
   if (!values) return [];
   const rows: ValueRow[] = [];
   const seen = new Set<string>();
-  for (const p of action?.parameters ?? []) {
+  const { own, composer } = action ? splitEmailParameters(action) : { own: [], composer: [] };
+  for (const p of [...own, ...composer]) {
     if (!(p.code in values)) continue;
     const text = formatValue(p, values[p.code], nameOf);
     if (text.trim() !== '') rows.push({ code: p.code, label: p.label, text });
@@ -212,7 +243,7 @@ const ENTITY_NOUNS: Partial<Record<string, string>> = {
 
 /**
  * The writes of a failed attempt as one line each: the action they belong to ("Revise budget"), else the kind of record
- * ("Budget revision"). Never an entity name or an id.
+ * ("Budget revision"). Never an entity name or an id. A record the server does not name (#4478) is shown by the steps that wrote one.
  */
 export function describeWrites(
   refs: readonly DecisionCommitRef[],
@@ -222,10 +253,20 @@ export function describeWrites(
   const labelOf = (code: string): string | null =>
     [...plan.actions, ...plan.nextSteps].find(a => a.code === code)?.label ?? null;
   const lines: string[] = [];
-  for (const ref of refs) {
-    const step = failure.steps.find(s => [...s.written, ...s.possiblyWritten].some(w => w.id === ref.id));
-    const line = (step && labelOf(step.code)) ?? ENTITY_NOUNS[ref.entity] ?? 'A record';
+  const add = (line: string) => {
     if (!lines.includes(line)) lines.push(line);
+  };
+  for (const ref of refs) {
+    if (ref.id === undefined) {
+      const steps = failure.steps.filter(s =>
+        (refs === failure.possiblyLanded ? s.possiblyWritten : s.written).some(w => w.id === undefined)
+      );
+      steps.forEach(s => add(labelOf(s.code) ?? 'A record'));
+      if (steps.length === 0) add('A record');
+      continue;
+    }
+    const step = failure.steps.find(s => [...s.written, ...s.possiblyWritten].some(w => w.id === ref.id));
+    add((step && labelOf(step.code)) ?? (ref.entity && ENTITY_NOUNS[ref.entity]) ?? 'A record');
   }
   return lines;
 }
@@ -243,6 +284,10 @@ const WARNING_TEXT: Record<string, string> = {
     'This item had been closed automatically after the earlier attempt; it is now closed with this decision.',
   // Task 176 (D-216): the inquiry email went out; its copy was not filed in the matter's documents.
   inquiry_email_not_archived: 'The inquiry email was sent, but a copy of it could not be saved to the matter.',
+  inquiry_replies_not_tracked:
+    'The inquiry email was sent, but replies to it will not be tracked because no mailbox Spaarke reads will receive them. Record the outcome by hand when the firm answers.',
+  inquiry_reply_routing_not_checked:
+    "The inquiry email was sent, but Spaarke could not check whether replies to it will be tracked. If the firm's reply does not appear on the matter, record the outcome by hand.",
   // Task 168 (D-194): the task was created and the decision recorded; only the email did not go.
   assignee_email_not_sent: 'The task was assigned, but the email to the assignee could not be sent.',
   assignee_email_missing: 'The task was assigned, but the assignee has no email address, so no email was sent.',
@@ -264,4 +309,45 @@ export function describeWarning(warning: string): string {
     WARNING_TEXT[warning] ??
     (/^[a-z0-9_.]+$/.test(warning) ? 'The decision was recorded, but one follow-up step needs a look.' : warning)
   );
+}
+
+/**
+ * The next steps a recorded decision created, by the plan's label (the code when the plan does not name it). One place for the
+ * Confirm step's recorded view and the finish screen.
+ */
+export function createdNextStepLabels(
+  followOns: ReadonlyArray<{ code: string }> | null | undefined,
+  nextSteps: ReadonlyArray<{ code: string; label: string }>
+): string[] {
+  return (followOns ?? []).map(f => nextSteps.find(n => n.code === f.code)?.label ?? f.code);
+}
+
+/**
+ * What a closed item says about its Next steps when the record came without them (#4478), or null when there is nothing to say: the
+ * details were given, or the record's class or outcome means none was created (any Next step makes the record an authorized
+ * judgement). A judgement with no action taken created Next steps; which ones is not in the record as given.
+ */
+export function nextStepsNotShown(
+  resolution: DecisionResolution | null | undefined,
+  plan: DecisionPlan | null | undefined
+): string | null {
+  if (!resolution || !detailsNotShown(resolution.steps) || (resolution.followOns?.length ?? 0) > 0) return null;
+  const { recordClass, outcome } = resolution;
+  if (recordClass === 'Routine' || recordClass === 'Dismissal') return null;
+  if (outcome === 'Denied' || outcome === 'Dismissed') return null;
+  if (recordClass === 'Judgement' && outcome === 'Authorized' && !resolution.steps?.some(s => s.taken))
+    return 'This decision created Next steps. They are not shown here.';
+  return (plan?.nextSteps.length ?? 0) > 0 ? 'Any Next steps this decision created are not shown here.' : null;
+}
+
+/**
+ * What the route said while closing, as sentences: its own warnings and each Signal's (an item it could not close is named, not
+ * hidden), each said once. One place for the Confirm step's recorded view and the finish screen.
+ */
+export function recordWarnings(
+  recordResult: { warnings: readonly string[]; signals: ReadonlyArray<{ warning?: string | null }> } | null
+): string[] {
+  if (!recordResult) return [];
+  const codes = [...recordResult.warnings, ...recordResult.signals.map(s => s.warning).filter((w): w is string => !!w)];
+  return Array.from(new Set(codes.map(describeWarning)));
 }

@@ -12,8 +12,8 @@
  * `ConsumerRoutingService` catalog reader consumes.
  *
  * VALIDATION GATE: `saveAction` / `saveBinding` REFUSE to write rows that
- * fail authoring-time validation (`schemaValidation.ts` — the twin of the
- * server's `OpenAiFunctionSchemaValidator`). A BA can never save the schema
+ * fail authoring-time validation (`@spaarke/ui-components`
+ * `openAiSchemaValidator` — the client copy of the server's `OpenAiFunctionSchemaValidator`). A BA can never save the schema
  * shape that caused the G-P3 round-1 outage.
  */
 
@@ -21,11 +21,11 @@ import { createRecord, retrieveMultipleRecords, updateRecord } from './dataverse
 import type { DataverseRecord } from './dataverseClient';
 import {
   validateChipTransitionsJson,
-  validateJpsPrompt,
   validateMatchConditionsJson,
   validateOnEventBindingsJson,
   validateSchemaForAuthoring,
-} from './schemaValidation';
+} from '@spaarke/ui-components/utils/openAiSchemaValidator';
+import { validateJpsPrompt } from './jpsPromptValidation';
 import { ActionKind, AiModelTier, BindingCaptureMode, BindingDisposition, BindingRisk } from '../types/catalog';
 import type { ActionRow, BindingRow } from '../types/catalog';
 

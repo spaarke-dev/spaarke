@@ -30,8 +30,8 @@ namespace Sprk.Bff.Api.Services.Communication.Engine;
 /// container (or "none — skip" when the archive is unconfigured; the business unit is never derived here — see
 /// <c>RecordContainerResolver.ResolveForRecordWithFixedFallbackAsync</c>). That includes the shape the OUTBOUND sender
 /// writes for an email regarding a person, organization or account — the typed party lookup plus the same id in
-/// <c>sprk_regardingrecordid</c>, and no <c>sprk_regardingrecordtype</c> (<c>CommunicationService.MapAssociationFieldsAsync</c>
-/// never writes it): the pair's id is the row's own typed party, so it names a party (task 155 f5). An invoice regarding
+/// <c>sprk_regardingrecordid</c>, with or without <c>sprk_regardingrecordtype</c> (the send writes it beside a typed lookup since
+/// #4898; older rows have none): the pair's id is the row's own typed party, so it names a party (task 155 f5). An invoice regarding
 /// is still resolved LIVE through the invoice's links, as since task 155 r0 — but no longer through the invoice's own
 /// flag or container: since task 150 an invoice follows its matter (owner round 10 item 11;
 /// <c>SecurableEntityRegistry.FlagIsNotASecurityInput</c>). An empty
@@ -69,8 +69,12 @@ public sealed class CommunicationContainerResolver
     /// <c>Communication:ArchiveContainerId</c> — the existing global default, used only when no root can be involved:
     /// nothing the communication's row names leads to a secure project, matter or work assignment.
     /// </param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <param name="contentIsNarrowed">Task 172: the file itself carries an Access Permission stricter than Standard (a sent email's
+    /// <c>.eml</c> that embeds a Restricted document), so it is not stored in the record's container even when the email's others are.</param>
     /// <returns>
-    /// The container to write into, or <c>null</c> when none is available AND no root above the communication is
+    /// The container to write into (task 172: for a filed email, its record's container when
+    /// <c>Communication:FiledEmailContainerSince</c> is on), or <c>null</c> when none is available AND no root above the communication is
     /// secure — which preserves the existing "log a warning and skip" behaviour for an unconfigured archive container.
     /// </returns>
     /// <exception cref="Infrastructure.Exceptions.SdapProblemException">
@@ -88,7 +92,8 @@ public sealed class CommunicationContainerResolver
     public async Task<string?> ResolveContainerAsync(
         Guid communicationId,
         string? archiveContainerId,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        bool contentIsNarrowed = false)
     {
         await EnsureSecurabilityKnownAsync(communicationId, ct).ConfigureAwait(false);
 
@@ -104,8 +109,51 @@ public sealed class CommunicationContainerResolver
                 communicationId);
         }
 
+        // word-add-in-r1 task 172: nothing above it is secure, so a filed email's files go to its record's container when that is on.
+        if (!contentIsNarrowed && decision.Outcome == ContainerDecisionOutcome.ResolvedFallback
+            && await _containerResolver.PreferredContainerOfFiledEmailAsync(communicationId, ct).ConfigureAwait(false) is { } filedTo)
+        {
+            return filedTo;
+        }
+
         // ResolvedFallback → the archive container; Unresolved → null (unconfigured archive: the caller skips).
         // FailClosed is never returned — the resolver throws secure_record_container_missing instead.
+        return decision.ContainerId;
+    }
+
+    /// <summary>
+    /// <see cref="ResolveContainerAsync"/> for a communication that is NOT SAVED YET: the same decision over the in-memory
+    /// <paramref name="preparedCommunication"/> (its link columns walked exactly as a saved row's are), with the same
+    /// <paramref name="archiveContainerId"/> fallback. messaging-communication-app-r4 task 005 (FR-09 rule (a)): the Message
+    /// pre-flight asks where the message's attachment copies will go, before anything is sent.
+    /// </summary>
+    /// <remarks>
+    /// Component justification (root CLAUDE.md §11): (1) Existing — <see cref="ResolveContainerAsync"/> /
+    /// <c>RecordContainerResolver.ResolveForRecordWithFixedFallbackAsync</c>. (2) Extension — the same walk over an unsaved row
+    /// (<c>RecordContainerResolver.ResolvePreparedRowWithFixedFallbackAsync</c>). (3) Cost of doing nothing — FR-09 (a) cannot be
+    /// decided before the send.
+    /// </remarks>
+    /// <returns>As <see cref="ResolveContainerAsync"/>: the container, or <c>null</c> when none is configured and nothing is secure.</returns>
+    /// <exception cref="Infrastructure.Exceptions.SdapProblemException">The refusals of <see cref="ResolveContainerAsync"/>.</exception>
+    internal async Task<string?> ResolvePreparedContainerAsync(
+        Microsoft.Xrm.Sdk.Entity preparedCommunication,
+        string? archiveContainerId,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(preparedCommunication);
+        if (!string.Equals(preparedCommunication.LogicalName, CommunicationEntity, StringComparison.Ordinal))
+        {
+            throw new ArgumentException(
+                $"A prepared '{CommunicationEntity}' row is required, not a '{preparedCommunication.LogicalName}'.",
+                nameof(preparedCommunication));
+        }
+
+        await EnsureSecurabilityKnownAsync(preparedCommunication.Id, ct).ConfigureAwait(false);
+
+        var decision = await _containerResolver
+            .ResolvePreparedRowWithFixedFallbackAsync(preparedCommunication, archiveContainerId, ct)
+            .ConfigureAwait(false);
+
         return decision.ContainerId;
     }
 

@@ -870,9 +870,26 @@ public sealed class StoredFileAccessFilter : IEndpointFilter
             return StoredFileDownloadDecision.NotFound;
         }
 
+        // A rules release bundle or a rules simulation report is not a finance file: this eBilling route never serves it, whoever
+        // holds Read on its rule set or simulation row (spaarke-rules-engine-r1 task 210, ebilling-r1 review; the same refusal as the
+        // onboarding report). A rules file is read only by the rules module's own routes (the release import and the simulation
+        // report routes), behind the Docketing administrator capability; none is built yet and none is served from here. Checked before the caller's Read probe so no rights call reaches a rules table (ebilling-r1 review).
+        if (row.Purpose is StoredFilePurpose.RulesReleaseBundle or StoredFilePurpose.RulesSimulationReport)
+        {
+            return StoredFileDownloadDecision.NotFound;
+        }
+
         // (3) and (4): the CALLER's own Read, never the application's.
         var parentRights = await rights.GetAsync(parent.EntitySet, parent.Id, ct);
         if (!parentRights.HasFlag(AccessRights.Read))
+        {
+            return StoredFileDownloadDecision.NotFound;
+        }
+
+        // An onboarding report (an import batch's validation report) is not a finance file: this eBilling route never serves it, whoever
+        // holds Read on the batch (spaarke-data-onboarding-r1 task 036c, agreed with ebilling-r1). A report download, if one is built,
+        // is its own onboarding route behind the approver capability.
+        if (row.Purpose == StoredFilePurpose.ImportReport)
         {
             return StoredFileDownloadDecision.NotFound;
         }

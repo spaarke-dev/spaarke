@@ -1,0 +1,111 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="019" project="bff-test-host-sharing-r1">
+  <metadata>
+    <title>Phase 1 close-out: budget rows and shard caps</title>
+    <phase>1 Pilot OfficeVersionSave</phase>
+    <gate>after 010-014 PRs are merged and a master Tier 2 run completed after the last merge</gate>
+    <status>completed</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Edits tests/unit/Sprk.Bff.Api.Tests/host-budget.json under tests/** and CI workflows</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Applies recorded rows and measured caps; well-specified</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Edits host-budget.json and CI workflows (serial-only shared files; CI hot path, conflict-check first)</parallel-reason>
+    <deps>010, 011, 012, 013, 014</deps>
+    <tags>testing, ci-cd</tags>
+    <estimated-effort>2-3 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Close out the phase: apply the host-budget rows recorded by 010-014, lower the timeout-minutes of the affected shards (office-version-save) to about twice their measured job time, and record the phase's before/after numbers.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Release engineer for Spaarke CI and the BFF test suite.</role>
+  <goal>host-budget.json reflects the phase's converted classes (lowered counts, keeps-own-host reasons); affected shard caps are ~2x measured; the phase numbers are in a PR and in notes.</goal>
+
+  <context>
+    <background>FR-13 ratchet (a class may go down, never up), FR-05 (keeps-own-host listed with reasons), FR-15 (after each phase, lower affected shards' timeout-minutes to ~2x measured job time). Conversion tasks did not edit host-budget.json; their rows are in notes/host-budget/{task-id}.md.</background>
+    <relevant-files>
+      <file role="modify">tests/unit/Sprk.Bff.Api.Tests/host-budget.json</file>
+      <file role="modify">.github/workflows/ci-tier2-advisory.yml</file>
+      <file role="modify">.github/workflows/nightly-health.yml</file>
+      <file role="canonical-reference">projects/bff-test-host-sharing-r1/notes/host-budget/</file>
+      <file role="canonical-reference">tests/Spaarke.ArchTests/TestShardFilterSyncGuardTests.cs</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="010" status="pending">merged conversion PR</dependency>
+      <dependency task="011" status="pending">merged conversion PR</dependency>
+      <dependency task="012" status="pending">merged conversion PR</dependency>
+      <dependency task="013" status="pending">merged conversion PR</dependency>
+      <dependency task="014" status="pending">merged conversion PR</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">host-budget.json rows only go down or gain a keeps-own-host reason; no row goes up (FR-13 ratchet).</constraint>
+    <constraint source="project">Caps are set from at least one completed master Tier 2 run after the phase's last merge (job duration including setup), rounded up, at about 2x; the PR cites the run ids. Shard filters, matrices and EXPECTED_SHARDS do not change in this task.</constraint>
+    <constraint source="project">Run conflict-check for both workflow files first; if an open PR edits the same jobs, STOP and coordinate.</constraint>
+    <constraint source="project">No test or src/** file changes in this task.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/skills/ci-cd/SKILL.md</file>
+      <file>.claude/skills/conflict-check/SKILL.md</file>
+      <file>tests/Spaarke.ArchTests/TestShardFilterSyncGuardTests.cs</file>
+      <file>projects/bff-test-host-sharing-r1/CLAUDE.md</file>
+      <file>projects/bff-test-host-sharing-r1/spec.md</file>
+      <file>projects/bff-test-host-sharing-r1/design.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>projects/bff-test-host-sharing-r1/notes/baseline-2026-12-09.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+    </files>
+    <patterns>
+      <pattern name="shard sync procedure" location="tests/Spaarke.ArchTests/TestShardFilterSyncGuardTests.cs">All three matrices (PR, flake-hunt, coverage) and EXPECTED_SHARDS change in one PR.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">Confirm every conversion PR of the phase is merged and a master Tier 2 run (and, if available, a nightly run) completed after the last merge; record the run ids.</step>
+    <step order="2">Run conflict-check for ci-tier2-advisory.yml and nightly-health.yml.</step>
+    <step order="3">Apply the rows from notes/host-budget/ for 010-014 to host-budget.json; run the comparison script against the latest nightly ledger (or a local ledger run of the phase's folders).</step>
+    <step order="4">Read the job durations of the affected shards (office-version-save) from the master runs; set timeout-minutes to about 2x (keep the TIMEOUT HISTORY comments; add a dated line with the run ids).</step>
+    <step order="5">Run TestShardFilterSyncGuardTests and the Compare-TestHostBudget Pester tests; open the PR with a numbers table (per class and per shard, before/after: hosts, test-seconds, wall). Do not merge.</step>
+    <step order="6">Append the phase numbers to projects/bff-test-host-sharing-r1/notes/phase-results.md.</step>
+    <step order="7">Update tasks/TASK-INDEX.md in the project worktree: change this task's status cell to ✅ [done] (the bracketed ASCII token is mandatory) and set this POML's status to completed; run pwsh scripts/check-task-status-drift.ps1.</step>
+    <step order="8">If anything deviated from this POML, record it in projects/bff-test-host-sharing-r1/notes/ (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If a measured shard job time is not lower than before the phase, STOP and report the numbers instead of lowering its cap.</trigger>
+    <trigger>If the nightly budget comparison reports a class over budget, STOP and report it (a converted class regressed) rather than raising its budget.</trigger>
+  </escalation>
+
+  <tools>
+    <tool name="gh">run history, job durations, TRX artifacts</tool>
+    <tool name="pwsh">Compare-TestHostBudget.ps1, drift check</tool>
+    <tool name="dotnet">TestShardFilterSyncGuardTests</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">tests/unit/Sprk.Bff.Api.Tests/host-budget.json</output>
+    <output type="code">.github/workflows/ci-tier2-advisory.yml</output>
+    <output type="code">.github/workflows/nightly-health.yml</output>
+    <output type="docs">projects/bff-test-host-sharing-r1/notes/phase-results.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Every converted class of the phase has its host-budget row at its measured count (normally 1) and every keeps-own-host test is listed with its reason (FR-05); no row went up.</criterion>
+    <criterion testable="true">The affected shards' (office-version-save) timeout-minutes are about 2x the measured master job time, with the run ids cited in the workflow comment and the PR.</criterion>
+    <criterion testable="true">Negative: shard filters, matrices and EXPECTED_SHARDS are unchanged; TestShardFilterSyncGuardTests passes; no test or src/** file changes.</criterion>
+    <criterion testable="true">The comparison script passes against the latest ledger; the phase's before/after numbers are in the PR and in notes/phase-results.md.</criterion>
+  </acceptance-criteria>
+
+  <notes>Also check the first nightly host-budget comparison result from task 005 and record it in phase-results.md.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist. Conversion tasks follow projects/bff-test-host-sharing-r1/notes/conversion-procedure.md.</protocol>
+  </execution>
+</task>

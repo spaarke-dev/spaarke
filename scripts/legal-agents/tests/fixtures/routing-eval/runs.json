@@ -1,0 +1,50 @@
+[
+  {
+    "sprk_playbookrunid": "a1b2c3d4-1111-4111-8111-000000000001",
+    "sprk_reviewref": "spk-rv-a1b2c3d4111141118111000000000001",
+    "sprk_routecode": "SPK-C-M6D3",
+    "sprk_status": 2,
+    "createdon": "2026-12-09T10:01:00Z",
+    "sprk_startedon": "2026-12-09T10:01:00Z",
+    "sprk_inputcontextjson": "{\"version\":1,\"reviewSide\":\"customer\",\"documentIds\":[\"d0000000-0000-4000-8000-000000000001\"],\"reviewType\":\"nda\"}",
+    "sprk_triggeredby": {
+      "azureactivedirectoryobjectid": "c0ffee01-aaaa-4aaa-8aaa-000000000001"
+    }
+  },
+  {
+    "sprk_playbookrunid": "a1b2c3d4-1111-4111-8111-000000000002",
+    "sprk_reviewref": "spk-rv-a1b2c3d4111141118111000000000002",
+    "sprk_routecode": "SPK-C-FGP9",
+    "sprk_status": 2,
+    "createdon": "2026-12-09T10:21:00Z",
+    "sprk_startedon": "2026-12-09T10:21:00Z",
+    "sprk_inputcontextjson": "{\"version\":1,\"reviewSide\":\"customer\",\"documentIds\":[\"d0000000-0000-4000-8000-000000000001\"],\"reviewOperation\":\"markup\",\"reviewType\":\"nda\"}",
+    "sprk_triggeredby": {
+      "azureactivedirectoryobjectid": "c0ffee01-aaaa-4aaa-8aaa-000000000001"
+    }
+  },
+  {
+    "sprk_playbookrunid": "a1b2c3d4-1111-4111-8111-000000000003",
+    "sprk_reviewref": "spk-rv-a1b2c3d4111141118111000000000003",
+    "sprk_routecode": "SPK-C-Z529",
+    "sprk_status": 2,
+    "createdon": "2026-12-09T10:02:00Z",
+    "sprk_startedon": "2026-12-09T10:02:00Z",
+    "sprk_inputcontextjson": "{\"version\":1,\"reviewSide\":\"customer\",\"documentIds\":[\"d0000000-0000-4000-8000-000000000001\"],\"reviewType\":\"nda\"}",
+    "sprk_triggeredby": {
+      "azureactivedirectoryobjectid": "c0ffee02-bbbb-4bbb-8bbb-000000000002"
+    }
+  },
+  {
+    "sprk_playbookrunid": "a1b2c3d4-1111-4111-8111-000000000004",
+    "sprk_reviewref": "spk-rv-a1b2c3d4111141118111000000000004",
+    "sprk_routecode": "SPK-C-V2QQ",
+    "sprk_status": 2,
+    "createdon": "2026-12-09T09:00:00Z",
+    "sprk_startedon": "2026-12-09T09:00:00Z",
+    "sprk_inputcontextjson": "{\"version\":1,\"reviewSide\":\"customer\",\"documentIds\":[\"d0000000-0000-4000-8000-000000000001\"],\"reviewType\":\"nda\"}",
+    "sprk_triggeredby": {
+      "azureactivedirectoryobjectid": "c0ffee01-aaaa-4aaa-8aaa-000000000001"
+    }
+  }
+]

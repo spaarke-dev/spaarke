@@ -30,13 +30,13 @@ public class DocumentIntakeFieldsStagingTests
             Name = "Draft (Redline).docx",
             ContainerId = "b!c",
             RelatedServiceRequestId = RequestId,
-            SourceStandard = "Spaarke NDA – Mutual v1.2",
+            SourceStandard = "Spaarke NDA – Mutual v1.3",
         });
 
         var link = document["sprk_relatedservicerequest"].Should().BeOfType<EntityReference>().Subject;
         link.LogicalName.Should().Be("sprk_servicerequest");
         link.Id.Should().Be(RequestId);
-        document["sprk_sourcestandard"].Should().Be("Spaarke NDA – Mutual v1.2");
+        document["sprk_sourcestandard"].Should().Be("Spaarke NDA – Mutual v1.3");
     }
 
     [Fact]

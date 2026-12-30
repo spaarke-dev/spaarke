@@ -1,0 +1,147 @@
+{
+  "schemaVersion": "golden-case-v1",
+  "id": "case-027",
+  "title": "EP renewal fee: due on the last day of the anniversary month; surcharge period ends on the last day of the sixth month",
+  "category": "extensions-grace-remedies",
+  "origin": {
+    "kind": "research-3.3",
+    "item": "27"
+  },
+  "jurisdiction": "EP",
+  "assurance": "authored-draft",
+  "status": "active",
+  "phase": 1,
+  "description": "Plain R.131(4) arithmetic would give 30 March for the primary; the month-end reading gives 31 March.",
+  "operatorChain": [
+    {
+      "op": "anchor",
+      "from": "filingDate"
+    },
+    {
+      "op": "anniversary",
+      "years": 8
+    },
+    {
+      "op": "endOfMonth",
+      "as": "due"
+    },
+    {
+      "op": "plus",
+      "period": "P6M"
+    },
+    {
+      "op": "endOfMonth"
+    },
+    {
+      "op": "roll",
+      "mode": "forward",
+      "calendar": "FIX-EPO"
+    }
+  ],
+  "inputs": {
+    "dates": {
+      "filingDate": "2018-09-05"
+    },
+    "calendarKnownAt": "2026-12-08T00:00:00Z"
+  },
+  "calendarRefs": [
+    "FIX-EPO"
+  ],
+  "expected": {
+    "computed": "2027-03-31",
+    "rolled": "2027-03-31",
+    "trace": [
+      "anchor 2018-09-05",
+      "anniversary 8 -> 2026-09-05",
+      "endOfMonth -> due 2026-09-30",
+      "plus P6M -> 2027-03-30",
+      "endOfMonth -> 2027-03-31"
+    ]
+  },
+  "variants": [
+    {
+      "key": "apr30-to-oct31",
+      "title": "Due 30 April: surcharge end 31 October (not 30 October), Sunday, then 1 Nov closed at Munich",
+      "inputs": {
+        "dates": {
+          "filingDate": "2019-04-10"
+        },
+        "calendarKnownAt": "2026-12-08T00:00:00Z"
+      },
+      "expected": {
+        "computed": "2027-10-31",
+        "rolled": "2027-11-02",
+        "rollReason": "2027-10-31 Sunday; 2027-11-01 EPO Munich closed"
+      }
+    },
+    {
+      "key": "aug31-to-feb",
+      "title": "Due 31 August: surcharge end on the last day of February",
+      "inputs": {
+        "dates": {
+          "filingDate": "2019-08-20"
+        },
+        "calendarKnownAt": "2026-12-08T00:00:00Z"
+      },
+      "operatorChain": [
+        {
+          "op": "anchor",
+          "from": "filingDate"
+        },
+        {
+          "op": "anniversary",
+          "years": 7
+        },
+        {
+          "op": "endOfMonth",
+          "as": "due"
+        },
+        {
+          "op": "plus",
+          "period": "P6M"
+        },
+        {
+          "op": "endOfMonth"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "FIX-EPO"
+        }
+      ],
+      "expected": {
+        "computed": "2027-02-28",
+        "rolled": "2027-03-01",
+        "rollReason": "2027-02-28 Sunday"
+      }
+    }
+  ],
+  "source": [
+    {
+      "kind": "treaty",
+      "citation": "EPC Rule 51(1)-(2)",
+      "evidence": "K",
+      "url": "https://www.epo.org/en/legal/epc/2020/r51.html"
+    },
+    {
+      "kind": "office-practice",
+      "citation": "Guidelines A-X, 5.2.4 (2025): additional fee payable until the last day of the sixth month; the period starts on the due date even where Rule 134 applies; Rule 134 applies to the expiry of the six-month limit (J 4/91)",
+      "evidence": "V",
+      "url": "https://www.epo.org/en/legal/guidelines-epc/2025/a_x_5_2_4.html",
+      "note": "Checked on 2026-12-08."
+    },
+    {
+      "kind": "treaty",
+      "citation": "EPC Rule 134(1) (closure of any EPO filing office extends to the first day all are open)",
+      "evidence": "V",
+      "url": "https://www.epo.org/en/legal/epc/2020/r134.html",
+      "note": "Research section 3.1 [V]."
+    },
+    {
+      "kind": "official-notice",
+      "citation": "OJ EPO 2026, A30 (closing days 2027, notice of 27 May 2026)",
+      "evidence": "V",
+      "note": "Research section 3.2 [V]. Office assignment of office-specific days is inferred (Munich; Berlin; The Hague)."
+    }
+  ]
+}

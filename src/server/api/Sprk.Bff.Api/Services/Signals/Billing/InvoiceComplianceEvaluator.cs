@@ -172,7 +172,7 @@ public sealed record BillingEvaluationResult
 /// type), so its Signal never merges with a Reject reason (049 rule 5), and it cites every skipped version. With no money rule in
 /// force nothing is skipped and no such finding is raised.</para>
 /// <para><b>Determinism.</b> No clock is read; all ordering is explicit and ordinal.</para>
-/// <para><b>Component justification (CLAUDE.md section 11).</b> Existing: <c>SignalEvaluationService</c> (Ontology policies, predicate
+/// <para><b>Component justification (CLAUDE.md section 11).</b> Existing: the Finance spend signal evaluation service (retired in ebilling-r1 task 197; Ontology policies, predicate
 /// compiler, which refuses every billing type) and task 071's handlers (judge one rule, select nothing). Extension: no; billing rule
 /// selection by line date, rule-set scope and firm has no counterpart in the Ontology evaluator, and the handlers are pure by
 /// contract. Cost of doing nothing: no component decides which billing rules apply to an invoice, so 049 cannot produce findings

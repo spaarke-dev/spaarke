@@ -1,0 +1,53 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://spaarke.com/schemas/analysisaction/agreement-key-terms.schema.json",
+  "title": "Agreement Key Terms (AGREEMENT-KEY-TERMS@v1) - Output Schema (agreement-key-terms)",
+  "description": "Output schema for sprk_analysisaction sprk_actioncode='agreement-key-terms' (specialist-legal-agents-contracts-r2 task 022, FR-19, ADR-039). Deployed by scripts/Deploy-ActionMirrors.ps1 as the sprk_outputschemajson sidecar of infra/dataverse/actions/agreement-key-terms.action.json. It MUST stay in step with AgreementKeyTermsAssembler (Services/Ai/PublicContracts) which parses it; tests/integration/contract/Catalog/AgreementKeyTermsActionContractTests.cs pins the two together. cells holds exactly one { column_id, state, value, quote, clause, rating, note } per column of the Input. state is found, not-stated, unclear or needs-review; value, quote, clause and note are plain strings, EMPTY when there is nothing to say (value is empty for not-stated and needs-review, quote is empty for not-stated); rating is GREEN, YELLOW, RED or N/A for a column that has a topic, and null for a column that has none. The facade checks every quote against the agreement text and may turn a cell into needs-review. Azure OpenAI Structured Outputs (strict) subset: every member required, optional members nullable, additionalProperties false, no oneOf, anyOf, format, pattern or length bound.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["cells"],
+  "$comment-required": "Object-level required array only - property-level boolean 'required' is FORBIDDEN (OpenAiFunctionSchemaValidator).",
+  "properties": {
+    "cells": {
+      "type": "array",
+      "description": "Exactly one entry per column in the Input, in the order of the Input.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["column_id", "state", "value", "quote", "clause", "rating", "note"],
+        "properties": {
+          "column_id": {
+            "type": "string",
+            "description": "The column's id, copied exactly from the Input."
+          },
+          "state": {
+            "type": "string",
+            "enum": ["found", "not-stated", "unclear", "needs-review"],
+            "description": "found: the agreement states the term. not-stated: the agreement is silent (a finding, never a blank). unclear: the wording supports more than one reading or conflicts with another provision. needs-review: the text could not be read, or the value fits none of the column's values."
+          },
+          "value": {
+            "type": "string",
+            "description": "The normalised value for the column's type, then '; ' and any qualifier that changes the meaning. Empty for not-stated and needs-review. At most 200 characters, one line."
+          },
+          "quote": {
+            "type": "string",
+            "description": "Exact, contiguous text copied from the provision that defines the term. Empty for not-stated. At most 300 characters."
+          },
+          "clause": {
+            "type": "string",
+            "description": "The section number, schedule or annex of that provision, as the agreement writes it. Empty when there is none. At most 40 characters."
+          },
+          "rating": {
+            "type": ["string", "null"],
+            "enum": ["GREEN", "YELLOW", "RED", "N/A", null],
+            "description": "For a column that has a topic: the rating of the whole topic against the given position. null for a column that has no topic."
+          },
+          "note": {
+            "type": "string",
+            "description": "A short plain note: what a rating rests on when it is outside the value, or why a cell needs review. Empty when there is none. At most 160 characters, one line."
+          }
+        }
+      }
+    }
+  }
+}

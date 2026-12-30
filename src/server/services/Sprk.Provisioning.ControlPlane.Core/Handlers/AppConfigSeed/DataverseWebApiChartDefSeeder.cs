@@ -40,12 +40,23 @@
 //   other 15 records into repo-checked-in JSON mirrors first, THEN extend
 //   this seeder's SeedItems list — same idiom, new entries).
 //
-// UPSERT SEMANTICS (ported verbatim from Create-UpcomingTodosChartDefinitions.ps1):
-//   find-by-sprk_name -> PATCH the 5 contract fields if found (always
-//   refresh, parity with the sibling DataverseWebApiDataGridSeeder's
-//   always-refresh semantics — these are shared-lib-fed feature config, not
-//   admin-authored customization surface like field-mapping profiles) else
-//   POST a new record.
+//   ISS-057 (2026-12-02) did that follow-on for the six rows the main forms
+//   bind by fixed id (static chartDefinitionId form parameter): MATTER
+//   HEALTH, MATTER BUDGET, TASKS & EVENTS, PROJECT HEALTH, PROJECT BUDGET,
+//   Due Date Card List. A stamp without them renders those cards empty.
+//   Their files carry a top-level "recordId"; the remaining dev rows are
+//   referenced by no form and stay unseeded.
+//
+// UPSERT SEMANTICS:
+//   - File WITH "recordId": PATCH sprk_chartdefinitions({recordId}) — a
+//     Dataverse upsert by key (no If-Match), so the row is created with that
+//     id when missing and refreshed when present. The id must match because
+//     forms reference it.
+//   - File WITHOUT "recordId" (ported from Create-UpcomingTodosChartDefinitions.ps1):
+//     find-by-sprk_name -> PATCH if found (always refresh, parity with the
+//     sibling DataverseWebApiDataGridSeeder — these are shared-lib-fed
+//     feature config, not admin-authored customization) else POST.
+//   Both send every field of the file's "record" object as-is.
 //
 // FAIL-FAST PARITY: matches the sibling task 151 seeders — the first HTTP
 // failure returns AppConfigSeederResult.Failed immediately; records already
@@ -96,6 +107,13 @@ public sealed class DataverseWebApiChartDefSeeder : IAppConfigSeeder
         "Sprk.Provisioning.ControlPlane.Handlers.AppConfigSeed.ChartDefs.upcoming-todos-project.json",
         "Sprk.Provisioning.ControlPlane.Handlers.AppConfigSeed.ChartDefs.upcoming-todos-invoice.json",
         "Sprk.Provisioning.ControlPlane.Handlers.AppConfigSeed.ChartDefs.upcoming-todos-workassignment.json",
+        // ISS-057: rows the main forms bind by fixed id (files carry "recordId").
+        "Sprk.Provisioning.ControlPlane.Handlers.AppConfigSeed.ChartDefs.matter-health.json",
+        "Sprk.Provisioning.ControlPlane.Handlers.AppConfigSeed.ChartDefs.matter-budget.json",
+        "Sprk.Provisioning.ControlPlane.Handlers.AppConfigSeed.ChartDefs.tasks-and-events.json",
+        "Sprk.Provisioning.ControlPlane.Handlers.AppConfigSeed.ChartDefs.project-health.json",
+        "Sprk.Provisioning.ControlPlane.Handlers.AppConfigSeed.ChartDefs.project-budget.json",
+        "Sprk.Provisioning.ControlPlane.Handlers.AppConfigSeed.ChartDefs.due-date-card-list.json",
     };
 
     private readonly HttpClient _httpClient;
@@ -191,7 +209,7 @@ public sealed class DataverseWebApiChartDefSeeder : IAppConfigSeeder
                     (processed.Count > 0
                         ? $"({processed.Count} row(s) already upserted this invocation: {string.Join(", ", processed)}.) "
                         : string.Empty) +
-                    "Every upsert is find-by-name -> PATCH/POST, so a full retry is safe.";
+                    "Every upsert is idempotent (by fixed id, or find-by-name -> PATCH/POST), so a full retry is safe.";
                 return AppConfigSeederResult.Failed(diagnostic, failure.Evidence);
             }
             processed.Add($"{item.Name} ({outcome})");
@@ -202,13 +220,43 @@ public sealed class DataverseWebApiChartDefSeeder : IAppConfigSeeder
     }
 
     /// <summary>
-    /// Upserts one chart-definition row (find-by-sprk_name, then PATCH the 5
-    /// contract fields if found, else POST a new record). Returns (null,
-    /// "created"|"updated") on success or (Failed, "") on a classified failure.
+    /// Upserts one chart-definition row. A row with a fixed
+    /// <see cref="ChartDefSeedItem.RecordId"/> is PATCHed by key (Dataverse
+    /// upsert: creates it with that id when missing). Otherwise find-by-sprk_name,
+    /// then PATCH if found, else POST. Returns (null, outcome) on success or
+    /// (Failed, "") on a classified failure.
     /// </summary>
     private async Task<(AppConfigSeederResult? Failure, string Outcome)> UpsertOneAsync(
         Uri envUri, string bearerToken, ChartDefSeedItem item, CancellationToken cancellationToken)
     {
+        if (item.RecordId is { } recordId)
+        {
+            var keyUri = new Uri(envUri, $"/api/data/v9.2/sprk_chartdefinitions({recordId:D})");
+            try
+            {
+                using var upsertRequest = BuildRequest(HttpMethod.Patch, keyUri, bearerToken);
+                upsertRequest.Content = BuildContractContent(item);
+                using var upsertResponse = await _httpClient.SendAsync(upsertRequest, cancellationToken).ConfigureAwait(false);
+                if (!upsertResponse.IsSuccessStatusCode)
+                {
+                    var body = await upsertResponse.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+                    return (AppConfigSeederResult.Failed(
+                        $"upsert PATCH sprk_chartdefinitions({recordId:D}) returned {(int)upsertResponse.StatusCode} " +
+                        $"{upsertResponse.StatusCode}. Body: {Truncate(body, 400)}", evidence: null), string.Empty);
+                }
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+            {
+                return (AppConfigSeederResult.Failed(
+                    $"upsert PATCH infrastructure error: {ex.GetType().Name}: {ex.Message}", evidence: null), string.Empty);
+            }
+            return (null, $"upserted {recordId:D}");
+        }
+
         var escapedName = item.Name.Replace("'", "''", StringComparison.Ordinal);
         var getUri = new Uri(envUri,
             $"/api/data/v9.2/sprk_chartdefinitions?$filter={Uri.EscapeDataString($"sprk_name eq '{escapedName}'")}" +
@@ -239,8 +287,6 @@ public sealed class DataverseWebApiChartDefSeeder : IAppConfigSeeder
                 $"lookup GET infrastructure error: {ex.GetType().Name}: {ex.Message}", evidence: null), string.Empty);
         }
 
-        var contractBody = BuildContractBody(item);
-
         using (getDoc)
         {
             var values = getDoc.RootElement.GetProperty("value");
@@ -249,7 +295,7 @@ public sealed class DataverseWebApiChartDefSeeder : IAppConfigSeeder
                 var existingId = values[0].GetProperty("sprk_chartdefinitionid").GetString()!;
                 var patchUri = new Uri(envUri, $"/api/data/v9.2/sprk_chartdefinitions({existingId})");
                 using var patchRequest = BuildRequest(HttpMethod.Patch, patchUri, bearerToken);
-                patchRequest.Content = JsonContent.Create(contractBody);
+                patchRequest.Content = BuildContractContent(item);
 
                 using var patchResponse = await _httpClient.SendAsync(patchRequest, cancellationToken).ConfigureAwait(false);
                 if (!patchResponse.IsSuccessStatusCode)
@@ -265,7 +311,7 @@ public sealed class DataverseWebApiChartDefSeeder : IAppConfigSeeder
 
         var postUri = new Uri(envUri, "/api/data/v9.2/sprk_chartdefinitions");
         using var postRequest = BuildRequest(HttpMethod.Post, postUri, bearerToken);
-        postRequest.Content = JsonContent.Create(contractBody);
+        postRequest.Content = BuildContractContent(item);
         postRequest.Headers.Add("Prefer", "return=representation");
 
         using var postResponse = await _httpClient.SendAsync(postRequest, cancellationToken).ConfigureAwait(false);
@@ -294,22 +340,13 @@ public sealed class DataverseWebApiChartDefSeeder : IAppConfigSeeder
     }
 
     /// <summary>
-    /// Builds the 5 contract fields (sprk_name/sprk_entitylogicalname/
-    /// sprk_contextfieldname/sprk_drillthroughtarget/sprk_visualtype/
-    /// sprk_fetchxmlquery) sent on both PATCH and POST — mirrors
-    /// Create-UpcomingTodosChartDefinitions.ps1's Get-RecordPayload, which
-    /// strips the JSON file's metadata wrapper and sends only the "record"
-    /// object's own fields.
+    /// The request body sent on every PATCH/POST: the file's "record" object
+    /// exactly as checked in (the metadata wrapper and "recordId" are not
+    /// sent) — mirrors Create-UpcomingTodosChartDefinitions.ps1's
+    /// Get-RecordPayload.
     /// </summary>
-    private static Dictionary<string, object?> BuildContractBody(ChartDefSeedItem item) => new()
-    {
-        ["sprk_name"] = item.Name,
-        ["sprk_entitylogicalname"] = item.EntityLogicalName,
-        ["sprk_contextfieldname"] = item.ContextFieldName,
-        ["sprk_drillthroughtarget"] = item.DrillThroughTarget,
-        ["sprk_visualtype"] = item.VisualType,
-        ["sprk_fetchxmlquery"] = item.FetchXmlQuery,
-    };
+    private static StringContent BuildContractContent(ChartDefSeedItem item)
+        => new(item.RecordJson, System.Text.Encoding.UTF8, "application/json");
 
     /// <summary>
     /// Reads + parses one embedded chart-def JSON payload, extracting the
@@ -344,7 +381,17 @@ public sealed class DataverseWebApiChartDefSeeder : IAppConfigSeeder
         var visualType = record.GetProperty("sprk_visualtype").GetInt32();
         var fetchXmlQuery = record.TryGetProperty("sprk_fetchxmlquery", out var fetchEl) ? fetchEl.GetString() : null;
 
-        return new ChartDefSeedItem(name, entityLogicalName, contextFieldName, drillThroughTarget, visualType, fetchXmlQuery);
+        Guid? recordId = null;
+        if (doc.RootElement.TryGetProperty("recordId", out var idEl))
+        {
+            recordId = Guid.TryParse(idEl.GetString(), out var parsed) && parsed != Guid.Empty
+                ? parsed
+                : throw new InvalidOperationException($"'{logicalName}' has a 'recordId' that is not a non-empty GUID.");
+        }
+
+        return new ChartDefSeedItem(
+            name, entityLogicalName, contextFieldName, drillThroughTarget, visualType, fetchXmlQuery,
+            recordId, record.GetRawText());
     }
 
     private static JsonElement BuildEvidence(IReadOnlyList<string> processed)
@@ -373,5 +420,7 @@ public sealed class DataverseWebApiChartDefSeeder : IAppConfigSeeder
         string? ContextFieldName,
         string? DrillThroughTarget,
         int VisualType,
-        string? FetchXmlQuery);
+        string? FetchXmlQuery,
+        Guid? RecordId,
+        string RecordJson);
 }

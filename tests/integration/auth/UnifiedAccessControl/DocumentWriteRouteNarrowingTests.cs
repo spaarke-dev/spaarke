@@ -388,7 +388,37 @@ public sealed class DocumentRefileTargetNarrowingTests : IClassFixture<DocumentR
 
         response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
         _fixture.UpdatedDataverseDocumentIds.Should().Contain(DocumentRefileTargetNarrowingFixture.Refiled.ToString());
-        _fixture.World.Calls.Should().Be(1);
+        // Uac-r2 ruling (task 156): both authorization checks on PUT stay — the early check before the email-document gate (review A3)
+        // and the re-file core's own — so the parent is asked at least once, not exactly once.
+        _fixture.World.Calls.Should().BeGreaterThanOrEqualTo(1);
+    }
+
+    [Fact(DisplayName = "Task 156 (uac-r2 ruling): must fire — the early check allows, the core's own check refuses: the same 403 as an early refusal; nothing is written")]
+    public async Task Refile_ExternalCaller_EarlyCheckAllows_CoreCheckRefuses_IsTheSame403_AndNothingIsWritten()
+    {
+        // Reference: a parent the early check refuses (hidden from the first question).
+        var hiddenFromTheStart = Guid.NewGuid();
+        var mode = HiddenDocumentCases.Arrange(_fixture.World, hiddenFromTheStart, HiddenDocumentCases.OwnRestricted);
+        var early = await RefileAsync(AllRights, mode, new { parentDocumentLookup = hiddenFromTheStart });
+
+        // The parent is visible to the first question the target is asked, and hidden to every later one: the early check
+        // allows, so only the core's own check can refuse it.
+        _fixture.UpdatedDataverseDocumentIds.Clear();
+        var target = Guid.NewGuid();
+        _fixture.World.Document(target);
+        var later = new AppOnlyDocumentWorld();
+        HiddenDocumentCases.Arrange(later, target, HiddenDocumentCases.OwnRestricted);
+        _fixture.HideTargetAfterFirstQuestion(later);
+
+        var core = await RefileAsync(AllRights, mode, new { parentDocumentLookup = target });
+
+        early.StatusCode.Should().Be(HttpStatusCode.Forbidden, await early.Content.ReadAsStringAsync());
+        core.StatusCode.Should().Be(HttpStatusCode.Forbidden, await core.Content.ReadAsStringAsync());
+        (await RouteSweepAuthorizationFixture.NormalizedProblemAsync(core))
+            .Should().Be(await RouteSweepAuthorizationFixture.NormalizedProblemAsync(early), "a refusal by the core reads as one by the early check");
+        _fixture.UpdatedDataverseDocumentIds.Should().BeEmpty("a re-file the core refuses writes nothing");
+        _fixture.TargetQuestions.Should().BeGreaterThanOrEqualTo(2, "the early check asked first and allowed; the core asked again and refused");
+        later.Calls.Should().BeGreaterThanOrEqualTo(1, "must fire: the refusal came from the later question");
     }
 
     [Fact(DisplayName = "Task 188 r4d (#2200): must not fire — an external caller's re-file under a matter makes no target narrowing call")]
@@ -415,6 +445,21 @@ public sealed class DocumentRefileTargetNarrowingFixture : DocumentRouteNarrowin
     /// <summary>The narrowing world of the re-filed document itself (the route filter's question).</summary>
     internal AppOnlyDocumentWorld RouteWorld { get; private set; } = NewRouteWorld();
 
+    private AppOnlyDocumentWorld? _laterTargetWorld;
+    private int _targetQuestions;
+
+    /// <summary>How many times the target's narrowing was asked since the last <see cref="Reset"/> or
+    /// <see cref="HideTargetAfterFirstQuestion"/>.</summary>
+    internal int TargetQuestions => Volatile.Read(ref _targetQuestions);
+
+    /// <summary>From now on the first question about a target is answered by <see cref="World"/> and every later one by
+    /// <paramref name="later"/> (so the early check can allow what the core's own check refuses).</summary>
+    internal void HideTargetAfterFirstQuestion(AppOnlyDocumentWorld later)
+    {
+        Volatile.Write(ref _targetQuestions, 0);
+        _laterTargetWorld = later;
+    }
+
     private StampWorld Stamps { get; } = RefilePathRestampTests.DocumentWorld();
 
     private RecordOwnershipResolverDouble Ownership { get; } = new();
@@ -431,6 +476,8 @@ public sealed class DocumentRefileTargetNarrowingFixture : DocumentRouteNarrowin
     {
         base.Reset();
         RouteWorld = NewRouteWorld();
+        _laterTargetWorld = null;
+        Volatile.Write(ref _targetQuestions, 0);
         Stamps.ReplaceWith(RefilePathRestampTests.DocumentWorld());
         Ownership.FaultAfterChange = null;
     }
@@ -443,7 +490,13 @@ public sealed class DocumentRefileTargetNarrowingFixture : DocumentRouteNarrowin
         {
             services.RemoveAll<InternalRouteDocumentNarrowing>();
             services.AddScoped<InternalRouteDocumentNarrowing>(_ => (ids, ct) =>
-                (ids.Contains(Refiled) ? RouteWorld : World).Narrowing(ids, ct));
+            {
+                if (ids.Contains(Refiled))
+                    return RouteWorld.Narrowing(ids, ct);
+
+                var question = Interlocked.Increment(ref _targetQuestions);
+                return (question > 1 && _laterTargetWorld is { } later ? later : World).Narrowing(ids, ct);
+            });
 
             services.RemoveAll<CoreAncestorRestamper>();
             services.AddSingleton(_ => Stamps.Restamper);
@@ -566,8 +619,9 @@ public sealed class SemanticSearchCountNarrowingTests : IAsyncLifetime
         Counted.SelectMany(c => c).Should().NotContain(hidden.ToString(), "a hidden document is never counted");
         if (@case is HiddenDocumentCases.NarrowingFault)
         {
-            // Fails closed: a fault hides every id, so there is nothing readable — never the untrimmed count.
-            response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+            // Fails closed: a fault hides every id, so there is nothing readable — never the untrimmed count. A narrowing that could
+            // not decide is "could not check" (503), not a denial (#3699).
+            response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
             Counted.Should().BeEmpty();
             return;
         }
@@ -585,6 +639,19 @@ public sealed class SemanticSearchCountNarrowingTests : IAsyncLifetime
 
         var denied = await CountAsync(hidden);
         var unreadable = await CountAsync(Guid.NewGuid());
+
+        if (@case is HiddenDocumentCases.NarrowingFault or HiddenDocumentCases.LookupFault)
+        {
+            // A narrowing that could not decide, and a narrowing applied because the caller's externality could not be read, are "could
+            // not check" (503 ACCESS_CHECK_UNAVAILABLE), not the 403 of an unreadable document (#3699): neither says anything about the
+            // caller's access (a hidden document might be one an internal caller sees). Nothing is counted either way.
+            denied.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+            (await denied.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("code").GetString().Should().Be("ACCESS_CHECK_UNAVAILABLE");
+            unreadable.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+            Counted.Should().BeEmpty();
+            World.Calls.Should().Be(1, "the unreadable document is never sent to the narrowing");
+            return;
+        }
 
         denied.StatusCode.Should().Be(HttpStatusCode.Forbidden);
         (await RouteSweepAuthorizationFixture.NormalizedProblemAsync(denied))

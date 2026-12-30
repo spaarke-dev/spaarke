@@ -100,7 +100,7 @@ public static class BffDeployRejectionCodes
     /// <summary>
     /// <see cref="IKuduZipDeployer"/> reported a non-2xx Kudu
     /// response — Resumable (staging is dedicated + re-deployable; production
-    /// is untouched at this point in the flow).
+    /// still runs its build).
     /// </summary>
     public const string KuduZipDeployFailed = "kudu-zip-deploy-failed";
 
@@ -228,6 +228,29 @@ public static class BffDeployRejectionCodes
     /// (ISS-033). Nothing was deployed.
     /// </summary>
     public const string SlotSwapInProgress = "slot-swap-in-progress";
+
+    // ---- the Direct message settings ----
+
+    /// <summary>
+    /// H7b or this build's H7c did not complete in this run, so the unit and team the Direct message settings name are not known
+    /// to be there. Neither setting was written and nothing was deployed (Resumable: a resume of the same run repeats the step).
+    /// </summary>
+    public const string DirectMessageSetupIncomplete = "direct-message-setup-incomplete";
+
+    /// <summary>
+    /// A Direct message setting on a slot is already set to another value than the unit or team H7c verified. Never
+    /// overwritten and never accepted: an owner decision (QuarantineRequired).
+    /// </summary>
+    public const string DirectMessageSettingsDiffer = "direct-message-settings-differ";
+
+    /// <summary>
+    /// The Direct message settings could not be written, or do not read back on both slots. No zip-deploy and no swap
+    /// (RetryableWithCleanup: the merge converges on a retry).
+    /// </summary>
+    public const string DirectMessageSettingsWriteFailed = "direct-message-settings-write-failed";
+
+    /// <summary>The Direct message settings could not be read, or their write or read-back threw. No zip-deploy and no swap (RetryableWithCleanup).</summary>
+    public const string DirectMessageSettingsInfraFault = "direct-message-settings-infra-fault";
 
     // ---- smoke-test + rollback failures ----
 

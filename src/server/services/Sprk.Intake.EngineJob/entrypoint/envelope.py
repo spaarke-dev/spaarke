@@ -7,14 +7,19 @@ caller dead-letters it `InvalidFormat` with no outputs.
 Request (BFF -> intake-engine-requests), job type `IntakeEngineRun`:
   {"jobId": GUID, "jobType": "IntakeEngineRun", "subjectId": <runId>, "correlationId": "...",
    "idempotencyKey": "IntakeEngine:<runId>:<operation>:<dispatchAttempt>", "attempt": int, "maxAttempts": int,
-   "payload": {"operation": "segment" | "redline", "runId": GUID, "dispatchAttempt": int},
+   "payload": {"operation": "segment" | "redline" | "review-segment" | "markup" | "library-grid" | "export-playbook",
+               "runId": GUID,
+               "dispatchAttempt": int [, "subject": int]},
    "createdAt": ISO-8601 [, "isAtMaxAttempts": bool]}
   `isAtMaxAttempts` is accepted because System.Text.Json serialises JobContract's computed property of that name.
+  `subject` (task 021c-2b) is the run's subject document, an integer 0..MAX_SUBJECTS-1; the BFF sends it only for a
+  subject 1 or more, and an absent `subject` is subject 0 (a one-subject run's message is unchanged).
   The payload is a CLOSED set of ids: no blob paths, no document text, no plan. Every path is derived here from the
   ids, so a message can never point the job at a blob of its choosing.
 
 Staging layout (container INTAKE_STAGING_CONTAINER; the BFF writes `in/`, the job writes `out/` and `markers/`):
-  {runId}/in/source.docx                                  the draft (one per run)
+  {runId}/in/source.docx                                  the draft of subject 0 (the only one of a one-subject run)
+  {runId}/in/source@{subject}.docx                        the draft of subject 1 or more
   {runId}/in/redline/{dispatchAttempt}/plan.json          the edit plan for one redline attempt
   {runId}/out/segment/{dispatchAttempt}/clauses.json      segment_clauses.py output
   {runId}/out/redline/{dispatchAttempt}/redline-internal.docx   tracked changes + comments + page-1 summary
@@ -23,6 +28,15 @@ Staging layout (container INTAKE_STAGING_CONTAINER; the BFF writes `in/`, the jo
   {runId}/out/redline/{dispatchAttempt}/check-report.json       check_outputs.py output
   {runId}/out/redline/{dispatchAttempt}/refused-report.json     engine skip-and-report mode only
   {runId}/markers/{operation}/{dispatchAttempt}.json      the atomic per-message marker (1:1 with idempotencyKey)
+
+The contract agents' operations (specialist-legal-agents-contracts-r2 task 014; the BFF's ContractEngineOperations) use the
+same envelope and the same layout; their completions are routed by operation on the BFF side:
+  review-segment  {runId}/in/source.docx  ->  {runId}/out/review-segment/{attempt}/clauses.json   (segment_clauses.py, as `segment`)
+  markup          {runId}/in/source.docx [+ in/markup/{attempt}/clause-topics.json]  ->  out/markup/{attempt}/markup.json
+  library-grid    {runId}/in/library-grid/{attempt}/{topics.json, reviews/*.review.json, clauses/*.clauses.json}
+                  ->  out/library-grid/{attempt}/{grid.xlsx, grid.html}   (no source document)
+  export-playbook {runId}/in/export-playbook/{attempt}/{playbook.json, catalogue.json [, preface.json]}
+                  ->  out/export-playbook/{attempt}/playbook.docx   (render_word_playbook.py; no source document)
 """
 import json
 import re
@@ -32,9 +46,12 @@ from datetime import datetime
 
 REQUEST_JOB_TYPE = "IntakeEngineRun"
 COMPLETION_JOB_TYPE = "IntakeEngineCompleted"
-OPERATIONS = ("segment", "redline")
+INTAKE_OPERATIONS = ("segment", "redline")
+CONTRACT_OPERATIONS = ("review-segment", "markup", "library-grid", "export-playbook")  # the BFF's ContractEngineOperations
+OPERATIONS = INTAKE_OPERATIONS + CONTRACT_OPERATIONS
 MAX_BODY_BYTES = 64 * 1024
 MAX_DISPATCH_ATTEMPT = 1000
+MAX_SUBJECTS = 3  # the BFF's default IntakePipeline:MaxSubjectsPerRun; a subject is 0..MAX_SUBJECTS-1
 
 _REQUIRED = {
     "jobId": str, "jobType": str, "subjectId": str, "correlationId": str, "idempotencyKey": str,
@@ -42,6 +59,7 @@ _REQUIRED = {
 }
 _OPTIONAL = {"isAtMaxAttempts": bool}
 _PAYLOAD = {"operation": str, "runId": str, "dispatchAttempt": int}
+_PAYLOAD_OPTIONAL = {"subject": int}
 # A correlation id is an identifier: GUIDs, W3C trace ids, BFF TraceIdentifiers. Nothing that could carry text.
 _CORRELATION_RE = re.compile(r"^[A-Za-z0-9._:|-]{1,128}$")
 
@@ -59,14 +77,28 @@ class StagingPaths:
     run_id: str
     operation: str
     dispatch_attempt: int
+    subject: int = 0
 
     @property
     def source(self):
-        return f"{self.run_id}/in/source.docx"
+        # Same convention as the BFF's IntakeSubjectKeys.Scope: subject 0 unscoped, subject k >= 1 gets `@k`.
+        name = "source" if self.subject == 0 else f"source@{self.subject}"
+        return f"{self.run_id}/in/{name}.docx"
 
     @property
     def plan(self):
         return f"{self.run_id}/in/redline/{self.dispatch_attempt}/plan.json"
+
+    @property
+    def input_prefix(self):
+        """The operation's own staged inputs: `{runId}/in/{operation}/{attempt}/` (library-grid, export-playbook, markup's
+        optional file; redline's `plan` is the one file under it that predates this)."""
+        return f"{self.run_id}/in/{self.operation}/{self.dispatch_attempt}/"
+
+    @property
+    def clause_topics(self):
+        """markup's optional `--clause-topics` map: `{runId}/in/markup/{attempt}/clause-topics.json`."""
+        return f"{self.run_id}/in/markup/{self.dispatch_attempt}/clause-topics.json"
 
     @property
     def out_prefix(self):
@@ -91,10 +123,11 @@ class EngineRequest:
     dispatch_attempt: int
     attempt: int
     max_attempts: int
+    subject: int = 0
 
     @property
     def paths(self):
-        return StagingPaths(self.run_id, self.operation, self.dispatch_attempt)
+        return StagingPaths(self.run_id, self.operation, self.dispatch_attempt, self.subject)
 
 
 def idempotency_key(run_id, operation, dispatch_attempt):
@@ -167,9 +200,13 @@ def parse_request(body):
     for name in _PAYLOAD:
         if name not in payload:
             raise InvalidEnvelope(f"missing_field:payload.{name}")
-    if set(payload) - set(_PAYLOAD):
+    if set(payload) - set(_PAYLOAD) - set(_PAYLOAD_OPTIONAL):
         raise InvalidEnvelope("payload_unknown_field")  # ids only: content, paths or flags are refused
     _check_types(payload, _PAYLOAD, "payload.")
+    _check_types(payload, {k: v for k, v in _PAYLOAD_OPTIONAL.items() if k in payload}, "payload.")
+    subject = payload.get("subject", 0)
+    if not 0 <= subject < MAX_SUBJECTS:
+        raise InvalidEnvelope("bad_subject")
     operation = payload["operation"]
     if operation not in OPERATIONS:
         raise InvalidEnvelope("unknown_operation")
@@ -185,7 +222,7 @@ def parse_request(body):
     return EngineRequest(
         job_id=job_id, job_type=doc["jobType"], correlation_id=doc["correlationId"],
         idempotency_key=doc["idempotencyKey"], operation=operation, run_id=run_id, dispatch_attempt=attempt,
-        attempt=doc["attempt"], max_attempts=doc["maxAttempts"])
+        attempt=doc["attempt"], max_attempts=doc["maxAttempts"], subject=subject)
 
 
 def completion_body(request, result, created_at):

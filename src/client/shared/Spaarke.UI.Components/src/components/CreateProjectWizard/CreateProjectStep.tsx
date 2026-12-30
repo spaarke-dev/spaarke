@@ -56,14 +56,27 @@ import { AiFieldTag } from '../AiFieldTag';
 import { SecureProjectSection } from './SecureProjectSection';
 import type { ILookupItem } from '../../types/LookupTypes';
 import type { IDataService, INavigationService } from '../../types/serviceInterfaces';
-import type { IUploadedFile } from '../FileUpload/fileUploadTypes';
-import { useAiPrefill, type IResolvedPrefillFields } from '../../hooks/useAiPrefill';
+import type { IHostStagedFile, IUploadedFile } from '../FileUpload/fileUploadTypes';
+import {
+  getSessionAiFields,
+  useAiPrefill,
+  type IAiPrefillSession,
+  type IResolvedPrefillFields,
+} from '../../hooks/useAiPrefill';
 
 // ---------------------------------------------------------------------------
 // Constants
 // ---------------------------------------------------------------------------
 
 const PREFILL_PATH = '/api/workspace/projects/pre-fill';
+
+/**
+ * Stand-in for a missing host `authenticatedFetch` (mcp-r3 task 027, FR-16 / ADR-012): the pre-fill reaches the BFF
+ * only through the injected seam, never the browser's global fetch. It is never called — the pre-fill is skipped when
+ * the host passes no `authenticatedFetch` (see `skipIfInitialized` below) — and rejects if it ever were.
+ */
+const NO_AUTHENTICATED_FETCH = (): Promise<Response> =>
+  Promise.reject(new Error('CreateProjectStep: no authenticatedFetch; AI pre-fill is unavailable'));
 
 // ---------------------------------------------------------------------------
 // Props
@@ -81,6 +94,16 @@ export interface ICreateProjectStepProps {
    * upload to the BFF AI pre-fill endpoint. Empty array if no files uploaded.
    */
   uploadedFiles?: IUploadedFile[];
+  /**
+   * Files the host already holds (spaarkeai-mcp-bff-api-r3 task 030): when non-empty the AI pre-fill runs from these
+   * (their ids, through `authenticatedFetch`) instead of `uploadedFiles`. Omitted: the pre-fill uses `uploadedFiles`.
+   */
+  hostStagedFiles?: ReadonlyArray<IHostStagedFile>;
+  /**
+   * The wizard's pre-fill session (#4272; `useAiPrefill`): this step records the fields the user changes in it, so a
+   * Back-then-Next remount neither re-runs an applied pre-fill nor overwrites them. Omitted: every mount pre-fills.
+   */
+  prefillSession?: IAiPrefillSession;
   /**
    * Initial form values from the parent. When provided with non-empty values
    * (e.g. on remount after navigating back), the step initialises from these
@@ -231,6 +254,8 @@ export const CreateProjectStep: React.FC<ICreateProjectStepProps> = ({
   onValidChange,
   onFormValues,
   uploadedFiles = [],
+  hostStagedFiles,
+  prefillSession,
   initialFormValues,
   authenticatedFetch: authFetch,
   bffBaseUrl,
@@ -240,12 +265,11 @@ export const CreateProjectStep: React.FC<ICreateProjectStepProps> = ({
   const styles = useStyles();
 
   // ── Form state ──────────────────────────────────────────────────────────
-  // When initialFormValues is provided with non-empty values (remount after
-  // user navigated back), start from those to preserve user edits and
-  // Assign Resources overrides. Otherwise start empty for first mount.
+  // Start from the parent's values: on a first mount they are empty or the hand-off seed, on a remount (the user
+  // navigated back) they are what the user left, a cleared Project Name included (#4272).
   const hasInitialValues = initialFormValues && initialFormValues.projectName.trim() !== '';
   const [formState, setFormState] = React.useState<ICreateProjectFormState>(() =>
-    hasInitialValues ? { ...initialFormValues } : { ...EMPTY_PROJECT_FORM }
+    initialFormValues ? { ...initialFormValues } : { ...EMPTY_PROJECT_FORM }
   );
 
   // ── AI draft description (task 239) ─────────────────────────────────────
@@ -255,10 +279,11 @@ export const CreateProjectStep: React.FC<ICreateProjectStepProps> = ({
   const canGenerateDescription = !!authFetch && !!bffBaseUrl;
 
   // ── AI pre-fill state ───────────────────────────────────────────────────
-  const [aiState, setAiState] = React.useState<IAiPrefillState>({
+  // On a remount the "AI" marks come back from the wizard session (#4812).
+  const [aiState, setAiState] = React.useState<IAiPrefillState>(() => ({
     status: 'idle',
-    prefilledFields: new Set(),
-  });
+    prefilledFields: getSessionAiFields(prefillSession, formState),
+  }));
 
   // ── Service ref (stable across re-renders) ─────────────────────────────
   const serviceRef = React.useRef<ProjectService>(new ProjectService(dataService));
@@ -282,6 +307,19 @@ export const CreateProjectStep: React.FC<ICreateProjectStepProps> = ({
     onFormValuesRef.current(formState);
   }, [formState]);
 
+  // The user's own change to a pre-fill field ("Generate with AI" included): a later run leaves it alone (#4272).
+  // A lookup is recorded under its name field, which covers its id too.
+  const editFields = React.useCallback(
+    (
+      field: 'projectName' | 'description' | 'projectTypeName' | 'practiceAreaName',
+      updates: Partial<ICreateProjectFormState>
+    ) => {
+      prefillSession?.editedFields.add(field);
+      setFormState(prev => ({ ...prev, ...updates }));
+    },
+    [prefillSession]
+  );
+
   // ── AI Pre-fill via shared hook ────────────────────────────────────────
   const handlePrefillApply = React.useCallback((resolved: IResolvedPrefillFields, _prefilledFieldNames: string[]) => {
     const updates: Partial<ICreateProjectFormState> = {};
@@ -291,6 +329,10 @@ export const CreateProjectStep: React.FC<ICreateProjectStepProps> = ({
       if (typeof value === 'string') {
         (updates as Record<string, string>)[key] = value;
         pfFields.add(key as keyof ICreateProjectFormState);
+        // A lookup name with no matching row: drop the earlier row's id, or the form would show the new name and save
+        // the old row.
+        const idKey = key.replace(/Name$/, 'Id');
+        if (idKey !== key && idKey in EMPTY_PROJECT_FORM) (updates as Record<string, string>)[idKey] = '';
       } else {
         // Lookup resolved: set both id and name fields
         const idKey = key.replace(/Name$/, 'Id');
@@ -303,14 +345,18 @@ export const CreateProjectStep: React.FC<ICreateProjectStepProps> = ({
     if (Object.keys(updates).length > 0) {
       setFormState(prev => ({ ...prev, ...updates }));
     }
-    setAiState({ status: 'success', prefilledFields: pfFields });
+    // A run that found nothing leaves the earlier AI values in the form, so their marks stay too (#4812).
+    setAiState(prev => ({ status: 'success', prefilledFields: pfFields.size > 0 ? pfFields : prev.prefilledFields }));
   }, []);
 
-  // Only run AI pre-fill if authenticatedFetch and bffBaseUrl are provided
+  // The AI pre-fill runs only through the host's authenticatedFetch (mcp-r3 task 027): with none it is skipped, and
+  // nothing is sent through the global fetch.
   const prefill = useAiPrefill({
     endpoint: PREFILL_PATH,
     uploadedFiles,
-    authenticatedFetch: authFetch ?? ((...args: Parameters<typeof fetch>) => fetch(...args)),
+    // mcp-r3 task 030: files the host holds; the pre-fill sends their ids, not bytes. Omitted → uploadedFiles.
+    hostStagedFiles,
+    authenticatedFetch: authFetch ?? NO_AUTHENTICATED_FETCH,
     bffBaseUrl: bffBaseUrl ?? '',
     fieldExtractor: data => ({
       textFields: {
@@ -338,17 +384,18 @@ export const CreateProjectStep: React.FC<ICreateProjectStepProps> = ({
     // form was seeded AND no file is present; when a carried file IS present, let the
     // wizard re-profile it (fills project-type / practice-area + shows the AI badges) —
     // useAiPrefill re-evaluates this per run, so an async-arriving file still triggers it.
-    skipIfInitialized: !!hasInitialValues && uploadedFiles.length === 0,
+    // mcp-r3 task 027: no authenticatedFetch → no pre-fill (it used to fall back to the global fetch).
+    // mcp-r3 task 030: a host-staged file counts as a file to analyze.
+    skipIfInitialized: !authFetch || (!hostStagedFiles?.length && !!hasInitialValues && uploadedFiles.length === 0),
+    // #4272 (and task 030 fix 1 for host files): a Back-then-Next remount does not re-run an applied pre-fill.
+    session: prefillSession,
     logPrefix: 'CreateProject',
   });
 
   // Sync hook status with local AI state for loading/error display
   React.useEffect(() => {
-    if (prefill.status === 'loading') {
-      setAiState({ status: 'loading', prefilledFields: new Set() });
-    } else if (prefill.status === 'error') {
-      setAiState({ status: 'error', prefilledFields: new Set() });
-    }
+    const status = prefill.status;
+    if (status === 'loading' || status === 'error') setAiState(prev => ({ ...prev, status }));
   }, [prefill.status]);
 
   // ── Lookup search callbacks (stable refs) ──────────────────────────────
@@ -365,30 +412,39 @@ export const CreateProjectStep: React.FC<ICreateProjectStepProps> = ({
 
   // ── Lookup change handlers ─────────────────────────────────────────────
 
-  const handleProjectTypeChange = React.useCallback((item: ILookupItem | null) => {
-    setFormState(prev => ({
-      ...prev,
-      projectTypeId: item?.id ?? '',
-      projectTypeName: item?.name ?? '',
-    }));
-  }, []);
+  const handleProjectTypeChange = React.useCallback(
+    (item: ILookupItem | null) => {
+      editFields('projectTypeName', { projectTypeId: item?.id ?? '', projectTypeName: item?.name ?? '' });
+    },
+    [editFields]
+  );
 
-  const handlePracticeAreaChange = React.useCallback((item: ILookupItem | null) => {
-    setFormState(prev => ({
-      ...prev,
-      practiceAreaId: item?.id ?? '',
-      practiceAreaName: item?.name ?? '',
-    }));
-  }, []);
+  const handlePracticeAreaChange = React.useCallback(
+    (item: ILookupItem | null) => {
+      editFields('practiceAreaName', { practiceAreaId: item?.id ?? '', practiceAreaName: item?.name ?? '' });
+    },
+    [editFields]
+  );
 
   // ── Text field change handlers ─────────────────────────────────────────
 
-  const handleProjectNameChange = React.useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
-    setFormState(prev => ({ ...prev, projectName: e.target.value }));
-  }, []);
+  const handleProjectNameChange = React.useCallback(
+    (e: React.ChangeEvent<HTMLInputElement>) => editFields('projectName', { projectName: e.target.value }),
+    [editFields]
+  );
 
-  const handleDescriptionChange = React.useCallback((e: React.ChangeEvent<HTMLTextAreaElement>) => {
-    setFormState(prev => ({ ...prev, description: e.target.value }));
+  const handleDescriptionChange = React.useCallback(
+    (e: React.ChangeEvent<HTMLTextAreaElement>) => editFields('description', { description: e.target.value }),
+    [editFields]
+  );
+
+  // A draft that finishes after the step is gone (Back) must not mark the field as edited: its text went nowhere.
+  const mountedRef = React.useRef(true);
+  React.useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
   }, []);
 
   // "Generate with AI": drafts the description from the name, type and practice area; the user edits the result.
@@ -409,15 +465,16 @@ export const CreateProjectStep: React.FC<ICreateProjectStepProps> = ({
         authFetch,
         bffBaseUrl
       );
+      if (!mountedRef.current) return;
       if (result.isFallback) {
         setDescriptionDraftFailed(true);
       } else {
-        setFormState(prev => ({ ...prev, description: result.summary }));
+        editFields('description', { description: result.summary });
       }
     } finally {
       setIsGeneratingDescription(false);
     }
-  }, [formState.projectName, formState.projectTypeName, formState.practiceAreaName, authFetch, bffBaseUrl]);
+  }, [formState.projectName, formState.projectTypeName, formState.practiceAreaName, authFetch, bffBaseUrl, editFields]);
 
   const handleSecureChange = React.useCallback((value: boolean) => {
     setFormState(prev => ({ ...prev, isSecure: value }));
@@ -430,7 +487,7 @@ export const CreateProjectStep: React.FC<ICreateProjectStepProps> = ({
 
   // ── Derived ───────────────────────────────────────────────────────────
   const isLoading = aiState.status === 'loading';
-  const hasAnyPrefill = aiState.prefilledFields.size > 0;
+  const hasAnyPrefill = !isLoading && aiState.prefilledFields.size > 0;
 
   const isAiField = (field: keyof ICreateProjectFormState): boolean => aiState.prefilledFields.has(field);
 

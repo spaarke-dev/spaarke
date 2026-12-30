@@ -102,10 +102,9 @@ public class CommunicationServiceSystemMailTests
     {
         await Sut().SendAsync(Request(systemMail: true));
 
-        _enrichment.Verify(
-            e => e.EnrichAsync(It.IsAny<Guid>(), It.IsAny<CommunicationDirection>(), It.IsAny<NormalizedMessage>(),
-                It.IsAny<Guid?>(), It.IsAny<CancellationToken>()),
-            Times.Never, "a secret-bearing body never reaches AI indexing, triage or proposals");
+        // Either EnrichAsync overload (bff-performance-r1 task 010: the send calls the one that carries the owner lookups).
+        _enrichment.Invocations.Should().NotContain(i => i.Method.Name == nameof(ICommunicationEnrichmentService.EnrichAsync),
+            "a secret-bearing body never reaches AI indexing, triage or proposals");
 
         _stored.Should().NotBeNull("the communication record is still written");
         _stored!.GetAttributeValue<string>("sprk_body").Should().Be(StoredBody).And.NotContain(Secret);
@@ -127,7 +126,7 @@ public class CommunicationServiceSystemMailTests
 
         _enrichment.Verify(
             e => e.EnrichAsync(It.IsAny<Guid>(), CommunicationDirection.Outgoing, It.IsAny<NormalizedMessage>(),
-                It.IsAny<Guid?>(), It.IsAny<CancellationToken>()),
+                It.IsAny<Guid?>(), It.IsAny<Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache?>(), It.IsAny<CancellationToken>()),
             Times.Once);
         _stored!.GetAttributeValue<string>("sprk_body").Should().Be(SentBody);
         _graph.SendMailBody().Prop("saveToSentItems").GetBoolean().Should().BeTrue();
@@ -152,6 +151,35 @@ public class CommunicationServiceSystemMailTests
         };
 
         await FluentActions.Invoking(() => Sut().SendAsync(request)).Should().ThrowAsync<InvalidOperationException>();
+
+        _graph.Requests.Should().BeEmpty();
+        _stored.Should().BeNull();
+    }
+
+    /// <summary>System mail without a stored body has no record, so a request that needs one is refused before anything is sent or written.</summary>
+    [Theory]
+    [InlineData("association")]
+    [InlineData("attachment")]
+    [InlineData("reply parent")]
+    [InlineData("inherited regarding")]
+    [InlineData("thread")]
+    [InlineData("private context")]
+    public async Task SystemMailWithoutAStoredBody_ThatNeedsARecord_IsRefused_BeforeAnythingIsSentOrWritten(string field)
+    {
+        var id = Guid.NewGuid();
+        var request = Request(systemMail: true) with { SystemMail = new SystemMailOptions { StoredBody = null } };
+        request = field switch
+        {
+            "association" => request with { Associations = [new CommunicationAssociation { EntityType = "sprk_matter", EntityId = id }] },
+            "attachment" => request with { AttachmentDocumentIds = [id.ToString()] },
+            "reply parent" => request with { InReplyToMessageId = "<parent@example.test>" },
+            "inherited regarding" => request with { InheritRegardingFromCommunicationId = id },
+            "thread" => request with { ThreadId = id },
+            _ => request with { PrivateContext = new PrivateMessageContext { EntityType = "sprk_matter", Id = id } },
+        };
+
+        await FluentActions.Invoking(() => Sut().SendAsync(request)).Should().ThrowAsync<InvalidOperationException>()
+            .WithMessage("*without a stored body*");
 
         _graph.Requests.Should().BeEmpty();
         _stored.Should().BeNull();

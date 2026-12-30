@@ -4,7 +4,7 @@
 A "Copilot package" is a Teams app manifest.json that declares agentSkills, copilotAgents or agentConnectors.
 Each one is checked against the rules the repo can see:
 
-  register   (R4) its app id appears in the tenant register, projects/copilot-platform-coordination/notes/
+  register   (R4) its app id appears in the tenant register, projects/spaarke-ai-platform-consolidation-r1/coordination/
              tenant-inventory.md. A placeholder id (${{...}}) is skipped here; the builder that fills it in
              runs this script with --package on the built output.
   connector  (R1/R2) no agentConnectors entry points at a Spaarke MCP URL: the BFF MCP server is registered
@@ -37,7 +37,7 @@ import sys
 import zipfile
 
 DEFAULT_BASELINE = "scripts/quality/copilot-packages.baseline.txt"
-DEFAULT_REGISTER = "projects/copilot-platform-coordination/notes/tenant-inventory.md"
+DEFAULT_REGISTER = "projects/spaarke-ai-platform-consolidation-r1/coordination/tenant-inventory.md"
 EXCLUDED_PREFIXES = ("knowledge/", ".claude/archive/")
 COPILOT_KEYS = ("agentSkills", "copilotAgents", "agentConnectors")
 SKILL_NAME = re.compile(r"^spaarke(-[a-z0-9]+)+$")

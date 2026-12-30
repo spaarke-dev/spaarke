@@ -1,0 +1,167 @@
+# Services agreement topic catalogue (professional services agreement or statement of work): the join key between
+# playbooks, house positions, review results, evals and Word playbooks.
+# IDs are stable: never rename or reuse one. Retire a topic by setting `status: retired`.
+# Status: TEST catalogue, not attorney-approved (design §8.4). Written for Phase 1 row 23 (D-A13, 2026-12-05).
+#
+# Fields: as in practices/msa/topics.yaml (id svc.<kebab>; cuad optional).
+# party_sides: the review sides for this practice; playbook_parse.py accepts a playbook whose Side is one of them.
+practice: services
+version: '0.1.0'
+status: mvp-test
+party_sides: [customer, provider]
+topics:
+  - id: svc.scope-deliverables
+    title: Scope and deliverables
+    question: Are the services, deliverables, assumptions and exclusions described clearly enough to hold the provider to?
+    look_for: ['Scope of Services', 'Deliverables', 'Assumptions', 'out of scope', 'Statement of Work']
+    sides: [customer, provider]
+    default_priority: High
+    cuad: []
+  - id: svc.change-control
+    title: Change control
+    question: How are scope changes requested, priced and agreed, and can work proceed before a change order is signed?
+    look_for: ['Change Order', 'change request', 'change control', 'written amendment']
+    sides: [customer, provider]
+    default_priority: Medium
+    cuad: []
+  - id: svc.acceptance
+    title: Acceptance
+    question: How are deliverables tested and accepted, and is there deemed acceptance?
+    look_for: ['acceptance', 'acceptance criteria', 'deemed accepted', 'rejection', 'acceptance testing']
+    sides: [customer, provider]
+    default_priority: High
+    cuad: []
+  - id: svc.service-levels
+    title: Service levels and credits
+    question: Are there measurable service levels, and are credits the sole remedy?
+    look_for: ['Service Level', 'SLA', 'service credit', 'sole and exclusive remedy', 'availability']
+    sides: [customer, provider]
+    default_priority: High
+    cuad: []
+  - id: svc.personnel
+    title: Personnel
+    question: Are key personnel named and protected, and can the customer require removal or screening?
+    look_for: ['Key Personnel', 'replace', 'background check', 'qualified personnel']
+    sides: [customer, provider]
+    default_priority: Medium
+    cuad: []
+  - id: svc.customer-dependencies
+    title: Customer dependencies
+    question: What must the customer provide, and does a customer delay excuse the provider or change the price?
+    look_for: ['Customer responsibilities', 'dependencies', 'Customer shall provide', 'delay caused by']
+    sides: [customer, provider]
+    default_priority: Medium
+    cuad: []
+  - id: svc.fees-expenses
+    title: Fees and expenses
+    question: Is pricing fixed, capped or time and materials, and are expenses pre-approved and limited?
+    look_for: ['fixed fee', 'time and materials', 'rate card', 'not to exceed', 'expenses']
+    sides: [customer, provider]
+    default_priority: Medium
+    cuad: ['Minimum Commitment']
+  - id: svc.payment-terms
+    title: Payment terms
+    question: When are invoices due, are milestones tied to acceptance, and can disputed amounts be withheld?
+    look_for: ['invoice', 'milestone', 'net 30', 'disputed', 'late payment']
+    sides: [customer, provider]
+    default_priority: Medium
+    cuad: []
+  - id: svc.warranties
+    title: Warranties
+    question: Does the provider warrant professional performance and conforming deliverables, with re-performance as a remedy?
+    look_for: ['professional and workmanlike', 'industry standards', 're-perform', 'conform', 'warranty period']
+    sides: [customer, provider]
+    default_priority: High
+    cuad: ['Warranty Duration']
+  - id: svc.liability
+    title: Limitation of liability
+    question: How is liability capped and which damages are excluded or carved out of the cap?
+    look_for: ['aggregate liability', 'shall not exceed', 'consequential', 'lost profits', 'shall not apply to']
+    sides: [customer, provider]
+    default_priority: High
+    cuad: ['Cap On Liability', 'Uncapped Liability']
+  - id: svc.indemnities
+    title: Indemnities
+    question: Which third-party claims does each party defend and indemnify, including IP, injury and personnel claims?
+    look_for: ['indemnify', 'defend', 'hold harmless', 'infringe', 'bodily injury']
+    sides: [customer, provider]
+    default_priority: High
+    cuad: []
+  - id: svc.ip-deliverables
+    title: Ownership of deliverables
+    question: Who owns the deliverables, and does the customer get a sufficient licence to provider tools and background IP?
+    look_for: ['work made for hire', 'assigns', 'Deliverables', 'Provider Materials', 'pre-existing']
+    sides: [customer, provider]
+    default_priority: High
+    cuad: ['Ip Ownership Assignment', 'Joint Ip Ownership']
+  - id: svc.confidentiality-data
+    title: Confidentiality and data
+    question: Are confidential information and personal data protected, with a DPA where needed?
+    look_for: ['Confidential Information', 'personal data', 'Data Processing', 'security']
+    sides: [customer, provider]
+    default_priority: Medium
+    cuad: []
+  - id: svc.subcontractors
+    title: Subcontractors
+    question: May the provider subcontract, with whose consent, and does it remain responsible?
+    look_for: ['subcontract', 'subcontractor', 'prior written consent', 'responsible for']
+    sides: [customer, provider]
+    default_priority: Medium
+    cuad: []
+  - id: svc.independent-contractor
+    title: Independent contractor status
+    question: Is the provider an independent contractor, responsible for its own personnel, taxes and benefits?
+    look_for: ['independent contractor', 'employee', 'benefits', 'co-employment']
+    sides: [customer, provider]
+    default_priority: Medium
+    cuad: []
+  - id: svc.non-solicit
+    title: Non-solicitation
+    question: Are there limits on hiring each other's personnel, and are they reasonable in time and scope?
+    look_for: ['solicit', 'hire', 'employ', 'months following']
+    sides: [customer, provider]
+    default_priority: Medium
+    cuad: ['No-Solicit Of Employees']
+  - id: svc.term-termination
+    title: Term and termination
+    question: How long do the agreement and SOWs run, and can the customer end them for convenience or cause?
+    look_for: ['term', 'terminate', 'for convenience', 'material breach', 'cure']
+    sides: [customer, provider]
+    default_priority: Medium
+    cuad: ['Termination For Convenience']
+  - id: svc.transition
+    title: Transition and exit
+    question: On termination, must the provider hand over work in progress and assist a transition?
+    look_for: ['transition', 'work in progress', 'exit', 'deliver all', 'cooperate']
+    sides: [customer, provider]
+    default_priority: Medium
+    cuad: ['Post-Termination Services']
+  - id: svc.insurance
+    title: Insurance
+    question: Must the provider carry professional, general and other liability insurance at adequate limits?
+    look_for: ['insurance', 'professional liability', 'errors and omissions', 'certificate']
+    sides: [customer, provider]
+    default_priority: Low
+    cuad: ['Insurance']
+  - id: svc.compliance
+    title: Compliance and site rules
+    question: Must the provider comply with laws, policies, anti-bribery rules and site rules when on customer premises?
+    look_for: ['comply with', 'applicable laws', 'anti-bribery', 'site rules', 'policies']
+    sides: [customer, provider]
+    default_priority: Low
+    cuad: []
+  - id: svc.governing-law-disputes
+    title: Governing law and disputes
+    question: Which law governs, where are disputes heard, and is there escalation or arbitration first?
+    look_for: ['governed by', 'jurisdiction', 'venue', 'arbitration', 'escalat']
+    sides: [customer, provider]
+    default_priority: High
+    cuad: ['Governing Law']
+  - id: svc.housekeeping
+    title: Housekeeping
+    question: Are the effective date, party names, SOW references, notices and signature blocks correct?
+    look_for: ['Effective Date', 'IN WITNESS WHEREOF', 'Notices', 'By:', 'Name:', 'Title:']
+    aliases: ['Execution', 'Signature block', 'Signing']
+    sides: [customer, provider]
+    default_priority: Low
+    cuad: ['Parties', 'Agreement Date', 'Effective Date', 'Document Name']

@@ -320,13 +320,13 @@ public class AiPreStreamErrorProblemDetailsTests
     public async Task CancelRun_UnknownRun_Is404Problem()
     {
         var runId = Guid.NewGuid();
-        var orchestration = new Mock<IPlaybookOrchestrationService>();
-        orchestration.Setup(o => o.CancelAsync(runId, It.IsAny<CancellationToken>())).ReturnsAsync(false);
-        orchestration.Setup(o => o.GetRunStatusAsync(runId, It.IsAny<CancellationToken>()))
-            .ReturnsAsync((PlaybookRunStatus?)null);
+        // Task 013 (FR-04): the route cancels through the facade, whose null is the one not-found (unknown or another caller's run).
+        var runs = new Mock<Sprk.Bff.Api.Services.Ai.PublicContracts.IPlaybookRunAi>();
+        runs.Setup(r => r.CancelAsCallerAsync(It.IsAny<HttpContext>(), runId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync((Sprk.Bff.Api.Services.Ai.PublicContracts.PlaybookRunCancelResult?)null);
 
         var ctx = NewContext(withTenant: true);
-        await InvokeAsync(typeof(PlaybookRunEndpoints), "CancelRun", ctx, runId, orchestration.Object);
+        await InvokeAsync(typeof(PlaybookRunEndpoints), "CancelRun", ctx, runId, runs.Object);
         await AssertProblemAsync(ctx, HttpStatusCode.NotFound, $"Run {runId} not found");
     }
 

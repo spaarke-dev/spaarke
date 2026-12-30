@@ -5,8 +5,8 @@
  * done through Xrm.WebApi alone (statecode/statuscode changes are silently
  * ignored by Xrm.WebApi.updateRecord in some Dataverse environments).
  *
- * For basic Xrm access use `getXrm` from @spaarke/ui-components (or getWebApi
- * in ../services/xrmProvider.ts).
+ * For basic Xrm access use `getXrm` from @spaarke/ui-components (or `getWebApi`
+ * from the same package).
  */
 
 import { cleanGuid, getXrm } from '@spaarke/ui-components';

@@ -1,0 +1,55 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "EP-PAT-ANNUITY-PENDING-PCT-NEXT",
+  "version": 1,
+  "title": "EP renewal fees of a pending European application from the PCT, next fee after a payment",
+  "description": "Draft - not counsel-verified. Fires when a yearly fee is recorded as paid and plans the next one, with the same cycle as EP-PAT-ANNUITY-PENDING-PCT. Renewal fees of a European patent application while it is pending: year 3 to year 20, each due on the last day of the month of the filing anniversary (Rule 51(1) EPC), payable with an additional fee until the last day of the sixth month after it (Rule 51(2)). Counted from the international filing date, read from the parent PCT application. Years are patent years: year 3 is due on the second anniversary. No fee is started once the patent is granted; the EPO keeps only the years that began by the mention of grant (Article 86(2)). Dates are shown without a move for closed days. Where the end of the 31-month entry period is later than the normal due date of year 3, the law moves that date; the rule shows the earlier normal date. Planned only with a priority claim: without one the entry can come after the late period of year 3 and the fee would be passed over. The gaps list names what the rule does not show; the ids are explained in drafts/authored/README.md.",
+  "ruleType": "CycleSchedule",
+  "assurance": "authored-draft",
+  "gaps": ["AN-01", "AN-04", "AN-05", "AN-06", "AN-07", "AN-24", "AN-25", "AN-26", "AN-27"],
+  "effective": { "from": "2020-01-01" },
+  "governingDate": { "kind": "cycleDate" },
+  "scope": { "offices": ["EP"], "ipTypes": ["PATENT"] },
+  "match": {
+    "trigger": "COMPLETION.PAY_ANNUAL_MAINTENANCE_FEE",
+    "tests": [
+      { "attr": "asset.filingType.code", "test": "in", "values": ["EP-PAT-EPCT"] },
+      { "attr": "asset.parent.filingTypeCode", "test": "in", "values": ["WO-PAT-PCT"] },
+      { "attr": "asset.dates.earliestPriority", "test": "isNull", "value": false }
+    ]
+  },
+  "hitPolicy": "Unique",
+  "slot": "EP-PAT-ANNUITY",
+  "cycle": {
+    "periodKind": "ANNUITY",
+    "granularity": "right",
+    "base": { "kind": "assetDate", "fact": "asset.parent.dates.filing" },
+    "firstTermNumber": 3,
+    "firstPeriod": "P2Y",
+    "period": "P1Y",
+    "until": { "kind": "count", "count": 18 },
+    "grace": { "period": "P6M", "asTier": false },
+    "windowOpenBefore": "P3M",
+    "endOfMonth": true,
+    "roll": { "mode": "none" },
+    "startStageCodes": ["APPROVED_TO_FILE", "FILED", "PUBLISHED", "SEARCH", "EXAMINATION", "ALLOWED", "GRANT_FEE_DUE"],
+    "dueTaskType": "TASK.PAY_ANNUAL_MAINTENANCE_FEE",
+    "class": "Mandatory",
+    "gate": "Auto",
+    "closeMode": "confirm"
+  },
+  "sources": [
+    { "authorityCode": "EPC-A86", "part": "trigger", "locator": "Article 86(1), (2) EPC", "url": "https://www.epo.org/en/legal/epc/2020/a86.html" },
+    { "authorityCode": "EPC-R51", "part": "offset", "locator": "Rule 51(1) EPC", "url": "https://www.epo.org/en/legal/epc/2020/r51.html" },
+    { "authorityCode": "EPC-R51", "part": "extension", "locator": "Rule 51(2) EPC", "url": "https://www.epo.org/en/legal/epc/2020/r51.html" },
+    { "authorityCode": "EPC-A63", "part": "general", "locator": "Article 63 EPC", "url": "https://www.epo.org/en/legal/epc/2020/a63.html" },
+    {
+      "authorityCode": "EPO-GL-A-X-5.2.4",
+      "part": "general",
+      "locator": "Guidelines for Examination in the EPO, A-X, 5.2.4",
+      "url": "https://www.epo.org/en/legal/guidelines-epc/2026/a_x_5_2_4.html"
+    },
+    { "authorityCode": "EPC-R159", "part": "exception", "locator": "Rule 159(1)(g) EPC", "url": "https://www.epo.org/en/legal/epc/2020/r159.html" }
+  ]
+}

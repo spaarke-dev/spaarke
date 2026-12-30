@@ -1,7 +1,7 @@
 ---
 source: https://github.com/microsoft/fluentui/blob/master/apps/public-docsite-v9/src/Concepts/Slots/Slots.mdx
-upstream_commit: 0aa62de59fe5845eeba40c9028d527fd93d88f27
-fetched: 2026-05-26
+upstream_commit: 986bf2cb33b915b776f95de1cc3f1db5158dd35a
+fetched: 2026-12-11
 summary: Slot API for callers (when to use vs theme/styles/hooks) AND slot internals for component authors (Slot<T,Alt>, slot.always/optional, useX/useXStyles/renderX hooks pipeline).
 loadWhen: authoring a NEW component in Spaarke.UI.Components (the hooks-API section is essential). Routine slot consumption covered by patterns/ui/fluent-v9-component-authoring.md.
 ---

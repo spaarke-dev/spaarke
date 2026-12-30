@@ -25,6 +25,10 @@
  * - Files this step uploaded carry their own delete (`IAttachmentItem.discard`, task 220): removing one in the step deletes
  *   its document, and the wizard deletes the rest when it closes (`useDiscardComposedEmailUploadsOnClose`) unless a
  *   Finish send carried them and it went out or may have.
+ * - Files the user added in the wizard's files step (`wizardFiles`) are listed above the composer, each with an include box
+ *   (default: included). They are not uploaded yet, so the choice is lifted as `IComposedEmail.excludedWizardFileIds` and the
+ *   wizard attaches the included ones, as the documents it creates from them, when it sends at Finish
+ *   (`attachWizardFilesToEmail`). They are the wizard's documents, never this step's uploads: closing the step deletes none.
  * - `headerContent` renders above the composer (the Summarize Files wizard's "short summary" toggle).
  *
  * Fluent v9 tokens only (ADR-021). No Xrm: the host injects the compose handlers (ADR-012).
@@ -33,12 +37,17 @@
  * @see DecisionWizard/steps/EmailMessageFields.tsx — the other compose-only mount
  */
 import * as React from 'react';
-import { MessageBar, MessageBarBody, Text, makeStyles, tokens } from '@fluentui/react-components';
+import { Checkbox, MessageBar, MessageBarBody, Text, makeStyles, tokens } from '@fluentui/react-components';
 import { EmailComposer } from '../../EmailComposer/EmailComposer';
-import { composedEmailFromState, pendingAttachments } from '../../EmailComposer/composeOnlySend';
+import {
+  composedEmailFromState,
+  isWizardFileIncluded,
+  pendingAttachments,
+  setWizardFileIncluded,
+} from '../../EmailComposer/composeOnlySend';
 import { discardUpload } from '../../EmailComposer/uploadDiscard';
 import { isUnchangedPlainBody, plainTextToHtml } from '../../EmailComposer/composeOnlyText';
-import type { IComposedEmail, IEmailComposeHandlers } from '../../EmailComposer/composeOnlySend';
+import type { IComposedEmail, IEmailComposeHandlers, IWizardEmailFile } from '../../EmailComposer/composeOnlySend';
 import type { EmailComposerState, IAttachmentItem } from '../../EmailComposer/EmailComposer.types';
 import type { AuthenticatedFetchFn } from '../../../services/EntityCreationService';
 import type { ILookupItem } from '../../../types/LookupTypes';
@@ -70,6 +79,11 @@ export interface ISendEmailFollowOnStepProps {
    * with `isComposedEmailReady(email, { allowEmptySubjectAndBody: true })` in the wizard's step gate. Default `false`.
    */
   allowEmptySubjectAndBody?: boolean;
+  /**
+   * The files the user added in the wizard's files step, offered as attachments (default: all included). Omit, or pass
+   * none, when the wizard has no files step or no files.
+   */
+  wizardFiles?: readonly IWizardEmailFile[];
 }
 
 // ---------------------------------------------------------------------------
@@ -91,6 +105,31 @@ const useStyles = makeStyles({
     color: tokens.colorNeutralForeground1,
   },
   stepSubtitle: {
+    color: tokens.colorNeutralForeground3,
+  },
+  wizardFiles: {
+    display: 'flex',
+    flexDirection: 'column',
+    rowGap: tokens.spacingVerticalXS,
+    paddingTop: tokens.spacingVerticalS,
+    paddingBottom: tokens.spacingVerticalS,
+    paddingLeft: tokens.spacingHorizontalM,
+    paddingRight: tokens.spacingHorizontalM,
+    borderTopWidth: tokens.strokeWidthThin,
+    borderRightWidth: tokens.strokeWidthThin,
+    borderBottomWidth: tokens.strokeWidthThin,
+    borderLeftWidth: tokens.strokeWidthThin,
+    borderTopStyle: 'solid',
+    borderRightStyle: 'solid',
+    borderBottomStyle: 'solid',
+    borderLeftStyle: 'solid',
+    borderTopColor: tokens.colorNeutralStroke2,
+    borderRightColor: tokens.colorNeutralStroke2,
+    borderBottomColor: tokens.colorNeutralStroke2,
+    borderLeftColor: tokens.colorNeutralStroke2,
+    borderRadius: tokens.borderRadiusMedium,
+  },
+  wizardFilesHint: {
     color: tokens.colorNeutralForeground3,
   },
 });
@@ -120,6 +159,7 @@ function signature(email: IComposedEmail): string {
     email.bodyFormat,
     email.sendMode,
     email.fromMailbox ?? '',
+    [...(email.excludedWizardFileIds ?? [])].sort(),
     email.attachments.map(a => [
       a.id,
       a.documentId ?? '',
@@ -164,6 +204,7 @@ export const SendEmailFollowOnStep: React.FC<ISendEmailFollowOnStepProps> = ({
   subtitle = DEFAULT_SEND_EMAIL_SUBTITLE,
   headerContent,
   allowEmptySubjectAndBody = false,
+  wizardFiles,
 }) => {
   const styles = useStyles();
 
@@ -196,7 +237,11 @@ export const SendEmailFollowOnStep: React.FC<ISendEmailFollowOnStepProps> = ({
   onChangeRef.current = onChange;
 
   const onStateChange = React.useCallback((state: EmailComposerState) => {
-    const next = keepPlainBody(composedEmailFromState(state), shown.current);
+    // The composer does not know the wizard-file choices; they ride along unchanged.
+    const next = keepPlainBody(
+      { ...composedEmailFromState(state), excludedWizardFileIds: shown.current.excludedWizardFileIds },
+      shown.current
+    );
     // Only a real change is lifted, so mounting the composer over the starting values changes nothing.
     if (signature(next) === signature(shown.current)) return;
     shown.current = next;
@@ -265,6 +310,12 @@ export const SendEmailFollowOnStep: React.FC<ISendEmailFollowOnStepProps> = ({
     }
   }, [generation, upload]);
 
+  const toggleWizardFile = React.useCallback((fileId: string, included: boolean) => {
+    const next = setWizardFileIncluded(shown.current, fileId, included);
+    shown.current = next;
+    onChangeRef.current(next);
+  }, []);
+
   const pending = pendingAttachments(value);
   const handlers = composeHandlers ?? {};
 
@@ -279,6 +330,25 @@ export const SendEmailFollowOnStep: React.FC<ISendEmailFollowOnStepProps> = ({
         </Text>
       </div>
       {headerContent}
+      {wizardFiles && wizardFiles.length > 0 ? (
+        <div className={styles.wizardFiles} data-testid="wizard-files">
+          <Text size={300} weight="semibold">
+            Files added in this wizard
+          </Text>
+          <Text size={200} className={styles.wizardFilesHint}>
+            They are uploaded when you finish. The files ticked here are attached to the email.
+          </Text>
+          {wizardFiles.map(f => (
+            <Checkbox
+              key={f.id}
+              label={f.name}
+              checked={isWizardFileIncluded(value, f.id)}
+              onChange={(_e, data) => toggleWizardFile(f.id, data.checked === true)}
+              data-testid={`wizard-file-${f.id}`}
+            />
+          ))}
+        </div>
+      ) : null}
       <EmailComposer
         key={generation}
         mode="compose"

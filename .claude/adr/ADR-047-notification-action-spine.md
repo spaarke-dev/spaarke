@@ -26,12 +26,13 @@ Per [`projects/spaarke-notification-spine-r1/notes/spikes/fr-01-signalr-footprin
 
 ### ✅ MUST
 
-- **MUST** carry **typed signals** — a `kind`-discriminated envelope over a **closed taxonomy** (active `suggestion` | `communication-assessed` | `communication-arrived`; reserved `job-complete` | `share` | `system-alert`), never a free-form payload. An unknown `kind` fails to deserialize rather than silently reaching a consumer:
+- **MUST** carry **typed signals** — a `kind`-discriminated envelope over a **closed taxonomy** (active `suggestion` | `communication-assessed` | `communication-arrived` | `rules-notice`; reserved `job-complete` | `share` | `system-alert`; bell-only `document-index-failed`, an appnotification `data.kind` with no outbox row), never a free-form payload. An unknown `kind` fails to deserialize rather than silently reaching a consumer:
 
   ```csharp
   // NotificationKind is a closed set; the converter throws on any unknown token.
   public enum NotificationKind { Suggestion, CommunicationAssessed, CommunicationArrived,
-                                 JobComplete, Share, SystemAlert /* reserved: no shape, no consumer */ }
+                                 JobComplete, Share, SystemAlert /* reserved: no shape, no consumer */,
+                                 DocumentIndexFailed /* bell only */, RulesNotice /* rules engine Notify outcome */ }
   ```
 
 - **MUST** realize domain actions through **ONE Layer-A action seam behind the existing `*NodeExecutor.cs`** (ADR-013 `PublicContracts` facade) — never per-consumer action logic. Comms-RI (`communication-assessed`) and suggestion actions re-enter the SAME dispatch path chat uses; characterization tests pin the chat path first.

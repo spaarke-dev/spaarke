@@ -1,0 +1,1 @@
+Cap the date so far at the base date of the triggering Action (when it has no date, the rule cannot evaluate)

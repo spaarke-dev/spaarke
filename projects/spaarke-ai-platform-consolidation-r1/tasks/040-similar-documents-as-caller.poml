@@ -1,0 +1,109 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="040" project="spaarke-ai-platform-consolidation-r1">
+  <metadata>
+    <title>Similar documents callable as the caller</title>
+    <phase>4 D6</phase>
+    <gate>startable</gate>
+    <status>completed</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Tags include bff-api, api, auth; modifies an authorization filter</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Security-sensitive: lifts a route's access decision into a shared server-callable method (tags auth, authorization)</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>B</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>none</deps>
+    <tags>bff-api, api, auth, authorization</tags>
+  </metadata>
+
+  <prompt>Add a public static ...AsCallerAsync method to VisualizationAuthorizationFilter so server code (NDA review, intake precedent search) can ask for documents similar to a given document as the caller, with exactly the route's access decision and row trim. The route and the method share one check.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in BFF endpoint filters and fail-closed authorization.</role>
+  <goal>A shared ...AsCallerAsync method exists on the visualization filter, the related-documents route uses the same check, and tests prove a caller sees only documents they can read.</goal>
+
+  <context>
+    <background>FR-18 (D6); spec "New Components". Model: SearchDocumentsAsCallerAsync (:415) fails closed, never falls back to app-only, and runs its delegate at most once after authorization. The route authorizes the source document in VisualizationAuthorizationFilter.InvokeAsync (:179) and trims unreadable neighbour rows (VisualizationRowAuthorizationContractTests).</background>
+    <relevant-files>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Api/Filters/VisualizationAuthorizationFilter.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Api/Ai/VisualizationEndpoints.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Api/Filters/SemanticSearchAuthorizationFilter.cs (SearchDocumentsAsCallerAsync :415, :461)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Ai/Visualization/IVisualizationService.cs (GetRelatedDocumentsAsync :28)</file>
+      <file role="canonical-reference">tests/integration/auth/Ai/SearchAuthorizationSharedMethodTests.cs (test model)</file>
+      <file role="canonical-reference">tests/Spaarke.ArchTests/SearchAuthorizationPhaseCallerGuardTests.cs (guard model)</file>
+      <file role="new">tests/integration/auth/Ai/VisualizationAuthorizationSharedMethodTests.cs</file>
+    </relevant-files>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-008">The related-documents route and the new method run the same access code: the route's filter or handler calls the shared method (or both call one private core); no second copy of the check.</constraint>
+    <constraint source="ADR-028">The new method fails closed (no authenticated user, no bearer token, no request services) before any Dataverse or search call; never falls back to app-only; logs no token.</constraint>
+    <constraint source="project">Existing route responses are byte-identical: VisualizationRowAuthorizationContractTests and RouteAuthorizationGuardTests pass unchanged.</constraint>
+    <constraint source="ADR-015">Logs added carry identifiers and outcome codes only.</constraint>
+    <constraint source="ADR-013">No caller outside the BFF is changed in this task; MCP/Assistant consumers come later through a facade.</constraint>
+    <constraint source="project">The implementer states the Placement Justification in the PR (`.claude/constraints/bff-extensions.md`) and verifies BFF publish size ≤ 60 MB with the per-task delta (`.claude/constraints/azure-deployment.md`).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/auth.md</file>
+      <file>.claude/patterns/api/endpoint-definition.md</file>
+      <file>.claude/patterns/api/endpoint-filters.md</file>
+      <file>.claude/patterns/auth/spaarke-sso-binding.md</file>
+      <file>.claude/patterns/auth/obo-flow.md</file>
+      <file>.claude/patterns/auth/oauth-scopes.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/adr/ADR-008-endpoint-filters.md</file>
+      <file>.claude/adr/ADR-028-spaarke-auth-architecture.md</file>
+      <file>docs/guides/auth-deployment-setup.md</file>
+    </files>
+    <patterns>
+      <pattern name="Shared caller-scoped check" location="src/server/api/Sprk.Bff.Api/Api/Filters/SemanticSearchAuthorizationFilter.cs">Static AsCallerAsync returning an access outcome; delegate runs only after authorization</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read SearchDocumentsAsCallerAsync and its tests; read the visualization filter and the row trim path.</step>
+    <step order="2">Extract the source-document decision and the neighbour trim into one core; add the public AsCallerAsync with an access-outcome result type like SemanticSearchAccess.</step>
+    <step order="3">Make the route use the core.</step>
+    <step order="4">Write VisualizationAuthorizationSharedMethodTests.</step>
+    <step order="5">Run tests: the BFF test project and tests/Spaarke.ArchTests.</step>
+    <step order="6">Update tasks/TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="7">Record deviations in projects/spaarke-ai-platform-consolidation-r1/notes/.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the route's access decision cannot be shared without changing a route response, STOP and escalate rather than altering the route.</trigger>
+    <trigger>If an ArchTest guard (RouteAuthorizationGuardTests, SearchAuthorizationPhaseCallerGuardTests) needs a rule change rather than a new entry, STOP and escalate.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>notes/reuse-scan.md row 6 (verdict: extend the visualization filter with ...AsCallerAsync, modelled on search); CAPABILITY-INDEX: SemanticSearchAuthorizationFilter shared method. VisualizationAuthorizationFilter.cs:153 has no AsCallerAsync (grep "AsCallerAsync" in Api/Filters).</existing>
+    <extension>Yes: extends the existing filter; the new surface is one public method and its result type.</extension>
+    <cost-of-doing-nothing>NDA review and intake cannot find precedent documents as the caller, or each copies the visualization check and drifts from it.</cost-of-doing-nothing>
+  </justification>
+
+  <tools><tool name="dotnet">Build and test</tool></tools>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Api/Filters/VisualizationAuthorizationFilter.cs</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Api/Ai/VisualizationEndpoints.cs</output>
+    <output type="test">tests/integration/auth/Ai/VisualizationAuthorizationSharedMethodTests.cs</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Given a caller with read on the source document, the method returns related documents excluding every neighbour the caller cannot read.</criterion>
+    <criterion testable="true">Negative: a caller without read on the source document gets the denied outcome and the search delegate is never called.</criterion>
+    <criterion testable="true">Negative: no authenticated user, or no bearer token, returns the fail-closed outcome before any Dataverse or search call.</criterion>
+    <criterion testable="true">The route and the method produce the same rows for the same caller and input.</criterion>
+    <criterion testable="true">VisualizationRowAuthorizationContractTests pass unchanged.</criterion>
+    <criterion testable="true">Security check: a seeding proof shows the neighbour-trim test fails when the trim is bypassed, then passes after restore.</criterion>
+    <criterion testable="true">Cover the stated contract plus the edge cases named above; anything beyond needs a one-line justification in task notes.</criterion>
+  </acceptance-criteria>
+
+  <notes>spec.md FR-18, Success Criterion 5. Upload-held comparisons (IsCallersHeldUploadAsync) stay route-only unless the shared core needs them.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

@@ -1457,7 +1457,10 @@ internal static class AssignedAccessTestDoubles
                         Options.Create(new Sprk.Bff.Api.Configuration.CustomerOptions { Id = "acme" }), settings,
                         NullLogger<Sprk.Bff.Api.Configuration.CustomerIdentity>.Instance),
                     settings,
-                    NotifierLogger);
+                    NotifierLogger,
+                    // #3154 round 3 (F5): asked only for a home-linked contact's email, which this harness never reaches.
+                    Moq.Mock.Of<IAccessibleRecordSetService>(),
+                    Moq.Mock.Of<Sprk.Bff.Api.Services.Ai.Membership.IIdentityNormalizationService>());
             }
         }
 

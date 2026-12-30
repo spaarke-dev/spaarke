@@ -58,8 +58,10 @@ Store as: `current_branch_files`
 ### Step 2: Get Active PRs
 
 ```powershell
-# List all open PRs (excluding current branch)
-gh pr list --state open --json number,title,headRefName,files
+# List all open PRs (excluding current branch), then each PR's files from the paginated REST call.
+# Not `--json files`: it stops at 100 files per PR without saying so (FAILURE-MODES G-29; a hook refuses it).
+gh pr list --state open --limit 200 --json number,title,headRefName
+gh api --paginate repos/{owner}/{repo}/pulls/<number>/files --jq '.[].filename'
 ```
 
 **Parse output:**
@@ -193,11 +195,11 @@ This skill does NOT block task execution on its own — it surfaces information.
 # Full conflict check (run this skill)
 /conflict-check
 
-# Manual: See files in other PRs
-gh pr list --json number,title,files --jq '.[] | "\(.number): \(.title) - \(.files | length) files"'
+# Manual: See other PRs and how many files each changes (changedFiles is the true count)
+gh pr list --json number,title,changedFiles --jq '.[] | "\(.number): \(.title) - \(.changedFiles) files"'
 
-# Manual: See specific PR files
-gh pr view 101 --json files --jq '.files[].path'
+# Manual: See specific PR files (paginated; `--json files` stops at 100, G-29)
+gh api --paginate repos/{owner}/{repo}/pulls/101/files --jq '.[].filename'
 
 # Manual: Compare branches
 git diff --name-only HEAD origin/feature/other-branch

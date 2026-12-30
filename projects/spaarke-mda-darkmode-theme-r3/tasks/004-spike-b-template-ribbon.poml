@@ -4,7 +4,7 @@
     <title>Spike B: {!EntityLogicalName} ribbon on one test table</title>
     <phase>0 Evidence and spikes</phase>
     <gate>blocked: needs 002</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Creates new spike files and a notes file; phase 0 dev write behind owner go; no production code</rigor-reason>
     <model-tier>sonnet</model-tier>

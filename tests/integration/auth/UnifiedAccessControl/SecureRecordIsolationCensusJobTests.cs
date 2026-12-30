@@ -623,14 +623,44 @@ public class SecureRecordIsolationCensusJobTests
     [Fact]
     public async Task Placement_ARoleOnTheUnitsDefaultTeam_IsCritical()
     {
+        // 191e (defence in depth; fail closed): the unit lookup answers a unit whose default team holds a role as ambiguous;
+        // the census reports that once, and still grades every other drift against the one candidate unit.
         ProvisionExternalUnitWithAPlacedUser();
         _directory.AddTeamRole(ExternalDefaultTeam, ExternalRole);
+        var outside = OutsideFlaggedUser();
 
         var result = await RunAsync();
 
         result.Success.Should().BeFalse();
+        Placement(PlacementDriftKind.UnitAmbiguous).Should().ContainSingle()
+            .Which.Message.Should().Contain(ExternalDefaultTeam.ToString()).And.Contain(ExternalRole.ToString());
         Placement(PlacementDriftKind.UnexpectedRole).Should().ContainSingle()
             .Which.Message.Should().Contain(ExternalDefaultTeam.ToString());
+        Placement(PlacementDriftKind.FlaggedUserOutsideExternalUnit).Should().ContainSingle()
+            .Which.Message.Should().Contain(outside.ToString()).And.Contain("moves nobody");
+    }
+
+    [Fact]
+    public async Task Placement_TheUnitIsTheConfiguredCustomerUnit_IsOneUnitAmbiguousFinding_AndNothingElseIsGraded()
+    {
+        // 191e: the customer's own unit is not graded as the isolation unit (defence in depth; fail closed).
+        ProvisionExternalUnitWithAPlacedUser();
+        OutsideFlaggedUser();
+
+        var result = await RunAsync(customerBusinessUnit: ExternalBu);
+
+        result.Success.Should().BeFalse();
+        Placement(PlacementDriftKind.UnitAmbiguous).Should().ContainSingle()
+            .Which.Message.Should().Contain("ExternalAccess:CustomerBusinessUnitId");
+        Placement(PlacementDriftKind.FlaggedUserOutsideExternalUnit).Should().BeEmpty();
+    }
+
+    private Guid OutsideFlaggedUser()
+    {
+        var user = Guid.NewGuid();
+        _directory.User(user, "Flagged Partner", SiblingBu, accessMode: 0, isDisabled: false, isApplication: false);
+        _directory.Flag(user, true);
+        return user;
     }
 
     [Fact]
@@ -808,7 +838,7 @@ public class SecureRecordIsolationCensusJobTests
         return entities.Object;
     }
 
-    private Task<JobRunResult> RunAsync()
+    private Task<JobRunResult> RunAsync(Guid? customerBusinessUnit = null)
     {
         var entities = new Mock<IGenericEntityService>(MockBehavior.Strict);
         entities
@@ -821,7 +851,11 @@ public class SecureRecordIsolationCensusJobTests
 
         var job = new SecureRecordIsolationCensusJob(
             services.BuildServiceProvider().GetRequiredService<IServiceScopeFactory>(),
-            new ConfigurationBuilder().Build(), // the compiled default names
+            new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                // 191e: ExternalAccess:CustomerBusinessUnitId, unset unless a test names it.
+                ["ExternalAccess:CustomerBusinessUnitId"] = customerBusinessUnit?.ToString(),
+            }).Build(), // otherwise the compiled default names
             new FakeTimeProvider(),
             _log);
 

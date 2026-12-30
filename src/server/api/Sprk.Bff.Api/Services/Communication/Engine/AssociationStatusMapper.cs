@@ -48,7 +48,7 @@ public sealed class AssociationStatusMapper
     private readonly ILogger<AssociationStatusMapper> _logger;
 
     /// <summary>Below this reinforced confidence a match is not worth surfacing → Pending Review.</summary>
-    private const double SuggestFloor = 0.50;
+    internal const double SuggestFloor = 0.50;
 
     /// <summary>A field-winner below this confidence is not asserted as a regarding write.</summary>
     private const double WriteFloor = 0.50;
@@ -82,6 +82,21 @@ public sealed class AssociationStatusMapper
         _logger = logger;
     }
 
+    /// <summary>The metadata-only signals among <paramref name="matches"/> (a category, no record to file to), as the trail stores
+    /// them. Also used for rung 5's labels when they are added after the decision (word-add-in-r1 task 167).</summary>
+    internal static List<SignalTrace> SignalsOf(IEnumerable<RungMatch> matches) =>
+        matches
+            .Where(m => (m.Target is null || m.RegardingFieldName is null) && m.Category is not null)
+            .Select(m => new SignalTrace
+            {
+                Category = m.Category!,
+                Confidence = Clamp(m.Confidence),
+                Provenance = m.Provenance,
+                Obligations = m.Obligations,
+                TriageCategory = m.TriageCategory,
+            })
+            .ToList();
+
     /// <summary>
     /// Apply the ladder to the aggregated rung matches for one communication.
     /// </summary>
@@ -103,17 +118,7 @@ public sealed class AssociationStatusMapper
 
         // Metadata-only structural signals (rung 3 category/obligations, no target) — recorded regardless
         // of the association decision (carry-forward #3: always-run detector pass).
-        var signals = matches
-            .Where(m => (m.Target is null || m.RegardingFieldName is null) && m.Category is not null)
-            .Select(m => new SignalTrace
-            {
-                Category = m.Category!,
-                Confidence = Clamp(m.Confidence),
-                Provenance = m.Provenance,
-                Obligations = m.Obligations,
-                TriageCategory = m.TriageCategory,
-            })
-            .ToList();
+        var signals = SignalsOf(matches);
 
         // Writable matches: a real regarding target. Group by field → per distinct target reinforce.
         var writable = matches
@@ -209,6 +214,9 @@ public sealed class AssociationStatusMapper
             RungsFired = rungsFired,
             Candidates = candidates,
             Signals = signals,
+            // On a field with a conflict only the conflicting targets are listed.
+            Incomplete = fieldWinners.Any(fw => fw.Conflict
+                && fw.Targets.Any(t => t.FullConfidence >= SuggestFloor && t.FullConfidence < fw.ConflictFloor)),
             Decision = new AssociationDecisionTrace
             {
                 Status = AssociationStatusCodes.Name(status),
@@ -451,6 +459,9 @@ public sealed class AssociationStatusMapper
         // misfiling on weaker participant/structural inference — an alias resolved to one specific record is
         // the strongest explicit signal there is, so it belongs with ExplicitReference/ThreadContinuity.
         kind is RungKind.ExplicitReference or RungKind.ThreadContinuity or RungKind.RecipientAlias
+             // IpOfficeNumber (spaarke-ip-module-r1 task 033, FR-18) is an exact office + number on an existing right: an
+             // explicit identifier like the others here, so it is eligible unconditionally (the same C-1 reasoning as RecipientAlias).
+             or RungKind.IpOfficeNumber
              || (includeRung23 && kind is RungKind.ParticipantCorrelation or RungKind.StructuralDetector);
 
     /// <summary>
@@ -470,7 +481,9 @@ public sealed class AssociationStatusMapper
              or RungKind.ParticipantCorrelation or RungKind.StructuralDetector
              // RecipientAlias (FR-A2) is a hard-deterministic rung-0 signal — written like ExplicitReference
              // when a communication auto-files, so its association is never dropped.
-             or RungKind.RecipientAlias;
+             or RungKind.RecipientAlias
+             // IpOfficeNumber (task 033) is an exact identifier match, written like ExplicitReference.
+             or RungKind.IpOfficeNumber;
 
     /// <summary>Genuine AI rungs (semantic + LLM classify) — these set the provenance "AI involved" flag.</summary>
     private static bool IsAi(RungKind kind) =>

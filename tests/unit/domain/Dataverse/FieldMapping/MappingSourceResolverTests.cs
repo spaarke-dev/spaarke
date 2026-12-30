@@ -121,6 +121,44 @@ public class MappingSourceResolverTests
         result.Should().Be(new MappingSourceResolution(null, MappingSourceOrigin.Undetermined, MappingSourceResolver.SourceUndeterminedWarning));
     }
 
+    /// <summary>A lookup that counts for the Secure decision only (<c>RecordOwnershipResolver.IsSecureOnlyParent</c>) files nothing,
+    /// so it is no mapping source and does not make the filing parent ambiguous.</summary>
+    [Fact]
+    public async Task ResolveAsync_ASecureOnlyLookupBesideTheFilingParent_ResolvesToTheFilingParent()
+    {
+        var result = await Resolve(
+            [Lookup("sprk_canonicaldocument", "sprk_document", AccountId), Lookup("sprk_matter", "sprk_matter", MatterId)], table: "sprk_document");
+
+        result.Should().Be(new MappingSourceResolution(new MappingSource("sprk_matter", MatterId), MappingSourceOrigin.TypedParent, null));
+    }
+
+    [Fact]
+    public async Task ResolveAsync_OnlyASecureOnlyLookup_IsNoSource()
+    {
+        var result = await Resolve([Lookup("SPRK_CanonicalDocument", "sprk_document", AccountId)], table: "sprk_document");
+
+        result.Should().Be(new MappingSourceResolution(null, MappingSourceOrigin.None, null));
+    }
+
+    [Fact]
+    public async Task ResolveAsync_UntypedPairNamingOnlyTheSecureOnlyLookupsRecord_IsUndetermined()
+    {
+        var result = await Resolve(
+            [Field(PairId, AccountId.ToString()), Lookup("sprk_canonicaldocument", "sprk_document", AccountId)], table: "sprk_document");
+
+        result.Origin.Should().Be(MappingSourceOrigin.Undetermined);
+        result.Source.Should().BeNull();
+    }
+
+    /// <summary>Control: the same column on another table is an ordinary filing lookup.</summary>
+    [Fact]
+    public async Task ResolveAsync_TheSameColumnOnATableWhereItIsNotSecureOnly_IsTheSource()
+    {
+        var result = await Resolve([Lookup("sprk_canonicaldocument", "sprk_document", AccountId)], table: Event);
+
+        result.Should().Be(new MappingSourceResolution(new MappingSource("sprk_document", AccountId), MappingSourceOrigin.TypedParent, null));
+    }
+
     [Fact]
     public async Task ResolveAsync_SingleTypedParentLookup_IsTheSource()
     {

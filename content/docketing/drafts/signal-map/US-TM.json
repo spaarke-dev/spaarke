@@ -1,0 +1,39 @@
+{
+  "schemaVersion": "1.0",
+  "signalMapId": "US-TM",
+  "description": "Draft - not counsel-verified. Migrated by task 203 from the legacy document rules of US; codes are proposals, every entry is capped at yellow and dated at the document date as the legacy rules did.",
+  "assurance": "migrated-draft",
+  "gaps": [
+    "MS-15",
+    "MS-17",
+    "MS-19",
+    "MS-22"
+  ],
+  "entries": [
+    {
+      "id": "US-TM-0001",
+      "source": "USPTO_TRADEMARKS",
+      "signalKind": "ifwDocumentCode",
+      "precedence": "structuredCode",
+      "matchMode": "exact",
+      "value": "PA..",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.DOCUMENT_PA",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        106
+      ]
+    }
+  ]
+}

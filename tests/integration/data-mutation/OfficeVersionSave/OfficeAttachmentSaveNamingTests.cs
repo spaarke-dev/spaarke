@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using FluentAssertions;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
@@ -15,6 +16,7 @@ using Sprk.Bff.Api.Models.Office;
 using Sprk.Bff.Api.Tests.Api.Documents;
 using Sprk.Bff.Api.Tests.Api.Office;
 using Sprk.Bff.Api.Tests.Services.Documents;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave;
@@ -33,7 +35,34 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave;
 /// </remarks>
 [Trait("status", "task-143-word-add-in-r1")]
 public class OfficeAttachmentSaveNamingTests
+    : SharedHostTest<OfficeVersionSaveSharedHost>,
+        IClassFixture<OfficeVersionSaveSharedHost>,
+        IClassFixture<OfficeAttachmentSaveNamingTests.IdentityRouteHost>
 {
+    // bff-test-host-sharing-r1 task 014: one host for the class; each test takes a fresh world (Fixture.UseNewWorld()), and the
+    // fixture empties the caches and the ownership double between tests, so a test reads nothing an earlier one wrote.
+    // Task 032: the identity route runs on its own harness (a strict IGenericEntityService and its own access source, not the save
+    // world), so it keeps one host of its own for the class: the shared DocumentIdentityTestWebAppFactory, with the doubles the test states.
+    private readonly IdentityRouteHost _identity;
+
+    public OfficeAttachmentSaveNamingTests(OfficeVersionSaveSharedHost fixture, IdentityRouteHost identity)
+        : base(fixture)
+    {
+        _identity = identity;
+        try
+        {
+            identity.SharedHost.BeginTest(GetType().FullName);
+        }
+        catch
+        {
+            // xUnit never disposes an instance whose constructor threw: do not leave the first fixture's test open.
+            fixture.SharedHost.EndTest();
+            throw;
+        }
+    }
+
+    protected override void OnTestEnd() => _identity.SharedHost.EndTest();
+
     /// <summary>Where a matter-targeted save lands in this fixture (<c>EmailProcessing:DefaultContainerId</c>).</summary>
     private const string SaveContainer = "b!test-office-save-drive";
 
@@ -51,9 +80,8 @@ public class OfficeAttachmentSaveNamingTests
     [Fact]
     public async Task TwoAttachmentOnlySaves_OfDifferentBytes_WithTheSameFileName_InOneContainer_BothSucceed_UnderDistinctStoredNames()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseNewWorld();
+        var client = Fixture.CreateClient();
 
         var first = await client.PostAsJsonAsync("/api/office/save", AttachmentOnly("Exhibit A.pdf", FirstBytes));
         var second = await client.PostAsJsonAsync("/api/office/save", AttachmentOnly("Exhibit A.pdf", SecondBytes));
@@ -79,11 +107,10 @@ public class OfficeAttachmentSaveNamingTests
     [Fact]
     public async Task AttachmentSave_ToARecord_UnderAnExistingDocumentsName_IsStoredUnderItsOwnSuffixedName_AndLeavesThatFileIntact()
     {
-        var world = new OfficeVersionSaveWorld();
+        var world = Fixture.UseNewWorld();
         var (_, existingItemId) = world.SeedDocument(SaveContainer, "Exhibit A.pdf", FirstBytes);
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
 
-        var response = await factory.CreateClient().PostAsJsonAsync(
+        var response = await Fixture.CreateClient().PostAsJsonAsync(
             "/api/office/save",
             AttachmentOnly("Exhibit A.pdf", SecondBytes) with
             {
@@ -99,10 +126,9 @@ public class OfficeAttachmentSaveNamingTests
     [Fact]
     public async Task AttachmentSave_WhoseNameTheSanitizerChanges_IsShownUnderItsOriginalName_AndStoredSanitizedAndSuffixed()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
+        var world = Fixture.UseNewWorld();
 
-        var response = await factory.CreateClient().PostAsJsonAsync(
+        var response = await Fixture.CreateClient().PostAsJsonAsync(
             "/api/office/save", AttachmentOnly("Q3: results/final.pdf", FirstBytes));
 
         response.StatusCode.Should().Be(HttpStatusCode.Accepted);
@@ -119,17 +145,14 @@ public class OfficeAttachmentSaveNamingTests
         // Task 141's name rule (EmailAttachmentAddPlanner.SavedNamesOf: documentname or filename, case-insensitive) is what the
         // pane marks an attachment saved by. The stored name now carries a suffix, so the document name must be the attachment's
         // own file name; that also covers a name the sanitizer changed, which before this was never reported under its own name.
-        var world = new OfficeVersionSaveWorld();
-        using (var factory = new OfficeVersionSaveTestWebAppFactory(world))
-        {
-            var client = factory.CreateClient();
-            (await client.PostAsJsonAsync("/api/office/save", AttachmentOnly("Exhibit A.pdf", FirstBytes)))
-                .StatusCode.Should().Be(HttpStatusCode.Accepted);
-            (await client.PostAsJsonAsync("/api/office/save", AttachmentOnly("Exhibit A.pdf", SecondBytes)))
-                .StatusCode.Should().Be(HttpStatusCode.Accepted);
-            (await client.PostAsJsonAsync("/api/office/save", AttachmentOnly("Q3: results.pdf", FirstBytes.Reverse().ToArray())))
-                .StatusCode.Should().Be(HttpStatusCode.Accepted);
-        }
+        var world = Fixture.UseNewWorld();
+        var client = Fixture.CreateClient();
+        (await client.PostAsJsonAsync("/api/office/save", AttachmentOnly("Exhibit A.pdf", FirstBytes)))
+            .StatusCode.Should().Be(HttpStatusCode.Accepted);
+        (await client.PostAsJsonAsync("/api/office/save", AttachmentOnly("Exhibit A.pdf", SecondBytes)))
+            .StatusCode.Should().Be(HttpStatusCode.Accepted);
+        (await client.PostAsJsonAsync("/api/office/save", AttachmentOnly("Q3: results.pdf", FirstBytes.Reverse().ToArray())))
+            .StatusCode.Should().Be(HttpStatusCode.Accepted);
 
         // The rows the saves wrote, as the standalone lookup reads them (sprk_documentname, sprk_filename).
         var standalone = world.Documents.Values.Select(row =>
@@ -143,7 +166,9 @@ public class OfficeAttachmentSaveNamingTests
         }).ToList();
         standalone.Should().HaveCount(3);
 
-        using var identity = IdentityHost(standalone);
+        // The identity route runs on DocumentIdentityTestWebAppFactory (a strict IGenericEntityService and its own access source, not the
+        // save world): the class's second host, shared by its tests like the save host (task 032).
+        var identity = IdentityHost(standalone);
         var names = await SavedAttachmentNames(identity);
 
         names.Should().Contain("Exhibit A.pdf", "both saves of the shared name are found under it");
@@ -157,10 +182,9 @@ public class OfficeAttachmentSaveNamingTests
     {
         // A name the user typed is never changed (owner decision B2): a Document save is stored under its sanitized file name
         // exactly and shown under its title, as task 020 left it.
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
+        var world = Fixture.UseNewWorld();
 
-        var response = await factory.CreateClient().PostAsJsonAsync(
+        var response = await Fixture.CreateClient().PostAsJsonAsync(
             "/api/office/save", OfficeVersionSaveWorld.NewDocumentSave("Brief.docx", FirstBytes, title: "Acme Brief"));
 
         response.StatusCode.Should().Be(HttpStatusCode.Accepted);
@@ -187,7 +211,7 @@ public class OfficeAttachmentSaveNamingTests
     /// <c>resolve-email-identity</c> with no saved <c>.eml</c> and <paramref name="standalone"/> as the email's standalone
     /// attachment documents, every one readable by the caller (as <c>DocumentEmailIdentityStandaloneAttachmentsContractTests</c>).
     /// </summary>
-    private static WebApplicationFactory<Program> IdentityHost(List<Entity> standalone)
+    private DocumentIdentityTestWebAppFactory IdentityHost(List<Entity> standalone)
     {
         var entityService = new Mock<IGenericEntityService>(MockBehavior.Strict);
         entityService
@@ -196,6 +220,11 @@ public class OfficeAttachmentSaveNamingTests
         entityService
             .Setup(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => IsStandaloneLookup(q)), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new EntityCollection(standalone));
+        // Task 157a: the email's communication lookup finds none, so the not_saved answer stays the no-communication one.
+        entityService
+            .Setup(e => e.RetrieveMultipleAsync(
+                It.Is<QueryExpression>(q => q.EntityName == "sprk_communication"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new EntityCollection());
 
         var accessSource = new Mock<IAccessDataSource>();
         accessSource
@@ -208,16 +237,11 @@ public class OfficeAttachmentSaveNamingTests
                 AccessRights = AccessRights.Read,
             }));
 
-        var factory = new DocumentIdentityTestWebAppFactory(
+        return _identity.Use(
             // Placeholder: this route never reaches SharePoint Embedded.
             DocumentUrlIdentityResolutionTests.Spe(DocumentUrlIdentityResolutionTests.ResolvedFor("unused-drive", "unused-item")),
             entityService,
             accessSource);
-        return factory.WithWebHostBuilder(b => b.ConfigureTestServices(services =>
-        {
-            services.RemoveAll<IDataverseService>();
-            services.AddSingleton(new Mock<IDataverseService>().Object);
-        }));
     }
 
     private static bool IsArchiveLookup(QueryExpression q) =>
@@ -238,5 +262,27 @@ public class OfficeAttachmentSaveNamingTests
         var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
         body.GetProperty("reason").GetString().Should().Be("not_saved");
         return body.GetProperty("savedAttachmentNames").EnumerateArray().Select(e => e.GetString()!).ToList();
+    }
+
+    /// <summary>
+    /// The identity route's class fixture (task 032): one <see cref="DocumentIdentityTestWebAppFactory"/> host shared by the class, with the Dataverse
+    /// composite replaced by a plain double that has no setup, as the per-test host it replaces did (<c>WithWebHostBuilder</c>).
+    /// </summary>
+    public sealed class IdentityRouteHost : DocumentIdentityTestWebAppFactory
+    {
+        public IdentityRouteHost()
+            : base(HostMode.Shared)
+        {
+        }
+
+        protected override void ConfigureWebHost(IWebHostBuilder builder)
+        {
+            base.ConfigureWebHost(builder);
+            builder.ConfigureTestServices(services =>
+            {
+                services.RemoveAll<IDataverseService>();
+                services.AddSingleton(new Mock<IDataverseService>().Object);
+            });
+        }
     }
 }

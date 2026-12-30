@@ -35,6 +35,7 @@ public class ProcedureVersionPublishedOnWriterOnlyTests
 {
     private const string Version = "sprk_procedureversion";
     private const string Stamp = ProcedureEntity.VersionPublishedOnColumn;
+    private const string Procedure = ProcedureEntity.VersionProcedureColumn;
     private static readonly string Code = RecordTableRules.ChangedOnlyByItsWriterColumnReasonCode;
     private static readonly string MarkerFamily = RecordTableRules.ChangedOnlyByItsWriterReasonCode;
 
@@ -76,6 +77,41 @@ public class ProcedureVersionPublishedOnWriterOnlyTests
         CodeOf($"  {Version.ToUpperInvariant()}\t", key, InheritedAccessPermission.WriteIdentity.Caller).Should().Be(Code);
     }
 
+    [Theory(DisplayName = "ISS-082: the version's Procedure is refused to every generic writer (the refusal itself, the Update Record node, a playbook's output mapping, the field-mapping push), set or cleared, in every key form; nothing carries it to Dataverse")]
+    [InlineData("sprk_procedure")]
+    [InlineData(" SPRK_PROCEDURE ")]
+    [InlineData("sprk_Procedure@odata.bind")]
+    [InlineData("_sprk_procedure_value")]
+    public async Task TheProcedure_IsRefused_ToEveryGenericWriter(string key)
+    {
+        foreach (var identity in new[] { InheritedAccessPermission.WriteIdentity.AppOnly, InheritedAccessPermission.WriteIdentity.Caller })
+        {
+            CodeOf(Version, key, identity).Should().Be(Code, $"{key} as {identity}");
+            CodeOf("sprk_ratecard", Procedure, identity).Should().BeNull("only the version's own Procedure is refused");
+        }
+
+        foreach (var value in new[] { "/sprk_procedures(def06100-0000-0000-0000-00000000e402)", "" })
+        {
+            var node = () => Core().UpdateAsync(
+                new UpdateRecordActionInput(Version, Row, FieldMappings: null, LegacyFields: new Dictionary<string, string?> { [key] = value }, Lookups: null),
+                CancellationToken.None);
+            (await node.Should().ThrowAsync<RecordOwnerUnresolvedException>()).Which.RefusalCode.Should().Be(Code);
+
+            var mapping = () => Handler().UpdateAsync(
+                Version, Row, new Dictionary<string, object?> { [key] = value.Length == 0 ? null : value }, ConcurrencyMode.None, maxRetries: 1, CancellationToken.None);
+            (await mapping.Should().ThrowAsync<RecordOwnerUnresolvedException>()).Which.RefusalCode.Should().Be(Code);
+        }
+
+        _writes.Invocations.Should().BeEmpty();
+
+        var (updated, _, _, _, results) = await Push(Rule("sprk_name", "sprk_name"), Rule("sprk_name", key));
+        updated.Should().Be(1);
+        results.Should().ContainSingle(r => r.Status == FieldMappingStatus.Skipped).Which.ErrorMessage.Should().Contain(Procedure);
+        _writes.Verify(w => w.UpdateExistingRecordFieldsAsync(
+            Version, Row, It.Is<Dictionary<string, object?>>(f => f.Count == 1 && f.ContainsKey("sprk_name")),
+            Caller, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
     [Fact(DisplayName = "DEF-061 must-not-fire: an ordinary column of the table, a neighbouring name, the same name on another table and a null table are not refused")]
     public void OtherWrites_AreNotRefused()
     {
@@ -100,16 +136,32 @@ public class ProcedureVersionPublishedOnWriterOnlyTests
     {
         var rule = RecordTableRules.Get(Version);
 
-        rule.WriterOnlyColumns.Should().BeEquivalentTo([Stamp]);
-        rule.MappingProtectedColumns.Should().BeEquivalentTo([Stamp]);
+        // #4482: and who published, re-dated or retired the version, and when.
+        string[] people = ["sprk_publishedby", "sprk_dateschangedby", "sprk_dateschangedon", "sprk_retiredby", "sprk_retiredon"];
+        rule.WriterOnlyColumns.Should().BeEquivalentTo([Stamp, Procedure, .. people]);
+        rule.MappingProtectedColumns.Should().BeEquivalentTo([Stamp, Procedure, .. people]);
         rule.GenericCreateRefused.Should().BeTrue("a Procedure Version is created by ProcedureService alone; registering the stamp must not open a generic create");
-        rule.CreatedOnlyByItsWriter.Should().BeFalse("its other columns are as they were: only the stamp is refused");
+        rule.CreatedOnlyByItsWriter.Should().BeFalse("its other columns are as they were: only the stamp and the Procedure are refused");
         DataverseCreateRecordHandler.IsCreatedOnlyByItsWriter(Version).Should().BeTrue("the chat create tool refuses it too");
         DataverseCreateRecordHandler.CreatedOnlyByItsWriterCreateBlockedMessage(Version)
             .Should().Contain("Procedure versions are created and published only from the Procedure's versions page")
             .And.NotContain("signal").And.NotContain("decision");
+        DataverseCreateRecordHandler.CreatedOnlyByItsWriterCreateBlockedMessage("sprk_procedure")
+            .Should().Contain("Procedures are created only from the Procedures page").And.NotContain("signal").And.NotContain("decision");
+        DataverseCreateRecordHandler.CreatedOnlyByItsWriterCreateBlockedMessage("sprk_ratecard")
+            .Should().Contain("Rate cards are created only by importing").And.NotContain("signal").And.NotContain("decision");
         rule.TableServerOwnedColumns.Should().BeEmpty();
-        RecordTableRules.All.Where(r => r.WriterOnlyColumns.Count > 0).Select(r => r.Table).Should().BeEquivalentTo(["sprk_invoice", Version]);
+        // sprk_event: spaarke-rules-engine-r1 task 305; the policy pair: task 418 (uac-r2 pass 1 item 2); sprk_communication: #4311.
+        // spaarke-ip-module-r1 tasks 021/030: + the IP family's and right's writer-only reference number and lifecycle.
+        RecordTableRules.All.Where(r => r.WriterOnlyColumns.Count > 0).Select(r => r.Table)
+            .Should().BeEquivalentTo(["sprk_event", "sprk_invoice", Version, "sprk_procedure", "sprk_ratecard", "sprk_playbookrun", "sprk_communication", "sprk_policy", "sprk_policyversion",
+                "sprk_ipfamily", "sprk_ipright",
+                // spaarke-ip-module-r1 task 029d: onboarding's landing columns are writer-only on every IP record table.
+                "sprk_iprightlink", "sprk_ipinventor", "sprk_ipinventorlink", "sprk_ipownership",
+                // spaarke-ip-module-r1 task 051: the class rows and design items (landing columns; a design item's normalised number).
+                "sprk_iptrademarkclass", "sprk_ipdesignitem",
+                // spaarke-ip-module-r1 task 063b: the renewal period (landing columns; who decided, W5's).
+                "sprk_iprenewal"]);
         RecordTableRules.Get("sprk_invoice").WriterOnlyColumns.Should().BeEquivalentTo([ApExportService.BatchLookup], "the AP claim is still the invoice's only");
     }
 

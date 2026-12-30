@@ -1,0 +1,32 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-NEG-ASSOC-010",
+  "synthetic": true,
+  "channel": "email",
+  "email": {
+    "from": "Abena Lindqvist-Osei <abena@osei-lindqvist.example>",
+    "to": [
+      "docketing@ashgrove-whitlow.example"
+    ],
+    "sentAt": "2026-07-09T09:20:00Z",
+    "subject": "Oral proceedings report - EP27590571",
+    "body": "Dear colleagues,\n\nOral proceedings in the pending opposition-free examination were held on May 15, 2026. The examining division indicated that the main request is allowable subject to minor amendments to the description. We will send the amended pages for your approval next week. Reference: EP27590571.\n\nSincerely,\nAbena Lindqvist-Osei\nOsei Lindqvist Associates (Accra)"
+  },
+  "label": {
+    "kind": "negative",
+    "negativeCategory": "associate-report",
+    "route": "intake",
+    "routeReason": "Associate report of a hearing outcome; routed to the ip-report harness.",
+    "lookAlikeOf": "US.PAT.NOA.MAILED",
+    "assetMatch": {
+      "numberKind": "applicationNumber",
+      "normalised": "EP27590571",
+      "span": {
+        "part": "email.subject",
+        "start": 26,
+        "end": 36,
+        "text": "EP27590571"
+      }
+    }
+  }
+}

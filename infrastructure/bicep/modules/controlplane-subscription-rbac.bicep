@@ -5,7 +5,7 @@
 // T228 (owner D4, 2026-09-30; grant decided by the owner 2026-10-06): every customer has its OWN Azure subscription
 // (ADR-027), created by the operator before the run. H1 checks it, H2a ensures rg-spaarke-{customerId}-{env} in it and
 // deploys customer.bicep at subscription scope -- which writes ROLE ASSIGNMENTS (the stamp UAMI's Key Vault / AI Search /
-// Cosmos / Content Safety / ACS grants, the L2 -> BFF grants). Contributor cannot write role assignments, so the L2
+// Cosmos / Content Safety grants, the L2 -> BFF grants). Contributor cannot write role assignments, so the L2
 // identity holds Owner on the customer's subscription -- and on no other. H1 registers resource providers and lists the
 // subscription's resource groups (one-customer check) with the same grant.
 //

@@ -1,0 +1,151 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.spaarke.com/docketing/1.0/interpreter-thresholds.schema.json",
+  "title": "Docket interpreter thresholds",
+  "description": "Which Action types the AI signal interpreter may show as yellow, and from which score (spaarke-rules-engine-r1 task 509, U-11). Written by tests/eval/docketing-interpreter/gate.py, never by hand. An Action type that is not in highThresholds is red-only, listed or not. There is no green. The thresholds hold only for the Action version and the answering model named here.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "status",
+    "actionCode",
+    "actionVersion",
+    "model",
+    "answeringModel",
+    "modelTier",
+    "gate",
+    "highThresholds",
+    "redOnly"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "1.0"
+    },
+    "status": {
+      "enum": ["notCalibrated", "provisional"],
+      "description": "provisional: measured on synthetic notices only (task 012)."
+    },
+    "actionCode": {
+      "const": "docket-interpret"
+    },
+    "actionVersion": {
+      "type": ["string", "null"],
+      "pattern": "^[0-9a-f]{16}$",
+      "description": "What the Action row adds to the request, as a hash that ignores JSON formatting. The BFF compares it with the Action it runs (Rules:Interpreter:CalibratedActionVersion). Null for an Action with reference knowledge or live choices, and then there are no thresholds."
+    },
+    "model": {
+      "type": ["string", "null"],
+      "description": "The deployment that was asked; null while none is measured. Its name does not say which model answers."
+    },
+    "answeringModel": {
+      "type": ["string", "null"],
+      "pattern": "^\\S+-[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+      "description": "The model and version that gave every answer, as the service named it. The BFF compares it with each answer (Rules:Interpreter:CalibratedModel). Null while it is not known, and then there are no thresholds."
+    },
+    "modelTier": {
+      "enum": ["Fast", "Standard", "Reasoning"]
+    },
+    "gate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["high", "targetPrecision", "minPooled", "minPerType"],
+      "properties": {
+        "high": {
+          "type": "number",
+          "minimum": 0.999,
+          "maximum": 1
+        },
+        "targetPrecision": {
+          "type": "number",
+          "minimum": 0.99,
+          "maximum": 1
+        },
+        "minPooled": {
+          "type": "integer",
+          "minimum": 299
+        },
+        "minPerType": {
+          "type": "integer",
+          "minimum": 30
+        }
+      }
+    },
+    "highThresholds": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^[A-Z0-9]+([._][A-Z0-9]+)+$"
+      },
+      "additionalProperties": {
+        "type": "number",
+        "minimum": 0.999,
+        "maximum": 1
+      }
+    },
+    "redOnly": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["actionTypeCode", "samples", "reasons"],
+        "properties": {
+          "actionTypeCode": {
+            "type": "string",
+            "pattern": "^[A-Z0-9]+([._][A-Z0-9]+)+$"
+          },
+          "samples": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "reasons": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+              "enum": [
+                "tooFewSamples",
+                "tooFewAtHigh",
+                "errorAtHigh",
+                "pooledGateNotMet",
+                "notMeasured",
+                "modelNotKnown",
+                "actionVersionNotKnown",
+                "otherLineEndings"
+              ]
+            }
+          }
+        }
+      }
+    }
+  },
+  "if": {
+    "properties": {
+      "status": {
+        "const": "notCalibrated"
+      }
+    }
+  },
+  "then": {
+    "properties": {
+      "highThresholds": {
+        "maxProperties": 0
+      }
+    }
+  },
+  "else": {
+    "properties": {
+      "highThresholds": {
+        "minProperties": 1
+      },
+      "model": {
+        "type": "string"
+      },
+      "answeringModel": {
+        "type": "string"
+      },
+      "actionVersion": {
+        "type": "string"
+      }
+    }
+  }
+}

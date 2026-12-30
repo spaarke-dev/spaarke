@@ -93,8 +93,8 @@ public sealed class AttachmentDocumentAssociationRung : IAssociationRung
     public async Task<IReadOnlyList<RungMatch>> EvaluateAsync(
         NormalizedMessage message, AssociationContext context, CancellationToken ct)
     {
-        var fileNames = CollectFileNames(message);
-        var keywords = CollectKeywords(message);
+        var fileNames = CollectFileNames(message, context.ReportFailedLookup);
+        var keywords = CollectKeywords(message, context.ReportFailedLookup);
 
         // NFR-08 cost gate: nothing to match on ⇒ zero Dataverse work.
         if (fileNames.Count == 0 && keywords.Count == 0)
@@ -104,8 +104,8 @@ public sealed class AttachmentDocumentAssociationRung : IAssociationRung
         {
             var startTs = Stopwatch.GetTimestamp();
 
-            var documents = await QueryDocumentsAsync(fileNames, keywords, ct).ConfigureAwait(false);
-            var matches = BuildMatches(documents);
+            var documents = await QueryDocumentsAsync(fileNames, keywords, context.ReportFailedLookup, ct).ConfigureAwait(false);
+            var matches = BuildMatches(documents, context.ReportFailedLookup);
 
             var elapsed = Stopwatch.GetElapsedTime(startTs);
             _logger.LogInformation(
@@ -118,13 +118,14 @@ public sealed class AttachmentDocumentAssociationRung : IAssociationRung
         {
             // NFR-04: a document-lookup failure degrades to no-match; never throws into the capture path.
             _logger.LogWarning(ex, "Rung 3.7 (attachment→document) — document query failed; degrading to no-match.");
+            context.ReportFailedLookup?.Invoke();
             return Array.Empty<RungMatch>();
         }
     }
 
     // ── Inputs ───────────────────────────────────────────────────────────────────
 
-    private static IReadOnlyList<string> CollectFileNames(NormalizedMessage message)
+    private static IReadOnlyList<string> CollectFileNames(NormalizedMessage message, Action? reportFailedLookup)
     {
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var names = new List<string>();
@@ -132,8 +133,12 @@ public sealed class AttachmentDocumentAssociationRung : IAssociationRung
         void Add(string? name)
         {
             var n = name?.Trim();
-            if (!string.IsNullOrWhiteSpace(n) && n.Length >= MinFileNameLength && seen.Add(n) && names.Count < MaxAttachments)
+            if (string.IsNullOrWhiteSpace(n) || n.Length < MinFileNameLength || !seen.Add(n))
+                return;
+            if (names.Count < MaxAttachments)
                 names.Add(n);
+            else
+                reportFailedLookup?.Invoke();
         }
 
         foreach (var a in message.Attachments)
@@ -144,7 +149,7 @@ public sealed class AttachmentDocumentAssociationRung : IAssociationRung
         return names;
     }
 
-    private static IReadOnlyList<string> CollectKeywords(NormalizedMessage message)
+    private static IReadOnlyList<string> CollectKeywords(NormalizedMessage message, Action? reportFailedLookup)
     {
         // Distinctive tokens from subject + attachment text for the sprk_globalsearchextender content seam.
         // The field is unpopulated today (⇒ these match nothing yet); this wires the capability so it lights up
@@ -171,6 +176,7 @@ public sealed class AttachmentDocumentAssociationRung : IAssociationRung
         catch (RegexMatchTimeoutException)
         {
             // Defensive (NFR-04): pathological input yields no keywords.
+            reportFailedLookup?.Invoke();
         }
 
         return keywords;
@@ -179,7 +185,7 @@ public sealed class AttachmentDocumentAssociationRung : IAssociationRung
     // ── Query ────────────────────────────────────────────────────────────────────
 
     private async Task<IReadOnlyList<Entity>> QueryDocumentsAsync(
-        IReadOnlyList<string> fileNames, IReadOnlyList<string> keywords, CancellationToken ct)
+        IReadOnlyList<string> fileNames, IReadOnlyList<string> keywords, Action? reportFailedLookup, CancellationToken ct)
     {
         var columns = new List<string> { "sprk_filename", "sprk_documentname", "sprk_globalsearchextender" };
         columns.AddRange(DocumentLinkFields.LogicalNames);
@@ -187,7 +193,7 @@ public sealed class AttachmentDocumentAssociationRung : IAssociationRung
         var query = new QueryExpression("sprk_document")
         {
             ColumnSet = new ColumnSet(columns.ToArray()),
-            TopCount = MaxDocuments,
+            TopCount = MaxDocuments + 1, // one more than is used, to see that documents were left out
         };
 
         // active documents AND (filename match OR globalsearchextender keyword match)
@@ -196,18 +202,27 @@ public sealed class AttachmentDocumentAssociationRung : IAssociationRung
 
         var matchFilter = new FilterExpression(LogicalOperator.Or);
         if (fileNames.Count > 0)
+        {
+            // Either name: a file whose name was taken is stored under another one, and the document keeps the user's (GitHub #4623).
             matchFilter.AddCondition("sprk_filename", ConditionOperator.In, fileNames.Cast<object>().ToArray());
+            matchFilter.AddCondition("sprk_documentname", ConditionOperator.In, fileNames.Cast<object>().ToArray());
+        }
+
         foreach (var kw in keywords)
             matchFilter.AddCondition("sprk_globalsearchextender", ConditionOperator.Like, $"%{kw}%");
         query.Criteria.AddFilter(matchFilter);
 
         var result = await _entityService.RetrieveMultipleAsync(query, ct).ConfigureAwait(false);
-        return result.Entities;
+        if (result.Entities.Count <= MaxDocuments)
+            return result.Entities;
+
+        reportFailedLookup?.Invoke();
+        return result.Entities.Take(MaxDocuments).ToList();
     }
 
     // ── Map ──────────────────────────────────────────────────────────────────────
 
-    private static IReadOnlyList<RungMatch> BuildMatches(IReadOnlyList<Entity> documents)
+    private static IReadOnlyList<RungMatch> BuildMatches(IReadOnlyList<Entity> documents, Action? reportFailedLookup)
     {
         // Dedup by (regarding field, target id): the same matter can be reached via several documents/links.
         var best = new Dictionary<(string Field, Guid Id), RungMatch>();
@@ -215,22 +230,29 @@ public sealed class AttachmentDocumentAssociationRung : IAssociationRung
         foreach (var doc in documents)
         {
             var docId = doc.Id;
-            var docName = doc.GetAttributeValue<string>("sprk_filename")
-                          ?? doc.GetAttributeValue<string>("sprk_documentname")
-                          ?? docId.ToString("D");
 
             foreach (var (documentField, _, targetEntity) in DocumentLinkFields.All)
             {
                 if (doc.GetAttributeValue<EntityReference>(documentField) is not { } link || link.Id == Guid.Empty)
                     continue;
 
+                // A target with no communication regarding field is soft-skipped. That includes the IP links
+                // (sprk_relatedipfamily / sprk_relatedipright, task 030 uac-r2 C1): RegardingFieldMap (ADR-024) has no IP
+                // entry, so an IP family or right is never suggested from a document; whether it should be is task 032's
+                // regarding wiring, decided there, not here. The skipped record is reported.
                 var regardingField = RegardingFieldMap.FieldFor(targetEntity);
                 if (string.IsNullOrWhiteSpace(regardingField))
+                {
+                    reportFailedLookup?.Invoke();
                     continue;
+                }
 
+                // Provenance stores ids, not display values: the document's file name is NOT written here, only the
+                // document id, the link field, the target entity and the target id (names are resolved for the
+                // reader at display time). The target id lets SuggestionCandidateAccess.Scrub drop this
+                // contributor wherever it appears when the caller cannot read that target.
                 var provenance =
-                    $"attachment-document:document={docId:D}:name=\"{RungProvenanceFormat.EscapeValue(docName)}\":" +
-                    $"link={documentField}:target={targetEntity}";
+                    $"attachment-document:document={docId:D}:link={documentField}:target={targetEntity}:targetid={link.Id:D}";
 
                 var match = new RungMatch
                 {

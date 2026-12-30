@@ -1,0 +1,126 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="032" project="bff-performance-r1">
+  <metadata>
+    <title>Order-preserving concurrent file chains in EntityCreationService</title>
+    <phase>3 Wizard Finish</phase>
+    <gate>after 031</gate>
+    <status>completed</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Modifies shared .ts helpers used by every Create wizard and the Analysis widget</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Cross-cutting change to a helper with 6+ consumers; ordering and race judgement (Risk Register items 3-4)</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>C</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>031</deps>
+    <tags>typescript, frontend, react, testing</tags>
+    <estimated-effort>4 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Make `EntityCreationService` run each file's upload → document create → attach chain concurrently with a cap of 3, return results in input order, report progress as completed steps out of total, and fire the `/analyze` calls concurrently after the documents exist (spec FR-03, P9).</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in TypeScript async control flow and @spaarke/ui-components services.</role>
+  <goal>For N files the per-file chains overlap (at most 3 at once); `uploadedFiles`, `createdDocumentIds` and per-file warnings are in the order the user chose the files; `onProgress` is monotonic (completed of total); `/analyze` calls run concurrently; existing callers compile and their tests pass.</goal>
+
+  <context>
+    <background>Verification: the Analysis wizard widget takes `uploadedFiles[0]` / `createdDocumentIds[0]` as primary (`Spaarke.AI.Widgets/.../CreateAnalysisWizardWidget.tsx` ~:801-815, `SummarizeAnalysisStep.tsx`), so order must hold; `onProgress` (`current: i+1`) needs redefining; `/analyze` runs after all documents (EntityCreationService.ts ~:728). Reuse-scan row 10: no bounded-concurrency helper exists in src/client — write a small local one in this service (no package). Concurrent child creates under one parent need uac-r2 review before merge (task 033 sends it; this task's tests use 3 files).</background>
+    <relevant-files>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/services/EntityCreationService.ts</file>
+      <file role="canonical-reference">src/client/shared/Spaarke.AI.Widgets (CreateAnalysisWizardWidget.tsx ~:801-815, SummarizeAnalysisStep.tsx)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="031" status="pending">index-file removed from the chain (same file)</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-012">No new package: the concurrency helper is a small function inside @spaarke/ui-components (in EntityCreationService.ts or a sibling util in the same folder).</constraint>
+    <constraint source="project">Concurrency cap 3 for per-file chains in this task; the cap is a named constant.</constraint>
+    <constraint source="project">Results keep input order regardless of completion order; a failed file keeps its slot and its warning text is unchanged.</constraint>
+    <constraint source="project">`onProgress` semantics change to "completed steps of total steps", monotonic; every consumer of onProgress is checked and updated in task 033 (this task documents the new contract in the type's JSDoc).</constraint>
+    <constraint source="project">`discoverNavProps('sprk_document')` may start during the uploads if it lives in this service (P9); otherwise task 033 does it in the sequences.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>src/client/shared/CLAUDE.md</file>
+      <file>.claude/adr/ADR-012-shared-components.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/constraints/pcf.md</file>
+      <file>src/client/pcf/CLAUDE.md</file>
+      <file>docs/guides/PCF-DEPLOYMENT-GUIDE.md</file>
+      <file>.claude/patterns/pcf/control-initialization.md</file>
+      <file>.claude/patterns/pcf/theme-management.md</file>
+      <file>.claude/skills/ui-test/SKILL.md</file>
+      <file>projects/bff-performance-r1/notes/assessment-verification.md</file>
+    </files>
+    <patterns>
+      <pattern name="Finish helpers" location="src/client/shared/Spaarke.UI.Components/src/services/EntityCreationService.ts">Current serial per-file helpers and warning shapes; keep the shapes.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Map the per-file helpers, their result arrays, onProgress calls and every caller.</step>
+    <step order="2">Add the order-preserving capped runner; run per-file chains through it; fire /analyze concurrently after documents.</step>
+    <step order="3">Redefine onProgress (JSDoc) and emit completed-of-total.</step>
+    <step order="4">Tests: 3 files completing out of order → results in input order; a failing middle file keeps its slot and warning; at most 3 chains in flight; progress monotonic; /analyze calls overlap.</step>
+    <step order="5">Build the shared library; run its tests and the Analysis widget's tests.</step>
+    <step order="6">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If any consumer depends on per-file steps finishing before the next file starts (beyond ordering of results), STOP and report it before changing the helper.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>reuse-scan row 10: no bounded-concurrency helper in src/client (grep mapWithConcurrency|p-limit|pLimit|promisePool|runWithConcurrency → none); CAPABILITY-INDEX: no row.</existing>
+    <extension>No existing helper to extend; the runner is a private function inside the existing service, not a new export or package.</extension>
+    <cost-of-doing-nothing>Finish time grows ~5.5 s per file because every per-file chain waits for the previous file (assessment §2).</cost-of-doing-nothing>
+  </justification>
+
+  <ui-tests>
+    <test name="three-file-finish-order">
+      <steps><step>In {org}, open the Analysis wizard, add files A, B, C (A large), Finish.</step></steps>
+      <expected>The primary document is A; all three documents are created; progress advances without jumping back; no console errors.</expected>
+    </test>
+    <test name="dark-mode-progress">
+      <steps><step>Repeat in dark mode.</step></steps>
+      <expected>Progress UI uses theme tokens (ADR-021).</expected>
+    </test>
+  </ui-tests>
+
+  <tools>
+    <tool name="npm">Build and test @spaarke/ui-components and Spaarke.AI.Widgets</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/client/shared/Spaarke.UI.Components/src/services/EntityCreationService.ts</output>
+    <output type="test">src/client/shared/Spaarke.UI.Components/src/__tests__/ (EntityCreationService concurrency tests)</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">With 3 files completing out of order, result arrays are in input order.</criterion>
+    <criterion testable="true">No more than 3 per-file chains run at once.</criterion>
+    <criterion testable="true">A failed file keeps its slot; its warning text is unchanged from today.</criterion>
+    <criterion testable="true">onProgress reports completed of total and never decreases.</criterion>
+    <criterion testable="true">/analyze calls start concurrently after all documents exist.</criterion>
+    <criterion testable="true">Negative: with 0 files nothing runs and no progress event claims work.</criterion>
+    <criterion testable="true">Shared library and Spaarke.AI.Widgets build; their tests pass.</criterion>
+    <criterion testable="true">Test scope: the criteria above; anything beyond that needs a one-line justification in task notes.</criterion>
+  </acceptance-criteria>
+
+  <notes>
+    Completed 2026-12-08. Uploads and the per-file create → attach chains run up to 3 at once inside the existing
+    `_uploadEach` / `createDocumentRecords`; results, errors and warnings read back in input order; same-named files
+    still upload in the order chosen; `/analyze` requests go out together after the last chain. `IUploadProgress.current`
+    is now files finished of total (JSDoc). Upload and document creation stay two methods (joining them is task 033's
+    Finish-sequence scope). TASK-INDEX.md is updated by the coordinating session (parallel run). Needs uac-r2 review
+    before master (concurrency summary in notes/task-032-notes.md). Detail, tests and verification:
+    notes/task-032-notes.md.
+    rework: none task 032
+  </notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

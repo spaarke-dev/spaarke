@@ -47,7 +47,12 @@ export { createWebApiFromDataService } from './dataServiceWebApiAdapter';
 export type { IDataServiceWebApi } from './dataServiceWebApiAdapter';
 
 // BFF API adapters (Power Pages SPA context)
-export type { ProjectFilingResult, IBffMappingSource, IBffCreateOptions } from './bffChildWriteAdapter';
+export type {
+  ProjectFilingResult,
+  IBffMappingSource,
+  IBffCreateOptions,
+  ICommunicationStatusChange,
+} from './bffChildWriteAdapter';
 export { createBffUploadService } from './bffUploadServiceAdapter';
 export type { GetBearerToken } from './bffUploadServiceAdapter';
 export { createBffNavigationService } from './bffNavigationServiceAdapter';
@@ -60,6 +65,9 @@ export {
   createChildRecordViaBff,
   createRecordViaBffWithWarnings,
   updateChildRecordViaBff,
+  changeCommunicationStatusViaBff,
+  isRefileUnfinished,
+  REFILE_UNFINISHED_CODE,
   fileProjectUnderMatter,
   PROJECT_ALREADY_FILED_CODE,
   isBffChildCreateTable,

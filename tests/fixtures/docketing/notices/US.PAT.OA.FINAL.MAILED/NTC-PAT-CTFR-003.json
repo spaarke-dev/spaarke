@@ -1,0 +1,95 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-PAT-CTFR-003",
+  "synthetic": true,
+  "channel": "email",
+  "email": {
+    "from": "Odalys Pemberton-Ng <odalys@tavistock-rune.example>",
+    "to": [
+      "docketing@tavistock-rune.example"
+    ],
+    "sentAt": "2026-04-13T18:09:00Z",
+    "subject": "FW: Final Rejection - Application 17/585,571",
+    "body": "FYI\n\nForwarding for docketing, please process.\n\nOdalys Pemberton-Ng\nTavistock Rune IP Group\n\n---------- Forwarded message ----------\nFrom: USPTO Patent Center Notices <no-reply@notices.uspto.example>\nDate: April 13, 2026\nSubject: Official communication\n\nUnited States Patent and Trademark Office\nFinal Rejection\nMail Date: April 10, 2026\nApplication No.: 17/585,571\nExaminer: Odette Marchbanks    Art Unit: 2726\nApplicant: Fennimore Vale Biosciences LLC\nAttorney Docket No.: QDA-1190\n\nSummary of Action\n\nThis action is made FINAL. Claims 1-15 and 23 stand finally rejected. Applicant's reply must be filed within 3 months of the mailing date of this action. If an advisory action is mailed after a reply and the period has run, the reply period can still be extended under the fee schedule, up to SIX MONTHS from the mailing date at most.\n\nPlease reply to: Commissioner for Patents, Office of Correspondence."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.PAT.OA.FINAL.MAILED",
+    "ipType": "PATENT",
+    "office": "US",
+    "recognition": {
+      "expected": "titlePhrase",
+      "signals": [
+        {
+          "kind": "titlePhrase",
+          "value": "Final Rejection",
+          "span": {
+            "part": "email.subject",
+            "start": 4,
+            "end": 19,
+            "text": "Final Rejection"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "mailDate",
+      "value": "2026-04-10",
+      "span": {
+        "part": "email.body",
+        "start": 323,
+        "end": 337,
+        "text": "April 10, 2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "responsePeriod",
+        "value": "P3M",
+        "span": {
+          "part": "email.body",
+          "start": 613,
+          "end": 621,
+          "text": "3 months"
+        }
+      },
+      {
+        "name": "statutoryMax",
+        "value": "P6M",
+        "span": {
+          "part": "email.body",
+          "start": 797,
+          "end": 807,
+          "text": "SIX MONTHS"
+        }
+      },
+      {
+        "name": "claimsRejected",
+        "value": [
+          "1-15",
+          "23"
+        ],
+        "span": {
+          "part": "email.body",
+          "start": 538,
+          "end": 549,
+          "text": "1-15 and 23"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "applicationNumber",
+      "normalised": "17585571",
+      "span": {
+        "part": "email.subject",
+        "start": 34,
+        "end": 44,
+        "text": "17/585,571"
+      }
+    },
+    "variant": [
+      "forwarded-paste",
+      "title-only"
+    ]
+  }
+}

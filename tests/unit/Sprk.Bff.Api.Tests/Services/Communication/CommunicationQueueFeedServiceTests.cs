@@ -14,6 +14,7 @@ using Sprk.Bff.Api.Services.Communication.Access;
 using Sprk.Bff.Api.Services.Communication.Engine;
 using Sprk.Bff.Api.Services.Communication.Models;
 using Sprk.Bff.Api.Services.Identity;
+using Sprk.Bff.Api.Services.Intake;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Services.Communication;
@@ -70,10 +71,12 @@ public class CommunicationQueueFeedServiceTests
     private const int PrivacyOpen = 100000000;
     private const int PrivacyPrivate = 100000001;
     private string _lastCandidateSelect = string.Empty;
+    private string _lastCandidateQuery = string.Empty;
 
     private void SetupCandidates(params Dictionary<string, JsonElement>[] rows) =>
-        _query.Setup(q => q.QueryAsync(CommunicationSet, It.IsAny<string>(), CallerSystemUserId, It.IsAny<CancellationToken>()))
-              .Callback<string, string, Guid, CancellationToken>((_, odata, _, _) => _lastCandidateSelect = odata.Split('&')[0])
+        _query.Setup(q => q.QueryAsync(
+                  CommunicationSet, It.Is<string>(odata => !odata.Contains("sprk_attachmentcount")), CallerSystemUserId, It.IsAny<CancellationToken>()))
+              .Callback<string, string, Guid, CancellationToken>((_, odata, _, _) => (_lastCandidateSelect, _lastCandidateQuery) = (odata.Split('&')[0], odata))
               .ReturnsAsync(rows);
 
     /// <summary>Answers the impersonated batched thread-privacy read for the listed threads (a null privacy = no value).</summary>
@@ -404,6 +407,649 @@ public class CommunicationQueueFeedServiceTests
         var result = await Sut().GetQueueFeedAsync(regarding: null, top: null, Caller(), CancellationToken.None);
 
         result.Items.Should().BeEmpty("the create-task proposal was applied (closed) — it is no longer open");
+    }
+
+    // ─────────────────────────── (f) "Submit as request" (intake-pipeline-r1 task 041) ──────────────────────
+
+    private const string SubmitRequestSuggestion = """{"kind":"submit-as-request","requireConfirm":true}""";
+
+    [Fact]
+    public async Task GetQueueFeedAsync_OpenSubmitAsRequestSuggestion_EmitsItsOwnKindWithoutTheMarker()
+    {
+        // The email is filed to no record, so its association is an item of its own beside the suggestion.
+        var commId = Guid.NewGuid();
+        SetupCandidates(CandidateRow(commId, "Please review", AssociationStatusCodes.Unresolved, priority: 100000001, riConfidence: 0.6));
+        var row = SubmitRequestRow(commId);
+        SetupReviewLog(row);
+
+        var result = await Sut().GetQueueFeedAsync(regarding: null, top: null, Caller(), CancellationToken.None);
+
+        result.Items.Select(i => i.Kind).Should().BeEquivalentTo("association-exception", "submit-as-request");
+        var item = result.Items.Single(i => i.Kind == "submit-as-request");
+        item.CommunicationId.Should().Be(commId);
+        item.ReviewLogId.Should().Be(row.Id);
+        item.TargetEntity.Should().Be("sprk_servicerequest");
+        item.RequireConfirm.Should().BeTrue();
+        item.TriagePriority.Should().Be(100000001);
+        new object?[] { item.TargetField, item.TargetRecordId, item.NewValue, item.ProposalConfidence, item.CitationQuotedText, item.Reason }
+            .Should().OnlyContain(v => v == null, "the marker is an internal key and the suggestion names no value, source or record");
+    }
+
+    [Theory]
+    [InlineData(ActionDismissed)]
+    [InlineData(ActionApplied)]
+    public async Task GetQueueFeedAsync_ResolvedSubmitAsRequestSuggestion_IsExcluded(int action)
+    {
+        var commId = Guid.NewGuid();
+        SetupCandidates(CandidateRow(commId, "Please review", AssociationStatusCodes.Resolved, priority: 100000001, riConfidence: 0.6));
+        SetupReviewLog(
+            SubmitRequestRow(commId),
+            TerminalRow(commId, "sprk_servicerequest", "__submit_request__:email", action, new DateTime(2026, 7, 21, 0, 0, 0, DateTimeKind.Utc)));
+
+        var result = await Sut().GetQueueFeedAsync(regarding: null, top: null, Caller(), CancellationToken.None);
+
+        result.Items.Should().BeEmpty();
+    }
+
+    private static Entity SubmitRequestRow(Guid communicationId)
+    {
+        var row = ProposedRow(communicationId, "sprk_servicerequest", "__submit_request__:email", confidence: 0m, SubmitRequestSuggestion);
+        row.Attributes.Remove("sprk_confidence");
+        row["sprk_targetrecordid"] = string.Empty;
+        return row;
+    }
+
+    // ─────────────────────────── (g) the feed of one communication ────────────────────────────────────────
+
+    [Fact]
+    public async Task GetQueueFeedAsync_ForOneCommunication_NarrowsTheCallersOwnRead()
+    {
+        // The read stays the one run AS the caller: _query is strict and answers for the caller's id only.
+        var commId = Guid.NewGuid();
+        var matterId = Guid.NewGuid();
+        SetupCandidates(CandidateRow(commId, "Please review", AssociationStatusCodes.Resolved, priority: 100000001, riConfidence: 0.6));
+        SetupReviewLog(SubmitRequestRow(commId));
+
+        var result = await Sut().GetQueueFeedAsync(regarding: null, top: null, Caller(), CancellationToken.None, communicationId: commId);
+
+        result.Items.Should().ContainSingle().Which.CommunicationId.Should().Be(commId);
+        _lastCandidateQuery.Split('&').Should().Contain($"$filter=sprk_communicationid eq {commId}");
+
+        await Sut().GetQueueFeedAsync($"sprk_matter:{matterId}", top: null, Caller(), CancellationToken.None, communicationId: commId);
+
+        _lastCandidateQuery.Split('&').Should().Contain($"$filter=_sprk_regardingmatter_value eq {matterId} and sprk_communicationid eq {commId}");
+    }
+
+    [Fact]
+    public async Task GetQueueFeedAsync_ForOneCommunicationTheCallerMaySeeNothingOf_IsEmptyAndReadsNoProposal()
+    {
+        // No row comes back from the caller's own read, and an internal-only row is dropped by the shared filter for an external caller.
+        var commId = Guid.NewGuid();
+        SetupCandidates();
+        (await Sut().GetQueueFeedAsync(regarding: null, top: null, Caller(), CancellationToken.None, communicationId: commId))
+            .Items.Should().BeEmpty();
+
+        SetupCandidates(CandidateRow(commId, "Internal", AssociationStatusCodes.Suggested, 100000001, 0.5, internalOnly: true, threadId: OpenThread));
+        SetupThreadPrivacy((OpenThread, PrivacyOpen));
+        (await Sut(isExternalCaller: true).GetQueueFeedAsync(regarding: null, top: null, Caller(), CancellationToken.None, communicationId: commId))
+            .Items.Should().BeEmpty();
+        // _entityService is strict: a read of the review log would have thrown.
+    }
+
+    [Fact]
+    public async Task GetQueueFeedAsync_ForAnEmptyCommunicationId_IsRefused()
+    {
+        var act = () => Sut().GetQueueFeedAsync(regarding: null, top: null, Caller(), CancellationToken.None, communicationId: Guid.Empty);
+
+        (await act.Should().ThrowAsync<SdapProblemException>()).Which.StatusCode.Should().Be(400);
+    }
+
+    // ─────────────────────────── (h) what the "Submit as request" card shows beside its suggestion ───────────
+    // The REAL feed over SubmitAsRequestWorld: one stored email, two attachment documents and its open suggestion.
+
+    private const string AttachmentSet = "sprk_communicationattachments";
+    private const string DocumentSet = "sprk_documents";
+
+    private CommunicationQueueFeedService Feed(SubmitAsRequestWorld world, WorldQuery query, bool isExternalCaller = false)
+    {
+        Sut(isExternalCaller); // sets the caller up
+        return new CommunicationQueueFeedService(
+            query,
+            new CommunicationAccessFilter(Mock.Of<ILogger<CommunicationAccessFilter>>()),
+            _resolver.Object,
+            _identity.Object,
+            world.Dataverse.Object,
+            Mock.Of<ILogger<CommunicationQueueFeedService>>());
+    }
+
+    private async Task<QueueFeedItem> SuggestionItemAsync(SubmitAsRequestWorld world, WorldQuery query) =>
+        (await Feed(world, query).GetQueueFeedAsync(regarding: null, top: null, Caller(), CancellationToken.None))
+            .Items.Single(i => i.Kind == QueueFeedItemKinds.SubmitAsRequest);
+
+    private static SubmitAsRequestWorld WorldWithNamedAttachments()
+    {
+        var world = new SubmitAsRequestWorld();
+        world.Set(SubmitAsRequestWorld.Communication, SubmitAsRequestWorld.Email, "sprk_attachmentcount", 3);
+        foreach (var row in world.Dataverse.All(SubmitAsRequestWorld.Attachment))
+        {
+            var first = row.GetAttributeValue<EntityReference>("sprk_document").Id == SubmitAsRequestWorld.FirstDocument;
+            world.Set(SubmitAsRequestWorld.Attachment, row.Id, "sprk_name", first ? "row-first.docx" : "row-second.pdf");
+            world.Set(SubmitAsRequestWorld.Attachment, row.Id, "createdon", new DateTime(2026, 1, first ? 1 : 2, 0, 0, 0, DateTimeKind.Utc));
+        }
+
+        return world;
+    }
+
+    private static int RequestQueries(SubmitAsRequestWorld world) => world.Dataverse.Mock.Invocations.Count(
+        i => i.Method.Name == nameof(IGenericEntityService.RetrieveMultipleAsync)
+             && ((QueryExpression)i.Arguments[0]).EntityName == "sprk_servicerequest");
+
+    [Fact]
+    public async Task GetQueueFeedAsync_SubmitAsRequestItem_CarriesStoredFileNamesCountAndNoRequest_OtherKindsCarryNone()
+    {
+        var world = WorldWithNamedAttachments();
+        world.Set(SubmitAsRequestWorld.Communication, SubmitAsRequestWorld.Email, "sprk_associationstatus", new OptionSetValue(AssociationStatusCodes.Unresolved));
+        var query = new WorldQuery(world);
+
+        var result = await Feed(world, query).GetQueueFeedAsync(regarding: null, top: null, Caller(), CancellationToken.None);
+
+        var item = result.Items.Single(i => i.Kind == QueueFeedItemKinds.SubmitAsRequest);
+        item.AttachmentNames.Should().Equal(SubmitAsRequestWorld.FirstName, SubmitAsRequestWorld.SecondName);
+        item.AttachmentCount.Should().Be(3);
+        item.RequestExists.Should().BeFalse();
+        var other = result.Items.Single(i => i.Kind == QueueFeedItemKinds.AssociationException);
+        item.HasUnstoredAttachment.Should().BeFalse();
+        new object?[] { other.AttachmentNames, other.AttachmentCount, other.RequestExists, other.HasUnstoredAttachment }
+            .Should().OnlyContain(v => v == null);
+    }
+
+    [Fact]
+    public async Task GetQueueFeedAsync_SubmitAsRequestItem_NamesOnlyWhatTheCallersOwnReadsReturn()
+    {
+        // WorldQuery answers for the caller's id only. The caller may not read the first document, nor the second attachment row.
+        var world = WorldWithNamedAttachments();
+        var query = new WorldQuery(world);
+        query.Hidden.Add(SubmitAsRequestWorld.FirstDocument);
+        query.Hidden.Add(world.Dataverse.All(SubmitAsRequestWorld.Attachment)
+            .Single(a => a.GetAttributeValue<EntityReference>("sprk_document").Id == SubmitAsRequestWorld.SecondDocument).Id);
+
+        var item = await SuggestionItemAsync(world, query);
+
+        item.AttachmentNames.Should().Equal("row-first.docx");
+    }
+
+    [Fact]
+    public async Task GetQueueFeedAsync_SubmitAsRequestItem_ListsEachStoredDocumentOnce_AndNoRowWithoutOne()
+    {
+        var world = WorldWithNamedAttachments();
+        foreach (var document in new Guid?[] { SubmitAsRequestWorld.FirstDocument, null })
+        {
+            var row = new Entity(SubmitAsRequestWorld.Attachment, Guid.NewGuid())
+            {
+                ["sprk_communication"] = new EntityReference("sprk_communication", SubmitAsRequestWorld.Email),
+                ["sprk_name"] = "extra.bin",
+                ["createdon"] = new DateTime(2026, 1, 3, 0, 0, 0, DateTimeKind.Utc),
+            };
+            if (document is { } id) row["sprk_document"] = new EntityReference("sprk_document", id);
+            world.Dataverse.Seed(row);
+        }
+
+        var item = await SuggestionItemAsync(world, new WorldQuery(world));
+
+        item.AttachmentNames.Should().Equal(SubmitAsRequestWorld.FirstName, SubmitAsRequestWorld.SecondName);
+    }
+
+    public enum RowKind
+    {
+        Plain,
+        Inactive,
+        AnotherAttachmentType,
+    }
+
+    // The refusal of Accept and the field must agree, whatever else the row without a document says.
+    [Theory]
+    [InlineData(RowKind.Plain)]
+    [InlineData(RowKind.Inactive)]
+    [InlineData(RowKind.AnotherAttachmentType)]
+    public async Task GetQueueFeedAsync_AttachmentRowWithoutADocument_IsReported_AndAcceptIsRefused(RowKind kind)
+    {
+        var world = WorldWithNamedAttachments();
+        var row = new Entity(SubmitAsRequestWorld.Attachment, Guid.NewGuid())
+        {
+            ["sprk_communication"] = new EntityReference("sprk_communication", SubmitAsRequestWorld.Email),
+            ["sprk_name"] = "not-stored.bin",
+        };
+        if (kind == RowKind.Inactive) row["statecode"] = new OptionSetValue(1);
+        if (kind == RowKind.AnotherAttachmentType) row["sprk_attachmenttype"] = new OptionSetValue(100000001);
+        world.Dataverse.Seed(row);
+        var other = Guid.NewGuid();
+        world.Dataverse.Seed(new Entity(SubmitAsRequestWorld.Communication, other));
+        world.Dataverse.Seed(SubmitRequestRow(other));
+        var query = new WorldQuery(world);
+
+        var items = (await Feed(world, query).GetQueueFeedAsync(regarding: null, top: null, Caller(), CancellationToken.None)).Items;
+
+        var item = items.Single(i => i.CommunicationId == SubmitAsRequestWorld.Email);
+        item.HasUnstoredAttachment.Should().BeTrue();
+        item.AttachmentNames.Should().Equal(SubmitAsRequestWorld.FirstName, SubmitAsRequestWorld.SecondName);
+        items.Single(i => i.CommunicationId == other).HasUnstoredAttachment.Should().BeFalse("it is told per email");
+        query.Calls.Count(c => c.Set == AttachmentSet).Should().Be(1, "the rows are read once");
+        (await SubmitAsRequestProposalTests.RefusalOf(() => world.AcceptAsync())).Code.Should().Be(SubmitAsRequestAccept.FilesRefusedCode);
+    }
+
+    [Fact]
+    public async Task GetQueueFeedAsync_SubmitAsRequestItemWhoseRequestExists_SaysSo()
+    {
+        var world = WorldWithNamedAttachments();
+        await world.LeaveARequestWithoutARunAsync();
+
+        var item = await SuggestionItemAsync(world, new WorldQuery(world));
+
+        item.RequestExists.Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData(IntakeChannels.Email)]
+    [InlineData(null)]
+    public async Task GetQueueFeedAsync_OpenSuggestionWhoseRequestAnotherDoorMade_IsNotReturned(int? channel)
+    {
+        var world = WorldWithNamedAttachments();
+        var request = new Entity("sprk_servicerequest", SubmitAsRequestWorld.RequestId);
+        if (channel is { } value)
+            request["sprk_intakechannel"] = new OptionSetValue(value);
+        world.Dataverse.Seed(request);
+        var other = Guid.NewGuid();
+        world.Dataverse.Seed(new Entity(SubmitAsRequestWorld.Communication, other));
+        world.Dataverse.Seed(SubmitRequestRow(other));
+
+        var result = await Feed(world, new WorldQuery(world)).GetQueueFeedAsync(regarding: null, top: null, Caller(), CancellationToken.None);
+
+        result.Items.Should().ContainSingle().Which.CommunicationId.Should().Be(other);
+        result.Count.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task GetQueueFeedAsync_OpenSuggestionWhoseRequestAnotherDoorMade_LeavesItsPlaceToTheNextItem()
+    {
+        var world = WorldWithNamedAttachments();
+        world.Dataverse.Seed(new Entity("sprk_servicerequest", SubmitAsRequestWorld.RequestId)
+        {
+            ["sprk_intakechannel"] = new OptionSetValue(IntakeChannels.Email),
+        });
+        world.Set(SubmitAsRequestWorld.Communication, SubmitAsRequestWorld.Email, "sprk_triagepriority", new OptionSetValue(100000000));
+        var next = Guid.NewGuid();
+        world.Dataverse.Seed(new Entity(SubmitAsRequestWorld.Communication, next));
+        world.Dataverse.Seed(SubmitRequestRow(next));
+
+        var result = await Feed(world, new WorldQuery(world)).GetQueueFeedAsync(regarding: null, top: 1, Caller(), CancellationToken.None);
+
+        var item = result.Items.Should().ContainSingle().Which;
+        item.CommunicationId.Should().Be(next);
+        item.RequestExists.Should().BeFalse("the item that takes the place was asked too");
+        RequestQueries(world).Should().Be(1);
+    }
+
+    [Fact]
+    public async Task GetQueueFeedAsync_OpenSuggestionWhoseRequestByAnotherDoorCannotBeRead_Stays()
+    {
+        var world = WorldWithNamedAttachments();
+        world.Dataverse.Seed(new Entity("sprk_servicerequest", SubmitAsRequestWorld.RequestId)
+        {
+            ["sprk_intakechannel"] = new OptionSetValue(IntakeChannels.Email),
+        });
+        world.Unlisted("sprk_servicerequest");
+
+        var item = await SuggestionItemAsync(world, new WorldQuery(world));
+
+        item.RequestExists.Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData(false, 0)]
+    [InlineData(true, null)]
+    public async Task GetQueueFeedAsync_SubmitAsRequestItemWithNoStoredCount_IsZeroUnlessTheEmailSaysItHasAttachments(
+        bool hasAttachments, int? expected)
+    {
+        var world = new SubmitAsRequestWorld();
+        world.Set(SubmitAsRequestWorld.Communication, SubmitAsRequestWorld.Email, "sprk_hasattachments", hasAttachments);
+
+        var item = await SuggestionItemAsync(world, new WorldQuery(world));
+
+        item.AttachmentCount.Should().Be(expected);
+    }
+
+    [Theory]
+    [InlineData("attachments", false, true, true)]
+    [InlineData("documents", false, true, true)]
+    [InlineData("count", true, false, true)]
+    [InlineData("request", true, true, false)]
+    public async Task GetQueueFeedAsync_SubmitAsRequestFactThatCannotBeRead_IsNullAndTheRestStands(
+        string fault, bool hasNames, bool hasCount, bool hasRequest)
+    {
+        var world = WorldWithNamedAttachments();
+        var query = new WorldQuery(world)
+        {
+            Fails = (set, odata) => fault switch
+            {
+                "attachments" => set == AttachmentSet,
+                "documents" => set == DocumentSet,
+                "count" => odata.Contains("sprk_attachmentcount"),
+                _ => false,
+            },
+        };
+        if (fault == "request") world.Unlisted("sprk_servicerequest");
+
+        var item = await SuggestionItemAsync(world, query);
+
+        item.ReviewLogId.Should().Be(SubmitAsRequestWorld.Suggestion);
+        (item.AttachmentNames is not null).Should().Be(hasNames);
+        item.HasUnstoredAttachment.Should().Be(hasNames ? false : null);
+        item.AttachmentCount.Should().Be(hasCount ? 3 : null);
+        item.RequestExists.Should().Be(hasRequest ? false : null);
+    }
+
+    [Fact]
+    public async Task GetQueueFeedAsync_CancelledWhileReadingTheFacts_IsNotTurnedIntoNotKnown()
+    {
+        var world = WorldWithNamedAttachments();
+        using var cancel = new CancellationTokenSource();
+        var query = new WorldQuery(world)
+        {
+            Fails = (set, _) =>
+            {
+                if (set != AttachmentSet) return false;
+                cancel.Cancel();
+                cancel.Token.ThrowIfCancellationRequested();
+                return false;
+            },
+        };
+
+        var act = () => Feed(world, query).GetQueueFeedAsync(regarding: null, top: null, Caller(), cancel.Token);
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
+    }
+
+    [Fact]
+    public async Task GetQueueFeedAsync_PageWithoutASubmitAsRequestItem_ReadsNothingExtra()
+    {
+        // The suggestion exists but ranks below the page: the urgent association exception takes its one place.
+        var world = WorldWithNamedAttachments();
+        var urgent = Guid.NewGuid();
+        world.Dataverse.Seed(new Entity(SubmitAsRequestWorld.Communication, urgent)
+        {
+            ["sprk_associationstatus"] = new OptionSetValue(AssociationStatusCodes.Unresolved),
+            ["sprk_triagepriority"] = new OptionSetValue(100000000),
+        });
+        var query = new WorldQuery(world);
+
+        var result = await Feed(world, query).GetQueueFeedAsync(regarding: null, top: 1, Caller(), CancellationToken.None);
+
+        result.Items.Should().ContainSingle().Which.Kind.Should().Be(QueueFeedItemKinds.AssociationException);
+        query.Calls.Should().ContainSingle("only the candidate read runs");
+        RequestQueries(world).Should().Be(0);
+    }
+
+    [Fact]
+    public async Task GetQueueFeedAsync_ManySubmitAsRequestItems_ReadsTheFactsInBatches()
+    {
+        var world = WorldWithNamedAttachments();
+        var emails = Enumerable.Range(0, 51).Select(_ => Guid.NewGuid()).ToList();
+        foreach (var email in emails)
+        {
+            world.Dataverse.Seed(new Entity(SubmitAsRequestWorld.Communication, email));
+            var row = SubmitRequestRow(email);
+            world.Dataverse.Seed(row);
+        }
+
+        var query = new WorldQuery(world);
+
+        var result = await Feed(world, query).GetQueueFeedAsync(regarding: null, top: 200, Caller(), CancellationToken.None);
+
+        result.Items.Should().HaveCount(52).And.OnlyContain(i => i.AttachmentNames != null && i.AttachmentCount != null && i.RequestExists == false);
+        query.Calls.Count(c => c.Set == AttachmentSet).Should().Be(2, "52 emails are two chunks, not 52 reads");
+        query.Calls.Count(c => c.OData.Contains("sprk_attachmentcount")).Should().Be(2);
+        query.Calls.Where(c => c.OData.Contains("$filter=")).Should().OnlyContain(c => c.OData.Split(" or ", StringSplitOptions.None).Length <= 50);
+        RequestQueries(world).Should().Be(1);
+    }
+
+    [Fact]
+    public async Task GetQueueFeedAsync_ExternalCaller_GetsNoneOfTheFacts()
+    {
+        var world = WorldWithNamedAttachments();
+        world.Set(SubmitAsRequestWorld.Communication, SubmitAsRequestWorld.Email, "sprk_isinternalonly", false);
+        world.Set(SubmitAsRequestWorld.Communication, SubmitAsRequestWorld.Email, "sprk_communicationthread", new EntityReference("sprk_communicationthread", OpenThread));
+        world.Dataverse.Seed(new Entity("sprk_communicationthread", OpenThread) { ["sprk_privacystate"] = new OptionSetValue(PrivacyOpen) });
+        var query = new WorldQuery(world);
+
+        var result = await Feed(world, query, isExternalCaller: true).GetQueueFeedAsync(regarding: null, top: null, Caller(), CancellationToken.None);
+
+        var item = result.Items.Single(i => i.Kind == QueueFeedItemKinds.SubmitAsRequest);
+        new object?[] { item.AttachmentNames, item.AttachmentCount, item.RequestExists, item.HasUnstoredAttachment }
+            .Should().OnlyContain(v => v == null);
+        query.Calls.Should().NotContain(c => c.Set == AttachmentSet || c.Set == DocumentSet || c.OData.Contains("sprk_attachmentcount"));
+        RequestQueries(world).Should().Be(0);
+    }
+
+    // ── a dismissed suggestion whose request Accept can still finish ────────────────────────────────────────
+
+    /// <summary>A dismissal lands between Accept's last question and its create, and the attempt stops: a request, no run, "Dismissed".</summary>
+    private static async Task<SubmitAsRequestWorld> DismissedWhileBeingAcceptedAsync()
+    {
+        var world = WorldWithNamedAttachments();
+        world.BeforeTheRequestIsCreated = () => world.DismissAsync(SubmitAsRequestWorld.Robin);
+        await world.LeaveARequestWithoutARunAsync();
+        world.Decisions.Should().ContainSingle();
+        return world;
+    }
+
+    private async Task<IReadOnlyList<QueueFeedItem>> ItemsAsync(SubmitAsRequestWorld world) =>
+        (await Feed(world, new WorldQuery(world)).GetQueueFeedAsync(regarding: null, top: null, Caller(), CancellationToken.None)).Items;
+
+    [Fact]
+    public async Task GetQueueFeedAsync_DismissedSuggestionWhoseRequestCanStillBeFinished_StaysUntilAcceptFinishesIt()
+    {
+        var world = await DismissedWhileBeingAcceptedAsync();
+        var other = Guid.NewGuid();
+        world.Dataverse.Seed(new Entity(SubmitAsRequestWorld.Communication, other));
+        world.Dataverse.Seed(SubmitRequestRow(other));
+        var before = RequestQueries(world);
+
+        var items = await ItemsAsync(world);
+
+        var item = items.Single(i => i.CommunicationId == SubmitAsRequestWorld.Email);
+        item.Kind.Should().Be(QueueFeedItemKinds.SubmitAsRequest);
+        item.ReviewLogId.Should().Be(SubmitAsRequestWorld.Suggestion, "Accept is posted to the suggestion itself");
+        item.RequestExists.Should().BeTrue();
+        item.AttachmentNames.Should().Equal(SubmitAsRequestWorld.FirstName, SubmitAsRequestWorld.SecondName);
+        item.AttachmentCount.Should().Be(3);
+        items.Single(i => i.CommunicationId == other).RequestExists.Should().BeFalse("the open suggestion of another email is asked too");
+        var reads = world.Dataverse.Mock.Invocations
+            .Where(i => i.Method.Name == nameof(IGenericEntityService.RetrieveMultipleAsync))
+            .Select(i => (QueryExpression)i.Arguments[0])
+            .Where(q => q.EntityName == "sprk_servicerequest")
+            .Skip(before)
+            .ToList();
+        reads.Should().HaveCount(2, "one for the dismissed suggestions, one for the open ones; no email is asked twice");
+        reads[0].ColumnSet.Columns.Should().BeEquivalentTo("sprk_intakechannel", "sprk_intakestage", "statecode");
+        reads[1].Criteria.Conditions.Single().Values.Should().Equal(IntakeRequestSubmitService.MailRequestIdFor(other));
+
+        await world.AcceptAsync(SubmitAsRequestWorld.Alex);
+
+        (await ItemsAsync(world)).Should().NotContain(i => i.CommunicationId == SubmitAsRequestWorld.Email);
+    }
+
+    public enum NothingToFinish
+    {
+        NoRequest,
+        NoRequestAndTheReadFails,
+        TheReadFails,
+        TheRequestIsInactive,
+        TheRequestIsClosed,
+        TheRequestIsOfTheEmailDoor,
+        AppliedToo,
+    }
+
+    [Theory]
+    [InlineData(NothingToFinish.NoRequest)]
+    [InlineData(NothingToFinish.NoRequestAndTheReadFails)]
+    [InlineData(NothingToFinish.TheReadFails)]
+    [InlineData(NothingToFinish.TheRequestIsInactive)]
+    [InlineData(NothingToFinish.TheRequestIsClosed)]
+    [InlineData(NothingToFinish.TheRequestIsOfTheEmailDoor)]
+    [InlineData(NothingToFinish.AppliedToo)]
+    public async Task GetQueueFeedAsync_DismissedSuggestionWithNothingToFinish_StaysGone(NothingToFinish why)
+    {
+        SubmitAsRequestWorld world;
+        if (why is NothingToFinish.NoRequest or NothingToFinish.NoRequestAndTheReadFails)
+        {
+            world = WorldWithNamedAttachments();
+            await world.DismissAsync();
+        }
+        else
+        {
+            world = await DismissedWhileBeingAcceptedAsync();
+        }
+
+        switch (why)
+        {
+            case NothingToFinish.NoRequestAndTheReadFails or NothingToFinish.TheReadFails:
+                world.Unlisted("sprk_servicerequest");
+                break;
+            case NothingToFinish.TheRequestIsInactive:
+                world.EndTheRequest();
+                break;
+            case NothingToFinish.TheRequestIsClosed:
+                world.Set("sprk_servicerequest", SubmitAsRequestWorld.RequestId, "sprk_intakestage", new OptionSetValue(IntakeRequestStages.Closed));
+                break;
+            case NothingToFinish.TheRequestIsOfTheEmailDoor:
+                world.Set("sprk_servicerequest", SubmitAsRequestWorld.RequestId, "sprk_intakechannel", new OptionSetValue(IntakeChannels.Email));
+                break;
+            case NothingToFinish.AppliedToo:
+                // An Accept that finished just before the dismissal's row was written: Applied, then Dismissed.
+                world.Dataverse.Seed(new Entity(SubmitAsRequestWorld.ReviewLog, Guid.NewGuid())
+                {
+                    ["sprk_communication"] = new EntityReference("sprk_communication", SubmitAsRequestWorld.Email),
+                    ["sprk_action"] = new OptionSetValue(ActionApplied),
+                    ["sprk_targetentity"] = SubmitAsRequest.TargetEntity,
+                    ["sprk_targetfield"] = SubmitAsRequest.TargetField,
+                    ["createdon"] = new DateTime(2026, 1, 2, 0, 0, 0, DateTimeKind.Utc),
+                });
+                break;
+        }
+
+        var items = await ItemsAsync(world);
+
+        items.Should().NotContain(i => i.Kind == QueueFeedItemKinds.SubmitAsRequest);
+    }
+
+    [Fact]
+    public async Task GetQueueFeedAsync_SuggestionProposedAgainAfterADismissal_IsTheNewRow()
+    {
+        var world = await DismissedWhileBeingAcceptedAsync();
+        var again = SubmitRequestRow(SubmitAsRequestWorld.Email);
+        again["createdon"] = DateTime.UtcNow.AddDays(1);
+        world.Dataverse.Seed(again);
+
+        var items = await ItemsAsync(world);
+
+        items.Single(i => i.Kind == QueueFeedItemKinds.SubmitAsRequest).ReviewLogId.Should().Be(again.Id);
+    }
+
+    [Fact]
+    public async Task GetQueueFeedAsync_DismissedFieldProposal_StaysGone_AndAsksForNoRequest()
+    {
+        var world = WorldWithNamedAttachments();
+        await world.LeaveARequestWithoutARunAsync();
+        world.Dataverse.Seed(new Entity(SubmitAsRequestWorld.ReviewLog, Guid.NewGuid())
+        {
+            ["sprk_communication"] = new EntityReference("sprk_communication", SubmitAsRequestWorld.Email),
+            ["sprk_action"] = new OptionSetValue(ActionApplied),
+            ["sprk_targetentity"] = SubmitAsRequest.TargetEntity,
+            ["sprk_targetfield"] = SubmitAsRequest.TargetField,
+            ["createdon"] = new DateTime(2026, 1, 2, 0, 0, 0, DateTimeKind.Utc),
+        });
+        foreach (var (action, day) in new[] { (ActionProposed, 3), (ActionDismissed, 4) })
+        {
+            world.Dataverse.Seed(new Entity(SubmitAsRequestWorld.ReviewLog, Guid.NewGuid())
+            {
+                ["sprk_communication"] = new EntityReference("sprk_communication", SubmitAsRequestWorld.Email),
+                ["sprk_action"] = new OptionSetValue(action),
+                ["sprk_targetentity"] = "sprk_matter",
+                ["sprk_targetfield"] = "sprk_closingdate",
+                ["createdon"] = new DateTime(2026, 1, day, 0, 0, 0, DateTimeKind.Utc),
+            });
+        }
+
+        var before = RequestQueries(world);
+
+        var items = await ItemsAsync(world);
+
+        items.Should().BeEmpty();
+        RequestQueries(world).Should().Be(before);
+    }
+
+    [Fact]
+    public async Task GetQueueFeedAsync_ExternalCaller_GetsNoDismissedSuggestionBack()
+    {
+        var world = await DismissedWhileBeingAcceptedAsync();
+        world.Set(SubmitAsRequestWorld.Communication, SubmitAsRequestWorld.Email, "sprk_isinternalonly", false);
+        world.Set(SubmitAsRequestWorld.Communication, SubmitAsRequestWorld.Email, "sprk_communicationthread", new EntityReference("sprk_communicationthread", OpenThread));
+        world.Dataverse.Seed(new Entity("sprk_communicationthread", OpenThread) { ["sprk_privacystate"] = new OptionSetValue(PrivacyOpen) });
+        var before = RequestQueries(world);
+
+        var result = await Feed(world, new WorldQuery(world), isExternalCaller: true).GetQueueFeedAsync(regarding: null, top: null, Caller(), CancellationToken.None);
+
+        result.Items.Should().NotContain(i => i.Kind == QueueFeedItemKinds.SubmitAsRequest);
+        RequestQueries(world).Should().Be(before);
+    }
+
+    /// <summary>
+    /// The impersonated reads over the in-memory world: the caller's id only, the <c>$select</c>ed columns only, an <c>$filter</c> of
+    /// <c>column eq id</c> terms joined by <c>or</c>, and <c>$orderby=createdon asc</c>. <see cref="Hidden"/> rows are ones the caller may not read.
+    /// </summary>
+    private sealed class WorldQuery(SubmitAsRequestWorld world) : IImpersonatedCommunicationQuery
+    {
+        public HashSet<Guid> Hidden { get; } = new();
+        public Func<string, string, bool>? Fails { get; init; }
+        public List<(string Set, string OData)> Calls { get; } = new();
+
+        public Task<IReadOnlyList<Dictionary<string, JsonElement>>> QueryAsync(
+            string entitySetName, string? odataQuery, Guid callerSystemUserId, CancellationToken ct)
+        {
+            callerSystemUserId.Should().Be(CallerSystemUserId, "every read runs as the caller");
+            var odata = odataQuery ?? string.Empty;
+            Calls.Add((entitySetName, odata));
+            if (Fails?.Invoke(entitySetName, odata) == true) throw new TimeoutException("down");
+
+            var parts = odata.Split('&').Select(p => p.Split('=', 2)).ToDictionary(p => p[0], p => p[1]);
+            var terms = parts.TryGetValue("$filter", out var filter)
+                ? filter.Split(" or ").Select(t => t.Split(" eq ")).Select(t => (Column: t[0], Id: Guid.Parse(t[1]))).ToList()
+                : null;
+            var rows = world.Dataverse.All(entitySetName[..^1])
+                .Where(row => !Hidden.Contains(row.Id))
+                .OrderBy(row => row.GetAttributeValue<DateTime?>("createdon"))
+                .Select(row => AsOData(row))
+                .Where(row => terms is null || terms.Any(t => row.TryGetValue(t.Column, out var v) && v.GetGuid() == t.Id))
+                .Select(row => parts["$select"].Split(',').Where(row.ContainsKey).ToDictionary(column => column, column => row[column]))
+                .ToList();
+            return Task.FromResult<IReadOnlyList<Dictionary<string, JsonElement>>>(rows);
+        }
+
+        private static Dictionary<string, JsonElement> AsOData(Entity row)
+        {
+            var result = new Dictionary<string, JsonElement> { [row.LogicalName + "id"] = El(row.Id) };
+            foreach (var (column, value) in row.Attributes)
+            {
+                switch (value)
+                {
+                    case EntityReference reference: result[$"_{column}_value"] = El(reference.Id); break;
+                    case OptionSetValue option: result[column] = El(option.Value); break;
+                    case string or bool or int or long or DateTime: result[column] = JsonSerializer.SerializeToElement(value, value.GetType()); break;
+                }
+            }
+
+            return result;
+        }
     }
 
     // ─────────────────────────── row builders ──────────────────────────────────────────────────────────

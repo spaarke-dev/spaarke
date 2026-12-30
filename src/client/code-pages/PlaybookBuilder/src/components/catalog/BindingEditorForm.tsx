@@ -27,7 +27,7 @@ import {
 import { AiModelTier, BindingCaptureMode, BindingDisposition, BindingRisk, SURFACE_TOKENS } from '../../types/catalog';
 import type { ActionRow, BindingRow } from '../../types/catalog';
 import type { ValidationErrors } from '../../services/catalogService';
-import { validateMatchConditionsJson } from '../../services/schemaValidation';
+import { validateMatchConditionsJson } from '@spaarke/ui-components/utils/openAiSchemaValidator';
 import { ChipTransitionsEditor } from './ChipTransitionsEditor';
 import { OnEventBindingsEditor } from './OnEventBindingsEditor';
 import { JsonField } from './JsonField';

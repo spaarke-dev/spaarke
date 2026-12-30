@@ -1,0 +1,14 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<WebResource xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <WebResourceId>{1d7029cc-c57b-4cb1-a682-5c37334ff941}</WebResourceId>
+  <Name>sprk_authbridge.html</Name>
+  <DisplayName>Spaarke sign-in (bridge)</DisplayName>
+  <WebResourceType>1</WebResourceType>
+  <IntroducedVersion>1.0</IntroducedVersion>
+  <IsEnabledForMobileClient>0</IsEnabledForMobileClient>
+  <IsAvailableForMobileOffline>0</IsAvailableForMobileOffline>
+  <IsCustomizable>1</IsCustomizable>
+  <CanBeDeleted>1</CanBeDeleted>
+  <IsHidden>0</IsHidden>
+  <FileName>/WebResources/sprk_authbridgehtml1D7029CC-C57B-4CB1-A682-5C37334FF941</FileName>
+</WebResource>

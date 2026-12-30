@@ -11,7 +11,7 @@ namespace Sprk.Bff.Api.Services.Ai;
 /// task 024): converts the FROZEN engine's composite outputs (surfaced at the chat boundary
 /// as an aggregated <see cref="EngineRunOutput"/>) into addressable
 /// <see cref="SessionOutput"/> ledger entries via the task-021 universal write path
-/// (<see cref="IOutputRouter.RouteAsync"/>). Without this shim, engine runs would be the ONE
+/// (<see cref="IOutputRouter.RouteToStoredSessionAsync"/>). Without this shim, engine runs would be the ONE
 /// output class invisible to the ledger, breaking session composition ("draft a letter based
 /// on that matter summary") for exactly the highest-value composite outputs.
 /// </summary>
@@ -91,7 +91,7 @@ public interface IEngineOutputLedgerAdapter
 {
     /// <summary>
     /// Writes a successful frozen-engine composite run's output to the session ledger as an
-    /// addressable <see cref="SessionOutput"/> via <see cref="IOutputRouter.RouteAsync"/> —
+    /// addressable <see cref="SessionOutput"/> via <see cref="IOutputRouter.RouteToStoredSessionAsync"/> —
     /// keyed <c>{bindingId}@t{n}</c> under the reverse-resolved Binding row (FR-P3-01), or
     /// <c>{playbookId}@t{n}</c> under the interim E-2 identity when no row targets the playbook.
     /// </summary>
@@ -263,7 +263,8 @@ public sealed class EngineOutputLedgerAdapter : IEngineOutputLedgerAdapter
 
         // STORE through the task-021 universal write path (write-before-render; append-only).
         var routed = await _outputRouter
-            .RouteAsync(session, binding, payload, sourceRefs.Count > 0 ? sourceRefs : null, cancellationToken)
+            .RouteToStoredSessionAsync(
+                session, binding, payload, sourceRefs.Count > 0 ? sourceRefs : null, cancellationToken: cancellationToken)
             .ConfigureAwait(false);
 
         _logger.LogInformation(

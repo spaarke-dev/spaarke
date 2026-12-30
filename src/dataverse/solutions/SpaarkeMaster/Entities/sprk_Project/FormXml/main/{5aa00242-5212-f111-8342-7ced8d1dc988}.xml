@@ -28,6 +28,14 @@
                         <control id="sprk_projectnumber" classid="{F9A8A302-114E-466A-B582-6771B2AE0D92}" datafieldname="sprk_projectnumber" uniqueid="{4139784e-b744-4924-b8eb-8b0c622a63e8}" />
                       </cell>
                     </row>
+                    <row>
+                      <cell id="{fbce77be-2adc-038d-e9fa-d6f62e27c095}" showlabel="false" locklevel="0" colspan="1" rowspan="1">
+                        <labels>
+                          <label description="Wizard host" languagecode="1033" />
+                        </labels>
+                        <control id="formwizardhost_sprk_projectnumber" classid="{4273EDBD-AC1D-40d3-9FB2-095C621B552D}" datafieldname="sprk_projectnumber" disabled="true" uniqueid="{fd989a05-dfe5-3394-5ce3-b41d1e0d58a0}" />
+                      </cell>
+                    </row>
                   </rows>
                 </section>
                 <section showlabel="true" showbar="false" IsUserDefined="0" id="{d7e245f9-09a3-40bd-8554-7ff9b8a5d945}" labelid="{0ac22fe8-1a3a-4da6-aa17-278040a21624}" name="tab_projectinformation" celllabelposition="Top" columns="1111" visible="false">
@@ -649,79 +657,79 @@
           <columns>
             <column width="100%">
               <sections>
-                <section name="tab_billing_section_financials" id="21bef585-c9f7-4b4e-81f3-d2e4b1215ea6" IsUserDefined="0" locklevel="0" showlabel="true" showbar="false" layout="varwidth" celllabelalignment="Left" celllabelposition="Top" columns="11" labelwidth="115" labelid="{d3fe21b2-6b86-493f-b105-b2dd613dfefe}">
+                <section name="section_ebilling" id="{413A1ABF-417F-30DE-19D7-13F06D46B51F}" IsUserDefined="1" showlabel="true" showbar="false" columns="1111" celllabelposition="Top" labelwidth="115" celllabelalignment="Left" layout="varwidth">
+                  <labels>
+                    <label description="BILLING" languagecode="1033" />
+                  </labels>
+                  <rows>
+                    <row>
+                      <cell id="{762fbae6-7299-4b98-9bc9-327a9a2f531e}" locklevel="0" colspan="1" rowspan="1">
+                        <labels>
+                          <label description="Billing Approver Role" languagecode="1033" />
+                        </labels>
+                        <control id="sprk_billingapproverrole" classid="{4AA28AB7-9C13-4F57-A73D-AD894D048B5F}" datafieldname="sprk_billingapproverrole" disabled="false" />
+                      </cell>
+                      <cell id="{4a36e30a-be12-4fb6-be5e-de083ace1e98}" locklevel="0" colspan="1" rowspan="1">
+                        <labels>
+                          <label description="Billing Status" languagecode="1033" />
+                        </labels>
+                        <control id="sprk_billingstatus" classid="{3EF39988-22BB-4F0B-BBBE-64B5A3748AEE}" datafieldname="sprk_billingstatus" disabled="false" />
+                      </cell>
+                      <cell id="{4B32787E-FB32-22C0-5784-27B77EC532FB}" colspan="1" rowspan="1">
+                        <labels>
+                          <label description="Billing Firm" languagecode="1033" />
+                        </labels>
+                        <control id="sprk_billingfirm" classid="{270BD3DB-D9AF-4782-9025-509E298DEC0A}" datafieldname="sprk_billingfirm" />
+                      </cell>
+                      <cell id="{01DE6446-EFAA-6537-256D-719163A492DB}" colspan="1" rowspan="1">
+                        <labels>
+                          <label description="Billing Responsible" languagecode="1033" />
+                        </labels>
+                        <control id="sprk_billingresponsible" classid="{270BD3DB-D9AF-4782-9025-509E298DEC0A}" datafieldname="sprk_billingresponsible" />
+                      </cell>
+                    </row>
+                  </rows>
+                </section>
+                <section name="tab_billing_section_financials" id="21bef585-c9f7-4b4e-81f3-d2e4b1215ea6" IsUserDefined="0" locklevel="0" showlabel="false" showbar="false" layout="varwidth" celllabelalignment="Left" celllabelposition="Top" columns="1" labelwidth="115" labelid="{d3fe21b2-6b86-493f-b105-b2dd613dfefe}">
                   <labels>
                     <label description="FINANCIALS" languagecode="1033" />
                   </labels>
                   <rows>
-                    <row />
                     <row>
-                      <cell id="{9d0b602b-3728-4592-8841-6cf96f37290a}" locklevel="0" colspan="1" rowspan="1" labelid="{dcc34526-32a7-418a-9335-bb3ae46cd8c2}">
+                      <cell id="{69ce54fd-185d-44f1-911c-09a78436a75c}" locklevel="0" colspan="1" rowspan="1" showlabel="false">
                         <labels>
-                          <label description="Total Spend to Date" languagecode="1033" />
+                          <label description="Financials" languagecode="1033" />
                         </labels>
-                        <control id="sprk_totalspendtodate" classid="{533B9E00-756B-4312-95A0-DC888637AC78}" datafieldname="sprk_totalspendtodate" disabled="false" />
+                        <control id="sprk_projectnumber_financials" classid="{F9A8A302-114E-466A-B582-6771B2AE0D92}" datafieldname="sprk_projectnumber" uniqueid="{b44ea4cf-cc31-42b8-af32-21151aeed414}" />
                       </cell>
-                      <cell id="{158f6ad3-f904-40f8-bfbe-bc41f6cb0758}" locklevel="0" colspan="1" rowspan="1" labelid="{1484e423-7a06-462d-9acf-edf3d46b4c24}">
+                    </row>
+                  </rows>
+                </section>
+                <section name="tab_billing_section_accruals" id="c2dcdec6-543c-411e-9acb-6d6cc35e570c" IsUserDefined="0" locklevel="0" showlabel="true" showbar="false" layout="varwidth" celllabelalignment="Left" celllabelposition="Top" columns="2" labelwidth="115">
+                  <labels>
+                    <label description="Accruals" languagecode="1033" />
+                  </labels>
+                  <rows>
+                    <row>
+                      <cell id="{2ca71fbe-6d00-4ffa-8e2c-2efd3b5d42a1}" locklevel="0" colspan="1" rowspan="1">
                         <labels>
-                          <label description="Invoice Count" languagecode="1033" />
+                          <label description="Accrued Spend" languagecode="1033" />
                         </labels>
-                        <control id="sprk_invoicecount" classid="{C6D124CA-7EDA-4A60-AEA9-7FB8D318B68F}" datafieldname="sprk_invoicecount" disabled="false" />
+                        <control id="sprk_accruedspend" classid="{533B9E00-756B-4312-95A0-DC888637AC78}" datafieldname="sprk_accruedspend" disabled="false" />
+                      </cell>
+                      <cell id="{e97e3690-f639-4f3f-97c7-3600fd988760}" locklevel="0" colspan="1" rowspan="1">
+                        <labels>
+                          <label description="Accrued Reporting Date" languagecode="1033" />
+                        </labels>
+                        <control id="sprk_accruedreportingdate" classid="{5B773807-9FB2-42DB-97C3-7A91EFF8ADFF}" datafieldname="sprk_accruedreportingdate" disabled="false" />
                       </cell>
                     </row>
                     <row>
-                      <cell id="{6a71ccca-da51-4fc8-8451-d0678acc1bf5}" locklevel="0" colspan="1" rowspan="1" labelid="{2cf07864-c67d-4bf3-88b8-a965ea8f2645}">
+                      <cell id="{eb5d3ec5-6c60-4b45-9bdd-e6c53cf4e483}" locklevel="0" colspan="1" rowspan="1" visible="false">
                         <labels>
-                          <label description="Monthly Spend Current" languagecode="1033" />
+                          <label description="Modified On" languagecode="1033" />
                         </labels>
-                        <control id="sprk_monthlyspendcurrent" classid="{533B9E00-756B-4312-95A0-DC888637AC78}" datafieldname="sprk_monthlyspendcurrent" disabled="false" />
-                      </cell>
-                      <cell id="{45dceedf-ff30-4f6a-9b99-cb7a4012a88d}" locklevel="0" colspan="1" rowspan="1" labelid="{43c76b86-4d1d-49b2-9348-d88e23a90c0f}">
-                        <labels>
-                          <label description="Total Budget" languagecode="1033" />
-                        </labels>
-                        <control id="sprk_totalbudget" classid="{533B9E00-756B-4312-95A0-DC888637AC78}" datafieldname="sprk_totalbudget" disabled="false" />
-                      </cell>
-                    </row>
-                    <row>
-                      <cell id="{b3d4898e-7692-4d86-b4d4-49f6aba1dae5}" locklevel="0" colspan="1" rowspan="1" labelid="{aadeb549-1f44-4aea-9c02-ea6ffc8201e4}">
-                        <labels>
-                          <label description="Month Over Month Velocity" languagecode="1033" />
-                        </labels>
-                        <control id="sprk_monthovermonthvelocity" classid="{C3EFE0C3-0EC6-42BE-8349-CBD9079DFD8E}" datafieldname="sprk_monthovermonthvelocity" disabled="false" />
-                      </cell>
-                      <cell id="{8e6fc84b-15c7-4744-9dc0-08c5b601bc81}" locklevel="0" colspan="1" rowspan="1" labelid="{374623ef-9cbc-4718-b8f0-f5445a5f939b}">
-                        <labels>
-                          <label description="Remaining Budget" languagecode="1033" />
-                        </labels>
-                        <control id="sprk_remainingbudget" classid="{533B9E00-756B-4312-95A0-DC888637AC78}" datafieldname="sprk_remainingbudget" disabled="false" />
-                      </cell>
-                    </row>
-                    <row>
-                      <cell id="{bb3d44ce-8e20-43e2-8c4b-583f8899f58c}" locklevel="0" colspan="1" rowspan="1" labelid="{1cdcdd4c-e263-4196-a109-3ddc90386dee}">
-                        <labels>
-                          <label description="Monthly Spend Timeline" languagecode="1033" />
-                        </labels>
-                        <control id="sprk_monthlyspendtimeline" classid="{E0DECE4B-6FC8-4A8F-A065-082708572369}" datafieldname="sprk_monthlyspendtimeline" disabled="false" />
-                      </cell>
-                      <cell id="{3cec5325-faa5-476d-b8fb-cb11aa66ab3c}" locklevel="0" colspan="1" rowspan="1" labelid="{5f395220-cf6d-4e49-b895-eded8041ae30}">
-                        <labels>
-                          <label description="Budget Utilization Percent" languagecode="1033" />
-                        </labels>
-                        <control id="sprk_budgetutilizationpercent" classid="{C3EFE0C3-0EC6-42BE-8349-CBD9079DFD8E}" datafieldname="sprk_budgetutilizationpercent" disabled="false" />
-                      </cell>
-                    </row>
-                    <row>
-                      <cell id="{5b7588dc-99a6-41bb-a0a6-10bdec882cd1}" locklevel="0" colspan="1" rowspan="1" labelid="{dd9ee8e7-e2c0-47d3-a016-d7ce51cbb3e9}">
-                        <labels>
-                          <label description="Average Invoice Amount" languagecode="1033" />
-                        </labels>
-                        <control id="sprk_averageinvoiceamount" classid="{533B9E00-756B-4312-95A0-DC888637AC78}" datafieldname="sprk_averageinvoiceamount" disabled="false" />
-                      </cell>
-                      <cell locklevel="0" id="{6ce6c653-3faf-4f78-a088-723593bb6218}" labelid="{6d162008-cba8-4754-a595-21481ca41358}">
-                        <labels>
-                          <label description="" languagecode="1033" />
-                        </labels>
+                        <control id="modifiedon_financials_reload" classid="{5B773807-9FB2-42DB-97C3-7A91EFF8ADFF}" datafieldname="modifiedon" disabled="true" />
                       </cell>
                     </row>
                   </rows>
@@ -782,27 +790,6 @@
                             <ViewIds>{E6734C42-5D1C-4D14-B829-6570B6422AAE}</ViewIds>
                           </parameters>
                         </control>
-                      </cell>
-                    </row>
-                  </rows>
-                </section>
-                <section name="section_ebilling" id="{413A1ABF-417F-30DE-19D7-13F06D46B51F}" IsUserDefined="1" showlabel="true" showbar="false" columns="11" celllabelposition="Top" labelwidth="115" celllabelalignment="Left" layout="varwidth">
-                  <labels>
-                    <label description="Billing firm" languagecode="1033" />
-                  </labels>
-                  <rows>
-                    <row>
-                      <cell id="{4B32787E-FB32-22C0-5784-27B77EC532FB}">
-                        <labels>
-                          <label description="Billing Firm" languagecode="1033" />
-                        </labels>
-                        <control id="sprk_billingfirm" classid="{270BD3DB-D9AF-4782-9025-509E298DEC0A}" datafieldname="sprk_billingfirm" />
-                      </cell>
-                      <cell id="{01DE6446-EFAA-6537-256D-719163A492DB}">
-                        <labels>
-                          <label description="Billing Responsible" languagecode="1033" />
-                        </labels>
-                        <control id="sprk_billingresponsible" classid="{270BD3DB-D9AF-4782-9025-509E298DEC0A}" datafieldname="sprk_billingresponsible" />
                       </cell>
                     </row>
                   </rows>
@@ -1377,6 +1364,77 @@
               <showVersion type="TwoOptions" static="true">true</showVersion>
               <layoutJson type="Multiple" static="true">{"_version":"1.0","title":"Project Information","columns":3,"summaryField":"sprk_recordsummary","fields":[{"name":"sprk_projectnumber","span":1,"required":true},{"name":"sprk_projectname","span":2},{"name":"sprk_projecttype_ref","span":1},{"name":"sprk_openeddate","span":1, "renderer": "date"},{"name":"sprk_highpriority","span":1},{"name":"sprk_projectdescription","span":3,"renderer":"textarea"}]}
 </layoutJson>
+            </parameters>
+          </customControl>
+        </controlDescription>
+        <controlDescription forControl="{b44ea4cf-cc31-42b8-af32-21151aeed414}">
+          <customControl id="{4273EDBD-AC1D-40D3-9FB2-095C621B552D}">
+            <parameters>
+              <datafieldname>sprk_projectnumber</datafieldname>
+            </parameters>
+          </customControl>
+          <customControl name="sprk_Spaarke.Records.RecordSection" formFactor="0">
+            <parameters>
+              <boundField type="SingleLine.Text">sprk_projectnumber</boundField>
+              <title type="SingleLine.Text" static="true">FINANCIALS</title>
+              <layoutJson type="Multiple" static="true">{"_version":"1.0","title":"Financials","columns":3,"fields":[{"name":"sprk_totalspendtodate","renderer":"currency"},{"name":"sprk_pendingspend","renderer":"currency"},{"name":"sprk_pendinginvoicecount","renderer":"number"},{"name":"sprk_accruedspend","renderer":"currency"},{"name":"sprk_totalincurredspend","renderer":"currency"},{"name":"sprk_monthlyspendcurrent","renderer":"currency"},{"name":"sprk_invoicecount","renderer":"number"},{"name":"sprk_totalbudget","renderer":"currency"},{"name":"sprk_remainingbudget","renderer":"currency"},{"name":"sprk_budgetutilizationpercent","renderer":"percent"},{"name":"sprk_averageinvoiceamount","renderer":"currency"},{"name":"sprk_monthovermonthvelocity","renderer":"percent"},{"name":"sprk_monthlyspendtimeline","renderer":"timeline","span":3,"timeline":{"series":[{"key":"spend","label":"Approved"},{"key":"pending","label":"Pending"}],"fieldSeries":[{"label":"Accrued","valueField":"sprk_accruedspend","dateField":"sprk_accruedreportingdate"}],"emptyText":"No spend in the last 12 months"}}]}</layoutJson>
+              <collapsible type="TwoOptions" static="true">true</collapsible>
+              <initiallyCollapsed type="TwoOptions" static="true">false</initiallyCollapsed>
+              <sectionKey type="SingleLine.Text" static="true">financials</sectionKey>
+              <refreshApiPath type="SingleLine.Text" static="true">/api/finance/{entityPath}/{entityId}/recalculate</refreshApiPath>
+              <refreshEntityPathMap type="Multiple" static="true">{"sprk_matter":"matters","sprk_project":"projects"}</refreshEntityPathMap>
+              <refreshOnSubgrids type="SingleLine.Text" static="true">Subgrid_invoices,Subgrid_budgets</refreshOnSubgrids>
+              <reloadOnChange type="DateAndTime.DateAndTime">modifiedon</reloadOnChange>
+            </parameters>
+          </customControl>
+          <customControl name="sprk_Spaarke.Records.RecordSection" formFactor="2">
+            <parameters>
+              <boundField type="SingleLine.Text">sprk_projectnumber</boundField>
+              <title type="SingleLine.Text" static="true">FINANCIALS</title>
+              <layoutJson type="Multiple" static="true">{"_version":"1.0","title":"Financials","columns":3,"fields":[{"name":"sprk_totalspendtodate","renderer":"currency"},{"name":"sprk_pendingspend","renderer":"currency"},{"name":"sprk_pendinginvoicecount","renderer":"number"},{"name":"sprk_accruedspend","renderer":"currency"},{"name":"sprk_totalincurredspend","renderer":"currency"},{"name":"sprk_monthlyspendcurrent","renderer":"currency"},{"name":"sprk_invoicecount","renderer":"number"},{"name":"sprk_totalbudget","renderer":"currency"},{"name":"sprk_remainingbudget","renderer":"currency"},{"name":"sprk_budgetutilizationpercent","renderer":"percent"},{"name":"sprk_averageinvoiceamount","renderer":"currency"},{"name":"sprk_monthovermonthvelocity","renderer":"percent"},{"name":"sprk_monthlyspendtimeline","renderer":"timeline","span":3,"timeline":{"series":[{"key":"spend","label":"Approved"},{"key":"pending","label":"Pending"}],"fieldSeries":[{"label":"Accrued","valueField":"sprk_accruedspend","dateField":"sprk_accruedreportingdate"}],"emptyText":"No spend in the last 12 months"}}]}</layoutJson>
+              <collapsible type="TwoOptions" static="true">true</collapsible>
+              <initiallyCollapsed type="TwoOptions" static="true">false</initiallyCollapsed>
+              <sectionKey type="SingleLine.Text" static="true">financials</sectionKey>
+              <refreshApiPath type="SingleLine.Text" static="true">/api/finance/{entityPath}/{entityId}/recalculate</refreshApiPath>
+              <refreshEntityPathMap type="Multiple" static="true">{"sprk_matter":"matters","sprk_project":"projects"}</refreshEntityPathMap>
+              <refreshOnSubgrids type="SingleLine.Text" static="true">Subgrid_invoices,Subgrid_budgets</refreshOnSubgrids>
+              <reloadOnChange type="DateAndTime.DateAndTime">modifiedon</reloadOnChange>
+            </parameters>
+          </customControl>
+          <customControl name="sprk_Spaarke.Records.RecordSection" formFactor="1">
+            <parameters>
+              <boundField type="SingleLine.Text">sprk_projectnumber</boundField>
+              <title type="SingleLine.Text" static="true">FINANCIALS</title>
+              <layoutJson type="Multiple" static="true">{"_version":"1.0","title":"Financials","columns":3,"fields":[{"name":"sprk_totalspendtodate","renderer":"currency"},{"name":"sprk_pendingspend","renderer":"currency"},{"name":"sprk_pendinginvoicecount","renderer":"number"},{"name":"sprk_accruedspend","renderer":"currency"},{"name":"sprk_totalincurredspend","renderer":"currency"},{"name":"sprk_monthlyspendcurrent","renderer":"currency"},{"name":"sprk_invoicecount","renderer":"number"},{"name":"sprk_totalbudget","renderer":"currency"},{"name":"sprk_remainingbudget","renderer":"currency"},{"name":"sprk_budgetutilizationpercent","renderer":"percent"},{"name":"sprk_averageinvoiceamount","renderer":"currency"},{"name":"sprk_monthovermonthvelocity","renderer":"percent"},{"name":"sprk_monthlyspendtimeline","renderer":"timeline","span":3,"timeline":{"series":[{"key":"spend","label":"Approved"},{"key":"pending","label":"Pending"}],"fieldSeries":[{"label":"Accrued","valueField":"sprk_accruedspend","dateField":"sprk_accruedreportingdate"}],"emptyText":"No spend in the last 12 months"}}]}</layoutJson>
+              <collapsible type="TwoOptions" static="true">true</collapsible>
+              <initiallyCollapsed type="TwoOptions" static="true">false</initiallyCollapsed>
+              <sectionKey type="SingleLine.Text" static="true">financials</sectionKey>
+              <refreshApiPath type="SingleLine.Text" static="true">/api/finance/{entityPath}/{entityId}/recalculate</refreshApiPath>
+              <refreshEntityPathMap type="Multiple" static="true">{"sprk_matter":"matters","sprk_project":"projects"}</refreshEntityPathMap>
+              <refreshOnSubgrids type="SingleLine.Text" static="true">Subgrid_invoices,Subgrid_budgets</refreshOnSubgrids>
+              <reloadOnChange type="DateAndTime.DateAndTime">modifiedon</reloadOnChange>
+            </parameters>
+          </customControl>
+        </controlDescription>
+        <controlDescription forControl="{fd989a05-dfe5-3394-5ce3-b41d1e0d58a0}">
+          <customControl id="{4273EDBD-AC1D-40d3-9FB2-095C621B552D}">
+            <parameters>
+              <datafieldname>sprk_projectnumber</datafieldname>
+            </parameters>
+          </customControl>
+          <customControl formFactor="0" name="sprk_Spaarke.Wizards.FormWizardHost">
+            <parameters>
+              <boundField type="SingleLine.Text">sprk_projectnumber</boundField>
+            </parameters>
+          </customControl>
+          <customControl formFactor="1" name="sprk_Spaarke.Wizards.FormWizardHost">
+            <parameters>
+              <boundField type="SingleLine.Text">sprk_projectnumber</boundField>
+            </parameters>
+          </customControl>
+          <customControl formFactor="2" name="sprk_Spaarke.Wizards.FormWizardHost">
+            <parameters>
+              <boundField type="SingleLine.Text">sprk_projectnumber</boundField>
             </parameters>
           </customControl>
         </controlDescription>

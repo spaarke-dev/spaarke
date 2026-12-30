@@ -1,7 +1,7 @@
 """library_grid.py - assemble per-document reviews into a library grid: documents x playbook topics.
 
 Python 3 standard library only (+ sibling review_visuals, xlsx_lite). The model reviews one document
-at a time and writes `<document stem>.review.json` (same shape as review.json in nda-review); this
+at a time and writes `<document stem>.review.json` (same shape as review.json in spaarke-nda-review); this
 script validates every file, checks each quote against the document's own text, and writes:
   - an Excel grid (rows = documents, columns = topics, cell = rating + clause; detail, by-topic chart);
   - a static HTML heatmap (no script) with counts, the documents needing attention and the top issues.
@@ -35,8 +35,9 @@ LETTER = {"RED": "R", "YELLOW": "Y", "GREEN": "G", "N/A": "–"}
 
 
 def norm(s):
-    s = unicodedata.normalize("NFKC", s or "").lower()
-    s = re.sub(r"[‘’‚‛`´]", "'", s)
+    # the acute accent is folded before NFKC, which would turn it into a space and a combining accent
+    s = unicodedata.normalize("NFKC", (s or "").replace("´", "'")).lower()
+    s = re.sub(r"[‘’‚‛`]", "'", s)
     s = re.sub(r"[“”„‟]", '"', s)
     s = re.sub(r"[‐-―−]", "-", s)
     return re.sub(r"\s+", " ", s).strip()
@@ -112,11 +113,11 @@ def render_html(docs, catalogue, title, base_url, totals):
     docs = sorted(docs, key=lambda d: (-doc_counts(d)["RED"], -doc_counts(d)["YELLOW"], d["document"]["file_name"]))
     all_cells = [t for d in docs for t in d["topics"]]
     by = {k: sum(1 for t in all_cells if t["rating"] == k) for k in rv.RATINGS}
-    standards = sorted({d.get("provenance", {}).get("standards", "") for d in docs} - {""})
+    standards = sorted({rv.standards_text(d.get("provenance", {}), {}) for d in docs} - {""})
     checked = totals["verified"] + totals["NOT FOUND"]
     b = [f"<h1>{rv.esc(title)}</h1>",
          f"<p class='sub'>{len(docs)} documents x {len(topics)} playbook topics · {rv.esc('; '.join(standards))}</p>",
-         "<p class='note'>Draft for attorney review; not legal advice. Each cell is the model's classification of one "
+         "<p class='note'>Each cell is the model's classification of one "
          "document against one playbook position; quotes are checked against the document text by script.</p>",
          '<div class="tiles">' + rv.tile(len(docs), "documents") + rv.tile(by["RED"], "RED cells")
          + rv.tile(by["YELLOW"], "YELLOW cells") + rv.tile(by["GREEN"], "GREEN cells")
@@ -214,12 +215,12 @@ def render_xlsx(docs, catalogue, title, base_url, path):
         c, link = doc_counts(d), doc_link(d, base_url)
         ds.append([{"v": d["document"]["file_name"], "link": link} if link else d["document"]["file_name"], c["RED"], c["YELLOW"], c["GREEN"],
                    sum(1 for t in d["topics"] if t["_cite"] == "verified"), sum(1 for t in d["topics"] if t["_cite"] == "NOT FOUND"),
-                   d.get("provenance", {}).get("standards"), d.get("provenance", {}).get("run_at")])
+                   rv.standards_text(d.get("provenance", {}), {}) or None, d.get("provenance", {}).get("run_at")])
     ds.widths = [44, 6, 8, 7, 10, 10, 40, 20]
     ab = wb.sheet("About")
     ab.append([{"v": title, "s": "title"}])
     ab.append(["Generated", datetime.datetime.now().strftime("%Y-%m-%d %H:%M") + f" by library_grid.py v{VERSION}"])
-    ab.append(["Note", "Draft for attorney review; not legal advice. Cells are model classifications against the playbook; "
+    ab.append(["Note", "Cells are model classifications against the playbook; "
                        "quotes checked against the document text by script ('unchecked' = no text available, e.g. PDF)."])
     ab.widths = [14, 120]
     wb.save(path)

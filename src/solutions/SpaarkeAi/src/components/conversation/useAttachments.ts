@@ -43,6 +43,16 @@ const READY_CONFIRMATION_DEBOUNCE_MS = 250;
 const MAX_PROMOTE_ATTEMPTS = 2;
 const PROMOTE_RETRY_DELAY_MS = 1000;
 
+/** Tells the user which of the attached files are not in the conversation. */
+export function buildFilesNotAddedMessage(filenames: string[], noRoom: boolean): string {
+  const names = filenames.map((name) => `"${name}"`).join(", ");
+  return noRoom
+    ? `I couldn't add ${names} — this conversation already holds as many files as it can.`
+    : `I couldn't add ${names} to this conversation. You can try attaching ${filenames.length === 1 ? "it" : "them"} again.`;
+}
+
+const TOO_MANY_FILES_CODE = "summarize.too-many-files";
+
 /** A thrown `ApiError` with a 5xx status — the server-side failures a promote retry can outlast. */
 function isRetryableHttpFailure(err: unknown): boolean {
   return isApiError(err) && err.status >= 500;
@@ -176,7 +186,13 @@ export function useAttachments(deps: AttachmentsDeps): AttachmentsController {
 
   // Promotion concurrency + attempt bookkeeping (R7 12.3a + 2026-07-04 hardening).
   const pendingPromotionIdsRef = React.useRef<Set<string>>(new Set());
-  const promotionAttemptCountRef = React.useRef<Map<string, number>>(new Map());
+  /** Chips whose file could not be added. The user was told, so they are not sent again; a file attached again is a new chip. */
+  const failedPromotionIdsRef = React.useRef<Set<string>>(new Set());
+  /** The conversation on screen, which can change while a file is sent. */
+  const shownSessionIdRef = React.useRef(chatSessionId);
+  React.useEffect(() => {
+    shownSessionIdRef.current = chatSessionId;
+  }, [chatSessionId]);
 
   // ── task 024 (spec FR-08): new-session vs add-to-current prompt ──────────
   //
@@ -364,6 +380,7 @@ export function useAttachments(deps: AttachmentsDeps): AttachmentsController {
       if (c.status !== "ready") return { id: c.id, name: c.filename, skip: `status=${c.status}` };
       if (promotedChipIds.has(c.id)) return { id: c.id, name: c.filename, skip: "already-promoted" };
       if (pendingPromotionIdsRef.current.has(c.id)) return { id: c.id, name: c.filename, skip: "pending" };
+      if (failedPromotionIdsRef.current.has(c.id)) return { id: c.id, name: c.filename, skip: "failed" };
       if (!heldFilesRef.current.has(c.filename)) return { id: c.id, name: c.filename, skip: "no-heldFile" };
       // task 024: awaiting (or resolved to "new session", which carries the file over separately —
       // see prepareFilesForNewSession) the live-chat new-session/add-to-current decision.
@@ -388,25 +405,24 @@ export function useAttachments(deps: AttachmentsDeps): AttachmentsController {
 
     // Mark all eligible chips pending UP FRONT so an overlapping effect run
     // cannot double-start one.
-    const queue: Array<{ chipId: string; chipFilename: string; attemptNumber: number }> = [];
+    const queue: Array<{ chipId: string; chipFilename: string }> = [];
     for (const { id: chipId, name: chipFilename } of eligible) {
       if (!heldFilesRef.current.has(chipFilename)) continue; // defensive re-check
       pendingPromotionIdsRef.current.add(chipId);
-      const attemptNumber = (promotionAttemptCountRef.current.get(chipId) ?? 0) + 1;
-      promotionAttemptCountRef.current.set(chipId, attemptNumber);
-      queue.push({ chipId, chipFilename, attemptNumber });
+      queue.push({ chipId, chipFilename });
     }
 
-    const promoteOne = async (
+    const notAdded: string[] = [];
+    let noRoom = false;
+
+    // One attempt; "retry" when the failure is one a second attempt can outlast.
+    const attemptPromotion = async (
       chipId: string,
       chipFilename: string,
+      heldFile: File,
       attemptNumber: number
-    ): Promise<void> => {
-      const heldFile = heldFilesRef.current.get(chipFilename);
-      if (!heldFile) {
-        pendingPromotionIdsRef.current.delete(chipId);
-        return;
-      }
+    ): Promise<"added" | "retry" | "failed"> => {
+      let response: Response;
       try {
         console.log(
           "[ConversationPane] /documents promote attempt %d/%d — filename:%s heldFileSize:%d heldFileType:%s",
@@ -418,59 +434,7 @@ export function useAttachments(deps: AttachmentsDeps): AttachmentsController {
         );
         const form = new FormData();
         form.append("file", heldFile, heldFile.name);
-        const response = await authenticatedFetch(documentsUrl, { method: "POST", body: form });
-        if (!response.ok) {
-          console.error(
-            "[ConversationPane] /documents promote failed — attempt:%d status:%d filename:%s",
-            attemptNumber,
-            response.status,
-            chipFilename
-          );
-          // Retry on 5xx / network only — 4xx won't succeed on retry.
-          const shouldRetry =
-            attemptNumber < MAX_PROMOTE_ATTEMPTS && (response.status >= 500 || response.status === 0);
-          if (shouldRetry) {
-            await new Promise((resolve) => setTimeout(resolve, PROMOTE_RETRY_DELAY_MS));
-            pendingPromotionIdsRef.current.delete(chipId);
-            return;
-          }
-          // Permanent failure — settle the chip out of the Event gesture batch.
-          markEventFilePromotionFailed(chipId);
-          return;
-        }
-        console.log(
-          "[ConversationPane] /documents promote OK — attempt:%d filename:%s",
-          attemptNumber,
-          chipFilename
-        );
-        promotionAttemptCountRef.current.delete(chipId);
-        setPromotedChipIds((prev) => {
-          if (prev.has(chipId)) return prev;
-          const next = new Set(prev);
-          next.add(chipId);
-          return next;
-        });
-        // The 202 body's documentId is the session-file id the Event
-        // endpoint's `fileIds` contract requires. Tolerant parse: a missing
-        // body skips the Event leg (promotion itself succeeded).
-        try {
-          const uploadJson = (await response.json()) as { documentId?: string };
-          const documentId =
-            typeof uploadJson?.documentId === "string" && uploadJson.documentId.length > 0
-              ? uploadJson.documentId
-              : null;
-          if (documentId !== null) {
-            queueDocumentUploadedEvent(chipId, documentId);
-            // Wave 3 Part 1 (Test #1 real repro): mirror the server-side session.ActiveDocument set on
-            // this same upload — cache the just-promoted file as the active source document so "Open in
-            // Compose" opens THAT file (compose.upload) even when it was never mounted in Compose.
-            onSessionFileUploaded?.({ sessionFileId: documentId, fileName: chipFilename });
-          } else {
-            markEventFilePromotionFailed(chipId);
-          }
-        } catch {
-          markEventFilePromotionFailed(chipId);
-        }
+        response = await authenticatedFetch(documentsUrl, { method: "POST", body: form });
       } catch (err) {
         // ADR-015: error name + classification only, never the message.
         const errName = err instanceof Error ? err.name : "unknown";
@@ -482,16 +446,73 @@ export function useAttachments(deps: AttachmentsDeps): AttachmentsController {
           errName,
           errKind
         );
-        // authenticatedFetch THROWS ApiError for a non-OK response, so the 5xx retry the `!response.ok`
-        // branch above describes is decided here too (4xx won't succeed on retry).
-        const shouldRetry =
-          attemptNumber < MAX_PROMOTE_ATTEMPTS && (errKind === "network-or-cors" || isRetryableHttpFailure(err));
-        if (shouldRetry) {
-          await new Promise((resolve) => setTimeout(resolve, PROMOTE_RETRY_DELAY_MS));
-          pendingPromotionIdsRef.current.delete(chipId);
-          return;
+        if (isApiError(err) && err.problemDetails?.errorCode === TOO_MANY_FILES_CODE) noRoom = true;
+        // authenticatedFetch THROWS ApiError for a non-OK response, so a 5xx is retried here (4xx won't
+        // succeed on retry).
+        return errKind === "network-or-cors" || isRetryableHttpFailure(err) ? "retry" : "failed";
+      }
+      if (!response.ok) {
+        console.error(
+          "[ConversationPane] /documents promote failed — attempt:%d status:%d filename:%s",
+          attemptNumber,
+          response.status,
+          chipFilename
+        );
+        return response.status >= 500 || response.status === 0 ? "retry" : "failed";
+      }
+      console.log(
+        "[ConversationPane] /documents promote OK — attempt:%d filename:%s",
+        attemptNumber,
+        chipFilename
+      );
+      setPromotedChipIds((prev) => {
+        if (prev.has(chipId)) return prev;
+        const next = new Set(prev);
+        next.add(chipId);
+        return next;
+      });
+      // The 202 body's documentId is the session-file id the Event
+      // endpoint's `fileIds` contract requires. Tolerant parse: a missing
+      // body skips the Event leg (promotion itself succeeded).
+      try {
+        const uploadJson = (await response.json()) as { documentId?: string };
+        const documentId =
+          typeof uploadJson?.documentId === "string" && uploadJson.documentId.length > 0
+            ? uploadJson.documentId
+            : null;
+        if (documentId !== null) {
+          queueDocumentUploadedEvent(chipId, documentId);
+          // Wave 3 Part 1 (Test #1 real repro): mirror the server-side session.ActiveDocument set on
+          // this same upload — cache the just-promoted file as the active source document so "Open in
+          // Compose" opens THAT file (compose.upload) even when it was never mounted in Compose.
+          onSessionFileUploaded?.({ sessionFileId: documentId, fileName: chipFilename });
+        } else {
+          markEventFilePromotionFailed(chipId);
         }
+      } catch {
         markEventFilePromotionFailed(chipId);
+      }
+      return "added";
+    };
+
+    const promoteOne = async (chipId: string, chipFilename: string): Promise<void> => {
+      try {
+        const heldFile = heldFilesRef.current.get(chipFilename);
+        if (!heldFile) return;
+        for (let attemptNumber = 1; attemptNumber <= MAX_PROMOTE_ATTEMPTS; attemptNumber++) {
+          const outcome = await attemptPromotion(chipId, chipFilename, heldFile, attemptNumber);
+          if (outcome === "added") return;
+          if (outcome === "failed") break;
+          if (attemptNumber < MAX_PROMOTE_ATTEMPTS) {
+            await new Promise((resolve) => setTimeout(resolve, PROMOTE_RETRY_DELAY_MS));
+          }
+          // Removed by the user, or the conversation was changed: nothing to send or to tell.
+          if (heldFilesRef.current.get(chipFilename) !== heldFile) return;
+        }
+        // Settle the chip out of the Event gesture batch, so the other files of the batch do not wait for it.
+        failedPromotionIdsRef.current.add(chipId);
+        markEventFilePromotionFailed(chipId);
+        if (heldFilesRef.current.get(chipFilename) === heldFile) notAdded.push(chipFilename);
       } finally {
         pendingPromotionIdsRef.current.delete(chipId);
       }
@@ -501,8 +522,10 @@ export function useAttachments(deps: AttachmentsDeps): AttachmentsController {
     void (async () => {
       try {
         for (const item of queue) {
-          await promoteOne(item.chipId, item.chipFilename, item.attemptNumber);
+          await promoteOne(item.chipId, item.chipFilename);
         }
+        // Said only in the conversation the files were sent to.
+        if (notAdded.length > 0 && shownSessionIdRef.current === chatSessionId) inject(makeLocalAssistantMessage(buildFilesNotAddedMessage(notAdded, noRoom)));
       } finally {
         // Clear only when no promotions remain in flight (a later effect run may
         // have started its own batch that this one must not prematurely unlock).
@@ -515,6 +538,7 @@ export function useAttachments(deps: AttachmentsDeps): AttachmentsController {
     promotedChipIds,
     authenticatedFetch,
     bffBaseUrl,
+    inject,
     queueDocumentUploadedEvent,
     markEventFilePromotionFailed,
     onSessionFileUploaded,
@@ -717,6 +741,7 @@ export function useAttachments(deps: AttachmentsDeps): AttachmentsController {
     confirmedReadyIdsRef.current.clear();
     pendingConfirmFilenamesRef.current = [];
     heldFilesRef.current.clear();
+    failedPromotionIdsRef.current.clear();
     setPromotedChipIds(new Set());
     setIsPromoting(false);
     excludedFromAutoPromoteChipIdsRef.current.clear();

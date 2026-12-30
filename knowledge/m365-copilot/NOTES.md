@@ -29,6 +29,8 @@ _TODO: enumerate the source types declarative agents support (SharePoint, OneDri
 
 ## Schema version pin (architectural decision)
 
+> ⚠️ REVIEW (2026-12-11 refresh): the latest declarative-agent schema is now **1.9** (not v1.7 as written below); see `knowledge/declarative-agents/docs/declarative-agent-manifest.md`. The Learn extensibility pages also moved to `learn.microsoft.com/en-us/plugins/...` URLs (see `SOURCE.md`).
+
 _TODO: Spaarke pins a target declarative-agent schema version as an architectural decision — capture which version we target (currently spanning v1.2 → v1.6 in curated samples; v1.7 released May 2026 per `docs/whats-new.md`) and the upgrade governance. The "what changes when you bump" implementation details live in §2 under "Schema version drift"._
 
 ---

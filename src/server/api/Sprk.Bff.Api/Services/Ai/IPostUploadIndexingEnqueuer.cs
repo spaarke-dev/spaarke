@@ -47,17 +47,15 @@ public interface IPostUploadIndexingEnqueuer
     /// <param name="request">Upload outcome + context. <see cref="PostUploadIndexingRequest.TenantId"/>,
     /// <see cref="PostUploadIndexingRequest.DriveId"/>, <see cref="PostUploadIndexingRequest.ItemId"/>,
     /// and <see cref="PostUploadIndexingRequest.FileName"/> are required.</param>
-    /// <param name="httpContext">HTTP context — required for OBO token extraction. The indexing
-    /// runs as the user (same identity that just wrote the file to SPE), which is the only identity
-    /// guaranteed read access on the file's SPE ACL (per <c>sdap-auth-patterns.md</c> Pattern 4).</param>
+    /// <param name="httpContext">HTTP context — used for the OBO read when the request names no
+    /// <c>sprk_document</c> (a drive item no record stands behind).</param>
     /// <param name="ct">Cancellation token (request-scope).</param>
     /// <returns>Result indicating whether indexing succeeded, was skipped, or failed.</returns>
     /// <remarks>
-    /// **SPE writer-identity rule** (per Pattern 4): user-OBO-uploaded files can ONLY be read by
-    /// the same user, unless the reader's app id is explicitly registered on the SPE container type.
-    /// Spaarke's MI is intentionally NOT registered. Therefore this method MUST dispatch synchronously
-    /// in the OBO request scope. NEVER enqueue a Service Bus job for a user-OBO-uploaded file — the
-    /// MI-based handler will 403 on the SPE download.
+    /// <see cref="IFileIndexingService.IndexFileAsync"/> reads app-only, after the document-pointer check, when
+    /// the request names a document, and OBO only when it names none (unified-access-control-r2 task 171;
+    /// <c>.claude/constraints/auth.md</c>, "SPE File Access — broker-only byte identity"). The 2026-06-08
+    /// writer-identity rule in <c>sdap-auth-patterns.md</c> Pattern 4 is superseded for record-backed files.
     /// </remarks>
     Task<PostUploadIndexingResult> EnqueueIfApplicableAsync(
         PostUploadIndexingRequest request,
@@ -65,10 +63,10 @@ public interface IPostUploadIndexingEnqueuer
         CancellationToken ct);
 
     /// <summary>
-    /// Asynchronously enqueues RAG indexing of an MI-WRITTEN SPE file via Service Bus.
-    /// Use where the file was written by MI itself — background workers (<c>UploadFinalizationWorker</c>,
-    /// <c>IncomingCommunicationProcessor</c>, <c>AnalysisResultPersistence</c>) and the external upload route,
-    /// which writes app-only. MI can read its own writes via the SPE ACL.
+    /// Asynchronously enqueues app-only RAG indexing via Service Bus (<c>RagIndexingJobHandler</c>), for a file a
+    /// <c>sprk_document</c> stands behind or one the BFF wrote itself — background workers (<c>UploadFinalizationWorker</c>,
+    /// <c>IncomingCommunicationProcessor</c>, <c>AnalysisResultPersistence</c>), the external upload route, and the
+    /// document attach route (<c>POST /api/v1/documents/{id}/file</c>, bff-performance-r1 FR-02).
     /// </summary>
     /// <param name="request">Indexing request. Same shape as the OBO method.</param>
     /// <param name="ct">Cancellation token.</param>
@@ -80,7 +78,8 @@ public interface IPostUploadIndexingEnqueuer
     /// document upload (<c>ExternalProjectDataEndpoints.UploadDocumentForParent</c>, which writes the bytes
     /// app-only through <c>ISpeFileOperations.UploadSmallAsync</c>; task 063). Since task 171 an app-only job can
     /// also read user-uploaded files, so the writer-identity restriction of Pattern 4 no longer decides
-    /// readability; request-scoped user uploads still use <see cref="EnqueueIfApplicableAsync"/>.
+    /// readability: the handler reads app-only after the document-pointer check. The document attach route queues a
+    /// user upload here once the pointer is stamped, naming the uploader so a final failure reaches them as one bell.
     /// </remarks>
     Task<PostUploadIndexingResult> EnqueueAppOnlyIfApplicableAsync(
         PostUploadIndexingRequest request,
@@ -112,7 +111,7 @@ public interface IPostUploadIndexingEnqueuer
 /// <param name="Source">Identifies the caller for telemetry / debugging. Suggested
 /// values: <c>SpeContainerUpload</c>, <c>OboUploadSession</c>,
 /// <c>DirectContainerUpload</c>, <c>DirectUploadSession</c>, <c>ChatPersist</c>,
-/// <c>OfficeAddin</c>, <c>EmailToDocument</c>, <c>EnqueueEndpoint</c>, <c>ExternalUpload</c>.</param>
+/// <c>OfficeAddin</c>, <c>EmailToDocument</c>, <c>EnqueueEndpoint</c>, <c>ExternalUpload</c>, <c>DocumentAttach</c>.</param>
 /// <param name="CorrelationId">Correlation ID for distributed tracing. Should be
 /// the inbound request's correlation ID (typically <c>HttpContext.TraceIdentifier</c>
 /// or <c>Activity.Current?.Id</c>).</param>
@@ -122,6 +121,13 @@ public interface IPostUploadIndexingEnqueuer
 /// idempotency key, so the new version is indexed instead of being skipped as the item's earlier index. Null
 /// (the default, and every other caller) keeps the key byte-for-byte. The OBO path does not read it. Its sole role
 /// is that idempotency-key suffix: the stale-tail trim runs on every index (GitHub #3304).</param>
+/// <param name="UploaderObjectId">bff-performance-r1 FR-02: the Entra object id of the person who uploaded and attached the
+/// file, taken from the validated token of the attach request (<c>POST /api/v1/documents/{id}/file</c>). Set only by that
+/// route; the app-only job sends that person one bell when the index fails on its final delivery. Null (every other caller):
+/// no bell. The OBO path does not read it.</param>
+/// <param name="FirstIndex">bff-performance-r1 task 030 review: the file's first index (set only by the attach route). The app-only
+/// job then clears no parent when the document row names no record. False (every other caller): unchanged. The OBO path does not
+/// read it.</param>
 public sealed record PostUploadIndexingRequest(
     string TenantId,
     string DriveId,
@@ -133,7 +139,9 @@ public sealed record PostUploadIndexingRequest(
     ParentEntityContext? ParentEntity,
     string Source,
     string CorrelationId,
-    string? VersionDiscriminator = null);
+    string? VersionDiscriminator = null,
+    string? UploaderObjectId = null,
+    bool FirstIndex = false);
 
 /// <summary>
 /// Outcome of an enqueue attempt. Returned for observability + test assertions —

@@ -1,0 +1,108 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="043" project="spaarke-mda-darkmode-theme-r3">
+  <metadata>
+    <title>Ribbon review: every Spaarke ribbon customization, keep / fix / remove (read-only)</title>
+    <phase>4 Theme switch reach</phase>
+    <gate>ready: needs 002, 004 (both done)</gate>
+    <status>completed</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Creates a notes file and issue texts; read-only on dev; no code change. Has constraints and an owner-decision boundary.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Inventory and classification against explicit checks; the judgment calls (removals) go to the owner, not the executor</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Runs before 040: its theme findings set 040's table list and removal list</parallel-reason>
+    <deps>002, 004</deps>
+    <tags>ribbon, dataverse</tags>
+    <estimated-effort>3-4 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Review every Spaarke ribbon customization (CustomAction, HideCustomAction, CommandDefinition, rules) in source and on dev, and record for each whether it reaches the app, whether it works, and a verdict keep / fix / remove. Read-only: no Dataverse write, no ribbon source edit. Owner request 2026-12-04 (notes/decisions.md#ribbon-route).</prompt>
+  <role>SPAARKE platform developer. Expert in Dataverse RibbonDiffXml, model-driven app command bars and the Command checker.</role>
+  <goal>`notes/ribbon-review.md` lists every `sprk.*` custom action, hide action and orphaned command found in source or on dev, with the checks below and a verdict; `notes/ribbon-review/command-bars.json` holds, per table and per command bar (list view, main form, subgrid), the current bar as the app loads it and a proposed bar under the owner's standard, which the main session renders as ONE review page for the owner; theme items are handed to task 040 and command-bar items to task 044; every fix/remove item owned by another project is filed as a GitHub issue and listed for the owner; no dev or source change was made.</goal>
+
+  <context>
+    <background>Spike B showed that dev's server ribbon (`RetrieveEntityRibbon`, `RetrieveApplicationRibbon`) can hold a button the app never loads; the app loads `GetClientMetadata` (MetadataType `ribbon`, per AppId, ~119 MB). Task 002 found the global `sprk.Global.ThemeMenu.*` and `sprk.Global.SprkChat.*` actions sit at locations that do not exist (#3393), and `sprk.Global.SidePaneManager.*` at the same missing location. Ribbon sources are spread over `src/dataverse/solutions/SpaarkeMaster/Entities/*/RibbonDiff.xml`, `infrastructure/dataverse/ribbon/*`, `src/solutions/*` exports and `infrastructure/dataverse/ribbon/ApplicationRibbon/` (task 002).</background>
+    <relevant-files>
+      <file role="new">projects/spaarke-mda-darkmode-theme-r3/notes/ribbon-review.md</file>
+      <file role="new">projects/spaarke-mda-darkmode-theme-r3/notes/ribbon-review/command-bars.json (data for the owner's review page)</file>
+      <file role="canonical-reference">projects/spaarke-mda-darkmode-theme-r3/notes/decisions.md#ribbon-route (the owner's standard, the Matter list/form and Project list examples)</file>
+      <file role="canonical-reference">projects/spaarke-mda-darkmode-theme-r3/notes/spikes/spike-b-template-ribbon.md (sections 6 and 8: how to read the app feed and the server ribbon, and the difference)</file>
+      <file role="canonical-reference">projects/spaarke-mda-darkmode-theme-r3/notes/task-002-application-ribbon-export.md (location-exists check)</file>
+      <file role="canonical-reference">infrastructure/dataverse/ribbon/README.md (which folder owns which ribbon)</file>
+      <file role="canonical-reference">projects/INDEX.md (owning project for each ribbon family)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="002" status="complete">ApplicationRibbon export in source</dependency>
+      <dependency task="004" status="complete">Spike B: FAIL; app feed vs server ribbon method</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Applies to every Dataverse call in this task: read-only (ExportSolution with Managed=false into a scratch folder, RetrieveEntityRibbon, RetrieveApplicationRibbon, GetClientMetadata, Web API GETs). No import, publish, delete or update. Never record token values.</constraint>
+    <constraint source="project">Applies to every ribbon source file: not edited in this task. Theme changes are task 040; other projects' items are filed, not fixed here.</constraint>
+    <constraint source="project">Applies to the review note and issue texts: the repo is public; state rules and findings, name no people, customers or tenants.</constraint>
+    <constraint source="project">Applies to the verdicts: "remove" is a recommendation. Nothing is removed without the owner's OK in the session; items in another project's ribbon family (uac-r2 Access/CreatePrivilege/SecureChild, smart-todo `sprk_eventtodo`, intake-pipeline Record Decisions, etc.) are reported to that project's issue, never removed by this project.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/skills/ribbon-edit/SKILL.md</file>
+      <file>.claude/skills/dataverse-deploy/SKILL.md</file>
+      <file>.claude/constraints/plugins.md</file>
+      <file>.claude/adr/ADR-006-pcf-over-webresources.md</file>
+      <file>infrastructure/dataverse/ribbon/README.md</file>
+      <file>projects/spaarke-mda-darkmode-theme-r3/notes/spikes/spike-b-template-ribbon.md</file>
+      <file>projects/spaarke-mda-darkmode-theme-r3/notes/task-002-application-ribbon-export.md</file>
+      <file>projects/spaarke-mda-darkmode-theme-r3/notes/decisions.md (#ribbon-route)</file>
+      <file>.claude/FAILURE-MODES.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Inventory source: `git grep` for `CustomAction Id="sprk`, `HideCustomAction`, `CommandDefinition Id="sprk` under `src/` and `infrastructure/` (skip node_modules and tests). One row per element: id, file(s), table, location.</step>
+    <step order="2">Inventory dev: list the Spaarke model-driven apps (appmodules); for each sprk_ table and each platform table in those apps, `RetrieveEntityRibbon` (filter All) and extract `sprk.*` elements; plus `RetrieveApplicationRibbon`. Sample a table at least twice when a result looks odd (per-server cache).</step>
+    <step order="3">For each element, check and record: (a) on dev, in source, or both, and whether they differ; (b) location exists in that table's server ribbon; (c) present in the app feed (`GetClientMetadata` ribbon for each Spaarke app; fetch it in the page asynchronously, it takes ~30 s); (d) the command's library web resource exists on dev and the function name exists in its source; (e) duplicates (two theme switches on one table, two copies of the same command); (f) stale content (e.g. the "Auto (follows system)" label FR-09 removed, the wrong `sprk_eventtype` name); (g) owning project / ribbon family. Per table, also check (h) the owner's command-bar standard (decisions.md#ribbon-route): New buttons use the + icon with no "+" in the label; "Show Chart", "Email a Link" and "Flow" hidden; the same button order on every table, New first (owner examples: Matter and Project list views, 2026-12-04). Record list view, form and subgrid separately, and how each OOB button is hidden today, if at all (HideCustomAction vs a modern app action).</step>
+    <step order="4">Give each a verdict: keep, fix (what is wrong and the fix), or remove (why it is dead or replaced). Command-bar standard: per table, list each gap and the exact fix (button id + new label/icon, or the element to hide and the mechanism that hides it). Theme items: list exactly which `sprk.ThemeMenu.*` and `sprk.Global.ThemeMenu.*` nodes 040 removes and which tables 040's list must cover (tables in a Spaarke app with a home grid and a main form and no switch today).</step>
+    <step order="4.5">Write `notes/ribbon-review/command-bars.json`: for each Spaarke table in a Spaarke app and each bar (HomepageGrid, Form, SubGrid): `current` = the buttons in the order the app feed (`GetClientMetadata` ribbon, read with a bearer token in PowerShell, ~120 MB, ~30 s) lists them, each with id, label, icon, source (sprk or system), owning ribbon family, and whether a display/enable rule can hide it; `proposed` = the same bar under the owner's standard (decisions.md#ribbon-route): New first after Save with the + icon and no `+`; Show Chart, Email a Link, Flow, Check Access, Add to Queue, Queue Item Details hidden; an icon on every button (Fluent UI icon name proposed per button; no new brand logos: for the To Do checkmark record whether an approved asset exists, else propose the closest Fluent icon); on forms a `Create` menu holding the table's create/AI actions as on Matter; each proposed entry carries `change` (keep, hide, remove, relabel, icon, move, group) and `needs` (owner, or the owning project when it is another project's button). Mark entries proposed by analogy to the Matter/Project examples as such. Read-only.</step>
+    <step order="5">Write `notes/ribbon-review.md`: method, the table, a "Theme (handed to 040)" section, a "Command-bar standard (handed to 044)" section, a "Fix/remove owned by other projects" section with one filed GitHub issue per family (label the owning project), and an "Owner decisions" list (including whether the command-bar standard also applies to forms and subgrids) for any remove verdict this project owns.</step>
+    <step order="6">Update TASK-INDEX.md: this task's status cell to `✅ [done]` (bracketed token mandatory); run `pwsh scripts/check-task-status-drift.ps1`.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If any step would write to Dataverse or edit a ribbon source, STOP: that belongs to 040/041 or another project with the owner's go.</trigger>
+    <trigger>If a ribbon element's owner cannot be determined, list it under "Owner decisions" rather than guessing a verdict of remove.</trigger>
+    <trigger>If sign-in or token access to dev fails, STOP and report it.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>CAPABILITY-INDEX: no ribbon-inventory row. Closest: notes/task-002-application-ribbon-export.md (ApplicationRibbon only) and notes/reuse-scan.md capability 4 (theme ribbon only).</existing>
+    <extension>Yes in method (it reuses task 002's location check and spike B's app-feed check); the only new file is the project note that records the result, no code or tooling.</extension>
+    <cost-of-doing-nothing>Task 040 would replace the theme menus while dead or wrong buttons stay on every table (non-rendering global actions, "+New" labels, Show Chart / Email a Link / Flow the owner wants hidden), and each would need its own later import through the ribbon gate.</cost-of-doing-nothing>
+  </justification>
+
+  <outputs>
+    <output type="docs">projects/spaarke-mda-darkmode-theme-r3/notes/ribbon-review.md</output>
+    <output type="docs">projects/spaarke-mda-darkmode-theme-r3/notes/ribbon-review/command-bars.json</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">`notes/ribbon-review.md` has one row per `sprk.*` CustomAction and HideCustomAction found in source or on dev, each with checks (a)-(g) filled and a verdict keep / fix / remove; `git grep -c 'CustomAction Id="sprk'` over the inventoried paths is reconciled with the row count (differences explained).</criterion>
+    <criterion testable="true">Every element absent from the app feed while present on the server is marked, with its reason (missing location, missing command, other).</criterion>
+    <criterion testable="true">The "Theme (handed to 040)" section names every theme node to remove and the table list 040 must cover.</criterion>
+    <criterion testable="true">`command-bars.json` has an entry for every Spaarke table in a Spaarke app and each of its HomepageGrid, Form and SubGrid bars; every current button carries id, label, source and owning family; every proposed change carries `change` and `needs`; the Matter list and form proposals equal the owner's stated specs exactly.</criterion>
+    <criterion testable="true">The "Command-bar standard (handed to 044)" section lists, for every Spaarke table in an app, each New button not meeting the standard (id, source file, label, icon) and whether Show Chart, Email a Link and Flow are visible on its list view, form and subgrid, with the hiding mechanism to use.</criterion>
+    <criterion testable="true">Each fix/remove item outside this project is in a filed GitHub issue (number in the note) naming the owning project; none is edited here.</criterion>
+    <criterion testable="true">Negative: no Dataverse write and no ribbon source change in this task (git diff touches only the note, TASK-INDEX and this POML).</criterion>
+  </acceptance-criteria>
+
+  <notes>Completed 2026-12-04. Read-only: 5 app feeds (GetClientMetadata), 39 RetrieveEntityRibbon calls, RetrieveApplicationRibbon, ribbondiffs, 25 web resource reads; no Dataverse write, no ribbon source edit. Output: notes/ribbon-review.md and notes/ribbon-review/command-bars.json (119 tables, 357 bars, 469 elements). Deviation from step 5 (owner request): no GitHub issues filed; 8 draft issue texts are in ribbon-review.md section 11 and 13 owner decisions in section 10. No out-of-scope defect was filed (owner to see the review first).
+
+  rework: none task 043</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

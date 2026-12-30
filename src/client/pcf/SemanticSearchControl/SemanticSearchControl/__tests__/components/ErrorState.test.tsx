@@ -51,6 +51,19 @@ describe('ErrorState', () => {
     expect(svg).toBeInTheDocument();
   });
 
+  it('shows the unsupported-record-type message as is, not a generic or permission message (#3635)', () => {
+    renderWithProvider(
+      <ErrorState
+        message="Document search isn't available for this record type."
+        retryable={false}
+        onRetry={jest.fn()}
+      />
+    );
+
+    expect(screen.getByText("Document search isn't available for this record type.")).toBeInTheDocument();
+    expect(screen.queryByText(/permission/i)).not.toBeInTheDocument();
+  });
+
   it('should display user-friendly network error message', () => {
     renderWithProvider(<ErrorState message="Network error occurred" retryable={true} onRetry={jest.fn()} />);
 

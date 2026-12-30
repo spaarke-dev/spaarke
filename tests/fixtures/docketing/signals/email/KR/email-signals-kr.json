@@ -1,0 +1,163 @@
+{
+  "schemaVersion": "1.0",
+  "synthetic": true,
+  "channel": "email",
+  "jurisdiction": "KR",
+  "feed": "signals read from an email or a PDF text layer (draft, not counsel-verified; task 512)",
+  "shapeNote": "Synthetic signals as the document detector hands them to the map: a form number or a title, with the source, each optional. No client data.",
+  "cases": [
+    {
+      "id": "EML-KR-001",
+      "ipType": "PATENT",
+      "signal": {
+        "title": "의견제출통지서",
+        "source": "OFFICE_KR"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.NOTICE_OF_PRELIMINARY_REJECTION_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-KR-002",
+      "ipType": "PATENT",
+      "signal": {
+        "title": "  의견제출통지서  ",
+        "source": "OFFICE_KR"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.NOTICE_OF_PRELIMINARY_REJECTION_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      },
+      "note": "folded or padded variant of the same signal"
+    },
+    {
+      "id": "EML-KR-003",
+      "ipType": "PATENT",
+      "signal": {
+        "title": "거절결정서",
+        "source": "OFFICE_KR"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.NOTICE_OF_FINAL_REJECTION_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-KR-004",
+      "ipType": "PATENT",
+      "signal": {
+        "title": "  거절결정서  ",
+        "source": "OFFICE_KR"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.NOTICE_OF_FINAL_REJECTION_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      },
+      "note": "folded or padded variant of the same signal"
+    },
+    {
+      "id": "EML-KR-005",
+      "ipType": "PATENT",
+      "signal": {
+        "title": "특허거절결정서",
+        "source": "OFFICE_KR"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.NOTICE_OF_FINAL_REJECTION_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-KR-006",
+      "ipType": "PATENT",
+      "signal": {
+        "title": "특허결정서",
+        "source": "OFFICE_KR"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.DECISION_TO_GRANT_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-KR-007",
+      "ipType": "PATENT",
+      "signal": {
+        "title": "보정요구서",
+        "source": "OFFICE_KR"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.INVITATION_TO_REMEDY_DEFICIENCIES_IN_APPLICATION_DOCUMENTS",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-KR-008",
+      "ipType": "PATENT",
+      "signal": {
+        "title": "보완요구서",
+        "source": "OFFICE_KR"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.INVITATION_TO_REMEDY_DEFICIENCIES_IN_APPLICATION_DOCUMENTS",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-KR-009",
+      "ipType": "PATENT",
+      "signal": {
+        "title": "최후거절이유통지서",
+        "source": "OFFICE_KR"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": null,
+        "reason": "a final notice is not a separate document title in the guidelines (G512-06)"
+      }
+    },
+    {
+      "id": "EML-KR-010",
+      "ipType": "PATENT",
+      "signal": {
+        "title": "반려이유통지서",
+        "source": "OFFICE_KR"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": null,
+        "reason": "notice of reasons for return: no catalog Action (G512-04)"
+      }
+    },
+    {
+      "id": "EML-KR-011",
+      "ipType": "PATENT",
+      "signal": {
+        "title": "거절결정",
+        "source": "OFFICE_KR"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": null,
+        "reason": "the title is matched whole: 'decision' without the document suffix is not the document title"
+      }
+    }
+  ]
+}

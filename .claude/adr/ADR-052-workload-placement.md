@@ -2,7 +2,7 @@
 
 > **Status**: Accepted (2026-09-13) — owner-approved direction 2026-09-12 (D1–D7) and identity wording 2026-09-13; lands with `unified-access-control-r2` (PR #950)
 > **Domain**: Background, scheduled and event-driven work; hosting
-> **Last Updated**: 2026-11-26 (ACCEPTED: detached caller run for a user-started JPS playbook run, D-030-run-model; owner security sign-off 2026-11-26 (1a) and 2026-11-30 (1b), confirmed 2026-12-01; uac-r2 reviewed the text 2026-12-01; lands with spaarkeai-mcp-bff-api-r2 task 030) · 2026-09-15 (conditional Dataverse impersonation, owner-accepted; §5 MUST NOT narrowed to the caller's token)
+> **Last Updated**: 2026-12-08 (durable workflows: two hosts, one contract, routing by shape — the BFF durable runner and Durable Task; owner decision 2026-12-06; `spaarke-ai-platform-consolidation-r1` task 060) · 2026-11-26 (ACCEPTED: detached caller run for a user-started JPS playbook run, D-030-run-model; owner security sign-off 2026-11-26 (1a) and 2026-11-30 (1b), confirmed 2026-12-01; uac-r2 reviewed the text 2026-12-01; lands with spaarkeai-mcp-bff-api-r2 task 030) · 2026-09-15 (conditional Dataverse impersonation, owner-accepted; §5 MUST NOT narrowed to the caller's token)
 > **Supersedes**: ADR-001's Functions / Durable provisions · ADR-004's Durable prohibition · **Amends**: ADR-013, ADR-036
 
 > **This ADR is the only place the placement rule is stated in full.** Other documents link here.
@@ -82,7 +82,11 @@ provisioning + CI/CD); Flex cost and limits.
 
 ### Orchestration, other hosts, governance
 
-- **Durable Task** (Durable Functions or the Durable Task SDK in a dedicated worker) on **Durable Task Scheduler** is permitted for multi-step, long-running, human-gated or fan-out orchestration — **in its own host, never inside `Sprk.Bff.Api`**. A task hub per customer stamp in both models (*amended 2026-09-28 per D-12*). No document content in orchestration payloads (ADR-004). Hand-rolled Service Bus + state machine needs a written reason.
+- **Durable workflows: two hosts, one contract** (*amended 2026-12-08; owner decision 2026-12-06, `spaarke-ai-platform-consolidation-r1`*). A multi-step durable workflow runs under the host-neutral durable-workflow contract (steps, declared arguments, waits, cancel, results) on exactly **one of two hosts**, chosen by its shape. Each workflow declares its host; moving it is configuration plus a parity test, not a rewrite.
+  - **The BFF durable runner** (intake's runner, extracted behind the contract): steps run **one after another**, **no fan-out**, **no durable timers**, and the workflow stays **under the volume cap** ({cap: set by consolidation-r1 task 067}). **Waits of any length** are allowed: a waiting run is a stored row. Its steps run as ADR-004 job handlers (job type 7 with `sprk_harnesskey`, ADR-036); no document content in run payloads. Its features are **frozen at the contract** (arguments, cancel, the run record): a workflow that needs fan-out, durable timers, a new kind of wait, or volume above the cap moves to Durable Task, and the runner does not grow.
+  - **Durable Task** (Durable Functions or the Durable Task SDK in a dedicated worker) on **Durable Task Scheduler**, for everything else (fan-out/fan-in, durable timers, high volume) — **in its own host, never inside `Sprk.Bff.Api`**. Steps that need BFF code run as BFF job handlers ("Durable orchestrates, the BFF executes"). A task hub per customer stamp in both models (*amended 2026-09-28 per D-12*). No document content in orchestration payloads (ADR-004).
+  - **One run record and one status API.** Both hosts write `sprk_playbookrun` through `PlaybookRunRecordStore` with the same failure categories and the same cancel; a caller cannot tell which host ran a workflow.
+  - **No third host.** No other durable or multi-step workflow runtime inside `Sprk.Bff.Api` (shrink-only ArchTest). Any other hand-rolled Service Bus + state machine needs a written reason. Single-step or batch ADR-004 work (including chunked job handlers) is not a durable workflow: the signals above place it.
 - **Container Apps Jobs** for heavy or long-running work needing a custom runtime; same guardrails.
 - **Owner approval (🔔)** for the first Function per tenancy model, any dedicated identity, any Premium plan, any Durable Task Scheduler resource.
 - **The first Function's one-time setup is its own task**: provisioning handlers, CI, deploy procedure, pinned Core Tools, widening the I4–I6 tenant ArchTests to `src/server/functions/**`, and aligning `infra/insights/modules/function-app.bicep` (#985).
@@ -97,6 +101,7 @@ provisioning + CI/CD); Flex cost and limits.
 | No Functions / Durable Task packages or Function-attributed types, methods or parameters in the BFF assembly | `ADR001_MinimalApiTests` |
 | No contradicting placement phrasing outside marked historical regions | `WorkloadPlacementDocDriftTests` |
 | No new hand-rolled timer `BackgroundService` (ratchet) · `IScheduledJob` host-neutrality · Functions projects under `src/server/functions/<Name>/`, not referencing `Sprk.Bff.Api`, no confidential-client / assertion / OBO types, impersonation only through the shared helper | `WorkloadPlacementGuardTests` |
+| No third durable runtime in the BFF: only intake's runner continues a run across job deliveries (allowed list + shrinking baseline; task 063 moves it to the extracted runner) | `NoThirdDurableHostGuardTests` |
 | Host choice recorded with signals + costs | Placement Justification; `code-review` / `adr-check` |
 
 ## Integration with Other ADRs

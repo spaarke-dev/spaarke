@@ -201,14 +201,13 @@ public sealed class ContextBinder : IContextBinder
         var (envelope, recordMemoryFragment) =
             await AssembleEnvelopeAsync(request, callerContactId, ct).ConfigureAwait(false);
         var budgetReport = EvaluateAndLogBudget(request, envelope, recordMemoryFragment);
-        var (fingerprint, updatedSession) = await WriteFingerprintAsync(request, envelope, ct).ConfigureAwait(false);
+        var fingerprint = await WriteFingerprintAsync(request, envelope, ct).ConfigureAwait(false);
 
         return new BoundInputs
         {
             Context = envelope,
             Operand = operand,
             Fingerprint = fingerprint,
-            UpdatedSession = updatedSession,
             BudgetReport = budgetReport,
             RecordMemoryFragment = recordMemoryFragment,
         };
@@ -334,7 +333,8 @@ public sealed class ContextBinder : IContextBinder
         return entry.Payload.Clone();
     }
 
-    private static bool TryReadLedgerResolutionKey(JsonElement args, out string key)
+    /// <summary>The key of the ledger row that <paramref name="args"/> name as the operand.</summary>
+    internal static bool TryReadLedgerResolutionKey(JsonElement args, out string key)
     {
         key = string.Empty;
         if (!args.TryGetProperty(LedgerResolutionMember, out var refEl) ||
@@ -1029,7 +1029,7 @@ public sealed class ContextBinder : IContextBinder
 
     // ── Fingerprint writer (task-038 dark seam → live; ADR-040 store-before-render; NFR-07) ──────
 
-    private async Task<(SessionContextFingerprint? Entry, ChatSession? UpdatedSession)> WriteFingerprintAsync(
+    private async Task<SessionContextFingerprint?> WriteFingerprintAsync(
         ContextBindingRequest request,
         ContextEnvelope envelope,
         CancellationToken ct)
@@ -1037,7 +1037,7 @@ public sealed class ContextBinder : IContextBinder
         if (string.IsNullOrWhiteSpace(request.TenantId) || string.IsNullOrWhiteSpace(request.SessionId))
         {
             // No session to write against (e.g. a background/pre-session bind) — return the envelope only.
-            return (null, null);
+            return null;
         }
 
         var sliceCount = ContextEnvelopeReferenceConsumer.PresentSlicesInOrder(envelope).Count;
@@ -1049,14 +1049,13 @@ public sealed class ContextBinder : IContextBinder
             CreatedAt = DateTimeOffset.UtcNow,
         };
 
-        // AppendContextFingerprintAsync re-fetches + appends + persists, returning the fingerprint-inclusive
-        // session. The caller routes its output write on top of this instance so the output write does not
-        // clobber the fingerprint (both are read-modify-write on the session — ADR-040 append-only).
-        var updatedSession = await _sessionManager
+        // AppendContextFingerprintAsync re-fetches + appends + persists. The run's output is added to the session as it is
+        // stored then (IOutputRouter.RouteToStoredSessionAsync), so the fingerprint stays (ADR-040 append-only).
+        await _sessionManager
             .AppendContextFingerprintAsync(request.TenantId!, request.SessionId!, entry, ct)
             .ConfigureAwait(false);
 
-        return (entry, updatedSession);
+        return entry;
     }
 
     /// <summary>

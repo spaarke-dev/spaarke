@@ -1,9 +1,12 @@
+using System.Collections.Frozen;
 using System.Globalization;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using System.Xml;
 using Json.Schema;
+using Sprk.Bff.Api.Services.Ai.AgentProfiles;
 
 namespace Sprk.Bff.Api.Services.Ai.PublicContracts;
 
@@ -24,7 +27,10 @@ internal sealed class AgreementOutputRefusal(string reasonCode, string path) : E
 /// <b>Who writes what.</b> The model writes only the edits: where (<c>para</c>, <c>find</c>/<c>after</c>), what
 /// (<c>old</c>, <c>replace</c>, <c>insert</c>), why (<c>comment</c>), which topic, and the words of its summary row. This class
 /// writes <c>author</c>, <c>initials</c>, <c>date</c>, <c>provenance</c>, <c>agreement</c>, <c>review_basis</c> (the pinned standard's
-/// name and version), the bookmarks and the summary numbering and links. A bookmark name or an <c>n</c> from a model could collide or
+/// version, with <c>source</c> "spaarke-baseline" and <c>playbook</c> null: the pinned standard is the Spaarke baseline, not a customer's
+/// tailored playbook, so the provenance line says "Spaarke baseline positions (not tailored)" as the accelerator's
+/// <c>baseline_standards_line</c> does, and the engine's summary intro (<c>fill_intro</c>, which reads <c>playbook</c> first) prints the
+/// baseline wording with the version rather than naming a playbook; the name stays on <see cref="AgreementEditPlan.StandardName"/>), the bookmarks and the summary numbering and links. A bookmark name or an <c>n</c> from a model could collide or
 /// skip a number and the engines refuse the plan, so neither is ever asked of it.
 /// </para>
 /// <para>
@@ -67,10 +73,179 @@ internal static class AgreementEditPlanAssembler
 
     /// <summary>
     /// Builds the plan from the model's <c>edits</c>. <paramref name="segmentation"/> is the closed list of anchors: an edit whose
-    /// <c>para</c> or quotes do not fit it exactly is refused (<see cref="AgreementEditPlan.RefusedEdits"/>), never repaired.
+    /// <c>para</c> or quotes do not fit it exactly is refused (<see cref="AgreementEditPlan.RefusedEdits"/>), never re-anchored to other text.
     /// </summary>
     public static AgreementEditPlan Assemble(
-        JsonElement output, AgreementSegmentation segmentation, AgreementEditPlanRequest request, DateTimeOffset reviewedAt)
+        JsonElement output, AgreementSegmentation segmentation, AgreementEditPlanRequest request, DateTimeOffset reviewedAt) =>
+        AssembleCore(output, segmentation, reviewedAt, new PlanFrame(
+            request.Author,
+            request.Initials,
+            request.FileName,
+            PinnedNdaStandard.TopicIds,
+            $"Standards: Spaarke baseline positions (not tailored) v{PinnedNdaStandard.Version} · Skill: {SkillName} v{SkillVersion}",
+            () => new JsonObject
+            {
+                ["playbook"] = null,
+                ["version"] = PinnedNdaStandard.Version,
+                ["source"] = "spaarke-baseline",
+                ["side"] = "mutual",
+                ["posture"] = "balanced",
+            },
+            PinnedNdaStandard.Name,
+            PinnedNdaStandard.Version));
+
+    // ── Positions plan (specialist-legal-agents-contracts-r2 task 010) ──────────────────────────────────────────────
+
+    /// <summary>The skill named on a positions plan's provenance line: the sibling Action's code.</summary>
+    internal const string PositionSkillName = "agreement-position-plan";
+
+    /// <summary>The sibling Action's <c>$version</c>; a contract test pins it to <c>agreement-position-plan.action.json</c>.</summary>
+    internal const string PositionSkillVersion = "1";
+
+    /// <summary>
+    /// The sides <c>edit-plan.schema.json</c>'s <c>review_basis.side</c> accepts: all ten sides of <c>legal-playbook.schema.json</c>
+    /// <c>meta.side</c> since accelerator PR #3945 (a release-gate test keeps the two enums equal). Any other side is omitted, which the schema
+    /// allows.
+    /// </summary>
+    internal static readonly FrozenSet<string> ReviewBasisSides = FrozenSet.ToFrozenSet(
+        ["mutual", "disclosing", "receiving", "customer", "supplier", "provider", "licensor", "licensee", "controller", "processor"],
+        StringComparer.Ordinal);
+
+    /// <summary>
+    /// Builds a positions plan: the same plan completion, per-edit refusal and schema validation as <see cref="Assemble"/>, with the request's
+    /// position topics as the closed topic set and the profile as the review basis (<c>source</c> "customer": the firm's own positions, not the
+    /// Spaarke baseline), then the per-position outcomes (FR-07). The positions were checked by the facade before the run (one per topic, all for
+    /// <see cref="AgreementPositionPlanRequest.PartySide"/>).
+    /// </summary>
+    public static AgreementPositionPlan AssemblePositionPlan(
+        JsonElement output, AgreementSegmentation segmentation, AgreementPositionPlanRequest request, DateTimeOffset reviewedAt)
+    {
+        var topics = request.Positions.Select(p => p.TopicId).ToFrozenSet(StringComparer.Ordinal);
+        var side = request.PartySide.Trim();
+        var plan = AssembleCore(output, segmentation, reviewedAt, new PlanFrame(
+            request.Author,
+            request.Initials,
+            request.FileName,
+            topics,
+            $"Standards: {AgreementPositionPlanRequest.StandardName} positions ({request.ContractType.Trim()}, {side}) {request.ProfileVersion.Trim()} · Skill: {PositionSkillName} v{PositionSkillVersion}",
+            () =>
+            {
+                var basis = new JsonObject
+                {
+                    ["playbook"] = AgreementPositionPlanRequest.StandardName,
+                    ["version"] = request.ProfileVersion.Trim(),
+                    ["source"] = "customer",
+                };
+                if (ReviewBasisSides.Contains(side))
+                {
+                    basis["side"] = side;
+                }
+
+                basis["posture"] = "balanced";
+                return basis;
+            },
+            AgreementPositionPlanRequest.StandardName,
+            request.ProfileVersion.Trim()));
+
+        // The rewrite path (ReplanRefusedEditsAsync) rewrites against the pinned NDA standard. A positions refusal on an nda.* topic would be
+        // rewritten to the Spaarke baseline instead of the attorney's position, so positions refusals carry no content and CanRewrite is false
+        // for them. The content is kept apart, on a type the NDA rewrite does not accept (AgreementPositionRefusedEdit), for the positions
+        // rewrite (ReplanRefusedPositionEditsAsync, task 020).
+        var replannable = plan.RefusedEdits
+            .Where(r => r.Content is not null)
+            .Select(r => new AgreementPositionRefusedEdit(r.Index, r.Code, r.TopicId, r.Content!))
+            .ToList();
+        plan = plan with { RefusedEdits = plan.RefusedEdits.Select(r => r with { Content = null }).ToList() };
+
+        return new AgreementPositionPlan
+        {
+            Plan = plan,
+            PositionOutcomes = ReadOutcomes(RequireObject(output, "$"), request.Positions, plan),
+            RefusedForReplan = replannable,
+        };
+    }
+
+    /// <summary>
+    /// One outcome per position, in the request's order. The plan decides the three <c>deviates_*</c> codes (a kept edit, else only refused edits,
+    /// else an unplaceable finding on the topic); the model's <c>outcomes</c> decide only between <c>meets</c> and <c>meets_clause_absent</c> for a
+    /// position the plan does not touch. Fail closed (FR-07): the model's list must name every position and nothing else, with one outcome each (the same
+    /// outcome repeated is one outcome), and a position the model calls <c>deviates</c> with nothing in the plan to show for it is a contradiction, never read as met.
+    /// </summary>
+    private static List<AgreementPositionOutcome> ReadOutcomes(JsonElement root, IReadOnlyList<AgentPosition> positions, AgreementEditPlan plan)
+    {
+        var topics = positions.Select(p => p.TopicId).ToHashSet(StringComparer.Ordinal);
+        var stated = new Dictionary<string, (string Outcome, string Path)>(StringComparer.Ordinal);
+        var index = -1;
+        foreach (var item in RequireArray(root, "outcomes", "$"))
+        {
+            index++;
+            var path = $"$.outcomes[{index}]";
+            var source = RequireObject(item, path);
+            var topic = RequireString(source, "topic", path);
+            if (!topics.Contains(topic))
+            {
+                throw new AgreementOutputRefusal(AgreementAiException.OutputInvalid, $"{path}.topic");
+            }
+
+            var outcome = RequireString(source, "outcome", path);
+            if (outcome is not ("meets" or "clause_absent" or "deviates"))
+            {
+                throw new AgreementOutputRefusal(AgreementAiException.OutputInvalid, $"{path}.outcome");
+            }
+
+            if (stated.TryGetValue(topic, out var first))
+            {
+                if (first.Outcome != outcome)
+                {
+                    throw new AgreementOutputRefusal(AgreementAiException.OutputInvalid, $"{path}.topic");
+                }
+
+                continue; // the same outcome said twice; a position left out is still caught by the count below
+            }
+
+            stated[topic] = (outcome, $"{path}.outcome");
+        }
+
+        if (stated.Count != topics.Count)
+        {
+            throw new AgreementOutputRefusal(AgreementAiException.OutputInvalid, "$.outcomes");
+        }
+
+        var edited = plan.TopicIds.ToHashSet(StringComparer.Ordinal);
+        var refused = plan.RefusedEdits.Select(r => r.TopicId).ToHashSet(StringComparer.Ordinal);
+        var unplaceable = plan.UnplaceableFindings.Select(u => u.TopicId).ToHashSet(StringComparer.Ordinal);
+
+        return positions.Select(p =>
+        {
+            var code = edited.Contains(p.TopicId) ? AgreementPositionOutcomeCodes.DeviatesEdited
+                : refused.Contains(p.TopicId) ? AgreementPositionOutcomeCodes.DeviatesRefused
+                : unplaceable.Contains(p.TopicId) ? AgreementPositionOutcomeCodes.DeviatesUnplaceable
+                : stated[p.TopicId].Outcome switch
+                {
+                    "meets" => AgreementPositionOutcomeCodes.Meets,
+                    "clause_absent" => AgreementPositionOutcomeCodes.MeetsClauseAbsent,
+                    _ => throw new AgreementOutputRefusal(AgreementAiException.OutputInvalid, stated[p.TopicId].Path),
+                };
+            return new AgreementPositionOutcome(p.TopicId, p.Side, code);
+        }).ToList();
+    }
+
+    /// <summary>
+    /// What differs between an intake NDA plan and a positions plan: the closed topic set, the provenance line, the review basis and the standard
+    /// named on the result. Everything else (anchoring, refusal, completion, schema validation) is shared.
+    /// </summary>
+    private sealed record PlanFrame(
+        string? Author,
+        string? Initials,
+        string? FileName,
+        IReadOnlySet<string> Topics,
+        string Provenance,
+        Func<JsonObject> ReviewBasis,
+        string StandardName,
+        string StandardVersion);
+
+    private static AgreementEditPlan AssembleCore(
+        JsonElement output, AgreementSegmentation segmentation, DateTimeOffset reviewedAt, PlanFrame frame)
     {
         var root = RequireObject(output, "$");
 
@@ -83,7 +258,7 @@ internal static class AgreementEditPlanAssembler
             index++;
 
             // A fault in one edit refuses that edit only; the rest of the plan is kept (live run 2026-11-26, D1).
-            var e = ReadEdit(item, $"$.edits[{index}]", out var pinnedTopic);
+            var e = ReadEdit(item, $"$.edits[{index}]", frame.Topics, out var pinnedTopic);
             if (e is null)
             {
                 refused.Add(new AgreementRefusedEdit(index, AgreementRefusalCodes.EditInvalid, pinnedTopic ?? string.Empty)
@@ -93,7 +268,8 @@ internal static class AgreementEditPlanAssembler
                 continue;
             }
 
-            // Exact-match anchor pre-check, in plan order against the clause as the kept edits leave it. No repair, no closest match.
+            // Exact-match anchor pre-check, in plan order against the clause as the kept edits leave it. No closest match, and no repair of a
+            // quote that is not found; only the full stop at an insertion's anchor is moved over (FitToFullStop).
             var code = builder.TryAdd(e);
             if (code is not null)
             {
@@ -104,29 +280,22 @@ internal static class AgreementEditPlanAssembler
         var edits = builder.Edits;
         var bookmarks = builder.Bookmarks;
         var topicIds = builder.TopicIds;
-        var unplaceable = ReadUnplaceable(root, segmentation);
+        var unplaceable = ReadUnplaceable(root, segmentation, frame.Topics);
 
         var plan = new JsonObject
         {
-            ["author"] = string.IsNullOrWhiteSpace(request.Author) ? AgreementEditPlanRequest.DefaultAuthor : request.Author.Trim(),
-            ["initials"] = string.IsNullOrWhiteSpace(request.Initials) ? AgreementEditPlanRequest.DefaultInitials : request.Initials.Trim(),
+            ["author"] = string.IsNullOrWhiteSpace(frame.Author) ? AgreementEditPlanRequest.DefaultAuthor : frame.Author.Trim(),
+            ["initials"] = string.IsNullOrWhiteSpace(frame.Initials) ? AgreementEditPlanRequest.DefaultInitials : frame.Initials.Trim(),
             ["date"] = reviewedAt.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture),
-            ["provenance"] = $"Standards: {PinnedNdaStandard.Name} v{PinnedNdaStandard.Version} (customer playbook) · Skill: {SkillName} v{SkillVersion}",
+            ["provenance"] = frame.Provenance,
         };
 
-        if (!string.IsNullOrWhiteSpace(request.FileName))
+        if (!string.IsNullOrWhiteSpace(frame.FileName))
         {
-            plan["agreement"] = new JsonObject { ["file_name"] = request.FileName.Trim() };
+            plan["agreement"] = new JsonObject { ["file_name"] = frame.FileName.Trim() };
         }
 
-        plan["review_basis"] = new JsonObject
-        {
-            ["playbook"] = PinnedNdaStandard.Name,
-            ["version"] = PinnedNdaStandard.Version,
-            ["source"] = "customer",
-            ["side"] = "mutual",
-            ["posture"] = "balanced",
-        };
+        plan["review_basis"] = frame.ReviewBasis();
 
         if (bookmarks.Count > 0)
         {
@@ -140,8 +309,8 @@ internal static class AgreementEditPlanAssembler
         return new AgreementEditPlan
         {
             PlanJson = plan.ToJsonString(PlanJson),
-            StandardName = PinnedNdaStandard.Name,
-            StandardVersion = PinnedNdaStandard.Version,
+            StandardName = frame.StandardName,
+            StandardVersion = frame.StandardVersion,
             TopicIds = topicIds,
             EditCount = edits.Count,
             RefusedEdits = refused,
@@ -213,10 +382,19 @@ internal static class AgreementEditPlanAssembler
     /// </summary>
     /// <param name="refused">Every refused edit of the request (those <see cref="CanRewrite"/> refuses are returned untouched).</param>
     public static AgreementReplanResult AssembleReplan(
-        JsonElement output, AgreementSegmentation segmentation, JsonObject keptPlan, IReadOnlyList<AgreementRefusedEdit> refused)
+        JsonElement output, AgreementSegmentation segmentation, JsonObject keptPlan, IReadOnlyList<AgreementRefusedEdit> refused) =>
+        AssembleReplan(output, segmentation, keptPlan, refused, PinnedNdaStandard.TopicIds);
+
+    /// <summary>
+    /// The same rewrite assembly against any topic set: the pinned NDA standard's (the overload above), or a positions review's own
+    /// (<see cref="IAgreementAi.ReplanRefusedPositionEditsAsync"/>). A refused edit is rewritable when it kept its content and names a topic of
+    /// <paramref name="topicIds"/>; a rewrite must keep the topic of the edit it replaces and belong to <paramref name="topicIds"/> too.
+    /// </summary>
+    internal static AgreementReplanResult AssembleReplan(
+        JsonElement output, AgreementSegmentation segmentation, JsonObject keptPlan, IReadOnlyList<AgreementRefusedEdit> refused, IReadOnlySet<string> topicIds)
     {
         var root = RequireObject(output, "$");
-        var rewritable = refused.Where(CanRewrite).ToDictionary(r => r.Index);
+        var rewritable = refused.Where(r => r.Content is not null && topicIds.Contains(r.TopicId)).ToDictionary(r => r.Index);
 
         // The first rewrite of an index wins; a second one for it, or one for an index that was not asked for, is dropped.
         var byIndex = new SortedDictionary<int, JsonElement>();
@@ -252,7 +430,7 @@ internal static class AgreementEditPlanAssembler
             }
 
             // The same per-edit rules; a rewrite must keep the topic of the edit it replaces.
-            var e = ReadEdit(item, $"$.edits[{original.Index}]", out _);
+            var e = ReadEdit(item, $"$.edits[{original.Index}]", topicIds, out _);
             var code = e is null || !string.Equals(e.Topic, original.TopicId, StringComparison.Ordinal)
                 ? AgreementRefusalCodes.EditInvalid
                 : builder.TryAdd(e);
@@ -360,9 +538,60 @@ internal static class AgreementEditPlanAssembler
             _summaryNumber = n;
         }
 
+        /// <summary>
+        /// The insertion with its anchor on the right side of the full stop. The model quotes the end of a sentence with or without its
+        /// full stop, whatever it inserts, so a fragment can land after the stop ("jurisdiction. except that...") and a new sentence before
+        /// it ("secret The Recipient tells no one.."). A fragment moves before the stop, a whole sentence after it, and words that stay
+        /// before a stop do not bring a second one. The anchor only moves over that one stop, and only when the model's own quote is
+        /// found; the clause's own words never change.
+        /// </summary>
+        private ModelEdit FitToFullStop(ModelEdit e)
+        {
+            if (string.IsNullOrWhiteSpace(e.After) || string.IsNullOrWhiteSpace(e.Insert) || _anchors.Around(e.Para, e.After) is not var (before, following))
+            {
+                return e;
+            }
+
+            var insert = e.Insert.Trim();
+            var quote = e.After.TrimEnd();
+            if (quote.EndsWith('.'))
+            {
+                var next = following.TrimStart();
+                var endsSentence = (next.Length == 0 || !char.IsLower(next[0])) && !Abbreviation.IsMatch(quote);
+                if (!endsSentence || !Fragment.IsMatch(insert))
+                {
+                    return e;
+                }
+
+                // Without its full stop the quote may stand elsewhere too: take in the words before it until it is unique again. When none
+                // is, the edit is refused like any other quote that is not unique.
+                var text = before + quote[..^1];
+                var start = before.Length;
+                while (_anchors.Around(e.Para, text[start..]) is null && start > 0)
+                {
+                    start = start < 2 ? 0 : text.LastIndexOf(' ', start - 2) + 1;
+                }
+
+                return e with { After = text[start..], Insert = (CommaBefore.IsMatch(insert) ? ", " : string.Empty) + WithoutFinalStop(insert) };
+            }
+
+            if (!following.StartsWith('.') || (following.Length > 1 && !char.IsWhiteSpace(following[1])))
+            {
+                return e;
+            }
+
+            return WholeSentence.IsMatch(insert)
+                ? e with { After = e.After + ".", Insert = insert }
+                : e with { Insert = WithoutFinalStop(e.Insert.TrimEnd()) };
+        }
+
+        private static string WithoutFinalStop(string insert) => insert.Length > 1 && insert.EndsWith('.') ? insert[..^1] : insert;
+
         /// <summary>Checks one well-formed edit against the clause and, when it fits, appends it. Returns the refusal code, or null when it was added.</summary>
         public string? TryAdd(ModelEdit e)
         {
+            e = FitToFullStop(e);
+            e = e with { Insert = SpacedInsert(e.After, e.Insert) };
             var code = _anchors.Check(e.Para, e.Find, e.Old, e.Replace, e.After, e.Insert);
             if (code is not null)
             {
@@ -412,6 +641,56 @@ internal static class AgreementEditPlanAssembler
 
             return null;
         }
+    }
+
+    /// <summary>A quote whose last full stop belongs to a short form ("Acme Inc.", "U.S."), not only to the sentence. "Exhibit A." is none.</summary>
+    private static readonly Regex Abbreviation = new(
+        @"\b(?:Inc|INC|Ltd|LTD|Corp|CORP|Co|CO|Pty|PTY|Bros|No|Nos|Art|Sec|etc|(?<!\b(?:Exhibit|Schedule|Annex|Appendix|Attachment|Part|Party)\s)\p{L})\.$",
+        RegexOptions.CultureInvariant);
+
+    /// <summary>A fragment of the sentence before it: a lower-case word (also in brackets) or a comma, but not a list item ("c. ...", "ii) ...").</summary>
+    private static readonly Regex Fragment = new(@"^(?!(?:[a-z]|[ivx]{1,5})[.)]\s)(?:\p{Ll}|[,;]|\(\p{Ll}+\s)", RegexOptions.CultureInvariant);
+
+    /// <summary>A fragment that a comma separates from the words it qualifies.</summary>
+    private static readonly Regex CommaBefore = new(@"^(?:except|provided(?=,|\s+(?:that|however)\b)|but|including|which|unless)\b", RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// Words that end in a full stop and start with a capital (after an opening quote or an item number): at least four, so not a name such
+    /// as "County.", or three when the first one opens a sentence.
+    /// </summary>
+    private static readonly Regex WholeSentence = new(
+        @"^(?:(?:\([a-z0-9]{1,4}\)|\d+\.(?:\d+\.?)*|[a-z][.)])\s+)?[""'\u201C\u2018]?(?:\p{Lu}\S*(?:\s+\S+){2,}|(?:The|This|These|Each|Any|All|No|Neither|Either|Such|Nothing)(?:\s+\S+){1,})\s+\S*\.[""'\u201D\u2019)]?$",
+        RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// The insertion with the space that belongs between it and the words around it. The engine writes <c>insert</c> exactly as given,
+    /// right after the anchor, and the Action asks for the standard's sentences word for word, so a model leaves that space out
+    /// ("...this Agreement.The..."). A space goes before the new words, or after them when the anchor ends in the space (or in an opening
+    /// bracket or quote). None is added where one is there already or none belongs: "Section 9" + "(a)", "Affiliate" + "(s)", a hyphen,
+    /// punctuation that attaches to the word before it.
+    /// </summary>
+    private static string? SpacedInsert(string? after, string? insert)
+    {
+        if (string.IsNullOrEmpty(after) || string.IsNullOrEmpty(insert))
+        {
+            return insert;
+        }
+
+        const string Closing = ".,;:!?)]%\"'\u201D\u2019";
+        var (last, first, end) = (after[^1], insert[0], insert[^1]);
+        if (char.IsWhiteSpace(last) || "([\u201C\u2018".Contains(last))
+        {
+            return char.IsLetterOrDigit(end) || Closing.Contains(end) ? insert + " " : insert;
+        }
+
+        var separates = first switch
+        {
+            _ when char.IsLetterOrDigit(first) => char.IsLetterOrDigit(last) || Closing.Contains(last),
+            '(' or '[' => (char.IsLetter(last) || (Closing.Contains(last) && last is not (')' or ']'))) && insert is not ("(s)" or "(es)" or "(ies)"),
+            '"' or '\u201C' or '\u2018' or '$' or '\u00A7' => char.IsLetterOrDigit(last) || Closing.Contains(last),
+            _ => false,
+        };
+        return separates ? " " + insert : insert;
     }
 
     /// <summary>The refused edit as the rewrite Action's edit item (topic, para, find, old, replace, after, insert, comment, summaryRow).</summary>
@@ -470,14 +749,14 @@ internal static class AgreementEditPlanAssembler
     /// own, because the engine would reject the whole plan for it. <paramref name="pinnedTopic"/> is the edit's topic when it is one of
     /// the pinned standard's, else null (model text is never carried into a refusal).
     /// </summary>
-    private static ModelEdit? ReadEdit(JsonElement item, string path, out string? pinnedTopic)
+    private static ModelEdit? ReadEdit(JsonElement item, string path, IReadOnlySet<string> topics, out string? pinnedTopic)
     {
         pinnedTopic = null;
         try
         {
             var source = RequireObject(item, path);
             var topic = RequireString(source, "topic", path);
-            if (!PinnedNdaStandard.TopicIds.Contains(topic))
+            if (!topics.Contains(topic))
             {
                 return null; // never forwarded, never guessed at
             }
@@ -590,7 +869,7 @@ internal static class AgreementEditPlanAssembler
     /// The model's findings on sections that cannot be edited. A finding names a pinned topic and a section of the supplied
     /// segmentation; it is reported, never anchored.
     /// </summary>
-    private static List<AgreementUnplaceableFinding> ReadUnplaceable(JsonElement root, AgreementSegmentation segmentation)
+    private static List<AgreementUnplaceableFinding> ReadUnplaceable(JsonElement root, AgreementSegmentation segmentation, IReadOnlySet<string> topics)
     {
         var findings = new List<AgreementUnplaceableFinding>();
         var index = -1;
@@ -601,7 +880,7 @@ internal static class AgreementEditPlanAssembler
             var source = RequireObject(item, path);
 
             var topic = RequireString(source, "topic", path);
-            if (!PinnedNdaStandard.TopicIds.Contains(topic))
+            if (!topics.Contains(topic))
             {
                 throw new AgreementOutputRefusal(AgreementAiException.PlanInvalid, $"{path}.topic");
             }

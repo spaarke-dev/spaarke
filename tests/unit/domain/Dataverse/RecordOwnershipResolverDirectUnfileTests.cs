@@ -53,7 +53,7 @@ public class RecordOwnershipResolverDirectUnfileTests
 
         applied.Should().BeTrue();
         resolution.Outcome.Should().Be(RecordOwnerOutcome.Unchanged);
-        resolution.DirectUnfile.Should().Be(new DirectUnfileDue(ThreadId, LeavesSecureOwner: false));
+        resolution.DirectUnfile.Should().Be(Due(leavesSecureOwner: false, filedBefore: ("sprk_matter", MatterId)));
         directory.Assignments.Should().BeEmpty("the writer's step moves the message after the change, never the resolver");
         directory.ConditionalWrites.Should().BeEmpty();
     }
@@ -67,7 +67,7 @@ public class RecordOwnershipResolverDirectUnfileTests
             Unfile() with { SecureExitCaller = CallerHoldingFullAccess() }, Applies(directory), CancellationToken.None);
 
         resolution.Outcome.Should().Be(RecordOwnerOutcome.Unchanged);
-        resolution.DirectUnfile.Should().Be(new DirectUnfileDue(ThreadId, LeavesSecureOwner: true));
+        resolution.DirectUnfile.Should().Be(Due(leavesSecureOwner: true, filedBefore: ("sprk_matter", SecureMatterId)));
         resolution.SecureExitPermitted.Should().NotBeNull("the F3 permission still travels with the answer");
         directory.Assignments.Should().BeEmpty();
     }
@@ -401,7 +401,7 @@ public class RecordOwnershipResolverDirectUnfileTests
 
         applied.Should().BeTrue();
         resolution.Outcome.Should().Be(RecordOwnerOutcome.Unchanged);
-        resolution.DirectUnfile.Should().Be(new DirectUnfileDue(ThreadId, LeavesSecureOwner: false));
+        resolution.DirectUnfile.Should().Be(Due(leavesSecureOwner: false, filedBefore: ("contact", ContactId)));
         resolution.ParentsUnchanged.Should().BeFalse("the writer runs the step after a re-file for a message that moves");
         directory.Assignments.Should().BeEmpty("the writer's step moves the message after the change, never the resolver");
     }
@@ -416,7 +416,7 @@ public class RecordOwnershipResolverDirectUnfileTests
         var resolution = await Resolver(directory, Resolved()).ReparentAsync(request, Applies(directory, request), CancellationToken.None);
 
         resolution.IsRefused.Should().BeFalse("the creator may take the message out of secure isolation");
-        resolution.DirectUnfile.Should().Be(new DirectUnfileDue(ThreadId, LeavesSecureOwner: true));
+        resolution.DirectUnfile.Should().Be(Due(leavesSecureOwner: true, filedBefore: ("contact", ContactId)));
         resolution.ParentsUnchanged.Should().BeFalse();
     }
 
@@ -550,7 +550,7 @@ public class RecordOwnershipResolverDirectUnfileTests
         var resolution = await Resolver(directory, Resolved()).ReparentAsync(request, Applies(directory, request), CancellationToken.None);
 
         resolution.IsRefused.Should().BeFalse();
-        resolution.DirectUnfile.Should().Be(new DirectUnfileDue(ThreadId, LeavesSecureOwner: true));
+        resolution.DirectUnfile.Should().Be(Due(leavesSecureOwner: true, filedBefore: ("sprk_matter", MatterId)));
     }
 
     [Theory]
@@ -680,7 +680,7 @@ public class RecordOwnershipResolverDirectUnfileTests
 
         var resolution = await Resolver(directory, Resolved()).ReparentAsync(request, Applies(directory, request), CancellationToken.None);
 
-        resolution.DirectUnfile.Should().Be(new DirectUnfileDue(ThreadId, LeavesSecureOwner: false));
+        resolution.DirectUnfile.Should().Be(Due(leavesSecureOwner: false, filedBefore: ("sprk_matter", MatterId)));
         DirectMessageOwnerStep.WhyNotAnEligibleUnfile(directory.Row("sprk_communication", MessageId), ThreadId)
             .Should().BeNull("the judgement before the write is the one made of the row after it");
     }
@@ -831,6 +831,11 @@ public class RecordOwnershipResolverDirectUnfileTests
     };
 
     private static readonly Guid ContactId = DirectUnfileWorldExtensions.ContactId;
+
+    /// <summary>The move the answer carries: <see cref="DirectUnfileDue"/> with the record the message was filed to before the
+    /// unfile (#3880, uac-r2 F1: only an attachment still holding it alone follows the message).</summary>
+    private static DirectUnfileDue Due(bool leavesSecureOwner, (string Table, Guid Id) filedBefore) =>
+        new(ThreadId, leavesSecureOwner) { MessageFilingBefore = new HashSet<(string Table, Guid Id)> { filedBefore } };
 
     /// <summary>The re-file from the matter to a contact: the matter cleared and the contact set in one change.</summary>
     private static RecordReparent ToAContact() => Unfile() with

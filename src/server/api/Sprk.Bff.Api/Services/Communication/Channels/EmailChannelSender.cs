@@ -390,10 +390,12 @@ public sealed class EmailChannelSender : ICommunicationChannelSender
 
             _logger.LogError(
                 ex,
-                "Graph reply send failed | CorrelationId: {CorrelationId}, StatusCode: {StatusCode}, ErrorCode: {ErrorCode}, UserMode: {UserMode}, SendOutcome: {SendOutcome}",
+                "Graph reply send failed | CorrelationId: {CorrelationId}, StatusCode: {StatusCode}, ErrorCode: {ErrorCode}, GraphRequestId: {GraphRequestId}, DraftCreated: {DraftCreated}, UserMode: {UserMode}, SendOutcome: {SendOutcome}",
                 request.CorrelationId,
                 (ex as ApiException)?.ResponseStatusCode,
                 (ex as ODataError)?.Error?.Code,
+                (ex as ODataError)?.Error?.InnerError?.RequestId,
+                draftId is not null,
                 request.UserMode,
                 outcome);
             throw MapGraphFailure(request, ex, outcome);
@@ -452,6 +454,10 @@ public sealed class EmailChannelSender : ICommunicationChannelSender
             [SendOutcomeExtension] = outcome
         };
         if (request.UserMode) extensions["sendMode"] = "User";
+        // Whatever failed, an attempt whose answer never settled it may have been delivered: never say it was not sent.
+        var unconfirmed = outcome == SendOutcomeNotSent
+            ? null
+            : $"The mail service did not confirm that the email was sent. Reference: {request.CorrelationId}";
 
         if (ex is ODataError odata)
         {
@@ -459,19 +465,18 @@ public sealed class EmailChannelSender : ICommunicationChannelSender
             return new SdapProblemException(
                 code: "GRAPH_SEND_FAILED",
                 title: "Email Send Failed",
-                detail: request.UserMode
-                    ? $"Graph API error (OBO): {odata.Error?.Message ?? odata.Message}"
-                    : $"Graph API error: {odata.Error?.Message ?? odata.Message}",
+                // #4505: Graph's own text stays in the log (it can name addresses and tenant detail); graphErrorCode says which error.
+                detail: unconfirmed ?? $"The email was not sent: the mail service refused it. Reference: {request.CorrelationId}",
                 statusCode: odata.ResponseStatusCode > 0 ? odata.ResponseStatusCode : 502,
                 extensions: extensions);
         }
 
+        // #3903: never the exception text (it can carry configuration, upstream or internal detail); the caller logged ex
+        // with the correlation id, which the response carries.
         return new SdapProblemException(
             code: "GRAPH_SEND_FAILED",
             title: "Email Send Failed",
-            detail: request.UserMode
-                ? $"Unexpected error (OBO): {ex.Message}"
-                : $"Unexpected error: {ex.Message}",
+            detail: unconfirmed ?? $"The email could not be sent because of an unexpected error. Reference: {request.CorrelationId}",
             statusCode: 500,
             extensions: extensions);
     }
@@ -625,6 +630,16 @@ public sealed class EmailChannelSender : ICommunicationChannelSender
                 EmailAddress = new EmailAddress { Address = email }
             }).ToList()
         };
+
+        // DI-195 (#3617): Reply-To only when a server caller set it; every other message keeps its shape (ReplyTo stays null). This is the one
+        // builder of the message a send, a threaded reply's draft update and a Sent-Items retry all use.
+        if (req.ReplyTo is { Count: > 0 } replyTo && replyTo.Where(a => !string.IsNullOrWhiteSpace(a)).ToList() is { Count: > 0 } replyAddresses)
+        {
+            message.ReplyTo = replyAddresses.Select(email => new Recipient
+            {
+                EmailAddress = new EmailAddress { Address = email.Trim() }
+            }).ToList();
+        }
 
         // Ontology task 243 (D-239): exactly one single-value extended property, holding only the random per-send tag.
         if (sendTag is not null)

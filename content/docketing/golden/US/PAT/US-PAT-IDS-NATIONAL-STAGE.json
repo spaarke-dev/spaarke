@@ -1,0 +1,53 @@
+{
+  "schemaVersion": "rule-golden-v1",
+  "ruleKey": "US-PAT-IDS-NATIONAL-STAGE",
+  "description": "Draft - not counsel-verified. IDS window from national stage entry (legacy 3307). Synthetic facts; dates computed by hand on the USPTO calendar (task 204) and checked independently.",
+  "asOf": "2026-12-08",
+  "calendarKnownAt": "2026-12-08T12:00:00Z",
+  "facts": {
+    "asset.office.st3Code": "US",
+    "asset.ipType": "PATENT",
+    "asset.filingType.code": "US-PAT-NS"
+  },
+  "cases": [
+    {
+      "key": "entered",
+      "title": "Three months from the national stage entry date",
+      "source": "37 CFR 1.97(b)(2); 37 CFR 1.491; rule US-PAT-IDS-NATIONAL-STAGE",
+      "action": {
+        "typeCode": "ASSET.NATIONAL_PHASE_ENTRY.RECORDED",
+        "baseDate": "2027-07-15"
+      },
+      "facts": {
+        "asset.dates.nationalPhaseEntry": "2027-07-15"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "due",
+            "taskType": "PAT.IDS.FILE",
+            "class": "Mandatory",
+            "computed": "2027-10-15",
+            "due": "2027-10-15"
+          }
+        ]
+      }
+    },
+    {
+      "key": "not-national-stage",
+      "title": "Negative: only US-PAT-NS rights enter the national stage",
+      "source": "rule US-PAT-IDS-NATIONAL-STAGE match tests",
+      "action": {
+        "typeCode": "ASSET.NATIONAL_PHASE_ENTRY.RECORDED",
+        "baseDate": "2027-07-15"
+      },
+      "facts": {
+        "asset.dates.nationalPhaseEntry": "2027-07-15",
+        "asset.filingType.code": "US-PAT-UTIL"
+      },
+      "expect": {
+        "tasks": []
+      }
+    }
+  ]
+}

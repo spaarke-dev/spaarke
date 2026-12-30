@@ -393,6 +393,58 @@ public class SessionFilesCleanupJobTests
     }
 
     // -------------------------------------------------------------------------
+    // The running loop
+    // -------------------------------------------------------------------------
+
+    [Theory]
+    [InlineData("found")]
+    [InlineData("timed out")]
+    [InlineData("pass fails")]
+    public async Task RunningJob_GoesOnAfterASessionEnd(string firstPass)
+    {
+        // The handlers of one eviction log a warning. When that throws too, the whole pass fails.
+        if (firstPass == "pass fails")
+        {
+            _loggerMock
+                .Setup(x => x.Log(
+                    LogLevel.Warning, It.IsAny<EventId>(), It.IsAny<It.IsAnyType>(),
+                    It.IsAny<Exception?>(), It.IsAny<Func<It.IsAnyType, Exception?, string>>()))
+                .Throws(new InvalidOperationException("synthetic"));
+        }
+
+        var searches = System.Threading.Channels.Channel.CreateUnbounded<string>();
+        var empty = SearchModelFactory.SearchResults<SessionFilesCleanupKey>(
+            values: new List<SearchResult<SessionFilesCleanupKey>>(),
+            totalCount: 0, facets: null, coverage: null, rawResponse: null!);
+        var count = 0;
+        _sessionFilesClientMock
+            .Setup(x => x.SearchAsync<SessionFilesCleanupKey>(
+                It.IsAny<string>(), It.IsAny<SearchOptions>(), It.IsAny<CancellationToken>()))
+            .Returns((string _, SearchOptions options, CancellationToken _) =>
+            {
+                searches.Writer.TryWrite(options.Filter);
+                return ++count == 1 && firstPass != "found"
+                    ? Task.FromException<Response<SearchResults<SessionFilesCleanupKey>>>(new TaskCanceledException("timed out"))
+                    : Task.FromResult(Response.FromValue(empty, null!));
+            });
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var job = CreateJob(BuildScopedServices());
+        await job.StartAsync(CancellationToken.None);
+
+        foreach (var sessionId in new[] { SessionId1, SessionId2, SessionId1 })
+        {
+            _signal.SignalSessionEnded(TenantA, sessionId);
+            var search = searches.Reader.ReadAsync(limit.Token).AsTask();
+            await Task.WhenAny(search, job.ExecuteTask!);
+            job.ExecuteTask!.Exception.Should().BeNull("only a stopping host ends the job");
+            (await search).Should().Contain($"sessionId eq '{sessionId}'");
+        }
+
+        await job.StopAsync(CancellationToken.None);
+        job.ExecuteTask!.IsCompletedSuccessfully.Should().BeTrue();
+    }
+
+    // -------------------------------------------------------------------------
     // Test 6: ScheduledScan_evicts_only_orphans_not_in_active_set
     // -------------------------------------------------------------------------
 
@@ -475,6 +527,37 @@ public class SessionFilesCleanupJobTests
             It.Is<RedisKey>(k => k == orphanSessionKey),
             It.IsAny<CommandFlags>()),
             Times.Once);
+    }
+
+    [Fact]
+    public async Task RunScheduledScanAsync_LeavesASessionThatWasNotChecked()
+    {
+        _options.Value.MaxKeysPerScan = 1;
+        var indexed = new[] { SessionId1, SessionId2 }
+            .Select(id => SearchModelFactory.SearchResult(
+                new SessionFilesCleanupRef { Id = $"d-{id}", TenantId = TenantA, SessionId = id }, 1.0, null))
+            .ToList();
+        _sessionFilesClientMock
+            .Setup(x => x.SearchAsync<SessionFilesCleanupRef>(
+                It.IsAny<string>(), It.IsAny<SearchOptions>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Response.FromValue(
+                SearchModelFactory.SearchResults<SessionFilesCleanupRef>(indexed, indexed.Count, null, null, null!), null!));
+        _redisDatabaseMock
+            .Setup(d => d.KeyExistsAsync(It.IsAny<RedisKey>(), It.IsAny<CommandFlags>()))
+            .ReturnsAsync(false);
+        SetupSearchReturning(new List<string> { "doc" });
+        SetupDeleteDocsSucceeding(new List<string> { "doc" });
+
+        await CreateJob(BuildScopedServices()).RunScheduledScanAsync(CancellationToken.None);
+
+        SearchedSession(SessionId1, Times.Once());
+        SearchedSession(SessionId2, Times.Never());
+
+        void SearchedSession(string sessionId, Times times) =>
+            _sessionFilesClientMock.Verify(x => x.SearchAsync<SessionFilesCleanupKey>(
+                It.IsAny<string>(),
+                It.Is<SearchOptions>(o => o.Filter.Contains($"sessionId eq '{sessionId}'")),
+                It.IsAny<CancellationToken>()), times);
     }
 
     // -------------------------------------------------------------------------

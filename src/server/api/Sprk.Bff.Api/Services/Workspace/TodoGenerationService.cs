@@ -2,6 +2,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
+using Spaarke.Dataverse.Onboarding;
 using Spaarke.Scheduling;
 using Sprk.Bff.Api.Services.Dataverse;
 
@@ -65,6 +66,9 @@ internal sealed class MatterScanRecord
     public Guid Id { get; init; }
     public string Name { get; init; } = string.Empty;
     public decimal UtilizationPercent { get; init; }
+
+    /// <summary>Data onboarding task 016: the landing batch lookup, for <see cref="MigrationGuard"/>.</summary>
+    public Guid? ImportBatchId { get; init; }
 }
 
 /// <summary>
@@ -74,6 +78,9 @@ internal sealed class InvoiceScanRecord
 {
     public Guid Id { get; init; }
     public string Name { get; init; } = string.Empty;
+
+    /// <summary>Data onboarding task 016 (E-4): the batch lookup, for <see cref="MigrationGuard"/>; null where the column is absent.</summary>
+    public Guid? ImportBatchId { get; init; }
 }
 
 /// <summary>
@@ -86,6 +93,12 @@ internal sealed class TaskScanRecord
 
     /// <summary>Task 152: the source event's assigned contact — Rule 5's triggering person.</summary>
     public Guid? AssignedToContactId { get; init; }
+
+    /// <summary>Data onboarding task 016: the landing batch lookup, for <see cref="MigrationGuard"/>.</summary>
+    public Guid? ImportBatchId { get; init; }
+
+    /// <summary>Data onboarding task 016: <c>sprk_source</c> (4 = Migration), for <see cref="MigrationGuard"/>.</summary>
+    public int? Source { get; init; }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -118,7 +131,7 @@ internal sealed class TaskScanRecord
 ///   <item>Overdue events → "Overdue: {event name}" (regarding: <c>sprk_event</c>)</item>
 ///   <item>Budget &gt;85% utilization → "Budget Alert: {matter name}" (regarding: <c>sprk_matter</c>)</item>
 ///   <item>Deadline within 14 days → "Deadline: {event name} (due {date})" (regarding: <c>sprk_event</c>)</item>
-///   <item>Pending invoices → "Invoice Pending: {invoice name}" (regarding: <c>sprk_invoice</c>)</item>
+///   <item>Invoices under review → "Invoice Pending: {invoice name}" (regarding: <c>sprk_invoice</c>), one per eligible approver, only with eBilling on (ebilling-r1 EB-D-278)</item>
 ///   <item>Assigned tasks → "Assigned: {task subject}" (standalone, no regarding)</item>
 /// </list>
 ///
@@ -129,7 +142,7 @@ internal sealed class TaskScanRecord
 /// enforces ADR-024 (one specific lookup + 4 resolver fields, set atomically).</para>
 ///
 /// <para><strong>Idempotency</strong>: Before creating a to-do, the service queries
-/// <c>sprk_todo</c> for an existing record with the same name and not Dismissed.
+/// <c>sprk_todo</c> for an existing record with the same name, in any status (Rule 4: the same invoice and assignee).
 /// If a match is found the item is skipped.</para>
 ///
 /// <para><strong>Error handling</strong>: Each candidate is wrapped in its own try/catch.
@@ -225,6 +238,11 @@ public sealed class TodoGenerationService : IScheduledJob
     // Secure team when that record is secure. Never app-owned: with no record at all, the to-do is not created.
     private Sprk.Bff.Api.Services.Dataverse.IRecordOwnershipResolver? _ownership;
 
+    // Data onboarding task 016 (FR-19): every rule asks the guard about its row before anything else, so a migrated row of
+    // an unreleased batch, and a migrated history event at any time, never produces a to-do. Lazily resolved alongside
+    // _dataverse (it reads batch status through the same Dataverse service).
+    private MigrationGuard? _guard;
+
     // ──────────────────────────────────────────────────────────────────────────
     // Constructor
     // ──────────────────────────────────────────────────────────────────────────
@@ -306,7 +324,8 @@ public sealed class TodoGenerationService : IScheduledJob
 
     private bool TryEnsureDependencies()
     {
-        if (_dataverse is not null && _events is not null && _regardingBuilder is not null && _ownership is not null)
+        if (_dataverse is not null && _events is not null && _regardingBuilder is not null && _ownership is not null
+            && _guard is not null)
         {
             return true;
         }
@@ -328,6 +347,7 @@ public sealed class TodoGenerationService : IScheduledJob
             // Task 146: every generated to-do's owner comes from the one resolver (CreateTodoAsync).
             _ownership ??= _serviceProvider
                 .GetRequiredService<Sprk.Bff.Api.Services.Dataverse.IRecordOwnershipResolver>();
+            _guard ??= _serviceProvider.GetRequiredService<MigrationGuard>();
             return true;
         }
         catch (Exception ex)
@@ -350,6 +370,13 @@ public sealed class TodoGenerationService : IScheduledJob
         if (_dataverse is null)
         {
             _logger.LogWarning("TodoGenerationService: IDataverseService not available, skipping pass");
+            return (0, 0, 0);
+        }
+
+        if (_guard is null)
+        {
+            // Fail closed (FR-19): without the guard no rule can tell an imported row from a live one.
+            _logger.LogWarning("TodoGenerationService: MigrationGuard not available, skipping pass");
             return (0, 0, 0);
         }
 
@@ -396,6 +423,8 @@ public sealed class TodoGenerationService : IScheduledJob
         totalCreated += created5;
         totalSkipped += skipped5;
         totalFailed += failed5;
+
+        await LogFlaggedEventsWithoutBatchAsync(ct);
 
         _logger.LogInformation(
             "TodoGeneration completed: {Created} created, {Skipped} skipped, {Failed} failed",
@@ -449,6 +478,12 @@ public sealed class TodoGenerationService : IScheduledJob
             var todoTitle = $"Overdue: {evt.Name}";
             try
             {
+                if (await IsSuppressedAsync("Rule 1", new MigrationGuardRow("sprk_event", evt.ImportBatchId, evt.Source), evt.Id, ct))
+                {
+                    skipped++;
+                    continue;
+                }
+
                 if (evt.DueDate is not { } due
                     || !await HoldsForRecipientAsync("Rule 1", evt, recipients, today => due < today, utcFallbacks, ct))
                 {
@@ -545,6 +580,12 @@ public sealed class TodoGenerationService : IScheduledJob
             var todoTitle = $"Budget Alert: {matter.Name}";
             try
             {
+                if (await IsSuppressedAsync("Rule 2", new MigrationGuardRow("sprk_matter", matter.ImportBatchId), matter.Id, ct))
+                {
+                    skipped++;
+                    continue;
+                }
+
                 if (await TodoExistsAsync(todoTitle, ct))
                 {
                     _logger.LogDebug(
@@ -631,6 +672,12 @@ public sealed class TodoGenerationService : IScheduledJob
 
             try
             {
+                if (await IsSuppressedAsync("Rule 3", new MigrationGuardRow("sprk_event", evt.ImportBatchId, evt.Source), evt.Id, ct))
+                {
+                    skipped++;
+                    continue;
+                }
+
                 if (!await HoldsForRecipientAsync(
                         "Rule 3", evt, recipients, today => today <= due && due <= today.AddDays(window), utcFallbacks, ct))
                 {
@@ -780,66 +827,292 @@ public sealed class TodoGenerationService : IScheduledJob
     // Rule 4: Pending invoices
     // ──────────────────────────────────────────────────────────────────────────
 
+    /// <summary>The title every Rule 4 to-do starts with; the Rule 4 dedup also keys on it.</summary>
+    internal const string PendingInvoiceTitlePrefix = "Invoice Pending: ";
+
+    /// <summary>Invoices per approver read (one portion query and one N:N query per batch).</summary>
+    internal const int ApproverReadBatchSize = 100;
+
     /// <summary>
-    /// Scans for pending invoice records and creates "Invoice Pending: {invoice name}"
-    /// <c>sprk_todo</c> records regarding each invoice.
+    /// Rule 4: for every invoice under review, an "Invoice Pending: {invoice name}" <c>sprk_todo</c> regarding the invoice
+    /// for each person who can approve it (ebilling-r1 EB-D-278, agreed with unified-access-control-r2 2026-12-08).
     /// </summary>
+    /// <remarks>
+    /// <para><b>eBilling switch first.</b> With <c>Ebilling:Enabled</c> off (or the options absent) the rule reads nothing
+    /// and creates nothing (ADR-018: the same flag in endpoints and background work).</para>
+    /// <para><b>Who each to-do is for.</b> The eligible approvers stored on the invoice's Pending approval portion (the N:N
+    /// <see cref="Finance.EligibleApproverResolver.EligibleRelationship"/>, the set the "Invoices to review" view lists and
+    /// <c>EligibleApproverRefreshJob</c> keeps current), read app-only at generation time through the resolver's batched
+    /// <see cref="Finance.EligibleApproverResolver.ReadStoredForPendingPortionsAsync"/>: one to-do per approver, the
+    /// approver as the supplied assignee. Only contacts in that set are named, and naming one grants nothing: the to-do's
+    /// owner and the assignee's sight of it come from the invoice family, as for every generated to-do. With no stored
+    /// approver the invoice gets one to-do with the default assignee (<see cref="AssignedToDefaults"/>, unchanged).</para>
+    /// <para><b>Dedup</b> by (invoice, assignee) in any status (<see cref="TodoExistsAsync(Guid, Guid?, CancellationToken)"/>),
+    /// never by title: two invoices with the same name each get theirs, and a dismissed one is not re-created.</para>
+    /// <para>A failed approver read counts that batch's invoices as failed and creates nothing for them (no fallback to
+    /// the default person, who would then hold a stray to-do); the next run retries them.</para>
+    /// <para><b>After review (task 202b).</b> Before creating, the rule closes the open Rule 4 to-dos of invoices that
+    /// have left In Review (<see cref="CloseSettledInvoiceTodosAsync"/>), so the approvers who did not act are not left
+    /// holding them. It runs first so this run's new to-dos are never candidates.</para>
+    /// </remarks>
     private async Task<(int Created, int Skipped, int Failed)> ProcessPendingInvoicesAsync(
         CancellationToken ct)
     {
+        if (_serviceProvider.GetService<Microsoft.Extensions.Options.IOptions<Sprk.Bff.Api.Configuration.EbillingOptions>>()?.Value is not { Enabled: true })
+        {
+            _logger.LogInformation("TodoGeneration Rule 4: skipped, eBilling is off; no invoice is read");
+            return (0, 0, 0);
+        }
+
         var created = 0;
         var skipped = 0;
-        var failed = 0;
+        var (closed, failed) = await CloseSettledInvoiceTodosAsync(ct);
+        if (closed > 0)
+            _logger.LogInformation("TodoGeneration Rule 4: closed {Count} to-do(s) of invoices no longer in review", closed);
 
-        _logger.LogDebug("TodoGeneration Rule 4: scanning for pending invoices");
+        _logger.LogDebug("TodoGeneration Rule 4: scanning invoices under review");
 
-        IEnumerable<InvoiceScanRecord> invoices;
+        IReadOnlyList<InvoiceScanRecord> invoices;
         try
         {
-            invoices = await QueryPendingInvoicesAsync(ct);
+            invoices = (await QueryPendingInvoicesAsync(ct)).ToList();
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            _logger.LogError(ex, "TodoGeneration Rule 4: failed to query pending invoices");
-            return (0, 0, 1);
+            _logger.LogError(ex, "TodoGeneration Rule 4: failed to query invoices under review");
+            return (0, 0, failed + 1);
         }
 
+        // Data onboarding task 016, owner decision E-4 (2026-12-14): sprk_invoice carries the batch lookup, so an invoice of an
+        // unreleased batch is skipped here, before the approver read and before any to-do. Where the lookup does not exist yet
+        // the query leaves it out and every invoice reads as native (not suppressed).
+        var guarded = new List<InvoiceScanRecord>(invoices.Count);
         foreach (var invoice in invoices)
         {
-            var todoTitle = $"Invoice Pending: {invoice.Name}";
+            if (await IsSuppressedAsync("Rule 4", new MigrationGuardRow(MigrationGuard.InvoiceTable, invoice.ImportBatchId), invoice.Id, ct))
+            {
+                skipped++;
+                continue;
+            }
+
+            guarded.Add(invoice);
+        }
+
+        invoices = guarded;
+
+        for (var start = 0; start < invoices.Count; start += ApproverReadBatchSize)
+        {
+            var batch = invoices.Skip(start).Take(ApproverReadBatchSize).ToList();
+            IReadOnlyDictionary<Guid, IReadOnlyList<Guid>> approvers;
             try
             {
-                if (await TodoExistsAsync(todoTitle, ct))
-                {
-                    _logger.LogDebug(
-                        "TodoGeneration Rule 4: skipping existing to-do '{Title}'", todoTitle);
-                    skipped++;
-                    continue;
-                }
-
-                await CreateTodoAsync(
-                    name: todoTitle,
-                    regardingEntityName: "sprk_invoice",
-                    regardingId: invoice.Id,
-                    regardingDisplayName: invoice.Name,
-                    ct: ct);
-
-                _logger.LogInformation(
-                    "TodoGeneration Rule 4: created to-do '{Title}' for invoice {InvoiceId}",
-                    todoTitle, invoice.Id);
-                created++;
+                // The one reader of "who is an approver" (uac-r2 review of #3942): the resolver's batched read of the
+                // stored set, which throws on a fault or a cut-off result rather than returning part of it.
+                approvers = await Finance.EligibleApproverResolver.ReadStoredForPendingPortionsAsync(
+                    _dataverse!, batch.Select(i => i.Id).ToList(), ct);
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
-                _logger.LogError(
-                    ex,
-                    "TodoGeneration Rule 4: failed creating to-do '{Title}' for invoice {InvoiceId}",
-                    todoTitle, invoice.Id);
-                failed++;
+                _logger.LogError(ex, "TodoGeneration Rule 4: failed to read the eligible approvers of {Count} invoice(s); none of them is handled this run", batch.Count);
+                failed += batch.Count;
+                continue;
+            }
+
+            foreach (var invoice in batch)
+            {
+                var title = PendingInvoiceTitlePrefix + invoice.Name;
+                IReadOnlyList<Guid?> assignees = approvers.TryGetValue(invoice.Id, out var set) && set.Count > 0
+                    ? set.Select(id => (Guid?)id).ToList()
+                    : [null];
+
+                foreach (var assignee in assignees)
+                {
+                    try
+                    {
+                        if (await TodoExistsAsync(invoice.Id, assignee, ct))
+                        {
+                            skipped++;
+                            continue;
+                        }
+
+                        await CreateTodoAsync(
+                            name: title,
+                            regardingEntityName: "sprk_invoice",
+                            regardingId: invoice.Id,
+                            regardingDisplayName: invoice.Name,
+                            assignedToContactId: assignee,
+                            ct: ct);
+
+                        _logger.LogInformation(
+                            "TodoGeneration Rule 4: created a to-do for invoice {InvoiceId} (approver {ContactId})",
+                            invoice.Id, assignee);
+                        created++;
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+                    {
+                        _logger.LogError(
+                            ex,
+                            "TodoGeneration Rule 4: failed creating a to-do for invoice {InvoiceId} (approver {ContactId})",
+                            invoice.Id, assignee);
+                        failed++;
+                    }
+                }
             }
         }
 
         return (created, skipped, failed);
+    }
+
+    /// <summary>
+    /// The statuscode Rule 4 closes a settled invoice's to-dos with (task 202b; the owner's product call, recorded in the PR).
+    /// Its statecode is Inactive.
+    /// </summary>
+    internal const int SettledInvoiceTodoStatusCode = StatusCodeCompleted;
+
+    /// <summary>The person a to-do was made by (task 152); Rule 4 never writes it, so a row with one is someone's own.</summary>
+    internal const string FieldTodoCreatedByPerson = "sprk_createdbyperson";
+
+    /// <summary>
+    /// Task 202b (owner "Yes, close them" 2026-12-08; scope agreed with unified-access-control-r2 the same day): closes every
+    /// open Rule 4 to-do whose invoice was read and is no longer Active / In Review (approved, sent to AP, or closed), except a
+    /// Superseded invoice, which can still be reopened (see <see cref="ReadSettledInvoicesAsync"/>).
+    /// </summary>
+    /// <remarks>
+    /// <para><b>Which rows.</b> <c>sprk_todo</c> with statecode Active, a regarding invoice, a name starting
+    /// <see cref="PendingInvoiceTitlePrefix"/>, NO <see cref="FieldTodoCreatedByPerson"/>, and <c>createdby</c> = the identity this
+    /// job runs as (<see cref="IGenericEntityService.GetCurrentIdentityIdAsync"/>, read once per run): Rule 4's shape. A person-made
+    /// "Invoice Pending: …" to-do is never touched: one made through the BFF carries its maker in the person column, one made in
+    /// the native form has the person as <c>createdby</c> (uac-r2 gate on #3958). If the identity cannot be read, nothing is
+    /// closed this run. No assignee condition: the approver set may have changed since the to-do was made.</para>
+    /// <para><b>The write.</b> An Update of statecode and statuscode only, as system work: no owner, regarding or person
+    /// column, so nobody's access changes.</para>
+    /// <para><b>Fail closed.</b> The invoices are read in batches of <see cref="ApproverReadBatchSize"/> by one unpaged
+    /// query; a faulted or cut-off read closes nothing for that batch and counts its invoices as failed. An invoice the read
+    /// does not return (deleted, or not readable) closes nothing. A failed update counts one failure; the run goes on.</para>
+    /// </remarks>
+    private async Task<(int Closed, int Failed)> CloseSettledInvoiceTodosAsync(CancellationToken ct)
+    {
+        var regardingInvoice = TodoRegardingBuilder.RegardingLookupByEntity["sprk_invoice"];
+
+        // The identity Dataverse stamps in createdby of every row this job creates (Rule 4's to-dos are created app-only).
+        Guid jobIdentity;
+        try
+        {
+            jobIdentity = await _dataverse!.GetCurrentIdentityIdAsync(ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogError(ex, "TodoGeneration Rule 4: could not read the job's own identity; no to-do is closed this run");
+            return (0, 1);
+        }
+
+        if (jobIdentity == Guid.Empty)
+        {
+            _logger.LogError("TodoGeneration Rule 4: the job's own identity came back empty; no to-do is closed this run");
+            return (0, 1);
+        }
+
+        IReadOnlyList<(Guid TodoId, Guid InvoiceId)> open;
+        try
+        {
+            open = await ReadAllPagesAsync("Rule 4 close", QueryPages(
+                () =>
+                {
+                    var query = new QueryExpression(EntityTodo)
+                    {
+                        ColumnSet = new ColumnSet("sprk_todoid", regardingInvoice),
+                    };
+                    query.Criteria.AddCondition("statecode", ConditionOperator.Equal, StateCodeActive);
+                    query.Criteria.AddCondition(FieldTodoName, ConditionOperator.BeginsWith, PendingInvoiceTitlePrefix);
+                    query.Criteria.AddCondition(regardingInvoice, ConditionOperator.NotNull);
+                    query.Criteria.AddCondition(FieldTodoCreatedByPerson, ConditionOperator.Null);
+                    query.Criteria.AddCondition("createdby", ConditionOperator.Equal, jobIdentity);
+                    query.AddOrder("createdon", OrderType.Ascending);
+                    query.AddOrder("sprk_todoid", OrderType.Ascending);
+                    return query;
+                },
+                e => (e.Id, e.GetAttributeValue<EntityReference>(regardingInvoice)?.Id ?? Guid.Empty)), ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogError(ex, "TodoGeneration Rule 4: failed to read the open to-dos of invoices; none is closed this run");
+            return (0, 1);
+        }
+
+        var byInvoice = open.Where(t => t.InvoiceId != Guid.Empty).GroupBy(t => t.InvoiceId).ToList();
+        var closed = 0;
+        var failed = 0;
+
+        for (var start = 0; start < byInvoice.Count; start += ApproverReadBatchSize)
+        {
+            var batch = byInvoice.Skip(start).Take(ApproverReadBatchSize).ToList();
+            IReadOnlySet<Guid> settled;
+            try
+            {
+                settled = await ReadSettledInvoicesAsync(batch.Select(g => g.Key).ToList(), ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                _logger.LogError(ex, "TodoGeneration Rule 4: failed to read the status of {Count} invoice(s); none of their to-dos is closed this run", batch.Count);
+                failed += batch.Count;
+                continue;
+            }
+
+            foreach (var invoice in batch.Where(g => settled.Contains(g.Key)))
+            {
+                foreach (var (todoId, _) in invoice)
+                {
+                    try
+                    {
+                        await _dataverse!.UpdateAsync(EntityTodo, todoId, new Dictionary<string, object>
+                        {
+                            ["statecode"] = new OptionSetValue(StateCodeInactive),
+                            ["statuscode"] = new OptionSetValue(SettledInvoiceTodoStatusCode),
+                        }, ct);
+                        closed++;
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+                    {
+                        _logger.LogError(ex, "TodoGeneration Rule 4: failed closing to-do {TodoId} of invoice {InvoiceId}", todoId, invoice.Key);
+                        failed++;
+                    }
+                }
+            }
+        }
+
+        return (closed, failed);
+    }
+
+    /// <summary>
+    /// The invoices among <paramref name="invoiceIds"/> that were read and are no longer Active / In Review. One unpaged
+    /// read; a result that says more rows follow throws rather than answering from part of them. A row without both status
+    /// values is not counted as settled.
+    /// </summary>
+    /// <remarks>
+    /// <b>Superseded is not settled</b> (202b review F1): it is the one status that can go back to In Review (the supersede undo,
+    /// <c>SubmissionCommitGate.ReopenSupersededAsync</c>, possibly days later), and the Rule 4 dedup counts a closed to-do as
+    /// existing, so closing them would leave a reopened invoice with no to-do for anyone. A superseded invoice's to-dos stay open,
+    /// as they did before this step.
+    /// </remarks>
+    private async Task<IReadOnlySet<Guid>> ReadSettledInvoicesAsync(IReadOnlyCollection<Guid> invoiceIds, CancellationToken ct)
+    {
+        var query = new QueryExpression("sprk_invoice")
+        {
+            ColumnSet = new ColumnSet("sprk_invoiceid", "statecode", "statuscode"),
+        };
+        query.Criteria.AddCondition("sprk_invoiceid", ConditionOperator.In, invoiceIds.Cast<object>().ToArray());
+
+        var result = await _dataverse!.RetrieveMultipleAsync(query, ct);
+        if (result.MoreRecords)
+            throw new InvalidOperationException($"The status read of {invoiceIds.Count} invoice(s) came back cut off.");
+
+        return result.Entities
+            .Where(e => e.GetAttributeValue<OptionSetValue>("statecode")?.Value is { } state
+                && e.GetAttributeValue<OptionSetValue>("statuscode")?.Value is { } status
+                && !(state == Finance.InvoiceStatusCodes.StateActive && status == Finance.InvoiceStatusCodes.InReview)
+                && status != Finance.InvoiceStatusCodes.Superseded)
+            .Select(e => e.Id)
+            .ToHashSet();
     }
 
     // ──────────────────────────────────────────────────────────────────────────
@@ -875,6 +1148,12 @@ public sealed class TodoGenerationService : IScheduledJob
             var todoTitle = $"Assigned: {task.Subject}";
             try
             {
+                if (await IsSuppressedAsync("Rule 5", new MigrationGuardRow("sprk_event", task.ImportBatchId, task.Source), task.Id, ct))
+                {
+                    skipped++;
+                    continue;
+                }
+
                 if (await TodoExistsAsync(todoTitle, ct))
                 {
                     _logger.LogDebug(
@@ -940,6 +1219,33 @@ public sealed class TodoGenerationService : IScheduledJob
         // Task 097 review F6: NO status condition — a same-titled To Do in ANY status (Open, In Progress, Completed,
         // Dismissed, or any status added later) counts as existing, so a dismissed To Do is never regenerated.
         query.Criteria.AddCondition("sprk_name", ConditionOperator.Equal, title);
+
+        var results = await _dataverse!.RetrieveMultipleAsync(query, ct);
+        return results.Entities.Count > 0;
+    }
+
+    /// <summary>
+    /// Rule 4's dedup (ebilling-r1 EB-D-278): <c>true</c> if a Rule 4 to-do (title starting
+    /// <see cref="PendingInvoiceTitlePrefix"/>) regarding <paramref name="invoiceId"/> already exists in ANY status, assigned
+    /// to <paramref name="assignedToContactId"/>; with no assignee (the default-person fallback), any Rule 4 to-do regarding
+    /// the invoice counts. The title is not the key: two invoices with the same name each get their own to-do.
+    /// </summary>
+    /// <remarks>No status condition, as for the title overload (task 097 F6): a dismissed to-do is never re-created.</remarks>
+    internal async Task<bool> TodoExistsAsync(Guid invoiceId, Guid? assignedToContactId, CancellationToken ct)
+    {
+        var query = new QueryExpression(EntityTodo)
+        {
+            ColumnSet = new ColumnSet("sprk_todoid"),
+            TopCount = 1,
+            NoLock = true
+        };
+
+        query.Criteria.AddCondition(TodoRegardingBuilder.RegardingLookupByEntity["sprk_invoice"], ConditionOperator.Equal, invoiceId);
+        query.Criteria.AddCondition(FieldTodoName, ConditionOperator.BeginsWith, PendingInvoiceTitlePrefix);
+        if (assignedToContactId is { } contactId)
+        {
+            query.Criteria.AddCondition(AssignedToDefaults.AssignedToAttribute, ConditionOperator.Equal, contactId);
+        }
 
         var results = await _dataverse!.RetrieveMultipleAsync(query, ct);
         return results.Entities.Count > 0;
@@ -1100,6 +1406,9 @@ public sealed class TodoGenerationService : IScheduledJob
         // IGenericEntityService surface rather than an unwrapped ServiceClient — same query, and Rules 2/4/5 become
         // testable at the module boundary (their Assigned-To precedence is pinned by TodoGenerationServiceTests).
 
+        // Task 016: the guard's columns, only where this environment has them (one remembered metadata read).
+        var guardColumns = await _guard!.PresentColumnsForAsync("sprk_matter", ct);
+
         // Round 11: paged (ReadAllPagesAsync), not TopCount = 100. Most over budget first, so a capped run handles the
         // worst; the id ends the order so pages neither overlap nor skip.
         return await ReadAllPagesAsync("Rule 2", QueryPages(
@@ -1109,6 +1418,10 @@ public sealed class TodoGenerationService : IScheduledJob
                 {
                     ColumnSet = new ColumnSet("sprk_matterid", "sprk_name", "sprk_utilizationpercent"),
                 };
+                // Task 016: the guard's columns, so Rule 2 asks MigrationGuard from the row it reads (no extra read). The query
+                // leaves out the rows it suppresses, so an unreleased import does not use up the scan's cap (MaxScanPages).
+                query.ColumnSet.AddColumns(guardColumns);
+                MigrationGuard.LeaveOutSuppressed(query, guardColumns);
                 query.Criteria.AddCondition("statecode", ConditionOperator.Equal, 0);
                 query.Criteria.AddCondition(
                     "sprk_utilizationpercent", ConditionOperator.GreaterThan, _options.BudgetAlertThresholdPercent);
@@ -1120,24 +1433,26 @@ public sealed class TodoGenerationService : IScheduledJob
             {
                 Id = e.Id,
                 Name = e.GetAttributeValue<string>("sprk_name") ?? string.Empty,
-                UtilizationPercent = e.GetAttributeValue<decimal?>("sprk_utilizationpercent") ?? 0m
+                UtilizationPercent = e.GetAttributeValue<decimal?>("sprk_utilizationpercent") ?? 0m,
+                ImportBatchId = MigrationGuardRow.From(e).ImportBatchId,
             }), ct);
     }
 
     /// <summary>
-    /// Queries pending invoice records (sprk_invoice where status is Active and statuscode eq 1 / Pending).
+    /// Queries invoices under review: <c>sprk_invoice</c> where statecode is Active and statuscode is In Review
+    /// (<see cref="Finance.InvoiceStatusCodes.InReview"/>; ebilling-r1 D-41 gave value 1 that name).
     /// </summary>
-    /// <remarks>
-    /// Uses QueryExpression via ServiceClient to query:
-    ///   sprk_invoice where statecode eq 0 and statuscode eq 1
-    /// Explicit column selection per ADR-002.
-    /// </remarks>
+    /// <remarks>Explicit column selection per ADR-002.</remarks>
     private async Task<IEnumerable<InvoiceScanRecord>> QueryPendingInvoicesAsync(CancellationToken ct)
     {
         // _dataverse is lazily resolved (nullable field) but these private query helpers only run after
         // the pass-level `if (_dataverse is null) return;` guard — non-null here. Task 152: queried through the
         // IGenericEntityService surface rather than an unwrapped ServiceClient — same query, and Rules 2/4/5 become
         // testable at the module boundary (their Assigned-To precedence is pinned by TodoGenerationServiceTests).
+
+        // Task 016 (E-4): the batch lookup, only where this environment has it (one remembered metadata read), so the
+        // read still answers before task 012's invoice lookup is applied.
+        var guardColumns = await _guard!.PresentColumnsForAsync(MigrationGuard.InvoiceTable, ct);
 
         // Round 11: paged (ReadAllPagesAsync), not TopCount = 100. Oldest first, so a capped run handles the longest
         // pending; the id ends the order so pages neither overlap nor skip.
@@ -1148,8 +1463,9 @@ public sealed class TodoGenerationService : IScheduledJob
                 {
                     ColumnSet = new ColumnSet("sprk_invoiceid", "sprk_name"),
                 };
-                query.Criteria.AddCondition("statecode", ConditionOperator.Equal, 0);  // Active
-                query.Criteria.AddCondition("statuscode", ConditionOperator.Equal, 1); // Pending
+                query.ColumnSet.AddColumns(guardColumns);
+                query.Criteria.AddCondition("statecode", ConditionOperator.Equal, Finance.InvoiceStatusCodes.StateActive);
+                query.Criteria.AddCondition("statuscode", ConditionOperator.Equal, Finance.InvoiceStatusCodes.InReview);
                 query.AddOrder("createdon", OrderType.Ascending);
                 query.AddOrder("sprk_invoiceid", OrderType.Ascending);
                 return query;
@@ -1157,7 +1473,8 @@ public sealed class TodoGenerationService : IScheduledJob
             e => new InvoiceScanRecord
             {
                 Id = e.Id,
-                Name = e.GetAttributeValue<string>("sprk_name") ?? string.Empty
+                Name = e.GetAttributeValue<string>("sprk_name") ?? string.Empty,
+                ImportBatchId = MigrationGuardRow.From(e).ImportBatchId,
             }), ct);
     }
 
@@ -1181,6 +1498,9 @@ public sealed class TodoGenerationService : IScheduledJob
         // comes from (TaskScanRecord.AssignedToContactId) — must be set. Without it every open-work event qualified, and
         // since new events default to Draft (open work, owner decision A) that was every event (spaarkedev1 2026-10-06:
         // 69 candidates, 58 unassigned; the old Open-only query had 12 unassigned among 20).
+
+        // Task 016: the guard's columns, only where this environment has them (one remembered metadata read).
+        var guardColumns = await _guard!.PresentColumnsForAsync(MigrationGuard.EventTable, ct);
         return await ReadAllPagesAsync("Rule 5", QueryPages(
             () =>
             {
@@ -1188,12 +1508,21 @@ public sealed class TodoGenerationService : IScheduledJob
                 {
                     ColumnSet = new ColumnSet("sprk_eventid", "sprk_eventname", AssignedToDefaults.AssignedToAttribute),
                 };
+                // Task 016: the guard's columns (batch lookup and sprk_source), read with the row. The query leaves out the
+                // rows it suppresses: a migrated event stays suppressed after release, so it would use the scan's cap for good.
+                query.ColumnSet.AddColumns(guardColumns);
+                MigrationGuard.LeaveOutSuppressed(query, guardColumns);
 
                 // OWNER DECISION A (task 097 round 9): the ONE "open work" predicate, EventStatusCode.IsOpenWork, selects the
                 // events — expressed exactly as Rules 1 and 3 express it (statuscode ne each NOT-open status).
                 foreach (var excluded in ExcludedFromGeneration)
                     query.Criteria.AddCondition("statuscode", ConditionOperator.NotEqual, excluded);
                 query.Criteria.AddCondition(AssignedToDefaults.AssignedToAttribute, ConditionOperator.NotNull);
+
+                // Rules engine task 500b: a docket candidate is not work yet. An event without a type code stays (as in Rules 1 and 3).
+                var type = query.Criteria.AddFilter(LogicalOperator.Or);
+                type.AddCondition("sprk_eventtypecode", ConditionOperator.Null);
+                type.AddCondition("sprk_eventtypecode", ConditionOperator.NotEqual, Sprk.Bff.Api.Services.Rules.Intake.Gate.DocketCandidate.TypeCode);
 
                 // Deterministic order — the same as Rules 1 and 3 (DataverseWebApiService.BuildEventQueryUrl): due date
                 // ascending, newest first, then the id as the final tiebreak, so pages never overlap or skip rows.
@@ -1210,6 +1539,8 @@ public sealed class TodoGenerationService : IScheduledJob
                     && assignee.Id != Guid.Empty
                     ? assignee.Id
                     : null,
+                ImportBatchId = MigrationGuardRow.From(e).ImportBatchId,
+                Source = MigrationGuardRow.From(e).EventSource,
             }), ct);
     }
 
@@ -1301,6 +1632,42 @@ public sealed class TodoGenerationService : IScheduledJob
     // ──────────────────────────────────────────────────────────────────────────
 
     /// <summary>
+    /// Data onboarding task 016: the event queries of Rules 1, 3 and 5 leave migrated events out, so no rule logs one. This logs how many
+    /// active ones have no import batch (one count query per run; a count that fails is logged by the guard and changes nothing).
+    /// </summary>
+    private async Task LogFlaggedEventsWithoutBatchAsync(CancellationToken ct)
+    {
+        var active = new QueryExpression(MigrationGuard.EventTable);
+        active.Criteria.AddCondition("statecode", ConditionOperator.Equal, 0);
+        var guardColumns = await _guard!.PresentColumnsForAsync(MigrationGuard.EventTable, ct);
+        if (await _guard.CountFlaggedWithoutBatchAsync(active, guardColumns, ct: ct) is { } count and > 0)
+        {
+            _logger.LogInformation(
+                "TodoGeneration: {Count} active events left out of Rules 1, 3 and 5 ({ReasonCode})",
+                count, MigrationGuard.ReasonFlagWithoutBatch);
+        }
+    }
+
+    /// <summary>
+    /// Data onboarding task 016 (FR-19): true when <see cref="MigrationGuard"/> suppresses the rule's row, logged with the
+    /// row's id and the reason code only (never a column value). Runs first for each row, before any read or write the rule
+    /// makes for it.
+    /// </summary>
+    private async Task<bool> IsSuppressedAsync(string rule, MigrationGuardRow row, Guid recordId, CancellationToken ct)
+    {
+        var suppression = await _guard!.GetSuppressionAsync(row, null, ct).ConfigureAwait(false);
+        if (!suppression.IsSuppressed)
+        {
+            return false;
+        }
+
+        _logger.LogInformation(
+            "TodoGeneration {Rule}: skipped {Table} {RecordId}, suppressed ({ReasonCode})",
+            rule, row.Table, recordId, suppression.ReasonCode);
+        return true;
+    }
+
+    /// <summary>
     /// Internal test seam (task 097 round 11): injects the two Dataverse services that <c>ExecuteAsync</c> otherwise
     /// resolves lazily (<c>TryEnsureDependencies</c>), so <see cref="RunGenerationPassAsync"/> can run against fakes
     /// without reflection into private fields (tests/CLAUDE.md B8). The production path never calls it.
@@ -1309,6 +1676,9 @@ public sealed class TodoGenerationService : IScheduledJob
     {
         _dataverse = dataverse ?? throw new ArgumentNullException(nameof(dataverse));
         _events = events ?? throw new ArgumentNullException(nameof(events));
+        // Task 016: the production guard over the same fake, so a test's batch rows answer it as Dataverse would.
+        _guard = new MigrationGuard(
+            dataverse, Microsoft.Extensions.Logging.Abstractions.NullLogger<MigrationGuard>.Instance, _clock);
     }
 
     /// <summary>

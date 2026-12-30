@@ -384,6 +384,11 @@ afterEach(() => {
 // ---------------------------------------------------------------------------
 
 describe.each(CASES)('$label grid', c => {
+  // The New message child below needs the geometry jsdom lacks (see jsdomLayout, FAILURE-MODES G-21): without it tabster
+  // reads the child as display:none and its aria-hidden pass hides the open child, which a browser never does.
+  beforeEach(() => installLayout());
+  afterEach(() => uninstallLayout());
+
   it("opens the record template with the record's read-only fields when a row is clicked", async () => {
     const open = vi.spyOn(window, 'open').mockImplementation(() => null);
     renderWidget(c.Body);
@@ -405,8 +410,6 @@ describe.each(CASES)('$label grid', c => {
     expect(inputs).toHaveLength(0);
     expect(dialog.querySelectorAll('input[type="file"]')).toHaveLength(0);
     if (c.entityName !== 'sprk_document') {
-      // Let the record's own modal layer finish its ~250 ms hide pass first, or the child opened in it is hidden with it.
-      await act(async () => void (await new Promise(resolve => setTimeout(resolve, 350))));
       fireEvent.click(await within(dialog).findByRole('button', { name: 'New message' }));
       const compose = await screen.findByRole('dialog', { name: 'New message' });
       const boxes = Array.from(compose.querySelectorAll('input, textarea, select, [role="textbox"]'));
@@ -583,9 +586,6 @@ describe('browsing', () => {
       await within(dialog).findByTestId('record-messages-empty');
       // Task 004: the compose box lives in the New message dialog the section header opens (a child of this modal, so while it is
       // open the record's own controls are aria-hidden by the modal layer - they are read with hidden: true below).
-      // A real timer must run here: the record's own modal layer hides everything outside it for ~250 ms after it opens
-      // (tabster's debounce), and a child opened inside that window would be hidden with it.
-      await act(async () => void (await new Promise(resolve => setTimeout(resolve, 350))));
       fireEvent.click(await within(dialog).findByRole('button', { name: 'New message' }));
       const compose = await screen.findByRole('dialog', { name: 'New message' });
       // Same debounce for the child itself (the record is hidden behind it): once it ran the child is not aria-hidden.
@@ -709,7 +709,9 @@ describe('sections', () => {
     const invoices = within(dialog).getByTestId('record-detail-invoices');
     await within(invoices).findByText('INV-77');
     // The invoice's status is its statuscode label (ebilling-r1 task 015, D-41).
-    expect(within(invoices).getByText(/^Paid · /)).toBeTruthy();
+    // (a Status cell of its own in the Invoices grid, since D-25)
+    const invoiceRow = within(invoices).getByRole('button', { name: 'INV-77' }).closest('[role="row"]') as HTMLElement;
+    expect(within(invoiceRow).getByText('Paid')).toBeTruthy();
 
     // Documents are the task 031 route (GET), never the module fetch; invoices are still the module rollup narrowed by
     // this record's lookup.
@@ -1249,11 +1251,16 @@ describe('negative cases', () => {
 // ---------------------------------------------------------------------------
 
 describe('FR-01 template sections', () => {
-  const LAYOUT: Record<string, { left: string[]; right: string[] }> = {
+  const LAYOUT: Record<string, { left: string[]; right: string[]; full?: string[] }> = {
     // D-53 (#3469): the Project also shows Contacts (the retired Project page's Contacts tab).
-    sprk_project: { left: ['information', 'documents', 'invoices', 'contacts'], right: ['messages', 'tasksEvents'] },
-    sprk_matter: { left: ['information', 'documents', 'invoices'], right: ['messages', 'tasksEvents'] },
-    sprk_workassignment: { left: ['information', 'documents'], right: ['messages', 'tasksEvents'] },
+    // D-25 (owner decision 2026-12-11): Events is a full-width row below the two columns on a Matter, Project and Work assignment.
+    sprk_project: {
+      left: ['information', 'documents', 'invoices', 'contacts'],
+      right: ['messages'],
+      full: ['tasksEvents'],
+    },
+    sprk_matter: { left: ['information', 'documents', 'invoices'], right: ['messages'], full: ['tasksEvents'] },
+    sprk_workassignment: { left: ['information', 'documents'], right: ['messages'], full: ['tasksEvents'] },
     sprk_invoice: { left: ['information', 'outcome', 'files'], right: ['messages'] },
     sprk_servicerequest: { left: ['information', 'documents'], right: ['messages'] },
     sprk_document: { left: ['information', 'preview'], right: [] },
@@ -1285,8 +1292,17 @@ describe('FR-01 template sections', () => {
         expect(sectionIds(within(dialog).getByTestId('record-template-right'))).toEqual(want.right);
         expect(within(dialog).getByTestId('record-template-columns').getAttribute('data-columns')).toBe('2');
       }
+      // The full-width row (D-25): the listed sections below both columns; a type with none draws no such row.
+      if (want.full) {
+        const full = await within(dialog).findByTestId('record-template-full');
+        expect(sectionIds(full)).toEqual(want.full);
+        expect(sectionIds(left)).not.toContain('tasksEvents');
+        expect(sectionIds(within(dialog).getByTestId('record-template-right'))).not.toContain('tasksEvents');
+      } else {
+        expect(within(dialog).queryByTestId('record-template-full')).toBeNull();
+      }
       // Every section is a labelled region (its card header names it).
-      for (const id of [...want.left, ...want.right]) {
+      for (const id of [...want.left, ...want.right, ...(want.full ?? [])]) {
         expect(within(dialog).getByTestId(`record-section-${id}`).getAttribute('aria-label')).toBeTruthy();
       }
     }

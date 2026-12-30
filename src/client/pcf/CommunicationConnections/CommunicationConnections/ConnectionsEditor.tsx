@@ -75,6 +75,7 @@ import {
   type FiledAssociation,
   type AiSuggestedType,
   type CandidateGroup,
+  type CandidateDisplayLookup,
   confidenceBand,
   deriveConnections,
   deriveAiSuggestedTypes,
@@ -84,6 +85,7 @@ import {
   groupConnectionsByAction,
   isConnectionConfirmed,
   entityLabel,
+  looksLikeGuid,
 } from '@spaarke/communication-components/logic/connections';
 
 export type ReviewLayout = 'summary' | 'card' | 'rail';
@@ -142,12 +144,12 @@ export interface ConnectionsEditorProps extends ConnectionsCallbacks {
    */
   primaryField?: string;
   /**
-   * Resolve a friendly display name for a target (entity + GUID). The App supplies
-   * this from the catalog-driven name resolution; returns undefined when no name
-   * has been resolved yet, in which case the slot's own `targetName` (GUID
-   * fallback) is used. Keeps the editor free of any webApi dependency.
+   * A target's display values (entity + GUID), resolved by the App through the reader's own access: a value (readable),
+   * `null` (the reader cannot read it) or `undefined` (not resolved yet). Candidate names are resolved through the
+   * reader's own access; provenance tokens are not a source of display values. Keeps the editor free of any webApi
+   * dependency.
    */
-  resolveDisplayName?: (entity: string, id: string) => string | undefined;
+  resolveDisplay?: CandidateDisplayLookup;
   /**
    * The record's actually-filed regarding lookups (incl. manual "Link another"
    * ones the engine never suggested). Merged into the slots so the surface shows
@@ -426,26 +428,28 @@ function DecisionBlock({
   conn,
   busy,
   readOnly,
-  resolveDisplayName,
+  resolveDisplay,
   onConfirm,
 }: {
   conn: Connection;
   busy: boolean;
   readOnly: boolean;
-  resolveDisplayName?: (entity: string, id: string) => string | undefined;
+  resolveDisplay?: CandidateDisplayLookup;
   onConfirm: (conn: Connection, chosen?: ProvenanceCandidate) => void;
 }): JSX.Element {
   const s = useStyles();
   // Collapse duplicate-named alternatives so the reviewer sees the DISTINCT choices.
   const groups: CandidateGroup[] = React.useMemo(
-    () => groupCandidatesByName(conn.alternatives ?? []),
-    [conn.alternatives]
+    () => groupCandidatesByName(conn.alternatives ?? [], resolveDisplay),
+    [conn.alternatives, resolveDisplay]
   );
   const [selected, setSelected] = React.useState<string | null>(null);
   const slot = conn.slotLabel.toLowerCase();
 
+  // The name the reader can read; the record type when there is none (not readable, or not resolved yet).
   const nameOf = (g: CandidateGroup) =>
-    resolveDisplayName?.(g.candidates[0].targetEntity, g.candidates[0].targetId) ?? g.targetName;
+    resolveDisplay?.(g.candidates[0].targetEntity, g.candidates[0].targetId)?.name ??
+    entityLabel(g.candidates[0].targetEntity);
 
   return (
     <div>
@@ -503,6 +507,20 @@ function DecisionBlock({
   );
 }
 
+/**
+ * A row's name and number. The name is one the reader can read (resolved through the reader's own access) or the written
+ * regarding's own name (a filed lookup); otherwise none, and the row shows the record type only. Never a value recorded
+ * in the provenance.
+ */
+function rowIdentity(
+  conn: Connection,
+  resolveDisplay?: CandidateDisplayLookup
+): { name: string | undefined; number: string | undefined } {
+  const resolved = resolveDisplay?.(conn.entity, conn.targetId);
+  const written = conn.targetName && !looksLikeGuid(conn.targetName) ? conn.targetName : undefined;
+  return { name: resolved?.name ?? written, number: resolved?.recordNumber ?? conn.recordNumber };
+}
+
 // ── Filed-automatically: a done row with ★ primary + change / unlink ──
 function FiledRow({
   conn,
@@ -510,7 +528,7 @@ function FiledRow({
   isPrimary,
   busy,
   readOnly,
-  resolveDisplayName,
+  resolveDisplay,
   onChange,
   onSetPrimary,
   onUnlink,
@@ -520,13 +538,13 @@ function FiledRow({
   isPrimary: boolean;
   busy: boolean;
   readOnly: boolean;
-  resolveDisplayName?: (entity: string, id: string) => string | undefined;
+  resolveDisplay?: CandidateDisplayLookup;
   onChange: (conn: Connection) => void;
   onSetPrimary: (conn: Connection) => void;
   onUnlink: (conn: Connection) => void;
 }): JSX.Element {
   const s = useStyles();
-  const name = resolveDisplayName?.(conn.entity, conn.targetId) ?? conn.targetName;
+  const { name, number } = rowIdentity(conn, resolveDisplay);
 
   return (
     <div className={mergeClasses(s.row, !first && s.rowBorder)}>
@@ -535,9 +553,9 @@ function FiledRow({
       </span>
       <div className={s.rec}>
         <Text className={s.recName}>
-          {name}
-          {conn.recordNumber ? <span className={s.recNum}>· {conn.recordNumber}</span> : null}
-          <span className={s.typeTag}>{entityLabel(conn.entity)}</span>
+          {name ?? entityLabel(conn.entity)}
+          {number ? <span className={s.recNum}>· {number}</span> : null}
+          {name ? <span className={s.typeTag}>{entityLabel(conn.entity)}</span> : null}
         </Text>
       </div>
       {isPrimary ? (
@@ -596,7 +614,7 @@ function SuggestedRow({
   first,
   busy,
   readOnly,
-  resolveDisplayName,
+  resolveDisplay,
   onConfirm,
   onDismiss,
 }: {
@@ -604,20 +622,20 @@ function SuggestedRow({
   first: boolean;
   busy: boolean;
   readOnly: boolean;
-  resolveDisplayName?: (entity: string, id: string) => string | undefined;
+  resolveDisplay?: CandidateDisplayLookup;
   onConfirm: (conn: Connection) => void;
   onDismiss: (key: string) => void;
 }): JSX.Element {
   const s = useStyles();
-  const name = resolveDisplayName?.(conn.entity, conn.targetId) ?? conn.targetName;
+  const { name, number } = rowIdentity(conn, resolveDisplay);
   return (
     <div className={mergeClasses(s.row, !first && s.rowBorder)}>
       <span className={s.ico}>{entityIcon(conn.entity)}</span>
       <div className={s.rec}>
         <Text className={s.recName}>
-          {name}
-          {conn.recordNumber ? <span className={s.recNum}>· {conn.recordNumber}</span> : null}
-          <span className={s.typeTag}>{entityLabel(conn.entity)}</span>
+          {name ?? entityLabel(conn.entity)}
+          {number ? <span className={s.recNum}>· {number}</span> : null}
+          {name ? <span className={s.typeTag}>{entityLabel(conn.entity)}</span> : null}
         </Text>
       </div>
       <span />
@@ -718,7 +736,7 @@ function EditorBody({
   busy,
   confirmedFields,
   primaryField,
-  resolveDisplayName,
+  resolveDisplay,
   filedAssociations,
   onConfirm,
   onChange,
@@ -733,7 +751,7 @@ function EditorBody({
   busy: boolean;
   confirmedFields: Set<string>;
   primaryField?: string;
-  resolveDisplayName?: (entity: string, id: string) => string | undefined;
+  resolveDisplay?: CandidateDisplayLookup;
   filedAssociations?: FiledAssociation[];
   onConfirm: (conn: Connection, chosen?: ProvenanceCandidate) => void;
   onChange: (conn: Connection) => void;
@@ -804,7 +822,7 @@ function EditorBody({
                   conn={conn}
                   busy={busy}
                   readOnly={readOnly}
-                  resolveDisplayName={resolveDisplayName}
+                  resolveDisplay={resolveDisplay}
                   onConfirm={onConfirm}
                 />
               </React.Fragment>
@@ -831,7 +849,7 @@ function EditorBody({
                 isPrimary={conn.field === effectivePrimary}
                 busy={busy}
                 readOnly={readOnly}
-                resolveDisplayName={resolveDisplayName}
+                resolveDisplay={resolveDisplay}
                 onChange={onChange}
                 onSetPrimary={onSetPrimary}
                 onUnlink={onUnlink}
@@ -858,7 +876,7 @@ function EditorBody({
                 first={i === 0}
                 busy={busy}
                 readOnly={readOnly}
-                resolveDisplayName={resolveDisplayName}
+                resolveDisplay={resolveDisplay}
                 onConfirm={onConfirm}
                 onDismiss={onDismiss}
               />
@@ -933,7 +951,7 @@ export function ConnectionsEditor(props: ConnectionsEditorProps): JSX.Element | 
     busy,
     confirmedFields: props.confirmedFields ?? new Set<string>(),
     primaryField: props.primaryField,
-    resolveDisplayName: props.resolveDisplayName,
+    resolveDisplay: props.resolveDisplay,
     filedAssociations,
     onConfirm: props.onConfirm ?? (() => undefined),
     onChange: props.onChange ?? (() => undefined),

@@ -1,0 +1,1 @@
+Start from the first date present of the asset date asset.dates.priority, else asset.dates.filing

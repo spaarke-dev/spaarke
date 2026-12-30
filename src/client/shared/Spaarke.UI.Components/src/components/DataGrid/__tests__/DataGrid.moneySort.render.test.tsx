@@ -442,6 +442,39 @@ describe('DataGrid — Export to Excel writes every cell as displayed', () => {
     expect(lines.join('')).not.toContain('extensionData');
   });
 
+  // #3050: an Xrm.WebApi option set is a plain integer with a label annotation, and an Xrm lookup has no `{column}` key.
+  // A host renderer that returns an element has no text to read; the export writes the label the grid shows.
+  it('a host renderer that returns an element for an Xrm option set or lookup exports the label, not the integer or nothing', async () => {
+    const suffix = '@OData.Community.Display.V1.FormattedValue';
+    const rows = [
+      {
+        sprk_invoiceid: 'i-1',
+        sprk_name: 'INV-a',
+        sprk_status: 1,
+        [`sprk_status${suffix}`]: 'Draft',
+        sprk_ref: 'R-1',
+        _sprk_owner_value: 'c-1',
+        [`_sprk_owner_value${suffix}`]: 'Lee',
+      },
+      {
+        // No label: the integer is the cell text, and the nameless lookup is empty (controls).
+        sprk_invoiceid: 'i-2',
+        sprk_name: 'INV-b',
+        sprk_status: 2,
+        sprk_ref: 'R-2',
+        _sprk_owner_value: 'c-2',
+      },
+    ];
+    const { lines } = await exportOf(rows, {
+      columnRenderers: {
+        sprk_status: () => React.createElement('em', null, 'custom'),
+        sprk_owner: () => React.createElement('em', null, 'owner'),
+      },
+    });
+    expect(lines[1]).toBe('INV-a,,Draft,R-1,Lee');
+    expect(lines[2]).toBe('INV-b,,2,R-2,');
+  });
+
   // Owner decision 2026-11-24: a date column exports the date the grid shows, not the raw UTC timestamp.
   describe('a date column', () => {
     const AT = '2026-10-02T12:00:00Z';

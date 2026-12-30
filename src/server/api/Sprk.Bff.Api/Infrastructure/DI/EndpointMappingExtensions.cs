@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Api;
 using Sprk.Bff.Api.Api.Admin;
+using Sprk.Bff.Api.Api.AgentProfiles;
 using Sprk.Bff.Api.Api.Ai;
 using Sprk.Bff.Api.Api.Events;
 using Sprk.Bff.Api.Api.Signals;
@@ -11,12 +12,14 @@ using Sprk.Bff.Api.Api.FieldMappings;
 using Sprk.Bff.Api.Api.Finance;
 using Sprk.Bff.Api.Api.Insights;
 using Sprk.Bff.Api.Api.Intake;
+using Sprk.Bff.Api.Api.Ip;
 using Sprk.Bff.Api.Api.Mcp;
 using Sprk.Bff.Api.Api.Membership;
 using Sprk.Bff.Api.Api.Platform;
 using Sprk.Bff.Api.Api.Records;
 using Sprk.Bff.Api.Api.Notifications;
 using Sprk.Bff.Api.Api.Office;
+using Sprk.Bff.Api.Api.Onboarding;
 using Sprk.Bff.Api.Api.Reporting;
 using Sprk.Bff.Api.Api.SpeAdmin;
 using Sprk.Bff.Api.Api.Workspace;
@@ -261,6 +264,9 @@ public static class EndpointMappingExtensions
         // re-filed in the browser (G5). UNCONDITIONAL (bff-extensions.md §F.1): IDataverseUserClient, IRecordOwnershipResolver,
         // IFieldMappingDataverseService and CoreAncestorRestamper are all registered unconditionally.
         app.MapChildRecordEndpoints();
+        // spaarke-ip-module-r1 task 021: /api/ip (the typed key-field change). UNCONDITIONAL: IDataverseUserClient and
+        // IGenericEntityService are registered unconditionally; the IP module registers nothing it maps.
+        app.MapIpEndpoints();
         // Ontology task 071 (D-111): a person records how a budget inquiry turned out (write as the caller, record-level filter).
         app.MapInquiryEndpoints();
         // spaarke-intake-pipeline-r1 task 025: MapIntakeApprovalEndpoints() REMOVED; the intake claim is POST /api/v1/signals/{signalId}/claim
@@ -268,6 +274,9 @@ public static class EndpointMappingExtensions
         // spaarke-intake-pipeline-r1 task 024 (FR-16): the internal run status of a request (Read on the request, as the caller).
         // Unconditional: IntakeRunStatusService is registered unconditionally (JobProcessingModule).
         app.MapIntakeRunStatusEndpoints();
+        // spaarke-intake-pipeline-r1 task 022 (FR-14): the Console door, POST /api/intake/requests. Unconditional: IntakeRequestSubmitService is
+        // registered unconditionally (JobProcessingModule); the door switch is IntakePipeline:Doors:Console (ADR-032).
+        app.MapIntakeSubmitEndpoints();
         app.MapScorecardCalculatorEndpoints();
 
         if (app.Configuration.GetValue<bool>("DocumentIntelligence:Enabled") &&
@@ -279,6 +288,8 @@ public static class EndpointMappingExtensions
             // §F.1 asymmetric-registration rule): AnalysisResultPersistence (this endpoint's
             // dependency) is registered only when this gate is ON (AnalysisServicesModule.cs).
             app.MapReviewMemoEndpoints();
+            // specialist-legal-agents-contracts-r2 task 030: the profile page. Inside the SAME compound gate: AgentProfileWriter is registered by AiModule.
+            app.MapAgentProfileEndpoints();
             app.MapPlaybookEndpoints();
             // MapAiPlaybookBuilderEndpoints removed 2026-07-07 (redesign-r1 task 050, FR-P4-04 server
             // leg): /api/ai/playbook-builder/* had zero client callers after task 053 deleted the
@@ -353,8 +364,9 @@ public static class EndpointMappingExtensions
 
         // POST /api/ai/document-intelligence/match-records and /associate-record (RecordMatchEndpoints) were
         // REMOVED by unified-access-control-r2 task 164 (owner round 10 item 1): no caller in the repo and not
-        // in any published API description (sweep findings #31 and #32). RecordMatchService stays — the
-        // background AttachmentClassificationJobHandler uses it with fixed arguments.
+        // in any published API description (sweep findings #31 and #32). RecordMatchService stayed for the background
+        // attachment-classification job, which spaarke-ai-platform-consolidation-r1 task 032 (#3653) then deleted; the
+        // service now has no caller, and its removal is a follow-up.
         if (app.Configuration.GetValue<bool>("DocumentIntelligence:RecordMatchingEnabled"))
         {
             app.MapRecordMatchingAdminEndpoints();
@@ -431,11 +443,6 @@ public static class EndpointMappingExtensions
         // registered unconditionally (real or Null-Object) by AddNotificationsModule, so metadata
         // generation succeeds at startup with SignalR OFF (ADR-032 — no asymmetric registration).
         app.MapNotificationsEndpoints();
-
-        // ACS Event Grid inbound ingress (messaging-communication-app-r1 task 030 / FR-02). Public webhook
-        // (AllowAnonymous — Event Grid presents no OAuth token); authenticity enforced inside the ingress
-        // service (subscription-validation handshake + fail-closed topic allow-list + optional ?sig= secret).
-        app.MapAcsEventGridEndpoints();
 
         // Insights Engine admin endpoints (/api/insights/admin/*) — manual SME authoring
         // of Precedents (D-P3 Phase 1 mode of D-61). Zone B per SPEC §3.5 — consumes
@@ -526,6 +533,21 @@ public static class EndpointMappingExtensions
         // Behind RequireAuthorization("SystemAdmin"), as the jobs group above. UNCONDITIONAL: IntakeRunStore and
         // DeadLetterQueueService are registered unconditionally (JobProcessingModule, WorkersModule).
         app.MapAdminIntakeRunsEndpoints();
+
+        // admin-monitoring-list-r1 task 023b (FR-22): /api/admin/communications/held, the held inbound e-mails: list, send again, remove.
+        // Behind RequireAuthorization("SystemAdmin"). UNCONDITIONAL: DeadLetterQueueService is registered unconditionally.
+        app.MapHeldEmailAdminEndpoints();
+
+        // spaarke-data-onboarding-r1 task 036c (FR-03) — POST /api/admin/onboarding/batches/{batchId}/approve. Authenticated group;
+        // the route's ImportBatchAuthorizationFilter admits only members of the configured batch approver team (ADR-008).
+        app.MapOnboardingAdminEndpoints();
+
+        // spaarke-data-onboarding-r1 task 015 slice 4e-2 — POST /api/onboarding/batches/{batchId}/owner-answers. For the import job only:
+        // an app-only token with the route's own app role (OwnerAnswersAuthorizationFilter, ADR-008).
+        app.MapOwnerAnswersEndpoints();
+
+        // spaarke-data-onboarding-r1 task 035 — POST /api/onboarding/batches/{batchId}/person-answers. Same caller and same gate.
+        app.MapPersonAnswersEndpoints();
 
         // R3 task 035 (FR-1A.9) — User-facing membership endpoint.
         // GET /api/users/me/memberships/{entityType} — resolves caller's memberships per

@@ -176,7 +176,7 @@ describe('/me refusals are not defaulted to a stand-in user', () => {
     [403, 'denied'],
   ] as const)(
     '%s → fetchMeEntitlements rejects with that status',
-    async status => {
+    async (status, _outcome) => {
       await load();
       nextStatus = status;
       const { fetchMeEntitlements } = await import('../src/api/me-client');

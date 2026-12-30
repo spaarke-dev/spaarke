@@ -6,7 +6,9 @@ using Sprk.Bff.Api.Configuration;
 using Sprk.Bff.Api.Models.Ai.SemanticSearch;
 using Sprk.Bff.Api.Services.Ai;
 using Sprk.Bff.Api.Services.Ai.Visualization;
+using Sprk.Bff.Api.Infrastructure.Auth;
 using Sprk.Bff.Api.Infrastructure.Authentication;
+using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 
 namespace Sprk.Bff.Api.Api.Ai;
 
@@ -121,66 +123,33 @@ public static class VisualizationEndpoints
             });
         }
 
-        // Tenant comes from the caller's token, never from the request (task 059). Before that task
-        // this handler read `?tenantId=` and nothing else — no claim was consulted at all — so any
-        // authenticated user could read any tenant's document-relationship graph by editing the URL.
-        // The DocumentRelationshipViewer PCF still sends the parameter; it is now simply ignored,
-        // which is why the property was deleted from VisualizationQueryParameters rather than left
-        // readable.
-        var tenantId = TenantResolution.ResolveTenantId(httpContext.User);
-        if (string.IsNullOrWhiteSpace(tenantId))
-        {
-            return Results.Problem(
-                statusCode: 401,
-                title: "Unauthorized",
-                detail: "Tenant identity ('tid' claim) not found in authentication token.");
-        }
-
-        // `countOnly` is honoured in the RESPONSE, never in the QUERY. The service's count-only fast path
-        // returns a bare `TotalResults` and no nodes — and a count of rows nobody authorized is the same
-        // disclosure as the rows, one bit at a time: on a matter the caller is denied, it answers "how
-        // many documents resemble this one in a matter you cannot open". There is nothing to trim if
-        // nothing is materialised, so the fast path is not taken and the count is computed from the
-        // PERMITTED rows. The saving it existed for is real but not ours to spend here; the latency cost
-        // is recorded in notes/032-authorization-hardening.md.
-        var countOnly = query.CountOnly ?? false;
-
-        // Build visualization options from query parameters
-        var options = new VisualizationOptions
-        {
-            TenantId = tenantId,
-            Threshold = query.Threshold ?? 0.65f,
-            Limit = Math.Clamp(query.Limit ?? 25, 1, 50),
-            Depth = Math.Clamp(query.Depth ?? 1, 1, 3),
-            IncludeKeywords = query.IncludeKeywords ?? true,
-            DocumentTypes = query.DocumentTypes?.ToList(),
-            IncludeParentEntity = query.IncludeParentEntity ?? true,
-            RelationshipTypeFilter = query.RelationshipTypes?.ToList(),
-            CountOnly = false
-        };
-
+        // Tenant comes from the caller's token, never from the request (task 059): checked first in
+        // FindAndAuthorizeRelatedAsync, before the search runs, and answered below with the 401 this handler has always sent.
         try
         {
-            logger.LogInformation(
-                "[VISUALIZATION] Getting related documents: DocumentId={DocumentId}, TenantId={TenantId}, Threshold={Threshold}, Limit={Limit}, Depth={Depth}",
-                documentId, options.TenantId, options.Threshold, options.Limit, options.Depth);
-
             // GitHub #3405: the filter recognised this id as the caller's own upload, so compare against the upload's held
-            // embedding. Any other id is a stored document. The rows are authorized below either way.
+            // embedding. Any other id is a stored document. The rows are authorized either way, by the same result phase the
+            // shared method (VisualizationAuthorizationFilter.GetRelatedDocumentsAsCallerAsync) runs.
             var uploadId = (httpContext.Items[VisualizationAuthorization.HttpContextItemsKey] as VisualizationAuthorization)?.UploadId;
             var callerObjectId = CallerResolution.ResolveObjectId(httpContext.User);
-            var response = uploadId == documentId && !string.IsNullOrWhiteSpace(callerObjectId)
-                ? await visualizationService.GetRelatedToUploadAsync(documentId, callerObjectId, options, cancellationToken)
-                : await visualizationService.GetRelatedDocumentsAsync(documentId, options, cancellationToken);
 
-            response = await AuthorizeRowsAsync(
-                response, httpContext.User, httpContext, authorizationService, logger, cancellationToken);
+            var access = await FindAndAuthorizeRelatedAsync(
+                httpContext,
+                documentId,
+                query,
+                (sourceId, options, ct) => uploadId == sourceId && !string.IsNullOrWhiteSpace(callerObjectId)
+                    ? visualizationService.GetRelatedToUploadAsync(sourceId, callerObjectId, options, ct)
+                    : visualizationService.GetRelatedDocumentsAsync(sourceId, options, ct),
+                authorizationService,
+                logger,
+                cancellationToken);
 
-            logger.LogInformation(
-                "[VISUALIZATION] Found related documents: DocumentId={DocumentId}, NodeCount={NodeCount}, EdgeCount={EdgeCount}, Latency={Latency}ms",
-                documentId, response.Nodes.Count, response.Edges.Count, response.Metadata.SearchLatencyMs);
+            if (access.Outcome == VisualizationAccessOutcome.MissingTenantIdentity)
+            {
+                return Results.Problem(statusCode: 401, title: "Unauthorized", detail: access.Detail);
+            }
 
-            return Results.Ok(countOnly ? ToCountOnly(response) : response);
+            return Results.Ok(access.Response);
         }
         catch (FeatureDisabledException ex)
         {
@@ -435,6 +404,79 @@ public static class VisualizationEndpoints
     }
 
     /// <summary>
+    /// The result phase of <c>GET /related/{documentId}</c>: the ONE implementation, behind both this route's handler and
+    /// <see cref="VisualizationAuthorizationFilter.GetRelatedDocumentsAsCallerAsync(HttpContext?, Guid, VisualizationQueryParameters?, Func{Guid, VisualizationOptions, CancellationToken, Task{DocumentGraphResponse}}, CancellationToken)"/>
+    /// (spaarke-ai-platform-consolidation-r1 task 040). In order: the tenant from the caller's token, the options, the search
+    /// (<paramref name="findRelated"/>, called once), the per-neighbour Read check (<see cref="AuthorizeRowsAsync"/>), and the
+    /// <c>countOnly</c> projection of the trimmed graph.
+    /// </summary>
+    /// <remarks>
+    /// Assumes the source document was authorized by the request phase (<c>VisualizationAuthorizationFilter.DecideRequestAsync</c>):
+    /// the route's handler reaches it only past its forcing function, and the shared method only after its own request decision.
+    /// Exceptions from <paramref name="findRelated"/> propagate; the handler maps them to its responses.
+    /// </remarks>
+    /// <returns><see cref="VisualizationAccess.MissingTenantIdentity"/>, or an allowed answer carrying the trimmed graph.</returns>
+    internal static async Task<VisualizationAccess> FindAndAuthorizeRelatedAsync(
+        HttpContext httpContext,
+        Guid documentId,
+        VisualizationQueryParameters query,
+        Func<Guid, VisualizationOptions, CancellationToken, Task<DocumentGraphResponse>> findRelated,
+        IAiAuthorizationService authorizationService,
+        ILogger logger,
+        CancellationToken cancellationToken)
+    {
+        // Tenant comes from the caller's token, never from the request (task 059). Before that task
+        // this handler read `?tenantId=` and nothing else — no claim was consulted at all — so any
+        // authenticated user could read any tenant's document-relationship graph by editing the URL.
+        // The DocumentRelationshipViewer PCF still sends the parameter; it is now simply ignored,
+        // which is why the property was deleted from VisualizationQueryParameters rather than left
+        // readable.
+        var tenantId = TenantResolution.ResolveTenantId(httpContext.User);
+        if (string.IsNullOrWhiteSpace(tenantId))
+        {
+            return VisualizationAccess.MissingTenantIdentity;
+        }
+
+        // `countOnly` is honoured in the RESPONSE, never in the QUERY. The service's count-only fast path
+        // returns a bare `TotalResults` and no nodes — and a count of rows nobody authorized is the same
+        // disclosure as the rows, one bit at a time: on a matter the caller is denied, it answers "how
+        // many documents resemble this one in a matter you cannot open". There is nothing to trim if
+        // nothing is materialised, so the fast path is not taken and the count is computed from the
+        // PERMITTED rows. The saving it existed for is real but not ours to spend here; the latency cost
+        // is recorded in notes/032-authorization-hardening.md.
+        var countOnly = query.CountOnly ?? false;
+
+        // Build visualization options from query parameters
+        var options = new VisualizationOptions
+        {
+            TenantId = tenantId,
+            Threshold = query.Threshold ?? 0.65f,
+            Limit = Math.Clamp(query.Limit ?? 25, 1, 50),
+            Depth = Math.Clamp(query.Depth ?? 1, 1, 3),
+            IncludeKeywords = query.IncludeKeywords ?? true,
+            DocumentTypes = query.DocumentTypes?.ToList(),
+            IncludeParentEntity = query.IncludeParentEntity ?? true,
+            RelationshipTypeFilter = query.RelationshipTypes?.ToList(),
+            CountOnly = false
+        };
+
+        logger.LogInformation(
+            "[VISUALIZATION] Getting related documents: DocumentId={DocumentId}, TenantId={TenantId}, Threshold={Threshold}, Limit={Limit}, Depth={Depth}",
+            documentId, options.TenantId, options.Threshold, options.Limit, options.Depth);
+
+        var response = await findRelated(documentId, options, cancellationToken);
+
+        response = await AuthorizeRowsAsync(
+            response, httpContext.User, httpContext, authorizationService, logger, cancellationToken);
+
+        logger.LogInformation(
+            "[VISUALIZATION] Found related documents: DocumentId={DocumentId}, NodeCount={NodeCount}, EdgeCount={EdgeCount}, Latency={Latency}ms",
+            documentId, response.Nodes.Count, response.Edges.Count, response.Metadata.SearchLatencyMs);
+
+        return VisualizationAccess.RowsAllowed(countOnly ? ToCountOnly(response) : response);
+    }
+
+    /// <summary>
     /// Upper bound on document-access checks spent assembling one graph.
     /// </summary>
     /// <remarks>
@@ -579,6 +621,8 @@ public static class VisualizationEndpoints
             .Where(n => !NodeTypes.IsParentHub(n.Type) || hubsWithSurvivors.Contains(n.Id))
             .ToList();
 
+        keptNodes = await WithholdUnreadableHubNamesAsync(keptNodes, httpContext, logger, cancellationToken);
+
         var keptNodeIds = keptNodes.Select(n => n.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var keptEdges = response.Edges
             .Where(e => keptNodeIds.Contains(e.Source) && keptNodeIds.Contains(e.Target))
@@ -641,6 +685,101 @@ public static class VisualizationEndpoints
                 Warnings = warnings
             }
         };
+    }
+
+    /// <summary>
+    /// The parent hubs whose label is another record's name, by node-id prefix (<c>CreateParentHubNode</c>), with that record's
+    /// entity set. The email hub is not here: its label is the source document's own email subject.
+    /// </summary>
+    private static readonly IReadOnlyList<(string NodeType, string IdPrefix, string EntitySet)> NamedParentHubs =
+    [
+        (NodeTypes.Matter, "matter-", "sprk_matters"),
+        (NodeTypes.Project, "project-", "sprk_projects"),
+        (NodeTypes.Invoice, "invoice-", "sprk_invoices"),
+    ];
+
+    /// <summary>
+    /// spaarkeai-word-add-in-r1 task 162b (owner decision 2026-12-12): a caller may read the source (for example a copy of a secure
+    /// document, readable through the secure record's mirror) without being able to read the matter, project or invoice it is filed
+    /// to. Such a surviving hub keeps its place in the graph (its node id, like the source's own lookup, carries only the record id)
+    /// but gets the generic type label and an empty record URL.
+    /// <para>
+    /// Defence in depth for the label: today <c>CreateParentHubNode</c>'s <c>MatterName</c>/<c>ProjectName</c>/<c>InvoiceName</c> are
+    /// not filled by <c>MapToDocumentEntityWithLookups</c> (ids only), so in production the label is already the generic one. The
+    /// visible change is the emptied <c>RecordUrl</c>; the name check holds if those names are ever filled.
+    /// </para>
+    /// <para>
+    /// Asked as the caller, in one batch, through <see cref="CallerRecordAccessProbe.GetCallerRightsForRecordsOrUnknownAsync"/>
+    /// (the caller's bearer token, OBO). Fails closed (ADR-003): no probe, no token, an unknown answer or an unparsable hub id
+    /// withholds the name.
+    /// </para>
+    /// </summary>
+    private static async Task<List<DocumentNode>> WithholdUnreadableHubNamesAsync(
+        List<DocumentNode> nodes,
+        HttpContext httpContext,
+        ILogger logger,
+        CancellationToken cancellationToken)
+    {
+        var hubs = nodes
+            .Select((node, index) => (node, index, spec: NamedParentHubs.FirstOrDefault(s => s.NodeType == node.Type)))
+            .Where(h => h.spec.NodeType is not null)
+            .ToList();
+        if (hubs.Count == 0)
+        {
+            return nodes;
+        }
+
+        var readable = new HashSet<int>();
+        var targets = new List<(string EntitySet, Guid RecordId)>();
+        var targetIndexes = new List<int>();
+        foreach (var (node, index, spec) in hubs)
+        {
+            if (node.Id.StartsWith(spec.IdPrefix, StringComparison.OrdinalIgnoreCase)
+                && Guid.TryParse(node.Id.AsSpan(spec.IdPrefix.Length), out var recordId)
+                && recordId != Guid.Empty)
+            {
+                targets.Add((spec.EntitySet, recordId));
+                targetIndexes.Add(index);
+            }
+        }
+
+        var probe = httpContext.RequestServices?.GetService<CallerRecordAccessProbe>();
+        var token = TokenHelper.ExtractBearerTokenOrNull(httpContext);
+        if (targets.Count > 0 && probe is not null && !string.IsNullOrEmpty(token))
+        {
+            var answers = await probe.GetCallerRightsForRecordsOrUnknownAsync(token, targets, cancellationToken);
+            for (var i = 0; i < targets.Count && i < answers.Count; i++)
+            {
+                if (answers[i] is { } rights && rights.HasFlag(AccessRights.Read))
+                {
+                    readable.Add(targetIndexes[i]);
+                }
+            }
+        }
+
+        var withheld = hubs.Count(h => !readable.Contains(h.index));
+        if (withheld == 0)
+        {
+            return nodes;
+        }
+
+        logger.LogInformation(
+            "[VISUALIZATION] Withheld the name of {Withheld} of {Hubs} parent hub(s) the caller cannot read (probe available: {HasProbe})",
+            withheld, hubs.Count, probe is not null);
+
+        var result = new List<DocumentNode>(nodes);
+        foreach (var (node, index, _) in hubs)
+        {
+            if (!readable.Contains(index))
+            {
+                result[index] = node with
+                {
+                    Data = node.Data with { Label = NodeTypes.GetLabel(node.Type), RecordUrl = string.Empty },
+                };
+            }
+        }
+
+        return result;
     }
 
     /// <summary>

@@ -237,6 +237,9 @@ public sealed class DocumentContainerRelocator
     /// <summary>Who an APP-ONLY upload was made for (task 171 attach fix); without it an app-uploaded file is refused.</summary>
     private readonly UploadAttribution? _uploadAttribution;
 
+    /// <summary>Whether <c>sprk_modifiedbyperson</c> exists in this environment (GitHub #3677); shared process-wide by default.</summary>
+    private readonly DocumentModifierPersonAvailability _modifierColumn;
+
     /// <summary>
     /// Where the ADR-004 job queue is resolved from, on first use (<see cref="QueueReleaseRetryAsync"/>) — never at
     /// construction: the attach route constructs this type on every client upload and must not fail where Service Bus is
@@ -280,8 +283,10 @@ public sealed class DocumentContainerRelocator
         IConfiguration configuration,
         TimeProvider? timeProvider = null,
         UploadAttribution? uploadAttribution = null,
-        IServiceProvider? services = null)
+        IServiceProvider? services = null,
+        DocumentModifierPersonAvailability? modifierColumn = null)
     {
+        _modifierColumn = modifierColumn ?? DocumentModifierPersonAvailability.Shared;
         _uploadAttribution = uploadAttribution;
         _services = services;
         _resolver = resolver ?? throw new ArgumentNullException(nameof(resolver));
@@ -528,7 +533,7 @@ public sealed class DocumentContainerRelocator
     /// </remarks>
     public async Task<PointerAttachResult> AttachFileAsync(
         Guid documentId, string? callerObjectId, string? driveId, string? itemId, CancellationToken ct = default,
-        string? callerTenantId = null)
+        string? callerTenantId = null, Guid? callerSystemUserId = null)
     {
         if (documentId == Guid.Empty || string.IsNullOrWhiteSpace(driveId) || string.IsNullOrWhiteSpace(itemId)
             || driveId.Length > 512 || itemId.Length > 512)
@@ -646,7 +651,10 @@ public sealed class DocumentContainerRelocator
             return NotTheUploader(documentId, drive, item, caller);
         }
 
-        await WritePointerAsync(documentId, drive, item, facts.WebUrl, alsoWrite: null, ct).ConfigureAwait(false);
+        // GitHub #3677: attaching the file is the person's change (this write is app-only, so modifiedby is the application user);
+        // the caller's systemuser, when the route resolved one, is recorded as the modifier. null records nobody.
+        await WritePointerAsync(documentId, drive, item, facts.WebUrl, alsoWrite: null, ct, modifiedByPersonId: callerSystemUserId)
+            .ConfigureAwait(false);
         if (consumeBinding)
         {
             // After the pointer is written: the binding has served its one purpose. Consuming it opens no other way of
@@ -657,7 +665,7 @@ public sealed class DocumentContainerRelocator
         _logger.LogInformation(
             "[DOCUMENT-ATTACH] document {DocumentId} -> {Drive}/{Item} (uploaded by its creator, in its derived container).",
             documentId, drive, item);
-        return PointerAttachResult.Attached(drive, item, alreadyAttached: false);
+        return PointerAttachResult.Attached(drive, item, alreadyAttached: false, facts.Name, facts.Size);
     }
 
     private PointerAttachResult NotTheUploader(Guid documentId, string drive, string item, Guid caller)
@@ -677,7 +685,7 @@ public sealed class DocumentContainerRelocator
     /// </summary>
     private Task WritePointerAsync(
         Guid documentId, string drive, string item, string? webUrl, IReadOnlyDictionary<string, object>? alsoWrite,
-        CancellationToken ct)
+        CancellationToken ct, Guid? modifiedByPersonId = null)
     {
         var fields = new Dictionary<string, object>
         {
@@ -696,7 +704,20 @@ public sealed class DocumentContainerRelocator
             fields[column] = value;
         }
 
-        return _dataverse.UpdateAsync(DocumentEntity, documentId, fields, ct);
+        // Only the client attach names a person; a relocation (a system move) never does. Written once more without the column when
+        // the environment does not have it yet (DocumentModifierPersonAvailability), so the pointer itself still lands.
+        return _modifierColumn.RunAsync(
+            async includeModifierPerson =>
+            {
+                if (includeModifierPerson && modifiedByPersonId is { } person && person != Guid.Empty)
+                    fields[DocumentModifierPersonColumn.LogicalName] = new EntityReference(DocumentModifierPersonColumn.TargetEntity, person);
+                else
+                    fields.Remove(DocumentModifierPersonColumn.LogicalName);
+                await _dataverse.UpdateAsync(DocumentEntity, documentId, fields, ct).ConfigureAwait(false);
+                return true;
+            },
+            _logger,
+            usesColumn: modifiedByPersonId is { } named && named != Guid.Empty);
     }
 
     // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
@@ -887,7 +908,15 @@ public sealed class DocumentContainerRelocator
                 "the item is not in the drive the row names").With(prior);
         }
 
-        if (derivation.Allows(sourceDrive))
+        // word-add-in-r1 task 172: a re-file that chooses its own target also moves a filed email's file between two allowed containers.
+        var refilesEmail = purpose == RelocationPurpose.Refile && string.IsNullOrWhiteSpace(expectedTargetContainer);
+        if (refilesEmail && derivation.IsPlaceUnknown)
+        {
+            return DocumentRelocationOutcome.Of(
+                documentId, RelocationState.Undecidable, sourceDrive, sourceItem, null, null, derivation.Reason).With(prior);
+        }
+
+        if (derivation.Allows(sourceDrive) && !(refilesEmail && derivation.MovesFrom(sourceDrive)))
         {
             // Placed. A ledger entry still owed makes this a pending relocation (the row WAS re-pointed); otherwise the
             // file is simply in place (any kept-for-other-records sources are reported, and are settled).
@@ -899,6 +928,13 @@ public sealed class DocumentContainerRelocator
                 : DocumentRelocationOutcome.Of(
                     documentId, RelocationState.InPlace, sourceDrive, sourceItem, sourceDrive, sourceItem, derivation.Reason)
                     .With(prior);
+        }
+
+        // word-add-in-r1 task 172: decided, but not where a move goes (a filed email whose Access Permission could not be told).
+        if (string.IsNullOrWhiteSpace(expectedTargetContainer) && string.IsNullOrWhiteSpace(derivation.PrimaryContainer))
+        {
+            return DocumentRelocationOutcome.Of(
+                documentId, RelocationState.Undecidable, sourceDrive, sourceItem, null, null, derivation.Reason).With(prior);
         }
 
         var target = string.IsNullOrWhiteSpace(expectedTargetContainer)
@@ -963,7 +999,9 @@ public sealed class DocumentContainerRelocator
         var moved = await MoveAsync(documentId, row, sourceDrive, sourceItem, target,
             new ReplayPlan(history.Steps, facts, history.Witness, facts.Name ?? row.GetAttributeValue<string>(FileNameColumn)),
             prior.Ledger, LedgerSourceState.Pending, ct,
-            recheck: token => RecheckBeforeRepointAsync(documentId, sourceDrive, sourceItem, target, token)).ConfigureAwait(false);
+            recheck: token => RecheckBeforeRepointAsync(
+                documentId, sourceDrive, sourceItem, target, token, mustBePrimary: string.IsNullOrWhiteSpace(expectedTargetContainer)))
+            .ConfigureAwait(false);
         if (moved.Failure is not null)
         {
             return moved.Failure.With(prior);
@@ -1067,10 +1105,11 @@ public sealed class DocumentContainerRelocator
     /// still allow <paramref name="target"/>, and the widening guard must still let the move through (the filing or the
     /// owner may have changed while the bytes were copied). Otherwise the move stops there: the caller removes its copy
     /// and writes nothing (<see cref="RelocationState.CheckedOut"/> or <see cref="RelocationState.Failed"/>; a later call
-    /// decides again). A read that faults stops it the same way.
+    /// decides again). A read that faults stops it the same way. <paramref name="mustBePrimary"/>: the move itself chose the target, so
+    /// it must still be where the document belongs; a filed email narrowed meanwhile still ALLOWS its record's container (task 172).
     /// </summary>
     private async Task<DocumentRelocationOutcome?> RecheckBeforeRepointAsync(
-        Guid documentId, string sourceDrive, string sourceItem, string target, CancellationToken ct)
+        Guid documentId, string sourceDrive, string sourceItem, string target, CancellationToken ct, bool mustBePrimary = false)
     {
         if (await RecheckFileUnchangedAsync(documentId, sourceDrive, sourceItem, target, ct).ConfigureAwait(false) is { } changed)
         {
@@ -1078,7 +1117,8 @@ public sealed class DocumentContainerRelocator
         }
 
         var now = await _resolver.DeriveDocumentContainersAsync(documentId, ct).ConfigureAwait(false);
-        if (!now.Decided || !now.Allows(target))
+        if (!now.Decided || !now.Allows(target)
+            || (mustBePrimary && !string.Equals(now.PrimaryContainer?.Trim(), target.Trim(), StringComparison.Ordinal)))
         {
             return DocumentRelocationOutcome.Of(documentId, RelocationState.Failed, sourceDrive, sourceItem, target, null,
                 $"its derived container changed while the file was copied (now: {now.Reason}); the copy was removed and "
@@ -1697,7 +1737,8 @@ public sealed class DocumentContainerRelocator
         else
         {
             var derivation = await _resolver.DeriveDocumentContainersAsync(documentId, ct).ConfigureAwait(false);
-            if (derivation.Decided && !RecordContainerResolver.IsSameContainerId(release.TargetContainer, derivation.PrimaryContainer))
+            if (derivation is { Decided: true, PrimaryContainer: not null }
+                && !RecordContainerResolver.IsSameContainerId(release.TargetContainer, derivation.PrimaryContainer))
             {
                 why = $"the row derives to another container now ({derivation.PrimaryContainer})";
             }
@@ -2933,7 +2974,8 @@ public sealed class DocumentContainerRelocator
                 continue;
             }
 
-            if (!derivation.Allows(currentDrive))
+            // Task 172: a filed email's file that belongs in another allowed container, or whose place is not known, keeps the source.
+            if (!derivation.Allows(currentDrive) || derivation.MovesFrom(currentDrive) || derivation.IsPlaceUnknown)
             {
                 keptFor.Add($"sprk_document:{other}");
                 continue;
@@ -2988,7 +3030,14 @@ public sealed class DocumentContainerRelocator
                 continue;
             }
 
-            if (!derivation.Allows(currentDrive))
+            // Task 172: a stricter email's own attachment record does not follow another document's file into a record's container.
+            if (derivation.IsPlaceUnknown)
+            {
+                unknown.Add($"sprk_communicationattachment {attachment.Id} ({derivation.Reason})");
+                continue;
+            }
+
+            if (!derivation.Allows(currentDrive) || derivation.MovesFrom(currentDrive))
             {
                 keptFor.Add($"sprk_communicationattachment:{attachment.Id}");
                 continue;
@@ -3924,11 +3973,16 @@ public enum PointerAttachOutcome
 }
 
 /// <summary>The result of <see cref="DocumentContainerRelocator.AttachFileAsync"/>.</summary>
+/// <param name="FileName">The attached item's name as Graph reported it during the checks (bff-performance-r1 FR-02: the
+/// queued index reads the extension from it). Set on a first attach only; null on a refusal and on a same-file replay.</param>
+/// <param name="FileSizeBytes">The attached item's size as Graph reported it, on a first attach only.</param>
 public sealed record PointerAttachResult(
-    PointerAttachOutcome Outcome, string? DriveId, string? ItemId, bool AlreadyAttached, string? Detail)
+    PointerAttachOutcome Outcome, string? DriveId, string? ItemId, bool AlreadyAttached, string? Detail,
+    string? FileName = null, long? FileSizeBytes = null)
 {
-    internal static PointerAttachResult Attached(string drive, string item, bool alreadyAttached)
-        => new(PointerAttachOutcome.Attached, drive, item, alreadyAttached, null);
+    internal static PointerAttachResult Attached(
+        string drive, string item, bool alreadyAttached, string? fileName = null, long? fileSizeBytes = null)
+        => new(PointerAttachOutcome.Attached, drive, item, alreadyAttached, null, fileName, fileSizeBytes);
 
     internal static PointerAttachResult Refused(PointerAttachOutcome outcome, string detail)
         => new(outcome, null, null, false, detail);

@@ -161,20 +161,20 @@ describe('side-pane lookup (D-182)', () => {
     expect(button('Next')).toBeEnabled();
   });
 
-  it('an optional Lookup (Outside firm) also opens the pane, scoped to its entity', async () => {
+  it('an optional Lookup (Addressee firm) also opens the pane, scoped to its entity', async () => {
     const firm = { id: 'ffffffff-0000-0000-0000-000000000001', name: 'Acme LLP' };
     const openLookup = pick(firm);
     setup([pathBItem], { openLookup });
     await loaded();
     next();
     await screen.findByTestId('step-action-send-budget-inquiry');
-    click(screen.getByRole('textbox', { name: /^Outside firm/ }));
+    click(screen.getByRole('textbox', { name: /^Addressee firm/ }));
     await waitFor(() =>
       expect(openLookup).toHaveBeenCalledWith(
         expect.objectContaining({ kind: 'Lookup', entity: 'sprk_organization', parameterCode: 'outsideFirm' })
       )
     );
-    await waitFor(() => expect(screen.getByRole('textbox', { name: /^Outside firm/ })).toHaveValue(firm.name));
+    await waitFor(() => expect(screen.getByRole('textbox', { name: /^Addressee firm/ })).toHaveValue(firm.name));
   });
 
   it('a Not filed item passes a null core', async () => {
@@ -243,13 +243,13 @@ describe('side-pane lookup (D-182)', () => {
     next();
     await screen.findByTestId('step-action-send-budget-inquiry');
     // No value yet: nothing to clear.
-    expect(screen.queryByRole('button', { name: 'Clear Outside firm' })).toBeNull();
-    click(screen.getByRole('textbox', { name: /^Outside firm/ }));
-    await waitFor(() => expect(screen.getByRole('textbox', { name: /^Outside firm/ })).toHaveValue(firm.name));
+    expect(screen.queryByRole('button', { name: 'Clear Addressee firm' })).toBeNull();
+    click(screen.getByRole('textbox', { name: /^Addressee firm/ }));
+    await waitFor(() => expect(screen.getByRole('textbox', { name: /^Addressee firm/ })).toHaveValue(firm.name));
 
-    click(screen.getByRole('button', { name: 'Clear Outside firm' }));
-    expect(screen.getByRole('textbox', { name: /^Outside firm/ })).toHaveValue('');
-    expect(screen.queryByRole('button', { name: 'Clear Outside firm' })).toBeNull();
+    click(screen.getByRole('button', { name: 'Clear Addressee firm' }));
+    expect(screen.getByRole('textbox', { name: /^Addressee firm/ })).toHaveValue('');
+    expect(screen.queryByRole('button', { name: 'Clear Addressee firm' })).toBeNull();
 
     enter(screen.getByRole('textbox', { name: /^To\b/ }), 'budgets@acme.example');
     await toConfirm();
@@ -295,7 +295,7 @@ describe('side-pane lookup (D-182)', () => {
     await waitFor(() => expect(screen.getByRole('textbox', { name: /^Budget to revise/ })).toHaveValue(BUDGET_B.name));
   });
 
-  it('K2: the Outside firm (sprk_organization) stays inline when only budgets and contacts are listed', async () => {
+  it('K2: the Addressee firm (sprk_organization) stays inline when only budgets and contacts are listed', async () => {
     const openLookup = Object.assign(pick(null), {
       supportedEntities: ['sprk_budget', 'contact'] as readonly string[],
     });
@@ -303,7 +303,7 @@ describe('side-pane lookup (D-182)', () => {
     await loaded();
     next();
     await screen.findByTestId('step-action-send-budget-inquiry');
-    expect(screen.getByPlaceholderText(/search outside firm/i)).toBeInTheDocument();
+    expect(screen.getByPlaceholderText(/search addressee firm/i)).toBeInTheDocument();
   });
 
   it('a braced, upper-case GUID from the platform pane is stored as the bare lower-case id, as the inline pick stores it', async () => {

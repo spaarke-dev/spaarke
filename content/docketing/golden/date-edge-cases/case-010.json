@@ -1,0 +1,151 @@
+{
+  "schemaVersion": "golden-case-v1",
+  "id": "case-010",
+  "title": "EPO: closure at one filing office only still extends the period (union calendar)",
+  "category": "closed-days",
+  "origin": {
+    "kind": "research-3.3",
+    "item": "10"
+  },
+  "jurisdiction": "EP",
+  "assurance": "authored-draft",
+  "status": "active",
+  "phase": 1,
+  "description": "The expected dates hold whichever office a single-office day belongs to; only the per-office fixture files depend on the inferred assignment.",
+  "operatorChain": [
+    {
+      "op": "anchor",
+      "from": "deemedNotificationDate"
+    },
+    {
+      "op": "plus",
+      "period": "P4M"
+    },
+    {
+      "op": "roll",
+      "mode": "forward",
+      "calendar": "FIX-EPO"
+    }
+  ],
+  "inputs": {
+    "dates": {
+      "deemedNotificationDate": "2027-01-27"
+    },
+    "calendarKnownAt": "2026-12-08T00:00:00Z"
+  },
+  "calendarRefs": [
+    "FIX-EPO"
+  ],
+  "expected": {
+    "computed": "2027-05-27",
+    "rolled": "2027-05-28",
+    "rollReason": "2027-05-27 closed at EPO Munich only"
+  },
+  "variants": [
+    {
+      "key": "the-hague-only",
+      "title": "Closed at The Hague only",
+      "operatorChain": [
+        {
+          "op": "anchor",
+          "from": "deemedNotificationDate"
+        },
+        {
+          "op": "plus",
+          "period": "P3M"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "FIX-EPO"
+        }
+      ],
+      "expected": {
+        "computed": "2027-04-27",
+        "rolled": "2027-04-28",
+        "rollReason": "2027-04-27 closed at EPO The Hague only"
+      }
+    },
+    {
+      "key": "berlin-only",
+      "title": "Closed at Berlin only",
+      "inputs": {
+        "dates": {
+          "deemedNotificationDate": "2027-01-08"
+        },
+        "calendarKnownAt": "2026-12-08T00:00:00Z"
+      },
+      "operatorChain": [
+        {
+          "op": "anchor",
+          "from": "deemedNotificationDate"
+        },
+        {
+          "op": "plus",
+          "period": "P2M"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "FIX-EPO"
+        }
+      ],
+      "expected": {
+        "computed": "2027-03-08",
+        "rolled": "2027-03-09",
+        "rollReason": "2027-03-08 closed at EPO Berlin only"
+      }
+    },
+    {
+      "key": "hague-then-all",
+      "title": "The Hague-only closure followed by an all-office closure (multi-day)",
+      "inputs": {
+        "dates": {
+          "deemedNotificationDate": "2027-01-05"
+        },
+        "calendarKnownAt": "2026-12-08T00:00:00Z"
+      },
+      "operatorChain": [
+        {
+          "op": "anchor",
+          "from": "deemedNotificationDate"
+        },
+        {
+          "op": "plus",
+          "period": "P4M"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "FIX-EPO"
+        }
+      ],
+      "expected": {
+        "computed": "2027-05-05",
+        "rolled": "2027-05-07",
+        "rollReason": "2027-05-05 The Hague; 2027-05-06 all offices"
+      }
+    }
+  ],
+  "source": [
+    {
+      "kind": "treaty",
+      "citation": "EPC Rule 134(1) (closure of any EPO filing office extends to the first day all are open)",
+      "evidence": "V",
+      "url": "https://www.epo.org/en/legal/epc/2020/r134.html",
+      "note": "Research section 3.1 [V]."
+    },
+    {
+      "kind": "official-notice",
+      "citation": "OJ EPO 2026, A30 (closing days 2027, notice of 27 May 2026)",
+      "evidence": "V",
+      "note": "Research section 3.2 [V]. Office assignment of office-specific days is inferred (Munich; Berlin; The Hague)."
+    },
+    {
+      "kind": "treaty",
+      "citation": "EPC Rule 131(2)-(5) (start the day after the event; same-numbered day, else last day of the month)",
+      "evidence": "K",
+      "url": "https://www.epo.org/en/legal/epc/2020/r131.html"
+    }
+  ]
+}

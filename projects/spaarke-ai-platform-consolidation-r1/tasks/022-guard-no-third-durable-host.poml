@@ -1,0 +1,104 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="022" project="spaarke-ai-platform-consolidation-r1">
+  <metadata>
+    <title>Guard: no third durable runtime in the BFF</title>
+    <phase>2 Ratchets</phase>
+    <gate>startable</gate>
+    <status>completed</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Tags testing, unit-test; adds one test-only .cs file in tests/Spaarke.ArchTests, no production code.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Novel detector design: no existing marker identifies "stores multi-step run state and re-enqueues itself", and it must not fire on ordinary retrying job handlers.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>B</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>none</deps>
+    <tags>testing, unit-test</tags>
+  </metadata>
+
+  <prompt>Add a blocking ArchTest that fails when a third durable runtime appears in the BFF: a type that persists multi-step run state between deliveries and re-enqueues its own work. Intake's runner (and, after 063, its extracted core) is allowed; `DetachedPlaybookRunner` is in-process and must not fire.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in the BFF job pipeline (ADR-004, `IJobHandler`, Service Bus) and IL-based architecture tests.</role>
+  <goal>`tests/Spaarke.ArchTests/NoThirdDurableHostGuardTests.cs` passes on the branch, fires on a planted runner, and does not fire on intake's runner or `DetachedPlaybookRunner`.</goal>
+
+  <context>
+    <background>FR-09; design §5.6 condition 5 ("No third host"). Sanctioned hosts: intake's BFF runner (`Services/Intake/IntakeRunJobHandler.cs`, `IntakeRunStore.cs`; re-enqueue in `Services/Intake/Engine/IntakeEngineCompletionJobHandler.cs:225` and the timeout handler) and Durable Task outside the BFF. Candidate detector: an `IJobHandler` (or a type it uses) that stores step or run state and submits a job of a JobType it handles itself (`SubmitJobAsync` / `SubmitToNamedQueueAsync`). The detector is this task's design choice; justify it in the test's remarks.</background>
+    <relevant-files>
+      <file role="new">tests/Spaarke.ArchTests/NoThirdDurableHostGuardTests.cs</file>
+      <file role="canonical-reference">tests/Spaarke.ArchTests/NavPropDiscoveryRatchetTests.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Intake/IntakeRunJobHandler.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Intake/IntakeRunStore.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Ai/PlaybookRuns/DetachedPlaybookRunner.cs</file>
+    </relevant-files>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-052">Scope: the rule. Durable Task stays outside `Sprk.Bff.Api`; inside the BFF only intake's runner (and its extracted core) holds multi-step run state across deliveries.</constraint>
+    <constraint source="ADR-004">Scope: the detector. A handler that only retries its own unit of work (redelivery, bounded retry) is not a runner and must not fire.</constraint>
+    <constraint source="project">Scope: allowed list and baseline. Exact type names with reasons; any other master match goes into a shrink-only baseline with a reason, or the detector is narrowed (recorded in notes). Task 063 moves the allowed entries to the extracted core.</constraint>
+    <constraint source="project">Scope: test project. The guard lives in `tests/Spaarke.ArchTests` (blocking tier) with must-fire (planted runner) and must-not-fire controls. No production code changes.</constraint>
+    <constraint source="project">Scope: coordination (project CLAUDE.md §4). intake-r1 is told before merge (its types are allow-listed); record the reply in task notes.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>.claude/adr/ADR-052-workload-placement.md</file>
+      <file>.claude/adr/ADR-004-job-contract.md</file>
+      <file>projects/spaarke-ai-platform-consolidation-r1/design.md</file>
+    </files>
+    <patterns>
+      <pattern name="Shrink-only ratchet" location="tests/Spaarke.ArchTests/NavPropDiscoveryRatchetTests.cs">Allowed + Baseline with reasons, stale-entry failure.</pattern>
+      <pattern name="Background workers" location=".claude/patterns/api/background-workers.md">A normal job handler (must not fire).</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Compare intake's runner with three ordinary handlers (e.g. `RagIndexingJobHandler`); note what separates a runner from a retrying handler.</step>
+    <step order="2">Design the detector over the BFF assembly (IL preferred); list every master match in notes.</step>
+    <step order="3">Write the test: Allowed, Baseline (ideally empty), drift and stale facts, the must-fire and must-not-fire controls in the acceptance criteria.</step>
+    <step order="4">Seeding proof: remove intake's allowed entry, confirm the guard fails naming it, restore; record in notes.</step>
+    <step order="5">Notify intake-r1; record the reply in notes.</step>
+    <step order="6">Run tests: `dotnet test tests/Spaarke.ArchTests`; all pass.</step>
+    <step order="7">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="8">If any deviations from plan, document in projects/spaarke-ai-platform-consolidation-r1/notes/</step>
+  </steps>
+
+  <escalation>
+    <trigger>If a type outside `Services/Intake/**` on master is a genuine durable runner (stored multi-step state plus self re-enqueue), STOP and escalate (root CLAUDE.md §6): baselining a third host is an owner decision.</trigger>
+    <trigger>If no detector separates runners from retrying handlers without hand-listing most job handlers, STOP and escalate with the census.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>CAPABILITY-INDEX rows 6 and 7 (queue and schedule work) name the sanctioned mechanisms; no row for a host guard. notes/reuse-scan.md row 9: the ratchet pattern; no test detects durable runners today.</existing>
+    <extension>No: existing guards scan for other markers; the detector is new, the pattern reused.</extension>
+    <cost-of-doing-nothing>A third hand-rolled durable runner can land in the BFF with no build failure, breaking the two-host decision (design §5.6) and ADR-052's written-reason rule.</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">Build Sprk.Bff.Api; run tests/Spaarke.ArchTests</tool>
+  </tools>
+
+  <outputs>
+    <output type="test">tests/Spaarke.ArchTests/NoThirdDurableHostGuardTests.cs</output>
+    <output type="docs">projects/spaarke-ai-platform-consolidation-r1/notes/022-durable-host-detector.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">The guard passes on the branch; the allowed list names intake's runner types with reasons; any baseline entry has a reason.</criterion>
+    <criterion testable="true">Must-fire: a planted fixture handler that stores multi-step state and submits a job of its own JobType is reported by name.</criterion>
+    <criterion testable="true">Must-not-fire: `DetachedPlaybookRunner` and a fixture handler that only retries its own unit of work are not reported.</criterion>
+    <criterion testable="true">Negative: a stale allowed or baseline entry fails.</criterion>
+    <criterion testable="true">The detector rule, the master census and the seeding proof are recorded in task notes.</criterion>
+    <criterion testable="true">Cover the stated contract plus the edge cases named above; anything beyond needs a one-line justification in task notes.</criterion>
+  </acceptance-criteria>
+
+  <notes>Spec FR-09, NFR-05. FR-26's fan-out/timer test belongs to 061/063.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

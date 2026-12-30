@@ -11,6 +11,13 @@ openai.bicep's `deployments` default, mirrored in C# by PinnedModelCatalog.cs,
 which the L2 H0 probe (ArmCognitiveServicesTpmProbe) evaluates the same way.
 Change all three together.
 
+On a stamp that already exists this script counts the stamp's own deployments
+twice (they are in the current usage and requested again). The L2 H0 probe does
+not since ISS-061: it credits the deployments its template PUT replaces. For an
+existing stamp, rely on H0, or subtract the stamp's own capacity from
+-RequestedTpmPerModel. This script does not check the eBilling Content
+Understanding quota either.
+
 Returns the shared preflight PSCustomObject contract:
     Result / CheckName / Headroom / Diagnostic
 

@@ -43,7 +43,6 @@ import {
 
 import type { IDataService, INavigationService } from '../../types/serviceInterfaces';
 import type { AuthenticatedFetchFn } from '../../services/EntityCreationService';
-import { sendComposedEmail } from '../EmailComposer/composeOnlySend';
 import type { IEmailComposeHandlers } from '../EmailComposer/composeOnlySend';
 import { createWebApiFromDataService } from '../../utils/adapters/dataServiceWebApiAdapter';
 
@@ -267,7 +266,18 @@ const TodoWizardDialog: React.FC<ICreateTodoWizardProps> = ({
         // ISS-027 / task 119: thread the wizard's attached files through so TodoService can
         // upload them to SPE and create the linked sprk_document rows AFTER the to do exists.
         // Zero files is a no-op inside createTodo — the zero-files path is unchanged.
-        const result = await todoService.createTodo(currentFormValues, context.association, context.uploadedFiles);
+        // Task 182 (D-219): the Finish email (From, To, Cc, Bcc, attachments), filed under the to do (FR-15: sprk_todo,
+        // NOT sprk_event). TodoService sends it once the to do exists — alongside the uploads, or after the documents
+        // when it attaches wizard files (#3897; bff-performance-r1 FR-03) — and returns its warnings in `emailWarnings`.
+        const wantsEmail = context.selectedActions.includes('send-email') && context.followOn.email.to.length > 0;
+        const result = await todoService.createTodo(
+          currentFormValues,
+          context.association,
+          context.uploadedFiles,
+          wantsEmail
+            ? { email: context.followOn.email, onResolveShareLink: emailComposeHandlers?.onResolveShareLink }
+            : undefined
+        );
         if (!result.success) {
           throw new Error(result.errorMessage ?? 'Failed to create to do');
         }
@@ -282,18 +292,8 @@ const TodoWizardDialog: React.FC<ICreateTodoWizardProps> = ({
         // dropped here, which is how a failed upload could reach this panel silently.
         const warnings: string[] = [...(result.warnings ?? [])];
 
-        // ── Send email (if selected) — preserved from R1/R2 follow-on flow ────────
-        if (context.selectedActions.includes('send-email') && context.followOn.email.to.length > 0) {
-          // Task 182 (D-219): the composer's request path (From, To, Cc, Bcc, attachments).
-          // Per FR-15: the association entity type is sprk_todo (NOT sprk_event)
-          const emailResult = await sendComposedEmail(context.followOn.email, {
-            associations: [{ entityType: 'sprk_todo', entityId: todoId, entityName: todoName }],
-            authenticatedFetch,
-            bffBaseUrl,
-            onResolveShareLink: emailComposeHandlers?.onResolveShareLink,
-          });
-          if (!emailResult.success && emailResult.warning) warnings.push(emailResult.warning);
-        }
+        // ── The email's warnings (sent inside createTodo above), after the create's own, as before ────────
+        if (result.emailWarnings) warnings.push(...result.emailWarnings);
 
         const hasWarnings = warnings.length > 0;
 

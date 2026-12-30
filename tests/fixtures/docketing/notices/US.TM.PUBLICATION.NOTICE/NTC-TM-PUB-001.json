@@ -1,0 +1,88 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-TM-PUB-001",
+  "synthetic": true,
+  "channel": "pdfText",
+  "document": {
+    "fileName": "notice-tm-pub-001.pdf",
+    "text": "United States Patent and Trademark Office\nNotice of Publication\nSerial Number: 97/500,001\nMark: VELLAMARIN\nNotice Date: February 23, 2026\nApplicant: Brindlecombe Instruments Ltd\nAttorney Docket No.: TSM-1162\n\nNotice of Publication\n\nThe mark in the above application will be published in the Official Gazette on March 10, 2026. Any party who believes it will be damaged by registration may file a notice of opposition within 30 days of the publication date.\n\nGoods and services: Class 42: software as a service for laboratory data.\n\nTrademark examining attorneys communicate by electronic mail; replies are filed through the electronic system."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.TM.PUBLICATION.NOTICE",
+    "ipType": "TRADEMARK",
+    "office": "US",
+    "recognition": {
+      "expected": "titlePhrase",
+      "signals": [
+        {
+          "kind": "titlePhrase",
+          "value": "Notice of Publication",
+          "span": {
+            "part": "document",
+            "start": 42,
+            "end": 63,
+            "text": "Notice of Publication"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "notificationDate",
+      "value": "2026-02-23",
+      "span": {
+        "part": "document",
+        "start": 120,
+        "end": 137,
+        "text": "February 23, 2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "publicationDate",
+        "value": "2026-03-10",
+        "span": {
+          "part": "document",
+          "start": 311,
+          "end": 325,
+          "text": "March 10, 2026"
+        }
+      },
+      {
+        "name": "oppositionPeriod",
+        "value": "P30D",
+        "span": {
+          "part": "document",
+          "start": 424,
+          "end": 431,
+          "text": "30 days"
+        }
+      },
+      {
+        "name": "markText",
+        "value": "VELLAMARIN",
+        "span": {
+          "part": "document",
+          "start": 96,
+          "end": 106,
+          "text": "VELLAMARIN"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "serialNumber",
+      "normalised": "97500001",
+      "span": {
+        "part": "document",
+        "start": 79,
+        "end": 89,
+        "text": "97/500,001"
+      },
+      "fixtureRightId": "5b1c2d3e-0000-4000-8000-000000000140"
+    },
+    "variant": [
+      "clean-pdf",
+      "fixture-number"
+    ]
+  }
+}

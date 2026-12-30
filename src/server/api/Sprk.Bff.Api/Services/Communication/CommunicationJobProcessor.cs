@@ -2,6 +2,7 @@ using System.Text.Json;
 using Azure.Messaging.ServiceBus;
 using Microsoft.Extensions.Options;
 using Sprk.Bff.Api.Configuration;
+using Sprk.Bff.Api.Infrastructure.Auth;
 using Sprk.Bff.Api.Services.Jobs;
 using Sprk.Bff.Api.Services.Jobs.Handlers;
 
@@ -33,7 +34,8 @@ public class CommunicationJobProcessor : BackgroundService
         IServiceProvider serviceProvider,
         ILogger<CommunicationJobProcessor> logger,
         IOptions<ServiceBusOptions> serviceBusOptions,
-        TimeProvider? timeProvider = null)
+        TimeProvider? timeProvider = null,
+        ServiceBusSenderCache? senderCache = null)
     {
         _serviceBusClient = serviceBusClient ?? throw new ArgumentNullException(nameof(serviceBusClient));
         _serviceProvider = serviceProvider ?? throw new ArgumentNullException(nameof(serviceProvider));
@@ -42,7 +44,7 @@ public class CommunicationJobProcessor : BackgroundService
 
         var options = serviceBusOptions?.Value ?? throw new ArgumentNullException(nameof(serviceBusOptions));
         _queueName = options.CommunicationQueueName;
-        _retrySender = new JobMessageRetry.RetrySender(_serviceBusClient, _queueName);
+        _retrySender = new JobMessageRetry.RetrySender(_serviceBusClient, _queueName, senderCache);
         // Communication jobs are lighter weight; use lower concurrency
         _maxConcurrentCalls = Math.Max(1, options.MaxConcurrentCalls / 2);
 
@@ -96,8 +98,6 @@ public class CommunicationJobProcessor : BackgroundService
                 catch (Exception ex) { _logger.LogWarning(ex, "Error disposing communication processor"); }
             }
 
-            // After the processor has stopped, so no in-flight message is still scheduling a retry copy.
-            await _retrySender.DisposeAsync(_logger);
             _logger.LogInformation("Communication Job Processor stopped");
         }
     }
@@ -143,24 +143,22 @@ public class CommunicationJobProcessor : BackgroundService
             // Route by JobType, resolving ONLY the matching handler — NO broad GetServices<IJobHandler>
             // enumeration (keeps a broken cross-domain handler from failing this queue) and no wasteful
             // construction of the unused handler's object graph (the email handler pulls a heavy dependency
-            // graph). The communication queue carries two job types: "IncomingCommunication" (email inbound,
-            // Graph webhook) and "IncomingMessaging" (ACS chat inbound, Event Grid — task 030/031).
+            // graph). The communication queue carries one job type: "IncomingCommunication" (email inbound, Graph webhook).
+            // The ACS "IncomingMessaging" job was removed with ACS (messaging-communication-app-r4 task 023); a stray one
+            // dead-letters as WrongQueue below.
             IJobHandler? handler = job.JobType switch
             {
                 IncomingCommunicationJobHandler.JobTypeName =>
                     scope.ServiceProvider.GetRequiredService<IncomingCommunicationJobHandler>(),
-                IncomingMessagingJobHandler.JobTypeName =>
-                    scope.ServiceProvider.GetRequiredService<IncomingMessagingJobHandler>(),
                 _ => null
             };
 
             if (handler is null)
             {
                 _logger.LogError(
-                    "Unexpected job type {JobType} on communication queue (expected {Expected1} or {Expected2})",
+                    "Unexpected job type {JobType} on communication queue (expected {Expected})",
                     job.JobType,
-                    IncomingCommunicationJobHandler.JobTypeName,
-                    IncomingMessagingJobHandler.JobTypeName);
+                    IncomingCommunicationJobHandler.JobTypeName);
                 await DeadLetterAsync(args, "WrongQueue", $"Job type '{job.JobType}' does not belong on the communication queue");
                 return;
             }
@@ -179,9 +177,13 @@ public class CommunicationJobProcessor : BackgroundService
             }
             else if (outcome.Status == JobStatus.Poisoned || job.IsFinalDelivery)
             {
+                // A message an administrator sent again keeps the usual reason, so its e-mail still counts as held (admin-monitoring-list-r1 FR-22).
+                var sentAgain = args.Message.ApplicationProperties.ContainsKey(DeadLetterQueueService.RedriveTimestampProperty);
+                var poisonedReason = sentAgain ? "Poisoned" : outcome.DeadLetterReason ?? "Poisoned";
                 if (await DeadLetterAsync(args,
-                        outcome.Status == JobStatus.Poisoned ? "Poisoned" : "MaxRetriesExceeded",
-                        outcome.ErrorMessage ?? "Job failed after maximum attempts"))
+                        outcome.Status == JobStatus.Poisoned ? poisonedReason : "MaxRetriesExceeded",
+                        outcome.ErrorMessage ?? "Job failed after maximum attempts",
+                        HeldProperties(outcome)))
                 {
                     _logger.LogError(
                         "Communication job {JobId} dead-lettered after {DeliveryCount} deliveries: {Error}",
@@ -220,10 +222,30 @@ public class CommunicationJobProcessor : BackgroundService
         }
     }
 
-    private Task<bool> DeadLetterAsync(ProcessMessageEventArgs args, string reason, string description) =>
+    private Task<bool> DeadLetterAsync(
+        ProcessMessageEventArgs args, string reason, string description, Dictionary<string, object>? properties = null) =>
         JobMessageRetry.TrySettleAsync(
-            () => args.DeadLetterMessageAsync(args.Message, reason, description, args.CancellationToken),
+            () => properties is null
+                ? args.DeadLetterMessageAsync(args.Message, reason, description, args.CancellationToken)
+                : args.DeadLetterMessageAsync(args.Message, properties, reason, description, args.CancellationToken),
             $"dead-letter ({reason})", args.Message, _logger);
+
+    /// <summary>What the list of held e-mails shows beside the message's own fields (admin-monitoring-list-r1 FR-22): a code and an id.</summary>
+    private static Dictionary<string, object>? HeldProperties(JobOutcome outcome)
+    {
+        if (outcome.HeldReason is not { } reason)
+        {
+            return null;
+        }
+
+        var properties = new Dictionary<string, object> { [HeldEmail.ReasonProperty] = reason };
+        if (outcome.HeldCommunicationId is { } communicationId)
+        {
+            properties[HeldEmail.CommunicationIdProperty] = communicationId.ToString("D");
+        }
+
+        return properties;
+    }
 
     private Task ProcessErrorAsync(ProcessErrorEventArgs args)
     {

@@ -448,6 +448,8 @@ export const InvoiceSubmissionWizard: React.FC<InvoiceSubmissionWizardProps> = (
   // The container the locked-record gate renders in: always mounted in locked mode, so focus has somewhere to stay when the
   // Retry button it was on is replaced by the "Checking this record" text.
   const lockedGateRef = React.useRef<HTMLDivElement | null>(null);
+  // The Record step's twin of the locked gate's container: the list read's failure / partial messages and their Retry.
+  const recordsReadRef = React.useRef<HTMLDivElement | null>(null);
 
   const loadRecordsRef = React.useRef(loadRecords);
   loadRecordsRef.current = loadRecords;
@@ -922,6 +924,22 @@ export const InvoiceSubmissionWizard: React.FC<InvoiceSubmissionWizardProps> = (
     canAdvance: () => chosenFirm !== null,
   };
 
+  // The Record step's Retry for a failed or partial list read: reads the list again (the records effect), as the locked gate's does.
+  const recordsRetry = (
+    <MessageBarActions>
+      <Button
+        size="small"
+        onClick={() => {
+          recordsReadRef.current?.focus();
+          setRecordsReload(n => n + 1);
+        }}
+        data-testid="records-read-retry"
+      >
+        Retry
+      </Button>
+    </MessageBarActions>
+  );
+
   const recordStep: IWizardStepConfig = {
     id: 'record',
     label: 'Record',
@@ -973,19 +991,24 @@ export const InvoiceSubmissionWizard: React.FC<InvoiceSubmissionWizardProps> = (
           </MessageBar>
         )}
         {/* def073: the list below is the fallback of a host with no record lookup (the external SPA); a lookup host never reads or shows it. */}
-        {!lookupOnly && recordsError && (
-          <MessageBar intent="error" role="alert">
-            <MessageBarBody>{recordsError}</MessageBarBody>
-          </MessageBar>
-        )}
-        {!lookupOnly && !recordsError && records === null && <Spinner size="small" label="Loading your records" />}
-        {records !== null && recordsPartial && (
-          <MessageBar intent="warning" data-testid="records-partial">
-            <MessageBarBody>
-              Some of your records could not be loaded, so this list is incomplete. Try again in a moment.
-            </MessageBarBody>
-          </MessageBar>
-        )}
+        {/* The read's state lives in one always-mounted container, so focus stays in the step when Retry is replaced by the spinner. */}
+        <div ref={recordsReadRef} tabIndex={-1} data-testid="records-read-state">
+          {!lookupOnly && recordsError && (
+            <MessageBar intent="error" role="alert" data-testid="records-read-failed">
+              <MessageBarBody>{recordsError}</MessageBarBody>
+              {recordsRetry}
+            </MessageBar>
+          )}
+          {!lookupOnly && !recordsError && records === null && <Spinner size="small" label="Loading your records" />}
+          {records !== null && recordsPartial && (
+            <MessageBar intent="warning" data-testid="records-partial">
+              <MessageBarBody>
+                Some of your records could not be loaded, so this list is incomplete. Try again in a moment.
+              </MessageBarBody>
+              {recordsRetry}
+            </MessageBar>
+          )}
+        </div>
         {records !== null && recordsTruncated && (
           <MessageBar intent="warning" data-testid="records-truncated">
             <MessageBarBody>

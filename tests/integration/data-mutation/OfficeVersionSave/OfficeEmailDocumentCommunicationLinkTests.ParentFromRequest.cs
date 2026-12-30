@@ -32,7 +32,7 @@ public partial class OfficeEmailDocumentCommunicationLinkTests
         var store = new CommunicationStore();
         var graph = new ParentEmailGraph();
         var world = new OfficeVersionSaveWorld();
-        using var factory = Host(world, store, graph);
+        var factory = Host(world, store, graph);
 
         (await factory.CreateClient().PostAsJsonAsync("/api/office/save", AttachmentWithItsEmail(parentEmailId: RfcId)))
             .StatusCode.Should().Be(HttpStatusCode.Accepted);
@@ -40,7 +40,7 @@ public partial class OfficeEmailDocumentCommunicationLinkTests
         store.Inserts.Should().Be(1, "the parent email is captured from the request, as an email save would capture it");
         var created = world.CreatedDocumentRequests.Should().ContainSingle().Subject;
         created.RelatedCommunicationId.Should().Be(store.ByMessageId[RfcId]);
-        created.AccessPermission.Should().BeNull("the parent was identified, so the document is not Restricted");
+        created.AccessPermission.Should().Be(100000000, "task 155g: a linked standalone attachment carries the Access Permission its parents give it, as the .eml does");
         graph.RequestedPaths.Should().BeEmpty("no Graph read: the bytes and the parent both came from the pane");
     }
 
@@ -52,7 +52,7 @@ public partial class OfficeEmailDocumentCommunicationLinkTests
         var store = new CommunicationStore();
         var graph = new UnreadableMailboxGraph();
         var world = new OfficeVersionSaveWorld();
-        using var factory = Host(world, store, new ParentEmailGraph(), graphFactory: graph.Factory);
+        var factory = Host(world, store, new ParentEmailGraph(), graphFactory: graph.Factory);
 
         (await factory.CreateClient().PostAsJsonAsync("/api/office/save", AttachmentWithItsEmail(parentEmailId: ItemId)))
             .StatusCode.Should().Be(HttpStatusCode.Accepted);
@@ -61,7 +61,7 @@ public partial class OfficeEmailDocumentCommunicationLinkTests
         store.Inserts.Should().Be(1);
         var created = world.CreatedDocumentRequests.Should().ContainSingle().Subject;
         created.RelatedCommunicationId.Should().Be(store.ByMessageId[RfcId]);
-        created.AccessPermission.Should().BeNull();
+        created.AccessPermission.Should().Be(100000000, "task 155g: a linked standalone attachment carries the Access Permission its parents give it, as the .eml does");
     }
 
     [Fact]
@@ -71,7 +71,7 @@ public partial class OfficeEmailDocumentCommunicationLinkTests
         var store = new CommunicationStore();
         var communicationId = store.Seed(RfcId);
         var world = new OfficeVersionSaveWorld();
-        using var factory = Host(world, store, new ParentEmailGraph());
+        var factory = Host(world, store, new ParentEmailGraph());
         var client = factory.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", CallerToken);
         var request = AttachmentWithItsEmail(parentEmailId: RfcId);
@@ -94,7 +94,7 @@ public partial class OfficeEmailDocumentCommunicationLinkTests
     {
         var store = new CommunicationStore();
         var world = new OfficeVersionSaveWorld();
-        using var factory = Host(world, store, new ParentEmailGraph());
+        var factory = Host(world, store, new ParentEmailGraph());
         var request = AttachmentWithItsEmail(parentEmailId: RfcId) is var r
             ? r with { Email = r.Email! with { InternetMessageId = "<another-email-143@mail.example.com>", ExchangeItemId = null } }
             : null!;
@@ -114,7 +114,7 @@ public partial class OfficeEmailDocumentCommunicationLinkTests
     {
         var store = new CommunicationStore();
         var world = new OfficeVersionSaveWorld();
-        using var factory = Host(world, store, new ParentEmailGraph());
+        var factory = Host(world, store, new ParentEmailGraph());
         var client = factory.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", CallerToken);
         var request = AttachmentWithItsEmail(parentEmailId: RfcId) with { TargetEntity = null };

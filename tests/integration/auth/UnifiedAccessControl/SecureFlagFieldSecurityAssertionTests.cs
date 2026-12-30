@@ -247,6 +247,77 @@ public class SecureFlagFieldSecurityAssertionTests
         outcome.Message.Should().Contain("MASKED READERS").And.NotContain("WRITER UNIT");
     }
 
+    // ── OQ-1 (a), 2026-12-06 (uac-r2 191d): the External Collaborators unit's team holds NO field-security profile ──
+
+    private static readonly CensusDefaultTeam ExternalTeam = new(Guid.Parse("f150f150-0000-0000-0000-0000000000b5"),
+        SecureFlagFieldSecurityAssertion.ExternalCollaboratorsBusinessUnitName, SecureFlagFieldSecurityAssertion.ExternalCollaboratorsBusinessUnitName);
+    private static readonly CensusBusinessUnit ExternalUnit =
+        new(Guid.Parse("f150f150-0000-0000-0000-0000000000e6"), SecureFlagFieldSecurityAssertion.ExternalCollaboratorsBusinessUnitName, RootBuId);
+    private static readonly CensusDefaultTeam[] AllTeamsWithBothReserved = { RootTeam, ChildTeam, SecureBuTeam, WriterTeam, ExternalTeam };
+    private static readonly CensusBusinessUnit[] UnitsWithBothReserved = StandardUnits.Append(WriterUnit).Append(ExternalUnit).ToArray();
+
+    [Fact]
+    public void Evaluate_WhenTheExternalUnitsTeamIsOffTheReaderProfile_Passes()
+    {
+        // Must not fire: the OQ-1 (a) target state — every ordinary team reads, neither reserved unit's team does.
+        var outcome = SecureFlagFieldSecurityAssertion.Evaluate(V8Stamp(
+            teams: AllTeamsWithBothReserved, units: UnitsWithBothReserved, onReaderProfile: new[] { RootTeam, ChildTeam, SecureBuTeam }));
+
+        outcome.Passed.Should().BeTrue(outcome.Message);
+        outcome.Message.Should().NotContain("MASKED READERS").And.NotContain("EXTERNAL UNIT");
+    }
+
+    [Fact]
+    public void Evaluate_WhenTheExternalUnitsTeamIsOnTheReaderProfile_FlagsExternalUnitReads()
+    {
+        // Must fire: the pre-OQ-1 state (the team on the reader) is now a finding naming the decision.
+        var outcome = SecureFlagFieldSecurityAssertion.Evaluate(V8Stamp(
+            teams: AllTeamsWithBothReserved, units: UnitsWithBothReserved,
+            onReaderProfile: new[] { RootTeam, ChildTeam, SecureBuTeam, ExternalTeam }));
+
+        outcome.Passed.Should().BeFalse();
+        outcome.Findings.Should().ContainSingle(f => f.StartsWith("EXTERNAL UNIT READS")).Which
+            .Should().Contain(ExternalTeam.Id.ToString()).And.Contain("OQ-1 (a), 2026-12-06");
+        outcome.Message.Should().NotContain("WRITER UNIT").And.NotContain("MASKED READERS");
+    }
+
+    [Fact]
+    public void Evaluate_WhenAnotherDefaultTeamIsMissing_StillFlagsMaskedReaders_WithTheExternalUnitPresent()
+    {
+        var outcome = SecureFlagFieldSecurityAssertion.Evaluate(V8Stamp(
+            teams: AllTeamsWithBothReserved, units: UnitsWithBothReserved, onReaderProfile: new[] { RootTeam, SecureBuTeam }));
+
+        outcome.Passed.Should().BeFalse();
+        outcome.Findings.Should().ContainSingle(f => f.StartsWith("MASKED READERS")).Which.Should().Contain(ChildTeam.BusinessUnitName);
+    }
+
+    [Fact]
+    public void Evaluate_WhenTwoBusinessUnitsCarryTheExternalName_FlagsAmbiguousAndExemptsNothing()
+    {
+        var second = ExternalUnit with { Id = Guid.Parse("f150f150-0000-0000-0000-0000000000e7") };
+
+        var outcome = SecureFlagFieldSecurityAssertion.Evaluate(V8Stamp(
+            teams: AllTeamsWithBothReserved, units: UnitsWithBothReserved.Append(second).ToArray(),
+            onReaderProfile: new[] { RootTeam, ChildTeam, SecureBuTeam }));
+
+        outcome.Passed.Should().BeFalse();
+        outcome.Message.Should().Contain("EXTERNAL UNIT AMBIGUOUS")
+            .And.Contain("MASKED READERS", "no exemption applies, so the unlisted External Collaborators team is judged like any other");
+    }
+
+    [Fact]
+    public void Evaluate_WhenTheExternalUnitIsNotADirectChildOfTheRoot_FlagsPlacementAndExemptsNothing()
+    {
+        var nested = ExternalUnit with { ParentId = StandardUnits[1].Id };
+
+        var outcome = SecureFlagFieldSecurityAssertion.Evaluate(V8Stamp(
+            teams: AllTeamsWithBothReserved, units: StandardUnits.Append(WriterUnit).Append(nested).ToArray(),
+            onReaderProfile: new[] { RootTeam, ChildTeam, SecureBuTeam }));
+
+        outcome.Passed.Should().BeFalse();
+        outcome.Message.Should().Contain("EXTERNAL UNIT PLACEMENT").And.Contain("MASKED READERS");
+    }
+
     [Theory]
     [InlineData("sprk_project")]
     [InlineData("sprk_matter")]
@@ -543,8 +614,9 @@ public class SecureFlagFieldSecurityScriptAgreementTests
         lockScript.Column.Should().Be(SecurableEntityRegistry.SecureFlagAttribute, "the column the BFF reads and refuses on");
         lockScript.Reader.Should().Be(profileScript.Reader, "task 150 REUSES task 133's reader profile — never a second one");
         lockScript.Writer.Should().Be(profileScript.Writer, "task 150 REUSES task 133's writer profile — never a second one");
-        lockScript.Tables.Should().BeEquivalentTo(profileScript.Tables.Append("sprk_invoice"),
-            "both lock the three roots; the invoice carries only sprk_issecure, locked too (owner round 10 item 11)");
+        lockScript.Tables.Should().BeEquivalentTo(profileScript.Tables.Concat(new[] { "sprk_invoice", "sprk_ipfamily", "sprk_ipright" }),
+            "both lock the three roots; the invoice carries only sprk_issecure, locked too (owner round 10 item 11); the IP family "
+            + "and right carry no creator person, and their flag is locked for #4398");
     }
 
     /// <summary>
@@ -557,8 +629,10 @@ public class SecureFlagFieldSecurityScriptAgreementTests
     public void TheInvoiceIsLocked_ExactlyBecauseItsFlagIsNotASecurityInput()
     {
         SecureFlagFieldSecurityAssertion.Tables.Should().Contain("sprk_invoice");
+        // #4398: the IP family and right are locked as security inputs (securable carriers), like the three roots.
         SecurableEntityRegistry.FlagIsNotASecurityInput.Should().BeEquivalentTo(
-            SecureFlagFieldSecurityAssertion.Tables.Except(new[] { "sprk_project", "sprk_matter", "sprk_workassignment" }),
+            SecureFlagFieldSecurityAssertion.Tables.Except(
+                new[] { "sprk_project", "sprk_matter", "sprk_workassignment", "sprk_ipfamily", "sprk_ipright" }),
             "every locked table that is not a secure root is one whose flag the registry ignores, and vice versa");
     }
 
@@ -578,6 +652,24 @@ public class SecureFlagFieldSecurityScriptAgreementTests
             .Should().Be(SecureFlagFieldSecurityAssertion.OntologyWriterBusinessUnitName);
         Regex.Match(script, @"^\s*\$OntologyWriterBusinessUnitName\s*=\s*'([^']+)'", RegexOptions.Multiline).Groups[1].Value
             .Should().Be(SecureFlagFieldSecurityAssertion.OntologyWriterBusinessUnitName);
+    }
+
+    /// <summary>
+    /// OQ-1 (a), 2026-12-06: the assertion's External Collaborators name is a literal, so it is pinned to the unit's one
+    /// definition (<c>config/external-collaborator-role.json</c> businessUnit.name) and the BFF's placement constant — a
+    /// rename would otherwise turn the exemption off (MASKED READERS) or exempt the wrong unit.
+    /// </summary>
+    [Fact]
+    public void TheExternalUnitName_MatchesTheConfigAndTheBffPlacementConstant()
+    {
+        using var config = JsonDocument.Parse(File.ReadAllText(Path.Combine(RepoRoot(), "config", "external-collaborator-role.json")));
+        var bff = File.ReadAllText(Path.Combine(RepoRoot(), "src", "server", "api", "Sprk.Bff.Api", "Services", "ExternalAccess",
+            "ExternalCollaboratorPlacement.cs"));
+
+        config.RootElement.GetProperty("businessUnit").GetProperty("name").GetString()
+            .Should().Be(SecureFlagFieldSecurityAssertion.ExternalCollaboratorsBusinessUnitName);
+        Regex.Match(bff, @"const\s+string\s+BusinessUnitName\s*=\s*""([^""]+)""").Groups[1].Value
+            .Should().Be(SecureFlagFieldSecurityAssertion.ExternalCollaboratorsBusinessUnitName);
     }
 
     [Fact]
@@ -620,7 +712,7 @@ public class SecureFlagFieldSecurityScriptAgreementTests
 
     private const string Seed = """
         $Column = 'sprk_issecure'
-        $Tables = @('sprk_project', 'sprk_matter', 'sprk_workassignment', 'sprk_invoice')
+        $Tables = @('sprk_project', 'sprk_matter', 'sprk_workassignment', 'sprk_invoice', 'sprk_ipfamily', 'sprk_ipright')
         $ReaderProfileName = 'Spaarke BFF-Managed Field Readers'
         $WriterProfileName = 'Spaarke BFF-Managed Field Writers'
         $Secured = $true
@@ -630,6 +722,8 @@ public class SecureFlagFieldSecurityScriptAgreementTests
     [InlineData("$Secured = $true", "$Secured = $false")]
     [InlineData("'sprk_matter', ", "")]
     [InlineData(", 'sprk_invoice'", "")]
+    [InlineData(", 'sprk_ipfamily'", "")] // #4398
+    [InlineData(", 'sprk_ipright'", "")] // #4398
     [InlineData("$Column = 'sprk_issecure'", "$Column = 'sprk_accesspermission'")]
     [InlineData("Field Readers'", "Field Readers 2'")]
     [InlineData("Field Writers'", "Flag Writers'")]

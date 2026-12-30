@@ -4,7 +4,7 @@
     <title>T191b: one ExternalVisibility predicate and a required ExternalMarker on every lineage table (#2179)</title>
     <phase>Session 28: UAC task 191 build (owner D-13 and the 2026-11-11 answers)</phase>
     <gate>startable</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Security and tenant isolation: the predicate decides what every flagged-external systemuser can see on every plane.</rigor-reason>
     <model-tier>opus</model-tier>

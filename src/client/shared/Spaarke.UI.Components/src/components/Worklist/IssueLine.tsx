@@ -50,8 +50,11 @@ const useStyles = makeStyles({
     fontFamily: tokens.fontFamilyBase,
     textAlign: 'left',
     cursor: 'pointer',
-    ':hover': { backgroundColor: tokens.colorNeutralBackground1Hover },
-    ':active': { backgroundColor: tokens.colorNeutralBackground1Pressed },
+    // Hover and press draw an inset border and keep the card background (#1684): on the hover and pressed backgrounds
+    // the tier colours below fall under 4.5:1 (dark red 3.89, dark orange 4.07 on hover; light red, orange, yellow on
+    // press), and the palette itself is an owner decision.
+    ':hover': { boxShadow: `inset 0 0 0 ${tokens.strokeWidthThin} ${tokens.colorNeutralStroke1Hover}` },
+    ':active': { boxShadow: `inset 0 0 0 ${tokens.strokeWidthThick} ${tokens.colorNeutralStroke1Pressed}` },
     ':focus-visible': {
       outlineStyle: 'solid',
       outlineWidth: tokens.strokeWidthThick,

@@ -17,6 +17,7 @@
 import type { AuthenticatedFetchFn } from '../../services/EntityCreationService';
 import type { TimelineEntry } from '../CommunicationTimeline/CommunicationTimeline.buildTimeline';
 import type { TimelineAttachment, TimelineMessage } from '../CommunicationTimeline/CommunicationTimeline.types';
+import type { IPickedRecord, IUploadedLocalAttachment } from '../EmailComposer/EmailComposer.types';
 
 /**
  * The Dataverse record a thread is associated with ("regarding"), used by the
@@ -181,6 +182,28 @@ export interface ConversationViewProps {
    * access can neither see nor retrieve the attachment (no over-disclosure).
    */
   onOpenAttachment?: (attachment: TimelineAttachment, message: TimelineMessage) => void;
+
+  /**
+   * Attach files from the user's computer to a message (messaging-communication-app-r4 task 010, FR-01). The SAME
+   * contract as `IEmailComposerProps.onUploadLocalAttachment`: the host uploads the picked file to a governed
+   * `sprk_document` and returns its id (plus an optional `discard` that deletes that one row again). The compose bar
+   * sends the ids as `attachmentDocumentIds`, then discards a local upload the server attached (the server stores its
+   * own copy) and keeps one it reported as not attached.
+   *
+   * ConversationView stays context-agnostic (ADR-012): it holds no upload I/O. The "From this computer" menu option
+   * renders only when this is supplied; with neither this nor `onLookupRecord` there is no attach control at all. Hosts
+   * pass it only once the BFF accepts attachments on a Message send in their environment (FR-11), so it is the hide gate.
+   */
+  onUploadLocalAttachment?: (file: File) => Promise<IUploadedLocalAttachment>;
+
+  /**
+   * Attach an existing Spaarke document to a message (task 010, FR-02). The SAME contract as
+   * `IEmailComposerProps.onLookupRecord` (the host opens its record picker and resolves the pick): the compose bar
+   * calls it with `'sprk_document'` and attaches a `sprk_document` pick. A host can pass the handler it already gives
+   * `<EmailComposer />`. The "Spaarke document" menu option renders only when this is supplied. An existing document is
+   * never discarded or modified by the compose bar.
+   */
+  onLookupRecord?: (entityType: string) => Promise<IPickedRecord | null>;
 
   /** Optional className applied to the root layout container. */
   className?: string;

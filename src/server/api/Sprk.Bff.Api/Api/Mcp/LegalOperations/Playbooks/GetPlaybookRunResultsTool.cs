@@ -40,7 +40,7 @@ namespace Sprk.Bff.Api.Api.Mcp.LegalOperations.Playbooks;
 /// <c>{ runId, status, outcome, results, resultsReason?, playbookId, playbookName?, progress?, reasonCode?, analysisId?, sections[],
 /// truncated, moreLink?, consoleLink?, documents[], moreDocuments? }</c>. <c>status</c> is the status tool's (<c>running</c>,
 /// <c>completed</c>, <c>failed</c>), <c>outcome</c> too (<c>running</c>, <c>completed</c>, <c>failed</c>, <c>cancelled</c>,
-/// <c>interrupted</c>). <c>results</c> is <c>pending</c> (still running: no content), <c>available</c> (sections hold the analysis's
+/// <c>timed_out</c>). <c>results</c> is <c>pending</c> (still running: no content), <c>available</c> (sections hold the analysis's
 /// working document), <c>none</c> (finished with nothing to show) or <c>unsaved</c> (task 037 review F-A: completed, but saving its
 /// output failed; <c>resultsReason</c> is <see cref="UnsavedReason"/>). Each section is <c>{ heading?, text, truncated }</c>: the working
 /// document split at its Markdown headings, or one section without a heading. Each document is <c>{ documentId, name, link? }</c>; at most
@@ -219,9 +219,9 @@ internal sealed class GetPlaybookRunResultsTool : McpToolDefinition
     internal static CallToolResult ResultOf(PlaybookRunResults results, DateTimeOffset now)
     {
         var run = results.Run;
-        var interrupted = GetPlaybookRunTool.IsInterrupted(run, now);
-        var (status, outcome) = interrupted
-            ? ("failed", "interrupted")
+        var timedOut = GetPlaybookRunTool.IsTimedOut(run);
+        var (status, outcome) = timedOut
+            ? ("failed", "timed_out")
             : run.Phase switch
             {
                 PlaybookRunPhase.Running => ("running", "running"),
@@ -230,8 +230,8 @@ internal sealed class GetPlaybookRunResultsTool : McpToolDefinition
                 _ => ("failed", "failed"),
             };
 
-        // A run lost to a restart reads Running from its record: it will never finish, so it has nothing to show, not "pending".
-        var state = interrupted && results.State == PlaybookRunResultsState.Pending ? PlaybookRunResultsState.None : results.State;
+        // A run the shared read timed out was lost to a restart or a failed final write: it will never finish, so it has nothing to show, not "pending".
+        var state = timedOut && results.State == PlaybookRunResultsState.Pending ? PlaybookRunResultsState.None : results.State;
         var (sections, truncated) = state == PlaybookRunResultsState.Available
             ? Sections(results.WorkingDocument)
             : (Array.Empty<SectionBody>(), false);
@@ -240,9 +240,7 @@ internal sealed class GetPlaybookRunResultsTool : McpToolDefinition
             state = PlaybookRunResultsState.None;
         }
 
-        var reasonCode = interrupted
-            ? PlaybookRunReasonCodes.Interrupted
-            : string.IsNullOrWhiteSpace(run.ReasonCode) ? null : SearchToolSupport.Clip(McpText.SingleLine(run.ReasonCode).Trim(), 64);
+        var reasonCode = string.IsNullOrWhiteSpace(run.ReasonCode) ? null : SearchToolSupport.Clip(McpText.SingleLine(run.ReasonCode).Trim(), 64);
 
         var body = new ResultsBody(
             run.RunId.ToString("D"),

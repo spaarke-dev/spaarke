@@ -1,0 +1,101 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="048" project="spaarke-ip-module-r1">
+  <metadata>
+    <title>Phase 1 deploy: Console, create wizard, family wizard and admin code pages; UI tests on dev</title>
+    <phase>1 Patents end to end (deploy)</phase>
+    <gate>047 complete</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Deployment of code pages and post-deploy UI tests.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Procedural deployment with existing skills.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W12</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Live deployment of shared web resources; runs alone.</parallel-reason>
+    <deps>047, 041, 042, 043, 044</deps>
+    <tags>deploy, dataverse, frontend, e2e-test</tags>
+    <estimated-effort>3 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Deploy the Console (with the IP section), sprk_createiprightwizard, sprk_ipfamilywizard and sprk_ipadministration code pages and the IP web resources to dev with the code-page-deploy skill, then run the Phase 1 UI tests.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in code-page deployment and UI testing.</role>
+  <goal>The four code pages are live in dev; the ui-tests of tasks 040-044 pass; results recorded in notes/phase1-verification.md.</goal>
+
+  <context>
+    <background>Spec Success Criterion 7 (per-type areas and filing-type sections; Console create wizard filters filing types and parents); FR-24-FR-27. The Console is the Spaarke Console (sprk_spaarkeai); its deploy uses scripts/Deploy-SpaarkeAi.ps1 per the code-page-deploy skill. Every deploy to dev is a live write. Before deploying, sync the ribbon and sitemap source changes made in dev by tasks 042, 043 and 044 into SpaarkeMaster with the task 046 procedure (version bump, no ZIP).</background>
+    <relevant-files>
+      <file role="output">projects/spaarke-ip-module-r1/notes/phase1-verification.md</file>
+      <file role="modify">src/dataverse/solutions/SpaarkeMaster/ (ribbon and sitemap changes from tasks 042-044, version bump)</file>
+      <file role="canonical-reference">.claude/skills/code-page-deploy/SKILL.md</file>
+      <file role="canonical-reference">scripts/Deploy-CustomPage.ps1</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="047" status="pending">BFF live on dev.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Scope: live writes. Each code-page deploy to dev needs the owner's OK in chat.</constraint>
+    <constraint source="ADR-021">Scope: UI tests. Include the dark-mode checks of each task.</constraint>
+    <constraint source="project">Scope: build. Code pages built with npm run build from their folders; the Console is built from master plus this branch, never from a stale dist.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/skills/code-page-deploy/SKILL.md</file>
+      <file>.claude/skills/dataverse-deploy/SKILL.md</file>
+      <file>docs/guides/PCF-DEPLOYMENT-GUIDE.md</file>
+      <file>.claude/constraints/pcf.md</file>
+      <file>.claude/patterns/pcf/control-initialization.md</file>
+      <file>.claude/patterns/pcf/theme-management.md</file>
+      <file>src/client/pcf/CLAUDE.md</file>
+      <file>.claude/skills/ui-test/SKILL.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">Export, unpack and review the ribbon and sitemap diff from dev; bump the version; no ZIP in git.</step>
+    <step order="2">Build each code page; get the owner's OK; deploy each with the code-page-deploy skill; publish.</step>
+    <step order="3">Run the ui-tests of tasks 040, 041, 042, 043 and 044 on dev with the ui-test skill.</step>
+    <step order="4">Record results in notes/phase1-verification.md.</step>
+    <step order="5">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="6">Document deviations in projects/spaarke-ip-module-r1/notes/.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If a ui-test fails, STOP and file it against the owning task (reopen it) rather than patching in this task.</trigger>
+  </escalation>
+
+  <ui-tests>
+    <test name="Phase 1 UI regression">
+      <url>https://{org}.crm.dynamics.com/main.aspx?appid={matter-management-app-id}</url>
+      <steps>
+        <step>Run the ui-tests of tasks 040-044 in order</step>
+        <step>Check the console for errors on every page</step>
+      </steps>
+      <expected>All pass with no console errors</expected>
+    </test>
+    <test name="Dark Mode Compliance (ADR-021)">
+      <steps>
+        <step>Repeat the code-page tests in dark mode</step>
+      </steps>
+      <expected>Semantic tokens only</expected>
+    </test>
+  </ui-tests>
+
+  <outputs>
+    <output type="docs">projects/spaarke-ip-module-r1/notes/phase1-verification.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">The Console, sprk_createiprightwizard, sprk_ipfamilywizard and sprk_ipadministration are deployed and published in dev.</criterion>
+    <criterion testable="true">Every ui-test of tasks 040-044 passes on dev, including dark mode.</criterion>
+    <criterion testable="true">Negative: no deploy ran without the owner's OK; no failing test was patched inside this task.</criterion>
+  </acceptance-criteria>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

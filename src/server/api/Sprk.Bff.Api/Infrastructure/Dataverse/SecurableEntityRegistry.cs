@@ -60,6 +60,12 @@ public sealed class SecurableEntityRegistry : ISecurableEntityRegistry
     /// </summary>
     public const string SecureFlagAttribute = "sprk_issecure";
 
+    /// <summary>
+    /// The container column (<c>sprk_containerid</c>). The catalog records which tables carry it, so a query never names
+    /// it on a table without it (#3980: <c>sprk_ipfamily</c> and <c>sprk_ipright</c> are securable but own no container).
+    /// </summary>
+    public const string ContainerAttribute = "sprk_containerid";
+
     /// <summary>The secure business unit a secure root is isolated in (<c>sprk_securitybu</c>); written by the BFF only.</summary>
     public const string SecurityBusinessUnitAttribute = "sprk_securitybu";
 
@@ -92,15 +98,18 @@ public sealed class SecurableEntityRegistry : ISecurableEntityRegistry
     /// The cached value's format version. Bump it AND the <see cref="CacheKey"/> suffix together whenever
     /// the cached shape changes, so a value written by a previous build is never read as the current one.
     /// </summary>
-    private const int CacheFormatVersion = 2;
+    private const int CacheFormatVersion = 3;
 
     // SYSTEM-LEVEL EXCEPTION (NFR-08): org-wide schema, not per-tenant data — allow-listed as
     // SystemCacheKeys.DataverseSecurableEntities. See the class remarks for the justification.
     //
     // ":v2" (task 151): the unversioned key holds the previous build's bare securable-names array, which
     // must never be read as the known-entity set. Changing the key is what guarantees that across a deploy.
+    //
+    // ":v3" (#3980): the value also lists the tables carrying the container column. A v2 value has no such list, and a
+    // v2 build still running beside this one keeps reading and writing its own key.
     internal const string CacheKey =
-        "sdap:dv:" + Infrastructure.Cache.SystemCacheKeys.DataverseSecurableEntities + ":v2";
+        "sdap:dv:" + Infrastructure.Cache.SystemCacheKeys.DataverseSecurableEntities + ":v3";
 
     private static readonly TimeSpan CacheTtl = TimeSpan.FromHours(6);
 
@@ -176,6 +185,31 @@ public sealed class SecurableEntityRegistry : ISecurableEntityRegistry
     public async Task<IReadOnlySet<string>> GetSecurableEntitiesAsync(CancellationToken ct = default)
         => (await GetCatalogAsync(ct).ConfigureAwait(false)).Securable;
 
+    public async Task<IReadOnlySet<string>> GetSecurableContainerOwnersAsync(CancellationToken ct = default)
+    {
+        var catalog = await GetCatalogAsync(ct).ConfigureAwait(false);
+        var owners = SecurableContainerOwners(catalog);
+
+        if (owners.Count == 0)
+        {
+            // Every secure root owns a container, so "securable tables exist and none carries the column" is not an
+            // answer; nor is an empty securable set. Read as "no table can own a container", the reverse lookup would
+            // report every container as unowned by any secure record. Throws, per the interface's fail-closed contract.
+            throw new InvalidOperationException(
+                $"Dataverse metadata reported {catalog.Securable.Count} securable table(s) and none carrying "
+                + $"'{ContainerAttribute}', so which tables can own a container cannot be determined. Refusing rather than answering.");
+        }
+
+        return owners;
+    }
+
+    private static IReadOnlySet<string> SecurableContainerOwners(EntityCatalog catalog)
+    {
+        var owners = new HashSet<string>(catalog.Securable, StringComparer.Ordinal);
+        owners.IntersectWith(catalog.ContainerOwners);
+        return owners;
+    }
+
     /// <summary>
     /// Both answers from ONE metadata round trip: every entity logical name in the org, and the subset
     /// carrying <see cref="SecureFlagAttribute"/>.
@@ -204,7 +238,7 @@ public sealed class SecurableEntityRegistry : ISecurableEntityRegistry
         // this whole wave exists to remove.
         var catalog = BuildCatalog(await _fetchEntityMetadata(ct).ConfigureAwait(false));
 
-        if (catalog.Known.Count == 0 || catalog.Securable.Count == 0)
+        if (catalog.Known.Count == 0 || catalog.Securable.Count == 0 || SecurableContainerOwners(catalog).Count == 0)
         {
             // Legitimate in an org where the field has never been added — but it is ALSO what a broken query
             // or an under-privileged identity looks like, and the consequence is that every record reads as
@@ -217,11 +251,13 @@ public sealed class SecurableEntityRegistry : ISecurableEntityRegistry
             // Warning. The live end-to-end assertion is task 047.
             _logger.LogError(
                 "[SECURABLE-ENTITIES] Dataverse metadata reports {KnownCount} entity/entities and {SecurableCount} "
-                + "carrying '{Attribute}'. An empty answer is expected ONLY in an environment where secure "
+                + "carrying '{Attribute}' ({OwnerCount} of them also carrying '{ContainerAttribute}'). An empty answer is "
+                + "expected ONLY in an environment where secure "
                 + "records do not exist; otherwise it indicates a failed metadata query or an under-privileged "
                 + "identity. NOT CACHED — the next call re-queries, so a transient fault cannot become a "
                 + "6-hour isolation gap.",
-                catalog.Known.Count, catalog.Securable.Count, SecureFlagAttribute);
+                catalog.Known.Count, catalog.Securable.Count, SecureFlagAttribute,
+                SecurableContainerOwners(catalog).Count, ContainerAttribute);
 
             return catalog;
         }
@@ -252,12 +288,16 @@ public sealed class SecurableEntityRegistry : ISecurableEntityRegistry
             Properties = new MetadataPropertiesExpression("LogicalName", "Attributes"),
             AttributeQuery = new AttributeQueryExpression
             {
-                Criteria = new MetadataFilterExpression(Microsoft.Xrm.Sdk.Query.LogicalOperator.And)
+                // The secure flag AND the container column (#3980): one round trip answers both "which tables are
+                // securable" and "which of those can own a container".
+                Criteria = new MetadataFilterExpression(Microsoft.Xrm.Sdk.Query.LogicalOperator.Or)
                 {
                     Conditions =
                     {
                         new MetadataConditionExpression(
-                            "LogicalName", MetadataConditionOperator.Equals, SecureFlagAttribute)
+                            "LogicalName", MetadataConditionOperator.Equals, SecureFlagAttribute),
+                        new MetadataConditionExpression(
+                            "LogicalName", MetadataConditionOperator.Equals, ContainerAttribute)
                     }
                 },
                 Properties = new MetadataPropertiesExpression("LogicalName")
@@ -292,6 +332,7 @@ public sealed class SecurableEntityRegistry : ISecurableEntityRegistry
     {
         var known = new HashSet<string>(StringComparer.Ordinal);
         var securable = new HashSet<string>(StringComparer.Ordinal);
+        var containerOwners = new HashSet<string>(StringComparer.Ordinal);
 
         foreach (var entity in entities)
         {
@@ -321,9 +362,15 @@ public sealed class SecurableEntityRegistry : ISecurableEntityRegistry
             {
                 securable.Add(logicalName);
             }
+
+            if (entity.Attributes.Any(a =>
+                    string.Equals(a?.LogicalName, ContainerAttribute, StringComparison.OrdinalIgnoreCase)))
+            {
+                containerOwners.Add(logicalName);
+            }
         }
 
-        return new EntityCatalog(known, securable);
+        return new EntityCatalog(known, securable, containerOwners);
     }
 
     private async Task<EntityCatalog?> TryGetFromCacheAsync(CancellationToken ct)
@@ -366,7 +413,7 @@ public sealed class SecurableEntityRegistry : ISecurableEntityRegistry
         {
             await _cache.SetAsync(
                 CacheKey,
-                SerializeCacheEntry(catalog.Known, catalog.Securable),
+                SerializeCacheEntry(catalog.Known, catalog.Securable, catalog.ContainerOwners),
                 new DistributedCacheEntryOptions { AbsoluteExpirationRelativeToNow = CacheTtl },
                 ct).ConfigureAwait(false);
         }
@@ -382,13 +429,20 @@ public sealed class SecurableEntityRegistry : ISecurableEntityRegistry
     /// live metadata query) write THIS format through THIS code — a test that hand-builds the JSON is a
     /// second copy of the format that would silently keep seeding the old shape.
     /// </summary>
+    /// <param name="containerOwners">The tables carrying the container column. A test host that omits it seeds every
+    /// securable table as one (the shape of every secure root); production always passes the live answer.</param>
     internal static byte[] SerializeCacheEntry(
         IEnumerable<string> knownEntities,
-        IEnumerable<string> securableEntities)
-        => JsonSerializer.SerializeToUtf8Bytes(new CacheEntry(
+        IEnumerable<string> securableEntities,
+        IEnumerable<string>? containerOwners = null)
+    {
+        var securable = securableEntities.Select(n => n.ToLowerInvariant()).Distinct(StringComparer.Ordinal).ToArray();
+        return JsonSerializer.SerializeToUtf8Bytes(new CacheEntry(
             CacheFormatVersion,
             knownEntities.Select(n => n.ToLowerInvariant()).Distinct(StringComparer.Ordinal).ToArray(),
-            securableEntities.Select(n => n.ToLowerInvariant()).Distinct(StringComparer.Ordinal).ToArray()));
+            securable,
+            (containerOwners?.Select(n => n.ToLowerInvariant()) ?? securable).Distinct(StringComparer.Ordinal).ToArray()));
+    }
 
     /// <summary>
     /// Parse a cached value, or return <see langword="null"/> when it is not EXACTLY a valid current-format
@@ -409,13 +463,16 @@ public sealed class SecurableEntityRegistry : ISecurableEntityRegistry
             return null;
         }
 
-        if (entry?.Known is null || entry.Securable is null || entry.FormatVersion != CacheFormatVersion)
+        if (entry?.Known is null || entry.Securable is null || entry.ContainerOwners is null
+            || entry.FormatVersion != CacheFormatVersion)
         {
             return null;
         }
 
         var known = new HashSet<string>(entry.Known.Where(n => !string.IsNullOrWhiteSpace(n)), StringComparer.Ordinal);
         var securable = new HashSet<string>(entry.Securable.Where(n => !string.IsNullOrWhiteSpace(n)), StringComparer.Ordinal);
+        var containerOwners = new HashSet<string>(
+            entry.ContainerOwners.Where(n => !string.IsNullOrWhiteSpace(n)), StringComparer.Ordinal);
 
         // Task 150: a value cached before the owner's invoice rule (or by an older build still running beside this one)
         // lists sprk_invoice as securable. The rule applies to it too, rather than waiting out the TTL.
@@ -423,19 +480,27 @@ public sealed class SecurableEntityRegistry : ISecurableEntityRegistry
 
         // A non-empty securable set that is a subset of the known set implies the known set is non-empty too,
         // so these two conditions cover all three rules.
-        if (securable.Count == 0 || !securable.IsSubsetOf(known))
+        if (securable.Count == 0 || !securable.IsSubsetOf(known) || !containerOwners.IsSubsetOf(known))
         {
             return null;
         }
 
-        return new EntityCatalog(known, securable);
+        var catalog = new EntityCatalog(known, securable, containerOwners);
+
+        // Never written (GetCatalogAsync does not cache it), so a value like this was not written by this code.
+        return SecurableContainerOwners(catalog).Count == 0 ? null : catalog;
     }
 
-    /// <summary>The org's entity logical names, and the subset carrying <see cref="SecureFlagAttribute"/>.</summary>
-    internal sealed record EntityCatalog(IReadOnlySet<string> Known, IReadOnlySet<string> Securable);
+    /// <summary>
+    /// The org's entity logical names, the subset carrying <see cref="SecureFlagAttribute"/>, and the subset carrying
+    /// <see cref="ContainerAttribute"/>.
+    /// </summary>
+    internal sealed record EntityCatalog(
+        IReadOnlySet<string> Known, IReadOnlySet<string> Securable, IReadOnlySet<string> ContainerOwners);
 
     private sealed record CacheEntry(
         [property: JsonPropertyName("v")] int FormatVersion,
         [property: JsonPropertyName("known")] string[]? Known,
-        [property: JsonPropertyName("securable")] string[]? Securable);
+        [property: JsonPropertyName("securable")] string[]? Securable,
+        [property: JsonPropertyName("containers")] string[]? ContainerOwners);
 }

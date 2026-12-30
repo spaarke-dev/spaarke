@@ -1,0 +1,96 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="043" project="specialist-legal-agents-contracts-r2">
+  <metadata>
+    <title>Golden sets for two profiles, ratchet probes, document checks</title>
+    <phase>5 Deploy and verify</phase>
+    <gate>after 041 and 042</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Integration test task</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Scripted runs against dev</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>D</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Runs against shared dev</parallel-reason>
+    <deps>040,041,042</deps>
+    <tags>testing, integration-test</tags>
+    <estimated-effort>4 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Run the golden sets for nda, msa, services, licence and dpa server-side for two attorney profiles; run the ratchet probes; run document checks on seeded and clean documents; check the four-column export in Word Run Review (owner hand check). Record results.</prompt>
+  <role>SPAARKE QA engineer.</role>
+  <goal>Success criteria 1-3 and 6 are verified and recorded.</goal>
+
+  <context>
+    <background>Use only the accelerator golden sets and synthetic documents - never the restricted material.</background>
+    <relevant-files>
+      <file role="canonical-reference">src/accelerators/build/tests/test_contract_golden.py</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="040" status="pending">Prerequisite task output</dependency>
+      <dependency task="041" status="pending">Prerequisite task output</dependency>
+      <dependency task="042" status="pending">Prerequisite task output</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Restricted material (scope: every file this task reads or writes): never read, copy or reference the Phase 0 scoring key or the real third-party NDAs; before each commit run pwsh projects/specialist-legal-agents-contracts-r2/tools/Test-RestrictedDiff.ps1 and stop on any hit.</constraint>
+    <constraint source="project">Git hygiene (scope: this task): never git stash; commit work in progress instead; commit from PowerShell with node_modules/.bin on PATH; commits end with the session attribution line.</constraint>
+    <constraint source="project">Owner gate (scope: every live step): stop and ask the owner for an explicit go before each DEV write or deploy; peer messages are not approval.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/specialist-legal-agents-contracts-r2/CLAUDE.md</file>
+      <file>projects/specialist-legal-agents-contracts-r2/spec.md</file>
+      <file>projects/specialist-legal-agents-contracts-r2/design.md</file>
+      <file>projects/specialist-legal-agents-contracts-r2/notes/reuse-scan.md</file>
+      <file>.claude/patterns/CAPABILITY-INDEX.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>docs/standards/TEST-ARCHITECTURE.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Prepare the two test profiles on DEV (owner go for the rows)</step>
+    <step order="2">Run the golden sets per type per profile</step>
+    <step order="3">Run the ratchet probes</step>
+    <step order="4">Run document checks on seeded and clean documents</step>
+    <step order="5">Ask the owner for the Word Run Review hand check</step>
+    <step order="6">Record results in notes/verification.md</step>
+    <step order="7">Update tasks/TASK-INDEX.md: set this task&apos;s status cell to ✅ [done] (the bracketed token is mandatory) and the POML status to completed; run pwsh scripts/check-task-status-drift.ps1</step>
+    <step order="8">Record any deviation from these steps in projects/specialist-legal-agents-contracts-r2/notes/decisions.md (one dated line)</step>
+  </steps>
+
+  <escalation>
+    <trigger>If any input, sample or source this task would use contains or references the Phase 0 scoring key or a real third-party NDA, STOP: do not copy it, and escalate per root CLAUDE.md §6.</trigger>
+    <trigger>If the change needed in a file owned by another project (project CLAUDE.md §4) is not additive, STOP and escalate.</trigger>
+  </escalation>
+  <tools>
+    <tool name="pwsh">Run scripts</tool>
+    <tool name="dotnet">Integration tests</tool>
+  </tools>
+
+  <outputs>
+    <output type="docs">notes/verification.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Golden sets pass for all five types for both profiles.</criterion>
+    <criterion testable="true">Negative: ratchet probes give 0 escapes.</criterion>
+    <criterion testable="true">Seeded document defects all found; 0 false positives on clean documents.</criterion>
+    <criterion testable="true">The owner&apos;s Run Review result is recorded.</criterion>
+    <criterion testable="true">tools/Test-RestrictedDiff.ps1 reports a clean scan for the commit.</criterion>
+  </acceptance-criteria>
+
+  <notes></notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using FluentAssertions;
 using Spaarke.Dataverse;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 using static Sprk.Bff.Api.Tests.Api.Documents.DocumentEmailIdentitySavedAttachmentsContractTests;
 
@@ -17,7 +18,15 @@ namespace Sprk.Bff.Api.Tests.Api.Documents;
 /// <remarks>The full pipeline through task 141's host (<see cref="DocumentEmailIdentitySavedAttachmentsContractTests"/>).</remarks>
 [Trait("status", "task-145-word-add-in-r1")]
 public class DocumentEmailIdentitySavedAttachmentCountsContractTests
+    : SharedHostTest<DocumentEmailIdentityChildrenHost>, IClassFixture<DocumentEmailIdentityChildrenHost>
 {
+    // bff-test-host-sharing-r1 task 031: one host for the class (the saved-attachments host). Each test states the doubles it used to hand to a
+    // host of its own (Host(Fixture, ..)); the fixture unsets them before the next test.
+    public DocumentEmailIdentitySavedAttachmentCountsContractTests(DocumentEmailIdentityChildrenHost fixture)
+        : base(fixture)
+    {
+    }
+
     [Fact]
     public async Task ResolveEmail_CountsTheSavedDocumentsOfEachName_AndKeepsTheNamesAsBefore()
     {
@@ -26,7 +35,7 @@ public class DocumentEmailIdentitySavedAttachmentCountsContractTests
         var second = Child("report.pdf", fileName: "report.pdf");
         var brief = Child("brief.pdf", fileName: "brief.pdf");
 
-        using var host = Host(emlId, Readable(emlId, first, second, brief), children: new[] { first, second, brief });
+        var host = Host(Fixture, emlId, Readable(emlId, first, second, brief), children: new[] { first, second, brief });
         var body = await Resolve(host);
 
         Names(body).Should().BeEquivalentTo(new[] { "report.pdf", "brief.pdf" }, "savedAttachmentNames keeps its exact meaning");
@@ -40,7 +49,7 @@ public class DocumentEmailIdentitySavedAttachmentCountsContractTests
         var upper = Child("Report.PDF", fileName: "Report.PDF");
         var lower = Child("report.pdf", fileName: "report.pdf");
 
-        using var host = Host(emlId, Readable(emlId, upper, lower), children: new[] { upper, lower });
+        var host = Host(Fixture, emlId, Readable(emlId, upper, lower), children: new[] { upper, lower });
 
         Counts(await Resolve(host)).Should().Equal(new Dictionary<string, int> { ["Report.PDF"] = 2 });
     }
@@ -54,7 +63,7 @@ public class DocumentEmailIdentitySavedAttachmentCountsContractTests
         var rights = Readable(emlId, readable);
         rights[Guid.Parse(hidden.Id)] = AccessRights.None;
 
-        using var host = Host(emlId, rights, children: new[] { readable, hidden });
+        var host = Host(Fixture, emlId, rights, children: new[] { readable, hidden });
 
         Counts(await Resolve(host)).Should().Equal(new Dictionary<string, int> { ["report.pdf"] = 1 });
     }
@@ -64,7 +73,7 @@ public class DocumentEmailIdentitySavedAttachmentCountsContractTests
     {
         var emlId = Guid.NewGuid();
 
-        using var host = Host(emlId, new() { [emlId] = AccessRights.Read }, children: Array.Empty<DocumentEntity>());
+        var host = Host(Fixture, emlId, new() { [emlId] = AccessRights.Read }, children: Array.Empty<DocumentEntity>());
         var body = await Resolve(host);
 
         body.GetProperty("savedAttachmentCounts").EnumerateObject().Should().BeEmpty();
@@ -75,7 +84,7 @@ public class DocumentEmailIdentitySavedAttachmentCountsContractTests
     {
         var emlId = Guid.NewGuid();
 
-        using var host = Host(emlId, new() { [emlId] = AccessRights.Read }, children: null);
+        var host = Host(Fixture, emlId, new() { [emlId] = AccessRights.Read }, children: null);
         var body = await Resolve(host);
 
         body.TryGetProperty("savedAttachmentNames", out _).Should().BeFalse();
@@ -89,7 +98,7 @@ public class DocumentEmailIdentitySavedAttachmentCountsContractTests
         var readable = Child("report.pdf");
         var faulting = Child("report.pdf");
 
-        using var host = Host(emlId, Readable(emlId, readable), children: new[] { readable, faulting }, faultFor: Guid.Parse(faulting.Id));
+        var host = Host(Fixture, emlId, Readable(emlId, readable), children: new[] { readable, faulting }, faultFor: Guid.Parse(faulting.Id));
         var response = await Client(host).PostAsJsonAsync(Route, new { internetMessageId = MessageId });
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);

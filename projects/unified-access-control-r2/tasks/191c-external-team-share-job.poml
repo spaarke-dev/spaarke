@@ -4,7 +4,7 @@
     <title>T191c: the External team share: grant every visible ordinary row to the External Collaborators team, withdraw it when hidden (#2179)</title>
     <phase>Session 28: UAC task 191 build (owner D-13 and the 2026-11-11 answers)</phase>
     <gate>blocked: 191b and 191d merged</gate>
-    <status>completed (PR open, not merged; writes ship off; turning them on is 191i)</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Writes POA shares on every lineage row and revokes flagged users' shares; security and tenant isolation.</rigor-reason>
     <model-tier>opus</model-tier>

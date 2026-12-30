@@ -1,0 +1,153 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="027" project="spaarkeai-mcp-bff-api-r3">
+  <metadata>
+    <title>hideNextSteps prop + CreateProjectStep fetch fallback (FR-16, part 1)</title>
+    <phase>1 Create</phase>
+    <gate>startable — split 2026-12-13 (owner): the two $ref moves go to task 028 with the new BFF route</gate>
+    <status>completed</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Refactor of shared .tsx wizards used by the Console (modifies code files; description says "refactor"; Console behaviour must stay byte-for-byte the same)</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Cross-cutting refactor of three shared wizard families with several consumers (Console, LegalWorkspace, AI widgets, the CreateMatterWizard/CreateProjectWizard code pages) plus an open ADR-002 WP-3 decision to apply</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>C</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <parallel-reason>Only task touching src/client/shared/Spaarke.UI.Components/src/components/Create{Matter,Project,Record}Wizard/** and types/serviceInterfaces.ts; 013/023/025 touch none of them</parallel-reason>
+    <deps>none</deps>
+    <tags>frontend, react, typescript, fluent-ui, refactoring</tags>
+    <estimated-effort>5-7 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Add an opt-in hideNextSteps prop that omits the Next Steps step, following hideFilesStep, and put CreateProjectStep's plain global-fetch pre-fill fallback behind the injected seam (no global fetch). The raw project↔matter $ref writes and the Xrm clientUrl lookup are NOT in this task: task 028 adds the BFF route and moves them. Prove it with the 43 existing wizard jest files unchanged plus the hideNextSteps test.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in React 18, Fluent UI v9 and the Spaarke shared wizard framework (CreateRecordWizard, IDataService seams).</role>
+  <goal>hideNextSteps=true drops the Next Steps step on matter and project; CreateProjectStep makes no global fetch; with the prop omitted every existing consumer gets the identical step sequence and behaviour, proved by the unchanged existing tests.</goal>
+
+  <context>
+    <background>Spec FR-16 (a–d), FR-04d (the record-create widget, task 029, passes hideNextSteps=true), ADR Tensions row "ADR-002 WP-3" (open → uac-r2), owner Q7 (hide Next Steps). Direct calls found (reuse-scan row 13): CreateMatterWizard.tsx getDataverseClientUrl :72-80 (getXrm clientUrl :75) used by associateToRecord's $ref POST :115-128; CreateProjectWizard.tsx associateProjectWithMatter :73-90 (window.location.origin + /api/data/v9.0 $ref) called at :725; CreateProjectStep.tsx:313 falls back to global fetch when authFetch is absent. IDataService (types/serviceInterfaces.ts:56) has create/retrieve/retrieveMultiple/update/delete and no associate method. hideFilesStep precedent: CreateRecordWizard/types.ts:278, applied in CreateRecordWizard.tsx :804-843 where nextStepsConfig (:778) is appended at :819/:840/:843; its test CreateRecordWizard.hideFilesStep.test.tsx. Existing regression net: 14 files in CreateMatterWizard/__tests__, 20 in CreateProjectWizard/__tests__, 9 in CreateRecordWizard/__tests__ (43).</background>
+    <relevant-files>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/components/CreateMatterWizard/CreateMatterWizard.tsx (:72-80 getDataverseClientUrl, :115-128 $ref; new hideNextSteps prop passed to the config)</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/components/CreateProjectWizard/CreateProjectWizard.tsx (:73-90 associateProjectWithMatter, call :725; new hideNextSteps prop)</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/components/CreateProjectWizard/CreateProjectStep.tsx (:313 plain-fetch fallback)</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/components/CreateRecordWizard/types.ts (hideNextSteps?: boolean beside hideFilesStep :278)</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/components/CreateRecordWizard/CreateRecordWizard.tsx (omit nextStepsConfig at :819/:840/:843 when hideNextSteps)</file>
+      <file role="new">src/client/shared/Spaarke.UI.Components/src/components/CreateRecordWizard/__tests__/CreateRecordWizard.hideNextSteps.test.tsx (copy hideFilesStep.test.tsx)</file>
+      <file role="canonical-reference">src/client/shared/Spaarke.UI.Components/src/components/CreateRecordWizard/__tests__/CreateRecordWizard.hideFilesStep.test.tsx</file>
+      <file role="canonical-reference">src/client/shared/Spaarke.UI.Components/src/utils/adapters/dataServiceWebApiAdapter.ts (CAPABILITY-INDEX row 33)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="none" status="complete">None; task 028 follows this one (same wizard files)</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-012">Every change in this task keeps the wizards host-agnostic; CreateProjectStep reaches the BFF only through the injected authenticatedFetch. The $ref writes are task 028's.</constraint>
+    <constraint source="project">Console behaviour unchanged (spec MUST NOT, FR-16a/b): all 43 existing jest files under the three wizards' __tests__ pass without edits; hideNextSteps defaults to undefined/false and, when omitted, the step sequence is identical to today's (Next Steps present). If an existing test must change to pass, STOP and escalate — that is a behaviour change.</constraint>
+    <constraint source="project">hideNextSteps follows hideFilesStep exactly: optional boolean on ICreateRecordWizardConfig with a JSDoc that names this project and FR-16; the Matter/Project wizards expose it as an optional prop and pass it through; when true the Next Steps step and its follow-on actions (email, counsel, event) are not built at all, not merely skippable.</constraint>
+    <constraint source="project">Do not edit src/solutions/SpaarkeAi/** (hot-path declaration: N) or any consumer's code; consumers only rebuild. Build UIC with npm run build in src/client/shared/Spaarke.UI.Components and typecheck the consumers that compile it: src/solutions/LegalWorkspace, src/solutions/CreateMatterWizard, src/solutions/CreateProjectWizard, src/client/shared/Spaarke.AI.Widgets, src/solutions/SpaarkeAi (typecheck only). Node install: npm install --legacy-peer-deps --no-audit --no-fund.</constraint>
+    <constraint source="ADR-021">No styling change in this task; any touched JSX keeps Fluent v9 semantic tokens.</constraint>
+    <constraint source="ADR-038">Every test this task adds lives in the existing UIC jest suites beside the tests it mirrors, mocks only at the IDataService/fetch boundary, and asserts observable behaviour (steps rendered, calls made), not implementation details.</constraint>
+    <constraint source="project">Merge origin/master into the branch before starting (merge, never rebase).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/pcf.md</file>
+      <file>.claude/patterns/pcf/control-initialization.md</file>
+      <file>.claude/patterns/pcf/theme-management.md</file>
+      <file>src/client/pcf/CLAUDE.md</file>
+      <file>docs/guides/PCF-DEPLOYMENT-GUIDE.md</file>
+      <file>.claude/skills/ui-test/SKILL.md</file>
+      <file>.claude/skills/fluent-v9-component/SKILL.md</file>
+      <file>.claude/patterns/ui/fluent-v9-theming.md</file>
+      <file>.claude/patterns/ui/wizard-side-pane-lookup-and-email-compose.md</file>
+      <file>docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md</file>
+      <file>docs/standards/DATA-ACCESS-DECISION-CRITERIA.md</file>
+      <file>.claude/adr/ADR-002-thin-plugins.md</file>
+      <file>.claude/adr/ADR-012-shared-components.md</file>
+      <file>.claude/adr/ADR-021-fluent-design-system.md</file>
+      <file>.claude/adr/ADR-044-dataverse-guid-canonicalization.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>projects/spaarkeai-mcp-bff-api-r3/spec.md</file>
+      <file>projects/spaarkeai-mcp-bff-api-r3/CLAUDE.md</file>
+    </files>
+    <patterns>
+      <pattern name="Opt-in step omission" location="src/client/shared/Spaarke.UI.Components/src/components/CreateRecordWizard/types.ts">hideFilesStep (:278) and its use in CreateRecordWizard.tsx :804-843; copy for hideNextSteps</pattern>
+      <pattern name="IDataService seam" location="src/client/shared/Spaarke.UI.Components/src/types/serviceInterfaces.ts">The wizards' only Dataverse access path (CAPABILITY-INDEX row 21 wizard, row 33 adapter)</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Merge origin/master. Run the 43 wizard jest files and record the green baseline.</step>
+    <step order="2">Add hideNextSteps to ICreateRecordWizardConfig and CreateRecordWizard; write CreateRecordWizard.hideNextSteps.test.tsx (omitted → Next Steps present; true → absent).</step>
+    <step order="3">Expose hideNextSteps on CreateMatterWizard and CreateProjectWizard and pass it through.</step>
+    <step order="4">Put CreateProjectStep.tsx:313's fallback behind the seam (no global fetch). Leave the two $ref writes and getDataverseClientUrl untouched (task 028).</step>
+    <step order="5">Run all UIC wizard tests (43 unchanged + new), npm run build in UIC, and the consumer typechecks.</step>
+    <step order="6">Grep CreateProjectStep.tsx for a bare fetch( and record the (empty) result in the task notes.</step>
+    <step order="7">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` (the bracketed ASCII token is mandatory: task-create Step 5, FAILURE-MODES G-16), set the POML &lt;status&gt; to completed, and run pwsh scripts/check-task-status-drift.ps1</step>
+    <step order="8">If any deviations from plan, document in projects/spaarkeai-mcp-bff-api-r3/notes/ (decisions go to notes/decisions.md)</step>
+  </steps>
+
+  <escalation>
+    <trigger>If any of the 43 existing wizard tests needs an edit to pass, STOP and escalate (Console behaviour change, FR-16a).</trigger>
+    <trigger>If another Xrm or /api/data dependency is found in the wizards' render path beyond the three named sites, STOP and escalate with the list rather than widening scope silently.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>CAPABILITY-INDEX row 21 (CreateRecordWizard, the wizard framework) and its hideFilesStep option (types.ts:278); row 33 (IDataService adapter); notes/reuse-scan.md row 11 (hide steps: none found, add a prop to the existing config) and row 13 (seam fixes; $ref to uac-r2).</existing>
+    <extension>Yes, and this task is that extension: one optional prop on the existing config; no new component.</extension>
+    <cost-of-doing-nothing>The record-create widget (029) cannot run the wizards in Copilot: the Next Steps (email, counsel, event) show in Copilot against owner Q7 (FR-04d, FR-16 fail).</cost-of-doing-nothing>
+  </justification>
+
+  <ui-tests>
+    <test name="Console Create Matter unchanged">
+      <url>{console-url} (the Spaarke Console on {org}, built with this branch's UIC)</url>
+      <steps>
+        <step>In the Spaarke Console open Create Matter, add a file, fill the form and reach Next Steps</step>
+        <step>Verify Next Steps is shown with its usual options; finish; verify the matter is created</step>
+        <step>Check the console for JavaScript errors</step>
+      </steps>
+      <expected>Same steps and outcome as before this task; no console errors</expected>
+    </test>
+    <test name="Dark Mode Compliance (ADR-021)">
+      <steps>
+        <step>Switch the Console to dark mode and open both wizards</step>
+        <step>Verify no white backgrounds or black text appeared</step>
+      </steps>
+      <expected>Fluent v9 semantic tokens only; no visual regression</expected>
+    </test>
+    <test name="High contrast and keyboard">
+      <steps>
+        <step>Enable high-contrast mode; complete Create Matter using only the keyboard</step>
+      </steps>
+      <expected>Every step reachable and operable by keyboard; focus visible</expected>
+    </test>
+  </ui-tests>
+
+  <tools>
+    <tool name="npm">jest and npm run build in src/client/shared/Spaarke.UI.Components; typecheck in the listed consumers</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/client/shared/Spaarke.UI.Components/src/components/CreateMatterWizard/CreateMatterWizard.tsx</output>
+    <output type="code">src/client/shared/Spaarke.UI.Components/src/components/CreateProjectWizard/CreateProjectWizard.tsx</output>
+    <output type="code">src/client/shared/Spaarke.UI.Components/src/components/CreateProjectWizard/CreateProjectStep.tsx</output>
+    <output type="code">src/client/shared/Spaarke.UI.Components/src/components/CreateRecordWizard/types.ts</output>
+    <output type="code">src/client/shared/Spaarke.UI.Components/src/components/CreateRecordWizard/CreateRecordWizard.tsx</output>
+    <output type="test">src/client/shared/Spaarke.UI.Components/src/components/CreateRecordWizard/__tests__/CreateRecordWizard.hideNextSteps.test.tsx</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">All 43 pre-existing jest files under CreateMatterWizard/__tests__, CreateProjectWizard/__tests__ and CreateRecordWizard/__tests__ pass with zero edits (git diff shows none of them changed).</criterion>
+    <criterion testable="true">With hideNextSteps omitted, the rendered step list equals today's for matter and project (Next Steps present); with hideNextSteps=true, Next Steps is absent and Finish completes from the entity-info step.</criterion>
+    <criterion testable="true">Negative: CreateProjectStep with no authenticatedFetch makes no global fetch call (pre-fill is simply not run, or uses the seam).</criterion>
+    <criterion testable="true">npm run build in Spaarke.UI.Components succeeds; the listed consumers typecheck with no edits.</criterion>
+    <criterion testable="true">Test scope: cover the stated contract plus the edge cases named in these criteria; anything beyond that needs a one-line justification in the task notes.</criterion>
+  </acceptance-criteria>
+
+  <notes>Split 2026-12-13 (owner): task 027's first run found no BFF route for the sprk_Project_Matter_nn association (notes/task-027-notes.md); the route and both $ref moves are task 028. Spec FR-16, FR-04d, ADR Tensions (ADR-002 WP-3). The brief and spec cite CreateProjectWizard.tsx :75-77 for the $ref; at HEAD 9b483f6e71 the function is :73-90 and its call is :725. The 43-file count was checked at HEAD 9b483f6e71 (14 + 20 + 9).</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

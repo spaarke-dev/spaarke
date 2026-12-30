@@ -52,7 +52,7 @@ public sealed class DetachedBindingRunTests
     private const string Matter = "sprk_matter";
 
     private static Task<PlaybookRunStartResult> StartAsync(BindingRunWorld world, HttpContext http, Guid matterId) =>
-        world.Runs.StartBindingRunAsCallerAsync(http, ConsumerType, ConsumerCode, Matter, matterId, CancellationToken.None);
+        world.Runs.StartBindingRunAsCallerAsync(http, ConsumerType, ConsumerCode, Matter, matterId, null, CancellationToken.None);
 
     // ---- one run, the right run ----------------------------------------------------------------------------------------------------
 
@@ -301,6 +301,37 @@ public sealed class DetachedBindingRunTests
             .Should().Be(PlaybookRunRecordStore.ToRunOption(PlaybookRunState.Cancelled));
     }
 
+    [Fact(DisplayName = "013 cancel: the starter's cancel on another instance (found by the run's record) drops the coded workflow's result; nothing is saved; the record says Cancelled (playbook.run-cancelled)")]
+    public async Task Cancel_FromAnotherInstance_DropsTheResult_RecordedCancelled()
+    {
+        await using var world = new BindingRunWorld();
+        var matterId = world.WritableMatter();
+        var started = await StartAsync(world, world.CallerContext(), matterId);
+        var runId = started.Run!.RunId;
+        await world.Workflow.Entered(1);
+
+        var other = world.NewRunner();
+        (await other.CancelAsCallerAsync(world.CallerContext(BindingRunWorld.OtherOid), runId, CancellationToken.None))
+            .Should().BeNull("another caller's run is not found");
+        var cancel = await other.CancelAsCallerAsync(world.CallerContext(), runId, CancellationToken.None);
+        cancel!.Cancelled.Should().BeTrue();
+        cancel.Run.FromDurableRecord.Should().BeTrue("instance B has never held the run");
+
+        world.Workflow.Gate.SetResult();
+        await world.RunFinished();
+
+        var view = await world.Runs.ReadAsCallerAsync(world.CallerContext(), runId, CancellationToken.None);
+        view!.Phase.Should().Be(PlaybookRunPhase.Cancelled);
+        view.ReasonCode.Should().Be(PlaybookRunReasonCodes.Cancelled);
+        view.FailureCategory.Should().BeNull();
+        var last = world.RunRecordWrites(runId)[^1];
+        last.GetAttributeValue<OptionSetValue>(PlaybookRunRecordStore.StatusColumn).Value.Should().Be(PlaybookRunRecordStore.ToRunOption(PlaybookRunState.Cancelled));
+        last.GetAttributeValue<string>(PlaybookRunRecordStore.ErrorCodeColumn).Should().Be(PlaybookRunReasonCodes.Cancelled);
+        world.UserClient.Patches.Should().BeEmpty("the in-flight result is dropped: nothing is saved");
+        (await other.CancelAsCallerAsync(world.CallerContext(), runId, CancellationToken.None))!.Cancelled
+            .Should().BeFalse("a run that has ended is left as it is");
+    }
+
     // ---- fail closed ------------------------------------------------------------------------------------------------------------------
 
     /// <summary>The real workflow's caller reads: the matter itself, then two of its secondary sections.</summary>
@@ -410,7 +441,7 @@ public sealed class DetachedBindingRunTests
         var runner = world.NewRunner(scopes);
         var matterId = world.WritableMatter();
 
-        var started = await runner.StartBindingRunAsCallerAsync(world.CallerContext(), ConsumerType, ConsumerCode, Matter, matterId, CancellationToken.None);
+        var started = await runner.StartBindingRunAsCallerAsync(world.CallerContext(), ConsumerType, ConsumerCode, Matter, matterId, null, CancellationToken.None);
         started.Outcome.Should().Be(PlaybookRunStartOutcome.Started);
         await world.RunFinished();
 
@@ -459,6 +490,44 @@ public sealed class DetachedBindingRunTests
         var results = await world.Runs.ReadResultsAsCallerAsync(world.CallerContext(), runId, CancellationToken.None);
         results!.State.Should().Be(PlaybookRunResultsState.Unsaved);
         results.WorkingDocument.Should().BeNull();
+    }
+
+    [Theory(DisplayName = "#4635 a completed coded run whose Binding saves nothing onto its record (a run started from chat) has no results (None); only a work-product Binding reads Unsaved")]
+    [InlineData(BindingDisposition.Informational, PlaybookRunResultsState.None)]
+    [InlineData(BindingDisposition.SurfaceLaunch, PlaybookRunResultsState.None)]
+    [InlineData(BindingDisposition.WorkProduct, PlaybookRunResultsState.Unsaved)]
+    public async Task ReadResults_CompletedRunWithNoNewSavedValue_IsUnsavedOnlyForAWorkProductBinding(
+        BindingDisposition disposition, PlaybookRunResultsState expected)
+    {
+        await using var world = new BindingRunWorld();
+        world.BindingByIdAnswer = world.Binding with { Disposition = disposition };
+        var matterId = world.WritableMatter(older: true);
+        var runId = Guid.NewGuid();
+        var http = world.CallerContext();
+
+        // The row a chat dispatch writes: never in the run table, so it is read from its record only.
+        await http.RequestServices.GetRequiredService<PlaybookRunRecordStore>().WriteRunAsync(
+            new PlaybookRunRecord
+            {
+                RunId = runId,
+                Kind = PlaybookRunKind.Coded,
+                TriggerSource = PlaybookRunTriggerSource.Person,
+                State = PlaybookRunState.Completed,
+                StartedAt = world.Time.GetUtcNow(),
+                CompletedAt = world.Time.GetUtcNow(),
+                TriggeredBy = BindingRunWorld.SystemUserOf(BindingRunWorld.CallerOid),
+                Regarding = new PlaybookRunRegarding(Matter, matterId),
+                ActionId = BindingRunWorld.ActionId,
+                BindingId = BindingRunWorld.BindingId,
+            },
+            CancellationToken.None);
+
+        var results = await world.Runs.ReadResultsAsCallerAsync(http, runId, CancellationToken.None);
+
+        results!.State.Should().Be(expected);
+        results.WorkingDocument.Should().BeNull("the older summary is not this run's result");
+        (await world.Runs.ReadResultsAsCallerAsync(world.CallerContext(BindingRunWorld.OtherOid), runId, CancellationToken.None))
+            .Should().BeNull("another caller's run is the uniform not-found");
     }
 
     [Fact(DisplayName = "032c pending: while the run runs, the results are Pending with no content")]
@@ -559,7 +628,7 @@ internal sealed class BindingRunWorld : IAsyncDisposable
 
         Routing.Setup(r => r.ResolveBindingAsync("chat-summarize", "matter-summary", It.IsAny<IRoutingContext?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(() => BindingAnswer);
-        Routing.Setup(r => r.GetBindingByIdAsync(BindingId, It.IsAny<CancellationToken>())).ReturnsAsync(() => Binding);
+        Routing.Setup(r => r.GetBindingByIdAsync(BindingId, It.IsAny<CancellationToken>())).ReturnsAsync(() => BindingByIdAnswer ?? Binding);
 
         Graph.Setup(g => g.ForUserAsync(It.IsAny<HttpContext>(), It.IsAny<CancellationToken>()))
             .Returns(async (HttpContext _, CancellationToken ct) =>
@@ -654,6 +723,9 @@ internal sealed class BindingRunWorld : IAsyncDisposable
 
     /// <summary>What the Binding catalog answers for the matter-summary consumer (default: <see cref="Binding"/>).</summary>
     public Binding? BindingAnswer { get; set; }
+
+    /// <summary>What the Binding catalog answers for the run's Binding id (the results read), instead of <see cref="Binding"/>.</summary>
+    public Binding? BindingByIdAnswer { get; set; }
 
     // A start before the real clock (the envelope's generatedAt is the real time): a saved envelope is always at or after the run start.
     public PlaybookRunWorld.WatchedTimeProvider Time { get; } = new(new DateTimeOffset(2026, 1, 5, 9, 0, 0, TimeSpan.Zero));

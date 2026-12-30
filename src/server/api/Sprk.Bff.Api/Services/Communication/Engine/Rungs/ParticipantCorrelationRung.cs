@@ -37,7 +37,7 @@ public sealed class ParticipantCorrelationRung : IAssociationRung
     /// <summary>
     /// Cap on recipients correlated per message. Bounds the serial Dataverse round-trips on the
     /// capture path (a large distribution list would otherwise issue ~2 queries per recipient). The
-    /// sender is always processed; recipients beyond this cap are skipped — membership signals are
+    /// sender is always processed; recipients beyond this cap are skipped and reported — membership signals are
     /// additive, so tail recipients rarely change the outcome.
     /// </summary>
     private const int MaxRecipientsForCorrelation = 25;
@@ -78,7 +78,7 @@ public sealed class ParticipantCorrelationRung : IAssociationRung
         // ── Sender: person + memberships + domain org/account ─────────────────────
         if (!string.IsNullOrWhiteSpace(sender))
         {
-            var contact = await _communicationService.QueryContactByEmailAsync(sender, ct);
+            var contact = await _communicationService.QueryContactByEmailAsync(sender, ct, context.ReportFailedLookup);
             if (contact is not null)
             {
                 Offer(new RungMatch
@@ -90,11 +90,11 @@ public sealed class ParticipantCorrelationRung : IAssociationRung
                     Rung = RungKind.ParticipantCorrelation,
                 });
 
-                foreach (var m in await ResolveMembershipsAsync(contact.Id, sender, "sender", SenderMembershipConfidence, ct))
+                foreach (var m in await ResolveMembershipsAsync(contact.Id, sender, "sender", SenderMembershipConfidence, context.ReportFailedLookup, ct))
                     Offer(m);
             }
 
-            foreach (var m in await ResolveSenderDomainAsync(sender, ct))
+            foreach (var m in await ResolveSenderDomainAsync(sender, context.ReportFailedLookup, ct))
                 Offer(m);
         }
 
@@ -102,15 +102,17 @@ public sealed class ParticipantCorrelationRung : IAssociationRung
         var recipients = message.To.Concat(message.Cc)
             .Where(r => !string.IsNullOrWhiteSpace(r) && !string.Equals(r, sender, StringComparison.OrdinalIgnoreCase))
             .Distinct(StringComparer.OrdinalIgnoreCase)
-            .Take(MaxRecipientsForCorrelation);
+            .ToList();
+        if (recipients.Count > MaxRecipientsForCorrelation)
+            context.ReportFailedLookup?.Invoke();
 
-        foreach (var recipient in recipients)
+        foreach (var recipient in recipients.Take(MaxRecipientsForCorrelation))
         {
-            var contact = await _communicationService.QueryContactByEmailAsync(recipient, ct);
+            var contact = await _communicationService.QueryContactByEmailAsync(recipient, ct, context.ReportFailedLookup);
             if (contact is null)
                 continue;
 
-            foreach (var m in await ResolveMembershipsAsync(contact.Id, recipient, "recipient", RecipientMembershipConfidence, ct))
+            foreach (var m in await ResolveMembershipsAsync(contact.Id, recipient, "recipient", RecipientMembershipConfidence, context.ReportFailedLookup, ct))
                 Offer(m);
         }
 
@@ -118,10 +120,11 @@ public sealed class ParticipantCorrelationRung : IAssociationRung
     }
 
     /// <summary>
-    /// Resolves a contact's record memberships from the junction and maps each to a regarding match.
+    /// Resolves a contact's record memberships from the junction and maps each to a regarding match. A record without a regarding field is
+    /// skipped and reported.
     /// </summary>
     private async Task<IEnumerable<RungMatch>> ResolveMembershipsAsync(
-        Guid contactId, string email, string role, double confidence, CancellationToken ct)
+        Guid contactId, string email, string role, double confidence, Action? reportFailedLookup, CancellationToken ct)
     {
         var memberships = await _communicationService.QueryContactMembershipsAsync(contactId, ct);
         var matches = new List<RungMatch>();
@@ -139,7 +142,10 @@ public sealed class ParticipantCorrelationRung : IAssociationRung
 
             var field = RegardingFieldMap.FieldFor(entityName);
             if (field is null)
+            {
+                reportFailedLookup?.Invoke();
                 continue;
+            }
 
             matches.Add(new RungMatch
             {
@@ -158,7 +164,7 @@ public sealed class ParticipantCorrelationRung : IAssociationRung
     /// <summary>
     /// Resolves the sender domain to sprk_organization AND/OR account, each to its OWN lookup (DEC-3/FR-04).
     /// </summary>
-    private async Task<IEnumerable<RungMatch>> ResolveSenderDomainAsync(string senderEmail, CancellationToken ct)
+    private async Task<IEnumerable<RungMatch>> ResolveSenderDomainAsync(string senderEmail, Action? reportFailedLookup, CancellationToken ct)
     {
         var domain = ExtractDomain(senderEmail);
         if (string.IsNullOrEmpty(domain) || CommonEmailProviders.Contains(domain))
@@ -166,7 +172,7 @@ public sealed class ParticipantCorrelationRung : IAssociationRung
 
         var matches = new List<RungMatch>();
 
-        var organization = await _communicationService.QueryOrganizationByDomainAsync(domain, ct);
+        var organization = await _communicationService.QueryOrganizationByDomainAsync(domain, ct, reportFailedLookup);
         if (organization is not null)
         {
             matches.Add(new RungMatch
@@ -179,7 +185,7 @@ public sealed class ParticipantCorrelationRung : IAssociationRung
             });
         }
 
-        var account = await _communicationService.QueryAccountByDomainAsync(domain, ct);
+        var account = await _communicationService.QueryAccountByDomainAsync(domain, ct, reportFailedLookup);
         if (account is not null)
         {
             matches.Add(new RungMatch

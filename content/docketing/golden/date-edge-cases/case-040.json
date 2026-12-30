@@ -1,0 +1,75 @@
+{
+  "schemaVersion": "golden-case-v1",
+  "id": "case-040",
+  "title": "Roll backward to the previous open day",
+  "category": "operator-extension",
+  "origin": {
+    "kind": "review-legacy-r6",
+    "item": "R6(a)"
+  },
+  "jurisdiction": "US",
+  "assurance": "authored-draft",
+  "status": "active",
+  "phase": 1,
+  "operatorChain": [
+    {
+      "op": "anchor",
+      "from": "anchorDate"
+    },
+    {
+      "op": "roll",
+      "mode": "backward",
+      "calendar": "FIX-USPTO"
+    }
+  ],
+  "inputs": {
+    "dates": {
+      "anchorDate": "2027-07-11"
+    },
+    "calendarKnownAt": "2026-12-08T00:00:00Z"
+  },
+  "calendarRefs": [
+    "FIX-USPTO"
+  ],
+  "expected": {
+    "computed": "2027-07-11",
+    "rolled": "2027-07-09",
+    "rollReason": "2027-07-11 Sunday; 10 Saturday"
+  },
+  "variants": [
+    {
+      "key": "memorial-day",
+      "title": "Monday holiday rolls back over the weekend to Friday",
+      "inputs": {
+        "dates": {
+          "anchorDate": "2027-05-31"
+        },
+        "calendarKnownAt": "2026-12-08T00:00:00Z"
+      },
+      "expected": {
+        "computed": "2027-05-31",
+        "rolled": "2027-05-28",
+        "rollReason": "2027-05-31 Memorial Day; 29-30 weekend"
+      }
+    }
+  ],
+  "source": [
+    {
+      "kind": "project-spec",
+      "citation": "spec.md FR-01 (operator set, reserved operators)",
+      "evidence": "spec"
+    },
+    {
+      "kind": "project-spec",
+      "citation": "notes/review-legacy-rules-2026-12.md section 3, change R6",
+      "evidence": "spec"
+    },
+    {
+      "kind": "statute",
+      "citation": "35 U.S.C. 21(b); 37 CFR 1.7(a)",
+      "evidence": "K",
+      "url": "https://www.law.cornell.edu/uscode/text/35/21",
+      "note": "Saturday, Sunday or Federal holiday within the District of Columbia: next succeeding business day."
+    }
+  ]
+}

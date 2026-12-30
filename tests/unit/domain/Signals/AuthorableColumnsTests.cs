@@ -71,11 +71,12 @@ public class AuthorableColumnsTests
 
     [Theory]
     [InlineData("do-lane.policies.json", 4)]
-    [InlineData("know-promotion.policies.json", 1)]
+    [InlineData("know-promotion.policies.json", 2)]
     public void EveryPolicyDefinition_PassesValidateForAuthoring(string file, int count)
     {
         // config/*.policies.json is what scripts/Apply-DoLanePolicies.ps1 writes; their current versions must stay authorable.
-        // know-promotion.policies.json holds POL-MATTER-NOBUDGET (task 063), whose 'when' reads sprk_matter.createdon.
+        // know-promotion.policies.json holds POL-MATTER-NOBUDGET (task 063), whose 'when' reads sprk_matter.createdon, and
+        // POL-COMMIT-BUDGET (ISS-071, #3755), whose clauses read sprk_communication and sprk_budgetrevision.
         var root = new DirectoryInfo(AppContext.BaseDirectory);
         while (root is not null && !File.Exists(Path.Combine(root.FullName, "config", file))) root = root.Parent;
         root.Should().NotBeNull();

@@ -1,11 +1,11 @@
 using System.Globalization;
-using System.Security.Cryptography;
-using System.Text;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
+using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Models;
+using Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Intake.Harnesses;
 using Sprk.Bff.Api.Services.Signals;
@@ -34,6 +34,9 @@ namespace Sprk.Bff.Api.Services.Intake;
 /// state AS STORED (so a step result the engine completion recorded meanwhile is kept) and writes conditionally on the
 /// version it just read. A takeover between the read and the write fails the write; a write by the engine completion
 /// (which does not claim) is retried on the new version.</para>
+/// <para><b>On the runner core</b> (spaarke-ai-platform-consolidation-r1 task 063c, FR-25). The claim, the fenced write, the release, the
+/// external result, the stop, the continuation marker and the re-drive marker are <see cref="DurableRunRowStore{TState}"/>'s, extracted
+/// from here with the same reads, writes and retry rules. This store keeps the request, the log lines and the exceptions.</para>
 /// <para><b>Lookups are <see cref="EntityReference"/>s</b> (<c>sprk_servicerequest</c>, <c>sprk_outputdocument</c>,
 /// <c>sprk_currentrun</c>); a bare Guid is refused by Dataverse (task 011 finding 1).</para>
 /// <para><b>Intake rows only.</b> A request whose <c>sprk_intakestage</c> is null is not an intake request (ontology's
@@ -80,52 +83,64 @@ public class IntakeRunStore
 
     internal const string DocumentRequest = "sprk_relatedservicerequest";
 
-    /// <summary><c>sprk_stagestatus</c> is Memo(10 000).</summary>
-    internal const int MaxStateLength = 10_000;
+    /// <summary>
+    /// <c>sprk_stagestatus</c> is Memo(20 000) (task 021 review F1, owner 2026-12-03: three-subject intake runs). An environment whose column
+    /// is still Memo(10 000) keeps working: the stored form is compact enough that the worst case of a three-subject run stays under
+    /// 9 600 characters (measured 9 581; <see cref="IntakeRunState.Serialize(Guid)"/>; the three-subject worst-case seam test pins it
+    /// under 9 600, the legacy column less a 400 margin).
+    /// </summary>
+    internal const int MaxStateLength = 20_000;
 
     /// <summary>Longer than one delivery's worst case (two AI calls and the writes), shorter than the processor's retry window.</summary>
-    internal static readonly TimeSpan ClaimLease = TimeSpan.FromMinutes(15);
+    internal static readonly TimeSpan ClaimLease = DurableRunClaims.ClaimLease;
 
     /// <summary>How old a claim of the same job must be before a later delivery of that job takes it over (the invoice lock's value, #1086).</summary>
-    internal static readonly TimeSpan OwnerTakeoverAge = TimeSpan.FromMinutes(1);
+    internal static readonly TimeSpan OwnerTakeoverAge = DurableRunClaims.OwnerTakeoverAge;
 
     /// <summary>The shortest claim heartbeat (<see cref="ClaimHeartbeat"/>): one fenced write per beat, so never a tight loop.</summary>
-    internal static readonly TimeSpan MinClaimHeartbeat = TimeSpan.FromSeconds(5);
+    internal static readonly TimeSpan MinClaimHeartbeat = DurableRunClaims.MinHeartbeat;
 
     /// <summary>
     /// The longest claim heartbeat: a third of <see cref="OwnerTakeoverAge"/>, so a live holder's claim is never older than the
     /// takeover age even when two refreshes in a row fail (review F1).
     /// </summary>
-    internal static readonly TimeSpan MaxClaimHeartbeat = OwnerTakeoverAge / 3;
+    internal static readonly TimeSpan MaxClaimHeartbeat = DurableRunClaims.MaxHeartbeat;
 
     /// <summary>
     /// The heartbeat interval for <c>IntakePipelineOptions.ClaimHeartbeatSeconds</c>: not positive → <see cref="MaxClaimHeartbeat"/>
     /// (the default, 20 s); otherwise clamped to [<see cref="MinClaimHeartbeat"/>, <see cref="MaxClaimHeartbeat"/>].
     /// </summary>
-    internal static TimeSpan ClaimHeartbeat(int seconds)
-    {
-        if (seconds <= 0)
-        {
-            return MaxClaimHeartbeat;
-        }
-
-        var interval = TimeSpan.FromSeconds(seconds);
-        return interval < MinClaimHeartbeat ? MinClaimHeartbeat : interval > MaxClaimHeartbeat ? MaxClaimHeartbeat : interval;
-    }
+    internal static TimeSpan ClaimHeartbeat(int seconds) => DurableRunClaims.Heartbeat(seconds);
 
     /// <summary>The claim owner of one delivery of <paramref name="jobId"/>: <c>{jobId:N}.{nonce:N}</c>.</summary>
-    public static string ClaimOwner(Guid jobId) => $"{jobId:N}.{Guid.NewGuid():N}";
+    public static string ClaimOwner(Guid jobId) => DurableRunClaims.OwnerFor(jobId);
 
     private const int MaxConcurrencyRetries = 3;
 
-    private static readonly string[] RunColumns =
-    [
-        RunRequest, RunJobType, RunStatus, RunCurrentStage, RunState, RunCorrelation, RunHarnessKey, RunEngineExecution, RowVersionColumn,
-    ];
+    /// <summary>The state's stored form for the runner core: the state's own parse and serialize functions and the column's size.</summary>
+    private static readonly DurableRunStateCodec<IntakeRunState> Codec =
+        new(IntakeRunState.Parse, static (state, runId) => state.Serialize(runId), MaxStateLength);
 
-    private static readonly string[] RequestColumns = [RequestIntakeStage, RequestType, RequestChannel, RequestCurrentRun, RowVersionColumn];
+    /// <summary>
+    /// Which engine dispatch an execution id belongs to, asked by the core (design §2.4).
+    /// <para>Belongs to the step (task 015b-3a): an execution id that is an engine dispatch key must be a dispatch the step runs (its
+    /// operation, and for an <c>operation.suffix</c> step its own attempt: <see cref="IntakeRunState.StepRunsDispatch"/>). An id of another
+    /// shape carries no operation and keeps the earlier rule (only the exact-match check applies).</para>
+    /// <para>Current attempt (#3353): with no execution id recorded, only the timeout of the step's CURRENT attempt applies. A leftover
+    /// timeout of an earlier attempt (its send was never recorded either, and the run was re-driven onto the next attempt) must not hold
+    /// the new one early. A state with no attempt for the step (written before attempts were stored) keeps the earlier step-only rule.</para>
+    /// </summary>
+    private static readonly DurableRunDispatchRules<IntakeRunState> DispatchRules = new(
+        ExecutionBelongsToStep: static (state, step, executionId) =>
+            !Engine.IntakeEngineDispatchId.TryParseKey(executionId, out var dispatch) || state.StepRunsDispatch(step, dispatch),
+        IsCurrentAttempt: static (state, step, executionId) =>
+            !state.DispatchAttempts.TryGetValue(step, out var current)
+            || !Engine.IntakeEngineDispatchId.TryParseKey(executionId, out var dispatch)
+            || dispatch.DispatchAttempt == current);
 
-    // The admin reads (task 023) have their OWN column lists, so the orchestrator's read (RunColumns) never asks for the re-drive columns:
+    private static readonly string[] RequestColumns = [RequestIntakeStage, RequestType, RequestChannel, RequestCurrentRun, "statecode", RowVersionColumn];
+
+    // The admin reads (task 023) have their OWN column lists, so the orchestrator's read (the core's run columns) never asks for the re-drive columns:
     // a stamp where they are not created yet fails an admin read only, never a run.
     private static readonly string[] AdminListColumns =
     [
@@ -149,6 +164,9 @@ public class IntakeRunStore
     private readonly TimeProvider _time;
     private readonly ILogger<IntakeRunStore> _logger;
 
+    /// <summary>The runner core's reads and conditional writes of the run row; this store keeps the request, the logs and the exceptions.</summary>
+    private readonly DurableRunRowStore<IntakeRunState> _runs;
+
     public IntakeRunStore(
         IGenericEntityService entities, IRecordOwnershipResolver ownership, SignalEvaluationTrigger signals, IntakeStatusNotifier statusEmails,
         TimeProvider time, ILogger<IntakeRunStore> logger)
@@ -159,18 +177,21 @@ public class IntakeRunStore
         _ownership = ownership ?? throw new ArgumentNullException(nameof(ownership));
         _time = time ?? throw new ArgumentNullException(nameof(time));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _runs = new DurableRunRowStore<IntakeRunState>(_entities, _time, Codec, [RunRequest]);
     }
 
     /// <summary>The deterministic run id of one pass over a request: the same door key always names the same run (FR-07b).</summary>
     public static Guid RunIdFor(Guid requestId, string passKey)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(passKey);
-        var hash = SHA256.HashData(Encoding.UTF8.GetBytes($"intake-run|{requestId:N}|{passKey}"));
-        var bytes = hash.AsSpan(0, 16).ToArray();
-        bytes[7] = (byte)((bytes[7] & 0x0F) | 0x50); // version 5 (name-based) in the Guid byte layout
-        bytes[8] = (byte)((bytes[8] & 0x3F) | 0x80); // RFC 4122 variant
-        return new Guid(bytes);
+        return NameGuid($"intake-run|{requestId:N}|{passKey}");
     }
+
+    /// <summary>
+    /// A name-based Guid (SHA-256 of the UTF-8 name, version 5 layout): the one helper behind <see cref="RunIdFor"/> and the Console door's
+    /// request and document ids (task 022), so every deterministic intake id is made the same way. The same name always gives the same id.
+    /// </summary>
+    internal static Guid NameGuid(string name) => DurableRunIds.NameGuid(name);
 
     /// <summary>
     /// Creates the run row for a door (Front Door 021, Console 022, email 040, Copilot 044): job type Intake run, status
@@ -188,10 +209,38 @@ public class IntakeRunStore
         IReadOnlyList<Guid> contentDocumentIds,
         string correlationId,
         Guid? initiatedBy,
-        CancellationToken ct)
+        CancellationToken ct,
+        IntakeRunSeed? seed = null) =>
+        (await TryCreateRunAsync(requestId, passKey, contentDocumentIds, correlationId, initiatedBy, ct, seed).ConfigureAwait(false)).RunId;
+
+    /// <summary>
+    /// <see cref="CreateRunAsync"/>, reporting whether THIS call wrote the row (task 021 review): <see cref="IntakeRunCreation.Created"/> is
+    /// false when the row already existed for the same request (a retry, or a concurrent door call that created it first). Such a row
+    /// holds the other caller's state, not <paramref name="seed"/>; a door that seeds the run compares it before acting on it.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">A row with that id exists but belongs to another request or is not an intake run.</exception>
+    /// <exception cref="IntakeRunOwnerRefusedException">No owner team resolves for the request; no row was written.</exception>
+    public virtual async Task<IntakeRunCreation> TryCreateRunAsync(
+        Guid requestId,
+        string passKey,
+        IReadOnlyList<Guid> contentDocumentIds,
+        string correlationId,
+        Guid? initiatedBy,
+        CancellationToken ct,
+        IntakeRunSeed? seed = null)
     {
         var runId = RunIdFor(requestId, passKey);
         var state = new IntakeRunState { ContentDocumentIds = contentDocumentIds.Distinct().ToList() };
+        if (seed is not null)
+        {
+            // Task 021c-5: what the door decided before the run starts (the ticked subjects, the picker's cached classifications, the
+            // asserted subjects and the requester's bounded notes). Classify keeps the subjects and skips the classified documents.
+            state.SubjectDocumentIds = seed.SubjectDocumentIds is { Count: > 0 } subjects ? subjects.ToList() : null;
+            state.Classifications = seed.Classifications is { Count: > 0 } known ? new Dictionary<Guid, IntakeClassification?>(known) : null;
+            state.AssertedSubjectIds = seed.AssertedSubjectIds is { Count: > 0 } asserted ? asserted.ToList() : null;
+            state.AssertionReasons = seed.AssertionReasons is { Count: > 0 } reasons ? new Dictionary<Guid, string>(reasons) : null;
+        }
+
         var entity = new Entity(RunEntity, runId)
         {
             [RunName] = $"Intake run {runId:N}",
@@ -200,7 +249,7 @@ public class IntakeRunStore
             [RunRequest] = new EntityReference(RequestEntity, requestId),
             [RunCorrelation] = correlationId,
             [RunIdempotencyKey] = $"intake-run-{runId:N}",
-            [RunState] = Serialize(state),
+            [RunState] = Serialize(state, runId),
         };
         if (initiatedBy is { } user && user != Guid.Empty)
         {
@@ -221,7 +270,7 @@ public class IntakeRunStore
         try
         {
             await _entities.CreateAsync(entity, ct).ConfigureAwait(false);
-            return runId;
+            return new IntakeRunCreation(runId, Created: true);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
@@ -237,16 +286,17 @@ public class IntakeRunStore
                 throw new InvalidOperationException($"Run {runId} exists but is not this request's intake run.");
             }
 
-            return runId;
+            return new IntakeRunCreation(runId, Created: false);
         }
     }
 
     /// <summary>Reads the run; null when it does not exist.</summary>
-    public virtual async Task<IntakeRunSnapshot?> ReadRunAsync(Guid runId, CancellationToken ct)
-    {
-        var row = await RetrieveOrNullAsync(RunEntity, runId, RunColumns, ct).ConfigureAwait(false);
-        return row is null ? null : ToRunSnapshot(row);
-    }
+    public virtual async Task<IntakeRunSnapshot?> ReadRunAsync(Guid runId, CancellationToken ct) =>
+        await _runs.ReadRunAsync(runId, ct).ConfigureAwait(false) is { } run ? ToSnapshot(run) : null;
+
+    /// <summary>Task 041: the person the run records as its initiator, or null.</summary>
+    public virtual async Task<Guid?> ReadRunInitiatorAsync(Guid runId, CancellationToken ct) =>
+        (await _entities.RetrieveAsync(RunEntity, runId, [RunInitiatedBy], ct).ConfigureAwait(false)).GetAttributeValue<EntityReference>(RunInitiatedBy)?.Id;
 
     // ── Admin (task 023, FR-15) ──────────────────────────────────────────────────────────────────────────────────
 
@@ -283,6 +333,31 @@ public class IntakeRunStore
         return new IntakeRunAdminPage(result.Entities.Select(row => ToAdminView(row, withState: false)).ToList(), result.MoreRecords);
     }
 
+    /// <summary>
+    /// Task 041: the requests a person started from an email that have no current run and have not ended, oldest first. Such a request waits for
+    /// somebody to accept the email again, or to end it. One whose accept is still under way is among them; its creation time tells.
+    /// </summary>
+    public virtual async Task<IReadOnlyList<IntakeRequestWithoutRun>> ListAcceptedWithoutRunAsync(int max, CancellationToken ct)
+    {
+        var query = new QueryExpression(RequestEntity)
+        {
+            ColumnSet = new ColumnSet(IntakeRequestSubmitService.RequestCommunication, RequestIntakeStage, "statecode", RunCreatedOn),
+            TopCount = MaxWithoutRunRead,
+        };
+        query.Criteria.AddCondition(RequestChannel, ConditionOperator.Equal, IntakeChannels.Console);
+        query.Criteria.AddCondition(IntakeRequestSubmitService.RequestCommunication, ConditionOperator.NotNull);
+        query.Criteria.AddCondition(RequestCurrentRun, ConditionOperator.Null);
+        query.Criteria.AddCondition("statecode", ConditionOperator.Equal, 0);
+        query.Orders.Add(new OrderExpression(RunCreatedOn, OrderType.Ascending));
+
+        var rows = (await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)).Entities;
+        return [.. rows.Where(row => !HasEnded(row)).Take(max).Select(row => new IntakeRequestWithoutRun(
+            row.Id, row.GetAttributeValue<EntityReference>(IntakeRequestSubmitService.RequestCommunication).Id, AsUtc(row.GetAttributeValue<DateTime?>(RunCreatedOn))))];
+    }
+
+    /// <summary>More than are listed: a request whose stage has ended is left out after the read.</summary>
+    private const int MaxWithoutRunRead = 500;
+
     /// <summary>The run with its stored state; null when it does not exist or is not an intake run (an Office row is never returned).</summary>
     public virtual async Task<IntakeRunAdminView?> ReadRunAdminAsync(Guid runId, CancellationToken ct)
     {
@@ -297,15 +372,28 @@ public class IntakeRunStore
     /// conditional on the row version read, and BEFORE the message is re-driven, so a re-drive that then fails still shows that one was
     /// tried. A terminal run (Completed, Failed, Cancelled) is never marked, and the check is repeated on every re-read: a run that
     /// finished while the marker was retried is refused. Only those two columns are written, never the state, so a live delivery's claim
-    /// is untouched (its next write re-reads on the new version).
+    /// is untouched (its next write re-reads on the new version). Only for a hold that waits for a decision
+    /// (<see cref="IntakeRunHold.AwaitsDecision"/>) is the state in the same write: who decided, and whether the run finishes without
+    /// documents. The first decision stands: another person's re-drive of that hold is <see cref="IntakeRedriveMarkOutcome.NotHeld"/>, and
+    /// only the same decision by the same person is taken again (its job may not have been sent). A decision that no delivery took up within
+    /// <see cref="ClaimLease"/> can be made anew.
     /// </summary>
     /// <param name="requireHeld">
     /// True for the run re-drive (#3353): the run must also be held for an administrator, checked on every re-read, so a run that was
     /// resumed while the marker was retried is refused (<see cref="IntakeRedriveMarkOutcome.NotHeld"/>). False for the DLQ re-drive, whose
     /// message is the run's own delivery.
     /// </param>
-    public virtual async Task<IntakeRedriveMark> RecordRedriveAsync(Guid runId, CancellationToken ct, bool requireHeld = false)
+    /// <param name="decidedBy">With <paramref name="requireHeld"/>: the administrator's Entra object id.</param>
+    /// <param name="withoutDocuments">Finish the run without documents. Needs <paramref name="decidedBy"/>; refused for any hold that does not
+    /// wait for that decision (<see cref="IntakeRedriveMarkOutcome.NotAwaitingDecision"/>).</param>
+    public virtual async Task<IntakeRedriveMark> RecordRedriveAsync(
+        Guid runId, CancellationToken ct, bool requireHeld = false, string? decidedBy = null, bool withoutDocuments = false)
     {
+        if (withoutDocuments && (!requireHeld || string.IsNullOrWhiteSpace(decidedBy)))
+        {
+            throw new ArgumentException("A run finishes without documents only by a named administrator's re-drive of the held run.", nameof(decidedBy));
+        }
+
         for (var attempt = 1; ; attempt++)
         {
             var run = await ReadRunAdminAsync(runId, ct).ConfigureAwait(false);
@@ -331,14 +419,33 @@ public class IntakeRunStore
             }
 
             var next = run.RedriveCount + 1;
+            var now = _time.GetUtcNow();
+            var write = new Dictionary<string, object> { [RunRedriveCount] = next, [RunLastRedrive] = now.UtcDateTime };
+            if (requireHeld && run.State is { Held: { } held } state)
+            {
+                if (!held.AwaitsDecision)
+                {
+                    if (withoutDocuments)
+                    {
+                        return new IntakeRedriveMark(IntakeRedriveMarkOutcome.NotAwaitingDecision);
+                    }
+                }
+                else if (held.DecidedAt is { } decidedAt && now - decidedAt < ClaimLease
+                    && (held.DecidedBy != decidedBy || (state.WithoutDocuments is not null) != withoutDocuments))
+                {
+                    return new IntakeRedriveMark(IntakeRedriveMarkOutcome.NotHeld);
+                }
+                else
+                {
+                    state.Held = held with { DecidedBy = decidedBy, DecidedAt = now };
+                    state.WithoutDocuments = withoutDocuments ? new IntakeWithoutDocuments(decidedBy!, now) : null;
+                    write[RunState] = Serialize(state, runId);
+                }
+            }
+
             try
             {
-                await _entities.UpdateIfRowVersionMatchesAsync(RunEntity, runId, run.RowVersion,
-                    new Dictionary<string, object>
-                    {
-                        [RunRedriveCount] = next,
-                        [RunLastRedrive] = _time.GetUtcNow().UtcDateTime,
-                    }, ct).ConfigureAwait(false);
+                await _entities.UpdateIfRowVersionMatchesAsync(RunEntity, runId, run.RowVersion, write, ct).ConfigureAwait(false);
                 return new IntakeRedriveMark(IntakeRedriveMarkOutcome.Marked, next);
             }
             catch (System.Data.DBConcurrencyException) when (attempt < MaxConcurrencyRetries)
@@ -377,7 +484,7 @@ public class IntakeRunStore
         {
             try
             {
-                state = IntakeRunState.Parse(row.GetAttributeValue<string>(RunState));
+                state = IntakeRunState.Parse(row.GetAttributeValue<string>(RunState), row.Id);
             }
             catch (System.Text.Json.JsonException)
             {
@@ -413,6 +520,11 @@ public class IntakeRunStore
     private static DateTimeOffset? AsUtc(DateTime? value) =>
         value is { } v ? new DateTimeOffset(DateTime.SpecifyKind(v, DateTimeKind.Utc)) : null;
 
+    /// <summary>Whether a request row (its stage and <c>statecode</c> read) is closed, returned or inactive.</summary>
+    internal static bool HasEnded(Entity request) =>
+        request.GetAttributeValue<OptionSetValue>(RequestIntakeStage)?.Value is IntakeRequestStages.Closed or IntakeRequestStages.Returned
+        || request.GetAttributeValue<OptionSetValue>("statecode") is { Value: not 0 };
+
     /// <summary>Reads the request; null when it does not exist.</summary>
     public virtual async Task<IntakeRequestSnapshot?> ReadRequestAsync(Guid requestId, CancellationToken ct)
     {
@@ -429,6 +541,7 @@ public class IntakeRunStore
             RequestType = row.GetAttributeValue<OptionSetValue>(RequestType)?.Value,
             Channel = row.GetAttributeValue<OptionSetValue>(RequestChannel)?.Value,
             CurrentRunId = row.GetAttributeValue<EntityReference>(RequestCurrentRun)?.Id,
+            IsEnded = HasEnded(row),
             RowVersion = row.RowVersion
                 ?? (row.Contains(RowVersionColumn) ? Convert.ToString(row[RowVersionColumn], CultureInfo.InvariantCulture) : null),
         };
@@ -444,49 +557,178 @@ public class IntakeRunStore
     }
 
     /// <summary>
+    /// Task 021c-4 (design §1, document gate): true only when the document exists, is active, is filed on the request
+    /// (<c>sprk_relatedservicerequest</c>) AND was created by <paramref name="requester"/>. Task 021c-5 (uac-r2 ruling): "created by" is
+    /// the upload writer's own creator rule (<see cref="ExternalDataService.CreatorOf"/>, the rule <c>StampCreator</c> applies), never
+    /// either column. A run's outputs are filed on the request too but are created app-only with no creator stamp, so they are refused.
+    /// A requester the rule names no column for (neither kind, an empty id) is always refused.
+    /// </summary>
+    /// <remarks>This gate only narrows: the record gate (Create on the request) runs first and is the grant. The classify and submit routes
+    /// follow it with the download route's single-document readable check (secure-root rule, document narrowing, invoice hiding).</remarks>
+    public virtual async Task<bool> IsRequesterContentAsync(Guid requestId, Guid documentId, CallerPrincipal requester, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(requester);
+        if (ExternalDataService.CreatorOf(requester) is not { } creator)
+        {
+            return false;
+        }
+
+        // Fail closed: a row whose state was not returned is not taken as active (an authorization gate, unlike the run's own check).
+        var row = await RetrieveOrNullAsync(DocumentEntity, documentId, ["statecode", DocumentRequest, creator.Column], ct).ConfigureAwait(false);
+        return row is not null
+            && row.GetAttributeValue<OptionSetValue>("statecode")?.Value == 0
+            && row.GetAttributeValue<EntityReference>(DocumentRequest)?.Id == requestId
+            && row.GetAttributeValue<EntityReference>(creator.Column)?.Id == creator.Id;
+    }
+
+    /// <summary>The document's creator contact (<c>sprk_createdbycontact</c>), stamped by the external upload (task 030).</summary>
+    internal const string DocumentCreatedByContact = ExternalDataService.CreatedByContactColumn;
+
+    /// <summary>The document's creator person (<c>sprk_createdbyperson</c>), stamped by the external upload for a systemuser caller.</summary>
+    internal const string DocumentCreatedByPerson = RecordCreatorPersonColumn.LogicalName;
+
+    /// <summary>
+    /// Task 021c-5 (design §2): the requester's other active documents filed on the request, by the same creator rule as
+    /// <see cref="IsRequesterContentAsync"/>, oldest first, at most <paramref name="max"/>. The Front Door run lists them as content (never
+    /// reviewed). Empty for a requester the rule names no column for. A read fault propagates.
+    /// </summary>
+    public virtual async Task<IReadOnlyList<Guid>> ListRequesterContentAsync(Guid requestId, CallerPrincipal requester, int max, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(requester);
+        if (max < 1 || ExternalDataService.CreatorOf(requester) is not { } creator)
+        {
+            return [];
+        }
+
+        var query = new QueryExpression(DocumentEntity) { ColumnSet = new ColumnSet(DocumentRequest) };
+        query.Criteria.AddCondition(DocumentRequest, ConditionOperator.Equal, requestId);
+        query.Criteria.AddCondition("statecode", ConditionOperator.Equal, 0);
+        query.Criteria.AddCondition(creator.Column, ConditionOperator.Equal, creator.Id);
+        query.Orders.Add(new OrderExpression("createdon", OrderType.Ascending));
+        query.Orders.Add(new OrderExpression(DocumentEntity + "id", OrderType.Ascending));
+        query.PageInfo = new PagingInfo { Count = max, PageNumber = 1 };
+
+        var result = await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false);
+        return result.Entities.Select(row => row.Id).Take(max).ToList();
+    }
+
+    /// <summary>
+    /// Task 021c-5 (design §2, Q3): makes the request an intake request of <paramref name="channel"/> at Submitted, with that channel's
+    /// "send email updates" default (<see cref="IntakeChannels.DefaultSendEmailUpdates"/>). Idempotent: a request already at Submitted on
+    /// that channel is left as it is (a retried submit). Conditional on the row version; a concurrent change is re-read.
+    /// </summary>
+    /// <returns>
+    /// <see cref="IntakeRequestOpenOutcome.Open"/> when the request is (now) Submitted on <paramref name="channel"/>;
+    /// <see cref="IntakeRequestOpenOutcome.Elsewhere"/> when it already has another stage or channel (nothing written);
+    /// <see cref="IntakeRequestOpenOutcome.Missing"/> when it does not exist.
+    /// </returns>
+    public virtual async Task<IntakeRequestOpenOutcome> OpenRequestAsync(Guid requestId, int channel, CancellationToken ct)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            var request = await ReadRequestAsync(requestId, ct).ConfigureAwait(false);
+            if (request is null)
+            {
+                return IntakeRequestOpenOutcome.Missing;
+            }
+
+            if (request.IntakeStage is { } stage)
+            {
+                return stage == IntakeRequestStages.Submitted && request.Channel == channel
+                    ? IntakeRequestOpenOutcome.Open
+                    : IntakeRequestOpenOutcome.Elsewhere;
+            }
+
+            if (request.RowVersion is null)
+            {
+                throw new InvalidOperationException($"Request {requestId}: no row version was read; it is not written unconditionally.");
+            }
+
+            // Task 010 columns: sprk_intakestage is column-secured; this write is app-only as the BFF application user, its writer.
+            var fields = new Dictionary<string, object>
+            {
+                [RequestIntakeStage] = new OptionSetValue(IntakeRequestStages.Submitted),
+                [RequestChannel] = new OptionSetValue(channel),
+                [IntakeStatusNotifier.RequestSendEmailUpdates] = IntakeChannels.DefaultSendEmailUpdates(channel),
+            };
+            try
+            {
+                await _entities.UpdateIfRowVersionMatchesAsync(RequestEntity, requestId, request.RowVersion, fields, ct).ConfigureAwait(false);
+                return IntakeRequestOpenOutcome.Open;
+            }
+            catch (System.Data.DBConcurrencyException) when (attempt < MaxConcurrencyRetries)
+            {
+                // Changed since the read: decide again on the new row.
+            }
+        }
+    }
+
+    /// <summary>
+    /// Task 021c-5: points the request at <paramref name="runId"/> (<c>sprk_currentrun</c>) as soon as the door created it, before its
+    /// first job runs, so "the request has a run" is true from the create on (the classify route's 409). The same rule as the Receive
+    /// write: only when the request has no current run, or its current run is gone or terminal. No stage change and no status email.
+    /// </summary>
+    /// <param name="refuseEnded">Task 040: false for a request that has ended (<see cref="IntakeRequestSnapshot.IsEnded"/>), decided on the row
+    /// the write is conditional on. For a run that would reopen it.</param>
+    /// <returns>True when the run is (now) the request's current run.</returns>
+    public virtual async Task<bool> MakeCurrentRunAsync(Guid requestId, Guid runId, CancellationToken ct, bool refuseEnded = false)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            var request = await ReadRequestAsync(requestId, ct).ConfigureAwait(false);
+            if (request is null || (refuseEnded && request.IsEnded))
+            {
+                return false;
+            }
+
+            if (request.CurrentRunId == runId)
+            {
+                return true;
+            }
+
+            if (!await CanBecomeCurrentAsync(request.CurrentRunId, ct).ConfigureAwait(false))
+            {
+                return false;
+            }
+
+            if (request.RowVersion is null)
+            {
+                throw new InvalidOperationException($"Request {requestId}: no row version was read; it is not written unconditionally.");
+            }
+
+            try
+            {
+                await _entities.UpdateIfRowVersionMatchesAsync(RequestEntity, requestId, request.RowVersion,
+                    new Dictionary<string, object> { [RequestCurrentRun] = new EntityReference(RunEntity, runId) }, ct).ConfigureAwait(false);
+                return true;
+            }
+            catch (System.Data.DBConcurrencyException) when (attempt < MaxConcurrencyRetries)
+            {
+            }
+        }
+    }
+
+    /// <summary>
     /// Takes the run's claim for <paramref name="owner"/> (step 0). Returns the stored state with the claim, or null when
     /// another live delivery holds it or wrote the row since <paramref name="run"/> was read (nothing written).
     /// </summary>
     public virtual async Task<IntakeRunState?> TryClaimAsync(IntakeRunSnapshot run, string owner, CancellationToken ct)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(owner);
-        var now = _time.GetUtcNow();
-        if (run.State.Claim is { } held && !CanTakeOver(held, owner, now))
+        var attempt = await _runs.TryClaimAsync(ToRow(run), owner, ct).ConfigureAwait(false);
+        switch (attempt.Outcome)
         {
-            _logger.LogInformation("Intake run {RunId}: claimed by another delivery; not taken", run.RunId);
-            return null;
+            case DurableRunClaimOutcome.ClaimedByAnother:
+                _logger.LogInformation("Intake run {RunId}: claimed by another delivery; not taken", run.RunId);
+                break;
+            case DurableRunClaimOutcome.NoRowVersion:
+                _logger.LogWarning("Intake run {RunId}: no row version was read; the claim cannot be taken atomically", run.RunId);
+                break;
+            case DurableRunClaimOutcome.Changed:
+                _logger.LogInformation("Intake run {RunId}: changed since it was read; not claimed", run.RunId);
+                break;
         }
 
-        if (run.RowVersion is null)
-        {
-            // A conditional write needs the version it is conditional on: never claim unconditionally (fail closed).
-            _logger.LogWarning("Intake run {RunId}: no row version was read; the claim cannot be taken atomically", run.RunId);
-            return null;
-        }
-
-        var state = run.State;
-        state.Claim = new IntakeRunClaim(owner, now);
-        var write = new Dictionary<string, object>();
-        if (state.Held is not null)
-        {
-            // A held run that is delivered again (replay, re-drive) is being worked on: its attention text is cleared. If
-            // the cause is still there, the delivery holds it again with fresh text.
-            state.Held = null;
-            write[RunErrorCode] = DBNull.Value;
-            write[RunErrorMessage] = DBNull.Value;
-        }
-
-        write[RunState] = Serialize(state);
-        try
-        {
-            await _entities.UpdateIfRowVersionMatchesAsync(RunEntity, run.RunId, run.RowVersion, write, ct).ConfigureAwait(false);
-            return state;
-        }
-        catch (System.Data.DBConcurrencyException)
-        {
-            _logger.LogInformation("Intake run {RunId}: changed since it was read; another delivery claimed it", run.RunId);
-            return null;
-        }
+        return attempt.State;
     }
 
     /// <summary>
@@ -502,46 +744,9 @@ public class IntakeRunStore
         Action<IntakeRunState>? mutate,
         IReadOnlyDictionary<string, object>? fields,
         bool release,
-        CancellationToken ct)
-    {
-        for (var attempt = 1; ; attempt++)
-        {
-            var run = await ReadRunAsync(runId, ct).ConfigureAwait(false);
-            if (run is null || run.State.Claim?.Owner != owner || run.RowVersion is null)
-            {
-                throw new IntakeClaimLostException(runId);
-            }
-
-            var state = run.State;
-            mutate?.Invoke(state);
-
-            // Released in the last write; otherwise refreshed, so a takeover only happens after the holder fell silent.
-            state.Claim = release ? null : new IntakeRunClaim(owner, _time.GetUtcNow());
-
-            var write = new Dictionary<string, object> { [RunState] = Serialize(state) };
-            if (fields is not null)
-            {
-                foreach (var (column, value) in fields)
-                {
-                    write[column] = value;
-                }
-            }
-
-            try
-            {
-                await _entities.UpdateIfRowVersionMatchesAsync(RunEntity, runId, run.RowVersion, write, ct).ConfigureAwait(false);
-                return state;
-            }
-            catch (System.Data.DBConcurrencyException) when (attempt < MaxConcurrencyRetries)
-            {
-                // Another writer (the engine completion) wrote in between; a takeover is caught by the claim check on the re-read.
-            }
-            catch (System.Data.DBConcurrencyException)
-            {
-                throw new IntakeClaimLostException(runId);
-            }
-        }
-    }
+        CancellationToken ct) =>
+        (await _runs.WriteFencedAsync(runId, owner, mutate, fields, release, ct).ConfigureAwait(false)).State
+        ?? throw new IntakeClaimLostException(runId);
 
     /// <summary>
     /// The heartbeat (review F1): refreshes <paramref name="owner"/>'s claim time and nothing else, through the same fenced,
@@ -552,25 +757,7 @@ public class IntakeRunStore
         WriteRunAsync(runId, owner, mutate: null, fields: null, release: false, ct);
 
     /// <summary>Clears this owner's claim, if it still holds it. Best effort: an unreleased claim expires after <see cref="ClaimLease"/>.</summary>
-    public virtual async Task ReleaseClaimAsync(Guid runId, string owner, CancellationToken ct)
-    {
-        var run = await ReadRunAsync(runId, ct).ConfigureAwait(false);
-        if (run?.State.Claim?.Owner != owner || run.RowVersion is null)
-        {
-            return;
-        }
-
-        run.State.Claim = null;
-        try
-        {
-            await _entities.UpdateIfRowVersionMatchesAsync(RunEntity, runId, run.RowVersion,
-                new Dictionary<string, object> { [RunState] = Serialize(run.State) }, ct).ConfigureAwait(false);
-        }
-        catch (System.Data.DBConcurrencyException)
-        {
-            // Someone wrote since the read; the claim expires on its own.
-        }
-    }
+    public virtual Task ReleaseClaimAsync(Guid runId, string owner, CancellationToken ct) => _runs.ReleaseClaimAsync(runId, owner, ct);
 
     /// <summary>
     /// The engine completion's write (task 014): records the result of the external step the run is awaiting and clears
@@ -601,36 +788,8 @@ public class IntakeRunStore
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(step);
         ArgumentNullException.ThrowIfNull(result);
-        for (var attempt = 1; ; attempt++)
-        {
-            var run = await ReadRunAsync(runId, ct).ConfigureAwait(false);
-            if (run is null || run.RowVersion is null || IsTerminalStatus(run.Status))
-            {
-                return false;
-            }
-
-            var applies = acceptUnrecordedExecution && expectedExecutionId is not null
-                ? AwaitsDispatch(run, step, expectedExecutionId, acceptUnrecordedExecution: true)
-                : run.State.Awaiting is { Dispatched: true } awaiting && awaiting.Step == step && !run.State.Steps.ContainsKey(step)
-                    && (expectedExecutionId is null
-                        || (run.EngineExecutionId == expectedExecutionId && ExecutionBelongsToStep(run.State, step, expectedExecutionId)));
-            if (!applies)
-            {
-                return false;
-            }
-
-            run.State.Steps[step] = result;
-            run.State.Awaiting = null;
-            try
-            {
-                await _entities.UpdateIfRowVersionMatchesAsync(RunEntity, runId, run.RowVersion,
-                    new Dictionary<string, object> { [RunState] = Serialize(run.State) }, ct).ConfigureAwait(false);
-                return true;
-            }
-            catch (System.Data.DBConcurrencyException) when (attempt < MaxConcurrencyRetries)
-            {
-            }
-        }
+        return await _runs.RecordExternalStepResultAsync(
+            runId, step, state => state.Steps[step] = result, DispatchRules, ct, expectedExecutionId, acceptUnrecordedExecution).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -665,80 +824,19 @@ public class IntakeRunStore
         ArgumentException.ThrowIfNullOrWhiteSpace(step);
         ArgumentException.ThrowIfNullOrWhiteSpace(executionId);
         ArgumentNullException.ThrowIfNull(stop);
-        for (var attempt = 1; ; attempt++)
+        var stopped = await _runs.StopAwaitedStepAsync(
+            runId, step, executionId, acceptUnrecordedExecution, new DurableRunStop(stop.Stage.ToString(), stop.Code, stop.Message), DispatchRules, ct)
+            .ConfigureAwait(false);
+        return stopped switch
         {
-            var run = await ReadRunAsync(runId, ct).ConfigureAwait(false);
-            if (run is null || run.RowVersion is null || IsTerminalStatus(run.Status) || run.State.Held is not null
-                || !AwaitsDispatch(run, step, executionId, acceptUnrecordedExecution))
-            {
-                return IntakeExternalWriteResult.NotApplicable;
-            }
-
-            var now = _time.GetUtcNow();
-            if (run.State.Claim is { } claim && now - claim.At < ClaimLease)
-            {
-                return IntakeExternalWriteResult.Busy;
-            }
-
-            run.State.Awaiting = null;
-            run.State.Claim = null;
-            run.State.Held = new IntakeRunHold(stop.Stage.ToString(), stop.Code, now);
-            var fields = new Dictionary<string, object>
-            {
-                [RunCurrentStage] = stop.Stage.ToString(),
-                [RunErrorCode] = stop.Code,
-                [RunErrorMessage] = stop.Message,
-                [RunState] = Serialize(run.State),
-            };
-            try
-            {
-                await _entities.UpdateIfRowVersionMatchesAsync(RunEntity, runId, run.RowVersion, fields, ct).ConfigureAwait(false);
-            }
-            catch (System.Data.DBConcurrencyException) when (attempt < MaxConcurrencyRetries)
-            {
-                // Changed since the read (a completion recorded, a claim taken): decide again on the new row. Nothing else was written.
-                continue;
-            }
-
-            return stop.Kind == IntakeExternalStopKind.Fail
-                ? await FailHeldRunAsync(run, stop, ct).ConfigureAwait(false)
-                : IntakeExternalWriteResult.Written;
-        }
+            { Outcome: DurableRunStopOutcome.NotApplicable } => IntakeExternalWriteResult.NotApplicable,
+            { Outcome: DurableRunStopOutcome.Busy } => IntakeExternalWriteResult.Busy,
+            { Outcome: DurableRunStopOutcome.Held, Fenced: { } fenced } => stop.Kind == IntakeExternalStopKind.Fail
+                ? await FailHeldRunAsync(ToSnapshot(fenced), stop, ct).ConfigureAwait(false)
+                : IntakeExternalWriteResult.Written,
+            _ => throw new InvalidOperationException($"Unknown stop outcome {stopped.Outcome}."),
+        };
     }
-
-    /// <summary>
-    /// The run awaits <paramref name="step"/> as a dispatched step whose execution id is <paramref name="executionId"/>; or, when
-    /// <paramref name="acceptUnrecordedExecution"/>, awaits <paramref name="step"/> with no execution id recorded at all.
-    /// </summary>
-    private static bool AwaitsDispatch(IntakeRunSnapshot run, string step, string executionId, bool acceptUnrecordedExecution)
-    {
-        if (run.State.Awaiting is not { } awaiting || awaiting.Step != step || run.State.Steps.ContainsKey(step))
-        {
-            return false;
-        }
-
-        return ExecutionBelongsToStep(run.State, step, executionId)
-            && ((awaiting.Dispatched && run.EngineExecutionId == executionId)
-                || (acceptUnrecordedExecution && string.IsNullOrEmpty(run.EngineExecutionId) && IsCurrentAttempt(run.State, step, executionId)));
-    }
-
-    /// <summary>
-    /// Task 015b-3a: an execution id that is an engine dispatch key must be a dispatch the step runs (its operation, and for an
-    /// <c>operation.suffix</c> step its own attempt: <see cref="IntakeRunState.StepRunsDispatch"/>). An id of another shape carries no
-    /// operation and keeps the earlier rule (only the exact-match check applies).
-    /// </summary>
-    private static bool ExecutionBelongsToStep(IntakeRunState state, string step, string executionId) =>
-        !Engine.IntakeEngineDispatchId.TryParseKey(executionId, out var dispatch) || state.StepRunsDispatch(step, dispatch);
-
-    /// <summary>
-    /// #3353: with no execution id recorded, only the timeout of the step's CURRENT attempt applies. A leftover timeout of an earlier
-    /// attempt (its send was never recorded either, and the run was re-driven onto the next attempt) must not hold the new one early.
-    /// A state with no attempt for the step (written before attempts were stored) keeps the earlier step-only rule.
-    /// </summary>
-    private static bool IsCurrentAttempt(IntakeRunState state, string step, string executionId) =>
-        !state.DispatchAttempts.TryGetValue(step, out var current)
-        || !Engine.IntakeEngineDispatchId.TryParseKey(executionId, out var dispatch)
-        || dispatch.DispatchAttempt == current;
 
     /// <summary>
     /// Finishes a <see cref="IntakeExternalStopKind.Fail"/> whose fence was written but whose second half did not complete (a fault or
@@ -755,14 +853,10 @@ public class IntakeRunStore
             throw new ArgumentException("Only a fail is finished after its fence.", nameof(stop));
         }
 
-        var run = await ReadRunAsync(runId, ct).ConfigureAwait(false);
-        if (run is null || run.RowVersion is null || IsTerminalStatus(run.Status) || run.State.Awaiting is not null || run.State.Claim is not null
-            || run.State.Held?.Code != stop.Code || run.EngineExecutionId != executionId)
-        {
-            return IntakeExternalWriteResult.NotApplicable;
-        }
-
-        return await FailHeldRunAsync(run, stop, ct).ConfigureAwait(false);
+        var run = await _runs.ReadRunAsync(runId, ct).ConfigureAwait(false);
+        return DurableRunRowStore<IntakeRunState>.IsFencedForFail(run, stop.Code, executionId)
+            ? await FailHeldRunAsync(ToSnapshot(run!), stop, ct).ConfigureAwait(false)
+            : IntakeExternalWriteResult.NotApplicable;
     }
 
     /// <summary>
@@ -822,33 +916,13 @@ public class IntakeRunStore
             return IntakeExternalWriteResult.TriggerNotQueued;
         }
 
-        for (var attempt = 1; ; attempt++)
+        if (await _runs.FailHeldRunAsync(fenced.RunId, stop.Code, ct).ConfigureAwait(false) == DurableRunFailHeldOutcome.HoldStands)
         {
-            var held = await ReadRunAsync(fenced.RunId, ct).ConfigureAwait(false);
-            if (held is null || held.RowVersion is null || IsTerminalStatus(held.Status) || held.State.Claim is not null
-                || held.State.Awaiting is not null || held.State.Held?.Code != stop.Code)
-            {
-                // A re-drive claimed the run (or a result was recorded) since the fence: the hold stands, the run is not failed over it.
-                _logger.LogInformation("Intake run {RunId}: held for {Code}, then changed before it could be failed; the hold stands", fenced.RunId, stop.Code);
-                return IntakeExternalWriteResult.Written;
-            }
-
-            held.State.Held = null;
-            var terminal = new Dictionary<string, object>
-            {
-                [RunStatus] = new OptionSetValue((int)ProcessingJobStatus.Failed),
-                [RunCompleted] = _time.GetUtcNow().UtcDateTime,
-                [RunState] = Serialize(held.State),
-            };
-            try
-            {
-                await _entities.UpdateIfRowVersionMatchesAsync(RunEntity, fenced.RunId, held.RowVersion, terminal, ct).ConfigureAwait(false);
-                return IntakeExternalWriteResult.Written;
-            }
-            catch (System.Data.DBConcurrencyException) when (attempt < MaxConcurrencyRetries)
-            {
-            }
+            // A re-drive claimed the run (or a result was recorded) since the fence: the hold stands, the run is not failed over it.
+            _logger.LogInformation("Intake run {RunId}: held for {Code}, then changed before it could be failed; the hold stands", fenced.RunId, stop.Code);
         }
+
+        return IntakeExternalWriteResult.Written;
     }
 
     /// <summary>
@@ -857,30 +931,8 @@ public class IntakeRunStore
     /// <c>IntakeRun</c> job on the duplicate, never a lost one. Also the triage step's post-stage marker
     /// (<see cref="TriageStagedMarker"/>): one marker, written once, on a run that is not terminal.
     /// </summary>
-    public virtual async Task MarkContinuationEnqueuedAsync(Guid runId, string marker, string key, CancellationToken ct)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(marker);
-        ArgumentException.ThrowIfNullOrWhiteSpace(key);
-        for (var attempt = 1; ; attempt++)
-        {
-            var run = await ReadRunAsync(runId, ct).ConfigureAwait(false);
-            if (run is null || run.RowVersion is null || IsTerminalStatus(run.Status) || run.State.Markers.ContainsKey(marker))
-            {
-                return;
-            }
-
-            run.State.Markers[marker] = key;
-            try
-            {
-                await _entities.UpdateIfRowVersionMatchesAsync(RunEntity, runId, run.RowVersion,
-                    new Dictionary<string, object> { [RunState] = Serialize(run.State) }, ct).ConfigureAwait(false);
-                return;
-            }
-            catch (System.Data.DBConcurrencyException) when (attempt < MaxConcurrencyRetries)
-            {
-            }
-        }
-    }
+    public virtual Task MarkContinuationEnqueuedAsync(Guid runId, string marker, string key, CancellationToken ct) =>
+        _runs.MarkContinuationAsync(runId, marker, key, ct);
 
     /// <summary>
     /// Writes the request's intake stage (and, for Receive, its current run). Only the request's current run writes its
@@ -949,6 +1001,42 @@ public class IntakeRunStore
     }
 
     /// <summary>
+    /// Owner decision 2026-12-10: writes the request type an untyped request's run inferred (<see cref="IntakeRunState.InferredRequestType"/>)
+    /// onto the request's <c>sprk_requesttype</c>, the stage write's rules: only the request's current run writes, a request that is not an
+    /// intake request is never written, and the write is conditional on the request's row version (a concurrent change is re-read, never
+    /// overwritten). A type already on the request is NEVER overwritten (the requester's choice, or an earlier delivery's write).
+    /// </summary>
+    /// <returns>True when this call wrote the type; false when nothing was written.</returns>
+    public virtual async Task<bool> WriteInferredRequestTypeAsync(Guid requestId, Guid runId, int requestType, CancellationToken ct)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            var request = await ReadRequestAsync(requestId, ct).ConfigureAwait(false);
+            if (request?.IntakeStage is null || request.RequestType is not null || request.CurrentRunId != runId)
+            {
+                return false;
+            }
+
+            if (request.RowVersion is null)
+            {
+                throw new InvalidOperationException($"Request {requestId}: no row version was read; its request type is not written unconditionally.");
+            }
+
+            try
+            {
+                await _entities.UpdateIfRowVersionMatchesAsync(
+                    RequestEntity, requestId, request.RowVersion, new Dictionary<string, object> { [RequestType] = new OptionSetValue(requestType) }, ct)
+                    .ConfigureAwait(false);
+                return true;
+            }
+            catch (System.Data.DBConcurrencyException) when (attempt < MaxConcurrencyRetries)
+            {
+                // Changed since the read (a user edit, a stage write): decide again on the new row.
+            }
+        }
+    }
+
+    /// <summary>
     /// The ONE place a stage change tells the requester (task 020, FR-12; ADR-002: this store owns every request-stage write, so it is the
     /// only caller of <see cref="IntakeStatusNotifier"/>). Called after a write landed, never inside a transaction, never throws: a
     /// status email that could not be sent leaves a failure entry in the run's state and the stage write stands.
@@ -1010,7 +1098,7 @@ public class IntakeRunStore
                 try
                 {
                     await _entities.UpdateIfRowVersionMatchesAsync(RunEntity, runId, run.RowVersion,
-                        new Dictionary<string, object> { [RunState] = Serialize(state) }, ct).ConfigureAwait(false);
+                        new Dictionary<string, object> { [RunState] = Serialize(state, runId) }, ct).ConfigureAwait(false);
                     return;
                 }
                 catch (System.Data.DBConcurrencyException) when (attempt < MaxConcurrencyRetries)
@@ -1043,7 +1131,7 @@ public class IntakeRunStore
     internal const string DocumentItemId = "sprk_graphitemid";
 
     private static readonly string[] ApprovalRequestColumns =
-        [RequestIntakeStage, RequestCurrentRun, RequestClaimedBy, OwnerColumn, RowVersionColumn];
+        [RequestIntakeStage, RequestCurrentRun, RequestClaimedBy, RequestChannel, IntakeRequesterThread.RequestedByColumn, OwnerColumn, RowVersionColumn];
 
     /// <summary>The request as the approval checks need it (app-only; the caller's own record check runs first). Null when it does not exist.</summary>
     public virtual async Task<IntakeApprovalRequestSnapshot?> ReadApprovalRequestAsync(Guid requestId, CancellationToken ct)
@@ -1062,6 +1150,8 @@ public class IntakeRunStore
             IntakeStage = row.GetAttributeValue<OptionSetValue>(RequestIntakeStage)?.Value,
             CurrentRunId = row.GetAttributeValue<EntityReference>(RequestCurrentRun)?.Id,
             ClaimedByContactId = claimer is { Id: var c } && c != Guid.Empty ? c : null,
+            Channel = row.GetAttributeValue<OptionSetValue>(RequestChannel)?.Value,
+            RequestedByContactId = row.GetAttributeValue<EntityReference>(IntakeRequesterThread.RequestedByColumn) is { Id: var r } && r != Guid.Empty ? r : null,
             OwningTeamId = owner is { LogicalName: "team", Id: var t } && t != Guid.Empty ? t : null,
             RowVersion = row.RowVersion
                 ?? (row.Contains(RowVersionColumn) ? Convert.ToString(row[RowVersionColumn], CultureInfo.InvariantCulture) : null),
@@ -1121,7 +1211,7 @@ public class IntakeRunStore
         try
         {
             written = await WriteDecisionAsync(
-                run, new Dictionary<string, object> { [RunState] = Serialize(state) },
+                run, new Dictionary<string, object> { [RunState] = Serialize(state, run.RunId) },
                 request, new Dictionary<string, object> { [RequestIntakeStage] = new OptionSetValue(IntakeRequestStages.InReview) },
                 ct).ConfigureAwait(false);
         }
@@ -1143,27 +1233,56 @@ public class IntakeRunStore
     internal const string TriageCompletedMarker = "triage-completed";
 
     /// <summary>
-    /// The approval write (task 017): <see cref="IntakeRunState.ApprovedOn"/> and the approved versions on the run, in ONE transaction
+    /// The approval write (task 017): <see cref="IntakeRunState.ApprovedOn"/>, the approved versions and the approver (the request's
+    /// claimer, the only one who can approve; task 043) on the run, in ONE transaction
     /// conditional on BOTH rows as they were read (ontology-r1 (b)): the run at <paramref name="run"/>'s row version, and the request at
     /// <paramref name="request"/>'s, so a request whose stage or claimer changed since the checks read it refuses the approval. The
     /// request's part writes its stage unchanged (Awaiting approval): it is the condition, not a change. Only while the run still waits
     /// for approval. Either row changed since it was read is <see cref="IntakeApprovalWriteResult.Changed"/> and nothing is written.
+    /// Task 043: the same write stores <paramref name="files"/> (<see cref="IntakeRunState.ApprovedFiles"/>) and, for an Email request, who
+    /// the documents go to (<see cref="IntakeRunState.ApprovedRecipient"/>).
     /// </summary>
     public virtual async Task<IntakeApprovalWriteResult> RecordApprovalAsync(
-        IntakeRunSnapshot run, IntakeApprovalRequestSnapshot request, IReadOnlyDictionary<Guid, string> versions, CancellationToken ct)
+        IntakeRunSnapshot run, IntakeApprovalRequestSnapshot request, IReadOnlyDictionary<Guid, string> versions, string files, CancellationToken ct)
     {
         if (!IsDecidable(run, request) || request.IntakeStage != IntakeRequestStages.AwaitingApproval)
         {
             return IntakeApprovalWriteResult.NotApplicable;
         }
 
+        var recipient = await ReadApprovedRecipientAsync(request, ct).ConfigureAwait(false);
         var state = run.State;
         state.ApprovedOn = _time.GetUtcNow();
         state.ApprovedVersions = new Dictionary<Guid, string>(versions);
+        state.ApprovedByContactId = request.ClaimedByContactId;
+        state.ApprovedFiles = files;
+        state.ApprovedRecipient = recipient;
         return await WriteDecisionAsync(
-            run, new Dictionary<string, object> { [RunState] = Serialize(state) },
+            run, new Dictionary<string, object> { [RunState] = Serialize(state, run.RunId) },
             request, new Dictionary<string, object> { [RequestIntakeStage] = new OptionSetValue(IntakeRequestStages.AwaitingApproval) },
             ct).ConfigureAwait(false);
+    }
+
+    /// <summary>Who the approved documents of an Email request go to. Null for another door, and when there is no requester or it cannot be
+    /// read: the approval stands, and the email door holds the return.</summary>
+    private async Task<string?> ReadApprovedRecipientAsync(IntakeApprovalRequestSnapshot request, CancellationToken ct)
+    {
+        if (request.Channel != IntakeChannels.Email || request.RequestedByContactId is not { } contactId)
+        {
+            return null;
+        }
+
+        try
+        {
+            var contact = await _entities.RetrieveAsync(ContactEntity, contactId, [IntakeRequesterThread.AddressColumn], ct).ConfigureAwait(false);
+            return IntakeApprovalFingerprint.OfRecipient(contactId, contact.GetAttributeValue<string>(IntakeRequesterThread.AddressColumn));
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning("Intake approval: the requester of request {RequestId} could not be read ({ExceptionType}); the approval names no recipient",
+                request.RequestId, ex.GetType().Name);
+            return null;
+        }
     }
 
     /// <summary>
@@ -1186,7 +1305,7 @@ public class IntakeRunStore
             run,
             new Dictionary<string, object>
             {
-                [RunState] = Serialize(state),
+                [RunState] = Serialize(state, run.RunId),
                 [RunStatus] = new OptionSetValue((int)ProcessingJobStatus.Cancelled),
                 [RunCompleted] = now.UtcDateTime,
             },
@@ -1257,41 +1376,45 @@ public class IntakeRunStore
         return run is null || IsTerminalStatus(run.Status);
     }
 
-    internal static bool IsTerminalStatus(int? status) =>
-        status is (int)ProcessingJobStatus.Completed or (int)ProcessingJobStatus.Failed or (int)ProcessingJobStatus.Cancelled;
+    internal static bool IsTerminalStatus(int? status) => DurableRunClaims.IsTerminalStatus(status);
 
-    private bool CanTakeOver(IntakeRunClaim held, string owner, DateTimeOffset now)
+    /// <summary>
+    /// True when <paramref name="run"/> carries a claim that <paramref name="owner"/> may not take over now: the refusal rule of
+    /// <see cref="TryClaimAsync"/>, so a caller can tell a live claim from a row-version conflict (#3688).
+    /// </summary>
+    internal bool IsClaimedByAnother(IntakeRunSnapshot run, string owner) => _runs.IsClaimedByAnother(ToRow(run), owner);
+
+    /// <summary>The run <paramref name="runId"/>'s state in its stored form (<see cref="IntakeRunState.Serialize(Guid)"/>), refused over the column's size.</summary>
+    private static string Serialize(IntakeRunState state, Guid runId) => Codec.Serialize(state, runId);
+
+    /// <summary>Intake's view of a core row. The state is the same instance, so a change through either is the change the other writes.</summary>
+    private static IntakeRunSnapshot ToSnapshot(DurableRunRow<IntakeRunState> run) => new()
     {
-        var age = now - held.At;
-        return string.Equals(JobOf(held.Owner), JobOf(owner), StringComparison.Ordinal) ? age >= OwnerTakeoverAge : age >= ClaimLease;
-    }
+        RunId = run.RunId,
+        RequestId = run.Parent(RunRequest),
+        JobType = run.JobType,
+        Status = run.Status,
+        CurrentStage = run.CurrentStage,
+        CorrelationId = run.CorrelationId,
+        HarnessKey = run.HarnessKey,
+        EngineExecutionId = run.EngineExecutionId,
+        State = run.State,
+        RowVersion = run.RowVersion,
+    };
 
-    private static string JobOf(string owner) => owner.Split('.')[0];
-
-    private static string Serialize(IntakeRunState state)
+    /// <summary>The core row of an intake snapshot (<see cref="ToSnapshot"/> the other way; the state is the same instance).</summary>
+    private static DurableRunRow<IntakeRunState> ToRow(IntakeRunSnapshot run) => new()
     {
-        var json = state.Serialize();
-        if (json.Length > MaxStateLength)
-        {
-            throw new InvalidOperationException($"The run state is {json.Length} characters; the column holds {MaxStateLength}.");
-        }
-
-        return json;
-    }
-
-    private static IntakeRunSnapshot ToRunSnapshot(Entity row) => new()
-    {
-        RunId = row.Id,
-        RequestId = row.GetAttributeValue<EntityReference>(RunRequest)?.Id,
-        JobType = row.GetAttributeValue<OptionSetValue>(RunJobType)?.Value,
-        Status = row.GetAttributeValue<OptionSetValue>(RunStatus)?.Value,
-        CurrentStage = row.GetAttributeValue<string>(RunCurrentStage),
-        CorrelationId = row.GetAttributeValue<string>(RunCorrelation),
-        HarnessKey = row.GetAttributeValue<string>(RunHarnessKey),
-        EngineExecutionId = row.GetAttributeValue<string>(RunEngineExecution),
-        State = IntakeRunState.Parse(row.GetAttributeValue<string>(RunState)),
-        RowVersion = row.RowVersion
-            ?? (row.Contains(RowVersionColumn) ? Convert.ToString(row[RowVersionColumn], CultureInfo.InvariantCulture) : null),
+        RunId = run.RunId,
+        Parents = new Dictionary<string, Guid?>(StringComparer.Ordinal) { [RunRequest] = run.RequestId },
+        JobType = run.JobType,
+        Status = run.Status,
+        CurrentStage = run.CurrentStage,
+        CorrelationId = run.CorrelationId,
+        HarnessKey = run.HarnessKey,
+        EngineExecutionId = run.EngineExecutionId,
+        State = run.State,
+        RowVersion = run.RowVersion,
     };
 
     private async Task<Entity?> RetrieveOrNullAsync(string entity, Guid id, string[] columns, CancellationToken ct)

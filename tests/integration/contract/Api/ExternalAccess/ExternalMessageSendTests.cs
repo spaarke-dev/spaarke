@@ -179,13 +179,65 @@ public class ExternalMessageSendTests
             _entities.Object,
             Mock.Of<IDocumentDataverseService>(MockBehavior.Strict),
             accountService,
-            null!, // JobSubmissionService — a thread post enqueues nothing
+            null!, // JobSubmissionService: the announcement cannot be queued (#4678), so it runs in the request
             Mock.Of<ICommunicationEnrichmentService>(MockBehavior.Strict),
             Options.Create(options),
             CoreAncestorResolverFixtures.Inert(),
             _ownership,
             Mock.Of<ILogger<CommunicationService>>(),
-            _threads.Object);
+            _threads.Object,
+            arrivedProducer: _arrived);
+    }
+
+    /// <summary>#4644: set by the tests that follow the post into the shared "message arrived" announcement.</summary>
+    private CommunicationArrivedProducer? _arrived;
+
+    /// <summary>The real producer over this fixture's Dataverse double; its first act is to read the message it announces.</summary>
+    private CommunicationArrivedProducer Announcer() => new(
+        _entities.Object,
+        new CommunicationFanOutTargetingService(
+            _entities.Object, new CommunicationAccessFilter(NullLogger<CommunicationAccessFilter>.Instance),
+            new DenyAllThreadPrivateGrantProvider(), _identity.Object,
+            new Sprk.Bff.Api.Tests.AccessControl.IdentityBinding.InMemoryContactIdentityStore(),
+            NullLogger<CommunicationFanOutTargetingService>.Instance),
+        new Sprk.Bff.Api.Services.Notifications.OutboxService(
+            _entities.Object, NullLogger<Sprk.Bff.Api.Services.Notifications.OutboxService>.Instance),
+        new NoDelivery(),
+        Mock.Of<Sprk.Bff.Api.Services.Ai.PublicContracts.IActionSeam>(MockBehavior.Strict),
+        Mock.Of<IServiceScopeFactory>(MockBehavior.Strict),
+        NullLogger<CommunicationArrivedProducer>.Instance);
+
+    private sealed class NoDelivery() : Sprk.Bff.Api.Services.Notifications.SignalRDeliveryService(
+        (ISystemUserIdentityResolver?)null, NullLogger<Sprk.Bff.Api.Services.Notifications.SignalRDeliveryService>.Instance);
+
+    [Fact]
+    public async Task APost_IsAnnouncedOnce_AndAFaultInTheAnnouncementDoesNotFailIt()
+    {
+        var project = Guid.NewGuid();
+        var posted = Guid.NewGuid();
+        _entities.Setup(s => s.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>())).ReturnsAsync(posted);
+        _entities.Setup(s => s.RetrieveAsync("sprk_communication", posted, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("transient Dataverse fault"));
+        _arrived = Announcer();
+
+        Created(await Post("projects", project, Ciam(project)));
+
+        _entities.Verify(
+            s => s.RetrieveAsync("sprk_communication", posted, It.IsAny<string[]>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task APostThatWasNotFiledInAConversation_IsNotAnnounced()
+    {
+        var project = Guid.NewGuid();
+        _threads.Setup(t => t.ResolveAndAssignAsync(It.IsAny<ThreadResolutionRequest>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("no thread"));
+        _arrived = Announcer();
+
+        await Post("projects", project, Ciam(project));
+
+        _entities.Verify(
+            s => s.RetrieveAsync("sprk_communication", It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     private Task<IReadOnlyDictionary<string, object?>> ReadRecord(
@@ -284,6 +336,8 @@ public class ExternalMessageSendTests
     {
         _emailSender.Calls.Should().Be(0, "no email is sent (FR-11)");
         _messageSender.Calls.Should().Be(0, "no chat/ACS send either");
+        // #4898: the row names its record's type, read once from the catalog. Nothing else is asked of this service.
+        _communicationDataverse.Verify(s => s.QueryRecordTypeRefAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.AtMostOnce());
         _communicationDataverse.VerifyNoOtherCalls();
     }
 
@@ -387,6 +441,45 @@ public class ExternalMessageSendTests
     private static IReadOnlyList<ExternalMessageDto> Messages(IResult result) =>
         result.Should().BeOfType<Ok<ExternalCollectionResponse<ExternalMessageDto>>>().Subject.Value!.Value;
 
+    /// <summary>The portal shows a message without its filing reference: the answer to a post too. The stored row keeps the text.</summary>
+    [Fact]
+    public async Task APostedText_IsStoredAsItIs_AndAnsweredWithoutItsFilingReference()
+    {
+        var project = Guid.NewGuid();
+        var payload = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(
+            $"{{\"RecordType\":\"sprk_project\",\"RecordId\":\"{project}\"}}")).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+        var text = $"Thanks.\n\n> ---\n> This message is filed with Spaarke regarding Acme. Ref: {payload}.{new string('s', 43)}";
+
+        var dto = Created(await Post("projects", project, Ciam(project), text));
+
+        dto.SprkBody.Should().Be("Thanks.");
+        TheRow()["sprk_body"].Should().Be(text);
+    }
+
+    /// <summary>#4898: a posted message names its record's type, name, number and address, as every other sent message does.</summary>
+    [Fact]
+    public async Task AContactPost_NamesItsRelatedRecord()
+    {
+        var matter = Guid.NewGuid();
+        var type = new Entity("sprk_recordtype_ref", Guid.NewGuid())
+        {
+            ["sprk_recorddisplayname"] = "Matter",
+            [Spaarke.Dataverse.RegardingRecordType.RecordNumberFieldColumn] = "sprk_matternumber",
+        };
+        _communicationDataverse.Setup(s => s.QueryRecordTypeRefAsync("sprk_matter", It.IsAny<CancellationToken>())).ReturnsAsync(type);
+        _entities
+            .Setup(s => s.RetrieveAsync("sprk_matter", matter, It.Is<string[]>(c => c.Contains("sprk_matternumber")), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Entity("sprk_matter", matter) { ["sprk_mattername"] = "Acme v Widgets", ["sprk_matternumber"] = "MAT-1007" });
+
+        Created(await Post("matters", matter, Ciam(matter: matter), "Can you confirm the filing date?"));
+
+        var row = TheRow();
+        row.GetAttributeValue<EntityReference>("sprk_regardingrecordtype").Id.Should().Be(type.Id);
+        row.GetAttributeValue<string>("sprk_regardingrecordname").Should().Be("Acme v Widgets");
+        row.GetAttributeValue<string>("sprk_regardingrecordnumber").Should().Be("MAT-1007");
+        row.GetAttributeValue<string>("sprk_regardingrecordurl").Should().Contain(matter.ToString("D"));
+    }
+
     // ── AC 1: accessible record → 201, one row on the record's thread, visible through the task-033 read ──────────
 
     [Theory]
@@ -421,9 +514,9 @@ public class ExternalMessageSendTests
         dto.SprkBodyformat.Should().Be(PlainText);
         dto.SprkDirection.Should().Be(Incoming);
 
-        // Filed in the record's thread by the existing message-thread step (no ACS id → the record's default thread).
+        // Filed in the record's thread by the existing message-thread step (no channel key → the record's default thread).
         _threads.Verify(t => t.ResolveAndAssignAsync(
-            It.Is<ThreadResolutionRequest>(r => r.ChannelType == CommunicationType.Message && r.AcsThreadId == null),
+            It.Is<ThreadResolutionRequest>(r => r.ChannelType == CommunicationType.Message && !r.CreateWhenNoChannelKey),
             It.IsAny<CancellationToken>()), Times.Once);
         ShouldHaveSentNothing();
 
@@ -1509,5 +1602,6 @@ public class ExternalMessageSendTests
         seen.Should().NotBeNull();
         seen!.RequireOpenDefaultThread.Should().BeTrue(
             "D8: the post must not be filed into a Private default thread the author cannot read back");
+        seen.CreateWhenNoChannelKey.Should().BeFalse("r4 task 022: only an internal unfiled send creates a thread with no channel key");
     }
 }

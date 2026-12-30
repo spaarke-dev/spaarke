@@ -110,7 +110,7 @@
     {
       "sprk_analysistoolid": "15956329-d310-f111-8342-7ced8d1dc988",
       "sprk_availableadhoc": null,
-      "sprk_availableincontexts": 100000002,
+      "sprk_availableincontexts": 100000000,
       "sprk_budgetclass": null,
       "sprk_configuration": "{\"operation\":\"Sum\",\"operands\":[],\"config\":{\"supportedCurrencies\":[\"USD\",\"EUR\",\"GBP\",\"JPY\",\"CAD\"],\"fxRateTable\":{\"USD/EUR\":0.92,\"EUR/USD\":1.087,\"USD/GBP\":0.79,\"GBP/USD\":1.27,\"USD/CAD\":1.36,\"CAD/USD\":0.74,\"USD/JPY\":156.5,\"JPY/USD\":0.00639},\"defaultRoundingMode\":\"BankersRounding\",\"decimalPrecision\":2}}",
       "sprk_description": "Pure deterministic financial math: sum, tax, discount, FX conversion (configured rate table), weighted average, and aggregation by category. All money math uses decimal; mixed-currency operations are rejected. NO LLM call.",
@@ -270,7 +270,7 @@
     {
       "sprk_analysistoolid": "4738efd9-3763-f111-ab0c-70a8a53ec687",
       "sprk_availableadhoc": false,
-      "sprk_availableincontexts": 100000002,
+      "sprk_availableincontexts": 100000000,
       "sprk_budgetclass": null,
       "sprk_configuration": "{\"formula\":\"simple_interest\",\"inputs\":{\"principal\":1000.0,\"rate\":0.05,\"time\":2},\"options\":{\"precision\":2,\"rounding\":\"banker\",\"compoundingFrequency\":1,\"currency\":\"USD\"}}",
       "sprk_description": "Pure-deterministic, currency-aware financial formulas: simple/compound interest, present/future value, loan payment (amortization), ROI. All monetary math uses decimal. No LLM call.",
@@ -350,7 +350,7 @@
     {
       "sprk_analysistoolid": "67518925-d310-f111-8342-7c1e520aa4df",
       "sprk_availableadhoc": null,
-      "sprk_availableincontexts": 100000002,
+      "sprk_availableincontexts": 100000000,
       "sprk_budgetclass": null,
       "sprk_configuration": "{\"granularity\":\"sentence\",\"caseSensitive\":false,\"punctuationSensitive\":true,\"normalizeWhitespace\":true}",
       "sprk_description": "Pure-deterministic structural text-diff between two clauses (clauseA + clauseB) at configurable granularity (word / sentence / paragraph). Emits ordered segments (added / removed / unchanged / modified) plus a normalized similarity score [0.0, 1.0]. Case- + punctuation- + whitespace-normalization configurable. NO LLM call.",

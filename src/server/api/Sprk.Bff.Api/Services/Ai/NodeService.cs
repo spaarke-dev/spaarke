@@ -633,10 +633,18 @@ public class NodeService : INodeService
 
     private async Task<PlaybookNodeDto> MapToDto(NodeEntity entity, CancellationToken cancellationToken)
     {
-        // Load N:N relationships
-        var skillIds = await GetRelatedIdsAsync(entity.Id, SkillRelationship, "sprk_analysisskillid", cancellationToken);
-        var knowledgeIds = await GetRelatedIdsAsync(entity.Id, KnowledgeRelationship, "sprk_analysisknowledgeid", cancellationToken);
-        var toolIds = await GetRelatedIdsAsync(entity.Id, ToolRelationship, "sprk_analysistoolid", cancellationToken);
+        // Load N:N relationships. #3731: the three reads are independent, so they are asked together (three at most per node;
+        // the nodes themselves are still mapped one after another, so a playbook's fan-out stays at three) on the one
+        // HttpClient, which supports concurrent sends, and every one is awaited before the DTO is built. Each read keeps its
+        // own answer exactly as before (GetRelatedIdsAsync answers an empty list on a failure; anything it throws still fails
+        // the whole load).
+        var skillTask = GetRelatedIdsAsync(entity.Id, SkillRelationship, "sprk_analysisskillid", cancellationToken);
+        var knowledgeTask = GetRelatedIdsAsync(entity.Id, KnowledgeRelationship, "sprk_analysisknowledgeid", cancellationToken);
+        var toolTask = GetRelatedIdsAsync(entity.Id, ToolRelationship, "sprk_analysistoolid", cancellationToken);
+        await Task.WhenAll(skillTask, knowledgeTask, toolTask);
+        var skillIds = await skillTask;
+        var knowledgeIds = await knowledgeTask;
+        var toolIds = await toolTask;
 
         // Parse depends on JSON
         var dependsOn = Array.Empty<Guid>();

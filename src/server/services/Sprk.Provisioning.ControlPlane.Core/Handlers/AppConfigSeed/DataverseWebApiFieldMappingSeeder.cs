@@ -33,20 +33,14 @@
 //   sprk_fieldmappingrule) — the seed data below is a literal, verified
 //   mirror of what is live today, not an invented approximation.
 //
-// SCOPE DECISION (documented, not silent — CLAUDE.md §6.5 spirit): a 4th
-// active profile exists live in spaarkedev1 ("Matter to Work Assignment
-// (Attorney Matrix)") that is NOT named anywhere in either doc's Worked
-// Example / Overview text and carries only 1 of the 8 rules a complete
-// attorney-matrix would have (and that single rule's own sprk_name string
-// — "sprk_assignedattorney1 -> sprk_assignedtoattorney1" — does not match
-// its actual sprk_targetfield value of "sprk_assignedattorney1", i.e. the
-// live row's own label is already inconsistent with its data). This reads
-// as in-progress/incomplete configuration, not a finished, doc-backed
-// default. It is INTENTIONALLY EXCLUDED from this seeder's default set —
-// only the 3 profiles the architecture doc's Worked Example explicitly
-// documents are seeded. Follow-up: either complete + document the Work
-// Assignment profile (a 4th FieldMappingSeedItem entry, same idiom) in a
-// later task, or confirm it is dev-only cruft to be left unseeded by design.
+// SCOPE (ISS-071 / #3755, re-read from spaarkedev1 2026-12-05): the six ACTIVE attorney-matrix profiles dev holds are seeded —
+// Matter→{Event, Invoice, Report Card} (task 152) and Matter→Project, Project→Matter, Matter→Work Assignment (ISS-071). Task 152
+// left Work Assignment out because dev's profile then had 1 rule; dev now holds the full 8 (field-mapping-server-write-path-r1
+// seeded Matter→Project 2026-10-22 and Project→Matter 2026-11-06, owner-approved). Dev's first Work Assignment rule still
+// carries a stale name ("... -> sprk_assignedtoattorney1") over its real target sprk_assignedattorney1; the seed copies the
+// target, and names every rule from its data. Dev's INACTIVE profiles (the FMSWP-0xx live checks and the SRFR-084 cascade UAT)
+// are test scaffolding and are not seeded. Every profile's source is its own SourceEntityLogicalName (Project→Matter's is
+// sprk_project); all targets of the three ISS-071 profiles are Assigned-To columns of the target table, so they are One-time.
 //
 // WHY IN-CODE, NOT AN EMBEDDED JSON RESOURCE (unlike the sibling task 151
 // seeders): DataGrid/WorkspaceLayout each mirror an EXISTING external
@@ -68,7 +62,12 @@
 // Guide ("the native form is the supported human path"); a customer admin
 // may extend the seeded defaults (add more rules, tweak execution order),
 // and a re-run of this seeder (e.g. on an idempotency retry) must never
-// clobber that. If not found: POST a new profile bound via
+// clobber that. When no profile has the seed's name but the source/target
+// pair already has an ACTIVE profile with a blank Purpose Key (a renamed
+// seed row, or the customer's own), nothing is created for that pair: the BFF applies the oldest active
+// profile, so a second one's rules would do nothing (#4683). That profile is
+// left as it is — no rules, no owner — and named in the result with its
+// owner. If neither is found: POST a new profile bound via
 // sprk_SourceRecordType@odata.bind / sprk_TargetRecordType@odata.bind to
 // the resolved sprk_recordtype_ref rows, then POST each of its rules bound
 // via sprk_FieldMappingProfile@odata.bind (exact casing per the admin
@@ -107,6 +106,8 @@
 //     re-owned rather than reported. A failed re-own or read-back fails the scope (nothing is deleted: the row is not this run's);
 //     a resume re-owns it again. Every row the lookup matches is checked, not only the first; each re-owned row is named in the
 //     result.
+//   - A profile found only by its source/target pair (#4683) is NOT re-owned: it can be one the customer made. Its owner is
+//     reported when it is not the team (design §13.3a "at least reported as drift").
 //
 // AUTH: DefaultAzureCredential pinned to the L2 UAMI — same DAG-position
 // rationale as the sibling task 151 seeders (H12b runs after H10 in
@@ -132,8 +133,9 @@ namespace Sprk.Provisioning.ControlPlane.Handlers.AppConfigSeed;
 /// <summary>
 /// <see cref="IAppConfigSeeder"/> implementation that upserts (create-if-missing,
 /// skip-if-present) the default Spaarke Field Mapping Framework attorney-matrix
-/// configuration — 3 <c>sprk_fieldmappingprofile</c> rows (Matter→Event,
-/// Matter→Invoice, Matter→Report Card) and their Copy rules — via direct
+/// configuration — 6 <c>sprk_fieldmappingprofile</c> rows (Matter→Event,
+/// Matter→Invoice, Matter→Report Card, Matter→Project, Project→Matter,
+/// Matter→Work Assignment) and their Copy rules — via direct
 /// Dataverse Web API calls.
 /// </summary>
 public sealed class DataverseWebApiFieldMappingSeeder : IAppConfigSeeder
@@ -175,6 +177,23 @@ public sealed class DataverseWebApiFieldMappingSeeder : IAppConfigSeeder
     // rule and fails when a value disagrees with the class.
 
     /// <summary>
+    /// The eight same-name attorney-matrix Copy rules of the Matter→Project, Project→Matter and Matter→Work Assignment profiles
+    /// (ISS-071): each table carries the eight columns under Matter's names. Declared before <see cref="SeedProfiles"/>, which
+    /// reads it (static fields initialize in textual order).
+    /// </summary>
+    private static readonly IReadOnlyList<FieldMappingRuleSeedItem> AttorneyMatrixSameNameRules = new[]
+    {
+        new FieldMappingRuleSeedItem("sprk_assignedattorney1", "sprk_assignedattorney1", 1),
+        new FieldMappingRuleSeedItem("sprk_assignedattorney2", "sprk_assignedattorney2", 2),
+        new FieldMappingRuleSeedItem("sprk_assignedparalegal1", "sprk_assignedparalegal1", 3),
+        new FieldMappingRuleSeedItem("sprk_assignedparalegal2", "sprk_assignedparalegal2", 4),
+        new FieldMappingRuleSeedItem("sprk_assignedlawfirm1", "sprk_assignedlawfirm1", 5),
+        new FieldMappingRuleSeedItem("sprk_assignedlawfirm2", "sprk_assignedlawfirm2", 6),
+        new FieldMappingRuleSeedItem("sprk_assignedtoexternal", "sprk_assignedtoexternal", 7),
+        new FieldMappingRuleSeedItem("sprk_assignedtointernal", "sprk_assignedtointernal", 8),
+    };
+
+    /// <summary>
     /// The default attorney-matrix profiles this seeder maintains. Ground-truthed
     /// live against spaarkedev1's Active sprk_fieldmappingprofile +
     /// sprk_fieldmappingrule rows (see file header). Exposed <c>internal</c> for
@@ -184,6 +203,7 @@ public sealed class DataverseWebApiFieldMappingSeeder : IAppConfigSeeder
     {
         new FieldMappingProfileSeedItem(
             ProfileName: "Matter to Event (Attorney Matrix)",
+            SourceEntityLogicalName: MatterLogicalName,
             TargetEntityLogicalName: "sprk_event",
             // Every target is an Assigned-To column of sprk_event in the registry.
             RuleSyncMode: SyncModeOneTime,
@@ -200,6 +220,7 @@ public sealed class DataverseWebApiFieldMappingSeeder : IAppConfigSeeder
             }),
         new FieldMappingProfileSeedItem(
             ProfileName: "Matter to Invoice (Attorney Matrix)",
+            SourceEntityLogicalName: MatterLogicalName,
             TargetEntityLogicalName: "sprk_invoice",
             // Every target is a DISPLAY COPY (field-mapping-server-write-path-r1 task 032b-1, UAC-r2 U3 (c)): not in the access
             // registry, confers no access, mapped at create only and never pushed (the BFF's push skips it whatever its sync
@@ -218,6 +239,7 @@ public sealed class DataverseWebApiFieldMappingSeeder : IAppConfigSeeder
             }),
         new FieldMappingProfileSeedItem(
             ProfileName: "Matter to Report Card (Attorney Matrix)",
+            SourceEntityLogicalName: MatterLogicalName,
             TargetEntityLogicalName: "sprk_reportcard",
             // The registry lists no sprk_reportcard column (its "assigned" columns confer no access), so these rules are plain
             // data: Manual Refresh. If the registry ever lists them, they become Assigned-To and this value must change to 0.
@@ -237,6 +259,28 @@ public sealed class DataverseWebApiFieldMappingSeeder : IAppConfigSeeder
                 new FieldMappingRuleSeedItem("sprk_assignedtoexternal", "sprk_assignedtoexternal", 7),
                 new FieldMappingRuleSeedItem("sprk_assignedtointernal", "sprk_assignedtointernal", 8),
             }),
+        // ISS-071 (#3755): the three attorney-matrix profiles dev holds active and a stamp lacked. Each is a literal copy of dev's
+        // 8 rules (re-read 2026-12-05): the same column names on both sides, Lookup to Lookup, Copy. Every target is an
+        // Assigned-To column of its table in the access registry (sprk_project, sprk_matter, sprk_workassignment), so the rules
+        // are One-time, as Set-FieldMappingRuleSyncMode classes them and as dev holds them.
+        new FieldMappingProfileSeedItem(
+            ProfileName: "Matter to Project (Attorney Matrix)",
+            SourceEntityLogicalName: MatterLogicalName,
+            TargetEntityLogicalName: "sprk_project",
+            RuleSyncMode: SyncModeOneTime,
+            Rules: AttorneyMatrixSameNameRules),
+        new FieldMappingProfileSeedItem(
+            ProfileName: "Project to Matter (Attorney Matrix)",
+            SourceEntityLogicalName: "sprk_project",
+            TargetEntityLogicalName: MatterLogicalName,
+            RuleSyncMode: SyncModeOneTime,
+            Rules: AttorneyMatrixSameNameRules),
+        new FieldMappingProfileSeedItem(
+            ProfileName: "Matter to Work Assignment (Attorney Matrix)",
+            SourceEntityLogicalName: MatterLogicalName,
+            TargetEntityLogicalName: "sprk_workassignment",
+            RuleSyncMode: SyncModeOneTime,
+            Rules: AttorneyMatrixSameNameRules),
     };
 
     private readonly HttpClient _httpClient;
@@ -338,7 +382,7 @@ public sealed class DataverseWebApiFieldMappingSeeder : IAppConfigSeeder
                         : string.Empty) +
                     (run.ReadBackFailed
                         ? string.Empty
-                        : "Every upsert is find-by-name -> create-if-missing, else re-own if another principal owns it (no other column is written), so a full retry is safe.");
+                        : "Every upsert is find-by-name (a profile also by its source and target) -> create-if-missing, else re-own a row found by name if another principal owns it (no other column is written), so a full retry is safe.");
                 return AppConfigSeederResult.Failed(diagnostic, failure.Evidence);
             }
             processed.Add($"{profile.ProfileName} ({outcome})");
@@ -356,9 +400,10 @@ public sealed class DataverseWebApiFieldMappingSeeder : IAppConfigSeeder
     }
 
     /// <summary>
-    /// Resolves both recordtype_ref GUIDs (source=Matter, target=profile's
+    /// Resolves both recordtype_ref GUIDs (the profile's source and its
     /// target entity), then finds-or-creates the profile, then finds-or-creates
-    /// each of its rules. Returns (null, "created N rule(s)"|"skipped (exists);
+    /// each of its rules; a pair that already has a profile under another name is
+    /// left alone, rules included. Returns (null, "created N rule(s)"|"skipped (exists);
     /// M rule(s) processed") on success or (Failed, "") on a classified failure.
     /// </summary>
     private async Task<(AppConfigSeederResult? Failure, string Outcome)> UpsertProfileAsync(
@@ -371,7 +416,7 @@ public sealed class DataverseWebApiFieldMappingSeeder : IAppConfigSeeder
         CancellationToken cancellationToken)
     {
         var sourceIdResult = await ResolveRecordTypeRefIdAsync(
-            envUri, bearerToken, MatterLogicalName, recordTypeCache, cancellationToken).ConfigureAwait(false);
+            envUri, bearerToken, profile.SourceEntityLogicalName, recordTypeCache, cancellationToken).ConfigureAwait(false);
         if (sourceIdResult.Failure is not null)
         {
             return (sourceIdResult.Failure, string.Empty);
@@ -390,6 +435,11 @@ public sealed class DataverseWebApiFieldMappingSeeder : IAppConfigSeeder
         if (profileIdResult.Failure is not null)
         {
             return (profileIdResult.Failure, string.Empty);
+        }
+
+        if (profileIdResult.Id is null)
+        {
+            return (null, profileIdResult.Outcome);
         }
 
         var ruleOutcomes = new List<string>(profile.Rules.Count);
@@ -416,8 +466,8 @@ public sealed class DataverseWebApiFieldMappingSeeder : IAppConfigSeeder
     /// <summary>
     /// Resolves a <c>sprk_recordtype_ref</c> row's GUID by logical name,
     /// caching the result for the lifetime of one <see cref="SeedAsync"/>
-    /// invocation (the same source entity — Matter — is reused across all 3
-    /// profiles). Fails loud (never silently invents/skips) when the row is
+    /// invocation (Matter is the source of five profiles and the target of
+    /// one). Fails loud (never silently invents/skips) when the row is
     /// missing — see file header FK PRE-REQUISITE note.
     /// </summary>
     private async Task<(string? Id, AppConfigSeederResult? Failure)> ResolveRecordTypeRefIdAsync(
@@ -428,10 +478,12 @@ public sealed class DataverseWebApiFieldMappingSeeder : IAppConfigSeeder
             return (cachedId, null);
         }
 
+        // The order is the BFF's own (DataverseWebApiService.LookupRecordTypeIdsAsync): a profile bound to another row of a table
+        // listed twice would never apply (#4682).
         var filter = $"sprk_recordlogicalname eq '{logicalName.Replace("'", "''", StringComparison.Ordinal)}'";
         var getUri = new Uri(envUri,
             $"/api/data/v9.2/sprk_recordtype_refs?$filter={Uri.EscapeDataString(filter)}" +
-            "&$select=sprk_recordtype_refid,sprk_recordlogicalname");
+            "&$select=sprk_recordtype_refid,sprk_recordlogicalname&$orderby=statecode%20asc,sprk_recordtype_refid%20asc");
 
         JsonDocument getDoc;
         try
@@ -477,8 +529,9 @@ public sealed class DataverseWebApiFieldMappingSeeder : IAppConfigSeeder
     }
 
     /// <summary>
-    /// Finds an existing profile by <c>sprk_name</c>; if absent, POSTs a new
-    /// one bound to the resolved source/target recordtype_ref rows. Skip-if-
+    /// Finds an existing profile by <c>sprk_name</c>; if absent, and the pair has
+    /// no active profile under another name (then the id is null and the outcome
+    /// names it), POSTs a new one bound to the resolved source/target recordtype_ref rows. Skip-if-
     /// found (parity with the sibling WorkspaceLayout seeder's default
     /// no-refresh behavior — see file header).
     /// </summary>
@@ -543,6 +596,13 @@ public sealed class DataverseWebApiFieldMappingSeeder : IAppConfigSeeder
             return (existingProfileId, $"skipped (exists: {existingProfileId})", null);
         }
 
+        var (otherProfile, pairFailure) = await FindOtherProfileOfPairAsync(
+            envUri, bearerToken, sourceRecordTypeId, targetRecordTypeId, teamId, cancellationToken).ConfigureAwait(false);
+        if (pairFailure is not null || otherProfile is not null)
+        {
+            return (null, otherProfile ?? string.Empty, pairFailure);
+        }
+
         using var postRequest = BuildRequest(HttpMethod.Post, "sprk_fieldmappingprofiles", envUri, bearerToken);
         postRequest.Content = JsonContent.Create(ProfileCreateBody(profileName, sourceRecordTypeId, targetRecordTypeId, teamId));
         postRequest.Headers.Add("Prefer", "return=representation");
@@ -572,6 +632,64 @@ public sealed class DataverseWebApiFieldMappingSeeder : IAppConfigSeeder
         }
 
         return (createdId.ToString("D"), $"created {createdId:D}", null);
+    }
+
+    /// <summary>
+    /// #4683: the active profiles the pair already has under another name, as the outcome that names them (the first is the one
+    /// the BFF applies), or null when there is none. A lookup that fails or cannot be read is a failure, never "none".
+    /// </summary>
+    /// <remarks>Filter and order are the BFF's own (DataverseWebApiService, FieldMappingColumns.ProfileOrder). A profile with a
+    /// Purpose Key does not count: the BFF's pair reads take blank keys only (<c>sprk_purposekey eq null</c>), so that pair still needs its
+    /// general profile. The column is in SpaarkeMaster since 1.3.7.0.</remarks>
+    private async Task<(string? Outcome, AppConfigSeederResult? Failure)> FindOtherProfileOfPairAsync(
+        Uri envUri, string bearerToken, string sourceRecordTypeId, string targetRecordTypeId, Guid teamId, CancellationToken cancellationToken)
+    {
+        var filter = $"_sprk_sourcerecordtype_value eq {sourceRecordTypeId} and _sprk_targetrecordtype_value eq {targetRecordTypeId} and statecode eq 0 and sprk_purposekey eq null";
+        var getUri = new Uri(envUri,
+            $"/api/data/v9.2/sprk_fieldmappingprofiles?$filter={Uri.EscapeDataString(filter)}" +
+            "&$select=sprk_fieldmappingprofileid,_ownerid_value&$orderby=createdon%20asc,sprk_fieldmappingprofileid%20asc");
+        try
+        {
+            using var getRequest = BuildRequest(HttpMethod.Get, getUri, bearerToken);
+            using var getResponse = await _httpClient.SendAsync(getRequest, cancellationToken).ConfigureAwait(false);
+            var text = await getResponse.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            if (!getResponse.IsSuccessStatusCode)
+            {
+                return (null, AppConfigSeederResult.Failed(
+                    $"profile lookup by source and target GET returned {(int)getResponse.StatusCode} {getResponse.StatusCode}. " +
+                    $"Body: {Truncate(text, 400)}"));
+            }
+
+            using var doc = JsonDocument.Parse(text);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object
+                || !doc.RootElement.TryGetProperty("value", out var values) || values.ValueKind != JsonValueKind.Array)
+            {
+                return (null, AppConfigSeederResult.Failed(
+                    $"profile lookup by source and target GET returned a body without rows. Body: {Truncate(text, 400)}"));
+            }
+
+            var found = values.EnumerateArray().Select(row => DescribeOtherProfile(row, teamId)).ToList();
+            return found.Count == 0 ? (null, null) : ($"skipped (the pair has another profile: {string.Join(", ", found)})", null);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or JsonException)
+        {
+            return (null, AppConfigSeederResult.Failed(
+                $"profile lookup by source and target GET infrastructure error: {ex.GetType().Name}: {ex.Message}"));
+        }
+    }
+
+    /// <summary>The profile's id, and its owner when that is not the team.</summary>
+    private static string DescribeOtherProfile(JsonElement row, Guid teamId)
+    {
+        var id = row.TryGetProperty("sprk_fieldmappingprofileid", out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : "(unreadable id)";
+        var owner = OwnerOf(row);
+        return Guid.TryParse(owner, out var ownerId) && ownerId == teamId
+            ? id!
+            : $"{id}, owned by '{owner ?? "(unreadable)"}', not by the {OwnerTeamLabel}";
     }
 
     /// <summary>
@@ -974,8 +1092,11 @@ public sealed class DataverseWebApiFieldMappingSeeder : IAppConfigSeeder
     /// <summary>One default field-mapping profile this seeder maintains. Exposed <c>internal</c> so tests can construct fixtures directly.</summary>
     /// <param name="RuleSyncMode">The <c>sprk_syncmode</c> every rule of the profile is created with: the value of the rules'
     /// class (see <see cref="SyncModeOneTime"/>; task 040).</param>
+    /// <param name="SourceEntityLogicalName">The table the profile maps from (<c>sprk_SourceRecordType</c>), resolved to its
+    /// <c>sprk_recordtype_ref</c> row by logical name (ISS-071: Project→Matter's source is <c>sprk_project</c>).</param>
     internal sealed record FieldMappingProfileSeedItem(
         string ProfileName,
+        string SourceEntityLogicalName,
         string TargetEntityLogicalName,
         int RuleSyncMode,
         IReadOnlyList<FieldMappingRuleSeedItem> Rules);

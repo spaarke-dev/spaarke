@@ -3,6 +3,7 @@ using Sprk.Bff.Api.Api.Filters;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Infrastructure.Errors;
 using Sprk.Bff.Api.Services.RecordCreation;
+using Sprk.Bff.Api.Services.Rules.Execution;
 
 namespace Sprk.Bff.Api.Services.Events;
 
@@ -91,6 +92,15 @@ internal enum EventCapabilityStatus
     /// <summary>Complete only: the event is not open work (<see cref="EventCapabilityResult{T}.Message"/> says which states are).</summary>
     InvalidTransition,
 
+    /// <summary>
+    /// Complete only (rules-engine tasks 405b, #4428, and 405d): an engine renewal due or grace Task or a notice on a right, which only the closure route completes
+    /// (<see cref="EventCapabilityResult{T}.Message"/>). Nothing written.
+    /// </summary>
+    UseClosureRoute,
+
+    /// <summary>Complete only: whether the event is such a renewal Task could not be read. Nothing written; try again.</summary>
+    ClosureRouteCheckUnavailable,
+
     /// <summary>Create only: <see cref="RecordCreationService"/> refused (<see cref="EventCapabilityResult{T}.Refusal"/>); nothing written.</summary>
     Refused,
 
@@ -106,7 +116,10 @@ internal sealed record EventCapabilityResult<T>(EventCapabilityStatus Status, T?
     /// <summary><see cref="EventCapabilityStatus.Invalid"/>: the request member at fault, as REST names it in its 400.</summary>
     public string? Field { get; init; }
 
-    /// <summary><see cref="EventCapabilityStatus.Invalid"/> or <see cref="EventCapabilityStatus.InvalidTransition"/>: the text REST shows.</summary>
+    /// <summary>
+    /// <see cref="EventCapabilityStatus.Invalid"/>, <see cref="EventCapabilityStatus.InvalidTransition"/> or the two closure-route answers: the text
+    /// REST shows.
+    /// </summary>
     public string? Message { get; init; }
 
     /// <summary>
@@ -120,6 +133,9 @@ internal sealed record EventCapabilityResult<T>(EventCapabilityStatus Status, T?
     /// <summary><see cref="EventCapabilityStatus.Refused"/>: the service's step records (which step refused).</summary>
     public IReadOnlyList<RecordCreationStepRecord> Steps { get; init; } = [];
 
+    /// <summary><see cref="EventCapabilityStatus.UseClosureRoute"/>: the refusal's own code (rules-engine task 405d: a notice on a right has another than a renewal Task).</summary>
+    public string? ClosureRouteCode { get; init; }
+
     /// <summary>
     /// The stable reason code REST carries for the same outcome (<c>reasonCode</c> / <c>errorCode</c>), so a tool reports the same
     /// reason as the route: <c>null</c> for an outcome REST gives no code (a 400, a 500, a success).
@@ -131,6 +147,8 @@ internal sealed record EventCapabilityResult<T>(EventCapabilityStatus Status, T?
         EventCapabilityStatus.NotFound => ProblemDetailsHelper.RecordUnavailableReasonCode,
         EventCapabilityStatus.Forbidden => RecordRouteAccessAuthorizationFilter.InsufficientRightsReasonCode,
         EventCapabilityStatus.InsufficientPrivilege => RecordRouteAccessAuthorizationFilter.InsufficientPrivilegeReasonCode,
+        EventCapabilityStatus.UseClosureRoute => ClosureRouteCode ?? RenewalTaskCloseGuard.UseClosureRouteCode,
+        EventCapabilityStatus.ClosureRouteCheckUnavailable => RenewalTaskCloseGuard.CheckUnavailableCode,
         EventCapabilityStatus.Refused when Refusal is not null => EventsCapability.RefusalReasonCode(Refusal, Steps),
         _ => null,
     };

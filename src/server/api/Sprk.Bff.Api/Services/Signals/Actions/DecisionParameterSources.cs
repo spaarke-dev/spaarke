@@ -407,8 +407,12 @@ public class DecisionParameterSources
     /// commit still validates), a default that cannot be read is absent (the commit then resolves it again). A plan whose parameters name
     /// no source asks for nothing.
     /// </summary>
+    /// <param name="narrowed">#4478: whether the caller is not a resolved internal systemuser (<c>NarrowedCaller.Narrowed</c>), asked only
+    /// when the plan has a currency default. For such a caller it is absent and nothing is read for it: it comes from the business unit and the
+    /// organization, read with the application identity. The option lists are the same for every caller (their cache is the tenant's), so
+    /// nothing about the caller may enter <see cref="OptionsAsync"/>.</param>
     public virtual async Task<DecisionParameterFacts> ForPlanAsync(
-        HttpContext http, ResolvedDecisionPlan plan, Guid? matterId, CancellationToken ct)
+        HttpContext http, ResolvedDecisionPlan plan, Guid? matterId, Lazy<Task<bool>> narrowed, CancellationToken ct)
     {
         var parameters = plan.Actions.Concat(plan.NextSteps).SelectMany(a => a.Parameters).ToList();
         var sources = parameters.Where(p => p.Options is null && p.OptionsSource is not null).Select(p => p.OptionsSource!).Distinct(StringComparer.Ordinal).ToList();
@@ -423,7 +427,7 @@ public class DecisionParameterSources
         var values = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var source in defaults)
         {
-            if (source != MatterCurrencyDefault || matterId is not { } matter)
+            if (source != MatterCurrencyDefault || matterId is not { } matter || await narrowed.Value.ConfigureAwait(false))
                 continue;
             try
             {

@@ -65,6 +65,7 @@ The role (105 privileges on dev's metadata):
   - (b) Split the profile: a new reader profile with only the document-link and secure-flag columns for this team.
   - (c) Give the team the shared profile (column read only; the role has no row privilege on Stored File or invoices, so no
     row is reachable), and amend ebilling's rule.
+  - **Decided: (a), 2026-12-06** (`decisions.md`). Implemented in `scripts/common/OntologyWriterUnit.ps1` (reserved set).
 - **OQ-2 Global privileges in the entry set (POML trigger: "a privilege above Basic").** A model-driven app does not open
   without metadata reads that exist only at Global (28 in the file; App Opener holds them) and the five reference tables are
   organization-owned (Global only). None of them holds customer rows. Default: accept them as declared (each at the lowest

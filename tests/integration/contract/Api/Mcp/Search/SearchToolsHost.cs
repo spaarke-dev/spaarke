@@ -24,7 +24,11 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Caching.Distributed;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
 using Spaarke.Core.Auth;
 using Spaarke.Core.Auth.Rules;
@@ -33,7 +37,10 @@ using Sprk.Bff.Api.Api.Ai;
 using Sprk.Bff.Api.Api.Mcp;
 using Sprk.Bff.Api.Api.Mcp.LegalOperations.Search;
 using Sprk.Bff.Api.Configuration;
+using Sprk.Bff.Api.Infrastructure.Cache;
+using Sprk.Bff.Api.Infrastructure.Caching;
 using Sprk.Bff.Api.Infrastructure.DI;
+using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Models.Ai.RecordSearch;
 using Sprk.Bff.Api.Models.Ai.SemanticSearch;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
@@ -85,6 +92,7 @@ internal sealed class SearchToolsHost : IAsyncDisposable
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseKestrel(kestrel => kestrel.Listen(IPAddress.Loopback, 0));
         builder.Logging.ClearProviders();
+        builder.Logging.AddProvider(world.Logs);
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["Mcp:Enabled"] = "true",
@@ -105,13 +113,37 @@ internal sealed class SearchToolsHost : IAsyncDisposable
         builder.Services.AddMcpModule(builder.Configuration, [typeof(SearchDocumentsTool), typeof(FindRecordsTool)]);
 
         builder.Services.AddHttpContextAccessor();
-        builder.Services.TryAddSingleton(TimeProvider.System);
+        // The clock the search's access time limits run on (GitHub #3494): the system clock unless a test sets a fake one.
+        builder.Services.RemoveAll<TimeProvider>();
+        builder.Services.AddSingleton(world.Clock);
         builder.Services.Configure<DataverseOptions>(o => o.EnvironmentUrl = EnvironmentUrl);
 
-        builder.Services.AddSingleton<IAccessDataSource>(world.Access);
+        if (world.CacheAccessAnswers)
+        {
+            // The production caching decorator over the access boundary (GitHub #3699): what a request reads is stored, so a retry can be
+            // seen to reuse it. The cache is the production TenantCache over a memory distributed cache; the tenant is the caller's tid.
+            builder.Services.AddSingleton<IAccessDataSource>(sp => new CachedAccessDataSource(
+                world.Access,
+                new TenantCache(
+                    new MemoryDistributedCache(Options.Create(new MemoryDistributedCacheOptions())),
+                    NullLogger<TenantCache>.Instance),
+                sp.GetRequiredService<IHttpContextAccessor>(),
+                NullLogger<CachedAccessDataSource>.Instance));
+        }
+        else
+        {
+            builder.Services.AddSingleton<IAccessDataSource>(world.Access);
+        }
         builder.Services.AddScoped<IAuthorizationRule, OperationAccessRule>();
         builder.Services.AddScoped<AuthorizationService>();
-        builder.Services.AddStatedNarrowingCaller(() => NarrowingCallerMode.Internal, () => world.NarrowingWorld);
+        builder.Services.AddStatedNarrowingCaller(() => world.NarrowingMode, () => world.NarrowingWorld);
+        if (world.Narrowing is { } narrowing)
+        {
+            // The last registration wins: the narrowing the test states (a hang, a fault) in place of the real predicate over the app-only world.
+            builder.Services.AddScoped<InternalRouteDocumentNarrowing>(_ => narrowing);
+        }
+        builder.Services.AddCallerResolverProbe(world.CallerProbe);
+
         builder.Services.AddSingleton<ISemanticSearchService>(world.DocumentIndex);
         builder.Services.AddSingleton<IRecordSearchService>(world.RecordIndex);
         builder.Services.AddSingleton<IRetrievalAccessTrim>(world.Trim);
@@ -215,6 +247,27 @@ internal sealed class SearchToolsWorld
     public StubTrim Trim { get; } = new();
 
     public AppOnlyDocumentWorld NarrowingWorld { get; } = new();
+
+    /// <summary>Who the caller is for the external document narrowing: Internal (no narrowing call) unless a test says otherwise. GitHub #3699.</summary>
+    public NarrowingCallerMode NarrowingMode { get; init; } = NarrowingCallerMode.Internal;
+
+    /// <summary>When set, THE narrowing the host runs instead of the real predicate over <see cref="NarrowingWorld"/> (a hang or a fault). GitHub #3699.</summary>
+    public InternalRouteDocumentNarrowing? Narrowing { get; init; }
+
+    /// <summary>
+    /// When true, the host's access source is the production <c>CachedAccessDataSource</c> over <see cref="Access"/>, so what one request
+    /// reads is stored for the next. GitHub #3699.
+    /// </summary>
+    public bool CacheAccessAnswers { get; init; }
+
+    /// <summary>Counts, and can hang, every "who is the caller" lookup of the host's requests (GitHub #3677: the creator-name check).</summary>
+    public CallerResolverProbe CallerProbe { get; } = new();
+
+    /// <summary>The host's <see cref="TimeProvider"/>. Set a fake clock before the host starts to drive the access time limits.</summary>
+    public TimeProvider Clock { get; init; } = TimeProvider.System;
+
+    /// <summary>Every entry the host logs, so a test can check the warning an operator would see.</summary>
+    public Sprk.Bff.Api.Tests.Auth.Admin.CapturingLogs Logs { get; } = new();
 }
 
 /// <summary>The document index at its module boundary: returns the seeded rows and records every request it is sent.</summary>
@@ -254,8 +307,19 @@ internal sealed class StubDocumentIndex : ISemanticSearchService
         });
     }
 
-    public Task<SemanticSearchCountResponse> CountAsync(SemanticSearchRequest request, string tenantId, CancellationToken cancellationToken = default) =>
-        throw (Fault ?? new NotSupportedException("The search tools do not count."));
+    /// <summary>Every count request, in order (the count route reaches the index only for an authorized, narrowed request).</summary>
+    public List<SemanticSearchRequest> CountRequests { get; } = [];
+
+    public Task<SemanticSearchCountResponse> CountAsync(SemanticSearchRequest request, string tenantId, CancellationToken cancellationToken = default)
+    {
+        CountRequests.Add(request);
+        if (Fault is { } fault)
+        {
+            throw fault;
+        }
+
+        return Task.FromResult(new SemanticSearchCountResponse { Count = request.DocumentIds?.Count ?? 0 });
+    }
 }
 
 /// <summary>What the search tool tests read out of a tool result and build for a call.</summary>
@@ -379,6 +443,14 @@ internal sealed class StubTrim : IRetrievalAccessTrim
     /// <summary>When set, a trim throws it (the caller-scoped Dataverse read faulting).</summary>
     public Exception? Fault { get; set; }
 
+    /// <summary>
+    /// When true, a trim never answers and ignores its token (a read that does not observe cancellation); <see cref="HangStarted"/>
+    /// completes when it starts. GitHub #3494.
+    /// </summary>
+    public bool Hang { get; set; }
+
+    public TaskCompletionSource HangStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
     public bool CanEvaluate(string? callerObjectId) => !string.IsNullOrEmpty(callerObjectId);
 
     public Task<RetrievalTrimResult<T>> TrimAsync<T>(
@@ -388,6 +460,12 @@ internal sealed class StubTrim : IRetrievalAccessTrim
         if (Fault is { } fault)
         {
             throw fault;
+        }
+
+        if (Hang)
+        {
+            HangStarted.TrySetResult();
+            return new TaskCompletionSource<RetrievalTrimResult<T>>().Task;
         }
 
         if (Withhold)

@@ -6,7 +6,9 @@
  *
  * Rules:
  *  - Hide, don't disable: an action whose `isVisible(record)` returns false is not rendered for that row.
- *  - Each action is an icon-only subtle button; its tooltip equals its aria-label (the action's `label`).
+ *  - Each action is an icon-only subtle button; its tooltip is the action's `label`. Its accessible name is the `label`
+ *    too, unless the action sets `ariaLabel`, which names the row it acts on ("Download Contract.pdf"). Without that every
+ *    row has the same N identical button names for a screen reader (D-26, #2961).
  *  - Up to {@link ROW_ACTIONS_INLINE_LIMIT} visible actions render inline. Past that, the first
  *    `ROW_ACTIONS_INLINE_LIMIT - 1` stay inline and the rest fold into a "More actions" menu, so the column keeps a
  *    fixed width.
@@ -39,6 +41,12 @@ export interface DataGridRowAction {
   icon: React.ReactElement;
   /** Return false to HIDE the action for that row (never rendered disabled). Absent: always shown. */
   isVisible?: (record: Record<string, unknown>) => boolean;
+  /**
+   * Optional accessible name for the action on one row, for example `Download ${name}`. The tooltip and the visible text of a
+   * folded menu item stay `label`. Absent, or returning a blank string: the accessible name is `label`. Keep `label` as the
+   * start of the returned text, so the visible and the spoken name agree.
+   */
+  ariaLabel?: (record: Record<string, unknown>) => string;
 }
 
 /** Visible actions shown inline before the rest fold into the "More actions" menu. */
@@ -55,6 +63,12 @@ const CELL_PADDING = 24; // spacingHorizontalM on each side (DataGrid `cell` sty
 export function rowActionsColumnWidth(actions: ReadonlyArray<DataGridRowAction>): number {
   const slots = Math.max(1, Math.min(actions.length, ROW_ACTIONS_INLINE_LIMIT));
   return slots * BUTTON_WIDTH + (slots - 1) * BUTTON_GAP + CELL_PADDING;
+}
+
+/** The accessible name of `action` on `record`: its `ariaLabel(record)` when that is non-blank text, else its `label`. */
+function rowActionAriaLabel(action: DataGridRowAction, record: Record<string, unknown>): string {
+  const named = action.ariaLabel?.(record);
+  return typeof named === 'string' && named.trim() ? named : action.label;
 }
 
 /** The actions of `actions` that are visible for `record` (isVisible absent or not false). */
@@ -104,7 +118,7 @@ export const RowActionsCell: React.FC<RowActionsCellProps> = ({ actions, record,
           <Button
             appearance="subtle"
             icon={action.icon}
-            aria-label={action.label}
+            aria-label={rowActionAriaLabel(action, record)}
             onClick={e => {
               e.stopPropagation();
               onInvoke(action.id);
@@ -122,7 +136,12 @@ export const RowActionsCell: React.FC<RowActionsCellProps> = ({ actions, record,
           <MenuPopover>
             <MenuList>
               {folded.map(action => (
-                <MenuItem key={action.id} icon={action.icon} onClick={() => onInvoke(action.id)}>
+                <MenuItem
+                  key={action.id}
+                  icon={action.icon}
+                  aria-label={action.ariaLabel ? rowActionAriaLabel(action, record) : undefined}
+                  onClick={() => onInvoke(action.id)}
+                >
                   {action.label}
                 </MenuItem>
               ))}

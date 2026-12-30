@@ -13,7 +13,10 @@
 //   - each whole-dictionary PUT carries every setting already on the slot
 //     (merge, never replace — an operator-set AiSpendLimit survives, T254);
 //   - a slot that already holds every requested value gets no PUT (no restart);
-//   - an ARM refusal is a Failure naming the slot, never a setting value.
+//   - an ARM refusal is a Failure naming the slot, never a setting value;
+//   - a merge naming a setting L2 never writes (ExternalAccess__FlaggedOfficeEdit__Enabled,
+//     EmailDocumentFilingAlignment__WritesEnabled — any case, ':' or '__'), or an exclusive list key that would remove
+//     one, is refused before any ARM call; H4b's and H11b's own merges are not (must-not-fire).
 // -----------------------------------------------------------------------------
 
 using System.Net;
@@ -201,6 +204,187 @@ public sealed class ArmAppServiceSettingsWriterTests
         failure.Diagnostic.Should().NotContain(SecretLookingValue, "setting values never reach a diagnostic");
     }
 
+    // ---------- never written: the settings a person sets with the owner's go ----------
+
+    [Theory]
+    [InlineData("ExternalAccess__FlaggedOfficeEdit__Enabled")]
+    [InlineData("EmailDocumentFilingAlignment__WritesEnabled")]
+    [InlineData("externalaccess__flaggedofficeedit__enabled")]
+    [InlineData("ExternalAccess:FlaggedOfficeEdit:Enabled")]
+    [InlineData("EmailDocumentFilingAlignment:WritesEnabled")]
+    public async Task MergeAsync_ASettingL2NeverWrites_IsRefusedBeforeAnyArmCall(string name)
+    {
+        var arm = new FakeAppServiceArm(production: new(), staging: new());
+        var settings = new Dictionary<string, string>(Requested, StringComparer.Ordinal) { [name] = "true" };
+
+        var result = await NewWriter(arm).MergeAsync(NewRequest() with { Settings = settings }, CancellationToken.None);
+
+        var failure = result.Should().BeOfType<AppServiceSettingsWriteResult.Failure>().Subject;
+        failure.Diagnostic.Should().Contain("never").And.Contain("Nothing was read or written")
+            .And.NotContain(KeyVaultRef, "setting values never reach a diagnostic");
+        arm.Calls.Should().Be(0, "the refusal comes before any ARM read or write");
+        arm.Writes.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("ExternalAccess")]
+    [InlineData("ExternalAccess__FlaggedOfficeEdit")]
+    [InlineData("EmailDocumentFilingAlignment")]
+    public async Task MergeAsync_AnExclusiveListKeyThatWouldRemoveASettingL2NeverWrites_IsRefused(string listKey)
+    {
+        var arm = new FakeAppServiceArm(production: new(), staging: new());
+
+        var result = await NewWriter(arm).MergeAsync(NewRequest() with { ExclusiveListKeys = [listKey] }, CancellationToken.None);
+
+        result.Should().BeOfType<AppServiceSettingsWriteResult.Failure>();
+        arm.Calls.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task MergeAsync_H11bsThreeSwitches_AndH4bsSettings_AreNotRefused()
+    {
+        var arm = new FakeAppServiceArm(production: new(), staging: new());
+        var switches = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["ExternalAccess__ExternalTeamShare__WritesEnabled"] = "true",
+            ["ExternalAccess__ExternalTeamShare__ReownWritesEnabled"] = "true",
+            ["ExternalAccess__FlaggedUserPlacement__WritesEnabled"] = "true",
+            ["EmailDocumentFilingAlignment__ManualMaxPerRun"] = "50",
+        };
+
+        (await NewWriter(arm).MergeAsync(NewRequest() with { Settings = switches }, CancellationToken.None))
+            .Should().BeEquivalentTo(new AppServiceSettingsWriteResult.Success(new[] { "production", "staging" }));
+        (await NewWriter(arm).MergeAsync(
+                NewRequest() with { ExclusiveListKeys = ["WorkforceIdentity__CustomerTenantIds"] }, CancellationToken.None))
+            .Should().BeOfType<AppServiceSettingsWriteResult.Success>("must-not-fire control: H4b's own merge");
+        arm.Writes.Should().HaveCount(4);
+    }
+
+    // ---------- P2-C: the read side (H11b reads back the switches it merges) ----------
+
+    [Fact]
+    public async Task ReadAsync_ReturnsOnlyTheNamedSettings_FromBothSlots_AndWritesNothing()
+    {
+        var arm = new FakeAppServiceArm(
+            production: new() { ["Switch__A"] = "true", ["Customer__Id"] = "acme" },
+            staging: new() { ["Switch__A"] = "false", ["Switch__B"] = "true" });
+
+        var result = await NewWriter(arm).ReadAsync(
+            new AppServiceSettingsReadRequest(SubscriptionId, ResourceGroupName, AppServiceName, ["Switch__A", "Switch__B"]),
+            CancellationToken.None);
+
+        var read = result.Should().BeOfType<AppServiceSettingsReadResult.Read>().Subject;
+        read.Slots["production"].Should().BeEquivalentTo(new Dictionary<string, string> { ["Switch__A"] = "true" });
+        read.Slots["staging"].Should().BeEquivalentTo(new Dictionary<string, string> { ["Switch__A"] = "false", ["Switch__B"] = "true" });
+        arm.Writes.Should().BeEmpty("a read never PUTs");
+    }
+
+    [Fact]
+    public async Task ReadAsync_StagingSlotMissing_FailsNamingTheSlot_WithoutAValue()
+    {
+        var arm = new FakeAppServiceArm(production: new() { ["Switch__A"] = SecretLookingValue }, staging: null);
+
+        var result = await NewWriter(arm).ReadAsync(
+            new AppServiceSettingsReadRequest(SubscriptionId, ResourceGroupName, AppServiceName, ["Switch__A"]), CancellationToken.None);
+
+        var failure = result.Should().BeOfType<AppServiceSettingsReadResult.Failure>().Subject;
+        failure.Diagnostic.Should().Contain("staging slot").And.Contain("404").And.NotContain(SecretLookingValue);
+    }
+
+    [Fact]
+    public async Task ReadAsync_NoNames_ReturnsEverySettingOfBothSlots()
+    {
+        var arm = new FakeAppServiceArm(
+            production: new() { ["Switch__A"] = "false", ["Not__Known__Here"] = "x" }, staging: new() { ["Only__Staging"] = "" });
+
+        var result = await NewWriter(arm).ReadAsync(
+            new AppServiceSettingsReadRequest(SubscriptionId, ResourceGroupName, AppServiceName, Names: null), CancellationToken.None);
+
+        var read = result.Should().BeOfType<AppServiceSettingsReadResult.Read>().Subject;
+        read.Slots["production"].Should().BeEquivalentTo(new Dictionary<string, string> { ["Switch__A"] = "false", ["Not__Known__Here"] = "x" });
+        read.Slots["staging"].Should().BeEquivalentTo(new Dictionary<string, string> { ["Only__Staging"] = "" });
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.NotFound, "ResourceNotFound", true)]
+    [InlineData(HttpStatusCode.NotFound, "ResourceGroupNotFound", true)]
+    [InlineData(HttpStatusCode.NotFound, "SubscriptionNotFound", false)]
+    [InlineData(HttpStatusCode.Forbidden, "AuthorizationFailed", false)]
+    public async Task ReadAsync_MissingAppIsAnswer_LeavesOutOnlyAnAppThatIsNotThere(HttpStatusCode status, string code, bool left)
+    {
+        var writer = new ArmAppServiceSettingsWriter(
+            ArmSdkTestFakes.NewArmClient(ArmSdkTestFakes.NewHandler(_ =>
+                ArmSdkTestFakes.JsonResponse(status, ArmSdkTestFakes.ArmErrorBody(code, "refused")))),
+            NullLogger<ArmAppServiceSettingsWriter>.Instance);
+
+        var result = await writer.ReadAsync(
+            new AppServiceSettingsReadRequest(SubscriptionId, ResourceGroupName, AppServiceName, Names: null, MissingAppIsAnswer: true),
+            CancellationToken.None);
+
+        if (left)
+        {
+            result.Should().BeOfType<AppServiceSettingsReadResult.Read>().Which.Slots.Should().BeEmpty();
+        }
+        else
+        {
+            result.Should().BeOfType<AppServiceSettingsReadResult.Failure>().Which.Diagnostic.Should().Contain(code);
+        }
+    }
+
+    // ---------- names in another casing ----------
+
+    [Fact]
+    public async Task Names_AreComparedCaseInsensitively_ByTheReadAndTheMerge()
+    {
+        var arm = new FakeAppServiceArm(production: new() { ["switch__a"] = "false", ["some__list__9"] = "x" }, staging: new() { ["switch__a"] = "true" });
+        var writer = NewWriter(arm);
+
+        var read = (await writer.ReadAsync(new AppServiceSettingsReadRequest(SubscriptionId, ResourceGroupName, AppServiceName, ["Switch__A"]),
+            CancellationToken.None)).Should().BeOfType<AppServiceSettingsReadResult.Read>().Subject;
+        read.Slots["production"].GetValueOrDefault("Switch__A").Should().Be("false");
+
+        await writer.MergeAsync(new AppServiceSettingsWriteRequest(SubscriptionId, ResourceGroupName, AppServiceName,
+            new Dictionary<string, string> { ["Switch__A"] = "true", ["Some__List__9"] = "x" }, ["Some__List"]), CancellationToken.None);
+        arm.Writes[0].Settings.Should().BeEquivalentTo(new Dictionary<string, string> { ["switch__a"] = "true", ["some__list__9"] = "x" });
+    }
+
+    // ---------- ARM's text stays out ----------
+
+    [Theory]
+    [InlineData("read")]
+    [InlineData("merge")]
+    [InlineData("merge, no answer from ARM")]
+    public async Task Failures_KeepStatusCodeSlotAndApp_NeverArmsText(string call)
+    {
+        const string body = """{"error":{"code":"BadRequest","message":"Some__Name = zq7 and say \"hi\" + <b> are refused."}}""";
+        var logger = new TextLogger<ArmAppServiceSettingsWriter>();
+        var writer = new ArmAppServiceSettingsWriter(ArmSdkTestFakes.NewArmClient(ArmSdkTestFakes.NewHandler(request =>
+            call == "merge, no answer from ARM" ? throw new HttpRequestException("zq7")
+            : call == "merge" && request.Method == HttpMethod.Post
+                ? ArmSdkTestFakes.JsonResponse(HttpStatusCode.OK, """{"id":"/x","name":"appsettings","type":"Microsoft.Web/sites/config","properties":{}}""")
+                : ArmSdkTestFakes.JsonResponse(HttpStatusCode.BadRequest, body))), logger);
+
+        var diagnostic = call == "read"
+            ? (await writer.ReadAsync(new AppServiceSettingsReadRequest(SubscriptionId, ResourceGroupName, AppServiceName, null), CancellationToken.None))
+                .Should().BeOfType<AppServiceSettingsReadResult.Failure>().Subject.Diagnostic
+            : (await writer.MergeAsync(NewRequest(), CancellationToken.None)).Should().BeOfType<AppServiceSettingsWriteResult.Failure>().Subject.Diagnostic;
+
+        diagnostic.Should().Contain("production slot").And.Contain(AppServiceName)
+            .And.Contain(call.EndsWith("ARM", StringComparison.Ordinal) ? "HttpRequestException" : "HTTP 400, BadRequest");
+        foreach (var text in logger.Texts.Append(diagnostic))
+        {
+            text.Should().NotContain("zq7").And.NotContain("hi").And.NotContain("refused");
+        }
+        logger.Texts.Should().NotBeEmpty();
+    }
+
+    [Theory]
+    [InlineData("Some code with zq7 in it", "HTTP 400, no-error-code")]
+    [InlineData(null, "HTTP 400, no-error-code")]
+    [InlineData("AuthorizationFailed", "HTTP 400, AuthorizationFailed")]
+    public void SettingsCallFault_AnErrorCodeThatIsNotOne_IsLeftOut(string? code, string expected)
+        => SettingsCallFault.Of(new Azure.RequestFailedException(400, "zq7", code, new InvalidOperationException("zq7"))).Should().Be(expected);
+
     // ---------- helpers ----------
 
     private static string SitePath =>
@@ -231,8 +415,12 @@ public sealed class ArmAppServiceSettingsWriterTests
 
         public List<(string Path, Dictionary<string, string> Settings)> Writes { get; } = new();
 
+        /// <summary>Every ARM request answered, read or write.</summary>
+        public int Calls { get; private set; }
+
         public HttpResponseMessage Respond(HttpRequestMessage request)
         {
+            Calls++;
             var path = request.RequestUri!.AbsolutePath;
             var production = $"{SitePath}/config/appsettings";
             var staging = $"{SitePath}/slots/staging/config/appsettings";

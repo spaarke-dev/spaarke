@@ -6,6 +6,7 @@ using Spaarke.Dataverse;
 using Sprk.Bff.Api.Models.Office;
 using Sprk.Bff.Api.Tests.Api.Office;
 using Sprk.Bff.Api.Tests.Shared.Office;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave;
@@ -38,7 +39,15 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave;
 /// </remarks>
 [Trait("status", "repaired")]
 public class OfficeCreateCollisionTests
+    : SharedHostTest<OfficeVersionSaveSharedHost>, IClassFixture<OfficeVersionSaveSharedHost>
 {
+    // bff-test-host-sharing-r1 task 013: one host for the class; each test takes its own world (Fixture.UseWorld(..)) and the fixture
+    // empties the caches between tests.
+    public OfficeCreateCollisionTests(OfficeVersionSaveSharedHost fixture)
+        : base(fixture)
+    {
+    }
+
     private const string SaveContainer = "b!test-office-save-drive";
 
     // FR-02 (task 014): REAL minimal .docx bytes — a bare PK signature now classifies CORRUPT, so every save
@@ -113,8 +122,8 @@ public class OfficeCreateCollisionTests
     public async Task ColliderCreateSave_UnderAnExistingDocumentsName_RefusesBeforeAnyBytesMove_LeavingItsFileAndVersionUnchanged()
     {
         var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        Fixture.UseWorld(world);
+        var client = Fixture.CreateClient();
 
         var first = await client.PostAsJsonAsync("/api/office/save", CreateSave("Brief.docx", B));
         first.StatusCode.Should().Be(HttpStatusCode.Accepted, "precondition: the first save establishes the document");
@@ -152,8 +161,8 @@ public class OfficeCreateCollisionTests
         // corruption at its source: the second create (A) now refuses outright, so SPE never stops holding B,
         // and the third create's "Duplicate" answer is correct because it is true.
         var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        Fixture.UseWorld(world);
+        var client = Fixture.CreateClient();
 
         var createB = await client.PostAsJsonAsync("/api/office/save", CreateSave("Brief.docx", B));
         createB.StatusCode.Should().Be(HttpStatusCode.Accepted);
@@ -189,8 +198,8 @@ public class OfficeCreateCollisionTests
         // server-side to undo. This test pins that the refusal ITSELF is already the complete, safe end state:
         // no bytes, no row, no lingering half-written anything for a dismiss to have to clean up.
         var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        Fixture.UseWorld(world);
+        var client = Fixture.CreateClient();
 
         (await client.PostAsJsonAsync("/api/office/save", CreateSave("Brief.docx", B)))
             .StatusCode.Should().Be(HttpStatusCode.Accepted);
@@ -219,8 +228,8 @@ public class OfficeCreateCollisionTests
     public async Task CollisionRetry_KeepBothWithAllowRename_UploadsUnderAGraphChosenName_AndLeavesTheOriginalUntouched()
     {
         var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        Fixture.UseWorld(world);
+        var client = Fixture.CreateClient();
 
         (await client.PostAsJsonAsync("/api/office/save", CreateSave("Brief.docx", B)))
             .StatusCode.Should().Be(HttpStatusCode.Accepted);
@@ -248,8 +257,8 @@ public class OfficeCreateCollisionTests
     public async Task CollisionRetry_SaveAsNewVersionOfTheResolvedExistingDocument_WritesANewVersion_NeverASecondRow()
     {
         var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        Fixture.UseWorld(world);
+        var client = Fixture.CreateClient();
 
         var created = await client.PostAsJsonAsync("/api/office/save", CreateSave("Brief.docx", B));
         created.StatusCode.Should().Be(HttpStatusCode.Accepted, "precondition");
@@ -300,8 +309,8 @@ public class OfficeCreateCollisionTests
             SaveContainer, "Brief.docx", B,
             documentName: "Examiner Report — Canadian Application",
             matterId: Target.EntityId);
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        Fixture.UseWorld(world);
+        var client = Fixture.CreateClient();
 
         var collision = await client.PostAsJsonAsync("/api/office/save", CreateSave("Brief.docx", A));
 
@@ -331,8 +340,8 @@ public class OfficeCreateCollisionTests
             rights: AccessRights.None,
             documentName: "Project Falcon — Termination Letter",
             matterId: Target.EntityId);
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        Fixture.UseWorld(world);
+        var client = Fixture.CreateClient();
 
         var collision = await client.PostAsJsonAsync("/api/office/save", CreateSave("Brief.docx", A));
 
@@ -366,8 +375,8 @@ public class OfficeCreateCollisionTests
             rights: AccessRights.None,
             documentName: "Board Minutes — Confidential",
             matterId: Guid.NewGuid());
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        Fixture.UseWorld(world);
+        var client = Fixture.CreateClient();
 
         var collision = await client.PostAsJsonAsync("/api/office/save", CreateSave("Brief.docx", A));
 
@@ -405,8 +414,8 @@ public class OfficeCreateCollisionTests
             SaveContainer, "Brief.docx", B,
             documentName: "Unrelated Matter — Draft",
             matterId: someoneElsesMatter);
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        Fixture.UseWorld(world);
+        var client = Fixture.CreateClient();
 
         var collision = await client.PostAsJsonAsync("/api/office/save", CreateSave("Brief.docx", A));
 

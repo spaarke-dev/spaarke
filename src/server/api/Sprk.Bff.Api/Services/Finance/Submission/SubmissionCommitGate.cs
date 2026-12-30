@@ -587,7 +587,7 @@ public class SubmissionCommitGate
 
         await _entities.ExecuteTransactionAsync([built.Request!], ct).ConfigureAwait(false);
         _logger.LogInformation("Invoice submission {SubmissionId}: invoice {OldInvoiceId} reopened (In Review) by the undo", submissionId, oldId);
-        await InvoiceIndexingJobHandler.TryEnqueueAsync(_jobs, _logger, oldId, $"v{version.ToString(System.Globalization.CultureInfo.InvariantCulture)}")
+        await InvoiceChangeJobs.TryEnqueueAsync(_jobs, _logger, oldId, $"v{version.ToString(System.Globalization.CultureInfo.InvariantCulture)}")
             .ConfigureAwait(false);
     }
 

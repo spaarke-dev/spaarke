@@ -2,7 +2,7 @@
  * DecisionWizard: the message step in the shared EmailComposer (task 160; D-179, owner 2026-10-23).
  *  - An action whose plan entry says `composer: "email"` renders the EmailComposer, compose-only: no Send, no From row, no
  *    External / Internal Only tags. Its To, Subject and Message flow into the step's values through `onStateChange` and are
- *    committed in the existing shape (`to` = the addresses joined with "; "). Other parameters (the outside firm) stay fields.
+ *    committed in the existing shape (`to` = the addresses joined with "; "). Other parameters (the Addressee firm) stay fields, rendered above the composer.
  *  - To starts with the plan's `prefillTo` (the outside firm's contact); without one it starts empty and Next is disabled until
  *    To, Subject and Message are all present.
  *  - The To lookup opens the host's side-pane lookup for contacts (task 158's `openLookup`) and adds the pick's email address;
@@ -537,6 +537,30 @@ describe('message step in the EmailComposer (task 160)', () => {
       expect(writes.filter(w => /onerror/i.test(w))).toEqual([]);
     } finally {
       Object.defineProperty(Element.prototype, 'innerHTML', descriptor);
+    }
+  });
+
+  it('shows the Addressee firm ABOVE the To field (owner 2026-12-02)', async () => {
+    setup(planWith(composerInquiry([LEAD])));
+    const step = await toInquiry();
+
+    const firm = within(step).getByTestId('field-outsideFirm');
+    const composer = within(step).getByTestId('email-message-fields');
+    const to = within(step).getByRole('textbox', { name: 'To' });
+    expect(within(firm).getByText('Addressee firm')).toBeInTheDocument();
+    expect(within(step).queryByText('Outside firm')).toBeNull();
+    // DOCUMENT_POSITION_FOLLOWING: the composer (and its To) comes after the firm field.
+    expect(firm.compareDocumentPosition(composer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(firm.compareDocumentPosition(to) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('must-not-fire: without a composer the fields keep the plan order (the firm stays after the message)', async () => {
+    setup(planWith(sendInquiry));
+    const step = await toInquiry();
+
+    const order = ['to', 'subject', 'body', 'outsideFirm'].map(code => within(step).getByTestId(`field-${code}`));
+    for (let i = 1; i < order.length; i++) {
+      expect(order[i - 1].compareDocumentPosition(order[i]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     }
   });
 

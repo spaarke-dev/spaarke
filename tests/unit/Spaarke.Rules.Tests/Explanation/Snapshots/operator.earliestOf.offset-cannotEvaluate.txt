@@ -1,0 +1,1 @@
+Take the earlier of the date so far and the base date of the triggering Action plus 1 year (when it has no date, the rule cannot evaluate)

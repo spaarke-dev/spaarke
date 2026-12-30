@@ -1,6 +1,9 @@
 using FluentAssertions;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse;
+using Sprk.Bff.Api.Infrastructure.DI;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Xunit;
 
@@ -346,5 +349,95 @@ public class ExternalModuleRegistryTests
 
         module.ScopeRows(principal, new[] { DocRow(project: Guid.NewGuid()), DocRow(matter: Guid.NewGuid()) })
             .Should().BeEmpty("fail-closed: every dimension empty → nothing (NFR-08)");
+    }
+
+    // ── D-57 (#3734): the documents of the caller's own service requests, a per-request dimension ─────────────────────
+
+    private static ExternalModuleDescriptor ProductionDocumentsModule()
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton<IConfiguration>(new ConfigurationBuilder().Build());
+        services.AddExternalAccess();
+        return services.BuildServiceProvider().GetRequiredService<ExternalModuleRegistry>().FindByEntity("sprk_document")!;
+    }
+
+    private static IReadOnlyDictionary<string, object?> RequestDocRow(Guid request) =>
+        new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["sprk_documentid"] = Guid.NewGuid(),
+            ["@logicalName"] = "sprk_document",
+            ["sprk_relatedservicerequest"] = new EntityReference("sprk_servicerequest", request),
+        };
+
+    [Fact]
+    public void DocumentsModule_TheServiceRequestDimension_IsPerRequest_NotARootLink_AndEmptyToEverySynchronousReader()
+    {
+        // uac-r2 ruling 2026-12-05: a request is NOT a grant root. The production registry accepts the dimension under the secure-roots
+        // rule, RootLinks never types it, and a synchronous reader (IsRecordAccessible, the message and feed seams) sees no id.
+        var module = ProductionDocumentsModule();
+        var request = Guid.NewGuid();
+        var caller = PolymorphicCiam();
+
+        module.RequireReadOnSecureRoots.Should().BeTrue();
+        module.PerRequestAttributes.Should().Equal("sprk_relatedservicerequest");
+        module.EffectiveDimensions.Where(d => d.Source == ScopeDimensionSource.Principal).Select(d => d.Attribute)
+            .Should().Equal("sprk_project", "sprk_matter", "sprk_workassignment");
+        module.RootLinks(RequestDocRow(request)).Should().OnlyContain(l => l.LookupValue == null,
+            "only the three typed roots and their twins are root links, none of them set on this row");
+        module.IsRecordAccessible(caller, request).Should().BeFalse();
+        module.AccessibleSets(caller).Single(d => d.Attribute == "sprk_relatedservicerequest").Ids.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void ScopeRows_ServiceRequestDimension_AdmitsARequestOnlyRow_OnlyThroughTheIdsResolvedForThisCaller()
+    {
+        var module = ProductionDocumentsModule();
+        var own = Guid.NewGuid();
+        var others = Guid.NewGuid();
+        var caller = PolymorphicCiam();
+        var rows = new[] { RequestDocRow(own), RequestDocRow(others) };
+        var resolved = new Dictionary<string, IReadOnlySet<Guid>> { ["sprk_relatedservicerequest"] = new HashSet<Guid> { own } };
+
+        module.ScopeRows(caller, rows, perRequestIds: resolved).Should().ContainSingle()
+            .Which["sprk_relatedservicerequest"].Should().BeEquivalentTo(new EntityReference("sprk_servicerequest", own));
+        module.ScopeRows(caller, rows).Should().BeEmpty("nothing resolved admits nothing (fail closed)");
+        module.ScopeRows(caller, rows, perRequestIds: new Dictionary<string, IReadOnlySet<Guid>>()).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void PerRequestDimension_GivenANonEmptySynchronousSet_IsEmptyToEverySynchronousReader_ByConstruction()
+    {
+        // D-57 review K4: a per-request dimension declared with a function that answers ids is never asked for them. Only the
+        // ids the module fetch resolves for the request admit rows through it; IsRecordAccessible and ScopeRows without them see none.
+        var request = Guid.NewGuid();
+        var caller = PolymorphicCiam();
+        var dimension = new ScopeDimension
+        {
+            Attribute = "sprk_relatedservicerequest",
+            AccessibleIds = _ => new HashSet<Guid> { request },
+            Source = ScopeDimensionSource.CallerServiceRequests,
+        };
+        var registry = new ExternalModuleRegistry();
+        registry.Register(new ExternalModuleDescriptor
+        {
+            Name = "documents",
+            RecordEntity = "sprk_document",
+            ScopeDimensions = new[]
+            {
+                new ScopeDimension { Attribute = "sprk_project", AccessibleIds = p => p.GetAccessibleProjectIds().ToHashSet() },
+                dimension,
+            },
+            PrimaryNameAttribute = "sprk_documentname",
+            ReadableColumns = new HashSet<string> { "sprk_documentid", "sprk_documentname", "sprk_project", "sprk_relatedservicerequest" },
+        });
+        var module = registry.FindByEntity("sprk_document")!;
+
+        dimension.AccessibleIds(caller).Should().BeEmpty();
+        module.IsRecordAccessible(caller, request).Should().BeFalse();
+        module.ScopeRows(caller, new[] { RequestDocRow(request) }).Should().BeEmpty();
+        module.ScopeRows(caller, new[] { RequestDocRow(request) },
+                perRequestIds: new Dictionary<string, IReadOnlySet<Guid>> { ["sprk_relatedservicerequest"] = new HashSet<Guid> { request } })
+            .Should().ContainSingle("the ids resolved for this request still admit the row");
     }
 }

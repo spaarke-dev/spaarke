@@ -28,8 +28,6 @@ public class UpdateRecordFieldsCallerGuardTests
     {
         (typeof(Sprk.Bff.Api.Services.RecordCreation.RecordCreationService),
             "Relies on create-if-missing: the unified create (step 11) PATCHes a fresh Guid.NewGuid() id to create the row."),
-        (typeof(Sprk.Bff.Api.Services.Finance.SignalEvaluationService),
-            "Relies on create-if-missing: the spend signal is created or re-asserted by an upsert on its deterministic id."),
     };
 
     /// <summary>The generic update paths that update existing records only; none may call <c>UpdateRecordFieldsAsync</c>.</summary>
@@ -41,7 +39,7 @@ public class UpdateRecordFieldsCallerGuardTests
     };
 
     /// <summary>
-    /// Every type that can call the method: the BFF and the two shared libraries it uses. The implementing types of the method
+    /// Every type that can call the method: the BFF, the onboarding job and the two shared libraries they use. The implementing types of the method
     /// itself (<c>DataverseWebApiService</c>, <c>DataverseServiceClientImpl</c>) are the API and are left out by
     /// <see cref="IsTheApiItself"/>.
     /// </summary>
@@ -50,6 +48,7 @@ public class UpdateRecordFieldsCallerGuardTests
             typeof(Program).Assembly,
             typeof(Spaarke.Core.Auth.AuthorizationService).Assembly,
             typeof(IFieldMappingDataverseService).Assembly,
+            OnboardingJobHostAssembly.Value,
         }
         .Distinct()
         .SelectMany(a => a.GetTypes())

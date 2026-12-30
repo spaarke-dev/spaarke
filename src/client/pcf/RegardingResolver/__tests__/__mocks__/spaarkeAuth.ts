@@ -6,12 +6,4 @@
 export const authenticatedFetch = jest.fn(() =>
   Promise.reject(new Error('authenticatedFetch is not available in tests'))
 );
-export const initAuth = jest.fn(() => Promise.resolve({}));
-export const resolveRuntimeConfig = jest.fn(() =>
-  Promise.resolve({
-    bffBaseUrl: 'https://bff.test',
-    bffOAuthScope: 'api://test/.default',
-    msalClientId: 'client',
-    tenantId: '',
-  })
-);
+export const ensureAuthFromRuntimeConfig = jest.fn(() => Promise.resolve('https://bff.test'));

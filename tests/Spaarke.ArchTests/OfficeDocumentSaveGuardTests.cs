@@ -50,7 +50,7 @@ public class OfficeDocumentSaveGuardTests
     {
         var path = Path.Combine(SourceScan.RepoRoot, file.Replace('/', Path.DirectorySeparatorChar));
         Assert.True(File.Exists(path), $"{file} not found; update this guard if the file moved.");
-        return File.ReadAllText(path);
+        return SourceScan.ReadText(path);
     }
 
     private static string Code(string source) => SourceScan.CodeText(source.Split('\n'));
@@ -165,7 +165,10 @@ public class OfficeDocumentSaveGuardTests
     }
 
     /// <summary>Today: the save's create, the worker's fallback create (through ApplyAssociationLookup) and the helper's own
-    /// TryApply. A drop means a site moved out of view.</summary>
+    /// TryApply. A drop means a site moved out of view. The pick's association only: a .eml filed like its Resolved communication
+    /// (task 155) applies that filing through <c>EmailDocumentFilingMap.TryApply(CreateDocumentRequest, …)</c>, which the compiler
+    /// limits to a create (its only overload takes a <c>CreateDocumentRequest</c>) and <c>EmailDocumentFilingApplyCallerGuardTests</c>
+    /// (F7) limits to approved callers, so it is not counted here.</summary>
     private const int ExpectedAssociationApplySites = 4;
 
     [Fact(DisplayName = "Task 030b G1: every Office sprk_document is filed in its CREATE, never by an update")]
@@ -278,6 +281,54 @@ public class OfficeDocumentSaveGuardTests
             """));
     }
 
+    private static readonly Regex StageEmailClassificationCall = new(
+        @"\bStageDocumentEmailClassification\s*\(\s*\w+\s*,\s*request\s*\)", RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    internal static bool StagesEmailClassification(string source)
+    {
+        var code = Code(source);
+        return MethodSpan(code, "CreateDocumentAsync") is { } span && StageEmailClassificationCall.IsMatch(code[span.Start..span.End]);
+    }
+
+    [Fact(DisplayName = "Task 155g G2: DataverseServiceClientImpl.CreateDocumentAsync stages the email classification in the create")]
+    public void G2_CreateDocumentAsync_StagesTheEmailClassification() =>
+        Assert.True(StagesEmailClassification(Read(DataverseClientFile)),
+            $"{DataverseClientFile}: CreateDocumentAsync no longer calls StageDocumentEmailClassification(document, request). An "
+            + "Office .eml or standalone attachment would be created hand-linked (LinkedOnly) and would not move with its "
+            + "communication, and no Office test notices because they all mock the create (task 155g).");
+
+    [Fact(DisplayName = "Task 155g G2 control: a missing or commented email-classification stage fires; the call passes")]
+    public void G2_EmailClassification_Controls()
+    {
+        Assert.False(StagesEmailClassification("""
+            public async Task<string> CreateDocumentAsync(CreateDocumentRequest request, CancellationToken ct = default)
+            {
+                var document = new Entity("sprk_document");
+                // StageDocumentEmailClassification(document, request);
+                return (await _serviceClient.CreateAsync(document, ct)).ToString();
+            }
+            """));
+        Assert.True(StagesEmailClassification("""
+            public async Task<string> CreateDocumentAsync(CreateDocumentRequest request, CancellationToken ct = default)
+            {
+                var document = new Entity("sprk_document");
+                StageDocumentEmailClassification(document, request);
+                return (await _serviceClient.CreateAsync(document, ct)).ToString();
+            }
+            """));
+    }
+
+    [Fact(DisplayName = "Task 155g G4: CreateDocumentRequest.SourceType and IsEmailArchive exist and are [JsonIgnore]")]
+    public void G4_TheEmailClassification_IsServerOnly_NeverBoundFromABody()
+    {
+        foreach (var name in new[] { "SourceType", "IsEmailArchive" })
+        {
+            var property = typeof(Spaarke.Dataverse.CreateDocumentRequest).GetProperty(name, BindingFlags.Public | BindingFlags.Instance);
+            Assert.NotNull(property);
+            Assert.NotNull(property!.GetCustomAttribute<JsonIgnoreAttribute>());
+        }
+    }
+
     // ── G3: the save calls the owner class ────────────────────────────────────────────────────────────────────────
 
     private static readonly Regex OwnerQuestion = new(
@@ -365,10 +416,12 @@ public class OfficeDocumentSaveGuardTests
     private static readonly HashSet<string> ServerOnlyNames = new(StringComparer.OrdinalIgnoreCase)
     {
         "GraphDriveId", "GraphItemId", "DriveId", "ItemId", "FilePath", "GraphItemIdBound", "FilePointer",
-        "ParentDocumentLookup",
+        "ParentDocumentLookup", "RelatedFiling",
         "AccessPermission", "AccessInheritance", "AccessInheritanceRecord", "RestrictedBySubmission", "RelatedCommunicationId",
         "OwningTeamId", "OwnerId", "OwningBusinessUnit", "CreatedByPersonId",
         "Id", "DocumentId", "PreAssignedDocumentId",
+        // Task 155g (field-mapping-r1): an email document's classification decides whether it moves with its communication.
+        "SourceType", "IsEmailArchive",
     };
 
     /// <summary>The public instance properties of <paramref name="type"/> a JSON body can bind (no <c>[JsonIgnore]</c>).</summary>
@@ -435,6 +488,17 @@ public class OfficeDocumentSaveGuardTests
         Assert.Equal(
             BindableCreateMembers.OrderBy(n => n, StringComparer.Ordinal).ToList(),
             BindableMembers(typeof(Spaarke.Dataverse.CreateDocumentRequest)));
+
+    [Fact(DisplayName = "Task 155a G4: CreateDocumentRequest.RelatedFiling exists, is [JsonIgnore] and has no public setter")]
+    public void G4_RelatedFiling_IsServerOnly_NeverBoundFromABody()
+    {
+        var property = typeof(Spaarke.Dataverse.CreateDocumentRequest).GetProperty(
+            "RelatedFiling", BindingFlags.Public | BindingFlags.Instance);
+
+        Assert.NotNull(property);
+        Assert.NotNull(property!.GetCustomAttribute<JsonIgnoreAttribute>());
+        Assert.False(property.SetMethod is { IsPublic: true }, "the related filing is set only through EmailDocumentFilingMap.TryApply");
+    }
 
     [Fact(DisplayName = "Task 030b G4: the Office save body carries no pointer, narrowing, owner or new-document id")]
     public void G4_TheOfficeSaveBody_NamesNoServerOnlyColumn()
@@ -509,11 +573,31 @@ public class OfficeDocumentSaveGuardTests
     /// documents their ids: each is derived by the server from the run id and the output's role, so a redelivered Persist finds the
     /// row it already created instead of creating a second one (FR-07b). Admitted only while every such id is that derivation
     /// (<see cref="NdaHarnessIdSource"/>); an id taken from a request or a payload would fail here.
+    /// <para>Task 021c-2 (one run reviews up to three subject documents): the id is now <c>OutputDocumentIdFor(run, role, subject)</c>,
+    /// the same function the Front Door's Return release checks a document against, and that function must stay the run-and-role
+    /// derivation scoped by the subject (<see cref="NdaHarnessIdDerivation"/>). Subject 0 keeps the id it had; the unscoped
+    /// derivation is refused, because two subjects of a run would then create at the same id. The subject is the run's own counter
+    /// (<c>IntakeHarnessRequest.Subject</c>, set by the run job), never a value from a request body.</para>
+    /// <para>Maintenance: a change to how the harness derives an output id changes both constants below, keeps the controls in
+    /// <see cref="G5_Controls"/> (the derivation passes; a request-supplied id, a second source and the unscoped derivation fire),
+    /// and states the reason here.</para>
     /// </summary>
     private const string NdaHarnessFile = "src/server/api/Sprk.Bff.Api/Services/Intake/Harnesses/Nda/NdaIntakeHarness.cs";
 
-    /// <summary>The one expression the NDA harness's document id may come from.</summary>
-    private const string NdaHarnessIdSource = "DeterministicId(request.RunId,\"document:\"+output.Role)";
+    /// <summary>
+    /// The Console door's submit service (spaarke-intake-pipeline-r1 task 022, decision 3) gives the document it files on a request its
+    /// id too: the id is a name-based Guid of (the request, the session file), so a retry of the same click finds the row it already
+    /// created instead of creating a second one (ADR-004: the create with a primary key IS the atomic claim). Admitted only while the id
+    /// is <c>documentId</c>, the parameter <c>IntakeRequestSubmitService.DocumentIdFor</c> produced; an id taken from a request body
+    /// would fail here.
+    /// </summary>
+    private const string ConsoleSubmitFile = "src/server/api/Sprk.Bff.Api/Services/Intake/IntakeRequestSubmitService.cs";
+
+    /// <summary>The one expression the NDA harness's document id may come from (task 021c-2: scoped per subject).</summary>
+    private const string NdaHarnessIdSource = "OutputDocumentIdFor(request.RunId,output.Role,request.Subject)";
+
+    /// <summary>The body of <c>OutputDocumentIdFor</c>: the run-and-role derivation, scoped by the subject (task 021c-2).</summary>
+    private const string NdaHarnessIdDerivation = "DeterministicId(runId,IntakeSubjectKeys.Scope(\"document:\"+role,subject))";
 
     /// <summary>Sites in <paramref name="source"/> that set a <c>CreateDocumentRequest</c>'s <c>Id</c>.</summary>
     internal static IReadOnlyList<int> CreateIdWrites(string source)
@@ -557,23 +641,33 @@ public class OfficeDocumentSaveGuardTests
         foreach (var file in SourceScan.ServerSourceFiles())
         {
             var relative = Path.GetRelativePath(SourceScan.RepoRoot, file).Replace('\\', '/');
-            var source = File.ReadAllText(file);
+            var source = SourceScan.ReadText(file);
             if (!source.Contains("CreateDocumentRequest", StringComparison.Ordinal))
                 continue;
             setters.AddRange(CreateIdWrites(source).Select(line => $"{relative}:{line}"));
         }
 
         Assert.True(setters.Count > 0 && setters.All(s => s.StartsWith(IdSetterFile + ":", StringComparison.Ordinal)
-                                                          || s.StartsWith(NdaHarnessFile + ":", StringComparison.Ordinal)),
-            $"CreateDocumentRequest.Id is set only in {IdSetterFile} (the id the save stamped into the bytes, FR-02) and in "
-            + $"{NdaHarnessFile} (an id derived from the run). Found:\n  " + string.Join("\n  ", setters));
+                                                          || s.StartsWith(NdaHarnessFile + ":", StringComparison.Ordinal)
+                                                          || s.StartsWith(ConsoleSubmitFile + ":", StringComparison.Ordinal)),
+            $"CreateDocumentRequest.Id is set only in {IdSetterFile} (the id the save stamped into the bytes, FR-02), in "
+            + $"{NdaHarnessFile} (an id derived from the run) and in {ConsoleSubmitFile} (an id derived from the request and the file). "
+            + "Found:\n  " + string.Join("\n  ", setters));
+
+        // The Console door's id is the request-and-file derivation and nothing else: one setter, taking the `documentId` it was handed,
+        // and DocumentIdFor derives it by name from the request id and the source key (never from the body).
+        var console = Read(ConsoleSubmitFile);
+        Assert.Single(CreateIdWrites(console));
+        Assert.Matches(@"new\s+CreateDocumentRequest\s*\{\s*Id\s*=\s*documentId\s*,", Code(console));
+        Assert.Contains("DocumentIdFor(Guid requestId, string sourceKey) =>", console);
+        Assert.Contains("IntakeRunStore.NameGuid($\"intake-document|{requestId:N}|{sourceKey}\")", console);
 
         // The harness's id is the run-derived one and nothing else: one setter, and its local's only source is the derivation.
         var nda = Code(Read(NdaHarnessFile));
         Assert.Single(CreateIdWrites(Read(NdaHarnessFile)));
         Assert.Matches(@"new\s+CreateDocumentRequest\s*\{\s*Id\s*=\s*documentId\s*,", nda);
         Assert.Equal([NdaHarnessIdSource], NdaDocumentIdSources(Read(NdaHarnessFile)));
-
+        Assert.Equal([NdaHarnessIdDerivation], NdaOutputIdDerivations(Read(NdaHarnessFile)));
 
         var sources = PreAssignedIdSources(Read(OfficeServiceFile));
         Assert.Contains("Guid.NewGuid()", sources);
@@ -631,22 +725,44 @@ public class OfficeDocumentSaveGuardTests
             if (preAssignedDocumentId == null) { }
             """));
 
-        // The NDA harness's id source (task 015): the derivation passes; an id from the request, or a second source, does not.
+        // The NDA harness's id source (task 015, scoped per subject in task 021c-2): the derivation passes; an id from the request, a
+        // second source, or the unscoped derivation (two subjects of a run would share it) does not.
         Assert.Equal([NdaHarnessIdSource], NdaDocumentIdSources("""
-            var documentId = DeterministicId(request.RunId, "document:" + output.Role);
+            var documentId = OutputDocumentIdFor(request.RunId, output.Role, request.Subject);
             """));
         Assert.NotEqual([NdaHarnessIdSource], NdaDocumentIdSources("""
             var documentId = request.Content[0].DocumentId;
             """));
         Assert.NotEqual([NdaHarnessIdSource], NdaDocumentIdSources("""
-            var documentId = DeterministicId(request.RunId, "document:" + output.Role);
+            var documentId = OutputDocumentIdFor(request.RunId, output.Role, request.Subject);
             documentId = payload.Id;
+            """));
+        Assert.NotEqual([NdaHarnessIdSource], NdaDocumentIdSources("""
+            var documentId = DeterministicId(request.RunId, "document:" + output.Role);
+            """));
+        Assert.NotEqual([NdaHarnessIdSource], NdaDocumentIdSources("""
+            var documentId = OutputDocumentIdFor(request.RunId, output.Role, body.Subject);
+            """));
+
+        // OutputDocumentIdFor's body (task 021c-2): the scoped run-and-role derivation passes; the unscoped one does not.
+        Assert.Equal([NdaHarnessIdDerivation], NdaOutputIdDerivations("""
+            internal static Guid OutputDocumentIdFor(Guid runId, string role, int subject = 0) =>
+                DeterministicId(runId, IntakeSubjectKeys.Scope("document:" + role, subject));
+            """));
+        Assert.NotEqual([NdaHarnessIdDerivation], NdaOutputIdDerivations("""
+            internal static Guid OutputDocumentIdFor(Guid runId, string role, int subject = 0) => DeterministicId(runId, "document:" + role);
             """));
     }
 
     /// <summary>Every right-hand side assigned to <c>documentId</c> in <paramref name="source"/>, whitespace removed.</summary>
     private static List<string> NdaDocumentIdSources(string source) =>
         Regex.Matches(Code(source), @"\bdocumentId\s*=(?![=>])\s*(?<rhs>[^;]+);", RegexOptions.CultureInvariant)
+            .Select(m => Regex.Replace(m.Groups["rhs"].Value, @"\s+", string.Empty))
+            .ToList();
+
+    /// <summary>The expression body of every <c>OutputDocumentIdFor</c> declaration in <paramref name="source"/>, whitespace removed.</summary>
+    private static List<string> NdaOutputIdDerivations(string source) =>
+        Regex.Matches(Code(source), @"\bGuid\s+OutputDocumentIdFor\s*\([^)]*\)\s*=>\s*(?<rhs>[^;]+);", RegexOptions.CultureInvariant)
             .Select(m => Regex.Replace(m.Groups["rhs"].Value, @"\s+", string.Empty))
             .ToList();
 

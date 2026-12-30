@@ -24,7 +24,6 @@ import { MatterService } from '../matterService';
 import type { ICreateMatterFormState } from '../formTypes';
 import type { IDataService } from '../../../types/serviceInterfaces';
 import type { AssociationResult } from '../../AssociateToStep/types';
-import type { IUserBuCascadeDefaults } from '../../../services/EntityCreationService';
 import { _resetNavPropCacheForTests } from '../../../services/PolymorphicResolverService';
 import { apiErrorFor } from '../../../__tests__/helpers/authenticatedFetchDouble';
 
@@ -110,11 +109,6 @@ describe('MatterService — creates through the server write path (task 021, FR-
   it('sends ONLY the keys the user entered or picked -- nothing a default, a mapping or the server owns', async () => {
     const dataService = makeDataService();
     const fetchMock = makeFetch();
-    // The host resolved the BU defaults (container) -- they must not reach the body.
-    const cascade: IUserBuCascadeDefaults = {
-      businessUnitId: 'bu-1',
-      containerId: 'bu-container',
-    };
 
     const service = new MatterService(dataService, fetchMock, BFF_BASE, 'host-container');
     const result = await service.createMatter(
@@ -128,8 +122,7 @@ describe('MatterService — creates through the server write path (task 021, FR-
         assignedOutsideCounselId: '{OC-GUID-1}',
       }),
       [],
-      {},
-      cascade
+      {}
     );
 
     expect(result.status).toBe('success');
@@ -168,15 +161,7 @@ describe('MatterService — creates through the server write path (task 021, FR-
   it('sends no owner, owning team, impersonation, container or search-index value', async () => {
     const fetchMock = makeFetch();
     const service = new MatterService(makeDataService(), fetchMock, BFF_BASE, 'host-container');
-    await service.createMatter(
-      makeForm({ matterTypeId: 'mt-guid-1' }),
-      [],
-      {},
-      {
-        businessUnitId: 'bu-1',
-        containerId: 'bu-container',
-      }
-    );
+    await service.createMatter(makeForm({ matterTypeId: 'mt-guid-1' }), [], {});
 
     const [request] = createRequests(fetchMock);
     const keys = Object.keys(request.body);
@@ -218,7 +203,6 @@ describe('MatterService — creates through the server write path (task 021, FR-
       [],
       {},
       undefined,
-      undefined,
       PROJECT_ASSOCIATION
     );
 
@@ -236,7 +220,7 @@ describe('MatterService — creates through the server write path (task 021, FR-
   it('does not map on the client: no field-mapping profile is read', async () => {
     const fetchMock = makeFetch();
     const service = new MatterService(makeDataService(), fetchMock, BFF_BASE);
-    await service.createMatter(makeForm(), [], {}, undefined, undefined, PROJECT_ASSOCIATION);
+    await service.createMatter(makeForm(), [], {}, undefined, PROJECT_ASSOCIATION);
 
     expect(fetchMock.mock.calls.filter(([url]) => String(url).includes('/field-mappings/'))).toEqual([]);
   });
@@ -257,7 +241,6 @@ describe('MatterService — creates through the server write path (task 021, FR-
       makeForm(),
       [],
       {},
-      undefined,
       undefined,
       PROJECT_ASSOCIATION
     );

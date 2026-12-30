@@ -523,7 +523,11 @@ describe('registration and the post-save notice', () => {
     const owned: string = api._summarize({
       removed: [{}],
       notEnforceable: [
-        { recordType: 'sprk_workassignment', recordId: 'dddddddd-1111-2222-3333-444444444444', mechanism: 'user-ownership' },
+        {
+          recordType: 'sprk_workassignment',
+          recordId: 'dddddddd-1111-2222-3333-444444444444',
+          mechanism: 'user-ownership',
+        },
       ],
     });
 

@@ -22,6 +22,7 @@ using Azure.Search.Documents.Models;
 using Microsoft.Extensions.Caching.Distributed;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Options;
+using Spaarke.Dataverse.Onboarding;
 using Spaarke.Scheduling;
 
 namespace Sprk.Bff.Api.Services.Jobs;
@@ -77,7 +78,13 @@ public class RecordSyncOptions
 // Entity configuration — mirrors Sync-RecordsToIndex.ps1
 // ─────────────────────────────────────────────────────────────────────────────
 
-/// <summary>Describes how to query and map a single Dataverse entity type.</summary>
+/// <summary>
+/// Describes how to query and map a single Dataverse entity type. <paramref name="PersonLookups"/> and
+/// <paramref name="OrganizationLookups"/> are the lookup columns (in their Web API <c>_&lt;name&gt;_value</c> select form, which
+/// <paramref name="SelectFields"/> must also carry) whose target rows' names fill the index's <c>people</c> and <c>organizations</c>
+/// (task 042): people are <c>contact</c> rows only, organizations are <c>sprk_organization</c> rows only. The name is the lookup's
+/// formatted-value annotation, so no expand and no per-record request is needed.
+/// </summary>
 public sealed record EntityConfig(
     string EntityLogicalName,
     string EntitySetName,
@@ -85,7 +92,9 @@ public sealed record EntityConfig(
     string NameField,
     string? DescriptionField,
     string? ReferenceField,
-    string SelectFields);
+    string SelectFields,
+    IReadOnlyList<string>? PersonLookups = null,
+    IReadOnlyList<string>? OrganizationLookups = null);
 
 // ─────────────────────────────────────────────────────────────────────────────
 // AI Search document model — must match spaarke-records-index schema
@@ -95,6 +104,11 @@ public sealed record EntityConfig(
 /// Represents a single document in the spaarke-records-index Azure AI Search index.
 /// Field names match the index JSON schema exactly.
 /// </summary>
+/// <remarks>
+/// The one write model of the records index (GitHub #3655): the scheduled <see cref="RecordSyncJob"/> and the admin re-sync
+/// (<c>DataverseIndexSyncService</c>) both map a Dataverse record through <see cref="RecordSyncJob.MapToSearchDocument"/> and upload it
+/// through <see cref="RecordSyncJob.WriteBatchAsync"/>. <c>SearchIndexDocument</c> is the read model only.
+/// </remarks>
 public sealed class RecordSearchDocument
 {
     [JsonPropertyName("id")]
@@ -182,6 +196,10 @@ public sealed class IndexedRecordRow
 /// a missing row succeed, so a re-run converges. Rule 4, retry: it THROWS when no type could be synced (no progress was possible) and
 /// otherwise counts the faults and completes, because the next run revisits them.</para>
 /// <para>ADR-017: exponential backoff on HTTP 429 from AI Search (3 tries).</para>
+/// <para><b>MigrationGuard (data onboarding task 016, owner decision E-5, 2026-12-14).</b> A record of an unreleased import batch is not
+/// indexed. The watermark still passes it, so the scheduled sync does not revisit it after release: task 062 queues a resync of the
+/// batch's matters on Released. The batch lookup is selected only where it exists (tolerant read). A batch whose status cannot be read
+/// holds the watermark just before that record (the guard fails closed; a transient fault must not drop a record for good).</para>
 /// </remarks>
 public class RecordSyncJob : IScheduledJob
 {
@@ -195,7 +213,7 @@ public class RecordSyncJob : IScheduledJob
     private const string IndexName = "spaarke-records-index";
     private const string WatermarkKeyPrefix = "recordsync:watermark:";
     private const string SweepKeyPrefix = "recordsync:sweep:";
-    private const int AiSearchBatchSize = 50;
+    internal const int AiSearchBatchSize = 50;
     private const int DeleteBatchSize = 1000;
     private const int IndexPageSize = 1000;
     private const int DataversePageSize = 200;
@@ -206,6 +224,32 @@ public class RecordSyncJob : IScheduledJob
 
     // ── Entity catalogue (mirrors Sync-RecordsToIndex.ps1) ──────────────────
 
+    // Party lookups of matter and project (task 042, owner decision 2026-12-09; targets checked in the SpaarkeMaster relationship XML).
+    // People are contact lookups, organizations are sprk_organization lookups. sprk_billingresponsible targets sprk_organization, so it
+    // is an organization; there is no billing-contact column on matter or project; sprk_assignedoutsidecounsel is not in the solution
+    // files, and selecting a column that does not exist would fail the whole page, so it is left out.
+    private static readonly string[] CoreRecordPersonLookups =
+    {
+        "_sprk_assignedattorney1_value", "_sprk_assignedattorney2_value",
+        "_sprk_assignedparalegal1_value", "_sprk_assignedparalegal2_value",
+        "_sprk_assignedtointernal_value", "_sprk_assignedtoexternal_value",
+    };
+
+    private static readonly string[] CoreRecordOrganizationLookups =
+    {
+        "_sprk_assignedlawfirm1_value", "_sprk_assignedlawfirm2_value",
+        "_sprk_billingfirm_value", "_sprk_billingresponsible_value",
+    };
+
+    /// <summary>
+    /// The <c>Prefer</c> preference that makes Dataverse return each lookup's display name next to its id
+    /// (<c>_x_value@OData.Community.Display.V1.FormattedValue</c>). Every reader of records-index source rows sends it (the scheduled
+    /// job and the admin re-sync), so a MergeOrUpload from either path carries the same names.
+    /// </summary>
+    internal const string FormattedValuePreference = "odata.include-annotations=OData.Community.Display.V1.FormattedValue";
+
+    private const string FormattedValueSuffix = "@OData.Community.Display.V1.FormattedValue";
+
     private static readonly IReadOnlyList<EntityConfig> EntityConfigs = new[]
     {
         new EntityConfig(
@@ -215,7 +259,10 @@ public class RecordSyncJob : IScheduledJob
             NameField:         "sprk_mattername",
             DescriptionField:  "sprk_matterdescription",
             ReferenceField:    "sprk_matternumber",
-            SelectFields:      "sprk_matterid,sprk_mattername,sprk_matterdescription,sprk_matternumber,modifiedon,_sprk_mattertype_value"),
+            SelectFields:      "sprk_matterid,sprk_mattername,sprk_matterdescription,sprk_matternumber,modifiedon,_sprk_mattertype_value," +
+                               string.Join(",", CoreRecordPersonLookups.Concat(CoreRecordOrganizationLookups)),
+            PersonLookups:       CoreRecordPersonLookups,
+            OrganizationLookups: CoreRecordOrganizationLookups),
 
         new EntityConfig(
             EntityLogicalName: "sprk_project",
@@ -224,7 +271,10 @@ public class RecordSyncJob : IScheduledJob
             NameField:         "sprk_projectname",
             DescriptionField:  "sprk_projectdescription",
             ReferenceField:    "sprk_projectnumber",
-            SelectFields:      "sprk_projectid,sprk_projectname,sprk_projectdescription,sprk_projectnumber,modifiedon,_sprk_mattertype_value"),
+            SelectFields:      "sprk_projectid,sprk_projectname,sprk_projectdescription,sprk_projectnumber,modifiedon,_sprk_mattertype_value," +
+                               string.Join(",", CoreRecordPersonLookups.Concat(CoreRecordOrganizationLookups)),
+            PersonLookups:       CoreRecordPersonLookups,
+            OrganizationLookups: CoreRecordOrganizationLookups),
 
         // Invoice (email-r4 Phase 2, 2026-07-18): indexing invoices makes them matchable by the Association
         // Engine's record-name/number + semantic rungs (previously matter/project only). Name field is
@@ -236,7 +286,9 @@ public class RecordSyncJob : IScheduledJob
             NameField:         "sprk_name",
             DescriptionField:  "sprk_description",
             ReferenceField:    "sprk_invoicenumber",
-            SelectFields:      "sprk_invoiceid,sprk_name,sprk_description,sprk_invoicenumber,modifiedon"),
+            // Parties (task 042): the vendor organization only. sprk_createdbyperson is a systemuser, not a person here.
+            SelectFields:      "sprk_invoiceid,sprk_name,sprk_description,sprk_invoicenumber,modifiedon,_sprk_vendororg_value",
+            OrganizationLookups: new[] { "_sprk_vendororg_value" }),
 
         new EntityConfig(
             EntityLogicalName: "contact",
@@ -249,7 +301,9 @@ public class RecordSyncJob : IScheduledJob
             // `parentcustomerid` 400s with 0x80060888 ("Could not find a property named
             // 'parentcustomerid'"), which failed the contacts sync every run (every ~15 min).
             // Confirmed via App Insights 2026-08-31. Pre-existing on master.
-            SelectFields:      "contactid,fullname,description,jobtitle,_parentcustomerid_value,modifiedon"),
+            // Parties (task 042): the contact's own organization (sprk_organization); parentcustomerid is not used for names.
+            SelectFields:      "contactid,fullname,description,jobtitle,_parentcustomerid_value,modifiedon,_sprk_organization_value",
+            OrganizationLookups: new[] { "_sprk_organization_value" }),
 
         new EntityConfig(
             EntityLogicalName: "account",
@@ -258,6 +312,7 @@ public class RecordSyncJob : IScheduledJob
             NameField:         "name",
             DescriptionField:  "description",
             ReferenceField:    "accountnumber",
+            // Account has no party lookups (task 042 owner decision): organizations and people stay empty.
             SelectFields:      "accountid,name,description,accountnumber,modifiedon"),
     };
 
@@ -273,6 +328,7 @@ public class RecordSyncJob : IScheduledJob
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<RecordSyncJob> _logger;
     private readonly RecordSyncOptions _options;
+    private readonly MigrationGuard _migrationGuard;
 
     private SearchClient? _searchClient;
 
@@ -289,8 +345,10 @@ public class RecordSyncJob : IScheduledJob
         IOptions<RecordSyncOptions> options,
         TokenCredential credential,
         TimeProvider timeProvider,
-        ILogger<RecordSyncJob> logger)
+        ILogger<RecordSyncJob> logger,
+        MigrationGuard migrationGuard)
     {
+        _migrationGuard = migrationGuard ?? throw new ArgumentNullException(nameof(migrationGuard));
         _cache = cache ?? throw new ArgumentNullException(nameof(cache));
         _httpClientFactory = httpClientFactory ?? throw new ArgumentNullException(nameof(httpClientFactory));
         _configuration = configuration ?? throw new ArgumentNullException(nameof(configuration));
@@ -379,12 +437,37 @@ public class RecordSyncJob : IScheduledJob
         LogHeartbeat(context, counts);
         return new JobRunResult(
             true,
-            counts.EntityFaults + counts.SweepFaults > 0
-                ? $"{counts.EntityFaults} record types failed to sync and {counts.SweepFaults} failed the deleted-record pass; the next run revisits them."
-                : null,
+            RunMessage(counts),
             counts.Indexed + counts.Removed,
             _timeProvider.GetElapsedTime(started),
             Serialize(counts));
+    }
+
+    /// <summary>
+    /// The run's message: the faults of the run (a record type that failed to sync or to remove deleted rows), then, when any, the
+    /// records left out because their import batch's status could not be read (data onboarding task 016: not a fault of the run, but
+    /// those records are not indexed until the next run reads them again), and those of a batch that names no person who released or
+    /// rolled it back (reading them again changes nothing until the batch is put right). Null when there is nothing to say.
+    /// </summary>
+    private static string? RunMessage(RecordSyncCounts counts)
+    {
+        var message = counts.EntityFaults + counts.SweepFaults > 0
+            ? $"{counts.EntityFaults} record types failed to sync and {counts.SweepFaults} failed the deleted-record pass; the next run revisits them."
+            : null;
+
+        if (counts.UnreadableBatch > 0)
+        {
+            var unreadable = $"{counts.UnreadableBatch} records were not indexed because the status of their import batch could not be read; the next run reads them again.";
+            message = message is null ? unreadable : $"{message} {unreadable}";
+        }
+
+        if (counts.BatchPersonMissing > 0)
+        {
+            var personMissing = $"{counts.BatchPersonMissing} records were not indexed because their import batch names no person who released or rolled it back; this does not clear by itself: correct the batch, or the job's right to read its person columns.";
+            message = message is null ? personMissing : $"{message} {personMissing}";
+        }
+
+        return message;
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -399,7 +482,7 @@ public class RecordSyncJob : IScheduledJob
 
             try
             {
-                var count = await SyncEntityAsync(entity, ct);
+                var count = await SyncEntityAsync(entity, counts, ct);
                 counts.Indexed += count;
 
                 _logger.LogInformation(
@@ -446,7 +529,10 @@ public class RecordSyncJob : IScheduledJob
     // Sync a single entity type
     // ─────────────────────────────────────────────────────────────────────────
 
-    public virtual async Task<int> SyncEntityAsync(EntityConfig entity, CancellationToken ct)
+    public virtual Task<int> SyncEntityAsync(EntityConfig entity, CancellationToken ct) => SyncEntityAsync(entity, null, ct);
+
+    /// <summary>The sync of one type; <paramref name="counts"/> (when a run is counting) receives what the guard left out.</summary>
+    internal async Task<int> SyncEntityAsync(EntityConfig entity, RecordSyncCounts? counts, CancellationToken ct)
     {
         var watermark = await ReadWatermarkAsync(entity.EntityLogicalName, ct);
 
@@ -454,7 +540,11 @@ public class RecordSyncJob : IScheduledJob
             "RecordSyncJob querying {EntitySetName} modified after {Watermark:O}",
             entity.EntitySetName, watermark);
 
-        var records = await QueryDataverseAsync(entity, watermark, ct);
+        // Data onboarding task 016 (owner decision E-5, 2026-12-14): the batch lookup on the record types that carry it, selected only
+        // where this environment has it (one remembered metadata read), so the sync keeps working before task 012 is applied.
+        var query = await WithGuardColumnsAsync(_migrationGuard, entity, ct);
+
+        var records = await QueryDataverseAsync(query, watermark, ct);
 
         if (records.Count == 0)
         {
@@ -473,6 +563,29 @@ public class RecordSyncJob : IScheduledJob
         var newWatermark = records
             .Select(r => r.GetProperty("modifiedon").GetDateTimeOffset())
             .Max();
+
+        // Data onboarding task 016 (E-5): a record of an unreleased import batch is not indexed. The watermark still passes it, so the
+        // scheduled sync does NOT revisit it after release: task 062 queues a resync of the batch's matters on Released (owner decision
+        // E-5). Only a batch whose status, or the person of it, could not be read (the guard fails closed) holds the watermark back, to just before that
+        // record, so a transient read fault cannot leave a released or native record out of the index for good.
+        var guarded = await DropSuppressedAsync(_migrationGuard, _logger, nameof(RecordSyncJob), entity, records, ct);
+        if (counts is not null)
+        {
+            counts.UnreadableBatch += guarded.Unreadable;
+            counts.BatchPersonMissing += guarded.PersonMissing;
+        }
+
+        if (guarded.HoldAt is { } hold)
+        {
+            var before = records
+                .Select(r => r.GetProperty("modifiedon").GetDateTimeOffset())
+                .Where(m => m < hold)
+                .DefaultIfEmpty(watermark)
+                .Max();
+            newWatermark = before;
+        }
+
+        records = guarded.Kept;
 
         // FR-12: resolve tenantId once per entity batch from Azure AD tenant context.
         // The BFF runs against a single Azure AD tenant; AzureAd:TenantId is the canonical
@@ -500,6 +613,114 @@ public class RecordSyncJob : IScheduledJob
         await WriteWatermarkAsync(entity.EntityLogicalName, newWatermark, ct);
 
         return indexed;
+    }
+
+    /// <summary>The Web API select form of the batch lookup (<c>_sprk_importbatch_value</c>).</summary>
+    internal const string ImportBatchSelect = "_" + MigrationGuard.ImportBatchColumn + "_value";
+
+    // ── MigrationGuard, shared by every writer of the records index (data onboarding task 016, E-5) ─────────────────
+    //
+    // Component Justification (CLAUDE.md §11): (1) Existing — these two helpers were RecordSyncJob's own (tolerant column selection and
+    // the suppression drop); the admin re-sync (DataverseIndexSyncService) writes the same index and had no guard. (2) Extension — they
+    // move here, still on RecordSyncJob beside WriteBatchAsync (the other thing both writers share), and both writers call them;
+    // nothing new is exposed (internal). (3) Cost of doing nothing — an admin bulk, incremental or single-record sync indexes the
+    // records of an unreleased import batch, which the scheduled job refuses to.
+
+    /// <summary>
+    /// <paramref name="entity"/> with the batch lookup added to its select, when this environment has the lookup on the type (one
+    /// remembered metadata read: <see cref="MigrationGuard.PresentColumnsForAsync"/>); otherwise <paramref name="entity"/> unchanged,
+    /// so a read keeps working where task 012's column is not applied (the record then reads as "no batch" and is not suppressed).
+    /// </summary>
+    internal static async Task<EntityConfig> WithGuardColumnsAsync(MigrationGuard guard, EntityConfig entity, CancellationToken ct)
+    {
+        var guardColumns = await guard.PresentColumnsForAsync(entity.EntityLogicalName, ct);
+        return guardColumns.Contains(MigrationGuard.ImportBatchColumn, StringComparer.OrdinalIgnoreCase)
+            ? entity with { SelectFields = entity.SelectFields + "," + ImportBatchSelect }
+            : entity;
+    }
+
+    /// <summary>What <see cref="DropSuppressedAsync"/> kept and what it left out.</summary>
+    /// <param name="Kept">The records MigrationGuard does not suppress, in their order.</param>
+    /// <param name="HoldAt">The <c>modifiedon</c> of the first record whose batch status could not be read or names no person; null when
+    /// none. A watermark writer holds the watermark there.</param>
+    /// <param name="Unreleased">Records left out because their batch is not Released (or rolled back).</param>
+    /// <param name="Unreadable">Records left out because their batch status could not be read. The guard fails closed.</param>
+    /// <param name="PersonMissing">Records left out because their batch names no person who released or rolled it back (a hidden person
+    /// column reads as an empty one). The guard fails closed.</param>
+    internal readonly record struct GuardedRecords(List<JsonElement> Kept, DateTimeOffset? HoldAt, int Unreleased, int Unreadable, int PersonMissing);
+
+    private const string SkippedRecordTemplate = "{Writer}: {EntityType} {RecordId} not indexed, suppressed ({ReasonCode})";
+
+    /// <summary>
+    /// Data onboarding task 016 (E-5): the records MigrationGuard does not suppress (the unreleased ones are not indexed), with the
+    /// <c>modifiedon</c> of the first record whose batch status could not be read or names no person, at which a watermark writer holds its
+    /// watermark. Each skip is logged at <paramref name="skipLevel"/> with the record's id and the reason code only; one information line
+    /// per reason follows with the counts, and for a missing person one warning per batch with the batch's id and
+    /// <see cref="MigrationGuard.BatchPersonMissingCode"/> (the guard's own warning is not repeated while its answer is cached).
+    /// <paramref name="writer"/> names the caller in the log (the scheduled job or the admin re-sync).
+    /// </summary>
+    internal static async Task<GuardedRecords> DropSuppressedAsync(
+        MigrationGuard guard, ILogger logger, string writer, EntityConfig entity, IEnumerable<JsonElement> records, CancellationToken ct,
+        LogLevel skipLevel = LogLevel.Debug)
+    {
+        var kept = new List<JsonElement>();
+        DateTimeOffset? holdAt = null;
+        var unreleased = 0;
+        var unreadable = 0;
+        var personMissing = new Dictionary<Guid, int>();
+        foreach (var record in records)
+        {
+            Guid? batch = Guid.TryParse(GetString(record, ImportBatchSelect), out var id) ? id : null;
+            var suppression = await guard.GetSuppressionAsync(new MigrationGuardRow(entity.EntityLogicalName, batch), null, ct);
+            if (!suppression.IsSuppressed)
+            {
+                kept.Add(record);
+                continue;
+            }
+
+            logger.Log(skipLevel, SkippedRecordTemplate, writer, entity.EntityLogicalName, GetString(record, entity.IdField), suppression.ReasonCode);
+            if (suppression.ReasonCode is MigrationGuard.ReasonBatchUnreadable or MigrationGuard.ReasonPersonMissing)
+            {
+                if (suppression.ReasonCode == MigrationGuard.ReasonPersonMissing && batch is { } personless)
+                {
+                    personMissing[personless] = personMissing.GetValueOrDefault(personless) + 1;
+                }
+                else
+                {
+                    unreadable++;
+                }
+
+                var modified = record.GetProperty("modifiedon").GetDateTimeOffset();
+                holdAt = holdAt is { } earlier && earlier <= modified ? earlier : modified;
+            }
+            else
+            {
+                unreleased++;
+            }
+        }
+
+        if (unreleased > 0)
+        {
+            logger.LogInformation(
+                "{Writer}: {Count} {EntityType} records of unreleased import batches were not indexed (MigrationGuard); task 062's release resync indexes them",
+                writer, unreleased, entity.EntityLogicalName);
+        }
+
+        if (unreadable > 0)
+        {
+            logger.LogInformation(
+                "{Writer}: {Count} {EntityType} records were not indexed because the status of their import batch could not be read (MigrationGuard); the next sync reads them again",
+                writer, unreadable, entity.EntityLogicalName);
+        }
+
+        foreach (var (batchId, count) in personMissing)
+        {
+            logger.LogWarning(
+                "{Code}: {Writer}: {Count} {EntityType} records of import batch {ImportBatchId} were not indexed because the batch names no person who released or rolled it back (MigrationGuard); this does not clear by itself",
+                MigrationGuard.BatchPersonMissingCode, writer, count, entity.EntityLogicalName, batchId);
+        }
+
+        return new GuardedRecords(kept, holdAt, unreleased, unreadable, personMissing.Values.Sum());
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -809,9 +1030,7 @@ public class RecordSyncJob : IScheduledJob
             using var request = new HttpRequestMessage(HttpMethod.Get, url);
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", dataverseToken);
             request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
-            request.Headers.Add("Prefer",
-                "odata.include-annotations=OData.Community.Display.V1.FormattedValue," +
-                $"odata.maxpagesize={DataversePageSize}");
+            request.Headers.Add("Prefer", $"{FormattedValuePreference},odata.maxpagesize={DataversePageSize}");
             request.Headers.Add("OData-MaxVersion", "4.0");
             request.Headers.Add("OData-Version", "4.0");
 
@@ -883,8 +1102,8 @@ public class RecordSyncJob : IScheduledJob
             RecordType = entity.EntityLogicalName,
             RecordName = recordName,
             RecordDescription = desc,
-            Organizations = new List<string>(),  // TODO: expand lookup joins
-            People = new List<string>(),
+            Organizations = ReadLookupNames(record, entity.OrganizationLookups),
+            People = ReadLookupNames(record, entity.PersonLookups),
             ReferenceNumbers = refNumbers,
             Keywords = keywords,
             LastModified = lastModified,
@@ -915,7 +1134,20 @@ public class RecordSyncJob : IScheduledJob
             return 0;
         }, entityType, ct);
 
-    private async Task<T> WithThrottleRetryAsync<T>(Func<Task<T>> call, string entityType, CancellationToken ct)
+    private Task<T> WithThrottleRetryAsync<T>(Func<Task<T>> call, string entityType, CancellationToken ct) =>
+        RetryOnThrottleAsync(call, entityType, _logger, _timeProvider, GetRetryDelay, ct);
+
+    /// <summary>
+    /// Runs <paramref name="call"/>, retrying with backoff on HTTP 429 from AI Search (ADR-017); any other failure, and a 429 on the last
+    /// attempt, is thrown. The one retry loop of every records-index write (the job's and the admin re-sync's).
+    /// </summary>
+    internal static async Task<T> RetryOnThrottleAsync<T>(
+        Func<Task<T>> call,
+        string entityType,
+        ILogger logger,
+        TimeProvider timeProvider,
+        Func<int, TimeSpan> retryDelay,
+        CancellationToken ct)
     {
         for (int attempt = 1; ; attempt++)
         {
@@ -929,19 +1161,19 @@ public class RecordSyncJob : IScheduledJob
             {
                 if (attempt >= MaxRetries)
                 {
-                    _logger.LogError(ex,
+                    logger.LogError(ex,
                         "RecordSyncJob: AI Search 429 after {MaxRetries} retries for {EntityType} — giving up on this batch.",
                         MaxRetries, entityType);
                     throw;
                 }
 
-                var delay = GetRetryDelay(attempt);
-                _logger.LogWarning(
+                var delay = retryDelay(attempt);
+                logger.LogWarning(
                     "RecordSyncJob: AI Search 429 for {EntityType} (attempt {Attempt}/{MaxRetries}). " +
                     "Retrying in {DelaySeconds}s.",
                     entityType, attempt, MaxRetries, delay.TotalSeconds);
 
-                await Task.Delay(delay, _timeProvider, ct);
+                await Task.Delay(delay, timeProvider, ct);
             }
         }
     }
@@ -950,41 +1182,71 @@ public class RecordSyncJob : IScheduledJob
     /// Returns the delay to wait after a 429 before the next retry attempt.
     /// Virtual so tests can return <see cref="TimeSpan.Zero"/> to avoid slow delays.
     /// </summary>
-    public virtual TimeSpan GetRetryDelay(int attempt) =>
-        TimeSpan.FromSeconds(Math.Pow(2, attempt));
+    public virtual TimeSpan GetRetryDelay(int attempt) => DefaultRetryDelay(attempt);
+
+    /// <summary>The backoff after a 429: 2 s, then 4 s.</summary>
+    internal static TimeSpan DefaultRetryDelay(int attempt) => TimeSpan.FromSeconds(Math.Pow(2, attempt));
 
     /// <summary>
     /// Performs the actual AI Search IndexDocuments call for one batch.
     /// Virtual so tests can override to simulate 429 or other failures without
     /// replacing the retry orchestration in <see cref="UploadBatchWithRetryAsync"/>.
     /// </summary>
-    public virtual async Task DoUploadBatchAsync(
+    public virtual Task DoUploadBatchAsync(
         List<RecordSearchDocument> batch,
         string entityType,
+        CancellationToken ct) =>
+        WriteBatchAsync(Search, batch, entityType, _logger, ct);
+
+    /// <summary>
+    /// Writes one batch to a records index with 429 backoff: the upload path of the admin re-sync
+    /// (<c>DataverseIndexSyncService</c>), the same <see cref="WriteBatchAsync"/> and retry loop the scheduled job runs. Returns how many
+    /// documents the index accepted; throws when the batch could not be written.
+    /// </summary>
+    internal static Task<int> WriteBatchWithRetryAsync(
+        SearchClient client,
+        IReadOnlyList<RecordSearchDocument> batch,
+        string entityType,
+        ILogger logger,
+        TimeProvider timeProvider,
+        CancellationToken ct) =>
+        RetryOnThrottleAsync(
+            () => WriteBatchAsync(client, batch, entityType, logger, ct),
+            entityType, logger, timeProvider, DefaultRetryDelay, ct);
+
+    /// <summary>
+    /// The one records-index write: MergeOrUpload of one batch of <see cref="RecordSearchDocument"/>. A document the index rejects is
+    /// logged (key and status only) and not counted; the batch itself was accepted. Returns how many documents were accepted.
+    /// </summary>
+    internal static async Task<int> WriteBatchAsync(
+        SearchClient client,
+        IReadOnlyList<RecordSearchDocument> batch,
+        string entityType,
+        ILogger logger,
         CancellationToken ct)
     {
         var actions = batch
             .Select(IndexDocumentsAction.MergeOrUpload)
-            .ToList();
+            .ToArray();
 
-        var indexBatch = IndexDocumentsBatch.Create(actions.ToArray());
-
-        var result = await Search.IndexDocumentsAsync(
-            indexBatch,
+        var result = await client.IndexDocumentsAsync(
+            IndexDocumentsBatch.Create(actions),
             new IndexDocumentsOptions { ThrowOnAnyError = false },
             ct);
 
         // Log any per-document failures (non-fatal — the whole batch was accepted by AI Search)
         foreach (var r in result.Value.Results.Where(r => !r.Succeeded))
         {
-            _logger.LogWarning(
+            logger.LogWarning(
                 "RecordSyncJob: AI Search rejected document {Key} (status {Status}): {Message}",
                 r.Key, r.Status, r.ErrorMessage);
         }
 
-        _logger.LogDebug(
+        logger.LogDebug(
             "RecordSyncJob: uploaded batch of {Count} documents for {EntityType}",
             batch.Count, entityType);
+
+        return result.Value.Results.Count(r => r.Succeeded);
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -1068,6 +1330,32 @@ public class RecordSyncJob : IScheduledJob
 
     private static string EscapeODataLiteral(string value) => value.Replace("'", "''", StringComparison.Ordinal);
 
+    /// <summary>
+    /// The display names of the records the given lookup columns point at, from each column's formatted-value annotation, in column
+    /// order. An empty or missing lookup adds nothing; a name already present (ignoring case, first spelling wins) is kept once, the
+    /// same rule as <c>ProfilePartyNames</c>. Never null. ADR-015: names are index content only and are never logged.
+    /// </summary>
+    private static List<string> ReadLookupNames(JsonElement record, IReadOnlyList<string>? lookupColumns)
+    {
+        var names = new List<string>();
+        if (lookupColumns is null || lookupColumns.Count == 0)
+        {
+            return names;
+        }
+
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var column in lookupColumns)
+        {
+            var name = GetString(record, column + FormattedValueSuffix).Trim();
+            if (name.Length > 0 && seen.Add(name))
+            {
+                names.Add(name);
+            }
+        }
+
+        return names;
+    }
+
     private static string GetString(JsonElement record, string field)
     {
         if (record.TryGetProperty(field, out var prop) &&
@@ -1094,4 +1382,16 @@ internal sealed class RecordSyncCounts
     public string? SkippedReason { get; set; }
 
     public bool Failed { get; set; }
+
+    /// <summary>
+    /// Data onboarding task 016: records not indexed because the status of their import batch could not be read. Counted apart from the
+    /// faults: the guard failed closed, and the next run reads these records again.
+    /// </summary>
+    public int UnreadableBatch { get; set; }
+
+    /// <summary>
+    /// Data onboarding tasks 016 and 049: records not indexed because their import batch names no person who released or rolled it back.
+    /// Counted apart from <see cref="UnreadableBatch"/>: the next run reads them again too, but the cause does not clear by itself.
+    /// </summary>
+    public int BatchPersonMissing { get; set; }
 }

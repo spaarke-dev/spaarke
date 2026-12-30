@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="025" project="messaging-communication-app-r4">
+  <metadata>
+    <title>messages-enhancements-r1 cross-reference: attachments shipped in r4, ACS removed (FR-18)</title>
+    <phase>3 Transport (ACS retirement)</phase>
+    <gate>after 022</gate>
+    <status>completed</status>
+    <rigor>MINIMAL</rigor>
+    <rigor-reason>Documentation-only cross-reference in another project's README and requirements.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Two short documentation edits with the exact content stated.</model-tier-reason>
+    <effort>low</effort>
+    <parallel-group>D</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>022</deps>
+    <tags>documentation</tags>
+    <estimated-effort>30 minutes</estimated-effort>
+  </metadata>
+
+  <prompt>Add a cross-reference to projects/messages-enhancements-r1: its README notes that message attachments are delivered by messaging-communication-app-r4, and its requirements.md MR-4 (live channel) section notes that ACS Chat is retired and removed by r4, so a live channel would use Azure Web PubSub/SignalR or the notification spine per the amended ADR-046.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Technical writer for project documentation.</role>
+  <goal>messages-enhancements-r1's README and MR-4 section each carry a dated one-paragraph note pointing at this project.</goal>
+
+  <context>
+    <background>spec.md FR-18; CLAUDE.md §4 (messages-enhancements-r1 keeps MR-3 Teams and MR-4 live channel). requirements.md "### MR-4 Deferred by the earlier messaging projects" is at about line 100.</background>
+    <relevant-files>
+      <file role="modify">projects/messages-enhancements-r1/README.md</file>
+      <file role="modify">projects/messages-enhancements-r1/requirements.md</file>
+      <file role="canonical-reference">docs/adr/ADR-046-acs-messaging-channel.md</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="022" status="pending">Native sender exists; ACS removal under way in 023/024.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Only the two named files change, and only by adding a dated note (2026-12 or the actual date); no existing requirement text is rewritten or deleted.</constraint>
+    <constraint source="ADR-046 (as amended)">The live-channel note matches the amendment's wording (Azure Web PubSub/SignalR or the notification spine) and links to the ADR.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/messages-enhancements-r1/README.md</file>
+      <file>projects/messages-enhancements-r1/requirements.md</file>
+      <file>.claude/adr/ADR-046-acs-messaging-channel.md</file>
+      <file>projects/messaging-communication-app-r4/spec.md</file>
+    </files>
+    <patterns>
+      <pattern name="Cross-project note" location="projects/messages-enhancements-r1/requirements.md">Add a short dated note under the MR-4 heading; keep the existing structure.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Add the README note (attachments delivered by messaging-communication-app-r4, link to its README).</step>
+    <step order="2">Add the MR-4 note (ACS Chat retired 2028-09-30 and removed by r4; live channel direction per amended ADR-046).</step>
+    <step order="3">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` — the bracketed ASCII token is mandatory, the emoji alone is not greppable (Step 5 status token table + FAILURE-MODES G-16)</step>
+    <step order="4">If any deviations from plan, document in projects/messaging-communication-app-r4/notes/task-025-notes.md</step>
+  </steps>
+
+  <tools>
+    <tool name="terminal">git diff projects/messages-enhancements-r1</tool>
+  </tools>
+
+  <outputs>
+    <output type="docs">projects/messages-enhancements-r1/README.md</output>
+    <output type="docs">projects/messages-enhancements-r1/requirements.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">README.md contains a dated note naming messaging-communication-app-r4 as the deliverer of message attachments, with a relative link.</criterion>
+    <criterion testable="true">requirements.md's MR-4 section contains a dated note that ACS is retired and removed by r4 and names the amended ADR-046 live-channel direction.</criterion>
+    <criterion testable="true">Negative: git diff shows only added lines in those two files and no other file changed.</criterion>
+  </acceptance-criteria>
+
+  <notes>If messages-enhancements-r1 has an active session, tell it through the main session after the edit (shared-file rule).</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+  <completion-notes>2026-12-11: dated r4 notes added to projects/messages-enhancements-r1/README.md (attachments delivered by r4, ACS retired, link to amended ADR-046) and requirements.md MR-4 (live channel per ADR-046 A1 decision 8: Web PubSub / SignalR or the notification spine). Only added lines (12), no other file changed.
+  rework: none task 025</completion-notes>
+</task>

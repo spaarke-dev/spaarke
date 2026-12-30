@@ -1,0 +1,1816 @@
+{
+  "schemaVersion": "1.0",
+  "catalogId": "MIGRATED-DES",
+  "description": "Draft - not counsel-verified. Migrated catalog for the DES area: the Action and Task types the migrated drafts use, proposed from the legacy names. Migrated by task 203; codes, kinds and categories are proposals.",
+  "assurance": "migrated-draft",
+  "gaps": ["MG-08"],
+  "actionTypes": [
+    {
+      "code": "ACTION.CERTIFICATE_OF_ARIPO_REGISTRATION_RECEIVED",
+      "label": "Certificate of ARIPO Registration Received",
+      "kind": "office",
+      "scope": {
+        "offices": ["AP"],
+        "ipTypes": ["DESIGN"]
+      },
+      "migratedFrom": [2255]
+    },
+    {
+      "code": "ACTION.CERTIFICATE_OF_COMMUNITY_REGISTRATION_RECEIVED",
+      "label": "Certificate of Community Registration Received",
+      "kind": "office",
+      "scope": {
+        "offices": ["EM"],
+        "ipTypes": ["DESIGN"]
+      },
+      "migratedFrom": [2142]
+    },
+    {
+      "code": "ACTION.CERTIFICATE_OF_DESIGN_REGISTRATION_RECEIVED",
+      "label": "Certificate of Design Registration Received",
+      "kind": "office",
+      "scope": {
+        "offices": ["ANY"],
+        "ipTypes": ["DESIGN"]
+      },
+      "migratedFrom": [2044]
+    },
+    {
+      "code": "ACTION.CERTIFICATE_OF_INTERNATIONAL_REGISTRATION_RECEIVED",
+      "label": "Certificate of International Registration Received",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "AE",
+          "AF",
+          "AG",
+          "AL",
+          "AM",
+          "AT",
+          "AU",
+          "AZ",
+          "BA",
+          "BE",
+          "BG",
+          "BH",
+          "BN",
+          "BQ",
+          "BR",
+          "BT",
+          "BW",
+          "BX",
+          "BY",
+          "BZ",
+          "CA",
+          "CH",
+          "CL",
+          "CN",
+          "CO",
+          "CU",
+          "CV",
+          "CW",
+          "CY",
+          "CZ",
+          "DE",
+          "DK",
+          "DZ",
+          "EE",
+          "EG",
+          "EM",
+          "ES",
+          "FI",
+          "FR",
+          "GB",
+          "GE",
+          "GH",
+          "GM",
+          "GR",
+          "HR",
+          "HU",
+          "ID",
+          "IE",
+          "IL",
+          "IN",
+          "IR",
+          "IS",
+          "IT",
+          "JM",
+          "JP",
+          "KE",
+          "KG",
+          "KH",
+          "KP",
+          "KR",
+          "KZ",
+          "LA",
+          "LI",
+          "LR",
+          "LS",
+          "LT",
+          "LU",
+          "LV",
+          "MA",
+          "MC",
+          "MD",
+          "ME",
+          "MG",
+          "MK",
+          "MN",
+          "MW",
+          "MX",
+          "MY",
+          "MZ",
+          "NA",
+          "NL",
+          "NO",
+          "NZ",
+          "OA",
+          "OM",
+          "PH",
+          "PK",
+          "PL",
+          "PT",
+          "RO",
+          "RS",
+          "RU",
+          "RW",
+          "SD",
+          "SE",
+          "SG",
+          "SI",
+          "SK",
+          "SL",
+          "SM",
+          "ST",
+          "SY",
+          "SZ",
+          "TH",
+          "TJ",
+          "TM",
+          "TN",
+          "TR",
+          "TT",
+          "UA",
+          "US",
+          "UZ",
+          "VN",
+          "WO",
+          "WS",
+          "ZM",
+          "ZW"
+        ],
+        "ipTypes": ["DESIGN", "TRADEMARK"]
+      },
+      "migratedFrom": [1479, 2117, 2442, 3671]
+    },
+    {
+      "code": "ACTION.DEFERMENT_OF_PUBLICATION_REQUESTED",
+      "label": "Deferment of Publication Requested",
+      "kind": "office",
+      "scope": {
+        "offices": ["AP", "EM", "OA"],
+        "ipTypes": ["DESIGN"]
+      },
+      "migratedFrom": [2051]
+    },
+    {
+      "code": "ACTION.DEFERMENT_OF_PUBLICATION_REQUESTED_10_MO",
+      "label": "Deferment of Publication Requested - 10 Mo.",
+      "kind": "office",
+      "scope": {
+        "offices": ["WO"],
+        "ipTypes": ["DESIGN"]
+      },
+      "migratedFrom": [2133, 2134, 2135]
+    },
+    {
+      "code": "ACTION.DEFERMENT_OF_PUBLICATION_REQUESTED_11_MO",
+      "label": "Deferment of Publication Requested - 11 Mo.",
+      "kind": "office",
+      "scope": {
+        "offices": ["WO"],
+        "ipTypes": ["DESIGN"]
+      },
+      "migratedFrom": [2136, 2137, 2138]
+    },
+    {
+      "code": "ACTION.DEFERMENT_OF_PUBLICATION_REQUESTED_12_MO",
+      "label": "Deferment of Publication Requested - 12 Mo.",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "AG",
+          "AI",
+          "AM",
+          "BN",
+          "BT",
+          "BX",
+          "BZ",
+          "CU",
+          "CY",
+          "DM",
+          "EE",
+          "GB",
+          "GI",
+          "GR",
+          "HR",
+          "ID",
+          "JM",
+          "KH",
+          "KS",
+          "MU",
+          "NI",
+          "OA",
+          "OM",
+          "RS",
+          "RW",
+          "SI",
+          "SL",
+          "SY",
+          "TT",
+          "UG",
+          "WO"
+        ],
+        "ipTypes": ["DESIGN"]
+      },
+      "migratedFrom": [2139, 2140, 2141, 3926, 3927, 3928, 3929]
+    },
+    {
+      "code": "ACTION.DEFERMENT_OF_PUBLICATION_REQUESTED_15_MO",
+      "label": "Deferment of Publication Requested - 15 Mo.",
+      "kind": "office",
+      "scope": {
+        "offices": ["NZ"],
+        "ipTypes": ["DESIGN"]
+      },
+      "migratedFrom": [3946, 3947]
+    },
+    {
+      "code": "ACTION.DEFERMENT_OF_PUBLICATION_REQUESTED_180_DAYS",
+      "label": "Deferment of Publication Requested - 180 days",
+      "kind": "office",
+      "scope": {
+        "offices": ["BR"],
+        "ipTypes": ["DESIGN"]
+      },
+      "migratedFrom": [3942, 3943]
+    },
+    {
+      "code": "ACTION.DEFERMENT_OF_PUBLICATION_REQUESTED_18_MO",
+      "label": "Deferment of Publication Requested - 18 Mo.",
+      "kind": "office",
+      "scope": {
+        "offices": ["AT", "MA", "PA", "SG"],
+        "ipTypes": ["DESIGN"]
+      },
+      "migratedFrom": [3932, 3933, 3935]
+    },
+    {
+      "code": "ACTION.DEFERMENT_OF_PUBLICATION_REQUESTED_30_MO",
+      "label": "Deferment of Publication Requested - 30 Mo.",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "BG",
+          "CA",
+          "CH",
+          "CV",
+          "CZ",
+          "DE",
+          "EM",
+          "ES",
+          "GE",
+          "IE",
+          "LR",
+          "LT",
+          "LV",
+          "MD",
+          "ME",
+          "PT",
+          "RO",
+          "SK",
+          "TR"
+        ],
+        "ipTypes": ["DESIGN"]
+      },
+      "migratedFrom": [3938, 3939, 3940, 3941]
+    },
+    {
+      "code": "ACTION.DEFERMENT_OF_PUBLICATION_REQUESTED_36_MO",
+      "label": "Deferment of Publication Requested - 36 Mo.",
+      "kind": "office",
+      "scope": {
+        "offices": ["FR", "JP"],
+        "ipTypes": ["DESIGN"]
+      },
+      "migratedFrom": [3944, 3945, 3948]
+    },
+    {
+      "code": "ACTION.DEFERMENT_OF_PUBLICATION_REQUESTED_6_MO",
+      "label": "Deferment of Publication Requested - 6 Mo.",
+      "kind": "office",
+      "scope": {
+        "offices": ["AR", "AU", "DK", "FI", "IL", "IS", "MA", "NO", "SG"],
+        "ipTypes": ["DESIGN"]
+      },
+      "migratedFrom": [3930, 3931, 3934, 3936, 3937]
+    },
+    {
+      "code": "ACTION.DEFERMENT_OF_PUBLICATION_REQUESTED_7_MO",
+      "label": "Deferment of Publication Requested - 7 Mo.",
+      "kind": "office",
+      "scope": {
+        "offices": ["WO"],
+        "ipTypes": ["DESIGN"]
+      },
+      "migratedFrom": [2124, 2125, 2126]
+    },
+    {
+      "code": "ACTION.DEFERMENT_OF_PUBLICATION_REQUESTED_8_MO",
+      "label": "Deferment of Publication Requested - 8 Mo.",
+      "kind": "office",
+      "scope": {
+        "offices": ["WO"],
+        "ipTypes": ["DESIGN"]
+      },
+      "migratedFrom": [2127, 2128, 2131]
+    },
+    {
+      "code": "ACTION.DEFERMENT_OF_PUBLICATION_REQUESTED_9_MO",
+      "label": "Deferment of Publication Requested - 9 Mo.",
+      "kind": "office",
+      "scope": {
+        "offices": ["WO"],
+        "ipTypes": ["DESIGN"]
+      },
+      "migratedFrom": [2129, 2130, 2132]
+    },
+    {
+      "code": "ACTION.ELECTION_IN_RESPONSE_TO_NOTICE_OF_FINAL_DETERMINATION",
+      "label": "ACTION.ELECTION_IN_RESPONSE_TO_NOTICE_OF_FINAL_DETERMINATION",
+      "kind": "office",
+      "scope": {
+        "offices": ["US"],
+        "ipTypes": ["DESIGN"]
+      },
+      "migratedFrom": [697]
+    },
+    {
+      "code": "ACTION.FILE_REQUEST_TO_CORRECT_RECORD",
+      "label": "ACTION.FILE_REQUEST_TO_CORRECT_RECORD",
+      "kind": "office",
+      "scope": {
+        "offices": ["US"],
+        "ipTypes": ["DESIGN"]
+      },
+      "migratedFrom": [649]
+    },
+    {
+      "code": "ACTION.NOTICE_OF_ACCEPTANCE_RECEIVED",
+      "label": "ACTION.NOTICE_OF_ACCEPTANCE_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": ["CL", "US", "ZW"],
+        "ipTypes": ["DESIGN", "TRADEMARK"]
+      },
+      "migratedFrom": [627, 1618, 3851]
+    },
+    {
+      "code": "ACTION.NOTICE_OF_IRREGULARITIES_RECEIVED",
+      "label": "Notice of Irregularities Received",
+      "kind": "office",
+      "scope": {
+        "offices": ["WO"],
+        "ipTypes": ["DESIGN", "TRADEMARK"]
+      },
+      "migratedFrom": [1576, 1652, 2119]
+    },
+    {
+      "code": "ACTION.NOTICE_OF_PRELIMINARY_REFUSAL_RECEIVED",
+      "label": "Notice of Preliminary Refusal Received",
+      "kind": "office",
+      "scope": {
+        "offices": ["EM"],
+        "ipTypes": ["DESIGN"]
+      },
+      "migratedFrom": [2147, 2150]
+    },
+    {
+      "code": "ACTION.NOTICE_OF_PUBLICATION_RECEIVED",
+      "label": "ACTION.NOTICE_OF_PUBLICATION_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": ["ANY"],
+        "ipTypes": ["DESIGN", "TRADEMARK"]
+      },
+      "migratedFrom": [605, 1346, 2045, 2047, 2055, 2097, 2106, 2107, 2281, 2282, 3428, 3837, 3838]
+    },
+    {
+      "code": "ACTION.NOTICE_OF_UNTIMELY_REQUEST_RECEIVED",
+      "label": "ACTION.NOTICE_OF_UNTIMELY_REQUEST_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": ["US"],
+        "ipTypes": ["DESIGN"]
+      },
+      "migratedFrom": [311]
+    },
+    {
+      "code": "ACTION.NOTICE_TO_COMPLY_WITH_FORMAL_REQUIREMENTS_1_MO_DUE_DATE",
+      "label": "Notice to Comply with Formal Requirements - 1 Mo. Due Date",
+      "kind": "office",
+      "scope": {
+        "offices": ["ANY"],
+        "ipTypes": ["DESIGN", "TRADEMARK"]
+      },
+      "migratedFrom": [1522, 1920, 2084, 2095]
+    },
+    {
+      "code": "ACTION.NOTICE_TO_COMPLY_WITH_FORMAL_REQUIREMENTS_2_MO_DUE_DATE",
+      "label": "Notice to Comply with Formal Requirements - 2 Mo. Due Date",
+      "kind": "office",
+      "scope": {
+        "offices": ["ANY"],
+        "ipTypes": ["DESIGN", "TRADEMARK"]
+      },
+      "migratedFrom": [1518, 1530, 2085, 2094]
+    },
+    {
+      "code": "ACTION.NOTICE_TO_COMPLY_WITH_FORMAL_REQUIREMENTS_30_DAYS_DUE_DATE",
+      "label": "Notice to Comply with Formal Requirements - 30 Days Due Date",
+      "kind": "office",
+      "scope": {
+        "offices": ["ANY"],
+        "ipTypes": ["DESIGN", "TRADEMARK"]
+      },
+      "migratedFrom": [1527, 1535, 2092, 2096]
+    },
+    {
+      "code": "ACTION.NOTICE_TO_COMPLY_WITH_FORMAL_REQUIREMENTS_3_MO_DUE_DATE",
+      "label": "Notice to Comply with Formal Requirements - 3 Mo. Due Date",
+      "kind": "office",
+      "scope": {
+        "offices": ["ANY"],
+        "ipTypes": ["DESIGN", "TRADEMARK"]
+      },
+      "migratedFrom": [1523, 1531, 2086, 2093]
+    },
+    {
+      "code": "ACTION.NOTICE_TO_COMPLY_WITH_FORMAL_REQUIREMENTS_4_MO_DUE_DATE",
+      "label": "Notice to Comply with Formal Requirements - 4 Mo. Due Date",
+      "kind": "office",
+      "scope": {
+        "offices": ["ANY"],
+        "ipTypes": ["DESIGN", "TRADEMARK"]
+      },
+      "migratedFrom": [1524, 2083, 2091]
+    },
+    {
+      "code": "ACTION.NOTICE_TO_COMPLY_WITH_FORMAL_REQUIREMENTS_5_MO_DUE_DATE",
+      "label": "Notice to Comply with Formal Requirements - 5 Mo. Due Date",
+      "kind": "office",
+      "scope": {
+        "offices": ["ANY"],
+        "ipTypes": ["DESIGN", "TRADEMARK"]
+      },
+      "migratedFrom": [1525, 1534, 2082, 2090]
+    },
+    {
+      "code": "ACTION.NOTICE_TO_COMPLY_WITH_FORMAL_REQUIREMENTS_60_DAYS_DUE_DATE",
+      "label": "Notice to Comply with Formal Requirements - 60 Days Due Date",
+      "kind": "office",
+      "scope": {
+        "offices": ["ANY"],
+        "ipTypes": ["DESIGN", "TRADEMARK"]
+      },
+      "migratedFrom": [1528, 1536, 2087, 2088]
+    },
+    {
+      "code": "ACTION.NOTICE_TO_COMPLY_WITH_FORMAL_REQUIREMENTS_6_MO_DUE_DATE",
+      "label": "Notice to Comply with Formal Requirements - 6 Mo. Due Date",
+      "kind": "office",
+      "scope": {
+        "offices": ["ANY"],
+        "ipTypes": ["DESIGN", "TRADEMARK"]
+      },
+      "migratedFrom": [1526, 1533, 2081, 2089]
+    },
+    {
+      "code": "ACTION.NOTIFICATION_OF_COMPLIANCE_WITH_FORM_REQUIREMENTS",
+      "label": "Notification of Compliance with Form Requirements",
+      "kind": "office",
+      "scope": {
+        "offices": ["AP"],
+        "ipTypes": ["DESIGN"]
+      },
+      "migratedFrom": [2160, 2161, 2162]
+    },
+    {
+      "code": "ACTION.PUBLICATION_OF_COMMUNITY_DESIGN_REGISTRATION",
+      "label": "Publication of Community Design Registration",
+      "kind": "office",
+      "scope": {
+        "offices": ["EM"],
+        "ipTypes": ["DESIGN"]
+      },
+      "migratedFrom": [2148, 2149]
+    },
+    {
+      "code": "ACTION.PUBLICATION_OF_INTERNATIONAL_REGISTRATION",
+      "label": "Publication of International Registration",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "AL",
+          "AM",
+          "AZ",
+          "BA",
+          "BE",
+          "BG",
+          "BJ",
+          "BN",
+          "BR",
+          "BW",
+          "BY",
+          "BZ",
+          "CA",
+          "CH",
+          "CI",
+          "CN",
+          "DE",
+          "DK",
+          "EE",
+          "EG",
+          "EM",
+          "ES",
+          "EU",
+          "FI",
+          "FR",
+          "GA",
+          "GB",
+          "GE",
+          "GH",
+          "GR",
+          "HR",
+          "HU",
+          "IL",
+          "IS",
+          "IT",
+          "JM",
+          "JP",
+          "KG",
+          "KH",
+          "KP",
+          "KR",
+          "LI",
+          "LT",
+          "LU",
+          "LV",
+          "MA",
+          "MC",
+          "MD",
+          "ME",
+          "MK",
+          "ML",
+          "MN",
+          "MU",
+          "MX",
+          "NA",
+          "NE",
+          "NL",
+          "NO",
+          "OA",
+          "OM",
+          "PL",
+          "RO",
+          "RS",
+          "RU",
+          "RW",
+          "SG",
+          "SI",
+          "SM",
+          "SN",
+          "SR",
+          "ST",
+          "SY",
+          "TJ",
+          "TM",
+          "TN",
+          "TR",
+          "UA",
+          "US",
+          "VN",
+          "WO",
+          "WS"
+        ],
+        "ipTypes": ["DESIGN"]
+      },
+      "migratedFrom": [2072, 2073, 2076, 2078, 2120, 2121, 2123]
+    },
+    {
+      "code": "ACTION.REGISTRABILITY_REPORT_RECEIVED",
+      "label": "Registrability Report Received",
+      "kind": "office",
+      "scope": {
+        "offices": ["PH"],
+        "ipTypes": ["DESIGN"]
+      },
+      "migratedFrom": [2214]
+    },
+    {
+      "code": "ACTION.REQUEST_FOR_EXPEDITED_PROCESSING_FILED_ROCKET_DOCKET",
+      "label": "ACTION.REQUEST_FOR_EXPEDITED_PROCESSING_FILED_ROCKET_DOCKET",
+      "kind": "office",
+      "scope": {
+        "offices": ["US"],
+        "ipTypes": ["DESIGN"]
+      },
+      "migratedFrom": [693]
+    },
+    {
+      "code": "ACTION.REQUEST_TO_EXTEND_EXPIRATION_TERM_GRANTED",
+      "label": "Request to Extend Expiration Term Granted",
+      "kind": "office",
+      "scope": {
+        "offices": ["KZ"],
+        "ipTypes": ["DESIGN"]
+      },
+      "migratedFrom": [3439, 3440]
+    },
+    {
+      "code": "ACTION.UK_DESIGN_REGISTRATION_RENEWAL_REMINDER_RECEIVED",
+      "label": "UK Design Registration Renewal Reminder Received",
+      "kind": "office",
+      "scope": {
+        "offices": ["EM", "GB"],
+        "ipTypes": ["DESIGN"]
+      },
+      "migratedFrom": [3288]
+    },
+    {
+      "code": "ACTION.UK_EXIT_DATE_RECEIVED",
+      "label": "UK Exit Date Received",
+      "kind": "office",
+      "scope": {
+        "offices": ["EM"],
+        "ipTypes": ["DESIGN", "TRADEMARK"]
+      },
+      "migratedFrom": [3279, 3280, 3281, 3284, 3285, 3286]
+    },
+    {
+      "code": "ACTION.UK_TRADEMARK_RENEWAL_REMINDER_RECEIVED",
+      "label": "UK Trademark Renewal Reminder Received",
+      "kind": "office",
+      "scope": {
+        "offices": ["EM", "GB"],
+        "ipTypes": ["DESIGN", "TRADEMARK"]
+      },
+      "migratedFrom": [3282, 3283, 3289]
+    },
+    {
+      "code": "COMPLETION.PAY_ANNUAL_MAINTENANCE_FEE",
+      "label": "Completed: Pay Annual Maintenance Fee",
+      "kind": "completion",
+      "scope": {
+        "offices": ["HN", "JP", "KR", "SA", "TC", "TH", "TW"],
+        "ipTypes": ["DESIGN", "TRADEMARK"]
+      },
+      "migratedFrom": [1500, 1513, 1654, 1907, 2060, 2061, 2169, 2217, 2218, 2222, 2226, 2229, 2279, 2292]
+    },
+    {
+      "code": "COMPLETION.PAY_ANNUAL_MAINTENANCE_FEE_1_YR",
+      "label": "Completed: Pay Annual Maintenance Fee - 1 Yr.",
+      "kind": "completion",
+      "scope": {
+        "offices": ["MN"],
+        "ipTypes": ["DESIGN"]
+      },
+      "migratedFrom": [2208, 2209, 2210]
+    },
+    {
+      "code": "US.TM.MADRID.PROTECTION.GRANTED",
+      "label": "US.TM.MADRID.PROTECTION.GRANTED",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "AE",
+          "AF",
+          "AG",
+          "AL",
+          "AM",
+          "AT",
+          "AU",
+          "AZ",
+          "BA",
+          "BE",
+          "BG",
+          "BH",
+          "BN",
+          "BQ",
+          "BR",
+          "BT",
+          "BW",
+          "BX",
+          "BY",
+          "BZ",
+          "CA",
+          "CH",
+          "CI",
+          "CL",
+          "CN",
+          "CO",
+          "CU",
+          "CV",
+          "CW",
+          "CY",
+          "CZ",
+          "DE",
+          "DK",
+          "DZ",
+          "EE",
+          "EG",
+          "EM",
+          "ES",
+          "FI",
+          "FR",
+          "GA",
+          "GB",
+          "GE",
+          "GH",
+          "GM",
+          "GR",
+          "HR",
+          "HU",
+          "ID",
+          "IE",
+          "IL",
+          "IN",
+          "IR",
+          "IS",
+          "IT",
+          "JM",
+          "JP",
+          "KE",
+          "KG",
+          "KH",
+          "KP",
+          "KR",
+          "KZ",
+          "LA",
+          "LI",
+          "LR",
+          "LS",
+          "LT",
+          "LU",
+          "LV",
+          "MA",
+          "MC",
+          "MD",
+          "ME",
+          "MG",
+          "MK",
+          "ML",
+          "MN",
+          "MW",
+          "MX",
+          "MY",
+          "MZ",
+          "NA",
+          "NE",
+          "NL",
+          "NO",
+          "NZ",
+          "OA",
+          "OM",
+          "PH",
+          "PK",
+          "PL",
+          "PT",
+          "RO",
+          "RS",
+          "RU",
+          "RW",
+          "SD",
+          "SE",
+          "SG",
+          "SI",
+          "SK",
+          "SL",
+          "SM",
+          "SN",
+          "SR",
+          "ST",
+          "SY",
+          "SZ",
+          "TH",
+          "TJ",
+          "TM",
+          "TN",
+          "TR",
+          "TT",
+          "UA",
+          "US",
+          "UZ",
+          "VN",
+          "WS",
+          "ZM",
+          "ZW"
+        ],
+        "ipTypes": ["DESIGN", "TRADEMARK"]
+      },
+      "migratedFrom": [1234, 1869, 2066, 2069, 2071]
+    }
+  ],
+  "taskTypes": [
+    {
+      "code": "TASK.APPLY_TO_REGISTER_UK_DESIGN",
+      "label": "Apply to Register UK Design",
+      "category": "other",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [3286]
+    },
+    {
+      "code": "TASK.CHECK_FOR_APPLICATION_FILING_RECEIPT",
+      "label": "Check for Application Filing Receipt",
+      "category": "filing",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [2080, 2867, 2873, 4025]
+    },
+    {
+      "code": "TASK.CONFIRM_PAYMENT_OF_PUBLICATION_FEE",
+      "label": "Confirm Payment of Publication Fee",
+      "category": "fee",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [2125, 2128, 2130, 2135, 2138, 2141]
+    },
+    {
+      "code": "TASK.CREATE_RECORD_FOR_COMPARABLE_UK_DESIGN_REGISTRATION",
+      "label": "Create Record for Comparable UK Design Registration",
+      "category": "other",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [3285]
+    },
+    {
+      "code": "TASK.DEFERRED_PUBLICATION_PERIOD_EXPIRES",
+      "label": "Deferred Publication Period Expires",
+      "category": "other",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [3927, 3929, 3931, 3933, 3935, 3937, 3939, 3941, 3943, 3945, 3947]
+    },
+    {
+      "code": "TASK.END_OF_OBSERVATION_PERIOD",
+      "label": "End of Observation Period",
+      "category": "other",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [2055]
+    },
+    {
+      "code": "TASK.FILE_ARTICLES_OF_INCORPORATION_WITH_APPLICATION",
+      "label": "File Articles of Incorporation with Application",
+      "category": "filing",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [2053, 3648]
+    },
+    {
+      "code": "TASK.FILE_ASSIGNMENT_OF_PRIORITY_RIGHTS_WITH_APPLICATION",
+      "label": "File Assignment of Priority Rights with Application",
+      "category": "filing",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [2052]
+    },
+    {
+      "code": "TASK.FILE_DETAILS_OF_INTERNATIONAL_CLASSIFICATION",
+      "label": "File Details of International Classification",
+      "category": "filing",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [2156, 2234]
+    },
+    {
+      "code": "TASK.FILE_OFFICE_ACTION_RESPONSE_2_MO_DUE_DATE",
+      "label": "File Office Action Response - 2 Mo. Due Date",
+      "category": "response",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [3014, 3015, 3016, 3029]
+    },
+    {
+      "code": "TASK.FILE_OFFICE_ACTION_RESPONSE_5_MO_DUE_DATE",
+      "label": "File Office Action Response - 5 Mo. Due Date",
+      "category": "response",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [2979, 2981, 2983, 3378]
+    },
+    {
+      "code": "TASK.FILE_REQUEST_FOR_CONTINUED_PROSECUTION_APPLICATION_CPA",
+      "label": "File Request for Continued Prosecution Application (CPA)",
+      "category": "filing",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [870]
+    },
+    {
+      "code": "TASK.FILE_REQUEST_FOR_CONTINUED_PROSECUTION_APPLICATION_CPA_1_MO_EXT",
+      "label": "File Request for Continued Prosecution Application (CPA) - 1 Mo. Ext.",
+      "category": "filing",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [871]
+    },
+    {
+      "code": "TASK.FILE_REQUEST_FOR_CONTINUED_PROSECUTION_APPLICATION_CPA_2_MO_EXT",
+      "label": "File Request for Continued Prosecution Application (CPA) - 2 Mo. Ext.",
+      "category": "filing",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [872]
+    },
+    {
+      "code": "TASK.FILE_REQUEST_FOR_CONTINUED_PROSECUTION_APPLICATION_CPA_3_MO_EXT_FINAL_DEADLINE",
+      "label": "File Request for Continued Prosecution Application (CPA) - 3 Mo. Ext. (Final Deadline)",
+      "category": "filing",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [873]
+    },
+    {
+      "code": "TASK.FILE_REQUEST_FOR_HONG_KONG_APPLICATION",
+      "label": "File Request for Hong Kong Application",
+      "category": "filing",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [3796]
+    },
+    {
+      "code": "TASK.FILE_REQUEST_FOR_REGISTRATION_AND_PUBLICATION",
+      "label": "File Request for Registration and Publication",
+      "category": "filing",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [2101]
+    },
+    {
+      "code": "TASK.FILE_REQUEST_FOR_REINSTATEMENT",
+      "label": "File Request for Reinstatement",
+      "category": "filing",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [3713]
+    },
+    {
+      "code": "TASK.FILE_REQUEST_FOR_RESTORATION",
+      "label": "File Request for Restoration",
+      "category": "filing",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [2240, 2863]
+    },
+    {
+      "code": "TASK.FILE_REQUEST_FOR_RE_ESTABLISHMENT_OF_RIGHTS",
+      "label": "File Request for Re-establishment of Rights",
+      "category": "filing",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [2166]
+    },
+    {
+      "code": "TASK.FILE_REQUEST_TO_EXTEND_EXPIRATION_TERM",
+      "label": "File Request to Extend Expiration Term",
+      "category": "filing",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [3438]
+    },
+    {
+      "code": "TASK.FILE_RESPONSE_TO_NOTICE_OF_NON_COMPLIANCE",
+      "label": "File Response to Notice of Non-Compliance",
+      "category": "response",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [2275]
+    },
+    {
+      "code": "TASK.PAY_10TH_YEAR_CORRESPONDING_TAX_FEE",
+      "label": "Pay 10th Year Corresponding Tax Fee",
+      "category": "response",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [2059]
+    },
+    {
+      "code": "TASK.PAY_10TH_YEAR_RENEWAL_FEE_15_YR_TERM",
+      "label": "Pay 10th Year Renewal Fee (15 Yr. Term)",
+      "category": "fee",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [2184, 2238, 2258]
+    },
+    {
+      "code": "TASK.PAY_15TH_YEAR_RENEWAL_FEE_20_YR_TERM",
+      "label": "Pay 15th Year Renewal Fee (20 Yr. Term)",
+      "category": "fee",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [2259]
+    },
+    {
+      "code": "TASK.PAY_20TH_YEAR_RENEWAL_FEE_25_YR_TERM",
+      "label": "Pay 20th Year Renewal Fee (25 Yr. Term)",
+      "category": "fee",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [2260]
+    },
+    {
+      "code": "TASK.PAY_25TH_YEAR_RENEWAL_FEE_30_YR_TERM",
+      "label": "Pay 25th Year Renewal Fee (30 Yr. Term)",
+      "category": "fee",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [2273]
+    },
+    {
+      "code": "TASK.PAY_25TH_YEAR_RENEWAL_FEE_50_YR_TERM",
+      "label": "Pay 25th Year Renewal Fee - 50 Yr. Term",
+      "category": "fee",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [2176]
+    },
+    {
+      "code": "TASK.PAY_30TH_YEAR_RENEWAL_FEE_35_YR_TERM",
+      "label": "Pay 30th Year Renewal Fee (35 Yr. Term)",
+      "category": "fee",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [2272]
+    },
+    {
+      "code": "TASK.PAY_35TH_YEAR_RENEWAL_FEE_40_YR_TERM",
+      "label": "Pay 35th Year Renewal Fee (40 Yr. Term)",
+      "category": "fee",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [2271]
+    },
+    {
+      "code": "TASK.PAY_45TH_YEAR_RENEWAL_FEE_50_YR_TERM",
+      "label": "Pay 45th Year Renewal Fee (50 Yr. Term)",
+      "category": "fee",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [2269]
+    },
+    {
+      "code": "TASK.PAY_4OTH_YEAR_RENEWAL_FEE_45_YR_TERM",
+      "label": "Pay 4oth Year Renewal Fee (45 Yr. Term)",
+      "category": "fee",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [2270]
+    },
+    {
+      "code": "TASK.PAY_5TH_YEAR_CORRESPONDING_TAX_FEE",
+      "label": "Pay 5th Year Corresponding Tax Fee",
+      "category": "response",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [2058]
+    },
+    {
+      "code": "TASK.PAY_5TH_YEAR_RENEWAL_FEE_10_YR_TERM",
+      "label": "Pay 5th Year Renewal Fee (10 Yr. Term)",
+      "category": "fee",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [2183, 2257, 3164]
+    },
+    {
+      "code": "TASK.PAY_ANNUAL_MAINTENANCE_FEE_1_YR",
+      "label": "Pay Annual Maintenance Fee - 1 Yr.",
+      "category": "maintenance",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed",
+          "completionAction": "COMPLETION.PAY_ANNUAL_MAINTENANCE_FEE_1_YR"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [2208, 2209, 2210]
+    },
+    {
+      "code": "TASK.PAY_GRANT_AND_ACCRUED_ANNUITY_FEES",
+      "label": "Pay Grant and Accrued Annuity Fees",
+      "category": "fee",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [2216, 2227, 2230, 2314]
+    },
+    {
+      "code": "TASK.PAY_RENEWAL_FEE_10_YR_TERM",
+      "label": "Pay Renewal Fee - 10 Yr. Term",
+      "category": "fee",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [2171, 2181, 2225, 2237, 2251, 2262, 2595]
+    },
+    {
+      "code": "TASK.PAY_RENEWAL_FEE_15_YR_TERM",
+      "label": "Pay Renewal Fee - 15 Yr. Term",
+      "category": "fee",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [2174, 2180, 2182, 2252, 2263, 2317, 2596, 3165]
+    },
+    {
+      "code": "TASK.PAY_RENEWAL_FEE_20_YR_TERM",
+      "label": "Pay Renewal Fee - 20 Yr. Term",
+      "category": "fee",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [2185, 2187, 2212, 2253, 2264, 2597, 3166, 3357]
+    },
+    {
+      "code": "TASK.PAY_RENEWAL_FEE_25_YR_TERM",
+      "label": "Pay Renewal Fee - 25 Yr. Term",
+      "category": "fee",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [2186, 2188, 2254, 2265, 2598, 3163]
+    },
+    {
+      "code": "TASK.PAY_RENEWAL_FEE_30_YR_TERM",
+      "label": "Pay Renewal Fee - 30 Yr. Term",
+      "category": "fee",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [2213, 3358]
+    },
+    {
+      "code": "TASK.PAY_RENEWAL_FEE_40_YR_TERM",
+      "label": "Pay Renewal Fee - 40 Yr. Term",
+      "category": "fee",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [3359]
+    },
+    {
+      "code": "TASK.PAY_RENEWAL_FEE_50_YR_TERM",
+      "label": "Pay Renewal Fee - 50 Yr. Term",
+      "category": "fee",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [3360]
+    },
+    {
+      "code": "TASK.PAY_RENEWAL_FEE_EUIPO_REMINDER_6_M",
+      "label": "Pay Renewal Fee (EUIPO Reminder: 6 M)",
+      "category": "fee",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [3289]
+    },
+    {
+      "code": "TASK.PAY_RENEWAL_FEE_YR_1",
+      "label": "Pay Renewal Fee - Yr. 1",
+      "category": "fee",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [2224]
+    },
+    {
+      "code": "TASK.PAY_RENEWAL_FEE_YR_2",
+      "label": "Pay Renewal Fee - Yr. 2",
+      "category": "fee",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [2243]
+    },
+    {
+      "code": "TASK.PAY_RENEWAL_FEE_YR_3",
+      "label": "Pay Renewal Fee - Yr. 3",
+      "category": "fee",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [2244]
+    },
+    {
+      "code": "TASK.PAY_RENEWAL_FEE_YR_4",
+      "label": "Pay Renewal Fee - Yr. 4",
+      "category": "fee",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [2245]
+    },
+    {
+      "code": "TASK.PAY_RENEWAL_FEE_YR_5",
+      "label": "Pay Renewal Fee - Yr. 5",
+      "category": "fee",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [2246]
+    },
+    {
+      "code": "TASK.PAY_RENEWAL_FEE_YR_6",
+      "label": "Pay Renewal Fee - Yr. 6",
+      "category": "fee",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [2247]
+    },
+    {
+      "code": "TASK.PAY_RENEWAL_FEE_YR_7",
+      "label": "Pay Renewal Fee - Yr. 7",
+      "category": "fee",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [2248]
+    },
+    {
+      "code": "TASK.PAY_RENEWAL_FEE_YR_8",
+      "label": "Pay Renewal Fee - Yr. 8",
+      "category": "fee",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [2249]
+    },
+    {
+      "code": "TASK.PAY_RENEWAL_FEE_YR_9",
+      "label": "Pay Renewal Fee - Yr. 9",
+      "category": "fee",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [2250]
+    },
+    {
+      "code": "TASK.PROVISIONAL_REFUSAL_TIME_LIMIT_12_MO",
+      "label": "Provisional Refusal Time Limit - 12 Mo.",
+      "category": "other",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [2072, 2074, 2078]
+    },
+    {
+      "code": "TASK.PROVISIONAL_REFUSAL_TIME_LIMIT_6_MO",
+      "label": "Provisional Refusal Time Limit - 6 Mo.",
+      "category": "other",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [2073, 2121]
+    },
+    {
+      "code": "TASK.REPLY_TO_INVITATION_TO_REMEDY_DEFICIENCIES_IN_APPLICATION_DOCUMENTS",
+      "label": "Reply to Invitation to Remedy Deficiencies in Application Documents",
+      "category": "response",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Extended"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [2159, 2236, 2348, 2478, 2492, 2496, 2538, 2581, 2708, 2711, 2796, 3391, 3392, 3393, 3408]
+    },
+    {
+      "code": "TASK.REQUEST_DEFERRED_EXAMINATION",
+      "label": "Request Deferred Examination",
+      "category": "other",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [3461]
+    },
+    {
+      "code": "TASK.SUBMIT_REPRODUCTIONS",
+      "label": "Submit Reproductions",
+      "category": "filing",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [2126, 2131, 2132, 2134, 2137, 2140]
+    }
+  ]
+}

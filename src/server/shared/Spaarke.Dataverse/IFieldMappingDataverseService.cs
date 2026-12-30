@@ -18,6 +18,12 @@ public interface IFieldMappingDataverseService
         bool activeOnly = true,
         CancellationToken ct = default);
 
+    /// <summary>
+    /// The named columns of one row (an empty dictionary when the row does not exist). Values: a string, a bool, null, a whole
+    /// JSON number as a <see cref="long"/> (a choice, a whole number, or a money/decimal value without a fraction) and any other
+    /// number as a <see cref="double"/>. A consumer reads a number in BOTH shapes (DI-189; ArchTest
+    /// <c>RecordReadNumericMatchGuardTests</c>).
+    /// </summary>
     Task<Dictionary<string, object?>> RetrieveRecordFieldsAsync(
         string entityLogicalName,
         Guid recordId,
@@ -106,9 +112,48 @@ public interface IFieldMappingDataverseService
         long expectedVersion,
         CancellationToken ct = default);
 
+    /// <summary>
+    /// Creates a row with <paramref name="recordId"/> and NEVER updates one: an app-only PATCH sent only with <c>If-None-Match: *</c>,
+    /// which turns Dataverse's default upsert into create-only (spaarke-rules-engine-r1 task 407b, uac-r2 option A). A row that already
+    /// holds the id is refused by Dataverse (HTTP 412) and surfaces as <see cref="RecordIdTakenException"/>; nothing is written and nothing
+    /// is retried as an update.
+    /// </summary>
+    /// <exception cref="RecordIdTakenException">A row already holds <paramref name="recordId"/> (HTTP 412); it was not touched.</exception>
+    /// <remarks>A default body so a test double that never creates by a fixed id need not implement it; the one implementation is
+    /// <c>DataverseWebApiService</c>.</remarks>
+    Task CreateRecordFieldsOnlyAsync(
+        string entityLogicalName,
+        Guid recordId,
+        Dictionary<string, object?> fields,
+        CancellationToken ct = default) =>
+        throw new NotSupportedException("This Dataverse service does not create rows by a fixed id.");
+
+    /// <summary>
+    /// The active profile for the (source, target) pair whose purpose key is BLANK, with its rules (spaarke-ip-module-r1 task
+    /// 034: a profile with a purpose is never returned here; before task 034 every profile was blank).
+    /// </summary>
     Task<FieldMappingProfileEntity?> GetFieldMappingProfileWithRulesAsync(
         string sourceEntity,
         string targetEntity,
         bool activeRulesOnly = true,
         CancellationToken ct = default);
+
+    /// <summary>
+    /// spaarke-ip-module-r1 task 034 (FR-20, rules engine D-DK-23): the active profiles for the (source, target) pair whose
+    /// purpose key is <paramref name="purposeKey"/> or blank, each with its rules and <see cref="FieldMappingProfileEntity.PurposeKey"/>
+    /// set, the oldest first, then by id. The caller chooses (the BFF's <c>CreateTimeFieldMapping.SelectProfile</c>: the
+    /// purpose's profile, else the blank one). Empty when the pair has neither.
+    /// </summary>
+    /// <param name="purposeKey">A purpose code from the BFF's closed list: lower-case letters, digits and hyphens only; any other
+    /// value is refused with an <see cref="ArgumentException"/> before anything is sent.</param>
+    /// <remarks>A default member so a test double of this interface compiles unchanged; the BFF's implementation is
+    /// <c>DataverseWebApiService</c>.</remarks>
+    Task<FieldMappingProfileEntity[]> GetFieldMappingProfilesForPurposeWithRulesAsync(
+        string sourceEntity,
+        string targetEntity,
+        string purposeKey,
+        bool activeRulesOnly = true,
+        CancellationToken ct = default) =>
+        throw new NotSupportedException(
+            $"{GetType().Name} does not read purpose-keyed field mapping profiles; inject DataverseWebApiService.");
 }

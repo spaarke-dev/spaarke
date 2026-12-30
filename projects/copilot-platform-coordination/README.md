@@ -1,5 +1,7 @@
 # Copilot Platform Coordination (`copilot-platform-coordination`)
 
+> ⚠️ **Folded into `spaarke-ai-platform-consolidation-r1` on 2026-12-04 (owner).** The register, rules R1–R8, removal runbook, coordination map, supporting notes and this project's `CLAUDE.md` moved with `git mv` to [`projects/spaarke-ai-platform-consolidation-r1/coordination/`](../spaarke-ai-platform-consolidation-r1/coordination/README.md). Send R4 rows and upload or removal reports to the spaarke-ai-platform-consolidation-r1 session. The links below point at the old paths and are kept as a record.
+
 > **Portfolio**: [Project #2 · Issue #3006](https://github.com/spaarke-dev/spaarke/issues/3006) under [Epic #421](https://github.com/spaarke-dev/spaarke/issues/421) `[Epic]: SPAARKE AI AND AUTOMATION` · [Board #2](https://github.com/users/spaarke-dev/projects/2)
 > **Status**: Active, coordination project (no `/design-to-spec` unless the owner asks). **Start**: 2026-11-23
 > **Worktree**: `C:\code_files\spaarke-worktrees\nostalgic-faraday-81fa74` · **Branch**: `work/copilot-platform-coordination`

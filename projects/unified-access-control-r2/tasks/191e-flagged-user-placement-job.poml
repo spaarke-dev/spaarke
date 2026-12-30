@@ -4,7 +4,7 @@
     <title>T191e: a scheduled BFF job moves newly flagged users into the External Collaborators unit, and the census reports placement drift (#2179)</title>
     <phase>Session 28: UAC task 191 build (owner D-13 and the 2026-11-11 answers)</phase>
     <gate>blocked: 191d merged</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Identity writes: changes a systemuser's business unit and roles at run time.</rigor-reason>
     <model-tier>opus</model-tier>

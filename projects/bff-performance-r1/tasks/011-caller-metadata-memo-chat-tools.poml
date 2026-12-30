@@ -1,0 +1,109 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="011" project="bff-performance-r1">
+  <metadata>
+    <title>Route chat tool metadata reads through CallerMetadataReadMemo</title>
+    <phase>1 Shared reads</phase>
+    <gate>startable</gate>
+    <status>completed</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Modifies .cs code across several handlers (tag bff-api)</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Touches 7+ handler files; caller-token reads where a wrong seam would weaken an access check</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>A</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>none</deps>
+    <tags>bff-api, caching, ai, dataverse</tags>
+    <estimated-effort>3-4 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Make the repeated caller-token entity-metadata reads in the chat tool handlers go through the existing per-request `CallerMetadataReadMemo`, so a table's metadata is read once per request and still under the user's token (spec FR-07).</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in the BFF chat tool handlers and the Dataverse user client.</role>
+  <goal>Within one request, each chat tool handler reads a table's metadata at most once through the memo; reads remain caller-token reads; a table the user cannot see still fails before any write.</goal>
+
+  <context>
+    <background>Verification §4.8: these reads run under the user's token on purpose; `MetadataService` is app-only, shared for 6 h and lacks `EntitySetName`/relationships, so it is the wrong seam. `CallerMetadataReadMemo` (decorator over `IDataverseUserClient`) is shared per request via `RequestScope.Of(httpContext)`. Reuse-scan row 9: chat handlers are not wired today (search incomplete; confirm). Measured unit cost 90–240 ms per read.</background>
+    <relevant-files>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Ai/Handlers/DataverseCreateRecordHandler.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Ai/Handlers/DataverseUpdateRecordHandler.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Ai/Handlers/DataverseDeleteRecordHandler.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Ai/Handlers/DataverseReadQueryHandler.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Ai/Handlers/DataverseDescribeRecordHandler.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Ai/Handlers/EmailDraftToolHandler.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Ai/Handlers/GridOverviewHandler.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Infrastructure/Dataverse/CallerMetadataReadMemo.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Api/ChildRecordEndpoints.cs</file>
+    </relevant-files>
+  </context>
+
+  <constraints>
+    <constraint source="project">Every metadata read changed in this task stays a caller-token read through `IDataverseUserClient`; MUST NOT use `MetadataService` or any app-only client for them (verification §4.8).</constraint>
+    <constraint source="ADR-009">The memo keeps schema only for one request; access answers, record reads and failures are never kept (as CallerMetadataReadMemo already documents).</constraint>
+    <constraint source="ADR-010">No new DI registration or interface; obtain the memo the way existing consumers do (`CallerMetadataReadMemo.For(inner, RequestScope.Of(httpContext))`).</constraint>
+    <constraint source="project">Handler file names above are from the assessment; re-grep `EntityDefinitions(` in Services/Ai/Handlers and cover every caller-token metadata read there; do not change other folders in this task.</constraint>
+    <constraint source="project">Measure the publish-size delta against a fresh master build (root CLAUDE.md §10).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/ai.md</file>
+      <file>.claude/constraints/auth.md</file>
+      <file>.claude/adr/ADR-009-redis-caching.md</file>
+      <file>.claude/adr/ADR-010-di-minimalism.md</file>
+      <file>.claude/adr/ADR-028-spaarke-auth-architecture.md</file>
+      <file>.claude/patterns/caching/request-cache.md</file>
+      <file>projects/bff-performance-r1/notes/assessment-verification.md</file>
+    </files>
+    <patterns>
+      <pattern name="request-scoped caller metadata memo" location="src/server/api/Sprk.Bff.Api/Api/ChildRecordEndpoints.cs">`MetadataReads = CallerMetadataReadMemo.RequestScope.Of(httpContext)` (~:326).</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Grep Services/Ai/Handlers for `EntityDefinitions(` and list each caller-token metadata read and how the handler gets its user client.</step>
+    <step order="2">Wrap the user client with the request-scoped memo where the handler obtains it.</step>
+    <step order="3">Tests: two metadata reads of the same table in one request → one Dataverse call; a table the user cannot see still fails before any write; a failed read is not kept.</step>
+    <step order="4">Build; run the chat handler tests; measure publish size.</step>
+    <step order="5">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If a handler has no HttpContext/request scope to share the memo (e.g. it runs outside a request), STOP and report it; do not fall back to an app-only or process-wide cache.</trigger>
+  </escalation>
+
+  <tools>
+    <tool name="dotnet">Build and test</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Ai/Handlers/ (the handlers listed)</output>
+    <output type="test">tests/unit/Sprk.Bff.Api.Tests/Services/Ai/Handlers/ (memo tests)</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Repeated metadata reads of one table within one request issue one Dataverse call in each changed handler.</criterion>
+    <criterion testable="true">The reads still run under the caller's token.</criterion>
+    <criterion testable="true">Negative: a table the user cannot read still fails before any write.</criterion>
+    <criterion testable="true">Negative: a failed metadata read is not remembered.</criterion>
+    <criterion testable="true">No use of MetadataService added; no new DI registration.</criterion>
+    <criterion testable="true">BFF builds; affected tests pass; publish-size delta reported.</criterion>
+    <criterion testable="true">Test scope: the stated contract plus the two negatives; anything beyond that needs a one-line justification in task notes.</criterion>
+  </acceptance-criteria>
+
+  <notes>
+    Completed 2026-12-08 (parallel run, agent worktree branch; commit 32234a0f1e). Seven chat tool handlers read EntityDefinitions
+    metadata through CallerMetadataReadMemo over the request scope, opened in one seam (Services/Ai/Handlers/Dataverse/ChatToolMetadataReads.cs);
+    ArchTest RequestMetadataScopeCallerGuardTests allow-list widened to that file. Tests: 3 new (real DataverseUserClient, mutation-checked);
+    555/555 scoped handler + memo tests and 3/3 ArchTest guard tests pass. Publish-size delta vs fresh master d2b48b089e: +354 bytes
+    (42.209 MB both, 186 files both, Compress-Archive Optimal). Independent adversarial review pending (coordinator: subagent limit reached).
+    Detail: notes/task-011-notes.md.
+    rework: none task 011
+  </notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

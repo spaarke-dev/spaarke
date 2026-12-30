@@ -1,0 +1,58 @@
+{
+  "schemaVersion": "rule-golden-v1",
+  "ruleKey": "US-TM-OA-FINAL",
+  "description": "Draft - not counsel-verified. US trademark final Office action (task 207). Synthetic facts (no client data); expected dates computed by hand from the cited authority on the USPTO calendar and checked with an independent script, not with the engine.",
+  "asOf": "2026-12-08",
+  "calendarKnownAt": "2026-12-08T12:00:00Z",
+  "facts": {
+    "asset.office.st3Code": "US",
+    "asset.ipType": "TRADEMARK",
+    "asset.filingType.code": "US-TM-APP"
+  },
+  "cases": [
+    {
+      "key": "final-issued-both-dates-roll",
+      "title": "Final action issued Friday 2027-03-05: 3 months rolls from Saturday 2027-06-05 to 2027-06-07; extended 6 months rolls from Sunday 2027-09-05 past Labor Day to 2027-09-07",
+      "source": "37 CFR 2.62(a)(1), (a)(2); 37 CFR 2.63(b), 2.142(a); 37 CFR 2.196; TMEP 711, 715",
+      "action": { "typeCode": "US.TM.OA.FINAL.ISSUED", "baseDate": "2027-03-05" },
+      "expect": {
+        "tasks": [
+          {
+            "member": "response",
+            "taskType": "TM.RESP.OA.FINAL",
+            "class": "Mandatory",
+            "computed": "2027-06-05",
+            "due": "2027-06-07",
+            "finalDue": "2027-09-07"
+          },
+          {
+            "member": "extended",
+            "taskType": "TM.RESP.OA.FINAL",
+            "class": "Mandatory",
+            "computed": "2027-09-05",
+            "due": "2027-09-07"
+          }
+        ]
+      }
+    },
+    {
+      "key": "appeal-notice-completes",
+      "title": "A notice of appeal to the TTAB filed completes the block",
+      "source": "37 CFR 2.142(a); rule US-TM-OA-FINAL closing Action",
+      "action": { "typeCode": "US.TM.APPEAL.NOTICE.FILED", "baseDate": "2027-05-20" },
+      "openBlocks": [{ "blockId": "blk-tm-final-1", "ruleKey": "US-TM-OA-FINAL", "ruleVersion": 1 }],
+      "expect": {
+        "tasks": [],
+        "closes": [{ "taskTypes": ["TM.RESP.OA.FINAL"], "outcome": "Completed", "gate": "Confirm" }]
+      }
+    },
+    {
+      "key": "neg-madrid-extension",
+      "title": "Not applicable: a final action on a Section 66(a) extension is not this rule's (US-TM-OA-FINAL-MADRID takes it)",
+      "source": "37 CFR 2.62(a); TMEP 711",
+      "action": { "typeCode": "US.TM.OA.FINAL.ISSUED", "baseDate": "2027-03-05" },
+      "facts": { "asset.filingType.code": "XX-TM-MD" },
+      "expect": { "tasks": [] }
+    }
+  ]
+}

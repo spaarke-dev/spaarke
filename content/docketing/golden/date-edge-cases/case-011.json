@@ -1,0 +1,99 @@
+{
+  "schemaVersion": "golden-case-v1",
+  "id": "case-011",
+  "title": "EPO year-end bridging days (27-31 Dec 2027) and a period ending on 24 December",
+  "category": "closed-days",
+  "origin": {
+    "kind": "research-3.3",
+    "item": "11"
+  },
+  "jurisdiction": "EP",
+  "assurance": "authored-draft",
+  "status": "unconfirmed",
+  "statusReason": "The rolled date depends on 3 January 2028 being open at all EPO offices; the 2028 closing-day notice is not published (expected in OJ EPO mid-2027).",
+  "phase": 1,
+  "operatorChain": [
+    {
+      "op": "anchor",
+      "from": "deemedNotificationDate"
+    },
+    {
+      "op": "plus",
+      "period": "P4M"
+    },
+    {
+      "op": "roll",
+      "mode": "forward",
+      "calendar": "FIX-EPO"
+    }
+  ],
+  "inputs": {
+    "dates": {
+      "deemedNotificationDate": "2027-08-24"
+    },
+    "calendarKnownAt": "2026-12-08T00:00:00Z"
+  },
+  "calendarRefs": [
+    "FIX-EPO"
+  ],
+  "expected": {
+    "computed": "2027-12-24",
+    "rolled": "2028-01-03",
+    "rollReason": "2027-12-24 EPO closed; 25-26 weekend; 27-31 EPO closed; 2028-01-01/02 weekend"
+  },
+  "variants": [
+    {
+      "key": "ends-27-dec",
+      "title": "Period ending on the first bridging day",
+      "inputs": {
+        "dates": {
+          "deemedNotificationDate": "2027-08-27"
+        },
+        "calendarKnownAt": "2026-12-08T00:00:00Z"
+      },
+      "expected": {
+        "computed": "2027-12-27",
+        "rolled": "2028-01-03",
+        "rollReason": "2027-12-27..31 EPO closed; 2028-01-01/02 weekend"
+      }
+    },
+    {
+      "key": "ends-23-dec",
+      "title": "Control: period ending 23 December does not roll",
+      "inputs": {
+        "dates": {
+          "deemedNotificationDate": "2027-08-23"
+        },
+        "calendarKnownAt": "2026-12-08T00:00:00Z"
+      },
+      "expected": {
+        "computed": "2027-12-23",
+        "rolled": "2027-12-23"
+      }
+    }
+  ],
+  "source": [
+    {
+      "kind": "treaty",
+      "citation": "EPC Rule 134(1) (closure of any EPO filing office extends to the first day all are open)",
+      "evidence": "V",
+      "url": "https://www.epo.org/en/legal/epc/2020/r134.html",
+      "note": "Research section 3.1 [V]."
+    },
+    {
+      "kind": "official-notice",
+      "citation": "OJ EPO 2026, A30 (closing days 2027, notice of 27 May 2026)",
+      "evidence": "V",
+      "note": "Research section 3.2 [V]. Office assignment of office-specific days is inferred (Munich; Berlin; The Hague)."
+    },
+    {
+      "kind": "treaty",
+      "citation": "EPC Rule 131(2)-(5) (start the day after the event; same-numbered day, else last day of the month)",
+      "evidence": "K",
+      "url": "https://www.epo.org/en/legal/epc/2020/r131.html"
+    }
+  ],
+  "openQuestions": [
+    "Confirm from the EPO 2028 closing-days notice that Monday 3 January 2028 is open at Munich, The Hague and Berlin."
+  ]
+}

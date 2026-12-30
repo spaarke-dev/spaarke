@@ -16,7 +16,9 @@
 > Execution evidence: `projects/spaarke-ai-architecture-redesign-r1/tasks/TASK-INDEX.md`
 > + `notes/g-p*-*.md`. §0-3 unchanged from v0.2.6.
 >
-> **Last updated**: 2026-07-07 (see §9 revision log for full history).
+> **Last updated**: 2026-07-07 (see §9 revision log for full history); §4.2 engine row corrected 2026-12-04; §5.11 added and §6.6 brought up to date 2026-12-24.
+>
+> **Read with**: [`SPAARKE-AI-PLATFORM-MODEL.md`](SPAARKE-AI-PLATFORM-MODEL.md) (2026-12-04) — the owner's platform rules: one platform with several orchestrators, surfaces by persona, what "playbook" means, specialist capabilities with two doors, and the known divergences (issues #3650–#3664).
 >
 > **Purpose**: single canonical reference for the Spaarke AI platform's target
 > architecture and component design, anchored in real use cases. Consolidates
@@ -2265,7 +2267,7 @@ Every Action declares `kind`:
 |---|---|---|---|
 | **`prompted`** | JPS render → one structured-output LLM call | `ActionRunner` + `PromptSchemaRenderer` (+`PromptSchemaOverrideMerger`, `ActionResolver`) — `Services/Ai/LinearConsumers/`, exists | The overwhelming majority: summarize, classify, extract, pre-fill proposal, reminder text, refusal template |
 | **`coded`** | registered C# workflow class (E-1 `ICodedWorkflow` convention); reads its prompts from child Action rows | `DailyBriefingNarrator`+`DailyBriefingCollector` are the first instances (Wave-11 pattern) | Genuinely compound flows: briefing collect-narrate-deliver, negotiation-cycle steps, future composite analyses |
-| *(frozen)* node-graph engine | `PlaybookOrchestrationService` + 33 executors | exists; **TL** — no new capability lands on it | ONLY the existing Insights pipelines, until they next restructure (OQ-2) |
+| *(frozen)* node-graph engine | `PlaybookOrchestrationService` + 33 executors | exists; **TL** — no new capability lands on it | Intended: ONLY the existing Insights pipelines (OQ-2). **As of 2026-12-04 it also serves** profile on upload and email analysis (`AppOnlyAnalysisService`), the playbook run and analysis endpoints, the scheduler, workspace prefill and MCP `spaarke_run_playbook`. Retirement by caller: issue #3663; see [`SPAARKE-AI-PLATFORM-MODEL.md`](SPAARKE-AI-PLATFORM-MODEL.md) §4 |
 
 Consequences (all operator-ratified 2026-07-05): `PlaybookExecutionEngine`
 retires (its callers re-point); `AnalysisOrchestrationService` legacy path
@@ -2289,6 +2291,10 @@ maintained-but-frozen representation, retired by attrition. ADR-037 amended
 accordingly (2026-07-05): its engine-steering default is rescinded; its
 section-name-keyed streaming contract survives, binding for ANY composite
 executor.
+
+#### 4.2.2 "Playbook" after the freeze (2026-11-25)
+
+The freeze above covers the node-graph **engine** only. The Playbook *concept* (ontology D-209: how a legal procedure is carried out; JPS, legal and contract-review formats) and composite capabilities (prompted Actions and `coded` workflows invoked through Bindings) are live. Agreement/NDA review, chat Text path, document profiling, invoice AI and email triage are Actions; Daily Briefing is coded; only Insights, the analysis workspace and scheduled playbooks remain on the engine. See [`playbook-architecture.md`](playbook-architecture.md) for the four meanings of "playbook" and the constraints.
 
 ### 4.3 The session ledger (the composition backbone)
 
@@ -2457,6 +2463,57 @@ design covers the Action Engine FRs"; its novel contributions (gate taxonomy,
 template/instance/run lifecycle, scheduled dispatch, resource-registry search)
 are absorbed into T-06/T-02/T-08 and the catalog.
 
+### 5.11 Components added after the 2026-07 record
+
+| Component | What it does | Source |
+|---|---|---|
+| **Context Binder** | Resolves an Action's declared inputs into grounding context and the operand (ADR-043). Used by Click/Text dispatch and the chat context provider | [`IContextBinder.cs`](../../src/server/api/Sprk.Bff.Api/Services/Ai/Context/IContextBinder.cs), [`ContextBinder.cs`](../../src/server/api/Sprk.Bff.Api/Services/Ai/Context/ContextBinder.cs) |
+| **Stated profile** | Reads the caller's own `sprk_userprofile` row and practice areas; the Context Binder renders it into the grounding context | [`StatedProfileReader.cs`](../../src/server/api/Sprk.Bff.Api/Services/Ai/Context/StatedProfileReader.cs), [`StatedProfileRenderer.cs`](../../src/server/api/Sprk.Bff.Api/Services/Ai/Context/StatedProfileRenderer.cs) |
+| **Run record** | `sprk_playbookrun` with one `sprk_playbooknoderun` row per step (§6.6) | [`PlaybookRunRecordStore.cs`](../../src/server/api/Sprk.Bff.Api/Services/Ai/PlaybookRuns/PlaybookRunRecordStore.cs) |
+| **`IPlaybookRunAi`** | The caller-bound seam for starting and reading runs from REST and MCP | [`IPlaybookRunAi`](../../src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/IPlaybookRunAi.cs), implemented by [`DetachedPlaybookRunner.cs`](../../src/server/api/Sprk.Bff.Api/Services/Ai/PlaybookRuns/DetachedPlaybookRunner.cs) |
+| **`IAgreementAi`** | App-only agreement AI for background work (intake and contract review) | [`IAgreementAi`](../../src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/IAgreementAi.cs) |
+| **Intake harness** | One class per request type owns the Analyse, Build and Persist steps; the intake job handler owns the other stages and the run | [`IIntakeHarness.cs`](../../src/server/api/Sprk.Bff.Api/Services/Intake/Harnesses/IIntakeHarness.cs), [`IntakeHarnessRegistry.cs`](../../src/server/api/Sprk.Bff.Api/Services/Intake/Harnesses/IntakeHarnessRegistry.cs), [`NdaIntakeHarness.cs`](../../src/server/api/Sprk.Bff.Api/Services/Intake/Harnesses/Nda/NdaIntakeHarness.cs), [`IntakeRunJobHandler.cs`](../../src/server/api/Sprk.Bff.Api/Services/Intake/IntakeRunJobHandler.cs) |
+
+#### The `PublicContracts` facades (ADR-013)
+
+Source folder: [`Services/Ai/PublicContracts/`](../../src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/). Rule for this list: every interface declared in a `.cs` file in the folder is a facade or seam, except the two named after the table. Records, enums, static helpers and the implementing and `Null*` classes in the folder are not listed.
+
+| Interface (31) | Purpose |
+|---|---|
+| [`IActionSeam`](../../src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/IActionSeam.cs) | Create a notification or task, or update a record, without a chat session |
+| [`IAgentProfileToolAccess`](../../src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/IAgentProfileToolAccess.cs) | Which tools the caller's agent profile allows |
+| [`IAgreementAi`](../../src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/IAgreementAi.cs) | App-only agreement work: classify, edit and position plans, redline summary, key terms, obligations |
+| [`IAiKeylessProbe`](../../src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/IAiKeylessProbe.cs) | Managed-identity probe of the AI services of a stamp |
+| [`IAnalysisStartAi`](../../src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/IAnalysisStartAi.cs) | Start (create) an analysis as the caller |
+| [`IBriefingAi`](../../src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/IBriefingAi.cs) | Narrative text for briefings and summaries |
+| [`ICommunicationClassificationAi`](../../src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/ICommunicationClassificationAi.cs) | Classify and extract from a communication |
+| [`ICommunicationCreateTaskAi`](../../src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/ICommunicationCreateTaskAi.cs) | Extract task candidates from an email |
+| [`ICommunicationProposeAi`](../../src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/ICommunicationProposeAi.cs) | Propose field updates from a communication |
+| [`ICommunicationTriageAi`](../../src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/ICommunicationTriageAi.cs) | Email triage |
+| [`IComposeMemoryCapture`](../../src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/IComposeMemoryCapture.cs) | Capture record insights from a Compose session |
+| [`IComposePdfIntakeSource`](../../src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/ComposePdfIntakeSource.cs) | Structured PDF layout for Compose |
+| [`IComposeTemplateSource`](../../src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/ComposeTemplateSource.cs) | Resolved Word template for Compose |
+| [`IConsumerRoutingService`](../../src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/IConsumerRoutingService.cs) | Read and resolve Bindings |
+| [`IContractReviewAi`](../../src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/IContractReviewAi.cs) | Start and read a general contract review or redline as the caller |
+| [`IDocketExtractionAi`](../../src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/IDocketExtractionAi.cs) | Docketing field extraction |
+| [`IDocumentProfileAi`](../../src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/IDocumentProfileAi.cs) | Profile a saved document as the caller |
+| [`IEmailDraftAi`](../../src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/IEmailDraftAi.cs) | Short email drafting |
+| [`IFileSummarizeAi`](../../src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/IFileSummarizeAi.cs) | Summarise workspace files |
+| [`IInsightsAi`](../../src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/IInsightsAi.cs) | Insights Engine: answer, search, ingest, record topics |
+| [`IInvoiceAi`](../../src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/IInvoiceAi.cs) | Invoice reading, classification, coding and billing rules |
+| [`IObservationMirror`](../../src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/IObservationMirror.cs) | Mirror Insights observations to Dataverse |
+| [`IOrganizationalContextProvider`](../../src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/IOrganizationalContextProvider.cs) | Microsoft 365 organisation context; only a no-op implementation ships |
+| [`IPlaybookRunAi`](../../src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/IPlaybookRunAi.cs) | Authorize, start, read and cancel a playbook or Binding run as the caller |
+| [`IPreferenceMemoryCapture`](../../src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/IPreferenceMemoryCapture.cs) | Capture user preference memory |
+| [`IRecordMatchingAi`](../../src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/IRecordMatchingAi.cs) | Record matching search |
+| [`IRelocatedFileIndexing`](../../src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/IRelocatedFileIndexing.cs) | Re-index a document whose file moved |
+| [`IRetrievalAccessTrim`](../../src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/IRetrievalAccessTrim.cs) | Trim retrieval results to what the caller may read |
+| [`ISessionTraceReader`](../../src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/ISessionTraceReader.cs) | Read a session trace from the ledger |
+| [`IUiActionAckCoordinator`](../../src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/IUiActionAckCoordinator.cs) | Client acknowledgement of UI-affecting tool results |
+| [`IWorkspacePrefillAi`](../../src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/IWorkspacePrefillAi.cs) | Wizard pre-fill |
+
+The folder declares two more interfaces that callers do not use to reach AI: [`IRoutingContext`](../../src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/IConsumerRoutingService.cs) (the input shape passed to `IConsumerRoutingService`) and [`IDurableWorkflow`](../../src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/DurableWorkflowContract.cs) (the declaration a durable workflow implements for its host).
+
 ---
 
 ## 6. Configuration model (the manifest: Action + Binding)
@@ -2511,7 +2568,9 @@ editor) + `ScopeConfigEditor` PCF (+ Binding editor variant).
 
 ### 6.4 Single-routing-surface rule (BINDING)
 
-The Binding table is the ONLY answer to "which capability runs".
+The Binding table is the ONLY answer to "which capability runs" in the Console and chat. Callers that
+name a playbook id or a service directly (Copilot MCP tools, playbook and analysis endpoints, the
+scheduler) are listed in [`ai-guide-consumer-wiring.md`](../guides/ai-guide-consumer-wiring.md) §1.
 `LinearConsumers` appsettings maps, `Workspace.*PlaybookId` fallbacks, and
 `Insights.Playbooks.Map` all migrate to rows and delete. `ConsumerTypes.cs`
 remains compile-time constants only, boot-reconciled against rows.
@@ -2524,6 +2583,21 @@ docs for the extended tables (+ `sprk_playbooknode` frozen-state doc);
 `docs/data-model/INDEX.md` reconciled; R4 seed-data taxonomy + broken
 `Seed-JpsActions.ps1` sources delete; `Seed-PlaybookConsumers.ps1` regenerates
 from the table.
+
+
+### 6.6 The AI-run record (`sprk_playbookrun`, decided 2026-11-25)
+
+`sprk_playbookrun` (display name "AI Run") is the durable record of an AI run, and `sprk_playbooknoderun` records its steps. The table keeps its name, as the Binding (`sprk_playbookconsumer`) did. The session ledger (ADR-040) is erasable and is not the durable record. One writer owns the row shape and its fail-safe write rule: [`PlaybookRunRecordStore`](../../src/server/api/Sprk.Bff.Api/Services/Ai/PlaybookRuns/PlaybookRunRecordStore.cs). The columns (run kind, Action, Binding, parent run, profile version, gate decision and the rest) are in [`Entity.xml`](../../src/dataverse/solutions/SpaarkeMaster/Entities/sprk_playbookrun/Entity.xml).
+
+| Run kind | Written today by |
+|---|---|
+| Engine | [`PlaybookOrchestrationService.cs`](../../src/server/api/Sprk.Bff.Api/Services/Ai/PlaybookOrchestrationService.cs) |
+| Prompted | [`AppOnlyAnalysisService.cs`](../../src/server/api/Sprk.Bff.Api/Services/Ai/AppOnlyAnalysisService.cs) (document profile and email analysis), [`ContractReviewService.cs`](../../src/server/api/Sprk.Bff.Api/Services/Ai/ContractEngine/ContractReviewService.cs) |
+| Coded | [`DetachedPlaybookRunner.cs`](../../src/server/api/Sprk.Bff.Api/Services/Ai/PlaybookRuns/DetachedPlaybookRunner.cs) (Binding runs) |
+
+Not every AI run is recorded yet: the chat dispatch and event paths write no run row, and intake keeps its run state on `sprk_processingjob` ([`IntakeRunStore.cs`](../../src/server/api/Sprk.Bff.Api/Services/Intake/IntakeRunStore.cs)).
+
+Governed by the ADR-039 amendment of 2026-11-25 (MUST record every AI run here; MUST NOT add a second AI-run store).
 
 ---
 
@@ -2546,7 +2620,7 @@ turn (the surviving D1 dial).
 `invoke(binding_id, args)` — zero LLM. Chips are `{target_binding_id,
 chip_label, prefill_slots?}` rendered from the just-completed Binding's
 `chip_transitions` + "…or something else?" NL fallback (M3). Hard slashes
-(`/clear /new-session /help /export /save-to-matter /pin /playbooks`) execute
+(`/clear /new-session /help /export /save-to-matter /playbooks`) execute
 deterministically client-side (`CommandRouter`/`HardSlashExecutor`); the four
 retained soft slashes map to direct invocations (E-3). Wizard/ribbon/card
 launchers carry binding ids.
@@ -2725,6 +2799,8 @@ per-task evidence: `projects/spaarke-ai-architecture-redesign-r1/tasks/TASK-INDE
 
 | Version | Date/Time | Author | Notes |
 |---|---|---|---|
+| v0.5.2 | 2026-12-04 | Claude Opus 5.5 (specialist-legal-agents-r1, owner-directed) | §4.2 frozen-engine row corrected: the engine still serves profile on upload, email analysis, run and analysis endpoints, the scheduler, prefill and MCP run_playbook (review of origin/master b222fcc4e3). Status banner links the new [`SPAARKE-AI-PLATFORM-MODEL.md`](SPAARKE-AI-PLATFORM-MODEL.md). No other content change. |
+| v0.5.1 | 2026-11-25 | Claude Sonnet 5.5 (specialist-legal-agents-r1; owner decision 2026-11-25) | **"Playbook" terminology and AI-run record.** Added §4.2.2 (the freeze covers the node-graph engine only; the Playbook concept and composite capabilities are live; points to `playbook-architecture.md`) and §6.6 (`sprk_playbookrun` is the one AI-run record for engine, prompted and coded runs; column plan; schema decided, not yet changed). Companion: ADR-039 amendment 2026-11-25. No section renumbering. |
 | v0.5 | 2026-07-07 | Claude Fable 5 (redesign-r1 task 052, FR-P4-03) | **Status flipped CONVERGED TARGET → SHIPPED ARCHITECTURE.** P0–P3 complete (G-P0/G-P1/G-P2 passed; G-P3 through three UAT fix rounds; P4 in flight); ADR-039 + ADR-040 recorded Accepted. New **§8.1 As-built record**: landed-as-designed highlights + nine as-built deltas (SideEffectGateAIFunction, TypedHandlerResumeExecutor + 422/transcript gate outcomes, OpenAiFunctionSchemaValidator + inputschemas mirrors, honesty-directive layer, workspace_open_tab assistant-drivable layout tabs, E-2 adapter relocation, F-1 accepted-with-note residual, partial soft-slash coverage, document-creation refusal policy). No changes to §0-7 design content. |
 | v0.1 | 2026-07-04 15:00 (approx) | Claude (with operator direction) | Initial draft. §0-3 (intro, product context, competitive landscape, use case catalog) drafted for review. Architecture and component sections deferred pending §3 approval. |
 | v0.2 | 2026-07-04 19:30 (approx) | Claude (with operator direction) | **Sequence framing** added as §3.0 — establishes UCs as connected nodes in a session graph, not isolated tools. Every UC in §3.A-H updated with **Typical prior context** and **Typical next steps** fields defining handoff patterns. **Category H (Task and workflow orchestration)** added with 6 UCs (H-1 through H-6). **UC-G-3 (Document-to-matter-to-communication)** and **UC-G-4 (Briefing-to-action)** added as canonical composition journeys. **Competitive landscape** expanded with **Wordsmith AI** (direct market overlap, chat-only) and **Peppermint Technology** (Power Platform sibling, not AI-native). §0.1, §0.3, §0.4, §0.5 updated to reflect sequence framing. §4-8 remain deferred to v0.3. |

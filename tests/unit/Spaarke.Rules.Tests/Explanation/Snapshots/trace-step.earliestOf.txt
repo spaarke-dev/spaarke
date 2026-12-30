@@ -1,0 +1,1 @@
+Take the earliest of the saved dates a, b and c: 15 Jan 2027

@@ -35,7 +35,7 @@
       "logicalName": "sprk_procedure",
       "privilegeName": "prvReadsprk_procedure",
       "reason": "ebilling-r1 089e: removing or previewing a Procedure override asks the caller's own Read on that Procedure (ProcedureAssignmentEndpoints.RequireReadOnTheOverridesSubject), and the rule-set list and GET ask Read on a set's Procedure (BillingAdminAuthorization). Billing Administrator holds it at Deep from its holder's own unit (089e fix round 1), which misses a Procedure owned in the customer's top unit for a child-unit admin; Deep from the customer top unit's copy reaches it, and none owned in Secure Record.",
-      "evidence": "Read-only, spaarkedev1, 2026-11-04: metadata names prvReadsprk_procedure (Id=3618ae14-d40b-4fc2-ad79-87d0fd4d0ed9; CanBeDeep true), the name the Billing Administrator role source holds (src/dataverse/solutions/SpaarkeMaster/Roles/Spaarke Billing Administrator.xml). A Procedure is owned by its creator's business-unit team (ProcedureService.CreateAsync, no parents); Secure Record holds no users (NFR-05 clause 2). No sprk_procedure row exists on dev yet (0 rows).",
+      "evidence": "Read-only, spaarkedev1, 2026-11-04: metadata names prvReadsprk_procedure (Id=3618ae14-d40b-4fc2-ad79-87d0fd4d0ed9; CanBeDeep true), the name the Billing Administrator role source holds (src/dataverse/solutions/SpaarkeMaster/Roles/Spaarke Billing Administrator.xml). A Procedure is owned by the customer's restricted-content owner team (ProcedureService.CreateAsync, RecordOwnershipContext.ForProcedure; ebilling-r1 ISS-080); Secure Record holds no users (NFR-05 clause 2). No sprk_procedure row exists on dev yet (0 rows).",
       "addedBy": "ebilling-r1 task 089e fix round 2"
     },
     {

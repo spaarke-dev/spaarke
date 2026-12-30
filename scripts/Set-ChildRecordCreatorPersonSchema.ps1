@@ -61,6 +61,9 @@
                      NEVER creates a missing column or relationship (that would put them in SpaarkeCore, the wrong
                      solution): it reports FAIL "import the owning solution first" and exits 1. The D-136 narrow profile
                      is checked in, and added to, SpaarkeMaster -- not SpaarkeCore.
+                     OntologyPlatformSolution is a development solution and is never delivered to a customer: where it is absent
+                     AND SpaarkeMaster is installed as a managed solution, its check is an INFO line. Where SpaarkeMaster is
+                     unmanaged or missing (a development environment), its absence is still a FAIL.
       (e) PUBLISH    every child table.
 
     INFORMATIONAL (never written): how many existing rows of each table were created by an application user and carry no
@@ -161,7 +164,7 @@ $Column = 'sprk_createdbyperson'
 $ColumnSchemaName = 'sprk_CreatedByPerson'
 $NavigationProperty = 'sprk_CreatedByPerson'
 $TargetEntity = 'systemuser'
-$Tables = @('sprk_document', 'sprk_todo', 'sprk_event', 'sprk_eventlog', 'sprk_communication', 'sprk_communicationthread', 'sprk_communicationattachment', 'sprk_communicationparticipant', 'sprk_emailreviewlog', 'sprk_analysis', 'sprk_analysisoutput', 'sprk_emailartifact', 'sprk_attachmentartifact', 'sprk_fileversion', 'sprk_invoice', 'sprk_spendsignal', 'sprk_spendsnapshot', 'sprk_memo', 'sprk_reportcard', 'sprk_budget', 'sprk_kpiassessment', 'sprk_billingevent', 'sprk_budgetrevision', 'sprk_decisionrecord', 'sprk_signal', 'sprk_invoicesubmission', 'sprk_invoiceapproval', 'sprk_externalidentifier', 'sprk_invoicecorrection', 'sprk_procedure', 'sprk_procedureversion', 'sprk_policy', 'sprk_policyversion', 'sprk_ruleset', 'sprk_procedureassignment', 'sprk_storedfile', 'sprk_processingjob')
+$Tables = @('sprk_document', 'sprk_todo', 'sprk_event', 'sprk_eventlog', 'sprk_communication', 'sprk_communicationthread', 'sprk_communicationattachment', 'sprk_communicationparticipant', 'sprk_emailreviewlog', 'sprk_analysis', 'sprk_analysisoutput', 'sprk_emailartifact', 'sprk_attachmentartifact', 'sprk_fileversion', 'sprk_invoice', 'sprk_spendsignal', 'sprk_spendsnapshot', 'sprk_memo', 'sprk_reportcard', 'sprk_budget', 'sprk_kpiassessment', 'sprk_billingevent', 'sprk_budgetrevision', 'sprk_decisionrecord', 'sprk_signal', 'sprk_invoicesubmission', 'sprk_invoiceapproval', 'sprk_externalidentifier', 'sprk_invoicecorrection', 'sprk_procedure', 'sprk_procedureversion', 'sprk_policy', 'sprk_policyversion', 'sprk_ruleset', 'sprk_procedureassignment', 'sprk_storedfile', 'sprk_processingjob', 'sprk_importbatch', 'sprk_ipwizardrun', 'sprk_iprightlink', 'sprk_iprenewal')
 # ebilling-r1 task 081 (procedure model 13, O-23; ontology F4-1 / D-173; UAC #2276): before this script secures ANY unsecured column, on any
 # table, it asserts the column holds no value yet (Test-ColumnEmptyBeforeSecuring, section (c)). 080 created the four Procedure/policy
 # columns unsecured; the owner created sprk_budgetrevision's, sprk_decisionrecord's and sprk_signal's by hand. ebilling-r1 task 090 (UAC
@@ -192,6 +195,8 @@ function Find-CreatorPersonRelationship([string]$Table, [scriptblock]$Read) {
     }
     return $null
 }
+# Solutions that exist only in a development environment and are never delivered to a customer (see section (d)).
+$DevelopmentSolutions = @('OntologyPlatformSolution')
 # Where a table's column travels when it is NOT SpaarkeCore. D-135 (c)(d), closed on dev 2026-10-12: the column on these
 # tables is in BOTH solutions below, each of which holds the whole table, and not in SpaarkeCore. For such a table section (d)
 # checks those solutions instead of SpaarkeCore, so it does not report a false gap -- and never writes to them (a product
@@ -206,6 +211,16 @@ $SolutionHomes = @{
     sprk_invoiceapproval    = @('SpaarkeMaster')
     sprk_externalidentifier = @('SpaarkeMaster')
     sprk_invoicecorrection  = @('SpaarkeMaster')
+    # spaarke-ip-module-r1 task 037b (b1): scripts/Set-IpWizardRunSchema.ps1 creates the run table and its sprk_createdbyperson
+    # lookup in SpaarkeMaster; this script secures the column and checks it.
+    sprk_ipwizardrun        = @('SpaarkeMaster')
+    # spaarke-ip-module-r1 task 037b (b3a; owner approved, uac-r2 ruling: provenance only, never used for access):
+    # scripts/Set-IpLinkSchema.ps1 creates the link table's sprk_createdbyperson lookup in SpaarkeMaster (canonical relationship name);
+    # this script secures the column and checks it, never creates it.
+    sprk_iprightlink        = @('SpaarkeMaster')
+    # spaarke-ip-module-r1 task 063: scripts/Set-IpRenewalSchema.ps1 creates the renewal table's sprk_createdbyperson lookup in SpaarkeMaster;
+    # this script secures the column and checks it, never creates it. The W3 writer leaves it empty (nobody asked).
+    sprk_iprenewal          = @('SpaarkeMaster')
     # ebilling-r1 task 081: the Procedure tables live only in SpaarkeMaster (task 080's Deploy-ProcedureSchema created each one, its
     # sprk_createdbyperson lookup included); this script secures the column and checks it, never creates it.
     sprk_procedure          = @('SpaarkeMaster')
@@ -220,6 +235,9 @@ $SolutionHomes = @{
     # ebilling-r1 task 086: 088 created sprk_storedfile with the column (Deploy-EbillingStoredFileSchema.ps1, SpaarkeMaster, canonical
     # relationship name); this script secures the column and checks it, never creates it.
     sprk_storedfile           = @('SpaarkeMaster')
+    # spaarke-data-onboarding-r1 task 048: 011's Setup-OnboardingBatchSchema.ps1 created sprk_importbatch with the column, field-secured
+    # with this same profile pair (SpaarkeMaster); this script checks it, never creates it.
+    sprk_importbatch          = @('SpaarkeMaster')
 }
 
 # ── Auth + helpers ──────────────────────────────────────────────────────────────────────────────────────────
@@ -376,7 +394,7 @@ if ($OntologyWriterApplicationId) {
     $u = @((Invoke-DvGet "systemusers?`$select=systemuserid,fullname&`$filter=applicationid eq $OntologyWriterApplicationId").value) | Select-Object -First 1
     if ($u) { $ontologyWriterUsers += $u } else { Report 'FAIL' "no application user for the ontology writer appId $OntologyWriterApplicationId in this environment" }
 }
-# Task 267 (#2618): every default team but the ontology writer unit's -- that team must be in NO field-security profile (H7b S24).
+# Task 267 (#2618) + OQ-1 (a) 2026-12-06: every default team but the reserved units' (the ontology writer unit's, H7b S24; the External Collaborators unit's) -- those must be in NO field-security profile.
 $defaultTeamSplit = Split-DvDefaultTeamsByOntologyWriterUnit -Api $Api -Headers $headers -DefaultTeams @((Invoke-DvGet 'teams?$select=teamid,name,_businessunitid_value&$filter=isdefault eq true').value)
 $defaultTeams = $defaultTeamSplit.ReaderTeams
 function Ensure-Member([string]$ProfileId, [string]$ProfileName, [string]$Nav, [string]$Set, $Id, [string]$Label) {
@@ -392,7 +410,8 @@ function Ensure-Member([string]$ProfileId, [string]$ProfileName, [string]$Nav, [
 foreach ($u in $bffUsers) { Ensure-Member $writerId $WriterProfileName 'systemuserprofiles_association' 'systemusers' $u.systemuserid "app user '$($u.fullname)'" }
 foreach ($t in $defaultTeams) { Ensure-Member $readerId $ReaderProfileName 'teamprofiles_association' 'teams' $t.teamid "default team '$($t.name)'" }
 foreach ($t in @(Get-DvOntologyWriterUnitTeamsOnProfile -Api $Api -Headers $headers -ProfileId $readerId -WriterUnitTeams $defaultTeamSplit.WriterUnitTeams)) {
-    Report 'FAIL' "default team '$($t.name)' of the '$OntologyWriterBusinessUnitName' business unit is on $ReaderProfileName -- the ontology writer's unit team must be in NO field-security profile (H7b S24 refuses it); remove it from the profile by hand"
+    $ru = Get-DvReservedUnitOfTeam -Split $defaultTeamSplit -Team $t
+    Report 'FAIL' "default team '$($t.name)' of the '$($ru.Name)' business unit is on $ReaderProfileName -- $($ru.Reason); remove it from the profile by hand"
 }
 foreach ($u in $ontologyWriterUsers) { Ensure-Member $ontologyWriterProfileId $OntologyWriterProfileName 'systemuserprofiles_association' 'systemusers' $u.systemuserid "app user '$($u.fullname)'" }
 
@@ -569,9 +588,23 @@ else {
         }
         $homeMemberships[$Name]
     }
+    # A development solution is not part of the product: a customer receives SpaarkeMaster, managed, and nothing else.
+    function Test-DevelopmentSolutionNotExpected([string]$Name) {
+        if ($Name -notin $DevelopmentSolutions) { return $false }
+        $master = @((Invoke-DvGet "solutions?`$select=uniquename,ismanaged&`$filter=uniquename eq 'SpaarkeMaster'").value) | Select-Object -First 1
+        return [bool]($master -and $master.ismanaged -eq $true)
+    }
+    $notExpected = @{}
     foreach ($c in $homeComponents) {
         foreach ($homeName in $SolutionHomes[$c.Table]) {
             $null = Get-HomeMembership $homeName
+            if (-not $homeMemberships[$homeName]) {
+                if (-not $notExpected.ContainsKey($homeName)) {
+                    $notExpected[$homeName] = Test-DevelopmentSolutionNotExpected $homeName
+                    if ($notExpected[$homeName]) { Report 'INFO' "solution '$homeName' is not installed and is not expected here: it is a development solution, and SpaarkeMaster is installed managed" }
+                }
+                if ($notExpected[$homeName]) { continue }
+            }
             if (-not $homeMemberships[$homeName]) { Report 'FAIL' "solution '$homeName' (which carries $($c.Table)) not found"; continue }
             $how = Test-DvInSolution -Membership $homeMemberships[$homeName] -ComponentId $c.Id -TableMetadataId $c['TableId']
             if ($how -eq 'Direct') { Report 'OK' "$($c.Label) in $homeName" }

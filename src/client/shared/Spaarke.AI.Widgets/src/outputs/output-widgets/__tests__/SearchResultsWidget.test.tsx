@@ -11,7 +11,13 @@
 import React from 'react';
 import '@testing-library/jest-dom';
 import SearchResultsWidget from '../SearchResultsWidget';
-import { renderWithTheme, webLightTheme, webDarkTheme, mockSearchResultsProps } from '../../__tests__/test-utils';
+import {
+  fastestMountMs,
+  renderWithTheme,
+  webLightTheme,
+  webDarkTheme,
+  mockSearchResultsProps,
+} from '../../__tests__/test-utils';
 
 describe('SearchResultsWidget', () => {
   const props = mockSearchResultsProps();
@@ -27,17 +33,11 @@ describe('SearchResultsWidget', () => {
   });
 
   it('renders within 200ms in light theme (NFR-01)', () => {
-    const start = performance.now();
-    renderWithTheme(<SearchResultsWidget {...props} />, webLightTheme);
-    const elapsed = performance.now() - start;
-    expect(elapsed).toBeLessThan(200);
+    expect(fastestMountMs(<SearchResultsWidget {...props} />, webLightTheme)).toBeLessThan(200);
   });
 
   it('renders within 200ms in dark theme (NFR-01)', () => {
-    const start = performance.now();
-    renderWithTheme(<SearchResultsWidget {...props} />, webDarkTheme);
-    const elapsed = performance.now() - start;
-    expect(elapsed).toBeLessThan(200);
+    expect(fastestMountMs(<SearchResultsWidget {...props} />, webDarkTheme)).toBeLessThan(200);
   });
 
   it('renders the search query text', () => {
@@ -53,5 +53,30 @@ describe('SearchResultsWidget', () => {
   it('renders loading state in dark theme without error', () => {
     const { container } = renderWithTheme(<SearchResultsWidget {...props} isLoading={true} />, webDarkTheme);
     expect(container.firstChild).toBeTruthy();
+  });
+
+  describe('renderResultActions', () => {
+    it('renders the returned node in each result card, with the result it was asked for', () => {
+      const render = jest.fn((result: { id: string }) => <button type="button">Open {result.id}</button>);
+      const { getByRole } = renderWithTheme(
+        <SearchResultsWidget {...props} renderResultActions={render} />,
+        webLightTheme
+      );
+      expect(getByRole('button', { name: 'Open r1' })).toBeTruthy();
+      expect(render).toHaveBeenCalledWith(expect.objectContaining({ id: 'r1', title: 'Contract Analysis 2024' }));
+    });
+
+    it('draws nothing extra when it returns null', () => {
+      const { queryByRole } = renderWithTheme(
+        <SearchResultsWidget {...props} renderResultActions={() => null} />,
+        webLightTheme
+      );
+      expect(queryByRole('button')).toBeNull();
+    });
+
+    it('draws nothing extra when the prop is absent (existing users are unchanged)', () => {
+      const { queryByRole } = renderWithTheme(<SearchResultsWidget {...props} />, webLightTheme);
+      expect(queryByRole('button')).toBeNull();
+    });
   });
 });

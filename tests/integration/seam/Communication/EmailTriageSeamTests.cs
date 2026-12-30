@@ -55,6 +55,7 @@ public sealed class EmailTriageSeamTests
             routingGate ?? TestRoutingGate.Disabled(),
             new Sprk.Bff.Api.Tests.TestInfrastructure.RecordOwnershipResolverDouble(),
             (fieldMapping ?? new Mock<IFieldMappingDataverseService>(MockBehavior.Loose)).Object,
+            TestIntakeOptions.Off(),
             NullLogger<CommunicationEnrichmentService>.Instance);
     }
 

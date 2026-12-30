@@ -1,0 +1,121 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="020" project="messaging-communication-app-r4">
+  <metadata>
+    <title>ACS transport assessment (FR-13) — owner confirmation gate</title>
+    <phase>3 Transport (ACS retirement)</phase>
+    <gate>startable; OWNER CONFIRMATION GATE: tasks 021–024 start only after the owner confirms this assessment in writing</gate>
+    <status>completed</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Creates a new notes file (assessment) that gates code removal; no code changes.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Cross-cutting dependency analysis across BFF, tests, jobs, Bicep and provisioning; the removal order and the thread-targeting replacement need significant judgment.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>A</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>none</deps>
+    <tags>backend, infrastructure, bicep, migration</tags>
+    <estimated-effort>1 day</estimated-effort>
+  </metadata>
+
+  <prompt>Write notes/acs-transport-assessment.md: every ACS dependency in the repo (code, tests, config, DI, packages, Event Grid, jobs, Bicep, provisioning readiness, docs, data columns), what each removal breaks, how a Message lands in the right thread without an ACS thread id, the removal order, and whether Message sends fail today where ACS is not deployed (ACME configuration). No code changes. The owner confirms the document before tasks 021–024 start.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in the Spaarke communication pipeline (ADR-045/046), Azure Communication Services and the provisioning Bicep stack.</role>
+  <goal>A complete, evidence-cited assessment exists that answers the two mandatory questions, gives a removal order tasks 022–024 can follow literally, and states the §11 answers for the native sender.</goal>
+
+  <context>
+    <background>Owner Q5 (2026-12-07): Spaarke-native channel, drop ACS after an assessment the owner confirms. design.md §12.2–§12.5 hold the preliminary inventory (38 BFF source files, 55 test files, two packages, acs-communication.bicep behind deployAcsMessaging=false). design.md §12.3: the BFF builds ACS clients lazily and throws on the first ACS call when Communication:Acs:Endpoint is empty (AcsServiceCollectionExtensions.cs 36-45, 81-93), so Messages likely fail where ACS is absent. ACS Chat retires 2028-09-30 (#3885).</background>
+    <relevant-files>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Communication/Acs/AcsServiceCollectionExtensions.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Communication/Channels/MessagingChannelSender.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Communication/Channels/MessagingIngestor.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Communication/Threads/MessagingThreadKeyStrategy.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Communication/CommunicationService.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Api/AcsEventGridEndpoints.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Jobs/Handlers/IncomingMessagingJobHandler.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Communication/Membership/MembershipReconciler.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Infrastructure/DI/CommunicationModule.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Sprk.Bff.Api.csproj</file>
+      <file role="canonical-reference">infrastructure/bicep/customer.bicep</file>
+      <file role="canonical-reference">infrastructure/bicep/modules/acs-communication.bicep</file>
+      <file role="canonical-reference">src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/SubscriptionReadiness/SubscriptionReadinessOptions.cs</file>
+      <file role="canonical-reference">docs/architecture/SPAARKE-ENVIRONMENT-RESOURCE-INVENTORY.md</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="none" status="complete">No task prerequisite; runs in parallel with Phase 1.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">This task changes no file outside projects/messaging-communication-app-r4/notes/ (no code, test, config, Bicep or doc edits).</constraint>
+    <constraint source="project">Every inventory row cites file:line (or resource name) and is produced from Grep/Glob runs recorded in the document (Azure.Communication, \bAcs[A-Z], acs in tests, deployAcsMessaging, Microsoft.Communication, Microsoft.EventGrid, sprk_acs).</constraint>
+    <constraint source="project">The document MUST answer: (1) how a native send targets a thread with no ACS thread id — request.ThreadId, else the record's default thread or the Direct pair thread — and what replaces MessagingThreadKeyStrategy; (2) whether Message sends fail where ACS is absent, confirmed from code paths and from ACME's configuration (read-only: app settings via the deployment docs or config files in the repo; no live change); (3) every ACS-only test and whether it is scaffolding (delete) or guards live non-ACS behaviour (move), per ADR-038.</constraint>
+    <constraint source="ADR-045">The native sender is specified behind the existing ICommunicationChannelSender seam, extending the PostToRecordThreadAsync "same pipeline, no send" path; no new seam. The §11 three answers for it are written in the document.</constraint>
+    <constraint source="ADR-046">sprk_acs* columns stay as history (no data migration); the document lists them as retained.</constraint>
+    <constraint source="NFR-08">No live Azure or Dataverse change; any live read is read-only.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/adr/ADR-045-communication-architecture.md</file>
+      <file>.claude/adr/ADR-046-acs-messaging-channel.md</file>
+      <file>.claude/adr/ADR-052-workload-placement.md</file>
+      <file>.claude/adr/ADR-004-job-contract.md</file>
+      <file>.claude/adr/ADR-010-di-minimalism.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/constraints/provisioning.md</file>
+      <file>.claude/constraints/azure-deployment.md</file>
+      <file>.claude/agent-memory/researcher/acs-chat-attachments-metadata-retirement-2026-12-07.md</file>
+      <file>docs/architecture/communication-service-architecture.md</file>
+      <file>docs/architecture/SPAARKE-NOTIFICATION-SPINE-ARCHITECTURE.md</file>
+      <file>docs/guides/COMMUNICATION-DEPLOYMENT-GUIDE.md</file>
+      <file>projects/messaging-communication-app-r4/design.md</file>
+      <file>projects/messaging-communication-app-r4/notes/reuse-scan.md</file>
+    </files>
+    <patterns>
+      <pattern name="No-transport message write" location="src/server/api/Sprk.Bff.Api/Services/Communication/CommunicationService.cs:2340">PostToRecordThreadAsync: the "same pipeline, no send" path the native sender extends.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Run and record the inventory searches; build the dependency table (item, file:line, role, what breaks on removal, owning task 022/023/024, retained-as-history flag).</step>
+    <step order="2">Trace a Message send end to end (SendMessageAsync → MessagingChannelSender → ACS → Event Grid echo → IncomingMessagingJobHandler → MessagingIngestor dedupe) and the thread key; write the thread-targeting answer.</step>
+    <step order="3">Answer the ACME question from code (AcsServiceCollectionExtensions lazy clients) and configuration evidence.</step>
+    <step order="4">Classify every ACS test (scaffolding vs maintain, ADR-038) and list the ArchTests that reference ACS files.</step>
+    <step order="5">Write the removal order (022 native sender → 023 BFF removal → 024 provisioning removal → 031 dev resource), the §11 answers for the native sender, and the ADR-046 amendment points task 021 needs.</step>
+    <step order="6">Hand the document to the main session for the owner's written confirmation; record the confirmation (date, wording) at the top of the document when it arrives.</step>
+    <step order="7">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` only after the owner's confirmation is recorded — the bracketed ASCII token is mandatory, the emoji alone is not greppable (Step 5 status token table + FAILURE-MODES G-16)</step>
+    <step order="8">If any deviations from plan, document in projects/messaging-communication-app-r4/notes/task-020-notes.md</step>
+  </steps>
+
+  <escalation>
+    <trigger>If any user-visible feature is found to depend on ACS (contrary to design.md §12.2), STOP and escalate (root CLAUDE.md §6) before finishing the removal order.</trigger>
+    <trigger>If thread targeting cannot be reproduced without an ACS thread id for some current send (e.g. a thread resolvable only through the ACS key), STOP and escalate with the case.</trigger>
+  </escalation>
+
+  <tools>
+    <tool name="terminal">Grep/Glob inventory; git log for history of ACS files</tool>
+  </tools>
+
+  <outputs>
+    <output type="docs">projects/messaging-communication-app-r4/notes/acs-transport-assessment.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">The document lists every match of the recorded searches under src/**, tests/**, infrastructure/** and docs/** with file:line and a removal effect; counts reconcile with the reuse-scan figures (38 BFF files, 55 test files, 2 packages) or explain the difference.</criterion>
+    <criterion testable="true">It answers thread targeting without an ACS thread id for all three cases (request.ThreadId, record default thread, Direct pair) and names the replacement for MessagingThreadKeyStrategy.</criterion>
+    <criterion testable="true">It confirms or refutes, with evidence, that Message sends fail where ACS is not deployed (ACME configuration).</criterion>
+    <criterion testable="true">It classifies each ACS test as delete (scaffolding) or move (guards non-ACS behaviour) per ADR-038.</criterion>
+    <criterion testable="true">It gives a removal order, the sprk_acs* columns retained as history, the provisioning items for customer-provisioning-orchestration-r1's review, and the §11 answers for the native sender.</criterion>
+    <criterion testable="true">Negative: git diff shows no change outside projects/messaging-communication-app-r4/notes/.</criterion>
+    <criterion testable="true">The owner's written confirmation is recorded in the document before the task is marked done.</criterion>
+  </acceptance-criteria>
+
+  <notes>spec.md FR-13; design.md §12. The ACME answer is also reported to the owner (spec Unresolved Questions).
+COMPLETED 2026-12-07. notes/acs-transport-assessment.md (owner confirmed 2026-12-07: "Yes, confirm 020"). Neither escalation trigger fired. Counts: 38 BFF files confirmed (+8 real dependents the \bAcs[A-Z] pattern misses), 2 packages confirmed, 33 genuine test files (+5 indirect; the 55 figure counted 19 HMAC/Uac false positives). Thread targeting needs no ACS id; MessagingThreadKeyStrategy is rewritten in place (Skip for the external post, CreateNew otherwise), not deleted. ACME: internal Message sends return 500 CHANNEL_SEND_FAILED and save nothing. Tests: delete 86, move 73, 10 conditional; 7 ArchTests to update. Filed: #3902, #3903, #3904 (notes/defer-issues.md); deviations in notes/task-020-notes.md.
+rework: none task 020</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

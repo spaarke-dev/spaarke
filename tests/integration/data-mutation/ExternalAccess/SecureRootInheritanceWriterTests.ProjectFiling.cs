@@ -92,6 +92,30 @@ public partial class SecureRootInheritanceWriterTests
         ShouldNotBeSecured(project, "filed under an ordinary matter");
     }
 
+    /// <summary>
+    /// DI-189 (#3432): every application read answered as the PRODUCTION record read hands it back from Dataverse's JSON
+    /// (<c>versionnumber</c> a whole JSON number, <c>sprk_issecure</c> a bool, the pair id a string): a first filing under an
+    /// ordinary matter writes the pair at the version read, and a filing under a secure matter is still refused.
+    /// </summary>
+    [Fact]
+    public async Task ProjectFiling_Route_ReadsAsTheRealRecordReadReturnsThem_FileAtTheVersionRead_AndStillRefuseASecureMatter()
+    {
+        var (secure, ordinary) = Matters();
+        var project = Project();
+        var appOnly = AppUpdatesTheWorld(asTheRealReadReturnsIt: true);
+
+        var refused = await FileThroughTheRoute(project, FilingBody(secure, RecordTypeRef(_fixture, "sprk_matter")), Scripted(),
+            appOnly.Object);
+        var filed = await FileThroughTheRoute(project, FilingBody(ordinary, RecordTypeRef(_fixture, "sprk_matter")), Scripted(),
+            appOnly.Object);
+
+        RouteReason(refused).Should().Be(ProjectMatterFiling.SecureMatterCode);
+        RouteStatus(filed).Should().Be(StatusCodes.Status204NoContent, RouteDetail(filed));
+        PairIdOf(project).Should().Be(ordinary.ToString("D"));
+        appOnly.Verify(s => s.UpdateRecordFieldsIfUnchangedAsync("sprk_project", project,
+            It.Is<Dictionary<string, object?>>(f => f.Count == 2), 1L, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
     /// <summary>The same matter again is 204 with nothing written, whatever <c>move</c> says.</summary>
     [Theory]
     [InlineData(false)]

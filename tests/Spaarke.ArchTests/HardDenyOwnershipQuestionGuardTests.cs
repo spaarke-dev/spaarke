@@ -2,6 +2,7 @@ using System.Reflection;
 using Microsoft.Xrm.Sdk;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Finance.Files;
+using Sprk.Bff.Api.Services.Rules.Store;
 using Xunit;
 
 namespace Spaarke.ArchTests;
@@ -56,7 +57,21 @@ public class HardDenyOwnershipQuestionGuardTests
     private static readonly string[] Asks =
         [nameof(IRecordOwnershipResolver.ResolveOwnerAsync), nameof(IRecordOwnershipResolver.ResolveOwningTeamAsync)];
 
-    private static readonly string[] TableBuilders = [nameof(RecordOwnershipContext.ForRow), nameof(RecordOwnershipContext.ForChild)];
+    private static readonly string[] TableBuilders =
+        [nameof(RecordOwnershipContext.ForRow), nameof(RecordOwnershipContext.ForChild)];
+
+    /// <remarks>spaarke-rules-engine-r1 Q-700-1: <c>ForOfficialRulesRelease</c> names the row's table too (only <c>sprk_ruleset</c> or
+    /// <c>sprk_storedfile</c>, and it names no parent), but it is accepted as the question of a hard-deny writer for these methods
+    /// ALONE (review K3: not for a whole type, so a direct ask added to <c>StageCreateFlipAsync</c> with another question is seen).
+    /// <c>StoredFileService.AskOfficialRulesReleaseOwnerAsync</c> is the one method that asks the resolver the Official question for a file;
+    /// <c>ReleaseImporter.CreateRowAsync</c> asks it for the release row. Their callers are pinned by
+    /// <c>OfficialRulesReleaseOwnerCallerGuardTests</c>.</remarks>
+    private static readonly IReadOnlyList<Entry> OfficialQuestionAskers =
+    [
+        new(typeof(StoredFileService).FullName!, OfficialRulesReleaseOwnerCallerGuardTests.AskOfficial,
+            "the Official rules release bundle file's owner question (Q-700-1), put to the resolver nowhere else"),
+        new(typeof(ReleaseImporter).FullName!, "CreateRowAsync", "the Official rules release row's owner question (Q-700-1)"),
+    ];
 
     /// <summary>Every way to build a question that does not name the row's table through the one builder.</summary>
     private static readonly string[] BannedBuilders =
@@ -122,6 +137,27 @@ public class HardDenyOwnershipQuestionGuardTests
             found);
     }
 
+    [Fact(DisplayName = "Q-700-1 review K3 control: the Official builder passes in its listed method only; a direct ordinary ask beside it (the StageCreateFlipAsync shape) is found")]
+    public void OfficialBuilder_IsAcceptedForTheListedMethodAlone()
+    {
+        var listed = new[] { new Entry(typeof(HardDenyControlOfficialAsker).FullName!, nameof(HardDenyControlOfficialAsker.AskOfficialRulesReleaseOwnerAsync), "control") };
+
+        var found = Findings(IlCallScan.WithNested(typeof(HardDenyControlOfficialAsker)), listed).Select(f => f.Method).Order(StringComparer.Ordinal);
+
+        // StageCreateFlipAsync asks directly with a question built elsewhere, and also names the Official builder: found.
+        // AskOfficialRulesReleaseOwnerAsync (the listed method) builds the Official question and asks: not found.
+        Assert.Equal(new[] { nameof(HardDenyControlOfficialAsker.StageCreateFlipAsync) }, found);
+
+        // The same type with nothing listed: the helper is found too, so the pass above is the listing and nothing else.
+        var unlisted = Findings(IlCallScan.WithNested(typeof(HardDenyControlOfficialAsker)), []).Select(f => f.Method).Order(StringComparer.Ordinal);
+        Assert.Equal(
+            new[] { nameof(HardDenyControlOfficialAsker.AskOfficialRulesReleaseOwnerAsync), nameof(HardDenyControlOfficialAsker.StageCreateFlipAsync) },
+            unlisted);
+
+        // The real stored file service, with the real list, has no finding: its Official ask is the listed helper's alone.
+        Assert.Empty(Findings(IlCallScan.WithNested(typeof(StoredFileService))));
+    }
+
     private sealed class MethodFacts
     {
         public bool AsksOwner { get; set; }
@@ -130,9 +166,10 @@ public class HardDenyOwnershipQuestionGuardTests
     }
 
     /// <summary>The detector: each (outermost type, source method) that owns a hard-deny row through a question not built by ForRow / ForChild.</summary>
-    private static IReadOnlyList<(string Type, string Method)> Findings(IEnumerable<Type> types)
+    private static IReadOnlyList<(string Type, string Method)> Findings(IEnumerable<Type> types, IReadOnlyList<Entry>? officialAskers = null)
     {
         var scanned = types.ToArray();
+        officialAskers ??= OfficialQuestionAskers;
         var facts = new Dictionary<(string Type, string Method), MethodFacts>();
         MethodFacts Of(Type caller, MethodBase method)
         {
@@ -168,11 +205,17 @@ public class HardDenyOwnershipQuestionGuardTests
 
         return facts
             .Where(f => f.Value.AsksOwner && f.Value.WritesHardDenyRow
-                        && (f.Value.Question.Overlaps(BannedBuilders) || !f.Value.Question.Overlaps(TableBuilders)))
+                        && (f.Value.Question.Overlaps(BannedBuilders) || !NamesTheRowsTable(f.Key, f.Value.Question, officialAskers)))
             .Select(f => f.Key)
             .OrderBy(k => k.Type, StringComparer.Ordinal).ThenBy(k => k.Method, StringComparer.Ordinal)
             .ToArray();
     }
+
+    /// <summary>ForRow / ForChild anywhere; the Official builder only in a method listed in <paramref name="officialAskers"/>.</summary>
+    private static bool NamesTheRowsTable((string Type, string Method) method, HashSet<string> question, IReadOnlyList<Entry> officialAskers) =>
+        question.Overlaps(TableBuilders)
+        || (question.Contains(nameof(RecordOwnershipContext.ForOfficialRulesRelease))
+            && officialAskers.Any(e => e.Type == method.Type && e.Method == method.Method));
 
     private static bool IsAsk(MethodBase target) =>
         Asks.Contains(target.Name)
@@ -251,6 +294,30 @@ internal static class HardDenyControlForRowHelper
         RecordOwnershipContext.ForRow(
             StoredFileSchema.Entity,
             new[] { KeyValuePair.Create(spec.Parent.Table, (RecordOwnershipParent?)new RecordOwnershipParent(spec.Parent.Table, spec.Parent.Id)) });
+}
+
+/// <summary>
+/// Control for the Official builder (review K3). <see cref="AskOfficialRulesReleaseOwnerAsync"/> is the listed method: it builds the
+/// Official question and asks (MUST NOT FIRE). <see cref="StageCreateFlipAsync"/> has the old shape of the real method: it names the
+/// Official builder AND asks the resolver directly with a question handed in from elsewhere (MUST FIRE).
+/// </summary>
+internal static class HardDenyControlOfficialAsker
+{
+    internal static async Task<object> AskOfficialRulesReleaseOwnerAsync(IRecordOwnershipResolver owners, StoredFileService files, StoredFileRowSpec spec, StagedBlob blob)
+    {
+        var owner = await owners.ResolveOwnerAsync(RecordOwnershipContext.ForOfficialRulesRelease(StoredFileSchema.Entity), CancellationToken.None);
+        return files.BuildRow(spec, blob, owner, creatorPersonId: null);
+    }
+
+    internal static async Task<object> StageCreateFlipAsync(
+        IRecordOwnershipResolver owners, StoredFileService files, StoredFileRowSpec spec, StagedBlob blob, RecordOwnershipContext questionBuiltElsewhere, bool official)
+    {
+        if (official)
+            _ = await AskOfficialRulesReleaseOwnerAsync(owners, files, spec, blob);
+        _ = RecordOwnershipContext.ForOfficialRulesRelease(StoredFileSchema.Entity);
+        var direct = await owners.ResolveOwnerAsync(questionBuiltElsewhere, CancellationToken.None);
+        return files.BuildRow(spec, blob, direct, creatorPersonId: null);
+    }
 }
 
 /// <summary>MUST NOT FIRE: ContentOf for a row of an ordinary table (no hard-deny table is written).</summary>

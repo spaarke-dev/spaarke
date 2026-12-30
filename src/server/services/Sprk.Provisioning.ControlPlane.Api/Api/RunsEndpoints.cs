@@ -608,6 +608,16 @@ public static class RunsEndpoints
         }
         var canonicalWorkforceTenants = ((CustomerWorkforceTenantsOutcome.Valid)workforceTenants).CanonicalValue;
 
+        // P2 B: the optional customer staff list (the rule H11b applies — CustomerStaffSystemUsersRule): when present, a
+        // JSON array of distinct non-zero systemuser ids. Refused here, before anything is written; stored canonical.
+        request.NonSecretParameters.TryGetValue(IntakeParameterCatalog.CustomerStaffSystemUserIds, out var customerStaffValue);
+        var customerStaff = CustomerStaffSystemUsersRule.Validate(customerStaffValue);
+        if (customerStaff is CustomerStaffSystemUsersOutcome.Invalid customerStaffViolation)
+        {
+            return BadRequest(httpContext, customerStaffViolation.RejectionCode,
+                $"nonSecretParameters: {customerStaffViolation.Diagnostic}");
+        }
+
         var runId = Guid.NewGuid().ToString("D").ToLowerInvariant();
         var now = DateTimeOffset.UtcNow;
 
@@ -813,6 +823,11 @@ public static class RunsEndpoints
         run.Parameters.NonSecret[IntakeParameterCatalog.ContainerTypeId] = containerTypeGuid.ToString("D");
         // T255: the canonical workforce tenant list (lowercase "D" GUIDs, JSON array) — what H4b writes and H13 expects.
         run.Parameters.NonSecret[IntakeParameterCatalog.CustomerWorkforceTenantIds] = canonicalWorkforceTenants;
+        // P2 B: the canonical customer staff list (lowercase "D" GUIDs, JSON array) — what H11b re-validates.
+        if (customerStaff is CustomerStaffSystemUsersOutcome.Valid customerStaffValid)
+        {
+            run.Parameters.NonSecret[IntakeParameterCatalog.CustomerStaffSystemUserIds] = customerStaffValid.CanonicalValue;
+        }
 
         try
         {

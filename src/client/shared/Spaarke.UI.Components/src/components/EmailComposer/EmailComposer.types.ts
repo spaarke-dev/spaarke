@@ -170,6 +170,18 @@ export interface IEmailTemplateSummary {
 }
 
 /**
+ * A template list that says whether it is complete (ontology task 189, #3806). The BFF's
+ * `GET /api/communications/templates` stops at 500 templates and sets `truncated`; the composer then
+ * tells the user the list is not complete instead of cutting it silently (NFR-03). A host may still
+ * return a plain array (complete by definition), as the Xrm hosts do.
+ */
+export interface IEmailTemplateList {
+  templates: IEmailTemplateSummary[];
+  /** True when more templates exist than were listed. */
+  truncated: boolean;
+}
+
+/**
  * The RENDERED template (Wave E). Returned by the host's render callback, which calls the
  * BFF `POST /api/communications/template/render` so `{!entity.field}` field codes merge from
  * the confirmed PRIMARY regarding record. `isHtml` drives the composer body format.
@@ -613,10 +625,13 @@ export interface IEmailComposerProps {
   // — Template picker (Wave E, owner UAT 2026-07-30) — additive/optional —
   /**
    * Lists selectable email templates (OOB Dataverse `template` records). Host-resolved via
-   * `Xrm.WebApi`. The toolbar template button renders ONLY when BOTH this and
-   * {@link onRenderEmailTemplate} are supplied AND the composer is editable; omit either → hidden.
+   * `Xrm.WebApi`, or via the BFF `GET /api/communications/templates` for a host without Xrm
+   * (`createBffEmailComposeHandlers`). Returns either the plain list, or `{ templates, truncated }`
+   * — with `truncated: true` the picker says only the first templates are listed. The toolbar
+   * template button renders ONLY when BOTH this and {@link onRenderEmailTemplate} are supplied AND
+   * the composer is editable; omit either → hidden.
    */
-  onListEmailTemplates?: () => Promise<IEmailTemplateSummary[]>;
+  onListEmailTemplates?: () => Promise<IEmailTemplateSummary[] | IEmailTemplateList>;
   /**
    * Renders a chosen template — the host calls the BFF `POST /api/communications/template/render`,
    * passing the confirmed PRIMARY regarding (`associations[0]`) so `{!entity.field}` codes merge

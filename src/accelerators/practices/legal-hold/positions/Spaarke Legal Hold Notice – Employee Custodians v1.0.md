@@ -21,6 +21,7 @@ Priority: High
 Preferred: Describes the categories of relevant information in plain language (the agreement, its performance, communications with the other side, internal discussions, financial records).
 Fallback: n/a
 Prohibited / escalate: Scope limited to what the recipient considers important or key, or described only in legal terms such as "all discoverable material".
+Model language: "This hold covers any information about [the agreement or project in dispute], including its negotiation, performance and termination; communications with [other party]; internal discussions about [other party] or [subject]; and related financial records, such as invoices, payments and forecasts. If you are not sure whether something is covered, keep it."
 Priority: High
 
 ## topic: lh.data-types
@@ -78,6 +79,7 @@ Priority: High
 Preferred: Names a person in Legal, with contact details, for questions.
 Fallback: Names a Legal Department mailbox.
 Prohibited / escalate: No contact for questions.
+Model language: "If you have questions about this notice, or about whether information is covered, contact [name], [title], Legal Department, at [email] or [phone]."
 Priority: High
 
 ## topic: lh.privilege-content

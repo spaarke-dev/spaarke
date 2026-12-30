@@ -1,0 +1,78 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-PAT-FILING-008",
+  "synthetic": true,
+  "channel": "pdfText",
+  "document": {
+    "fileName": "notice-pat-filing-008.pdf",
+    "text": "United States Patent and Trademark Office\nOffice Communication\nReceipt Date: 05/01/2026\nApplication No.: 19/605,841\nExaminer: Tavish Ormerod    Art Unit: 2970\nApplicant: Lindenmoor Aerospace Components Ltd\nAttorney Docket No.: QDA-0903\n\nThe office confirms it has received the new application and has given it a filing date of 04/02/2026. It has recorded the applicant as a small entity and counts 15 claims. The data should be checked.\n\n[scan quality: reduced; page 1 of 1]\n\nPlease reply to: Commissioner for Patents, Office of Correspondence."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.PAT.FILING.RECEIPT",
+    "ipType": "PATENT",
+    "office": "US",
+    "recognition": {
+      "expected": "interpreter",
+      "signals": []
+    },
+    "baseDate": {
+      "kind": "mailDate",
+      "value": "2026-05-01",
+      "span": {
+        "part": "document",
+        "start": 77,
+        "end": 87,
+        "text": "05/01/2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "filingDate",
+        "value": "2026-04-02",
+        "span": {
+          "part": "document",
+          "start": 327,
+          "end": 337,
+          "text": "04/02/2026"
+        }
+      },
+      {
+        "name": "entitySize",
+        "value": "SMALL",
+        "span": {
+          "part": "document",
+          "start": 374,
+          "end": 386,
+          "text": "small entity"
+        }
+      },
+      {
+        "name": "claimsCount",
+        "value": 15,
+        "span": {
+          "part": "document",
+          "start": 398,
+          "end": 400,
+          "text": "15"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "applicationNumber",
+      "normalised": "19605841",
+      "span": {
+        "part": "document",
+        "start": 105,
+        "end": 115,
+        "text": "19/605,841"
+      }
+    },
+    "variant": [
+      "interpreter-only",
+      "scan-pdf",
+      "numeric-date",
+      "no-code-no-title"
+    ]
+  }
+}

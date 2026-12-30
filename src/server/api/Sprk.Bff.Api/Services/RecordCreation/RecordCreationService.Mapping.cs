@@ -6,12 +6,14 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse;
+using Spaarke.Dataverse.FieldMapping;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Access;
 using Sprk.Bff.Api.Services.Ai.Membership;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Dataverse.FieldMapping;
+using Sprk.Bff.Api.Services.Ip;
 
 namespace Sprk.Bff.Api.Services.RecordCreation;
 
@@ -103,8 +105,25 @@ internal sealed partial class RecordCreationService
         /// (<see cref="MayCopyWithoutCallerChecks"/>).</summary>
         public bool FromFilingParent { get; init; }
 
+        /// <summary>#4315 (uac-r2 ruling): the columns Copy rules filled from the record the caller's row is filed under (by table
+        /// and id), and no other kind of rule targets. Empty when the source is any other record. Only such a value of the row's own
+        /// Access Permission is inherited (<see cref="OwnAccessPermissionMapped"/>); every other one is the row's own.</summary>
+        public IReadOnlySet<string> CopiedFromFilingParent { get; init; } = NoDefaultColumns;
+
         /// <summary>Task 064c: how many mapped values step 5 wrote without the caller's checks (for the step trace).</summary>
         public int CopiedWithoutCallerChecks { get; init; }
+
+        /// <summary>
+        /// DEF-31: the source is the family a right is filed under, and these are the columns it gave no value that landed, but that are
+        /// recorded all the same (<see cref="FamilyValuesNotFilled"/>). <c>null</c>: the source is anything else, and nothing is recorded.
+        /// </summary>
+        public IReadOnlyList<IpFamilyValues.Candidate>? FamilyValues { get; init; }
+
+        /// <summary>
+        /// DEF-31: the family's values may be copied to any right: it is not secure, and its Access Permission was read as not Restricted. When it
+        /// is not so, only a mapped value that is still in the row says that they may be copied to this one.
+        /// </summary>
+        public bool FamilyIsOpen { get; init; }
 
         public static MappingStep Unmapped(DataverseWriteItemMapper.MappedItem caller) => new(caller, NoMappedValues, null);
 
@@ -274,10 +293,11 @@ internal sealed partial class RecordCreationService
     /// still fills: a document's Access Permission (<see cref="InheritedAccessPermission.Column"/>). UAC-r2 D7 decided it stays
     /// fill-only at create (<c>RecordTableRules.cs</c>, the <c>sprk_document</c> entry, lines 195-201): on a CREATE a document has
     /// no own narrowing for a mapped value to lower, so a fill is safe. The refusal guards UPDATE writers, which could lower an
-    /// existing narrowing.
+    /// existing narrowing. #4311: a communication records its own narrowing too, so the same holds for it (every
+    /// <c>InheritedAccessPermission.RecordTables</c> table).
     /// </summary>
     private static bool IsFillOnlyAtCreateExemption(string table, string target) =>
-        string.Equals(table.Trim(), ExternalDocumentNarrowing.DocumentTable, StringComparison.OrdinalIgnoreCase)
+        InheritedAccessPermission.RecordsOwnNarrowing(table.Trim())
         && string.Equals(target.Trim(), InheritedAccessPermission.Column, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
@@ -299,9 +319,12 @@ internal sealed partial class RecordCreationService
                     table, [target], InheritedAccessPermission.WriteIdentity.AppOnly) is { } refused)
             {
                 var code = refused.RefusalCode ?? InheritedAccessPermission.AppOnlyDocumentWriteReasonCode;
+                // Task 015 slice 4b commit 3: a malformed target (not a column name) gets its own words; only this rule is skipped.
                 warnings.Add(new RecordCreationWarning(RecordCreationWarning.MappingRuleSkippedCode, target,
-                    $"Field-mapping rule targeting \"{target}\" was skipped: that field is managed by the server and cannot be " +
-                    $"set by a field-mapping rule ({code})."));
+                    code == InheritedAccessPermission.ColumnKeyMalformedReasonCode
+                        ? InheritedAccessPermission.MalformedMappingTargetSkipped(target)
+                        : $"Field-mapping rule targeting \"{target}\" was skipped: that field is managed by the server and cannot be " +
+                          $"set by a field-mapping rule ({code})."));
                 continue;
             }
 
@@ -425,17 +448,28 @@ internal sealed partial class RecordCreationService
         var protectedColumns = ProtectedFromMapping(table, rule, request.ServerSetLookupColumns);
         var moneyAttributes = attributes.Where(a => a.Value.Type == "Money").Select(a => a.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
+        // Task 080: a rule onto a column this row refuses (EmailDocumentMappingTargets: on a document its parent-document and
+        // communication links, and on an email document every record lookup) fills nothing. Whether the row is an email document
+        // is decided from the payload being written (the caller's values and what the server added before mapping), never from the
+        // rule. A value the caller supplied is the caller's and is not touched (fill-only).
+        var isEmailDocument = EmailDocumentMappingTargets.IsEmailDocument(target);
+        var refusedForRow = copyable.Where(r => EmailDocumentMappingTargets.Refuses(table, r.TargetField, isEmailDocument)).ToList();
+        if (refusedForRow.Count > 0)
+            copyable = copyable.Where(r => !refusedForRow.Contains(r)).ToList();
+
         var engineWarnings = new List<string>();
         var written = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var writtenBy = new Dictionary<string, Guid>(StringComparer.OrdinalIgnoreCase);
         CreateTimeFieldMapping.ApplyFillOnly(
             copyable, target, masked, protectedColumns, engineWarnings, _logger,
             moneyAttributes: moneyAttributes,
-            mappedColumns: written);
+            mappedColumns: written,
+            writtenBy: writtenBy);
         warnings.AddRange(engineWarnings.Select(w => new RecordCreationWarning(RecordCreationWarning.MappingRuleSkippedCode, null, w)));
 
         // Task 067 (C3, C7): from the filing record, a rule that reads an access-model column is named (it copies only what the
         // caller can read: the same words whatever the source holds), and each value copied past the caller's column view is
-        // logged by rule, source and target column (never the value).
+        // logged by rule, source and target column (never the value; below, once it is known to fit its column).
         if (sourceIsFilingRecord && masked is not null)
         {
             foreach (var accessModelTarget in AccessModelSourceColumns.TargetsOfRulesReadingOne(copyable))
@@ -443,12 +477,10 @@ internal sealed partial class RecordCreationService
                 warnings.Add(new RecordCreationWarning(RecordCreationWarning.MappingRuleSkippedCode, accessModelTarget,
                     AccessModelSourceColumns.ReadAsTheCallerWarning(accessModelTarget)));
             }
-
-            MappingSourceCallerMask.LogCopiesPastTheMask(_logger, "create", source.EntityLogicalName, copyable, written);
         }
 
         // Each column a secured-source rule would still have filled (the engine decides, on a copy of the row, after the copyable
-        // rules) is named once: not copied, because its source column is field-secured. An empty secured column fills nothing.
+        // rules) is named once, with why it is not copied (FieldSecuredSourceRule.NotCopiedReasonFor). An empty column fills nothing.
         if (securedSourced.Count > 0)
         {
             var wouldFill = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -457,8 +489,46 @@ internal sealed partial class RecordCreationService
                 moneyAttributes: moneyAttributes,
                 mappedColumns: wouldFill);
             foreach (var column in wouldFill.OrderBy(c => c, StringComparer.Ordinal))
-                warnings.Add(Dropped(column, SourceColumnFieldSecured));
+                warnings.Add(Dropped(column, FieldSecuredSourceRule.NotCopiedReasonFor(securedSourced, column, reads.SourceColumnSecurity)));
         }
+
+        // Task 080: each column a refused rule would still have filled (decided as above, on a copy of the row) is named once.
+        if (refusedForRow.Count > 0)
+        {
+            var wouldFill = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            CreateTimeFieldMapping.ApplyFillOnly(
+                refusedForRow, CopyOf(target), masked, protectedColumns, [], _logger,
+                moneyAttributes: moneyAttributes,
+                mappedColumns: wouldFill);
+            foreach (var column in wouldFill.OrderBy(c => c, StringComparer.Ordinal))
+            {
+                warnings.Add(new RecordCreationWarning(RecordCreationWarning.MappingRuleSkippedCode, column,
+                    EmailDocumentMappingTargets.SkipWarning(column)));
+            }
+        }
+
+        // DEF-31: what a right's record of its family's values says of the columns this step does not fill.
+        if (sourceIsFilingRecord && IpFamilyValues.Tracks(table)
+            && string.Equals(source.EntityLogicalName, IpFamilyInvariant.FamilyTable, StringComparison.OrdinalIgnoreCase))
+        {
+            var usable = copyable.Where(r => !string.IsNullOrWhiteSpace(r.TargetField)
+                && attributes.TryGetValue(r.TargetField.Trim(), out var type) && type.ValidForCreate
+                && !protectedColumns.Contains(r.TargetField.Trim())).ToList();
+            unmapped = unmapped with
+            {
+                FamilyValues = FamilyValuesNotFilled(usable, callersOwnRow, written, reads.AppRead, row =>
+                {
+                    var wouldFill = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    CreateTimeFieldMapping.ApplyFillOnly(
+                        usable, row, masked, protectedColumns, [], _logger, moneyAttributes: moneyAttributes, mappedColumns: wouldFill);
+                    wouldFill.RemoveWhere(c => !row.Attributes.TryGetValue(c, out var value) || !Fits(attributes[c].Type, value));
+                    return wouldFill;
+                }),
+                FamilyIsOpen = early.Verdict == MappingSourceCopyVerdict.Allowed
+                    && MappingSourceAccessOf(source.EntityLogicalName, reads.AppRead) is MappingSourceAccess.NoColumn or MappingSourceAccess.NotRestricted,
+            };
+        }
+
         if (written.Count == 0)
             return unmapped;
 
@@ -488,9 +558,15 @@ internal sealed partial class RecordCreationService
             else
                 notWritten = CannotTakeValue;
 
-            if (notWritten is not null)
-                warnings.Add(Dropped(column, notWritten));
+            if (notWritten is null)
+                continue;
+
+            warnings.Add(Dropped(column, notWritten));
+            writtenBy.Remove(column);
         }
+
+        if (sourceIsFilingRecord && masked is not null)
+            MappingSourceCallerMask.LogCopiesPastTheMask(_logger, "create", source.EntityLogicalName, copyable, writtenBy);
 
         if (values.Count == 0)
             return unmapped;
@@ -498,7 +574,89 @@ internal sealed partial class RecordCreationService
         // Task 064c: step 5's skip asks for the filing parent by table AND id (the gate above keeps its own question).
         return (await MapMergedAsync(user, table, callerItem, values, warnings, ct).ConfigureAwait(false))
             with
-        { Gate = gate, FromFilingParent = sourceIsFilingRecord };
+        {
+            Gate = gate,
+            FromFilingParent = sourceIsFilingRecord,
+            CopiedFromFilingParent = sourceIsFilingRecord ? CopiedOnly(copyable, values.Keys) : NoDefaultColumns,
+            FamilyValues = unmapped.FamilyValues,
+            FamilyIsOpen = unmapped.FamilyIsOpen,
+        };
+    }
+
+    /// <summary>
+    /// DEF-31: of the columns the family's rules target and this create does not fill, those whose entry is known all the same:
+    /// <list type="bullet">
+    /// <item>the family has nothing for it (every source column of its rules is empty, as the application read them) and the caller sent
+    /// no value: the entry says "nothing";</item>
+    /// <item>the caller named it as empty and the mapping leaves it so (the engine does for a choice and a yes/no; any other type it
+    /// fills): the entry is the family's value, so the column reads as emptied on the right;</item>
+    /// <item>the caller sent a value and the family's was evaluated: when the two differ, also when the family has nothing, the column was typed
+    /// over; when they are the same, its entry is that of any value the family gave.</item>
+    /// </list>
+    /// A value of the family's that was not mapped for any reason has no entry. The callers whose source is the family send only what the request
+    /// held; a value the server adds is added after this step, and is not in <paramref name="callersRow"/>.
+    /// </summary>
+    /// <param name="fill">Runs the rules on a row and answers the columns they fill it with.</param>
+    private static List<IpFamilyValues.Candidate> FamilyValuesNotFilled(
+        IReadOnlyCollection<FieldMappingRuleEntity> rules, Entity callersRow, IReadOnlySet<string> written, Entity? familyRead,
+        Func<Entity, IReadOnlySet<string>> fill)
+    {
+        bool IsEmpty(Entity? row, string column) =>
+            row is not null && (!row.Attributes.TryGetValue(column, out var value) || IpFamilyValues.Canonical(value) == IpFamilyValues.Empty);
+
+        static bool IsTheSame(object? sent, object? familys) =>
+            IpFamilyValues.KindOf(familys) is { } kind && IpFamilyValues.Canonical(sent, kind) is { } one && one == IpFamilyValues.Canonical(familys, kind);
+
+        var candidates = new List<IpFamilyValues.Candidate>();
+        var emptied = CopyOf(callersRow);
+        foreach (var target in rules.GroupBy(r => r.TargetField.Trim(), StringComparer.OrdinalIgnoreCase))
+        {
+            if (written.Contains(target.Key))
+                continue;
+
+            if (target.All(r => CreateTimeFieldMapping.CollectSourceColumns([r]) is { Count: > 0 } sources && sources.All(s => IsEmpty(familyRead, s))))
+            {
+                candidates.Add(IsEmpty(callersRow, target.Key)
+                    ? new IpFamilyValues.Candidate(target.Key, null)
+                    : IpFamilyValues.Candidate.TypedOverInTheCreate(target.Key));
+            }
+            else if (callersRow.Attributes.ContainsKey(target.Key))
+                emptied.Attributes.Remove(target.Key);
+        }
+
+        if (emptied.Attributes.Count < callersRow.Attributes.Count)
+        {
+            var filled = fill(emptied);
+            candidates.AddRange(callersRow.Attributes
+                .Where(a => filled.Contains(a.Key) && !written.Contains(a.Key))
+                .Select(a => IsEmpty(callersRow, a.Key) ? new IpFamilyValues.Candidate(a.Key, emptied[a.Key], null)
+                    : IsTheSame(a.Value, emptied[a.Key]) ? new IpFamilyValues.Candidate(a.Key, emptied[a.Key])
+                    : IpFamilyValues.Candidate.TypedOverInTheCreate(a.Key)));
+        }
+
+        return candidates;
+    }
+
+    /// <summary>
+    /// #4315: of the <paramref name="mapped"/> columns, those every rule targeting them is a Copy rule of the SAME column (its
+    /// source field names the target column): what the parent holds in that column, passed down. A column a Default, Concat or
+    /// Template rule also targets, or a Copy from another column, is left out, whichever rule filled it (uac-r2 pass 2: when
+    /// unsure, the value is the row's own). Case- and space-insensitive, as the engine names a column. Pure.
+    /// </summary>
+    internal static IReadOnlySet<string> CopiedOnly(IEnumerable<FieldMappingRuleEntity> rules, IEnumerable<string> mapped)
+    {
+        var byTarget = rules
+            .Where(r => !string.IsNullOrWhiteSpace(r.TargetField))
+            .GroupBy(r => r.TargetField.Trim(), StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(
+                g => g.Key,
+                g => g.All(r => r.MappingType == CreateTimeFieldMapping.MappingTypeCopy
+                                && string.Equals(r.SourceField?.Trim(), g.Key, StringComparison.OrdinalIgnoreCase)),
+                StringComparer.OrdinalIgnoreCase);
+        return mapped
+            .Where(c => byTarget.TryGetValue(c.Trim(), out var copyOnly) && copyOnly)
+            .Select(c => c.Trim())
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
     }
 
     /// <summary>A copy of <paramref name="row"/> (its name, id and values), so a probe of the engine leaves the row as it is.</summary>
@@ -630,7 +788,7 @@ internal sealed partial class RecordCreationService
             return false;
 
         var row = callerRow.Attributes.Where(a => a.Value is not null).ToArray();
-        if (RecordOwnershipContext.ParentsOf(row, table).Any(p =>
+        if (RecordOwnershipContext.FilingParentsOf(row, table).Any(p =>
                 p.RecordId == source.RecordId
                 && string.Equals(p.EntityLogicalName, source.EntityLogicalName, StringComparison.OrdinalIgnoreCase)))
         {
@@ -660,7 +818,7 @@ internal sealed partial class RecordCreationService
             return false;
 
         var row = callerRow.Attributes.Where(a => a.Value is not null).ToArray();
-        if (RecordOwnershipContext.ParentsOf(row, table).Any(p =>
+        if (RecordOwnershipContext.FilingParentsOf(row, table).Any(p =>
                 p.RecordId == source.RecordId
                 && string.Equals(p.EntityLogicalName, source.EntityLogicalName, StringComparison.OrdinalIgnoreCase)))
         {
@@ -687,24 +845,27 @@ internal sealed partial class RecordCreationService
     /// adapter's own defaults (a default copied from a mapped value is removed with it), and one warning. A removed value that
     /// files the row (a lineage, ownership-parent or stamp lookup, or the regarding pair) was read by steps 6 to 7, so the
     /// create is refused instead (nothing is written). The pre-write rules are asked again on the row as it will be written.
+    /// DI-024: an adapter default a removed value had displaced at step 3½ is filled again (<see cref="RefillDisplacedDefaultsAsync"/>);
+    /// <c>DefaultColumns</c> is <paramref name="defaultColumns"/> with the columns so filled.
     /// </summary>
-    private async Task<(RecordCreationRefusal? Refusal, DataverseWriteItemMapper.MappedItem Item, IReadOnlyDictionary<string, JsonElement> Values)>
+    private async Task<(RecordCreationRefusal? Refusal, DataverseWriteItemMapper.MappedItem Item, IReadOnlyDictionary<string, JsonElement> Values,
+            IReadOnlySet<string> DefaultColumns)>
         EnforceMappingSourceOwnerAsync(
             string table, RecordTableRule rule, IDataverseUserClient user, MappedSourceGate gate, Guid owningTeam,
             DataverseWriteItemMapper.MappedItem callerItem, DataverseWriteItemMapper.MappedItem item,
             IReadOnlyDictionary<string, JsonElement> mappedValues, IReadOnlySet<string> defaultColumns,
             IReadOnlyCollection<(string Column, string Source)> copiedDefaults, IReadOnlySet<string> stepThreeMappedColumns,
-            Func<CancellationToken, Task<(Guid? TeamId, string? Refusal)>> secureOwnerTeam,
+            DisplacedDefaults displaced, Func<CancellationToken, Task<(Guid? TeamId, string? Refusal)>> secureOwnerTeam,
             List<RecordCreationWarning> warnings, string noun, CancellationToken ct)
     {
         var decision = await DecideMappingSourceAsync(gate, new EntityReference("team", owningTeam), secureOwnerTeam, ct)
             .ConfigureAwait(false);
         if (decision.Verdict == MappingSourceCopyVerdict.Allowed)
-            return (null, item, mappedValues);
+            return (null, item, mappedValues, defaultColumns);
 
         var removed = MappedSourceValues(mappedValues, defaultColumns, copiedDefaults, stepThreeMappedColumns);
         if (removed.Count == 0)
-            return (null, item, mappedValues);
+            return (null, item, mappedValues, defaultColumns);
 
         _logger.LogWarning(decision.Fault,
             "[RECORD-CREATE] the mapping source of a {Table} is {Verdict} ({Reason}) and the row's owner is not its secure owner; " +
@@ -714,7 +875,7 @@ internal sealed partial class RecordCreationService
         // could not be told refuses as a check that failed (503), which may be retried.
         var undetermined = decision.Verdict == MappingSourceCopyVerdict.Unknown;
         return await StripMappedSourceValuesAsync(
-                table, rule, user, callerItem, item, mappedValues, removed, warnings,
+                table, rule, user, callerItem, item, mappedValues, removed, defaultColumns, displaced, warnings,
                 new RecordCreationWarning(RecordCreationWarning.MappingSourceSecureCode, null,
                     undetermined ? MappingSourceUndeterminedNotMapped : MappingSourceSecureStripped),
                 undetermined ? MappingSourceCheckFailed(noun) : MappingSourceFilingRefused(noun), noun, ct)
@@ -743,12 +904,16 @@ internal sealed partial class RecordCreationService
     /// <paramref name="warning"/> replaces any warning about a removed column. A removed value that files the row was read by
     /// steps 6 to 7, so the create is refused with <paramref name="filingRefusal"/> instead (nothing is written). The rebuild
     /// and the pre-write rules' re-run on the row as it will be written fail closed: a row that cannot be rebuilt, or a
-    /// refusal or fault in either, refuses the whole create.
+    /// refusal or fault in either, refuses the whole create. DI-024 (#2648): before the pre-write rules, the adapter defaults a
+    /// removed value had displaced at step 3½ are filled again over the removed columns (<see cref="RefillDisplacedDefaultsAsync"/>);
+    /// <c>DefaultColumns</c> is <paramref name="defaultColumns"/> with the columns so filled.
     /// </summary>
-    private async Task<(RecordCreationRefusal? Refusal, DataverseWriteItemMapper.MappedItem Item, IReadOnlyDictionary<string, JsonElement> Values)>
+    private async Task<(RecordCreationRefusal? Refusal, DataverseWriteItemMapper.MappedItem Item, IReadOnlyDictionary<string, JsonElement> Values,
+            IReadOnlySet<string> DefaultColumns)>
         StripMappedSourceValuesAsync(
             string table, RecordTableRule rule, IDataverseUserClient user, DataverseWriteItemMapper.MappedItem callerItem,
             DataverseWriteItemMapper.MappedItem item, IReadOnlyDictionary<string, JsonElement> mappedValues, IReadOnlySet<string> removed,
+            IReadOnlySet<string> defaultColumns, DisplacedDefaults displaced,
             List<RecordCreationWarning> warnings, RecordCreationWarning warning, RecordCreationRefusal filingRefusal, string noun,
             CancellationToken ct)
     {
@@ -756,50 +921,141 @@ internal sealed partial class RecordCreationService
         if (filing is not null)
         {
             _logger.LogWarning("[RECORD-CREATE] a removed mapped value of a {Table} files the row ({Column}); refused", table, filing);
-            return (filingRefusal, item, mappedValues);
+            return (filingRefusal, item, mappedValues, defaultColumns);
         }
 
-        var kept = mappedValues.Where(kv => !removed.Contains(kv.Key)).ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.Ordinal);
+        IReadOnlyDictionary<string, JsonElement> kept =
+            mappedValues.Where(kv => !removed.Contains(kv.Key)).ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.Ordinal);
         var stripped = callerItem;
         if (kept.Count > 0)
         {
             var remapped = await DataverseWriteItemMapper.MapAsync(user, table, MergedItem(callerItem, kept.Keys, kept), ct)
                 .ConfigureAwait(false);
             if (remapped.Item is not { } withDefaults)
-                return (MappingSourceCheckFailed(noun), item, mappedValues);
+                return (MappingSourceCheckFailed(noun), item, mappedValues, defaultColumns);
             stripped = withDefaults;
         }
 
         warnings.RemoveAll(w => w.Column is { } column && removed.Contains(column));
         warnings.Add(warning);
 
+        // DI-024: after the warnings about removed columns are cleared, so a re-filled default that is dropped stays named.
+        var refilled = await RefillDisplacedDefaultsAsync(
+                table, user, callerItem, stripped, kept, removed, defaultColumns, displaced, warnings, noun, ct)
+            .ConfigureAwait(false);
+        stripped = refilled.Item;
+        kept = refilled.Values;
+
         if (rule.PreWriteRules.Count > 0)
         {
-            var preWrite = await RunPreWriteRulesAsync(table, rule, user, stripped, noun, ct).ConfigureAwait(false);
+            var preWrite = await RunPreWriteRulesAsync(table, rule, user, displaced.Me, stripped, noun, displaced.Limits, ct).ConfigureAwait(false);
             if (preWrite.Refusal is { } preWriteRefusal)
-                return (preWriteRefusal, item, mappedValues);
+                return (preWriteRefusal, item, mappedValues, defaultColumns);
 
             // Task 045d: the row is rebuilt from the caller's values, so the columns the rules derive are set on it again.
             stripped = OwnedChildWrite.WithColumnsSet(table, stripped, preWrite.Columns);
         }
 
-        return (null, stripped, kept);
+        return (null, stripped, kept, refilled.DefaultColumns);
     }
 
-    /// <summary>Task 022b: what a mapping source's Access Permission says for the Restricted-source rule.</summary>
-    internal enum MappingSourceAccess
+    /// <summary>
+    /// DI-024 (#2648): what the strip needs to fill again an adapter default that a removed mapped value had displaced at step 3½:
+    /// the request's defaults (with the table's copied ones), and step 5's caller and the lookups it asks no AppendTo of, so a
+    /// re-filled default is asked exactly as step 5 asks any adapter default. And the time limits the pre-write rules gave, to which their second run adds.
+    /// </summary>
+    private sealed record DisplacedDefaults(
+        IReadOnlyDictionary<string, PostMappingDefault> Defaults, Guid Me, IReadOnlySet<string>? AppendToSkip, List<PreWriteTimeLimit> Limits);
+
+    /// <summary>Why a displaced default is not filled again after the strip: the row's owner and filing were decided without it.</summary>
+    private const string WouldFileTheRowAfterTheOwner = "it would file the record after its owner was decided";
+
+    /// <summary>
+    /// DI-024 (#2648): the defaults fill run again after the strip, over the removed columns only. A default is filled again only
+    /// where step 3½ did not fill it because a mapped value had (a default step 3½ filled, or one copied from a mapped value, is
+    /// never one), only where the stripped row still leaves the column unset (fill-only, <see cref="FillDefaultsAsync"/>: a
+    /// caller's value and a surviving mapped value always win), and never one that would file the row (steps 6 and 7 decided the
+    /// row without it: dropped, named). What is filled keeps the caller's checks, asked as step 5 asks them of any adapter default
+    /// (<see cref="CheckMergedPayloadAsync"/>): one that fails is dropped with a warning. Never a refusal: a check that refuses as
+    /// a whole, or faults, drops every re-filled default (each named once) and the stripped row stands as it was. Returns the row,
+    /// its values and <paramref name="defaultColumns"/> with the columns it set out to fill.
+    /// </summary>
+    private async Task<(DataverseWriteItemMapper.MappedItem Item, IReadOnlyDictionary<string, JsonElement> Values, IReadOnlySet<string> DefaultColumns)>
+        RefillDisplacedDefaultsAsync(
+            string table, IDataverseUserClient user, DataverseWriteItemMapper.MappedItem callerItem,
+            DataverseWriteItemMapper.MappedItem stripped, IReadOnlyDictionary<string, JsonElement> kept, IReadOnlySet<string> removed,
+            IReadOnlySet<string> defaultColumns, DisplacedDefaults displaced, List<RecordCreationWarning> warnings, string noun,
+            CancellationToken ct)
     {
-        /// <summary>The source's table carries no <see cref="InheritedAccessPermission.Column"/>: the rule does not apply.</summary>
-        NoColumn,
+        // Known limit (DI-024): a copied default (RecordTableRules.CopiedDefaultsFor, a ServerDefault with CopiedFrom) is decided
+        // once, at step 3½, on the row as mapped. A CopiedFrom target is not copied again from a source column this re-fill fills:
+        // a target whose source was a removed mapped value is removed with it and stays unset.
+        var candidates = displaced.Defaults
+            .Where(kv => removed.Contains(kv.Key) && !defaultColumns.Contains(kv.Key))
+            .ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.Ordinal);
+        foreach (var column in candidates.Where(kv => WouldFileTheRow(table, kv.Key, kv.Value.Value)).Select(kv => kv.Key).ToArray())
+        {
+            candidates.Remove(column);
+            warnings.Add(Dropped(column, WouldFileTheRowAfterTheOwner, new HashSet<string>([column], StringComparer.OrdinalIgnoreCase)));
+        }
 
-        /// <summary>Standard or Limited (an empty value counts as Standard, the inheritance walk's own rule).</summary>
-        NotRestricted,
+        if (candidates.Count == 0)
+            return (stripped, kept, defaultColumns);
 
-        /// <summary>Restricted.</summary>
-        Restricted,
+        var (columns, filled) = await FillDefaultsAsync(user, table, stripped, candidates, warnings, ct).ConfigureAwait(false);
+        var withRefilled = columns.Count == 0
+            ? defaultColumns
+            : defaultColumns.Concat(columns).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (filled is not { Item: { } refilledRow })
+            return (stripped, kept, withRefilled);
 
-        /// <summary>The table carries the column, and its value could not be read: no read, or a value that is no known level.</summary>
-        Unreadable,
+        var values = new Dictionary<string, JsonElement>(kept, StringComparer.Ordinal);
+        foreach (var (column, value) in filled.Values)
+            values[column] = value;
+
+        // Step 5's checks on the row with the re-filled defaults. Every value after the strip is a default, so none is copied
+        // without the caller's checks.
+        var warningsBeforeCheck = warnings.Count;
+        MappingStep checkedRow;
+        try
+        {
+            checkedRow = await CheckMergedPayloadAsync(
+                    table, user, displaced.Me, callerItem, refilledRow, values, displaced.AppendToSkip, noun, warnings, ct,
+                    withRefilled, fromFilingParent: false)
+                .ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "[RECORD-CREATE] the check of a {Table}'s re-filled defaults faulted; none is written", table);
+            checkedRow = MappingStep.Refused(MappingSourceCheckFailed(noun));
+        }
+
+        if (checkedRow.Refusal is not null || checkedRow.Item is null)
+        {
+            // What the refused or faulted check had said about single values no longer applies: each re-filled default is
+            // named once, and the row is the stripped row, which step 5 already checked.
+            warnings.RemoveRange(warningsBeforeCheck, warnings.Count - warningsBeforeCheck);
+            // As step 5 words a single value's drop: a Dataverse failure or fault is "could not be checked", never "not permitted".
+            var why = checkedRow.Refusal switch
+            {
+                { ClientFailure: not null } or { Kind: RecordCreationRefusalKind.Unavailable or RecordCreationRefusalKind.Upstream }
+                    => CouldNotBeChecked,
+                { Kind: RecordCreationRefusalKind.Invalid } => CannotTakeValue, // the row with them could not be mapped (RemapAsync)
+                _ => NotPermitted,
+            };
+            foreach (var column in filled.Values.Keys)
+                warnings.Add(Dropped(column, why, withRefilled));
+            return (stripped, kept, withRefilled);
+        }
+
+        _logger.LogInformation(
+            "[RECORD-CREATE] {Count} adapter default(s) of a {Table} filled again after the mapping-source strip",
+            filled.Values.Keys.Count(checkedRow.Values.ContainsKey), table);
+        return (checkedRow.Item, checkedRow.Values, withRefilled);
     }
 
     /// <summary>Task 022b: the source column the Restricted-source rule reads, in step 3's one app-only read, when the source's
@@ -814,24 +1070,10 @@ internal sealed partial class RecordCreationService
     /// column is <see cref="MappingSourceAccess.NoColumn"/> whatever the read holds; a value of another type, or an option
     /// that is not Standard, Limited or Restricted, is <see cref="MappingSourceAccess.Unreadable"/> (fail closed). Pure.
     /// </summary>
-    internal static MappingSourceAccess MappingSourceAccessOf(string? sourceTable, Entity? read)
-    {
-        if (read is null || sourceTable is null)
-            return MappingSourceAccess.Unreadable;
-        if (!InheritedAccessPermission.SourceCarriesColumn(sourceTable))
-            return MappingSourceAccess.NoColumn;
-        if (!read.Attributes.TryGetValue(InheritedAccessPermission.Column, out var value) || value is null)
-            return MappingSourceAccess.NotRestricted;
-
-        return value is OptionSetValue option
-            ? option.Value switch
-            {
-                InheritedAccessPermission.Restricted => MappingSourceAccess.Restricted,
-                InheritedAccessPermission.Standard or InheritedAccessPermission.Limited => MappingSourceAccess.NotRestricted,
-                _ => MappingSourceAccess.Unreadable,
-            }
-            : MappingSourceAccess.Unreadable;
-    }
+    /// <remarks>The rule is the shared <see cref="MappingSourceAccessRule.AccessOf"/>; which tables carry the column is the BFF's.</remarks>
+    internal static MappingSourceAccess MappingSourceAccessOf(string? sourceTable, Entity? read) =>
+        MappingSourceAccessRule.AccessOf(
+            sourceTable is not null && InheritedAccessPermission.SourceCarriesColumn(sourceTable), sourceTable is null ? null : read);
 
     /// <summary>Task 022c: the column the Restricted-source rule reads on a STORED row (a row Repair maps into, a child a push
     /// writes), when the row's table carries it (<see cref="InheritedAccessPermission.CarriesColumn"/>); none otherwise. Pure.</summary>
@@ -861,26 +1103,26 @@ internal sealed partial class RecordCreationService
     /// (step 10 then uses it, never deciding twice); <see langword="null"/> after a strip (step 10 decides on the stripped row).
     /// </summary>
     private async Task<(RecordCreationRefusal? Refusal, DataverseWriteItemMapper.MappedItem Item,
-            IReadOnlyDictionary<string, JsonElement> Values, InCreateAccessPermission? Access)>
+            IReadOnlyDictionary<string, JsonElement> Values, IReadOnlySet<string> DefaultColumns, InCreateAccessPermission? Access)>
         EnforceMappingSourceRestrictedAsync(
             string table, RecordTableRule rule, IDataverseUserClient user, MappedSourceGate gate,
             DataverseWriteItemMapper.MappedItem callerItem, DataverseWriteItemMapper.MappedItem item,
             IReadOnlyDictionary<string, JsonElement> mappedValues, IReadOnlySet<string> defaultColumns,
             IReadOnlyCollection<(string Column, string Source)> copiedDefaults, IReadOnlySet<string> stepThreeMappedColumns,
-            IReadOnlyDictionary<string, object>? stampPlan, AccessPermissionFloor? rootFloor, List<RecordCreationWarning> warnings,
-            string noun, CancellationToken ct)
+            DisplacedDefaults displaced, IReadOnlyDictionary<string, object>? stampPlan, AccessPermissionFloor? rootFloor,
+            bool ownMapped, List<RecordCreationWarning> warnings, string noun, CancellationToken ct)
     {
         var source = MappingSourceAccessOf(gate.SourceTable, gate.Read);
         if (source is MappingSourceAccess.NoColumn or MappingSourceAccess.NotRestricted)
-            return (null, item, mappedValues, null);
+            return (null, item, mappedValues, defaultColumns, null);
 
-        var access = await InCreateAccessPermissionAsync(table, item, stampPlan, rootFloor, ct).ConfigureAwait(false);
+        var access = await InCreateAccessPermissionAsync(table, item, stampPlan, rootFloor, ownMapped, ct).ConfigureAwait(false);
         if (access.EndsRestricted)
-            return (null, item, mappedValues, access);
+            return (null, item, mappedValues, defaultColumns, access);
 
         var removed = MappedSourceValues(mappedValues, defaultColumns, copiedDefaults, stepThreeMappedColumns);
         if (removed.Count == 0)
-            return (null, item, mappedValues, access);
+            return (null, item, mappedValues, defaultColumns, access);
 
         // A source value that cannot be read, or a row whose answer cannot be told, is a check that could not be made (503 when a
         // removed value files the row, which may be retried); a Restricted source into a row known not to end Restricted is the
@@ -891,12 +1133,12 @@ internal sealed partial class RecordCreationService
             "(undetermined: {Undetermined}); {Count} mapped value(s) removed before the create",
             table, source, access.Undetermined, removed.Count);
         var stripped = await StripMappedSourceValuesAsync(
-                table, rule, user, callerItem, item, mappedValues, removed, warnings,
+                table, rule, user, callerItem, item, mappedValues, removed, defaultColumns, displaced, warnings,
                 new RecordCreationWarning(RecordCreationWarning.MappingSourceRestrictedCode, null,
                     undetermined ? MappingSourceRestrictedUndetermined : MappingSourceRestrictedStripped),
                 undetermined ? MappingSourceCheckFailed(noun) : MappingSourceRestrictedFilingRefused(noun), noun, ct)
             .ConfigureAwait(false);
-        return (stripped.Refusal, stripped.Item, stripped.Values, null);
+        return (stripped.Refusal, stripped.Item, stripped.Values, stripped.DefaultColumns, null);
     }
 
     /// <summary>
@@ -933,6 +1175,25 @@ internal sealed partial class RecordCreationService
         $"This {noun} can't be created with values copied from a secure record, because it would not be secure. " +
         $"Create it as secure, or file it under a different record.");
 
+    /// <summary>
+    /// spaarke-ip-module-r1 task 034 (rules engine requirement 2026-12-08): the refusal for a create whose mapping names a purpose
+    /// not on <see cref="CreateTimeFieldMapping.KnownPurposes"/> (400, <see cref="RecordCreationRefusal.MappingPurposeUnknownCode"/>),
+    /// asked before anything is read or written. <see langword="null"/> when the create names no purpose or a known one. The
+    /// same typed refusal for the REST route and an in-process caller, never an exception. The detail names the codes, never the
+    /// value given.
+    /// </summary>
+    internal static RecordCreationRefusal? MappingPurposeRefusal(RecordCreationRequest request) =>
+        request.Mapping is { Purpose: { } named } && !CreateTimeFieldMapping.TryNormalizePurpose(named, out _)
+            ? MappingPurposeUnknown
+            : null;
+
+    /// <summary>Task 034: the one refusal for an unknown mapping purpose (also the child-record route's for a purpose with no
+    /// mapping to apply it to, in its own words there).</summary>
+    internal static readonly RecordCreationRefusal MappingPurposeUnknown = new(
+        RecordCreationRefusalKind.Invalid, RecordCreationRefusal.MappingPurposeUnknownCode,
+        "The field-mapping purpose is not one this service knows, so nothing was created. Known purposes: " +
+        string.Join(", ", CreateTimeFieldMapping.KnownPurposes.Order(StringComparer.Ordinal)) + ".");
+
     private static RecordCreationRefusal MappingSourceCheckFailed(string noun) => new(
         RecordCreationRefusalKind.Unavailable, RecordCreationRefusal.CheckFailedCode,
         $"A check before the {noun} was created could not be completed, so it was not created. Try again later.");
@@ -958,6 +1219,10 @@ internal sealed partial class RecordCreationService
         /// <summary>Task 064: the source columns the rules read that are field-secured (read as the caller, beside the target's
         /// columns); <see langword="null"/> when that could not be read (step 3 then maps nothing, unless the source is the filing record).</summary>
         public IReadOnlySet<string>? SecuredSourceColumns { get; init; }
+
+        /// <summary>DI-052 (#3280): the same answer with the columns the table does not name told apart (the words of the
+        /// not-copied warning only; <see cref="SecuredSourceColumns"/> alone decides what is copied).</summary>
+        public FieldSecuredSourceRule.SourceColumnSecurity? SourceColumnSecurity { get; init; }
     }
 
     /// <summary>
@@ -975,12 +1240,27 @@ internal sealed partial class RecordCreationService
         var warnings = new List<RecordCreationWarning>();
 
         // The profile is keyed by the two TABLES, so whether it exists says nothing about the source record.
+        // spaarke-ip-module-r1 task 034: and by the purpose the flow named, when it named one (CreateTimeFieldMapping.SelectProfile:
+        // that purpose's profile, else the pair's blank one). With no purpose named, the read is the pair read it always was. An
+        // unknown purpose was refused before step 1 (MappingPurposeRefusal); reaching here with one is a fault, never the pair read.
         FieldMappingProfileEntity? profile;
         try
         {
-            profile = await _appOnly
-                .GetFieldMappingProfileWithRulesAsync(source.EntityLogicalName, table, activeRulesOnly: true, ct)
-                .ConfigureAwait(false);
+            if (mapping.Purpose is null)
+            {
+                profile = await _appOnly
+                    .GetFieldMappingProfileWithRulesAsync(source.EntityLogicalName, table, activeRulesOnly: true, ct)
+                    .ConfigureAwait(false);
+            }
+            else
+            {
+                if (!CreateTimeFieldMapping.TryNormalizePurpose(mapping.Purpose, out var purpose))
+                    throw new InvalidOperationException("An unknown mapping purpose reached the profile read.");
+                var candidates = await _appOnly
+                    .GetFieldMappingProfilesForPurposeWithRulesAsync(source.EntityLogicalName, table, purpose, activeRulesOnly: true, ct)
+                    .ConfigureAwait(false);
+                profile = CreateTimeFieldMapping.SelectProfile(candidates, purpose);
+            }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -1008,6 +1288,15 @@ internal sealed partial class RecordCreationService
         // Task 018b-K2: a rule aimed at a column an app-only write is refused (InheritedAccessPermission.RefuseAppOnlyWrite) is
         // dropped with a warning that names the column and the refusal code. Mapping never refuses (FR-08).
         rules = DropAppOnlyRefusedRules(table, rules, warnings);
+        // spaarke-ip-module-r1: a rule that reads a right's value record is dropped with a warning, before a source column is collected.
+        warnings.AddRange(rules.Where(IpFamilyValues.IsReadBy).Select(r => new RecordCreationWarning(
+            RecordCreationWarning.MappingRuleSkippedCode, r.TargetField, IpFamilyValues.RuleSkippedWarning(r.TargetField))));
+        rules.RemoveAll(IpFamilyValues.IsReadBy);
+        // And a rule that reads a column that is never copied from the source's table (AccessModelSourceColumns.NeverCopied).
+        var (applied, notApplied) = AccessModelSourceColumns.SplitNeverCopied(source.EntityLogicalName, rules);
+        warnings.AddRange(AccessModelSourceColumns.TargetsOf(notApplied).Select(target => new RecordCreationWarning(
+            RecordCreationWarning.MappingRuleSkippedCode, target, AccessModelSourceColumns.NotCopiedWarning(target))));
+        rules = [.. applied];
         if (rules.Count == 0)
             return MappingReads.Nothing(warnings);
 
@@ -1046,7 +1335,8 @@ internal sealed partial class RecordCreationService
             .Distinct(StringComparer.Ordinal)
             .ToArray();
         var securedTask = securedNames.Length == 0
-            ? Task.FromResult<IReadOnlySet<string>?>(new HashSet<string>(StringComparer.OrdinalIgnoreCase))
+            ? Task.FromResult<FieldSecuredSourceRule.SourceColumnSecurity?>(new FieldSecuredSourceRule.SourceColumnSecurity(
+                new HashSet<string>(StringComparer.OrdinalIgnoreCase), new HashSet<string>(StringComparer.OrdinalIgnoreCase)))
             : SecuredColumnsAsync(user, source.EntityLogicalName, securedNames, attributesCancel.Token);
 
         MappingSourceRead read;
@@ -1070,10 +1360,10 @@ internal sealed partial class RecordCreationService
 
         // A source-columns read that faulted or was not answered is "not told": step 3 then maps nothing (fail closed), except from the
         // filing record (table and id), which never asks the answer.
-        IReadOnlySet<string>? secured;
+        FieldSecuredSourceRule.SourceColumnSecurity? security;
         try
         {
-            secured = await securedTask.ConfigureAwait(false);
+            security = await securedTask.ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -1083,21 +1373,27 @@ internal sealed partial class RecordCreationService
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "[RECORD-CREATE] whether the mapping source's columns are field-secured could not be read");
-            secured = null;
+            security = null;
         }
+        var secured = security?.Secured;
 
         // Awaited here, so nothing of it is in flight when the reads answer; its answer (a fault included) is taken by step 3
         // after the source is masked, in the order it always was.
         try
         {
             var attributes = await attributesTask.ConfigureAwait(false);
-            return new MappingReads(warnings, rules, sourceColumns, read.Record, attributes, null) { SecuredSourceColumns = secured };
+            return new MappingReads(warnings, rules, sourceColumns, read.Record, attributes, null)
+            {
+                SecuredSourceColumns = secured,
+                SourceColumnSecurity = security,
+            };
         }
         catch (Exception ex)
         {
             return new MappingReads(warnings, rules, sourceColumns, read.Record, null, ExceptionDispatchInfo.Capture(ex))
             {
                 SecuredSourceColumns = secured,
+                SourceColumnSecurity = security,
             };
         }
     }
@@ -1105,10 +1401,10 @@ internal sealed partial class RecordCreationService
     /// <summary>
     /// Task 064: the columns of <paramref name="columns"/> that <paramref name="table"/>'s metadata marks <c>IsSecured</c>, read AS
     /// THE CALLER (the request shape <see cref="CallerWriteAuthorization"/>'s field-security check reads); <c>null</c> when
-    /// Dataverse did not answer. Task 064c: a column asked for that the answer does not name counts as secured (fail closed),
-    /// as does one whose <c>IsSecured</c> is anything but an explicit false (<see cref="FieldSecuredSourceRule.CountsAsSecured"/>).
+    /// Dataverse did not answer. Task 064c: a column asked for that the answer does not name counts as secured (fail closed; DI-052:
+    /// and is named in <see cref="FieldSecuredSourceRule.SourceColumnSecurity.NotFound"/> too), as does one whose <c>IsSecured</c> is anything but an explicit false (<see cref="FieldSecuredSourceRule.CountsAsSecured"/>).
     /// </summary>
-    private static async Task<IReadOnlySet<string>?> SecuredColumnsAsync(
+    internal static async Task<FieldSecuredSourceRule.SourceColumnSecurity?> SecuredColumnsAsync(
         IDataverseUserClient user, string table, IReadOnlyCollection<string> columns, CancellationToken ct)
     {
         // Task 064d: asked and compared by the trimmed, lower-case column name (Dataverse's logical names are lower case).
@@ -1141,9 +1437,11 @@ internal sealed partial class RecordCreationService
             }
         }
 
-        // A column asked for and not answered: its security cannot be told, so it counts as secured.
-        secured.UnionWith(columns.Where(c => !answered.Contains(c)));
-        return secured;
+        // A column asked for and not answered: its security cannot be told, so it counts as secured (nothing is copied from it).
+        // DI-052 (#3280): it is also named apart, since the table has no such column; only the warning's words differ.
+        var notFound = new HashSet<string>(columns.Where(c => !answered.Contains(c)), StringComparer.OrdinalIgnoreCase);
+        secured.UnionWith(notFound);
+        return new FieldSecuredSourceRule.SourceColumnSecurity(secured, notFound);
     }
 
     /// <summary>A read whose answer is not taken (an earlier answer in the fixed order decided): cancelled and awaited, so
@@ -1708,6 +2006,58 @@ internal sealed partial class RecordCreationService
     }
 
     /// <summary>
+    /// The defaults fill: step 3½ (task 018a, K-7) over the step-3 item, and the strip's re-fill over the columns it removed
+    /// (DI-024, <see cref="RefillDisplacedDefaultsAsync"/>). The defaults <paramref name="item"/> still lacks
+    /// (<see cref="DefaultsToFill"/>, fill-only), only those the table can take (<see cref="FittingDefaultsAsync"/>), mapped over
+    /// <paramref name="item"/> (<see cref="MapMergedAsync"/>). Returns the columns it set out to fill (each named as a default in
+    /// any warning) and the row with the defaults filled, or <see langword="null"/> when none was.
+    /// </summary>
+    private async Task<(IReadOnlySet<string> Columns, MappingStep? Filled)> FillDefaultsAsync(
+        IDataverseUserClient user, string table, DataverseWriteItemMapper.MappedItem item,
+        IReadOnlyDictionary<string, PostMappingDefault> defaults, List<RecordCreationWarning> warnings, CancellationToken ct)
+    {
+        var unfilled = DefaultsToFill(table, item, defaults);
+        if (unfilled.Count == 0)
+            return (NoDefaultColumns, null);
+
+        var defaultColumns = unfilled.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        // Fix round (F4-3): only what the table can take, by field mapping's own checks; the rest dropped, named.
+        var fitting = await FittingDefaultsAsync(user, table, unfilled, defaultColumns, warnings, ct).ConfigureAwait(false);
+        if (fitting.Count == 0)
+            return (defaultColumns, null);
+
+        // Fix round (K-4): mapped over the item, so a default that does not map costs only itself — the item and its mapped
+        // values stand whatever the defaults come to.
+        MappingStep withDefaults;
+        var warningsBeforeMerge = warnings.Count;
+        try
+        {
+            withDefaults = await MapMergedAsync(user, table, item, fitting, warnings, ct, defaultColumns).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            // A fault costs the defaults only: none is written, each named; the row goes on (as a mapping fault maps nothing,
+            // NFR-01 — a value that could not be checked is never written).
+            _logger.LogWarning(ex, "[RECORD-CREATE] the post-mapping defaults of a {Table} could not be mapped; none is written",
+                table);
+
+            // Re-check K-2: what the faulted merge had already said about single defaults no longer applies — each default is
+            // named once.
+            warnings.RemoveRange(warningsBeforeMerge, warnings.Count - warningsBeforeMerge);
+            foreach (var column in fitting.Keys)
+                warnings.Add(Dropped(column, CouldNotBeChecked, defaultColumns));
+            withDefaults = MappingStep.Unmapped(item);
+        }
+
+        return (defaultColumns, withDefaults is { Item: not null, Values.Count: > 0 } ? withDefaults : null);
+    }
+
+    /// <summary>
     /// Task 018a fix round (F4-3): the unfilled defaults the table can take, judged by field mapping's own checks on the
     /// target columns read as the caller (<see cref="TargetAttributesAsync"/>, <see cref="Fits"/>): a column that does not
     /// exist or takes no value on create, or a value of the wrong kind, is dropped with
@@ -1977,19 +2327,7 @@ internal sealed partial class RecordCreationService
     }
 
     /// <summary>Whether a mapped SDK value fits a column of <paramref name="attributeType"/> (the Web API's <c>AttributeType</c>).</summary>
-    internal static bool Fits(string attributeType, object? value) => attributeType switch
-    {
-        "String" or "Memo" => value is string,
-        "Integer" => value is int,
-        "BigInt" => value is int or long,
-        "Decimal" or "Double" or "Money" => value is int or long or decimal or double or Money,
-        "Boolean" => value is bool,
-        "Picklist" or "State" or "Status" => value is OptionSetValue,
-        "Virtual" => value is OptionSetValueCollection, // a multi-select choice
-        "DateTime" => value is DateTime,
-        "Lookup" or "Customer" => value is EntityReference,
-        _ => false,
-    };
+    internal static bool Fits(string attributeType, object? value) => MappedValueFit.Fits(attributeType, value);
 
     /// <summary>
     /// A mapped SDK value as the create's item value (<see cref="DataverseWriteItemMapper"/>'s contract): a lookup as
@@ -2058,23 +2396,5 @@ internal sealed partial class RecordCreationService
     /// source's column is found, and asked about for field security, by the same name. A copy: the profile reader's rules are
     /// never changed.
     /// </summary>
-    internal static FieldMappingRuleEntity NormalizedRule(FieldMappingRuleEntity rule) => new()
-    {
-        Id = rule.Id,
-        Name = rule.Name,
-        ProfileId = rule.ProfileId,
-        SourceField = rule.SourceField?.Trim().ToLowerInvariant()!,
-        SourceFieldType = rule.SourceFieldType,
-        TargetField = rule.TargetField?.Trim().ToLowerInvariant()!,
-        TargetFieldType = rule.TargetFieldType,
-        MappingType = rule.MappingType,
-        CompatibilityMode = rule.CompatibilityMode,
-        IsRequired = rule.IsRequired,
-        DefaultValue = rule.DefaultValue,
-        Expression = rule.Expression,
-        IsCascadingSource = rule.IsCascadingSource,
-        ExecutionOrder = rule.ExecutionOrder,
-        IsActive = rule.IsActive,
-        SyncMode = rule.SyncMode,
-    };
+    internal static FieldMappingRuleEntity NormalizedRule(FieldMappingRuleEntity rule) => MappingColumnRules.NormalizedRule(rule);
 }

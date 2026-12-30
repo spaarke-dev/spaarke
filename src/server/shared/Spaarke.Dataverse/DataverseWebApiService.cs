@@ -9,6 +9,8 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
+using Spaarke.Dataverse.Bulk;
+using Spaarke.Dataverse.Onboarding;
 
 namespace Spaarke.Dataverse;
 
@@ -339,7 +341,7 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
         var url = BuildEventQueryUrl(
             regardingRecordType, regardingRecordId, regardingRecordTypeRefId: null,
             eventTypeId, statusCode, priority, dueDateFrom, dueDateTo, skip, top,
-            new EventOwnershipScope(ownerUserId, null, null), excludeStatusCodes);
+            new EventOwnershipScope(ownerUserId, null, null), excludeStatusCodes, leaveOutMigrated: true);
 
         return QueryEventsCoreAsync(url, skip, top, impersonateSystemUserId: null, ct);
     }
@@ -387,7 +389,10 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
     /// queryable property — live 400 on 2026-10-03); the regarding type is <c>_sprk_regardingrecordtype_value</c>, and
     /// the eight typed lookups the API's 0-7 types use are selected so the mapper can derive the type by value.
     /// </summary>
-    internal const string EventListSelect =
+    internal const string EventListSelect = EventListSelectBase + "," + EventImportBatchColumn;
+
+    /// <summary><see cref="EventListSelect"/> without the landing batch column: what an environment without task 012's schema can answer.</summary>
+    internal const string EventListSelectBase =
         "sprk_eventid,sprk_eventname,sprk_description,_sprk_eventtype_ref_value,"
         + "sprk_regardingrecordid,sprk_regardingrecordname,_sprk_regardingrecordtype_value,"
         + "_sprk_regardingproject_value,_sprk_regardingmatter_value,_sprk_regardinginvoice_value,"
@@ -399,18 +404,70 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
         + "createdon,modifiedon";
 
     /// <summary>
+    /// Data onboarding task 016 (FR-19): the landing batch lookup, so a reactive consumer (TodoGenerationService Rules 1 and 3)
+    /// can ask MigrationGuard from the row it already holds. Task 012's column: <see cref="EventUrlForEnvironmentAsync"/> leaves it out
+    /// where it does not exist, so the event reads work before task 012 is applied.
+    /// </summary>
+    internal const string EventImportBatchColumn = "_sprk_importbatch_value";
+
+    /// <summary>
     /// The <c>$select</c> of a single event: the list's columns plus the reminder/related-event columns. There is no
     /// <c>sprk_relatedevent</c> lookup on <c>sprk_event</c> (live 2026-10-03), so <c>_sprk_relatedevent_value</c> is
     /// not selected — selecting it 400'd every GET /{id}.
     /// </summary>
-    internal const string EventGetSelect =
-        EventListSelect + ",sprk_remindat,sprk_relatedeventtype,sprk_relatedeventoffsettype";
+    internal const string EventGetSelect = EventListSelect + EventGetExtraColumns;
+
+    private const string EventGetExtraColumns = ",sprk_remindat,sprk_relatedeventtype,sprk_relatedeventoffsettype";
+
+    private LandingColumnProbe? _landingProbe;
+
+    /// <summary>
+    /// Whether task 012's landing columns exist in this environment, asked of metadata once (data onboarding task 016). The
+    /// event reads leave <see cref="EventImportBatchColumn"/> out where it is absent (the guard then sees "no batch").
+    /// </summary>
+    internal LandingColumnProbe LandingProbe =>
+        LazyInitializer.EnsureInitialized(ref _landingProbe, () => new LandingColumnProbe(LandingColumnExistsAsync, _logger))!;
+
+    /// <summary>The metadata read behind <see cref="LandingProbe"/>: <c>EntityDefinitions(...)/Attributes(LogicalName='...')</c>;
+    /// 404 means the column does not exist; any other failure throws (the probe treats it as "present": fail closed).
+    /// The seam a test answers from memory and counts.</summary>
+    protected virtual async Task<bool> LandingColumnExistsAsync(string table, string column, CancellationToken ct)
+    {
+        DataverseIdentifier.RequireTableName(table, nameof(table));
+        DataverseIdentifier.RequireColumnName(column, nameof(column));
+        var url = $"EntityDefinitions(LogicalName='{table}')/Attributes(LogicalName='{column}')?$select=LogicalName";
+        using var response = await SendGetAsync(url, ct).ConfigureAwait(false);
+        if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
+            return false;
+
+        response.EnsureSuccessStatusCode();
+        return true;
+    }
+
+    /// <summary>
+    /// <paramref name="eventUrl"/> (built by <see cref="BuildEventQueryUrl"/> or for a single event) with
+    /// <see cref="EventImportBatchColumn"/> removed from its <c>$select</c> when sprk_event has no <c>sprk_importbatch</c>
+    /// (task 012 not applied): the read answers, and the mapper reads the row as having no batch.
+    /// </summary>
+    private async Task<string> EventUrlForEnvironmentAsync(string eventUrl, CancellationToken ct) =>
+        await LandingProbe.ExistsAsync("sprk_event", MigrationGuard.ImportBatchColumn, ct).ConfigureAwait(false)
+            ? eventUrl
+            : WithoutImportBatchColumn(eventUrl);
+
+    /// <summary><paramref name="eventUrl"/> with <see cref="EventImportBatchColumn"/> taken out of its <c>$select</c>.</summary>
+    internal static string WithoutImportBatchColumn(string eventUrl) =>
+        eventUrl.Replace("," + EventImportBatchColumn, string.Empty, StringComparison.Ordinal);
 
     /// <summary>
     /// The event-type <c>$expand</c>, by NAVIGATION property (<c>sprk_EventType_Ref</c>). The logical name
     /// <c>sprk_eventtype_ref</c> is not a property of the entity type (live 400 on 2026-10-03).
     /// </summary>
     internal const string EventTypeExpand = "sprk_EventType_Ref($select=sprk_name)";
+
+    /// <summary>
+    /// Leaves docket candidates (<c>SYS.DOCKET_CANDIDATE</c>, spaarke-rules-engine-r1 task 500b) out of the event queries: the review queue lists them.
+    /// </summary>
+    public const string NoDocketCandidates = "(sprk_eventtypecode eq null or sprk_eventtypecode ne 'SYS.DOCKET_CANDIDATE')";
 
     /// <summary>
     /// The ONE URL builder for both event queries (app-only and caller-scoped), so the trimmed list and the
@@ -440,7 +497,8 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
         int skip,
         int top,
         EventOwnershipScope? mine,
-        IReadOnlyCollection<int>? excludeStatusCodes = null)
+        IReadOnlyCollection<int>? excludeStatusCodes = null,
+        bool leaveOutMigrated = false)
     {
         if (skip < 0)
             throw new ArgumentOutOfRangeException(nameof(skip), skip, "skip must not be negative.");
@@ -506,7 +564,15 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
         foreach (var excluded in excludeStatusCodes ?? Array.Empty<int>())
             filters.Add(string.Create(inv, $"statuscode ne {excluded}"));
 
-        var filterQuery = filters.Count > 0 ? $"$filter={string.Join(" and ", filters)}&" : "";
+        filters.Add(NoDocketCandidates);
+
+        // Data onboarding task 016 (FR-19): MigrationGuard never lets a migrated history event through, so the reactive read leaves
+        // it out in the query; read by due date it would otherwise fill the 5000-row window for good. The empty case is its own
+        // clause. sprk_source predates the landing schema, so this needs no column probe.
+        if (leaveOutMigrated)
+            filters.Add(string.Create(inv, $"({LandingColumns.Source} eq null or {LandingColumns.Source} ne {LandingColumns.SourceMigrationValue})"));
+
+        var filterQuery = $"$filter={string.Join(" and ", filters)}&";
         // Task 097 review F4: sprk_eventid is the final tiebreaker, so the skip+top window is deterministic across pages.
         return string.Create(inv,
             $"sprk_events?{filterQuery}$select={EventListSelect}&$expand={EventTypeExpand}"
@@ -521,6 +587,7 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
 
         try
         {
+            url = await EventUrlForEnvironmentAsync(url, ct);
             using var request = await CreateAuthenticatedRequestAsync(HttpMethod.Get, url, ct, impersonateSystemUserId);
             request.Headers.Add("Prefer", "odata.include-annotations=\"OData.Community.Display.V1.FormattedValue\"");
 
@@ -550,6 +617,7 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
 
         try
         {
+            url = await EventUrlForEnvironmentAsync(url, ct);
             using var request = await CreateAuthenticatedRequestAsync(HttpMethod.Get, url, ct);
             request.Headers.Add("Prefer", "odata.include-annotations=\"OData.Community.Display.V1.FormattedValue\"");
 
@@ -591,23 +659,12 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
     }
 
     /// <summary>
-    /// The PATCH body for a status change. The statecode the live statuscode belongs to (task 159); an unknown value
-    /// throws (task 097). <c>sprk_completeddate</c> is Date Only (task 098): invariant <c>yyyy-MM-dd</c>, the only shape
-    /// the Web API accepts. Internal for tests.
+    /// The PATCH body for a status change, built by the one owner of the status triple (<see cref="EventStateColumns.Status"/>,
+    /// #3933): the statecode the live statuscode belongs to (task 159); an unknown value throws (task 097);
+    /// <c>sprk_completeddate</c> is Date Only (task 098). Internal for tests.
     /// </summary>
-    internal static Dictionary<string, object?> BuildUpdateEventStatusPayload(int statusCode, DateOnly? completedDate)
-    {
-        var payload = new Dictionary<string, object?>
-        {
-            ["statuscode"] = statusCode,
-            ["statecode"] = EventStatusCode.GetStateCode(statusCode),
-        };
-
-        if (completedDate.HasValue)
-            payload["sprk_completeddate"] = DataverseDateOnly.Format(completedDate.Value);
-
-        return payload;
-    }
+    internal static Dictionary<string, object?> BuildUpdateEventStatusPayload(int statusCode, DateOnly? completedDate) =>
+        EventStateColumns.Status(statusCode, completedDate);
 
     /// <summary><c>sprk_eventlog.sprk_eventlogname</c> length (live metadata).</summary>
     internal const int EventLogNameMaxLength = 850;
@@ -679,7 +736,8 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
     // once auth (SRFR-053) started allowing requests through.
 
     /// <summary>
-    /// Two-step helper: resolves entity logical names to sprk_recordtype_ref GUIDs.
+    /// Two-step helper: resolves entity logical names to sprk_recordtype_ref GUIDs. A name listed more than once resolves to its
+    /// first active row by id (an inactive row counts only when there is no active one), and the log names the others (#4682).
     /// </summary>
     /// <param name="logicalNames">Distinct entity logical names to look up (e.g. "sprk_matter").</param>
     /// <returns>Dictionary from logical name to record-type-ref GUID. Names not found are omitted.</returns>
@@ -704,7 +762,8 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
         var url =
             $"sprk_recordtype_refs?" +
             $"$select=sprk_recordtype_refid,sprk_recordlogicalname&" +
-            $"$filter={orClauses}";
+            $"$filter={orClauses}&" +
+            "$orderby=statecode asc,sprk_recordtype_refid asc";
 
         var response = await SendGetAsync(url, ct);
         response.EnsureSuccessStatusCode();
@@ -725,7 +784,12 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
             if (name is null || idStr is null || !Guid.TryParse(idStr, out var id))
                 continue;
 
-            map[name] = id;
+            if (!map.TryAdd(name, id))
+            {
+                _logger.LogWarning(
+                    "The table {Table} is listed more than once in sprk_recordtype_ref. Used for field mapping: {UsedId}. Not used: {OtherId}; a profile on that row does not apply",
+                    name, map[name], id);
+            }
         }
 
         return map;
@@ -799,11 +863,12 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
                 return null;
             }
 
-            // Step 2: query the profile filtered by resolved lookup GUIDs.
+            // Step 2: query the profile filtered by resolved lookup GUIDs. Task 034: the pair's BLANK-purpose profile only.
             var url =
                 $"sprk_fieldmappingprofiles?" +
-                $"$filter=_sprk_sourcerecordtype_value eq {sourceRefId} and _sprk_targetrecordtype_value eq {targetRefId} and statecode eq 0&" +
-                $"$select={FieldMappingColumns.ProfileSelect}";
+                $"$filter=_sprk_sourcerecordtype_value eq {sourceRefId} and _sprk_targetrecordtype_value eq {targetRefId} and statecode eq 0" +
+                $" and {FieldMappingColumns.PurposeKey} eq null&" +
+                $"$select={FieldMappingColumns.ProfileSelect}&$orderby={FieldMappingColumns.ProfileOrder}";
 
             var response = await SendGetAsync(url, ct);
             response.EnsureSuccessStatusCode();
@@ -820,6 +885,7 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
             };
 
             var profile = MapToFieldMappingProfileEntity(data.Value[0], idToName);
+            WarnWhenMoreThanOneProfile(data.Value, sourceEntity, targetEntity);
 
             // Load rules for this profile (separate 1:N call).
             profile.Rules = (await GetFieldMappingRulesAsync(profile.Id, true, ct)).ToList();
@@ -831,6 +897,24 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
             _logger.LogError(ex, "Error getting field mapping profile for {Source} -> {Target}", sourceEntity, targetEntity);
             throw;
         }
+    }
+
+    /// <summary>
+    /// These reads apply one profile: the first in <see cref="FieldMappingColumns.ProfileOrder"/>. When they find more, name
+    /// the others, whose rules do nothing here, for the administrator (#4672).
+    /// </summary>
+    private void WarnWhenMoreThanOneProfile(
+        IReadOnlyList<Dictionary<string, JsonElement>> rows, string sourceEntity, string targetEntity)
+    {
+        if (rows.Count < 2)
+            return;
+
+        var ids = rows
+            .Select(row => row.TryGetValue("sprk_fieldmappingprofileid", out var id) ? id.ToString() : "(no id)")
+            .ToArray();
+        _logger.LogWarning(
+            "{Count} active field mapping profiles for {Source} -> {Target}. Applied: {AppliedProfileId}. Not applied: {IgnoredProfileIds}",
+            ids.Length, sourceEntity, targetEntity, ids[0], string.Join(", ", ids.Skip(1)));
     }
 
     /// <summary>
@@ -1088,6 +1172,11 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
             ? entitySetName
             : $"{entitySetName}?{odataQuery}";
 
+        // #4179: Dataverse refuses a request URL over 32,768 characters (a FetchXML naming hundreds of ids reaches it), so a
+        // longer read is sent as the same GET inside a $batch POST, under the same identity.
+        if ((_httpClient.BaseAddress?.AbsoluteUri.Length ?? 0) + url.Length > MaxGetUrlLength)
+            return await RetrieveMultipleRowsInBatchAsync(url, impersonateSystemUserId, ct).ConfigureAwait(false);
+
         // Request FormattedValue annotations so a lookup's display name (e.g. sprk_sentby → the sender's
         // systemuser display name) rides the SAME impersonated row as the lookup value itself. This is the
         // canonical Dataverse way to project a related record's name without a second query OR a broken/
@@ -1096,8 +1185,7 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
         // V1.FormattedValue") that non-communication readers of this impersonated seam simply ignore.
         using var request = await CreateAuthenticatedRequestAsync(
             HttpMethod.Get, url, ct, impersonateSystemUserId);
-        request.Headers.TryAddWithoutValidation(
-            "Prefer", "odata.include-annotations=\"OData.Community.Display.V1.FormattedValue\"");
+        request.Headers.TryAddWithoutValidation("Prefer", FormattedValuePreference);
         // Headers first: the body of a 403 is read by TryReadErrorAsync, which tolerates one that cannot be read or decoded.
         // Buffering it inside SendAsync would let a bad charset or a stream fault replace the 403 with another exception.
         using var response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
@@ -1109,10 +1197,184 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
             throw new DataverseForbiddenException(code, message);
         }
 
+        if (response.StatusCode == System.Net.HttpStatusCode.TooManyRequests)
+            throw Throttled(RetryAfterSecondsOf(response), string.Empty);
+
         response.EnsureSuccessStatusCode();
 
         var data = await response.Content.ReadFromJsonAsync<ODataCollectionResponse>(cancellationToken: ct);
         return data?.Value ?? new List<Dictionary<string, JsonElement>>();
+    }
+
+    /// <summary>
+    /// The longest request URL (absolute, in characters) <see cref="RetrieveMultipleRowsAsync"/> sends as a plain GET. Dataverse
+    /// refuses a URL over 32,768 characters; a longer read goes inside a <c>$batch</c> POST (#4179).
+    /// </summary>
+    internal const int MaxGetUrlLength = 30_000;
+
+    /// <summary>
+    /// The longest wait (seconds) a 429's <c>Retry-After</c> may ask of a caller. A larger or later value is cut to this, a
+    /// past or negative one to 0, so a throttled read never holds a run for longer than this per retry.
+    /// </summary>
+    internal const int MaxRetryAfterSeconds = 60;
+
+    /// <summary>
+    /// A 429 as an <see cref="HttpRequestException"/> with status 429, carrying Dataverse's <c>Retry-After</c> (seconds, bounded
+    /// to 0..<see cref="MaxRetryAfterSeconds"/>) in <c>Data["Retry-After"]</c>, where the playbook orchestrator's rate-limit
+    /// retry reads it.
+    /// </summary>
+    private static HttpRequestException Throttled(int? retryAfterSeconds, string where)
+    {
+        var throttled = new HttpRequestException(
+            $"Response status code does not indicate success: 429 (Too Many Requests){where}.",
+            inner: null,
+            statusCode: System.Net.HttpStatusCode.TooManyRequests);
+        if (retryAfterSeconds is { } seconds)
+            throttled.Data["Retry-After"] = Math.Clamp(seconds, 0, MaxRetryAfterSeconds);
+        return throttled;
+    }
+
+    /// <summary>A response's <c>Retry-After</c> in whole seconds (a delay, or a date from now), or null when it has none.</summary>
+    private static int? RetryAfterSecondsOf(HttpResponseMessage response) => response.Headers.RetryAfter switch
+    {
+        { Delta: { } delta } => (int)Math.Clamp(Math.Ceiling(delta.TotalSeconds), 0, MaxRetryAfterSeconds),
+        { Date: { } date } => (int)Math.Clamp(Math.Ceiling((date - DateTimeOffset.UtcNow).TotalSeconds), 0, MaxRetryAfterSeconds),
+        _ => null,
+    };
+
+    private const string FormattedValuePreference = "odata.include-annotations=\"OData.Community.Display.V1.FormattedValue\"";
+
+    /// <summary>
+    /// The read of <see cref="RetrieveMultipleRowsAsync"/> for a URL too long for a GET: the same GET as the one request of a
+    /// <c>$batch</c> POST (the Web API's documented way to send a long query). When <paramref name="impersonateSystemUserId"/>
+    /// is set, the inner GET carries <c>MSCRMCallerID</c> for it (and so does the POST); <see cref="Guid.Empty"/> is refused
+    /// before anything is sent. The inner answer is read like the GET's: a 403 is a <see cref="DataverseForbiddenException"/>
+    /// with Dataverse's code and message, any other failure an <see cref="HttpRequestException"/> with the inner status (a 429
+    /// stays a 429, with its <c>Retry-After</c>), and an answer that cannot be read is a failure, never an empty result. The POST
+    /// asks for <c>odata.continue-on-error</c>, and a multipart answer is read whatever its outer status (Dataverse may answer
+    /// an outer 400 whose inner part holds the real 403 or 429); a URL with a line break is refused before anything is sent.
+    /// </summary>
+    private async Task<IReadOnlyList<Dictionary<string, JsonElement>>> RetrieveMultipleRowsInBatchAsync(
+        string url,
+        Guid? impersonateSystemUserId,
+        CancellationToken ct)
+    {
+        // The request line is written into the batch body as text: a line break in it would end the line and start a header.
+        if (url.AsSpan().IndexOfAny('\r', '\n') >= 0)
+            throw new ArgumentException("The read's URL contains a line break; refusing to write it into a $batch request.", nameof(url));
+        // The POST is built before the body, so an empty caller id is refused (ApplyAsSystemUser) before the body names it.
+        using var request = await CreateAuthenticatedRequestAsync(HttpMethod.Post, "$batch", ct, impersonateSystemUserId);
+        var boundary = "batch_" + Guid.NewGuid().ToString("N");
+        var target = new Uri(_httpClient.BaseAddress!, url).AbsoluteUri;
+        if (target.AsSpan().IndexOfAny('\r', '\n') >= 0)
+            throw new ArgumentException("The read's URL contains a line break; refusing to write it into a $batch request.", nameof(url));
+        var body = new System.Text.StringBuilder()
+            .Append("--").Append(boundary).Append("\r\n")
+            .Append("Content-Type: application/http\r\n")
+            .Append("Content-Transfer-Encoding: binary\r\n\r\n")
+            .Append("GET ").Append(target).Append(" HTTP/1.1\r\n")
+            .Append("Accept: application/json\r\n")
+            .Append("Prefer: ").Append(FormattedValuePreference).Append("\r\n");
+        if (impersonateSystemUserId is { } caller)
+            body.Append(DataverseImpersonation.CallerIdHeader).Append(": ").Append(caller.ToString("D")).Append("\r\n");
+        body.Append("\r\n--").Append(boundary).Append("--\r\n");
+
+        request.Content = new StringContent(body.ToString(), System.Text.Encoding.UTF8);
+        request.Content.Headers.ContentType = MediaTypeHeaderValue.Parse($"multipart/mixed; boundary={boundary}");
+        // Without it Dataverse answers a failed inner request with an outer 400; with it, the outer answer is the multipart
+        // body and the inner part carries the real status (403, 429, ...), read below.
+        request.Headers.TryAddWithoutValidation("Prefer", "odata.continue-on-error");
+
+        using var response = await _httpClient.SendAsync(request, ct).ConfigureAwait(false);
+        if (!string.Equals(response.Content.Headers.ContentType?.MediaType, "multipart/mixed", StringComparison.OrdinalIgnoreCase))
+        {
+            // No batch answer to read (the batch itself was refused or failed): read it like the GET's answer.
+            if (response.StatusCode == System.Net.HttpStatusCode.Forbidden)
+            {
+                var (outerCode, outerMessage) = await TryReadErrorAsync(response, ct).ConfigureAwait(false);
+                throw new DataverseForbiddenException(outerCode, outerMessage);
+            }
+
+            if (response.StatusCode == System.Net.HttpStatusCode.TooManyRequests)
+                throw Throttled(RetryAfterSecondsOf(response), " (a $batch)");
+
+            response.EnsureSuccessStatusCode();
+            throw new HttpRequestException("The $batch response was not a multipart answer.");
+        }
+
+        // A multipart answer is read whatever the outer status: the inner part's status is the read's.
+        var responseBoundary = response.Content.Headers.ContentType?.Parameters
+            .FirstOrDefault(p => string.Equals(p.Name, "boundary", StringComparison.OrdinalIgnoreCase))?.Value?.Trim('"');
+        var text = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+
+        var (status, innerBody, retryAfter) = ReadSingleBatchAnswer(text, responseBoundary);
+        if (status == (int)System.Net.HttpStatusCode.Forbidden)
+        {
+            var (code, message) = TryReadError(innerBody);
+            throw new DataverseForbiddenException(code, message);
+        }
+
+        if (status == (int)System.Net.HttpStatusCode.TooManyRequests)
+            throw Throttled(retryAfter, " (in a $batch)");
+
+        if (status is < 200 or > 299)
+        {
+            throw new HttpRequestException(
+                $"Response status code does not indicate success: {status} (in a $batch).",
+                inner: null,
+                statusCode: (System.Net.HttpStatusCode)status);
+        }
+
+        var data = JsonSerializer.Deserialize<ODataCollectionResponse>(innerBody);
+        return data?.Value ?? new List<Dictionary<string, JsonElement>>();
+    }
+
+    /// <summary>
+    /// The status, body and <c>Retry-After</c> (whole seconds, bounded, or null) of the one answer in a <c>$batch</c> response
+    /// (<c>multipart/mixed</c>): the part's HTTP status line, its headers, and what follows them. A response with no boundary, no
+    /// part or no status line throws: it is never read as empty. Internal for tests.
+    /// </summary>
+    internal static (int Status, string Body, int? RetryAfterSeconds) ReadSingleBatchAnswer(string text, string? boundary)
+    {
+        if (string.IsNullOrWhiteSpace(boundary))
+            throw new HttpRequestException("The $batch response named no boundary.");
+
+        var delimiter = "--" + boundary;
+        var part = text.Split(delimiter, StringSplitOptions.None)
+            .Skip(1)
+            .FirstOrDefault(p => !p.StartsWith("--", StringComparison.Ordinal) && !string.IsNullOrWhiteSpace(p))
+            ?? throw new HttpRequestException("The $batch response carried no answer.");
+
+        var lines = part.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
+        var i = 0;
+        // The part's own headers (Content-Type: application/http, ...) end at the first blank line after them.
+        while (i < lines.Length && lines[i].Length == 0) i++;
+        while (i < lines.Length && lines[i].Length > 0) i++;
+        while (i < lines.Length && lines[i].Length == 0) i++;
+        if (i >= lines.Length)
+            throw new HttpRequestException("The $batch answer carried no status line.");
+
+        var statusLine = lines[i].Split(' ', 3, StringSplitOptions.RemoveEmptyEntries);
+        if (statusLine.Length < 2 || !statusLine[0].StartsWith("HTTP/", StringComparison.Ordinal)
+            || !int.TryParse(statusLine[1], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var status))
+            throw new HttpRequestException("The $batch answer's status line could not be read.");
+
+        // The answer's headers, then its body.
+        i++;
+        int? retryAfter = null;
+        for (; i < lines.Length && lines[i].Length > 0; i++)
+        {
+            var colon = lines[i].IndexOf(':');
+            if (colon > 0
+                && lines[i].AsSpan(0, colon).Trim().Equals("Retry-After", StringComparison.OrdinalIgnoreCase)
+                && int.TryParse(lines[i].AsSpan(colon + 1).Trim(), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var seconds))
+            {
+                retryAfter = Math.Clamp(seconds, 0, MaxRetryAfterSeconds);
+            }
+        }
+
+        var answerBody = i + 1 < lines.Length ? string.Join('\n', lines[(i + 1)..]).Trim() : string.Empty;
+        return (status, answerBody, retryAfter);
     }
 
     // ── POA (principalobjectaccess) primitives — messaging-communication-app-r1 task 043 ──────────────
@@ -1343,6 +1605,15 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
             using var request = await CreateAuthenticatedRequestAsync(HttpMethod.Post, action, ct, impersonateSystemUserId);
             request.Content = JsonContent.Create(payload);
             using var response = await _httpClient.SendAsync(request, ct);
+            if (!response.IsSuccessStatusCode)
+            {
+                // #4530: the exception below carries the status only. The code is logged, never the message: that can echo values. The
+                // body is already buffered, so reading it needs no token, and a caller that goes away now still gets the status.
+                _logger.LogWarning("Dataverse refused {Action} on {EntitySet} {RecordId}: HTTP {Status}, error code {Code}.",
+                    action, entitySetName, recordId, (int)response.StatusCode,
+                    await ReadLoggableErrorCodeAsync(response, CancellationToken.None) ?? "(none)");
+            }
+
             response.EnsureSuccessStatusCode();
         }
         finally
@@ -1728,8 +1999,28 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
         try
         {
             var body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-            if (string.IsNullOrWhiteSpace(body))
-                return (null, null);
+            return TryReadError(body);
+        }
+        catch (Exception ex) when (ex is JsonException or HttpRequestException or IOException or InvalidOperationException
+                                       or NotSupportedException)
+        {
+            // An undecodable body (a bad charset, a stream fault) or a non-JSON one leaves code and message null; the 403 still
+            // identifies the failure. The same tolerated set as DataverseWebApiClient.CreateFailureAsync. Both callers treat
+            // (null, null) as "not an answer about the principal / not a missing privilege", never as success.
+            return (null, null);
+        }
+    }
+
+    /// <summary>
+    /// The OData <c>error.code</c> and <c>error.message</c> of an error body, or (null, null) when it is empty or not one. Shared
+    /// by a GET's answer and a <c>$batch</c> answer, so both read a 403 the same way.
+    /// </summary>
+    private static (string? Code, string? Message) TryReadError(string? body)
+    {
+        if (string.IsNullOrWhiteSpace(body))
+            return (null, null);
+        try
+        {
             using var document = JsonDocument.Parse(body);
             if (!document.RootElement.TryGetProperty("error", out var error) || error.ValueKind != JsonValueKind.Object)
                 return (null, null);
@@ -1739,12 +2030,8 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
 
             return (StringOf(error, "code"), StringOf(error, "message"));
         }
-        catch (Exception ex) when (ex is JsonException or HttpRequestException or IOException or InvalidOperationException
-                                       or NotSupportedException)
+        catch (JsonException)
         {
-            // An undecodable body (a bad charset, a stream fault) or a non-JSON one leaves code and message null; the 403 still
-            // identifies the failure. The same tolerated set as DataverseWebApiClient.CreateFailureAsync. Both callers treat
-            // (null, null) as "not an answer about the principal / not a missing privilege", never as success.
             return (null, null);
         }
     }
@@ -2057,10 +2344,76 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
             _logger.LogError(
                 "UpdateExistingRecordFieldsAsync PATCH failed: {StatusCode} for {Entity}({Id}). Fields: [{FieldNames}]. ErrorCode: {ErrorCode}",
                 response.StatusCode, entityLogicalName, recordId, string.Join(", ", fields.Keys), errorCode);
-            response.EnsureSuccessStatusCode(); // still throw for the caller
+            try
+            {
+                response.EnsureSuccessStatusCode(); // still throw for the caller
+            }
+            catch (HttpRequestException failure)
+            {
+                // The code only, never the message: DataverseWebApiClient.ErrorCodeOf reads it.
+                if (errorCode is not null)
+                    failure.Data[DataverseWebApiClient.ErrorCodeDataKey] = errorCode;
+                throw;
+            }
         }
 
         _logger.LogDebug("Existing record updated: {Entity}({Id})", entityLogicalName, recordId);
+    }
+
+    /// <summary>
+    /// spaarke-rules-engine-r1 task 407b (uac-r2 F1-a): the Dataverse error code a create-only PATCH answers when its id is already held,
+    /// as the F1-a DEV probe reported it (<c>scripts/Probe-CreateOnlyCommunication.ps1</c> on spaarkedev1, 2026-12-13: 412,
+    /// <c>0x80040237</c>, "A record with matching key values already exists."). Only a 412 with this code is "id taken"; any other 412, or
+    /// one with no readable code, is a create fault (fail closed: never id taken, never an upsert). The same code is also Dataverse's
+    /// alternate-key duplicate, so an alternate-key 412 would still read as id taken (also fail closed; <c>sprk_communication</c> has no
+    /// alternate key today).
+    /// </summary>
+    internal const string CreateOnlyIdTakenErrorCode = "0x80040237";
+
+    /// <summary>
+    /// F1-a: the ONE check that turns a create-only PATCH's failure into <see cref="RecordIdTakenException"/>: HTTP 412 AND exactly the
+    /// <paramref name="expectedErrorCode"/> (hex, compared case-insensitively).
+    /// </summary>
+    internal static bool IsCreateOnlyIdTaken(
+        System.Net.HttpStatusCode status, string? errorCode, string expectedErrorCode = CreateOnlyIdTakenErrorCode) =>
+        status == System.Net.HttpStatusCode.PreconditionFailed
+        && string.Equals(errorCode, expectedErrorCode, StringComparison.OrdinalIgnoreCase);
+
+    /// <inheritdoc />
+    public async Task CreateRecordFieldsOnlyAsync(
+        string entityLogicalName,
+        Guid recordId,
+        Dictionary<string, object?> fields,
+        CancellationToken ct = default)
+    {
+        if (recordId == Guid.Empty)
+            throw new ArgumentException("A create-only write names its id.", nameof(recordId));
+        if (fields.Count == 0)
+            throw new ArgumentException("A create-only write has fields.", nameof(fields));
+
+        var entitySetName = await GetEntitySetNameAsync(entityLogicalName, ct);
+        using var request = await CreateAuthenticatedRequestAsync(HttpMethod.Patch, $"{DataverseIdentifier.RequireTableName(entitySetName, nameof(entitySetName))}({recordId})", ct);
+        request.Headers.IfNoneMatch.Add(EntityTagHeaderValue.Any); // create-only: an existing row is refused with 412, never updated
+        request.Content = JsonContent.Create(fields);
+
+        using var response = await _httpClient.SendAsync(request, ct);
+        if (!response.IsSuccessStatusCode)
+        {
+            var errorCode = await ReadLoggableErrorCodeAsync(response, ct);
+            if (IsCreateOnlyIdTaken(response.StatusCode, errorCode))
+            {
+                _logger.LogWarning("Create-only PATCH refused: {Entity}({Id}) already exists ({ErrorCode}); nothing was written",
+                    entityLogicalName, recordId, errorCode);
+                throw new RecordIdTakenException(entityLogicalName, recordId);
+            }
+
+            _logger.LogError(
+                "CreateRecordFieldsOnlyAsync PATCH failed: {StatusCode} for {Entity}({Id}). Fields: [{FieldNames}]. ErrorCode: {ErrorCode}",
+                response.StatusCode, entityLogicalName, recordId, string.Join(", ", fields.Keys), errorCode);
+            response.EnsureSuccessStatusCode(); // still throw for the caller
+        }
+
+        _logger.LogDebug("Record created by its fixed id: {Entity}({Id})", entityLogicalName, recordId);
     }
 
     /// <inheritdoc />
@@ -2150,15 +2503,13 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
 
             // Step 2: query profile + expand rules in one round-trip filtered by resolved GUIDs.
             // sprk_fieldmappingrule_FieldMappingProfile_sprk_fieldmappingprofile is the 1:N navigation property name.
-            var ruleSelect = $"$select={FieldMappingColumns.RuleSelect}";
-            var ruleFilter = activeRulesOnly ? ";$filter=sprk_isactive eq true" : "";
-            var ruleOrderBy = ";$orderby=sprk_executionorder asc";
-
+            // Task 034: the pair's BLANK-purpose profile only (a purpose-keyed profile is read by the purpose read).
             var url =
                 $"sprk_fieldmappingprofiles?" +
                 $"$filter=_sprk_sourcerecordtype_value eq {sourceRefId} and _sprk_targetrecordtype_value eq {targetRefId} and statecode eq 0" +
-                $"&$select={FieldMappingColumns.ProfileSelect}" +
-                $"&$expand=sprk_fieldmappingrule_FieldMappingProfile_sprk_fieldmappingprofile({ruleSelect}{ruleFilter}{ruleOrderBy})";
+                $" and {FieldMappingColumns.PurposeKey} eq null" +
+                $"&$select={FieldMappingColumns.ProfileSelect}&$orderby={FieldMappingColumns.ProfileOrder}" +
+                $"&$expand={ProfileRulesExpand(activeRulesOnly)}";
 
             var response = await SendGetAsync(url, ct);
             response.EnsureSuccessStatusCode();
@@ -2175,26 +2526,8 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
             };
 
             var profile = MapToFieldMappingProfileEntity(data.Value[0], idToName);
-
-            // Extract expanded rules from the response
-            if (data.Value[0].TryGetValue("sprk_fieldmappingrule_FieldMappingProfile_sprk_fieldmappingprofile", out var rulesElement)
-                && rulesElement.ValueKind == JsonValueKind.Array)
-            {
-                var rules = new List<FieldMappingRuleEntity>();
-                foreach (var ruleJson in rulesElement.EnumerateArray())
-                {
-                    var ruleDict = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(ruleJson.GetRawText());
-                    if (ruleDict != null)
-                    {
-                        rules.Add(MapToFieldMappingRuleEntity(ruleDict));
-                    }
-                }
-                profile.Rules = rules;
-            }
-            else
-            {
-                profile.Rules = new List<FieldMappingRuleEntity>();
-            }
+            WarnWhenMoreThanOneProfile(data.Value, sourceEntity, targetEntity);
+            profile.Rules = ExpandedRules(data.Value[0]);
 
             _logger.LogDebug(
                 "Retrieved profile {ProfileName} with {RuleCount} rules via $expand",
@@ -2210,6 +2543,82 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
 
             return await GetFieldMappingProfileAsync(sourceEntity, targetEntity, ct);
         }
+    }
+
+    /// <summary>The purpose code shape the purpose read accepts (lower-case kebab), so a key never breaks the OData literal.</summary>
+    private static readonly System.Text.RegularExpressions.Regex PurposeKeyShape =
+        new(@"^[a-z0-9]+(-[a-z0-9]+)*\z", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    /// <inheritdoc />
+    /// <remarks>spaarke-ip-module-r1 task 034. One round trip ($expand of the rules), like the pair read; no sequential fallback:
+    /// a failure propagates, and the BFF's create maps nothing with its "configuration could not be read" warning.</remarks>
+    public async Task<FieldMappingProfileEntity[]> GetFieldMappingProfilesForPurposeWithRulesAsync(
+        string sourceEntity,
+        string targetEntity,
+        string purposeKey,
+        bool activeRulesOnly = true,
+        CancellationToken ct = default)
+    {
+        if (purposeKey is null || !PurposeKeyShape.IsMatch(purposeKey))
+            throw new ArgumentException("A purpose key is a lower-case code of letters, digits and hyphens.", nameof(purposeKey));
+
+        _logger.LogDebug("Getting field mapping profiles for purpose {Purpose}: {Source} -> {Target}", purposeKey, sourceEntity, targetEntity);
+
+        var idMap = await LookupRecordTypeIdsAsync(new[] { sourceEntity, targetEntity }, ct);
+        if (!idMap.TryGetValue(sourceEntity, out var sourceRefId) || !idMap.TryGetValue(targetEntity, out var targetRefId))
+            return [];
+
+        var url =
+            $"sprk_fieldmappingprofiles?" +
+            $"$filter=_sprk_sourcerecordtype_value eq {sourceRefId} and _sprk_targetrecordtype_value eq {targetRefId} and statecode eq 0" +
+            $" and ({FieldMappingColumns.PurposeKey} eq '{purposeKey}' or {FieldMappingColumns.PurposeKey} eq null)" +
+            $"&$select={FieldMappingColumns.ProfileSelect},{FieldMappingColumns.PurposeKey}&$orderby={FieldMappingColumns.ProfileOrder}" +
+            $"&$expand={ProfileRulesExpand(activeRulesOnly)}";
+
+        var response = await SendGetAsync(url, ct);
+        response.EnsureSuccessStatusCode();
+
+        var data = await response.Content.ReadFromJsonAsync<ODataCollectionResponse>(cancellationToken: ct);
+        if (data == null || data.Value.Count == 0)
+            return [];
+
+        var idToName = new Dictionary<Guid, string> { [sourceRefId] = sourceEntity, [targetRefId] = targetEntity };
+        return data.Value
+            .Select(row =>
+            {
+                var profile = MapToFieldMappingProfileEntity(row, idToName);
+                profile.Rules = ExpandedRules(row);
+                return profile;
+            })
+            .ToArray();
+    }
+
+    /// <summary>The profile→rules <c>$expand</c> clause (the 1:N navigation property, the rule columns, active rules only when
+    /// asked, in execution order).</summary>
+    private static string ProfileRulesExpand(bool activeRulesOnly) =>
+        "sprk_fieldmappingrule_FieldMappingProfile_sprk_fieldmappingprofile(" +
+        $"$select={FieldMappingColumns.RuleSelect}" +
+        (activeRulesOnly ? ";$filter=sprk_isactive eq true" : "") +
+        ";$orderby=sprk_executionorder asc)";
+
+    /// <summary>The rules expanded inline on one profile row (empty when the row carries none).</summary>
+    private List<FieldMappingRuleEntity> ExpandedRules(Dictionary<string, JsonElement> row)
+    {
+        var rules = new List<FieldMappingRuleEntity>();
+        if (row.TryGetValue("sprk_fieldmappingrule_FieldMappingProfile_sprk_fieldmappingprofile", out var rulesElement)
+            && rulesElement.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var ruleJson in rulesElement.EnumerateArray())
+            {
+                var ruleDict = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(ruleJson.GetRawText());
+                if (ruleDict != null)
+                {
+                    rules.Add(MapToFieldMappingRuleEntity(ruleDict));
+                }
+            }
+        }
+
+        return rules;
     }
 
     // ========================================
@@ -2283,6 +2692,8 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
                 ? pri.GetInt32() : null,
             Source = data.TryGetValue("sprk_source", out var src) && src.ValueKind != JsonValueKind.Null
                 ? src.GetInt32() : null,
+            ImportBatchId = data.TryGetValue("_sprk_importbatch_value", out var batch) && batch.ValueKind != JsonValueKind.Null
+                ? Guid.Parse(batch.GetString()!) : null,
             RemindAt = data.TryGetValue("sprk_remindat", out var ra) && ra.ValueKind != JsonValueKind.Null
                 ? DateTime.Parse(ra.GetString()!) : null,
             RelatedEventId = data.TryGetValue("_sprk_relatedevent_value", out var reId) && reId.ValueKind != JsonValueKind.Null
@@ -2369,7 +2780,10 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
             SyncMode = 0,
             IsActive = isActive,
             Description = data.TryGetValue("sprk_description", out var desc) && desc.ValueKind != JsonValueKind.Null
-                ? desc.GetString() : null
+                ? desc.GetString() : null,
+            // Task 034: present only on the purpose read, which selects it.
+            PurposeKey = data.TryGetValue(FieldMappingColumns.PurposeKey, out var purpose) && purpose.ValueKind == JsonValueKind.String
+                ? purpose.GetString() : null,
         };
     }
 
@@ -2391,8 +2805,10 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
                 ? sf.GetString()! : string.Empty,
             SourceFieldType = data.TryGetValue("sprk_sourcefieldtype", out var sft) && sft.ValueKind != JsonValueKind.Null
                 ? FieldMappingColumns.NormalizeFieldType(sft.GetInt32()) : 0,
+            // Data-onboarding task 015 slice 4b commit 3 (field-mapping-r1): the target is configuration, trimmed ONCE here, at load,
+            // so every later reader (selection, preview, the per-rule refusal, the write key) sees the same name.
             TargetField = data.TryGetValue("sprk_targetfield", out var tf) && tf.ValueKind != JsonValueKind.Null
-                ? tf.GetString()! : string.Empty,
+                ? (tf.GetString() ?? string.Empty).Trim() : string.Empty,
             // #2281: both option encodings (bare n and 100000000 + n) read as the same type.
             TargetFieldType = data.TryGetValue("sprk_targetfieldtype", out var tft) && tft.ValueKind != JsonValueKind.Null
                 ? FieldMappingColumns.NormalizeFieldType(tft.GetInt32()) : 0,
@@ -2411,12 +2827,20 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
         };
     }
 
+    /// <summary>
+    /// One Web API value as the CLR value <see cref="RetrieveRecordFieldsAsync"/> returns: a string, a bool, null, a whole JSON
+    /// number as a <see cref="long"/> (a choice, a whole number, a BigInt, or a money/decimal value written without a fraction),
+    /// any other number as a <see cref="double"/>, anything else as its raw JSON text. DI-189 (#3432): the <c>(object)</c> cast is
+    /// load-bearing — without it the conditional is typed <see cref="double"/> and every number is boxed as a double, so a
+    /// consumer matching <see cref="long"/> reads nothing. Consumers match both numeric shapes (ArchTest
+    /// <c>RecordReadNumericMatchGuardTests</c>).
+    /// </summary>
     private static object? ConvertJsonElementToObject(JsonElement element)
     {
         return element.ValueKind switch
         {
             JsonValueKind.String => element.GetString(),
-            JsonValueKind.Number => element.TryGetInt64(out var l) ? l : element.GetDouble(),
+            JsonValueKind.Number => element.TryGetInt64(out var l) ? (object)l : element.GetDouble(),
             JsonValueKind.True => true,
             JsonValueKind.False => false,
             JsonValueKind.Null => null,

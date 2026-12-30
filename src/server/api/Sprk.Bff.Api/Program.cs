@@ -1,6 +1,7 @@
 using Azure.Monitor.OpenTelemetry.AspNetCore;      // R7-S7: UseAzureMonitor() extension
 using Sprk.Bff.Api.Api.Membership;                 // R3 task 035 — AddMembershipApi() pairing
 using Sprk.Bff.Api.Api.Reporting;
+using Sprk.Bff.Api.Api.Rules;                      // spaarke-rules-engine-r1 task 210 — MapRulesEndpoints()
 using Sprk.Bff.Api.Api.Dataverse;                  // Dataverse passthrough endpoints (Phase B)
 using Sprk.Bff.Api.Endpoints.Onboarding;           // task 042 — H0.5 consent-callback (customer-provisioning-r1)
 using Sprk.Bff.Api.Infrastructure.DI;
@@ -10,6 +11,9 @@ using Sprk.Bff.Api.Services.Dataverse.Extensions;  // Dataverse DI extension met
 using Sprk.Bff.Api.Workers.Office;
 
 var builder = WebApplication.CreateBuilder(args);
+
+// #3801: quiet SDK log categories that duplicate dependency telemetry; lowest-precedence config source.
+builder.Configuration.AddTelemetryLogLevelDefaults();
 
 // ---- Configuration Validation ----
 builder.Services.AddConfigurationModule(builder.Configuration);
@@ -33,6 +37,8 @@ var aiConnString = builder.Configuration["APPLICATIONINSIGHTS_CONNECTION_STRING"
     ?? Environment.GetEnvironmentVariable("APPLICATIONINSIGHTS_CONNECTION_STRING");
 if (AzureMonitorGuard.ShouldWireExporter(builder.Environment.EnvironmentName, aiConnString))
 {
+    // Keep this BEFORE AddTelemetryModule: that module's request-first sampler (#2158) must be registered after
+    // the distro's so it replaces it (Telemetry:Sampling; proven by Issue2158_RequestFirstSamplerTests).
     builder.Services.AddOpenTelemetry().UseAzureMonitor();
 }
 
@@ -101,6 +107,9 @@ builder.Services.AddWorkspaceServices(builder.Configuration);
 // Finance Intelligence module
 builder.Services.AddFinanceModule(builder.Configuration);
 
+// spaarke-ip-module-r1 task 021: the IP module (its rules are static; the IP creates use RecordCreationService).
+builder.Services.AddIpModule();
+
 // Communication module (email sending via Graph API)
 builder.Services.AddCommunicationModule(builder.Configuration);
 
@@ -108,6 +117,10 @@ builder.Services.AddCommunicationModule(builder.Configuration);
 // resolution building block; no endpoints, no background work — pure domain code consumed by future
 // in-BFF callers (the predicate compiler / Signal writer / evaluator, tasks 021/030/031/032).
 builder.Services.AddSignalsModule();
+
+// Docketing rules engine module (spaarke-rules-engine-r1 task 210, FR-13): one registration slot per area, each filled in its own
+// RulesModule.{Area}.cs by the task that owns the area (ADR-010). This line never changes again.
+builder.Services.AddRulesModule();
 
 // MCP host (spaarkeai-mcp-bff-api-r1 task 020, FR-01, ADR-010): the stateless ModelContextProtocol.AspNetCore transport, the
 // attribute-discovered tool catalog and the Mcp:Enabled kill switch (ADR-032 null object, default off). Registered
@@ -223,6 +236,10 @@ builder.Services.AddEmailServicesModule(builder.Configuration);
 // Job processing (handlers, Service Bus, background services, AI platform options)
 builder.Services.AddJobProcessingModule(builder.Configuration, builder.Logging);
 
+// System alerts (admin-monitoring-list-r1 task 012): the service behind the administrators' list of problems. Unconditional (ADR-032):
+// SystemAlerts:Enabled (default false) is read inside the service. No endpoint; one scheduled job (system-alert-sweep, task 020).
+builder.Services.AddSystemAlertsModule();
+
 // R3 task 020 (FR-2.6) — in-process Spaarke.Scheduling registry + run-history store
 // for the /api/admin/jobs/* admin surface. Unconditional per bff-extensions.md §F.1
 // (the endpoints map unconditionally; their dependencies must too).
@@ -243,6 +260,10 @@ builder.Services.AddComposeModule();
 // scoped to a single new Endpoints/Onboarding/ folder (bounded per spec
 // ADR-010 tension row); NO AI-internal injection (ADR-013 forcing-function).
 builder.Services.AddOnboardingModule(builder.Configuration, builder.Environment);
+
+// Onboarding admin routes (spaarke-data-onboarding-r1 task 036c): batch approval, its options, the import batch state model and the
+// staged-report reader. Unconditional (ADR-032): an unset approver team or staging endpoint refuses at runtime (403 / 503).
+builder.Services.AddOnboardingAdminModule(builder.Configuration);
 
 // (The I4 tenant-container-resolver diagnostic was retired by customer-provisioning-orchestration-r1 task 227f:
 // SpeContainerOwnershipGuard is the BFF's one definition of this stamp's containers.)
@@ -266,6 +287,9 @@ app.UseSpaarkeMiddleware();
 
 // ---- Endpoint Groups ----
 app.MapSpaarkeEndpoints();
+
+// Docketing rules engine routes (spaarke-rules-engine-r1 task 210, FR-13): /api/rules, one slot per area in Api/Rules/Rules{Area}Endpoints.cs.
+app.MapRulesEndpoints();
 
 // Dataverse passthrough endpoints (Spaarke DataGrid Framework R1, Phase B)
 app.MapSavedQueryEndpoints();   // task 011: GET /api/dataverse/savedquery/{id} + GET /api/dataverse/savedqueries/{entity}

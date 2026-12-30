@@ -209,6 +209,8 @@ public class DocumentPointerAndContainerListAuthorizationContractTests
             var registry = new Mock<ISecurableEntityRegistry>();
             registry.Setup(r => r.GetSecurableEntitiesAsync(It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new HashSet<string>(StringComparer.Ordinal) { "sprk_project" });
+            registry.Setup(r => r.GetSecurableContainerOwnersAsync(It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new HashSet<string>(StringComparer.Ordinal) { "sprk_project" });
 
             var entities = new Mock<IGenericEntityService>();
             entities.Setup(e => e.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))

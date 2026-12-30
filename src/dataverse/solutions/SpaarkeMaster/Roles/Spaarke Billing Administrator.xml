@@ -13,7 +13,11 @@
     <RolePrivilege name="prvCreateSharePointData" level="Global" />
     <RolePrivilege name="prvCreatesprk_Policy" level="Basic" />
     <RolePrivilege name="prvCreatesprk_PolicyVersion" level="Basic" />
+    <RolePrivilege name="prvCreatesprk_procedure" level="Global" />
+    <RolePrivilege name="prvCreatesprk_ratecard" level="Basic" />
+    <RolePrivilege name="prvCreatesprk_ratecardrate" level="Basic" />
     <RolePrivilege name="prvCreatesprk_ruleset" level="Basic" />
+    <RolePrivilege name="prvCreatesprk_Timekeeper" level="Basic" />
     <RolePrivilege name="prvReadPluginAssembly" level="Global" />
     <RolePrivilege name="prvReadPluginType" level="Global" />
     <RolePrivilege name="prvReadSdkMessage" level="Global" />
@@ -23,13 +27,14 @@
     <RolePrivilege name="prvReadSharePointDocument" level="Global" />
     <RolePrivilege name="prvReadsprk_Policy" level="Deep" />
     <RolePrivilege name="prvReadsprk_PolicyVersion" level="Deep" />
-    <RolePrivilege name="prvReadsprk_procedure" level="Deep" />
+    <RolePrivilege name="prvReadsprk_procedure" level="Global" />
     <RolePrivilege name="prvReadsprk_procedureassignment" level="Deep" />
-    <RolePrivilege name="prvReadsprk_procedureversion" level="Deep" />
+    <RolePrivilege name="prvReadsprk_procedureversion" level="Global" />
     <RolePrivilege name="prvReadsprk_ruleset" level="Deep" />
     <RolePrivilege name="prvWriteSharePointData" level="Global" />
     <RolePrivilege name="prvWritesprk_Policy" level="Basic" />
     <RolePrivilege name="prvWritesprk_PolicyVersion" level="Basic" />
+    <RolePrivilege name="prvWritesprk_procedure" level="Global" />
     <RolePrivilege name="prvWritesprk_ruleset" level="Basic" />
   </RolePrivileges>
 </Role>

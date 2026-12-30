@@ -522,6 +522,10 @@ public class PolymorphicGrantWriteTests
     [InlineData(false, 100000002, false, true, false)]
     [InlineData(true, null, true, false, false)]
     [InlineData(true, 100000002, true, true, false)]
+    // #3705: a value that is no known level is Restricted (the most restrictive level), never Limited.
+    [InlineData(false, 100000003, false, true, false)]
+    [InlineData(false, 42, false, true, false)]
+    [InlineData(true, 999999999, true, true, false)]
     public void FlagsFrom_MapsTheRootColumns(
         bool? isSecure, int? accessPermission, bool secure, bool restricted, bool limited)
     {

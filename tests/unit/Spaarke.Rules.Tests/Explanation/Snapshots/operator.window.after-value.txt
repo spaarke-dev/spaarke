@@ -1,0 +1,1 @@
+Open a window that opens after the date so far by the period parameter WINDOW.OFFSET (set per office); the window closes on the date this formula gives

@@ -29,6 +29,14 @@ const lowHours = () =>
     }),
   ]);
 const row = (n: number) => screen.getByTestId(`line-row-${lineId(n)}`);
+// A button of a dialog is pressed by its text: a role query computes the role and name of every button it matches, which is slow (#1906). What the press does is asserted after it.
+const press = (scope: HTMLElement, name: string) => {
+  const text = within(scope).getByText(name);
+  // The text must sit in a button: a click that lands elsewhere would let a "was not called" check pass on nothing.
+  const button = text.closest('button');
+  if (!button) throw new Error(`No button holds the text "${text.textContent}"`);
+  fireEvent.click(button);
+};
 const applied = (alreadyApplied: boolean) =>
   ok({ correction: { id: 'c1', lineId: lineId(7), field: 'Hours', aiValue: '25', finalValue: '2.5', outcome: 'Corrected', isLabel: true, aiConfidence: 0.4 }, alreadyApplied });
 
@@ -59,7 +67,7 @@ describe('a correction or confirm the server found already in place stored no no
     api.correctLine.mockResolvedValue(applied(true));
     const { dialog } = await openCorrect(api);
     fireEvent.change(within(dialog).getByLabelText('Note'), { target: { value: 'Per the timesheet' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Save correction', hidden: true }));
+    press(dialog, 'Save correction');
     const notice = await screen.findByTestId('notice');
     expect(notice).toHaveTextContent('Already corrected to this value; the note was not saved.');
     expect(notice).not.toHaveTextContent('Saved');
@@ -75,7 +83,7 @@ describe('a correction or confirm the server found already in place stored no no
     const dialog = await screen.findByRole('dialog');
     fireEvent.change(within(dialog).getByLabelText('Correct value'), { target: { value: 'INV-2025-78233' } });
     fireEvent.change(within(dialog).getByLabelText('Note'), { target: { value: 'Typo on the scan' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Save correction', hidden: true }));
+    press(dialog, 'Save correction');
     expect(await screen.findByTestId('notice')).toHaveTextContent('Already corrected to this value; the note was not saved.');
   });
 
@@ -84,7 +92,7 @@ describe('a correction or confirm the server found already in place stored no no
     api.correctLine.mockResolvedValue(applied(true));
     const { dialog } = await openConfirm(api);
     fireEvent.change(within(dialog).getByLabelText('Note'), { target: { value: 'Matches the PDF' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm as read', hidden: true }));
+    press(dialog, 'Confirm as read');
     const notice = await screen.findByTestId('notice');
     expect(notice).toHaveTextContent('Already confirmed; the note was not saved.');
     expect(notice).not.toHaveTextContent('Saved');
@@ -95,7 +103,7 @@ describe('a correction or confirm the server found already in place stored no no
     const api = mockApi(lowHours());
     api.correctLine.mockResolvedValue(applied(true));
     const { dialog } = await openCorrect(api);
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Save correction', hidden: true }));
+    press(dialog, 'Save correction');
     const notice = await screen.findByTestId('notice');
     expect(notice).toHaveTextContent('Saved · Hours corrected on line 7; the rules ran again');
     expect(notice).toHaveAttribute('data-intent', 'success');
@@ -105,7 +113,7 @@ describe('a correction or confirm the server found already in place stored no no
     const api = mockApi(lowHours());
     api.correctLine.mockResolvedValue(applied(true));
     const { dialog } = await openConfirm(api);
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm as read', hidden: true }));
+    press(dialog, 'Confirm as read');
     const notice = await screen.findByTestId('notice');
     expect(notice).toHaveTextContent('Saved · Hours on line 7 confirmed as read');
     expect(notice).toHaveAttribute('data-intent', 'success');
@@ -116,7 +124,7 @@ describe('a correction or confirm the server found already in place stored no no
     api.correctLine.mockResolvedValue(applied(false));
     const { dialog } = await openCorrect(api);
     fireEvent.change(within(dialog).getByLabelText('Note'), { target: { value: 'Per the timesheet' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Save correction', hidden: true }));
+    press(dialog, 'Save correction');
     const notice = await screen.findByTestId('notice');
     expect(notice).toHaveTextContent('Saved · Hours corrected on line 7; the rules ran again');
     expect(notice).toHaveAttribute('data-intent', 'success');
@@ -127,7 +135,7 @@ describe('a correction or confirm the server found already in place stored no no
     api.correctLine.mockResolvedValue(applied(false));
     const { dialog } = await openConfirm(api);
     fireEvent.change(within(dialog).getByLabelText('Note'), { target: { value: 'Matches the PDF' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm as read', hidden: true }));
+    press(dialog, 'Confirm as read');
     expect(await screen.findByTestId('notice')).toHaveTextContent('Saved · Hours on line 7 confirmed as read');
   });
 
@@ -141,7 +149,7 @@ describe('a correction or confirm the server found already in place stored no no
     api.correctLine.mockResolvedValueOnce(incompleteCorrection()).mockResolvedValueOnce(applied(true));
     const { dialog } = await openCorrect(api);
     fireEvent.change(within(dialog).getByLabelText('Note'), { target: { value: 'Per the timesheet' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Save correction', hidden: true }));
+    press(dialog, 'Save correction');
     fireEvent.click(await screen.findByTestId('notice-repeat'));
     await waitFor(() => expect(api.correctLine).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(screen.getByTestId('notice')).toHaveAttribute('data-intent', 'success'));
@@ -155,7 +163,7 @@ describe('a correction or confirm the server found already in place stored no no
     api.correctLine.mockResolvedValueOnce(incompleteCorrection()).mockResolvedValueOnce(applied(true));
     const { dialog } = await openConfirm(api);
     fireEvent.change(within(dialog).getByLabelText('Note'), { target: { value: 'Matches the PDF' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm as read', hidden: true }));
+    press(dialog, 'Confirm as read');
     fireEvent.click(await screen.findByTestId('notice-repeat'));
     await waitFor(() => expect(api.correctLine).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(screen.getByTestId('notice')).toHaveAttribute('data-intent', 'success'));
@@ -168,9 +176,9 @@ describe('a correction or confirm the server found already in place stored no no
     api.correctLine.mockResolvedValueOnce(failed(new Error('Failed to fetch'))).mockResolvedValueOnce(applied(true));
     const { dialog } = await openCorrect(api);
     fireEvent.change(within(dialog).getByLabelText('Note'), { target: { value: 'Per the timesheet' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Save correction', hidden: true }));
+    press(dialog, 'Save correction');
     await within(dialog).findByTestId('correct-error');
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Save correction', hidden: true }));
+    press(dialog, 'Save correction');
     const notice = await screen.findByTestId('notice');
     expect(notice).toHaveTextContent('Saved · Hours corrected on line 7; the rules ran again');
     expect(notice).toHaveAttribute('data-intent', 'success');
@@ -182,13 +190,13 @@ describe('a correction or confirm the server found already in place stored no no
     api.correctLine.mockResolvedValueOnce(incompleteCorrection()).mockResolvedValueOnce(applied(true));
     const { dialog, pane } = await openCorrect(api);
     fireEvent.change(within(dialog).getByLabelText('Note'), { target: { value: 'Per the timesheet' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Save correction', hidden: true }));
+    press(dialog, 'Save correction');
     await screen.findByTestId('notice-repeat');
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     fireEvent.click(within(pane).getByTestId('correct-Hours'));
     const again = await screen.findByRole('dialog');
     expect(within(again).getByLabelText('Note')).toHaveValue('Per the timesheet');
-    fireEvent.click(within(again).getByRole('button', { name: 'Save correction', hidden: true }));
+    press(again, 'Save correction');
     await waitFor(() => expect(api.correctLine).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(screen.getByTestId('notice')).toHaveAttribute('data-intent', 'success'));
     expect(screen.getByTestId('notice')).not.toHaveTextContent('not saved');
@@ -202,9 +210,9 @@ describe('a correction or confirm the server found already in place stored no no
       .mockResolvedValueOnce(applied(true));
     const { dialog } = await openCorrect(api);
     fireEvent.change(within(dialog).getByLabelText('Note'), { target: { value: 'Per the timesheet' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Save correction', hidden: true }));
+    press(dialog, 'Save correction');
     await within(dialog).findByTestId('correct-error');
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Save correction', hidden: true }));
+    press(dialog, 'Save correction');
     const notice = await screen.findByTestId('notice');
     expect(notice).toHaveTextContent('Already corrected to this value; the note was not saved.');
     expect(notice).toHaveAttribute('data-intent', 'warning');
@@ -219,10 +227,10 @@ describe('a correction or confirm the server found already in place stored no no
     const first = await screen.findByRole('dialog');
     fireEvent.change(within(first).getByLabelText('Correct value'), { target: { value: 'INV-2025-78233' } });
     fireEvent.change(within(first).getByLabelText('Note'), { target: { value: 'Typo on the scan' } });
-    fireEvent.click(within(first).getByRole('button', { name: 'Save correction', hidden: true }));
+    press(first, 'Save correction');
     await within(first).findByTestId('correct-error');
     // Abandoned: cancelled with the refusal showing, so the draft and the unsure mark stay.
-    fireEvent.click(within(first).getByRole('button', { name: 'Cancel', hidden: true }));
+    press(first, 'Cancel');
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     // A first send for ANOTHER field, with a note, found already in place.
     fireEvent.click(screen.getByTestId('correct-header'));
@@ -231,7 +239,7 @@ describe('a correction or confirm the server found already in place stored no no
     fireEvent.click(await screen.findByRole('option', { name: 'Currency', hidden: true }));
     fireEvent.change(within(again).getByLabelText('Correct value'), { target: { value: 'USD' } });
     fireEvent.change(within(again).getByLabelText('Note'), { target: { value: 'Billed in USD' } });
-    fireEvent.click(within(again).getByRole('button', { name: 'Save correction', hidden: true }));
+    press(again, 'Save correction');
     await waitFor(() => expect(api.correctHeader).toHaveBeenCalledTimes(2));
     expect(api.correctHeader.mock.calls[1][1]).toMatchObject({ field: 'Currency' });
     const notice = await screen.findByTestId('notice');
@@ -247,9 +255,9 @@ describe('a correction or confirm the server found already in place stored no no
     const dialog = await screen.findByRole('dialog');
     fireEvent.change(within(dialog).getByLabelText('Correct value'), { target: { value: 'INV-2025-78233' } });
     fireEvent.change(within(dialog).getByLabelText('Note'), { target: { value: 'Typo on the scan' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Save correction', hidden: true }));
+    press(dialog, 'Save correction');
     await within(dialog).findByTestId('correct-error');
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Save correction', hidden: true }));
+    press(dialog, 'Save correction');
     const notice = await screen.findByTestId('notice');
     expect(notice).not.toHaveTextContent('not saved');
     expect(notice).toHaveAttribute('data-intent', 'success');
@@ -262,9 +270,9 @@ describe('a correction or confirm the server found already in place stored no no
       .mockResolvedValueOnce(applied(true));
     const { dialog } = await openCorrect(api);
     fireEvent.change(within(dialog).getByLabelText('Note'), { target: { value: 'Per the timesheet' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Save correction', hidden: true }));
+    press(dialog, 'Save correction');
     await within(dialog).findByTestId('correct-error');
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Save correction', hidden: true }));
+    press(dialog, 'Save correction');
     const notice = await screen.findByTestId('notice');
     expect(notice).toHaveTextContent('Already corrected to this value; the note was not saved.');
     expect(notice).toHaveAttribute('data-intent', 'warning');
@@ -275,8 +283,8 @@ describe('the bulk, correction and Confirm-as-read dialogs on a 409', () => {
   async function openBulk(api: MockApi) {
     renderPage(api);
     await screen.findByTestId('review-title');
-    fireEvent.click(within(row(2)).getByRole('checkbox'));
-    fireEvent.click(within(row(4)).getByRole('checkbox'));
+    fireEvent.click(within(row(2)).getByLabelText('Select line 2'));
+    fireEvent.click(within(row(4)).getByLabelText('Select line 4'));
     fireEvent.click(screen.getByTestId('bulk-disallow'));
     return screen.findByRole('dialog');
   }
@@ -284,7 +292,7 @@ describe('the bulk, correction and Confirm-as-read dialogs on a 409', () => {
     fireEvent.change(within(dialog).getByLabelText('Reason'), { target: { value: 'Duplicate entries' } });
     fireEvent.change(within(dialog).getByLabelText('Note'), { target: { value: 'Same entry twice' } });
   };
-  const submitBulk = (dialog: HTMLElement) => fireEvent.click(within(dialog).getByRole('button', { name: 'Disallow 2 lines', hidden: true }));
+  const submitBulk = (dialog: HTMLElement) => press(dialog, 'Disallow 2 lines');
 
   it.each([
     ['ebilling.invoice.busy', 'Another change to this invoice is in progress.'],
@@ -337,23 +345,23 @@ describe('the bulk, correction and Confirm-as-read dialogs on a 409', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     // Other lines: untick line 4, so the dialog is for line 2 alone.
     // Tabster gives the page back (clears its aria-hidden) on its next pass after a dialog closes: find, do not get (#1906).
-    fireEvent.click(await within(row(4)).findByRole('checkbox'));
+    fireEvent.click(await within(row(4)).findByLabelText('Select line 4'));
     fireEvent.click(screen.getByTestId('bulk-disallow'));
     const other = await screen.findByRole('dialog');
     expect(within(other).getByLabelText('Reason')).toHaveValue('');
     expect(within(other).getByLabelText('Note')).toHaveValue('');
-    fireEvent.click(within(other).getByRole('button', { name: 'Cancel', hidden: true }));
+    press(other, 'Cancel');
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     // Back to the first lines: its draft is still there (cancelling the OTHER dialog did not touch it) and a success drops it.
-    fireEvent.click(await within(row(4)).findByRole('checkbox'));
+    fireEvent.click(await within(row(4)).findByLabelText('Select line 4'));
     fireEvent.click(screen.getByTestId('bulk-disallow'));
     const back = await screen.findByRole('dialog');
     expect(within(back).getByLabelText('Reason')).toHaveValue('Duplicate entries');
     submitBulk(back);
     await waitFor(() => expect(api.decideLines).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-    fireEvent.click(await within(row(2)).findByRole('checkbox'));
-    fireEvent.click(within(row(4)).getByRole('checkbox'));
+    fireEvent.click(await within(row(2)).findByLabelText('Select line 2'));
+    fireEvent.click(within(row(4)).getByLabelText('Select line 4'));
     fireEvent.click(screen.getByTestId('bulk-disallow'));
     const fresh = await screen.findByRole('dialog');
     expect(within(fresh).getByLabelText('Reason')).toHaveValue('');
@@ -367,7 +375,7 @@ describe('the bulk, correction and Confirm-as-read dialogs on a 409', () => {
     typeBulk(first);
     submitBulk(first);
     await within(first).findByTestId('bulk-error');
-    fireEvent.click(within(first).getByRole('button', { name: 'Cancel', hidden: true }));
+    press(first, 'Cancel');
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     fireEvent.click(screen.getByTestId('bulk-disallow'));
     const again = await screen.findByRole('dialog');
@@ -387,7 +395,7 @@ describe('the bulk, correction and Confirm-as-read dialogs on a 409', () => {
     fireEvent.click(screen.getByTestId('bulk-disallow'));
     const again = await screen.findByRole('dialog');
     expect(within(again).getByLabelText('Reason')).toHaveValue('Duplicate entries');
-    fireEvent.click(within(again).getByRole('button', { name: 'Cancel', hidden: true }));
+    press(again, 'Cancel');
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     fireEvent.click(screen.getByTestId('bulk-disallow'));
     const fresh = await screen.findByRole('dialog');
@@ -414,7 +422,7 @@ describe('the bulk, correction and Confirm-as-read dialogs on a 409', () => {
     api.correctLine.mockResolvedValueOnce(failed(problem(409, 'ebilling.correction.firm_missing', { detail: 'This invoice has no firm. Add the firm before correcting its values; nothing was changed.' })));
     const { dialog, pane } = await openCorrect(api);
     fireEvent.change(within(dialog).getByLabelText('Note'), { target: { value: 'Per the timesheet' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Save correction', hidden: true }));
+    press(dialog, 'Save correction');
     expect(await screen.findByTestId('notice')).toHaveTextContent('This invoice has no firm.');
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     fireEvent.click(within(pane).getByTestId('correct-Hours'));
@@ -429,12 +437,12 @@ describe('the bulk, correction and Confirm-as-read dialogs on a 409', () => {
     api.correctLine.mockResolvedValueOnce(failed(problem(409, 'ebilling.correction.code_set_unavailable', { detail })));
     const { dialog } = await openCorrect(api);
     fireEvent.change(within(dialog).getByLabelText('Note'), { target: { value: 'Per the timesheet' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Save correction', hidden: true }));
+    press(dialog, 'Save correction');
     expect(await within(dialog).findByTestId('correct-error')).toHaveTextContent(detail);
     expect(within(dialog).getByLabelText('Correct value')).toHaveValue('2.5');
     expect(within(dialog).getByLabelText('Note')).toHaveValue('Per the timesheet');
     expect(screen.queryByTestId('notice')).not.toBeInTheDocument();
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Save correction', hidden: true }));
+    press(dialog, 'Save correction');
     await waitFor(() => expect(api.correctLine).toHaveBeenCalledTimes(2));
     expect(api.correctLine.mock.calls[1][2]).toEqual({ field: 'Hours', value: '2.5', confirm: false, note: 'Per the timesheet' });
   });
@@ -444,7 +452,7 @@ describe('the bulk, correction and Confirm-as-read dialogs on a 409', () => {
     api.correctLine.mockResolvedValueOnce(failed(problem(409, 'ebilling.invoice.changed', { detail: 'The invoice changed. Reload and correct it again.' })));
     const { dialog, pane } = await openCorrect(api);
     fireEvent.change(within(dialog).getByLabelText('Note'), { target: { value: 'Per the timesheet' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Save correction', hidden: true }));
+    press(dialog, 'Save correction');
     expect(await screen.findByTestId('notice-reload')).toBeInTheDocument();
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     fireEvent.click(within(pane).getByTestId('correct-Hours'));
@@ -462,7 +470,7 @@ describe('the bulk, correction and Confirm-as-read dialogs on a 409', () => {
     const dialog = await screen.findByRole('dialog');
     fireEvent.change(within(dialog).getByLabelText('Correct value'), { target: { value: 'INV-2025-78233' } });
     fireEvent.change(within(dialog).getByLabelText('Note'), { target: { value: 'Typo on the scan' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Save correction', hidden: true }));
+    press(dialog, 'Save correction');
     await screen.findByTestId('notice-reload');
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     fireEvent.click(screen.getByTestId('correct-header'));
@@ -478,10 +486,10 @@ describe('the bulk, correction and Confirm-as-read dialogs on a 409', () => {
       .mockResolvedValueOnce(failed(problem(409, 'ebilling.invoice.not_in_review', { detail: 'The invoice is no longer in review.' })));
     const { dialog, pane } = await openConfirm(api);
     fireEvent.change(within(dialog).getByLabelText('Note'), { target: { value: 'Matches the PDF' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm as read', hidden: true }));
+    press(dialog, 'Confirm as read');
     expect(await within(dialog).findByTestId('confirm-error')).toHaveTextContent('The stored reading of this line is unavailable.');
     expect(within(dialog).getByLabelText('Note')).toHaveValue('Matches the PDF');
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm as read', hidden: true }));
+    press(dialog, 'Confirm as read');
     await screen.findByTestId('notice-reload');
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     fireEvent.click(within(pane).getByTestId('confirm-Hours'));

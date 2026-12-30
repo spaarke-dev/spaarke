@@ -185,7 +185,7 @@ public class OfficeGenerateProfilePendingContractTests : IClassFixture<OfficeGen
 /// The Generate Profile fixture with <see cref="IDocumentDataverseService"/> replaced by one in-memory
 /// <c>sprk_filesummarystatus</c> column for <c>DocumentId</c>.
 /// </summary>
-public sealed class OfficeGenerateProfilePendingWebAppFactory : OfficeGenerateProfileTestWebAppFactory
+public class OfficeGenerateProfilePendingWebAppFactory : OfficeGenerateProfileTestWebAppFactory
 {
     private readonly List<StatusWrite> _writes = new();
     private bool _failWrites;

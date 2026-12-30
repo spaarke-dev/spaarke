@@ -11,6 +11,7 @@ using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using Spaarke.Dataverse;
+using Spaarke.Dataverse.Onboarding;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Infrastructure.Storage;
 using Sprk.Bff.Api.Services.Dataverse;
@@ -318,6 +319,23 @@ internal sealed class RecordingRightsProbe : CallerRecordAccessProbe
         return Task.FromResult(callerBearerToken is not null && Rights.TryGetValue((entitySet, recordId), out var r) ? r : AccessRights.None);
     }
 
+    /// <summary>
+    /// ISS-082: the gate variant that keeps "no answer", as the real one answers: null for no token and for every fault
+    /// (<see cref="Unknown"/>, <see cref="SingleQuestionAnswersNone"/> and a set <see cref="Fault"/>; it never throws one), None for no access
+    /// and for an unknown id; only the caller's own cancellation is thrown.
+    /// </summary>
+    public override Task<AccessRights?> GetCallerRightsForAuthorizationGateOrUnknownAsync(
+        string? callerBearerToken, string entitySet, Guid recordId, CancellationToken ct = default)
+    {
+        Calls.Enqueue((entitySet, recordId, callerBearerToken));
+        ct.ThrowIfCancellationRequested();
+        var key = (entitySet, recordId);
+        return Task.FromResult<AccessRights?>(
+            callerBearerToken is null || Fault is not null || Unknown.Contains(key) || SingleQuestionAnswersNone.Contains(key)
+                ? null
+                : Rights.TryGetValue(key, out var r) ? r : AccessRights.None);
+    }
+
     /// <summary>The unknown-keeping variant, as the real one answers: one entry per target in order, null for an unknown (recorded in <see cref="Calls"/> like the single ask).</summary>
     public override Task<IReadOnlyList<AccessRights?>> GetCallerRightsForRecordsOrUnknownAsync(
         string? callerBearerToken, IReadOnlyList<(string EntitySet, Guid RecordId)> targets, CancellationToken ct = default)
@@ -351,7 +369,8 @@ internal sealed class StoredFileDataverse
     public StoredFileDataverse()
     {
         Mock.Setup(e => e.RetrieveAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
-            .Returns((string table, Guid id, string[] _, CancellationToken _) => RetrieveAsync(table, id));
+            .Returns((string table, Guid id, string[] columns, CancellationToken _) =>
+                Refusal(table, columns) is { } refusal ? Task.FromException<Entity>(refusal) : RetrieveAsync(table, id));
         Mock.Setup(e => e.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()))
             .Returns((Entity entity, CancellationToken _) => CreateAsync(entity));
         Mock.Setup(e => e.UpdateIfRowVersionMatchesAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
@@ -359,7 +378,8 @@ internal sealed class StoredFileDataverse
         Mock.Setup(e => e.DeleteAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
             .Returns((string table, Guid id, CancellationToken _) => DeleteAsync(table, id));
         Mock.Setup(e => e.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
-            .Returns((QueryExpression q, CancellationToken _) => RetrieveMultipleAsync(q));
+            .Returns((QueryExpression q, CancellationToken _) =>
+                Refusal(q.EntityName, q.ColumnSet.Columns) is { } refusal ? Task.FromException<EntityCollection>(refusal) : RetrieveMultipleAsync(q));
     }
 
     public Mock<IGenericEntityService> Mock { get; } = new(MockBehavior.Strict);
@@ -372,6 +392,41 @@ internal sealed class StoredFileDataverse
     public ConcurrentDictionary<(string Table, Guid Id), Entity> Others { get; } = new();
 
     public ConcurrentQueue<string> Calls { get; } = new();
+
+    /// <summary>ISS-082: the calls that touch the store itself: every call but the read of a version's Procedure, which decides the caller's rights.</summary>
+    public IEnumerable<string> StoreCalls => Calls.Where(c => !c.StartsWith("retrieve sprk_procedureversion ", StringComparison.Ordinal));
+
+    /// <summary>Columns of <c>sprk_storedfile</c> the environment does not have: a read that names one is refused, as Dataverse refuses it.</summary>
+    public HashSet<string> AbsentColumns { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>The metadata read of a column's existence faults.</summary>
+    public Exception? MetadataFault { get; set; }
+
+    /// <summary>Every column a read of <c>sprk_storedfile</c> named, one entry per read.</summary>
+    public ConcurrentQueue<string[]> StoredFileColumnsRead { get; } = new();
+
+    /// <summary>The real probe over that metadata.</summary>
+    public LandingColumnProbe Columns =>
+        _columns ??= Sprk.Bff.Api.Tests.TestInfrastructure.TestLandingColumns.Over(
+            (_, column) => MetadataFault is { } fault ? throw fault : !AbsentColumns.Contains(column));
+
+    private LandingColumnProbe? _columns;
+
+    private FaultException<OrganizationServiceFault>? Refusal(string table, IEnumerable<string> columns)
+    {
+        if (table != StoredFileSchema.Entity)
+        {
+            return null;
+        }
+
+        var named = columns.ToArray();
+        StoredFileColumnsRead.Enqueue(named);
+        return named.FirstOrDefault(AbsentColumns.Contains) is { } absent
+            ? new FaultException<OrganizationServiceFault>(
+                new OrganizationServiceFault { ErrorCode = unchecked((int)0x80041103), Message = $"'{table}' entity doesn't contain attribute with Name = '{absent}'" },
+                new FaultReason($"'{table}' entity doesn't contain attribute with Name = '{absent}'"))
+            : null;
+    }
 
     public Exception? RetrieveFault { get; set; }
     public Exception? CreateFault { get; set; }
@@ -590,7 +645,7 @@ internal sealed class StoredFileRig
             .Callback((RecordOwnershipContext context, CancellationToken _) => OwnerContexts.Add(context))
             .Returns((RecordOwnershipContext context, CancellationToken token) =>
                 Ownership is { } directory ? directory.Resolver().ResolveOwnerAsync(context, token) : Task.FromResult(OwnerAnswer));
-        Service = new StoredFileService(Dataverse.Service, Blobs, Probe, Owners.Object, Provider, NullLogger<StoredFileService>.Instance);
+        Service = new StoredFileService(Dataverse.Service, Blobs, Probe, Owners.Object, Provider, Dataverse.Columns, NullLogger<StoredFileService>.Instance);
     }
 
     public InMemoryBlobGateway Gateway { get; }
@@ -612,6 +667,24 @@ internal sealed class StoredFileRig
     public ServiceProvider Provider { get; }
     public StoredFileBlobs Blobs { get; }
     public StoredFileService Service { get; }
+
+    /// <summary>
+    /// ISS-082: a stored version of <paramref name="procedureId"/>, and the caller's rights as the shipped Billing Administrator role gives
+    /// them: <paramref name="rights"/> on the PROCEDURE and at most Read on the version. No role holds Write on a version.
+    /// </summary>
+    public void GrantVersion(Guid versionId, Guid procedureId, Spaarke.Dataverse.AccessRights rights = Spaarke.Dataverse.AccessRights.Read | Spaarke.Dataverse.AccessRights.Write)
+    {
+        Dataverse.AddOther("sprk_procedureversion", versionId, ("sprk_procedure", new EntityReference("sprk_procedure", procedureId)));
+        Probe.Grant(StoredFileSchema.ProcedureVersionEntitySet, versionId, rights & Spaarke.Dataverse.AccessRights.Read);
+        Probe.Grant("sprk_procedures", procedureId, rights);
+    }
+
+    /// <summary>ISS-082 (uac-r2): the version exists and the caller holds Write on its Procedure, but no Read on the version itself.</summary>
+    public void HideVersion(Guid versionId, Guid procedureId)
+    {
+        GrantVersion(versionId, procedureId);
+        Probe.Grant(StoredFileSchema.ProcedureVersionEntitySet, versionId, Spaarke.Dataverse.AccessRights.None);
+    }
 
     /// <summary>A user principal whose oid is the step-0 test caller's.</summary>
     public static System.Security.Claims.ClaimsPrincipal Caller() =>

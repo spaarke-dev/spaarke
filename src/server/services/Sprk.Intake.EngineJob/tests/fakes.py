@@ -34,7 +34,7 @@ def practice_path(*parts):
     return path
 
 
-PRACTICE_INTRO = practice_path("skills", "nda-review", "assets", "summary-intro.md")
+PRACTICE_INTRO = practice_path("skills", "spaarke-nda-review", "assets", "summary-intro.md")
 SUMMARY_INTRO = os.environ.get("INTAKE_SUMMARY_INTRO") or PRACTICE_INTRO
 CORPUS = practice_path("evals", "corpus")
 GOLDEN_PLAN = practice_path("evals", "expected", "nda-01-golden-plan.json")

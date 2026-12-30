@@ -190,6 +190,27 @@ public class ProvisionNoAccessTests : IClassFixture<ProvisionProjectTestFixture>
         body.GetProperty("noInternalReaderMessage").GetString().Should().Contain("An administrator must share it with an internal user");
     }
 
+    /// <summary>#3705: a record whose Access Permission is no known level ranks as Restricted, so the caller flagged external
+    /// is not shared to either.</summary>
+    [Fact]
+    public async Task Provision_ByACallerFlaggedExternal_OnARecordWithAnUnknownAccessPermission_SkipsThem()
+    {
+        var projectId = Guid.NewGuid();
+        _fixture.SeedProject(projectId);
+        _fixture.ExternalUsers.Add(ProvisionProjectTestFixture.CallerSystemUserId);
+        _fixture.UnknownAccessPermissionRecords.Add(projectId);
+        var client = _fixture.CreateAuthenticatedClient();
+
+        var response = await client.PostAsJsonAsync(ProvisionRoute, new { projectId });
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+        _fixture.Grants.Should().NotContain(g => g.Principal.Id == ProvisionProjectTestFixture.CallerSystemUserId,
+            "an unknown Access Permission ranks as Restricted (#3705)");
+        var skipped = (await BodyOf(response)).GetProperty("skippedPrincipals").EnumerateArray().ToList();
+        skipped.Should().ContainSingle().Which.GetProperty("reasonCode").GetString()
+            .Should().Be(ProvisionProjectEndpoint.ReasonPrincipalExternalOnRestricted);
+    }
+
     /// <summary>The twin: an INTERNAL colleague named on the same Restricted call is shared, so someone internal remains.</summary>
     [Fact]
     public async Task Provision_ByACallerFlaggedExternal_OnARestrictedRecord_WithAnInternalColleague_ReportsAnInternalReader()

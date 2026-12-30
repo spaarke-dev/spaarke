@@ -49,7 +49,7 @@
  * @see smart-todo-r4 spec NFR-09 (multi-environment portable — no hardcoded URLs)
  */
 
-import type { ITodo } from '../../types/entities';
+import type { ITodo } from '@spaarke/smart-todo-components';
 import { parseDueDate } from '../../utils/dueLabelUtils';
 
 // ---------------------------------------------------------------------------

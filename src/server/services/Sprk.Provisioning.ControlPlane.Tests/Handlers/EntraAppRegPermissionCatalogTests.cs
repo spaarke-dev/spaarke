@@ -27,6 +27,7 @@ public sealed class EntraAppRegPermissionCatalogTests
     [
         "75359482-378d-4052-8f01-80520e7db3cd", // Files.ReadWrite.All (application)
         "b633e1c5-b582-4048-a93e-9f11b44c7e96", // Mail.Send (application)
+        "e2a3a72e-5f79-4c64-b1b1-878b674786c9", // Mail.ReadWrite (application)
         "9492366f-7969-46a4-8d15-ed1a20078fff", // Sites.ReadWrite.All (application)
         "40dc41bc-0f7e-42ff-89bd-d9516947e474", // FileStorageContainer.Selected (application)
     ];
@@ -49,6 +50,17 @@ public sealed class EntraAppRegPermissionCatalogTests
         fsc.Should().NotBeNull("OBO SharePoint Embedded calls need delegated FileStorageContainer.Selected");
         fsc!.ResourceAppId.Should().Be(EntraAppRegPermissionCatalog.GraphResourceAppId);
         fsc.PermissionId.Should().Be(FileStorageContainerSelectedDelegatedId);
+    }
+
+    [Fact]
+    public void Catalog_ContainsDelegatedMailReadWrite()
+    {
+        // #3542: threaded replies use Graph createReply (a draft), which needs Mail.ReadWrite.
+        var mail = EntraAppRegPermissionCatalog.All.SingleOrDefault(p => p.ScopeValue == "Mail.ReadWrite");
+
+        mail.Should().NotBeNull("user-mode threaded replies create a draft with Graph createReply");
+        mail!.ResourceAppId.Should().Be(EntraAppRegPermissionCatalog.GraphResourceAppId);
+        mail.PermissionId.Should().Be("024d486e-b451-40bb-833d-3e66d98c5c73");
     }
 
     [Fact]

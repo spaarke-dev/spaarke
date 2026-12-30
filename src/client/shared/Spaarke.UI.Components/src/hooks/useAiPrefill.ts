@@ -39,7 +39,7 @@
  */
 
 import * as React from 'react';
-import type { IUploadedFile } from '../components/FileUpload/fileUploadTypes';
+import type { IHostStagedFile, IUploadedFile } from '../components/FileUpload/fileUploadTypes';
 import type { ILookupItem } from '../types/LookupTypes';
 import { findBestLookupMatch } from '../utils/lookupMatching';
 
@@ -78,12 +78,54 @@ export interface IResolvedPrefillFields {
   [fieldName: string]: { id: string; name: string } | string;
 }
 
+/**
+ * What one wizard session remembers about the pre-fill across remounts of its info step (#4272). The wizard holds it in
+ * a ref and creates a new one each time it opens.
+ */
+export interface IAiPrefillSession {
+  /** Identifies the files whose pre-fill was last applied; absent until one was. */
+  appliedFilesKey?: string;
+  /** Pre-fill field names (for a lookup, its name field) the user has changed: a later run leaves them alone. */
+  editedFields: Set<string>;
+  /** Pre-fill field names the last run that filled any did fill (#4812): a remounted step shows its "AI" marks from these. */
+  filledFields?: string[];
+}
+
+export function createAiPrefillSession(): IAiPrefillSession {
+  return { editedFields: new Set() };
+}
+
+/**
+ * The form fields a (re)mounted info step marks as AI-filled (#4812): what the last run filled, minus what the user
+ * changed since. A lookup is recorded under its name field; its id field is marked too when the form holds an id.
+ */
+export function getSessionAiFields<TForm extends object>(
+  session: IAiPrefillSession | undefined,
+  form: TForm
+): Set<keyof TForm> {
+  const marked = new Set<keyof TForm>();
+  for (const field of session?.filledFields ?? []) {
+    if (session?.editedFields.has(field)) continue;
+    marked.add(field as keyof TForm);
+    const idField = field.replace(/Name$/, 'Id') as keyof TForm;
+    if (form[idField]) marked.add(idField);
+  }
+  return marked;
+}
+
 /** Configuration for the useAiPrefill hook. */
 export interface IAiPrefillConfig {
   /** BFF endpoint path, e.g. '/api/workspace/matters/pre-fill'. */
   endpoint: string;
   /** Files from Step 1 to send for analysis. */
   uploadedFiles: IUploadedFile[];
+  /**
+   * Files the HOST already holds (spaarkeai-mcp-bff-api-r3 task 030). When non-empty, the pre-fill runs from these
+   * instead of `uploadedFiles` and sends NO file bytes: it POSTs JSON `{ "hostFileIds": [...] }` to the same endpoint
+   * through `authenticatedFetch`, which the host answers with the endpoint's usual response. Omitted (every Console
+   * caller): the multipart upload of `uploadedFiles`, as before.
+   */
+  hostStagedFiles?: ReadonlyArray<IHostStagedFile>;
   /** Authenticated fetch function (from @spaarke/auth or solution-specific). */
   authenticatedFetch: (url: string, init?: RequestInit) => Promise<Response>;
   /** BFF base URL (e.g. 'https://spe-api-dev-67e2xz.azurewebsites.net/api'). */
@@ -107,6 +149,11 @@ export interface IAiPrefillConfig {
   timeout?: number;
   /** Skip pre-fill if true (e.g., form already has initial values from a prior mount). */
   skipIfInitialized?: boolean;
+  /**
+   * The wizard session (#4272). With it, the pre-fill does not run again for files it has already applied, and a later
+   * run never passes `onApply` a field in `editedFields`. Omitted: every mount runs and applies everything.
+   */
+  session?: IAiPrefillSession;
   /** Log prefix for console messages (default: 'AiPrefill'). */
   logPrefix?: string;
 }
@@ -118,8 +165,8 @@ export interface IAiPrefillConfig {
 /**
  * Hook that manages AI pre-fill for entity creation wizard forms.
  *
- * On mount (when uploadedFiles is non-empty and not skipped):
- * 1. POSTs files as multipart/form-data to BFF endpoint
+ * On mount (when uploadedFiles or hostStagedFiles is non-empty and not skipped):
+ * 1. POSTs files as multipart/form-data to BFF endpoint (host-staged files: their ids as JSON, no bytes)
  * 2. Extracts text and lookup fields from AI response
  * 3. Resolves lookup fields via Dataverse search + fuzzy matching
  * 4. Calls onApply with resolved values
@@ -130,6 +177,7 @@ export function useAiPrefill(config: IAiPrefillConfig): IAiPrefillResult {
   const {
     endpoint,
     uploadedFiles,
+    hostStagedFiles,
     authenticatedFetch: fetchFn,
     bffBaseUrl,
     fieldExtractor,
@@ -138,6 +186,7 @@ export function useAiPrefill(config: IAiPrefillConfig): IAiPrefillResult {
     timeout = 60_000,
     skipIfInitialized = false,
     logPrefix = 'AiPrefill',
+    session,
   } = config;
 
   const [status, setStatus] = React.useState<AiPrefillStatus>('idle');
@@ -167,20 +216,29 @@ export function useAiPrefill(config: IAiPrefillConfig): IAiPrefillResult {
     lookupResolversRef.current = lookupResolvers;
   }, [lookupResolvers]);
 
+  // Host-staged files (task 030) take the place of the uploaded ones; none → the uploaded files, as before.
+  const hostFiles = hostStagedFiles && hostStagedFiles.length > 0 ? hostStagedFiles : undefined;
+
   // Stable dependency key: join file names so the effect doesn't re-run on array ref changes
-  const prefillKey = uploadedFiles.map(f => f.name).join('|');
+  const prefillKey = hostFiles
+    ? `host:${hostFiles.map(f => f.hostFileId).join('|')}`
+    : uploadedFiles.map(f => f.name).join('|');
+  // Identifies the files for the session: unlike prefillKey (names), it tells two files of the same name apart.
+  const filesKey = hostFiles ? prefillKey : uploadedFiles.map(f => f.id).join('|');
 
   React.useEffect(() => {
     // Re-evaluate the skip decision on each run: no files to analyze, an already-started
-    // attempt, or the consumer says skip → do nothing. `skipIfInitialized` is read fresh
+    // attempt, these files already applied in this session, or the consumer says skip → do nothing. `skipIfInitialized` is read fresh
     // here (the effect re-creates on prefillKey change), so a dynamic value that flips to
     // false when a file arrives lets the pre-fill run.
-    if (uploadedFiles.length === 0 || attemptedRef.current || skipIfInitialized) {
+    const noFiles = uploadedFiles.length === 0 && !hostFiles;
+    if (noFiles || attemptedRef.current || skipIfInitialized || session?.appliedFilesKey === filesKey) {
       return;
     }
 
     attemptedRef.current = true;
     let cancelled = false;
+    let finished = false;
     const abortController = new AbortController();
 
     const runPrefill = async (): Promise<void> => {
@@ -190,22 +248,34 @@ export function useAiPrefill(config: IAiPrefillConfig): IAiPrefillResult {
       const timeoutId = window.setTimeout(() => abortController.abort(), timeout);
 
       try {
-        // Build multipart/form-data (BFF expects IFormFileCollection)
-        const formData = new FormData();
-        for (const f of uploadedFiles) {
-          formData.append('files', f.file, f.name);
+        let request: RequestInit;
+        if (hostFiles) {
+          // Host-staged files (task 030): their ids only — the host holds the bytes and answers this request.
+          request = {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ hostFileIds: hostFiles.map(f => f.hostFileId) }),
+            signal: abortController.signal,
+          };
+        } else {
+          // Build multipart/form-data (BFF expects IFormFileCollection)
+          const formData = new FormData();
+          for (const f of uploadedFiles) {
+            formData.append('files', f.file, f.name);
+          }
+          request = {
+            method: 'POST',
+            body: formData,
+            signal: abortController.signal,
+            // Note: do NOT set Content-Type header — browser sets it with boundary
+          };
         }
 
         console.info(`[${logPrefix}] Starting AI pre-fill...`, {
-          fileCount: uploadedFiles.length,
+          fileCount: hostFiles ? hostFiles.length : uploadedFiles.length,
         });
 
-        const response = await fetchFn(`${bffBaseUrl}${endpoint}`, {
-          method: 'POST',
-          body: formData,
-          signal: abortController.signal,
-          // Note: do NOT set Content-Type header — browser sets it with boundary
-        });
+        const response = await fetchFn(`${bffBaseUrl}${endpoint}`, request);
 
         clearTimeout(timeoutId);
         if (cancelled) return;
@@ -273,13 +343,23 @@ export function useAiPrefill(config: IAiPrefillConfig): IAiPrefillResult {
         await Promise.all(resolvePromises);
         if (cancelled) return;
 
+        // A field the user changed keeps their value (#4272). Read now, not when the run started.
+        session?.editedFields.forEach(field => delete resolved[field]);
+        const appliedNames = fieldNames.filter(name => name in resolved);
+
         // Always invoke onApply (even with empty fields) so the consumer gets
         // a definitive completion signal. Without this, an AI response that
         // returns all-null fields leaves the consumer's local loading state
         // stuck because the "success transition" lived only inside onApply.
-        onApplyRef.current(resolved, fieldNames);
+        onApplyRef.current(resolved, appliedNames);
+        // The BFF answers an AI failure (timeout, exception) with 200 and no values: that is not "applied", so Back then
+        // Next tries again. Counted before the edited fields were dropped. A host's own answer is final, even an empty one.
+        if (session && (hostFiles || fieldNames.length > 0)) {
+          session.appliedFilesKey = filesKey;
+          if (appliedNames.length > 0) session.filledFields = appliedNames;
+        }
 
-        setPrefilledFields(fieldNames);
+        setPrefilledFields(appliedNames);
         setStatus('success');
       } catch (err) {
         clearTimeout(timeoutId);
@@ -293,6 +373,8 @@ export function useAiPrefill(config: IAiPrefillConfig): IAiPrefillResult {
           }
           setStatus('error');
         }
+      } finally {
+        if (!cancelled) finished = true;
       }
     };
 
@@ -301,6 +383,8 @@ export function useAiPrefill(config: IAiPrefillConfig): IAiPrefillResult {
     return () => {
       cancelled = true;
       abortController.abort();
+      // The files changed while this run was in flight: let the next effect run start over, or the form stays loading.
+      if (!finished) attemptedRef.current = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [prefillKey]);

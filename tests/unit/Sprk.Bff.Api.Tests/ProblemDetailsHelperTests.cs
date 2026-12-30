@@ -85,4 +85,16 @@ public class ProblemDetailsHelperTests
         var otherKey = expectedKey == "traceId" ? "correlationId" : "traceId";
         body.RootElement.TryGetProperty(otherKey, out _).Should().BeFalse();
     }
+
+    [Theory]
+    [InlineData(null, "The document was changed by someone else while it was being re-filed, so where it is filed and who owns it "
+        + "could not be settled. Reload it and try again.")]
+    [InlineData("The type was saved, the parent was not.", "The type was saved, the parent was not.")]
+    public async Task RecordOwnerUnsettled_SaysWhatTheRouteSays_ElseThatTheRefileWasNotSettled(string? detail, string expected)
+    {
+        var (_, json) = await ExecuteResultAsync(ProblemDetailsHelper.RecordOwnerUnsettled("document", "id-1", detail: detail));
+
+        using var body = System.Text.Json.JsonDocument.Parse(json);
+        body.RootElement.GetProperty("detail").GetString().Should().Be(expected);
+    }
 }

@@ -167,6 +167,11 @@ export interface ICreateReportCardWizardProps {
    * Defaults to `false`.
    */
   lockAssociation?: boolean;
+  /**
+   * The host's `--sprk-ui-scale`, forwarded to the modal (non-embedded only). The in-app host passes it
+   * (spaarke-mda-darkmode-theme-r3 task 060, ADR-050); omitted → 1, as before.
+   */
+  uiScale?: number;
 }
 
 // ---------------------------------------------------------------------------
@@ -184,6 +189,7 @@ const CreateReportCardWizard: React.FC<ICreateReportCardWizardProps> = ({
   bffBaseUrl,
   initialAssociation,
   lockAssociation,
+  uiScale,
 }) => {
   // -- Entity-specific form state --------------------------------------------
   const [formValid, setFormValid] = React.useState(false);
@@ -642,7 +648,14 @@ const CreateReportCardWizard: React.FC<ICreateReportCardWizardProps> = ({
   // -- Render ----------------------------------------------------------------
 
   return (
-    <CreateRecordWizard open={open} onClose={onClose} webApi={webApiAdapter} config={config} embedded={embedded} />
+    <CreateRecordWizard
+      open={open}
+      onClose={onClose}
+      webApi={webApiAdapter}
+      config={config}
+      embedded={embedded}
+      uiScale={uiScale}
+    />
   );
 };
 

@@ -14,7 +14,8 @@ import { Button, Dropdown, Field, Input, Option, Textarea, makeStyles, tokens } 
 import { ActionKind, AiModelTier } from '../../types/catalog';
 import type { ActionRow } from '../../types/catalog';
 import type { ValidationErrors } from '../../services/catalogService';
-import { validateJpsPrompt, validateSchemaForAuthoring } from '../../services/schemaValidation';
+import { validateSchemaForAuthoring } from '@spaarke/ui-components/utils/openAiSchemaValidator';
+import { validateJpsPrompt } from '../../services/jpsPromptValidation';
 import { JsonField } from './JsonField';
 
 const useStyles = makeStyles({

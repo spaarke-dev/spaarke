@@ -31,8 +31,13 @@
 
 import { acquireActiveBffToken } from '../auth/msal-auth';
 import { getActiveBackend, type ActiveBackend } from '../auth/backend-selection';
+import { forgetWhenRefused } from '../auth/recentCallerContext';
+import { isDevMockEnabled } from '../dev-mock';
+import { getMockDataverseGridResponse } from '../mocks/mock-service';
 import { BffDataverseClient, type AuthenticatedFetchFn } from '@spaarke/ui-components/services/BffDataverseClient';
 import type { IDataverseClient } from '@spaarke/ui-components/services/IDataverseClient';
+import { hostGridMetadataFor } from '../api/hostGridMetadata';
+import { CachingDataverseClient } from './cachingDataverseClient';
 
 /*
  * RUN-TIME BACKEND (task 041 — FR-17, NFR-02). The grid's base URL is the ACTIVE backend's
@@ -63,7 +68,7 @@ function gridAuthenticatedFetchFor(backend: ActiveBackend): AuthenticatedFetchFn
   };
 }
 
-function executeWithToken(url: string, init: RequestInit | undefined, token: string): Promise<Response> {
+async function executeWithToken(url: string, init: RequestInit | undefined, token: string): Promise<Response> {
   const headers: Record<string, string> = {
     Accept: 'application/json',
     ...(init?.headers as Record<string, string> | undefined),
@@ -71,22 +76,59 @@ function executeWithToken(url: string, init: RequestInit | undefined, token: str
     // (the project's ESLint Bearer-literal ban allowlists both).
     Authorization: `Bearer ${token}`,
   };
-  return fetch(url, { ...init, headers });
+  return forgetWhenRefused(await fetch(url, { ...init, headers }));
 }
 
-/** One `BffDataverseClient` per active backend (`{bffBaseUrl}/api/v1/external`, the task-015 module read seam). */
-let cached: { key: string; client: BffDataverseClient } | null = null;
+/**
+ * One client per active backend (`{bffBaseUrl}/api/v1/external`, the task-015 module read seam), wrapped in the
+ * session cache for grid configuration and entity metadata (D-59, #3813; see cachingDataverseClient.ts). The cache lives
+ * and dies with this entry, so a different plane, customer, host or scope never shares one.
+ */
+let cached: { key: string; client: CachingDataverseClient } | null = null;
 
-function clientForActiveBackend(): BffDataverseClient {
+/**
+ * Local mock mode (`VITE_DEV_MOCK=true`, dev-mock.ts; #3331): no BFF, no signed-in account. Every read is answered from
+ * the mock responder and never acquires a token (a token request here would start the CIAM sign-in redirect that mock
+ * mode exists to avoid), touches the network or needs an active backend. It is reached only through an
+ * `isDevMockEnabled()` branch, so a built bundle (where that is constant-false) carries none of it (`npm run check:dist`).
+ */
+let mockClient: CachingDataverseClient | null = null;
+
+function mockModeClient(): CachingDataverseClient {
+  mockClient ??= new CachingDataverseClient(
+    new BffDataverseClient({
+      authenticatedFetch: async (url, init) => getMockDataverseGridResponse(url, init),
+      bffBaseUrl: 'http://localhost/api/v1/external',
+    })
+  );
+  return mockClient;
+}
+
+/**
+ * Drop the session cache of grid configuration and entity metadata (sign-out). The next read of each fetches again.
+ * The page reloads on sign-in and sign-out anyway; this makes the end of the session explicit rather than incidental.
+ */
+export function clearGridClientCache(): void {
+  cached?.client.clear();
+  mockClient?.clear();
+}
+
+function clientForActiveBackend(): CachingDataverseClient {
+  if (isDevMockEnabled()) return mockModeClient();
   const backend = getActiveBackend();
+  // The key (and so the cache) carries no account. A change of account reloads the page (`loginRedirect` /
+  // `logoutRedirect`), which empties the module state; and what is cached is not caller-specific: the grid
+  // configuration ids are static, allow-listed ones, and entity metadata is read app-only. Row data, which is, is never cached.
   const key = `${backend.plane}|${backend.customerKey}|${backend.bffBaseUrl}|${backend.bffScope}`;
   if (!cached || cached.key !== key) {
     cached = {
       key,
-      client: new BffDataverseClient({
-        authenticatedFetch: gridAuthenticatedFetchFor(backend),
-        bffBaseUrl: `${backend.bffBaseUrl}/api/v1/external`,
-      }),
+      client: new CachingDataverseClient(
+        new BffDataverseClient({
+          authenticatedFetch: gridAuthenticatedFetchFor(backend),
+          bffBaseUrl: `${backend.bffBaseUrl}/api/v1/external`,
+        })
+      ),
     };
   }
   return cached.client;
@@ -107,8 +149,14 @@ class ActiveBackendDataverseClient implements IDataverseClient {
     return clientForActiveBackend().retrieveSavedQueriesForEntity(entityName);
   }
 
-  async retrieveEntityMetadata(entityName: string) {
-    return clientForActiveBackend().retrieveEntityMetadata(entityName);
+  async retrieveEntityMetadata(entityName: string, attributes?: string[]) {
+    // A list whose rows are route DTOs (a record's Events, an invoice's Files) has no external module to describe it: the host
+    // answers from its own typed definition (api/hostGridMetadata.ts), and no BFF metadata call is made for it. This runs BEFORE
+    // the session cache (D-59): the host's answer is a constant in the bundle, so there is nothing to cache and no backend or
+    // token is needed to answer it.
+    const hosted = hostGridMetadataFor(entityName);
+    if (hosted) return hosted;
+    return clientForActiveBackend().retrieveEntityMetadata(entityName, attributes);
   }
 
   async retrieveMultipleRecords<T = Record<string, unknown>>(entityName: string, fetchXml: string) {

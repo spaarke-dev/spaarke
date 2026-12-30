@@ -1,0 +1,11 @@
+<Project>
+  <!-- Perf-only folder (spaarke-rules-engine-r1 task 017). A nearer Directory.Build.props stops MSBuild from reading the repo root one, so it is
+       mirrored here without TreatWarningsAsErrors: BenchmarkDotNet generates and builds a project under bin/ that inherits this file, and
+       generated code is not ours to keep warning-free. Our own sources are still built with warnings visible. -->
+  <PropertyGroup>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+    <Deterministic>true</Deterministic>
+  </PropertyGroup>
+</Project>

@@ -1,0 +1,68 @@
+{
+  "schemaVersion": "rule-golden-v1",
+  "ruleKey": "US-TM-REVIVAL-PETITION",
+  "description": "Draft - not counsel-verified. US petition to revive an abandoned trademark application (task 207). Synthetic facts (no client data); expected dates computed by hand from the cited authority on the USPTO calendar and checked with an independent script, not with the engine.",
+  "asOf": "2026-12-08",
+  "calendarKnownAt": "2026-12-08T12:00:00Z",
+  "facts": {
+    "asset.office.st3Code": "US",
+    "asset.ipType": "TRADEMARK",
+    "asset.filingType.code": "US-TM-APP"
+  },
+  "cases": [
+    {
+      "key": "notice-two-months-roll",
+      "title": "Notice of abandonment 2027-04-12: petition within 2 months, Saturday 2027-06-12 rolls to Monday 2027-06-14",
+      "source": "37 CFR 2.66(a)(1); 37 CFR 2.196; TMEP 1714.01(d)",
+      "action": { "typeCode": "US.TM.ABANDONED.NOTICE", "baseDate": "2027-04-12" },
+      "expect": {
+        "tasks": [
+          {
+            "member": "petition",
+            "taskType": "TM.REVIVAL.PETITION",
+            "class": "Mandatory",
+            "computed": "2027-06-12",
+            "due": "2027-06-14"
+          }
+        ]
+      }
+    },
+    {
+      "key": "madrid-designation",
+      "title": "A Section 66(a) extension of protection abandoned 2027-04-12 is revived the same way",
+      "source": "37 CFR 2.66(a)(1); TMEP 1714.01",
+      "action": { "typeCode": "US.TM.ABANDONED.NOTICE", "baseDate": "2027-04-12" },
+      "facts": { "asset.filingType.code": "XX-TM-MD" },
+      "expect": {
+        "tasks": [
+          {
+            "member": "petition",
+            "taskType": "TM.REVIVAL.PETITION",
+            "class": "Mandatory",
+            "computed": "2027-06-12",
+            "due": "2027-06-14"
+          }
+        ]
+      }
+    },
+    {
+      "key": "petition-filed-completes",
+      "title": "The petition filed completes the block",
+      "source": "rule US-TM-REVIVAL-PETITION closing Action",
+      "action": { "typeCode": "US.TM.REVIVAL.PETITION.FILED", "baseDate": "2027-05-20" },
+      "openBlocks": [{ "blockId": "blk-tm-rev-1", "ruleKey": "US-TM-REVIVAL-PETITION", "ruleVersion": 1 }],
+      "expect": {
+        "tasks": [],
+        "closes": [{ "taskTypes": ["TM.REVIVAL.PETITION"], "outcome": "Completed", "gate": "Confirm" }]
+      }
+    },
+    {
+      "key": "neg-patent",
+      "title": "Not applicable: a patent right produces nothing from the trademark abandonment notice",
+      "source": "rule US-TM-REVIVAL-PETITION scope (trademarks only)",
+      "action": { "typeCode": "US.TM.ABANDONED.NOTICE", "baseDate": "2027-04-12" },
+      "facts": { "asset.ipType": "PATENT", "asset.filingType.code": "US-PAT-UTIL" },
+      "expect": { "tasks": [] }
+    }
+  ]
+}

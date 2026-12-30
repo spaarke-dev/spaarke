@@ -1,0 +1,39 @@
+{
+  "schemaVersion": "1.0",
+  "signalMapId": "CN-PAT",
+  "description": "Draft - not counsel-verified. Migrated by task 203 from the legacy document rules of CN; codes are proposals, every entry is capped at yellow and dated at the document date as the legacy rules did.",
+  "assurance": "migrated-draft",
+  "gaps": [
+    "MS-15",
+    "MS-17",
+    "MS-19",
+    "MS-22"
+  ],
+  "entries": [
+    {
+      "id": "CN-PAT-0001",
+      "source": "OFFICE_CN",
+      "signalKind": "titlePhrase",
+      "precedence": "titlePhrase",
+      "matchMode": "exact",
+      "value": "PCT/CN 503",
+      "scope": {
+        "offices": [
+          "CN"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.ISSUANCE_OF_THE_NATIONAL_APPLICATION_NOTIFICATION",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3783
+      ]
+    }
+  ]
+}

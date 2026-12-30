@@ -15,6 +15,7 @@ using Sprk.Bff.Api.Tests.AccessControl;
 using Sprk.Bff.Api.Tests.Services.Ai.Handlers;
 using Sprk.Bff.Api.Tests.Services.Documents;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Api.Documents;
@@ -33,7 +34,16 @@ namespace Sprk.Bff.Api.Tests.Api.Documents;
 /// </remarks>
 [Trait("status", "task-143-word-add-in-r1")]
 public partial class DocumentEmailIdentityStandaloneAttachmentsContractTests
+    : SharedHostTest<DocumentEmailIdentityChildrenHost>, IClassFixture<DocumentEmailIdentityChildrenHost>
 {
+    // bff-test-host-sharing-r1 task 031: one host for the class. Each test states the doubles it used to hand to a host of its own
+    // (Host(..): the Dataverse double in Fixture.Dataverse, Fixture.Use(..) and, where it stated a caller, Fixture.Narrowing); the fixture unsets
+    // them before the next test.
+    public DocumentEmailIdentityStandaloneAttachmentsContractTests(DocumentEmailIdentityChildrenHost fixture)
+        : base(fixture)
+    {
+    }
+
     private const string Route = "/api/documents/resolve-email-identity";
     private const string MessageId = "<CAF0-143-identity@mail.example.com>";
 
@@ -45,7 +55,7 @@ public partial class DocumentEmailIdentityStandaloneAttachmentsContractTests
         var emlId = Guid.NewGuid();
         var child = Document("Settlement terms.pdf");
         var standalone = Document("Exhibit A", fileName: "Exhibit A.pdf");
-        using var host = Host(
+        var host = Host(
             eml: emlId, children: new[] { child }, standalone: new[] { standalone },
             rights: Readable(emlId, child, standalone));
 
@@ -59,7 +69,7 @@ public partial class DocumentEmailIdentityStandaloneAttachmentsContractTests
     public async Task NoSavedEmail_AnswersNotSaved_WithTheStandaloneAttachmentsTheCallerMayRead()
     {
         var standalone = Document("Exhibit A.pdf");
-        using var host = Host(eml: null, children: null, standalone: new[] { standalone }, rights: Readable(null, standalone));
+        var host = Host(eml: null, children: null, standalone: new[] { standalone }, rights: Readable(null, standalone));
 
         var body = await Resolve(host);
 
@@ -77,17 +87,15 @@ public partial class DocumentEmailIdentityStandaloneAttachmentsContractTests
         var rights = Readable(null, hiddenChild, standalone);
         rights[emlId] = AccessRights.None;
 
-        string refused, noMatch;
-        using (var host = Host(eml: emlId, children: new[] { hiddenChild }, standalone: new[] { standalone }, rights: rights,
-                   out var dataverse))
-        {
-            refused = await RawResolve(host);
-            dataverse.Verify(d => d.GetDocumentsByParentAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never,
-                "the children of an .eml the caller may not read are never read");
-        }
+        var refusedHost = Host(eml: emlId, children: new[] { hiddenChild }, standalone: new[] { standalone }, rights: rights,
+            out var dataverse);
+        var refused = await RawResolve(refusedHost);
+        dataverse.Verify(d => d.GetDocumentsByParentAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never,
+            "the children of an .eml the caller may not read are never read");
 
-        using (var host = Host(eml: null, children: null, standalone: new[] { standalone }, rights: rights))
-            noMatch = await RawResolve(host);
+        // The second request of the old two-host form: the same host, with the doubles of the no-saved-email case.
+        var noMatchHost = Host(eml: null, children: null, standalone: new[] { standalone }, rights: rights);
+        var noMatch = await RawResolve(noMatchHost);
 
         refused.Should().Be(noMatch, "a saved email the caller may not read is answered exactly like none");
         refused.Should().NotContain("Privileged memo");
@@ -102,7 +110,7 @@ public partial class DocumentEmailIdentityStandaloneAttachmentsContractTests
         var hidden = Document("Privileged memo.pdf");
         var rights = Readable(null, readable);
         rights[hidden.Id] = AccessRights.None;
-        using var host = Host(eml: null, children: null, standalone: new[] { readable, hidden }, rights: rights);
+        var host = Host(eml: null, children: null, standalone: new[] { readable, hidden }, rights: rights);
 
         var raw = await RawResolve(host);
 
@@ -113,7 +121,7 @@ public partial class DocumentEmailIdentityStandaloneAttachmentsContractTests
     [Fact]
     public async Task NoSavedEmail_AndNoStandaloneAttachment_AnswersTheUnchangedNotSaved()
     {
-        using var host = Host(eml: null, children: null, standalone: Array.Empty<Entity>(), rights: new());
+        var host = Host(eml: null, children: null, standalone: Array.Empty<Entity>(), rights: new());
 
         var body = await Resolve(host);
 
@@ -124,7 +132,7 @@ public partial class DocumentEmailIdentityStandaloneAttachmentsContractTests
     [Fact]
     public async Task NoSavedEmail_WhenTheStandaloneReadFails_OmitsTheField()
     {
-        using var host = Host(eml: null, children: null, standalone: null, rights: new());
+        var host = Host(eml: null, children: null, standalone: null, rights: new());
 
         var body = await Resolve(host);
 
@@ -138,7 +146,7 @@ public partial class DocumentEmailIdentityStandaloneAttachmentsContractTests
     {
         var readable = Document("Exhibit A.pdf");
         var faulting = Document("Faulting check.pdf");
-        using var host = Host(
+        var host = Host(
             eml: null, children: null, standalone: new[] { readable, faulting }, rights: Readable(null, readable),
             faultFor: faulting.Id);
 
@@ -154,7 +162,7 @@ public partial class DocumentEmailIdentityStandaloneAttachmentsContractTests
     {
         var emlId = Guid.NewGuid();
         var child = Document("Settlement terms.pdf");
-        using var host = Host(eml: emlId, children: new[] { child }, standalone: null, rights: Readable(emlId, child));
+        var host = Host(eml: emlId, children: new[] { child }, standalone: null, rights: Readable(emlId, child));
 
         var body = await Resolve(host);
 
@@ -167,7 +175,7 @@ public partial class DocumentEmailIdentityStandaloneAttachmentsContractTests
     public async Task TheStandaloneLookup_FindsNonArchiveDocumentsWithNoParent_LinkedToTheEmailsCommunicationByItsMessageId()
     {
         QueryExpression? captured = null;
-        using var host = Host(eml: null, children: null, standalone: Array.Empty<Entity>(), rights: new(),
+        var host = Host(eml: null, children: null, standalone: Array.Empty<Entity>(), rights: new(),
             onStandaloneQuery: q => captured = q);
 
         await Resolve(host);
@@ -211,7 +219,7 @@ public partial class DocumentEmailIdentityStandaloneAttachmentsContractTests
         var world = new AppOnlyDocumentWorld();
         world.Document(shown.Id);
         var mode = HiddenDocumentCases.Arrange(world, hidden.Id, @case);
-        using var host = Host(
+        var host = Host(
             eml: null, children: null, standalone: new[] { shown, hidden }, rights: Readable(null, shown, hidden),
             caller: mode, world: world);
 
@@ -235,7 +243,7 @@ public partial class DocumentEmailIdentityStandaloneAttachmentsContractTests
         world.Document(child.Id);
         world.Document(shown.Id);
         var mode = HiddenDocumentCases.Arrange(world, hidden.Id, @case);
-        using var host = Host(
+        var host = Host(
             eml: emlId, children: new[] { child }, standalone: new[] { shown, hidden },
             rights: Readable(emlId, child, shown, hidden), caller: mode, world: world);
 
@@ -252,7 +260,7 @@ public partial class DocumentEmailIdentityStandaloneAttachmentsContractTests
         var hidden = Document("Privileged memo.pdf");
         var world = new AppOnlyDocumentWorld();
         var mode = HiddenDocumentCases.Arrange(world, hidden.Id, @case);
-        using var host = Host(
+        var host = Host(
             eml: null, children: null, standalone: new[] { hidden }, rights: Readable(null, hidden), caller: mode, world: world);
 
         var raw = await RawResolve(host);
@@ -285,7 +293,7 @@ public partial class DocumentEmailIdentityStandaloneAttachmentsContractTests
         FileName = row.GetAttributeValue<string>("sprk_filename"),
     };
 
-    private static WebApplicationFactory<Program> Host(
+    private WebApplicationFactory<Program> Host(
         Guid? eml, Entity[]? children, Entity[]? standalone, Dictionary<Guid, AccessRights> rights, Guid? faultFor = null,
         Action<QueryExpression>? onStandaloneQuery = null, NarrowingCallerMode? caller = null, AppOnlyDocumentWorld? world = null) =>
         Host(eml, children, standalone, rights, out _, faultFor, onStandaloneQuery, caller, world);
@@ -293,7 +301,7 @@ public partial class DocumentEmailIdentityStandaloneAttachmentsContractTests
     /// <param name="eml">The saved <c>.eml</c> the archive lookup finds; <see langword="null"/> = none.</param>
     /// <param name="children">The <c>.eml</c>'s children; <see langword="null"/> = none read.</param>
     /// <param name="standalone">The standalone lookup's answer; <see langword="null"/> = the read throws.</param>
-    private static WebApplicationFactory<Program> Host(
+    private WebApplicationFactory<Program> Host(
         Guid? eml, Entity[]? children, Entity[]? standalone, Dictionary<Guid, AccessRights> rights,
         out Mock<IDataverseService> dataverse, Guid? faultFor = null, Action<QueryExpression>? onStandaloneQuery = null,
         NarrowingCallerMode? caller = null, AppOnlyDocumentWorld? world = null)
@@ -311,6 +319,11 @@ public partial class DocumentEmailIdentityStandaloneAttachmentsContractTests
             standaloneRead.ThrowsAsync(new HttpRequestException("Dataverse unavailable"));
         else
             standaloneRead.ReturnsAsync(new EntityCollection(standalone.ToList()));
+        // Task 157a: the email's communication lookup finds none, so the not_saved answer stays the no-communication one.
+        entityService
+            .Setup(e => e.RetrieveMultipleAsync(
+                It.Is<QueryExpression>(q => q.EntityName == "sprk_communication"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new EntityCollection());
 
         var accessSource = new Mock<IAccessDataSource>();
         accessSource
@@ -338,19 +351,19 @@ public partial class DocumentEmailIdentityStandaloneAttachmentsContractTests
         }
 
         dataverse = documents;
-        var factory = new DocumentIdentityTestWebAppFactory(
+        Fixture.Dataverse.Set(documents.Object);
+        // The caller and the app-only world THE external document narrowing reads, when a test states them. A call that states none is a host of
+        // its own in the per-test form, so it leaves the host's own narrowing: nothing a call before it in the same test stated stays.
+        if (caller is { } mode && world is not null)
+            Fixture.Narrowing.Set(new StatedNarrowing(mode, world));
+        else
+            Fixture.Narrowing.Reset();
+
+        return Fixture.Use(
             // Placeholder: this route never reaches SharePoint Embedded.
             DocumentUrlIdentityResolutionTests.Spe(DocumentUrlIdentityResolutionTests.ResolvedFor("unused-drive", "unused-item")),
             entityService,
             accessSource);
-        return factory.WithWebHostBuilder(b => b.ConfigureTestServices(services =>
-        {
-            services.RemoveAll<IDataverseService>();
-            services.AddSingleton(documents.Object);
-            // The caller and the app-only world THE external document narrowing reads, when a test states them.
-            if (caller is { } mode && world is not null)
-                services.AddStatedNarrowingCaller(() => mode, () => world);
-        }));
     }
 
     private static bool IsArchiveLookup(QueryExpression q) =>

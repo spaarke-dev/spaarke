@@ -1137,8 +1137,10 @@ public class CommunicationIntegrationTests
         ex.Which.Code.Should().Be("GRAPH_SEND_FAILED",
             "OBO token failure should be wrapped as GRAPH_SEND_FAILED");
         ex.Which.Title.Should().Be("Email Send Failed");
-        ex.Which.Detail.Should().Contain("OBO",
-            "Error detail should indicate this was an OBO-related failure");
+        // #3903: the detail is fixed text (no exception text); the OBO path is marked by the sendMode extension.
+        ex.Which.Extensions!["sendMode"].Should().Be("User", "the problem marks an OBO (user-mode) failure");
+        ex.Which.Detail.Should().NotContain("session expired", "exception text never reaches the caller")
+            .And.Contain("e2e-obo-error-p7-001", "the reference finds the logged exception");
 
         // Verify Dataverse was NOT called (failure happened before record creation)
         dataverseMock.Verify(
@@ -1209,7 +1211,10 @@ public class CommunicationIntegrationTests
                 Mock.Of<ILogger<IncomingAssociationResolver>>()),
             new GraphMessageNormalizer(),
             new GraphMessageToEmlConverter(),
-            Mock.Of<IServiceScopeFactory>(), // SpeFileStore + IPostUploadIndexingEnqueuer now resolved per-message via scope (R4); archival path skipped when ArchiveContainerId unset
+            // SpeFileStore + IPostUploadIndexingEnqueuer now resolved per-message via scope (R4); archival path skipped when
+            // ArchiveContainerId unset. Task 155d: a real (empty) container, as the cross-path link step opens a scope on every
+            // message for the filing mirror (none composed here: the hand-over is skipped with a Warning, the link stands).
+            new ServiceCollection().BuildServiceProvider().GetRequiredService<IServiceScopeFactory>(),
             jobSubmissionService,
             new NotificationService(Mock.Of<Spaarke.Dataverse.IGenericEntityService>(), Mock.Of<ILogger<NotificationService>>()),
             Mock.Of<ICommunicationEnrichmentService>(),
@@ -1265,6 +1270,17 @@ public class CommunicationIntegrationTests
         return (graphFactoryMock, graphClient);
     }
 
+    /// <summary>A receiving mailbox that files no attachment and archives no .eml: these tests pin the row, and no storage is composed
+    /// (#2625: a file that is not stored fails the run).</summary>
+    private static DataverseEntity AccountWithoutStorage(string mailbox) => new("sprk_communicationaccount", Guid.NewGuid())
+    {
+        ["sprk_emailaddress"] = mailbox,
+        ["sprk_receiveenabled"] = true,
+        ["sprk_autocreaterecords"] = false,
+        ["sprk_archiveincomingoptin"] = false,
+        ["sprk_accounttype"] = new OptionSetValue(100000000),
+    };
+
     [Fact]
     public async Task InboundPipeline_WebhookNotification_CreatesIncomingRecord()
     {
@@ -1293,6 +1309,7 @@ public class CommunicationIntegrationTests
         accountEntity["sprk_displayname"] = "Spaarke Central";
         accountEntity["sprk_receiveenabled"] = true;
         accountEntity["sprk_autocreaterecords"] = false; // Skip attachment processing
+        accountEntity["sprk_archiveincomingoptin"] = false; // no storage is composed here (#2625: a file that is not stored fails the run)
         accountEntity["sprk_accounttype"] = new OptionSetValue(100000000);
         dataverseMock
             .Setup(d => d.QueryCommunicationAccountsAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
@@ -1386,6 +1403,7 @@ public class CommunicationIntegrationTests
         accountEntity["sprk_displayname"] = "Spaarke Central";
         accountEntity["sprk_receiveenabled"] = true;
         accountEntity["sprk_autocreaterecords"] = false;
+        accountEntity["sprk_archiveincomingoptin"] = false; // no storage is composed here (#2625: a file that is not stored fails the run)
         accountEntity["sprk_accounttype"] = new OptionSetValue(100000000);
         dataverseMock
             .Setup(d => d.QueryCommunicationAccountsAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
@@ -1426,7 +1444,7 @@ public class CommunicationIntegrationTests
         // Return empty array for receive-enabled accounts (processor continues regardless)
         dataverseMock
             .Setup(d => d.QueryCommunicationAccountsAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(Array.Empty<DataverseEntity>());
+            .ReturnsAsync(new[] { AccountWithoutStorage(recipientEmail) });
 
         dataverseMock
             .Setup(d => d.CreateCommunicationRaceProofAsync(
@@ -1489,7 +1507,7 @@ public class CommunicationIntegrationTests
         var dataverseMock = new Mock<IDataverseService>();
         dataverseMock
             .Setup(d => d.QueryCommunicationAccountsAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(Array.Empty<DataverseEntity>());
+            .ReturnsAsync(new[] { AccountWithoutStorage(recipientEmail) });
         dataverseMock
             .Setup(d => d.CreateCommunicationRaceProofAsync(
                 It.Is<DataverseEntity>(e => e.LogicalName == "sprk_communication"),
@@ -1538,6 +1556,7 @@ public class CommunicationIntegrationTests
         acct["sprk_emailaddress"] = secondMailbox;
         acct["sprk_receiveenabled"] = true;
         acct["sprk_autocreaterecords"] = false;
+        acct["sprk_archiveincomingoptin"] = false; // no storage is composed here (#2625: a file that is not stored fails the run)
         acct["sprk_accounttype"] = new OptionSetValue(100000000);
         dataverseMock
             .Setup(d => d.QueryCommunicationAccountsAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
@@ -1592,6 +1611,7 @@ public class CommunicationIntegrationTests
         acct["sprk_emailaddress"] = recipientEmail;
         acct["sprk_receiveenabled"] = true;
         acct["sprk_autocreaterecords"] = false; // skip attachment processing
+        acct["sprk_archiveincomingoptin"] = false; // no storage is composed here (#2625: a file that is not stored fails the run)
         acct["sprk_accounttype"] = new OptionSetValue(100000000);
         dataverseMock
             .Setup(d => d.QueryCommunicationAccountsAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))

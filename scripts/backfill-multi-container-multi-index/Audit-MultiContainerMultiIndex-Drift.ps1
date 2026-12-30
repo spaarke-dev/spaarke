@@ -15,9 +15,9 @@
     *  READ-ONLY  —  THIS SCRIPT NEVER WRITES TO DATAVERSE.                         *
     *                                                                               *
     *  Informational audit only. Do NOT promote this script to a write path.        *
-    *  For mutations, use the dedicated backfill scripts:                           *
-    *    - Backfill-MultiContainerMultiIndex-ParentRecords.ps1 (FR-BF-01)           *
-    *    - Backfill-MultiContainerMultiIndex-Documents.ps1     (FR-BF-02)           *
+    *  The two backfill scripts (FR-BF-01, FR-BF-02) were removed on 2026-12-08:    *
+    *  since FR-40 (#2502) no path writes a record's index columns, and the         *
+    *  indexing pipeline stamps a document's index itself.                          *
     *                                                                               *
     *  This contract is enforced by:                                                *
     *    (a) using only HTTP GET against the Dataverse Web API                      *

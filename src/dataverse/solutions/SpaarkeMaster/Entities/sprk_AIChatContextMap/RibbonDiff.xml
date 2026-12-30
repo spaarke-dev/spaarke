@@ -11,6 +11,45 @@
         <Button Id="Spaarke.ChatContextMap.RefreshCache.Grid.Button" Command="Spaarke.ChatContextMap.RefreshCache.Command" LabelText="$LocLabels:sprk.ChatContextMap.RefreshCache.Label" Alt="$LocLabels:sprk.ChatContextMap.RefreshCache.Alt" ToolTipTitle="$LocLabels:sprk.ChatContextMap.RefreshCache.Label" ToolTipDescription="$LocLabels:sprk.ChatContextMap.RefreshCache.Tooltip" TemplateAlias="o1" Image16by16="/_imgs/ribbon/Refresh_16.png" Image32by32="/_imgs/ribbon/Refresh_32.png" ModernImage="Refresh" />
       </CommandUIDefinition>
     </CustomAction>
+    <HideCustomAction HideActionId="sprk.AccessChecker.OpenDialog.sprk_aichatcontextmap.Button.Hide" Location="AccessChecker.OpenDialog.sprk_aichatcontextmap.Button" />
+    <HideCustomAction HideActionId="sprk.Mscrm.Form.sprk_aichatcontextmap.AddToQueue.Hide" Location="Mscrm.Form.sprk_aichatcontextmap.AddToQueue" />
+    <HideCustomAction HideActionId="sprk.Mscrm.Form.sprk_aichatcontextmap.QueueItemDetail.Hide" Location="Mscrm.Form.sprk_aichatcontextmap.QueueItemDetail" />
+    <HideCustomAction HideActionId="sprk.Mscrm.Form.sprk_aichatcontextmap.SendSelected.Hide" Location="Mscrm.Form.sprk_aichatcontextmap.SendSelected" />
+    <HideCustomAction HideActionId="sprk.Mscrm.HomepageGrid.sprk_aichatcontextmap.Charts.Hide" Location="Mscrm.HomepageGrid.sprk_aichatcontextmap.Charts" />
+    <HideCustomAction HideActionId="sprk.Mscrm.HomepageGrid.sprk_aichatcontextmap.Flows.RefreshCommandBar.Flows.Hide" Location="Mscrm.HomepageGrid.sprk_aichatcontextmap.Flows.RefreshCommandBar.Flows" />
+    <HideCustomAction HideActionId="sprk.Mscrm.HomepageGrid.sprk_aichatcontextmap.Flows.RefreshCommandBar.Hide" Location="Mscrm.HomepageGrid.sprk_aichatcontextmap.Flows.RefreshCommandBar" />
+    <HideCustomAction HideActionId="sprk.Mscrm.HomepageGrid.sprk_aichatcontextmap.Send.Hide" Location="Mscrm.HomepageGrid.sprk_aichatcontextmap.Send" />
+    <HideCustomAction HideActionId="sprk.Mscrm.SubGrid.sprk_aichatcontextmap.Charts.Hide" Location="Mscrm.SubGrid.sprk_aichatcontextmap.Charts" />
+    <HideCustomAction HideActionId="sprk.Mscrm.SubGrid.sprk_aichatcontextmap.Flows.RefreshCommandBar.Hide" Location="Mscrm.SubGrid.sprk_aichatcontextmap.Flows.RefreshCommandBar" />
+    <HideCustomAction HideActionId="sprk.Mscrm.SubGrid.sprk_aichatcontextmap.SendSelected.Hide" Location="Mscrm.SubGrid.sprk_aichatcontextmap.SendSelected" />
+    <CustomAction Id="sprk.ThemeSwitch.sprk_aichatcontextmap.Form.CustomAction" Location="Mscrm.Form.sprk_aichatcontextmap.MainTab.ExportData.Controls._children" Sequence="1000">
+      <CommandUIDefinition>
+        <FlyoutAnchor Id="sprk.ThemeSwitch.sprk_aichatcontextmap.Form.Flyout" Sequence="1000" Command="sprk.ThemeSwitch.sprk_aichatcontextmap.Command" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_aichatcontextmap.Flyout.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_aichatcontextmap.Flyout.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_aichatcontextmap.Flyout.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_aichatcontextmap.Flyout.ToolTipDescription" Image16by16="$webresource:sprk_ThemeMenu16.svg" Image32by32="$webresource:sprk_ThemeMenu32.svg" ModernImage="$webresource:sprk_ThemeMenu16.svg" PopulateDynamically="false" TemplateAlias="o1">
+          <Menu Id="sprk.ThemeSwitch.sprk_aichatcontextmap.Form.Menu">
+            <MenuSection Id="sprk.ThemeSwitch.sprk_aichatcontextmap.Form.Section" Title="$LocLabels:sprk.ThemeSwitch.sprk_aichatcontextmap.Section.Title" Sequence="10" DisplayMode="Menu16">
+              <Controls Id="sprk.ThemeSwitch.sprk_aichatcontextmap.Form.Controls">
+                <Button Id="sprk.ThemeSwitch.sprk_aichatcontextmap.Form.Light" Command="sprk.ThemeSwitch.sprk_aichatcontextmap.SetLight" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_aichatcontextmap.Light.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_aichatcontextmap.Light.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_aichatcontextmap.Light.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_aichatcontextmap.Light.ToolTipDescription" Image16by16="$webresource:sprk_ThemeLight16.svg" ModernImage="$webresource:sprk_ThemeLight16.svg" Sequence="20" />
+                <Button Id="sprk.ThemeSwitch.sprk_aichatcontextmap.Form.Dark" Command="sprk.ThemeSwitch.sprk_aichatcontextmap.SetDark" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_aichatcontextmap.Dark.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_aichatcontextmap.Dark.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_aichatcontextmap.Dark.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_aichatcontextmap.Dark.ToolTipDescription" Image16by16="$webresource:sprk_ThemeDark16.svg" ModernImage="$webresource:sprk_ThemeDark16.svg" Sequence="30" />
+              </Controls>
+            </MenuSection>
+          </Menu>
+        </FlyoutAnchor>
+      </CommandUIDefinition>
+    </CustomAction>
+    <CustomAction Id="sprk.ThemeSwitch.sprk_aichatcontextmap.Grid.CustomAction" Location="Mscrm.HomepageGrid.sprk_aichatcontextmap.MainTab.ExportData.Controls._children" Sequence="1000">
+      <CommandUIDefinition>
+        <FlyoutAnchor Id="sprk.ThemeSwitch.sprk_aichatcontextmap.Grid.Flyout" Sequence="1000" Command="sprk.ThemeSwitch.sprk_aichatcontextmap.Command" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_aichatcontextmap.Flyout.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_aichatcontextmap.Flyout.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_aichatcontextmap.Flyout.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_aichatcontextmap.Flyout.ToolTipDescription" Image16by16="$webresource:sprk_ThemeMenu16.svg" Image32by32="$webresource:sprk_ThemeMenu32.svg" ModernImage="$webresource:sprk_ThemeMenu16.svg" PopulateDynamically="false" TemplateAlias="o1">
+          <Menu Id="sprk.ThemeSwitch.sprk_aichatcontextmap.Grid.Menu">
+            <MenuSection Id="sprk.ThemeSwitch.sprk_aichatcontextmap.Grid.Section" Title="$LocLabels:sprk.ThemeSwitch.sprk_aichatcontextmap.Section.Title" Sequence="10" DisplayMode="Menu16">
+              <Controls Id="sprk.ThemeSwitch.sprk_aichatcontextmap.Grid.Controls">
+                <Button Id="sprk.ThemeSwitch.sprk_aichatcontextmap.Grid.Light" Command="sprk.ThemeSwitch.sprk_aichatcontextmap.SetLight" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_aichatcontextmap.Light.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_aichatcontextmap.Light.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_aichatcontextmap.Light.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_aichatcontextmap.Light.ToolTipDescription" Image16by16="$webresource:sprk_ThemeLight16.svg" ModernImage="$webresource:sprk_ThemeLight16.svg" Sequence="20" />
+                <Button Id="sprk.ThemeSwitch.sprk_aichatcontextmap.Grid.Dark" Command="sprk.ThemeSwitch.sprk_aichatcontextmap.SetDark" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_aichatcontextmap.Dark.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_aichatcontextmap.Dark.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_aichatcontextmap.Dark.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_aichatcontextmap.Dark.ToolTipDescription" Image16by16="$webresource:sprk_ThemeDark16.svg" ModernImage="$webresource:sprk_ThemeDark16.svg" Sequence="30" />
+              </Controls>
+            </MenuSection>
+          </Menu>
+        </FlyoutAnchor>
+      </CommandUIDefinition>
+    </CustomAction>
   </CustomActions>
   <Templates>
     <RibbonTemplates Id="Mscrm.Templates"></RibbonTemplates>
@@ -25,6 +64,33 @@
         <JavaScriptFunction Library="$webresource:sprk_aichatcontextmap_ribbon.js" FunctionName="refreshMappings"></JavaScriptFunction>
       </Actions>
     </CommandDefinition>
+    <CommandDefinition Id="sprk.ThemeSwitch.sprk_aichatcontextmap.Command">
+      <EnableRules>
+        <EnableRule Id="sprk.ThemeSwitch.sprk_aichatcontextmap.EnableRule" />
+      </EnableRules>
+      <DisplayRules />
+      <Actions />
+    </CommandDefinition>
+    <CommandDefinition Id="sprk.ThemeSwitch.sprk_aichatcontextmap.SetDark">
+      <EnableRules />
+      <DisplayRules />
+      <Actions>
+        <JavaScriptFunction Library="$webresource:sprk_ThemeMenu.js" FunctionName="Spaarke.Theme.setTheme">
+          <StringParameter Value="dark" />
+          <CrmParameter Value="PrimaryControl" />
+        </JavaScriptFunction>
+      </Actions>
+    </CommandDefinition>
+    <CommandDefinition Id="sprk.ThemeSwitch.sprk_aichatcontextmap.SetLight">
+      <EnableRules />
+      <DisplayRules />
+      <Actions>
+        <JavaScriptFunction Library="$webresource:sprk_ThemeMenu.js" FunctionName="Spaarke.Theme.setTheme">
+          <StringParameter Value="light" />
+          <CrmParameter Value="PrimaryControl" />
+        </JavaScriptFunction>
+      </Actions>
+    </CommandDefinition>
   </CommandDefinitions>
   <RuleDefinitions>
     <TabDisplayRules />
@@ -32,6 +98,9 @@
     <EnableRules>
       <EnableRule Id="Spaarke.ChatContextMap.RefreshCache.EnableRule">
         <CustomRule Library="$webresource:sprk_aichatcontextmap_ribbon.js" FunctionName="Spaarke_EnableRefreshMappings" Default="true"></CustomRule>
+      </EnableRule>
+      <EnableRule Id="sprk.ThemeSwitch.sprk_aichatcontextmap.EnableRule">
+        <CustomRule FunctionName="Spaarke.Theme.isEnabled" Library="$webresource:sprk_ThemeMenu.js" Default="true" />
       </EnableRule>
     </EnableRules>
   </RuleDefinitions>
@@ -49,6 +118,41 @@
     <LocLabel Id="sprk.ChatContextMap.RefreshCache.Tooltip">
       <Titles>
         <Title description="Evict all cached context mappings from Redis. New mappings will be loaded from Dataverse on the next request." languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_aichatcontextmap.Dark.Label">
+      <Titles>
+        <Title description="Dark" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_aichatcontextmap.Dark.ToolTipDescription">
+      <Titles>
+        <Title description="Dark background with light text" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_aichatcontextmap.Flyout.Label">
+      <Titles>
+        <Title description="Dark Mode" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_aichatcontextmap.Flyout.ToolTipDescription">
+      <Titles>
+        <Title description="Choose your preferred color theme" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_aichatcontextmap.Light.Label">
+      <Titles>
+        <Title description="Light" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_aichatcontextmap.Light.ToolTipDescription">
+      <Titles>
+        <Title description="Light background with dark text" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_aichatcontextmap.Section.Title">
+      <Titles>
+        <Title description="Color Theme" languagecode="1033" />
       </Titles>
     </LocLabel>
   </LocLabels>

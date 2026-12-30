@@ -1,5 +1,6 @@
 using System.Text.Json;
 using FluentAssertions;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Moq;
@@ -70,6 +71,19 @@ public class SessionDispatchManifestProbeTests
             }
             return Task.FromResult(_last);
         }
+
+        internal override Task<ChatSession?> GetSessionReportingFaultsAsync(
+            string tenantId, string sessionId, CancellationToken ct = default) =>
+            GetSessionAsync(tenantId, sessionId, ct);
+
+        public ChatSession? Saved { get; private set; }
+
+        internal override Task UpdateSessionCacheAsync(
+            ChatSession session, CancellationToken ct = default, bool awaitCosmosWrite = false)
+        {
+            Saved = session;
+            return Task.CompletedTask;
+        }
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -98,6 +112,22 @@ public class SessionDispatchManifestProbeTests
             "execution targets the file resolved by the probe's fresh manifest read");
     }
 
+    [Fact]
+    public async Task DispatchAsync_AFileThatIsWaitedFor_TheResultBelongsToTheStartAndToWhatItWasReadFrom()
+    {
+        var before = BuildSession() with { DocumentId = "doc-start" };
+        var after = BuildSession("file-fresh") with { DocumentId = "doc-later" };
+        var sessions = new SequencedChatSessionManager(before, after);
+        var request = new HttpContextAccessor { HttpContext = new DefaultHttpContext() };
+        var (orchestrator, _) = BuildOrchestrator(sessions, probeAttempts: 1, request,
+            new OutputRouter(sessions, Mock.Of<ILogger<OutputRouter>>(), httpContextAccessor: request));
+
+        await Drain(orchestrator.DispatchAsync(new SessionDispatchRequest(TenantId, SessionId, BindingId, BuildArgs("file-fresh"))));
+
+        sessions.Saved!.Outputs.Should().ContainSingle().Which.DocumentRef.Should().Be(
+            SessionLedger.Join([SessionLedger.DocumentRefOf(before), SessionLedger.DocumentRefOf(after)]));
+    }
+
     // ─────────────────────────────────────────────────────────────────────────
     // Bounded degrade: file never appears → honest error after ≤ attempts re-reads
     // ─────────────────────────────────────────────────────────────────────────
@@ -112,11 +142,31 @@ public class SessionDispatchManifestProbeTests
         var chunks = await Drain(orchestrator.DispatchAsync(new SessionDispatchRequest(
             TenantId, SessionId, BindingId, BuildArgs("file-ghost"))));
 
-        chunks.Should().ContainSingle(c => c.Error != null).Which.Error
-            .Should().Contain("No session files were available",
-                "wait-briefly-or-degrade: an id that never lands still gets the honest error");
+        var refused = chunks.Should().ContainSingle(c => c.Error != null).Subject;
+        refused.Error.Should().Contain("No session files were available",
+            "wait-briefly-or-degrade: an id that never lands still gets the honest error");
+        JsonSerializer.SerializeToElement(refused).GetProperty("errorCode").GetString()
+            .Should().Be("dispatch.files-required", "the Console chooses its text by this code");
         sessions.ReadCount.Should().Be(1 + attempts,
             "the probe is BOUNDED — initial read + at most ReadinessProbeAttempts re-reads");
+    }
+
+    [Theory]
+    [InlineData(false, "dispatch.files-without-text")]
+    [InlineData(true, null)]
+    public async Task DispatchAsync_FileTextNotThere_OnlyAnEmptyTextHasACode(bool readFails, string? expected)
+    {
+        var (orchestrator, textSource) = BuildOrchestrator(new SequencedChatSessionManager(BuildSession("file-A")), probeAttempts: 1);
+        var fetch = textSource.Setup(t => t.FetchAsync(
+            It.IsAny<string>(), It.IsAny<string>(), It.IsAny<IReadOnlyList<ChatSessionFile>>(), It.IsAny<CancellationToken>()));
+        if (readFails) fetch.ThrowsAsync(new InvalidOperationException("Synthetic"));
+        else fetch.ReturnsAsync(new SessionFileText { ExtractedText = " ", DisplayName = "scan.pdf", ChunkCount = 0 });
+
+        var chunks = await Drain(orchestrator.DispatchAsync(new SessionDispatchRequest(
+            TenantId, SessionId, BindingId, BuildArgs("file-A"))));
+
+        var refused = JsonSerializer.SerializeToElement(chunks.Should().ContainSingle(c => c.Error != null).Subject);
+        (refused.TryGetProperty("errorCode", out var code) ? code.GetString() : null).Should().Be(expected);
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -223,7 +273,8 @@ public class SessionDispatchManifestProbeTests
     // ─────────────────────────────────────────────────────────────────────────
 
     private static (SessionDispatchOrchestrator Orchestrator, Mock<ISessionFileTextSource> TextSource)
-        BuildOrchestrator(ChatSessionManager sessions, int probeAttempts)
+        BuildOrchestrator(
+            ChatSessionManager sessions, int probeAttempts, IHttpContextAccessor? request = null, IOutputRouter? outputRouter = null)
     {
         var routing = new Mock<IConsumerRoutingService>();
         routing
@@ -264,10 +315,10 @@ public class SessionDispatchManifestProbeTests
 
         var router = new Mock<IOutputRouter>();
         router
-            .Setup(r => r.RouteAsync(
+            .Setup(r => r.RouteToStoredSessionAsync(
                 It.IsAny<ChatSession>(), It.IsAny<Binding>(), It.IsAny<JsonElement>(),
-                It.IsAny<IReadOnlyList<string>>(), It.IsAny<CancellationToken>()))
-            .Returns((ChatSession s, Binding b, JsonElement output, IReadOnlyList<string>? _, CancellationToken _) =>
+                It.IsAny<IReadOnlyList<string>>(), It.IsAny<Func<ChatSession, ChatSession>?>(), It.IsAny<CancellationToken>()))
+            .Returns((ChatSession s, Binding b, JsonElement output, IReadOnlyList<string>? _, Func<ChatSession, ChatSession>? _, CancellationToken _) =>
                 Task.FromResult(new RoutedOutput
                 {
                     Entry = new SessionOutput
@@ -296,7 +347,7 @@ public class SessionDispatchManifestProbeTests
             contextBinder,
             Mock.Of<Sprk.Bff.Api.Services.Ai.ICodedWorkflowRegistry>(),
             textSource.Object,
-            router.Object,
+            outputRouter ?? router.Object,
             pendingPlanManager,
             Options.Create(new EventRulesOptions
             {
@@ -306,7 +357,8 @@ public class SessionDispatchManifestProbeTests
                 ReadinessProbeDelayMs = 0,
             }),
             new Sprk.Bff.Api.Telemetry.AiTelemetry(),
-            Mock.Of<ILogger<SessionDispatchOrchestrator>>());
+            Mock.Of<ILogger<SessionDispatchOrchestrator>>(),
+            httpContextAccessor: request);
 
         return (orchestrator, textSource);
     }

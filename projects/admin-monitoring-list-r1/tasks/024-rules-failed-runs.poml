@@ -1,0 +1,96 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="024" project="admin-monitoring-list-r1">
+  <metadata>
+    <title>Rules: runs that failed for good</title>
+    <phase>3 More producers and e-mail</phase>
+    <gate>after 020 (same code list); agree with spaarke-rules-engine-r1 before starting</gate>
+    <status>completed</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Tag bff-api</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>One call at a known place</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>G</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>017, 020</deps>
+    <tags>bff-api, job</tags>
+    <estimated-effort>2-4 hours</estimated-effort>
+  </metadata>
+  <prompt>Raise one row per reason code when a rules run is written as Failed for the last time.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in .NET Minimal APIs, scheduled background work and Dataverse.</role>
+  <goal>Failed rules runs show as one row per reason code, with a link to a view of failed runs; a person closes it.</goal>
+  <context>
+    <background>A rules run that cannot be retried ends as Failed and is only logged today (design.md §6). Requirements: FR-24.</background>
+    <relevant-files>
+      <file role="new">tests/integration/data-mutation/SystemAlerts/RulesFailedRunAlertTests.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/SystemAlerts/SystemAlertCodes.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Rules/Evaluation/EvaluateActionJobHandler.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Rules/Evaluation/RunRecorder.cs</file>
+      <file role="canonical-reference">docs/data-model/sprk_processingjob.md</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="017" status="pending">Step 1 review and merge</dependency>
+      <dependency task="020" status="pending">Sweep of failed messages per queue</dependency>
+    </dependencies>
+  </context>
+  <constraints>
+    <constraint source="FR-24">New alert code rules:run-failed (Warning) with AlertSubject.Reason. The call is made only where the run ends for good (the last delivery, or a fault that is not retried), not on a retry. The list of reason codes holds the engine's existing codes; an unknown code uses one general code.</constraint>
+    <constraint source="FR-24">The link opens a view of failed runs on sprk_processingjob. The view must select by the job type of rules runs, because other projects keep their own job types in the same table; a view without that filter does not count. If no such view exists, the code has no link and the view is a follow-up, because the spec adds no view on that table.</constraint>
+    <constraint source="project">spaarke-rules-engine-r1 owns Services/Rules: agree on who makes the change before starting. The change to the handler is the one call.</constraint>
+    <constraint source="CLAUDE.md §10">This task states the placement in the pull request: in the BFF, for the reasons in design.md §9 (.claude/constraints/bff-extensions.md). It measures the publish size against a fresh build of master (limit 60 MB; expected change under 0.1 MB), adds no package and brings no new HIGH vulnerability.</constraint>
+    <constraint source="ADR-015">Every log line, row and message this task writes holds fixed texts, codes, technical ids and totals only. No exception message goes into a row or a message; a log line may carry the exception object, as elsewhere in the BFF.</constraint>
+    <constraint source="project">Code, notes and the pull request of this task use neutral wording: no names of people or members of roles, and nothing about what is missing or unprotected (NFR-07).</constraint>
+  </constraints>
+  <knowledge>
+    <files>
+      <file>projects/admin-monitoring-list-r1/CLAUDE.md</file>
+      <file>projects/admin-monitoring-list-r1/spec.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/patterns/api/service-registration.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/constraints/jobs.md</file>
+      <file>.claude/patterns/api/scheduled-jobs.md</file>
+      <file>.claude/adr/ADR-036-background-job-infrastructure.md</file>
+      <file>.claude/adr/ADR-052-workload-placement.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>tests/CLAUDE.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+    </files>
+    <patterns>
+      <pattern name="RunRecorder.cs" location="src/server/api/Sprk.Bff.Api/Services/Rules/Evaluation/RunRecorder.cs">Reference to follow for this task</pattern>
+      <pattern name="sprk_processingjob.md" location="docs/data-model/sprk_processingjob.md">Reference to follow for this task</pattern>
+    </patterns>
+  </knowledge>
+  <steps mode="directional">
+    <step order="1">Agree with the rules-engine session.</step>
+    <step order="2">List the reason codes and the places where a run ends for good.</step>
+    <step order="3">Add the code and the call.</step>
+    <step order="4">Write the tests; measure the publish size.</step>
+    <step order="5">Update this task's status here and in TASK-INDEX.md (`✅ [done]`), and run scripts/check-task-status-drift.ps1.</step>
+    <step order="6">Record deviations from this plan in projects/admin-monitoring-list-r1/notes/.</step>
+  </steps>
+  <justification>
+    <existing>src/server/api/Sprk.Bff.Api/Services/Rules/Evaluation/EvaluateActionJobHandler.cs</existing>
+    <extension>Yes for the code: one call is added. Only the test file is new.</extension>
+    <cost-of-doing-nothing>A run that failed for good is seen only by someone who reads the log.</cost-of-doing-nothing>
+  </justification>
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Rules/Evaluation/EvaluateActionJobHandler.cs</output>
+    <output type="test">tests/integration/data-mutation/SystemAlerts/RulesFailedRunAlertTests.cs</output>
+  </outputs>
+  <acceptance-criteria>
+    <criterion testable="true">A run that fails on its last delivery raises; one that will be retried does not.</criterion>
+    <criterion testable="true">Two runs with the same reason code give one row with counter 2; another code gives a second row.</criterion>
+    <criterion testable="true">Negative: a fault in the alert does not change the outcome of the run.</criterion>
+    <criterion testable="true">No row holds the id of an Action, a right or a matter.</criterion>
+    <criterion testable="true">The pull request states both publish sizes, the change and the zip tool; there is no new HIGH vulnerability.</criterion>
+    <criterion testable="true">Test scope: cover the criteria above and nothing more; anything beyond needs a one-line reason in the task notes.</criterion>
+  </acceptance-criteria>
+  <notes>Choices, deviations, known limits and one follow-up (a view of failed rules runs) in notes/024-rules-failed-runs.md. Run on opus instead of sonnet, because the agreed design went beyond one call.
+rework: none task 024</notes>
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute.</protocol>
+  </execution>
+</task>

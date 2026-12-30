@@ -2,6 +2,8 @@ using System.Text;
 using Microsoft.Extensions.Caching.Distributed;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
+using Sprk.Bff.Api.Infrastructure.Cache;
+using Sprk.Bff.Api.Infrastructure.Caching;
 
 namespace Sprk.Bff.Api.Services.Identity;
 
@@ -24,10 +26,16 @@ namespace Sprk.Bff.Api.Services.Identity;
 /// <c>notes/identity-resolver-consolidation-defer.md</c>.
 /// </para>
 /// <para>
-/// The mapping is stable (populated once by the AAD sync), so BOTH directions are cached in
-/// <see cref="IDistributedCache"/> (Redis-first per ADR-009) with a bounded TTL, mirroring
-/// <c>BriefingService.ResolveSystemUserIdAsync</c>'s caching approach. Reads/writes fail open — a cache
-/// error falls through to a live Dataverse resolve rather than failing the caller.
+/// The mapping is stable (populated once by the AAD sync), so BOTH id directions (<see cref="ResolveOidAsync"/>,
+/// <see cref="ResolveSystemUserIdAsync"/>) are cached in <see cref="IDistributedCache"/> (Redis-first per ADR-009) with a
+/// bounded TTL, mirroring <c>BriefingService.ResolveSystemUserIdAsync</c>'s caching approach. Reads/writes fail open — a
+/// cache error falls through to a live Dataverse resolve rather than failing the caller.
+/// </para>
+/// <para>
+/// <b>The external flag is cached differently (issue #3732).</b> <see cref="IsExternalAsync"/> caches ONLY a <c>true</c>
+/// (external) answer, in <see cref="ITenantCache"/> under the caller's <c>tid</c>; a <c>false</c> (internal) answer is
+/// read live every time, so a user flagged external outside the BFF is seen as external on the next check. With no
+/// tenant (a background caller, no HttpContext) nothing is cached at all.
 /// </para>
 /// <para>
 /// <b>Disabled systemusers never resolve (issue #1576).</b> A disabled account keeps its oid, so every lookup that
@@ -76,8 +84,20 @@ public interface ISystemUserIdentityResolver
     /// </para>
     /// <para>
     /// <b>Still fail-closed where nothing is known:</b> an empty id or a missing systemuser row returns
-    /// <c>true</c> (external) — under-deliver, never leak. A read that fails throws. Cached like the other
-    /// directions.
+    /// <c>true</c> (external) — under-deliver, never leak. A read that fails throws (nothing is cached).
+    /// </para>
+    /// <para>
+    /// <b>Only an external answer is cached (issue #3732).</b> <c>sprk_isexternal</c> is written outside the BFF and
+    /// nothing evicts this cache, so a cached <c>false</c> would treat a newly flagged external user as internal until it
+    /// expired. A <c>true</c> answer is cached for 10 minutes in <see cref="ITenantCache"/> under the caller's
+    /// <c>tid</c> (ADR-009); a <c>false</c> answer is never written, and a cached <c>false</c> is read as a miss. With
+    /// no tenant, nothing is cached and every call reads live.
+    /// </para>
+    /// <para>
+    /// <b>No per-request memo (#3732 review pass 2).</b> An internal answer is not remembered anywhere, not even for the
+    /// rest of the request: an HttpContext can live for a whole background playbook run (up to 50 minutes, built by
+    /// <c>DetachedPlaybookRunner</c>) or a long SSE stream. So flagging a user external takes effect on the next check;
+    /// un-flagging can take up to 10 minutes (the cached <c>true</c>).
     /// </para>
     /// </summary>
     Task<bool> IsExternalAsync(Guid systemUserId, CancellationToken ct = default);
@@ -86,7 +106,8 @@ public interface ISystemUserIdentityResolver
 /// <summary>
 /// Default <see cref="ISystemUserIdentityResolver"/> — see the interface remarks for the Component and
 /// Placement justification. Wraps the singleton <see cref="IDataverseService"/> facade (same Dataverse
-/// access path the ad-hoc copies use) and caches both directions in <see cref="IDistributedCache"/>.
+/// access path the ad-hoc copies use). Caches the two id directions in <see cref="IDistributedCache"/>, and only an
+/// external answer of <see cref="IsExternalAsync"/> in <see cref="ITenantCache"/> (issue #3732).
 /// </summary>
 public sealed class SystemUserIdentityResolver : ISystemUserIdentityResolver
 {
@@ -97,26 +118,57 @@ public sealed class SystemUserIdentityResolver : ISystemUserIdentityResolver
 
     private const string SystemUserToOidCacheKeyPrefix = "identity:sysuser-to-oid:";
     private const string OidToSystemUserCacheKeyPrefix = "identity:oid-to-sysuser:";
-    private const string ExternalityCacheKeyPrefix = "identity:sysuser-isexternal:";
 
     /// <summary>
-    /// TTL for both cache directions. Mirrors <c>BriefingService.CurrentUserCacheTtl</c> (10 minutes) so a
-    /// re-mapped/disabled user surfaces within at most 10 minutes.
+    /// <see cref="ITenantCache"/> resource of a cached EXTERNAL answer: <c>tenant:{tid}:sysuser-isexternal:{systemUserId:D}:v1</c>.
+    /// The keys the old code wrote (<c>identity:sysuser-isexternal:{id}</c>, raw and untenanted, true OR false) are never
+    /// read again, so a stale internal answer cannot outlive the deploy (issue #3732).
     /// </summary>
+    internal const string ExternalityCacheResource = "sysuser-isexternal";
+
+    /// <summary>Schema version of the cached externality value (ADR-009 key versioning).</summary>
+    internal const int ExternalityCacheVersion = 1;
+
+    /// <summary>
+    /// TTL for the two id directions and for a cached EXTERNAL answer. Mirrors <c>BriefingService.CurrentUserCacheTtl</c>
+    /// (10 minutes) so a re-mapped/disabled user surfaces within at most 10 minutes.
+    /// </summary>
+    /// <remarks>
+    /// For the external flag only <c>true</c> is cached (issue #3732), so the 10-minute lag applies only to a user being
+    /// UN-flagged: they stay treated as external — internal-only content withheld from them — for up to 10 minutes. That
+    /// is the safe direction (under-deliver, never leak). A user newly FLAGGED external is seen on the next check.
+    /// </remarks>
     private static readonly TimeSpan CacheTtl = TimeSpan.FromMinutes(10);
 
     private readonly IDataverseService _dataverse;
     private readonly IDistributedCache _cache;
+    private readonly ITenantCache _tenantCache;
+    private readonly IHttpContextAccessor _httpContextAccessor;
     private readonly ILogger<SystemUserIdentityResolver> _logger;
 
+    /// <param name="dataverse">The Dataverse facade every lookup reads through.</param>
+    /// <param name="cache">The cache of the two id directions.</param>
+    /// <param name="logger">Logger.</param>
+    /// <param name="tenantCache">
+    /// The cache of an EXTERNAL answer of <see cref="IsExternalAsync"/> (issue #3732). Required (registered in every
+    /// environment by CacheModule), so a DI graph that lacks it fails at resolve instead of silently never caching.
+    /// </param>
+    /// <param name="httpContextAccessor">
+    /// The source of the caller's <c>tid</c>, the tenant segment of the externality key (ADR-009). Required; no HttpContext
+    /// (a background caller) or no <c>tid</c>: nothing is read from or written to the externality cache.
+    /// </param>
     public SystemUserIdentityResolver(
         IDataverseService dataverse,
         IDistributedCache cache,
-        ILogger<SystemUserIdentityResolver> logger)
+        ILogger<SystemUserIdentityResolver> logger,
+        ITenantCache tenantCache,
+        IHttpContextAccessor httpContextAccessor)
     {
         _dataverse = dataverse ?? throw new ArgumentNullException(nameof(dataverse));
         _cache = cache ?? throw new ArgumentNullException(nameof(cache));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _tenantCache = tenantCache ?? throw new ArgumentNullException(nameof(tenantCache));
+        _httpContextAccessor = httpContextAccessor ?? throw new ArgumentNullException(nameof(httpContextAccessor));
     }
 
     /// <inheritdoc />
@@ -275,26 +327,41 @@ public sealed class SystemUserIdentityResolver : ISystemUserIdentityResolver
             return true;
         }
 
-        var cacheKey = ExternalityCacheKeyPrefix + systemUserId.ToString("D");
+        // The caller's tid (ADR-009 tenant segment), or null — then nothing is read from or written to the cache (issue #3732).
+        // No per-request memo of the answer (#3732 review pass 2): an HttpContext can outlive a flag change (a background
+        // playbook run of up to 50 minutes, a long SSE stream), so an internal answer is read live on every check.
+        var tenantId = CachedAccessDataSource.TenantFor(_httpContextAccessor.HttpContext?.User);
+        if (string.IsNullOrWhiteSpace(tenantId))
+        {
+            tenantId = null;
+        }
 
-        // Cache lookup — fail-open on read errors (a cache miss/error falls through to a live resolve).
-        try
+        var cacheId = systemUserId.ToString("D");
+
+        // Cache lookup — ONLY a cached `true` is a hit. A cached `false` (or any other value) is a miss and is re-read, so
+        // an internal answer can never be served from the cache (issue #3732). Fail-open on read errors (a cache error
+        // falls through to the live read, which is authoritative).
+        if (tenantId is not null)
         {
-            var cached = await _cache.GetAsync(cacheKey, ct).ConfigureAwait(false);
-            if (cached is { Length: 1 })
+            try
             {
-                return cached[0] != 0;
+                var cached = await _tenantCache.GetAsync<bool?>(
+                    tenantId, ExternalityCacheResource, cacheId, ExternalityCacheVersion, ct: ct).ConfigureAwait(false);
+                if (cached == true)
+                {
+                    return true;
+                }
             }
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex,
-                "SystemUserIdentityResolver: isexternal cache read failed for {CacheKey}; falling through to live resolve.",
-                cacheKey);
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex,
+                    "SystemUserIdentityResolver: isexternal cache read failed for {SystemUserId}; falling through to live resolve.",
+                    cacheId);
+            }
         }
 
         // Live read of systemuser.sprk_isexternal (two-option, column default 'No'/internal).
@@ -324,24 +391,26 @@ public sealed class SystemUserIdentityResolver : ISystemUserIdentityResolver
             isExternal = results.Entities[0].GetAttributeValue<bool?>(IsExternalColumn) == true;
         }
 
-        // Cache write — fail-open on write errors.
-        try
+        // Cache write — ONLY an external answer, and only under a tenant (issue #3732). An internal answer is never written:
+        // the flag is set outside the BFF and nothing evicts this cache, so a cached `false` would hide a newly flagged user.
+        // Fail-open on write errors.
+        if (isExternal && tenantId is not null)
         {
-            await _cache.SetAsync(
-                cacheKey,
-                new[] { (byte)(isExternal ? 1 : 0) },
-                new DistributedCacheEntryOptions { AbsoluteExpirationRelativeToNow = CacheTtl },
-                ct).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex,
-                "SystemUserIdentityResolver: isexternal cache write failed for {CacheKey}; next call will re-resolve.",
-                cacheKey);
+            try
+            {
+                await _tenantCache.SetAsync<bool?>(
+                    tenantId, ExternalityCacheResource, cacheId, ExternalityCacheVersion, true, CacheTtl, ct: ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex,
+                    "SystemUserIdentityResolver: isexternal cache write failed for {SystemUserId}; next call will re-resolve.",
+                    cacheId);
+            }
         }
 
         return isExternal;

@@ -34,7 +34,7 @@ def review(**over):
              {"topic": "nda.residuals", "rating": "RED", "status": "deviation", "clause": "8",
               "quote": "retained in the unaided memory", "action": "escalate", "priority": "High"},
              {"topic": "nda.remedies", "rating": "GREEN", "status": "compliant", "action": "none"}],
-         "provenance": {"skill": "nda-review", "skill_version": "t", "standards": "Test v1"}}
+         "provenance": {"skill": "spaarke-nda-review", "skill_version": "t", "standards": "Test v1"}}
     r.update(over)
     return r
 

@@ -1,0 +1,27 @@
+{
+  "capturedAt": "2026-12-11T00:30:24.5648799Z",
+  "environment": "https://spaarkedev1.crm.dynamics.com",
+  "productionKey": "agreement-review",
+  "rows": [
+    {
+      "kind": "sprk_analysisaction",
+      "key": "agreement-review",
+      "id": "34c9ecf2-cb10-f111-8342-7ced8d1dc988",
+      "name": "Agreement Review",
+      "statecode": 0,
+      "modifiedon": "2026-11-01T16:03:15Z",
+      "versionnumber": 29335890,
+      "protectedRow": true
+    },
+    {
+      "kind": "sprk_playbookconsumer",
+      "key": "nda-review/default/*",
+      "id": "683051bd-2989-f111-8077-7ced8ddc4a05",
+      "name": "",
+      "statecode": 0,
+      "modifiedon": "2026-12-02T10:13:59Z",
+      "versionnumber": 33444476,
+      "protectedRow": true
+    }
+  ]
+}

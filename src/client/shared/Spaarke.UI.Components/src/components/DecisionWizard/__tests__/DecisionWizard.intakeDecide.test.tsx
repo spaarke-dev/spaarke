@@ -363,6 +363,24 @@ describe('(C) the plan-described claim prerequisite', () => {
     expect(button('Next')).toBeDisabled();
   });
 
+  // Client-contract coverage only: the service double here returns a plan with no claim block, so this passes with or without the
+  // server fix of #3449 (a request past approval has no claim state). The server side is guarded by the BFF tests of that issue.
+  it('client contract: a refused claim re-reads the plan, and a plan that carries no claim block drops the button and the hold', async () => {
+    const claim = jest
+      .fn()
+      .mockResolvedValue({ ok: false, message: 'The request is not waiting for approval or triage.' });
+    const service = claimService([[{ kind: 'claim', satisfied: false, canClaim: true }], undefined], claim);
+    setupWith(service);
+    await screen.findByTestId('step-found');
+
+    await act(async () => click(screen.getByTestId('claim-button')));
+
+    await waitFor(() => expect(screen.queryByTestId('claim-button')).toBeNull());
+    expect(service.getPlan).toHaveBeenCalledTimes(2);
+    expect(screen.queryByTestId('claim-failure')).toBeNull(); // the sentence belongs to the claim block, which is gone with the prerequisite
+    expect(button('Next')).toBeEnabled();
+  });
+
   it('a refusal whose plan read also fails keeps the refusal sentence and the button', async () => {
     const claim = jest.fn().mockResolvedValue({ ok: false, message: 'Someone else has claimed this item.' });
     const service = claimService([[{ kind: 'claim', satisfied: false, canClaim: true }]], claim);

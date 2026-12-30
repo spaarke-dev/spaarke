@@ -4,7 +4,7 @@
     <title>FR-13: Front Door door — enqueue a run for a submitted request; on Return, release the approved outputs on the request and post a message so the bell fires</title>
     <phase>1 Pipeline core and first doors</phase>
     <gate>after:013,010</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Tags bff-api and endpoints; modifies an external-plane endpoint (.cs) shared with another project; external visibility of AI output is a fail-closed concern (FR-13 c).</rigor-reason>
     <model-tier>opus</model-tier>

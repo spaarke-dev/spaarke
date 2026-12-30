@@ -77,7 +77,7 @@
 
   "playbookAssociations": [
     {
-      "playbookId": "PB-011",
+      "playbookId": "PB-002",
       "playbookName": "Document Profile",
       "outputTypeIds": ["OT-001", "OT-002", "OT-003", "OT-004", "OT-005"]
     }
@@ -85,11 +85,11 @@
 
   "deploymentNotes": {
     "requirements": [
-      "playbooks.json must be deployed first (PB-011 must exist)",
+      "playbooks.json must be deployed first (PB-002 Document Profile must exist)",
       "Create N:N relationship between sprk_analysisplaybook and sprk_aioutputtype if not exists"
     ],
     "deployment_order": [
-      "1. Deploy playbooks.json (includes PB-011 Document Profile)",
+      "1. Deploy playbooks.json (includes PB-002 Document Profile)",
       "2. Deploy output-types.json (this file)",
       "3. Create playbook-outputtype associations"
     ],

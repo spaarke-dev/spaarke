@@ -76,6 +76,17 @@ export interface DecisionAction {
   composer?: 'email' | null;
   /** Task 160 (D-179): the recipients To starts with (the outside firm's contact, read as the caller). Absent or null: To starts empty. */
   prefillTo?: DecisionRecipient[] | null;
+  /**
+   * Issue #3549 (DI-194): the Addressee firm (`outsideFirm`) starts with this firm: the one whose contact supplied `prefillTo`. A starting
+   * value, not a choice (the user can clear or change it, and it does not make the draft dirty). Absent or null: the field starts empty.
+   */
+  prefillFirm?: DecisionLookupPrefill | null;
+}
+
+/** A lookup value the plan pre-fills (issue #3549): the record's id and its display name. */
+export interface DecisionLookupPrefill {
+  id: string;
+  name: string;
 }
 
 /** A recipient the plan pre-fills To with (task 160): a contact the caller can read, with an email address. */
@@ -125,6 +136,11 @@ export interface DecisionPlan {
    * by hand, in which case nothing shows. Codes and ids only: the wizard maps the code to its own short label.
    */
   refusedEdits?: DecisionRefusedEdits | null;
+  /**
+   * #4478: one fixed line from the server, shown where `refusedEdits` would be, when this caller is not given them. It says nothing about
+   * whether there are any. Absent for a caller who is given them, and for an item that can have none.
+   */
+  refusedEditsNote?: string | null;
 }
 
 /**
@@ -137,11 +153,16 @@ export interface DecisionRefusedEdits {
   edits: DecisionRefusedEdit[];
 }
 
-/** One edit left by hand: its index in the plan, the closed reason code, and the topic id (absent when the edit named none). */
+/**
+ * One edit left by hand: its index in the plan, the closed reason code, and the topic id (absent when the edit named none). `subject` is
+ * the 0-based subject document the edit is in, present only when the run reviewed several (task 021c-3); the wizard then names the
+ * document ("Document 1", "Document 2", ...).
+ */
 export interface DecisionRefusedEdit {
   index: number;
   code: string;
   topicId?: string | null;
+  subject?: number | null;
 }
 
 /**
@@ -231,9 +252,10 @@ export interface DecisionReview {
 /** Task 191 (D-223): the two answers the item offers for an inquiry email that may have been sent. */
 export type DecisionSendChoice = 'send-again' | 'record-without-sending';
 
+/** A record a step wrote. Both members are absent (`{}`) when the server does not name the record to this caller (#4478). */
 export interface DecisionCommitRef {
-  entity: string;
-  id: string;
+  entity?: string;
+  id?: string;
 }
 
 export interface DecisionCommitStep {
@@ -378,12 +400,12 @@ export interface DecisionResolution {
   steps?: DecidedStep[];
   followOns?: DecidedFollowOn[];
   /**
-   * True when a record was written but the item stays open (an inquiry was sent: Acknowledged and linked to the record). Set
-   * only for an item recorded in this session; the status bar then says "Inquiry sent, still open".
+   * True when a record was written but the item stays open (for example an inquiry was sent: Acknowledged and linked to the
+   * record). Set only for an item recorded in this session.
    */
   leftOpen?: boolean;
   /**
-   * What the status bar says after the state when `leftOpen` is set. Defaults to "Inquiry sent, still open"; the worklist's
+   * What the status bar says after the state when `leftOpen` is set. Defaults to `leftOpenNote`'s words; the worklist's
    * Suppressed disclosure (task 059) sets "Not raised again until <date>".
    */
   note?: string | null;

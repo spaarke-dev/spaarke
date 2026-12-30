@@ -34,6 +34,12 @@ public sealed class NullAgreementAi : IAgreementAi
         throw new FeatureDisabledException(ErrorCode, DetailMessage);
     }
 
+    public Task<IReadOnlyList<AgreementTypeInfo>> GetAgreementTypesAsync(CancellationToken cancellationToken = default)
+    {
+        LogDisabled(nameof(GetAgreementTypesAsync));
+        throw new FeatureDisabledException(ErrorCode, DetailMessage);
+    }
+
     public Task<AgreementEditPlan> BuildEditPlanAsync(
         AgreementEditPlanRequest request,
         CancellationToken cancellationToken = default)
@@ -47,6 +53,46 @@ public sealed class NullAgreementAi : IAgreementAi
         CancellationToken cancellationToken = default)
     {
         LogDisabled(nameof(ReplanRefusedEditsAsync));
+        throw new FeatureDisabledException(ErrorCode, DetailMessage);
+    }
+
+    public Task<AgreementPositionPlan> BuildPositionPlanAsync(
+        AgreementPositionPlanRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        LogDisabled(nameof(BuildPositionPlanAsync));
+        throw new FeatureDisabledException(ErrorCode, DetailMessage);
+    }
+
+    public Task<AgreementReplanResult> ReplanRefusedPositionEditsAsync(
+        AgreementPositionReplanRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        LogDisabled(nameof(ReplanRefusedPositionEditsAsync));
+        throw new FeatureDisabledException(ErrorCode, DetailMessage);
+    }
+
+    public Task<AgreementRedlineSummary> SummarizeRedlineAsync(
+        AgreementRedlineSummaryRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        LogDisabled(nameof(SummarizeRedlineAsync));
+        throw new FeatureDisabledException(ErrorCode, DetailMessage);
+    }
+
+    public Task<AgreementKeyTermsResult> ExtractKeyTermsAsync(
+        AgreementKeyTermsRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        LogDisabled(nameof(ExtractKeyTermsAsync));
+        throw new FeatureDisabledException(ErrorCode, DetailMessage);
+    }
+
+    public Task<AgreementObligationsResult> ExtractObligationsAsync(
+        AgreementObligationsRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        LogDisabled(nameof(ExtractObligationsAsync));
         throw new FeatureDisabledException(ErrorCode, DetailMessage);
     }
 

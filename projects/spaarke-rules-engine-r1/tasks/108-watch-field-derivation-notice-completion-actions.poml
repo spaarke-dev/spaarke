@@ -1,0 +1,110 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="108" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>`Watch`, `FieldDerivation`, `Notice`, milestones and completion Actions</title>
+    <phase>1 Core and US content</phase>
+    <gate>startable after 107; U-15 facts on fixtures</gate>
+    <status>completed</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Implements three evaluators and completion Actions in C# (modifies code files, more than 5 steps).</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Rule-type semantics (Watch, FieldDerivation, Notice) and re-entry of completion Actions need judgment, including loop detection (brief: opus/high).</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W05a</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>107</deps>
+    <tags>backend, unit-test</tags>
+    <estimated-effort>10-12 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Replace the task 107 stubs for `Watch` (design section 6.3), `FieldDerivation` (emits UpdateField intents) and `Notice` (emits Notify and EmailDraft intents), and implement milestone anchors and completion Actions: a recorded Task-type outcome re-enters evaluation, for example a completed renewal creates the next one (FR-04, FR-07).</prompt>
+  <role>SPAARKE .NET developer. Expert in pure, deterministic C# libraries, NodaTime and xUnit. Follow the design, spec and ADRs literally.</role>
+  <goal>The three stub files `WatchEvaluator.cs`, `FieldDerivationEvaluator.cs` and `NoticeEvaluator.cs` are implemented (no `NotImplementedException` remains); `Evaluation/CompletionActions.cs` exists; tests are in `tests/unit/Spaarke.Rules.Tests/Evaluation/RuleTypes/` and `CompletionActions/`. `Evaluator.cs` dispatch is not changed, other than removing the stub throws.</goal>
+
+  <context>
+    <background>Spec FR-01..FR-09 and NFR-01; design section 6. All workstream A tasks use the pure-core rules: no I/O, no clock, no Dataverse, byte-identical output. Tests live in `tests/unit/Spaarke.Rules.Tests/`.</background>
+    <relevant-files>
+      <file role="modify">src/server/shared/Spaarke.Rules/Evaluation/RuleTypes/WatchEvaluator.cs, FieldDerivationEvaluator.cs, NoticeEvaluator.cs</file>
+      <file role="new">src/server/shared/Spaarke.Rules/Evaluation/CompletionActions.cs</file>
+      <file role="new">tests/unit/Spaarke.Rules.Tests/Evaluation/RuleTypes/ and tests/unit/Spaarke.Rules.Tests/Evaluation/CompletionActions/</file>
+      <file role="canonical-reference">projects/spaarke-rules-engine-r1/design.md sections 6.3, 8.1, 8.8</file>
+      <file role="canonical-reference">projects/spaarke-rules-engine-r1/notes/ip-contract-alignment.md and content/docketing/golden/facts/ (milestones, U-15)</file>
+      <file role="canonical-reference">src/server/shared/Spaarke.Rules/Evaluation/Evaluator.cs (task 107 dispatch; do not change)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="107" status="pending">The evaluator core and the stub files.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="task 107">Scope: rule-type evaluators. Replace the stubs Evaluation/RuleTypes/{Watch,FieldDerivation,Notice}Evaluator.cs (they throw &quot;owned by task 108&quot;) keeping the same Trigger signature and the Evaluator dispatch; follow DeadlineFamilyEvaluator for plans, PlanDiagnostic and IntentId. Also: (1) switch the golden facts runner (tests/unit/Spaarke.Rules.Tests/Evaluation/GoldenFactsRunner*) from its test copies of the USPTO/EPO calendars to the production calendars in content/docketing/calendars (task 204 is done), keeping all 11 fixtures green; (2) content/docketing/schema/examples/rule.valid.synthetic-operator-coverage.json places a fiction that fails RV033 against the real EPO calendar: correct the example (it is synthetic test content, not legal content) and keep the validator and explanation snapshots consistent.</constraint>
+    <constraint source="task 106">Scope: outcome-to-intent mapping. FieldDerivation emits UpdateFieldIntent; Notice emits Notify and EmailDraft; a Watch lapse emits a system Action, modelled as CreateTask with EventKind = Task | SystemAction pending owner decision Q-106-1 (alternative: a tenth kind RecordAction; notes/task-106-plan-model.md).</constraint>
+    <constraint source="NFR-01 (ADR-012)">Scope: every file under `src/server/shared/Spaarke.Rules/**`. Pure core: no reference to the Dataverse SDK, `Spaarke.Dataverse`, ASP.NET, `HttpClient`, `System.IO.File`, `DateTime.Now`, `DateTimeOffset.UtcNow` or `Environment`. Time enters only as a NodaTime `LocalDate` or `Instant` argument. The purity ArchTest from task 100 enforces this.</constraint>
+    <constraint source="FR-02 (design section 6.4)">Scope: every file under `src/server/shared/Spaarke.Rules/**`. Dates are NodaTime `LocalDate` with an explicit office time zone. No `DateTime` arithmetic.</constraint>
+    <constraint source="FR-01 / FR-03 (design section 6)">Scope: every file under `src/server/shared/Spaarke.Rules/**`. Determinism: the same inputs give byte-identical output, with no dictionary-order or culture dependence. Use `CultureInfo.InvariantCulture` and ordinal comparers.</constraint>
+    <constraint source="ADR-029 (root CLAUDE.md section 10)">Scope: `Spaarke.Rules.csproj` and `Directory.Packages.props`. NodaTime is the only new package unless an escalation approves another.</constraint>
+    <constraint source="ADR-038">Scope: tests this task adds. Tests go in `tests/unit/Spaarke.Rules.Tests/{Area}/`. Never put them under `tests/unit/domain/**`, which compiles into `Sprk.Bff.Api.Tests.csproj` (project CLAUDE.md gotcha). Reference: `docs/standards/TEST-ARCHITECTURE.md`.</constraint>
+    <constraint source="ADR-012">Scope: `src/server/shared/`. The new shared project is sanctioned by ADR tension row 2 (Spaarke.Rules, Path C). Do not add any other project to the shared set.</constraint>
+    <constraint source="project (task split)">Scope: `Evaluation/Evaluator.cs`. Do not change the dispatch, other than removing the stub throws; edit only your own three stub files and `CompletionActions.cs`.</constraint>
+    <constraint source="FR-04 (spec U-15)">Scope: milestone facts. Until U-15 settles, test milestone facts against the task 011 fixtures and record the live acceptance as pending.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>src/server/shared/CLAUDE.md</file>
+      <file>docs/standards/TEST-ARCHITECTURE.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>.claude/adr/ADR-012-shared-components.md</file>
+      <file>projects/spaarke-rules-engine-r1/CLAUDE.md</file>
+      <file>projects/spaarke-rules-engine-r1/spec.md</file>
+      <file>projects/spaarke-rules-engine-r1/design.md</file>
+      <file>projects/spaarke-rules-engine-r1/notes/ip-contract-alignment.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Implement one rule type at a time: Watch, then FieldDerivation, then Notice.</step>
+    <step order="2">Implement milestone anchors and `CompletionActions.cs` (a recorded outcome re-enters evaluation).</step>
+    <step order="3">Write tests for each rule type and for completion Actions, including a loop-back fixture for task 111.</step>
+    <step order="4">Update TASK-INDEX.md: change this task status cell to `✅ [done]`. The bracketed ASCII token is mandatory; the emoji alone is not greppable. Then run `pwsh scripts/check-task-status-drift.ps1`.</step>
+    <step order="5">If anything deviated from the plan, document it in `projects/spaarke-rules-engine-r1/notes/` (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the task needs I/O, a clock or a Dataverse type inside the core, STOP and escalate (root CLAUDE.md section 6).</trigger>
+    <trigger>If the task needs a package other than NodaTime, STOP and escalate before adding it.</trigger>
+    <trigger>If a golden or edge-case expectation looks legally wrong, record it in the task notes and escalate. Never change the expectation to match the code.</trigger>
+    <trigger>If a completion Action can loop back to itself, STOP the case, add a fixture for task 111 and escalate.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>This task fills the task 107 stubs. `CompletionActions.cs` is the one new file; it holds the re-entry logic and keeps the evaluators cohesive.</existing>
+    <extension>Yes: the three stubs are extended in place; the new file is the minimum extra surface.</extension>
+    <cost-of-doing-nothing>Without it FR-04 and FR-07 behaviour is missing: no watches, field derivations, notices or follow-on completion Actions.</cost-of-doing-nothing>
+  </justification>
+
+  <outputs>
+    <output type="code">src/server/shared/Spaarke.Rules/Evaluation/RuleTypes/ (Watch, FieldDerivation, Notice) and Evaluation/CompletionActions.cs</output>
+    <output type="test">tests/unit/Spaarke.Rules.Tests/Evaluation/RuleTypes/ and CompletionActions/</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">A Watch rule emits its watch intent at the stated offset.</criterion>
+    <criterion testable="true">FieldDerivation emits UpdateField with the derived value and a trace.</criterion>
+    <criterion testable="true">Notice emits Notify and EmailDraft with a template id.</criterion>
+    <criterion testable="true">A renewal Task completed with outcome `Completed` yields a next-renewal intent from the new expiry date.</criterion>
+    <criterion testable="true">Negative: the outcome `NotApplicable` yields no next-renewal intent.</criterion>
+    <criterion testable="true">Negative: no `NotImplementedException` remains in the three files.</criterion>
+    <criterion testable="true">CORE-COMMON verify: `dotnet build src/server/shared/Spaarke.Rules` exits 0 with 0 warnings, `dotnet test tests/unit/Spaarke.Rules.Tests` exits 0, and the purity ArchTest (`dotnet test tests/Spaarke.ArchTests --filter RulesPurity`) is green.</criterion>
+  </acceptance-criteria>
+
+  <notes>Edits only its own stub files so that 109 runs in parallel. Done 2026-12-08 (uncommitted, for the coordinator): decisions, deviation D (CompletionActions.Reenter), hand-offs and owner questions Q-108-1..4 in notes/task-108-evaluators.md. Adversarial review owed (launch refused by the sub-agent limit).</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

@@ -1,8 +1,8 @@
 /**
  * Task 141 (owner Outlook test 2026-11-26): an email already saved to Spaarke, with attachments not all saved.
  *
- * Before: the saved state hid the attachments altogether — nothing said which were saved, and there was no way to save
- * the others except "Save again as a new document" (a second `.eml`).
+ * Before: the saved state hid the attachments altogether — nothing said which were saved, and none of the others could
+ * be added to the saved email.
  * Now:
  * - one compact "Saved to Spaarke" section (subject, From, Sent, "Filed to {name} ({number})", icon-only actions), then
  *   the Profile, then the attachments — no "Email" header, no separate "Filed to" card;
@@ -222,7 +222,7 @@ describe('SaveFlow — a saved email with unsaved attachments (task 141)', () =>
     expect(screen.getByRole('button', { name: 'Open Gamma Merger in Spaarke' })).not.toHaveTextContent(/\S/);
     expect(screen.getByRole('button', { name: 'View Document' })).not.toHaveTextContent(/\S/);
     expect(screen.getByRole('button', { name: 'Copy Link' })).not.toHaveTextContent(/\S/);
-    expect(screen.getByRole('button', { name: 'Save again as a new document' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /save again|new document/i })).toBeNull();
 
     // No "Email" header, no separate "Filed to" card.
     expect(screen.queryByText('Email', { exact: true })).toBeNull();
@@ -265,6 +265,32 @@ describe('SaveFlow — a saved email with unsaved attachments (task 141)', () =>
   });
 
   // Task 143: an email filed to NO record now takes an add (SaveFlow.unfiledEmailAdd.test.tsx); one whose filing is not known still does not.
+  // Task 164: with no add possible here there is no other next step, and the pane does not invent one (or a reason).
+  it.each<[string, DocumentIdentityState]>([
+    [
+      'the filing is not known',
+      { ...(savedEmail(['Exhibit A.pdf'], null) as object), relatedRecordKnown: false } as DocumentIdentityState,
+    ],
+    [
+      'it is filed to an invoice',
+      savedEmail(['Exhibit A.pdf'], {
+        entityType: 'sprk_invoice',
+        id: '33333333-3333-3333-3333-333333333333',
+        name: 'INV-000001',
+        displayName: 'September fees',
+        number: 'INV-000001',
+      }),
+    ],
+  ])('unsaved attachments the pane cannot add (%s): the warning names them and says so', (_case, identity) => {
+    render(<OutlookPane initial={identity} />);
+
+    expect(screen.getByTestId('saved-bar-unsaved-attachments-reason')).toHaveTextContent(
+      /^Not saved with this email: Exhibit B\.pdf, Exhibit C\.pdf\. They can't be added from here\.$/
+    );
+    expect(screen.queryByRole('button', { name: /save again|new document/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+  });
+
   it('negative: filing record not known → attachments listed, none can be added', () => {
     render(
       <OutlookPane

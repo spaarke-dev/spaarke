@@ -1161,24 +1161,34 @@ internal sealed class EventsCapability : IEventsCapability
                 };
             }
 
+            // rules-engine task 405b (#4428, uac-r2 ruling 2026-12-22): a renewal due or grace Task is completed on the closure route only.
+            if (await Rules.Execution.RenewalTaskCloseGuard.RefuseCompletionAsync(
+                    genericEntityService, httpContext.RequestServices?.GetService<Microsoft.Extensions.Options.IOptions<Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip.IpRenewalsOptions>>(), id, logger, ct) is { } renewalRefusal)
+            {
+                return new EventCapabilityResult<EventActionResponse>(
+                    renewalRefusal.RefusalCode == Rules.Execution.RenewalTaskCloseGuard.CheckUnavailableCode
+                        ? EventCapabilityStatus.ClosureRouteCheckUnavailable
+                        : EventCapabilityStatus.UseClosureRoute)
+                {
+                    Message = $"The event was not completed: {renewalRefusal.Reason}.",
+                    ClosureRouteCode = renewalRefusal.RefusalCode,
+                };
+            }
+
             var previousStatus = existing.Status;
             var actionTimestamp = DateTime.UtcNow;
 
             // Task 098: sprk_completeddate is a calendar date — today in the completing user's own time zone, not the
             // UTC date (a 23:49 Eastern completion was dated the next day). See EventCompletionDate.
-            var completedDate = await EventCompletionDate.ForCallerAsync(
-                httpContext.User, callerResolver, genericEntityService,
-                httpContext.RequestServices?.GetService<TimeProvider>() ?? TimeProvider.System, logger, ct);
+            var completedDate = await CompletionDateForCallerAsync(httpContext, callerResolver, genericEntityService, logger, ct);
 
-            // Update status to Completed and set completed date
+            // Update status to Completed and set completed date (the columns: EventStateColumns, #3933)
             await dataverseService.UpdateEventStatusAsync(id, EventStatusCode.Completed, completedDate, ct);
 
             var newStatusDisplay = EventStatusCode.GetDisplayName(EventStatusCode.Completed);
 
             // Create Event Log entry for the state transition
-            await CreateEventLogAsync(
-                dataverseService, ownership, id, EventLogAction.Completed,
-                $"Status changed from {previousStatus} to {newStatusDisplay}", logger, httpContext, ct);
+            await LogCompletionAsync(dataverseService, ownership, id, previousStatus, logger, httpContext, ct);
 
             var response = new EventActionResponse(
                 Id: id,
@@ -1208,6 +1218,30 @@ internal sealed class EventsCapability : IEventsCapability
     /// generation rules use. Completed, Closed, Cancelled, Transferred and No Further Action are refused.
     /// </remarks>
     internal static bool CanCompleteEvent(int statusCode) => EventStatusCode.IsOpenWork(statusCode);
+
+    /// <summary>
+    /// #3933 (ADR-002, one owner per invariant): the completion date every route that MOVES an event to Completed writes with the
+    /// status (<see cref="EventStateColumns.AddStatus"/>): today in the caller's Dataverse time zone, the UTC date when that cannot
+    /// be resolved (<see cref="EventCompletionDate"/>; it never fails). Used by this core and the External SPA event PATCH.
+    /// </summary>
+    internal static Task<DateOnly> CompletionDateForCallerAsync(
+        HttpContext httpContext, ICallerSystemUserResolver callerResolver, IGenericEntityService genericEntityService, ILogger logger,
+        CancellationToken ct) =>
+        EventCompletionDate.ForCallerAsync(
+            httpContext.User, callerResolver, genericEntityService,
+            httpContext.RequestServices?.GetService<TimeProvider>() ?? TimeProvider.System, logger, ct);
+
+    /// <summary>
+    /// #3933: the completion's side effect after the write committed — the Completed event log row, owned like its event (task 146).
+    /// Best effort, as for every event log: a failure is an alertable error (<see cref="ReportAuditLogFailure"/>), never a failure
+    /// of the committed completion. Used by this core and the External SPA event PATCH.
+    /// </summary>
+    internal static Task LogCompletionAsync(
+        IEventDataverseService dataverseService, IRecordOwnershipResolver ownership, Guid eventId, string previousStatus, ILogger logger,
+        HttpContext httpContext, CancellationToken ct) =>
+        CreateEventLogAsync(
+            dataverseService, ownership, eventId, EventLogAction.Completed,
+            $"Status changed from {previousStatus} to {EventStatusCode.GetDisplayName(EventStatusCode.Completed)}", logger, httpContext, ct);
 
     /// <summary>Gets the list of valid statuses for completion as a display string.</summary>
     private static string GetValidStatusesForCompletion() =>

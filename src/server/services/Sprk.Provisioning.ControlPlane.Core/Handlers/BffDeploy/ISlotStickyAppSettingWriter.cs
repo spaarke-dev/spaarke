@@ -7,8 +7,7 @@
 // H9 uses it for the ADR-036 A1 rule 2 scheduled-jobs slot guard
 // (Scheduling__RunScheduledJobs=false) BEFORE its Kudu zip-deploy to the
 // staging slot (GitHub #987) — parity with scripts/Deploy-BffApi.ps1
-// -UseSlotDeploy and .github/workflows/deploy-bff-api.yml, which run that az
-// command before their own staging deploys.
+// -UseSlotDeploy, which runs that az command before its own staging deploy.
 //
 // SEMANTICS (binding for every implementation):
 //   - MERGE, NEVER REPLACE. The slot's app settings are read and written back
@@ -55,6 +54,23 @@ public interface ISlotStickyAppSettingWriter
     /// MAY throw.
     /// </summary>
     Task<SlotStickyAppSettingResult> EnsureAsync(SlotStickyAppSettingRequest request, CancellationToken cancellationToken);
+}
+
+/// <summary>
+/// Marks app-setting names slot-sticky on the parent site and touches no value on any slot (#4203, H9b).
+/// <see cref="ISlotStickyAppSettingWriter.EnsureAsync"/> also rebuilds the slot from production's settings, which is right
+/// before a deploy and wrong after one: it drops a non-sticky setting only the slot holds. Same implementation,
+/// <see cref="ArmSlotStickyAppSettingWriter"/>.
+/// </summary>
+public interface ISlotStickyNameWriter
+{
+    /// <summary>
+    /// Ensures every one of <paramref name="settingNames"/> is slot-sticky; existing sticky names are kept, and nothing is
+    /// written when all are already there. ARM refusals do NOT throw (a <see cref="SlotStickyAppSettingResult.Failure"/>).
+    /// </summary>
+    Task<SlotStickyAppSettingResult> EnsureStickyNamesAsync(
+        string subscriptionId, string resourceGroupName, string appServiceName, IReadOnlyList<string> settingNames,
+        CancellationToken cancellationToken);
 }
 
 /// <summary>Inputs to a single slot-sticky app-setting write.</summary>

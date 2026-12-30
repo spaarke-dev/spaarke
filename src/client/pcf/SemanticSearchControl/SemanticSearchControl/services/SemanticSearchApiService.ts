@@ -10,6 +10,7 @@
 import { authenticatedFetch, isApiError, isAuthFailure, problemOf } from '@spaarke/auth';
 import { toUtcDateRangeBounds } from '@spaarke/ui-components/dist/components/SearchFilters/dateRangeBounds';
 import { SearchRequest, SearchResponse, SearchError } from '../types';
+import { ENTITY_TYPE_NOT_AUTHORIZABLE, UNSUPPORTED_RECORD_TYPE_MESSAGE } from './recordSearchScope';
 
 /**
  * API error response structure
@@ -446,6 +447,10 @@ export class SemanticSearchApiService {
       case 401:
         throw this.createError('Your session has expired. Please sign in again.', 'AUTH_EXPIRED', true);
       case 403:
+        // A record type search does not support is not a missing permission (#3635).
+        if (errorCode === ENTITY_TYPE_NOT_AUTHORIZABLE) {
+          throw this.createError(UNSUPPORTED_RECORD_TYPE_MESSAGE, ENTITY_TYPE_NOT_AUTHORIZABLE, false);
+        }
         throw this.createError('You do not have permission to perform this search.', 'FORBIDDEN', false);
       case 404:
         throw this.createError('Search service not found. Please contact support.', 'NOT_FOUND', false);

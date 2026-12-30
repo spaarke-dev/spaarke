@@ -1,6 +1,6 @@
 /**
  * Task 138 (#2209): a re-save that adds attachments to an email already saved to the record says so — "Adding N
- * attachments to the saved email. If they don't appear ... save the email again." — in place of "Saved to Spaarke". It
+ * attachments to the saved email. If they don't appear ... reopen the email and add them again." — in place of "Saved to Spaarke". It
  * never says "Added": the documents are made by a background job after the answer. Any other answer keeps "Saved to Spaarke".
  *
  * Real SaveFlow + real useSaveFlow; only fetch, SSE and the Profile / Related-to sections are doubled (the harness of
@@ -28,9 +28,9 @@ Object.defineProperty(global.crypto, 'subtle', {
 });
 
 const ADDING_2 =
-  "Adding 2 attachments to the saved email. If they don't appear on the record in a few minutes, save the email again.";
+  "Adding 2 attachments to the saved email. If they don't appear on the record in a few minutes, reopen the email and add them again.";
 const ADDING_1 =
-  "Adding 1 attachment to the saved email. If it doesn't appear on the record in a few minutes, save the email again.";
+  "Adding 1 attachment to the saved email. If it doesn't appear on the record in a few minutes, reopen the email and add it again.";
 const EML_ID = 'aaaa1111-0000-4000-8000-000000000138';
 const MATTER = {
   id: 'bbbb2222-0000-4000-8000-000000000138',

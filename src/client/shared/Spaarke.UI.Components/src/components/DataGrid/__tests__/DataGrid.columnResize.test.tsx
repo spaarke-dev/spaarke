@@ -300,7 +300,73 @@ describe.each<Variant>(['config-only', 'host seams'])('DataGrid column sizing (%
     expect(widthOf('Name')).toBe(dragged);
     // Shrinking works too, down to the column's minimum and no further.
     await dragColumnEdge('Name', -1000);
-    expect(widthOf('Name')).toBe(150); // max(80, 300 × 0.5)
+    // Once the user sets a width, the drag floor is the fixed 80px floor, not the label-derived fit minimum (#3008).
+    expect(widthOf('Name')).toBe(80);
+  });
+
+  // #3008 follow-up: the label-derived minimum is for the container fit only; it must not stop a user narrowing a column.
+  it('(g) a column with a long header label can still be dragged narrower than its fit minimum', async () => {
+    const original = METADATA.attributes.sprk_type.displayName;
+    METADATA.attributes.sprk_type.displayName = 'Document Type'; // 13 characters + 56 = 160, past the configured 150
+    try {
+      containerWidth = 1000;
+      await renderLoaded(variant);
+      expect(widthOf('Document Type')).toBe(160); // the fit minimum fits the 13-character label, past the configured 150
+      await dragColumnEdge('Document Type', -60);
+      expect(widthOf('Document Type')).toBe(100);
+    } finally {
+      METADATA.attributes.sprk_type.displayName = original;
+    }
+  });
+
+  // D-31 (#3008): a column's minimum depends on its header label, so a squeezed grid still shows short labels in full.
+  // Estimate: about 8px a character plus 56px of padding and sort chevron, never more than the configured width.
+  it('(e) squeezed to the minimums, short header labels keep room to show in full', async () => {
+    containerWidth = 300; // far below the 950px of configured widths: every column sits at its minimum
+    await renderLoaded(variant);
+    expect(widthOf('Type')).toBeGreaterThanOrEqual(88); // 4 characters + 56
+    expect(widthOf('Added')).toBeGreaterThanOrEqual(96); // 5 characters + 56 (the old floor was 80)
+    // The wide free-text columns give way to them: 0.35 of the configured width, no more.
+    expect(widthOf('Name')).toBe(105);
+    expect(widthOf('Summary')).toBe(126);
+  });
+
+  it('(f) a header label longer than the short-heading allowance is not forced past the configured width', async () => {
+    const longLabel = 'Date the document was first added to the record';
+    const original = METADATA.attributes.sprk_added.displayName;
+    METADATA.attributes.sprk_added.displayName = longLabel;
+    try {
+      containerWidth = 300;
+      await renderLoaded(variant);
+      // The label would need about 440px and truncates however wide the column is, so it claims no extra width: it
+      // stays at the configured 140 (claiming 160 would only push the grid toward scrolling sideways).
+      expect(widthOf(longLabel)).toBe(140);
+    } finally {
+      METADATA.attributes.sprk_added.displayName = original;
+    }
+  });
+
+  // #3008 DEV finding (2026-12-03): the external Documents grid configures "Created" at 100px or less. Capping the label
+  // minimum at the configured width left it 100px wide, which showed "Creat..." at a 1000px window.
+  it('(h) a short header label shows in full even when the column is configured narrower than the label', async () => {
+    const narrowAdded = LAYOUT.replace(
+      "<cell name='sprk_added' width='140'/>",
+      "<cell name='sprk_added' width='100'/>"
+    );
+    expect(narrowAdded).not.toBe(LAYOUT);
+    const config: DataGridConfiguration = {
+      ...CONFIG,
+      source: { type: 'inline', fetchXml: FETCH, layoutXml: narrowAdded },
+    };
+    const original = METADATA.attributes.sprk_added.displayName;
+    METADATA.attributes.sprk_added.displayName = 'Created';
+    try {
+      containerWidth = 300;
+      await renderLoaded(variant, config);
+      expect(widthOf('Created')).toBe(112); // 7 characters x 8 + 56, above the configured 100
+    } finally {
+      METADATA.attributes.sprk_added.displayName = original;
+    }
   });
 
   it('(a) keeps a dragged width when the host re-renders with new inline callbacks and context', async () => {

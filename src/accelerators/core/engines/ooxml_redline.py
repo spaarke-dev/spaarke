@@ -836,31 +836,10 @@ def accept_all(root):
     for tc in list(root.iter(q("tc"))):
         if tc.getparent() is not None and tc.find("%s/%s" % (q("tcPr"), q("cellDel"))) is not None:
             tc.getparent().remove(tc)
-    # paragraph marks: a deleted mark joins the paragraph with the next one, which keeps its own
-    # properties (Word stores paragraph formatting in the surviving mark); chains are followed
-    for p in list(root.iter(q("p"))):
-        if p.getparent() is None:
-            continue
-        while True:
-            mark = p.find("%s/%s/%s" % (q("pPr"), q("rPr"), q("del")))
-            if mark is None:
-                break
-            mark.getparent().remove(mark)
-            nxt = p.getnext()
-            if nxt is None or nxt.tag != q("p"):
-                break
-            own = p.find(q("pPr"))
-            nxt_ppr = nxt.find(q("pPr"))
-            if own is not None:
-                p.remove(own)
-            if nxt_ppr is not None:
-                p.insert(0, nxt_ppr)
-            for ch in list(nxt):
-                p.append(ch)
-            nxt.getparent().remove(nxt)
-        mark = p.find("%s/%s/%s" % (q("pPr"), q("rPr"), q("ins")))
-        if mark is not None:
-            mark.getparent().remove(mark)
+    # paragraph marks: a deleted or moved-away mark (w:del, w:moveFrom) joins the paragraph with the next one,
+    # which keeps its own properties (Word stores paragraph formatting in the surviving mark); chains are
+    # followed. An inserted or moved-here mark (w:ins, w:moveTo) stays.
+    join_paragraph_marks(root, ("del", "moveFrom"), ("ins", "moveTo"))
     for tag in ("del", "moveFrom"):
         for el in list(root.iter(q(tag))):
             if el.getparent() is not None:
@@ -880,6 +859,43 @@ def accept_all(root):
                 "moveFromRangeStart", "moveFromRangeEnd", "moveToRangeStart", "moveToRangeEnd"):
         for el in list(root.iter(q(tag))):
             el.getparent().remove(el)
+    return root
+
+
+def mark_revisions(p, tags):
+    """The paragraph-mark revisions (w:pPr/w:rPr children) of p whose tag is one of tags."""
+    rpr = p.find("%s/%s" % (q("pPr"), q("rPr")))
+    wanted = {q(t) for t in tags}
+    return [] if rpr is None else [m for m in rpr if m.tag in wanted]
+
+
+def join_paragraph_marks(root, gone, kept):
+    """Resolve paragraph-mark revisions as Word does: a paragraph whose mark has a revision in `gone` joins
+    the next sibling paragraph, which keeps its own properties; chains are followed. Revisions in `kept` are
+    stripped. accept_all passes (del, moveFrom) / (ins, moveTo); check_outputs.reject_all the reverse."""
+    for p in list(root.iter(q("p"))):
+        if p.getparent() is None:
+            continue
+        while True:
+            marks = mark_revisions(p, gone)
+            if not marks:
+                break
+            for mark in marks:
+                mark.getparent().remove(mark)
+            nxt = p.getnext()
+            if nxt is None or nxt.tag != q("p"):
+                break
+            own = p.find(q("pPr"))
+            nxt_ppr = nxt.find(q("pPr"))
+            if own is not None:
+                p.remove(own)
+            if nxt_ppr is not None:
+                p.insert(0, nxt_ppr)
+            for ch in list(nxt):
+                p.append(ch)
+            nxt.getparent().remove(nxt)
+        for mark in mark_revisions(p, kept):
+            mark.getparent().remove(mark)
     return root
 
 

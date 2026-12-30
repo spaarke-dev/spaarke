@@ -5,7 +5,7 @@ techStack: [all]
 appliesTo: ["**/*.cs", "**/*.ts", "**/*.tsx", "post-task", "pre-commit"]
 alwaysApply: false
 exemplar: tests/Spaarke.ArchTests/
-last-reviewed: 2026-05-16
+last-reviewed: 2026-12-09
 ---
 
 # ADR Check
@@ -301,10 +301,9 @@ This skill performs **local** ADR validation. The same checks run in CI via GitH
 
 ### CI Pipeline ADR Checks
 
-The CI Router runs the ADR tests twice:
+The CI Router runs the full `tests/Spaarke.ArchTests` suite once per PR, in **Tier 1 `arch-tests`** (`ci-tier1-blocking.yml`, blocking). A failure fails the required `Router` check.
 
-- **Tier 1 `arch-tests`** (`ci-tier1-blocking.yml`, blocking): the full `tests/Spaarke.ArchTests` suite. A failure fails the required `Router` check.
-- **Tier 2 `adr-compliance`** (`ci-tier2-advisory.yml`, advisory): reported in the single "Tier 2 Advisory Report" PR comment.
+Tier 2's `adr-compliance` job (`ci-tier2-advisory.yml`) ran the same suite a second time, advisory; since 2026-12-09 the Router skips it (#4011), and the "Tier 2 Advisory Report" row points at Tier 1. Locally, the Stop hook (`scripts/quality/task-quality-gate.sh`, Gate 4) runs the full suite after any C# change.
 
 (The legacy `sdap-ci.yml` `code-quality` job and its `adr-pr-comment` were retired 2026-10-14.)
 

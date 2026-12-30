@@ -74,12 +74,15 @@ describe('describeFirmAssignRefusal', () => {
     [500, '__proto__'],
     [503, 'ebilling.firm_assign.not_yet_invented'],
     [504, undefined],
-  ])('a %s with code %s (none this build knows) says it could not confirm, never "Nothing was changed"', (status, code) => {
-    const text = describeFirmAssignRefusal({ status, code });
-    expect(text).toBe("Spaarke couldn't confirm the firm was added. Try again; adding the same firm again is safe.");
-    expect(text).toBe(FIRM_ASSIGN_UNCONFIRMED_MESSAGE);
-    expect(text).not.toMatch(/Nothing was changed/);
-  });
+  ])(
+    'a %s with code %s (none this build knows) says it could not confirm, never "Nothing was changed"',
+    (status, code) => {
+      const text = describeFirmAssignRefusal({ status, code });
+      expect(text).toBe("Spaarke couldn't confirm the firm was added. Try again; adding the same firm again is safe.");
+      expect(text).toBe(FIRM_ASSIGN_UNCONFIRMED_MESSAGE);
+      expect(text).not.toMatch(/Nothing was changed/);
+    }
+  );
 
   it('must-not-fire: a known code keeps its sentence on a 5xx; a 4xx with no code stays generic', () => {
     expect(describeFirmAssignRefusal({ status: 503, code: 'ebilling.submission.record_unavailable' })).toBe(

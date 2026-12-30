@@ -74,53 +74,88 @@ public sealed class ExplicitReferenceRung : IAssociationRung
             return matches;
 
         // Source 2: explicit matter reference in the subject line.
-        var matterMatch = await TryResolveSubjectMatterAsync(message.Subject, ct);
+        var matterMatch = await TryResolveSubjectMatterAsync(message.Subject, context, ct);
         if (matterMatch is not null)
             matches.Add(matterMatch);
 
         return matches;
     }
 
-    private async Task<RungMatch?> TryResolveSubjectMatterAsync(string? subject, CancellationToken ct)
+    /// <summary>
+    /// The matter of the first number each pattern finds, until one resolves. Another number the subject names and this rung did not look
+    /// up is reported; a number written twice, or in two notations, is one number.
+    /// </summary>
+    private async Task<RungMatch?> TryResolveSubjectMatterAsync(string? subject, AssociationContext context, CancellationToken ct)
     {
         if (string.IsNullOrEmpty(subject))
             return null;
 
+        RungMatch? found = null;
+        var named = new HashSet<string>(StringComparer.Ordinal);
+        var lookedUp = new HashSet<string>(StringComparer.Ordinal);
         foreach (var pattern in MatterReferencePatterns)
         {
             try
             {
-                var match = pattern.Match(subject);
-                if (!match.Success)
-                    continue;
-
-                var referenceNumber = match.Groups[1].Value;
-                if (string.IsNullOrWhiteSpace(referenceNumber))
-                    continue;
-
-                var matter = await _communicationService.QueryMatterByReferenceNumberAsync(referenceNumber, ct)
-                             ?? await _communicationService.QueryMatterByReferenceNumberAsync($"MAT-{referenceNumber}", ct);
-
-                if (matter is not null)
+                var first = true;
+                foreach (Match match in pattern.Matches(subject))
                 {
-                    return new RungMatch
+                    var referenceNumber = match.Groups[1].Value;
+                    named.Add(referenceNumber);
+                    var isFirst = first;
+                    first = false;
+                    if (found is not null || !isFirst || !lookedUp.Add(referenceNumber))
+                        continue;
+
+                    var matter = await ResolveMatterAsync(_communicationService, referenceNumber, context.ReportFailedLookup, ct);
+                    if (matter is not null)
                     {
-                        RegardingFieldName = "sprk_regardingmatter",
-                        // A resolved subject token is strong but heuristic — below a caller-supplied
-                        // regarding (1.0). Task 015's confidence→status ladder weights the sources.
-                        Confidence = 0.9,
-                        Target = new EntityReference("sprk_matter", matter.Id),
-                        Provenance = $"explicit:subject-token→matter:{referenceNumber}",
-                        Rung = RungKind.ExplicitReference,
-                    };
+                        found = new RungMatch
+                        {
+                            RegardingFieldName = "sprk_regardingmatter",
+                            // A resolved subject token is strong but heuristic — below a caller-supplied
+                            // regarding (1.0). Task 015's confidence→status ladder weights the sources.
+                            Confidence = 0.9,
+                            Target = new EntityReference("sprk_matter", matter.Id),
+                            Provenance = $"explicit:subject-token→matter:{referenceNumber}",
+                            Rung = RungKind.ExplicitReference,
+                        };
+                    }
                 }
             }
             catch (RegexMatchTimeoutException)
             {
                 // Skip this pattern on timeout (defensive; preserves pre-011 per-pattern guard).
+                context.ReportFailedLookup?.Invoke();
             }
         }
 
-        return null;
+        if (named.Count > lookedUp.Count)
+            context.ReportFailedLookup?.Invoke();
+
+        return found;
+    }
+
+    /// <summary>
+    /// The matter with this number. A number is stored bare or as <c>MAT-{number}</c>: both are asked, the bare one wins, and two different
+    /// matters are reported. When the bare one was found and the other look-up fails, that is reported and the found matter kept.
+    /// </summary>
+    internal static async Task<Entity?> ResolveMatterAsync(
+        ICommunicationDataverseService dataverse, string referenceNumber, Action? reportFailedLookup, CancellationToken ct)
+    {
+        var bare = await dataverse.QueryMatterByReferenceNumberAsync(referenceNumber, ct, reportFailedLookup);
+        try
+        {
+            var prefixed = await dataverse.QueryMatterByReferenceNumberAsync($"MAT-{referenceNumber}", ct, reportFailedLookup);
+            if (bare is not null && prefixed is not null && bare.Id != prefixed.Id)
+                reportFailedLookup?.Invoke();
+
+            return bare ?? prefixed;
+        }
+        catch (Exception) when (bare is not null && !ct.IsCancellationRequested)
+        {
+            reportFailedLookup?.Invoke();
+            return bare;
+        }
     }
 }

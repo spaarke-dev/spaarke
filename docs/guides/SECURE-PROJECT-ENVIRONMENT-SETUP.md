@@ -842,7 +842,7 @@ and record the reverse (children on the business unit's team, no child shares, t
 
 ## 7d. Locking `sprk_issecure` — field-level security (task 150, owner round 2 item 2)
 
-`sprk_issecure` on `sprk_project`, `sprk_matter` and `sprk_workassignment` (and `sprk_invoice` — below) is
+`sprk_issecure` on `sprk_project`, `sprk_matter` and `sprk_workassignment` (and `sprk_invoice` — below; and, with the IP module, `sprk_ipfamily` and `sprk_ipright`, #4398) is
 **field-secured**: only the BFF, inside
 the secure (`/provision-project`) and unsecure (`/unsecure-project`) endpoints, sets or clears it. A user with Write can
 no longer clear it on a secure record (which would bypass the unsecure endpoint's ownership move and share sweep and
@@ -854,7 +854,7 @@ Access Permission pill) map empty to "not secure". So every user must keep Read:
 
 | Profile (task 133's — reused, never forked) | Field permission on `sprk_issecure` | Members |
 |---|---|---|
-| `Spaarke BFF-Managed Field Readers` | Read | **every business unit's default team** — every current and future user of an existing BU is covered automatically |
+| `Spaarke BFF-Managed Field Readers` | Read | **every business unit's default team** — every current and future user of an existing BU is covered automatically — **except the two reserved units'**: the ontology writer's unit (task 267) and `External Collaborators` (owner decision OQ-1 (a), 2026-12-06: that team holds no field-security profile; flagged users read through the BFF app-only). Either team on the profile is a finding (`scripts/common/OntologyWriterUnit.ps1`, `SecureFlagFieldSecurityAssertion`) |
 | `Spaarke BFF-Managed Field Writers` | Read, Create, Update | **the BFF application user(s) only**, associated explicitly (never relying on System Administrator — a production app user may not hold it) |
 | `System Administrator` (platform) | Read, Create, Update — created by the platform, cannot be narrowed | every holder of the System Administrator role. **Owner decision F4: accepted** as the administrator boundary (an administrator can already reassign, share or delete any secure record); the standing assertion LISTS every holder |
 
@@ -884,6 +884,13 @@ matter). Its value is **not a security input** anywhere in the BFF: the securabl
 (`SecurableEntityRegistry.FlagIsNotASecurityInput`), so an invoice is secure exactly when the matter or project it is filed
 under is, decided by the ancestor walk. Nothing writes it; the lock (same profiles, same script, same window) only stops a
 user setting a value that looks meaningful. Its NULL rows are part of step 0.
+
+**`sprk_ipfamily` and `sprk_ipright` carry the column too, and are locked the same way** (#4398). Until task 031 (a
+secure IP family), **nothing writes the flag on the IP tables**: the BFF refuses it in every create and update, and no
+client sends it. A wrong value, set before the lock or by a System Administrator, **can only be cleared by a System
+Administrator**. A flagged family is skipped by the secure-child reconciliation, with one Warning per run
+(`secure_child.root_not_described`, the table and a count), and creates under it are refused (a family flagged but not
+isolated). Their NULL rows are part of step 0.
 
 **Order — every step dry-run first, then `-Apply`, then `-Verify` (each must exit 0):**
 

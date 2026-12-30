@@ -64,7 +64,7 @@ public class ContentDedupDetector
     /// <param name="itemId">SPE drive-item id of the persisted item.</param>
     /// <param name="ownerOid">Best-available AAD object-id of the uploader (for the duplicate notification); a
     /// value that does not resolve to a system user degrades to an audit log (still not silent).</param>
-    /// <param name="fileName">Display name for the notification / logs.</param>
+    /// <param name="fileName">Display name for the notification. Never logged (task 168, the #4249 rule).</param>
     public virtual async Task<DedupDecision> ReconcileAsync(
         string driveId, string itemId, string? ownerOid, string? fileName, CancellationToken ct = default)
     {
@@ -79,8 +79,8 @@ public class ContentDedupDetector
         // silent) + report the canonical so the caller SUPPRESSES the second document. An archival copy never
         // diverges, so suppress-forever is correct here (contrast the Compose LINK path — see ComposeService).
         _logger.LogInformation(
-            "Content duplicate detected for {FileName}: quickXorHash matches canonical sprk_document {CanonicalId}; suppressing the second document.",
-            fileName, canonicalId);
+            "Content duplicate detected for item {ItemId} in drive {DriveId}: quickXorHash matches canonical sprk_document {CanonicalId}; suppressing the second document.",
+            itemId, driveId, canonicalId);
         await NotifyDuplicateAsync(ownerOid, canonicalId.Value, fileName, ct);
         return new DedupDecision(hash, true, canonicalId.Value);
     }
@@ -124,6 +124,31 @@ public class ContentDedupDetector
         }
     }
 
+    /// <summary>
+    /// spaarkeai-word-add-in-r1 task 162 (#4105): the current CANONICAL <c>sprk_document</c> for a content hash the caller
+    /// computed itself (<see cref="SpeQuickXorHash.Compute"/> over the exact bytes it is about to upload), with the same query as
+    /// <see cref="ResolveContentIdentityAsync"/> (hash-linked copies excluded). Lets a save learn the canonical BEFORE it uploads.
+    /// Never throws (NFR-04). Three answers (fix round 1, item 4): <c>(true, id)</c> a canonical was found; <c>(true, null)</c>
+    /// none (also for a blank hash, which no row can match); <c>(false, null)</c> the lookup failed, so whether a canonical
+    /// exists is UNDECIDED and the caller must not treat it as none. <c>virtual</c> for substitution at the module boundary in
+    /// tests.
+    /// </summary>
+    public virtual async Task<(bool Decided, Guid? CanonicalId)> FindCanonicalForHashAsync(string? hash, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(hash))
+            return (true, null);
+
+        try
+        {
+            return (true, await FindCanonicalByHashAsync(hash, ct));
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "Content-dedup lookup by a computed hash failed; whether a canonical exists is undecided.");
+            return (false, null);
+        }
+    }
+
     private async Task<Guid?> FindCanonicalByHashAsync(string hash, CancellationToken ct)
     {
         var query = new QueryExpression("sprk_document")
@@ -137,6 +162,10 @@ public class ContentDedupDetector
         // exclude it so dedup always resolves to the TRUE canonical (never links a third upload to a copy that
         // is about to graduate). A true canonical has sprk_canonicaldocument null.
         query.Criteria.AddCondition("sprk_canonicaldocument", ConditionOperator.Null);
+        // Task 162 fix round 1 (item 3): when several active canonicals share the hash, the OLDEST one is the canonical, every
+        // time (an unordered top-1 could answer a different row on each read, so the lookups before and after an upload could
+        // disagree).
+        query.AddOrder("createdon", OrderType.Ascending);
         var result = await _genericEntityService.RetrieveMultipleAsync(query, ct);
         return result.Entities.Count > 0 ? result.Entities[0].Id : null;
     }
@@ -148,16 +177,16 @@ public class ContentDedupDetector
             if (!Guid.TryParse(ownerOid, out var oid))
             {
                 _logger.LogWarning(
-                    "Content duplicate of {FileName} suppressed (canonical {CanonicalId}) but no resolvable uploader oid to notify.",
-                    fileName, canonicalId);
+                    "Content duplicate suppressed (canonical {CanonicalId}) but no resolvable uploader oid to notify.",
+                    canonicalId);
                 return;
             }
             var systemUserId = await _notificationService.ResolveSystemUserIdAsync(oid, ct);
             if (systemUserId is null)
             {
                 _logger.LogWarning(
-                    "Content duplicate of {FileName} suppressed (canonical {CanonicalId}) but oid {Oid} did not resolve to a system user.",
-                    fileName, canonicalId, oid);
+                    "Content duplicate suppressed (canonical {CanonicalId}) but oid {Oid} did not resolve to a system user.",
+                    canonicalId, oid);
                 return;
             }
 
@@ -173,7 +202,7 @@ public class ContentDedupDetector
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Duplicate-detected notification failed (non-fatal) for {FileName}.", fileName);
+            _logger.LogWarning(ex, "Duplicate-detected notification failed (non-fatal) for canonical {CanonicalId}.", canonicalId);
         }
     }
 
@@ -191,16 +220,16 @@ public class ContentDedupDetector
             if (!Guid.TryParse(ownerOid, out var oid))
             {
                 _logger.LogWarning(
-                    "Content of {FileName} is byte-identical to canonical {CanonicalId} (linked copy) but no resolvable uploader oid to notify.",
-                    fileName, canonicalId);
+                    "A saved document is byte-identical to canonical {CanonicalId} (linked copy) but no resolvable uploader oid to notify.",
+                    canonicalId);
                 return;
             }
             var systemUserId = await _notificationService.ResolveSystemUserIdAsync(oid, ct);
             if (systemUserId is null)
             {
                 _logger.LogWarning(
-                    "Content of {FileName} is byte-identical to canonical {CanonicalId} (linked copy) but oid {Oid} did not resolve to a system user.",
-                    fileName, canonicalId, oid);
+                    "A saved document is byte-identical to canonical {CanonicalId} (linked copy) but oid {Oid} did not resolve to a system user.",
+                    canonicalId, oid);
                 return;
             }
 
@@ -216,7 +245,7 @@ public class ContentDedupDetector
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Linked-copy notification failed (non-fatal) for {FileName}.", fileName);
+            _logger.LogWarning(ex, "Linked-copy notification failed (non-fatal) for canonical {CanonicalId}.", canonicalId);
         }
     }
 }

@@ -1,0 +1,50 @@
+{
+  "schemaVersion": "rule-golden-v1",
+  "ruleKey": "US-TM-MADRID-TRANSFORMATION",
+  "description": "Draft - not counsel-verified. Transformation of a US extension of protection into a national application after the international registration is cancelled (task 207). Synthetic facts (no client data); expected dates computed by hand from the cited authority on the USPTO calendar and checked with an independent script, not with the engine.",
+  "asOf": "2026-12-08",
+  "calendarKnownAt": "2026-12-08T12:00:00Z",
+  "facts": {
+    "asset.office.st3Code": "US",
+    "asset.ipType": "TRADEMARK",
+    "asset.filingType.code": "XX-TM-MD"
+  },
+  "cases": [
+    {
+      "key": "ir-cancelled-three-months",
+      "title": "International registration cancelled 2027-04-20 (G207-14: the base date is the cancellation date): transform by Tuesday 2027-07-20",
+      "source": "15 U.S.C. 1141j(c); 37 CFR 7.31; TMEP 1904.09",
+      "action": { "typeCode": "US.TM.MADRID.IR.CANCELLED", "baseDate": "2027-04-20" },
+      "expect": {
+        "tasks": [
+          {
+            "member": "transform",
+            "taskType": "TM.MADRID.TRANSFORMATION",
+            "class": "Recommended",
+            "computed": "2027-07-20",
+            "due": "2027-07-20"
+          }
+        ]
+      }
+    },
+    {
+      "key": "transformation-filed-completes",
+      "title": "The transformation request filed completes the block",
+      "source": "rule US-TM-MADRID-TRANSFORMATION closing Action",
+      "action": { "typeCode": "US.TM.TRANSFORMATION.FILED", "baseDate": "2027-06-01" },
+      "openBlocks": [{ "blockId": "blk-tm-trans-1", "ruleKey": "US-TM-MADRID-TRANSFORMATION", "ruleVersion": 1 }],
+      "expect": {
+        "tasks": [],
+        "closes": [{ "taskTypes": ["TM.MADRID.TRANSFORMATION"], "outcome": "Completed", "gate": "Confirm" }]
+      }
+    },
+    {
+      "key": "neg-national-application",
+      "title": "Not applicable: a national application has no international registration to transform",
+      "source": "15 U.S.C. 1141j(c)",
+      "action": { "typeCode": "US.TM.MADRID.IR.CANCELLED", "baseDate": "2027-04-20" },
+      "facts": { "asset.filingType.code": "US-TM-APP" },
+      "expect": { "tasks": [] }
+    }
+  ]
+}

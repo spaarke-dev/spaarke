@@ -32,7 +32,8 @@ public class GenericUpdatePathsPreparePairGuardTests
     internal static readonly (string File, string Member)[] EntryPoints =
     [
         ("src/server/api/Sprk.Bff.Api/Api/ChildRecordEndpoints.cs", "UpdateAsync"),
-        ("src/server/api/Sprk.Bff.Api/Services/Ai/Handlers/DataverseUpdateRecordHandler.cs", "ExecuteChatAsync"),
+        // Task 041 (spaarkeai-mcp-bff-api-r3): the chat update tool's write moved into RecordUpdateService, shared with the Copilot record tools.
+        ("src/server/api/Sprk.Bff.Api/Services/Records/RecordUpdateService.cs", "ApplyAsync"),
         ("src/server/api/Sprk.Bff.Api/Services/Ai/Nodes/ActionCore/UpdateRecordActionCore.cs", "UpdateAsync"),
         ("src/server/api/Sprk.Bff.Api/Services/Dataverse/DataverseUpdateHandler.cs", "UpdateAsync"),
         ("src/server/api/Sprk.Bff.Api/Api/FieldMappings/FieldMappingEndpoints.cs", "ApplyMappingsToChildRecordsAsync"),
@@ -92,7 +93,7 @@ public class GenericUpdatePathsPreparePairGuardTests
         foreach (var file in SourceScan.ServerSourceFiles())
         {
             var relative = SourceScan.Relative(file).Replace('\\', '/');
-            var (problem, isPath) = ScanFile(File.ReadAllText(file));
+            var (problem, isPath) = ScanFile(SourceScan.ReadText(file));
             if (problem is not null)
                 problems.Add($"{relative}: {problem}");
             if (isPath)
@@ -108,7 +109,7 @@ public class GenericUpdatePathsPreparePairGuardTests
                 continue;
             }
 
-            if (ScanMember(File.ReadAllText(path), member) is { } problem)
+            if (ScanMember(SourceScan.ReadText(path), member) is { } problem)
                 problems.Add($"{file}: {problem}");
         }
 

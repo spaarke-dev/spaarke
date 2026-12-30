@@ -211,7 +211,10 @@ public sealed class AssignedAccessMaterializer
     /// </summary>
     internal const string InviteDeferredFailure = "invite-deferred";
 
-    private static readonly int CollaborateMask = RecordShareLevels.MaskForRightsCsv(RecordShareLevels.CollaborateRights);
+    /// <summary>The rights every internal user's "Assigned *" share confers (<see cref="WriteShareAsync"/> writes what is held, plus
+    /// this). Internal so the create-time maker check (<c>RecordCreationService.GrantAssignedAccessAsync</c>) compares against
+    /// exactly the mask this pass would write.</summary>
+    internal static readonly int CollaborateMask = RecordShareLevels.MaskForRightsCsv(RecordShareLevels.CollaborateRights);
 
     private readonly AssignedAccessStore _store;
     private readonly DataverseWebApiClient _dataverse;

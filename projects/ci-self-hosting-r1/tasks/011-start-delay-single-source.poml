@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="011" project="ci-self-hosting-r1">
+  <metadata>
+    <title>Start delay from one place, 90 seconds (C4)</title>
+    <phase>2 Run less</phase>
+    <gate>blocked until D7 is answered in task 001</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Has explicit constraints; configuration change</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Small, well-specified workflow edit</model-tier-reason>
+    <effort>medium</effort>
+    <parallel-group>B</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>001, 022</deps>
+    <tags>ci-cd, config</tags>
+  </metadata>
+
+  <prompt>Make the three pull-request start delays read one value and set it to the value the owner approved in D7 (90 seconds recommended).</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in GitHub Actions workflow syntax.</role>
+  <goal>ci-router.yml, ci-standalone-checks.yml and office-addins-tests.yml take the delay from the repository variable CI_PR_START_DELAY_SECONDS with one default written in each file, and the default is the approved value.</goal>
+
+  <context>
+    <background>The 300-second delay was added on 2026-12-09 to save billed minutes when sessions push several times. It adds five minutes to every PR verdict. On self-hosted runners it costs a slot, not money. Spec FR-04, design cut C4.</background>
+    <relevant-files>
+      <file role="modify">.github/workflows/ci-router.yml</file>
+      <file role="modify">.github/workflows/ci-standalone-checks.yml</file>
+      <file role="modify">.github/workflows/office-addins-tests.yml</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="001" status="pending">Record owner decisions D1 to D7</dependency>
+      <dependency task="022" status="pending">Trivy without SARIF upload; artifact retention</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">The delay still applies only to pull_request events; push and merge_group start at once, as today.</constraint>
+    <constraint source="project">The delay step validates the value as an integer from 0 to 600 and falls back to the default on anything else; it is passed through `env:`, never pasted into the script.</constraint>
+    <constraint source="project">If the owner declined the shorter delay in D7, this task makes the value single-sourced and leaves it at 300.</constraint>
+    <constraint source="project">This task does not weaken, skip or delete a test or a CI check to make something pass; a failing test is fixed in this task's PR (root CLAUDE.md section 6; spec NFR-01).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/ci-self-hosting-r1/CLAUDE.md</file>
+      <file>projects/ci-self-hosting-r1/spec.md</file>
+      <file>projects/ci-self-hosting-r1/design.md</file>
+      <file>.claude/skills/ci-cd/SKILL.md</file>
+      <file>projects/ci-self-hosting-r1/notes/decisions.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read the D7 answer in notes/decisions.md.</step>
+    <step order="2">In each of the three workflows replace the literal delay with `${{ vars.CI_PR_START_DELAY_SECONDS || '90' }}` (or '300' if D7 says so) passed in `env:`, and validate it in the step.</step>
+    <step order="3">Update the comments that explain the delay with the new value and reason.</step>
+    <step order="4">Run actionlint on the changed files.</step>
+    <step order="5">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="6">If any deviations from plan, document in projects/ci-self-hosting-r1/notes/.</step>
+  </steps>
+
+  <escalation>
+    <trigger>Ask for the owner's approval before creating the repository variable CI_PR_START_DELAY_SECONDS, because repository settings are the owner's (root CLAUDE.md §6). The workflows work without it: the default applies.</trigger>
+  </escalation>
+
+  <tools>
+    <tool name="gh">GitHub CLI: read runs, jobs and settings; open PRs</tool>
+    <tool name="dotnet">Build and run ArchTests and unit tests</tool>
+    <tool name="terminal">pwsh, bash, az, actionlint</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">.github/workflows/ci-router.yml</output>
+    <output type="code">.github/workflows/ci-standalone-checks.yml</output>
+    <output type="code">.github/workflows/office-addins-tests.yml</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">With the variable unset, a pull_request run waits the default number of seconds before any job other than the delay job starts.</criterion>
+    <criterion testable="true">A push to the PR during the wait cancels the run while only the delay job has run.</criterion>
+    <criterion testable="true">Negative: a variable value of `abc`, `-5` or `99999` results in the default, not an error and not an unbounded sleep.</criterion>
+    <criterion testable="true">Negative: push and merge_group runs do not wait.</criterion>
+    <criterion testable="true">actionlint passes on the changed files.</criterion>
+  </acceptance-criteria>
+
+  <notes>ci-router.yml sleeps inside `classify`; the other two have a `start-delay` job.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

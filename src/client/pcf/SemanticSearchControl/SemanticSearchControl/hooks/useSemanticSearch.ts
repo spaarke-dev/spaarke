@@ -18,6 +18,13 @@ import {
   SearchResponse,
 } from '../types';
 import { SemanticSearchApiService } from '../services';
+import {
+  accessNoticeOf,
+  isAccessCheckUnavailable,
+  mergeAccessNotice,
+  warningCodesOf,
+  type AccessNotice,
+} from '../services/accessNotice';
 
 /**
  * Default search options.
@@ -116,6 +123,13 @@ interface UseSemanticSearchResult {
   /** Whether more results are available */
   hasMore: boolean;
 
+  /**
+   * Set when the server could not confirm which documents the user may open (#3528): `unavailable` for an empty page
+   * (the control says so and offers a retry, never "no results"), `partial` when some rows may be withheld. A 503
+   * ACCESS_CHECK_UNAVAILABLE on the first page sets `unavailable` and leaves `error` null.
+   */
+  accessNotice: AccessNotice | null;
+
   /** Current query */
   query: string;
 
@@ -181,6 +195,7 @@ export function useSemanticSearch(
   const [state, setState] = useState<SearchState>('idle');
   const [error, setError] = useState<SearchError | null>(null);
   const [loadMoreError, setLoadMoreError] = useState<SearchError | null>(null);
+  const [accessNotice, setAccessNotice] = useState<AccessNotice | null>(null);
   const [query, setQuery] = useState('');
 
   // What the current search was asked (query, filters, scope, index), read by loadMore.
@@ -242,6 +257,7 @@ export function useSemanticSearch(
       setState('loading');
       setError(null);
       setLoadMoreError(null);
+      setAccessNotice(null);
 
       // Clear previous results
       setLoaded([], null);
@@ -266,9 +282,17 @@ export function useSemanticSearch(
 
         setLoaded(response.results, settleNextPage(response, response.results.length));
         setTotalCount(Math.max(response.results.length, response.totalCount));
+        setAccessNotice(accessNoticeOf(warningCodesOf(response.metadata?.warnings), response.results.length));
         setState('success');
       } catch (err) {
         if (generation !== generationRef.current) return;
+        // #3528: the server could not check which documents the user may open (503 ACCESS_CHECK_UNAVAILABLE). Not an
+        // error and not "no results": the control says it could not confirm access and offers a retry.
+        if (isAccessCheckUnavailable(err)) {
+          setAccessNotice('unavailable');
+          setState('success');
+          return;
+        }
         const searchError = err as SearchError;
         console.error('[useSemanticSearch] Search error:', searchError);
         setError(searchError);
@@ -324,6 +348,13 @@ export function useSemanticSearch(
         return true;
       });
       setLoaded([...loaded, ...fresh], settleNextPage(response, fresh.length));
+      // A notice already shown stays; a page that reports a withheld row adds one.
+      setAccessNotice(prev =>
+        mergeAccessNotice(
+          prev,
+          accessNoticeOf(warningCodesOf(response.metadata?.warnings), loaded.length + fresh.length)
+        )
+      );
       // The server's total is the whole result set on a search within a record, else the count on the returned
       // page; the count shown is at least what is loaded.
       setTotalCount(Math.max(loaded.length + fresh.length, response.totalCount));
@@ -333,6 +364,14 @@ export function useSemanticSearch(
       // A cursor expires after a while: keep what is shown and load no more, rather than showing an error.
       if (isCursorRefused(err)) {
         setLoaded(loadedRef.current.rows, null);
+        setState('success');
+        return;
+      }
+      // #3528: the check for a further page could not run (503 ACCESS_CHECK_UNAVAILABLE). Keep what is shown, load no
+      // more, and say some may be missing, rather than the generic "temporarily unavailable" line.
+      if (isAccessCheckUnavailable(err)) {
+        setLoaded(loadedRef.current.rows, null);
+        setAccessNotice('partial');
         setState('success');
         return;
       }
@@ -359,6 +398,7 @@ export function useSemanticSearch(
     setState('idle');
     setError(null);
     setLoadMoreError(null);
+    setAccessNotice(null);
     setQuery('');
   }, [setLoaded]);
 
@@ -371,6 +411,7 @@ export function useSemanticSearch(
     error,
     loadMoreError,
     hasMore,
+    accessNotice,
     query,
     search,
     loadMore,

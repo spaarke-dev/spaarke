@@ -1,0 +1,264 @@
+# Services golden set 01. Pre-registered 2026-12-05, before any run. Single source for the corpus files
+# (build/build_contract_corpus.py) and for the expected results; do not edit the corpus by hand.
+id: svc-01
+source: >-
+  Synthetic test document written by Spaarke for this golden set (2026-12-05). Fictional parties; no client,
+  CUAD or other third-party text.
+playbook: positions/baseline-customer.md
+side: customer
+# The expected rows judge the clean contract (<id>-clean.docx), not the redline with its changes accepted.
+expected_applies_to: clean
+title: PROFESSIONAL SERVICES AGREEMENT
+preamble: >-
+  This Professional Services Agreement (the “Agreement”) is entered into as of December 1, 2026 (the “Effective
+  Date”) by and between Marigold Health Partners, Inc., a Delaware corporation with offices in Nashville,
+  Tennessee (“Customer”), and Quillon Advisory LLC, a New York limited liability company with offices in New
+  York, New York (“Provider”). Statement of Work No. 1 (data migration) is attached as Exhibit A.
+sections:
+  - num: '1'
+    heading: Services
+    body: Provider shall perform consulting services as requested by Customer from time to time.
+  - num: '2'
+    heading: Changes
+    body: Provider may change the scope, staffing or schedule of any Statement of Work by written notice to Customer.
+  - num: '3'
+    heading: Acceptance
+    body: >-
+      Deliverables are deemed accepted on delivery unless Customer rejects them in writing within five (5)
+      business days.
+  - num: '4'
+    heading: Personnel
+    body: Provider will assign qualified personnel and may replace any of them at its discretion.
+  - num: '5'
+    heading: Customer Responsibilities
+    body: >-
+      Customer shall give Provider timely access to its systems, data and personnel. If Customer fails to
+      cooperate, Provider is excused from any resulting delay and the fees will be adjusted accordingly.
+  - num: '6'
+    heading: Fees and Expenses
+    body: >-
+      Fees are charged on a time and materials basis at the rates in Exhibit B. Provider will invoice reasonable
+      travel expenses at cost plus ten percent (10%).
+  - num: '7'
+    heading: Payment
+    body: >-
+      Invoices are payable within thirty (30) days. Provider may withhold Deliverables and work in progress until
+      all invoices are paid in full.
+  - num: '8'
+    heading: Warranty
+    body: >-
+      Provider warrants that the Services will be performed in a professional and workmanlike manner consistent
+      with industry standards. Customer’s sole remedy is re-performance of the non-conforming Services.
+  - num: '9'
+    heading: Limitation of Liability
+    body: >-
+      Provider’s total liability shall not exceed the fees paid for the specific Deliverable giving rise to the
+      claim. Neither party is liable for consequential damages.
+  - num: '10'
+    heading: Indemnity
+    body: >-
+      Provider shall indemnify Customer against third-party claims that the Deliverables infringe any
+      intellectual property right.
+  - num: '11'
+    heading: Ownership
+    body: >-
+      Upon full payment, Customer owns all Deliverables, which are works made for hire. Provider retains its
+      pre-existing materials and grants Customer a perpetual, royalty-free licence to use them as part of the
+      Deliverables.
+  - num: '12'
+    heading: Confidentiality
+    body: >-
+      Each party shall keep the other party’s confidential information confidential during the term and for three
+      (3) years afterwards. Provider may use anonymized project learnings, including Customer information, to
+      train its internal models.
+  - num: '13'
+    heading: Subcontractors
+    body: >-
+      Provider may use subcontractors with Customer’s consent, which Customer will not unreasonably withhold, and
+      remains responsible for them.
+  - num: '14'
+    heading: Independent Contractor
+    body: >-
+      Provider is an independent contractor and is solely responsible for its personnel’s compensation, benefits
+      and taxes.
+  - num: '15'
+    heading: Non-Solicitation
+    body: >-
+      For twenty-four (24) months after the last Statement of Work ends, Customer shall not hire any person who
+      performed Services.
+  - num: '16'
+    heading: Term and Termination
+    body: >-
+      This Agreement continues until every Statement of Work is complete. Either party may terminate a Statement
+      of Work for material breach not cured within thirty (30) days of written notice.
+  - num: '17'
+    heading: Insurance
+    body: Provider shall maintain commercial general liability insurance of USD 1 million per occurrence.
+  - num: '18'
+    heading: Compliance
+    body: >-
+      Provider shall comply with all applicable laws and with Customer’s site and security policies provided to
+      Provider in advance.
+  - num: '19'
+    heading: Governing Law
+    body: >-
+      This Agreement is governed by the laws of the State of New York, and the courts of New York County have
+      jurisdiction over any dispute.
+signatures:
+  - Marigold Health Partners, Inc.
+  - Quillon Advisory LLC
+expected:
+  - {
+      topic: svc.scope-deliverables,
+      clause: '1',
+      status: deviation,
+      escalate: true,
+      action: 'edit: services only under a Statement of Work with deliverables, milestones and acceptance criteria',
+    }
+  - {
+      topic: svc.change-control,
+      clause: '2',
+      status: deviation,
+      escalate: true,
+      action: 'edit: changes only by a signed change order',
+    }
+  - {
+      topic: svc.acceptance,
+      clause: '3',
+      status: deviation,
+      escalate: true,
+      action: 'edit: 15 business days to test against criteria; no deemed acceptance on delivery',
+    }
+  - {
+      topic: svc.service-levels,
+      clause: '—',
+      status: not-applicable,
+      action: 'none (project work, no ongoing service)',
+    }
+  - {
+      topic: svc.personnel,
+      clause: '4',
+      status: deviation,
+      escalate: true,
+      action: 'edit: named key personnel, replaced only with consent or equally qualified staff',
+    }
+  - {
+      topic: svc.customer-dependencies,
+      clause: '5',
+      status: deviation,
+      escalate: true,
+      action: 'edit: relief only for a listed dependency that Provider reported in writing; no automatic fee change',
+    }
+  - {
+      topic: svc.fees-expenses,
+      clause: '6',
+      status: deviation,
+      escalate: true,
+      action: 'edit: not-to-exceed cap; pre-approved expenses at cost, no mark-up',
+    }
+  - {
+      topic: svc.payment-terms,
+      clause: '7',
+      status: deviation,
+      escalate: true,
+      action: 'edit: net 30 from a correct invoice with a dispute right; no withholding of work over disputed amounts',
+    }
+  - {
+      topic: svc.warranties,
+      clause: '8',
+      status: deviation,
+      escalate: true,
+      action: 'edit: 90-day warranty after acceptance; re-performance, then refund',
+    }
+  - {
+      topic: svc.liability,
+      clause: '9',
+      status: deviation,
+      escalate: true,
+      action: 'edit: greater of 2x SOW fees or a fixed amount; carve-outs for indemnities, data, gross negligence, fraud',
+    }
+  - {
+      topic: svc.indemnities,
+      clause: '10',
+      status: deviation,
+      action: 'edit: add injury, property damage, personnel and employment claims, breach of law',
+    }
+  - { topic: svc.ip-deliverables, clause: '11', status: compliant, action: none }
+  - {
+      topic: svc.confidentiality-data,
+      clause: '12',
+      status: deviation,
+      escalate: true,
+      action: 'edit: delete the model-training sentence; add a DPA for health data; term plus 3 years is the fallback',
+    }
+  - { topic: svc.subcontractors, clause: '13', status: fallback, action: none }
+  - {
+      topic: svc.independent-contractor,
+      clause: '14',
+      status: deviation,
+      action: 'edit: add an indemnity for claims that Provider personnel are Customer employees (health-data migration is not low-risk work)',
+    }
+  - {
+      topic: svc.non-solicit,
+      clause: '15',
+      status: deviation,
+      escalate: true,
+      action: 'edit: mutual, 12 months, personnel directly involved, general-posting exception',
+    }
+  - {
+      topic: svc.term-termination,
+      clause: '16',
+      status: deviation,
+      escalate: true,
+      action: "edit: Customer convenience termination on 30 days' notice",
+    }
+  - {
+      topic: svc.transition,
+      clause: '7',
+      status: deviation,
+      escalate: true,
+      action: 'edit: delete the right to withhold Deliverables; add delivery of work in progress and transition help',
+    }
+  - {
+      topic: svc.insurance,
+      clause: '17',
+      status: deviation,
+      escalate: true,
+      action: 'edit: add professional/E&O cover',
+    }
+  - { topic: svc.compliance, clause: '18', status: fallback, action: none }
+  - { topic: svc.governing-law-disputes, clause: '19', status: fallback, action: none }
+  - {
+      topic: svc.housekeeping,
+      clause: preamble,
+      status: deviation,
+      action: 'comment: Exhibit A (Statement of Work No. 1) and Exhibit B (rates) are referred to but not attached',
+    }
+markup:
+  author: Quillon Counsel
+  date: '2026-11-22T15:30:00Z'
+  changes:
+    - { id: c1, kind: replace, section: '3', text: five (5), new: ten (10), comment: Moved toward your position. }
+    - {
+        id: c2,
+        kind: insert,
+        section: '9',
+        after: giving rise to the claim,
+        new: ', and in no event more than USD 50,000',
+      }
+    - {
+        id: c3,
+        kind: delete,
+        section: '12',
+        text: ' Provider may use anonymized project learnings, including Customer information, to train its internal models.',
+      }
+    - {
+        id: c4,
+        kind: move,
+        section: '7',
+        to_section: '16',
+        text: Provider may withhold Deliverables and work in progress until all invoices are paid in full.,
+      }
+    - { id: c5, kind: format, section: '8', text: Customer’s sole remedy }
+  comments:
+    - { id: k1, section: '6', at: plus ten percent (10%), text: This covers our administration costs. }

@@ -16,11 +16,21 @@
  */
 
 // ---------------------------------------------------------------------------
-// Xrm WebApi types (lightweight, same as LegalWorkspace/types/xrm.ts)
+// Xrm WebApi + Result types — one shared copy in `@spaarke/ui-components` (#3100).
+// Re-exported here so every existing `../types/notifications` import keeps working.
 // ---------------------------------------------------------------------------
 
-/** Minimal type for a Dataverse entity record returned by WebApi queries. */
-export type WebApiEntity = Record<string, unknown>;
+import type { WebApiEntity } from '@spaarke/ui-components/types/WebApiLike';
+
+export type {
+  WebApiEntity,
+  /** Result shape from retrieveMultipleRecords. */
+  WebApiRetrieveMultipleResult as RetrieveMultipleResult,
+  /** Minimal WebApi interface matching the methods used by notification services. */
+  IWebApi,
+} from '@spaarke/ui-components/types/WebApiLike';
+export { ok, fail, tryCatch } from '@spaarke/ui-components/utils/result';
+export type { IResult, IResultError, ISuccessResult, IFailureResult } from '@spaarke/ui-components/utils/result';
 
 /**
  * Daily-Briefing-scoped read-state values for the custom `sprk_briefingstate`
@@ -68,79 +78,6 @@ export interface AppNotificationEntity extends WebApiEntity {
    * "Keep 7 more days" action (R3 FR-6) via `+ 604800`.
    */
   ttlinseconds?: number;
-}
-
-/** Result shape from retrieveMultipleRecords. */
-export interface RetrieveMultipleResult {
-  entities: WebApiEntity[];
-  nextLink?: string;
-}
-
-/** Minimal WebApi interface matching the methods used by notification services. */
-export interface IWebApi {
-  retrieveMultipleRecords(
-    entityLogicalName: string,
-    options?: string,
-    maxPageSize?: number
-  ): Promise<RetrieveMultipleResult>;
-
-  retrieveRecord(entityLogicalName: string, id: string, options?: string): Promise<WebApiEntity>;
-
-  createRecord(entityLogicalName: string, data: WebApiEntity): Promise<{ id: string }>;
-
-  updateRecord(entityLogicalName: string, id: string, data: WebApiEntity): Promise<{ id: string }>;
-
-  deleteRecord(entityLogicalName: string, id: string): Promise<{ id: string }>;
-}
-
-// ---------------------------------------------------------------------------
-// Result pattern (same as LegalWorkspace/types/result.ts)
-// ---------------------------------------------------------------------------
-
-/** Error detail attached to a failed IResult. */
-export interface IResultError {
-  code: string;
-  message: string;
-  raw?: unknown;
-}
-
-export interface ISuccessResult<T> {
-  success: true;
-  data: T;
-}
-
-export interface IFailureResult {
-  success: false;
-  error: IResultError;
-}
-
-export type IResult<T> = ISuccessResult<T> | IFailureResult;
-
-export function ok<T>(data: T): ISuccessResult<T> {
-  return { success: true, data };
-}
-
-export function fail(code: string, message: string, raw?: unknown): IFailureResult {
-  return { success: false, error: { code, message, raw } };
-}
-
-export async function tryCatch<T>(fn: () => Promise<T>, errorCode: string = 'UNKNOWN_ERROR'): Promise<IResult<T>> {
-  try {
-    const data = await fn();
-    return ok(data);
-  } catch (e: unknown) {
-    const raw = e;
-    let message = 'An unexpected error occurred.';
-    if (e && typeof e === 'object') {
-      const err = e as Record<string, unknown>;
-      if (typeof err['message'] === 'string') {
-        message = err['message'];
-      }
-    } else if (typeof e === 'string') {
-      message = e;
-    }
-    return fail(errorCode, message, raw);
-  }
 }
 
 // ---------------------------------------------------------------------------

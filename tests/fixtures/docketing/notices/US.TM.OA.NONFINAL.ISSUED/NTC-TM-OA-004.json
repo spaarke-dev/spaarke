@@ -1,0 +1,91 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-TM-OA-004",
+  "synthetic": true,
+  "channel": "pdfText",
+  "document": {
+    "fileName": "notice-tm-oa-004.pdf",
+    "text": "United States Patent and Trademark Offlce\nTrademark Office Action\nSerial Number: 97 / 325,762\nMark: PLINTHORPE\nIssue Date: 06/17/2026\nApp1icant: Quillon Drift Analytics Inc.\nAttorney Docl<et No.: CVH-2040\n\nThis is a nonfinal action. Issues raised: likelihood of confusion with a registered mark under Section 2(d). The applicant must respond within THREE MONTHS from the date of issue, and may request a single extension for a fee. If no response is received the application will be abandoned.\n\nGoods and services: Class 42: software as a service for laboratory data.\n\nTrademark examining attorneys communicate by electronic mail; replies are filed through the electronic system."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.TM.OA.NONFINAL.ISSUED",
+    "ipType": "TRADEMARK",
+    "office": "US",
+    "recognition": {
+      "expected": "titlePhrase",
+      "signals": [
+        {
+          "kind": "titlePhrase",
+          "value": "Trademark Office Action",
+          "span": {
+            "part": "document",
+            "start": 42,
+            "end": 65,
+            "text": "Trademark Office Action"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "notificationDate",
+      "value": "2026-06-17",
+      "span": {
+        "part": "document",
+        "start": 123,
+        "end": 133,
+        "text": "06/17/2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "responsePeriod",
+        "value": "P3M",
+        "span": {
+          "part": "document",
+          "start": 349,
+          "end": 361,
+          "text": "THREE MONTHS"
+        }
+      },
+      {
+        "name": "refusalGrounds",
+        "value": [
+          "SECTION_2D"
+        ],
+        "span": {
+          "part": "document",
+          "start": 248,
+          "end": 313,
+          "text": "likelihood of confusion with a registered mark under Section 2(d)"
+        }
+      },
+      {
+        "name": "markText",
+        "value": "PLINTHORPE",
+        "span": {
+          "part": "document",
+          "start": 100,
+          "end": 110,
+          "text": "PLINTHORPE"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "serialNumber",
+      "normalised": "97325762",
+      "span": {
+        "part": "document",
+        "start": 81,
+        "end": 93,
+        "text": "97 / 325,762"
+      }
+    },
+    "variant": [
+      "pdf-ocr-noise",
+      "numeric-date",
+      "number-spaced-slash",
+      "title-only"
+    ]
+  }
+}

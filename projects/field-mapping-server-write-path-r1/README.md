@@ -2,11 +2,12 @@
 
 > **Portfolio**: [Project #1164](https://github.com/spaarke-dev/spaarke/issues/1164) · [Board #2](https://github.com/users/spaarke-dev/projects/2) · Epic [#535](https://github.com/spaarke-dev/spaarke/issues/535) · label `field-mapping-server-write-path-r1` — _registered 2026-10-04; board fields set 2026-10-19 (43 tasks planned)_
 
-**Status**: Initialized 2026-10-19 (`/project-pipeline`). No implementation yet.
+**Status** (2026-12-08): **Complete**. All tasks done. Close-out: [notes/lessons-learned.md](notes/lessons-learned.md) (including the items still open), [notes/test-diet-report.md](notes/test-diet-report.md), and the close-out table in [notes/defer-issues.md](notes/defer-issues.md). Live evidence: [notes/track-a-results.md](notes/track-a-results.md). Earlier plan: [notes/status-report-2026-12-06.md](notes/status-report-2026-12-06.md).
 **Branch**: `work/field-mapping-server-write-path-r1` · **Worktree**: `c:/code_files/spaarke-wt-field-mapping-server-write-path-r1`
 
 ## Quick Links
 
+- **Status report and completion plan (2026-12-06)**: [notes/status-report-2026-12-06.md](notes/status-report-2026-12-06.md)
 - [plan.md](plan.md) · [tasks/TASK-INDEX.md](tasks/TASK-INDEX.md) · [spec.md](spec.md) · [design.md](design.md)
 - Evidence base: [notes/design-review-2026-10-19.md](notes/design-review-2026-10-19.md)
 - Project operating manual: [CLAUDE.md](CLAUDE.md) · State: [current-task.md](current-task.md)

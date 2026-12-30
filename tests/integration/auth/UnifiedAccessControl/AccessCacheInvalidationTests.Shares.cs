@@ -306,6 +306,45 @@ public sealed partial class AccessCacheInvalidationTests
     }
 
     /// <summary>
+    /// #4530: a share write Dataverse refuses is logged with Dataverse's error CODE, so an operator can tell a duplicate write
+    /// from a missing privilege. The message is never logged (it can echo values), nor is a code that is not one. The caller
+    /// still gets the status, and the observer is still told.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(EveryRefusalBody))]
+    public async Task PoaClient_WhenDataverseRefuses_LogsTheErrorCodeOnly_AndThrowsWithTheStatus(string write, string? body, string loggedCode)
+    {
+        var logs = new ProvisionProjectTestFixture.LogCapture();
+        using var loggers = new LoggerFactory(new[] { logs });
+        var observer = new ThrowingInvalidator();
+        await using var dataverse = await PoaDataverse.StartAsync(refuseWrites: true, StatusCodes.Status400BadRequest, body);
+        var client = dataverse.Client(observer, loggers.CreateLogger<DataverseWebApiService>());
+
+        var act = () => RunShareWriteAsync(client, write, DataversePrincipalKind.Team, AccessCacheWorld.Project, CancellationToken.None);
+
+        (await act.Should().ThrowAsync<HttpRequestException>()).Which.StatusCode.Should().Be(System.Net.HttpStatusCode.BadRequest);
+        logs.Entries.Should().ContainSingle(e => e.Level == LogLevel.Warning
+            && e.Message == $"Dataverse refused {ActionOf(write)} on sprk_projects {AccessCacheWorld.Project}: HTTP 400, error code {loggedCode}.");
+        logs.Entries.Should().NotContain(e => e.Message.Contains("Contoso", StringComparison.Ordinal), "the body's text is never logged");
+        observer.ShareChangeCalls.Should().Be(1, "a refused write can still have committed");
+    }
+
+    /// <summary>Each share write with: a Dataverse error, a code field that holds text, a body that is not JSON, and no body.</summary>
+    public static TheoryData<string, string?, string> EveryRefusalBody()
+    {
+        var data = new TheoryData<string, string?, string>();
+        foreach (var write in ShareWrites)
+        {
+            data.Add(write, """{"error":{"code":"0x80040237","message":"A record for Contoso exists."}}""", "0x80040237");
+            data.Add(write, """{"error":{"code":"Contoso","message":"Contoso"}}""", "(none)");
+            data.Add(write, "<html>Contoso</html>", "(none)");
+            data.Add(write, null, "(none)");
+        }
+
+        return data;
+    }
+
+    /// <summary>
     /// The production invalidator's own resilience under the client: when Redis fails mid-scan the invalidator logs and
     /// returns (its "never throws" contract), so the share write completes normally and the client has nothing to catch.
     /// </summary>
@@ -661,7 +700,7 @@ public sealed partial class AccessCacheInvalidationTests
     }
 
     /// <summary>
-    /// The Dataverse Web API over an in-memory server: 204 for every POST, or 500 for every POST when told to refuse. The
+    /// The Dataverse Web API over an in-memory server: 204 for every POST, or the refusal (500 unless given) when told to refuse. The
     /// PRODUCTION <see cref="DataverseWebApiService"/> is pointed at it.
     /// </summary>
     private sealed class PoaDataverse : IAsyncDisposable
@@ -679,7 +718,8 @@ public sealed partial class AccessCacheInvalidationTests
         /// <summary>Each request that reached the server: its method and path, and its body (the payload names the principal).</summary>
         public ConcurrentQueue<(string Request, string Body)> Writes { get; } = new();
 
-        public static async Task<PoaDataverse> StartAsync(bool refuseWrites)
+        public static async Task<PoaDataverse> StartAsync(
+            bool refuseWrites, int refusalStatus = StatusCodes.Status500InternalServerError, string? refusalBody = null)
         {
             var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Testing" });
             builder.Logging.ClearProviders();
@@ -692,8 +732,10 @@ public sealed partial class AccessCacheInvalidationTests
                 var body = await reader.ReadToEndAsync(context.RequestAborted);
                 fake.Writes.Enqueue(($"{context.Request.Method} {context.Request.Path}", body));
                 context.Response.StatusCode = fake._refuseWrites
-                    ? StatusCodes.Status500InternalServerError
+                    ? refusalStatus
                     : StatusCodes.Status204NoContent;
+                if (fake._refuseWrites && refusalBody is not null)
+                    await context.Response.WriteAsync(refusalBody);
             });
             await app.StartAsync();
             return fake;

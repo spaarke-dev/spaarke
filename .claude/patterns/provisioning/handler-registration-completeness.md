@@ -16,7 +16,7 @@ Load this pattern when:
 
 1. `src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/HandlerIds.cs` — id constants (`public const string H4 = "H4";`) and `Dispatchable`, the ids the dispatcher may receive (21 since T256 added H7b). H14a is deliberately NOT in it — H14 runs it in-process (H14b/H14c were removed, ISS-019).
 2. `src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/HandlerDispatchRegistrationModule.cs` — one keyed factory forwarder per dispatchable id: `services.AddKeyedScoped<IProvisioningHandler>(HandlerIds.H4, (sp, _) => sp.GetRequiredService<H4KvSecretsPopulationHandler>());`
-3. Concrete registrations — `AddScoped<THandler>()` in `Core/Modules/HandlersModule.cs` or `Worker/Program.cs`, plus every constructor dependency (`IKvSecretsWriter`, `IOperatorKvRbacBootstrapper`, …).
+3. Concrete registrations — `AddScoped<THandler>()` in `Core/Modules/HandlersModule.cs`, `Core/Handlers/HandlerFleetRegistrationModule.cs` (the fleet block the Worker's `Program.cs` calls; inline in `Program.cs` until #2866), plus every constructor dependency (`IKvSecretsWriter`, `IOperatorKvRbacBootstrapper`, …).
 4. `src/server/services/Sprk.Provisioning.ControlPlane.Core/Reconciler/DagAdvancer.cs` — `HandlerDependencies`: each handler's upstream handlers. A dispatchable id with no entry is never dispatched by the reconciler.
 5. `src/server/services/Sprk.Provisioning.ControlPlane.Tests/Dispatch/HandlerRegistrationCompletenessTests.cs` — the forcing function: the `Dispatchable` count, every dispatchable id resolves to a keyed handler whose `HandlerId` matches the key, H14 sub-steps are NOT keyed-registered. Its partner: the HANDLER-12 parity test in `Tests/Reconciler/DagAdvancerTests.cs` (every dispatchable id except the entry points has a `HandlerDependencies` entry).
 6. `.claude/adr/ADR-032-bff-nullobject-kill-switch.md` — the P1/P2/P3 null-object kill-switch pattern for feature-gated handlers.
@@ -84,7 +84,7 @@ Load this pattern when:
        }
    }
    ```
-3. **Registrations** (module or `Worker/Program.cs`):
+3. **Registrations** (a module, or `Core/Handlers/HandlerFleetRegistrationModule.cs`):
    ```csharp
    services.AddScoped<H15WelcomeEmailHandler>();
    services.AddSingleton<IGraphMailClient, GraphMailClient>();   // new dependency

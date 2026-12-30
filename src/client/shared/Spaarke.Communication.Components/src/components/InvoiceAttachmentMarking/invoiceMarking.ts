@@ -55,7 +55,10 @@ export function validateInvoiceMarking(
   attachments?: readonly MarkableAttachment[]
 ):
   | { ok: true }
-  | { ok: false; reason: 'no-invoice' | 'more-than-one-invoice' | 'invoice-not-allowed' | 'disabled-attachment-marked' } {
+  | {
+      ok: false;
+      reason: 'no-invoice' | 'more-than-one-invoice' | 'invoice-not-allowed' | 'disabled-attachment-marked';
+    } {
   if (attachments?.some(a => a.disabledReason && a.id in value && value[a.id] !== 'skip')) {
     return { ok: false, reason: 'disabled-attachment-marked' };
   }

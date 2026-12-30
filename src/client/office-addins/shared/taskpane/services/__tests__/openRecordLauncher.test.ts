@@ -36,14 +36,14 @@ describe('record links name the Spaarke app (task 088 / UAT-1 — appname=)', ()
   const ORG = 'https://contoso.crm.dynamics.com';
   const ID = '11111111-1111-1111-1111-111111111111';
 
-  it('with the default build setting, opens {ORG_URL}/main.aspx?appname=sprk_MatterManagement&etn=sprk_document&id={id}&pagetype=entityrecord&navbar=off', () => {
+  it('with the default build setting, opens {ORG_URL}/main.aspx?appname=sprk_MatterManagement&etn=sprk_document&id={id}&pagetype=entityrecord', () => {
     withAppName('sprk_MatterManagement', () => {
       const opener = jest.fn();
       const result = openRecord({ orgUrl: ORG, entityType: 'sprk_document', recordId: ID }, opener);
 
       expect(result).toEqual({ opened: true });
       expect(opener).toHaveBeenCalledWith(
-        `${ORG}/main.aspx?appname=sprk_MatterManagement&etn=sprk_document&id=${ID}&pagetype=entityrecord&navbar=off`
+        `${ORG}/main.aspx?appname=sprk_MatterManagement&etn=sprk_document&id=${ID}&pagetype=entityrecord`
       );
     });
   });
@@ -54,9 +54,7 @@ describe('record links name the Spaarke app (task 088 / UAT-1 — appname=)', ()
         const opener = jest.fn();
         openRecord({ orgUrl: ORG, entityType: 'sprk_document', recordId: ID }, opener);
 
-        expect(opener).toHaveBeenCalledWith(
-          `${ORG}/main.aspx?etn=sprk_document&id=${ID}&pagetype=entityrecord&navbar=off`
-        );
+        expect(opener).toHaveBeenCalledWith(`${ORG}/main.aspx?etn=sprk_document&id=${ID}&pagetype=entityrecord`);
         expect(configuredSpaarkeAppName()).toBe('');
       });
     }
@@ -65,12 +63,12 @@ describe('record links name the Spaarke app (task 088 / UAT-1 — appname=)', ()
   it('URL-encodes the app name, and an explicit appName overrides the build setting (empty = no app)', () => {
     withAppName('sprk_MatterManagement', () => {
       expect(buildOpenRecordUrl(ORG, 'sprk_matter', ID, 'My App&x=1')).toBe(
-        `${ORG}/main.aspx?appname=My%20App%26x%3D1&etn=sprk_matter&id=${ID}&pagetype=entityrecord&navbar=off`
+        `${ORG}/main.aspx?appname=My%20App%26x%3D1&etn=sprk_matter&id=${ID}&pagetype=entityrecord`
       );
 
       const opener = jest.fn();
       openRecord({ orgUrl: ORG, entityType: 'sprk_matter', recordId: ID, appName: '' }, opener);
-      expect(opener).toHaveBeenCalledWith(`${ORG}/main.aspx?etn=sprk_matter&id=${ID}&pagetype=entityrecord&navbar=off`);
+      expect(opener).toHaveBeenCalledWith(`${ORG}/main.aspx?etn=sprk_matter&id=${ID}&pagetype=entityrecord`);
     });
   });
 });
@@ -147,14 +145,14 @@ describe('openDesktopUrl (task 094 — the "Open in Word" UAT round 4 trial)', (
 });
 
 describe('buildOpenRecordUrl', () => {
-  it('builds the main.aspx deep link for an existing record, focused (navbar=off, task 086 / FR-10)', () => {
+  it('builds the main.aspx deep link for an existing record, in the full app (no navbar parameter, task 150 / FR-10)', () => {
     const url = buildOpenRecordUrl(
       'https://contoso.crm.dynamics.com',
       'sprk_matter',
       '11111111-1111-1111-1111-111111111111'
     );
     expect(url).toBe(
-      'https://contoso.crm.dynamics.com/main.aspx?etn=sprk_matter&id=11111111-1111-1111-1111-111111111111&pagetype=entityrecord&navbar=off'
+      'https://contoso.crm.dynamics.com/main.aspx?etn=sprk_matter&id=11111111-1111-1111-1111-111111111111&pagetype=entityrecord'
     );
   });
 
@@ -196,7 +194,7 @@ describe('openRecord', () => {
     expect(result).toEqual({ opened: true });
     expect(opener).toHaveBeenCalledTimes(1);
     expect(opener).toHaveBeenCalledWith(
-      'https://contoso.crm.dynamics.com/main.aspx?etn=sprk_document&id=aaaa1111-bbbb-2222-cccc-333344445555&pagetype=entityrecord&navbar=off'
+      'https://contoso.crm.dynamics.com/main.aspx?etn=sprk_document&id=aaaa1111-bbbb-2222-cccc-333344445555&pagetype=entityrecord'
     );
   });
 
@@ -257,7 +255,7 @@ describe('openRecord', () => {
 
     expect(result.opened).toBe(true);
     expect(openBrowserWindowSpy).toHaveBeenCalledWith(
-      'https://contoso.crm.dynamics.com/main.aspx?etn=sprk_document&id=11111111-1111-1111-1111-111111111111&pagetype=entityrecord&navbar=off'
+      'https://contoso.crm.dynamics.com/main.aspx?etn=sprk_document&id=11111111-1111-1111-1111-111111111111&pagetype=entityrecord'
     );
     expect(windowOpenSpy).not.toHaveBeenCalled();
 

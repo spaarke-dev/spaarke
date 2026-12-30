@@ -16,6 +16,9 @@ namespace Sprk.Bff.Api.Services.Notifications.Envelopes;
 // (this project, later phases). RESERVED kinds are valid discriminator VALUES
 // with NO envelope shape and NO consumer wired anywhere — they exist only to
 // stop a later producer from colliding with an ad-hoc string of the same intent.
+// BELL kinds name an appnotification bell (NotificationService writes the wire
+// value into the bell's data JSON as `kind`); they have no envelope and no
+// outbox row.
 // =============================================================================
 
 /// <summary>
@@ -45,13 +48,29 @@ public enum NotificationKind
 
     /// <summary>RESERVED (design.md §10 #5). No envelope shape; no consumer.</summary>
     SystemAlert,
+
+    // ── BELL — the kind of an appnotification bell (NotificationService, the appnotification's data.kind); no envelope, no outbox row ──
+
+    /// <summary>
+    /// A file the person attached to a document could not be indexed for search: the queued index failed on its final delivery
+    /// (<c>RagIndexingJobHandler</c>, bff-performance-r1 FR-02). One bell to the uploader, at most one per document.
+    /// </summary>
+    DocumentIndexFailed,
+
+    // ── ACTIVE (spaarke-rules-engine-r1 task 407a, cross-project change to the spine, announced in that task's notes) ──
+
+    /// <summary>
+    /// A docketing rule's Notify outcome (rules engine FR-18; design 8.1 Notify): one outbox row per (intent, recipient), ids only.
+    /// Envelope: <see cref="RulesNoticeEnvelope"/>. Producer: <c>Services/Rules/Execution/Outcomes/Notify/NotifyHandler</c>.
+    /// </summary>
+    RulesNotice,
 }
 
 /// <summary>
 /// Fail-closed wire converter for <see cref="NotificationKind"/>. Maps each enum
 /// member to its exact kebab-case wire value (design.md §10 #5: <c>suggestion</c>,
 /// <c>communication-assessed</c>, <c>communication-arrived</c>, <c>job-complete</c>,
-/// <c>share</c>, <c>system-alert</c>). An unrecognized wire string throws
+/// <c>share</c>, <c>system-alert</c>; the bell kind <c>document-index-failed</c>; the rules engine's <c>rules-notice</c>). An unrecognized wire string throws
 /// <see cref="JsonException"/> — it never silently deserializes to a default/null
 /// kind (the exact failure mode this taxonomy lock exists to prevent).
 /// </summary>
@@ -66,6 +85,8 @@ public sealed class NotificationKindJsonConverter : JsonConverter<NotificationKi
             ["job-complete"] = NotificationKind.JobComplete,
             ["share"] = NotificationKind.Share,
             ["system-alert"] = NotificationKind.SystemAlert,
+            ["document-index-failed"] = NotificationKind.DocumentIndexFailed,
+            ["rules-notice"] = NotificationKind.RulesNotice,
         };
 
     private static readonly IReadOnlyDictionary<NotificationKind, string> KindToWire =

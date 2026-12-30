@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { FluentProvider, webDarkTheme, webLightTheme } from '@fluentui/react-components';
 import { InvoiceReviewPage } from '../components/InvoiceReviewPage';
 import { FIRM_FIRST_WORDS } from '../services/reviewModel';
@@ -45,12 +45,27 @@ function renderPage(api: MockApi, opts: { firmNeeded?: boolean; refreshApproval?
   );
 }
 
+/**
+ * The Billing firm field (the `set-firm` wrapper holds the combobox and the Set firm button). Queries that are about the field search inside
+ * it: a role query over the whole page computes the role and name of every button and row in the grid, which is slow (#1906).
+ */
+const firmField = () => within(screen.getByTestId('set-firm'));
+const billingFirm = () => firmField().getByRole('combobox', { name: 'Billing firm' });
+/** Waits for the field to be ready (its dropdown is rendered only once the firms are listed), then finds the combobox inside it. */
+const findBillingFirm = async () => {
+  await screen.findByTestId('set-firm-dropdown');
+  return billingFirm();
+};
+
 async function chooseFirm(name: string) {
-  fireEvent.click(await screen.findByRole('combobox', { name: 'Billing firm' }));
-  fireEvent.click(await screen.findByRole('option', { name }));
+  // A click handle only: found by its aria-label, then the option by role (the listbox is a portal, so it is searched on its own).
+  await screen.findByTestId('set-firm-dropdown');
+  fireEvent.click(firmField().getByLabelText('Billing firm'));
+  const listbox = await screen.findByRole('listbox');
+  fireEvent.click(await within(listbox).findByRole('option', { name }));
 }
 
-const setFirmButton = () => screen.getByRole('button', { name: 'Set firm' });
+const setFirmButton = () => firmField().getByRole('button', { name: 'Set firm' });
 
 describe('InvoiceReviewPage: Set firm field (095d-3) - when it is editable', () => {
   it('must-fire: no firm + firmNeeded + canWrite shows the Billing firm field, reads the linked firms of the core record, and says what setting does', async () => {
@@ -58,7 +73,7 @@ describe('InvoiceReviewPage: Set firm field (095d-3) - when it is editable', () 
     api.listFirms.mockResolvedValue(ok([FIRM_A, FIRM_B]));
     renderPage(api);
 
-    const combo = await screen.findByRole('combobox', { name: 'Billing firm' });
+    const combo = await findBillingFirm();
     expect(combo).toBeEnabled();
     expect(api.listFirms).toHaveBeenCalledTimes(1);
     expect(api.listFirms).toHaveBeenCalledWith('matter', MATTER_ID);
@@ -112,7 +127,7 @@ describe('InvoiceReviewPage: Set firm field (095d-3) - when it is editable', () 
 
   it('uses Fluent tokens only: renders in the dark theme with the field and its button', async () => {
     renderPage(mockApi(noFirm()), { theme: webDarkTheme });
-    expect(await screen.findByRole('combobox', { name: 'Billing firm' })).toBeInTheDocument();
+    expect(await findBillingFirm()).toBeInTheDocument();
     expect(setFirmButton()).toBeInTheDocument();
   });
 });
@@ -137,7 +152,7 @@ describe('InvoiceReviewPage: Set firm field (095d-3) - the list of firms', () =>
     expect(screen.queryByRole('combobox', { name: 'Billing firm' })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId('set-firm-retry'));
-    expect(await screen.findByRole('combobox', { name: 'Billing firm' })).toBeInTheDocument();
+    expect(await findBillingFirm()).toBeInTheDocument();
     expect(api.listFirms).toHaveBeenCalledTimes(2);
     expect(screen.queryByTestId('set-firm-load-error')).not.toBeInTheDocument();
   });
@@ -146,7 +161,7 @@ describe('InvoiceReviewPage: Set firm field (095d-3) - the list of firms', () =>
     const api = mockApi(noFirm());
     api.listFirms.mockResolvedValue(ok([FIRM_A]));
     renderPage(api);
-    const combo = await screen.findByRole('combobox', { name: 'Billing firm' });
+    const combo = await findBillingFirm();
     expect(combo).toHaveTextContent('Choose the billing firm');
     expect(setFirmButton()).toBeDisabled();
     expect(api.setFirm).not.toHaveBeenCalled();
@@ -204,7 +219,7 @@ describe('InvoiceReviewPage: Set firm field (095d-3) - saving', () => {
     await chooseFirm(FIRM_A.name);
     fireEvent.click(setFirmButton());
     await waitFor(() => expect(setFirmButton()).toBeDisabled());
-    expect(screen.getByRole('combobox', { name: 'Billing firm' })).toBeDisabled();
+    expect(billingFirm()).toBeDisabled();
     fireEvent.click(setFirmButton());
     expect(api.setFirm).toHaveBeenCalledTimes(1);
 
@@ -230,7 +245,7 @@ describe('InvoiceReviewPage: Set firm field (095d-3) - saving', () => {
     // Another user may have set it: the review was re-read (a second GET).
     await waitFor(() => expect(api.getReview).toHaveBeenCalledTimes(2));
     // The choice is kept and can be sent again.
-    expect(screen.getByRole('combobox', { name: 'Billing firm' })).toHaveTextContent(FIRM_B.name);
+    expect(billingFirm()).toHaveTextContent(FIRM_B.name);
     expect(setFirmButton()).toBeEnabled();
 
     api.setFirm.mockResolvedValue(ok({ outcome: 'assigned', decisionId: 'd', trackingNumber: 'B-1', previousTrackingNumber: null, rulesRerun: 'completed' }));
@@ -267,9 +282,9 @@ describe('InvoiceReviewPage: Set firm field (095d-3) - saving', () => {
     fireEvent.click(setFirmButton());
 
     expect(await screen.findByTestId('set-firm-fault')).toHaveTextContent('The firm could not be confirmed. Check the invoice header; if no firm is shown, try again.');
-    expect(screen.getByRole('combobox', { name: 'Billing firm' })).toHaveTextContent(FIRM_A.name);
+    expect(billingFirm()).toHaveTextContent(FIRM_A.name);
     // No answer: the firm may have landed, so the review is re-read (a firm that did land then shows).
-    expect(screen.getByRole('combobox', { name: 'Billing firm' })).toHaveTextContent(FIRM_A.name);
+    expect(billingFirm()).toHaveTextContent(FIRM_A.name);
     await waitFor(() => expect(api.getReview).toHaveBeenCalledTimes(2));
     expect(screen.queryByText('Nothing was changed', { exact: false })).not.toBeInTheDocument();
 
@@ -302,8 +317,8 @@ describe('InvoiceReviewPage: Set firm field (095d-3) - saving', () => {
     expect(screen.queryByTestId('notice')).not.toBeInTheDocument();
     expect(screen.queryByTestId('readonly-notice')).not.toBeInTheDocument();
     expect(screen.getByTestId('set-firm')).toBeInTheDocument();
-    expect(screen.getByRole('combobox', { name: 'Billing firm' })).toHaveTextContent(FIRM_A.name);
-    expect(screen.getByRole('combobox', { name: 'Billing firm' })).toBeEnabled();
+    expect(billingFirm()).toHaveTextContent(FIRM_A.name);
+    expect(billingFirm()).toBeEnabled();
     // The caller can still write: the correction button of the header is still offered (disabled only because the firm is needed).
     expect(screen.getByTestId('correct-header')).toBeInTheDocument();
 

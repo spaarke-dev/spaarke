@@ -14,7 +14,7 @@ namespace Sprk.Bff.Api.Services.Communication.Access;
 /// (soft-delete revoke, <c>grantedBy</c>/<c>grantedDate</c>, app-only read) applied to the thread entity — NOT a
 /// new authorization engine (design §5, root §11). It is the ONE seam the private-thread dimension depends on;
 /// the open-thread dimension stays on <see cref="Sprk.Bff.Api.Services.Ai.Membership.IMembershipResolverService"/>
-/// (ADR-034). Task 041's ACS reconcile enumerates the SAME grants to project ACS membership — keep the two in agreement.
+/// (ADR-034). Task 041's membership derivation enumerates the SAME grants — keep the two in agreement.
 /// </summary>
 public interface IThreadPrivateGrantProvider
 {

@@ -169,6 +169,51 @@ public class Issue2499_ContactStoreLogLabelTests
         logger.Entries.Select(e => e.Text).Should().OnlyContain(t => !t.Contains(BodyMarker) && !t.Contains("bad filter"));
     }
 
+    // ── #3313 (R4 D-46): a THROWN read or write logs the exception's type only, never its text or the exception object ─────
+
+    private const string ThrownMarker = "THROWNMARKER-3313-MUST-NOT-BE-LOGGED";
+
+    private static DataverseContactIdentityStore ThrowingStore(CapturingLogger logger) =>
+        new(new FixedHttp(HttpStatusCode.OK, "{}"),
+            _ => throw new InvalidOperationException($"token source down for tenant {HomeTenant:D} {ThrownMarker}"),
+            "https://org.test.invalid", logger);
+
+    [Theory]
+    [InlineData("guest systemuser lookup")]
+    [InlineData("home contact lookup")]
+    [InlineData("home link lookup")]
+    [InlineData("home tenant read")]
+    [InlineData("contacts by email")]
+    [InlineData("contacts by oid")]
+    [InlineData("contact by id")]
+    public async Task AThrownRead_LogsTheExceptionType_NeverItsText_NorTheExceptionObject(string read)
+    {
+        var logger = new CapturingLogger();
+
+        await Read(ThrowingStore(logger), read);
+
+        var entry = logger.Entries.Where(e => e.Text.Contains("threw")).Should().ContainSingle(read).Subject;
+        logger.Entries.Should().OnlyContain(e => e.Exception == null && !e.Text.Contains(ThrownMarker), "no line logs the thrown text");
+        entry.Exception.Should().BeNull("the exception object carries its message and would be logged with it");
+        entry.Text.Should().Contain(nameof(InvalidOperationException));
+        entry.Text.Should().NotContain(ThrownMarker).And.NotContainAny(TenantAndOid());
+    }
+
+    [Fact]
+    public async Task AThrownWrite_LogsTheExceptionType_NeverItsText_AndReturnsTheTypeAsItsError()
+    {
+        var logger = new CapturingLogger();
+
+        var write = await ThrowingStore(logger).BindHomeOidAsync(ContactId, "W/\"1\"", HomeTenant, Oid, CancellationToken.None);
+
+        write.Status.Should().Be(StoreWriteStatus.Failed);
+        write.Error.Should().Be(nameof(InvalidOperationException));
+        var entry = logger.Entries.Where(e => e.Text.Contains("threw")).Should().ContainSingle().Subject;
+        logger.Entries.Should().OnlyContain(e => e.Exception == null && !e.Text.Contains(ThrownMarker), "no line logs the thrown text");
+        entry.Exception.Should().BeNull();
+        entry.Text.Should().Contain(nameof(InvalidOperationException)).And.NotContain(ThrownMarker).And.NotContainAny(TenantAndOid());
+    }
+
     // ── The pure helper the proof's message uses ─────────────────────────────────────────────────────────────────────────
 
     [Theory]

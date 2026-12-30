@@ -4,7 +4,7 @@
     <title>T191d: the External Collaborators business unit and the Spaarke External Collaborator role, codified with -Apply/-Verify (#2179)</title>
     <phase>Session 28: UAC task 191 build (owner D-13 and the 2026-11-11 answers)</phase>
     <gate>startable</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Defines the only Dataverse privileges a flagged-external systemuser will hold; role and BU writes.</rigor-reason>
     <model-tier>opus</model-tier>

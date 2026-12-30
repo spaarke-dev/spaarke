@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Configuration;
+using Sprk.Bff.Api.Infrastructure.Auth;
 using Sprk.Bff.Api.Infrastructure.Cache;
 using Sprk.Bff.Api.Models.Office;
 using Sprk.Bff.Api.Services.Ai;
@@ -38,6 +39,7 @@ public class ProfileSummaryWorker : BackgroundService, IOfficeJobHandler
 {
     private readonly ILogger<ProfileSummaryWorker> _logger;
     private readonly ServiceBusClient _serviceBusClient;
+    private readonly ServiceBusSenderCache _senderCache;
     private readonly ITenantCache _cache;
     private readonly IProcessingJobService _processingJobService;
     private readonly IJobStatusService _jobStatusService;
@@ -67,10 +69,13 @@ public class ProfileSummaryWorker : BackgroundService, IOfficeJobHandler
         IProcessingJobService processingJobService,
         IJobStatusService jobStatusService,
         IServiceScopeFactory scopeFactory,
-        IOptions<ServiceBusOptions> serviceBusOptions)
+        IOptions<ServiceBusOptions> serviceBusOptions,
+        ServiceBusSenderCache? senderCache = null)
     {
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _serviceBusClient = serviceBusClient ?? throw new ArgumentNullException(nameof(serviceBusClient));
+        // The shared per-queue senders (retry and the indexing hand-off); null builds a private cache (standalone construction).
+        _senderCache = senderCache ?? new ServiceBusSenderCache(serviceBusClient);
         _cache = cache ?? throw new ArgumentNullException(nameof(cache));
         _processingJobService = processingJobService ?? throw new ArgumentNullException(nameof(processingJobService));
         _jobStatusService = jobStatusService ?? throw new ArgumentNullException(nameof(jobStatusService));
@@ -346,7 +351,7 @@ public class ProfileSummaryWorker : BackgroundService, IOfficeJobHandler
             outcome.ErrorMessage);
 
         var retryMessage = message with { Attempt = message.Attempt + 1 };
-        var sender = _serviceBusClient.CreateSender(QueueName);
+        var sender = _senderCache.Get(QueueName);
 
         var sbMessage = new ServiceBusMessage(JsonSerializer.Serialize(retryMessage, JsonOptions))
         {
@@ -358,7 +363,6 @@ public class ProfileSummaryWorker : BackgroundService, IOfficeJobHandler
         };
 
         await sender.SendMessageAsync(sbMessage);
-        await sender.DisposeAsync();
         await args.CompleteMessageAsync(args.Message);
     }
 
@@ -559,7 +563,7 @@ public class ProfileSummaryWorker : BackgroundService, IOfficeJobHandler
             })
         };
 
-        var sender = _serviceBusClient.CreateSender(IndexingQueueName);
+        var sender = _senderCache.Get(IndexingQueueName);
 
         var sbMessage = new ServiceBusMessage(JsonSerializer.Serialize(nextMessage, JsonOptions))
         {
@@ -577,7 +581,6 @@ public class ProfileSummaryWorker : BackgroundService, IOfficeJobHandler
         };
 
         await sender.SendMessageAsync(sbMessage, cancellationToken);
-        await sender.DisposeAsync();
 
         _logger.LogInformation(
             "Queued indexing stage for job {JobId}, document {DocumentId}",

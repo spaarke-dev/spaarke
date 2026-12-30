@@ -528,7 +528,7 @@ task-execute loads task 010-deploy-pcf.poml
     ↓
     EXPLICIT CALL: dataverse-deploy
       ├─→ Detect PCF control type
-      ├─→ Run: pcf-deploy (solution-ZIP import — never pac pcf push for a release)
+      ├─→ Run: pcf-deploy (the only PCF deploy procedure; never pac pcf push)
       ├─→ Verify deployment
       └─→ Return: Success/Failure
   ↓
@@ -599,7 +599,8 @@ project-pipeline validates spec.md
     │   (PCF controls → src/client/pcf/)
     │   (API endpoints → src/server/api/)
     ├─→ Check active PRs for overlapping files
-    │   gh pr list --json number,title,files
+    │   gh pr list --json number,title  +  per PR:
+    │   gh api --paginate repos/{owner}/{repo}/pulls/<n>/files (G-29)
     ├─→ Compare file lists
     ↓
   IF overlap detected:
@@ -636,7 +637,8 @@ task-execute completes implementation
     ├─→ Get current branch files
     │   git diff --name-only origin/master...HEAD
     ├─→ Get active PR files
-    │   gh pr list --json number,files
+    │   gh pr list --json number  +  per PR:
+    │   gh api --paginate repos/{owner}/{repo}/pulls/<n>/files (G-29)
     ├─→ Calculate overlaps
     ↓
   IF overlaps found:
@@ -840,7 +842,7 @@ START: I'm about to write code
       │
       └─ Explicitly invoke domain skill
           ├─ /azure-deploy (Azure infrastructure, BFF API)
-          ├─ /dataverse-deploy (Dataverse, PCF, solutions)
+          ├─ /dataverse-deploy (Dataverse solutions, web resources; PCF is /pcf-deploy)
           └─ /ribbon-edit (ribbon customizations)
 ```
 

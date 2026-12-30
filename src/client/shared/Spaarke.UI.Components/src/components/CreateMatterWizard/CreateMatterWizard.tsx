@@ -16,7 +16,9 @@
  *   4. Next Steps    — follow-on action selection
  *
  * After matter creation, if a Project association was selected, the N:N
- * sprk_Project_Matter_nn relationship is established via IDataService.
+ * sprk_Project_Matter_nn relationship is established through the BFF link
+ * route (PUT /api/v1/child-records/sprk_project/{id}/matters/{id}) with the
+ * injected authenticatedFetch.
  *
  * All generic wizard mechanics (file upload, follow-on steps, state
  * management) are handled by the shared CreateRecordWizard component.
@@ -34,6 +36,7 @@ import type { IWizardSuccessConfig } from '../Wizard/wizardShellTypes';
 import type { ICreateMatterFormState } from './formTypes';
 import { useHandoffFileLeg } from '../CreateRecordWizard/useHandoffFileLeg';
 import { CreateRecordStep } from './CreateRecordStep';
+import { createAiPrefillSession } from '../../hooks/useAiPrefill';
 import {
   MatterService,
   IFollowOnActions,
@@ -45,41 +48,18 @@ import {
 } from './matterService';
 import type { IDataService, INavigationService } from '../../types/serviceInterfaces';
 import { EventService } from '../CreateEventWizard/eventService';
-import { fileProjectUnderMatter } from '../../utils/adapters/bffChildWriteAdapter';
+import { fileProjectUnderMatter, linkProjectToMatter } from '../../utils/adapters/bffChildWriteAdapter';
 import { WorkAssignmentService } from '../CreateWorkAssignmentWizard/workAssignmentService';
 import type { ICreateWorkAssignmentFormState, IAssignWorkState } from '../CreateWorkAssignmentWizard/formTypes';
-import type { IUserBuCascadeDefaults } from '../../services/EntityCreationService';
 import type { AuthenticatedFetchFn } from '../../utils/fetchTypes';
 import type { AssociationResult } from '../AssociateToStep/types';
 import { resolveCurrentUserAsContactAssignee } from '../../services/userLookup';
 import { completeOrClose } from '../../services/surfaceHandoff/readHandoff';
 import { cleanGuid } from '../../utils/guid';
-import { getXrm } from '../../utils/xrmContext';
 import { ProjectFilingChoice, readProjectFiling, type ProjectFiling } from './projectFilingChoice';
 import type { IEmailComposeHandlers } from '../EmailComposer/composeOnlySend';
+import type { IHostStagedFile } from '../FileUpload/fileUploadTypes';
 import { createWebApiFromDataService } from '../../utils/adapters/dataServiceWebApiAdapter';
-
-// ---------------------------------------------------------------------------
-// Dataverse client URL helper
-// ---------------------------------------------------------------------------
-
-/**
- * Returns the Dataverse client URL (e.g. `https://org.crm.dynamics.com`)
- * via Xrm global context. Falls back to `window.location.origin`.
- *
- * Required for building absolute `@odata.id` URIs in N:N $ref payloads —
- * Dataverse rejects relative URIs unless `@odata.context` is supplied.
- */
-function getDataverseClientUrl(): string {
-  try {
-    // Shared cross-frame walker (task 081 / C-8).
-    const clientUrl: string | undefined = getXrm('clientUrl')?.Utility?.getGlobalContext?.()?.getClientUrl?.();
-    if (clientUrl) return clientUrl.replace(/\/+$/, '');
-  } catch {
-    // Cross-origin or missing Xrm — fall through.
-  }
-  return window.location.origin;
-}
 
 // ---------------------------------------------------------------------------
 // Association helper
@@ -89,8 +69,10 @@ function getDataverseClientUrl(): string {
  * Creates a Dataverse association between the newly created matter and the
  * record selected in AssociateToStep.
  *
- * - sprk_project: uses the N:N relationship sprk_Project_Matter_nn
- * - account: uses a direct $ref association on the matter's account lookup
+ * - sprk_project: the N:N relationship sprk_Project_Matter_nn, written by the BFF as the caller
+ *   (`PUT /api/v1/child-records/sprk_project/{projectId}/matters/{matterId}`, task 028, FR-16) through `bff.authenticatedFetch`.
+ *   Without `bff` nothing is sent (never a Dataverse request from the browser) and the link is reported as not made.
+ * - account: the matter's account lookup, through `dataService`
  *
  * An invoice is not offered: its matter, project or work assignment is fixed when it is created, and a wrongly filed
  * invoice is returned to the firm and resubmitted on the right record, never moved (EB-D-231; field-mapping-server-write-path-r1
@@ -104,7 +86,8 @@ function getDataverseClientUrl(): string {
 export async function associateToRecord(
   dataService: IDataService,
   matterId: string,
-  association: AssociationResult
+  association: AssociationResult,
+  bff?: { authenticatedFetch: AuthenticatedFetchFn; bffBaseUrl: string }
 ): Promise<{ success: boolean }> {
   try {
     const { entityType } = association;
@@ -115,25 +98,9 @@ export async function associateToRecord(
     const cleanMatterId = cleanGuid(matterId);
 
     if (entityType === 'sprk_project') {
-      // N:N association via the relationship collection navigation property.
-      // Dataverse REST API: POST /sprk_projects({projectId})/sprk_Project_Matter_nn/$ref
-      // Body: { "@odata.id": "[absolute-base]/sprk_matters({matterId})" }
-      // The `@odata.id` MUST be an absolute URI — Dataverse rejects relative URIs
-      // unless `@odata.context` is also supplied.
-      const apiBase = '/api/data/v9.0';
-      const absoluteApiBase = `${getDataverseClientUrl()}${apiBase}`;
-      const url = `${apiBase}/sprk_projects(${recordId})/sprk_Project_Matter_nn/$ref`;
-      const resp = await fetch(url, {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json; odata.metadata=minimal' },
-        body: JSON.stringify({ '@odata.id': `${absoluteApiBase}/sprk_matters(${cleanMatterId})` }),
-      });
-      if (!resp.ok) {
-        const text = await resp.text().catch(() => resp.statusText);
-        console.warn('[CreateMatterWizard] N:N association response not OK:', resp.status, text);
-        return { success: false };
-      }
+      // N:N association (sprk_Project_Matter_nn), written by the BFF as the caller (task 028, FR-16). A refusal or a
+      // missing seam rejects, and is reported below as a link that was not made.
+      await linkProjectToMatter(bff?.authenticatedFetch, bff?.bffBaseUrl, recordId, cleanMatterId);
       console.info(
         '[CreateMatterWizard] N:N association created:',
         `sprk_project(${recordId}) <-> sprk_matter(${cleanMatterId})`
@@ -210,19 +177,8 @@ export interface ICreateMatterWizardProps {
    */
   resolveSpeContainerId?: () => Promise<string>;
   /**
-   * Resolves the current user's owning Business Unit (`businessUnitId`, `containerId`).
-   * Nothing from it reaches the `sprk_matter` create payload: the container and the search
-   * index are the server's to set (FR-38, FR-40), so the callback stays only as the host's contract.
-   *
-   * The host (solution `main.tsx`) implements this using
-   * `Xrm.Utility.getGlobalContext().userSettings.userId` and calls
-   * {@link EntityCreationService.resolveUserBuDefaults}.
-   */
-  resolveUserBuDefaults?: () => Promise<IUserBuCascadeDefaults>;
-  /**
-   * AAD tenant ID. Forwarded to `MatterService` so post-upload RAG indexing
-   * via the SDAP client (`services/sdap`) can route to the correct multi-tenant index.
-   * When omitted, indexing is skipped (files still upload to SPE successfully).
+   * AAD tenant ID. No longer read for indexing: the server queues post-upload RAG indexing when a file is attached
+   * (bff-performance-r1, FR-02). Kept so existing hosts keep compiling.
    * Typically sourced from solution `config.tenantId` in `main.tsx`.
    */
   tenantId?: string;
@@ -280,6 +236,29 @@ export interface ICreateMatterWizardProps {
    * (CreateRecordWizard's `lockAssociation`). Defaults to `false`.
    */
   lockAssociation?: boolean;
+  /**
+   * Omits the Next Steps step (and every follow-on action it offers) so Finish completes from Enter Info
+   * (spaarkeai-mcp-bff-api-r3 task 027, FR-16; CreateRecordWizard's `hideNextSteps`). Set by the Microsoft 365
+   * Copilot record-create widget. Defaults to `false` — the Next Steps step is shown, as before.
+   */
+  hideNextSteps?: boolean;
+  /**
+   * Files the host already holds and saves with the matter itself (spaarkeai-mcp-bff-api-r3 task 030, FR-04; set by the
+   * Microsoft 365 Copilot record-create widget). Add file(s) lists them as added and read-only, with no drop zone and
+   * no remove; the AI pre-fill runs from them by POSTing `{ "hostFileIds": [...] }` (no bytes) to
+   * `{bffBaseUrl}/api/workspace/matters/pre-fill` through {@link authenticatedFetch}, which the host answers; Finish
+   * uploads nothing and creates no document for them. `initialFileRefs` is then ignored. Omitted — the Add file(s)
+   * step, pre-fill and uploads are as before.
+   */
+  hostStagedFiles?: ReadonlyArray<IHostStagedFile>;
+  /**
+   * The fetch the Finish's nav-prop discovery (`discoverNavProps`: the `/api/data/v9.0/EntityDefinitions(...)`
+   * metadata read) runs through (spaarkeai-mcp-bff-api-r3 task 030, FR-04g), so a host with no Dataverse session
+   * answers it and the global fetch is not called. Covers the matter create and its document link; the Next Steps
+   * follow-ons (work assignment, event) keep their own discovery, so such a host also sets {@link hideNextSteps}.
+   * Omitted — the global fetch, as before.
+   */
+  navPropFetch?: typeof fetch;
 }
 
 // ---------------------------------------------------------------------------
@@ -316,13 +295,15 @@ export const CreateMatterWizard: React.FC<ICreateMatterWizardProps> = ({
   embedded,
   uiScale,
   resolveSpeContainerId,
-  resolveUserBuDefaults,
   tenantId,
   initialFormValues,
   onComplete,
   initialFileRefs,
   initialAssociation,
   lockAssociation,
+  hideNextSteps,
+  hostStagedFiles,
+  navPropFetch,
 }) => {
   // Assistant hand-off pre-seed (task 013): merge the drafted values over the empty
   // defaults so the wizard opens PRE-FILLED. Stable per `initialFormValues` identity
@@ -336,7 +317,13 @@ export const CreateMatterWizard: React.FC<ICreateMatterWizardProps> = ({
   // Fetch the drafted-from session document(s) from the BFF and pre-seed them into the Add
   // file(s) step (via `config.initialFiles`) so they ride the wizard's own upload+link+index
   // pipeline into the new matter's container. Shared with CreateEventWizard via useHandoffFileLeg.
-  const handoffFiles = useHandoffFileLeg(open, initialFileRefs, authenticatedFetch, bffBaseUrl);
+  // mcp-r3 task 030: with host-staged files the hand-off files are not fetched (the Add file(s) step would ignore them).
+  const handoffFiles = useHandoffFileLeg(
+    open,
+    hostStagedFiles ? undefined : initialFileRefs,
+    authenticatedFetch,
+    bffBaseUrl
+  );
 
   // -- Entity-specific form state --
   const [step2Valid, setStep2Valid] = React.useState(false);
@@ -352,6 +339,13 @@ export const CreateMatterWizard: React.FC<ICreateMatterWizardProps> = ({
       setStep2FormValues(seededFormState);
     }
   }, [open, seededFormState]);
+
+  // #4272: what the AI pre-fill remembers across Back-then-Next (the info step remounts): the files already applied and
+  // the fields the user changed. A new one each time the wizard opens.
+  const prefillSessionRef = React.useRef(createAiPrefillSession());
+  React.useEffect(() => {
+    if (open) prefillSessionRef.current = createAiPrefillSession();
+  }, [open]);
 
   // -- Search callbacks --
   const handleSearchContacts = React.useCallback(
@@ -428,6 +422,10 @@ export const CreateMatterWizard: React.FC<ICreateMatterWizardProps> = ({
       // UAT W-2/W-5: files the Assistant create-flow drafted from, fetched above and
       // pre-seeded into the Add file(s) step so they attach to the new matter.
       initialFiles: handoffFiles,
+      // mcp-r3 task 027 (FR-16): opt-in; omitted → Next Steps shown as before.
+      hideNextSteps,
+      // mcp-r3 task 030: opt-in; omitted → the Add file(s) step as before.
+      hostStagedFiles,
 
       // Associate To step — optional step 1.
       // Requires navigationService (for the Dataverse lookup dialog).
@@ -467,6 +465,8 @@ export const CreateMatterWizard: React.FC<ICreateMatterWizardProps> = ({
               dataService={dataService}
               uploadedFileNames={wizardFiles.map(f => f.name)}
               uploadedFiles={wizardFiles}
+              hostStagedFiles={hostStagedFiles}
+              prefillSession={prefillSessionRef.current}
               onValidChange={setStep2Valid}
               onSubmit={values => setStep2FormValues(values)}
               initialFormValues={step2FormValues}
@@ -544,27 +544,13 @@ export const CreateMatterWizard: React.FC<ICreateMatterWizardProps> = ({
           };
         }
 
-        // Resolve the host's BU-derived cascade defaults and hand them to MatterService. Since task 021 (FR-16,
-        // FR-38/FR-40) nothing reads them: the matter's index and container columns are the server's, and the
-        // uploaded files are indexed without naming an index. The call stays so existing hosts keep their
-        // `resolveUserBuDefaults` contract. Non-fatal: if the host doesn't provide it or it throws, the matter is
-        // created the same way.
-        let cascadeDefaults: IUserBuCascadeDefaults | undefined;
-        if (resolveUserBuDefaults) {
-          try {
-            cascadeDefaults = await resolveUserBuDefaults();
-          } catch (err) {
-            const message = err instanceof Error ? err.message : 'Unknown error';
-            console.warn('[CreateMatterWizard] BU cascade resolution failed (non-fatal):', message);
-          }
-        }
-
         const service = new MatterService(
           dataService,
           authenticatedFetch,
           bffBaseUrl,
           context.speContainerId || undefined,
-          tenantId
+          tenantId,
+          navPropFetch
         );
         // Task 021 (FR-16): the server creates the matter (POST /api/v1/child-records/sprk_matter). The
         // AssociateToStep selection goes to that route as the explicit mapping source, and the SERVER maps the
@@ -574,7 +560,6 @@ export const CreateMatterWizard: React.FC<ICreateMatterWizardProps> = ({
           mergedFormValues,
           context.uploadedFiles,
           followOnActions,
-          cascadeDefaults,
           undefined,
           context.association
         );
@@ -687,11 +672,29 @@ export const CreateMatterWizard: React.FC<ICreateMatterWizardProps> = ({
         // If the user selected an association in step 1, create the link now.
         // This is a non-blocking operation -- failure produces a warning, not an error.
         if (context.association?.recordId) {
-          const assocResult = await associateToRecord(dataService, matterId, context.association);
+          const assocResult = await associateToRecord(dataService, matterId, context.association, {
+            authenticatedFetch,
+            bffBaseUrl,
+          });
           if (!assocResult.success) {
+            // #4588: with no link the filing below never runs, so for a project the warning also says what that leaves.
+            // A project the user kept filed under another matter is as they chose: nothing to add.
+            let notFiled = '';
+            if (context.association.entityType === 'sprk_project') {
+              const projectId = cleanGuid(context.association.recordId);
+              const filing = await getProjectFiling(projectId);
+              if (filing.kind !== 'filed') {
+                notFiled =
+                  ' The project is also not filed under this matter. ' +
+                  'Its access does not follow the matter until it is filed.';
+              } else if (moveProjectRef.current[projectId] === true) {
+                notFiled = ` The project was not moved and stays filed under ${filing.label}.`;
+              }
+            }
             result.warnings.push(
               `Matter created, but could not link to "${context.association.recordName}". ` +
-                'You can associate them manually from the matter record.'
+                'You can associate them manually from the matter record.' +
+                notFiled
             );
           } else if (context.association.entityType === 'sprk_project') {
             // Task 195 (#2352): the N:N above is an association; it confers nothing. The project's filing root is its
@@ -805,6 +808,9 @@ export const CreateMatterWizard: React.FC<ICreateMatterWizardProps> = ({
       handoffFiles,
       initialAssociation,
       lockAssociation,
+      hideNextSteps,
+      hostStagedFiles,
+      navPropFetch,
       handleAssociationChange,
       filingView,
       moveProject,

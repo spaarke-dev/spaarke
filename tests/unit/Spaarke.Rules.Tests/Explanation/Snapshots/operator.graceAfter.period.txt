@@ -1,0 +1,1 @@
+Add a grace period of 6 months after the date so far

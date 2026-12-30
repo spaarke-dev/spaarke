@@ -12,12 +12,12 @@ All dimensions are identifiers/counts ONLY — never prompt text, document text,
 |---|---|---|---|
 | `ai.metering.turns` | {turn} | ChatEndpoints — once per completed agent-turn loop turn (FR-P2-01) | `tenant.id`, `user.id`, `tool_budget.spent`, `tool_budget.cap`, `tool_budget.denied` (ADR-016/NFR-09 consumed-vs-cap) |
 | `ai.metering.tool_calls` | {call} | ChatEndpoints — per executed tool call in the turn's ToolChain ledger segments | `tenant.id`, `user.id`, `tool.id`, `outcome` (`executed`) |
-| `ai.metering.tokens` | {token} | ChatEndpoints (loop streaming usage) + OpenAiClient (executor structured completions) | `tenant.id`, `user.id`, `token.type` (`input`/`output`), `source` (`loop`/`executor`), `entry.path`, `ai.model` |
+| `ai.metering.tokens` | {token} | ChatEndpoints (loop streaming usage) + OpenAiClient (executor structured completions) | `tenant.id`, `user.id`, `token.type` (`input`/`output`), `source` (`loop`/`executor`), `entry.path` (`text`/`click`/`event`/`coded`/`request`/`background`), `ai.model` |
 | `ai.metering.capability_invocations` | {invocation} | SessionDispatchOrchestrator (click/text), EventRulesService (event), DailyBriefingCompositeService (coded) | `tenant.id`, `user.id`, `entry.path` (`text`/`click`/`event`/`coded`), `capability` (Binding ucid/consumer-type), `outcome` (`success`/`failed`), `budget.cap` (event path only) |
 | `eventpath.execution` / `eventpath.bound_denial` | {execution}/{denial} | EventRulesService (meter `Sprk.Bff.Api.EventRules`; export registration fixed by task 054) | `event`, `ucid`, `outcome` / `event`, `reason` (no user dims by design — the per-user view lives on `ai.metering.capability_invocations`) |
 | `ai.safety.shield_evaluations` | {evaluation} | PromptShieldService — one per `ScanAsync`, whatever the outcome (AI-ARCHITECTURE assessment rec 2a) | `tenant.id`, `outcome` (`completed`/`blocked`/`failed_open_timeout`/`failed_open_error`) — `failed_open_*` / total = shield fail-open rate |
 
-Attribution plumbing: entry seams begin an `AiMeteringContext` (AsyncLocal) scope; token usage observed deep in `OpenAiClient` inherits tenant/user/entry-path from that scope.
+Attribution plumbing: entry seams begin an `AiMeteringContext` (AsyncLocal) scope; token usage observed deep in `OpenAiClient` inherits tenant/user/entry-path from that scope. Since #3557 every signed-in request runs under a default scope opened by `AuditEnrichmentMiddleware` (caller's `tid`; `oid` only for a delegated user; entry path `request`), and a seam inside it wins. A token count with no scope at all (a queue or scheduled job) is labelled `entry.path` = `background` and carries no `tenant.id`: a job carries no tenant, and the stamp's configured tenant is not the customer's in every deployment model. Before #3557 both of these showed as empty `tenant.id` and empty `entry.path`.
 
 ## Running the pack
 

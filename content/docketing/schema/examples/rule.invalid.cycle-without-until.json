@@ -1,0 +1,81 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "US-PAT-MAINTENANCE",
+  "version": 1,
+  "title": "US utility patent maintenance fees",
+  "description": "Schema example only - INVALID on purpose: a CycleSchedule needs a stop condition.",
+  "ruleType": "CycleSchedule",
+  "assurance": "authored-draft",
+  "effective": {
+    "from": "2013-03-19"
+  },
+  "governingDate": {
+    "kind": "cycleDate"
+  },
+  "scope": {
+    "offices": [
+      "US"
+    ],
+    "ipTypes": [
+      "PATENT"
+    ]
+  },
+  "match": {
+    "trigger": "US.PAT.GRANTED",
+    "tests": [
+      {
+        "attr": "asset.filingType.subtypeCode",
+        "test": "in",
+        "values": [
+          "UTILITY"
+        ]
+      }
+    ]
+  },
+  "hitPolicy": "Unique",
+  "slot": "US-PAT-MAINTENANCE",
+  "cycle": {
+    "periodKind": "MAINTENANCE",
+    "granularity": "right",
+    "base": {
+      "kind": "assetDate",
+      "fact": "asset.dates.grant"
+    },
+    "firstTermNumber": 1,
+    "firstPeriod": "P3Y6M",
+    "period": "P4Y",
+    "grace": {
+      "period": "P6M",
+      "asTier": true
+    },
+    "windowOpenBefore": "P6M",
+    "endOfMonth": false,
+    "roll": {
+      "mode": "forward",
+      "calendar": "USPTO"
+    },
+    "startStageCodes": [
+      "GRANTED"
+    ],
+    "feeDependsOn": [
+      "entitySize"
+    ],
+    "dueTaskType": "PAT.MAINT.FEE",
+    "class": "Mandatory",
+    "gate": "Auto",
+    "closeMode": "quick"
+  },
+  "sources": [
+    {
+      "authorityCode": "35USC41",
+      "part": "offset",
+      "locator": "35 U.S.C. 41(b)"
+    },
+    {
+      "authorityCode": "37CFR1.362",
+      "part": "extension",
+      "locator": "37 CFR 1.362(d), (e)"
+    }
+  ]
+}

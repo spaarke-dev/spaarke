@@ -1,0 +1,71 @@
+{
+  "schemaVersion": "1.0",
+  "description": "Schema example only: every control in use. A tenant on the Comprehensive profile, auto-applying releases, with an annuity provider handling one client's renewals.",
+  "profile": "Comprehensive",
+  "releaseApply": {
+    "mode": "Auto",
+    "impactReportRequired": true,
+    "pinnedRelease": { "releaseId": "docketing/us/2027.Q1.1", "until": "2027-06-30" }
+  },
+  "ruleApplicability": {
+    "entries": [
+      { "scopeKind": "jurisdiction", "values": ["US", "EP"], "enabled": true },
+      { "scopeKind": "ipType", "values": ["DESIGN"], "enabled": false },
+      { "scopeKind": "ruleType", "values": ["Watch"], "enabled": false },
+      { "scopeKind": "practiceGroup", "values": ["LITIGATION"], "enabled": false }
+    ],
+    "excludedRuleKeys": ["US-PAT-OA-NONFINAL"]
+  },
+  "recordScope": {
+    "exclusions": [
+      {
+        "scopeKind": "client",
+        "value": "3f2504e0-4f89-41d3-9a0c-0305e82c3301",
+        "ruleTypes": ["CycleSchedule"],
+        "reason": "Annuity provider handles renewals"
+      },
+      { "scopeKind": "recordType", "value": "SPC" }
+    ]
+  },
+  "fieldWriteControl": {
+    "legalStatusFields": "Confirm",
+    "otherFields": "Auto",
+    "fields": [{ "field": "asset.status.stageCode", "write": "Never" }]
+  },
+  "gateOverrides": [
+    { "ruleKey": "US-PAT-OA-NONFINAL", "gate": "Confirm" },
+    { "ruleKey": "US-TM-RENEWAL-S8-S9", "outcomeType": "Email", "gate": "Draft" }
+  ],
+  "manualValuesWin": true,
+  "recalculation": { "approvalRole": "DOCKETING_ADMINISTRATOR", "previewRequired": true },
+  "projection": {
+    "horizon": "P10Y",
+    "maxSteps": 500,
+    "expectations": [
+      {
+        "actionTypeCode": "US.PAT.OA.NONFINAL.MAILED",
+        "anchorFact": "asset.dates.filing",
+        "lag": "P1Y2M",
+        "whenStageCodes": ["FILED", "EXAMINATION"],
+        "setsCodes": [{ "fact": "asset.status.stageCode", "code": "EXAMINATION" }]
+      }
+    ]
+  },
+  "reminders": {
+    "dispatchHorizon": "P180D",
+    "digestLowUrgency": false,
+    "defaultDelivery": "email",
+    "suppressedReminderSets": ["STD-PATENT-OPTIONAL"]
+  },
+  "killSwitches": {
+    "engine": true,
+    "missSweep": true,
+    "reminderSweep": false,
+    "usptoOdpPoller": true,
+    "usptoTsdrPoller": true,
+    "aiExtraction": false,
+    "aiInterpreter": false
+  },
+  "severityOverrides": { "SA113": "Error", "SA131": "Warning" },
+  "creationTimeDateFacts": ["asset.dates.filing", "asset.dates.earliestPriority"]
+}

@@ -5,7 +5,7 @@
 // Wave G-3, DS-4 §5 re-scope). Replaces IR3GateVerifier's dotnet/pwsh
 // shell-outs: the r3-era gates (analyzers-as-errors / god-class ratchet /
 // tenant-isolation ArchTests / naming-conformance / Graph app-role parity)
-// now run in CI (task 116's deploy-bff-api.yml Build job) against the
+// now run in CI (publish-bff-artifact.yml, task 116) against the
 // platform-BFF artifact BEFORE it is published; this collaborator's job is a
 // PURE C# metadata check that reads their recorded results from the
 // `latest.json` manifest task 116 publishes to the `provisioning-artifacts`
@@ -86,7 +86,7 @@ public abstract record ArtifactManifestVerificationResult
 
 /// <summary>
 /// Deserialized <c>latest.json</c> shape — field names + gate-key vocabulary
-/// match task 116's <c>deploy-bff-api.yml</c> "Generate + push latest.json
+/// match <c>publish-bff-artifact.yml</c>'s "Generate + push latest.json
 /// manifest" step EXACTLY (buildId/sha/sizeBytes/publishedAt/artifactBlobName +
 /// gates.{r3AnalyzersAsErrors,godClassRatchet,archTests,namingConformance,
 /// graphAppRoleParity} each one of "Passed"/"Failed"/"Skipped").
@@ -96,9 +96,16 @@ public abstract record ArtifactManifestVerificationResult
 /// <param name="SizeBytes">Compressed artifact size in bytes, as measured by CI (NFR-01 cross-check).</param>
 /// <param name="ArtifactBlobName">Blob name of the deployable zip (e.g. <c>bff-api-2026.08.19-1.zip</c>).</param>
 /// <param name="Gates">Gate-name → status ("Passed"/"Failed"/"Skipped"), exactly as published.</param>
+/// <param name="RequiredAncestors">
+/// P3 (uac-r2 ruling 5): the manifest's <c>requiredAncestors</c> map — name → { sha, isAncestor }, computed by
+/// publish-bff-artifact.yml from config/bff-required-ancestors.json. Null when the manifest has none (a build published
+/// before P3) — never an error in H9: the step that needs a named commit (H11c) refuses at its own gate. A malformed entry
+/// is left out of the map (so it reads as missing, never as an ancestor).
+/// </param>
 public sealed record ArtifactManifest(
     string BuildId,
     string Sha,
     long SizeBytes,
     string ArtifactBlobName,
-    IReadOnlyDictionary<string, string> Gates);
+    IReadOnlyDictionary<string, string> Gates,
+    IReadOnlyDictionary<string, Models.BffRequiredAncestor>? RequiredAncestors = null);

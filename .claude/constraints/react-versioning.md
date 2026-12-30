@@ -26,7 +26,7 @@ The shared UI library (`@spaarke/ui-components`) serves two consumer tiers with 
   - `createRoot()`, `hydrateRoot()` (React 18 render API)
   - Lexical editor (requires React 18+)
 - Code pages using webpack MUST include React dedup aliases in webpack.config.js
-- Code pages using Vite MUST include React dedup in vite.config.ts `resolve.dedupe`
+- Code pages using Vite build through `createCodePageViteConfig` (`src/solutions/vite.wizard.shared.ts`). `@vitejs/plugin-react` dedupes `react` / `react-dom` itself; a page that also bundles shared-library source (`extraSourceDirs`) MUST pass `dedupe: SINGLE_COPY_DEDUPE` (or a superset) so Fluent is not bundled twice
 
 ## MUST NOT
 

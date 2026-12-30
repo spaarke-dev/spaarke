@@ -103,7 +103,7 @@ public class DocumentCreateStagesCommunicationFieldsGuardTests
             var path = Path.Combine(SourceScan.RepoRoot, file.Replace('/', Path.DirectorySeparatorChar));
             Assert.True(System.IO.File.Exists(path), $"{file} not found; update this guard if the file moved.");
 
-            var sites = OfficeCreateSites(System.IO.File.ReadAllText(path));
+            var sites = OfficeCreateSites(SourceScan.ReadText(path));
             total += sites.Count;
             foreach (var (request, applies) in sites)
             {
@@ -128,7 +128,7 @@ public class DocumentCreateStagesCommunicationFieldsGuardTests
         Assert.True(System.IO.File.Exists(path), $"{File_} not found; update this guard if the file moved.");
 
         Assert.True(
-            StagesCommunicationFields(System.IO.File.ReadAllText(path)),
+            StagesCommunicationFields(SourceScan.ReadText(path)),
             $"{File_}: {Method} no longer calls StageDocumentCommunicationFields(document, request). Without it an "
             + "email-derived sprk_document is created with neither sprk_relatedcommunication nor Restricted "
             + "sprk_accesspermission (task 130, #2126), and no Office test notices because they all mock the create.");
@@ -148,6 +148,13 @@ public class DocumentCreateStagesCommunicationFieldsGuardTests
     private const string IntakeOutputMethod = "RestrictUntilReturn";
 
     /// <summary>
+    /// spaarke-intake-pipeline-r1 task 041: a copy of an email's file, made for the email's request, takes over the Limited level of the email
+    /// or of the attachment document it is copied from.
+    /// </summary>
+    private const string IntakeCopyFile = "src/server/api/Sprk.Bff.Api/Services/Intake/IntakeRequestSubmitService.cs";
+    private const string IntakeCopyMethod = "TakeOverSourceLevel";
+
+    /// <summary>
     /// The closed set of members that may set <c>CreateDocumentRequest.AccessInheritanceRecord</c>, each with the minimum
     /// number of assignments its body must still show (the scan's own signal).
     /// </summary>
@@ -155,6 +162,7 @@ public class DocumentCreateStagesCommunicationFieldsGuardTests
     {
         (OutcomeFile, OutcomeMethod, 2),
         (IntakeOutputFile, IntakeOutputMethod, 1),
+        (IntakeCopyFile, IntakeCopyMethod, 1),
     };
 
     private static readonly Regex RecordAssignment = new(
@@ -186,7 +194,7 @@ public class DocumentCreateStagesCommunicationFieldsGuardTests
         {
             var relative = SourceScan.Relative(file).Replace('\\', '/');
             var allowed = Setters.FirstOrDefault(s => s.File == relative).Method;
-            var outside = RecordAssignmentsOutside(System.IO.File.ReadAllText(file), allowed);
+            var outside = RecordAssignmentsOutside(SourceScan.ReadText(file), allowed);
             if (outside > 0)
                 problems.Add($"{relative}: {outside} assignment(s) of AccessInheritanceRecord outside {allowed ?? "a listed setter"}");
         }
@@ -195,14 +203,14 @@ public class DocumentCreateStagesCommunicationFieldsGuardTests
         {
             var path = Path.Combine(SourceScan.RepoRoot, file.Replace('/', Path.DirectorySeparatorChar));
             Assert.True(
-                System.IO.File.Exists(path) && MethodBody(System.IO.File.ReadAllText(path), method) is { } body
+                System.IO.File.Exists(path) && MethodBody(SourceScan.ReadText(path), method) is { } body
                     && RecordAssignment.Matches(body).Count >= min,
                 $"{file} {method} should set AccessInheritanceRecord ({min}+ assignment(s)): the scan lost its signal.");
         }
 
         Assert.True(problems.Count == 0,
-            "CreateDocumentRequest.AccessInheritanceRecord is set only by OfficeDocumentPersistence.ApplyEmailCommunicationOutcome "
-            + "and NdaIntakeHarness.RestrictUntilReturn (write-path registry I-19, #2177). Decide a new own narrowing in one of "
+            "CreateDocumentRequest.AccessInheritanceRecord is set only by OfficeDocumentPersistence.ApplyEmailCommunicationOutcome, "
+            + "NdaIntakeHarness.RestrictUntilReturn and IntakeRequestSubmitService.TakeOverSourceLevel (write-path registry I-19, #2177). Decide a new own narrowing in one of "
             + "them, or list the new setter here and in task 189's writer guard:\n" + string.Join("\n", problems));
     }
 
@@ -253,6 +261,27 @@ public class DocumentCreateStagesCommunicationFieldsGuardTests
         Assert.Equal(1, RecordAssignmentsOutside(source, IntakeOutputMethod));
         Assert.Equal(2, RecordAssignmentsOutside(source, allowedMethod: null));
         Assert.Equal(2, RecordAssignmentsOutside(source, OutcomeMethod));
+    }
+
+    [Fact(DisplayName = "Task 041 guard control: the intake submit may set the record only inside TakeOverSourceLevel")]
+    public void Control_IntakeCopySetterOutsideTakeOverSourceLevel_IsCounted()
+    {
+        const string source = """
+            internal static void TakeOverSourceLevel(CreateDocumentRequest create, int level)
+            {
+                create.AccessPermission = level;
+                create.AccessInheritanceRecord = AccessInheritance.OwnNarrowing(level).Serialize();
+            }
+
+            private void EnsureDocument()
+            {
+                var create = new CreateDocumentRequest { AccessInheritanceRecord = "x" };
+                TakeOverSourceLevel(create, 1);
+            }
+            """;
+
+        Assert.Equal(1, RecordAssignmentsOutside(source, IntakeCopyMethod));
+        Assert.Equal(2, RecordAssignmentsOutside(source, IntakeOutputMethod));
     }
 
     [Fact(DisplayName = "Task 130 guard control: a CreateDocumentAsync body without the stager call fails the scan")]

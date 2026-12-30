@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Models;
@@ -28,6 +29,12 @@ public sealed record IntakeRequestRunStatusDto(Guid RequestId, string RequestSta
 /// <param name="CurrentStage">The <see cref="IntakeRunStage"/> the run shows, or null before the first stage.</param>
 /// <param name="Stages">The ten stages in order, each with its <see cref="IntakeStageStatuses"/> value.</param>
 /// <param name="OutputDocumentIds">The output documents, only once the run is approved or returned; empty before (FR-11, ADR-015).</param>
+/// <param name="OutputsMayBeIncomplete">Issue #3519: <c>true</c>, on EVERY run of the request, when the caller's own document list (the list the
+/// external route filters the outputs by) was cut short, so an output of the run may be missing from <paramref name="OutputDocumentIds"/>.
+/// It does not depend on which ids are missing: an output can also be absent because the caller may not see it (internal-only, Restricted, a
+/// hidden invoice), and a per-run flag would tell the requester which run has such an output. Omitted from the JSON when <c>false</c> (a
+/// complete answer is byte-for-byte what it was before the field existed); clients read a missing field as <c>false</c>. Never set by the
+/// internal route.</param>
 public sealed record IntakeRunStatusDto(
     Guid RunId,
     string Status,
@@ -35,13 +42,25 @@ public sealed record IntakeRunStatusDto(
     IReadOnlyList<IntakeRunStageStatusDto> Stages,
     DateTimeOffset? CreatedOn,
     DateTimeOffset? CompletedOn,
-    IReadOnlyList<Guid> OutputDocumentIds);
+    IReadOnlyList<Guid> OutputDocumentIds,
+    [property: JsonPropertyName("outputsMayBeIncomplete")]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    bool OutputsMayBeIncomplete = false);
+
+/// <summary>What an <see cref="IntakeOutputDocumentFilter"/> decided (issue #3519).</summary>
+/// <param name="Ids">The released output ids to keep.</param>
+/// <param name="MayBeIncomplete">The list the ids were checked against was cut short (it hit its row cap, or a narrowing, invoice-hiding or
+/// ancestor read failed part-way), so an id missing from <paramref name="Ids"/> may be one the caller could see but the list did not reach.
+/// The service then marks every run, whichever ids are missing. Always false for the internal filter, which asks about the ids themselves
+/// and has no cap.</param>
+public sealed record IntakeOutputFilterResult(IReadOnlySet<Guid> Ids, bool MayBeIncomplete = false);
 
 /// <summary>
 /// Which of a request's released output document ids the caller may see (task 024, uac-r2 ruling item 3): the subset of
-/// <paramref name="documentIds"/> to keep. A fault propagates (the route's 503).
+/// <paramref name="documentIds"/> to keep, and whether that subset may be short because the list it came from was cut short (issue #3519).
+/// A fault propagates (the route's 503).
 /// </summary>
-public delegate Task<IReadOnlySet<Guid>> IntakeOutputDocumentFilter(Guid requestId, IReadOnlyCollection<Guid> documentIds, CancellationToken ct);
+public delegate Task<IntakeOutputFilterResult> IntakeOutputDocumentFilter(Guid requestId, IReadOnlyCollection<Guid> documentIds, CancellationToken ct);
 
 /// <summary>One stage of a run: its name, its status and, when known, when it reached that status.</summary>
 public sealed record IntakeRunStageStatusDto(string Name, string Status, DateTimeOffset? At);
@@ -139,7 +158,9 @@ public class IntakeRunStatusService
     /// </summary>
     /// <param name="keepOutputs">Which released output document ids the caller may see: an internal caller's
     /// <see cref="CallerReadableOutputs"/>, the external route's own document list of the request. Required, so no caller can skip the
-    /// rule. Asked only when a run has released outputs; an id it does not return is dropped; a fault propagates (503).</param>
+    /// rule. Asked only when a run has released outputs; an id it does not return is dropped, and when it reports its list cut short, every
+    /// run is marked <see cref="IntakeRunStatusDto.OutputsMayBeIncomplete"/> (never only the runs that lost an id, which would reveal an
+    /// output the caller may not see); a fault propagates (503).</param>
     public virtual async Task<IntakeRequestRunStatusDto?> GetAsync(Guid requestId, IntakeOutputDocumentFilter keepOutputs, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(keepOutputs);
@@ -155,7 +176,23 @@ public class IntakeRunStatusService
         {
             // uac-r2 ruling, item 3: a run's state names its outputs, but only a document the caller could reach through the request is shown.
             var keep = await keepOutputs(requestId, released, ct).ConfigureAwait(false);
-            runs = runs.Select(r => r with { OutputDocumentIds = r.OutputDocumentIds.Where(keep.Contains).ToList() }).ToList();
+
+            // Issue #3519: never drop silently. When the list the filter used was cut short, EVERY run says its outputs may be incomplete,
+            // whichever ids are missing: an id can be absent because the caller may not see it, so a per-run flag would reveal which run has
+            // an output the caller cannot see. Ids are only dropped, never added.
+            runs = runs.Select(r => r with
+            {
+                OutputDocumentIds = r.OutputDocumentIds.Where(keep.Ids.Contains).ToList(),
+                OutputsMayBeIncomplete = keep.MayBeIncomplete,
+            }).ToList();
+
+            if (keep.MayBeIncomplete)
+            {
+                // Ids and counts only (ADR-015). Server-side only: the counts are not caller-visible.
+                _logger.LogInformation(
+                    "Intake run status of request {RequestId}: the caller's document list was cut short, so {Released} released output ids were checked against it and {Kept} kept; all {RunCount} run(s) are marked outputsMayBeIncomplete",
+                    requestId, released.Count, released.Count(keep.Ids.Contains), runs.Count);
+            }
         }
 
         return new IntakeRequestRunStatusDto(requestId, RequestStageName(stage), runs);
@@ -173,7 +210,7 @@ public class IntakeRunStatusService
         var regarding = (await RegardingRequestAsync(requestId, documentIds, ct).ConfigureAwait(false)).ToList();
         if (regarding.Count == 0)
         {
-            return new HashSet<Guid>();
+            return new IntakeOutputFilterResult(new HashSet<Guid>());
         }
 
         var rights = await _probe.GetCallerRightsForRecordsOrUnknownAsync(
@@ -183,7 +220,8 @@ public class IntakeRunStatusService
             throw new InvalidOperationException("The caller's rights on the request's output documents could not be read.");
         }
 
-        return regarding.Where((_, i) => rights[i]!.Value.HasFlag(AccessRights.Read)).ToHashSet();
+        // The ids are asked about directly, so this filter has no list to be cut short: it never reports MayBeIncomplete.
+        return new IntakeOutputFilterResult(regarding.Where((_, i) => rights[i]!.Value.HasFlag(AccessRights.Read)).ToHashSet());
     };
 
     /// <summary>The Dataverse entity set of <c>sprk_document</c>, for the caller's rights on an output document.</summary>

@@ -17,6 +17,7 @@ import { FluentProvider } from '@fluentui/react-components';
 import { IInputs } from './generated/ManifestTypes';
 import { VisualHostRoot } from './components/VisualHostRoot';
 import { ErrorBoundary } from '@spaarke/visuals';
+import { getColorSchemeClassName } from '@spaarke/ui-components/dist/utils/themeStorage';
 import { resolveTheme, setupThemeListener } from './providers/ThemeProvider';
 
 export interface IVisualHostHostProps {
@@ -41,7 +42,7 @@ export const VisualHostHost: React.FC<IVisualHostHostProps> = ({ context, notify
   }, [context]);
 
   return (
-    <FluentProvider theme={theme} style={{ width: '100%' }}>
+    <FluentProvider theme={theme} className={getColorSchemeClassName()} style={{ width: '100%' }}>
       <ErrorBoundary>
         <VisualHostRoot context={context} notifyOutputChanged={notifyOutputChanged} />
       </ErrorBoundary>

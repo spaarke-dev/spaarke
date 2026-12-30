@@ -105,7 +105,7 @@ public class ProblemDetailsContentTypeGuardTests
     /// <summary>Every problem-returning method name declared anywhere in the BFF (computed once).</summary>
     private static readonly Lazy<IReadOnlySet<string>> BffProblemReturningMethods = new(() =>
         BffSourceFiles()
-            .SelectMany(f => ProblemReturningMethods(StripComments(File.ReadAllText(f))))
+            .SelectMany(f => ProblemReturningMethods(StripComments(SourceScan.ReadText(f))))
             .ToHashSet(StringComparer.Ordinal));
 
     // =============================================================================================
@@ -159,7 +159,7 @@ public class ProblemDetailsContentTypeGuardTests
         Assert.True(files.Count > 100, $"Expected the Sprk.Bff.Api source tree; found {files.Count} .cs files.");
         Assert.Contains(files, f => f.EndsWith("RagEndpoints.cs", StringComparison.Ordinal));
         Assert.True(
-            files.Sum(f => Regex.Matches(File.ReadAllText(f), @"\bResults\.Problem\(").Count) > 50,
+            files.Sum(f => Regex.Matches(SourceScan.ReadText(f), @"\bResults\.Problem\(").Count) > 50,
             "Expected many sanctioned Results.Problem( sites in the BFF source.");
     }
 
@@ -249,7 +249,7 @@ public class ProblemDetailsContentTypeGuardTests
 
     private static List<Violation> ScanBff()
         => BffSourceFiles()
-            .SelectMany(f => Scan(SourceScan.Relative(f), File.ReadAllText(f)))
+            .SelectMany(f => Scan(SourceScan.Relative(f), SourceScan.ReadText(f)))
             .ToList();
 
     private static List<Violation> Scan(string file, string source)

@@ -432,7 +432,7 @@ public class AnalysisOrchestrationServiceTests
 
         _workingDocumentServiceMock
             .Setup(x => x.FinalizeAnalysisAsync(It.IsAny<Guid>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
-            .Returns(Task.CompletedTask);
+            .ReturnsAsync(true);
     }
 
     private static async IAsyncEnumerable<string> AsyncEnumerable(IEnumerable<string> items)

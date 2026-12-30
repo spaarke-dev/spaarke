@@ -1,7 +1,7 @@
 /**
  * HardSlashExecutor.ts — R6 task 081 / D-D-02 (Pillar 8 hard-slash executor).
  *
- * Deterministic dispatcher for the SIX hard-slash commands defined by Q6:
+ * Deterministic dispatcher for the hard-slash commands:
  *
  *   `/clear`            — clear current session conversation history
  *                         (frontend state + DELETE backend session)
@@ -11,19 +11,16 @@
  *   `/export`           — download conversation history as markdown blob
  *   `/save-to-matter`   — persist a conversation summary as a pinned memory
  *                         (matter-fact) via existing `/api/memory/pins`
- *   `/pin`              — pin the currently-focused workspace tab via the
- *                         existing PATCH `/api/ai/chat/sessions/{sessionId}/tabs`
  *
  * Per spec FR-49 + Phase D exit criterion 2:
  *   - Bypasses the LLM entirely. ZERO Azure OpenAI calls.
- *   - <100ms p99 latency. UI commands are pure-frontend; persistence
- *     commands (`/save-to-matter`, `/pin`) await a single short BFF call.
+ *   - <100ms p99 latency. UI commands are pure-frontend; the persistence
+ *     command (`/save-to-matter`) awaits a single short BFF call.
  *
  * Per ADR-013: this module touches only EXISTING BFF endpoints.
  *   - DELETE  `/api/ai/chat/sessions/{sessionId}`           (existing)
  *   - POST    `/api/ai/chat/sessions`                       (existing)
  *   - POST    `/api/memory/pins`                            (existing — task 070-A)
- *   - PATCH   `/api/ai/chat/sessions/{sessionId}/tabs`      (existing — task 065)
  * No new BFF surface; ADR-029 publish-size delta = 0 MB.
  *
  * Per ADR-015: telemetry emission uses `logTelemetryError` (event-only sink).
@@ -33,7 +30,7 @@
  *
  * Per ADR-030: NO new PaneEventBus channel is introduced. The executor only
  *   reuses existing additive event types on the `workspace` channel
- *   (`session_reset`, `tab_edited`).
+ *   (`session_reset`).
  *
  * Per ADR-031: NO new shell stage. Hard slashes operate inside the existing
  *   4-stage lifecycle by reusing the existing `session_reset` event.
@@ -88,7 +85,7 @@ export const TELEMETRY_HARD_SLASH_INVOKED =
 /**
  * Emitted when a hard slash fails (network, validation, persistence). The
  * `error` payload field carries a SAFE error code (e.g. `"network"`,
- * `"missing-matter-id"`, `"no-focused-tab"`) — never the user's raw text.
+ * `"missing-matter-id"`) — never the user's raw text.
  */
 export const TELEMETRY_HARD_SLASH_FAILED =
   'spaarke-ai-hard-slash.failed';
@@ -177,12 +174,6 @@ export type CreateNewSessionFn = () => Promise<string | null>;
 export type GetConversationHistoryFn = () => ConversationMessage[];
 
 /**
- * Function the caller provides for `/pin` to retrieve the currently-focused
- * workspace tab id. Returns null if no tab is focused.
- */
-export type GetFocusedTabIdFn = () => string | null;
-
-/**
  * Function the caller provides for `/export` so the executor can trigger
  * a browser-side file download. Default production impl uses
  * `URL.createObjectURL` + `<a download>`; tests pass a spy.
@@ -214,7 +205,7 @@ export type OpenLibraryModalFn = () => void;
  *
  * EVERY field is required at the type level — callers pass no-op stubs for
  * commands they aren't actively wiring (e.g. an evaluation harness can pass
- * `() => null` for `getFocusedTabId`). This keeps the executor's body free
+ * `() => []` for `getConversationHistory`). This keeps the executor's body free
  * of optional-chaining noise.
  */
 export interface ExecutorContext {
@@ -237,8 +228,6 @@ export interface ExecutorContext {
   createNewSession: CreateNewSessionFn;
   /** Snapshot of the conversation history (consumed by /export + /save-to-matter). */
   getConversationHistory: GetConversationHistoryFn;
-  /** Focused workspace tab id (consumed by /pin). */
-  getFocusedTabId: GetFocusedTabIdFn;
   /** Active matter context (consumed by /save-to-matter when no matterId arg). */
   activeMatterId: string | null;
   /** Trigger a browser-side blob download (consumed by /export). */
@@ -545,93 +534,6 @@ async function execSaveToMatter(
 }
 
 /**
- * `/pin` — pin the currently-focused workspace tab via the existing
- * PATCH `/api/ai/chat/sessions/{sessionId}/tabs` endpoint (task 065).
- *
- * The host owns the focused-tab state; we read it via
- * `ctx.getFocusedTabId()`. Failure modes:
- *   - no session  → `failed-validation` ("no-session")
- *   - no focus    → `failed-validation` ("no-focused-tab")
- *   - HTTP error  → `failed-network`
- *
- * On success, we ALSO dispatch the additive `workspace.tab_edited` event so
- * subscribers (trace widget, conflict resolver) observe the change. Per
- * ADR-015 the event carries field NAMES only.
- */
-async function execPin(ctx: ExecutorContext): Promise<ExecutorResult> {
-  if (ctx.sessionId === null || ctx.sessionId.length === 0) {
-    emitFailed(ctx.telemetry, '/pin', 'no-session');
-    emitInvoked(ctx.telemetry, '/pin', 'failed-validation');
-    return {
-      outcome: 'failed-validation',
-      message: 'Start a chat session before pinning a tab.',
-      errorCode: 'no-session',
-    };
-  }
-
-  const tabId = ctx.getFocusedTabId();
-  if (tabId === null || tabId.length === 0) {
-    emitFailed(ctx.telemetry, '/pin', 'no-focused-tab');
-    emitInvoked(ctx.telemetry, '/pin', 'failed-validation');
-    return {
-      outcome: 'failed-validation',
-      message: 'Focus a workspace tab to pin it.',
-      errorCode: 'no-focused-tab',
-    };
-  }
-
-  // PATCH endpoint shape: { tabs: [{ tabId, isPinned: true }], activeTabId? }
-  // We send a minimal patch — server merges with existing state.
-  const url = buildBffApiUrl(
-    ctx.bffBaseUrl,
-    `/api/ai/chat/sessions/${encodeURIComponent(ctx.sessionId)}/tabs`,
-  );
-
-  try {
-    await ctx.authenticatedFetch(url, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        tabs: [{ tabId, isPinned: true }],
-      }),
-    });
-  } catch (err) {
-    const status = thrownHttpStatus(err);
-    if (status !== null) {
-      emitFailed(ctx.telemetry, '/pin', `http-${status}`);
-      emitInvoked(ctx.telemetry, '/pin', 'failed-network');
-      return {
-        outcome: 'failed-network',
-        message: `Could not pin the tab (HTTP ${status}).`,
-        errorCode: `http-${status}`,
-      };
-    }
-    emitFailed(ctx.telemetry, '/pin', 'network');
-    emitInvoked(ctx.telemetry, '/pin', 'failed-network');
-    return {
-      outcome: 'failed-network',
-      message: 'Could not pin the tab — network error.',
-      errorCode: 'network',
-    };
-  }
-
-  // Dispatch tab_edited so subscribers update. Field NAMES only (ADR-015).
-  ctx.paneEventBus.dispatch('workspace', {
-    type: 'tab_edited',
-    tabId,
-    sessionId: ctx.sessionId,
-    editedFields: ['isPinned'],
-    timestamp: new Date().toISOString(),
-  });
-
-  emitInvoked(ctx.telemetry, '/pin', 'executed');
-  return {
-    outcome: 'executed',
-    message: 'Tab pinned.',
-  };
-}
-
-/**
  * `/playbooks` — open the Playbook Library modal in browse mode (R7 task 094,
  * FR-18 — consumer surface 1 of 3: chat).
  *
@@ -670,7 +572,7 @@ async function execPlaybooks(ctx: ExecutorContext): Promise<ExecutorResult> {
  * Latency targets (Phase D exit criterion 2):
  *   - `/clear`, `/new-session`, `/help`, `/export` — <100ms p99 (pure
  *     frontend or background-only network).
- *   - `/save-to-matter`, `/pin` — <100ms p99 (single short BFF call;
+ *   - `/save-to-matter` — <100ms p99 (single short BFF call;
  *     network jitter accepted but typical p99 well under).
  *
  * The dispatcher catches ANY synchronous or async throw from per-command
@@ -694,8 +596,6 @@ export async function executeHardSlash(
         return await execExport(ctx);
       case '/save-to-matter':
         return await execSaveToMatter(intent, ctx);
-      case '/pin':
-        return await execPin(ctx);
       case '/playbooks':
         return await execPlaybooks(ctx);
       default:

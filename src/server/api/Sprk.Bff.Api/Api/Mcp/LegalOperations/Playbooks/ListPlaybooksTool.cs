@@ -88,7 +88,8 @@ internal sealed class ListPlaybooksTool : McpToolDefinition
     public const string Description =
         "Use for: listing the JPS playbooks (AI analysis recipes) the signed-in user has in Spaarke: their own and the public ones, each "
         + "once, with its id, name, a short description, whether it is the user's own ('owned') or 'public', and its format (JPS). Use it "
-        + "when the user asks which AI analysis recipes exist or needs a playbook's id. The optional nameFilter narrows by a part of the "
+        + "when the user asks which JPS or analysis playbooks they have, can run or are public, or needs a playbook's id: it is the "
+        + "live list, which records and files do not give. The optional nameFilter narrows by a part of the "
         + "name; page continues the list (up to 20 of the user's own and 20 public ones per page). "
         + "Not for: legal or contract-review playbooks as documents (clause positions, negotiation guides): search documents for those; "
         + "a playbook's definition, steps or prompts; creating, changing or sharing a playbook, which is done in Spaarke; analysis results.";

@@ -10,6 +10,8 @@
 jest.mock('@spaarke/ui-components', () => ({
   ...jest.requireActual('../../Spaarke.UI.Components/src/utils/dateLocal'),
   ...jest.requireActual('../../Spaarke.UI.Components/src/components/TodoDetail/types'),
+  // The service's result helpers (#3842): the shared, import-free `ok` / `fail` / `tryCatch`.
+  ...jest.requireActual('../../Spaarke.UI.Components/src/utils/result'),
 }));
 
 import * as React from 'react';

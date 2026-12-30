@@ -107,8 +107,9 @@ public sealed class Issue3306_MatchAllDocumentSearchOneRowPerDocumentTests
     {
         var dataverse = new Mock<IDataverseService>();
         dataverse
-            .Setup(d => d.GetDocumentAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync((string id, CancellationToken _) => new DocumentEntity { Id = id, Name = "Existing document" });
+            .Setup(d => d.GetDocumentSearchDetailsAsync(It.IsAny<IReadOnlyCollection<Guid>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((IReadOnlyCollection<Guid> ids, CancellationToken _) =>
+                (IReadOnlyList<DocumentEntity>)ids.Select(id => new DocumentEntity { Id = id.ToString(), Name = "Existing document" }).ToList());
         return dataverse.Object;
     }
     private static SemanticSearchRequest Request(string? query, int limit, int offset = 0) => new()

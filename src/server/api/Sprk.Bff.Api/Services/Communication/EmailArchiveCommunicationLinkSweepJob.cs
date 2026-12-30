@@ -2,6 +2,7 @@ using System.Text.Json;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
+using Spaarke.Dataverse.Onboarding;
 using Spaarke.Scheduling;
 using Sprk.Bff.Api.Services.Office;
 
@@ -59,6 +60,13 @@ namespace Sprk.Bff.Api.Services.Communication;
 /// (up to three hops) and the first link found decides, so linking the parent <c>.eml</c> covers them. The report counts the
 /// DIRECT children (<c>sprk_parentdocument</c> → the archive, any state) of the linked archives (<c>childrenCovered</c>) and of
 /// the unmatched ones (<c>childrenOfUnmatched</c>), so the owner sees the whole unmatched footprint.</para>
+///
+/// <para><b>Filing hand-over</b> (spaarkeai-word-add-in-r1 task 155d, #3879). After each link it writes (Apply only), the archive and
+/// its own children are handed to task 158's machinery (<see cref="CrossPathLink.HandOverToCommunicationFilingAsync"/>): the mirror's
+/// child stamp (<c>sprk_relatedcommunication</c> = C on every parent-only child of C's archives, other archives' children included)
+/// and the create helper's "unfiled at create" entry, which the */2 alignment job's retry files with C's filing while its write
+/// switch is on. This job writes no filing lookup itself. The report's <c>filing</c> counts what was handed over, by entry outcome
+/// (a legacy child with no source type is <c>documentNotAFollower</c>). A hand-over fault never fails the link.</para>
 ///
 /// <para><b>Dry run by default.</b> The job writes only when <see cref="ApplyKey"/> is <c>true</c> (an App Service setting,
 /// <c>EmailArchiveLinkSweep__Apply</c>; absent or unparseable = dry run). A dry run reads, classifies and counts
@@ -214,8 +222,12 @@ public sealed class EmailArchiveCommunicationLinkSweepJob : IScheduledJob
         {
             using var scope = _scopeFactory.CreateScope();
             var entityService = scope.ServiceProvider.GetRequiredService<IGenericEntityService>();
+            // Task 155d: the mirror a linked archive is handed to (Scoped, the registration CommunicationModule makes).
+            var filingMirror = apply ? scope.ServiceProvider.GetService<EmailDocumentFilingMirror>() : null;
+            var guard = scope.ServiceProvider.GetRequiredService<MigrationGuard>();
 
-            await SweepAsync(entityService, apply, maxDocuments, report, problems, context, cancellationToken).ConfigureAwait(false);
+            await SweepAsync(entityService, filingMirror, guard, apply, maxDocuments, report, problems, context, cancellationToken)
+                .ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -278,12 +290,14 @@ public sealed class EmailArchiveCommunicationLinkSweepJob : IScheduledJob
     }
 
     private async Task SweepAsync(
-        IGenericEntityService entityService, bool apply, int maxDocuments, LinkReport report, List<string> problems,
+        IGenericEntityService entityService, EmailDocumentFilingMirror? filingMirror, MigrationGuard guard, bool apply, int maxDocuments, LinkReport report, List<string> problems,
         JobRunContext context, CancellationToken ct)
     {
         report.StartAfter = _cursor;
         var last = _cursor;
         var passComplete = false;
+        // Data onboarding task 016: the guard's columns this environment has (one remembered metadata read).
+        var guardColumns = await guard.PresentColumnsForAsync(DocumentTable, ct).ConfigureAwait(false);
 
         while (report.Examined < maxDocuments)
         {
@@ -293,7 +307,7 @@ public sealed class EmailArchiveCommunicationLinkSweepJob : IScheduledJob
             IReadOnlyList<Entity> documents;
             try
             {
-                documents = (await entityService.RetrieveMultipleAsync(BuildCandidateQuery(last, take), ct).ConfigureAwait(false)).Entities;
+                documents = (await entityService.RetrieveMultipleAsync(BuildCandidateQuery(last, take, guardColumns), ct).ConfigureAwait(false)).Entities;
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
@@ -312,6 +326,17 @@ public sealed class EmailArchiveCommunicationLinkSweepJob : IScheduledJob
                 ct.ThrowIfCancellationRequested();
                 last = document.Id;
                 report.Examined++;
+
+                // Data onboarding task 016 (FR-19): an email archive of an unreleased import batch is not linked. The cursor moves
+                // on; the next full pass after the batch's release examines it again. Batch status reads are cached.
+                var suppression = await guard
+                    .GetSuppressionAsync(MigrationGuardRow.From(document) with { Table = DocumentTable }, ct: ct)
+                    .ConfigureAwait(false);
+                if (suppression.IsSuppressed)
+                {
+                    report.Suppressed++;
+                    continue;
+                }
 
                 var (reason, communicationId) = await ClassifyAsync(entityService, document, context, ct).ConfigureAwait(false);
                 if (reason == LinkReason.Failed)
@@ -351,6 +376,9 @@ public sealed class EmailArchiveCommunicationLinkSweepJob : IScheduledJob
                         report.Linked++;
                         report.AddLinked(document.Id, communicationId);
                         covered.Add(document.Id);
+                        // Task 155d: the linked archive and its own children go to task 158's filing machinery (never fails the link).
+                        report.Filing.Add(await CrossPathLink.HandOverToCommunicationFilingAsync(
+                            entityService, filingMirror, communicationId, document.Id, _logger, ct).ConfigureAwait(false));
                         break;
                     case LinkOutcome.ChangedSinceRead:
                         report.ChangedSinceRead++;
@@ -377,15 +405,18 @@ public sealed class EmailArchiveCommunicationLinkSweepJob : IScheduledJob
 
     /// <summary>
     /// The next <paramref name="take"/> email archives (any state) with no communication link after <paramref name="after"/>,
-    /// in id order, with the key and the row version.
+    /// in id order, with the key and the row version. <paramref name="guardColumns"/> are the guard's columns this environment has
+    /// (<see cref="MigrationGuard.PresentColumnsForAsync"/>); the batch lookup is selected when it is one of them.
     /// </summary>
-    internal static QueryExpression BuildCandidateQuery(Guid? after, int take)
+    internal static QueryExpression BuildCandidateQuery(Guid? after, int take, string[] guardColumns)
     {
         var query = new QueryExpression(DocumentTable)
         {
             ColumnSet = new ColumnSet(CrossPathLink.EmailMessageIdAttribute, ParentDocumentField, VersionNumberField),
             TopCount = take,
         };
+        if (guardColumns.Contains(MigrationGuard.ImportBatchColumn))
+            query.ColumnSet.AddColumn(MigrationGuard.ImportBatchColumn); // data onboarding task 016: the guard's fact
         query.Criteria.AddCondition(CrossPathLink.IsEmailArchiveAttribute, ConditionOperator.Equal, true);
         query.Criteria.AddCondition(CrossPathLink.LinkedCommunicationAttribute, ConditionOperator.Null);
         if (after is { } cursor)
@@ -671,6 +702,9 @@ public sealed class EmailArchiveCommunicationLinkSweepJob : IScheduledJob
         public bool AlreadyArchivedCheckFailed { get; set; }
         public CountedIds CommunicationAlreadyArchived { get; } = new();
         public int Examined { get; set; }
+
+        /// <summary>Data onboarding task 016: archives MigrationGuard suppressed (an unreleased import batch).</summary>
+        public int Suppressed { get; set; }
         public int Matched { get; set; }
         public int Linked { get; set; }
         public int ChangedSinceRead { get; set; }
@@ -683,6 +717,9 @@ public sealed class EmailArchiveCommunicationLinkSweepJob : IScheduledJob
         public CountedIds NoCommunication { get; } = new();
         public CountedIds Ambiguous { get; } = new();
         public List<object> LinkedSample { get; } = [];
+
+        /// <summary>Task 155d: what the linked archives' hand-over to the filing machinery did (counts only).</summary>
+        public CrossPathLink.FilingHandover Filing { get; } = new();
 
         public void Unmatched(LinkReason reason, Guid documentId)
         {
@@ -711,6 +748,7 @@ public sealed class EmailArchiveCommunicationLinkSweepJob : IScheduledJob
             passComplete = PassComplete,
             enumerationFailed = EnumerationFailed,
             examined = Examined,
+            suppressed = Suppressed,
             linked = apply ? Linked : 0,
             wouldLink = apply ? 0 : Matched,
             hasParent = HasParent.Count,
@@ -725,6 +763,13 @@ public sealed class EmailArchiveCommunicationLinkSweepJob : IScheduledJob
             childCountFailed = ChildCountFailed,
             communicationAlreadyArchived = CommunicationAlreadyArchived.ToJson(),
             alreadyArchivedCheckFailed = AlreadyArchivedCheckFailed,
+            filing = new
+            {
+                childrenStamped = Filing.ChildrenStamped,
+                faults = Filing.Faults,
+                entries = Enum.GetValues<EmailDocumentFilingMirror.CreateFiling.CreateEntryOutcome>().ToDictionary(
+                    o => JsonNamingPolicy.CamelCase.ConvertName(o.ToString()), o => Filing.Entries.GetValueOrDefault(o)),
+            },
             linkedListed = LinkedSample.Count,
             linkedDocuments = LinkedSample,
             unmatched = new

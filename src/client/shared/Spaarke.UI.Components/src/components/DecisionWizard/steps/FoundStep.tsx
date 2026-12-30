@@ -14,6 +14,9 @@
  * Two optional seams for a host that cannot hold every line or open a record in a modal (the MCP widget): `evidenceLinks` gives an evidence
  * line that names a record (`ref` = `{table}:{guid}`, as the evaluator writes it) an "Open in Spaarke" link through `openRecord`, and
  * `item.evidenceTruncation` says "Showing N of M" under the lines. A line the server withheld never links. Absent: neither, as before.
+ * Owner 2026-12-11: a line that names a DOCUMENT (`sprk_document:{guid}`, e.g. the intake approval's redline and submitted document) links
+ * whenever the host can open a record, with or without `evidenceLinks`, so the reviewer can open what they approve in one click; every
+ * other line keeps the seam's rule.
  */
 
 import * as React from 'react';
@@ -37,8 +40,10 @@ import {
 import { cleanGuid } from '../../../utils/guid';
 import { EvidenceLine } from '../../ConsoleKit/EvidenceLine';
 import { composeIssueLine } from '../../Worklist/composeIssueLine';
+import { coreNumberToShow } from '../decisionDisplay';
 import { useDecisionItem } from '../decisionItemContext';
 import { refusedEditLabel } from '../refusedEditLabels';
+import type { DecisionEvidenceRef } from '../decisionWizardTypes';
 
 const useStyles = makeStyles({
   root: { display: 'flex', flexDirection: 'column', rowGap: tokens.spacingVerticalL },
@@ -83,8 +88,8 @@ const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const LOGICAL_NAME = /^[a-z][a-z0-9_]*$/;
 
 /**
- * The record an evidence line names: its `ref` is `{table}:{guid}` (`SignalEvaluator`). Anything else (a snapshot, a document, a ref that
- * is not that shape) names no record, so it gets no link: the type is never guessed.
+ * The record an evidence line names: its `ref` is `{table}:{guid}` (`SignalEvaluator`). Anything else (a snapshot, a ref that is not
+ * that shape) names no record, so it gets no link: the type is never guessed.
  */
 function evidenceTarget(ref: string): { entity: string; id: string } | null {
   const at = ref.indexOf(':');
@@ -92,6 +97,65 @@ function evidenceTarget(ref: string): { entity: string; id: string } | null {
   const entity = ref.slice(0, at).trim().toLowerCase();
   const id = cleanGuid(ref.slice(at + 1));
   return LOGICAL_NAME.test(entity) && GUID.test(id) ? { entity, id } : null;
+}
+
+/**
+ * The record tables whose evidence lines link without the `evidenceLinks` seam (owner 2026-12-11): a document opens its own form, and so
+ * does the run's clause table (`sprk_analysis`). Both only when the line carries its label (see {@link evidenceLinkTarget}).
+ */
+const ALWAYS_LINKED_ENTITIES: ReadonlySet<string> = new Set(['sprk_document', 'sprk_analysis']);
+
+/**
+ * The record an evidence line links to: none for a withheld line or with no host to open it; a document or clause table always, but only
+ * when the line has a label (a line whose label was cleared, for a secure-family difference, renders unlinked: no label, no link); else only
+ * under the seam.
+ */
+function evidenceLinkTarget(
+  e: DecisionEvidenceRef,
+  canOpen: boolean,
+  evidenceLinks: boolean | undefined
+): { entity: string; id: string } | null {
+  if (!canOpen || e.withheld) return null;
+  const target = evidenceTarget(e.ref);
+  if (!target) return null;
+  if (evidenceLinks) return target;
+  return ALWAYS_LINKED_ENTITIES.has(target.entity) && !!e.text?.trim() ? target : null;
+}
+
+/** A predicate path the evaluator cites on an evidence line (`all[0]`, `any[2]`, `all[0].path`, `when`): internal, never shown as it is. */
+const PREDICATE_PATH = /^(?:(?:all|any|none)\[\d+\](?:\.[\w[\]]+)*|when)$/i;
+
+/**
+ * What an evidence line says it tested, in words. The server cites the clause by its path (`all[N]`); the rule's description
+ * has the same clause in words under that id, so the line shows that. A path the description does not hold reads as a
+ * generic "a condition of this rule" (never the path itself); any other text is already words and is shown as it is.
+ */
+function clauseInWords(clause: string | undefined, described: ReadonlyMap<string, string>): string | undefined {
+  const id = clause?.trim();
+  if (!id) return undefined;
+  const words = described.get(id)?.trim();
+  if (words) return words;
+  return PREDICATE_PATH.test(id) ? 'a condition of this rule' : id;
+}
+
+/**
+ * A witness line that names a row (`ref` = `{table}:{guid}`) and is not withheld, but whose display text is empty (a communication
+ * with no subject): the row exists, so the line must not read "Missing". Says what is blank, by the kind of record. A line with no
+ * row ref, a Missing tier, or withheld text is not a witness with a blank title and keeps what it was.
+ */
+function blankTitleOf(kind: string): string {
+  const k = kind
+    .trim()
+    .toLowerCase()
+    .replace(/^sprk_/, '');
+  if (k === 'communication') return '(no subject)';
+  if (k === 'budgetrevision') return '(no name)';
+  return '(no title)';
+}
+
+function witnessText(e: DecisionEvidenceRef): string | null {
+  if (e.text?.trim() || e.withheld) return e.text;
+  return e.tier !== 'Missing' && !e.subject && evidenceTarget(e.ref) ? blankTitleOf(e.kind) : e.text;
 }
 
 export const FoundStep: React.FC = () => {
@@ -107,7 +171,10 @@ export const FoundStep: React.FC = () => {
   // The note is about the item's own lines: a closed item shows its stored snapshot, which the host does not bound.
   const truncation = !resolution?.factSnapshot ? (item.evidenceTruncation ?? null) : null;
   const clauses = plan.ruleDescription?.clauses ?? [];
+  const clauseWords = new Map(clauses.map(c => [c.clauseId, c.text] as const));
   const coreName = item.core?.name?.trim() || null;
+  const coreNumber = coreNumberToShow(item.core);
+  const numberSuffix = coreNumber ? ` (${coreNumber})` : '';
   const coreLabel = item.core?.typeLabel?.trim() || 'record';
   const coreType = item.core?.recordType.trim() || '';
   const coreId = item.core?.recordId.trim() || '';
@@ -141,9 +208,10 @@ export const FoundStep: React.FC = () => {
       canOpenSubject ? (
         <React.Fragment key="subject">
           {coreLabel}: <Link onClick={openSubject}>{coreName}</Link>
+          {numberSuffix}
         </React.Fragment>
       ) : (
-        `${coreLabel}: ${coreName}`
+        `${coreLabel}: ${coreName}${numberSuffix}`
       )
     ) : (
       'Not filed on a record'
@@ -219,6 +287,8 @@ export const FoundStep: React.FC = () => {
               <li key={`${edit.index}-${edit.code}-${i}`} data-testid="by-hand-edit">
                 {/* The edit's plan index is deliberately not shown: it is not the clause table's row number (1..N). */}
                 <Body1>
+                  {/* Task 021c-3: a run with several subject documents names the document; one subject shows exactly as before. */}
+                  {typeof edit.subject === 'number' ? `Document ${edit.subject + 1}: ` : null}
                   {edit.topicId ? edit.topicId : 'Topic not named'}
                   {' - '}
                   {refusedEditLabel(edit.code)}
@@ -233,6 +303,12 @@ export const FoundStep: React.FC = () => {
             </Caption1>
           ) : null}
         </div>
+      ) : null}
+
+      {plan.refusedEditsNote && !refusedEdits && !closed ? (
+        <Caption1 className={styles.meta} data-testid="by-hand-not-listed">
+          {plan.refusedEditsNote}
+        </Caption1>
       ) : null}
 
       {item.sentence ? (
@@ -256,17 +332,20 @@ export const FoundStep: React.FC = () => {
         ) : (
           evidence.map((e, i) => {
             // A withheld line is on a record the reader may not see: it never links.
-            const target = evidenceLinks && openRecord && !e.withheld ? evidenceTarget(e.ref) : null;
+            const target = evidenceLinkTarget(e, openRecord != null, evidenceLinks);
             return (
               <EvidenceLine
                 key={`${e.kind}-${e.ref}-${i}`}
                 tier={e.tier}
-                text={e.text}
+                text={witnessText(e)}
                 subject={e.subject}
                 withheld={e.withheld}
                 source={e.source}
-                asOf={e.asOf}
-                clause={e.clause}
+                // A witness line's date is the date of the record it names (the email, the invoice), not when the item was
+                // evaluated: it reads "dated", and a line with no value to date shows no date.
+                asOf={witnessText(e)?.trim() || e.withheld ? e.asOf : undefined}
+                asOfLabel="dated"
+                clause={clauseInWords(e.clause, clauseWords)}
                 actions={
                   target ? (
                     <Link

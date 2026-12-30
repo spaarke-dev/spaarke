@@ -6,7 +6,7 @@
  *   - Type-appropriate icon (PDF / DOCX / XLSX / PPTX / TXT / MSG / EML)
  *   - File name (truncated with tooltip)
  *   - Formatted file size (KB / MB)
- *   - Remove button (DismissRegular)
+ *   - Remove button (DismissRegular), omitted when the list is `readOnly` (spaarkeai-mcp-bff-api-r3 task 030)
  *
  * All colors via Fluent v9 semantic tokens — zero hardcoded values.
  */
@@ -21,7 +21,7 @@ import {
   TableRegular,
   DismissRegular,
 } from '@fluentui/react-icons';
-import { IUploadedFileListProps, IUploadedFile, UploadedFileType } from './fileUploadTypes';
+import { IUploadedFileListProps, IUploadedFileListItem, UploadedFileType } from './fileUploadTypes';
 
 // ---------------------------------------------------------------------------
 // Styles
@@ -153,16 +153,17 @@ const FileTypeIcon: React.FC<IFileIconProps> = ({ fileType }) => {
 // ---------------------------------------------------------------------------
 
 interface IFileRowProps {
-  file: IUploadedFile;
-  onRemove: (fileId: string) => void;
+  file: IUploadedFileListItem;
+  onRemove?: (fileId: string) => void;
   disabled?: boolean;
+  readOnly?: boolean;
 }
 
-const FileRow: React.FC<IFileRowProps> = ({ file, onRemove, disabled }) => {
+const FileRow: React.FC<IFileRowProps> = ({ file, onRemove, disabled, readOnly }) => {
   const styles = useStyles();
 
   const handleRemove = React.useCallback(() => {
-    onRemove(file.id);
+    onRemove?.(file.id);
   }, [file.id, onRemove]);
 
   return (
@@ -180,17 +181,19 @@ const FileRow: React.FC<IFileRowProps> = ({ file, onRemove, disabled }) => {
         </Text>
       </div>
 
-      <Tooltip content={`Remove ${file.name}`} relationship="label" withArrow>
-        <Button
-          appearance="subtle"
-          size="small"
-          icon={<DismissRegular />}
-          className={styles.removeButton}
-          onClick={handleRemove}
-          aria-label={`Remove ${file.name}`}
-          disabled={disabled}
-        />
-      </Tooltip>
+      {!readOnly && (
+        <Tooltip content={`Remove ${file.name}`} relationship="label" withArrow>
+          <Button
+            appearance="subtle"
+            size="small"
+            icon={<DismissRegular />}
+            className={styles.removeButton}
+            onClick={handleRemove}
+            aria-label={`Remove ${file.name}`}
+            disabled={disabled}
+          />
+        </Tooltip>
+      )}
     </li>
   );
 };
@@ -199,7 +202,12 @@ const FileRow: React.FC<IFileRowProps> = ({ file, onRemove, disabled }) => {
 // UploadedFileList (exported)
 // ---------------------------------------------------------------------------
 
-export const UploadedFileList: React.FC<IUploadedFileListProps> = ({ files, onRemove, disabled = false }) => {
+export const UploadedFileList: React.FC<IUploadedFileListProps> = ({
+  files,
+  onRemove,
+  disabled = false,
+  readOnly = false,
+}) => {
   const styles = useStyles();
 
   if (files.length === 0) {
@@ -209,7 +217,7 @@ export const UploadedFileList: React.FC<IUploadedFileListProps> = ({ files, onRe
   return (
     <ol className={styles.list} aria-label={`Uploaded files (${files.length})`}>
       {files.map(file => (
-        <FileRow key={file.id} file={file} onRemove={onRemove} disabled={disabled} />
+        <FileRow key={file.id} file={file} onRemove={onRemove} disabled={disabled} readOnly={readOnly} />
       ))}
     </ol>
   );

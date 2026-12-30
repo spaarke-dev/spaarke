@@ -20,7 +20,7 @@ namespace Sprk.Bff.Api.Tests.Integration.Auth.Mcp.Email;
 /// <summary>
 /// The email tools over the REAL BFF host of the send route's contract tests (<see cref="CommunicationRecordAuthorizationHost"/>): the
 /// real <c>CommunicationRecordAuthorizationFilter.AuthorizeSendAsCallerAsync</c>, the real <see cref="CommunicationService"/> (its
-/// <c>SendAsync</c> is what the tool calls), the real <c>ITenantCache</c> (in-memory) and the real matter-document read. Substituted, as in
+/// <c>SendAsync</c> is what the tool calls), the host's in-memory <c>ITenantCache</c> double (<c>InMemoryTenantCache</c>, cleared by the host's <c>Reset()</c>; same key format and atomic set-if-absent as production) and the real matter-document read. Substituted, as in
 /// that host (ADR-038 module boundaries): the channel senders (<see cref="CommunicationRecordAuthorizationHost.EmailSender"/> records
 /// what would go out; no Graph), the access data source behind the real AuthorizationService, the caller-rights probe's seams, the caller
 /// resolver and <see cref="IDocumentDataverseService"/> (the matter's documents). No <c>Mock&lt;HttpMessageHandler&gt;</c>.
@@ -109,12 +109,25 @@ internal sealed class EmailToolsWorld
 
     /// <summary>The matter's documents as <see cref="IDocumentDataverseService.GetDocumentsByMatterAsync"/> returns them.</summary>
     public void MatterHasDocuments(Guid matterId, params (Guid Id, string Name)[] documents) =>
-        Host.Documents.Setup(d => d.GetDocumentsByMatterAsync(matterId, It.IsAny<Guid?>(), It.IsAny<CancellationToken>()))
+        Host.Documents.Setup(d => d.GetDocumentsByMatterAsync(matterId, It.IsAny<Guid?>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(documents.Select(d => new DocumentEntity
             {
                 Id = d.Id.ToString("D"),
                 Name = d.Name,
                 FileName = d.Name,
+                MatterId = matterId.ToString("D"),
+                ModifiedOn = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc),
+            }).ToList());
+
+    /// <summary>The same, with each document's stored file size (<c>null</c> is a document whose size Dataverse does not hold).</summary>
+    public void MatterHasDocuments(Guid matterId, params (Guid Id, string Name, long? FileSize)[] documents) =>
+        Host.Documents.Setup(d => d.GetDocumentsByMatterAsync(matterId, It.IsAny<Guid?>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(documents.Select(d => new DocumentEntity
+            {
+                Id = d.Id.ToString("D"),
+                Name = d.Name,
+                FileName = d.Name,
+                FileSize = d.FileSize,
                 MatterId = matterId.ToString("D"),
                 ModifiedOn = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc),
             }).ToList());

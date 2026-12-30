@@ -1,0 +1,1 @@
+Take the earlier of the date so far and the asset date asset.dates.expiry (when it has no date, it is ignored)

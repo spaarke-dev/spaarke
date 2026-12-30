@@ -17,7 +17,7 @@
  * button (the record-level actions: Refresh, Copy link, Download, Delete request, Submit invoice); one it lists in
  * `sectionActions[section]` is an icon slot in that section card's `HeaderToolbar` (`headerActions` in the section's
  * context). Both are built by one function from the same offers, so the hide-don't-disable rules are the same in both
- * places, and a child dialog's focus returns to whichever button opened it (`useChildDialog`).
+ * places, and a child dialog's focus returns to whichever button opened it (the child's SprkModal does it, #2707).
  *
  * ENVELOPE (ADR-050). A thin config of the canonical `SprkModal`, size `lg`: its own header carries "‹ N of M ›", the
  * title, the window controls and ×; its footer carries Close only. No nested `RecordNavigationModalShell`.
@@ -25,7 +25,8 @@
  * LAYOUT (FR-02). The SprkModal body is unpadded and the template root fills it (height 100%), so the body itself never
  * scrolls. Inside, the toolbar (`RecordCommandBar`), the header and the optional TabList are fixed; only the content
  * region scrolls, with the canonical `thinScrollbarStyle`. The overview is two columns, 66% / 34%, that stack (left
- * first) below 1000px; a type with no right-hand sections uses one full-width column.
+ * first) below 1000px; a type with no right-hand sections uses one full-width column. A config's `full` sections (D-25: the
+ * Events list of a Matter, Project and Work assignment) form a full-width row below both columns at every width.
  *
  * STATES (R3's, same text and test ids as R3's modal): loading, denied (nothing of the record on screen: no toolbar,
  * header, field or section), not found, error (Try again only when retrying can help), deleted.
@@ -41,8 +42,9 @@
  * (who they are, their project levels) is read once per opening, as R3 did, and handed to every section. Refresh re-runs
  * the record read, keeps the record on screen until the new answer arrives, and changes `refreshSignal`, on which every
  * section re-reads. Copy link writes `{origin}{path}?record={token}:{id}`. Submit invoice (Matter, Project, Work assignment;
- * task 007, FR-10) is an action host (`actions/SubmitInvoiceAction.tsx`): offered only when the caller's firms are linked
- * to the record, and (task 010) it opens the submission wizard in a child modal over the record: nothing navigates.
+ * task 007, FR-10) is an action host (`actions/SubmitInvoiceAction.tsx`): offered only when the record's own `/me` entry says
+ * `canSubmitInvoice: true` (the BFF's answer of the submission flow's ceilings and the submit route's caller-and-record checks)
+ * AND one of the caller's `/me` `firms` lists the record in its firm-records read (the firm link, D-106), and (task 010) it opens the submission wizard in a child modal over the record: nothing navigates.
  *
  * COLLAPSIBLE SECTIONS AND CHILD RECORDS (task 013, owner 2026-11-14). The modal tells every section card the record type and
  * the caller's hashed `/me` id (`RecordSectionStateContext`), so a collapsed section is remembered per user and type
@@ -154,6 +156,12 @@ export interface RecordTemplateModalProps {
   seed?: DetailRecord;
   /** Task 015. How this opening reads its record again (a child opened from a list re-reads that list). Absent = the entity's reader. */
   readRecord?: (id: string) => Promise<DetailRecord>;
+  /**
+   * #3713. False when a link to this record could not open it: the record was read through the list it was opened from (a
+   * service request's document) and a `?record=` link reads it on its own, which the caller may not do. Copy link is then
+   * hidden, not offered to fail. Absent = offered (every other opening).
+   */
+  linkable?: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -283,6 +291,7 @@ export const RecordTemplateModal: React.FC<RecordTemplateModalProps> = ({
   nested = false,
   seed,
   readRecord,
+  linkable = true,
 }) => {
   const styles = useStyles();
   const isPhone = useIsPhoneWidth();
@@ -467,7 +476,7 @@ export const RecordTemplateModal: React.FC<RecordTemplateModalProps> = ({
   // shown while its owner offers it; the rest are hidden, not disabled.
   const handlers: Partial<Record<RecordToolbarActionId, () => void | Promise<void>>> = {
     ...(holdNavigation ? {} : { refresh: handleRefresh }),
-    copyLink: handleCopyLink,
+    ...(linkable ? { copyLink: handleCopyLink } : {}),
   };
   // Every action this record's config lists, in the toolbar or in a section's header (task 009).
   const actionIds = recordActionIdsOf(config);
@@ -500,10 +509,12 @@ export const RecordTemplateModal: React.FC<RecordTemplateModalProps> = ({
     };
   };
   // At phone width the secondary actions go to the bar's own "More actions" menu (task 048); its API is unchanged.
-  const actions: RecordCommandBarAction[] = config.toolbar.map(actionId => ({
-    ...actionOf(actionId),
-    overflow: isPhone && PHONE_OVERFLOW_ACTIONS.has(actionId),
-  }));
+  // The bar is the labelled variant (owner 2026-12-02): icon and text, left-aligned, like the model-driven form's command
+  // bar. Each inline button carries `record-action-{id}`; an overflowed one keeps the bar's `record-command-bar-item-{id}`.
+  const actions: RecordCommandBarAction[] = config.toolbar.map(actionId => {
+    const overflow = isPhone && PHONE_OVERFLOW_ACTIONS.has(actionId);
+    return { ...actionOf(actionId), overflow, testId: overflow ? undefined : `record-action-${actionId}` };
+  });
   // A section's header actions (task 009): its offered ones only, as `HeaderToolbar` icon slots (hide, don't disable).
   const headerActionsOf = (section: RecordSectionId): IHeaderToolbarSlot[] =>
     (config.sectionActions?.[section] ?? [])
@@ -626,6 +637,9 @@ export const RecordTemplateModal: React.FC<RecordTemplateModalProps> = ({
           );
         }
         const twoColumns = config.right.length > 0;
+        // D-25 (owner decision 2026-12-11): the full-width row sits below both columns (`.ready` stacks its children), and at
+        // every width, since the columns stack (left, then right) above it.
+        const fullSections = config.full ?? [];
         return (
           <div className={styles.ready}>
             <div
@@ -642,6 +656,11 @@ export const RecordTemplateModal: React.FC<RecordTemplateModalProps> = ({
                 </div>
               )}
             </div>
+            {fullSections.length > 0 && (
+              <div className={styles.column} data-testid="record-template-full">
+                {fullSections.map(section => one(section, false))}
+              </div>
+            )}
           </div>
         );
       }
@@ -682,6 +701,7 @@ export const RecordTemplateModal: React.FC<RecordTemplateModalProps> = ({
             {ready && record && (
               <div className={styles.chrome} data-testid="record-template-chrome">
                 <RecordCommandBar
+                  variant="labelled"
                   className={styles.commandBar}
                   actions={actions}
                   ariaLabel={`${config.label} actions`}

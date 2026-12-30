@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "tables": {
+    "sprk_matter": [
+      { "kind": "hide", "bar": "HomepageGrid", "row": "fx-hide-platform", "location": "Mscrm.HomepageGrid.sprk_matter.Charts" },
+      { "kind": "hide", "bar": "Form", "row": "fx-hide-access-checker", "location": "AccessChecker.OpenDialog.sprk_matter.Button" },
+      { "kind": "hide", "bar": "Form", "row": "fx-hide-spaarke", "location": "sprk.Wizard.Matter.CreateEvent.Button", "ownedBy": "wizard ribbon family", "agreement": "https://github.com/spaarke-dev/spaarke/issues/3000#issuecomment-1" }
+    ]
+  }
+}

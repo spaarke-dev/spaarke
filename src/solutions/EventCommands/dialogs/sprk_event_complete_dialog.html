@@ -167,113 +167,125 @@
         .btn-secondary:hover {
             background: rgba(0, 0, 0, 0.05);
         }
+
+        .dialog-note {
+            color: var(--text-secondary);
+            margin: 0 0 8px;
+        }
+
+        .dialog-error {
+            color: #a4262c;
+            font-size: 12px;
+            margin-top: 4px;
+        }
+
+        :root[data-theme="dark"] .dialog-error {
+            color: #f1707b;
+        }
+
+        .dialog-done {
+            display: none;
+            padding: 24px 0;
+            text-align: center;
+        }
     </style>
 </head>
 <body>
-    <div class="dialog-header">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <polyline points="20 6 9 17 4 12"></polyline>
-        </svg>
-        <h2>Complete Event</h2>
+    <div id="content">
+        <div class="dialog-header">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <polyline points="20 6 9 17 4 12"></polyline>
+            </svg>
+            <h2>Complete Event</h2>
+        </div>
+
+        <div class="event-info">
+            <label>Event</label>
+            <div class="value" id="eventName">Loading...</div>
+        </div>
+
+        <!-- POST /api/v1/events/{id}/complete takes no body: the server records today (in your time zone) as the completed
+             date, so this dialog offers no date or notes field it would ignore. -->
+        <p class="dialog-note">The event will be marked Completed. Spaarke records today as the completion date.</p>
+
+        <div class="button-group">
+            <button type="button" class="btn-secondary" id="cancelBtn">Cancel</button>
+            <button type="button" class="btn-primary" id="completeBtn">Complete Event</button>
+        </div>
     </div>
 
-    <div class="event-info">
-        <label>Event</label>
-        <div class="value" id="eventName">Loading...</div>
-    </div>
-
-    <div class="form-group">
-        <label for="completedDate">Completion Date</label>
-        <input type="date" id="completedDate" required>
-        <div class="hint">Date the event was completed</div>
-    </div>
-
-    <div class="form-group">
-        <label for="completionNotes">Completion Notes (Optional)</label>
-        <textarea id="completionNotes" placeholder="Add any notes about the completion..."></textarea>
-    </div>
-
-    <div class="button-group">
-        <button type="button" class="btn-secondary" id="cancelBtn">Cancel</button>
-        <button type="button" class="btn-primary" id="completeBtn">Complete Event</button>
+    <div id="done" class="dialog-done">
+        <p id="doneText"></p>
     </div>
 
     <script>
         (function() {
-            // Get data passed from parent
+            // The dialog contract (sprk_event_ribbon_commands.js, Spaarke.Event._openDialog): navigateTo passes JSON in the
+            // `data` query parameter, with a one-time `resultKey`. On confirm the result is written to sessionStorage under
+            // that key (same origin and tab as the command, so it crosses the UCI iframes) BEFORE the dialog closes; the
+            // command reads it when navigateTo resolves. Cancel and Escape write nothing. No postMessage, no window.parent
+            // callback.
             var data = {};
             try {
-                var urlParams = new URLSearchParams(window.location.search);
-                data = {
-                    eventId: urlParams.get('eventId'),
-                    eventName: urlParams.get('eventName'),
-                    dueDate: urlParams.get('dueDate')
-                };
+                data = JSON.parse(new URLSearchParams(window.location.search).get('data') || '{}') || {};
             } catch (e) {
-                console.error('Error parsing URL params:', e);
+                data = {};
+            }
+            var finished = false;
+
+            function finish(result) {
+                if (finished) return;
+                finished = true;
+                if (result && data.resultKey) {
+                    try {
+                        window.sessionStorage.setItem(data.resultKey, JSON.stringify(result));
+                    } catch (e) { /* storage unavailable: the command sees no result and changes nothing */ }
+                }
+                closeDialog(!!result);
             }
 
-            // Populate UI
-            document.getElementById('eventName').textContent = data.eventName || 'Unknown Event';
-
-            // Task 098: the event date columns are Date Only ("YYYY-MM-DD"). Local equivalents of @spaarke/ui-components
-            // dateLocal (a dialog web resource cannot import it): the browser's LOCAL calendar day, never the UTC one.
-            function toDateOnly(date) {
-                var m = String(date.getMonth() + 1);
-                var d = String(date.getDate());
-                return date.getFullYear() + '-' + (m.length < 2 ? '0' + m : m) + '-' + (d.length < 2 ? '0' + d : d);
+            function lastOf(list) {
+                return list && list.length ? list[list.length - 1] : null;
             }
 
-            // Set default completion date to today (the user's local day; toISOString() was the UTC date)
-            var today = toDateOnly(new Date());
-            document.getElementById('completedDate').value = today;
-
-            // Cancel button
-            document.getElementById('cancelBtn').addEventListener('click', function() {
-                sendResult({ confirmed: false });
-            });
-
-            // Complete button
-            document.getElementById('completeBtn').addEventListener('click', function() {
-                var completedDate = document.getElementById('completedDate').value;
-                var notes = document.getElementById('completionNotes').value.trim();
-
-                if (!completedDate) {
-                    alert('Please select a completion date.');
-                    return;
+            // Close from inside: click the platform's dialog close button in a same-origin parent frame (the approach of
+            // the shared xrmNavigationServiceAdapter.closeDialog). If none is found, the result is already stored, so the
+            // dialog says so and the user closes it; the command acts when it closes.
+            function closeDialog(confirmed) {
+                var frames = [window, window.parent, window.top];
+                for (var i = 0; i < frames.length; i++) {
+                    try {
+                        var doc = frames[i] && frames[i].document;
+                        // The LAST match: when the Event form itself is in a modal, the outer dialog renders first and
+                        // the topmost (this) dialog last.
+                        var button = doc && (lastOf(doc.querySelectorAll('[data-id="dialogCloseIconButton"]')) ||
+                            lastOf(doc.querySelectorAll('.ms-Dialog-button--close')));
+                        if (button) {
+                            button.click();
+                            return;
+                        }
+                    } catch (e) { /* not reachable: try the next frame */ }
                 }
-
-                sendResult({
-                    confirmed: true,
-                    completedDate: completedDate,
-                    notes: notes || null
-                });
-            });
-
-            // Send result back to parent
-            function sendResult(result) {
-                if (window.parent && window.parent !== window) {
-                    window.parent.postMessage({
-                        type: 'EVENT_COMPLETE_DIALOG_RESULT',
-                        data: result
-                    }, '*');
-                }
-                // Also try Xrm.Navigation.closeForm approach
-                try {
-                    if (window.Xrm || window.parent.Xrm) {
-                        var xrm = window.Xrm || window.parent.Xrm;
-                        xrm.Navigation.closeForm();
-                    }
-                } catch (e) {
-                    // Ignore
-                }
+                document.getElementById('content').style.display = 'none';
+                document.getElementById('done').style.display = 'block';
+                document.getElementById('doneText').textContent = confirmed
+                    ? 'Done. Close this dialog to apply the change.'
+                    : 'Nothing was changed. Close this dialog.';
             }
 
-            // Handle ESC key
             document.addEventListener('keydown', function(e) {
                 if (e.key === 'Escape') {
-                    sendResult({ confirmed: false });
+                    finish(null);
                 }
+            });
+
+            document.getElementById('cancelBtn').addEventListener('click', function() {
+                finish(null);
+            });
+            document.getElementById('eventName').textContent = data.eventName || 'Unknown Event';
+
+            document.getElementById('completeBtn').addEventListener('click', function() {
+                finish({ confirmed: true });
             });
         })();
     </script>

@@ -65,6 +65,15 @@ public record SaveResponse
     public EmailFilingOutcome? EmailFiling { get; init; }
 
     /// <summary>
+    /// spaarkeai-word-add-in-r1 task 155 (D4, owner Q3 "the pane says where it is filed"): the record the save filed the email's
+    /// documents to when that is NOT the record the pane picked — the email already existed in Spaarke, confirmed on another
+    /// record, and its documents follow it. Omitted (<c>null</c>) on every other answer. Additive: clients that do not know the
+    /// field ignore it. Written by the Office save only for a record the caller holds Read on (S16).
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public EmailFiledToReference? EmailFiledTo { get; init; }
+
+    /// <summary>
     /// spaarkeai-word-add-in-r1 task 138 (#2209): a re-save of an email already saved to the same record that named
     /// attachments not yet saved under its <c>.eml</c> — the file names of those attachments, which this save's job adds as
     /// documents under the existing <c>.eml</c> (no second <c>.eml</c>). Omitted (<c>null</c>) on every other answer,
@@ -132,6 +141,21 @@ public record ExistingDocumentReference
     public required Guid Id { get; init; }
 
     /// <summary>Its display name (<c>sprk_documentname</c>).</summary>
+    public required string Name { get; init; }
+}
+
+/// <summary>
+/// spaarkeai-word-add-in-r1 task 155: the record an email's documents were filed to (<see cref="SaveResponse.EmailFiledTo"/>).
+/// </summary>
+public record EmailFiledToReference
+{
+    /// <summary>The record's table (logical name), for example <c>sprk_matter</c>.</summary>
+    public required string EntityType { get; init; }
+
+    /// <summary>The record's id.</summary>
+    public required Guid Id { get; init; }
+
+    /// <summary>The record's display name.</summary>
     public required string Name { get; init; }
 }
 

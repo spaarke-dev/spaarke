@@ -1,0 +1,113 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="701" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>Deploy the Phase 1 BFF spine to DEV (uac-r2 gate)</title>
+    <phase>1 Official-rule spine</phase>
+    <gate>owner OK; request via uac-r2 gate session</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Deployment of merged code through the gate session; no code written here.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Fixed procedure (script, size check, gate request, readback) with explicit checks.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W13c</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Live DEV change through the uac-r2 gate; ordered after schema and must run alone.</parallel-reason>
+    <deps>700, 306, 210, 301, 302, 305, 400, 401, 402, 403, 404, 407, 408, 409, 411, 412, 413, 418, 419, 420, 500, 501, 502, 503, 504, 604, 606</deps>
+    <tags>deploy, azure, bff-api</tags>
+  </metadata>
+
+  <prompt>Apply the 306 table script to DEV, then request the BFF deploy of the Phase 1 spine through the uac-r2 gate session using /bff-deploy, and read the deployment back. The spine covers store and import, catalog sync, evaluation and executor, outcomes, interactive, closures, sweeps and recalculation, admin, provenance and timeline, candidates, review queue, pollers (flags off) and reconciliation, and the MCP read tools.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in the Spaarke BFF deploy procedure and the uac-r2 gate process.</role>
+  <goal>The 306 table exists on DEV; the uac-r2 gate session has deployed a master SHA containing the spine; the read-back and smoke test pass (GET /api/rules/releases/current returns 200 for an admin and 401 anonymously); the publish size is recorded and at most 60 MB; the pollers' flags are off.</goal>
+
+  <context>
+    <background>FR-13, FR-16 to FR-24, FR-26 to FR-30. DEV BFF deploys go through the uac-r2 gate session, never directly (memory feedback_bff-deployment-safety); send the request straight to that session, and the owner gives "BFF deploy {sha}" there. Read back with scripts/Test-BffDevDeployReadback.ps1.</background>
+    <relevant-files>
+      <file role="canonical-reference">scripts/Test-BffDevDeployReadback.ps1</file>
+      <file role="canonical-reference">.claude/skills/bff-deploy/SKILL.md</file>
+      <file role="canonical-reference">The task 306 table script (path in the 306 outputs)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="700" status="pending">Task 700: Deploy Phase 1 schema and seeders to DEV.</dependency>
+      <dependency task="306" status="pending">Task 306: Reminder override, snooze and delivery-log table.</dependency>
+      <dependency task="210" status="pending">Task 210: Module and endpoint skeleton becomes a merge hotspot.</dependency>
+      <dependency task="301" status="pending">Task 301: `sprk_eventtype_ref` codes, completion outcomes and catalog sync.</dependency>
+      <dependency task="302" status="pending">Task 302: Policy-store extensions: Docketing domain, Official scope, release columns, reader isolation.</dependency>
+      <dependency task="305" status="pending">Task 305: Engine write invariants on `sprk_event`.</dependency>
+      <dependency task="400" status="pending">Task 400: Fact resolver (IP read-model adapter + fixture reader).</dependency>
+      <dependency task="401" status="pending">Task 401: Evaluation job and run record.</dependency>
+      <dependency task="402" status="pending">Task 402: Executor core: intent loop, atomic claims, gates, partial state, compensation.</dependency>
+      <dependency task="403" status="pending">Task 403: Event outcomes, task blocks, completion Actions, undo.</dependency>
+      <dependency task="404" status="pending">Task 404: `UpdateField` allow-list, trust order and held changes.</dependency>
+      <dependency task="407" status="pending">Task 407: `Notify` and `Email`-draft outcomes.</dependency>
+      <dependency task="408" status="pending">Task 408: Interactive preview and commit endpoints.</dependency>
+      <dependency task="409" status="pending">Task 409: Closure endpoints: quick, bulk quick, confirm.</dependency>
+      <dependency task="411" status="pending">Task 411: Miss sweep.</dependency>
+      <dependency task="412" status="pending">Task 412: Reminder dispatch sweep.</dependency>
+      <dependency task="413" status="pending">Task 413: Recalculation change sets, rollback and anchor-date recalculation.</dependency>
+      <dependency task="418" status="pending">Task 418: Administrator settings service and admin endpoints.</dependency>
+      <dependency task="419" status="pending">Task 419: Provenance and reporting-by-version endpoints.</dependency>
+      <dependency task="420" status="pending">Task 420: Timeline endpoint (projected on read).</dependency>
+      <dependency task="500" status="pending">Task 500: Candidate Action contract, confirmation gate and dispositions.</dependency>
+      <dependency task="501" status="pending">Task 501: Review-queue backend and labelled examples.</dependency>
+      <dependency task="502" status="pending">Task 502: USPTO ODP poller.</dependency>
+      <dependency task="503" status="pending">Task 503: TSDR poller.</dependency>
+      <dependency task="504" status="pending">Task 504: Reconciliation sweep against office status.</dependency>
+      <dependency task="604" status="pending">Task 604: MCP read-only rules tools.</dependency>
+      <dependency task="606" status="pending">Task 606: Rules browser code page.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Scope: send the uac-r2 gate session the master SHA that contains all dependency tasks and the live 700 and 306 schema; wait for its confirmation and gate result. Never run the deploy yourself. Scope: the BFF deploy.</constraint>
+    <constraint source="project">The 502 and 503 poller feature flags stay off in this deploy; they are turned on in 704. Scope: configuration.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/api.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">live DEV change: needs owner OK before executing. State what will change (306 table script, BFF deploy request for the Phase 1 spine) and wait for the owner's yes in chat.</step>
+    <step order="2">Apply the 306 table script to DEV and read it back.</step>
+    <step order="3">Confirm the publish size is at most 60 MB (escalate above 55 MB) and record it.</step>
+    <step order="4">Send the deploy request (master SHA, merged PR numbers, note that 700 and 306 schema is live) to the uac-r2 gate session via /bff-deploy; wait for its confirmation and gate result and record the reference.</step>
+    <step order="5">After the deploy, run scripts/Test-BffDevDeployReadback.ps1 and smoke test GET /api/rules/releases/current: 200 for an administrator, 401 anonymously. Confirm the poller flags are off.</step>
+    <step order="6">Run context-handoff and record what changed, where and when in notes/deploy-701-phase1-bff-spine.md.</step>
+    <step order="7">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` - the bracketed ASCII token is mandatory, the emoji alone is not greppable; then run pwsh scripts/check-task-status-drift.ps1.</step>
+    <step order="8">If anything deviated from the plan, document it in projects/spaarke-rules-engine-r1/notes/ (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the uac-r2 gate rejects or declines the deploy, STOP; do not deploy the BFF any other way.</trigger>
+    <trigger>If the read-back fails, STOP and escalate per CLAUDE.md section 6.</trigger>
+    <trigger>If the publish size is above 55 MB, STOP and escalate (architecture review threshold; 60 MB is a hard stop).</trigger>
+  </escalation>
+
+  <tools>
+    <tool name="pwsh">Table script, read-back script, smoke test</tool>
+    <tool name="SendMessage">BFF deploy request to the uac-r2 gate session</tool>
+  </tools>
+
+  <outputs>
+    <output type="docs">projects/spaarke-rules-engine-r1/notes/deploy-701-phase1-bff-spine.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">The owner OK is recorded.</criterion>
+    <criterion testable="true">The deploy was performed by the gate session and its reference is recorded.</criterion>
+    <criterion testable="true">The read-back and smoke test pass (200 for an admin, 401 anonymously).</criterion>
+    <criterion testable="true">The publish size is recorded and is at most 60 MB.</criterion>
+    <criterion testable="true">The poller flags are off after the deploy.</criterion>
+  </acceptance-criteria>
+
+  <notes>Brief section 701. The notes file path is derived.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

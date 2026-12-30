@@ -59,12 +59,58 @@ internal static class MalformedMultipartBodies
     /// <summary>ISS-043 fix round 1 (F1): records what a host logs (level, formatted message, exception), to assert the Warning a swallowed body fault leaves.</summary>
     internal sealed class LogCapture : ILoggerProvider
     {
+        private readonly object _gate = new();
+        private TaskCompletionSource _logged = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
         public ConcurrentQueue<(LogLevel Level, string Message, Exception? Exception)> Entries { get; } = new();
 
         public ILogger CreateLogger(string categoryName) => new Logger(this);
 
+        /// <summary>
+        /// Waits until an entry matching <paramref name="predicate"/> has been logged, or throws <see cref="TimeoutException"/>. A test whose
+        /// client can return before the server finishes (an abandoned request surfaces to the client as a cancellation at once) waits on the
+        /// server's own outcome here before asserting what was logged (ISS-049 follow-up: in CI the check once ran before the route's line was written).
+        /// </summary>
+        public async Task WaitForAsync(Func<(LogLevel Level, string Message, Exception? Exception), bool> predicate, TimeSpan timeout)
+        {
+            using var deadline = new CancellationTokenSource(timeout);
+            while (true)
+            {
+                Task next;
+                lock (_gate)
+                {
+                    if (Entries.Any(predicate))
+                    {
+                        return;
+                    }
+
+                    next = _logged.Task;
+                }
+
+                try
+                {
+                    await next.WaitAsync(deadline.Token);
+                }
+                catch (OperationCanceledException) when (deadline.IsCancellationRequested)
+                {
+                    throw new TimeoutException($"No matching log entry within {timeout}. Logged: {string.Join(" | ", Entries.Select(e => e.Level + ": " + e.Message))}");
+                }
+            }
+        }
+
         public void Dispose()
         {
+        }
+
+        private void Add((LogLevel Level, string Message, Exception? Exception) entry)
+        {
+            Entries.Enqueue(entry);
+            lock (_gate)
+            {
+                var logged = _logged;
+                _logged = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                logged.SetResult();
+            }
         }
 
         private sealed class Logger(LogCapture owner) : ILogger
@@ -73,7 +119,7 @@ internal static class MalformedMultipartBodies
             public bool IsEnabled(LogLevel logLevel) => true;
 
             public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
-                owner.Entries.Enqueue((logLevel, formatter(state, exception), exception));
+                owner.Add((logLevel, formatter(state, exception), exception));
         }
     }
 

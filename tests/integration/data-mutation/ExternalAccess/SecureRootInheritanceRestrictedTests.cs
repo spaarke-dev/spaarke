@@ -133,6 +133,26 @@ public class SecureRootInheritanceRestrictedTests : IClassFixture<ProvisionProje
     }
 
     /// <summary>
+    /// #3705: a filed record whose own Access Permission is no known level ranks as Restricted, so the parent's sharee flagged
+    /// external is not passed on to it (a blank-flagged one still is).
+    /// </summary>
+    [Fact]
+    public async Task AFiledRecordWithAnUnknownAccessPermission_IsNeverGivenAParentSharee_FlaggedExternal()
+    {
+        var (matter, workAssignment) = (Guid.NewGuid(), Guid.NewGuid());
+        SecureMatter(_fixture, matter);
+        SecuredWorkAssignment(workAssignment, matter);
+        World.Set("sprk_workassignment", workAssignment, "sprk_accesspermission", new OptionSetValue(100000003));
+
+        await ShareOnMatterAsync(matter, External);
+        await ShareOnMatterAsync(matter, Blank);
+
+        _fixture.ShareMaskOf(matter, External).Should().NotBe(0);
+        _fixture.ShareMaskOf(workAssignment, External).Should().Be(0, "an unknown value ranks as Restricted (#3705)");
+        _fixture.ShareMaskOf(workAssignment, Blank).Should().Be(Mirror, "a blank sprk_isexternal is not external (round 67 item 3)");
+    }
+
+    /// <summary>
     /// The positive twin: the same external sharee IS passed on to a filed record that is not Restricted.
     /// </summary>
     [Fact]

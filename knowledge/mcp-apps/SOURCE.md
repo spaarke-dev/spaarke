@@ -6,7 +6,7 @@
 
 | Repo | URL | Commit SHA | Branch | Captured |
 |---|---|---|---|---|
-| `microsoft/mcp-interactiveUI-samples` | https://github.com/microsoft/mcp-interactiveUI-samples | `3ff302642f19103f26b51582519e5baa880d71c5` | `main` | 2026-05-14 |
+| `microsoft/mcp-interactiveUI-samples` | https://github.com/microsoft/mcp-interactiveUI-samples | `8c2cb6eed8d916dd4d8af355c55133be98da95fd` | `main` | 2026-05-14 |
 
 Commit detail: `2026-04-21 — Merge pull request #92 from shiladityamsft/fix-approvals-box`.
 
@@ -102,8 +102,8 @@ These remain available upstream at the commit SHA recorded above.
 
 | File | Source |
 |---|---|
-| `docs/plugin-mcp-apps.md` | `https://learn.microsoft.com/en-us/microsoft-365/copilot/extensibility/plugin-mcp-apps` (page `ms.date: 2026-04-24`, page `updated_at: 2026-05-12`) |
-| `docs/plugin-mcp-apps-ui-guidelines.md` | `https://learn.microsoft.com/en-us/microsoft-365/copilot/extensibility/plugin-mcp-apps-ui-guidelines` (page `ms.date: 2026-03-06`) |
+| `docs/plugin-mcp-apps.md` | `https://learn.microsoft.com/en-us/plugins/plugin-mcp-apps` (page `ms.date: 2026-04-24`, page `updated_at: 2026-05-12`) |
+| `docs/plugin-mcp-apps-ui-guidelines.md` | `https://learn.microsoft.com/en-us/plugins/plugin-mcp-apps-ui-guidelines` (page `ms.date: 2026-03-06`) |
 | `docs/mcp-apps-announcement.md` | `https://devblogs.microsoft.com/microsoft365dev/mcp-apps-now-available-in-copilot-chat/` |
 
 ## GAPs
@@ -111,3 +111,11 @@ These remain available upstream at the commit SHA recorded above.
 - **`https://learn.microsoft.com/en-us/microsoft-365/copilot/extensibility/declarative-agent-ui-widgets`** — URL returns HTTP 200 OK, but WebFetch returned content **identical** to `plugin-mcp-apps` (same `canonicalUrl`, same `document_id`, same body). The page appears to be a redirect/alias to `plugin-mcp-apps` after Microsoft consolidated the two articles. Not snapshotted separately to avoid duplicate content. Verify at next refresh — if the doc topic gets re-split or renamed, capture the new URL.
 - **`modelcontextprotocol/servers`** — not cloned (see note above). If future Spaarke work needs canonical MCP server reference implementations (e.g., for transport edge cases), revisit.
 - **Approvals Box widget React source** — the widget UI files in `oai-apps-sdk/approvals-box/node/assets/` are pre-bundled HTML only; the upstream React source for those widgets is not in this sample folder. Trey Research widget source is curated instead and demonstrates equivalent patterns.
+
+---
+
+## Refresh 2026-12-11
+
+Re-cloned `microsoft/mcp-interactiveUI-samples` at `8c2cb6eed8d916dd4d8af355c55133be98da95fd` (was `3ff30264`). All 44 curated non-README files identical; README diffs are earlier Step 2.6 edits. Outcome: **docs substantive, samples no change**.
+
+- Docs: `plugin-mcp-apps.md` and `plugin-mcp-apps-ui-guidelines.md` re-fetched (now under `/en-us/plugins/...`; pages updated 2026-12-04 / 2026-11-16). `mcp-apps-announcement.md` (static blog post) date bump only.

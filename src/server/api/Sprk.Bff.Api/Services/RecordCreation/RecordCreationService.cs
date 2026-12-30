@@ -2,6 +2,8 @@ using System.Net;
 using System.Text.Json;
 using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse;
+using Spaarke.Dataverse.Ip.Registration;
+using Spaarke.Dataverse.Invariants;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Access;
@@ -10,6 +12,7 @@ using Sprk.Bff.Api.Services.Ai.Membership.Events;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Dataverse.FieldMapping;
 using Sprk.Bff.Api.Services.ExternalAccess;
+using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.Jobs.Handlers;
 
 namespace Sprk.Bff.Api.Services.RecordCreation;
@@ -69,6 +72,9 @@ internal sealed partial class RecordCreationService
     /// <summary>Creates attempted per record on an autonumber table before the number is reported unavailable.</summary>
     internal const int MaxNumberAttempts = 3;
 
+    /// <summary>Task 407b: a create-only id (<see cref="RecordCreationRequest.CreateOnlyId"/>) is already held by a row; nothing was written.</summary>
+    internal const string RecordIdTakenCode = "record_creation.record_id_taken";
+
     /// <summary>
     /// ebilling-r1 correction (b), verbatim: what the chat create shows when a pre-write rule finds a record the row names
     /// missing or not the caller's to use. The ONE copy (task 017): <see cref="OwnedChildWrite"/>'s invoice-family step reads
@@ -94,6 +100,9 @@ internal sealed partial class RecordCreationService
     private readonly IServiceScopeFactory _scopes;
     private readonly IMembershipEventPublisher _membership;
     private readonly ILogger<RecordCreationService> _logger;
+    private readonly Sprk.Bff.Api.Telemetry.CommunicationTelemetry? _telemetry;
+    private readonly IHttpContextAccessor? _requests;
+    private readonly TimeProvider _time;
 
     public RecordCreationService(
         IRecordOwnershipResolver ownership,
@@ -104,8 +113,17 @@ internal sealed partial class RecordCreationService
         SecureChildShareSynchronizer shares,
         IServiceScopeFactory scopes,
         IMembershipEventPublisher membership,
-        ILogger<RecordCreationService> logger)
+        ILogger<RecordCreationService> logger,
+        Sprk.Bff.Api.Telemetry.CommunicationTelemetry? telemetry = null,
+        IHttpContextAccessor? requests = null,
+        TimeProvider? time = null)
     {
+        _time = time ?? TimeProvider.System;
+        _telemetry = telemetry;
+        // spaarke-ip-module-r1 (uac-r2 pass 1 on the dateless active create): the request a caller's right is created in, whose services and
+        // bearer token the right's CREATED raise uses after the commit (IpCreatingActionRaiser.AfterCreateHookAsync). Optional: with none
+        // (a host without the accessor, a test) nothing is raised, as the hook does with no raiser.
+        _requests = requests;
         _ownership = ownership ?? throw new ArgumentNullException(nameof(ownership));
         _appOnly = appOnly ?? throw new ArgumentNullException(nameof(appOnly));
         _entities = entities ?? throw new ArgumentNullException(nameof(entities));
@@ -144,95 +162,141 @@ internal sealed partial class RecordCreationService
     internal async Task<RecordCreationOutcome> CreateAsync(
         RecordCreationRequest request, RecordCreationPrincipal principal, CancellationToken ct)
     {
-        ArgumentNullException.ThrowIfNull(request);
-        ArgumentNullException.ThrowIfNull(principal);
-        ArgumentException.ThrowIfNullOrWhiteSpace(request.Table);
-        ArgumentNullException.ThrowIfNull(request.Payload);
+        var started = Begin(request, principal, CreateRoute);
+        if (started.Refused is { } unsupported)
+            return unsupported;
 
-        if (principal is RecordCreationPrincipal.SystemPrincipal && request.Payload is not RecordCreationPayload.Mapped)
+        // spaarke-ip-module-r1 task 021 (FR-09; owner 2026-12-08, E2): a caller's IP right that names no family gets a one-member
+        // family first, through this same pipeline; the family is removed again if the right is not created. A system principal
+        // is refused by the right's pre-write rules (caller only), so it never reaches here with a family made. Since master's
+        // DI-010 prologue (Begin), the mapping-purpose refusal, the table refusal and the request validation run before this branch.
+        if (string.Equals(started.Table, IpFamilyInvariant.RightTable, StringComparison.Ordinal)
+            && principal is RecordCreationPrincipal.CallerPrincipal
+            && started.Rule is { GenericCreateRefused: false }
+            && IpFamilyInvariant.NamesNoFamily(request.Payload))
         {
-            throw new ArgumentException(
-                "A system create passes a mapped item: a Web API payload is mapped as the caller, and a system principal has none.",
-                nameof(request));
+            return await CreateRightWithOneMemberFamilyAsync(request, principal, started.CorrelationId, ct).ConfigureAwait(false);
         }
 
-        if (principal is RecordCreationPrincipal.SystemPrincipal && request.Mapping is not null)
-        {
-            throw new ArgumentException(
-                "Field mapping is applied to a caller's create only: the merged row is mapped and checked as the caller.",
-                nameof(request));
-        }
-
-        // Task 018a: references and post-mapping defaults are judged as the caller (step 2's reference pass, step 5).
-        if (principal is RecordCreationPrincipal.SystemPrincipal
-            && (request.ReferenceLookupColumns is { Count: > 0 } || request.PostMappingDefaults is { Count: > 0 }))
-        {
-            throw new ArgumentException(
-                "References and post-mapping defaults are a caller's create only: each is checked as the caller.",
-                nameof(request));
-        }
-
-        var table = request.Table.Trim().ToLowerInvariant();
-        var correlationId = string.IsNullOrWhiteSpace(request.CorrelationId) ? Guid.NewGuid().ToString("N") : request.CorrelationId;
-        var trace = new StepTrace(table, correlationId, _logger);
-        var noun = NounOf(table);
-
-        // Task 042c fix round 4 (owner decision 2026-11-04, ontology D-204): a table whose rows are created only by its own writer
-        // is refused here, with the words of a table this service does not create, before anything is read, mapped, checked or
-        // written, whoever asks (the caller or the system principal). ebilling-r1 task 164a-1: and a table whose generic create
-        // alone is refused (GenericCreateRefused covers both; an invoice line's update and delete are not refused).
-        var rule = TableRules(table);
-        if (rule is null or { GenericCreateRefused: true })
-        {
-            return trace.Refused(new RecordCreationRefusal(RecordCreationRefusalKind.Invalid,
-                RecordCreationRefusal.TableUnsupportedCode, $"'{request.Table}' records are not created here."));
-        }
-
-        ValidateReferenceLookupColumns(table, rule, request);
-        ValidateRouteAuthorizedLookups(table, request, principal);
-        ValidateSecureFromCreation(table, request, principal);
-        var defaults = PostMappingDefaultValues(table, rule, request);
-
+        var (table, rule, noun, correlationId, trace) = (started.Table, started.Rule!, started.Noun, started.CorrelationId, started.Trace);
         Decision decision;
         try
         {
-            decision = await DecideAsync(table, rule, request, principal, defaults, noun, trace, ct).ConfigureAwait(false);
+            decision = await DecideFailClosedAsync(started, request, principal, ct).ConfigureAwait(false);
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        finally
         {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            // NFR-01: a check that faulted is never a pass. The fault's text stays in the log.
-            _logger.LogError(ex,
-                "[RECORD-CREATE] create of {Table} refused: a check before the create faulted at {Step} (correlationId={CorrelationId})",
-                table, trace.Current, correlationId);
-            return trace.Refused(new RecordCreationRefusal(RecordCreationRefusalKind.Unavailable,
-                RecordCreationRefusal.CheckFailedCode,
-                $"A check before the {noun} was created could not be completed, so it was not created."));
+            // Create-latency item 2: the route's access window answers the checks above only. It is closed here, before the one
+            // write, so nothing after the write is answered from it (ArchTest PostCreateNoCallerAccessGuardTests).
+            request.AccessWindowClosedAtWrite?.Close();
         }
 
         if (decision.Refusal is { } refused)
             return trace.Refused(refused);
 
+        // spaarke-ip-module-r1 task 062 (FR-23; uac-r2 pass 1 on the dateless active create): a caller's right raises its creating Action
+        // (CREATED) after the commit, at the end of this method. Decided here, before the write: the tail names no caller holder
+        // (PostCreateNoCallerAccessGuardTests). uac-r2 (3a): the hook gets the caller this create authorised (its object id when the path
+        // carried one, and its systemuserid from step 1), and raises only for a request of that same person. 3b: whether the right is
+        // written active (its derived lifecycle), so a create with no request logs the miss instead of dropping it silently.
+        var createdRaise = principal is RecordCreationPrincipal.CallerPrincipal createdBy
+                           && string.Equals(table, IpFamilyInvariant.RightTable, StringComparison.Ordinal)
+            ? new Sprk.Bff.Api.Services.Ip.Engine.IpCreatedRaiseCaller(createdBy.ObjectId, decision.MakerSystemUserId,
+                Sprk.Bff.Api.Services.Ip.Engine.IpCreatingActionRaiser.IsActiveLifecycle(
+                    decision.Fields!.TryGetValue(IpStatusRules.LifecycleColumn, out var lifecycleAtCreate) ? lifecycleAtCreate : null))
+            : null;
+
         // ── Step 11: ONE app-only create (alternate-key retry on an autonumber table only) ─────────────────────────────
         trace.Begin(RecordCreationStep.Create);
-        var id = request.PreChosenId?.Value ?? Guid.NewGuid(); // DI-183: a caller that must name a faulted create chooses the id first
+        // DI-183: a caller that must name a faulted create chooses the id first. Task 407b: a create-only id is sent with If-None-Match: *.
+        var id = request.CreateOnlyId?.Value ?? request.PreChosenId?.Value ?? Guid.NewGuid();
+
+        // spaarke-ip-module-r1 task 024 (FR-15): a family's or right's reference number is settled here, before the write, and
+        // set in the one create below; a number the row names (a user's family number) is kept, never changed.
+        IpNumberPlan? numbering = null;
+        if (IpReferenceNumberAllocator.Numbers(table))
+        {
+            var planned = await PlanIpNumberAsync(table, decision.Item!, noun, correlationId, ct).ConfigureAwait(false);
+            if (planned.Refusal is { } numberPlanRefusal)
+            {
+                trace.Record(RecordCreationStep.Create, RecordCreationStepState.Refused, "the reference number could not be settled");
+                return trace.Refused(numberPlanRefusal);
+            }
+
+            numbering = planned.Plan;
+        }
+
         // Task 018b-1s (G1): the keys of the body this create sends, exactly as sent (a copy: the create may keep the instance).
-        var writtenColumns = decision.Fields!.Keys.ToArray();
+        var writtenColumns = (numbering is null ? decision.Fields!.Keys : decision.Fields!.Keys.Concat(IpNumberPlan.Columns))
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         // Only the platform's own number is retried: a row that names its number (a server writer's mapped item; a caller's
         // is refused at step 2) collides on THAT number, which no retry changes.
         var retriesTheNumber = rule.AutonumberColumn is not null && !decision.Item!.Columns.Any(c => IsNumberColumn(rule, c));
+        // spaarke-ip-module-r1: every send, a repeat with another number included, is made within the limit a pre-write rule gave its answer.
+        Task SendAsync(Func<CancellationToken, Task> send, CancellationToken token) =>
+            decision.Limit is { } limit ? limit.Time.SendAsync(send, token) : send(token);
         for (var attempt = 1; ; attempt++)
         {
             try
             {
-                await _appOnly.UpdateRecordFieldsAsync(table, id, decision.Fields!, ct).ConfigureAwait(false);
+                if (numbering is null)
+                {
+                    await SendAsync(sending => request.CreateOnlyId is not null
+                        ? _appOnly.CreateRecordFieldsOnlyAsync(table, id, decision.Fields!, sending)
+                        : _appOnly.UpdateRecordFieldsAsync(table, id, decision.Fields!, sending), ct).ConfigureAwait(false);
+                }
+                else if (await IpReferenceNumberAllocator.WriteAsync(
+                             numbering, IpNumberReaders,
+                             (number, norm, token) =>
+                             {
+                                 decision.Fields![IpReferenceNumberAllocator.NumberColumn] = number;
+                                 decision.Fields[IpReferenceNumberAllocator.NormColumn] = norm;
+                                 // Task 407b: a create-only id stays create-only on a numbered create too.
+                                 return SendAsync(sending => request.CreateOnlyId is not null
+                                     ? _appOnly.CreateRecordFieldsOnlyAsync(table, id, decision.Fields, sending)
+                                     : _appOnly.UpdateRecordFieldsAsync(table, id, decision.Fields, sending), token);
+                             },
+                             IsAlternateKeyDuplicate, _logger, ct).ConfigureAwait(false) is { } numberRefusal)
+                {
+                    // The number the row named is held, or every number the pattern offered was taken: nothing was created.
+                    trace.Record(RecordCreationStep.Create, RecordCreationStepState.Refused, "the reference number is held by another row");
+                    return trace.Refused(numberRefusal);
+                }
+
                 break;
             }
-            catch (Exception ex) when (retriesTheNumber && IsAlternateKeyDuplicate(ex))
+            catch (WriteTooLateException)
             {
+                // The first send was not made, or the one before it was refused whole by a number's key (the only fault a send is repeated after):
+                // nothing was written, and the rule's own refusal answers.
+                var past = decision.Limit!.Past;
+                trace.Record(RecordCreationStep.Create, RecordCreationStepState.Refused, "the pre-write checks' time limit was past");
+                _logger.LogWarning("[RECORD-CREATE] create of {Table} refused before its write: {Code} | Reason: {LogCode} (correlationId={CorrelationId})",
+                    table, past.Code, past.LogCode, correlationId);
+                return trace.Refused(MapPreWriteRefusal(past, noun));
+            }
+            catch (Spaarke.Dataverse.RecordIdTakenException) when (request.CreateOnlyId is not null)
+            {
+                // Task 407b: the id is held. The typed answer only: no read of that row, no judgement of it, no update, no retry.
+                return trace.Refused(new RecordCreationRefusal(RecordCreationRefusalKind.Conflict, RecordIdTakenCode,
+                    $"The {noun} was not created: a record already holds its id."));
+            }
+            catch (Exception ex) when ((retriesTheNumber || request.EngineRoute is { IsKnown: true }) && IsAlternateKeyDuplicate(ex))
+            {
+                // Rules-engine task 402: for an engine create the duplicate is the intent key (another create holds the claim) or the
+                // event number. Read which; a held claim is the answer, anything else is the number's, as before.
+                if (request.EngineRoute is { IsKnown: true } && await EngineClaimHeldTracedAsync(decision.Item!, trace, ct).ConfigureAwait(false))
+                {
+                    return trace.Refused(new RecordCreationRefusal(RecordCreationRefusalKind.Conflict, EngineClaimHeldCode,
+                        $"The {noun} was not created: the engine has already created it."));
+                }
+
+                if (!retriesTheNumber)
+                {
+                    trace.Record(RecordCreationStep.Create, RecordCreationStepState.Failed, "the app-only create faulted");
+                    throw;
+                }
+
                 if (attempt >= MaxNumberAttempts)
                 {
                     _logger.LogError(ex,
@@ -249,9 +313,36 @@ internal sealed partial class RecordCreationService
                     "[RECORD-CREATE] The {Noun}'s number was already held by another row (attempt {Attempt} of {Max}); retrying " +
                     "with the next number (correlationId={CorrelationId}).", noun, attempt, MaxNumberAttempts, correlationId);
             }
+            catch (Exception ex) when (!retriesTheNumber && IsAlternateKeyDuplicate(ex)
+                                       && string.Equals(table, IpFamilyInvariant.RightTable, StringComparison.Ordinal))
+            {
+                // spaarke-ip-module-r1 task 021 (FR-10): the right's identity key refused the create (Dataverse rejects it whole,
+                // so nothing landed). The right has other alternate keys, so the identity is confirmed before the refusal names it.
+                if (await IpIdentityDuplicateAsync(decision.Item!, noun, correlationId, ct).ConfigureAwait(false) is { } duplicate)
+                {
+                    trace.Record(RecordCreationStep.Create, RecordCreationStepState.Refused, "the identity key is held by another right");
+                    return trace.Refused(duplicate);
+                }
+
+                trace.Record(RecordCreationStep.Create, RecordCreationStepState.Failed, "the app-only create faulted");
+                _logger.LogError(ex, "[RECORD-CREATE] the app-only create of {Table} faulted on an alternate key other than the identity " +
+                    "(correlationId={CorrelationId})", table, correlationId);
+                throw;
+            }
+            catch (Exception ex) when (!retriesTheNumber && IsAlternateKeyDuplicate(ex) && rule.AlternateKeyDuplicate is not null)
+            {
+                // spaarke-ip-module-r1 task 051: a second class row or design item with the same number on one right. Dataverse rejects the
+                // create whole, so nothing landed; the table's declared refusal answers it (409), never a raw fault.
+                trace.Record(RecordCreationStep.Create, RecordCreationStepState.Refused, "an alternate key is held by another row");
+                _logger.LogWarning("[RECORD-CREATE] create of {Table} refused: an alternate key is held by another row (correlationId={CorrelationId})",
+                    table, correlationId);
+                return trace.Refused(new RecordCreationRefusal(RecordCreationRefusalKind.Conflict,
+                    rule.AlternateKeyDuplicate.Code, rule.AlternateKeyDuplicate.Detail));
+            }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
-                // NFR-03: a create that faulted may have landed, so it is never retried; it propagates as before.
+                // NFR-03: a create that faulted may have landed, so it is never retried; it propagates as before. A send that met its own time limit
+                // (WriteTimeLimit) is such a fault.
                 trace.Record(RecordCreationStep.Create, RecordCreationStepState.Failed, "the app-only create faulted");
                 _logger.LogError(ex, "[RECORD-CREATE] the app-only create of {Table} faulted (correlationId={CorrelationId})",
                     table, correlationId);
@@ -261,6 +352,16 @@ internal sealed partial class RecordCreationService
 
         trace.Record(RecordCreationStep.Create, RecordCreationStepState.Ran, "one app-only create");
 
+        // ── Step 11½: post-create rules (task 051): the row as written, read back as the app; a refusal removes the row ───
+        if (rule.PostCreateRules.Count > 0)
+        {
+            var late = await RunPostCreateRulesAsync(table, id, rule, decision.Item!, noun, correlationId).ConfigureAwait(false);
+            if (late is not null)
+            {
+                trace.Record(RecordCreationStep.Create, RecordCreationStepState.Refused, "a post-create rule refused the row; it was removed again");
+                return trace.Refused(late);
+            }
+        }
         // ── Step 12: post-create, never thrown ────────────────────────────────────────────────────────────────────────
         trace.Begin(RecordCreationStep.PostCreate);
         LogDroppedSearchIndex(table, id, decision, correlationId);
@@ -281,11 +382,324 @@ internal sealed partial class RecordCreationService
             "warnings={MappingWarnings}, correlationId={CorrelationId})",
             table, id, decision.OwningTeamId, decision.IsolatedFor is not null, warnings.Count, decision.MappingWarnings.Count,
             correlationId);
+        // spaarke-ip-module-r1 task 062 (FR-23; owner decision B): the right's creating Action, after the commit and every step that could
+        // remove the row, once per created right on every path (the child-record route, the one-member family's right, the chat create
+        // tool, the family wizard's members, which decide "planned" and raise nothing). The raiser decides; it checks AppendTo on the right
+        // as the acting user (the request's token) first; it never throws and never changes this outcome.
+        if (createdRaise is not null)
+        {
+            await Sprk.Bff.Api.Services.Ip.Engine.IpCreatingActionRaiser.AfterCreateHookAsync(_requests?.HttpContext, table, id, createdRaise, _logger)
+                .ConfigureAwait(false);
+        }
+
         // The mapping step's warnings first (step 3 ran before the create), then the post-create ones.
         return trace.Created(id, decision.OwningTeamId, decision.IsolatedFor is not null,
             [.. decision.MappingWarnings.Select(w => w.Detail), .. warnings], decision.MappingWarnings,
             writtenColumns) with
         { IsolatedCompletion = isolatedCompletion };
+    }
+
+    /// <summary>
+    /// spaarke-ip-module-r1 task 021 (FR-09; owner 2026-12-08, E2): a caller's right with no family. The one-member family is
+    /// created first, as the same caller through this pipeline (every check applies to it), then the right naming it. When the
+    /// right is refused or its create faults, the family is deleted again (compensation) and the right's answer is returned or
+    /// its fault rethrown; a fault of the family's own create (which may still have landed) deletes it under its pre-chosen id. Two creates, not one transaction: task 030 makes the pair atomic once the family is a secure root.
+    /// </summary>
+    /// <remarks>
+    /// The delete is app-only and needs no caller check: the family was created moments ago by this request and nothing else
+    /// names it. If the right did land despite a fault (NFR-03), the family's delete is refused by the platform (a family with
+    /// rights cannot be deleted: the relationship is restrict-delete), so no right is ever left without its family; the failed
+    /// delete is logged with the family id.
+    /// </remarks>
+    private async Task<RecordCreationOutcome> CreateRightWithOneMemberFamilyAsync(
+        RecordCreationRequest request, RecordCreationPrincipal principal, string correlationId, CancellationToken ct)
+    {
+        // The family's id is chosen first (DI-183): a family create that faults may still have landed (NFR-03), and only a known
+        // id lets the compensation remove it.
+        var chosenFamilyId = FreshRecordId.Create();
+        RecordCreationOutcome family;
+        try
+        {
+            family = await CreateAsync(
+                    new RecordCreationRequest(IpFamilyInvariant.FamilyTable, IpFamilyInvariant.OneMemberFamilyPayload(request.Payload))
+                    {
+                        // The per-request owner lookup cache is not handed on (ArchTest RequestOwnerLookupCacheCallerGuardTests: only
+                        // the child-records route sets it); the family's create reads its owner configuration itself.
+                        CorrelationId = correlationId,
+                        MetadataReads = request.MetadataReads,
+                        PreChosenId = chosenFamilyId,
+                    },
+                    principal, ct)
+                .ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            await RemoveOneMemberFamilyAsync(chosenFamilyId.Value, "the family's create faulted (it may not have been written)", correlationId)
+                .ConfigureAwait(false);
+            throw;
+        }
+
+        if (family.Refusal is not null || family.CreatedId is not { } familyId)
+            return family;
+
+        RecordCreationOutcome right;
+        try
+        {
+            right = await CreateAsync(
+                    request with { Payload = IpFamilyInvariant.WithFamily(request.Payload, familyId), CorrelationId = correlationId },
+                    principal, ct)
+                .ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            await RemoveOneMemberFamilyAsync(familyId, "the right's create faulted", correlationId).ConfigureAwait(false);
+            throw;
+        }
+
+        if (right.Refusal is not null || right.CreatedId is null)
+        {
+            await RemoveOneMemberFamilyAsync(familyId, right.Refusal?.Code ?? "the right's create ended without a decision", correlationId)
+                .ConfigureAwait(false);
+            return right;
+        }
+
+        _logger.LogInformation(
+            "[RECORD-CREATE] created sprk_ipright {RightId} with its one-member sprk_ipfamily {FamilyId} (correlationId={CorrelationId})",
+            right.CreatedId, familyId, correlationId);
+        return family.Warnings.Count == 0 ? right : right with { Warnings = [.. family.Warnings, .. right.Warnings] };
+    }
+
+    /// <summary>The compensation of <see cref="CreateRightWithOneMemberFamilyAsync"/>: deletes the family it made. Never throws.</summary>
+    private async Task RemoveOneMemberFamilyAsync(Guid familyId, string reason, string correlationId)
+    {
+        try
+        {
+            // CancellationToken.None: the caller's cancellation must not leave the empty family behind.
+            await _entities.DeleteAsync(IpFamilyInvariant.FamilyTable, familyId, CancellationToken.None).ConfigureAwait(false);
+            _logger.LogWarning(
+                "[RECORD-CREATE] removed the one-member sprk_ipfamily {FamilyId}: the right was not created ({Reason}) (correlationId={CorrelationId})",
+                familyId, reason, correlationId);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex,
+                "[RECORD-CREATE] the one-member sprk_ipfamily {FamilyId} could not be removed after the right was not created ({Reason}); " +
+                "if it was written, it is left with no right (correlationId={CorrelationId})", familyId, reason, correlationId);
+        }
+    }
+
+    /// <summary>What the IP number allocator reads, app-only: a record by id and a query (task 024).</summary>
+    private IpNumberReads IpNumberReaders => new(
+        (table, id, columns, ct) => _entities.RetrieveAsync(table, id, columns, ct)!,
+        (query, ct) => _entities.RetrieveMultipleAsync(query, ct));
+
+    /// <summary>
+    /// spaarke-ip-module-r1 task 024 (FR-15): settles how a family's or right's reference number is assigned
+    /// (<see cref="IpReferenceNumberAllocator.PlanAsync"/>). A read that faulted is "not created" with the check-failed code (NFR-01:
+    /// a fault is never a pass); its text stays in the log.
+    /// </summary>
+    private async Task<IpReferenceNumberAllocator.PlanResult> PlanIpNumberAsync(
+        string table, DataverseWriteItemMapper.MappedItem item, string noun, string correlationId, CancellationToken ct)
+    {
+        try
+        {
+            return await IpReferenceNumberAllocator.PlanAsync(
+                IpRuleRow.FromMapped(table, item), IpNumberReaders, DateTimeOffset.UtcNow, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogError(ex, "[RECORD-CREATE] the reference number of a {Table} could not be settled (correlationId={CorrelationId})",
+                table, correlationId);
+            return new IpReferenceNumberAllocator.PlanResult(null, new RecordCreationRefusal(
+                RecordCreationRefusalKind.Unavailable, RecordCreationRefusal.CheckFailedCode,
+                $"A check before the {noun} was created could not be completed, so it was not created."));
+        }
+    }
+
+    /// <summary>
+    /// spaarke-ip-module-r1 task 021 (FR-10): whether the alternate-key refusal of a right create was its IDENTITY key — the
+    /// refusal to return (<see cref="IpErrorCodes.IdentityDuplicate"/>, 409), or <c>null</c> when it was another key (the right
+    /// carries no complete identity, or no right holds it) or the confirmation could not be made (the fault is then rethrown).
+    /// The confirmation reads one id app-only (<see cref="IpIdentity.DuplicateQuery"/>); no other right's value reaches the caller.
+    /// </summary>
+    private async Task<RecordCreationRefusal?> IpIdentityDuplicateAsync(
+        DataverseWriteItemMapper.MappedItem item, string noun, string correlationId, CancellationToken ct)
+    {
+        var row = IpRuleRow.FromMapped(IpFamilyInvariant.RightTable, item);
+        if (row.Lookup(IpIdentity.OfficeColumn) is not { } office
+            || row.Number(IpIdentity.IpTypeColumn) is not { } ipType
+            || row.Text(IpIdentity.IdentityNumberColumn) is not { } number
+            || row.Text(IpIdentity.DiscriminatorColumn) is not { } discriminator)
+        {
+            return null;
+        }
+
+        try
+        {
+            var held = await _entities.RetrieveMultipleAsync(IpIdentity.DuplicateQuery(office, ipType, number, discriminator), ct)
+                .ConfigureAwait(false);
+            if (held.Entities.Count == 0)
+                return null;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning(ex, "[RECORD-CREATE] the identity duplicate of a sprk_ipright create could not be confirmed (correlationId={CorrelationId})",
+                correlationId);
+            return null;
+        }
+
+        return new RecordCreationRefusal(RecordCreationRefusalKind.Conflict, IpErrorCodes.IdentityDuplicate,
+            $"Another IP right already has this office, IP type, number and identity discriminator, so this {noun} was not created.");
+    }
+
+    /// <summary>
+    /// DI-010 (#2484): the refusal <see cref="CreateAsync"/> would give <paramref name="request"/> as <paramref name="principal"/>,
+    /// or <see langword="null"/> when it would go on to the create — WITHOUT writing anything. The same argument checks, table
+    /// refusal and steps 1 to 10 (<see cref="DecideAsync"/>, which writes nothing); steps 11 and 12 never run. A check that faults
+    /// refuses exactly as the create does (<see cref="RecordCreationRefusalKind.Unavailable"/>,
+    /// <see cref="RecordCreationRefusal.CheckFailedCode"/>), never a pass. For a caller that must refuse before its own first
+    /// write and create later (the budget inquiry's preflight): its answer is the create's, not a hand-written copy.
+    /// </summary>
+    /// <remarks>The request's <see cref="RecordCreationRequest.AccessWindowClosedAtWrite"/> is left open: it is the real create's
+    /// to close before its write. Its steps are timed under the route <c>{table}-decide</c>, never as a create.</remarks>
+    /// <exception cref="ArgumentException">As <see cref="CreateAsync"/>.</exception>
+    internal async Task<RecordCreationRefusal?> DecideOnlyAsync(
+        RecordCreationRequest request, RecordCreationPrincipal principal, CancellationToken ct)
+    {
+        var started = Begin(request, principal, DecideRoute);
+        if (started.Refused is { } unsupported)
+            return unsupported.Refusal;
+
+        var decision = await DecideFailClosedAsync(started, request, principal, ct).ConfigureAwait(false);
+        return decision.Refusal is { } refused ? started.Trace.Refused(refused).Refusal : null;
+    }
+
+    /// <summary>Task 004 (FR-08), DI-010: the step-timing route suffix of a create, and of a decide-only run.</summary>
+    private const string CreateRoute = "create";
+
+    private const string DecideRoute = "decide";
+
+    /// <summary>DI-010 (#2484): what <see cref="Begin"/> settled for <see cref="CreateAsync"/> and <see cref="DecideOnlyAsync"/>.</summary>
+    /// <param name="Refused">The table refusal (nothing read); <c>Rule</c> is then <see langword="null"/>.</param>
+    private sealed record Prologue(
+        string Table, RecordTableRule? Rule, string Noun, string CorrelationId, StepTrace Trace,
+        IReadOnlyDictionary<string, PostMappingDefault> Defaults, RecordCreationOutcome? Refused);
+
+    /// <summary>
+    /// DI-010 (#2484): the argument checks, the table refusal and the request's own validation, shared by
+    /// <see cref="CreateAsync"/> and <see cref="DecideOnlyAsync"/> (one copy). Reads and writes nothing.
+    /// </summary>
+    private Prologue Begin(RecordCreationRequest request, RecordCreationPrincipal principal, string route)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(principal);
+        ArgumentException.ThrowIfNullOrWhiteSpace(request.Table);
+        ArgumentNullException.ThrowIfNull(request.Payload);
+
+        if (principal is RecordCreationPrincipal.SystemPrincipal && request.Payload is not RecordCreationPayload.Mapped)
+        {
+            throw new ArgumentException(
+                "A system create passes a mapped item: a Web API payload is mapped as the caller, and a system principal has none.",
+                nameof(request));
+        }
+
+        if (request.CreateOnlyId is not null && request.PreChosenId is not null)
+            throw new ArgumentException("A create names one id: a create-only id or a fresh one, never both.", nameof(request));
+
+        if (principal is RecordCreationPrincipal.SystemPrincipal && request.Mapping is not null)
+        {
+            throw new ArgumentException(
+                "Field mapping is applied to a caller's create only: the merged row is mapped and checked as the caller.",
+                nameof(request));
+        }
+
+        // Task 018a: references and post-mapping defaults are judged as the caller (step 2's reference pass, step 5).
+        if (principal is RecordCreationPrincipal.SystemPrincipal
+            && (request.ReferenceLookupColumns is { Count: > 0 } || request.PostMappingDefaults is { Count: > 0 }))
+        {
+            throw new ArgumentException(
+                "References and post-mapping defaults are a caller's create only: each is checked as the caller.",
+                nameof(request));
+        }
+
+        var table = request.Table.Trim().ToLowerInvariant();
+        var correlationId = string.IsNullOrWhiteSpace(request.CorrelationId) ? Guid.NewGuid().ToString("N") : request.CorrelationId;
+        var rule = TableRules(table);
+        // Task 004 (FR-08): the step-timing route is the table's name, from the closed set of tables with a rule ("other" for any
+        // other name, which is refused below before a step is recorded), so the tag never carries free text. DI-010: suffixed
+        // "-create", or "-decide" for a decide-only run (a closed pair), so a decision is never counted as a create.
+        var trace = new StepTrace(table, correlationId, _logger, _telemetry, (rule is null ? "other" : table) + "-" + route)
+        {
+            DecideOnly = route == DecideRoute,
+        };
+        var noun = NounOf(table);
+
+        // spaarke-ip-module-r1 task 034: a mapping purpose not on the closed list is refused before anything is read or written
+        // (before the one-member family in CreateAsync too). The route renders it 400; an in-process caller gets this same refusal.
+        if (MappingPurposeRefusal(request) is { } purposeRefused)
+            return new Prologue(table, null, noun, correlationId, trace, NoPostMappingDefaults, trace.Refused(purposeRefused));
+
+        // Task 042c fix round 4 (owner decision 2026-11-04, ontology D-204): a table whose rows are created only by its own writer
+        // is refused here, with the words of a table this service does not create, before anything is read, mapped, checked or
+        // written, whoever asks (the caller or the system principal). ebilling-r1 task 164a-1: and a table whose generic create
+        // alone is refused (GenericCreateRefused covers both; an invoice line's update and delete are not refused).
+        if (rule is null or { GenericCreateRefused: true })
+        {
+            return new Prologue(table, null, noun, correlationId, trace, NoPostMappingDefaults,
+                trace.Refused(RecordCreationRefusal.TableUnsupported(request.Table)));
+        }
+
+        ValidateReferenceLookupColumns(table, rule, request);
+        ValidateRouteAuthorizedLookups(table, request, principal);
+        ValidateSecureFromCreation(table, request, principal);
+        ValidateEngineRoute(table, request, principal); // rules-engine task 402: the engine route (RecordCreationService.EngineRoute.cs)
+        ValidateIpWizardRunKey(table, request, principal); // ip task 037b: the wizard member's run key (RecordCreationService.IpWizardRunKey.cs)
+        var defaults = PostMappingDefaultValues(table, rule, request);
+        return new Prologue(table, rule, noun, correlationId, trace, defaults, null);
+    }
+
+    private static readonly IReadOnlyDictionary<string, PostMappingDefault> NoPostMappingDefaults =
+        new Dictionary<string, PostMappingDefault>();
+
+    /// <summary>
+    /// Steps 1 to 10 (<see cref="DecideAsync"/>), failing closed (NFR-01): a check that faulted is the
+    /// <see cref="RecordCreationRefusal.CheckFailedCode"/> refusal, never a pass. Only the caller's own cancellation propagates.
+    /// DI-010 (#2484): shared by <see cref="CreateAsync"/> and <see cref="DecideOnlyAsync"/>.
+    /// </summary>
+    private async Task<Decision> DecideFailClosedAsync(
+        Prologue started, RecordCreationRequest request, RecordCreationPrincipal principal, CancellationToken ct)
+    {
+        var (table, trace) = (started.Table, started.Trace);
+        try
+        {
+            return await DecideAsync(table, started.Rule!, request, principal, started.Defaults, started.Noun, trace, ct)
+                .ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            // NFR-01: a check that faulted is never a pass. The fault's text stays in the log. DI-010: a decide-only run says so
+            // (nothing was about to be created); the create's own line is unchanged.
+            if (trace.DecideOnly)
+            {
+                _logger.LogError(ex,
+                    "[RECORD-CREATE] decide-only check of {Table} refused: a check before the create faulted at {Step} (correlationId={CorrelationId})",
+                    table, trace.Current, started.CorrelationId);
+            }
+            else
+            {
+                _logger.LogError(ex,
+                    "[RECORD-CREATE] create of {Table} refused: a check before the create faulted at {Step} (correlationId={CorrelationId})",
+                    table, trace.Current, started.CorrelationId);
+            }
+
+            return Decision.Refuse(new RecordCreationRefusal(RecordCreationRefusalKind.Unavailable,
+                RecordCreationRefusal.CheckFailedCode,
+                $"A check before the {started.Noun} was created could not be completed, so it was not created."));
+        }
     }
 
     /// <summary>What steps 1 to 10 decided: a refusal, or the fields to create and the facts step 12 needs.</summary>
@@ -314,6 +728,12 @@ internal sealed partial class RecordCreationService
         /// <summary>Task 039 (FR-38): the client-supplied search-index values dropped before step 5 (logged at step 12, when the id is known).</summary>
         public IReadOnlyList<RecordTableRules.DroppedSearchIndexValue> SearchIndexDrops { get; init; } = [];
 
+        /// <summary>The earliest time limit the pre-write rules gave (<see cref="PreWriteResult.Limit"/>); <c>null</c>: none.</summary>
+        public PreWriteTimeLimit? Limit { get; init; }
+
+        /// <summary>DEF-31: a right's columns to record as its family's (<see cref="IpFamilyValueWriter"/>), each while it holds what is said.</summary>
+        public IReadOnlyList<IpFamilyValues.Candidate> FamilyValues { get; init; } = [];
+
         public static Decision Refuse(RecordCreationRefusal refusal) => new() { Refusal = refusal };
     }
 
@@ -339,9 +759,19 @@ internal sealed partial class RecordCreationService
                     {
                         if (Sprk.Bff.Api.Api.ChildRecordEndpoints.IsUnresolvedCaller(whoFailure))
                         {
-                            _logger.LogWarning(
-                                "[RECORD-CREATE] create of {Table} refused: the caller has no Dataverse identity ({ErrorCode})",
-                                table, whoFailure.ErrorCode);
+                            if (trace.DecideOnly)
+                            {
+                                _logger.LogWarning(
+                                    "[RECORD-CREATE] decide-only check of {Table} refused: the caller has no Dataverse identity ({ErrorCode})",
+                                    table, whoFailure.ErrorCode);
+                            }
+                            else
+                            {
+                                _logger.LogWarning(
+                                    "[RECORD-CREATE] create of {Table} refused: the caller has no Dataverse identity ({ErrorCode})",
+                                    table, whoFailure.ErrorCode);
+                            }
+
                             return Decision.Refuse(new RecordCreationRefusal(RecordCreationRefusalKind.PrincipalUnresolved,
                                 Sprk.Bff.Api.Api.ChildRecordEndpoints.CallerUnresolvedReasonCode,
                                 $"You could not be identified in Dataverse, so the {noun} was not created.")
@@ -429,10 +859,14 @@ internal sealed partial class RecordCreationService
 
             // ebilling-r1 task 165d fix round (EB-D-207): and a column only the table's typed writer sets (RecordTableRule.WriterOnlyColumns:
             // the invoice's AP export claim) - an invoice must not be created already claimed. Asked here as it is for a caller (below).
-            if (RecordTableRules.RefuseWriterOnlyColumns(table, item.Columns) is { } systemWriterOnly)
+            // Rules-engine task 402 (uac-r2 C2/C3): a known engine route's sprk_event create is not asked about the engine's own stamps
+            // (and only those); every other create is, and no create but the engine's names the origin Engine (Q-305-1).
+            if (RecordTableRules.RefuseWriterOnlyColumns(table, WriterOnlyColumnsAsked(table, request, item.Columns)) is { } systemWriterOnly)
                 return Decision.Refuse(WriterOnlyColumnRefusal(noun, systemWriterOnly));
+            if (EngineOriginRefusal(table, request, item, noun) is { } systemEngineOrigin)
+                return Decision.Refuse(systemEngineOrigin);
 
-            if (InheritedAccessPermission.RefuseAppOnlyWrite(table, item.Columns) is
+            if (InheritedAccessPermission.RefuseAppOnlyWrite(table, item.Columns, logger: _logger) is
                 { RefusalCode: InheritedAccessPermission.AppOnlyDocumentWriteReasonCode } appOnlyRefusal)
             {
                 return Decision.Refuse(new RecordCreationRefusal(RecordCreationRefusalKind.BlockedColumn,
@@ -482,8 +916,11 @@ internal sealed partial class RecordCreationService
             // The table's own server-owned columns first (the child-record route's order) — its autonumber among them: the
             // platform issues the number, as the Office create's protected list says — then the ones every app-only create
             // owns, with the creator person (the G5 core's first check, the same words).
-            if (CallerBlockedColumnRefusal(rule, noun, item.Columns, request.ServerSetLookupColumns) is { } blockedColumn)
+            // Task 037b (F4 (b)): the wizard member's own run key is not asked about (IpWizardRunKeyColumnsAsked); every other column is.
+            if (CallerBlockedColumnRefusal(rule, noun, IpWizardRunKeyColumnsAsked(table, request, item), request.ServerSetLookupColumns) is { } blockedColumn)
                 return Decision.Refuse(blockedColumn);
+            if (EngineOriginRefusal(table, request, item, noun) is { } callerEngineOrigin) // rules-engine task 402, Q-305-1
+                return Decision.Refuse(callerEngineOrigin);
 
             // Task 018a (K-3): the references the request names — optional values the caller chose — are asked alone, as the
             // caller; one the caller may not use is dropped with a warning (FR-08's mapped-value path), never refused. Before
@@ -537,6 +974,13 @@ internal sealed partial class RecordCreationService
 
         // Task 064: the mapped values came from the record the caller's row is filed under (step 5 may copy an ordinary one).
         var mappedFromFilingParent = false;
+
+        // #4315: the columns Copy rules filled from that filing record (MappingStep.CopiedFromFilingParent).
+        IReadOnlySet<string> copiedFromFilingParent = NoDefaultColumns;
+
+        // DEF-31: not null when a right's values are mapped from its own family (MappingStep.FamilyValues).
+        IReadOnlyList<IpFamilyValues.Candidate>? familyValues = null;
+        var familyIsOpen = false;
         if (rule.MappingExclusion is { } exclusion)
         {
             trace.Record(RecordCreationStep.FieldMapping, RecordCreationStepState.Skipped, $"not mapped ({exclusion.Name})");
@@ -575,6 +1019,9 @@ internal sealed partial class RecordCreationService
             mappedValues = mapped.Values;
             stepThreeMappedColumns = mapped.Values.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
             mappedFromFilingParent = mapped.Values.Count > 0 && mapped.FromFilingParent;
+            copiedFromFilingParent = mapped.CopiedFromFilingParent;
+            familyValues = mapped.FamilyValues;
+            familyIsOpen = mapped.FamilyIsOpen;
             // A mapped value with no gate read is checked as "not told" (fail closed), never skipped. Task 022b (review K2): its
             // source is unknown, never taken to be the target table.
             mappingGate = mapped.Values.Count > 0 ? mapped.Gate ?? new MappedSourceGate(null, null) : null;
@@ -610,55 +1057,16 @@ internal sealed partial class RecordCreationService
         IReadOnlySet<string> defaultColumns = NoDefaultColumns;
         if (defaults.Count > 0 && user is not null)
         {
-            var unfilled = DefaultsToFill(table, item, defaults);
-            if (unfilled.Count > 0)
+            (defaultColumns, var withDefaults) = await FillDefaultsAsync(mappingClient!, table, item, defaults, mappingWarnings, ct)
+                .ConfigureAwait(false);
+            if (withDefaults is { Item: { } merged })
             {
-                defaultColumns = unfilled.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
+                var combined = new Dictionary<string, JsonElement>(mappedValues, StringComparer.Ordinal);
+                foreach (var (column, value) in withDefaults.Values)
+                    combined[column] = value;
 
-                // Fix round (F4-3): only what the table can take, by field mapping's own checks; the rest dropped, named.
-                var fitting = await FittingDefaultsAsync(mappingClient!, table, unfilled, defaultColumns, mappingWarnings, ct)
-                    .ConfigureAwait(false);
-
-                // Fix round (K-4): mapped over the step-3 item, so a default that does not map costs only itself — the
-                // step-3 item and its mapped values stand whatever the defaults come to.
-                if (fitting.Count > 0)
-                {
-                    MappingStep withDefaults;
-                    var warningsBeforeMerge = mappingWarnings.Count;
-                    try
-                    {
-                        withDefaults = await MapMergedAsync(mappingClient!, table, item, fitting, mappingWarnings, ct, defaultColumns)
-                            .ConfigureAwait(false);
-                    }
-                    catch (OperationCanceledException) when (ct.IsCancellationRequested)
-                    {
-                        throw;
-                    }
-                    catch (Exception ex)
-                    {
-                        // A fault costs the defaults only: none is written, each named; the step-3 row goes on (as a
-                        // mapping fault maps nothing, NFR-01 — a value that could not be checked is never written).
-                        _logger.LogWarning(ex, "[RECORD-CREATE] the post-mapping defaults of a {Table} could not be mapped; none is written",
-                            table);
-
-                        // Re-check K-2: what the faulted merge had already said about single defaults no longer applies —
-                        // each default is named once.
-                        mappingWarnings.RemoveRange(warningsBeforeMerge, mappingWarnings.Count - warningsBeforeMerge);
-                        foreach (var column in fitting.Keys)
-                            mappingWarnings.Add(Dropped(column, CouldNotBeChecked, defaultColumns));
-                        withDefaults = MappingStep.Unmapped(item);
-                    }
-
-                    if (withDefaults is { Item: { } merged, Values.Count: > 0 })
-                    {
-                        var combined = new Dictionary<string, JsonElement>(mappedValues, StringComparer.Ordinal);
-                        foreach (var (column, value) in withDefaults.Values)
-                            combined[column] = value;
-
-                        item = merged;
-                        mappedValues = combined;
-                    }
-                }
+                item = merged;
+                mappedValues = combined;
             }
         }
 
@@ -697,6 +1105,8 @@ internal sealed partial class RecordCreationService
 
         // ── Step 5: the caller checks on the merged payload (CallerWriteAuthorization, ADR-008 path A) ──────────────────
         trace.Begin(RecordCreationStep.CallerChecks);
+        // DI-024: the lookups step 5 asks no AppendTo of, kept for the mapping-source strip's re-filled defaults (asked as here).
+        IReadOnlySet<string>? appendToSkip = null;
         if (user is null)
         {
             // Step 4½ for the system principal (task 045a fix round 1, K2): there is no caller to read the catalog as, so a
@@ -737,7 +1147,7 @@ internal sealed partial class RecordCreationService
                 checking, callerSystemUserId!.Value, table, callerItem, item, request, ct).ConfigureAwait(false);
             if (routeAuthorized.Refusal is { } routeRefusal)
                 return Decision.Refuse(CallerCheckRefused(routeRefusal, noun));
-            var appendToSkip = routeAuthorized.SkipAppendTo;
+            appendToSkip = routeAuthorized.SkipAppendTo;
 
             if (mappedValues.Count == 0)
             {
@@ -777,10 +1187,11 @@ internal sealed partial class RecordCreationService
         item = recordUrl.Item!;
 
         // ── Step 5½: the table's pre-write rules, on the row as it will be written (ebilling-r1 recipe) ────────────────
+        var limits = new List<PreWriteTimeLimit>();
         if (rule.PreWriteRules.Count > 0)
         {
             trace.Begin(RecordCreationStep.PreWriteRules);
-            var preWrite = await RunPreWriteRulesAsync(table, rule, user, item, noun, ct).ConfigureAwait(false);
+            var preWrite = await RunPreWriteRulesAsync(table, rule, user, callerSystemUserId, item, noun, limits, ct).ConfigureAwait(false);
             if (preWrite.Refusal is { } preWriteRefusal)
                 return Decision.Refuse(preWriteRefusal);
 
@@ -881,31 +1292,26 @@ internal sealed partial class RecordCreationService
         }
 
         // ── Step 6½: the I-1 stamp the row is missing, derived BEFORE the owner (FR-41, #2483; see remarks) ──────────────
-        // Its trace step is step 10's (StampAndInheritance), begun here: a refusal is recorded under it, with the same codes and
-        // words as before; a derivation that succeeds is recorded once, at step 10, which binds it.
-        trace.Begin(RecordCreationStep.StampAndInheritance);
-        var planned = earlyStampPlan ?? await PlanStampBeforeOwnerAsync(table, item, noun, ct).ConfigureAwait(false);
-        if (planned.Refusal is { } stampPlanRefusal)
-            return Decision.Refuse(stampPlanRefusal);
+        // Its trace step is step 10's (StampAndInheritance), begun by the owner step: a refusal is recorded under it, with the same
+        // codes and words as before; a derivation that succeeds is recorded once, at step 10, which binds it.
+        // ── Step 7: the owner — record-first for every create, roots and children (FR-09, task 015); not asked for a root the
+        // plan isolated, which the named Secure team owns ──────────────────────────────────────────────────────────────
+        var ownerStep = await OwnerStepAsync(
+                table, rule, item, ownerContextObjectId, callerSystemUserId, requestedBy, noun, ct, request.OwnerConfigurationReads,
+                earlyStampPlan, askOwner: isolatedTeam is null, begin: trace.Begin)
+            .ConfigureAwait(false);
+        if (ownerStep.Refusal is { } ownerStepRefusal)
+            return Decision.Refuse(ownerStepRefusal);
 
         // 042b F1 (owner decision A'): step 7 asks over the row as it ENDS (the full plan replaces a held stamp that disagrees);
         // step 10's bind stays fill-only (only what the row is missing), and the step-12 restamp writes the rest.
-        var missingStamp = CoreAncestorRestamper.MissingOf(MergedRowOf(table, item), planned.Plan);
+        var missingStamp = CoreAncestorRestamper.MissingOf(MergedRowOf(table, item), ownerStep.StampPlan);
 
-        // ── Step 7: the owner — record-first for every create, roots and children (FR-09, task 015) ──────────────────
-        trace.Begin(RecordCreationStep.Owner);
-        RecordOwnerResolution? owner = null;
+        var owner = ownerStep.Owner;
         if (isolatedTeam is null)
         {
-            var decided = await DecideOwnerAsync(
-                    table, rule, item, planned.Plan, ownerContextObjectId, callerSystemUserId, requestedBy, noun, ct, request.OwnerConfigurationReads)
-                .ConfigureAwait(false);
-            if (decided.Refusal is { } ownerRefusal)
-                return Decision.Refuse(ownerRefusal);
-
-            owner = decided.Owner!;
             trace.Record(RecordCreationStep.Owner, RecordCreationStepState.Ran,
-                owner.IsSecureOwner ? "the named Secure team (secure-if-any)" : "the resolver's business-unit team");
+                owner!.IsSecureOwner ? "the named Secure team (secure-if-any)" : "the resolver's business-unit team");
         }
         else
         {
@@ -922,16 +1328,22 @@ internal sealed partial class RecordCreationService
         // Task 022 fix round 2 (the mapping-source rule, the invariant): values mapped from a secure source are written only into
         // a row owned by that source's secure owner. Asked here, with the owner decided and before anything is built from the
         // item, on every path that mapped a value; step 3's early answer only narrows it. Never changes the owner or the filing.
+        // DI-024 (#2648): either strip below fills the adapter's defaults again over the columns it removed (fill-only), each
+        // asked as step 5 asks an adapter default; a re-filled column is a default from then on.
+        var displacedDefaults = user is null
+            ? null
+            : new DisplacedDefaults(defaults, callerSystemUserId!.Value, appendToSkip, limits);
         if (mappingGate is { } sourceGate && mappedValues.Count > 0 && user is not null)
         {
             var enforced = await EnforceMappingSourceOwnerAsync(
                     table, rule, user, sourceGate, owningTeam, callerItem, item, mappedValues, defaultColumns, copiedDefaults,
-                    stepThreeMappedColumns, SecureOwnerTeamOnce, mappingWarnings, noun, ct)
+                    stepThreeMappedColumns, displacedDefaults!, SecureOwnerTeamOnce, mappingWarnings, noun, ct)
                 .ConfigureAwait(false);
             if (enforced.Refusal is { } ownerCheckRefusal)
                 return Decision.Refuse(ownerCheckRefusal);
             item = enforced.Item;
             mappedValues = enforced.Values;
+            defaultColumns = enforced.DefaultColumns;
         }
 
         // Task 022b (the Restricted-source rule): values mapped from a source whose Access Permission is Restricted, or from a
@@ -943,12 +1355,14 @@ internal sealed partial class RecordCreationService
         {
             var restricted = await EnforceMappingSourceRestrictedAsync(
                     table, rule, user, restrictedGate, callerItem, item, mappedValues, defaultColumns, copiedDefaults,
-                    stepThreeMappedColumns, planned.Plan, rootFloor, mappingWarnings, noun, ct)
+                    stepThreeMappedColumns, displacedDefaults!, ownerStep.StampPlan, rootFloor,
+                    OwnAccessPermissionMapped(item, mappedValues, defaultColumns, copiedFromFilingParent), mappingWarnings, noun, ct)
                 .ConfigureAwait(false);
             if (restricted.Refusal is { } restrictedRefusal)
                 return Decision.Refuse(restrictedRefusal);
             item = restricted.Item;
             mappedValues = restricted.Values;
+            defaultColumns = restricted.DefaultColumns;
             decidedAccess = restricted.Access;
         }
 
@@ -956,6 +1370,21 @@ internal sealed partial class RecordCreationService
         var fields = owner is not null
             ? OwnedCreateFields(owner, table, item)
             : IsolatedCreateFields(table, item, isolatedTeam!.Value, creatorPerson);
+        if (string.Equals(table, Sprk.Bff.Api.Services.Ip.IpFamilyInvariant.RightTable, StringComparison.OrdinalIgnoreCase))
+        {
+            // A right's create sets its stage and key details as the application, so it names the person who asked (IpKeyChangePerson). An IP
+            // table takes no system principal, so the caller step 1 identified is always here; without one nothing is created.
+            if ((owner?.CreatedByPerson ?? callerSystemUserId) is not { } requester || requester == Guid.Empty)
+            {
+                return Decision.Refuse(new RecordCreationRefusal(RecordCreationRefusalKind.PrincipalUnresolved,
+                    Sprk.Bff.Api.Api.ChildRecordEndpoints.CallerUnresolvedReasonCode,
+                    $"You could not be identified in Dataverse, so the {noun} was not created."));
+            }
+
+            var (key, value) = Sprk.Bff.Api.Services.Ip.IpKeyChangePerson.CreateBind(requester);
+            PutServerValue(fields, key, value);
+        }
+
         trace.Record(RecordCreationStep.CreatorAndDefaults, RecordCreationStepState.Ran,
             RecordCreatorPerson.IsStamped(table)
                 ? "creator person stamped when the requester resolved; \"for\" person and table defaults stay with the adapters"
@@ -964,7 +1393,8 @@ internal sealed partial class RecordCreationService
         // ── Step 10: the I-1 stamp step 6½ derived, bound into the payload, and I-16 (owner decision 2a; FR-41; see remarks) ──
         trace.Begin(RecordCreationStep.StampAndInheritance);
         var stamped = await StampBeforeCreateAsync(
-                table, user, item, fields, missingStamp, planned.Plan, decidedAccess, rootFloor, noun, ct)
+                table, user, item, fields, missingStamp, ownerStep.StampPlan, decidedAccess, rootFloor,
+                OwnAccessPermissionMapped(item, mappedValues, defaultColumns, copiedFromFilingParent), noun, ct)
             .ConfigureAwait(false);
         if (stamped.Refusal is { } stampRefusal)
             return Decision.Refuse(stampRefusal);
@@ -982,7 +1412,23 @@ internal sealed partial class RecordCreationService
             MakerSystemUserId = callerSystemUserId,
             MappingWarnings = referenceWarnings.Count == 0 ? mappingWarnings : [.. referenceWarnings, .. mappingWarnings],
             SearchIndexDrops = indexDrops,
+            FamilyValues = FamilyValuesToRecord(),
+            Limit = limits.MinBy(l => l.Time.Left),
         };
+
+        // DEF-31: the family's values that are still in the row after every check and removal, never a default, and what step 3 says of the
+        // columns it did not fill. Nothing at all when the family's values may not be copied to this right (secure or Restricted): the two rules
+        // above take every mapped value then, so without one left it is not known that they may. A value dropped for another reason takes only its own entry.
+        IReadOnlyList<IpFamilyValues.Candidate> FamilyValuesToRecord()
+        {
+            if (familyValues is null)
+                return [];
+
+            var landed = mappedValues.Where(m => !defaultColumns.Contains(m.Key)).Select(m => new IpFamilyValues.Candidate(m.Key, m.Value)).ToList();
+            return landed.Count == 0 && !familyIsOpen
+                ? []
+                : [.. familyValues.Where(f => !f.TypedOver || item.Columns.Contains(f.Column, StringComparer.OrdinalIgnoreCase)), .. landed];
+        }
     }
 
     /// <summary>
@@ -1000,10 +1446,18 @@ internal sealed partial class RecordCreationService
     /// (<see cref="CoreAncestorRestamper.MissingOf"/>) to step 10 (the bind and I-16) — never derived a second time. Its answers
     /// are read app-only and reach the caller only through step 7's owner and step 10's bind, both after step 5's AppendTo on
     /// the record the row is filed under (ADR-008 path A); the derived root is never asked as the caller.</remarks>
+    /// <summary>
+    /// #2169: a document is stamped after the create only. #4311: this is not "records its own narrowing"
+    /// (<c>InheritedAccessPermission.RecordsOwnNarrowing</c>), which a communication does too and which decides only its
+    /// Access Permission (<see cref="InCreateAccessPermissionAsync"/>); a communication keeps its I-1 stamp before the create.
+    /// </summary>
+    private static bool StampedAfterCreateOnly(string table) =>
+        string.Equals(table, "sprk_document", StringComparison.OrdinalIgnoreCase);
+
     private async Task<(RecordCreationRefusal? Refusal, Dictionary<string, object>? Plan)> PlanStampBeforeOwnerAsync(
         string table, DataverseWriteItemMapper.MappedItem item, string noun, CancellationToken ct)
     {
-        if (InheritedAccessPermission.RecordsOwnNarrowing(table) || !CoreAncestorResolver.IsStampedChildEntity(table))
+        if (StampedAfterCreateOnly(table) || !CoreAncestorResolver.IsCreateStamped(table))
             return (null, null);
 
         try
@@ -1018,13 +1472,13 @@ internal sealed partial class RecordCreationService
         {
             _logger.LogWarning(ex, "[RECORD-CREATE] the I-1 stamp of a new {Table} cannot be derived ({Kind}); nothing was created",
                 table, ex.RefusalKind);
-            return (StampUnderivable(noun), null);
+            return (StampUnderivable(noun) with { Cause = ex }, null);
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "[RECORD-CREATE] the I-1 stamp of a new {Table} could not be derived (fault); nothing was created",
                 table);
-            return (StampUnavailable(noun), null);
+            return (StampUnavailable(noun) with { Cause = ex }, null);
         }
     }
 
@@ -1082,11 +1536,11 @@ internal sealed partial class RecordCreationService
     private async Task<(RecordCreationRefusal? Refusal, RecordCreationStepState State, string? Note)> StampBeforeCreateAsync(
         string table, IDataverseUserClient? user, DataverseWriteItemMapper.MappedItem item, Dictionary<string, object?> fields,
         IReadOnlyDictionary<string, object>? missing, IReadOnlyDictionary<string, object>? stampPlan,
-        InCreateAccessPermission? decidedAccess, AccessPermissionFloor? rootFloor, string noun, CancellationToken ct)
+        InCreateAccessPermission? decidedAccess, AccessPermissionFloor? rootFloor, bool ownMapped, string noun, CancellationToken ct)
     {
         // A document is stamped after the create only (#2169); its Access Permission is decided IN the create (task 022b).
-        var document = InheritedAccessPermission.RecordsOwnNarrowing(table);
-        var stampsI1 = !document && CoreAncestorResolver.IsStampedChildEntity(table);
+        var document = StampedAfterCreateOnly(table);
+        var stampsI1 = !document && CoreAncestorResolver.IsCreateStamped(table); // task 030: + a core copy (an IP right's family)
         var takesI16 = InheritedAccessPermission.AppliesTo(table);
         if (!stampsI1 && !takesI16)
             return (null, RecordCreationStepState.Skipped, "the table carries no I-1 stamp and no inherited Access Permission");
@@ -1139,7 +1593,7 @@ internal sealed partial class RecordCreationService
             // here. Never throws (the resolver's contract): a value that cannot be decided is simply not set, and step 12
             // refreshes it after the create.
             var access = decidedAccess
-                ?? await InCreateAccessPermissionAsync(table, item, stampPlan, rootFloor, ct).ConfigureAwait(false);
+                ?? await InCreateAccessPermissionAsync(table, item, stampPlan, rootFloor, ownMapped, ct).ConfigureAwait(false);
             BindInCreateAccessPermission(fields, access);
             notes.Add(access.Note);
         }
@@ -1175,9 +1629,12 @@ internal sealed partial class RecordCreationService
     /// </list>
     /// Fail closed: an answer that cannot be told is never Restricted. Never throws (cancellation aside).
     /// </summary>
+    /// <param name="ownMapped">#4315: the row's own value is the one this request's field mapping filled, unchanged
+    /// (<see cref="OwnAccessPermissionMapped"/>). Only then is a document's own value inherited; any value the caller sent is its
+    /// own.</param>
     private async Task<InCreateAccessPermission> InCreateAccessPermissionAsync(
         string table, DataverseWriteItemMapper.MappedItem item, IReadOnlyDictionary<string, object>? stampPlan,
-        AccessPermissionFloor? rootFloor, CancellationToken ct)
+        AccessPermissionFloor? rootFloor, bool ownMapped, CancellationToken ct)
     {
         if (!InheritedAccessPermission.CarriesColumn(table))
             return new InCreateAccessPermission(null, null, false, false, "the table carries no Access Permission");
@@ -1193,13 +1650,33 @@ internal sealed partial class RecordCreationService
         if (InheritedAccessPermission.RecordsOwnNarrowing(table))
         {
             if (!ownReadable)
-                return new InCreateAccessPermission(null, null, false, true, "the document's own Access Permission cannot be read");
+                return new InCreateAccessPermission(null, null, false, true, "the row's own Access Permission cannot be read");
+
+            // #4315 (round 87): a Limited or Restricted the caller sent is the document's OWN narrowing, recorded as such even when
+            // it equals what the parents give, so it stays the floor when a parent later loosens. It is staged as the decision's
+            // stored record (the one path, CoreAncestorResolver.DecideNewDocumentAccessPermissionAsync; #3880). A caller's own
+            // record is refused before this (TableServerOwnedColumns). A value this request's mapping filled is inherited. Only a
+            // row with a filing parent is staged: a parentless row's own value is already recorded as its own without a stored
+            // record (InheritedAccessPermission.DecideDocument), and staging there would make the decision write no record.
+            var hasParent = ParentLineage.ParentsIn(table, column =>
+                filed.TryGetValue(column, out var value) ? value as EntityReference : null).Count > 0;
+            if (hasParent && OwnNarrowingToStage(own, ownMapped) is { } staged)
+                filed[AccessInheritance.Column] = staged;
 
             var decided = await _restamper.DecideNewDocumentAccessPermissionAsync(table, filed, own, ct).ConfigureAwait(false);
-            return decided.Target is { } target
-                ? new InCreateAccessPermission(decided.Write, decided.Record, target == InheritedAccessPermission.Restricted, false,
-                    "the document's Access Permission decided in the create")
-                : new InCreateAccessPermission(null, null, false, true, "the document's Access Permission not decided before the create");
+            if (decided.Target is { } target)
+            {
+                return new InCreateAccessPermission(decided.Write, decided.Record, target == InheritedAccessPermission.Restricted, false,
+                    "the document's Access Permission decided in the create");
+            }
+
+            // #4315 (uac-r2 review F1): not decided (a parent that could not be read, say), so no value is written; the staged own
+            // narrowing's record still is (the resolver returns it only where the record column exists), so the refresh and the
+            // reconciler keep the caller's value as the row's own. Not Restricted for the rules that read it (fail closed).
+            return new InCreateAccessPermission(null, decided.Record, false, true,
+                decided.Record is null
+                    ? "the document's Access Permission not decided before the create"
+                    : "the document's Access Permission not decided before the create; its own narrowing recorded");
         }
 
         var answer = await _restamper.ResolveInheritedAccessPermissionAsync(table, filed, ct).ConfigureAwait(false);
@@ -1266,6 +1743,48 @@ internal sealed partial class RecordCreationService
         }
 
         return filed;
+    }
+
+    /// <summary>
+    /// #4315: the own-narrowing record a new document's create stages for its decision
+    /// (<see cref="AccessInheritance.OwnNarrowing"/>, serialized): for a Limited or Restricted the caller sent. <see langword="null"/>
+    /// for no value, Standard, a level that is not known (the decision fails closed on it), or a value this request's field
+    /// mapping filled (<paramref name="ownMapped"/>: inherited). Pure.
+    /// </summary>
+    internal static string? OwnNarrowingToStage(int? own, bool ownMapped) =>
+        !ownMapped && own is { } level && SecureRootInheritance.RankOf(level) > 0
+            ? AccessInheritance.OwnNarrowing(level).Serialize()
+            : null;
+
+    /// <summary>
+    /// #4315 (uac-r2's ruling): whether the row's own <see cref="InheritedAccessPermission.Column"/> is INHERITED: a Copy rule
+    /// from the record the row is filed under filled it in this request (<paramref name="copiedFromFilingParent"/>), it is still
+    /// one <paramref name="mappedValues"/> holds and not an adapter default (<paramref name="defaultColumns"/>), and the item
+    /// carries exactly that value. Mapping is fill-only, so a value the caller sent is never there. Anything else is the row's
+    /// own: a caller's value, a Default (constant) rule, a Copy from any other source, an adapter default, a value that differs.
+    /// When the server cannot tell, it errs toward the stricter reading. Pure.
+    /// </summary>
+    internal static bool OwnAccessPermissionMapped(
+        DataverseWriteItemMapper.MappedItem item, IReadOnlyDictionary<string, JsonElement> mappedValues, IReadOnlySet<string> defaultColumns,
+        IReadOnlySet<string> copiedFromFilingParent)
+    {
+        if (!copiedFromFilingParent.Contains(InheritedAccessPermission.Column))
+            return false;
+
+        foreach (var (column, value) in mappedValues)
+        {
+            var name = column.Trim();
+            if (!string.Equals(name, InheritedAccessPermission.Column, StringComparison.OrdinalIgnoreCase))
+                continue;
+            if (defaultColumns.Contains(column) || defaultColumns.Contains(name))
+                return false;
+
+            var (readable, own) = OwnAccessPermissionOf(item);
+            return readable && own is { } level
+                   && value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var mapped) && mapped == level;
+        }
+
+        return false;
     }
 
     /// <summary>
@@ -1430,10 +1949,47 @@ internal sealed partial class RecordCreationService
             _logger.LogError(ex, "[RECORD-CREATE] the owner of a new {Table} could not be decided (fault); nothing was created", table);
             return (null, new RecordCreationRefusal(RecordCreationRefusalKind.Unavailable,
                 RecordCreationRefusal.OwnerUnavailableCode,
-                $"The owner of the new {noun} could not be decided right now, so it was not created."));
+                $"The owner of the new {noun} could not be decided right now, so it was not created.")
+            { Cause = ex });
         }
 
         return OwnerDecided(table, owner);
+    }
+
+    /// <summary>What the owner step decided (<see cref="OwnerStepAsync"/>).</summary>
+    /// <param name="Refusal">Why the row has no owner; null when it has one, or when the owner was not asked.</param>
+    /// <param name="Owner">The owner; null on a refusal, and when the owner was not asked.</param>
+    /// <param name="StampPlan">Step 6½'s plan (<see cref="PlanStampBeforeOwnerAsync"/>), null when there is none.</param>
+    internal sealed record OwnerStep(
+        RecordCreationRefusal? Refusal, RecordOwnerResolution? Owner, Dictionary<string, object>? StampPlan);
+
+    /// <summary>
+    /// Steps 6½ and 7 together: the I-1 stamp plan of the row, then its owner over the row as it ends. The one entry to the owner
+    /// step: a create runs it (<see cref="DecideAsync"/>), and <c>OwnerAnswersService</c> asks it for a row a load is about to
+    /// write, so the two cannot decide differently. Reads only; it writes nothing.
+    /// </summary>
+    /// <param name="earlyPlan">A stamp plan the create already made for this row, reused.</param>
+    /// <param name="askOwner">False for a root created into isolation, whose owner is the plan's named Secure team.</param>
+    /// <param name="begin">Told each step as it begins (the create's trace).</param>
+    internal async Task<OwnerStep> OwnerStepAsync(
+        string table, RecordTableRule rule, DataverseWriteItemMapper.MappedItem item, Guid? callerObjectId, Guid? callerSystemUserId,
+        RecordRequester? requestedBy, string noun, CancellationToken ct, RecordOwnerLookupCache? ownerLookups = null,
+        (RecordCreationRefusal? Refusal, Dictionary<string, object>? Plan)? earlyPlan = null, bool askOwner = true,
+        Action<RecordCreationStep>? begin = null)
+    {
+        begin?.Invoke(RecordCreationStep.StampAndInheritance);
+        var planned = earlyPlan ?? await PlanStampBeforeOwnerAsync(table, item, noun, ct).ConfigureAwait(false);
+        if (planned.Refusal is { } stampRefusal)
+            return new OwnerStep(stampRefusal, null, null);
+
+        begin?.Invoke(RecordCreationStep.Owner);
+        if (!askOwner)
+            return new OwnerStep(null, null, planned.Plan);
+
+        var decided = await DecideOwnerAsync(
+                table, rule, item, planned.Plan, callerObjectId, callerSystemUserId, requestedBy, noun, ct, ownerLookups)
+            .ConfigureAwait(false);
+        return new OwnerStep(decided.Refusal, decided.Owner, planned.Plan);
     }
 
     /// <summary>
@@ -1523,6 +2079,7 @@ internal sealed partial class RecordCreationService
                 refused.RefusalCode ?? RecordOwnerRefusal.NoOwnerSource, refused.Reason ?? "no owner could be resolved")
             {
                 OwnerDecision = refused,
+                OwnerWouldKeepCreator = !owner.IsRefused,
             });
         }
 
@@ -2228,11 +2785,11 @@ internal sealed partial class RecordCreationService
     /// Task 045d (owner ruling Q8 (a)): with no refusal, the columns the rules derived, merged in rule order (a later rule's
     /// value wins); each rule decides on the row as the caller sent it. The regarded record's name and number are read as
     /// the caller (fix round 5); the record-type catalog app-only, as the dedicated writers read it. Both are asked here,
-    /// after step 5's AppendTo.
+    /// after step 5's AppendTo. A time limit a rule gives its answer is added to <paramref name="limits"/>.
     /// </summary>
     private async Task<(RecordCreationRefusal? Refusal, IReadOnlyDictionary<string, object?> Columns)> RunPreWriteRulesAsync(
-        string table, RecordTableRule rule, IDataverseUserClient? user, DataverseWriteItemMapper.MappedItem item, string noun,
-        CancellationToken ct)
+        string table, RecordTableRule rule, IDataverseUserClient? user, Guid? actingUser, DataverseWriteItemMapper.MappedItem item, string noun,
+        List<PreWriteTimeLimit> limits, CancellationToken ct)
     {
         var columns = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
         if (user is null)
@@ -2248,7 +2805,7 @@ internal sealed partial class RecordCreationService
         // before. The catalog row stays app-only (it names no record's values).
         var row = new PreWriteRow(user, table, item,
             OwnedChildWrite.CallerDisplayRecords(_entities, OwnedChildWrite.CallerRecordDisplay(user)),
-            RecordTypeRowAsync);
+            RecordTypeRowAsync, actingUser, _time, _entities);
         foreach (var preWrite in rule.PreWriteRules)
         {
             var result = await preWrite.Check(row, ct).ConfigureAwait(false);
@@ -2256,7 +2813,16 @@ internal sealed partial class RecordCreationService
             {
                 foreach (var (column, value) in result.AdditionalColumns)
                     columns[column] = value;
+                if (result.Limit is { } limit)
+                    limits.Add(limit);
                 continue;
+            }
+
+            // A caller-free rule's server-log reason (PreWriteRefusal.LogCode): codes only, never in the answer.
+            if (refusal.LogCode is { } logCode)
+            {
+                _logger.LogWarning("[RECORD-CREATE] {Rule} refused a {Table}: {Code} | Reason: {LogCode}",
+                    preWrite.Rule.Name, table, refusal.Code, logCode);
             }
 
             return (MapPreWriteRefusal(refusal, noun), columns);
@@ -2265,6 +2831,56 @@ internal sealed partial class RecordCreationService
         return (null, columns);
     }
 
+    /// <summary>
+    /// spaarke-ip-module-r1 task 051 (FR-12): the table's <see cref="RecordTableRule.PostCreateRules"/> on the row just created, read back as
+    /// the app. A refusal, or a check that faulted (NFR-01: never a pass), removes the row again (app-only, not cancellable by the caller's
+    /// token) and is the create's refusal. A row that could not be removed is logged at error level with its id (never its values) and
+    /// the create still refuses; the next check of the right sees it.
+    /// </summary>
+    private async Task<RecordCreationRefusal?> RunPostCreateRulesAsync(
+        string table, Guid id, RecordTableRule rule, DataverseWriteItemMapper.MappedItem item, string noun, string correlationId)
+    {
+        var row = new PostCreateRow(table, id, item, _entities);
+        RecordCreationRefusal? refusal = null;
+        foreach (var postCreate in rule.PostCreateRules)
+        {
+            try
+            {
+                var result = await postCreate.Check(row, CancellationToken.None).ConfigureAwait(false);
+                if (result.Refusal is { } refused)
+                {
+                    refusal = MapPreWriteRefusal(refused, noun);
+                    break;
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "[RECORD-CREATE] a post-create check of {Table} {Id} faulted; the row is removed again (correlationId={CorrelationId})",
+                    table, id, correlationId);
+                refusal = new RecordCreationRefusal(RecordCreationRefusalKind.Unavailable, RecordCreationRefusal.CheckFailedCode,
+                    $"A check after the {noun} was created could not be completed, so it was removed again and not created.");
+                break;
+            }
+        }
+
+        if (refusal is null)
+            return null;
+
+        try
+        {
+            await _entities.DeleteAsync(table, id, CancellationToken.None).ConfigureAwait(false);
+            _logger.LogWarning("[RECORD-CREATE] removed {Table} {Id}: a post-create rule refused it ({Code}) (correlationId={CorrelationId})",
+                table, id, refusal.Code, correlationId);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex,
+                "[RECORD-CREATE] {Table} {Id} was refused after its create ({Code}) and could not be removed again; it is left in place " +
+                "(correlationId={CorrelationId})", table, id, refusal.Code, correlationId);
+        }
+
+        return refusal;
+    }
     /// <summary>
     /// Task 045d: a table's <c>sprk_recordtype_ref</c> row, app-only (<see cref="ICommunicationDataverseService.QueryRecordTypeRefAsync"/>,
     /// the dedicated writers' reader), resolved when a rule asks. No reader registered is a fault, so the rule fails closed.
@@ -2324,36 +2940,42 @@ internal sealed partial class RecordCreationService
     internal static RecordCreationRefusal? CallerBlockedColumnRefusal(
         RecordTableRule rule, string noun, IEnumerable<string> columns, IReadOnlySet<string>? serverSet = null)
     {
+        // Data-onboarding task 015 step 4a: the decision is contract row 1's one pure function, which the onboarding bulk path
+        // asks too (ServerOwnedColumnsCheck); this path refuses the autonumber column (numberAllowed: false). Each reason keeps
+        // its words and code.
         var named = columns as IReadOnlyCollection<string> ?? columns.ToList();
-        if (named.FirstOrDefault(c => rule.TableServerOwnedColumns.Contains(c) || IsNumberColumn(rule, c)) is { } tableColumn)
+        var hit = ServerOwnedColumnRule.FirstServerOwnedColumn(rule.Table, ColumnPolicyOf(rule), named, numberAllowed: false, serverSet);
+        return hit switch
         {
-            return new RecordCreationRefusal(RecordCreationRefusalKind.BlockedColumn,
-                RecordCreationRefusal.BlockedColumnCode, $"Column '{tableColumn}' of a {noun} is set by Spaarke — omit it.");
-        }
-
-        if (named.FirstOrDefault(c => RecordTableRules.CommonServerOwnedColumns.Contains(c) || RecordCreatorPerson.NamesColumn(c))
-            is { } serverColumn)
-        {
-            return new RecordCreationRefusal(RecordCreationRefusalKind.BlockedColumn,
+            // field-mapping-r1 review F1: the registry's writer-only check is asked whatever rule was passed (as before the move), so
+            // an injected rule that leaves those columns out still refuses them.
+            null => RecordTableRules.RefuseWriterOnlyColumns(rule.Table, named) is { } writerOnlyOfTheTable
+                ? WriterOnlyColumnRefusal(noun, writerOnlyOfTheTable)
+                : null,
+            { Reason: ServerOwnedColumnReason.TableOwned or ServerOwnedColumnReason.Number } =>
+                new RecordCreationRefusal(RecordCreationRefusalKind.BlockedColumn,
+                    RecordCreationRefusal.BlockedColumnCode, $"Column '{hit.Column}' of a {noun} is set by Spaarke — omit it."),
+            // ebilling-r1 task 165d fix round (EB-D-207): a column only the table's typed writer sets (RecordTableRule.WriterOnlyColumns:
+            // the invoice's AP export claim): a create naming it would make an invoice that is already claimed. The refusal's code and
+            // reason are RecordTableRules.RefuseWriterOnlyColumns', asked over the same payload.
+            // Fail closed (K4): the shared rule found a writer-only column but this rule's own check did not (only an injected rule
+            // whose WriterOnlyColumns differ from the registry's): refuse with the shared code, never accept the row.
+            { Reason: ServerOwnedColumnReason.WriterOnly } =>
+                RecordTableRules.RefuseWriterOnlyColumns(rule.Table, named) is { } writerOnly
+                    ? WriterOnlyColumnRefusal(noun, writerOnly)
+                    : new RecordCreationRefusal(RecordCreationRefusalKind.BlockedColumn,
+                        ServerOwnedColumnRule.WriterOnlyColumnCode,
+                        $"The {noun} was not created: {hit.Column} of a {rule.Table} is changed only by Spaarke itself and can't be changed by this write"),
+            // The common set and the creator person, and (fm task 054b) a BFF-owned column of a communication or its thread.
+            _ => new RecordCreationRefusal(RecordCreationRefusalKind.BlockedColumn,
                 RecordCreationRefusal.BlockedColumnCode,
-                $"Column '{serverColumn}' is set by the server on a record the application creates for you — omit it.");
-        }
-
-        if (InheritedAccessPermission.BffOwnedCommunicationColumnIn(
-                rule.Table, named.Where(c => serverSet?.Contains(SecureRootInheritance.NormalizeColumn(c).Trim()) != true))
-            is { } bffColumn)
-        {
-            return new RecordCreationRefusal(RecordCreationRefusalKind.BlockedColumn,
-                RecordCreationRefusal.BlockedColumnCode,
-                $"Column '{bffColumn}' is set by the server on a record the application creates for you — omit it.");
-        }
-
-        // ebilling-r1 task 165d fix round (EB-D-207): and a column only the table's typed writer sets (RecordTableRule.WriterOnlyColumns:
-        // the invoice's AP export claim): a create naming it would make an invoice that is already claimed.
-        return RecordTableRules.RefuseWriterOnlyColumns(rule.Table, named) is { } writerOnly
-            ? WriterOnlyColumnRefusal(noun, writerOnly)
-            : null;
+                $"Column '{hit.Column}' is set by the server on a record the application creates for you — omit it."),
+        };
     }
+
+    /// <summary>Contract row 1's view of <paramref name="rule"/> (<see cref="TableColumnPolicy"/>).</summary>
+    private static TableColumnPolicy ColumnPolicyOf(RecordTableRule rule) =>
+        new(rule.TableServerOwnedColumns, rule.AutonumberColumn, rule.WriterOnlyColumns);
 
     /// <summary>The create-side refusal of a <see cref="RecordTableRule.WriterOnlyColumns"/> column: blocked (403 / access denied), with the
     /// column refusal's own code (it extends the <c>changed_only_by_its_writer</c> marker) and its reason.</summary>
@@ -2362,7 +2984,7 @@ internal sealed partial class RecordCreationService
 
     /// <summary>The table's autonumber column (<see cref="RecordTableRule.AutonumberColumn"/>), which the platform fills.</summary>
     private static bool IsNumberColumn(RecordTableRule rule, string column) =>
-        rule.AutonumberColumn is { } number && string.Equals(column, number, StringComparison.OrdinalIgnoreCase);
+        ServerOwnedColumnRule.NamesAutonumberColumn(rule.AutonumberColumn, column);
 
     /// <summary>
     /// Whether the row names a record it is filed under — the plan's own test before it reads anything
@@ -2469,7 +3091,7 @@ internal sealed partial class RecordCreationService
             {
                 _logger.LogWarning(
                     "[RECORD-CREATE] created {Table} {Id}, but its core-ancestor stamp did not finish (failures={Failures}); the " +
-                    "stamp job completes it within one cycle", table, id, restamp.Failures.Count);
+                    "reconciliation job repairs it, unless the table is held back there", table, id, restamp.Failures.Count);
             }
         }).ConfigureAwait(false);
 
@@ -2497,6 +3119,15 @@ internal sealed partial class RecordCreationService
                 _membership, _entities, table, id, new EntityReference("team", team), correlationId, _logger, CancellationToken.None);
         }
 
+        // DEF-31: last, so after every step that can remove or change the row: what the family gave a right is recorded, each column only
+        // while it holds that value and has no entry yet. Without it the next push asks about a column that holds a value; one that is emptied
+        // before that push is filled again.
+        if (decision.FamilyValues.Count > 0)
+        {
+            await AfterCreateStepAsync("record of the family's values", table, id,
+                () => IpFamilyValueWriter.RecordAsync(_entities, id, decision.FamilyValues, before: null, "create", _logger)).ConfigureAwait(false);
+        }
+
         return null;
     }
 
@@ -2513,18 +3144,91 @@ internal sealed partial class RecordCreationService
     /// subjects to the reconciliation job; it runs the same inline full pass as the other case, so an external subject is
     /// granted and invited in the request. A send that is merely slow and then succeeds is not a failure and runs nothing
     /// inline.</remarks>
+    /// <remarks>Create-latency design 2026-12-07, item 4 (uac-r2 conditions): before the maker's inline grant, one app-only read of
+    /// the maker's effective rights on the new row (<see cref="MakerHoldsTheShareRightsAsync"/>). The inline grant is skipped
+    /// only when the maker already holds every right of the exact share the pass writes
+    /// (<see cref="AssignedAccessMaterializer.CollaborateMask"/>) AND the full pass was queued; the queued pass then writes the
+    /// share and the ledger as before. Any other answer (unknown, faulted, refused, a right missing) grants inline, as before;
+    /// when the rights are held but the queue is down, the maker's grant runs inline after the failed send, then the unchanged
+    /// inline full pass.</remarks>
     private async Task GrantAssignedAccessAsync(string table, Guid id, RecordTableRule rule, Decision decision, string correlationId)
     {
-        if (await MakersForPersonContactAsync(table, id, rule, decision).ConfigureAwait(false) is { } makersContact)
+        var makersContact = await MakersForPersonContactAsync(table, id, rule, decision).ConfigureAwait(false);
+        AccessRights? makersRights = null;
+        if (makersContact is { } contactToGrant)
         {
-            await AssignedAccessMaterializer.RunAfterWriteAsync(
-                _scopes, table, id, writtenColumns: null, decision.GrantorOid, _logger, CancellationToken.None,
-                onlySubject: new AssignedSubject(AssignedSubjectKind.Contact, makersContact)).ConfigureAwait(false);
+            makersRights = await MakerHoldsTheShareRightsAsync(table, id, decision.MakerSystemUserId!.Value).ConfigureAwait(false);
+            if (makersRights is null)
+                await GrantMakerInlineAsync(table, id, contactToGrant, decision).ConfigureAwait(false);
         }
 
         var queued = await QueueAssignedAccessGrantAsync(table, id, decision.GrantorOid, correlationId).ConfigureAwait(false);
+        if (makersContact is { } heldContact && makersRights is { } held)
+        {
+            if (queued.Queued)
+            {
+                _logger.LogInformation(
+                    "[ASSIGNED-ACCESS] MakerGrantSkipped {Table} {Id}: maker {MakerSystemUserId} already holds {Rights} on the new " +
+                    "row; the queued pass writes the share (correlationId={CorrelationId}).",
+                    table, id, decision.MakerSystemUserId, held, correlationId);
+            }
+            else
+            {
+                await GrantMakerInlineAsync(table, id, heldContact, decision).ConfigureAwait(false);
+            }
+        }
+
         if (!queued.Queued)
             await RunFullPassNotQueuedAsync(table, id, decision.GrantorOid, correlationId, queued.SendFailure).ConfigureAwait(false);
+    }
+
+    /// <summary>The maker's own subject, granted in the request (task 049 fix round 1, UAC-r2 ruling).</summary>
+    private Task GrantMakerInlineAsync(string table, Guid id, Guid makersContact, Decision decision) =>
+        AssignedAccessMaterializer.RunAfterWriteAsync(
+            _scopes, table, id, writtenColumns: null, decision.GrantorOid, _logger, CancellationToken.None,
+            onlySubject: new AssignedSubject(AssignedSubjectKind.Contact, makersContact));
+
+    /// <summary>
+    /// How long the create waits for the maker's rights on the new row (<see cref="MakerHoldsTheShareRightsAsync"/>). The read
+    /// fails closed: when it outlasts this, the maker is granted in the request, so a slow read costs at most this much on top
+    /// of the grant it could have skipped.
+    /// </summary>
+    internal static readonly TimeSpan MakerRightsReadTimeout = TimeSpan.FromSeconds(2);
+
+    /// <summary>
+    /// Create-latency item 4: the maker's effective rights on the new row (one app-only
+    /// <see cref="IDataverseRecordShareService.GetPrincipalRightsOrUnknownAsync"/>), returned only when they include every right
+    /// of <see cref="AssignedAccessMaterializer.CollaborateMask"/>; otherwise <see langword="null"/>. Fails closed to
+    /// <see langword="null"/> (the inline grant runs): no root type, no service in this host, an unknown answer, a refusal
+    /// (answered as no rights), a missing right, a fault, or a read that outlasts <see cref="MakerRightsReadTimeout"/>.
+    /// </summary>
+    private async Task<AccessRights?> MakerHoldsTheShareRightsAsync(string table, Guid id, Guid maker)
+    {
+        if (!AssignedAccessMaterializer.TryParseRootLogicalName(table, out var rootType))
+            return null;
+
+        try
+        {
+            using var scope = _scopes.CreateScope();
+            if (scope.ServiceProvider.GetService<IDataverseRecordShareService>() is not { } shares)
+                return null;
+
+            using var timeout = new CancellationTokenSource(MakerRightsReadTimeout);
+            var entitySet = ExternalGrantRoot.BindFor(rootType).EntitySet;
+            if (await shares.GetPrincipalRightsOrUnknownAsync(maker, entitySet, id, timeout.Token).ConfigureAwait(false) is not { } rights)
+                return null;
+
+            var mask = AssignedAccessMaterializer.CollaborateMask;
+            var share = new RecordShareRights(RecordShareLevels.RightsCsvForMask(mask), mask);
+            return RecordShareLevels.Intersect(share, rights).AccessRightsMask == mask ? rights : null;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(
+                "[ASSIGNED-ACCESS] The maker's rights on {Table} {Id} could not be read ({ExceptionType}); the maker is granted " +
+                "in the request.", table, id, ex.GetType().Name);
+            return null;
+        }
     }
 
     /// <summary>
@@ -2677,7 +3381,8 @@ internal sealed partial class RecordCreationService
     /// milliseconds since the previous step was recorded (the first: since the pipeline began), and the total so far — the
     /// split task 021 read from the gaps between these lines, now on the line itself.
     /// </summary>
-    private sealed class StepTrace(string table, string correlationId, ILogger logger)
+    private sealed class StepTrace(
+        string table, string correlationId, ILogger logger, Sprk.Bff.Api.Telemetry.CommunicationTelemetry? telemetry, string route)
     {
         private readonly List<RecordCreationStepRecord> _steps = [];
         private readonly System.Diagnostics.Stopwatch _clock = System.Diagnostics.Stopwatch.StartNew();
@@ -2688,6 +3393,10 @@ internal sealed partial class RecordCreationService
 
         /// <summary>The step running now (for the fault log).</summary>
         public RecordCreationStep? Current { get; private set; }
+
+        /// <summary>DI-010 (#2484): a <see cref="DecideOnlyAsync"/> run, whose refusal and fault lines say it was a decision
+        /// (nothing was about to be created), never "create of".</summary>
+        public bool DecideOnly { get; init; }
 
         public void Begin(RecordCreationStep step) => Current = step;
 
@@ -2701,6 +3410,9 @@ internal sealed partial class RecordCreationService
             var now = _clock.Elapsed;
             var stepMs = (long)(now - _lastRecorded).TotalMilliseconds;
             _lastRecorded = now;
+            // Task 004 (FR-08): the same step time as the log line, as a histogram (route, step, outcome = the step's state).
+            // RecordStepDuration swallows a faulted listener: timing never changes the create.
+            telemetry?.RecordStepDuration(route, record.Step.ToString(), record.State.ToString(), stepMs);
             logger.Log(record.State is RecordCreationStepState.Refused or RecordCreationStepState.Failed ? LogLevel.Warning : LogLevel.Debug,
                 "[RECORD-CREATE] {Table} step {Step}: {State} {Note} (correlationId={CorrelationId}, stepMs={StepMs}, totalMs={TotalMs})",
                 table, record.Step, record.State, record.Note, correlationId, stepMs, (long)now.TotalMilliseconds);
@@ -2710,8 +3422,17 @@ internal sealed partial class RecordCreationService
         {
             if (Current is { } step && (_steps.Count == 0 || _steps[^1].Step != step))
                 Add(new RecordCreationStepRecord(step, RecordCreationStepState.Refused, refusal.Code));
-            logger.LogWarning("[RECORD-CREATE] create of {Table} refused at {Step}: {Kind} {Code} (correlationId={CorrelationId})",
-                table, Current, refusal.Kind, refusal.Code, correlationId);
+            if (DecideOnly)
+            {
+                logger.LogWarning("[RECORD-CREATE] decide-only check of {Table} refused at {Step}: {Kind} {Code} (correlationId={CorrelationId})",
+                    table, Current, refusal.Kind, refusal.Code, correlationId);
+            }
+            else
+            {
+                logger.LogWarning("[RECORD-CREATE] create of {Table} refused at {Step}: {Kind} {Code} (correlationId={CorrelationId})",
+                    table, Current, refusal.Kind, refusal.Code, correlationId);
+            }
+
             return Outcome(refusal, []);
         }
 
@@ -2762,6 +3483,58 @@ internal sealed class FreshRecordId
 
     /// <summary>A new, never-before-used id; the only way to make one.</summary>
     public static FreshRecordId Create() => new(Guid.NewGuid());
+}
+
+/// <summary>
+/// spaarke-rules-engine-r1 task 407b (uac-r2 option A, 2026-12-13): a FIXED id the create sends ONLY as create-only
+/// (<c>If-None-Match: *</c>, <see cref="Spaarke.Dataverse.IFieldMappingDataverseService.CreateRecordFieldsOnlyAsync"/>): a row that already
+/// holds it is refused (412, <see cref="RecordCreationService.RecordIdTakenCode"/>) and never updated, so a retry cannot duplicate and a
+/// planted row is never overwritten. Unlike <see cref="FreshRecordId"/> (DI-183, an upsert by a fresh id), it is deterministic.
+/// </summary>
+/// <remarks>A sealed class with a private constructor and two factories, each with one caller (ArchTest <c>EmailDraftOutcomeGuardTests</c>):
+/// <see cref="ForEngineDraft"/>, the rules engine's email-draft handler, and <see cref="ForCandidateAction"/>, its recorder of a confirmed docket
+/// candidate's Action.</remarks>
+internal sealed class CreateOnlyRecordId
+{
+    private CreateOnlyRecordId(Guid value) => Value = value;
+
+    /// <summary>The id.</summary>
+    public Guid Value { get; }
+
+    /// <summary>
+    /// The id of one engine email draft: a name-based Guid (SHA-256, version 5 bits, RFC 4122 variant) over the intent key AND the recipient
+    /// (built like <c>NotifyHandler.OutboxRowIdFor</c>, with its own prefix).
+    /// </summary>
+    public static CreateOnlyRecordId ForEngineDraft(string intentKey, Guid recipientSystemUserId)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(intentKey);
+        if (recipientSystemUserId == Guid.Empty)
+            throw new ArgumentException("The recipient is required.", nameof(recipientSystemUserId));
+        return Named($"rules-email-draft|{intentKey}|{recipientSystemUserId:N}");
+    }
+
+    /// <summary>
+    /// The id of the Action a confirmed docket candidate records (spaarke-rules-engine-r1 task 500b): derived like <see cref="ForEngineDraft"/>, from the
+    /// candidate's id and the number of the entry, so every attempt to record that entry names the same row. The first entry's id is from the candidate's id alone.
+    /// </summary>
+    public static CreateOnlyRecordId ForCandidateAction(Guid candidateId, int entry)
+    {
+        if (candidateId == Guid.Empty)
+            throw new ArgumentException("The candidate is required.", nameof(candidateId));
+        ArgumentOutOfRangeException.ThrowIfLessThan(entry, 1);
+        return Named(entry == 1
+            ? $"rules-candidate-action|{candidateId:N}"
+            : string.Create(System.Globalization.CultureInfo.InvariantCulture, $"rules-candidate-action|{candidateId:N}|{entry}"));
+    }
+
+    private static CreateOnlyRecordId Named(string name)
+    {
+        var hash = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(name));
+        var bytes = hash.AsSpan(0, 16).ToArray();
+        bytes[7] = (byte)((bytes[7] & 0x0F) | 0x50);
+        bytes[8] = (byte)((bytes[8] & 0x3F) | 0x80);
+        return new CreateOnlyRecordId(new Guid(bytes));
+    }
 }
 
 /// <summary>What to create: the table and the payload, and the request's facts the pipeline needs.</summary>
@@ -2822,6 +3595,18 @@ internal sealed record RecordCreationRequest(string Table, RecordCreationPayload
     public CallerMetadataReadMemo.RequestScope? MetadataReads { get; init; }
 
     /// <summary>
+    /// Create-latency design 2026-12-07, item 2: the access window the child-records route opened for THIS create
+    /// (<see cref="Sprk.Bff.Api.Services.Signals.DecisionAccessWindow.OpenForCreate"/>), which <see cref="RecordCreationService.CreateAsync"/>
+    /// closes when its checks end, before the one write (step 11), so no post-write step is answered from it. <see langword="null"/>
+    /// for every other create, and inside a decision commit (the commit's window is the commit's to step and close).
+    /// </summary>
+    /// <remarks>Component justification (CLAUDE.md §11). Existing: <see cref="MetadataReads"/> (the route hands the service a
+    /// request-scoped store the same way). Extension: the window is the existing type; this only names it to the service, which has
+    /// no <c>HttpContext</c>. Cost of doing nothing: the route could only close the window after the create returned, so step 12
+    /// would run with it open (uac-r2 condition: it must stop answering at the write).</remarks>
+    internal Sprk.Bff.Api.Services.Signals.DecisionAccessWindow? AccessWindowClosedAtWrite { get; init; }
+
+    /// <summary>
     /// DI-183 (#3356): the id the new row is created with, chosen by the caller BEFORE the create is sent, so a create that
     /// faults or times out after Dataverse committed it can still be named (the SDK honours a supplied primary id, as
     /// <c>revise-budget</c>'s revision id does). <see langword="null"/> (every other caller): the service generates a fresh id,
@@ -2835,6 +3620,31 @@ internal sealed record RecordCreationRequest(string Table, RecordCreationPayload
     /// id instead of a second create path; no other call site changes. Cost of doing nothing: a budget inquiry whose create
     /// timed out after the row landed cannot name the service request, so the failure claims nothing was created.</remarks>
     public FreshRecordId? PreChosenId { get; init; }
+
+    /// <summary>
+    /// Task 407b (uac-r2 option A): the fixed id this create is sent with, CREATE-ONLY (<c>If-None-Match: *</c>). The whole pipeline runs
+    /// unchanged before the write; only step 11's write differs. A row that already holds the id ends the create as the refusal
+    /// <see cref="RecordCreationService.RecordIdTakenCode"/>: nothing written, the row untouched, never retried as an update, and the
+    /// service does not read or judge that row (its caller does). Not with <see cref="PreChosenId"/>.
+    /// </summary>
+    public CreateOnlyRecordId? CreateOnlyId { get; init; }
+
+    /// <summary>
+    /// spaarke-rules-engine-r1 task 402 (uac-r2 C2/C3): the engine run this create belongs to, set ONLY by <c>EngineEventWriter</c>
+    /// (ArchTest <c>EngineEventWriterCallerGuardTests</c>). A known route lifts the writer-only refusal of the engine's stamp columns, and
+    /// of the origin Engine, for the system principal's <c>sprk_event</c> create, and turns a duplicate intent key into
+    /// <see cref="RecordCreationService.EngineClaimHeldCode"/>; nothing else (<c>RecordCreationService.EngineRoute.cs</c>).
+    /// <see langword="null"/> (every other create): exactly as before.
+    /// </summary>
+    internal Sprk.Bff.Api.Services.Rules.Execution.EngineRunRoute? EngineRoute { get; init; }
+
+    /// <summary>
+    /// spaarke-ip-module-r1 task 037b (uac-r2 b2b pass 1, F4 (b)): the family wizard member's run key, set ONLY by
+    /// <c>IpWizardMemberWriter.CreateAsync</c> (ArchTest <c>IpWizardRunKeyChannelGuardTests</c>). A known route lifts the writer-only refusal
+    /// of the right's two run-key columns, for a caller's <c>sprk_ipright</c> create whose body names exactly this run key; nothing else
+    /// (<c>RecordCreationService.IpWizardRunKey.cs</c>). <see langword="null"/> (every other create): exactly as before.
+    /// </summary>
+    internal Sprk.Bff.Api.Services.Ip.IpWizardRunKeyRoute? IpWizardRunKey { get; init; }
 
     /// <summary>
     /// ISS-010 part D1 (#3184): the HTTP request's business-unit and team configuration answers (<see cref="RecordOwnerLookupCache"/>:
@@ -2932,12 +3742,17 @@ internal enum AssignedAccessGrantor
 /// to hold the system reader (which skips the Read probe).</remarks>
 internal sealed class RecordCreationMapping
 {
-    private RecordCreationMapping(MappingSourceReader reader, string? sourceTable, Guid? sourceId)
+    private RecordCreationMapping(MappingSourceReader reader, string? sourceTable, Guid? sourceId, string? purpose)
     {
         Reader = reader;
         SourceTable = sourceTable;
         SourceId = sourceId;
+        Purpose = purpose;
     }
+
+    /// <summary>spaarke-ip-module-r1 task 034: the field-mapping purpose the creating flow named, as given (null: none). The
+    /// service refuses one not on <see cref="CreateTimeFieldMapping.KnownPurposes"/> before anything is read or written.</summary>
+    internal string? Purpose { get; }
 
     /// <summary>Who reads the source: always the caller (Read-as-caller first, FR-04).</summary>
     internal MappingSourceReader Reader { get; }
@@ -2955,10 +3770,19 @@ internal sealed class RecordCreationMapping
     /// <param name="sourceId">The explicit source id, if the caller named one.</param>
     /// <param name="documentShown">Task 043: the route's answer to the external document narrowing for a <c>sprk_document</c>
     /// source (<see cref="MappingSourceReader.DocumentShown"/>); none means a document source maps nothing.</param>
+    /// <param name="purpose">Task 034: the field-mapping purpose the creating flow names, if any.</param>
+    /// <param name="callerIsInternal">The route's answer to whether the caller is an internal user, for an IP family source
+    /// (<see cref="MappingSourceReader.CallerIsInternal"/>); none means a family source maps nothing.</param>
+    /// <param name="includeIpRight">Whether an IP right may be the source (<see cref="MappingSourceReader.IncludeIpRight"/>): the family
+    /// wizard's member create only.</param>
     internal static RecordCreationMapping ForCaller(
         CallerRecordAccessProbe probe, string? callerBearerToken, string? sourceTable = null, Guid? sourceId = null,
-        Func<Guid, CancellationToken, Task<bool>>? documentShown = null) =>
-        new(MappingSourceReader.ForCaller(probe, callerBearerToken, documentShown), sourceTable, sourceId);
+        Func<Guid, CancellationToken, Task<bool>>? documentShown = null, string? purpose = null,
+        Func<CancellationToken, Task<bool>>? callerIsInternal = null, bool includeIpRight = false) =>
+        new(
+            MappingSourceReader.ForCaller(
+                probe, callerBearerToken, documentShown, callerIsInternal: callerIsInternal, includeIpRight: includeIpRight),
+            sourceTable, sourceId, purpose);
 }
 
 /// <summary>

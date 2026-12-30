@@ -1,0 +1,110 @@
+# Licence key-term columns: the default column list for a key-term compare across software licences
+# (Phase 1 row 25, D-A13). Format: core/shared-references/key-term-columns.md.
+# Status: TEST list, not attorney-approved. Written 2026-12-05.
+# A column shared with another practice keeps the same id, label, type and values there.
+practice: licence
+version: '0.1.0'
+status: mvp-test
+columns:
+  - id: counterparty
+    label: Counterparty
+    capture: The licensor's legal name and entity type as the preamble gives it; note a different name in the signature block.
+    type: text
+  - id: effective-date
+    label: Effective date
+    capture: The effective date as written; note a blank or a date that depends on signature.
+    type: date
+  - id: licence-scope
+    label: Licence scope
+    capture: Who may use the software, where and for what (territory, sites, affiliates, contractors, internal or wider purposes).
+    type: text
+    topic: lic.grant-scope
+  - id: usage-metric
+    label: Licence metric
+    capture: The licence metric and quantity (for example 50 named users), how indirect or automated access is counted, and whether users may be reassigned.
+    type: text
+    topic: lic.usage-metrics
+  - id: term
+    label: Term
+    capture: The licence term (perpetual or a fixed period) and how it renews; add whether the licensor may end the licence other than for uncured material breach.
+    type: duration
+    topic: lic.term-duration
+  - id: licensor-termination
+    label: Licensor termination
+    capture: When the licensor may terminate, whether it may disable the software remotely, and how long the licensee may keep using it to wind down.
+    type: text
+    topic: lic.termination-effects
+  - id: true-up
+    label: Over-use and true-up
+    capture: The price and look-back period for use above the licensed quantity, and any back-dated support, interest or penalties.
+    type: text
+    topic: lic.fees-true-up
+  - id: licensor-audit
+    label: Licensor audit
+    capture: How often the licensor may audit the licensee, on what notice, by whom, whether by remote access, and when the licensee pays the costs.
+    type: text
+    topic: lic.audit
+  - id: support-renewal
+    label: Support renewal
+    capture: The cap on support renewal price increases and how long each version is supported.
+    type: text
+    topic: lic.support-maintenance
+  - id: warranty-period
+    label: Warranty period
+    capture: How long the conformity warranty lasts; add the remedy for a breach of it (repair, replacement, refund), any malicious-code warranty, and any disclaimer of all warranties.
+    type: duration
+    topic: lic.warranty
+  - id: ip-indemnity
+    label: IP indemnity
+    capture: What the licensor's infringement indemnity covers (all IP rights or only some, which territories), its exclusions, whether it sits outside the cap, and the refund rule if use is stopped.
+    type: text
+    topic: lic.ip-indemnity
+  - id: liability-cap
+    label: Liability cap
+    capture: The general cap, as a fixed sum or a formula such as licence or support fees paid; add whether it is mutual, any uncapped liability of one party only, and what is outside the cap.
+    type: amount
+    topic: lic.liability
+  - id: liability-carve-outs
+    label: Outside the cap
+    capture: The claims outside the cap or the exclusion of indirect loss, such as indemnities, confidentiality, gross negligence or fraud.
+    type: text
+  - id: data-use
+    label: Own use of customer data
+    capture: The widest purpose for which the licensor may use usage data or licensee data for itself; add whether that use is limited to aggregated or de-identified data.
+    type: choice
+    values:
+      - No own use
+      - Service or product improvement
+      - AI or model training
+      - Any purpose
+    topic: lic.data-use
+  - id: source-code-escrow
+    label: Source code escrow
+    capture: Whether source code is held in escrow; add the release triggers.
+    type: yes-no
+    topic: lic.source-code-escrow
+  - id: open-source
+    label: Open-source terms
+    capture: Whether the licensor lists the open-source components and whether it warrants that none imposes copyleft terms on the licensee.
+    type: choice
+    values:
+      - Component list and no-copyleft warranty
+      - No-copyleft warranty only
+      - Component list only
+      - Neither
+    topic: lic.open-source
+  - id: confidentiality-period
+    label: Confidentiality period
+    capture: How long confidentiality lasts after disclosure or termination; add whether it binds both parties.
+    type: duration
+    topic: lic.confidentiality
+  - id: assignment
+    label: Assignment
+    capture: When a party may assign or transfer without consent (affiliates, successors, change of control) and the consent standard otherwise.
+    type: text
+    topic: lic.assignment
+  - id: governing-law
+    label: Governing law and forum
+    capture: The governing law, the forum (courts, exclusive or not, or arbitration and its seat), and whether the CISG is excluded.
+    type: text
+    topic: lic.governing-law-disputes

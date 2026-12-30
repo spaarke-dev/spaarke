@@ -1,0 +1,113 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-TM-ABN-006",
+  "synthetic": true,
+  "channel": "emailWithAttachment",
+  "email": {
+    "from": "USPTO Trademark Notices <no-reply@tmnotices.uspto.example>",
+    "to": [
+      "docketing@ashgrove-whitlow.example"
+    ],
+    "sentAt": "2026-08-28T12:58:00Z",
+    "subject": "Abandonment Notice - Failure to Respond - Serial 97/449692",
+    "body": "Please find attached the official communication for serial 97/449692.\nThe full text is in the attached PDF. No further action has been taken on our side.\n\nDocket system notice, do not reply."
+  },
+  "attachments": [
+    {
+      "fileName": "communication-006.pdf",
+      "contentType": "application/pdf",
+      "textSource": "pdfText",
+      "text": "United States Patent and Trademark Office\nAbandonment Notice - Failure to Respond\nSerial Number: 97/449692\nMark: BRAMBLEFORD\nIssue Date: 27 Aug 2026\nApplicant: Brindlecombe Instruments Ltd\nAttorney Docket No.: QDA-7470\n\nAbandoned: failure to file a timely response (action of 30 Mar 2026). To reinstate the application the applicant must file a petition to revive within two months of the issue date of this notice.\n\nGoods and services: Class 25: knitted outerwear and headwear.\n\nApplicant's other application, serial 97/697,670.\n\nTrademark examining attorneys communicate by electronic mail; replies are filed through the electronic system."
+    }
+  ],
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.TM.ABANDONED.NOTICE",
+    "ipType": "TRADEMARK",
+    "office": "US",
+    "recognition": {
+      "expected": "titlePhrase",
+      "signals": [
+        {
+          "kind": "titlePhrase",
+          "value": "Abandonment Notice - Failure to Respond",
+          "span": {
+            "part": "email.subject",
+            "start": 0,
+            "end": 39,
+            "text": "Abandonment Notice - Failure to Respond"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "notificationDate",
+      "value": "2026-08-27",
+      "span": {
+        "part": "attachment.0",
+        "start": 137,
+        "end": 148,
+        "text": "27 Aug 2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "referencedActionDate",
+        "value": "2026-03-30",
+        "span": {
+          "part": "attachment.0",
+          "start": 276,
+          "end": 287,
+          "text": "30 Mar 2026"
+        }
+      },
+      {
+        "name": "abandonmentReason",
+        "value": "NO_REPLY",
+        "span": {
+          "part": "attachment.0",
+          "start": 231,
+          "end": 264,
+          "text": "failure to file a timely response"
+        }
+      },
+      {
+        "name": "markText",
+        "value": "BRAMBLEFORD",
+        "span": {
+          "part": "attachment.0",
+          "start": 113,
+          "end": 124,
+          "text": "BRAMBLEFORD"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "serialNumber",
+      "normalised": "97449692",
+      "span": {
+        "part": "email.subject",
+        "start": 49,
+        "end": 58,
+        "text": "97/449692"
+      },
+      "distractors": [
+        {
+          "numberKind": "serialNumber",
+          "normalised": "97697670",
+          "span": {
+            "part": "attachment.0",
+            "start": 518,
+            "end": 528,
+            "text": "97/697,670"
+          }
+        }
+      ]
+    },
+    "variant": [
+      "multi-number",
+      "day-month-date",
+      "attachment"
+    ]
+  }
+}

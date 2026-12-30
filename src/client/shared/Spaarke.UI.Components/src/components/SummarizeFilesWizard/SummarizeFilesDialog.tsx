@@ -39,6 +39,7 @@ import { holdComposedEmailUploadsDuring, useDiscardComposedEmailUploadsOnClose }
 import type { FollowOnCardConfig } from '../WizardFollowOns';
 import { SummarizeCreateProjectStep } from './SummarizeCreateProjectStep';
 import { SummarizeAnalysisStep } from './SummarizeAnalysisStep';
+import { createAiPrefillSession } from '../../hooks/useAiPrefill';
 import { streamSummarize } from './summarizeService';
 import type { AuthenticatedFetchFn } from './summarizeService';
 import type { ISummarizeResult, SummarizeStatus } from './summarizeTypes';
@@ -208,8 +209,9 @@ export const SummarizeFilesDialog: React.FC<ISummarizeFilesDialogProps> = ({
   });
 
   // ── Assistant hand-off file leg (R5-8) ─────────────────────────────────
-  // Fetch the session document(s) and pre-seed the upload step (parity with the create wizards).
-  const handoffFiles = useHandoffFileLeg(open, initialFileRefs, authenticatedFetch ?? fetch, bffBaseUrl ?? '');
+  // Fetch the session document(s) and pre-seed the upload step (parity with the create wizards). Task 028: only through the
+  // injected authenticatedFetch — with none, nothing is fetched (never the global fetch, unauthenticated).
+  const handoffFiles = useHandoffFileLeg(open, initialFileRefs, authenticatedFetch, bffBaseUrl ?? '');
 
   // ── Analysis state ────────────────────────────────────────────────────
   const [summarizeStatus, setSummarizeStatus] = React.useState<SummarizeStatus>('idle');
@@ -240,6 +242,8 @@ export const SummarizeFilesDialog: React.FC<ISummarizeFilesDialogProps> = ({
   // ── Create Project state ──────────────────────────────────────────────
   const [projectFormValues, setProjectFormValues] = React.useState<ICreateProjectFormState>({ ...EMPTY_PROJECT_FORM });
   const [projectFormValid, setProjectFormValid] = React.useState(false);
+  // #4272: what the project pre-fill remembers when the step remounts (Back then Next). A new one on each open.
+  const prefillSessionRef = React.useRef(createAiPrefillSession());
 
   // ── Reset on open ─────────────────────────────────────────────────────
   React.useEffect(() => {
@@ -255,6 +259,7 @@ export const SummarizeFilesDialog: React.FC<ISummarizeFilesDialogProps> = ({
       emailPrefilledRef.current = false;
       setProjectFormValues({ ...EMPTY_PROJECT_FORM });
       setProjectFormValid(false);
+      prefillSessionRef.current = createAiPrefillSession();
     }
     return () => {
       abortControllerRef.current?.abort();
@@ -427,6 +432,7 @@ export const SummarizeFilesDialog: React.FC<ISummarizeFilesDialogProps> = ({
             onValidChange={setProjectFormValid}
             onFormValues={setProjectFormValues}
             initialFormValues={projectFormValuesRef.current}
+            prefillSession={prefillSessionRef.current}
             authenticatedFetch={authenticatedFetch}
             bffBaseUrl={bffBaseUrl}
           />

@@ -249,7 +249,40 @@ public class AiAnalysisNodeExecutorTests
         result.Metrics.TokensIn.Should().Be(500);
         result.Metrics.TokensOut.Should().Be(100);
         result.Metrics.ModelName.Should().Be("gpt-4");
+        result.IsAiOutput.Should().BeTrue("the handler reported the model it used, so its text is model-generated (#3757)");
         result.ToolResults.Should().HaveCount(1);
+    }
+
+    [Fact(DisplayName = "#3757 F2b: a handler that reports no model (a search or deterministic handler, even one that counts an embedding as a model call) is not AI output")]
+    public async Task ExecuteAsync_WhenHandlerReportsNoModel_IsNotAiOutput()
+    {
+        var handler = CreateMockHandler("TestHandler");
+        _toolHandlerRegistryMock.Setup(r => r.GetHandler("TestHandler")).Returns(handler);
+        var mockHandler = Mock.Get(handler);
+        mockHandler
+            .Setup(h => h.Validate(It.IsAny<ToolExecutionContext>(), It.IsAny<AnalysisTool>()))
+            .Returns(ToolValidationResult.Success());
+        mockHandler
+            .Setup(h => h.ExecuteAsync(It.IsAny<ToolExecutionContext>(), It.IsAny<AnalysisTool>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(ToolResult.Ok(
+                "SemanticSearchToolHandler",
+                Guid.NewGuid(),
+                "Semantic Search",
+                new { results = new[] { "hit" } },
+                summary: "Found 1 result",
+                execution: new ToolExecutionMetadata
+                {
+                    StartedAt = DateTimeOffset.UtcNow.AddSeconds(-1),
+                    CompletedAt = DateTimeOffset.UtcNow,
+                    ModelCalls = 1, // the query embedding, as SemanticSearchToolHandler counts it; no model named
+                }));
+        var context = CreateValidContext();
+
+        var result = await _executor.ExecuteAsync(context, CancellationToken.None);
+
+        result.Success.Should().BeTrue();
+        result.TextContent.Should().Be("Found 1 result");
+        result.IsAiOutput.Should().BeFalse("search results are not model-generated text and must not become a run's working document");
     }
 
     [Fact]

@@ -1,0 +1,96 @@
+{
+  "schemaVersion": "golden-case-v1",
+  "id": "case-034",
+  "title": "Office-local 'today' at the miss sweep on the day of a DST change",
+  "category": "time-and-system",
+  "origin": {
+    "kind": "research-3.3",
+    "item": "34"
+  },
+  "jurisdiction": "US",
+  "assurance": "authored-draft",
+  "status": "active",
+  "phase": 1,
+  "description": "A fixed UTC offset gets 2027-03-15T04:30Z (EDT: 00:30 on 15 March) and 2027-11-09T04:30Z (EST: 23:30 on 8 November) wrong.",
+  "operatorChain": [
+    {
+      "op": "anchor",
+      "from": "dueDate"
+    },
+    {
+      "op": "roll",
+      "mode": "forward",
+      "calendar": "FIX-USPTO"
+    }
+  ],
+  "inputs": {
+    "dates": {
+      "dueDate": "2027-03-12"
+    },
+    "calendarKnownAt": "2026-12-08T00:00:00Z"
+  },
+  "calendarRefs": [
+    "FIX-USPTO"
+  ],
+  "expected": {
+    "computed": "2027-03-12",
+    "rolled": "2027-03-12",
+    "sweeps": [
+      {
+        "instant": "2027-03-14T06:30:00Z",
+        "officeLocalDate": "2027-03-14",
+        "missed": true
+      },
+      {
+        "instant": "2027-03-15T04:30:00Z",
+        "officeLocalDate": "2027-03-15",
+        "missed": true
+      }
+    ]
+  },
+  "variants": [
+    {
+      "key": "fall-back",
+      "title": "DST end: due Monday 8 Nov is not missed at 23:30 EST on 8 Nov",
+      "inputs": {
+        "dates": {
+          "dueDate": "2027-11-08"
+        },
+        "calendarKnownAt": "2026-12-08T00:00:00Z"
+      },
+      "expected": {
+        "computed": "2027-11-08",
+        "rolled": "2027-11-08",
+        "sweeps": [
+          {
+            "instant": "2027-11-08T04:30:00Z",
+            "officeLocalDate": "2027-11-07",
+            "missed": false
+          },
+          {
+            "instant": "2027-11-09T04:30:00Z",
+            "officeLocalDate": "2027-11-08",
+            "missed": false
+          },
+          {
+            "instant": "2027-11-09T05:30:00Z",
+            "officeLocalDate": "2027-11-09",
+            "missed": true
+          }
+        ]
+      }
+    }
+  ],
+  "source": [
+    {
+      "kind": "project-spec",
+      "citation": "design.md sections 3.4, 6.4 and 8.3 (miss detection in the office's time zone)",
+      "evidence": "spec"
+    },
+    {
+      "kind": "project-spec",
+      "citation": "IANA tz database: America/New_York DST 2027 starts 14 March, ends 7 November",
+      "evidence": "spec"
+    }
+  ]
+}

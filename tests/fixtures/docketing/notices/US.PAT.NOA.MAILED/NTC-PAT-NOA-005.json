@@ -1,0 +1,74 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-PAT-NOA-005",
+  "synthetic": true,
+  "channel": "email",
+  "email": {
+    "from": "Corinne Mallory <corinne@halvorsen.example>",
+    "to": [
+      "docketing@ashgrove-whitlow.example"
+    ],
+    "sentAt": "2026-08-12T13:29:00Z",
+    "subject": "FW: letter from the patent office",
+    "body": "Hello,\n\nWe received the letter below on August 12, 2026 and we are not sure what it means for us. Can you tell us what has to happen and by when?\n\nThanks,\nCorinne Mallory\n\n---------- Forwarded letter ----------\n\nUnited States Patent and Trademark Office\nOffice Communication\nDate Mailed: August 12, 2026\nApplication No.: 18/400,777\nExaminer: Wystan Pell    Art Unit: 3568\nApplicant: Halvorsen Pellam Materials Co.\nAttorney Docket No.: FVB-0203\n\nThe examiner has accepted the application and will let it become a patent. Claims 1-20 are approved. The applicant has 3 months from August 12, 2026 to pay the fee to issue the patent; this deadline cannot be lengthened.\n\nPlease reply to: Commissioner for Patents, Office of Correspondence."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.PAT.NOA.MAILED",
+    "ipType": "PATENT",
+    "office": "US",
+    "recognition": {
+      "expected": "interpreter",
+      "signals": []
+    },
+    "baseDate": {
+      "kind": "mailDate",
+      "value": "2026-08-12",
+      "span": {
+        "part": "email.body",
+        "start": 288,
+        "end": 303,
+        "text": "August 12, 2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "issueFeePeriod",
+        "value": "P3M",
+        "span": {
+          "part": "email.body",
+          "start": 564,
+          "end": 572,
+          "text": "3 months"
+        }
+      },
+      {
+        "name": "allowedClaims",
+        "value": [
+          "1-20"
+        ],
+        "span": {
+          "part": "email.body",
+          "start": 527,
+          "end": 531,
+          "text": "1-20"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "applicationNumber",
+      "normalised": "18400777",
+      "span": {
+        "part": "email.body",
+        "start": 321,
+        "end": 331,
+        "text": "18/400,777"
+      }
+    },
+    "variant": [
+      "interpreter-only",
+      "forwarded-by-client",
+      "no-code-no-title"
+    ]
+  }
+}

@@ -1,5 +1,6 @@
 using Sprk.Bff.Api.Infrastructure.Authentication;
 using Sprk.Bff.Api.Services.Ai.Chat;
+using Sprk.Bff.Api.Services.Ai.Sessions;
 
 namespace Sprk.Bff.Api.Api.Filters;
 
@@ -176,30 +177,25 @@ public static class SessionOwnershipFilterExtensions
                     });
             }
 
-            var session = await sessionManager.GetSessionAsync(
-                tenantId, sessionId, httpContext.RequestAborted);
-
             // Missing, unowned, and owned-by-another are deliberately ONE answer. Distinguishing them
             // would let a caller enumerate which session ids exist.
-            if (session is null
-                || string.IsNullOrEmpty(session.OwnerOid)
-                || !string.Equals(session.OwnerOid, callerOid, StringComparison.Ordinal))
+            var reportsFaults = httpContext.GetEndpoint()?.Metadata.GetMetadata<ReportsSessionStoreFaults>() is not null;
+            Sprk.Bff.Api.Models.Ai.Chat.ChatSession? session;
+            try
             {
-                if (session is not null)
-                {
-                    var logger = httpContext.RequestServices
-                        .GetService<ILogger<SessionOwnershipFilterMarker>>();
+                session = await FindOwnedSessionAsync(
+                    httpContext, sessionManager, tenantId, sessionId, callerOid, reportReadFaults: reportsFaults);
+            }
+            catch (Exception ex) when (reportsFaults && SessionPersistenceService.IsStoreFault(ex, httpContext.RequestAborted))
+            {
+                httpContext.RequestServices.GetService<ILogger<SessionOwnershipFilterMarker>>()?.LogWarning(ex,
+                    "Session {SessionId} (tenant={TenantId}) could not be read, corr={CorrelationId}. Answered 503 with errorCode={ErrorCode}.",
+                    sessionId, tenantId, httpContext.TraceIdentifier, SessionPersistenceService.StoreUnavailableCode);
+                return SessionStoreUnavailable(httpContext);
+            }
 
-                    // The log is the ONLY place the three cases are distinguished. An operator
-                    // needs to tell "expired" from "someone probing colleagues' sessions"; a caller
-                    // must not be able to.
-                    logger?.LogWarning(
-                        "Session ownership DENIED: session={SessionId}, tenant={TenantId}, " +
-                        "owned={IsOwned}, corr={CorrelationId}. Answered 404 with errorCode={ErrorCode}.",
-                        sessionId, tenantId, !string.IsNullOrEmpty(session.OwnerOid),
-                        httpContext.TraceIdentifier, NotFoundOrNotOwnedErrorCode);
-                }
-
+            if (session is null)
+            {
                 // ADR-019: ProblemDetails with a stable errorCode + correlationId, so a client can
                 // tell THIS 404 from any other on the route, and the response can be joined to the
                 // log line above. See NotFoundOrNotOwnedErrorCode for what this supersedes.
@@ -226,7 +222,83 @@ public static class SessionOwnershipFilterExtensions
             return null;
         }
     }
+
+    /// <summary>The 503 of a session route whose stored session could not be read: whether the session exists is not known.</summary>
+    internal static IResult SessionStoreUnavailable(HttpContext httpContext) =>
+        Results.Problem(
+            statusCode: StatusCodes.Status503ServiceUnavailable,
+            title: "Service Unavailable",
+            detail: "The chat session could not be read right now. Try again shortly.",
+            extensions: new Dictionary<string, object?>
+            {
+                ["errorCode"] = SessionPersistenceService.StoreUnavailableCode,
+                ["correlationId"] = httpContext.TraceIdentifier
+            });
+
+    /// <summary>
+    /// The one session lookup of the ownership rule: the session when it exists AND its non-empty <c>OwnerOid</c> is
+    /// <paramref name="callerOid"/> (ordinal), else <see langword="null"/> (missing, unowned and someone else's are one answer; the log
+    /// line is the only place they differ). Shared with a route that carries the session id in the BODY and so cannot use the route
+    /// filter (spaarke-intake-pipeline-r1 task 022: <c>POST /api/intake/requests</c>), and with the lookup of a session by Analysis,
+    /// which names no session, so there is no second lookup to drift.
+    /// </summary>
+    /// <param name="httpContext">The request.</param>
+    /// <param name="sessionManager">The session store.</param>
+    /// <param name="tenantId">The caller's tenant.</param>
+    /// <param name="sessionId">The session asked about.</param>
+    /// <param name="callerOid">The caller's Entra <c>oid</c>.</param>
+    /// <param name="refusalIsExpected">
+    /// <c>true</c> only where the SERVER chose the id from a list that normally holds other people's sessions (the lookup by Analysis):
+    /// a refusal is then a Debug line. An id the CALLER named and does not own is always the Warning. It changes the log line only.
+    /// </param>
+    /// <param name="reportReadFaults">
+    /// <c>true</c> for the lookup by Analysis and for a route with <see cref="ReportsSessionStoreFaults"/>: a session-store read
+    /// that fails is thrown (<see cref="ChatSessionManager.GetSessionReportingFaultsAsync"/>) instead of read as "no session".
+    /// </param>
+    internal static async Task<Sprk.Bff.Api.Models.Ai.Chat.ChatSession?> FindOwnedSessionAsync(
+        HttpContext httpContext, ChatSessionManager sessionManager, string tenantId, string sessionId, string callerOid,
+        bool refusalIsExpected = false, bool reportReadFaults = false)
+    {
+        var session = reportReadFaults
+            ? await sessionManager.GetSessionReportingFaultsAsync(tenantId, sessionId, httpContext.RequestAborted)
+            : await sessionManager.GetSessionAsync(tenantId, sessionId, httpContext.RequestAborted);
+        if (session is not null
+            && !string.IsNullOrEmpty(session.OwnerOid)
+            && string.Equals(session.OwnerOid, callerOid, StringComparison.Ordinal))
+        {
+            return session;
+        }
+
+        if (session is not null)
+        {
+            var logger = httpContext.RequestServices.GetService<ILogger<SessionOwnershipFilterMarker>>();
+            if (refusalIsExpected)
+            {
+                logger?.LogDebug(
+                    "Session {SessionId} (tenant={TenantId}) is not the caller's own; skipped by the lookup, corr={CorrelationId}",
+                    sessionId, tenantId, httpContext.TraceIdentifier);
+                return null;
+            }
+
+            // The log is the ONLY place the three cases are distinguished. An operator
+            // needs to tell "expired" from "someone probing colleagues' sessions"; a caller
+            // must not be able to.
+            logger?.LogWarning(
+                "Session ownership DENIED: session={SessionId}, tenant={TenantId}, " +
+                "owned={IsOwned}, corr={CorrelationId}. Answered 404 with errorCode={ErrorCode}.",
+                sessionId, tenantId, !string.IsNullOrEmpty(session.OwnerOid),
+                httpContext.TraceIdentifier, NotFoundOrNotOwnedErrorCode);
+        }
+
+        return null;
+    }
 }
+
+/// <summary>
+/// Endpoint metadata of a session route on which a session store that cannot be read is answered 503
+/// <see cref="SessionPersistenceService.StoreUnavailableCode"/>, so its client never takes a fault for a missing session.
+/// </summary>
+internal sealed class ReportsSessionStoreFaults;
 
 /// <summary>
 /// Logging category marker for <see cref="SessionOwnershipFilterExtensions"/>. The filter is a lambda

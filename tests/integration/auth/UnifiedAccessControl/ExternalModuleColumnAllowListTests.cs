@@ -783,6 +783,11 @@ public sealed class ExternalModuleColumnAllowListTests : IClassFixture<ExternalA
             "sprk_createdbyperson", "sprk_createdbycontact",
             // r3 task 002 (owner 2026-10-29): grid columns on grid 3af4102c.
             "sprk_filetype", "modifiedon",
+            // D-57 #3734 (uac-r2 ruling 2026-12-05): the service-request scope dimension, NOT grid-derived; ValidateReadableColumns
+            // requires every dimension attribute to be readable. Returned only when it names one of the caller's own admitted
+            // requests, never filterable or sortable (ExternalModuleDataEndpoints.RedactPerRequestLinks). On both sides of the shrink
+            // comparison (Task134AllowLists reuses this list), so it drops nothing.
+            "sprk_relatedservicerequest",
         },
         ["sprk_invoice"] = new[]
         {
@@ -1020,6 +1025,42 @@ public sealed class ExternalModuleColumnAllowListTests : IClassFixture<ExternalA
 
         ShouldBeProblem(result, StatusCodes.Status400BadRequest, ExternalModuleDataEndpoints.ErrorFetchXmlColumnNotPermitted);
         dataverse.Calls.Should().Be(0);
+    }
+
+    /// <summary>
+    /// D-57 #3734 (uac-r2 ruling 2026-12-05): <c>sprk_relatedservicerequest</c> is a readable column of the documents module (its
+    /// scope dimension), but never a filter or sort: one would tell a caller which of its rows hang under a request it does not
+    /// own. Reading it is admitted; a condition or an order on it is the column refusal, before any query.
+    /// </summary>
+    [Theory]
+    [InlineData("attribute", true)]
+    [InlineData("condition", false)]
+    [InlineData("order", false)]
+    public async Task ExecuteScopedFetch_TheServiceRequestColumn_IsReadableButNeverAFilterOrSort(string position, bool allowed)
+    {
+        var gridFetch = LiveGridFetchXmlFor("sprk_document");
+        var fetch = position switch
+        {
+            "attribute" => gridFetch.Replace("<order", "<attribute name='sprk_relatedservicerequest'/><order", StringComparison.Ordinal),
+            "condition" => gridFetch.Replace("<order", $"<filter><condition attribute='sprk_relatedservicerequest' operator='eq' value='{Guid.NewGuid()}'/></filter><order", StringComparison.Ordinal),
+            _ => gridFetch.Replace("<order", "<order attribute='sprk_relatedservicerequest'/><order", StringComparison.Ordinal),
+        };
+        var dataverse = new FetchDouble();
+
+        var result = await ExternalModuleDataEndpoints.ExecuteScopedFetchCoreAsync(
+            new FetchRequestDto("sprk_document", fetch, PagingCookie: null), GrantedEverywhere(Guid.NewGuid()), ProductionRegistry(),
+            new FetchXmlEntityExtractor(), dataverse.Execute, NoFlags, Narrow, NullLogger.Instance, CancellationToken.None);
+
+        if (allowed)
+        {
+            result.Should().BeOfType<Ok<FetchResponseDto>>();
+            dataverse.Calls.Should().Be(1);
+        }
+        else
+        {
+            ShouldBeProblem(result, StatusCodes.Status400BadRequest, ExternalModuleDataEndpoints.ErrorFetchXmlColumnNotPermitted);
+            dataverse.Calls.Should().Be(0);
+        }
     }
 
     [Theory]

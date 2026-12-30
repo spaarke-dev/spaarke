@@ -2,9 +2,9 @@
 
 > **Portfolio**: [Project #2680](https://github.com/spaarke-dev/spaarke/issues/2680) · [Board #2](https://github.com/users/spaarke-dev/projects/2) · Epic [#2099 EXTERNAL ACCESS SPA](https://github.com/spaarke-dev/spaarke/issues/2099) — _registered 2026-11-10 by `/project-pipeline`_
 
-> **Last Updated**: 2026-11-11
+> **Last Updated**: 2026-12-02
 >
-> **Status**: In Progress — Phase 1 executing (tasks 001–007 done; next 018)
+> **Status**: Complete (2026-12-02). Every phase deployed to dev and passed owner E2E. Open follow-ups are listed in `notes/sc7-issue-checklist.md`.
 
 ## Overview
 
@@ -24,10 +24,10 @@ R4 turns the external SPA's record-detail modal into a config-driven **record te
 
 | Metric | Value |
 |--------|-------|
-| **Phase** | Development (not started; owner review of plan and tasks first) |
-| **Progress** | 0% |
+| **Phase** | Complete |
+| **Progress** | 100% (44 tasks done, 2 cancelled: 023 split into 023a–c, 036 superseded by 014/015) |
 | **Target Date** | — |
-| **Completed Date** | — |
+| **Completed Date** | 2026-12-02 |
 | **Owner** | Spaarke product owner |
 
 ## Problem Statement
@@ -42,14 +42,14 @@ A `RecordTemplateConfig` per record type drives one modal on SprkModal `lg`: a f
 
 The project is complete when:
 
-- [ ] All six record types open in the template; R3's modal states and deep links still work (spec SC-1).
-- [ ] A caller with write can upload, post, add a to-do and add an event on matters, projects and work assignments; a View-only caller sees none of these; no offered action answers 403 (SC-2).
-- [ ] Every added field is on the allow-list with UAC review recorded; an unlisted column is still refused (SC-3).
-- [ ] PDF and image documents ≤ 25 MB preview in place; others download (SC-4).
-- [ ] Invoice Files and Review detail render as specified, including the must-not-fire test (SC-5, SC-6).
-- [ ] The issues listed in spec SC-7 are closed by the described behaviour.
-- [ ] Themes, focus and widths pass (SC-8); each phase deployed to dev with E2E, BFF deploys uac-r2-gated with 0 new 5xx (SC-9).
-- [ ] All tests pass; `/test-diet` run at wrap-up.
+- [x] All six record types open in the template; R3's modal states and deep links still work (spec SC-1).
+- [x] A caller with write can upload, post and add an event on matters, projects and work assignments; a View-only caller sees none of these; no offered action answers 403 (SC-2). To-dos were removed from the SPA by owner decision on 2026-11-12 (Events only).
+- [x] Every added field is on the allow-list with UAC review recorded; an unlisted column is still refused (SC-3).
+- [x] PDF and image documents ≤ 25 MB preview in place; others download (SC-4).
+- [x] Invoice Files and Review detail render as specified, including the must-not-fire test (SC-5, SC-6).
+- [x] The issues listed in spec SC-7 are closed by the described behaviour (`notes/sc7-issue-checklist.md`).
+- [x] Themes, focus and widths pass (SC-8); each phase deployed to dev with E2E, BFF deploys uac-r2-gated with 0 new 5xx (SC-9).
+- [x] All tests pass; `/test-diet` run at wrap-up (`notes/test-diet-report.md`).
 
 ## Scope
 
@@ -101,3 +101,4 @@ The project is complete when:
 | Date | Version | Change | Author |
 |------|---------|--------|--------|
 | 2026-11-10 | 1.0 | Initialized from spec.md via `/project-pipeline` | Claude Code |
+| 2026-12-02 | 2.0 | Project complete: wrap-up (task 090), SC-7 checklist, test-diet, lessons learned | Claude Code |

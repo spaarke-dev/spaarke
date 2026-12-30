@@ -36,6 +36,12 @@ const DOC = '11111111-1111-1111-1111-111111111111';
 const FAILED = 100000004;
 const PENDING = 100000001;
 const COMPLETED = 100000002;
+const JOB = '99999999-9999-9999-9999-999999999999';
+
+/** The mocked client answers the job route from `job` and every document read from `doc` (issue #3136: the wait follows the job). */
+function answer(job: () => unknown, doc: () => unknown) {
+  mockGet.mockImplementation(async (url: string) => (url.startsWith('/api/office/jobs/') ? job() : doc()));
+}
 
 const HINT = /taking longer than expected. Check back in a few minutes./i;
 
@@ -76,8 +82,11 @@ describe('DocumentProfileSection — wait hint after Generate Profile (task 137)
 
   it('at the cap with the status still Pending shows the hint, keeps Pending, and never shows Completed', async () => {
     await renderOnAFailedDocument();
-    mockPost.mockResolvedValueOnce({ documentId: DOC });
-    mockGet.mockResolvedValue({ data: { summaryStatus: PENDING } }); // the job never starts
+    mockPost.mockResolvedValueOnce({ documentId: DOC, jobId: JOB });
+    answer(
+      () => ({ status: 'Queued' }), // the job never starts
+      () => ({ data: { summaryStatus: PENDING } })
+    );
 
     await clickAndAccept(/generate profile/i);
     await advance(PROFILE_POLL_CAP_MS - PROFILE_POLL_INTERVAL_MS * 2);
@@ -95,10 +104,12 @@ describe('DocumentProfileSection — wait hint after Generate Profile (task 137)
 
   it('a result before the cap shows it with no hint, now or after the cap would have passed', async () => {
     await renderOnAFailedDocument();
-    mockPost.mockResolvedValueOnce({ documentId: DOC });
-    mockGet
-      .mockResolvedValueOnce({ data: { summaryStatus: PENDING } })
-      .mockResolvedValueOnce({ data: { summaryStatus: COMPLETED, summary: 'New summary.', documentType: 'NDA' } });
+    mockPost.mockResolvedValueOnce({ documentId: DOC, jobId: JOB });
+    const jobAnswers = [{ status: 'Running' }, { status: 'Completed' }];
+    answer(
+      () => jobAnswers.shift() ?? { status: 'Completed' },
+      () => ({ data: { summaryStatus: COMPLETED, summary: 'New summary.', documentType: 'NDA' } })
+    );
 
     await clickAndAccept(/generate profile/i);
     await advance(PROFILE_POLL_INTERVAL_MS * 2);
@@ -110,10 +121,13 @@ describe('DocumentProfileSection — wait hint after Generate Profile (task 137)
     expect(screen.queryByText(HINT)).toBeNull();
   });
 
-  it('a terminal Failed read before the cap shows Failed with no hint', async () => {
+  it('a job that failed before the cap shows Failed with no hint', async () => {
     await renderOnAFailedDocument();
-    mockPost.mockResolvedValueOnce({ documentId: DOC });
-    mockGet.mockResolvedValueOnce({ data: { summaryStatus: FAILED } });
+    mockPost.mockResolvedValueOnce({ documentId: DOC, jobId: JOB });
+    answer(
+      () => ({ status: 'Failed' }),
+      () => ({ data: { summaryStatus: FAILED } })
+    );
 
     await clickAndAccept(/generate profile/i);
     await advance(PROFILE_POLL_INTERVAL_MS);

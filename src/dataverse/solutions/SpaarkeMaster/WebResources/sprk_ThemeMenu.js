@@ -31,6 +31,22 @@ Spaarke.Theme = Spaarke.Theme || {};
     var THEME_OPTION_KEY = 'themeOption';
     var THEME_OPTION_DARK_ENTRY = 'themeOption=darkmode';
 
+    // A record form shown in a dialog over another page (owner, 2026-12-06): the shell reload replaces the top page and
+    // would drop the dialog, so setTheme notes the record here and the reloaded page reopens it (resumeDialogRecord).
+    // Same key, shape and age limit as RESUME_DIALOG_RECORD_KEY in themeStorage.ts (the Console reopens it there);
+    // themeMenuDialogResume.test.ts runs the two together.
+    var RESUME_KEY = 'spaarke-theme-resume-record';
+    var RESUME_MAX_AGE_MS = 30000;
+    var BARE_GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+    var LOGICAL_NAME = /^[a-z][a-z0-9_]*$/;
+    // The standard record dialog (ADR-050 Layout 1): 85% x 85%, centred
+    var RECORD_DIALOG_OPTIONS = {
+        target: 2,
+        position: 1,
+        width: { value: 85, unit: '%' },
+        height: { value: 85, unit: '%' }
+    };
+
     // Logo web resource names (spec FR-26): black in Light, white in Dark
     var LOGO_LIGHT = 'sprk_SpaarkeBlackFullLogoSVG';   // Black logo for light mode
     var LOGO_DARK = 'sprk_spaarkelogoallwhite';        // White logo for dark mode
@@ -163,18 +179,158 @@ Spaarke.Theme = Spaarke.Theme || {};
         return parsed.path + (query === '' ? '' : '?' + query) + parsed.fragment;
     };
 
+    /** A GUID as bare lower case, or '' for anything else. */
+    function bareGuid(id) {
+        var clean = typeof id === 'string' ? id.replace(/[{}]/g, '').trim().toLowerCase() : '';
+        return BARE_GUID.test(clean) ? clean : '';
+    }
+
+    /**
+     * The record of a saved form that is NOT the top page's own record: a form in a dialog (or a side pane) over a
+     * list, another record, the Console or a dashboard. Null for a list's grid control, a full-page form, a new record
+     * that has no id yet, or anything unexpected. Never throws.
+     * @param {object} primaryControl - The ribbon's PrimaryControl: a form context on a form bar, a grid on a list bar
+     * @param {string} topUrl - The top window's URL
+     * @returns {{entityName: string, entityId: string}|null}
+     */
+    function dialogRecordOf(primaryControl, topUrl) {
+        try {
+            var entity = primaryControl && primaryControl.data && primaryControl.data.entity;
+            if (!entity || typeof entity.getEntityName !== 'function' || typeof entity.getId !== 'function') return null;
+            var entityName = String(entity.getEntityName() || '').trim().toLowerCase();
+            var entityId = bareGuid(entity.getId());
+            if (!LOGICAL_NAME.test(entityName) || entityId === '') return null;
+
+            var params = new URL(topUrl).searchParams;
+            var topIsThisRecord = bareGuid(params.get('id') || '') === entityId &&
+                String(params.get('etn') || '').toLowerCase() === entityName;
+            return topIsThisRecord ? null : { entityName: entityName, entityId: entityId };
+        } catch (e) {
+            return null;
+        }
+    }
+
+    /** Note the dialog's record for the reloaded page. Blocked storage: nothing is noted (NFR-03). */
+    function rememberDialogRecord(topWindow, record, theme) {
+        try {
+            topWindow.sessionStorage.setItem(RESUME_KEY, JSON.stringify({
+                entityName: record.entityName,
+                entityId: record.entityId,
+                theme: theme,
+                at: Date.now()
+            }));
+        } catch (e) {
+            // The reload still happens; the dialog is not reopened
+        }
+    }
+
+    /**
+     * Take (read and remove) the noted dialog record. Returned only when it is well formed, at most RESUME_MAX_AGE_MS
+     * old, and its theme is the one this page is in: a reload the user cancelled leaves the old theme, so a later page
+     * never opens a stale dialog. Never throws.
+     */
+    function takeDialogRecord(topWindow, currentUrl) {
+        var raw = null;
+        try {
+            raw = topWindow.sessionStorage.getItem(RESUME_KEY);
+            if (raw === null) return null;
+            topWindow.sessionStorage.removeItem(RESUME_KEY);
+        } catch (e) {
+            return null;
+        }
+        try {
+            var noted = JSON.parse(raw);
+            var entityName = noted && typeof noted.entityName === 'string' ? noted.entityName : '';
+            var entityId = noted ? bareGuid(noted.entityId) : '';
+            var age = Date.now() - (noted ? Number(noted.at) : NaN);
+            var themeMatches = (noted && noted.theme === 'dark') === isDarkUrl(currentUrl);
+            if (!LOGICAL_NAME.test(entityName) || entityId === '' || !(age >= 0 && age <= RESUME_MAX_AGE_MS) || !themeMatches) {
+                return null;
+            }
+            return { entityName: entityName, entityId: entityId };
+        } catch (e) {
+            return null;
+        }
+    }
+
+    /**
+     * Reopen, in the standard record dialog, the record whose dialog a theme change closed (owner, 2026-12-06).
+     * Called by init once the page is in the stored theme. Does nothing when no record is noted. Never throws.
+     * @returns {boolean} True when a dialog was requested
+     */
+    Spaarke.Theme.resumeDialogRecord = function() {
+        try {
+            var topWindow = window.top || window;
+            var record = takeDialogRecord(topWindow, topWindow.location.href);
+            if (!record) return false;
+            var xrm = topWindow.Xrm || window.Xrm;
+            if (!xrm || !xrm.Navigation || typeof xrm.Navigation.navigateTo !== 'function') return false;
+            console.log('[Spaarke.Theme] Reopening the record dialog closed by the theme change:', record.entityName);
+            Promise.resolve(xrm.Navigation.navigateTo(
+                { pageType: 'entityrecord', entityName: record.entityName, entityId: record.entityId },
+                RECORD_DIALOG_OPTIONS
+            )).then(null, function(err) {
+                console.warn('[Spaarke.Theme] Could not reopen the record dialog:', errorMessage(err));
+            });
+            return true;
+        } catch (e) {
+            return false;
+        }
+    };
+
     /**
      * Set theme - called by ribbon menu items
      * Uses Power Platform URL flag to toggle MDA dark mode
      * @param {string} theme - Theme to set ('light' or 'dark'; any other value, such as 'auto'
      *   from a ribbon button not yet removed, is stored as 'light')
+     * @param {object} [primaryControl] - The ribbon's PrimaryControl. When it is a saved record's form shown in a
+     *   dialog over another page, that record is reopened in a dialog after the reload (owner, 2026-12-06).
      */
-    Spaarke.Theme.setTheme = function(theme) {
+    Spaarke.Theme.setTheme = function(theme, primaryControl) {
         if (VALID_THEMES.indexOf(theme) === -1) {
             console.warn('[Spaarke.Theme] Unknown theme, using light:', theme);
         }
         theme = theme === 'dark' ? 'dark' : 'light';
 
+        // A switch that reloads the page would lose a record form's unsaved edits (owner, 2026-12-11). The theme script
+        // never saves a record (ADR-006 rule 1a; owner chose Path C, 2026-12-11): it asks the user to save first and
+        // changes nothing. Both the command's own form (a dialog's) and the page's form are checked.
+        var reloadUrl = Spaarke.Theme.buildThemeUrl((window.top || window).location.href, theme);
+        if (reloadUrl !== null && (hasUnsavedEdits(primaryControl) || pageFormIsDirty())) {
+            tellSaveFirst();
+            return;
+        }
+        applyTheme(theme, primaryControl);
+    };
+
+    /** True when the ribbon's PrimaryControl is a record form with unsaved edits. Never throws (NFR-03). */
+    function hasUnsavedEdits(primaryControl) {
+        try {
+            return !!(primaryControl && primaryControl.data && typeof primaryControl.data.getIsDirty === 'function' &&
+                primaryControl.data.getIsDirty());
+        } catch (e) {
+            return false;
+        }
+    }
+
+    /**
+     * Tell the user to save before changing the theme. Nothing is stored and nothing reloads. Never throws (NFR-03);
+     * without the alert API the switch is still refused (a reload would drop the edits).
+     */
+    function tellSaveFirst() {
+        console.log('[Spaarke.Theme] Theme not changed: the form has unsaved edits');
+        try {
+            var xrm = window.Xrm || (window.parent && window.parent.Xrm);
+            if (!xrm || !xrm.Navigation || typeof xrm.Navigation.openAlertDialog !== 'function') return;
+            Promise.resolve(xrm.Navigation.openAlertDialog({
+                title: 'Unsaved changes',
+                text: 'Changing the theme reloads the page. Save your changes first, then change the theme.'
+            })).then(null, function() { /* dialog closed or unavailable */ });
+        } catch (e) { /* no dialog API on this page */ }
+    }
+
+    /** Store the theme, persist it, and reload into it (the former body of setTheme). */
+    function applyTheme(theme, primaryControl) {
         try {
             localStorage.setItem(STORAGE_KEY, theme);
         } catch (e) {
@@ -206,9 +362,11 @@ Spaarke.Theme = Spaarke.Theme || {};
         console.log('[Spaarke.Theme] Current URL:', currentUrl);
 
         if (newUrl !== null) {
+            var record = dialogRecordOf(primaryControl, currentUrl);
+            if (record) rememberDialogRecord(topWindow, record, theme);
             navigateAfterPersist(persisting, topWindow, newUrl);
         }
-    };
+    }
 
     /**
      * Navigate the top window once the Dataverse write settles, or after PERSIST_TIMEOUT_MS,
@@ -237,6 +395,24 @@ Spaarke.Theme = Spaarke.Theme || {};
     Spaarke.Theme.isSelected = function(theme) {
         return getStoredTheme() === theme;
     };
+
+    /**
+     * True when the page's record form has unsaved edits. init() runs from the ribbon enable rule with no form context,
+     * so it asks the page's Xrm.Page (the top window's first: the reload replaces the top page). Never throws; false when
+     * there is no form or no way to tell.
+     */
+    function pageFormIsDirty() {
+        var hosts = [];
+        try { if (window.top && window.top.Xrm) hosts.push(window.top.Xrm); } catch (e) { /* cross-origin top */ }
+        if (window.Xrm) hosts.push(window.Xrm);
+        for (var i = 0; i < hosts.length; i++) {
+            try {
+                var page = hosts[i].Page;
+                if (page && page.data && typeof page.data.getIsDirty === 'function' && page.data.getIsDirty()) return true;
+            } catch (e) { /* no form on this page */ }
+        }
+        return false;
+    }
 
     /**
      * The stored theme: 'dark' only when 'dark' is stored; anything else, or blocked storage, is 'light' (NFR-03).
@@ -277,6 +453,12 @@ Spaarke.Theme = Spaarke.Theme || {};
         console.log('[Spaarke.Theme] Init - stored theme:', storedTheme, 'hasDarkFlag:', hasDarkFlag);
 
         if (newUrl !== null) {
+            // The theme changed elsewhere (another tab, or before a save): never reload over unsaved edits. The enable
+            // rule runs again on the next command-bar refresh (after a save), and the reload happens then.
+            if (pageFormIsDirty()) {
+                console.log('[Spaarke.Theme] Theme reload deferred: the form has unsaved edits');
+                return;
+            }
             console.log(
                 storedTheme === 'dark'
                     ? '[Spaarke.Theme] Auto-redirecting to dark mode:'
@@ -289,6 +471,8 @@ Spaarke.Theme = Spaarke.Theme || {};
 
         // No redirect needed - update the logo for current theme
         Spaarke.Theme.initLogo();
+        // A record dialog that the theme change closed opens again over this page
+        Spaarke.Theme.resumeDialogRecord();
     };
 
     /**

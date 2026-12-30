@@ -4,7 +4,7 @@
     <title>Project wrap-up: test diet, lessons learned, README complete, worktree sync</title>
     <phase>Wrap-up</phase>
     <gate>all complete</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>MINIMAL</rigor>
     <rigor-reason>Documentation and bookkeeping; the test reconciliation itself is performed by the /test-diet skill (mandatory gate).</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -98,7 +98,9 @@
     <criterion testable="true">/worktree-sync completed (clean tree, pushed, up to date with master) and devops-project-sync updated the Project Issue.</criterion>
   </acceptance-criteria>
 
-  <notes>Root CLAUDE.md §7 mandatory /test-diet gate. Closes the project.</notes>
+  <notes>Root CLAUDE.md §7 mandatory /test-diet gate. Closes the project.
+    2026-12-08: test diet notes/test-diet-report.md (335 files: 325 MAINTAIN, 0 DELETE, 5 PATH-MOVE, 5 AMBIGUOUS kept; no security test deleted); our one path-move and the close-out defects DI-039/044/052 in PR #3922 (review: three F2 fixed, no F1/F3/F4; +941 B publish delta, no CVE). Lessons notes/lessons-learned.md. Defer close-out table at the top of notes/defer-issues.md. README and projects/INDEX.md Complete. Docs PR #3917. 27 merged project worktrees removed. worktree-sync: branch pushed and up to date with master; its merge PR completes the sync (owner go).
+    rework: fix-round-1 task 090</notes>
 
   <execution><skill>.claude/skills/task-execute/SKILL.md</skill></execution>
 </task>

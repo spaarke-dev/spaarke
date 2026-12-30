@@ -661,7 +661,19 @@ internal sealed class ApprovalWorld
     /// <param name="canDecide">The decide check (F4); the contract host passes the REAL one over its authorization stack. Default: <see cref="CanDecide"/>.</param>
     public InvoiceApprovalService Service(Func<InvoiceContextService.InvoiceCaller, Guid, CancellationToken, Task<bool>>? canDecide = null) => new(
         Entities.Object, Resolver(), LineService(), Totals(), Lifecycle.Object, Recorder(), LockService ?? Locks, CallerIdentity.Object, CoreAncestors(), Probe.Object,
-        CloseAsync, canDecide ?? ((_, _, _) => Task.FromResult(CanDecide)), Log, Clock);
+        CloseAsync, canDecide ?? ((_, _, _) => Task.FromResult(CanDecide)), Log, Clock, RefreshParents ?? RecordRefresh);
+
+    /// <summary>Task 199: the invoices whose parents' rollup refresh the approve asked for, in order (the default refresh seam records here).</summary>
+    public readonly List<Guid> Refreshes = new();
+
+    /// <summary>Task 199: the refresh seam when a test sets it (for example the REAL FinanceRollupService helper); default: record the call.</summary>
+    public Func<Guid, CancellationToken, Task>? RefreshParents { get; set; }
+
+    private Task RecordRefresh(Guid invoiceId, CancellationToken _)
+    {
+        Refreshes.Add(invoiceId);
+        return Task.CompletedTask;
+    }
 
     public readonly ApprovalListLogger<InvoiceRejectReturnService> RejectReturnLog = new();
 

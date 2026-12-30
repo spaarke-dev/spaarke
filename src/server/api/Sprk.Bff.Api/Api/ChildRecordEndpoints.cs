@@ -1,7 +1,10 @@
 using System.Text.Json;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Options;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Api.ExternalAccess;
+using Sprk.Bff.Api.Api.Filters;
+using Sprk.Bff.Api.Configuration;
 using Sprk.Bff.Api.Infrastructure.Auth;
 using Sprk.Bff.Api.Infrastructure.Authentication;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
@@ -9,6 +12,8 @@ using Sprk.Bff.Api.Infrastructure.Errors;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Access;
 using Sprk.Bff.Api.Services.Dataverse;
+using Sprk.Bff.Api.Services.Dataverse.FieldMapping;
+using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.RecordCreation;
 using Sprk.Bff.Api.Services.Signals;
 using Sprk.Bff.Api.Services.Signals.Actions;
@@ -89,6 +94,11 @@ public static class ChildRecordEndpoints
         // assignment; a matter is owned record-first (FR-09). Field mapping is the server's (FR-02, FR-03): see
         // InferMappingSourceTables.
         "sprk_matter", "sprk_project",
+        // spaarke-ip-module-r1 task 021 (FR-07): the IP data tables are created only through the BFF, here; a right with no family
+        // gets a one-member family (RecordCreationService). The IP reference tables are not created here (FR-04).
+        "sprk_ipfamily", "sprk_ipright", "sprk_iprightlink", "sprk_ipinventor", "sprk_ipinventorlink", "sprk_ipownership",
+        // task 051 (FR-12): a trademark class row and a design item, created here with the class and design rules applied.
+        "sprk_iptrademarkclass", "sprk_ipdesignitem",
     };
 
     /// <summary>
@@ -176,16 +186,28 @@ public static class ChildRecordEndpoints
         column.StartsWith(FilingColumnPrefix, StringComparison.OrdinalIgnoreCase) && column.Length > FilingColumnPrefix.Length;
 
     /// <summary>
+    /// rules-engine task 405ag: the two type columns an EVENT's filing route takes beside the filing columns or alone, so that a changed type is saved
+    /// with what the event is filed under. Navigation properties carry the schema-name casing, so the comparison ignores case.
+    /// </summary>
+    private static readonly IReadOnlySet<string> EventTypeColumns = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    {
+        Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.TypeCodeColumn,
+        Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.TypeLookupColumn,
+    };
+
+    /// <summary>
     /// The request-shape rule of a filing route (no I/O — it runs before the authorization filter, so a 400 never becomes a
     /// 403 and discloses nothing about a record): a JSON object naming at least one property, every one a filing column or
-    /// its <c>@odata.bind</c>. <c>null</c> when the body may proceed.
+    /// its <c>@odata.bind</c>, or (task 405ag) one of an event's two type columns. <c>null</c> when the body may proceed.
     /// </summary>
     internal static IResult? FilingShapeProblem(JsonElement body, string entity)
     {
+        var isEvent = string.Equals(entity, "sprk_event", StringComparison.Ordinal);
         if (body.ValueKind != JsonValueKind.Object || !body.EnumerateObject().Any())
         {
-            return Problem(StatusCodes.Status400BadRequest, NotFilingCode,
-                $"Name what the {Noun(entity)} is filed under (its regarding lookups and regarding fields). Nothing was saved.");
+            return Problem(StatusCodes.Status400BadRequest, NotFilingCode, isEvent
+                ? "Name what the event is filed under (its regarding lookups and regarding fields), or its type. Nothing was saved."
+                : $"Name what the {Noun(entity)} is filed under (its regarding lookups and regarding fields). Nothing was saved.");
         }
 
         foreach (var property in body.EnumerateObject())
@@ -193,15 +215,65 @@ public static class ChildRecordEndpoints
             var name = property.Name.EndsWith(BindSuffix, StringComparison.Ordinal)
                 ? property.Name[..^BindSuffix.Length]
                 : property.Name;
-            if (!IsFilingColumn(name))
+            if (!IsFilingColumn(name) && !(isEvent && EventTypeColumns.Contains(name)))
             {
-                return Problem(StatusCodes.Status400BadRequest, NotFilingCode,
-                    $"Only what the {Noun(entity)} is filed under can be changed here: '{property.Name}' is not one of its " +
-                    "regarding lookups or regarding fields. Nothing was saved.");
+                return Problem(StatusCodes.Status400BadRequest, NotFilingCode, isEvent
+                    ? $"Only what the event is filed under and its type can be changed here: '{property.Name}' is not one of its " +
+                      "regarding lookups, regarding fields or type fields. Nothing was saved."
+                    : $"Only what the {Noun(entity)} is filed under can be changed here: '{property.Name}' is not one of its " +
+                      "regarding lookups or regarding fields. Nothing was saved.");
             }
         }
 
         return null;
+    }
+
+    /// <summary>A communication's association status column: the one non-filing column its filing route accepts, alone.</summary>
+    internal const string AssociationStatusColumn = "sprk_associationstatus";
+
+    /// <summary>The defined <c>sprk_associationstatus</c> option values (task 158 part 3b, uac-r2 condition b).</summary>
+    private static readonly IReadOnlySet<int> AssociationStatusValues = new HashSet<int>
+    {
+        Sprk.Bff.Api.Services.Communication.Engine.AssociationStatusCodes.Resolved,
+        Sprk.Bff.Api.Services.Communication.Engine.AssociationStatusCodes.PendingReview,
+        Sprk.Bff.Api.Services.Communication.Engine.AssociationStatusCodes.Unresolved,
+        Sprk.Bff.Api.Services.Communication.Engine.AssociationStatusCodes.Suggested,
+        Sprk.Bff.Api.Services.Communication.Engine.AssociationStatusCodes.Ambiguous,
+    };
+
+    /// <summary>
+    /// spaarkeai-word-add-in-r1 task 158 part 3b (owner ruling 2, uac-r2 condition a): whether a communication filing route's body
+    /// is the ONE alternative to a filing — a JSON object whose only property is <c>sprk_associationstatus</c> (the review
+    /// panel's Confirm and Undo). The status beside anything else (a filing column, <c>@odata.etag</c>, any key) is no such body.
+    /// </summary>
+    internal static bool IsAssociationStatusOnly(JsonElement body)
+    {
+        if (body.ValueKind != JsonValueKind.Object)
+            return false;
+
+        using var properties = body.EnumerateObject();
+        return properties.MoveNext()
+               && string.Equals(properties.Current.Name, AssociationStatusColumn, StringComparison.Ordinal)
+               && !properties.MoveNext();
+    }
+
+    /// <summary>
+    /// The request-shape rule of the COMMUNICATION filing route (no I/O, before any rights question): a filing
+    /// (<see cref="FilingShapeProblem"/>), or a status-only body (<see cref="IsAssociationStatusOnly"/>) whose value is a defined
+    /// option value or null (uac-r2 condition b; anything else is 400 <see cref="InvalidPayloadCode"/>). <c>null</c> when the body
+    /// may proceed.
+    /// </summary>
+    internal static IResult? CommunicationFilingShapeProblem(JsonElement body)
+    {
+        if (!IsAssociationStatusOnly(body))
+            return FilingShapeProblem(body, "sprk_communication");
+
+        var value = body.GetProperty(AssociationStatusColumn);
+        return value.ValueKind == JsonValueKind.Null
+               || (value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var status) && AssociationStatusValues.Contains(status))
+            ? null
+            : Problem(StatusCodes.Status400BadRequest, InvalidPayloadCode,
+                "The communication's association status must be one of its defined values, or empty. Nothing was saved.");
     }
 
     /// <summary>Registers the child-record routes.</summary>
@@ -224,10 +296,19 @@ public static class ChildRecordEndpoints
                 "parameters mappingSourceEntity and mappingSourceId name the record to copy mapped fields from (fill-only; " +
                 "read as the caller: one the caller cannot read gives no mapped values and a warning, never an error). " +
                 "Without them a matter or project infers the source from what it is filed under; other tables map nothing. " +
+                "The optional query parameter mappingPurpose (a field-mapping purpose code such as divisional) chooses the " +
+                "source-to-target profile for that purpose, else the pair's general profile; an unknown purpose, or a purpose " +
+                "on a create that copies no fields, is 400 record_creation.mapping_purpose_unknown. " +
                 "The optional query parameter secure=true (sprk_project and sprk_workassignment only) creates the record " +
                 "secure from creation: the caller first needs Write and the table's Share privilege on the record as an " +
                 "ordinary create would make it (the provision-project delegation rule, refused in its 403 shape), and the " +
-                "record is created owned by the Secure Record Owners team and shared to the caller before anything else.")
+                "record is created owned by the Secure Record Owners team and shared to the caller before anything else. " +
+                "An IP right (sprk_ipright) created in an active stage (neither Planned nor Closed) needs the base date its filing " +
+                "type's creating-action code names (400 ip_base_date_required), and a filing type (400 ip_filing_type_required); a code " +
+                "that cannot be read, is empty or names no known date is 500 ip_check_failed. Nothing is created. An IP right on a phase route " +
+                "gets the filing date recorded on its PCT application when it gives none (400 ip_filing_date_not_pct for another one); with none " +
+                "recorded its filing date is before the national-phase entry date (400 ip_filing_date_is_entry_date, ip_filing_date_after_entry). A validation " +
+                "or a unitary patent gets the one recorded on its European patent the same way (400 ip_filing_date_not_european for another one).")
             .Produces(StatusCodes.Status201Created)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
@@ -253,6 +334,138 @@ public static class ChildRecordEndpoints
             .ProducesProblem(StatusCodes.Status409Conflict)
             // fm task 054 piece 3b: the owner the update needs could not be read now (nothing written; try again).
             .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
+
+        // PUT /api/v1/child-records/sprk_project/{projectId}/matters/{matterId} — link an existing project and an existing
+        // matter (the N:N sprk_Project_Matter_nn) AS THE CALLER (spaarkeai-mcp-bff-api-r3 task 028, FR-16; owner 2026-12-13,
+        // ADR-002 path C). Both records are decided before the handler by the one record-route decision
+        // (RecordRouteAccessAuthorizationFilter, fixed-entity-set form): Read + Append on the project and on the
+        // matter (a symmetric N:N needs Append on both tables); no Read is the uniform 404, Read without the right is 403.
+        group.MapPut("/sprk_project/{projectId:guid}/matters/{matterId:guid}", LinkProjectToMatterAsync)
+            .AddRecordRouteAccessAuthorizationFilter(ChildRecordEndpoints.LinkProjectOperation, ProjectEntitySet, "projectId")
+            .AddRecordRouteAccessAuthorizationFilter(ChildRecordEndpoints.LinkMatterOperation, MatterEntitySet, "matterId")
+            .WithName("LinkProjectToMatter")
+            .WithSummary("Link an existing project to an existing matter (the Project-Matter association)")
+            .WithDescription("Writes the sprk_Project_Matter_nn association AS THE CALLER. The caller needs Read and Append on " +
+                "the project and on the matter; a record the caller cannot read, or that does not exist, is the " +
+                "uniform 404. Idempotent: linking a pair that is already linked answers 204 and writes nothing new. The link " +
+                "confers no access and does not file the project under the matter (that is PATCH .../sprk_project/{id}).")
+            .Produces(StatusCodes.Status204NoContent)
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
+    }
+
+    // ── Task 028: link a project and a matter (sprk_Project_Matter_nn) as the caller ──────────────────────────────────
+
+    /// <summary>Task 028: the operation the project side of the link costs (<c>OperationAccessPolicy</c>: Read + Append).</summary>
+    internal const string LinkProjectOperation = "project.link_matter";
+
+    /// <summary>Task 028: the operation the matter side of the link costs (<c>OperationAccessPolicy</c>: Read + Append, the N:N is symmetric).</summary>
+    internal const string LinkMatterOperation = "matter.link_project";
+
+    /// <summary>The project entity set (live metadata; the same constant as <c>RecordNoAccessEndpoint</c>).</summary>
+    internal const string ProjectEntitySet = "sprk_projects";
+
+    /// <summary>The matter entity set (live metadata).</summary>
+    internal const string MatterEntitySet = "sprk_matters";
+
+    /// <summary>The project's collection-valued navigation property of the Project ↔ Matter N:N (the wizards' own $ref).</summary>
+    internal const string ProjectMatterNavigation = "sprk_Project_Matter_nn";
+
+    /// <summary>Task 028: the link could not be written or decided now (a Dataverse fault, throttling, no OBO); nothing to retry but the call.</summary>
+    internal const string LinkUnavailableCode = "child_record.link_unavailable";
+
+    /// <summary>Task 028: the words of <see cref="LinkUnavailableCode"/>. Fixed: never Dataverse's own text (ADR-019).</summary>
+    internal const string LinkUnavailableDetail =
+        "The project and the matter could not be linked right now. Try again.";
+
+    /// <summary>
+    /// <c>PUT /api/v1/child-records/sprk_project/{projectId}/matters/{matterId}</c> (task 028). Reached only after the route's two
+    /// <see cref="RecordRouteAccessAuthorizationFilter"/> decisions allowed both records. The write is the caller's own
+    /// <c>POST sprk_projects({projectId})/sprk_Project_Matter_nn/$ref</c> through <see cref="IDataverseUserClient"/> (OBO; no app-only
+    /// client is reachable from here), so Dataverse applies the caller's own rights to it as well.
+    /// <list type="bullet">
+    /// <item>Written: 204.</item>
+    /// <item>The write failed but the pair is linked (already linked before, or by a concurrent call; Dataverse answers a duplicate
+    /// association with an error): 204 — a retried wizard shows no warning. Read as the caller.</item>
+    /// <item>Dataverse refused the caller (401/403): 403 with the record-route filter's own body; 404: the uniform 404.</item>
+    /// <item>Anything else (a fault, throttling, no OBO, the environment URL missing): 503 <see cref="LinkUnavailableCode"/>, fixed text.</item>
+    /// </list>
+    /// Logs carry the two ids, the status and the correlation id only (NFR-05).
+    /// </summary>
+    internal static async Task<IResult> LinkProjectToMatterAsync(
+        Guid projectId,
+        Guid matterId,
+        [FromServices] IDataverseUserClient user,
+        [FromServices] IOptions<DataverseOptions> dataverse,
+        HttpContext httpContext,
+        ILogger<Program> logger,
+        CancellationToken ct)
+    {
+        // The @odata.id of a $ref must be an absolute URL (Dataverse Web API, "Associate and disassociate table rows").
+        var environmentUrl = dataverse.Value.EnvironmentUrl.Trim().TrimEnd('/');
+        if (string.IsNullOrEmpty(environmentUrl))
+        {
+            logger.LogError(
+                "[CHILD-RECORD] link of project {ProjectId} to matter {MatterId}: no Dataverse environment URL is configured (correlationId={CorrelationId})",
+                projectId, matterId, httpContext.TraceIdentifier);
+            return Problem(StatusCodes.Status503ServiceUnavailable, LinkUnavailableCode, LinkUnavailableDetail);
+        }
+
+        var reference = JsonSerializer.Serialize(new Dictionary<string, string>
+        {
+            ["@odata.id"] = $"{environmentUrl}/api/data/v9.2/{MatterEntitySet}({matterId:D})",
+        });
+        var write = await user.PostAsync(
+                $"/api/data/v9.2/{ProjectEntitySet}({projectId:D})/{ProjectMatterNavigation}/$ref", reference, ct)
+            .ConfigureAwait(false);
+        if (write.IsSuccess)
+        {
+            logger.LogInformation(
+                "[CHILD-RECORD] linked project {ProjectId} to matter {MatterId} as the caller (correlationId={CorrelationId})",
+                projectId, matterId, httpContext.TraceIdentifier);
+            return Results.NoContent();
+        }
+
+        if (await IsProjectLinkedToMatterAsync(user, projectId, matterId, ct).ConfigureAwait(false))
+        {
+            logger.LogInformation(
+                "[CHILD-RECORD] project {ProjectId} is already linked to matter {MatterId} (write status={Status}, correlationId={CorrelationId})",
+                projectId, matterId, write.StatusCode, httpContext.TraceIdentifier);
+            return Results.NoContent();
+        }
+
+        logger.LogWarning(
+            "[CHILD-RECORD] link of project {ProjectId} to matter {MatterId} refused: status={Status} code={Code} (correlationId={CorrelationId})",
+            projectId, matterId, write.StatusCode, write.ErrorCode, httpContext.TraceIdentifier);
+        return write.StatusCode switch
+        {
+            StatusCodes.Status401Unauthorized or StatusCodes.Status403Forbidden => ProblemDetailsHelper.Forbidden(
+                RecordRouteAccessAuthorizationFilter.InsufficientRightsReasonCode,
+                RecordRouteAccessAuthorizationFilter.InsufficientRightsDetail,
+                httpContext.TraceIdentifier),
+            StatusCodes.Status404NotFound => ProblemDetailsHelper.UniformRecordNotFound(httpContext),
+            _ => Problem(StatusCodes.Status503ServiceUnavailable, LinkUnavailableCode, LinkUnavailableDetail),
+        };
+    }
+
+    /// <summary>
+    /// Task 028: whether the caller's own read finds <paramref name="matterId"/> in the project's <see cref="ProjectMatterNavigation"/>
+    /// collection. A failed read is "not known to be linked" (the write's own failure is then answered).
+    /// </summary>
+    private static async Task<bool> IsProjectLinkedToMatterAsync(
+        IDataverseUserClient user, Guid projectId, Guid matterId, CancellationToken ct)
+    {
+        var read = await user.GetAsync(
+                $"{ProjectEntitySet}({projectId:D})/{ProjectMatterNavigation}?$select=sprk_matterid&$filter=sprk_matterid eq {matterId:D}&$top=1",
+                ct)
+            .ConfigureAwait(false);
+        return read.IsSuccess
+               && read.Body is { ValueKind: JsonValueKind.Object } body
+               && body.TryGetProperty("value", out var rows)
+               && rows.ValueKind == JsonValueKind.Array
+               && rows.GetArrayLength() > 0;
     }
 
     /// <summary>POST /api/v1/child-records/{table}.</summary>
@@ -285,49 +498,17 @@ public static class ChildRecordEndpoints
         CancellationToken ct,
         [FromQuery] string? mappingSourceEntity = null,
         [FromQuery] string? mappingSourceId = null,
-        [FromQuery] string? secure = null)
+        [FromQuery] string? secure = null,
+        [FromQuery] string? mappingPurpose = null)
     {
-        var entity = (table ?? string.Empty).Trim().ToLowerInvariant();
-        if (!CreateTables.Contains(entity))
-            return Problem(StatusCodes.Status400BadRequest, UnsupportedTableCode, $"'{table}' records are not created here.");
-
-        var secureIntent = SecureIntentOf(entity, secure, out var secureProblem);
-        if (secureProblem is not null)
-            return secureProblem;
-
-        RecordCreationMapping? mapping = null;
-        if (MappingSourceOf(entity, mappingSourceEntity, mappingSourceId) is { } source)
-        {
-            // Resolved here, only when a mapping is built (task 020 review #7): a create that maps nothing never asks for it.
-            var callerAccess = httpContext.RequestServices?.GetService<CallerRecordAccessProbe>();
-            if (callerAccess is null)
-            {
-                // Fail closed: without the probe the source cannot be read AS THE CALLER (FR-04), and a create that silently
-                // dropped the mapping it was asked for would be wrong without a word.
-                logger.LogError("[CHILD-RECORD] create of {Entity}: field mapping was asked for, but no caller-access probe is registered", entity);
-                return Problem(StatusCodes.Status500InternalServerError, NoDecisionCode, "The record was not created.");
-            }
-
-            mapping = RecordCreationMapping.ForCaller(
-                callerAccess, TokenHelper.ExtractBearerTokenOrNull(httpContext), source.Table, source.Id);
-        }
-
-        var outcome = await recordCreation.CreateAsync(
-                new RecordCreationRequest(entity, new RecordCreationPayload.WebApi(body))
-                {
-                    CorrelationId = httpContext.TraceIdentifier,
-                    Mapping = mapping,
-                    SecureFromCreation = secureIntent,
-                    // ISS-010 (#3184): every create of this request shares its table-metadata answers (the decision commit runs four).
-                    MetadataReads = CallerMetadataReadMemo.RequestScope.Of(httpContext),
-                    // ISS-010 D1: and its business-unit and team configuration answers (one read each per request).
-                    OwnerConfigurationReads = RecordOwnerLookupCache.ForRequest(httpContext),
-                },
-                // ISS-010 C: inside a decision commit's access window, the caller's client answers its access GETs from the window.
-                RecordCreationPrincipal.ForCaller(DecisionAccessWindow.Of(httpContext)?.CallerClient(user) ?? user, CallerObjectId(httpContext)),
-                ct)
+        var create = await CreateAsCallerAsync(
+                table, body, user, recordCreation, httpContext, logger, ct, mappingSourceEntity, mappingSourceId, secure,
+                mappingPurpose)
             .ConfigureAwait(false);
+        if (create.Problem is { } problem)
+            return problem;
 
+        var (entity, outcome) = (create.Entity, create.Outcome!);
         if (outcome.Refusal is { } refusal)
         {
             logger.LogWarning(
@@ -344,8 +525,123 @@ public static class ChildRecordEndpoints
 
         logger.LogInformation("[CHILD-RECORD] created {Entity} {Id} (team-owned, isolated={Isolated}, warnings={Warnings})",
             entity, id, outcome.Isolated, outcome.Warnings.Count);
+        // spaarke-ip-module-r1 task 062 (FR-23): a right's creating Action is raised by RecordCreationService.CreateAsync after the commit (one
+        // place for every create path; uac-r2 pass 1 on the dateless active create), never here.
         return Results.Created($"/api/v1/child-records/{entity}/{id:D}",
             outcome.Warnings.Count == 0 ? new { id } : (object)new { id, warnings = outcome.Warnings });
+    }
+
+    /// <summary>
+    /// The route's create, up to the service's outcome: the accept-list, the secure intent, the field-mapping source, the access
+    /// window and <see cref="RecordCreationService.CreateAsync"/> with this request's memos. <see cref="CreateAsync"/> renders it;
+    /// spaarkeai-mcp-bff-api-r3 task 026 (FR-06) calls it too, so the Copilot commit is the route's create, the same request, as
+    /// the same caller (one owner, ADR-002; the per-request memos and the create window stay in this file, as their guards require).
+    /// </summary>
+    /// <returns>The normalized table, then either the service's outcome or the route's own problem (nothing created).</returns>
+    internal static async Task<CallerCreate> CreateAsCallerAsync(
+        string table,
+        JsonElement body,
+        IDataverseUserClient user,
+        RecordCreationService recordCreation,
+        HttpContext httpContext,
+        ILogger logger,
+        CancellationToken ct,
+        string? mappingSourceEntity = null,
+        string? mappingSourceId = null,
+        string? secure = null,
+        string? mappingPurpose = null)
+    {
+        var entity = (table ?? string.Empty).Trim().ToLowerInvariant();
+        if (!CreateTables.Contains(entity))
+            return new CallerCreate(entity, null, Problem(StatusCodes.Status400BadRequest, UnsupportedTableCode, $"'{table}' records are not created here."));
+
+        var secureIntent = SecureIntentOf(entity, secure, out var secureProblem);
+        if (secureProblem is not null)
+            return new CallerCreate(entity, null, secureProblem);
+
+        RecordCreationMapping? mapping = null;
+        var mappingSource = MappingSourceOf(entity, mappingSourceEntity, mappingSourceId);
+
+        // spaarke-ip-module-r1 task 034: a purpose applies to the mapping this create asks for; with none, it is refused, never
+        // ignored. An unknown purpose is refused by the service (the same 400 and code).
+        if (mappingPurpose is not null && mappingSource is null)
+        {
+            return new CallerCreate(entity, null, Problem(StatusCodes.Status400BadRequest, RecordCreationRefusal.MappingPurposeUnknownCode,
+                "A field-mapping purpose was named, but this create copies no fields: name the record to copy from " +
+                "(mappingSourceEntity and mappingSourceId). Nothing was saved."));
+        }
+
+        if (mappingSource is { } source)
+        {
+            // Resolved here, only when a mapping is built (task 020 review #7): a create that maps nothing never asks for it.
+            var callerAccess = httpContext.RequestServices?.GetService<CallerRecordAccessProbe>();
+            if (callerAccess is null)
+            {
+                // Fail closed: without the probe the source cannot be read AS THE CALLER (FR-04), and a create that silently
+                // dropped the mapping it was asked for would be wrong without a word.
+                logger.LogError("[CHILD-RECORD] create of {Entity}: field mapping was asked for, but no caller-access probe is registered", entity);
+                return new CallerCreate(entity, null, Problem(StatusCodes.Status500InternalServerError, NoDecisionCode, "The record was not created."));
+            }
+
+            mapping = RecordCreationMapping.ForCaller(
+                callerAccess, TokenHelper.ExtractBearerTokenOrNull(httpContext), source.Table, source.Id, purpose: mappingPurpose,
+                callerIsInternal: token => MappingSourceReadProbe.IsInternalCallerAsync(httpContext, logger, token));
+        }
+
+        // Create-latency item 2: a create outside a decision commit gets an access window of its own, which the create closes
+        // before its one write; inside a commit (its window serving or suspended) none is opened.
+        using var createWindow = await OpenCreateAccessWindowAsync(user, httpContext, logger, ct).ConfigureAwait(false);
+
+        var outcome = await recordCreation.CreateAsync(
+                new RecordCreationRequest(entity, new RecordCreationPayload.WebApi(body))
+                {
+                    CorrelationId = httpContext.TraceIdentifier,
+                    Mapping = mapping,
+                    SecureFromCreation = secureIntent,
+                    // ISS-010 (#3184): every create of this request shares its table-metadata answers (the decision commit runs four).
+                    MetadataReads = CallerMetadataReadMemo.RequestScope.Of(httpContext),
+                    // ISS-010 D1: and its business-unit and team configuration answers (one read each per request).
+                    OwnerConfigurationReads = RecordOwnerLookupCache.ForRequest(httpContext),
+                    AccessWindowClosedAtWrite = createWindow,
+                },
+                // ISS-010 C: inside an access window (a decision commit's, or this create's own), the caller's client answers its
+                // access GETs from the window.
+                RecordCreationPrincipal.ForCaller(DecisionAccessWindow.Of(httpContext)?.CallerClient(user) ?? user, CallerObjectId(httpContext)),
+                ct)
+            .ConfigureAwait(false);
+
+        return new CallerCreate(entity, outcome, null);
+    }
+
+    /// <summary>What <see cref="CreateAsCallerAsync"/> ends in: the service's outcome, or (nothing asked of it) the route's problem.</summary>
+    internal sealed record CallerCreate(string Entity, RecordCreationOutcome? Outcome, IResult? Problem);
+
+    /// <summary>
+    /// Create-latency design 2026-12-07, item 2 (uac-r2 conditions): the access window of this one create
+    /// (<see cref="DecisionAccessWindow.OpenForCreate"/>), keyed to the caller's own <c>WhoAmI</c> (answered through
+    /// <c>CallerWhoAmIMemo</c>, the same answer step 1 then reads). <see langword="null"/> (nothing opened) when the request already
+    /// holds a window (a decision commit's, serving or suspended), the off switch is off, the caller's client is not the
+    /// <see cref="DataverseUserClient"/> (the only client a window serves), or the caller cannot be named (step 1 then refuses).
+    /// </summary>
+    internal static async Task<DecisionAccessWindow?> OpenCreateAccessWindowAsync(
+        IDataverseUserClient user, HttpContext httpContext, ILogger logger, CancellationToken ct)
+    {
+        if (user is not DataverseUserClient
+            || DecisionAccessWindow.Of(httpContext) is not null // a commit's serving window (a suspended one: OpenForCreate refuses)
+            || !DecisionAccessWindow.IsEnabled(httpContext.RequestServices?.GetService<IConfiguration>(), logger))
+        {
+            return null;
+        }
+
+        try
+        {
+            var me = await CallerWriteAuthorization.WhoAmIAsync(user, ct).ConfigureAwait(false);
+            return me.Failure is null ? DecisionAccessWindow.OpenForCreate(httpContext, me.SystemUserId, logger) : null;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            return null; // no window: every ask goes to Dataverse, and step 1 answers for the caller as before
+        }
     }
 
     /// <summary>
@@ -426,6 +722,9 @@ public static class ChildRecordEndpoints
         var noun = Noun(entity);
         return refusal switch
         {
+            // spaarke-ip-module-r1 task 021 (FR-07, ADR-019): an IP refusal carries its stable ip_ code as errorCode (and
+            // reasonCode) with the correlation id, through the shared map: 400 for a rule, 409 for a duplicate identity, 500 undecided.
+            { Code: var ipCode } when IpErrorCodes.IsIpCode(ipCode) => RecordCreationProblemMap.ToResult(refusal, entity, traceId),
             { Kind: RecordCreationRefusalKind.PrincipalUnresolved } => Problem(StatusCodes.Status403Forbidden,
                 CallerUnresolvedReasonCode, $"You could not be identified in Dataverse, so the {noun} was not created."),
             { Kind: RecordCreationRefusalKind.Upstream, ClientFailure: { } failure } => CallerFailure(failure, entity),
@@ -659,7 +958,7 @@ public static class ChildRecordEndpoints
                     {
                         logger.LogWarning(
                             "[CHILD-RECORD] filed {Entity} {Id}, but the core-ancestor re-stamp did not finish (failures={Failures}); " +
-                            "the stamp job completes it within one cycle", entity, id, restamp.Failures.Count);
+                            "the reconciliation job repairs it, unless the table is held back there", entity, id, restamp.Failures.Count);
                     }
                 })
             .ConfigureAwait(false);
@@ -733,6 +1032,10 @@ public static class ChildRecordEndpoints
     /// <param name="appOnlyEntities">ebilling-r1 D-96: the app-only reader an invoice's lines are counted with when an update
     /// moves the invoice to another core record. Null on the event and communication filing routes, which write no invoice;
     /// an invoice core-lookup change without it fails closed.</param>
+    /// <param name="ownerLookups">Task 166: the request's configuration cache, handed down the re-file by
+    /// <c>PATCH /api/communications/{id}/filing</c> only. Null (every other route and in-process caller): each read is asked.</param>
+    /// <param name="parallelFamilyProbes">Task 166: the same route's opt-in to the family walk's parallel probes.</param>
+    /// <param name="deferredWalks">Task 166: the same request's documents whose family is walked with the record's own.</param>
     internal static async Task<IResult> UpdateAsync(
         string entity,
         Guid id,
@@ -745,10 +1048,30 @@ public static class ChildRecordEndpoints
         ILogger logger,
         CancellationToken ct,
         bool filingOnly = false,
-        IGenericEntityService? appOnlyEntities = null)
+        IGenericEntityService? appOnlyEntities = null,
+        RecordOwnerLookupCache? ownerLookups = null,
+        bool parallelFamilyProbes = false,
+        DeferredFamilyWalks? deferredWalks = null)
     {
-        if (filingOnly && FilingShapeProblem(body, entity) is { } shape)
+        RecordOwnerLookupCache.RequireRequestScoped(ownerLookups);
+
+        // Task 166 (uac-r2 B3): the filing change asks a table's schema (its entity set) in several steps, as the same caller;
+        // each EntityDefinitions read is made once for the request. Every row and access answer is read each time.
+        if (ownerLookups is not null)
+            user = CallerMetadataReadMemo.For(user, CallerMetadataReadMemo.RequestScope.Of(httpContext));
+
+        // Task 158 part 3b: the communication's filing route also takes a status-only body (CommunicationFilingShapeProblem); the
+        // event's stays filing-only.
+        var statusOnly = filingOnly
+                         && string.Equals(entity, "sprk_communication", StringComparison.Ordinal)
+                         && IsAssociationStatusOnly(body);
+        if (filingOnly
+            && (string.Equals(entity, "sprk_communication", StringComparison.Ordinal)
+                ? CommunicationFilingShapeProblem(body)
+                : FilingShapeProblem(body, entity)) is { } shape)
+        {
             return shape;
+        }
 
         // The core record pair is fixed after create on BFF update paths (RecordTableRule.FixedAfterCreateColumns): asked on the
         // body's shape alone, before any read or write, so the contract holds for any table a caller of this core passes.
@@ -851,9 +1174,16 @@ public static class ChildRecordEndpoints
 
         mapped = mapped with { Item = prepared.Item };
 
+        // Task 035 (FR-13, FR-20): an edit of an inventor link or ownership row marks it LOCAL in the same write, so a later family push
+        // asks a Confirm instead of overwriting it. Other tables: nothing is added. uac-r2 review F1: the marks are the server's columns
+        // (a caller may not set them), so they stay APART from the caller's item: the re-file core refuses such columns on the item it is
+        // given, and adds the marks to its own write only after (OwnedChildWrite.WithServerMarks).
+        var serverMarks = IpFieldOwnership.LocalMarksFor(entity, mapped.Item!.Columns.Concat(mapped.Item.Lookups.Select(l => l.Column)));
+
         // #2799 (uac-r2): the application writer of a locked invoice-family column (checked as the caller first). Absent, a write
         // of one is unanswered and nothing is written (fail closed); a write without one never uses it.
         var lockedFields = httpContext.RequestServices?.GetService<IFieldMappingDataverseService>();
+
         OwnedChildWrite.RefileOutcome outcome;
         try
         {
@@ -861,8 +1191,38 @@ public static class ChildRecordEndpoints
                 user, ownership, entity, id, entitySet, primaryId, mapped.Item!, CallerObjectId(httpContext), ct, appOnlyEntities,
                 // fm task 054 piece 3b: the step that returns an unfiled Direct message to the Direct team.
                 httpContext.RequestServices?.GetService<Sprk.Bff.Api.Services.Communication.Access.DirectMessageOwnerStep>(),
-                lockedFields, logger, httpContext.TraceIdentifier)
+                lockedFields, logger, httpContext.TraceIdentifier,
+                serverMarks: serverMarks,
+                renewals: httpContext.RequestServices?.GetService<Microsoft.Extensions.Options.IOptions<Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip.IpRenewalsOptions>>(),
+                ownerLookups: ownerLookups, parallelFamilyProbes: parallelFamilyProbes, deferredWalks: deferredWalks)
                 .ConfigureAwait(false);
+
+            // Task 158 fix round 1 (finding 5): a plain update that moves a communication's regarding pair is routed through
+            // ReparentAsync (EmailDocumentFilingMirror.AroundPlainWriteAsync), which can meet the same unsettled owner; it is
+            // answered by the same catch, never the global 500.
+            if (outcome.NotARefile)
+            {
+                // An update that changes nothing the row is filed under: the caller's own PATCH, authorized by Dataverse. #2799: a
+                // locked invoice-family column in it is checked as the caller and written as the app (a body without one: as before).
+                // spaarkeai-word-add-in-r1 task 158: a communication's regarding link that is no ownership parent, or its association
+                // status, runs the email-document mirror around the PATCH (OwnedChildWrite.PlainUpdateAsync); its refusal and its
+                // unfinished result are answered below exactly as a re-file's are.
+                // Task 035, uac-r2 review F1: this PATCH is the caller's item plus the server's marks, added here after the core's refusals.
+                var item = OwnedChildWrite.WithServerMarks(entity, mapped.Item!, serverMarks);
+                var acceptedChange = outcome.ActionChange;
+                outcome = await OwnedChildWrite.PlainUpdateAsync(
+                        user, httpContext.RequestServices?.GetService<Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror>(),
+                        entity, id, item,
+                        token => InvoiceFamilyLockedWrite.PatchAsCallerAsync(
+                            user, lockedFields, entity, entitySet, id, item.JsonBody, logger, httpContext.TraceIdentifier, token),
+                        ct, ownerLookups, parallelFamilyProbes, deferredWalks)
+                    .ConfigureAwait(false);
+
+                // Rules-engine task 405ag: written (PlainUpdateAsync answers NotARefile for that alone), so the engine rows of an Action this update
+                // changed are read once more.
+                if (outcome.NotARefile)
+                    Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.SignalAfterWrite(acceptedChange, logger);
+            }
         }
         catch (RecordOwnerUnsettledException)
         {
@@ -873,19 +1233,7 @@ public static class ChildRecordEndpoints
             return ProblemDetailsHelper.RecordOwnerUnsettled(Noun(entity), httpContext.TraceIdentifier);
         }
 
-        if (outcome.NotARefile)
-        {
-            // An update that changes nothing the row is filed under: the caller's own PATCH, authorized by Dataverse. #2799: a
-            // locked invoice-family column in it is checked as the caller and written as the app (a body without one: as before).
-            var patch = await InvoiceFamilyLockedWrite.PatchAsCallerAsync(
-                    user, lockedFields, entity, entitySet, id, mapped.Item!.JsonBody, logger, httpContext.TraceIdentifier, ct)
-                .ConfigureAwait(false);
-            if (patch.Kind == InvoiceFamilyLockedWrite.CallerPatchKind.ClientFailure)
-                return CallerFailure(patch.ClientFailure!, entity);
-            if (patch.Kind != InvoiceFamilyLockedWrite.CallerPatchKind.Written)
-                return LockedWriteRefused(patch.Kind, entity);
-        }
-        else if (!outcome.Written)
+        if (!outcome.NotARefile && !outcome.Written)
         {
             logger.LogWarning(
                 "[CHILD-RECORD] re-file of {Entity} {Id} refused: denied={Denied} forbidden={Forbidden} owner={OwnerCode} " +
@@ -901,46 +1249,62 @@ public static class ChildRecordEndpoints
                 { LockedWrite: { } locked } => LockedWriteRefused(locked, entity),
                 { Denied: { } denied } => Problem(StatusCodes.Status403Forbidden, DeniedCode, denied),
                 { Forbidden: { } forbidden } => ProblemDetailsHelper.RecordOwnerRefused(forbidden, Noun(entity), httpContext.TraceIdentifier),
+                // rules-engine 408b, uac-r2 pass 1 (F1-a): a row the engine-event lock's read did not find (gone since the caller's row
+                // read above) gets the same 404 as a row that does not exist, never a retryable answer.
+                { OwnerRefusal.RefusalCode: Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.NotFound } =>
+                    Problem(StatusCodes.Status404NotFound, NotFoundCode, $"The {Noun(entity)} was not found."),
                 { OwnerRefusal: { } refusal } => ProblemDetailsHelper.RecordOwnerRefused(refusal, Noun(entity), httpContext.TraceIdentifier),
                 { SecureFilingRefused: { } secure } => ProblemDetailsHelper.RecordOwnerRefused(secure, Noun(entity), httpContext.TraceIdentifier),
                 _ => Problem(StatusCodes.Status500InternalServerError, "child_record.no_decision", "The record was not updated."),
             };
         }
 
-        var restamp = await restamper.AfterWriteAsync(entity, id, mapped.Item!.Columns, CancellationToken.None).ConfigureAwait(false);
-        if (!restamp.Complete)
+        // spaarkeai-word-add-in-r1 task 156 (uac-r2 Q4): THE step after a committed re-file — the re-stamp, the inherited Access
+        // Permission refresh and the secure-child follow-up (RefileCompletionStep, moved there unchanged). Whether the row was
+        // isolated before the write is read from its owning team, read as the caller before the write (it rides along on `row`).
+        await RefileCompletionStep.AfterWriteAsync(
+            entity, id, mapped.Item!.Columns, outcome,
+            async () => GetString(row.Body, "_owningteam_value") is { } before && Guid.TryParse(before, out var beforeTeam)
+                        && await children.IsFoundSecureOwnerTeamAsync(beforeTeam, ownerLookups, CancellationToken.None).ConfigureAwait(false),
+            restamper, children, logger, ownerLookups, parallelFamilyProbes, deferredWalks).ConfigureAwait(false);
+
+        // spaarkeai-word-add-in-r1 task 154 (review M3): a written re-file of an email communication whose email documents could not
+        // all be re-filed with it is no success: 409 refile_unfinished, naming no record. The communication's change stands and it
+        // carries the retry marker for task 158's pass (EmailDocumentFilingMirror).
+        if (outcome.Resolution?.DocumentFilingUnfinished == true)
         {
-            logger.LogWarning(
-                "[CHILD-RECORD] updated {Entity} {Id}, but the core-ancestor re-stamp did not finish (failures={Failures}); " +
-                "the stamp job completes it within one cycle", entity, id, restamp.Failures.Count);
+            logger.LogWarning("[CHILD-RECORD] re-file of {Entity} {Id} written, but its email documents are not all re-filed with it",
+                entity, id);
+            // ADR-019: a title of its own — the communication's change was saved, so never "Record not saved".
+            return Problem(StatusCodes.Status409Conflict, Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror.UnfinishedReasonCode,
+                Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror.UnfinishedMessage,
+                title: Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror.UnfinishedTitle);
         }
 
-        // Task 173 (owner rounds 81/84): after a re-file, or a caller's own update of the column on a record that has a
-        // parent (locked on the form), the row shows what its parents give it now. A parentless row is left as written.
-        // Task 189: a document shows max(its own narrowing, what its parents give it); its own narrowing is never widened.
-        if (outcome.Written || mapped.Item!.Columns.Contains(InheritedAccessPermission.Column, StringComparer.OrdinalIgnoreCase))
-            await restamper.RefreshInheritedAccessPermissionAsync(entity, id, CancellationToken.None).ConfigureAwait(false);
+        // Task 158 part 3b (uac-r2 condition d): a status change answers how many of the email's documents the person could not
+        // re-file (left behind, the status stands), so the review panel never claims everything was filed.
+        if (statusOnly)
+            return Results.Ok(new CommunicationStatusChanged(outcome.Resolution?.EmailDocumentsNotWritable.Count ?? 0));
 
-        // #2091: not when the reparent moved none of the row's parents (ParentsUnchanged — a re-bind onto the record a column
-        // already holds): written, but no re-file.
-        if (outcome.Written && !outcome.ParentsUnchanged)
+        // Task 158 fix round 1 (finding 4e; uac-r2 Undo ruling condition 4): a filing change of a communication that left some of
+        // the email's documents behind (the person may not write them, G5) says how many, in the status change's 200 body, so the
+        // panel's Undo (which clears the filing first) never claims they moved. With none left behind it answers 204, as before.
+        if (filingOnly
+            && string.Equals(entity, "sprk_communication", StringComparison.Ordinal)
+            && outcome.Resolution?.EmailDocumentsNotWritable.Count is > 0 and var leftBehind)
         {
-            // After the re-file, inline (task 147; round 36): the row's own mirror (moved under a secure record → shared with
-            // its sharees now; moved OUT → its mirror goes now, only from a row that WAS isolated — its owning team, read as
-            // the caller before the write, rides along on `row`), then task 148's pass over everything filed under it when
-            // it moved under, out of or between secure records. One implementation for every re-file writer (it also lets a
-            // re-filed communication's thread follow the filing — spaarkeai-word-add-in-r1 task 129).
-            // #2143 round 7 (F1): with the caller the re-file's F3 check acted for, so the thread that follows moves on it.
-            await children.AfterRefileAsync(
-                entity, id,
-                async () => GetString(row.Body, "_owningteam_value") is { } before && Guid.TryParse(before, out var beforeTeam)
-                            && await children.IsSecureOwnerTeamAsync(beforeTeam, CancellationToken.None).ConfigureAwait(false),
-                RefileThreadStep.Reconcile, outcome.SecureExitCaller, outcome.Resolution,
-                CancellationToken.None).ConfigureAwait(false);
+            return Results.Ok(new CommunicationStatusChanged(leftBehind));
         }
 
         return Results.NoContent();
     }
+
+    /// <summary>
+    /// Task 158 part 3b: the 200 body of a status-only change on <c>PATCH /api/communications/{id}/filing</c> — the number of the
+    /// email's documents the caller may not write, which therefore did not follow (0 when none, or when nothing moved). Fix
+    /// round 1 (finding 4e): also the 200 body of a filing change on that route that left at least one behind.
+    /// </summary>
+    internal sealed record CommunicationStatusChanged(int DocumentsLeftBehind);
 
     /// <summary>
     /// Ontology task 228 (#1984, D-111): an update that closes the "Record the outcome" To Do of an OPEN budget inquiry is refused with
@@ -997,8 +1361,8 @@ public static class ChildRecordEndpoints
         Problem(StatusCodes.Status404NotFound, NotFoundCode,
             $"A record this {Noun(entity)} is filed under was not found. The {Noun(entity)} was not saved.");
 
-    private static IResult Problem(int status, string code, string detail) =>
-        Results.Problem(statusCode: status, title: status switch
+    private static IResult Problem(int status, string code, string detail, string? title = null) =>
+        Results.Problem(statusCode: status, title: title ?? status switch
         {
             StatusCodes.Status400BadRequest => "Invalid request",
             StatusCodes.Status403Forbidden => "Not permitted",
@@ -1023,6 +1387,14 @@ public static class ChildRecordEndpoints
         "sprk_workassignment" => "work assignment",
         "sprk_project" => "project",
         "sprk_matter" => "matter",
+        "sprk_ipfamily" => "IP family",
+        "sprk_ipright" => "IP right",
+        "sprk_iprightlink" => "IP right link",
+        "sprk_ipinventor" => "inventor",
+        "sprk_ipinventorlink" => "inventor link",
+        "sprk_ipownership" => "IP ownership record",
+        "sprk_iptrademarkclass" => "trademark class",
+        "sprk_ipdesignitem" => "design item",
         _ => "record",
     };
 

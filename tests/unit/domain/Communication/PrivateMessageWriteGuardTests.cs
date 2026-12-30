@@ -277,15 +277,18 @@ public class PrivateMessageWriteGuardTests
 
     // ── the HTTP shape ──
 
+    // DI-038 (#3023): the two private-message codes carry their own titles; an owner code keeps "Record owner unresolved".
     [Theory]
-    [InlineData(RecordOwnerRefusal.PrivateMessageNotFileable, StatusCodes.Status409Conflict)]
-    [InlineData(PrivateMessageWriteGuard.CheckUnavailable, StatusCodes.Status503ServiceUnavailable)]
-    public void TheRefusal_RendersAsTheOwnerRefusal_409ForAPrivateMessage_503ForAReadFault(string code, int status)
+    [InlineData(RecordOwnerRefusal.PrivateMessageNotFileable, StatusCodes.Status409Conflict, "Private message cannot be filed")]
+    [InlineData(PrivateMessageWriteGuard.CheckUnavailable, StatusCodes.Status503ServiceUnavailable, "Private message check unavailable")]
+    [InlineData(RecordOwnerRefusal.NoOwnerSource, StatusCodes.Status409Conflict, "Record owner unresolved")]
+    public void TheRefusal_RendersAsTheOwnerRefusal_409ForAPrivateMessage_503ForAReadFault(string code, int status, string title)
     {
         var result = ProblemDetailsHelper.RecordOwnerRefused(RecordOwnerResolution.Refused(code, "reason"), "communication", "trace");
 
         var problem = result.Should().BeOfType<ProblemHttpResult>().Subject;
         problem.StatusCode.Should().Be(status);
+        problem.ProblemDetails.Title.Should().Be(title);
         problem.ProblemDetails.Extensions["reasonCode"].Should().Be(code);
     }
 }

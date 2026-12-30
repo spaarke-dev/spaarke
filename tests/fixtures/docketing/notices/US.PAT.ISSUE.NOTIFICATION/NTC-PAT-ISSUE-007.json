@@ -1,0 +1,83 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-PAT-ISSUE-007",
+  "synthetic": true,
+  "channel": "email",
+  "email": {
+    "from": "USPTO Patent Center Notices <no-reply@notices.uspto.example>",
+    "to": [
+      "docketing@ashgrove-whitlow.example"
+    ],
+    "sentAt": "2026-02-06T10:49:00Z",
+    "subject": "[ISSUE.NTF] Application 19684654 - Issue Notification",
+    "body": "A new communication has been issued for application 19684654.\nType: Issue Notification\nDocument code: ISSUE.NTF\nDate: 2026-02-05\nExpected issue date: 2026-03-03.\n\nThis message was generated automatically. The official document is available in your account."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.PAT.ISSUE.NOTIFICATION",
+    "ipType": "PATENT",
+    "office": "US",
+    "recognition": {
+      "expected": "documentCode",
+      "signals": [
+        {
+          "kind": "ifwDocumentCode",
+          "value": "ISSUE.NTF",
+          "span": {
+            "part": "email.subject",
+            "start": 1,
+            "end": 10,
+            "text": "ISSUE.NTF"
+          }
+        },
+        {
+          "kind": "titlePhrase",
+          "value": "Issue Notification",
+          "span": {
+            "part": "email.subject",
+            "start": 35,
+            "end": 53,
+            "text": "Issue Notification"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "mailDate",
+      "value": "2026-02-05",
+      "span": {
+        "part": "email.body",
+        "start": 118,
+        "end": 128,
+        "text": "2026-02-05"
+      }
+    },
+    "fields": [
+      {
+        "name": "issueDate",
+        "value": "2026-03-03",
+        "span": {
+          "part": "email.body",
+          "start": 150,
+          "end": 160,
+          "text": "2026-03-03"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "applicationNumber",
+      "normalised": "19684654",
+      "span": {
+        "part": "email.subject",
+        "start": 24,
+        "end": 32,
+        "text": "19684654"
+      }
+    },
+    "variant": [
+      "notification-email",
+      "iso-date",
+      "number-gap-noise"
+    ]
+  }
+}

@@ -56,7 +56,7 @@
               <DisplayRule Id="sprk.CreatePrivilege.sprk_todo.DisplayRule" />
             </DisplayRules>
             <Actions>
-              <JavaScriptFunction Library="$webresource:sprk_wizard_commands.js"
+              <JavaScriptFunction Library="$webresource:sprk_wizard_commands"
                                   FunctionName="Spaarke.Commands.Wizards.openCreateTodoWizard">
                 <CrmParameter Value="PrimaryControl" />
               </JavaScriptFunction>

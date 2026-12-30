@@ -3,7 +3,8 @@ name: report-workflow-health
 # Per FR-11 + D-02: weekly CI health report (GitHub-issue-only; no Slack/Teams bridge).
 # Queries the last 7 days of workflow runs, computes per-workflow success rates, then
 # creates or appends to a single ongoing issue titled "CI Health Report". FR-14 measures
-# rolling 7-day success rate; target is >=90% by project close.
+# rolling 7-day success rate; target is >=90% by project close. The same snapshot ends with a
+# "Runner minutes" section from scripts/ci/runner-minutes.py (ci-self-hosting-r1 FR-01).
 
 on:
   schedule:
@@ -13,12 +14,13 @@ on:
 permissions:
   contents: read
   issues: write
+  actions: read   # runs and jobs for the runner-minutes section
 
 jobs:
   report:
     name: rolling-7-day-health
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -112,6 +114,29 @@ jobs:
 
           echo "snapshot_file=$SNAPSHOT_FILE" >> "$GITHUB_OUTPUT"
           echo "today=$TODAY" >> "$GITHUB_OUTPUT"
+
+      # GITHUB_TOKEN allows 1,000 API calls an hour for the whole repository and an unsampled week needs more, so
+      # `--sample auto` reads every Nth run of each workflow, with the smallest N that fits in the calls left, and
+      # scales (the section states N and the sampling error). If it fails, the rest of the report is still posted and
+      # the section says it could not be computed.
+      - name: Append runner minutes
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SNAPSHOT_FILE: ${{ steps.snapshot.outputs.snapshot_file }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          SINCE=$(date -u -d '7 days ago' +%Y-%m-%dT%H:%M:%SZ)
+          echo "" >> "$SNAPSHOT_FILE"
+          if timeout 12m python3 scripts/ci/runner-minutes.py --repo "$GITHUB_REPOSITORY" --since "$SINCE" \
+              --sample auto --reserve 200 --max-wait 300 --markdown runner-minutes.md; then
+            cat runner-minutes.md >> "$SNAPSHOT_FILE"
+          else
+            echo "::warning::runner-minutes.py failed; this report has no runner-minutes figures"
+            printf '## Runner minutes\n\n_Not computed this week: see the [run log](%s/%s/actions/runs/%s)._\n' \
+              "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" >> "$SNAPSHOT_FILE"
+          fi
 
       - name: Create or update CI Health Report issue
         env:

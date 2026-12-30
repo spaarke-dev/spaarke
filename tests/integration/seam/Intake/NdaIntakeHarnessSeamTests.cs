@@ -68,6 +68,12 @@ public sealed class NdaIntakeHarnessSeamTests
         outputs.ApprovalRequired.Should().BeTrue();
         outputs.DocumentIdsByRole.Keys.Should().BeEquivalentTo(NdaIntakeHarness.RedlineRole, NdaIntakeHarness.ExternalRole, NdaIntakeHarness.CleanRole);
         outputs.ReturnDocumentRoles.Should().Equal(NdaIntakeHarness.ExternalRole, NdaIntakeHarness.CleanRole);
+        foreach (var (role, id) in outputs.DocumentIdsByRole)
+        {
+            // Task 021b: the Front Door Return accepts an output only at this id, so it must be the id the harness created.
+            id.Should().Be(NdaIntakeHarness.OutputDocumentIdFor(runId, role), $"the {role} output is created at OutputDocumentIdFor");
+        }
+
         outputs.OutputDocumentId.Should().Be(outputs.DocumentIdsByRole[NdaIntakeHarness.RedlineRole]);
         bed.Run.Dataverse.Get(IntakeRunStore.RunEntity, runId).GetAttributeValue<EntityReference>(IntakeRunStore.RunOutputDocument).Id
             .Should().Be(outputs.OutputDocumentId!.Value);
@@ -102,7 +108,7 @@ public sealed class NdaIntakeHarnessSeamTests
         analysis.GetAttributeValue<EntityReference>("ownerid").Id.Should().Be(IntakeRunTestBed.RunOwnerTeamId);
         var table = ClauseTable(bed, outputs);
         table["standard"]!["stamp"]!.GetValue<string>().Should().Be(NdaBed.Stamp);
-        table["standard"]!["version"]!.GetValue<string>().Should().Be("1.2");
+        table["standard"]!["version"]!.GetValue<string>().Should().Be("1.3");
         table["editsPlanned"]!.GetValue<int>().Should().Be(bed.PlanEdits.Count);
         table["editsApplied"]!.GetValue<int>().Should().Be(bed.PlanEdits.Count);
         table["rows"]!.AsArray().Select(r => r!["status"]!.GetValue<string>()).Should().OnlyContain(s => s == "applied");
@@ -595,6 +601,7 @@ public sealed class NdaIntakeHarnessSeamTests
     [InlineData("an-item-with-the-wrong-name")]
     [InlineData("an-item-uploaded-by-a-person")]
     [InlineData("not-restricted")]
+    [InlineData("an-own-restricted-without-the-until-return-marker")] // task 021b: a person's narrowing is not the harness's hold
     public async Task ADocumentPlantedAfterTheOutputsStepWithoutProvenance_IsNotAdoptedOrUpdatedByPersist(string planted)
     {
         var bed = new NdaBed(Nda01);
@@ -602,7 +609,8 @@ public sealed class NdaIntakeHarnessSeamTests
         await bed.CompleteRedlineAsync(runId, check: "passed");
         bed.Run.Dataverse.CrashAfter(state => state.Steps.ContainsKey(NdaIntakeHarness.OutputsStep));
         (await bed.Advance(runId)).Status.Should().Be(JobStatus.Failed, "the delivery crashed right after the outputs step was stored");
-        var id = PlantExternalOutput(bed, runId, restricted: planted != "not-restricted");
+        var id = PlantExternalOutput(
+            bed, runId, restricted: planted != "not-restricted", untilReturn: planted != "an-own-restricted-without-the-until-return-marker");
         var uploadName = planted == "an-item-with-the-wrong-name" ? "not-this-runs-name.docx" : $"{runId:N}_{NdaIntakeHarness.ExternalRole}.docx";
         bed.Uploads.Add((NdaBed.DraftDrive, uploadName, PlantedItem, Array.Empty<byte>()));
         if (planted == "an-item-uploaded-by-a-person")
@@ -654,7 +662,7 @@ public sealed class NdaIntakeHarnessSeamTests
     /// request, the decided drive, Restricted with its own-narrowing record, no file metadata), or as the named difference makes it.
     /// </summary>
     private static Guid PlantExternalOutput(
-        NdaBed bed, Guid runId, bool restricted = true, bool record = true, Guid? createdBy = null, Guid? request = null, string? drive = null)
+        NdaBed bed, Guid runId, bool restricted = true, bool record = true, bool untilReturn = true, Guid? createdBy = null, Guid? request = null, string? drive = null)
     {
         var id = NdaIntakeHarness.DeterministicId(runId, "document:" + NdaIntakeHarness.ExternalRole);
         var row = new Entity(IntakeRunStore.DocumentEntity, id)
@@ -669,8 +677,12 @@ public sealed class NdaIntakeHarnessSeamTests
             row["sprk_accesspermission"] = new OptionSetValue(InheritedAccessPermission.Restricted);
             if (record)
             {
-                row["sprk_accessinheritance"] =
-                    Sprk.Bff.Api.Services.Access.AccessInheritance.OwnNarrowing(InheritedAccessPermission.Restricted).Serialize();
+                // Task 021b: the shape RestrictUntilReturn writes (the until-return hold), or a plain own narrowing a person could set.
+                var create = new CreateDocumentRequest { Name = "planted", ContainerId = NdaBed.DraftDrive };
+                NdaIntakeHarness.RestrictUntilReturn(create);
+                row["sprk_accessinheritance"] = untilReturn
+                    ? create.AccessInheritanceRecord!
+                    : Sprk.Bff.Api.Services.Access.AccessInheritance.OwnNarrowing(InheritedAccessPermission.Restricted).Serialize();
             }
         }
 
@@ -790,7 +802,8 @@ public sealed class NdaIntakeHarnessSeamTests
                 bed.DraftContainer = _ => new ContainerDecision(ContainerDecisionOutcome.FailClosed, null);
                 break;
             case "draft-refused":
-                bed.DraftContainer = _ => throw new SdapProblemException(RecordContainerResolver.AncestorUnverifiableCode, "Cannot resolve", statusCode: 409);
+                // Not the unverifiable refusal: that one is excused for a draft held only by this run's request (below).
+                bed.DraftContainer = _ => throw new SdapProblemException(RecordContainerResolver.AncestorAmbiguousCode, "Cannot resolve", statusCode: 409);
                 break;
             case "draft-in-another-container":
                 bed.DraftContainer = _ => new ContainerDecision(ContainerDecisionOutcome.ResolvedFallback, NdaBed.OtherContainer);
@@ -806,6 +819,229 @@ public sealed class NdaIntakeHarnessSeamTests
         bed.Run.Run(runId).State.Held!.Code.Should().Be(NdaIntakeCodes.OutputContainerRefused);
         bed.Requests.Should().BeEmpty("nothing is staged or sent to the engine");
         bed.Blobs.Names.Should().BeEmpty();
+    }
+
+    // ---------------------------------------------------------------------------------------------------------------------------
+    // A Front Door draft is filed on the run's own request through sprk_relatedservicerequest, and the resolver HOLDS that column on
+    // a document (container_ancestor_unverifiable; pinned against the real resolver in ChildRecordContainerResolutionTests.IntakeDraft).
+    // The refusal is excused for the DRAFT's decision only when the stored row shows that one link and nothing else; the request's
+    // own decision is then the authority and must be a positive one.
+    // ---------------------------------------------------------------------------------------------------------------------------
+
+    private static ContainerDecision DraftHeldUnverifiable(Guid _) =>
+        throw new SdapProblemException(RecordContainerResolver.AncestorUnverifiableCode, "Cannot resolve", statusCode: 409);
+
+    private static async Task AssertHeldBeforeAnythingIsSentAsync(NdaBed bed)
+    {
+        var runId = await bed.Run.CreateRunAsync();
+        await bed.Advance(runId);
+
+        bed.Run.Run(runId).State.Held!.Code.Should().Be(NdaIntakeCodes.OutputContainerRefused);
+        bed.Requests.Should().BeEmpty("nothing is staged or sent to the engine");
+        bed.Blobs.Names.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ADraftHeldOnlyByThisRunsRequest_IsExcused_AndTheOutputsGoToTheDraftsDrive()
+    {
+        var bed = new NdaBed(Nda01) { DraftContainer = DraftHeldUnverifiable };
+
+        await bed.RunToApprovalAsync();
+
+        bed.Uploads.Should().HaveCount(3).And.OnlyContain(u => u.DriveId == NdaBed.DraftDrive);
+    }
+
+    [Fact]
+    public async Task ADraftHeldOnlyByThisRunsRequest_WhenTheRequestDecidesAnotherDrive_HoldsTheRun()
+    {
+        var bed = new NdaBed(Nda01)
+        {
+            DraftContainer = DraftHeldUnverifiable,
+            Container = _ => new ContainerDecision(ContainerDecisionOutcome.ResolvedSecure, NdaBed.OtherContainer),
+        };
+
+        await AssertHeldBeforeAnythingIsSentAsync(bed);
+    }
+
+    [Theory]
+    [InlineData("unverifiable")]
+    [InlineData("refused")]
+    [InlineData("unresolved")]
+    [InlineData("fail-closed")]
+    public async Task ADraftHeldOnlyByThisRunsRequest_WhenTheRequestIsNotPositivelyDecided_HoldsTheRun(string request)
+    {
+        var bed = new NdaBed(Nda01)
+        {
+            DraftContainer = DraftHeldUnverifiable,
+            Container = _ => request switch
+            {
+                "unverifiable" => throw new SdapProblemException(RecordContainerResolver.AncestorUnverifiableCode, "Cannot resolve", statusCode: 409),
+                "refused" => throw new SdapProblemException(RecordContainerResolver.AncestorAmbiguousCode, "Refused", statusCode: 409),
+                "unresolved" => new ContainerDecision(ContainerDecisionOutcome.Unresolved, null),
+                _ => new ContainerDecision(ContainerDecisionOutcome.FailClosed, null),
+            },
+        };
+
+        await AssertHeldBeforeAnythingIsSentAsync(bed);
+    }
+
+    /// <summary>Every column a document can link a record through, other than the one the run's request uses (derived, not listed).</summary>
+    public static TheoryData<string, string?> EveryOtherDocumentLink()
+    {
+        var data = new TheoryData<string, string?>();
+        foreach (var link in DocumentLinkFields.All.Where(f => f.LogicalName != IntakeRunStore.DocumentRequest))
+        {
+            data.Add(link.LogicalName, link.TargetEntityLogicalName);
+        }
+
+        data.Add("sprk_parentdocument", IntakeRunStore.DocumentEntity);
+        data.Add("sprk_canonicaldocument", IntakeRunStore.DocumentEntity);
+        data.Add("sprk_regardingrecordid", null); // the id-only polymorphic pair
+        return data;
+    }
+
+    [Theory]
+    [MemberData(nameof(EveryOtherDocumentLink))]
+    public async Task ADraftHeldByThisRunsRequestAndAnyOtherLink_IsNotExcused_AndHoldsTheRun(string column, string? target)
+    {
+        var bed = new NdaBed(Nda01) { DraftContainer = DraftHeldUnverifiable };
+        bed.SetDraftColumn(column, target is null ? Guid.NewGuid().ToString() : (object)new EntityReference(target, Guid.NewGuid()));
+
+        await AssertHeldBeforeAnythingIsSentAsync(bed);
+    }
+
+    /// <summary>
+    /// The target step alone, run directly: the orchestrator's own content gate (the draft must be filed on the request) pre-empts a
+    /// draft filed elsewhere, so the harness's own check is exercised here, as defence in depth.
+    /// </summary>
+    private static async Task AssertTargetStepHeldAsync(NdaBed bed)
+    {
+        var outcome = await bed.Harness.RunStepAsync(
+            bed.Harness.Steps[0], bed.HarnessRequest(Guid.NewGuid()), new Dictionary<string, IntakeHarnessResultReference>(), CancellationToken.None);
+
+        outcome.Kind.Should().Be(IntakeHarnessStepOutcomeKind.Held);
+        outcome.HoldCode.Should().Be(NdaIntakeCodes.OutputContainerRefused);
+        bed.Requests.Should().BeEmpty("nothing is staged or sent to the engine");
+    }
+
+    [Theory]
+    [InlineData("another-request")]
+    [InlineData("no-request")]
+    [InlineData("request-link-wrong-table")]
+    public async Task ADraftNotFiledOnThisRunsRequestAlone_IsNotExcused_AndHoldsTheTargetStep(string filing)
+    {
+        var bed = new NdaBed(Nda01) { DraftContainer = DraftHeldUnverifiable };
+        bed.SetDraftColumn(
+            IntakeRunStore.DocumentRequest,
+            filing switch
+            {
+                "another-request" => new EntityReference(IntakeRunStore.RequestEntity, NdaBed.OtherRequestId),
+                "request-link-wrong-table" => new EntityReference("sprk_matter", IntakeRunTestBed.RequestId),
+                _ => null,
+            });
+
+        await AssertTargetStepHeldAsync(bed);
+    }
+
+    [Theory]
+    [InlineData("secure")]
+    [InlineData("flag-absent")]
+    public async Task ADraftWhoseOwnSecureFlagIsSetOrUnreadable_IsNotExcused_AndHoldsTheRun(string flag)
+    {
+        var bed = new NdaBed(Nda01) { DraftContainer = DraftHeldUnverifiable, DocumentIsSecurable = true };
+        if (flag == "secure")
+        {
+            bed.SetDraftColumn("sprk_issecure", true);
+            bed.SetDraftColumn("sprk_containerid", NdaBed.OtherContainer);
+        }
+
+        await AssertHeldBeforeAnythingIsSentAsync(bed);
+    }
+
+    [Fact]
+    public async Task ADraftHeldOnlyByThisRunsRequest_WhoseOwnFlagIsNotSecure_IsExcused()
+    {
+        var bed = new NdaBed(Nda01) { DraftContainer = DraftHeldUnverifiable, DocumentIsSecurable = true };
+        bed.SetDraftColumn("sprk_issecure", false);
+
+        await bed.RunToApprovalAsync();
+
+        bed.Uploads.Should().HaveCount(3).And.OnlyContain(u => u.DriveId == NdaBed.DraftDrive);
+    }
+
+    [Theory]
+    [InlineData("container_ancestor_ambiguous", 409)]
+    [InlineData("container_ancestor_stale", 409)]
+    [InlineData("container_ancestor_unresolved", 409)]
+    [InlineData("container_record_not_found", 404)]
+    [InlineData("secure_record_container_missing", 403)]
+    public async Task AnotherRefusalOfTheDraft_IsNotExcused_EvenWhenItIsHeldOnlyByThisRunsRequest(string code, int status)
+    {
+        var bed = new NdaBed(Nda01)
+        {
+            DraftContainer = _ => throw new SdapProblemException(code, "Refused", statusCode: status),
+        };
+
+        await AssertHeldBeforeAnythingIsSentAsync(bed);
+    }
+
+    [Fact]
+    public async Task AFaultReadingTheDraftsRow_IsRetried_NotHeld()
+    {
+        var bed = new NdaBed(Nda01) { DraftContainer = DraftHeldUnverifiable };
+        bed.Run.Dataverse.Mock
+            .Setup(s => s.RetrieveAsync(
+                IntakeRunStore.DocumentEntity, IntakeRunTestBed.DocumentId,
+                It.Is<string[]>(c => c.Contains("sprk_matter") && c.Contains(IntakeRunStore.DocumentRequest)), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TimeoutException("Dataverse timed out"));
+        var runId = await bed.Run.CreateRunAsync();
+
+        (await bed.Advance(runId)).Status.Should().Be(JobStatus.Failed);
+
+        bed.Run.Run(runId).State.Held.Should().BeNull("a transient fault is retried, never turned into a hold");
+    }
+
+    // The same, end to end through the REAL resolver (only Dataverse rows are doubled): the draft is filed on its request, so the
+    // resolver holds it, the harness excuses that, and the request's own resolution decides.
+
+    [Fact]
+    public async Task ADraftFiledOnItsRequest_ThroughTheRealResolver_ProceedsOnTheRequestsDecision()
+    {
+        var bed = new NdaBed(Nda01);
+        bed.UseRealContainers();
+
+        await bed.RunToApprovalAsync();
+
+        bed.Uploads.Should().HaveCount(3).And.OnlyContain(u => u.DriveId == NdaBed.DraftDrive);
+    }
+
+    [Fact]
+    public async Task ADraftFiledOnItsRequest_WhenTheRequestRegardsASecureMatterOnAnotherDrive_HoldsThroughTheRealResolver()
+    {
+        var bed = new NdaBed(Nda01);
+        bed.UseRealContainers(secureMatterContainer: NdaBed.OtherContainer);
+
+        await AssertHeldBeforeAnythingIsSentAsync(bed);
+    }
+
+    [Fact]
+    public async Task ADraftWithASecondLink_ThroughTheRealResolver_HoldsTheRun()
+    {
+        var bed = new NdaBed(Nda01);
+        bed.UseRealContainers();
+        bed.SetDraftColumn("sprk_matter", new EntityReference("sprk_matter", NdaBed.MatterId));
+
+        await AssertHeldBeforeAnythingIsSentAsync(bed);
+    }
+
+    [Fact]
+    public async Task ADraftFiledOnAnotherRequest_ThroughTheRealResolver_HoldsTheTargetStep()
+    {
+        var bed = new NdaBed(Nda01);
+        bed.UseRealContainers();
+        bed.SetDraftColumn(IntakeRunStore.DocumentRequest, new EntityReference(IntakeRunStore.RequestEntity, NdaBed.OtherRequestId));
+
+        await AssertTargetStepHeldAsync(bed);
     }
 
     [Fact]
@@ -1344,7 +1580,7 @@ public sealed class NdaIntakeHarnessSeamTests
     }
 
     /// <summary>A pre-check refusal carrying the fixture folder's note: its para, comment and topic, and a synthetic find.</summary>
-    private static AgreementRefusedEdit NoteRefusal(string fixtureCase, string folder, int index)
+    internal static AgreementRefusedEdit NoteRefusal(string fixtureCase, string folder, int index)
     {
         var note = JsonNode.Parse(File.ReadAllBytes(Path.Combine(
             AuthoredActionMirror.RepoRoot(), "tests", "fixtures", "intake", "nda-harness", fixtureCase, folder, "plan.json")))!["notes"]![0]!;
@@ -1373,7 +1609,7 @@ public sealed class NdaIntakeHarnessSeamTests
         };
 
     /// <summary>The facade's answer when the refused edits at <paramref name="rewritten"/> got a rewrite: the folder's notes-free plan.</summary>
-    private static AgreementReplanResult Rewritten(NdaBed bed, string folder, AgreementReplanRequest request, params int[] rewritten)
+    internal static AgreementReplanResult Rewritten(NdaBed bed, string folder, AgreementReplanRequest request, params int[] rewritten)
     {
         var plan = bed.PlanWithoutNotes(folder);
         return new AgreementReplanResult
@@ -1527,7 +1763,8 @@ internal sealed class NdaBed
                 SourceFileName is null || SourceGone ? null : new IntakeSourceFile(id, SourceDrive, "item-of-the-draft", SourceFileName));
         Run.TextReader
             .Setup(r => r.OpenSourceAsync(It.IsAny<IntakeSourceFile>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(() => new MemoryStream(Draft));
+            .ReturnsAsync((IntakeSourceFile file, CancellationToken _) =>
+                new MemoryStream(DraftBytesOf.TryGetValue(file.DocumentId, out var own) ? own : Draft));
 
         Run.AgreementAi
             .Setup(a => a.BuildEditPlanAsync(It.IsAny<AgreementEditPlanRequest>(), It.IsAny<CancellationToken>()))
@@ -1657,6 +1894,10 @@ internal sealed class NdaBed
     public static string Stamp => $"{PinnedNdaStandard.Name} v{PinnedNdaStandard.Version}";
 
     public IntakeRunTestBed Run { get; } = new();
+
+    /// <summary>The door the run returns through; null is the bed's recording door (task 021 F1: a door that writes its marker).</summary>
+    public IIntakeDoorReturn? Door { get; set; }
+
     public InMemoryBlobGateway Blobs { get; } = new();
     public IntakeEngineStaging Staging { get; }
     public IntakeEngineDispatcher Dispatcher { get; }
@@ -1673,6 +1914,9 @@ internal sealed class NdaBed
     public string PlanJson { get; }
     public JsonArray PlanEdits { get; }
     public byte[] Draft { get; }
+
+    /// <summary>Task 021c-2b: the bytes of a document that is not the default <see cref="Draft"/> (a run's second subject); read by document id.</summary>
+    public Dictionary<Guid, byte[]> DraftBytesOf { get; } = new();
     public string? SourceFileName { get; init; } = DraftFileName;
 
     /// <summary>When set, the draft can no longer be located (deleted, or its pointer refused at read).</summary>
@@ -1808,12 +2052,12 @@ internal sealed class NdaBed
         return runId;
     }
 
-    /// <summary>The engine's segment: clauses.json under the dispatch's prefix, then its completion.</summary>
-    public async Task CompleteSegmentAsync(Guid runId)
+    /// <summary>The engine's segment: clauses.json under the dispatch's prefix, then its completion (task 021c-2: of any attempt).</summary>
+    public async Task CompleteSegmentAsync(Guid runId, int attempt = 1)
     {
-        var dispatch = new IntakeEngineDispatchId(runId, IntakeEngineOperations.Segment, 1);
+        var dispatch = new IntakeEngineDispatchId(runId, IntakeEngineOperations.Segment, attempt);
         Blobs.Seed(EngineBed.Container, dispatch.Output(NdaIntakeHarness.ClausesFile), Fixture(NdaIntakeHarness.ClausesFile));
-        (await Completion.ProcessAsync(CompletionJob(runId, IntakeEngineOperations.Segment, "completed", null), CancellationToken.None))
+        (await Completion.ProcessAsync(CompletionJob(runId, IntakeEngineOperations.Segment, "completed", null, attempt), CancellationToken.None))
             .Status.Should().Be(JobStatus.Completed);
     }
 
@@ -1878,18 +2122,91 @@ internal sealed class NdaBed
         var registry = new IntakeHarnessRegistry([Harness], routing.Object, NullLogger<IntakeHarnessRegistry>.Instance);
 
         return new IntakeRunJobHandler(
-            Run.Store, registry, Run.AgreementAi.Object, Run.TextReader.Object, [Run.Door], Run.Options, Run.Signals.Object, Run.Time,
+            Run.Store, registry, Run.CreateClassifier(), [Door ?? Run.Door], Run.Options, Run.Signals.Object, Run.Time,
             Run.Logs.CreateLogger<IntakeRunJobHandler>());
     }
 
+    /// <summary>Task 022 follow-up: the two container decisions come from the REAL resolver over the bed's Dataverse (see <see cref="UseRealContainers"/>).</summary>
+    public bool RealContainers { get; set; }
+
+    /// <summary>Whether the document table carries <c>sprk_issecure</c> in this world (it is not securable by default).</summary>
+    public bool DocumentIsSecurable { get; set; }
+
+    public static readonly Guid BusinessUnitId = Guid.Parse("01500000-0000-4000-8000-0000000000c2");
+    public static readonly Guid MatterId = Guid.Parse("01500000-0000-4000-8000-0000000000c3");
+    public static readonly Guid OtherRequestId = Guid.Parse("01500000-0000-4000-8000-0000000000c4");
+
     /// <summary>
-    /// The real harness; only the two container decisions are the test's (<see cref="RecordContainerResolver"/> is sealed). The
-    /// resolver itself is real and configured with the BFF identity, so its provenance rules (row creator, item uploader) run.
+    /// Both container decisions are the real resolver's: the request is owned by a business unit whose container is the draft's, and
+    /// (when <paramref name="secureMatterContainer"/> is set) regards a SECURE matter that owns that container instead. Only
+    /// Dataverse rows are doubled; the draft row is the one the run bed seeded (filed on the request through its one link).
+    /// </summary>
+    public void UseRealContainers(string? secureMatterContainer = null)
+    {
+        RealContainers = true;
+
+        // The run bed models the request's columns the run store reads; the resolver also reads the owning unit and the request's links.
+        var requestColumns = new HashSet<string>(Run.Dataverse.ColumnAllowList.GetValueOrDefault(IntakeRunStore.RequestEntity) ?? new HashSet<string>(), StringComparer.Ordinal);
+        requestColumns.Add("owningbusinessunit");
+        requestColumns.UnionWith(RecordContainerResolver.ChildAncestorLinks.For(IntakeRunStore.RequestEntity)!.AllColumns);
+        Run.Dataverse.ColumnAllowList[IntakeRunStore.RequestEntity] = requestColumns;
+
+        Run.Dataverse.Seed(new Entity("businessunit", BusinessUnitId) { ["sprk_containerid"] = DraftContainerId });
+        var request = Run.Dataverse.Get(IntakeRunStore.RequestEntity, IntakeRunTestBed.RequestId);
+        request["owningbusinessunit"] = new EntityReference("businessunit", BusinessUnitId);
+        if (secureMatterContainer is not null)
+        {
+            request["sprk_regardingmatter"] = new EntityReference("sprk_matter", MatterId);
+            Run.Dataverse.Seed(new Entity("sprk_matter", MatterId) { ["sprk_issecure"] = true, ["sprk_containerid"] = secureMatterContainer });
+        }
+
+        Run.Dataverse.Seed(request);
+    }
+
+    /// <summary>Sets one column on the stored draft row (the row the run bed seeded).</summary>
+    public void SetDraftColumn(string column, object? value)
+    {
+        var row = Run.Dataverse.Get(IntakeRunStore.DocumentEntity, IntakeRunTestBed.DocumentId);
+        if (value is null)
+        {
+            row.Attributes.Remove(column);
+        }
+        else
+        {
+            row[column] = value;
+        }
+
+        Run.Dataverse.Seed(row);
+    }
+
+    private static readonly HashSet<string> KnownEntities = new(StringComparer.Ordinal)
+    {
+        IntakeRunStore.DocumentEntity, IntakeRunStore.RequestEntity, "businessunit", "sprk_matter", "sprk_project", "sprk_workassignment",
+    };
+
+    /// <summary>The org's catalog as the real registry answers it (<see cref="TestEntityCatalog"/>): the roots, and the document when set.</summary>
+    private ISecurableEntityRegistry Registry()
+    {
+        var registry = new Mock<ISecurableEntityRegistry>();
+        registry.Setup(r => r.ClassifyEntityAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Returns((string entity, CancellationToken _) => Task.FromResult(TestEntityCatalog.Classify(
+                entity,
+                name => name is "sprk_matter" or "sprk_project" or "sprk_workassignment" || (DocumentIsSecurable && name == IntakeRunStore.DocumentEntity),
+                KnownEntities.Contains)));
+        registry.Setup(r => r.GetSecurableContainerOwnersAsync(It.IsAny<CancellationToken>())).ReturnsAsync(TestEntityCatalog.EverySecurableTableOwnsAContainer);
+        return registry.Object;
+
+    }
+
+    /// <summary>
+    /// The real harness; the two container decisions are the test's unless <see cref="RealContainers"/> (<see cref="RecordContainerResolver"/>
+    /// is sealed). The resolver itself is real and configured with the BFF identity, so its provenance rules (row creator, item
+    /// uploader) run.
     /// </summary>
     private sealed class TestNdaHarness(NdaBed bed) : NdaIntakeHarness(
         bed.Run.TextReader.Object,
         new RecordContainerResolver(
-            new Mock<ISecurableEntityRegistry>().Object,
+            bed.Registry(),
             bed.Run.Dataverse.Object,
             NullLogger<RecordContainerResolver>.Instance,
             configuration: new ConfigurationBuilder()
@@ -1907,9 +2224,9 @@ internal sealed class NdaBed
         bed.Run.Logs.CreateLogger<NdaIntakeHarness>())
     {
         protected internal override Task<ContainerDecision> ResolveRequestContainerAsync(Guid requestId, CancellationToken ct) =>
-            Task.FromResult(bed.Container(requestId));
+            bed.RealContainers ? base.ResolveRequestContainerAsync(requestId, ct) : Task.FromResult(bed.Container(requestId));
 
         protected internal override Task<ContainerDecision> ResolveDraftContainerAsync(Guid documentId, CancellationToken ct) =>
-            Task.FromResult(bed.DraftContainer(documentId));
+            bed.RealContainers ? base.ResolveDraftContainerAsync(documentId, ct) : Task.FromResult(bed.DraftContainer(documentId));
     }
 }

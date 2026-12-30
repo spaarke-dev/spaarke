@@ -1,11 +1,11 @@
 # Copilot tenant constraints (registration rules R1–R8)
 
-> **Last Updated**: 2026-11-30
+> **Last Updated**: 2026-12-04 (register and rules moved; coordination session changed)
 > **Last Reviewed**: 2026-11-30
-> **Reviewed By**: copilot-platform-coordination
+> **Reviewed By**: copilot-platform-coordination (2026-11-30); spaarke-ai-platform-consolidation-r1 owns it from 2026-12-04
 > **Status**: Active (binding). Approved by the owner 2026-11-30.
 > **Scope**: the **dev** Microsoft 365 Copilot tenant only. These are development-process rules; they do not go into customer tenants or `/provision-environment` (owner, 2026-11-30).
-> **Full text, evidence and history**: `projects/copilot-platform-coordination/notes/copilot-registration-rules.md`. Register: `projects/copilot-platform-coordination/notes/tenant-inventory.md`.
+> **Full text, evidence and history**: `projects/spaarke-ai-platform-consolidation-r1/coordination/copilot-registration-rules.md`. Register: `projects/spaarke-ai-platform-consolidation-r1/coordination/tenant-inventory.md`.
 
 Applies to anything a session builds for, or puts into, the dev tenant's Microsoft 365 Copilot: connectors, plugin or app packages, declarative agents, Copilot Studio agents, Cowork skills, Teams Developer Portal OAuth registrations, and Entra apps made only for Copilot.
 
@@ -25,7 +25,7 @@ Applies to anything a session builds for, or puts into, the dev tenant's Microso
 ## Before you upload anything
 
 1. Build the package, then run the guard on what you built: `python scripts/quality/check-copilot-packages.py --package <folder-or-zip>` (add `--product` for a production package). It must pass.
-2. Send the register row to the copilot-platform-coordination session (or add it on that branch) and wait until it is recorded. The row says the install scope (R7) and the removal trigger (R5).
+2. Send the register row to the spaarke-ai-platform-consolidation-r1 session, which coordinates AI work across projects (or add it on that project's branch) and wait until it is recorded. The row says the install scope (R7) and the removal trigger (R5).
 3. Give the owner the upload steps (R6). After upload, ask for the Users-tab screenshot (R7).
 4. Report the outcome: installed, refused, or the version that landed. When the artifact is removed, report that too.
 
@@ -35,4 +35,4 @@ Applies to anything a session builds for, or puts into, the dev tenant's Microso
 
 ## Known platform behaviour
 
-Gotchas found while testing (catalog update delay, refused app ids after a Cowork upload, per-agent sign-in, Word code runners) are in `projects/copilot-platform-coordination/CLAUDE.md`.
+Gotchas found while testing (catalog update delay, refused app ids after a Cowork upload, per-agent sign-in, Word code runners) are in `projects/spaarke-ai-platform-consolidation-r1/coordination/README.md`.

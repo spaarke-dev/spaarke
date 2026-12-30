@@ -1,0 +1,79 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-TM-NOA-004",
+  "synthetic": true,
+  "channel": "pdfText",
+  "document": {
+    "fileName": "notice-tm-noa-004.pdf",
+    "text": "United States Patent and Trademark Offlce\nNotice of Allowance\nSerial Number: 97 / 537,581\nMark: TORQUILLA\nIssue Date: 10/08/2026\nApp1icant: Lindenmoor Aerospace Components Ltd\nAttorney Docl<et No.: FVB-0034\n\nAllowance issued. The deadline for tl1e statement of use is SIX MONTHS from the date of issue of this notice. Extension requests may be filed before the deadline.\n\nGoods and services: Class 9: downloadable software for fleet scheduling.\n\nTrademark examining attorneys communicate by electronic mail; replies are filed through the electronic system."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.TM.NOA.ISSUED",
+    "ipType": "TRADEMARK",
+    "office": "US",
+    "recognition": {
+      "expected": "titlePhrase",
+      "signals": [
+        {
+          "kind": "titlePhrase",
+          "value": "Notice of Allowance",
+          "span": {
+            "part": "document",
+            "start": 42,
+            "end": 61,
+            "text": "Notice of Allowance"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "notificationDate",
+      "value": "2026-10-08",
+      "span": {
+        "part": "document",
+        "start": 118,
+        "end": 128,
+        "text": "10/08/2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "statementOfUsePeriod",
+        "value": "P6M",
+        "span": {
+          "part": "document",
+          "start": 268,
+          "end": 278,
+          "text": "SIX MONTHS"
+        }
+      },
+      {
+        "name": "markText",
+        "value": "TORQUILLA",
+        "span": {
+          "part": "document",
+          "start": 96,
+          "end": 105,
+          "text": "TORQUILLA"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "serialNumber",
+      "normalised": "97537581",
+      "span": {
+        "part": "document",
+        "start": 77,
+        "end": 89,
+        "text": "97 / 537,581"
+      }
+    },
+    "variant": [
+      "pdf-ocr-noise",
+      "numeric-date",
+      "number-spaced-slash",
+      "title-only"
+    ]
+  }
+}

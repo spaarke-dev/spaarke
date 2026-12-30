@@ -5,6 +5,8 @@
 
   "note": "MVP Playbooks - Implement first for initial release",
 
+  "idNote": "Each id is the playbook's sprk_playbookcode as deployed on dev and shipped to customer stamps by ai-content/sprk_analysisplaybook.json (owner decision 2, 2026-11-26). One id names one playbook across every seed file; Spaarke.ArchTests PlaybookSeedIdUniquenessTests enforces it (#3661, consolidation-r1 task 066). Future playbooks carry no id: a code is assigned when one ships, from the codes no seed file uses.",
+
   "playbooks": [
     {
       "id": "PB-001",
@@ -39,7 +41,7 @@
       }
     },
     {
-      "id": "PB-002",
+      "id": "PB-004",
       "sprk_name": "Full Contract Analysis",
       "sprk_description": "Comprehensive contract review including clause analysis, risk detection, entity extraction, and comparison against standard terms. Complete analysis for contract review workflows.",
       "sprk_ispublic": true,
@@ -81,7 +83,7 @@
       }
     },
     {
-      "id": "PB-011",
+      "id": "PB-002",
       "sprk_name": "Document Profile",
       "sprk_description": "Auto-generated document profile on upload. Generates TL;DR, summary, keywords, document type classification, and entity extraction for immediate document insight.",
       "sprk_ispublic": true,
@@ -122,7 +124,7 @@
       }
     },
     {
-      "id": "PB-010",
+      "id": "PB-007",
       "sprk_name": "Risk Scan",
       "sprk_description": "Fast risk identification focused on legal, financial, operational, and compliance risks. Ideal for quick risk assessment before detailed review.",
       "sprk_ispublic": true,
@@ -152,7 +154,7 @@
       }
     },
     {
-      "id": "PB-012",
+      "id": "PB-003",
       "sprk_name": "Email Analysis",
       "sprk_description": "Comprehensive email analysis combining email metadata, body text, and attachment contents. Generates TL;DR, summary, keywords, entities, and classification for email-to-document automation workflows.",
       "sprk_ispublic": true,
@@ -221,38 +223,38 @@
 
   "futurePlaybooks": [
     {
-      "id": "PB-003",
+      "id": null,
       "sprk_name": "NDA Review",
       "sprk_description": "Specialized analysis for Non-Disclosure Agreements",
       "priority": 2
     },
     {
-      "id": "PB-004",
+      "id": null,
       "sprk_name": "Lease Review",
       "sprk_description": "Commercial lease analysis with financial calculations",
       "priority": 2
     },
     {
-      "id": "PB-005",
+      "id": null,
       "sprk_name": "Employment Agreement Review",
       "sprk_description": "Employment contract analysis with compensation review",
       "priority": 2
     },
     {
-      "id": "PB-006",
+      "id": null,
       "sprk_name": "Invoice Processing",
       "sprk_description": "Invoice data extraction and validation (superseded by the eBilling submission pipeline, ebilling-r1 task 050b)",
       "priority": 3,
       "status": "Superseded by the eBilling submission pipeline (ebilling-r1 050b)"
     },
     {
-      "id": "PB-007",
+      "id": null,
       "sprk_name": "SLA Analysis",
       "sprk_description": "Service Level Agreement metric extraction and benchmarking",
       "priority": 3
     },
     {
-      "id": "PB-008",
+      "id": null,
       "sprk_name": "Compliance Check",
       "sprk_description": "Regulatory compliance review",
       "priority": 3

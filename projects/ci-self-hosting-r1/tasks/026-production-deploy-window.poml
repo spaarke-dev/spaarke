@@ -1,0 +1,143 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="026" project="ci-self-hosting-r1">
+  <metadata>
+    <title>Production deploy window</title>
+    <phase>3 Private-readiness</phase>
+    <gate>blocked until D4 is answered "A" in task 001</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Security and authorization control for production; touches .claude/settings.json and deploy workflows</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Security/auth-sensitive: replaces the production approval gate</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>touches .claude/ — main-session-only (permission boundary)</parallel-reason>
+    <deps>001, 020</deps>
+    <tags>auth, azure, devops, config</tags>
+  </metadata>
+
+  <prompt>Build the Azure-side production deploy window of design section 4.2 option A: dedicated production deploy identities with no standing role, an owner-run script that grants the role for one deploy and removes it, a permission rule that makes a human confirm the script, and the workflow changes that use the new identities. Prove it on a non-production resource group.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in Entra workload identity federation, Azure RBAC and PowerShell. Security reviewer mindset: assume the workflow file can be edited by any session.</role>
+  <goal>A workflow with `environment: production` or `external-spa-prod` cannot change production unless the owner has an open window; the window opens after a 5-minute wait, closes when the script ends and after at most 60 minutes; a session cannot run the script without the owner's confirmation; the mechanism is proven end to end against a non-production resource group.</goal>
+
+  <context>
+    <background>Required reviewers and the wait timer on environments stop working when the repository goes private on a personal account. Today one app holds Contributor on the subscription and trusts `environment:production`. Spec FR-12, design section 4.2.</background>
+    <relevant-files>
+      <file role="new">scripts/deploy/Open-ProdDeployWindow.ps1</file>
+      <file role="new">tests/scripts/Open-ProdDeployWindow.Tests.ps1</file>
+      <file role="modify">.github/workflows/deploy-bff-api.yml</file>
+      <file role="modify">.github/workflows/deploy-spaarke-ai.yml</file>
+      <file role="modify">.github/workflows/deploy-external-spa.yml</file>
+      <file role="modify">.github/workflows/deploy-teams-app.yml</file>
+      <file role="modify">.github/workflows/deploy-promote.yml</file>
+      <file role="modify">.claude/settings.json</file>
+      <file role="modify">docs/procedures/production-release.md</file>
+      <file role="modify">docs/guides/GITHUB-ACTIONS-AZURE-OIDC-SETUP.md</file>
+      <file role="new">projects/ci-self-hosting-r1/notes/prod-window-owner-steps.md</file>
+      <file role="canonical-reference">scripts/Deploy-Release.ps1</file>
+      <file role="canonical-reference">projects/ci-self-hosting-r1/notes/secrets-map.md</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="001" status="pending">Record owner decisions D1 to D7</dependency>
+      <dependency task="020" status="pending">Private-readiness inventory and history scan</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-028">The production deploy identities created for this task use federated credentials only (subject `repo:spaarke-dev/spaarke:environment:production` and `...:environment:external-spa-prod`); no client secret or certificate is created for them.</constraint>
+    <constraint source="project">The identities hold no standing role assignment on any production scope. The only role assignments they ever hold are created by Open-ProdDeployWindow.ps1 and removed by it in a `finally` block and on Ctrl+C.</constraint>
+    <constraint source="project">The script: requires an interactive session; shows the workflow run or the commit and workflow to be deployed; waits 5 minutes (parameter -DelayMinutes, minimum 5 for production scopes); grants the narrowest built-in role that the deploy needs on the listed production resource groups; holds until the watched run completes or -MaxMinutes (default 60, maximum 120) passes; removes the assignment; writes one line to the coordinator's deploy log path given by -LogPath.</constraint>
+    <constraint source="project">The script refuses to run when the `CLAUDECODE` environment variable is set unless -AllowAgent is passed, and `.claude/settings.json` `permissions.ask` gains entries for every invocation form of the script, copied from the existing Deploy-Release.ps1 entries. A session therefore reaches the owner's confirmation prompt and cannot pass it itself.</constraint>
+    <constraint source="project">The Static Web Apps production deployment token is read at deploy time from Key Vault by the `external-spa-prod` identity (a Key Vault role granted by the same window), not from a GitHub secret. Read `.claude/constraints/provisioning.md` "KV credential lifecycle" and ADR-028 A4 and E-1 to E-3 before writing any Key Vault step, and apply the text as it stands on that day.</constraint>
+    <constraint source="project">Creating app registrations, federated credentials, role assignments and Key Vault secrets, and removing the `environment:production` subject from the existing app, are owner steps written in notes/prod-window-owner-steps.md. This task runs them only against the non-production proof scope, and only after the owner approves that run.</constraint>
+    <constraint source="project">The existing shared app keeps working for dev and staging until task 040 narrows it on cutover day.</constraint>
+    <constraint source="project">This task does not weaken, skip or delete a test or a CI check to make something pass; a failing test is fixed in this task's PR (root CLAUDE.md section 6; spec NFR-01).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/ci-self-hosting-r1/CLAUDE.md</file>
+      <file>projects/ci-self-hosting-r1/spec.md</file>
+      <file>projects/ci-self-hosting-r1/design.md</file>
+      <file>.claude/constraints/auth.md</file>
+      <file>.claude/patterns/auth/spaarke-sso-binding.md</file>
+      <file>.claude/adr/ADR-028-spaarke-auth-architecture.md</file>
+      <file>.claude/constraints/provisioning.md</file>
+      <file>.claude/constraints/azure-deployment.md</file>
+      <file>docs/guides/GITHUB-ACTIONS-AZURE-OIDC-SETUP.md</file>
+      <file>docs/procedures/production-release.md</file>
+      <file>.claude/skills/deploy-new-release/SKILL.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+    </files>
+    <patterns>
+      <pattern name="unit test structure" location=".claude/patterns/testing/unit-test-structure.md">Arrange-act-assert layout and naming for new test classes</pattern>
+      <pattern name="mocking" location=".claude/patterns/testing/mocking-patterns.md">How external calls are replaced in tests</pattern>
+      <pattern name="human confirmation for a script" location=".claude/settings.json">The permissions.ask entries for Deploy-Release.ps1: one per shell and invocation form</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">Read the four deploy workflows and deploy-promote.yml; list, per production job, the Azure scopes it writes to and the operations (App Service deploy, slot swap, Static Web Apps deploy, Dataverse steps that do not use Azure RBAC). Put the list to the owner to confirm.</step>
+    <step order="2">Write notes/prod-window-owner-steps.md: the two app registrations, their federated credentials, the Key Vault secret for the SWA token, the removal of `environment:production` from the shared app (deferred to cutover), with exact `az` commands and no secret values.</step>
+    <step order="3">Write scripts/deploy/Open-ProdDeployWindow.ps1 per the constraints, with -WhatIf support and a -Scope parameter so the proof can target a non-production resource group.</step>
+    <step order="4">Write Pester tests with `az` mocked: grant happens only after the delay; removal happens on normal end, on timeout, on a thrown error and on cancellation; -DelayMinutes below 5 is refused for a production scope; CLAUDECODE set without -AllowAgent is refused; -MaxMinutes above 120 is refused.</step>
+    <step order="5">Add the script's invocation forms to `permissions.ask` in .claude/settings.json (main session).</step>
+    <step order="6">Change the production jobs to sign in with the new identities (client id from an environment secret or variable, per notes/secrets-map.md) and, for external-spa-prod, to fetch the token from Key Vault after sign-in.</step>
+    <step order="7">Ask the owner to approve the proof run. With approval: create a proof identity and a scratch resource group in the development subscription, dispatch a copy of one deploy job against it without a window (must be refused by Azure), then with a window (must succeed), then confirm the assignment is gone. Delete the scratch resources with the owner's approval.</step>
+    <step order="8">Update docs/procedures/production-release.md and the OIDC guide.</step>
+    <step order="9">Run the security review twice (root CLAUDE.md section 8.5: two adversarial passes for auth and security).</step>
+    <step order="10">Run the Pester tests and the ArchTests and verify all pass.</step>
+    <step order="11">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="12">If any deviations from plan, document in projects/ci-self-hosting-r1/notes/.</step>
+  </steps>
+
+  <escalation>
+    <trigger>Ask for the owner's approval before creating any app registration, federated credential, role assignment, resource group or Key Vault secret, including for the proof, because they are identity and credential changes (root CLAUDE.md §6 and §9).</trigger>
+    <trigger>Ask for the owner's approval before changing which identity a production job signs in with on master, because until the new identities exist that would break production deploys (root CLAUDE.md §6). Keep the change on the PR branch until the owner has done the owner steps.</trigger>
+    <trigger>Ask for the owner's approval before any step that would deploy to or change a production or customer resource; the proof uses a scratch resource group only (root CLAUDE.md §6).</trigger>
+  </escalation>
+
+  <justification>
+    <existing>notes/reuse-scan.md row 5: .claude/settings.json:190 (permissions.ask for Deploy-Release.ps1 and Provision-Customer.ps1), the deploy-new-release skill Step 4 gate, scripts/Deploy-Release.ps1:121 (ShouldProcess). CAPABILITY-INDEX: no row.</existing>
+    <extension>No. Those confirm intent on the owner's machine before a local script runs; none limits what a workflow dispatched on GitHub can do in Azure. The ask list is extended; the Azure-side control is new.</extension>
+    <cost-of-doing-nothing>After the repository goes private, any dispatch of a production deploy workflow starts at once and signs in with the production subject: the approval gate is gone (spec FR-12).</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="gh">GitHub CLI: read runs, jobs and settings; open PRs</tool>
+    <tool name="dotnet">Build and run ArchTests and unit tests</tool>
+    <tool name="terminal">pwsh, bash, az, actionlint</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">scripts/deploy/Open-ProdDeployWindow.ps1</output>
+    <output type="test">tests/scripts/Open-ProdDeployWindow.Tests.ps1</output>
+    <output type="code">.claude/settings.json</output>
+    <output type="code">.github/workflows/deploy-bff-api.yml</output>
+    <output type="code">.github/workflows/deploy-spaarke-ai.yml</output>
+    <output type="code">.github/workflows/deploy-external-spa.yml</output>
+    <output type="docs">projects/ci-self-hosting-r1/notes/prod-window-owner-steps.md</output>
+    <output type="docs">docs/procedures/production-release.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Proof, without a window: the dispatched job's first write to the scratch scope is refused by Azure with an authorization error.</criterion>
+    <criterion testable="true">Proof, with a window: the same job succeeds, and within one minute of the script ending the identity has no role assignment on the scope.</criterion>
+    <criterion testable="true">Negative: the script ending by error, by Ctrl+C and by timeout each remove the assignment (Pester, `az` mocked).</criterion>
+    <criterion testable="true">Negative: -DelayMinutes 0 on a production scope is refused; -MaxMinutes 121 is refused.</criterion>
+    <criterion testable="true">Negative: run from a Claude Code session, the script reaches a permission prompt; with the prompt bypassed in a test (CLAUDECODE set, no -AllowAgent) the script exits non-zero before any `az` call.</criterion>
+    <criterion testable="true">Negative: an unauthorized caller (an Azure account without rights to create role assignments on the scope) gets the Azure authorization error and the script reports it and exits non-zero; nothing is left assigned.</criterion>
+    <criterion testable="true">No client secret or certificate exists on the new identities; the SWA production token is not a GitHub secret after the owner steps.</criterion>
+    <criterion testable="true">Two adversarial review passes are recorded in task notes with every fix-now finding closed.</criterion>
+    <criterion testable="true">Pester tests cover the contract and negative cases above; all pass.</criterion>
+  </acceptance-criteria>
+
+  <notes>Azure role assignments have no native expiry outside PIM; the script holding the window open is the expiry. Task 034 adds the daily check for an assignment left behind. If the owner has Entra ID P2, a time-bound PIM active assignment is a stronger alternative: mention it in the owner steps, do not build it.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

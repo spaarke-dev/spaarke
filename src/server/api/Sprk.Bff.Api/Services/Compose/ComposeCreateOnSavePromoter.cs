@@ -55,13 +55,21 @@ internal sealed class ComposeCreateOnSavePromoter
     private readonly ComposeRecordResolution _recordResolution;
     private readonly Sprk.Bff.Api.Services.Dataverse.IRecordOwnershipResolver _ownership;
 
+    // GitHub #3677: who a save is made by, for "Modified by". Null in a bare test constructor (no modifier person is recorded).
+    private readonly Sprk.Bff.Api.Services.Ai.Context.ICallerSystemUserResolver? _callerResolver;
+    private readonly DocumentModifierPersonAvailability _modifierColumn;
+
     internal ComposeCreateOnSavePromoter(
         IGenericEntityService dataverse,
         ILogger logger,
         ContentDedupDetector? dedupDetector,
         ComposeRecordResolution recordResolution,
-        Sprk.Bff.Api.Services.Dataverse.IRecordOwnershipResolver ownership)
+        Sprk.Bff.Api.Services.Dataverse.IRecordOwnershipResolver ownership,
+        Sprk.Bff.Api.Services.Ai.Context.ICallerSystemUserResolver? callerResolver = null,
+        DocumentModifierPersonAvailability? modifierColumn = null)
     {
+        _callerResolver = callerResolver;
+        _modifierColumn = modifierColumn ?? DocumentModifierPersonAvailability.Shared;
         _dataverse = dataverse;
         _logger = logger;
         _dedupDetector = dedupDetector;
@@ -144,12 +152,53 @@ internal sealed class ComposeCreateOnSavePromoter
             {
                 refreshFields[ComposeService.FilePathAttribute] = request.FilePath!;
             }
+
+            // GitHub #3677: every save after the first lands here and writes app-only, so modifiedby is the BFF application user.
+            // The saving person is recorded as the modifier. Unresolvable -> nothing is written (never the application user).
+            var modifierPerson = _callerResolver is null
+                ? null
+                : await DocumentModifierPerson.ResolveAsync(_callerResolver, httpContext.User, _logger, cancellationToken)
+                    .ConfigureAwait(false);
+            // Whether this save asked for a size or path refresh. Only that refresh failing makes the metadata stale; the
+            // modifier on its own is informational, so a failed modifier-only write is logged and is not a save warning.
+            var refreshesFileMetadata = refreshFields.Count > 0;
+            if (modifierPerson is not null)
+            {
+                refreshFields[DocumentModifierPersonColumn.LogicalName] =
+                    new EntityReference(DocumentModifierPersonColumn.TargetEntity, modifierPerson.Value);
+            }
+
             if (refreshFields.Count > 0)
             {
                 try
                 {
-                    await _dataverse.UpdateAsync(ComposeService.DocumentLogicalName, existingId, refreshFields, cancellationToken)
-                        .ConfigureAwait(false);
+                    // When the environment does not have the modifier column yet, the write is made once more without it, so the
+                    // size and path refresh still lands (DocumentModifierPersonAvailability).
+                    await _modifierColumn.RunAsync(
+                        async includeModifierPerson =>
+                        {
+                            if (!includeModifierPerson)
+                                refreshFields.Remove(DocumentModifierPersonColumn.LogicalName);
+                            if (refreshFields.Count > 0)
+                            {
+                                await _dataverse.UpdateAsync(
+                                    ComposeService.DocumentLogicalName, existingId, refreshFields, cancellationToken)
+                                    .ConfigureAwait(false);
+                            }
+
+                            return true;
+                        },
+                        _logger,
+                        usesColumn: modifierPerson is not null).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (!refreshesFileMetadata)
+                {
+                    // Modifier-only write (no size or path to refresh): never fails the save, and is not a
+                    // `document-metadata-stale` warning, because no file metadata was due to change.
+                    _logger.LogWarning(ex,
+                        "Compose promote: recording the modifier failed for sprk_document {DocumentRecordId} " +
+                        "(driveItem={DocumentSpeId}). The save and the file metadata are unaffected.",
+                        existingId, request.DocumentSpeId);
                 }
                 catch (Exception ex)
                 {
@@ -245,9 +294,9 @@ internal sealed class ComposeCreateOnSavePromoter
         // INHERITS the source PDF record's link lookups so the new Word document files ALONGSIDE the
         // PDF (same matter/project/… — containers are BU-level, so placement is already shared; the
         // RECORD association is what was missing). The copied set is the ADR-024 sprk_document link
-        // vocabulary (mirrors AttachmentDocumentAssociationRung's map). Best-effort: a failed source
-        // read logs LOUDLY and the create proceeds unassociated (mirrors the source having no links —
-        // never fails the save); the idempotent existing-row branch above never reaches here, so an
+        // vocabulary (mirrors AttachmentDocumentAssociationRung's map). A source that cannot be read (tried
+        // twice) refuses the create: where the copy belongs and who may see it are not known then, and the
+        // next save asks again. The idempotent existing-row branch above never reaches here, so an
         // existing record's links are never mutated.
         // Task 146: the records the new document is FILED to — exactly the inherited links. The dedup canonical link
         // below joins the question as a SECURE-ONLY parent (UAC 194b V-fix 3, RecordOwnershipResolver.IsSecureOnlyParent): a
@@ -257,57 +306,35 @@ internal sealed class ComposeCreateOnSavePromoter
         var filedUnder = new List<KeyValuePair<string, Sprk.Bff.Api.Services.Dataverse.RecordOwnershipParent?>>();
         if (request.SourceDocumentRecordId is { } sourceRecordId)
         {
-            try
+            var sourceEntity = await ReadSourceLinksAsync(sourceRecordId, cancellationToken).ConfigureAwait(false);
+
+            // Column for column, deliberately — including the legacy unprefixed lookups. A subgrid
+            // binds to ONE relationship, so re-filing the copy under a different column than the
+            // source would stop the two appearing together, which is the whole point.
+            var links = Documents.DocumentLinkFieldMap.ProjectForCopy(field =>
             {
-                var sourceEntity = await _dataverse.RetrieveAsync(
-                        ComposeService.DocumentLogicalName,
-                        sourceRecordId,
-                        ComposeService.DocumentAssociationLookupAttributes,
-                        cancellationToken)
-                    .ConfigureAwait(false);
+                var reference = sourceEntity.GetAttributeValue<EntityReference>(field.LogicalName);
+                return reference is null || reference.Id == Guid.Empty ? null : reference;
+            });
 
-                var inherited = 0;
-                if (sourceEntity is not null)
-                {
-                    // Column for column, deliberately — including the legacy unprefixed lookups. A subgrid
-                    // binds to ONE relationship, so re-filing the copy under a different column than the
-                    // source would stop the two appearing together, which is the whole point.
-                    var links = Documents.DocumentLinkFieldMap.ProjectForCopy(field =>
-                    {
-                        var reference = sourceEntity.GetAttributeValue<EntityReference>(field.LogicalName);
-                        return reference is null || reference.Id == Guid.Empty ? null : reference;
-                    });
-
-                    foreach (var (attribute, reference) in links)
-                    {
-                        entity[attribute] = new EntityReference(reference.LogicalName, reference.Id);
-                        filedUnder.Add(KeyValuePair.Create(
-                            attribute,
-                            (Sprk.Bff.Api.Services.Dataverse.RecordOwnershipParent?)new Sprk.Bff.Api.Services.Dataverse.RecordOwnershipParent(
-                                reference.LogicalName, reference.Id)));
-                        inherited++;
-                    }
-                }
-
-                if (inherited > 0)
-                {
-                    _logger.LogInformation(
-                        "Compose promote: inherited {Count} record link(s) from source document {SourceRecordId} (PDF-sourced create — filed alongside the source).",
-                        inherited, sourceRecordId);
-                }
-                else
-                {
-                    _logger.LogInformation(
-                        "Compose promote: source document {SourceRecordId} carries no record links to inherit — the new document is created unassociated (mirrors the source).",
-                        sourceRecordId);
-                }
-            }
-            catch (Exception ex)
+            foreach (var (attribute, reference) in links)
             {
-                _logger.LogWarning(ex,
-                    "Compose promote: link inheritance from source document {SourceRecordId} failed — creating the new document UNASSOCIATED (the save itself is not affected). Associate manually or re-file from the Documents surface.",
-                    sourceRecordId);
+                entity[attribute] = new EntityReference(reference.LogicalName, reference.Id);
+                filedUnder.Add(KeyValuePair.Create(
+                    attribute,
+                    (Sprk.Bff.Api.Services.Dataverse.RecordOwnershipParent?)new Sprk.Bff.Api.Services.Dataverse.RecordOwnershipParent(
+                        reference.LogicalName, reference.Id)));
             }
+
+            // The new document takes over the source document's Access Permission as its own, as an attachment copy does; Restricted when
+            // it could not be read. Standard writes nothing.
+            var sourceLevel = await Sprk.Bff.Api.Services.Dataverse.SourceDocumentAccessPermission
+                .ReadAsync(_dataverse, sourceRecordId, _logger, cancellationToken).ConfigureAwait(false);
+            Communication.CommunicationService.StageEmbeddedAttachmentNarrowing(
+                entity, sourceLevel == Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.Standard ? null : sourceLevel);
+            _logger.LogInformation(
+                "Compose promote: the new document takes over {Count} record link(s) and Access Permission {Level} from source document {SourceRecordId}.",
+                filedUnder.Count, sourceLevel, sourceRecordId);
         }
 
         // ── FR-C3 content-dedup, graduate-on-divergence (CREATE branch) ─────────────────────────────
@@ -395,7 +422,19 @@ internal sealed class ComposeCreateOnSavePromoter
         bool rowCreatedThisCall;
         try
         {
-            (newId, rowCreatedThisCall) = await _dataverse.UpsertAsync(entity, cancellationToken).ConfigureAwait(false);
+            // GitHub #3677: the saving person is also the row's last modifier, so "Modified by" is not empty on a document that
+            // was only ever saved once. Left out (and the write repeated once) when the environment does not have the column yet.
+            (newId, rowCreatedThisCall) = await _modifierColumn.RunAsync(
+                includeModifierPerson =>
+                {
+                    if (includeModifierPerson)
+                        DocumentModifierPersonColumn.StampIfKnown(entity, owner.CreatedByPerson);
+                    else
+                        entity.Attributes.Remove(DocumentModifierPersonColumn.LogicalName);
+                    return _dataverse.UpsertAsync(entity, cancellationToken);
+                },
+                _logger,
+                usesColumn: owner.CreatedByPerson is { } creator && creator != Guid.Empty).ConfigureAwait(false);
 
             _logger.LogInformation(
                 "Compose promote: upserted sprk_document {DocumentRecordId} for driveItem={DocumentSpeId} (created={Created})",
@@ -469,6 +508,47 @@ internal sealed class ComposeCreateOnSavePromoter
     // the aggregate reads Partial (record + index exist, profile pending) and never reads Failed on a
     // best-effort profile miss (which happens off-thread and is only logged).
     // =========================================================================
+
+    /// <summary>The refusal code of a new document whose source document's record links could not be read.</summary>
+    internal const string SourceNotReadCode = "compose_source_document_not_read";
+
+    /// <summary>
+    /// The source document's record links, asked twice at most. Without them it is not known where the new document belongs, so
+    /// the create is refused on the contract of an unresolved owner: nothing is recorded, and the next save asks again.
+    /// </summary>
+    /// <exception cref="Sprk.Bff.Api.Services.Dataverse.RecordOwnerUnresolvedException">The source document could not be read.</exception>
+    private async Task<Entity> ReadSourceLinksAsync(Guid sourceRecordId, CancellationToken cancellationToken)
+    {
+        const int attempts = 2;
+        for (var attempt = 1; sourceRecordId != Guid.Empty && attempt <= attempts; attempt++)
+        {
+            try
+            {
+                var source = await _dataverse.RetrieveAsync(
+                        ComposeService.DocumentLogicalName,
+                        sourceRecordId,
+                        ComposeService.DocumentAssociationLookupAttributes,
+                        cancellationToken)
+                    .ConfigureAwait(false);
+                if (source is not null)
+                    return source;
+
+                _logger.LogWarning(
+                    "Compose promote: source document {SourceRecordId} was not answered (attempt {Attempt} of {Attempts}).",
+                    sourceRecordId, attempt, attempts);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+            {
+                _logger.LogWarning(ex,
+                    "Compose promote: source document {SourceRecordId} could not be read (attempt {Attempt} of {Attempts}).",
+                    sourceRecordId, attempt, attempts);
+            }
+        }
+
+        throw new Sprk.Bff.Api.Services.Dataverse.RecordOwnerUnresolvedException(
+            ComposeService.DocumentLogicalName, SourceNotReadCode,
+            "The document this one was made from could not be read, so the new document was not recorded. Save again to try once more.");
+    }
 
     /// <summary>
     /// The interim R5-E success bar for FR-05 create-on-save (documented exception, 2026-07-09):

@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse;
+using Spaarke.Dataverse.FieldMapping;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Services.Access;
 using Sprk.Bff.Api.Services.Ai.Membership;
@@ -267,8 +268,13 @@ public sealed partial class RecordCreationServiceMappingSeamTests
         var fields = _creates.Should().ContainSingle().Subject.Fields;
         fields.Should().NotContainKey("sprk_description", "a column whose security cannot be told is not copied (fail closed)");
         StringOf(fields, "sprk_EventType_Ref@odata.bind").Should().NotBeNull("a column stated unsecured is copied");
-        outcome.MappingWarnings.Should().ContainSingle()
-            .Which.Should().Match<RecordCreationWarning>(w => w.Code == RecordCreationWarning.MappedValueDroppedCode && w.Column == "sprk_description");
+        var warning = outcome.MappingWarnings.Should().ContainSingle().Subject;
+        warning.Code.Should().Be(RecordCreationWarning.MappedValueDroppedCode);
+        warning.Column.Should().Be("sprk_description");
+        // DI-052 (#3280): a column the table does not name is "not found"; one named without IsSecured is still field-secured.
+        warning.Detail.Should().Contain(answeredWithoutIsSecured
+            ? FieldSecuredSourceRule.NotCopiedReason
+            : FieldSecuredSourceRule.SourceColumnNotFoundReason);
     }
 
     // ── (h) the source-security read throws: nothing is mapped, with a warning (a source that is not the filing parent) ──

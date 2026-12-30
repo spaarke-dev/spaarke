@@ -1,0 +1,94 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-PAT-MISSING-002",
+  "synthetic": true,
+  "channel": "emailWithAttachment",
+  "email": {
+    "from": "USPTO Patent Center Notices <no-reply@notices.uspto.example>",
+    "to": [
+      "docketing@pcd-ip.example"
+    ],
+    "sentAt": "2026-08-03T09:43:00Z",
+    "subject": "Notice to File Missing Parts of Nonprovisional Application - Application 19/422142",
+    "body": "Please find attached the official communication for application 19/422142.\nThe full text is in the attached PDF. No further action has been taken on our side.\n\nDocket system notice, do not reply."
+  },
+  "attachments": [
+    {
+      "fileName": "communication-002.pdf",
+      "contentType": "application/pdf",
+      "textSource": "pdfText",
+      "text": "United States Patent and Trademark Office\nNotice to File Missing Parts of Nonprovisional Application\nMail Date: 2026-07-31\nApplication No.: 19/422142\nExaminer: Casimir Dunleavy    Art Unit: 3481\nApplicant: Tessellate Marine Holdings Inc.\nAttorney Docket No.: TSM-1466\n\nThe filing of this application is incomplete. Still required: a substitute specification and the surcharge. A reply is due TWO MONTHS from the date this notice was mailed; later submissions need paid extensions.\n\nPlease reply to: Commissioner for Patents, Office of Correspondence."
+    }
+  ],
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.PAT.MISSINGPARTS.MAILED",
+    "ipType": "PATENT",
+    "office": "US",
+    "recognition": {
+      "expected": "titlePhrase",
+      "signals": [
+        {
+          "kind": "titlePhrase",
+          "value": "Notice to File Missing Parts of Nonprovisional Application",
+          "span": {
+            "part": "email.subject",
+            "start": 0,
+            "end": 58,
+            "text": "Notice to File Missing Parts of Nonprovisional Application"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "mailDate",
+      "value": "2026-07-31",
+      "span": {
+        "part": "attachment.0",
+        "start": 112,
+        "end": 122,
+        "text": "2026-07-31"
+      }
+    },
+    "fields": [
+      {
+        "name": "responsePeriod",
+        "value": "P2M",
+        "span": {
+          "part": "attachment.0",
+          "start": 392,
+          "end": 402,
+          "text": "TWO MONTHS"
+        }
+      },
+      {
+        "name": "missingItems",
+        "value": [
+          "SUBSTITUTE_SPEC",
+          "SURCHARGE"
+        ],
+        "span": {
+          "part": "attachment.0",
+          "start": 331,
+          "end": 375,
+          "text": "a substitute specification and the surcharge"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "applicationNumber",
+      "normalised": "19422142",
+      "span": {
+        "part": "email.subject",
+        "start": 73,
+        "end": 82,
+        "text": "19/422142"
+      }
+    },
+    "variant": [
+      "clean-attachment",
+      "iso-date",
+      "number-no-commas"
+    ]
+  }
+}

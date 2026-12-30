@@ -1,7 +1,7 @@
 // -----------------------------------------------------------------------------
 // EntraAppRegPermissionCatalog.cs
 //
-// Task 130 (Wave G-3, H3 Graph SDK port) — single source of truth for the 6
+// Task 130 (Wave G-3, H3 Graph SDK port) — single source of truth for the 7
 // DELEGATED (OAuth2PermissionScope) permissions the BFF API app-registration
 // requests, ported from the permission-id variables in
 // scripts/Register-EntraAppRegistrations.ps1 ($GraphFilesReadWriteAll,
@@ -46,7 +46,7 @@ public sealed record EntraAppRegPermission(
     string Name);
 
 /// <summary>
-/// The 6 delegated permissions requested by the BFF API app-registration.
+/// The 7 delegated permissions requested by the BFF API app-registration.
 /// Ported verbatim (GUIDs + scope values) from
 /// scripts/Register-EntraAppRegistrations.ps1's <c>$Graph*</c> / <c>$DynamicsCrm*</c> id variables
 /// — do NOT re-derive from memory; any change requires the same live
@@ -60,7 +60,7 @@ public static class EntraAppRegPermissionCatalog
     /// <summary>Dynamics CRM (Dataverse) resource appId (constant across every tenant).</summary>
     public const string DynamicsCrmResourceAppId = "00000007-0000-0000-c000-000000000000";
 
-    /// <summary>The 6 delegated permissions, in the script's original declaration order.</summary>
+    /// <summary>The 7 delegated permissions, in the script's original declaration order.</summary>
     public static readonly IReadOnlyList<EntraAppRegPermission> All = new[]
     {
         new EntraAppRegPermission(GraphResourceAppId, "863451e7-0667-486c-a5d6-d135439485f0",
@@ -73,6 +73,9 @@ public static class EntraAppRegPermissionCatalog
             "User.Read", "Graph:User.Read (delegated)"),
         new EntraAppRegPermission(GraphResourceAppId, "e383f46e-2787-4529-855e-0e479a3ffac0",
             "Mail.Send", "Graph:Mail.Send (delegated)"),
+        // #3542 (2026-12-02): a threaded reply uses Graph createReply, which makes a draft and needs Mail.ReadWrite.
+        new EntraAppRegPermission(GraphResourceAppId, "024d486e-b451-40bb-833d-3e66d98c5c73",
+            "Mail.ReadWrite", "Graph:Mail.ReadWrite (delegated)"),
         new EntraAppRegPermission(DynamicsCrmResourceAppId, "78ce3f0f-a1ce-49c2-8cde-64b5c0896db4",
             "user_impersonation", "Dynamics:user_impersonation (delegated)"),
     };

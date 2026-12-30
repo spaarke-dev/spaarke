@@ -4,6 +4,36 @@ Each entry here has a matching GitHub issue (project rule, `CLAUDE.md` §2 Proce
 **Issue: PENDING** was recorded by a sub-agent that may not file issues; the main session files it and replaces the
 marker with the issue number.
 
+## Owner triage after the archive (2026-12-03)
+
+The owner ruled that every open issue is handed off **to be fixed, not deferred**. Each row has a named owner and a board
+Priority. "Asked" means the receiving session has the hand-off and is waiting for the owner's go in that session; the
+project label moves only when that session confirms. This table overrides the Status lines in the entries below.
+
+| Issue | Entry | Priority | Owner | State (2026-12-03) |
+|---|---|---|---|---|
+| #3159 | D-41 | P1 | spa-r4 (this project) | In progress. Owner decided: a workforce contact may submit invoices. Design (per-record `canInvite` / `canListIssuedGrants` / `canSubmitInvoice` on `/me`, from the routes' own extracted decisions) approved by uac-r2 and ebilling-r1 with conditions (parity tests, omit only on a read fault, one membership read). Both review the PR; the dev BFF deploy goes through uac-r2 |
+| #3576 | D-54 | P1 | spa-r4 | In progress, with #3159 (same `/me` change) |
+| #2693 | D-4 | P2 | spa-r4 | Done: PR #3599 (4c1c814f22). Reaches dev with the next SPA deploy |
+| #2699 | D-5 | P2 | spa-r4 | Done: PR #3603 (ebfa9e58a4) |
+| #3201 | D-42 | P2 | spa-r4 | Done: PR #3621 (a42f174dd6), owner said add the action. Reaches dev with the next SPA deploy |
+| #2964 | D-29 | P3 | spa-r4 | Done: PR #3603 |
+| #2975 | D-30 | P3 | spa-r4 | Done: PR #3605 (15c1044b66). Reaches dev with the next SPA deploy |
+| #3149 | D-38 | P3 | spa-r4 | Waiting on the owner: which of the three live checks to run (each needs a setting change, a test email or contrast mode) |
+| #3331 | D-48 | P3 | spa-r4 | Done: PR #3599 |
+| #2534 | R3 ISS-031 | P2 | spa-r4 | Moved here: auth-system-of-record-r1 has been inactive since 2026-10-10, and the issue names R4 as its fallback |
+| #1840 | R3 ISS-008 | P3 | spa-r4 | Moved here (no active owner); the removal is a live solution change and needs the owner's go |
+| #1737 | R3 DEF-002 | P2 | spa-r4 | Blocked on #1562 (provisioning-r1), which waits on the owner's Model 1 mailbox decision |
+| #2960 | D-25 | P3 | spa-r4 | Owner added it here 2026-12-03. After code-reuse-r1's DataGrid PR |
+| #2707 | D-7 | P2 | spa-r4 | Done: PR #3604 (c4ce28d603). Reaches dev with the next SPA deploy |
+| #2704 | D-8 | P2 | spa-r4 | Done: PR #3604 |
+| #2809 | D-14 | P3 | spaarke-ontology-platform-r1 | Accepted, scheduled 2026-12-03; label moved |
+| #3426 | D-51 | P2 | customer-provisioning-orchestration-r1 | Done there: PR #3598, issue closed. Not live on any stamp until an L2 Worker deploy and run (owner's OK each) |
+| #2823, #3050, #3046, #2961 | D-16, D-36, D-35, D-26 | P2 | code-reuse-r1 (`reuse-governance-tightening-r1`) | Accepted (owner confirmed there), started 2026-12-03; one DataGrid PR in this order |
+| #3129, #3008 | D-37, D-31 | P3 | code-reuse-r1 (`reuse-governance-tightening-r1`) | As above |
+| #2686 | D-1 | P1 | field-mapping-r1 | Accepted (owner's go there), scheduled as field-mapping task 070; uac-r2 reviews before merge |
+| #3433, #3313, #2687, #2688, #2854, #3153, #2270, #3154, #2800, #2278 | D-52, D-46, D-2, D-3, D-19, D-39, R3, D-40, D-13, R3 | P1 (D-52), P2/P3 | unified-access-control-r2 | All accepted (owner: "Take all ten"), labels moved; worked in this order. D-52 started 2026-12-03. D-40 design goes to the owner first (ADR-028 A9). D-13 waits until BFF `bacb39b0a7` is live and retested. #2278 is a dry run, then the owner's go per environment. D-39 will change the SPA's tab gating; uac-r2 sends the shape |
+
 | # | Found | Item | Severity | Issue |
 |---|-------|------|----------|-------|
 | D-1 | 2026-11-11, task 002 review pass 2 (F1, pre-existing) | External event create does not write the ADR-024 resolver fields | Defect (user-visible) | #2686 |
@@ -544,6 +574,8 @@ The fix would change principal precedence, which is escalation trigger 3 for tas
 
 **Fix.** Log the exception type and the fixed label (as `AssignTaskRecipientGate` does), or scrub the message and keep the stack; first check that no alert depends on the text. Effort: one to two hours plus a log-assertion test. Status: Open (urgency: someday). Issue: https://github.com/spaarke-dev/spaarke/issues/3313 (board Type=Idea).
 
+**Added 2026-12-02 (task 090 review).** `ExternalProjectDataEndpoints.cs` ~`:2859`: the event-type AppendTo probe's failure log (R4 task 008) also writes the whole exception. Fix it with the rest of this entry; noted on the issue. Same review (code-review C3): `ExternalDataService.cs` logs the raw Dataverse error body on six failed writes (~`:1083`, `:1556`, `:3484`, `:3908`, `:4138`, `:4394`; mostly pre-R4). Log the status and Dataverse error code only. Also noted on the issue.
+
 ## D-47 — Contact identity binder logs the caller's object id (https://github.com/spaarke-dev/spaarke/issues/3315)
 
 **What.** `ContactIdentityBinder.cs` log lines on bind, create, collision and resolve include the caller's oid (~:1751, :1820, :2401, :2509, :2547, :2561). Found by task 045's review; same class as D-44 (#3265, the workforce resolver), whose issue now also lists the resolver's successful-sign-in lines (:433, :484, at Information).
@@ -584,9 +616,9 @@ The fix would change principal precedence, which is escalation trigger 3 for tas
 
 **Why it matters.** On a newly provisioned customer, every external record's Documents section shows a load error and no Upload.
 
-**Entry-points.** `src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/AppConfigSeed/` (`DataverseWebApiWorklistConfigSeeder.cs`, `AppConfigSeedModule.cs` ~:149-153) and `Handlers/E2EAcceptance/WorklistConfigurationVerifier.cs`. Workaround: `scripts/Apply-ExternalRecordDocumentsGridConfiguration.ps1`.
+**Entry-points.** `src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/AppConfigSeed/` (`DataverseWebApiFixedGridConfigSeeder.cs`, `ExternalRecordDocumentsGridConfiguration.cs`, `AppConfigSeedModule.cs` registration (1d)) and `Handlers/E2EAcceptance/GridConfigurationRowVerifier.cs` (H13 step 7g). Workaround: `scripts/Apply-ExternalRecordDocumentsGridConfiguration.ps1`.
 
-**Fix.** A second `IAppConfigSeeder` backed by `config/external-record-documents.gridconfiguration.json`, plus a matching H13 verifier. About a day. Proposed owner: `customer-provisioning-orchestration-r1`; it stays on R4's label until that project accepts. Status: Open (urgency: next-round). Issue: https://github.com/spaarke-dev/spaarke/issues/3426 (board Type=Bug).
+**Fix.** A second `IAppConfigSeeder` backed by `config/external-record-documents.gridconfiguration.json`, plus a matching H13 verifier. About a day. Owner: `customer-provisioning-orchestration-r1` (accepted 2026-12-03). Status: Fixed by the #3426 PR (H12b scope `external-record-documents` + H13 step 7g); live on a stamp once the L2 Worker is deployed. Issue: https://github.com/spaarke-dev/spaarke/issues/3426 (board Type=Bug).
 
 ## D-52 — External documents: Delete can still be offered to a Dataverse-decided caller whose row Delete is denied (https://github.com/spaarke-dev/spaarke/issues/3433)
 
@@ -616,3 +648,79 @@ The fix would change principal precedence, which is escalation trigger 3 for tas
 - no console errors.
 
 #3469 closed.
+
+**Wrap-up review (task 090, 2026-12-02).** The K above was the wrong check. The grant route reads the same composed rights `/me` reports. The real gaps were the workforce-role ceiling and organization membership. Fixed in the 090 wrap-up PR: Invite user and the issued-grants list are hidden on the workforce plane, and Invite user is hidden when `/me` `firms` is empty. What remains is D-54.
+
+## D-54 — External SPA: Invite user still offered to a partner with no organization when eBilling is off (https://github.com/spaarke-dev/spaarke/issues/3576)
+
+**Found.** 2026-12-02, by the task 090 adversarial review (auth pass), while fixing its F1.
+
+**What.** The grant route refuses a contact with no active organization (403 `no_organization`, `ContactGrantorAuthorizationFilter.cs` ~:199-206). The 090 fix hides Invite user when `/me` `firms` is an empty array. `firms` is built from the same organization memberships, but `/me` fills it only when eBilling is enabled. When eBilling is off, or the read fails, `firms` is absent, so the SPA cannot tell "no organization" from "unknown" and still offers Invite user.
+
+**Why it matters.** FR-06/FR-07: no action the UI offers may answer 403.
+
+**Fix.** A per-project `canInvite` on `/me` from the grant route's own grantor evaluation (this also stops a grant decision from leaning on an invoice field), or an always-populated organization signal. Needs a UAC review. About half a day plus a BFF deploy. Status: **Done** — `/me` per-entry `canInvite` (with `canListIssuedGrants`, `canRevokeIssuedGrants`, `canSubmitInvoice`) shipped in #3630 (merged 608b7b7cb9, 2026-12-04), live on dev BFF and SPA. Issue: https://github.com/spaarke-dev/spaarke/issues/3576 (closed; board Type=Bug).
+
+## D-55 — External SPA: a document filed only on a service request is listed but cannot be opened (https://github.com/spaarke-dev/spaarke/issues/3713)
+
+**Found.** 2026-12-04, by intake-pipeline-r1 on dev (a service request, signed in as its requester); handed to spa-r4 with the owner's go. uac-r2 agreed the approach.
+
+**What.** The request's Documents section lists the document (the list comes from the request's own documents route). Selecting the name opens the document record, which reads itself through the module fetch seam. The documents module reaches a document only through a project, matter or work assignment, so a request-only document is not in the caller's set and the view says "You don't have access to this record". Download and Preview inside the opened document also try only the project, matter and work-assignment routes (`documentParentCandidates`). The failure is closed: nothing is exposed.
+
+**Why it matters.** FR-06/FR-07: the UI must not offer an action it cannot complete.
+
+**Fix (agreed with uac-r2, 2026-12-04).** SPA only, no access-rule change. The document opened from a record's Documents list is read again through that list (a per-opening reader, R4 task 015's pattern), and its Download and Preview go through that record's documents route. **Not** a service-request scope dimension on the documents module: uac-r2's binding rule (task 028) is that a service request is a core record, never grantable to a contact, with no service-request root set. If the list-based read cannot work, take it to uac-r2 before writing code. Status: **Done** in code: PR #3720 merged (f610f1e252, 2026-12-05); **live on dev** 2026-12-05: SPA f610f1e252 deployed from tag `external-spa-dev-f610f1e252` on the owner's go (run 47511346728; rollback tag `external-spa-dev-rollback-95d29b8643`). Issue: https://github.com/spaarke-dev/spaarke/issues/3713 (closed; board Type=Bug).
+
+## D-56 — External SPA: OutsideCounselDashboard truncated-list test fails intermittently (https://github.com/spaarke-dev/spaarke/issues/3719)
+
+**Found.** 2026-12-05, running the full external-spa suite for #3713. Pre-existing on master (reproduced with master's SPA source).
+
+**What.**
+- `tests/OutsideCounselDashboard.truncated.test.tsx` "a COMPLETE empty list keeps its empty states and shows no notice" sometimes waits out its timeout for the empty-state text. It passes 5/5 alone (`-t "COMPLETE empty"`) but fails about 1 run in 3 with the whole file, which points to state leaking between cases (the file has no `afterEach(cleanup)` and resets only two mocks).
+- A second case ("a cut-short document list ... N+") failed every run (`getByText` right after the heading). It is fixed in the #3713 PR (`findByText`, as d6dc437943 did for the sibling case), plus load-tolerant waits.
+
+**Why it matters.** A red external-spa suite hides real regressions.
+
+**Fix.** Find the leak (explicit cleanup, reset every mocked reader), then check whether the dashboard can show an empty state before a list settles. About 1-2 hours. Status: Open (urgency: next-round). Issue: https://github.com/spaarke-dev/spaarke/issues/3719 (board Type=Bug).
+## D-57 — External SPA: the Documents tab leaves out documents on the caller's service requests (https://github.com/spaarke-dev/spaarke/issues/3734)
+
+**Found.** 2026-12-05, by the owner on dev while retesting #3713 (a requester's two service requests carry returned documents; the Documents tab shows only two matter documents).
+
+**What.** The workspace Documents tab (`widgets/DocumentsWidget.tsx`, grid 3af4102c) reads the `documents` module, whose scope dimensions are project, matter and work assignment (`ExternalAccessModule.cs` ~:540-573). A document filed on a service request is listed only by that request's own Documents route (`GET /servicerequests/{id}/documents`, `ExternalProjectDataEndpoints.cs` ~:346). Owner: "a user expects to see all Documents from across whatever records they have access to".
+
+**Why it matters.** The tab reads as "all my documents" but silently leaves out the outputs returned on the user's requests.
+
+**Fix.** Needs a uac-r2 ruling first: uac-r2's rule (task 028) is that a service request is not a contact access root, and the #3713 fix deliberately added no service-request dimension to the documents module.
+- A (recommended): the documents module also lists what the caller's own request Documents routes would list (same requester rule and withholding), and those rows open through the request's route (the #3713 opener). BFF + grid column + SPA opener; uac-r2 review and dev BFF deploy. About 1 day.
+- B: SPA only, the tab adds the rows from each of the caller's requests' Documents routes. No access change; one call per request. About half a day.
+
+Status: **Done** in code — owner chose A; uac-r2 ruled it acceptable with conditions (exact parity with the request route, no per-row bypass, read-only, per-request resolution, fail closed) and gated the PR (PASS at ab1607c109). PR #3743 merged 1d1f0c481e (2026-12-05); **live on dev** 2026-12-05: BFF 4890f7f3fb (uac-r2, owner's go; rollback 82100e5dfb), SPA 1d1f0c481e from tag `external-spa-dev-1d1f0c481e` (run 47574678057; rollback tag `external-spa-dev-rollback-f610f1e252`). uac-r2 GATE PASS. **Owner retest passed 2026-12-06** (Tony Howe: the request documents show in the Documents tab and open/download), on BFF candidate 64 (4ade5f9186). Issue: https://github.com/spaarke-dev/spaarke/issues/3734 (board Type=Bug, closed).
+
+## D-58 — External SPA: a request's Documents section can offer Delete that answers 403 (https://github.com/spaarke-dev/spaarke/issues/3744)
+
+**Found.** 2026-12-05, by the D-57 gate-fix implementer. Pre-existing.
+
+**What.** A service request's own Documents section (`DocumentLibrary`) offers Delete on the caller's own upload from the list's `canDelete` (creator stamp). When staff have also filed that document under a matter (or project / work assignment) the caller cannot read, `DELETE /api/v1/external/documents/{id}` (`AuthorizeDeleteOwnAsync`, which needs Read on every parent) answers 403. The 403 is the correct fail-closed answer: nothing is exposed, but the UI offers an action it cannot complete.
+
+**Why it matters.** FR-06/FR-07: no action the UI offers may answer 403.
+
+**Fix.** The list's `canDelete` must apply the same check as the delete route (every root the document is filed under, not only the request). uac-r2 (2026-12-05): belongs with #3433 (D-52, per-row document canDelete); whoever takes #3433 owns it, uac-r2 gates. About 2 hours plus a BFF deploy. Status: Open (urgency: next-round). Issue: https://github.com/spaarke-dev/spaarke/issues/3744 (board Type=Bug).
+## D-59 — External SPA: every list tab takes about 3 s, because grid configuration and metadata are re-read in series on each visit (https://github.com/spaarke-dev/spaarke/issues/3813)
+
+**Found.** 2026-12-06, by spa-r4 in the dev portal as Tony Howe, measured in the browser after the owner reported the portal "seems a little slow".
+
+**What.** Opening a list tab (Service Requests, Projects, Matters, Work Assignments, Documents, Invoices) makes three BFF calls strictly in series, each about 1 s:
+1. `GET /api/dataverse/record/sprk_gridconfiguration/{id}`;
+2. `GET /api/dataverse/metadata/{entity}`;
+3. `POST /api/dataverse/fetch`.
+
+So each tab takes about 2.8–3.5 s. Going back to a tab already visited repeats all three calls. The grid configuration and the entity metadata do not change during a session, but the SPA's grid client (`services/gridDataverseClient.ts`) caches neither. The BFF caches metadata for 6 h, but each call still pays the per-request access resolution, which is about 1 s (uac-r2's #3811). The Invoices tab also calls `/me` again.
+
+**Why it matters.** Every tab switch costs about 3 s of waiting, and about 2 s of that is re-reading data that has not changed.
+
+**Fix.**
+- Session-scoped cache in the SPA's grid client adapter for grid configuration records and entity metadata, keyed by id or entity plus the requested attributes. A failed read is not cached. This is SPA-local, with no shared-lib or BFF change. Expected: a revisit costs about 1 s (the fetch only).
+- Then measure. Parallelizing metadata with the fetch inside the shared DataGrid (first visit about 3 s → about 2 s) is a separate, shared-lib change, offered to its owners.
+- The server-side cost per call is uac-r2's #3811.
+
+Status: Open (urgency: now). Issue: https://github.com/spaarke-dev/spaarke/issues/3813 (board Type=Bug).

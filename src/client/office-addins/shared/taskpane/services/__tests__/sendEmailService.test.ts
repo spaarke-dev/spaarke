@@ -61,11 +61,11 @@ describe('prepareSendEmail (Outlook native compose)', () => {
     expect(result.content.subject).toBe('Contract Review');
     // href values are HTML-escaped (`&` -> `&amp;`).
     expect(result.content.htmlBody).toContain(
-      `${ORG_URL}/main.aspx?etn=sprk_document&amp;id=${DOCUMENT_ID}&amp;pagetype=entityrecord&amp;navbar=off`
+      `${ORG_URL}/main.aspx?etn=sprk_document&amp;id=${DOCUMENT_ID}&amp;pagetype=entityrecord`
     );
     expect(result.content.htmlBody).toContain('Document: Agreement');
     expect(result.content.htmlBody).toContain(
-      `${ORG_URL}/main.aspx?etn=sprk_matter&amp;id=${RECORD_ID}&amp;pagetype=entityrecord&amp;navbar=off`
+      `${ORG_URL}/main.aspx?etn=sprk_matter&amp;id=${RECORD_ID}&amp;pagetype=entityrecord`
     );
     expect(result.content.htmlBody).toContain('Matter: Smith v. Jones');
   });

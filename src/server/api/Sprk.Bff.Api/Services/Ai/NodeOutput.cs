@@ -91,6 +91,15 @@ public record NodeOutput
     public bool IsDeliverOutput { get; init; }
 
     /// <summary>
+    /// True when this output is model-generated text: the AI Completion executor sets it on success; the AI Analysis executor sets it when
+    /// its tool handler reported the model it used (a deterministic or search-only handler does not). It is what lets a
+    /// run's save take the AI nodes' outputs as the result when nothing streamed and no Deliver Output node ran
+    /// (<see cref="NodeRunResultCollector"/>), without taking a side-effect node's message (for example "Updated sprk_document record")
+    /// as content. Issue #3757.
+    /// </summary>
+    public bool IsAiOutput { get; init; }
+
+    /// <summary>
     /// Deserializes the StructuredData property to the specified type.
     /// </summary>
     /// <typeparam name="T">The type to deserialize to.</typeparam>
@@ -297,4 +306,16 @@ public static class NodeErrorCodes
 
     /// <summary>Agent Service feature is disabled via kill switch (ADR-018, HTTP 503 equivalent).</summary>
     public const string AgentFeatureDisabled = "NODE_AGENT_FEATURE_DISABLED";
+
+    /// <summary>A QueryDataverse run has no user to evaluate its query as; nothing was queried (#4179).</summary>
+    public const string QueryNoRunUser = "query_dataverse.no_run_user";
+
+    /// <summary>The run's user holds no Read privilege on a table the QueryDataverse query reads; nothing was returned (#4179).</summary>
+    public const string QueryNoReadAccess = "query_dataverse.no_read_access";
+
+    /// <summary>Dataverse refused to run the QueryDataverse query as the run's user (any other 403); nothing was returned (#4179).</summary>
+    public const string QueryIdentityRefused = "query_dataverse.identity_refused";
+
+    /// <summary>A LookupUserMembership run has no user to resolve memberships for; the resolver was not called (#4179).</summary>
+    public const string MembershipNoRunUser = "lookup_user_membership.no_run_user";
 }

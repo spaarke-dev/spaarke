@@ -16,7 +16,7 @@
  *
  * IN-CONVERSATION COMPOSE (task 013 / FR-06): a Teams-style single chat input
  * sits at the bottom of this view. It sends through the EXISTING send path
- * (`sendTimelineMessage` → `sendCommunication`, ADR-045) on the ACS Message
+ * (`sendTimelineMessage` → `sendCommunication`, ADR-045) on the Spaarke-native Message
  * branch (`communicationType: 'message'`, ADR-046), stamped onto the active
  * `threadId` — NO new send implementation and no 6th send path. The full
  * `<TimelineComposeBox/>` (To/Cc/Bcc/Subject/attachments email composer) does
@@ -26,7 +26,7 @@
  * waiting for the ~5s tick); the ~5s interval polling is retained, and a
  * manual refresh control also forces a poll.
  *
- * Reads persisted records ONLY — no client-side ACS SDK (NFR-04). All
+ * Reads persisted records ONLY — no client-side chat SDK (NFR-04). All
  * network I/O flows through the injected `authenticatedFetch` prop via
  * `communicationTimelineApi.ts` (through the core's `useThreadPoll` for reads
  * and `sendTimelineMessage` for the send); this component never imports
@@ -75,10 +75,13 @@ import {
 } from '../CommunicationTimeline/CommunicationTimeline.reducer';
 import type { TimelineMessage } from '../CommunicationTimeline/CommunicationTimeline.types';
 import { deactivateMessage, sendTimelineMessage } from '../../services/communicationTimelineApi';
-import { privateSendRefusalMessage } from '../../services/communicationApi';
+import { privateSendRefusalMessage, SendCommunicationError } from '../../services/communicationApi';
 import { renameThread } from '../../services/communicationThreadListApi';
 import type { AuthenticatedFetchFn } from '../../services/EntityCreationService';
 import { InternalOnlySwitch } from '../EmailComposer/subcomponents/InternalOnlySwitch';
+import { AttachmentDraftSection } from '../EmailComposer/subcomponents/AttachmentDraftSection';
+import { describeNotAttached, useAttachmentDraft, type INotAttachedFile } from '../EmailComposer/useAttachmentDraft';
+import type { IUploadedLocalAttachment } from '../EmailComposer/EmailComposer.types';
 import { MessageBubble } from './subcomponents/MessageBubble';
 import { EmailInFlowBlock } from './subcomponents/EmailInFlowBlock';
 import type { ConversationRenderItem, ConversationViewHandle, ConversationViewProps } from './ConversationView.types';
@@ -448,12 +451,45 @@ const useListStyles = makeStyles({
 // Compose bar (task 013 / FR-06)
 // ---------------------------------------------------------------------------
 
-type ComposeStatus = 'idle' | 'sending' | 'sent' | 'failed';
+// 'partial': the message was sent but the server reported some files as not attached (FR-07).
+type ComposeStatus = 'idle' | 'sending' | 'sent' | 'partial' | 'failed';
+
+/**
+ * The BFF's codes for a Message that was not sent and left nothing behind: its record could not be saved (503, one more Send
+ * retries), or the conversation refused it (409, a retry gets the same answer).
+ */
+const MESSAGE_NOT_SENT_CODES: readonly string[] = [
+  'sdap.communication.message_not_saved',
+  'sdap.communication.thread_refused_message',
+];
+
+/**
+ * The sentence for a failed send. A refusal the server makes about an attachment BEFORE anything is sent (any
+ * `ATTACHMENT_*` code, `document_storage_unverified`, and codes this client does not know yet, such as
+ * `ATTACHMENT_SOURCE_PROTECTED`) shows its own detail, and every file stays on the bar. Any other failure keeps the
+ * bar's earlier wording.
+ */
+function describeSendError(err: unknown, privateContext: { entityType: string; id: string } | undefined): string {
+  if (
+    err instanceof SendCommunicationError &&
+    (/^ATTACHMENT_/i.test(err.code) || err.code === 'document_storage_unverified')
+  ) {
+    return `${err.detail.replace(/[.\s]+$/, '')}. Nothing was sent.`;
+  }
+  // Nothing was sent: the server's own wording is the answer, and the draft and every file stay on the bar (the catch below keeps them).
+  if (err instanceof SendCommunicationError && MESSAGE_NOT_SENT_CODES.includes(err.code)) return err.detail;
+  if (privateContext) return privateSendRefusalMessage(err);
+  return err instanceof Error ? err.message : 'Failed to send message.';
+}
 
 interface ConversationComposeBarProps {
   threadId: string;
   authenticatedFetch: AuthenticatedFetchFn;
   bffBaseUrl?: string;
+  /** Attach "From this computer" (see `ConversationViewProps.onUploadLocalAttachment`). Absent: the option is not shown. */
+  onUploadLocalAttachment?: (file: File) => Promise<IUploadedLocalAttachment>;
+  /** Attach a "Spaarke document" (see `ConversationViewProps.onLookupRecord`). Absent: the option is not shown. */
+  onLookupRecord?: ConversationViewProps['onLookupRecord'];
   /**
    * fm task 056: set in a "Private · you and …" entry. A message typed there is sent privately about the same record (so it
    * stays in the entry), with the server's refusals shown in their owner-approved wording. Its "Internal Only" tags are
@@ -471,9 +507,9 @@ interface ConversationComposeBarProps {
 
 /**
  * Minimal Teams-style chat input. Sends via the EXISTING send path
- * (`sendTimelineMessage` → `sendCommunication`, ADR-045) on the ACS Message
+ * (`sendTimelineMessage` → `sendCommunication`, ADR-045) on the Spaarke-native Message
  * branch (`communicationType: 'message'`, ADR-046), stamped onto `threadId`.
- * Message sends need only a body — ACS Chat addresses by thread, so no
+ * Message sends need only a body — a Message addresses by thread, so no
  * recipient/subject fields are surfaced here (see `SendCommunicationOptions`).
  * Local `useState` (a small single-purpose form, not the multi-mode
  * `<EmailComposer/>` reducer — root CLAUDE.md §11).
@@ -483,6 +519,8 @@ const ConversationComposeBar: React.FC<ConversationComposeBarProps> = ({
   authenticatedFetch,
   bffBaseUrl,
   privateContext,
+  onUploadLocalAttachment,
+  onLookupRecord,
   onRefresh,
 }) => {
   const styles = useComposeStyles();
@@ -494,6 +532,21 @@ const ConversationComposeBar: React.FC<ConversationComposeBarProps> = ({
   // thread's message to internal-only whatever this says.
   const [internalOnly, setInternalOnly] = React.useState(false);
 
+  // Attachments (messaging-communication-app-r4 task 010): the list, the shared pick/upload/discard pipeline and what a
+  // settled send does to the files come from `useAttachmentDraft`, which the timeline compose box uses too. The server
+  // stores its own copy of a message's files, so a temporary upload is discarded once attached (FR-08). "Not attached"
+  // files stay on the bar, with their uploads, so the user can send them again.
+  const rootRef = React.useRef<HTMLDivElement>(null);
+  const attachmentDraft = useAttachmentDraft({
+    onUploadLocalAttachment,
+    onLookupRecord,
+    uploadsAfterSend: 'discard',
+    getRoot: () => rootRef.current,
+    logTag: 'ConversationView',
+  });
+  const { getReadyItems, uploading, send: sendWithAttachments } = attachmentDraft;
+  const [notAttached, setNotAttached] = React.useState<INotAttachedFile[]>([]);
+
   // Concurrency guard, independent of the DISPLAY `status`. The textarea stays
   // enabled during a send (Teams-style — the user can start their next line),
   // so `status` can be reset to 'idle' by typing; that must NOT open a second
@@ -501,6 +554,9 @@ const ConversationComposeBar: React.FC<ConversationComposeBarProps> = ({
   // setState-after-unmount from the async continuation on the React-16.14 PCF
   // target (ADR-022).
   const inFlightRef = React.useRef(false);
+  // The text in the box now, for a send that settles after the user typed on (its closure holds the text it sent).
+  const draftRef = React.useRef(draft);
+  draftRef.current = draft;
   const mountedRef = React.useRef(true);
   React.useEffect(() => {
     mountedRef.current = true;
@@ -509,43 +565,66 @@ const ConversationComposeBar: React.FC<ConversationComposeBarProps> = ({
     };
   }, []);
 
-  const canSend = draft.trim().length > 0 && status !== 'sending' && !!threadId;
+  // Text or at least one ready attachment; never while an upload is in flight.
+  const canSend =
+    (draft.trim().length > 0 || attachmentDraft.readyItems.length > 0) &&
+    status !== 'sending' &&
+    !uploading &&
+    !!threadId;
 
   const submit = React.useCallback(async () => {
     const text = draft.trim();
-    if (!text || inFlightRef.current || !threadId) return;
+    if ((!text && getReadyItems().length === 0) || uploading || inFlightRef.current || !threadId) return;
     inFlightRef.current = true;
     setStatus('sending');
     setErrorMessage(undefined);
     try {
-      await sendTimelineMessage(
-        {
-          communicationType: 'message',
-          threadId,
-          body: text,
-          bodyFormat: 'text',
-          // A private message is always internal-only server-side; the tags are hidden there, so send no flag.
-          isInternalOnly: privateContext ? undefined : internalOnly,
-          privateContext,
-        },
-        { authenticatedFetch, bffBaseUrl }
+      const reported = await sendWithAttachments(documentIds =>
+        sendTimelineMessage(
+          {
+            communicationType: 'message',
+            threadId,
+            body: text,
+            bodyFormat: 'text',
+            // A private message is always internal-only server-side; the tags are hidden there, so send no flag.
+            isInternalOnly: privateContext ? undefined : internalOnly,
+            privateContext,
+            attachmentDocumentIds: documentIds.length > 0 ? documentIds : undefined,
+          },
+          { authenticatedFetch, bffBaseUrl }
+        )
       );
       if (!mountedRef.current) return;
-      setDraft('');
-      setInternalOnly(false);
-      setStatus('sent');
+      setNotAttached(reported);
+      // The box stays editable during a send: remove only the text that was sent and keep what was typed since. The
+      // visibility tag was locked during the send, so text typed under "Internal Only" must keep it (never flip it to
+      // External under an unsent draft).
+      const current = draftRef.current;
+      const remainder = current.startsWith(draft) ? current.slice(draft.length).trimStart() : current;
+      setDraft(remainder);
+      if (!remainder.trim()) setInternalOnly(false);
+      setStatus(reported.length > 0 ? 'partial' : 'sent');
       onRefresh(); // optimistic refresh — see onRefresh doc
     } catch (err) {
       if (!mountedRef.current) return;
       setStatus('failed');
-      setErrorMessage(
-        privateContext ? privateSendRefusalMessage(err) : err instanceof Error ? err.message : 'Failed to send message.'
-      );
-      // draft intentionally retained so the user can retry with one more Send.
+      setErrorMessage(describeSendError(err, privateContext));
+      // draft and every file intentionally retained so the user can retry with one more Send.
     } finally {
       inFlightRef.current = false;
     }
-  }, [draft, internalOnly, threadId, privateContext, authenticatedFetch, bffBaseUrl, onRefresh]);
+  }, [
+    draft,
+    internalOnly,
+    threadId,
+    privateContext,
+    uploading,
+    authenticatedFetch,
+    bffBaseUrl,
+    onRefresh,
+    getReadyItems,
+    sendWithAttachments,
+  ]);
 
   const handleKeyDown = React.useCallback(
     (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -559,7 +638,7 @@ const ConversationComposeBar: React.FC<ConversationComposeBarProps> = ({
   );
 
   return (
-    <div className={styles.wrapper} role="region" aria-label="Compose message">
+    <div className={styles.wrapper} role="region" aria-label="Compose message" ref={rootRef} tabIndex={-1}>
       {/* Who can see the message (owner 2026-10-14): "External" | "Internal Only" tags above the input, so the
           choice is in view before typing. */}
       {!privateContext && (
@@ -572,16 +651,19 @@ const ConversationComposeBar: React.FC<ConversationComposeBarProps> = ({
           />
         </div>
       )}
+      {/* Attachments (task 010). Rendered only when the host wired an attach handler. */}
+      <AttachmentDraftSection draft={attachmentDraft} disabled={status === 'sending'} />
       <div className={styles.inputRow}>
         <Textarea
           className={styles.input}
           value={draft}
           onChange={(_, data) => {
             setDraft(data.value);
-            // Clear only TERMINAL feedback (sent/failed) once the user starts a
+            // Clear only TERMINAL feedback (sent/partial/failed) once the user starts a
             // new message — NEVER collapse an in-flight 'sending' (that would
             // hide the spinner and re-enable Send mid-flight → double send).
-            setStatus(prev => (prev === 'sent' || prev === 'failed' ? 'idle' : prev));
+            // 'partial' too: its "Not attached" notice belongs to the send just made, not to the next message.
+            setStatus(prev => (prev === 'sent' || prev === 'partial' || prev === 'failed' ? 'idle' : prev));
           }}
           onKeyDown={handleKeyDown}
           placeholder="Type a message"
@@ -613,6 +695,11 @@ const ConversationComposeBar: React.FC<ConversationComposeBarProps> = ({
           {status === 'sent' && (
             <Text role="status" size={200} className={styles.sentText}>
               Sent
+            </Text>
+          )}
+          {status === 'partial' && (
+            <Text role="alert" size={200} className={styles.failedText}>
+              {describeNotAttached(notAttached)}
             </Text>
           )}
           {status === 'failed' && (
@@ -795,6 +882,8 @@ export const ConversationView = React.forwardRef<ConversationViewHandle, Convers
     onOpenEmail,
     onForwardMessage,
     onOpenAttachment,
+    onUploadLocalAttachment,
+    onLookupRecord,
     className,
   } = props;
 
@@ -847,11 +936,8 @@ export const ConversationView = React.forwardRef<ConversationViewHandle, Convers
 
   // ConversationView renders no unread badge of its own — that affordance belongs to the
   // thread-list host (task 012's `ConversationWorkspace`/`ThreadList`), which polls the
-  // unread-count endpoint independently. `useThreadPoll` requires an `onUnread` callback
-  // (it fetches both endpoints in one tick); this is an intentional no-op, not a gap.
-  const handleUnread = React.useCallback(() => {
-    /* intentionally no-op — see comment above */
-  }, []);
+  // unread-count endpoint independently. So no `onUnread` is passed to `useThreadPoll`, and it
+  // does not call that endpoint for this view (#1906).
 
   const handlePollError = React.useCallback(
     (err: unknown) => {
@@ -871,7 +957,6 @@ export const ConversationView = React.forwardRef<ConversationViewHandle, Convers
     sinceCursorRef,
     unreadSinceRef,
     onMessages: handleMessages,
-    onUnread: handleUnread,
     onError: handlePollError,
   });
 
@@ -1424,11 +1509,16 @@ export const ConversationView = React.forwardRef<ConversationViewHandle, Convers
         )}
       </div>
 
+      {/* Keyed by the thread (and the record a private entry is about): switching threads remounts the bar, so the text,
+          the chips and their uploads of one thread never carry over to another (the unmount cleanup discards them). */}
       <ConversationComposeBar
+        key={`${threadId}|${about ? `${about.entityType}:${about.id}` : ''}`}
         threadId={threadId}
         authenticatedFetch={authenticatedFetch}
         bffBaseUrl={bffBaseUrl}
         privateContext={about}
+        onUploadLocalAttachment={onUploadLocalAttachment}
+        onLookupRecord={onLookupRecord}
         onRefresh={pollNow}
       />
 

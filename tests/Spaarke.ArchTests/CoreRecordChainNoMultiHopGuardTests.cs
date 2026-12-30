@@ -14,8 +14,8 @@ namespace Spaarke.ArchTests;
 /// <remarks>
 /// <para><b>Enforced by:</b> this source scan of <c>CoreRecordChain.cs</c> (CI and the Stop hook), as an ALLOW-LIST (082a review K1):
 /// (1) every <c>SecureRootInheritance.&lt;member&gt;</c> reference must be one of <see cref="AllowedMembers"/>, so a new walk member
-/// uac-r2 adds later is refused until someone decides it here; (2) no reference to <c>CoreAncestorResolver</c> (the intermediate-root
-/// topology); (3) no intermediate lookup column or intermediate table literal, taken live from
+/// uac-r2 adds later is refused until someone decides it here; (2) no reference to <c>CoreAncestorResolver</c> or to the shared
+/// <c>CoreAncestorTaxonomy</c> it aliases (the intermediate-root topology); (3) no intermediate lookup column or intermediate table literal, taken live from
 /// <c>SecureRootInheritance.IntermediateFilingColumns</c> (a hand-written read of an invoice or event is a second hop by another
 /// route); (4) a LIVE by-name net (082a round 2 K1): every member <c>SecureRootInheritance</c> declares (read by reflection, public
 /// and non-public, static and instance, compiler-generated names dropped) that is not in <see cref="AllowedMembers"/>, matched as a
@@ -111,9 +111,9 @@ public sealed class CoreRecordChainNoMultiHopGuardTests
             }
         }
 
-        foreach (Match match in Regex.Matches(code, @"\bCoreAncestorResolver\b"))
+        foreach (Match match in Regex.Matches(code, @"\bCoreAncestor(?:Resolver|Taxonomy)\b"))
         {
-            found.Add($"line {SourceScan.LineOf(code, match.Index)}: CoreAncestorResolver (the intermediate-root topology)");
+            found.Add($"line {SourceScan.LineOf(code, match.Index)}: {match.Value} (the intermediate-root topology)");
         }
 
         foreach (var literal in IntermediateLiterals())
@@ -232,6 +232,14 @@ public sealed class CoreRecordChainNoMultiHopGuardTests
         var lines = File.ReadAllLines(ChainFile).Append("var roots = CoreAncestorResolver.IntermediateRootColumns[table];");
 
         Assert.Contains(Violations(lines), v => v.Contains("CoreAncestorResolver", StringComparison.Ordinal));
+    }
+
+    [Fact(DisplayName = "data-onboarding 015: the guard fires on a CoreAncestorTaxonomy reference (must-fire control)")]
+    public void TheGuard_FiresOnACoreAncestorTaxonomyReference()
+    {
+        var lines = File.ReadAllLines(ChainFile).Append("var roots = CoreAncestorTaxonomy.IntermediateRootColumns[table];");
+
+        Assert.Contains(Violations(lines), v => v.Contains("CoreAncestorTaxonomy", StringComparison.Ordinal));
     }
 
     [Fact(DisplayName = "Task 082a: the guard fires on a hand-written intermediate lookup column (must-fire control, K1)")]

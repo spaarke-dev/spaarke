@@ -1,0 +1,75 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-PAT-CTRS-005",
+  "synthetic": true,
+  "channel": "email",
+  "email": {
+    "from": "Perpetua Okonkwo-Reyes <perpetua@tessellate.example>",
+    "to": [
+      "docketing@tavistock-rune.example"
+    ],
+    "sentAt": "2026-06-01T11:18:00Z",
+    "subject": "FW: letter from the patent office",
+    "body": "Hello,\n\nWe received the letter below on June 1, 2026 and we are not sure what it means for us. Can you tell us what has to happen and by when?\n\nThanks,\nPerpetua Okonkwo-Reyes\n\n---------- Forwarded letter ----------\n\nUnited States Patent and Trademark Office\nOffice Communication\nMail Date: May 29, 2026\nApplication No.: 19/809,227\nExaminer: Casimir Dunleavy    Art Unit: 3655\nApplicant: Tessellate Marine Holdings Inc.\nAttorney Docket No.: BRX-7629\n\nThe examiner has found that the claims cover separate inventions (Group I (claims 1-12) and Group II (claims 13-22)) and cannot all be examined together. The applicant has to pick one to pursue now. A reply is expected within TWO MONTHS of May 29, 2026.\n\nPlease reply to: Commissioner for Patents, Office of Correspondence."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.PAT.OA.RESTRICTION.MAILED",
+    "ipType": "PATENT",
+    "office": "US",
+    "recognition": {
+      "expected": "interpreter",
+      "signals": []
+    },
+    "baseDate": {
+      "kind": "mailDate",
+      "value": "2026-05-29",
+      "span": {
+        "part": "email.body",
+        "start": 290,
+        "end": 302,
+        "text": "May 29, 2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "responsePeriod",
+        "value": "P2M",
+        "span": {
+          "part": "email.body",
+          "start": 676,
+          "end": 686,
+          "text": "TWO MONTHS"
+        }
+      },
+      {
+        "name": "restrictionGroups",
+        "value": [
+          "I:1-12",
+          "II:13-22"
+        ],
+        "span": {
+          "part": "email.body",
+          "start": 516,
+          "end": 565,
+          "text": "Group I (claims 1-12) and Group II (claims 13-22)"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "applicationNumber",
+      "normalised": "19809227",
+      "span": {
+        "part": "email.body",
+        "start": 320,
+        "end": 330,
+        "text": "19/809,227"
+      }
+    },
+    "variant": [
+      "interpreter-only",
+      "forwarded-by-client",
+      "no-code-no-title"
+    ]
+  }
+}

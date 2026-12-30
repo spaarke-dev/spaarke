@@ -83,6 +83,58 @@ public sealed class ExternalPersonRemovalRequestMemoTests
         world.MarkerReads.Should().Be(2, "the marker clear made the request forget the marker it had read");
     }
 
+    // #4817: the removal's two standing-grant writes (the level, then the grant itself). The removal's cache eviction already
+    // forgets the memo before them, so each test reads the grant while the write is under way.
+
+    [Theory]
+    [InlineData("written")]
+    [InlineData("refused")]
+    [InlineData("throws")]
+    public async Task Removal_AfterTheStandingGrantClear_TheNextStandingGrantReadInTheRequestGoesToDataverse(string outcome)
+    {
+        var world = new World(removedOn: DateTimeOffset.Parse("2026-11-01T00:00:00Z"));
+        world.Store.Setup(s => s.ClearRemovedPersonAccessStateAsync(Contact, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(StoreWriteResult.Written);
+        world.Store.Setup(s => s.ClearStandingGrantAsync(Contact, It.IsAny<CancellationToken>()))
+            .Returns(() => world.AnswerWhileTheGrantIsRememberedAsync(outcome));
+
+        await world.RemoveAsync(outcome);
+
+        world.StandingGrantReads.Should().Be(1, "precondition: the grant was read, and remembered, while the write was under way");
+        await world.ReadStandingGrantInTheRequestAsync();
+        world.StandingGrantReads.Should().Be(2, "the clear made the request forget the standing grant it had read");
+    }
+
+    [Theory]
+    [InlineData("written")]
+    [InlineData("refused")]
+    [InlineData("throws")]
+    public async Task Removal_AfterTheStandingGrantLevelClear_TheNextStandingGrantReadInTheRequestGoesToDataverse(string outcome)
+    {
+        var world = new World(removedOn: DateTimeOffset.Parse("2026-11-01T00:00:00Z"));
+        var readsAtTheNextWrite = 0;
+        world.Store.Setup(s => s.ClearRemovedPersonAccessStateAsync(Contact, It.IsAny<CancellationToken>()))
+            .Returns(() => world.AnswerWhileTheGrantIsRememberedAsync(outcome));
+        world.Store.Setup(s => s.ClearStandingGrantAsync(Contact, It.IsAny<CancellationToken>()))
+            .Returns(async () =>
+            {
+                await world.ReadStandingGrantInTheRequestAsync();
+                readsAtTheNextWrite = world.StandingGrantReads;
+                return StoreWriteResult.Written;
+            });
+
+        await world.RemoveAsync(outcome);
+
+        if (outcome == "throws")
+        {
+            // The removal stopped at the level's write, so the next read is made here.
+            await world.ReadStandingGrantInTheRequestAsync();
+            readsAtTheNextWrite = world.StandingGrantReads;
+        }
+
+        readsAtTheNextWrite.Should().Be(2, "the level's clear made the request forget the standing grant it had read");
+    }
+
     private sealed class World
     {
         private readonly HttpContext _request = new DefaultHttpContext();
@@ -104,7 +156,9 @@ public sealed class ExternalPersonRemovalRequestMemoTests
                 ["Dataverse:ServiceUrl"] = "https://test.crm.dynamics.com",
             }).Build();
             _dataverse = new Mock<DataverseWebApiClient>(config, NullLogger<DataverseWebApiClient>.Instance, new StaticTokenCredential(), null!);
-            // The reinstatement's live "holds an active grant" read: none.
+            Store.Setup(s => s.FindSystemUsersLinkingAsync(It.IsAny<IReadOnlyCollection<Guid>>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(ReferenceLookup.Of());
+            // The reinstatement's live "holds an active grant" read, and the removal's read of the grants to revoke: none.
             _dataverse.Setup(d => d.QueryAsync<ExternalGrantRow>(
                     It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<int?>(), It.IsAny<int?>(),
                     It.IsAny<CancellationToken>()))
@@ -115,6 +169,48 @@ public sealed class ExternalPersonRemovalRequestMemoTests
 
         /// <summary>How many times the removed marker was read from Dataverse through the request's memo.</summary>
         public int MarkerReads => Volatile.Read(ref _markerReads);
+
+        private int _standingGrantReads;
+
+        /// <summary>#4817: how many times the standing grant was read from Dataverse through the request's memo.</summary>
+        public int StandingGrantReads => Volatile.Read(ref _standingGrantReads);
+
+        /// <summary>#4817: the composition's read of the contact's standing grant: once per request through the memo.</summary>
+        public Task<StandingGrantState> ReadStandingGrantInTheRequestAsync()
+            => RequestAccessMemo.For(_request)!.GetOrReadAsync(
+                RequestAccessMemo.StandingGrantKey(SubjectStandingGrantReader.ContactEntity, Contact),
+                _ =>
+                {
+                    Interlocked.Increment(ref _standingGrantReads);
+                    return Task.FromResult(new StandingGrantState(Held: true, ExternalAccessLevel.ViewOnly));
+                },
+                standing => standing.IsProven,
+                CancellationToken.None);
+
+        /// <summary>#4817: a store write that ends as <paramref name="outcome"/>, with the grant read while it is under way.</summary>
+        public async Task<StoreWriteResult> AnswerWhileTheGrantIsRememberedAsync(string outcome)
+        {
+            await ReadStandingGrantInTheRequestAsync();
+            return outcome switch
+            {
+                "throws" => throw new HttpRequestException("the write timed out"),
+                "refused" => new StoreWriteResult(StoreWriteStatus.Forbidden),
+                _ => StoreWriteResult.Written,
+            };
+        }
+
+        public async Task RemoveAsync(string outcome)
+        {
+            var remove = () => Service().RemoveAsync(Contact, correlationId: null, CancellationToken.None);
+            if (outcome == "throws")
+            {
+                await remove.Should().ThrowAsync<HttpRequestException>();
+            }
+            else
+            {
+                (await remove()).Steps.Single(s => s.Step == ExternalPersonRemovalService.StandingGrantStep).Should().NotBeNull();
+            }
+        }
 
         /// <summary>The composition's read of the marker: once per request through the request's memo.</summary>
         public Task<RemovedMarkerRead> ReadMarkerInTheRequestAsync()

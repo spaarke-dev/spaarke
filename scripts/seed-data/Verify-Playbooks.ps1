@@ -34,8 +34,8 @@ $headers = @{
 # Expected playbooks
 $expectedPlaybooks = @(
     @{ Name = "Quick Document Review"; Id = "PB-001" },
-    @{ Name = "Full Contract Analysis"; Id = "PB-002" },
-    @{ Name = "Risk Scan"; Id = "PB-010" }
+    @{ Name = "Full Contract Analysis"; Id = "PB-004" },
+    @{ Name = "Risk Scan"; Id = "PB-007" }
 )
 
 # Query all playbooks

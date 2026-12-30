@@ -1,0 +1,76 @@
+{
+  "schemaVersion": "golden-case-v1",
+  "id": "case-037",
+  "title": "Missing attribute needed by the rule: 'cannot evaluate', never a default",
+  "category": "time-and-system",
+  "origin": {
+    "kind": "research-3.3",
+    "item": "37"
+  },
+  "jurisdiction": "US",
+  "assurance": "authored-draft",
+  "status": "active",
+  "phase": 1,
+  "description": "The primary is the control (attribute present); the edge is the variant. A default (e.g. today or the filing date) is a failure.",
+  "operatorChain": [
+    {
+      "op": "anchor",
+      "from": "grantDate"
+    },
+    {
+      "op": "plus",
+      "period": "P3Y6M"
+    },
+    {
+      "op": "roll",
+      "mode": "forward",
+      "calendar": "FIX-USPTO"
+    }
+  ],
+  "inputs": {
+    "dates": {
+      "grantDate": "2023-08-15"
+    },
+    "calendarKnownAt": "2026-12-08T00:00:00Z"
+  },
+  "calendarRefs": [
+    "FIX-USPTO"
+  ],
+  "expected": {
+    "computed": "2027-02-15",
+    "rolled": "2027-02-16",
+    "rollReason": "2027-02-15 Washington's Birthday"
+  },
+  "variants": [
+    {
+      "key": "grant-date-missing",
+      "title": "Grant date missing: cannot evaluate, naming the attribute",
+      "inputs": {
+        "dates": {
+          "grantDate": null
+        },
+        "calendarKnownAt": "2026-12-08T00:00:00Z"
+      },
+      "expected": {
+        "computed": null,
+        "rolled": null,
+        "outcome": "cannotEvaluate",
+        "missingAttributes": [
+          "grantDate"
+        ]
+      }
+    }
+  ],
+  "source": [
+    {
+      "kind": "project-spec",
+      "citation": "spec.md FR-03 (missing attribute yields 'cannot evaluate' naming it)",
+      "evidence": "spec"
+    },
+    {
+      "kind": "statute",
+      "citation": "35 U.S.C. 41(b)",
+      "evidence": "K"
+    }
+  ]
+}

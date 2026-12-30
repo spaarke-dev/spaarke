@@ -4,7 +4,7 @@
     <title>Deploy the create-wizard lookup and composer changes to dev and verify (Console, wizard code pages, SemanticSearchControl PCF)</title>
     <phase>12 Create-wizard lookups and composer (UAT round 4)</phase>
     <gate>after 184, 186 and 187; deploys need the owner's go</gate>
-    <status>in-progress</status>
+    <status>completed</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Deployment-phase task (no code changes).</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -84,6 +84,8 @@
     <criterion testable="true">Negative: nothing was deployed before the owner's go; no tenant-wide publish was used.</criterion>
   </acceptance-criteria>
   <notes> Source: projects/spaarke-ontology-platform-r1/notes/create-wizard-lookup-composer-review.md (Fable review 2026-11-12) and UAT round 4 findings F-R4-2 / F-R4-3 (notes/uat-v4-log.md).</notes>
+  <completion>Done 2026-11-29. Every host in the checklist has been run on dev, or recorded as not testable there (A7 Rule Review, D3 Communication Actions), in notes/task-185-notes.md. Every deploy had the owner's go, and none used a tenant-wide publish (notes/deploy-log.md 2026-11-22..29). The leftovers the owner asked to have fixed shipped as tasks 238 (#3337: "New To Do", composer warning on an unresolvable recipient, viewer iframe focus; plus #3346) and 239 (#3338: Create Project "Generate with AI"). Those were deployed from master: Console auto-deploy, the Smart To Do and viewer pages and three PCFs on 2026-11-28, and the three wizard code pages at 14:06Z 2026-11-29 from e8ed55895f. Standalone Create Project generated a description (PASS). The Create Invoice items belong to ebilling-r1: #3339 (record lock + Console in-app entry, waiting for the owner's merge go) and #3336 (no linked firm, owner choice). The white header on form-launched wizards is a platform limit.
+rework: none task 185</completion>
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>
     <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist. Work in a fresh worktree from origin/master; PR to master.</protocol>

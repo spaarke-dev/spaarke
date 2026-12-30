@@ -70,6 +70,9 @@ module.exports = {
     // Task 100: the "+ New" form's Assigned To picker — the REAL shared `LookupField`, same exact alias as webpack.
     '^@spaarke/ui-components/lookup-field$':
       '<rootDir>/../shared/Spaarke.UI.Components/src/components/LookupField/LookupField.tsx',
+    // #3102: the shared Microsoft To Do icon, same exact alias as webpack.config.js (replaces the local copy).
+    '^@spaarke/ui-components/microsoft-todo-icon$':
+      '<rootDir>/../shared/Spaarke.UI.Components/src/icons/MicrosoftToDoIcon.tsx',
     '\\.(css|less|scss|sass)$': 'identity-obj-proxy',
   },
   // Task 096: shared sources aliased above live outside this package and have no node_modules of their own in

@@ -21,6 +21,7 @@ using Sprk.Bff.Api.Api.Finance;
 using Sprk.Bff.Api.Infrastructure.Errors;
 using Sprk.Bff.Api.Infrastructure.Exceptions;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
+using Sprk.Bff.Api.Services.Dataverse.Privileges;
 using Sprk.Bff.Api.Services.Finance.Files;
 using Sprk.Bff.Api.Services.Finance.Submission;
 
@@ -329,8 +330,27 @@ public static class ExternalInvoiceSubmissionEndpoints
         var partial = false;
         var truncated = false;
 
+        // Owner 2026-12-03 (#3159): for a workforce contact the route's ceiling holds only the part every kind shares, and each kind
+        // is offered only when the role admits that kind's whole submit flow (WorkforceRoleCeilingGate.SubmitInvoiceFlowTo, the member
+        // /me's canSubmitInvoice uses). A kind the role cannot submit to is left out, not refused, so a role that submits to projects
+        // only can still pick a project. Nobody else is held to a ceiling (AdmitsAsync makes no role read for them); the role read is
+        // the one the route's ceiling filter already made for the request.
+        var privileges = WorkforceRoleCeilingGate.Applies(principal)
+            ? http.RequestServices.GetRequiredService<IDataversePrivilegeChecker>()
+            : null;
+
+        async Task<bool> KindAdmittedAsync(InvoiceCoreRecordKind kind) =>
+            privileges is null
+            || await WorkforceRoleCeilingGate.AdmitsAsync(
+                principal, privileges, WorkforceRoleCeilingGate.SubmitInvoiceFlowTo(new InvoiceCoreRecord(kind, Guid.Empty).EntityLogicalName), ct);
+
         async Task<IReadOnlyList<Guid>> LinkedAsync(InvoiceCoreRecordKind kind, IEnumerable<Guid> readable)
         {
+            if (!await KindAdmittedAsync(kind))
+            {
+                return Array.Empty<Guid>(); // the role does not admit this kind's submit: never offered, never looked up
+            }
+
             // Only records the caller could submit on (Read + Create, the submit filter's own test): a Read-only record would be offered and then refused.
             var rootType = new InvoiceCoreRecord(kind, Guid.Empty).GrantRootType;
             var candidates = readable

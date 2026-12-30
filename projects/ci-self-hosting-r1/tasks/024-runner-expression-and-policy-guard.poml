@@ -1,0 +1,126 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="024" project="ci-self-hosting-r1">
+  <metadata>
+    <title>Runner expression in the router tiers and the runner policy guard</title>
+    <phase>3 Private-readiness</phase>
+    <gate>blocked until 014 and 023 are complete</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>New guard test (.cs) and edits to the required-check workflows; security policy</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>New guard pattern authoring with security rules; cross-cutting edit of three workflows</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>file-overlap with tasks 014, 015 and 023 (ci-router.yml and both tier workflows)</parallel-reason>
+    <deps>014, 023</deps>
+    <tags>ci-cd, testing, unit-test, config</tags>
+  </metadata>
+
+  <prompt>Replace the literal `runs-on: ubuntu-latest` of every Linux job in ci-router.yml, ci-tier1-blocking.yml and ci-tier2-advisory.yml with the CI_SELF_HOSTED expression, skip cache uploads when self-hosted, and add the source-scan guard that enforces runner policy across all workflows.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in GitHub Actions expressions, actionlint, and source-scan tests in xUnit.</role>
+  <goal>With the variable unset the three workflows behave exactly as today; the guard class WorkflowRunnerPolicyGuardTests enforces rules (a) to (d) of spec FR-08 over every workflow with a ratchet baseline; actionlint knows the two self-hosted labels.</goal>
+
+  <context>
+    <background>One repository variable must return every migrated job to hosted runners, and nothing may put a deploy job, `secrets: inherit` or an unpinned action on a self-hosted runner. Spec FR-07, FR-08; design sections 3 and 5.1.</background>
+    <relevant-files>
+      <file role="modify">.github/workflows/ci-router.yml</file>
+      <file role="modify">.github/workflows/ci-tier1-blocking.yml</file>
+      <file role="modify">.github/workflows/ci-tier2-advisory.yml</file>
+      <file role="new">tests/Spaarke.ArchTests/WorkflowRunnerPolicyGuardTests.cs</file>
+      <file role="new">tests/Spaarke.ArchTests/Baselines/workflow-runner-policy-baseline.json</file>
+      <file role="new">.github/actionlint.yaml</file>
+      <file role="canonical-reference">tests/Spaarke.ArchTests/TestShardFilterSyncGuardTests.cs</file>
+      <file role="canonical-reference">tests/Spaarke.ArchTests/RouteAuthorizationGuardTests.cs</file>
+      <file role="canonical-reference">projects/ci-self-hosting-r1/design.md</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="014" status="pending">Build once per run (C1)</dependency>
+      <dependency task="023" status="pending">No deploy secret reaches a CI job</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Heavy jobs use exactly `${{ vars.CI_SELF_HOSTED == 'true' &amp;&amp; 'spaarke-ci' || 'ubuntu-latest' }}`; light jobs use the same with `spaarke-ci-light`. Light jobs in these three files: classify, classify-tier1, router-result, prereqs, format-changed-cs, naming and other jobs whose measured average is under 1 minute in notes/baseline-2026-12.md. Windows jobs keep their literal.</constraint>
+    <constraint source="project">Each `actions/cache` step in the three files gains `if: vars.CI_SELF_HOSTED != 'true'` combined with any existing condition. No other cache behaviour changes.</constraint>
+    <constraint source="project">Guard rule (a): in a workflow on the CI list, a `runs-on` is the exact heavy or light expression, or a literal on the allow-list (`windows-latest`, and `ubuntu-latest` only for workflows in the baseline as not yet migrated). Rule (b): a job with `id-token: write` (job or workflow level), an `environment:` key or an `azure/login` step has a literal hosted `runs-on`. Rule (c): a workflow that contains the expression contains no `secrets: inherit`. Rule (d): every `uses:` of a non-local action in a job on the expression is pinned to a 40-hex commit SHA or listed in the baseline.</constraint>
+    <constraint source="ADR-038">The guard is one test class in tests/Spaarke.ArchTests with must-fire and must-not-fire cases for each rule, run against in-memory YAML strings; the live scan reads the repository's workflow files. The baseline file can only shrink: a test fails if an entry no longer corresponds to a violation.</constraint>
+    <constraint source="project">The YAML is parsed with the YAML library the ArchTests project already references; if it references none, parse by the same line-oriented approach TestShardFilterSyncGuardTests uses. Do not add a package without the three-question justification in the PR.</constraint>
+    <constraint source="project">This task does not weaken, skip or delete a test or a CI check to make something pass; a failing test is fixed in this task's PR (root CLAUDE.md section 6; spec NFR-01).</constraint>
+    <constraint source="project">A build that can be deployed never comes from a workflow run with a self-hosted job. Slots share package caches and keep their home directories between jobs, and any job of a run can replace that run's artifacts, so a tampered pull-request job could otherwise reach production through `deployment-packages`. On a push to master, either every job of `ci-standalone-checks.yml` stays on hosted runners or `release-build` moves to its own hosted-only workflow (then change the workflow name and the check in `deploy-promote.yml` with it). The same holds for every other workflow whose artifact a deploy workflow downloads.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/ci-self-hosting-r1/CLAUDE.md</file>
+      <file>projects/ci-self-hosting-r1/spec.md</file>
+      <file>projects/ci-self-hosting-r1/design.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>.claude/skills/ci-cd/SKILL.md</file>
+      <file>.claude/skills/ai-procedure-maintenance/SKILL.md</file>
+      <file>docs/standards/TEST-ARCHITECTURE.md</file>
+    </files>
+    <patterns>
+      <pattern name="unit test structure" location=".claude/patterns/testing/unit-test-structure.md">Arrange-act-assert layout and naming for new test classes</pattern>
+      <pattern name="mocking" location=".claude/patterns/testing/mocking-patterns.md">How external calls are replaced in tests</pattern>
+      <pattern name="workflow-scanning guard" location="tests/Spaarke.ArchTests/TestShardFilterSyncGuardTests.cs">Reads workflow YAML from the repo root and asserts an invariant, with negative controls</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read TestShardFilterSyncGuardTests and the workflow enumeration in RouteAuthorizationGuardTests; note how they locate the repo root and report a violation.</step>
+    <step order="2">Write WorkflowRunnerPolicyGuardTests with the four rules, each as a pure function over parsed workflow text plus a live test that scans .github/workflows/*.yml.</step>
+    <step order="3">Generate the baseline: every not-yet-migrated CI workflow under rule (a); every unpinned action under rule (d). Add the shrink-only test.</step>
+    <step order="4">Edit the three workflows per the constraints. Add .github/actionlint.yaml declaring self-hosted labels `spaarke-ci` and `spaarke-ci-light`.</step>
+    <step order="5">Seeding proofs, one per rule: (a) a literal `spaarke-ci`; (b) the expression on a job with `id-token: write`; (c) `secrets: inherit` in ci-router.yml; (d) an action pinned to a tag outside the baseline. Confirm the named test fails each time; restore. Record in task notes.</step>
+    <step order="6">Open a ready PR with the variable unset and confirm every job still reports `ubuntu-latest` in its log and the Router is green.</step>
+    <step order="7">Add "Enforced by: WorkflowRunnerPolicyGuardTests" to the runner section of docs/procedures/ci-cd-workflow.md.</step>
+    <step order="8">Run `dotnet test tests/Spaarke.ArchTests` and actionlint and verify all pass.</step>
+    <step order="9">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="10">If any deviations from plan, document in projects/ci-self-hosting-r1/notes/.</step>
+  </steps>
+
+  <escalation>
+    <trigger>Ask for the owner's approval before creating the repository variable CI_SELF_HOSTED or setting it to any value, because that is a repository setting and, once runners exist, the switch that moves CI (root CLAUDE.md §6). This task needs it unset.</trigger>
+    <trigger>Ask for the owner's approval before adding an entry to the baseline that is not an existing violation on master, because that loosens a new security guard (root CLAUDE.md §6).</trigger>
+  </escalation>
+
+  <justification>
+    <existing>notes/reuse-scan.md rows 8 and 10: tests/Spaarke.ArchTests/TestShardFilterSyncGuardTests.cs:21 (shard filters), RouteAuthorizationGuardTests.cs:6354 (workflow enumeration), workflows-validate.yml:37 (actionlint). No variable-driven runs-on exists. CAPABILITY-INDEX: no row.</existing>
+    <extension>No. The existing guards assert shard filters and project coverage; runner policy is a separate invariant with its own baseline. The enumeration approach is reused, and actionlint is extended with a labels file rather than replaced.</extension>
+    <cost-of-doing-nothing>Without the guard a later PR can put a deploy job, `secrets: inherit` or a literal self-hosted label into a CI workflow and nothing fails; without the expression there is no rollback short of editing every workflow (spec FR-07, FR-08, NFR-05).</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="gh">GitHub CLI: read runs, jobs and settings; open PRs</tool>
+    <tool name="dotnet">Build and run ArchTests and unit tests</tool>
+    <tool name="terminal">pwsh, bash, az, actionlint</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">.github/workflows/ci-router.yml</output>
+    <output type="code">.github/workflows/ci-tier1-blocking.yml</output>
+    <output type="code">.github/workflows/ci-tier2-advisory.yml</output>
+    <output type="test">tests/Spaarke.ArchTests/WorkflowRunnerPolicyGuardTests.cs</output>
+    <output type="code">tests/Spaarke.ArchTests/Baselines/workflow-runner-policy-baseline.json</output>
+    <output type="code">.github/actionlint.yaml</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">With CI_SELF_HOSTED unset, every Linux job of a ready PR run in the three workflows logs a hosted runner and the Router is green.</criterion>
+    <criterion testable="true">Each of rules (a), (b), (c) and (d) has a must-fire and a must-not-fire test, and a recorded seeding proof against the live files.</criterion>
+    <criterion testable="true">Negative: a baseline entry that no longer matches a violation fails the shrink-only test.</criterion>
+    <criterion testable="true">Negative: a Windows job with literal `windows-latest` and a deploy job with literal `ubuntu-latest` pass the guard.</criterion>
+    <criterion testable="true">Every `actions/cache` step in the three workflows is skipped when the variable is `true` and runs when it is unset.</criterion>
+    <criterion testable="true">actionlint passes with the labels file; all ArchTests pass. Test scope: the four rules, their negative cases and the shrink-only rule.</criterion>
+    <criterion testable="true">A guard fails, naming the workflow, when a workflow whose artifact a deploy or publish workflow downloads can run any job on a self-hosted runner in the run that produces it; seeded with a must-fire and a must-not-fire case.</criterion>
+  </acceptance-criteria>
+
+  <notes>`vars` is available in reusable workflows called from the router. A `runs-on` expression is evaluated when the job is queued, so a queued job does not follow a later variable change (project CLAUDE.md section 6).</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

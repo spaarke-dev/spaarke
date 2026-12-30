@@ -138,25 +138,72 @@ public sealed class CallerPrincipal
     public string? Oid { get; init; }
 
     /// <summary>
+    /// #4817: the root types this request composed. The caller's access on any other root type is unknown, not empty, so
+    /// reading it throws <see cref="RootTypeNotComposedException"/>, as does every answer derived from all three when one is
+    /// missing. The principal is built once per request and never composed further. All three unless the endpoint declares
+    /// less (<c>RootTypesReadMetadata</c>); a principal built anywhere else holds all three.
+    /// </summary>
+    public IReadOnlySet<ExternalGrantRootType> ComposedRootTypes { get; init; } = ExternalRootTypes.All;
+
+    /// <summary>
+    /// #4817 rule 8: this systemuser has a separate linked home contact
+    /// (<see cref="WorkforcePrincipal.HasSeparateLinkedHomeContact"/>), so whether that contact's grants open a record is a
+    /// question only the compositions answer. <c>false</c> on every other caller.
+    /// </summary>
+    public bool HasSeparateLinkedHomeContact { get; init; }
+
+    // #4817 rule 1: the copy and the count logs read these fields, not the guarded views.
+    private readonly IReadOnlyList<CallerProjectAccess> _projectAccess = Array.Empty<CallerProjectAccess>();
+    private readonly IReadOnlyDictionary<Guid, AccessRights> _matterAccess = EmptyRights;
+    private readonly IReadOnlyDictionary<Guid, AccessRights> _workAssignmentAccess = EmptyRights;
+    private readonly IReadOnlySet<string> _undatedAccessTermEntityTypes = EmptyEntityTypes;
+    private readonly bool _dataverseConfirmsWrites;
+    private readonly bool _linkedContactGrantsOpenRecords;
+
+    private T WhenComposed<T>(ExternalGrantRootType rootType, T value, string member) =>
+        ComposedRootTypes.Contains(rootType) ? value : throw new RootTypeNotComposedException(member, ComposedRootTypes);
+
+    private T WhenAllComposed<T>(T value, string member) =>
+        ComposedRootTypes.IsSupersetOf(ExternalRootTypes.All)
+            ? value
+            : throw new RootTypeNotComposedException(member, ComposedRootTypes);
+
+    /// <summary>#4817: the entries held per root type, for the sign-in log only; 0 for a type that was not composed.</summary>
+    internal (int Projects, int Matters, int WorkAssignments) RootCountsForLog =>
+        (_projectAccess.Count, _matterAccess.Count, _workAssignmentAccess.Count);
+
+    /// <summary>
     /// The caller's Tier-2 record scope: the projects they may access, with rights. Both strategies put only
     /// Read-bearing entries here (task 136); readers that list or gate should still use
     /// <see cref="ReadableProjects"/> / <see cref="HasProjectAccess"/>, which require Read on their own.
     /// </summary>
-    public required IReadOnlyList<CallerProjectAccess> ProjectAccess { get; init; }
+    public required IReadOnlyList<CallerProjectAccess> ProjectAccess
+    {
+        get => WhenComposed(ExternalGrantRootType.Project, _projectAccess, nameof(ProjectAccess));
+        init => _projectAccess = value;
+    }
 
     /// <summary>
     /// The caller's accessible MATTER roots as <c>(recordId → rights)</c> (task 028 shape, upgraded from
     /// a bare id set by task 033 / FR-19). Composed per plane (CIAM: matter grants; workforce: membership
     /// ∪ matter grants). Empty when the caller has no accessible matters — never "all matters" (NFR-08).
     /// </summary>
-    public IReadOnlyDictionary<Guid, AccessRights> MatterAccess { get; init; } = EmptyRights;
+    public IReadOnlyDictionary<Guid, AccessRights> MatterAccess
+    {
+        get => WhenComposed(ExternalGrantRootType.Matter, _matterAccess, nameof(MatterAccess));
+        init => _matterAccess = value;
+    }
 
     /// <summary>
     /// The caller's accessible WORK-ASSIGNMENT roots as <c>(recordId → rights)</c> (task 033). A work
     /// assignment is a first-class root: a standalone WA (no project/matter) can be granted to outside
     /// counsel and carry its own documents. Empty when the caller has none (NFR-08).
     /// </summary>
-    public IReadOnlyDictionary<Guid, AccessRights> WorkAssignmentAccess { get; init; } = EmptyRights;
+    public IReadOnlyDictionary<Guid, AccessRights> WorkAssignmentAccess
+    {
+        get => WhenComposed(ExternalGrantRootType.WorkAssignment, _workAssignmentAccess, nameof(WorkAssignmentAccess));
+        init => _workAssignmentAccess = value;
+    }
 
     private static readonly IReadOnlyDictionary<Guid, AccessRights> EmptyRights =
         new Dictionary<Guid, AccessRights>();
@@ -168,8 +215,13 @@ public sealed class CallerPrincipal
     /// comes from dated grant rows — always so for a CIAM contact, whose composition has no derived-member terms (owner
     /// A2). Provenance, not authorization: it tells the contact-side grant route whether a grantor's level may rest on
     /// something with no date, which decides whether their own grant's expiry caps the one they issue (owner G2 (i)).
+    /// Refused unless all three root types were composed (#4817 rule 2).
     /// </summary>
-    public IReadOnlySet<string> UndatedAccessTermEntityTypes { get; init; } = EmptyEntityTypes;
+    public IReadOnlySet<string> UndatedAccessTermEntityTypes
+    {
+        get => WhenAllComposed(_undatedAccessTermEntityTypes, nameof(UndatedAccessTermEntityTypes));
+        init => _undatedAccessTermEntityTypes = value;
+    }
 
     /// <summary>
     /// FR-20 (unified-access-control-r2 task 036, owner round 59 item 2): <c>true</c> when this caller's own access was
@@ -178,9 +230,125 @@ public sealed class CallerPrincipal
     /// Dataverse, as the caller, for its rights on the target record before writing
     /// (<c>ExternalProjectDataEndpoints.WithDataverseRightsAsync</c>), so no write rests on a constant.
     /// <c>false</c> for every CIAM contact, every workforce contact and every systemuser composed with the flag off: their
-    /// routes decide exactly as before this property existed.
+    /// routes decide exactly as before this property existed. One composed root type decides it (the flag is read once per
+    /// composition); refused when none was composed (#4817 rule 2).
     /// </summary>
-    public bool DataverseConfirmsWrites { get; init; }
+    public bool DataverseConfirmsWrites
+    {
+        get => ComposedRootTypes.Count > 0
+            ? _dataverseConfirmsWrites
+            : throw new RootTypeNotComposedException(nameof(DataverseConfirmsWrites), ComposedRootTypes);
+        init => _dataverseConfirmsWrites = value;
+    }
+
+    /// <summary>
+    /// #3154 (R4 D-40, owner ruling "Yes, union"): <c>true</c> when this workforce systemuser's A9-linked WorkforceHome
+    /// contact's grants open at least one project, matter or work assignment after every veto
+    /// (<see cref="AccessibleRecordSet.LinkedContactRecordIds"/> of the three compositions). The record-tab entitlement reads
+    /// it (<c>ModuleEntitlementResolver.IsGrantedWorkforceContact</c>), so the linked person sees the tabs those grants open.
+    /// Entitlement DATA only, never an access decision; <c>false</c> on every other caller. Refused unless all three root types
+    /// were composed (#4817 rule 2).
+    /// </summary>
+    public bool LinkedContactGrantsOpenRecords
+    {
+        get => WhenAllComposed(_linkedContactGrantsOpenRecords, nameof(LinkedContactGrantsOpenRecords));
+        init => _linkedContactGrantsOpenRecords = value;
+    }
+
+    /// <summary>
+    /// #3154 review round 1 (F1): per root, the rights in <see cref="ProjectAccess"/>, <see cref="MatterAccess"/> and
+    /// <see cref="WorkAssignmentAccess"/> that ONLY the A9-linked WorkforceHome contact's grants give
+    /// (<see cref="AccessibleRecordSet.LinkedContactOnlyRights"/>) — not the systemuser's own term, not its derived contact's
+    /// grants. The workforce ceiling binds exactly these (<c>WorkforceRoleCeilingGate.BindLinkedContactTermAsync</c>, run by
+    /// the one <c>WorkforceCeilingEndpointFilter</c>): a route whose ceiling the Workforce role does not meet loses them, as
+    /// the contact signing in itself would be refused. Empty on every other caller.
+    /// </summary>
+    public IReadOnlyDictionary<(ExternalGrantRootType RootType, Guid RecordId), AccessRights> LinkedContactOnlyRights { get; init; }
+        = EmptyLinkedRights;
+
+    private static readonly IReadOnlyDictionary<(ExternalGrantRootType RootType, Guid RecordId), AccessRights> EmptyLinkedRights =
+        new Dictionary<(ExternalGrantRootType RootType, Guid RecordId), AccessRights>();
+
+    /// <summary>
+    /// #3154 review round 2: whether this systemuser carries anything that exists only through its A9-linked WorkforceHome
+    /// contact's grants — a linked-only right (<see cref="LinkedContactOnlyRights"/>, Read included) or the record tabs those
+    /// grants open (<see cref="LinkedContactGrantsOpenRecords"/>). The workforce ceiling binds exactly these, as it would bind
+    /// the contact signing in itself (<c>WorkforceRoleCeilingGate.BindLinkedContactTermAsync</c> and
+    /// <c>BindLinkedContactTermPerTableAsync</c>, run by the one <c>WorkforceCeilingEndpointFilter</c>). Over the root types
+    /// that were composed, so it is never refused (#4817 rule 2): a type that was not composed carries no right to bind.
+    /// </summary>
+    public bool HoldsLinkedContactTerm =>
+        SystemUserId is not null
+        && (_linkedContactGrantsOpenRecords || LinkedContactOnlyRights.Values.Any(rights => rights != AccessRights.None));
+
+    /// <summary>
+    /// #3154 review round 2: this principal without ANY right only the linked WorkforceHome contact's grants give
+    /// (<see cref="LinkedContactOnlyRights"/>, Read included) and without the record tabs those grants open — what a route
+    /// whose workforce ceiling the role does not meet may use, as the contact signing in itself would be refused there.
+    /// A record left with no right is dropped from its map. Every other property is copied unchanged —
+    /// <c>CallerPrincipalCopyTests</c> fails when a property is added and not copied. Returns this instance when there is
+    /// nothing to remove.
+    /// </summary>
+    internal CallerPrincipal WithoutLinkedContactOnlyRights() =>
+        WithoutLinkedContactOnlyRights(keepRootTypes: EmptyRootTypes, keepRecordTabs: false);
+
+    private static readonly IReadOnlySet<ExternalGrantRootType> EmptyRootTypes = new HashSet<ExternalGrantRootType>();
+
+    /// <summary>
+    /// #3154 review round 2 (owner decision A): the per-table form — the linked-only rights on the root types in
+    /// <paramref name="keepRootTypes"/> stay (the role can Read that root's table), every other linked-only right goes, Read
+    /// included; the record tabs the linked grants open stay only when <paramref name="keepRecordTabs"/>.
+    /// </summary>
+    internal CallerPrincipal WithoutLinkedContactOnlyRights(IReadOnlySet<ExternalGrantRootType> keepRootTypes, bool keepRecordTabs)
+    {
+        ArgumentNullException.ThrowIfNull(keepRootTypes);
+        if (!HoldsLinkedContactTerm)
+            return this;
+
+        var dropped = LinkedContactOnlyRights
+            .Where(kvp => kvp.Value != AccessRights.None && !keepRootTypes.Contains(kvp.Key.RootType))
+            .ToDictionary(kvp => kvp.Key, kvp => kvp.Value);
+        var tabs = _linkedContactGrantsOpenRecords && keepRecordTabs;
+        if (dropped.Count == 0 && tabs == _linkedContactGrantsOpenRecords)
+            return this;
+
+        AccessRights Narrow(ExternalGrantRootType rootType, Guid recordId, AccessRights rights) =>
+            dropped.TryGetValue((rootType, recordId), out var only) ? rights & ~only : rights;
+
+        IReadOnlyDictionary<Guid, AccessRights> NarrowMap(ExternalGrantRootType rootType, IReadOnlyDictionary<Guid, AccessRights> map) =>
+            map.Select(kvp => (kvp.Key, Rights: Narrow(rootType, kvp.Key, kvp.Value)))
+                .Where(e => !dropped.ContainsKey((rootType, e.Key)) || e.Rights != AccessRights.None)
+                .ToDictionary(e => e.Key, e => e.Rights);
+
+        return new CallerPrincipal
+        {
+            Plane = Plane,
+            ContactId = ContactId,
+            SystemUserId = SystemUserId,
+            ContactUnreadable = ContactUnreadable,
+            Email = Email,
+            Oid = Oid,
+            ComposedRootTypes = ComposedRootTypes,
+            HasSeparateLinkedHomeContact = HasSeparateLinkedHomeContact,
+            ProjectAccess = _projectAccess
+                .Select(p => new CallerProjectAccess
+                {
+                    ProjectId = p.ProjectId,
+                    Rights = Narrow(ExternalGrantRootType.Project, p.ProjectId, p.Rights),
+                })
+                .Where(p => !dropped.ContainsKey((ExternalGrantRootType.Project, p.ProjectId)) || p.Rights != AccessRights.None)
+                .ToList(),
+            MatterAccess = NarrowMap(ExternalGrantRootType.Matter, _matterAccess),
+            WorkAssignmentAccess = NarrowMap(ExternalGrantRootType.WorkAssignment, _workAssignmentAccess),
+            UndatedAccessTermEntityTypes = _undatedAccessTermEntityTypes,
+            DataverseConfirmsWrites = _dataverseConfirmsWrites,
+            LinkedContactGrantsOpenRecords = tabs,
+            LinkedContactOnlyRights = LinkedContactOnlyRights
+                .Where(kvp => !dropped.ContainsKey(kvp.Key))
+                .ToDictionary(kvp => kvp.Key, kvp => kvp.Value),
+            TruncatedRootEntityTypes = TruncatedRootEntityTypes,
+        };
+    }
 
     /// <summary>
     /// NFR-03 (task 036): the root entity types (logical names) whose accessible set is KNOWN INCOMPLETE — composition hit
@@ -188,7 +356,15 @@ public sealed class CallerPrincipal
     /// the membership walk's). A response listing records through this scope reports it (the module data fetch's
     /// <c>truncated</c>), so a capped set is never presented as the whole truth. Empty when every set is complete.
     /// </summary>
+    /// <remarks>#4817 rule 9: a list scoped by some root types asks <see cref="IsRootSetTruncated"/> for those types.</remarks>
     public IReadOnlySet<string> TruncatedRootEntityTypes { get; init; } = EmptyEntityTypes;
+
+    /// <summary>
+    /// #4817 rule 9: whether the accessible set of <paramref name="rootType"/> is known incomplete
+    /// (<see cref="TruncatedRootEntityTypes"/>). Refused for a root type that was not composed.
+    /// </summary>
+    public bool IsRootSetTruncated(ExternalGrantRootType rootType) => WhenComposed(
+        rootType, TruncatedRootEntityTypes.Contains(ExternalGrantRoot.LogicalNameFor(rootType)), nameof(IsRootSetTruncated));
 
     private static readonly IReadOnlySet<string> EmptyEntityTypes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
@@ -240,10 +416,13 @@ public sealed class CallerPrincipal
     /// is not listed; a vetoed record is not in the map at all. No new read.</para>
     /// <para>⚠️ <b>Display only.</b> For a <see cref="DataverseConfirmsWrites"/> caller the level is the composed READ view
     /// (as for projects); every action stays server-checked.</para>
+    /// <para>Refused unless all three root types were composed (#4817 rule 2).</para>
     /// </remarks>
     public IEnumerable<(ExternalGrantRootType RootType, Guid RecordId, ExternalAccessLevel Level)> ReadableRecordLevels =>
-        DisplayLevelsOf(ExternalGrantRootType.Matter, MatterAccess)
-            .Concat(DisplayLevelsOf(ExternalGrantRootType.WorkAssignment, WorkAssignmentAccess));
+        WhenAllComposed(
+            DisplayLevelsOf(ExternalGrantRootType.Matter, _matterAccess)
+                .Concat(DisplayLevelsOf(ExternalGrantRootType.WorkAssignment, _workAssignmentAccess)),
+            nameof(ReadableRecordLevels));
 
     private static IEnumerable<(ExternalGrantRootType RootType, Guid RecordId, ExternalAccessLevel Level)> DisplayLevelsOf(
         ExternalGrantRootType rootType, IReadOnlyDictionary<Guid, AccessRights> rights)
@@ -410,6 +589,13 @@ public interface ICallerPrincipalStrategy
 
     /// <summary>Resolves the (already-authenticated) request to a principal or a failure result.</summary>
     Task<CallerPrincipalResolution> ResolveAsync(HttpContext httpContext, CancellationToken ct);
+
+    /// <summary>
+    /// #4817: the same resolution, composing only the root types in <paramref name="rootTypes"/>, decided after sign-in is
+    /// resolved. A strategy that does not implement it composes all three.
+    /// </summary>
+    Task<CallerPrincipalResolution> ResolveAsync(HttpContext httpContext, CancellationToken ct, RootTypesNeeded rootTypes) =>
+        ResolveAsync(httpContext, ct);
 }
 
 /// <summary>
@@ -419,6 +605,13 @@ public interface ICallerPrincipalResolver
 {
     /// <summary>Resolves the request: selects the plane by token issuer, delegates to that strategy.</summary>
     Task<CallerPrincipalResolution> ResolveAsync(HttpContext httpContext, CancellationToken ct);
+
+    /// <summary>
+    /// #4817: the same resolution, composing only the root types in <paramref name="rootTypes"/>. A resolver that does not
+    /// implement it composes all three.
+    /// </summary>
+    Task<CallerPrincipalResolution> ResolveAsync(HttpContext httpContext, CancellationToken ct, RootTypesNeeded rootTypes) =>
+        ResolveAsync(httpContext, ct);
 }
 
 /// <inheritdoc />
@@ -443,9 +636,14 @@ public sealed class CallerPrincipalResolver : ICallerPrincipalResolver
     }
 
     /// <inheritdoc />
-    public Task<CallerPrincipalResolution> ResolveAsync(HttpContext httpContext, CancellationToken ct)
+    public Task<CallerPrincipalResolution> ResolveAsync(HttpContext httpContext, CancellationToken ct) =>
+        ResolveAsync(httpContext, ct, RootTypesNeeded.All);
+
+    /// <inheritdoc />
+    public Task<CallerPrincipalResolution> ResolveAsync(HttpContext httpContext, CancellationToken ct, RootTypesNeeded rootTypes)
     {
         ArgumentNullException.ThrowIfNull(httpContext);
+        ArgumentNullException.ThrowIfNull(rootTypes);
 
         var plane = DeterminePlane(httpContext.User);
         if (!_strategies.TryGetValue(plane, out var strategy))
@@ -462,7 +660,7 @@ public sealed class CallerPrincipalResolver : ICallerPrincipalResolver
                     type: "https://tools.ietf.org/html/rfc7235#section-3.1")));
         }
 
-        return strategy.ResolveAsync(httpContext, ct);
+        return strategy.ResolveAsync(httpContext, ct, rootTypes);
     }
 
     /// <summary>
@@ -542,8 +740,13 @@ public sealed class CiamContactPrincipalStrategy : ICallerPrincipalStrategy
     public CallerPrincipalPlane Plane => CallerPrincipalPlane.CiamContact;
 
     /// <inheritdoc />
-    public async Task<CallerPrincipalResolution> ResolveAsync(HttpContext httpContext, CancellationToken ct)
+    public Task<CallerPrincipalResolution> ResolveAsync(HttpContext httpContext, CancellationToken ct) =>
+        ResolveAsync(httpContext, ct, RootTypesNeeded.All);
+
+    /// <inheritdoc />
+    public async Task<CallerPrincipalResolution> ResolveAsync(HttpContext httpContext, CancellationToken ct, RootTypesNeeded rootTypes)
     {
+        ArgumentNullException.ThrowIfNull(rootTypes);
         var user = httpContext.User;
 
         // Stable identity: the CIAM 'oid' is the canonical link to Contact.sprk_externalobjectid
@@ -602,16 +805,17 @@ public sealed class CiamContactPrincipalStrategy : ICallerPrincipalStrategy
         // evaluator decides which level counts (DirectAccessLevel on a Secure root) and which records
         // survive (deny list, then Restricted).
         //
-        // #2851: the request's access memo is created HERE, single-threaded, before the three concurrent compositions
+        // #2851: the request's access memo is created HERE, single-threaded, before the concurrent compositions
         // start, so none of them is the first to touch HttpContext.Items (RequestAccessMemo.For).
         RequestAccessMemo.For(httpContext);
-        var principal = (await ComposeAsync(_accessibleSet, contactId, email, oid, httpContext.RequestAborted)
+        var principal = (await ComposeAsync(
+                _accessibleSet, contactId, email, oid, httpContext.RequestAborted, rootTypes.ForCiamContact())
             .ConfigureAwait(false)).Principal;
 
+        var held = principal.RootCountsForLog;
         _logger.LogInformation(
-            "[EXT-AUTH] Contact {ContactId} authenticated (oid-resolved: {ByOid}) — accessible roots: {Projects} project / {Matters} matter / {Was} work-assignment",
-            contactId, !string.IsNullOrEmpty(oid), principal.ProjectAccess.Count,
-            principal.MatterAccess.Count, principal.WorkAssignmentAccess.Count);
+            "[EXT-AUTH] Contact {ContactId} authenticated (oid-resolved: {ByOid}) — accessible roots: {Projects} project / {Matters} matter / {Was} work-assignment (composed: {ComposedRootTypes})",
+            contactId, !string.IsNullOrEmpty(oid), held.Projects, held.Matters, held.WorkAssignments, principal.ComposedRootTypes.Order());
 
         return CallerPrincipalResolution.Resolved(principal);
     }
@@ -624,28 +828,35 @@ public sealed class CiamContactPrincipalStrategy : ICallerPrincipalStrategy
     /// <see cref="ContactPrincipalComposition.Capped"/>: a composition stopped at its ceiling, so the principal may lack a root
     /// the contact holds. An evaluator fault propagates.
     /// </summary>
+    /// <param name="rootTypes">#4817: the root types to compose; null (every caller but the strategy) means all three.</param>
     internal static async Task<ContactPrincipalComposition> ComposeAsync(
-        IAccessibleRecordSetService accessibleSet, Guid contactId, string? email, string? oid, CancellationToken ct)
+        IAccessibleRecordSetService accessibleSet, Guid contactId, string? email, string? oid, CancellationToken ct,
+        IReadOnlySet<ExternalGrantRootType>? rootTypes = null)
     {
         ArgumentNullException.ThrowIfNull(accessibleSet);
+        var composedTypes = rootTypes ?? ExternalRootTypes.All;
 
-        // #2845: the three compositions run CONCURRENTLY (started in this order), sharing the request's memo of the
+        // Each call names its own table (AssignedAccessTablesGuardTests reads them); a type not needed is never started.
+        Task<AccessibleRecordSet>? Start(ExternalGrantRootType rootType, Func<Task<AccessibleRecordSet>> compose) =>
+            composedTypes.Contains(rootType) ? compose() : null;
+
+        // #2845: the compositions run CONCURRENTLY (started in this order), sharing the request's memo of the
         // subject-level reads. Their results, and the first fault in project → matter → work-assignment order, are exactly
         // what the sequential awaits gave (AwaitInOrderAsync).
         var (accessibleProjects, accessibleMatters, accessibleWorkAssignments) = await AwaitInOrderAsync(
-                accessibleSet.ComposeForCiamContactAsync(contactId, AccessibleRecordSetService.ProjectEntity, ct),
-                accessibleSet.ComposeForCiamContactAsync(contactId, AccessibleRecordSetService.MatterEntity, ct),
-                accessibleSet.ComposeForCiamContactAsync(contactId, AccessibleRecordSetService.WorkAssignmentEntity, ct))
+                Start(ExternalGrantRootType.Project, () => accessibleSet.ComposeForCiamContactAsync(contactId, AccessibleRecordSetService.ProjectEntity, ct)),
+                Start(ExternalGrantRootType.Matter, () => accessibleSet.ComposeForCiamContactAsync(contactId, AccessibleRecordSetService.MatterEntity, ct)),
+                Start(ExternalGrantRootType.WorkAssignment, () => accessibleSet.ComposeForCiamContactAsync(contactId, AccessibleRecordSetService.WorkAssignmentEntity, ct)))
             .ConfigureAwait(false);
 
         // Per-record rights, straight from the evaluator — as WorkforcePrincipalStrategy does. Only entries
         // carrying Read reach the principal (task 136 · C2): a record the caller holds nothing on is not one
         // of its records, whatever map it came in.
-        var projectAccess = CallerPrincipal.FromReadBearing(accessibleProjects.Rights)
+        var projectAccess = CallerPrincipal.FromReadBearing(RightsOf(accessibleProjects))
             .Select(kvp => new CallerProjectAccess { ProjectId = kvp.Key, Rights = kvp.Value })
             .ToList();
-        var matterAccess = CallerPrincipal.FromReadBearing(accessibleMatters.Rights);
-        var workAssignmentAccess = CallerPrincipal.FromReadBearing(accessibleWorkAssignments.Rights);
+        var matterAccess = CallerPrincipal.FromReadBearing(RightsOf(accessibleMatters));
+        var workAssignmentAccess = CallerPrincipal.FromReadBearing(RightsOf(accessibleWorkAssignments));
 
         return new ContactPrincipalComposition(
             new CallerPrincipal
@@ -655,6 +866,7 @@ public sealed class CiamContactPrincipalStrategy : ICallerPrincipalStrategy
                 SystemUserId = null,
                 Email = email ?? string.Empty,
                 Oid = oid,
+                ComposedRootTypes = composedTypes,
                 ProjectAccess = projectAccess,
                 MatterAccess = matterAccess,
                 WorkAssignmentAccess = workAssignmentAccess,
@@ -663,17 +875,25 @@ public sealed class CiamContactPrincipalStrategy : ICallerPrincipalStrategy
     }
 
     /// <summary>
-    /// #2845: the three per-type compositions, awaited as if one after another. All three are already running; this waits for
+    /// #4817: the rights of a composed set; an empty map for a type that was not composed, which the principal then refuses to
+    /// read (<see cref="CallerPrincipal.ComposedRootTypes"/>).
+    /// </summary>
+    internal static IReadOnlyDictionary<Guid, AccessRights> RightsOf(AccessibleRecordSet? set) =>
+        set?.Rights ?? new Dictionary<Guid, AccessRights>();
+
+    /// <summary>
+    /// #2845: the per-type compositions, awaited as if one after another. Those needed are already running (null: not
+    /// needed by this request, never started, #4817); this waits for
     /// every one to finish (so none is left running past the request's authorization), then takes the results in
     /// project → matter → work-assignment order — and so rethrows the FIRST of them to fault or be cancelled, in that order,
     /// exactly as the sequential awaits did. A later composition's fault is observed (never an unobserved task exception).
     /// </summary>
-    internal static async Task<(AccessibleRecordSet Projects, AccessibleRecordSet Matters, AccessibleRecordSet WorkAssignments)>
-        AwaitInOrderAsync(Task<AccessibleRecordSet> projects, Task<AccessibleRecordSet> matters, Task<AccessibleRecordSet> workAssignments)
+    internal static async Task<(AccessibleRecordSet? Projects, AccessibleRecordSet? Matters, AccessibleRecordSet? WorkAssignments)>
+        AwaitInOrderAsync(Task<AccessibleRecordSet>? projects, Task<AccessibleRecordSet>? matters, Task<AccessibleRecordSet>? workAssignments)
     {
         try
         {
-            await Task.WhenAll(projects, matters, workAssignments).ConfigureAwait(false);
+            await Task.WhenAll(new[] { projects, matters, workAssignments }.OfType<Task<AccessibleRecordSet>>()).ConfigureAwait(false);
         }
         catch
         {
@@ -681,9 +901,9 @@ public sealed class CiamContactPrincipalStrategy : ICallerPrincipalStrategy
         }
 
         return (
-            await projects.ConfigureAwait(false),
-            await matters.ConfigureAwait(false),
-            await workAssignments.ConfigureAwait(false));
+            projects is null ? null : await projects.ConfigureAwait(false),
+            matters is null ? null : await matters.ConfigureAwait(false),
+            workAssignments is null ? null : await workAssignments.ConfigureAwait(false));
     }
 
     /// <summary>
@@ -849,8 +1069,13 @@ public sealed class WorkforcePrincipalStrategy : ICallerPrincipalStrategy
     public CallerPrincipalPlane Plane => CallerPrincipalPlane.Workforce;
 
     /// <inheritdoc />
-    public async Task<CallerPrincipalResolution> ResolveAsync(HttpContext httpContext, CancellationToken ct)
+    public Task<CallerPrincipalResolution> ResolveAsync(HttpContext httpContext, CancellationToken ct) =>
+        ResolveAsync(httpContext, ct, RootTypesNeeded.All);
+
+    /// <inheritdoc />
+    public async Task<CallerPrincipalResolution> ResolveAsync(HttpContext httpContext, CancellationToken ct, RootTypesNeeded rootTypes)
     {
+        ArgumentNullException.ThrowIfNull(rootTypes);
         var resolution = await _resolver
             .ResolveAsync(httpContext.User, httpContext.RequestAborted)
             .ConfigureAwait(false);
@@ -951,18 +1176,21 @@ public sealed class WorkforcePrincipalStrategy : ICallerPrincipalStrategy
 
         var principal = resolution.Principal!;
 
-        // #2851: the request's access memo is created HERE, single-threaded, before the three concurrent compositions
+        // #2851: the request's access memo is created HERE, single-threaded, before the concurrent compositions
         // start, so none of them is the first to touch HttpContext.Items (RequestAccessMemo.For).
         RequestAccessMemo.For(httpContext);
         var composed = await ComposeAsync(
-                _accessibleSet, principal, WorkforcePrincipalResolver.ExtractTokenEmail(httpContext.User), httpContext.RequestAborted)
+                _accessibleSet, principal, WorkforcePrincipalResolver.ExtractTokenEmail(httpContext.User), httpContext.RequestAborted,
+                rootTypes.ForWorkforce(principal))
             .ConfigureAwait(false);
 
+        var held = composed.Principal.RootCountsForLog;
         _logger.LogInformation(
             "[WF-AUTH] Workforce {Kind} (systemuser={SystemUserId}, contact={ContactId}) resolved with " +
-            "{Projects} project / {Matters} matter / {Was} work-assignment accessible roots (project sources: {Sources}).",
-            principal.Kind, principal.SystemUserId, principal.ContactId, composed.Principal.ProjectAccess.Count,
-            composed.Principal.MatterAccess.Count, composed.Principal.WorkAssignmentAccess.Count, composed.Projects.Sources);
+            "{Projects} project / {Matters} matter / {Was} work-assignment accessible roots (project sources: {Sources}; " +
+            "composed: {ComposedRootTypes}).",
+            principal.Kind, principal.SystemUserId, principal.ContactId, held.Projects, held.Matters, held.WorkAssignments,
+            composed.ProjectSourcesForLog, composed.Principal.ComposedRootTypes.Order());
 
         return CallerPrincipalResolution.Resolved(composed.Principal);
     }
@@ -974,11 +1202,18 @@ public sealed class WorkforcePrincipalStrategy : ICallerPrincipalStrategy
     /// WorkforceHome contact's principal exactly as the portal does for that contact's ContactOnly sign-in (the two
     /// derived-member terms included). <paramref name="email"/> is the token's (display only). An evaluator fault propagates.
     /// </summary>
+    /// <param name="rootTypes">#4817: the root types to compose; null (every caller but the strategy) means all three.</param>
     internal static async Task<ContactPrincipalComposition> ComposeAsync(
-        IAccessibleRecordSetService accessibleSet, WorkforcePrincipal principal, string? email, CancellationToken ct)
+        IAccessibleRecordSetService accessibleSet, WorkforcePrincipal principal, string? email, CancellationToken ct,
+        IReadOnlySet<ExternalGrantRootType>? rootTypes = null)
     {
         ArgumentNullException.ThrowIfNull(accessibleSet);
         ArgumentNullException.ThrowIfNull(principal);
+        var composedTypes = rootTypes ?? ExternalRootTypes.All;
+
+        // As in the CIAM strategy: each call names its own table; a type not needed is never started.
+        Task<AccessibleRecordSet>? Start(ExternalGrantRootType rootType, Func<Task<AccessibleRecordSet>> compose) =>
+            composedTypes.Contains(rootType) ? compose() : null;
 
         // Compose the Tier-2 record scope (task 022, generalized to polymorphic roots by task 028) — the
         // SAME common accessible-record-set the workforce download gate uses, now composed for EACH root
@@ -989,19 +1224,22 @@ public sealed class WorkforcePrincipalStrategy : ICallerPrincipalStrategy
         // #2845: concurrently, as the CIAM strategy does (CiamContactPrincipalStrategy.AwaitInOrderAsync): started in this
         // order, results and the first fault taken in this order.
         var (accessibleProjects, accessibleMatters, accessibleWorkAssignments) = await CiamContactPrincipalStrategy.AwaitInOrderAsync(
-                accessibleSet.ComposeAsync(principal, ProjectEntity, ct),
-                accessibleSet.ComposeAsync(principal, MatterEntity, ct),
-                accessibleSet.ComposeAsync(principal, WorkAssignmentEntity, ct))
+                Start(ExternalGrantRootType.Project, () => accessibleSet.ComposeAsync(principal, ProjectEntity, ct)),
+                Start(ExternalGrantRootType.Matter, () => accessibleSet.ComposeAsync(principal, MatterEntity, ct)),
+                Start(ExternalGrantRootType.WorkAssignment, () => accessibleSet.ComposeAsync(principal, WorkAssignmentEntity, ct)))
             .ConfigureAwait(false);
+        var composedSets = new[] { accessibleProjects, accessibleMatters, accessibleWorkAssignments }
+            .OfType<AccessibleRecordSet>()
+            .ToArray();
 
         // Per-record rights, straight from the evaluator — no stamp, no per-plane default. Only entries
         // carrying Read reach the principal (task 136 · C2); until then this copied every key, a None-rights
         // one included, and every presence-gated read admitted it.
-        var projectAccess = CallerPrincipal.FromReadBearing(accessibleProjects.Rights)
+        var projectAccess = CallerPrincipal.FromReadBearing(CiamContactPrincipalStrategy.RightsOf(accessibleProjects))
             .Select(kvp => new CallerProjectAccess { ProjectId = kvp.Key, Rights = kvp.Value })
             .ToList();
-        var matterAccess = CallerPrincipal.FromReadBearing(accessibleMatters.Rights);
-        var workAssignmentAccess = CallerPrincipal.FromReadBearing(accessibleWorkAssignments.Rights);
+        var matterAccess = CallerPrincipal.FromReadBearing(CiamContactPrincipalStrategy.RightsOf(accessibleMatters));
+        var workAssignmentAccess = CallerPrincipal.FromReadBearing(CiamContactPrincipalStrategy.RightsOf(accessibleWorkAssignments));
 
         return new ContactPrincipalComposition(new CallerPrincipal
         {
@@ -1011,12 +1249,14 @@ public sealed class WorkforcePrincipalStrategy : ICallerPrincipalStrategy
             ContactUnreadable = principal.ContactUnreadable,
             Email = email ?? string.Empty,
             Oid = principal.Oid,
+            ComposedRootTypes = composedTypes,
+            HasSeparateLinkedHomeContact = principal.IsSystemUser && principal.HasSeparateLinkedHomeContact,
             ProjectAccess = projectAccess,
             MatterAccess = matterAccess,
             WorkAssignmentAccess = workAssignmentAccess,
             // Task 140: where an UNDATED term (standing-grant membership, organization expansion) ran — the contact-side
             // grant route caps an issued grant's expiry at the grantor's own only when their level rests on a dated grant.
-            UndatedAccessTermEntityTypes = new[] { accessibleProjects, accessibleMatters, accessibleWorkAssignments }
+            UndatedAccessTermEntityTypes = composedSets
                 .Where(set => set.Sources.StandingGrantMembership || set.Sources.OrgExpansionMembership)
                 .Select(set => set.EntityType)
                 .ToHashSet(StringComparer.OrdinalIgnoreCase),
@@ -1024,30 +1264,69 @@ public sealed class WorkforcePrincipalStrategy : ICallerPrincipalStrategy
             // The flag is read once per composition, so the three sets agree; if flags ever become per type, decide this
             // per entity type: the confirmation widens composed rights on the write routes, but delete-own then also needs
             // Dataverse Delete, and /me switches the SPA's create controls to each list's canCreate.
-            DataverseConfirmsWrites = accessibleProjects.Sources.ImpersonatedRootSet
-                || accessibleMatters.Sources.ImpersonatedRootSet
-                || accessibleWorkAssignments.Sources.ImpersonatedRootSet,
+            DataverseConfirmsWrites = composedSets.Any(set => set.Sources.ImpersonatedRootSet),
+            // #3154: the linked WorkforceHome contact's grants open a record (record tabs follow the composed rights).
+            LinkedContactGrantsOpenRecords = composedSets.Any(set => set.LinkedContactRecordIds.Count > 0),
+            // #3154 review round 1 (F1): which rights exist only through that contact's grants — the ones the workforce ceiling binds.
+            LinkedContactOnlyRights = LinkedOnly(ExternalGrantRootType.Project, accessibleProjects)
+                .Concat(LinkedOnly(ExternalGrantRootType.Matter, accessibleMatters))
+                .Concat(LinkedOnly(ExternalGrantRootType.WorkAssignment, accessibleWorkAssignments))
+                .ToDictionary(e => e.Key, e => e.Rights),
             // NFR-03 (task 036): a set known to be incomplete is carried to the responses that list through it.
-            TruncatedRootEntityTypes = new[] { accessibleProjects, accessibleMatters, accessibleWorkAssignments }
+            TruncatedRootEntityTypes = composedSets
                 .Where(set => set.Capped)
                 .Select(set => set.EntityType)
                 .ToHashSet(StringComparer.OrdinalIgnoreCase),
         }, accessibleProjects, accessibleMatters, accessibleWorkAssignments);
     }
+
+    /// <summary>#3154 review round 1: a set's linked-contact-only rights, keyed by root type, for the principal.</summary>
+    private static IEnumerable<((ExternalGrantRootType RootType, Guid RecordId) Key, AccessRights Rights)> LinkedOnly(
+        ExternalGrantRootType rootType, AccessibleRecordSet? set) =>
+        set is null
+            ? Array.Empty<((ExternalGrantRootType, Guid), AccessRights)>()
+            : set.LinkedContactOnlyRights.Select(kvp => ((rootType, kvp.Key), kvp.Value));
 }
 
 /// <summary>
 /// What <see cref="CiamContactPrincipalStrategy.ComposeAsync"/> or <see cref="WorkforcePrincipalStrategy.ComposeAsync"/>
-/// composed: the principal, and the three sets it was mapped from.
+/// composed: the principal, and the sets it was mapped from. Reading the set of a root type the request did not compose
+/// throws (#4817), as on the principal.
 /// </summary>
-internal sealed record ContactPrincipalComposition(
-    CallerPrincipal Principal, AccessibleRecordSet Projects, AccessibleRecordSet Matters, AccessibleRecordSet WorkAssignments)
+internal sealed class ContactPrincipalComposition
 {
-    /// <summary>Any of the three compositions stopped at its ceiling (<see cref="AccessibleRecordSet.Capped"/>): the principal
-    /// may lack a root.</summary>
-    public bool Capped => Projects.Capped || Matters.Capped || WorkAssignments.Capped;
+    private readonly AccessibleRecordSet? _projects;
+    private readonly AccessibleRecordSet? _matters;
+    private readonly AccessibleRecordSet? _workAssignments;
 
-    /// <summary>The set composed for <paramref name="entityType"/> (project, matter or work assignment); null for any other.</summary>
+    /// <summary>A null set: that root type was not composed.</summary>
+    public ContactPrincipalComposition(
+        CallerPrincipal principal, AccessibleRecordSet? projects, AccessibleRecordSet? matters, AccessibleRecordSet? workAssignments)
+    {
+        Principal = principal ?? throw new ArgumentNullException(nameof(principal));
+        _projects = projects;
+        _matters = matters;
+        _workAssignments = workAssignments;
+    }
+
+    public CallerPrincipal Principal { get; }
+
+    public AccessibleRecordSet Projects => _projects ?? throw NotComposed(nameof(Projects));
+
+    public AccessibleRecordSet Matters => _matters ?? throw NotComposed(nameof(Matters));
+
+    public AccessibleRecordSet WorkAssignments => _workAssignments ?? throw NotComposed(nameof(WorkAssignments));
+
+    /// <summary>The project set's sources for the sign-in log; null when projects were not composed.</summary>
+    public AccessibleRecordSetSources? ProjectSourcesForLog => _projects?.Sources;
+
+    /// <summary>Any of the compositions stopped at its ceiling (<see cref="AccessibleRecordSet.Capped"/>): the principal
+    /// may lack a root.</summary>
+    public bool Capped => _projects is { Capped: true } || _matters is { Capped: true } || _workAssignments is { Capped: true };
+
+    /// <summary>
+    /// The set composed for <paramref name="entityType"/> (project, matter or work assignment); null for any other entity.
+    /// </summary>
     public AccessibleRecordSet? SetFor(string entityType) => entityType switch
     {
         AccessibleRecordSetService.ProjectEntity => Projects,
@@ -1055,4 +1334,6 @@ internal sealed record ContactPrincipalComposition(
         AccessibleRecordSetService.WorkAssignmentEntity => WorkAssignments,
         _ => null,
     };
+
+    private RootTypeNotComposedException NotComposed(string set) => new(set, Principal.ComposedRootTypes);
 }

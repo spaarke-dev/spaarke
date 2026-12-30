@@ -1,0 +1,67 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "KR-PAT-ANNUITY-PCT-NEXT",
+  "version": 1,
+  "title": "Korean patent fees from year 4, counted from the registration, patent from the PCT, next fee after a payment",
+  "description": "Draft - not counsel-verified. Fires when a yearly fee is recorded as paid and plans the next one, with the same cycle as KR-PAT-ANNUITY-PCT. Yearly fees from year 4, counted from the date of registration: year 4 is due on the third anniversary, each later year on the next one, with a late period of six months. Years 1 to 3 are paid together around the registration and are not planned here. The series ends with the last anniversary on or before the day 20 years after the international filing date, read from the PCT application. An extension of the term is not covered: no fee after those 20 years is planned. Planned only when the PCT application is recorded as the parent. Patents registered before July 1997 count differently and are not told apart. The gaps list names what the rule does not show; the ids are explained in drafts/authored/README.md.",
+  "ruleType": "CycleSchedule",
+  "assurance": "authored-draft",
+  "gaps": ["AN-14", "AN-16", "AN-17", "AN-21", "AN-24", "AN-25", "AN-26", "AN-27", "MG-01"],
+  "effective": { "from": "2020-01-01" },
+  "governingDate": { "kind": "cycleDate" },
+  "scope": { "offices": ["KR"], "ipTypes": ["PATENT"] },
+  "match": {
+    "trigger": "COMPLETION.PAY_ANNUAL_MAINTENANCE_FEE",
+    "tests": [
+      { "attr": "asset.filingType.code", "test": "in", "values": ["XX-PAT-NP"] },
+      { "attr": "asset.parent.filingTypeCode", "test": "in", "values": ["WO-PAT-PCT"] }
+    ]
+  },
+  "hitPolicy": "Unique",
+  "slot": "KR-PAT-ANNUITY",
+  "cycle": {
+    "periodKind": "ANNUITY",
+    "granularity": "right",
+    "base": { "kind": "assetDate", "fact": "asset.dates.registration" },
+    "firstTermNumber": 4,
+    "firstPeriod": "P3Y",
+    "period": "P1Y",
+    "until": { "kind": "assetDate", "fact": "asset.parent.dates.filing", "period": "P20Y" },
+    "grace": { "period": "P6M", "asTier": false },
+    "graceAndWindowFrom": "due",
+    "endOfMonth": false,
+    "roll": { "mode": "none" },
+    "startStageCodes": ["ALLOWED", "GRANT_FEE_DUE", "GRANTED", "IN_GRACE_PERIOD", "UNDER_OPPOSITION_OR_REVIEW"],
+    "dueTaskType": "TASK.PAY_ANNUAL_MAINTENANCE_FEE",
+    "class": "Mandatory",
+    "gate": "Auto",
+    "closeMode": "confirm"
+  },
+  "sources": [
+    {
+      "authorityCode": "KR-PA-79",
+      "part": "trigger",
+      "locator": "Patent Act, Article 79(1)",
+      "url": "https://www.law.go.kr/LSW/lsInfoP.do?lsiSeq=279827"
+    },
+    {
+      "authorityCode": "KR-FEE-8",
+      "part": "offset",
+      "locator": "Fee Collection Rules, Article 8(8)",
+      "url": "https://www.law.go.kr/LSW/lsInfoP.do?lsiSeq=283819"
+    },
+    {
+      "authorityCode": "KR-PA-81",
+      "part": "extension",
+      "locator": "Patent Act, Article 81(1)",
+      "url": "https://www.law.go.kr/LSW/lsInfoP.do?lsiSeq=279827"
+    },
+    {
+      "authorityCode": "KR-PA-88",
+      "part": "general",
+      "locator": "Patent Act, Article 88(1)",
+      "url": "https://www.law.go.kr/LSW/lsInfoP.do?lsiSeq=279827"
+    }
+  ]
+}

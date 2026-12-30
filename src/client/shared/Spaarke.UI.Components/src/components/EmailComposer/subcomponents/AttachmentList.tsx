@@ -59,6 +59,16 @@ export interface IAttachmentListProps {
   /** Start expanded instead of the default collapsed. */
   defaultExpanded?: boolean;
   /**
+   * Never offer the per-row Attach / Link toggles (a Spaarke document row has them by default). For a composer whose
+   * every item is attached, such as the conversation compose bar (messaging r4 task 010).
+   */
+  hideIncludeToggles?: boolean;
+  /**
+   * Ids of items a send reported as "not attached" (kept so the user can send them again): the row says so. A host that
+   * passes none renders exactly as before.
+   */
+  notAttachedIds?: ReadonlySet<string>;
+  /**
    * Control placed beside the "Attachments" heading, on the same row as the "Related to"
    * section's "Link a record" button (task 197). Rendered in both rich and plain-text modes and
    * regardless of collapsed state; omitted by hosts that can neither add nor link attachments.
@@ -178,6 +188,8 @@ export const AttachmentList: React.FC<IAttachmentListProps> = ({
   readOnly,
   errorMessage,
   defaultExpanded = false,
+  hideIncludeToggles,
+  notAttachedIds,
   headerAction,
 }) => {
   const styles = useStyles();
@@ -185,7 +197,7 @@ export const AttachmentList: React.FC<IAttachmentListProps> = ({
 
   // Document-backed items (a resolved documentId) expose the Attach/Link toggles;
   // locally-picked files never do (owner UAT round 3 #2).
-  const showIncludeToggles = (item: IAttachmentItem): boolean => !readOnly && !!item.documentId;
+  const showIncludeToggles = (item: IAttachmentItem): boolean => !readOnly && !hideIncludeToggles && !!item.documentId;
 
   const includedItems = items.filter(a => a.selected !== false);
   const totalBytes = includedItems.reduce((sum, a) => sum + a.sizeBytes, 0);
@@ -235,6 +247,11 @@ export const AttachmentList: React.FC<IAttachmentListProps> = ({
                 {formatBytes(item.sizeBytes)}
               </Text>
               {resolvingIds?.has(item.id) && <Spinner size="tiny" label="Uploading…" labelPosition="after" />}
+              {notAttachedIds?.has(item.id) && (
+                <Text size={100} className={mergeClasses(styles.rowSize, styles.errorText)}>
+                  Not attached
+                </Text>
+              )}
               {showIncludeToggles(item) && (
                 <div className={styles.includeToggles}>
                   <Checkbox

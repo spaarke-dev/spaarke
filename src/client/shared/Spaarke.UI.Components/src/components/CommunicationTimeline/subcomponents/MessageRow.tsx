@@ -22,6 +22,7 @@
  */
 import * as React from 'react';
 import { Button, Text, Tooltip, makeStyles, tokens } from '@fluentui/react-components';
+import { thinScrollbarStyle } from '../../../theme/scrollbar';
 import { ChatRegular, MailRegular } from '@fluentui/react-icons';
 import { sanitizeEmailHtml } from '../../../utils/sanitizeEmailHtml';
 import { adaptEmailColoursForDark } from '../../../utils/adaptEmailColoursForDark';
@@ -97,6 +98,7 @@ const useStyles = makeStyles({
     position: 'relative',
     contain: 'paint',
     overflowX: 'auto',
+    ...thinScrollbarStyle,
     overflowY: 'hidden',
     flexShrink: 0,
   },

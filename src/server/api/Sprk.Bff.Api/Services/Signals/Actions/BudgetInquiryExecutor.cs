@@ -8,6 +8,7 @@ using Sprk.Bff.Api.Services.Ai.Handlers.Dataverse;
 using Sprk.Bff.Api.Services.Communication;
 using Sprk.Bff.Api.Services.Communication.Channels;
 using Sprk.Bff.Api.Services.Communication.Models;
+using Sprk.Bff.Api.Services.Finance;
 using Sprk.Bff.Api.Services.RecordCreation;
 
 namespace Sprk.Bff.Api.Services.Signals.Actions;
@@ -61,12 +62,18 @@ public enum BudgetInquiryOutcome
 /// <param name="ArchivalWarning">Ontology task 176 (D-216): set on a <see cref="BudgetInquiryOutcome.Sent"/> inquiry whose email was sent
 /// but NOT archived as .eml (the communication core's <c>ArchivalWarning</c>, for example the matter's container could not be
 /// resolved). Server-side text: it can carry an exception message, so it is logged by id and never shown to the caller.</param>
+/// <param name="RepliesNotTracked">DI-195 (#3617): true on a <see cref="BudgetInquiryOutcome.Sent"/> inquiry whose reply cannot be filed:
+/// the sender's own mailbox is not one Spaarke polls and no single intake mailbox exists to copy the reply to.</param>
+/// <param name="ReplyRoutingNotChecked">DI-195 (#3617): true on a <see cref="BudgetInquiryOutcome.Sent"/> inquiry whose reply routing could not
+/// be checked (the account or caller reads faulted or timed out), so whether the reply will be filed is not known.</param>
 public sealed record BudgetInquiryResult(
     BudgetInquiryOutcome Outcome,
     Guid? ServiceRequestId = null,
     Guid? CommunicationId = null,
     string? Error = null,
-    string? ArchivalWarning = null)
+    string? ArchivalWarning = null,
+    bool RepliesNotTracked = false,
+    bool ReplyRoutingNotChecked = false)
 {
     public bool Succeeded => Outcome == BudgetInquiryOutcome.Sent;
 }
@@ -74,7 +81,23 @@ public sealed record BudgetInquiryResult(
 /// <summary>What <see cref="InquiryEmailSender.SendAsync"/> hands back: the tracked communication and the core's archival warning.</summary>
 /// <param name="CommunicationId">The <c>sprk_communication</c> id when the core tracked one.</param>
 /// <param name="ArchivalWarning">The core's <c>ArchivalWarning</c>: the email went out but the .eml was not archived (D-216).</param>
-public sealed record InquirySendResult(Guid? CommunicationId, string? ArchivalWarning = null);
+/// <param name="RepliesNotTracked">DI-195 (#3617): the email went out, but no mailbox Spaarke reads will receive a reply to it.</param>
+/// <param name="ReplyRoutingNotChecked">DI-195 (#3617): the email went out, but the check of where a reply goes faulted or timed out.</param>
+public sealed record InquirySendResult(
+    Guid? CommunicationId, string? ArchivalWarning = null, bool RepliesNotTracked = false, bool ReplyRoutingNotChecked = false);
+
+/// <summary>DI-195 (#3617): where a reply to the inquiry goes. <paramref name="ReplyTo"/> is null for no Reply-To header.</summary>
+/// <param name="ReplyTo">The Reply-To addresses (the sender's mailbox, then the intake), or null for none.</param>
+/// <param name="RepliesNotTracked">No mailbox Spaarke reads will receive the reply.</param>
+/// <param name="NotChecked">The check faulted or timed out; the send proceeds unchanged.</param>
+internal sealed record InquiryReplyRouting(IReadOnlyList<string>? ReplyTo, bool RepliesNotTracked, bool NotChecked = false)
+{
+    /// <summary>No Reply-To and nothing to say: the sender's mailbox is collected, or the check does not apply.</summary>
+    internal static readonly InquiryReplyRouting Unchanged = new(null, false);
+}
+
+/// <summary>DI-195 (#3617): the send request as it goes to the communication core, with the routing it carries.</summary>
+internal sealed record PreparedInquirySend(SendCommunicationRequest Send, InquiryReplyRouting Routing);
 
 /// <summary>
 /// The inquiry email send: <see cref="CommunicationService.SendAsync"/> as the signed-in user (OBO), the same core
@@ -82,8 +105,13 @@ public sealed record InquirySendResult(Guid? CommunicationId, string? ArchivalWa
 /// for the Graph boundary, the <see cref="CommunicationService"/> precedent.
 /// </summary>
 /// <remarks>Task 160 (D-181): <paramref name="facts"/> adds, at send time, the record link chosen by recipient and the record's name for the
-/// footer. Optional so the test seams that build a sender without it keep working; DI always supplies it.</remarks>
-public class InquiryEmailSender(CommunicationService communication, IHttpContextAccessor http, InquiryRecordFacts? facts = null)
+/// footer. Optional so the test seams that build a sender without it keep working; DI always supplies it.
+/// <para>DI-195 (#3617): <paramref name="accounts"/> and <paramref name="user"/> add, at send time, the check that a reply will reach a
+/// mailbox Spaarke polls (<see cref="ResolveReplyRoutingAsync"/>): the caller's own mailbox address is read as the caller, the receive-enabled
+/// accounts as the BFF. Optional like <paramref name="facts"/>: without either, the send is exactly what it was.</para></remarks>
+public class InquiryEmailSender(
+    CommunicationService communication, IHttpContextAccessor http, InquiryRecordFacts? facts = null,
+    CommunicationAccountService? accounts = null, ILogger<InquiryEmailSender>? logger = null, IDataverseUserClient? user = null)
 {
     /// <summary>Sends the inquiry email, associated with the matter and the service request. Throws on failure.</summary>
     /// <returns>The <c>sprk_communication</c> id when the core tracked one, and the core's archival warning (D-216: the send is
@@ -93,20 +121,161 @@ public class InquiryEmailSender(CommunicationService communication, IHttpContext
     public virtual async Task<InquirySendResult> SendAsync(BudgetInquiryRequest request, Guid serviceRequestId, CancellationToken ct)
     {
         HttpContext context;
-        SendCommunicationRequest send;
+        PreparedInquirySend prepared;
         try
         {
             context = http.HttpContext
                 ?? throw new InvalidOperationException("The inquiry email is sent as the signed-in user and needs an HTTP request.");
-            send = await PrepareAsync(request, serviceRequestId, ct).ConfigureAwait(false);
+            prepared = await PrepareAndRouteAsync(request, serviceRequestId, context.User, ct).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
             throw new InquiryEmailNotSentException(ex);
         }
 
-        var response = await communication.SendAsync(send, context, ct).ConfigureAwait(false);
-        return new InquirySendResult(response.CommunicationId, response.ArchivalWarning);
+        var response = await communication.SendAsync(prepared.Send, context, ct).ConfigureAwait(false);
+        return ResultOf(response, prepared.Routing);
+    }
+
+    /// <summary>DI-195 (#3617): what the sender hands back: the core's answer and the routing the send went out with.</summary>
+    internal static InquirySendResult ResultOf(SendCommunicationResponse response, InquiryReplyRouting routing) =>
+        new(response.CommunicationId, response.ArchivalWarning, routing.RepliesNotTracked, routing.NotChecked);
+
+    /// <summary>
+    /// DI-195 (#3617): <see cref="PrepareAsync"/> plus the reply routing, exactly as <see cref="SendAsync"/> hands them to the communication
+    /// core: the returned request carries the Reply-To the routing chose (none when it chose none). Its own method so a test reaches the real
+    /// wiring without a Graph send.
+    /// </summary>
+    internal async Task<PreparedInquirySend> PrepareAndRouteAsync(
+        BudgetInquiryRequest request, Guid serviceRequestId, System.Security.Claims.ClaimsPrincipal caller, CancellationToken ct)
+    {
+        var send = await PrepareAsync(request, serviceRequestId, ct).ConfigureAwait(false);
+        var routing = await ResolveReplyRoutingAsync(caller, request.MatterId, serviceRequestId, ct).ConfigureAwait(false);
+        if (routing.ReplyTo is not null)
+            send = send with { ReplyTo = routing.ReplyTo };
+        return new PreparedInquirySend(send, routing);
+    }
+
+    /// <summary>The longest the routing reads (accounts, then the caller's own mailbox address) may take before the check counts as not run.</summary>
+    internal static readonly TimeSpan RoutingReadTimeout = TimeSpan.FromSeconds(5);
+
+    /// <summary>
+    /// DI-195 (#3617): the inquiry is sent as the signed-in user, so the firm's reply lands in THAT user's mailbox, and inbound capture
+    /// reads only the receive-enabled communication accounts. When none of the caller's addresses (the sign-in claims, then their own
+    /// <c>systemuser.internalemailaddress</c>) is one of them, the reply is never filed and the inquiry never resolves. Then the reply
+    /// also goes to the intake: the ONE receive-enabled account that is the default sender, is really a Shared account (the column was
+    /// set, not defaulted) and monitors the Inbox. Reply-To is then the caller's <c>internalemailaddress</c> and the intake. With none,
+    /// or more than one, nothing is guessed: no Reply-To and <see cref="InquiryReplyRouting.RepliesNotTracked"/>. Never blocks or fails
+    /// the send: a fault or timeout (<see cref="RoutingReadTimeout"/>) leaves it as it was and is flagged
+    /// <see cref="InquiryReplyRouting.NotChecked"/>; only the caller's own cancellation propagates. Logs ids only, never an address.
+    /// </summary>
+    internal async Task<InquiryReplyRouting> ResolveReplyRoutingAsync(
+        System.Security.Claims.ClaimsPrincipal principal, Guid matterId, Guid serviceRequestId, CancellationToken ct, TimeSpan? timeout = null)
+    {
+        // The core refuses a caller with no resolvable address itself (USER_EMAIL_NOT_FOUND); without the services this is the old send.
+        if (accounts is null || user is null || string.IsNullOrWhiteSpace(CommunicationService.ResolveUserEmail(principal)))
+            return InquiryReplyRouting.Unchanged;
+
+        ct.ThrowIfCancellationRequested();
+        // Unlinked from the caller's token on purpose: a timeout is a fault of the check (flagged), never a cancellation.
+        using var limit = new CancellationTokenSource(timeout ?? RoutingReadTimeout);
+        try
+        {
+            var receiving = await accounts.QueryReceiveEnabledAccountsStrictAsync(limit.Token).ConfigureAwait(false);
+            // Collected = read at its Inbox, where a reply lands: an account monitoring another folder does not capture the reply (Codex P2 on #3625).
+            var collected = receiving.Where(MonitorsInbox)
+                .Select(a => ApExportDeliveryService.MailboxKey(a.EmailAddress)).OfType<string>().ToHashSet(StringComparer.Ordinal);
+            bool IsCollected(string? address) => ApExportDeliveryService.MailboxKey(address) is { } key && collected.Contains(key);
+
+            if (ClaimedAddresses(principal).Any(IsCollected))
+                return InquiryReplyRouting.Unchanged;
+
+            // The caller's real mailbox: the sign-in name may not be deliverable, so Reply-To never takes it from a claim.
+            var mailbox = await ReadOwnMailboxAsync(principal, limit.Token).ConfigureAwait(false);
+            if (string.IsNullOrWhiteSpace(mailbox))
+            {
+                logger?.LogWarning(
+                    "Budget inquiry reply routing not checked (the caller's mailbox address could not be read); sending without a Reply-To | ServiceRequestId: {ServiceRequestId}, MatterId: {MatterId}",
+                    serviceRequestId, matterId);
+                return new InquiryReplyRouting(null, false, NotChecked: true);
+            }
+
+            mailbox = mailbox.Trim();
+            if (IsCollected(mailbox))
+                return InquiryReplyRouting.Unchanged;
+
+            var defaultSenders = (await accounts.QuerySendEnabledAccountsStrictAsync(limit.Token).ConfigureAwait(false))
+                .Where(a => a.IsDefaultSender)
+                .Select(a => a.Id)
+                .ToHashSet();
+            var intakes = receiving
+                .Where(a => defaultSenders.Contains(a.Id)
+                    && a.AccountTypeIsSet && a.AccountType == AccountType.SharedAccount
+                    && MonitorsInbox(a)
+                    && !string.IsNullOrWhiteSpace(a.EmailAddress))
+                .ToList();
+
+            if (intakes.Count != 1)
+            {
+                logger?.LogWarning(
+                    "Budget inquiry replies will not be tracked: the sender's mailbox is not monitored and {Candidates} intake mailbox(es) qualify | ServiceRequestId: {ServiceRequestId}, MatterId: {MatterId}",
+                    intakes.Count, serviceRequestId, matterId);
+                return new InquiryReplyRouting(null, true);
+            }
+
+            logger?.LogInformation(
+                "Budget inquiry Reply-To set to the sender and the intake mailbox; the sender's mailbox is not monitored | ServiceRequestId: {ServiceRequestId}, MatterId: {MatterId}",
+                serviceRequestId, matterId);
+            return new InquiryReplyRouting([mailbox, intakes[0].EmailAddress.Trim()], false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            logger?.LogWarning(ex,
+                "Budget inquiry reply routing not checked (a read faulted or timed out); sending without a Reply-To | ServiceRequestId: {ServiceRequestId}, MatterId: {MatterId}",
+                serviceRequestId, matterId);
+            return new InquiryReplyRouting(null, false, NotChecked: true);
+        }
+    }
+
+    /// <summary>The addresses the sign-in token carries for the caller: the email claim and the sign-in name.</summary>
+    private static IEnumerable<string> ClaimedAddresses(System.Security.Claims.ClaimsPrincipal principal) =>
+        new[]
+        {
+            principal.FindFirst(System.Security.Claims.ClaimTypes.Email)?.Value,
+            principal.FindFirst("email")?.Value,
+            principal.FindFirst("preferred_username")?.Value,
+        }.Where(a => !string.IsNullOrWhiteSpace(a)).Select(a => a!);
+
+    /// <summary>
+    /// Whether the account's mailbox is read at its Inbox: the rule inbound capture reads it by (<c>GraphSubscriptionManager</c>,
+    /// <c>InboundPollingBackupService</c>): a null folder is "Inbox", anything else is used as the folder name as given.
+    /// </summary>
+    private static bool MonitorsInbox(CommunicationAccount account) =>
+        string.Equals(account.MonitorFolder ?? "Inbox", "Inbox", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The caller's own <c>systemuser.internalemailaddress</c>, read AS THE CALLER and filtered on their Entra object id (enabled users only, issue #1576): one row with a
+    /// non-blank address, or null (no oid, a refused read, no row, several rows, a blank address).
+    /// </summary>
+    private async Task<string?> ReadOwnMailboxAsync(System.Security.Claims.ClaimsPrincipal principal, CancellationToken ct)
+    {
+        if (CallerResolution.ResolveObjectIdGuid(principal) is not { } oid || oid == Guid.Empty)
+            return null;
+
+        var response = await user!.GetAsync(
+            $"systemusers?$select=internalemailaddress&$filter=azureactivedirectoryobjectid eq {oid:D} and isdisabled eq false&$top=2", ct).ConfigureAwait(false);
+        if (!response.IsSuccess
+            || response.Body is not { } body
+            || !body.TryGetProperty("value", out var rows)
+            || rows.ValueKind != JsonValueKind.Array
+            || rows.GetArrayLength() != 1
+            || !rows[0].TryGetProperty("internalemailaddress", out var address)
+            || address.ValueKind != JsonValueKind.String)
+        {
+            return null;
+        }
+
+        return address.GetString();
     }
 
     /// <summary>
@@ -216,7 +385,6 @@ internal sealed class InquiryCheckFaultException(Exception inner)
 /// </remarks>
 public sealed class BudgetInquiryExecutor(
     IDataverseUserClient user,
-    IRecordOwnershipResolver ownership,
     InquiryEmailSender email,
     IHttpContextAccessor http,
     ILogger<BudgetInquiryExecutor> logger)
@@ -225,6 +393,12 @@ public sealed class BudgetInquiryExecutor(
 
     /// <summary>Commit warning (D-216): the inquiry email went out but was not archived as .eml. A fixed code; the client words it.</summary>
     internal const string EmailNotArchivedWarning = "inquiry_email_not_archived";
+
+    /// <summary>Commit warning (DI-195, #3617): the inquiry email went out, but no mailbox Spaarke reads will receive the reply. A fixed code; the client words it.</summary>
+    internal const string RepliesNotTrackedWarning = "inquiry_replies_not_tracked";
+
+    /// <summary>Commit warning (DI-195, #3617): the inquiry email went out, but the check of where its reply goes faulted or timed out. A fixed code; the client words it.</summary>
+    internal const string ReplyRoutingNotCheckedWarning = "inquiry_reply_routing_not_checked";
     internal const string Table = "sprk_servicerequest";
     /// <summary>sprk_servicerequest.sprk_direction: Outbound (task 001).</summary>
     internal const int DirectionOutbound = 100000001;
@@ -237,15 +411,23 @@ public sealed class BudgetInquiryExecutor(
     internal const string MatterTable = "sprk_matter";
 
     /// <summary>
-    /// Everything that can refuse the inquiry, WITHOUT writing or sending: confirmation, shape, the caller's Create on the
-    /// table and AppendTo on the matter (and firm), and the secure-matter decision. Returns the refusal
-    /// (<see cref="BudgetInquiryOutcome.NotConfirmed"/>, <see cref="BudgetInquiryOutcome.Invalid"/> or
-    /// <see cref="BudgetInquiryOutcome.Refused"/>, the same outcomes <see cref="ExecuteAsync"/> gives), or <c>null</c> when
+    /// Everything that can refuse the inquiry, WITHOUT writing or sending: confirmation, shape, the matter's record type, and
+    /// then the create's own decision (<see cref="RecordCreationService.DecideOnlyAsync"/>: WhoAmI, column policy, Create and
+    /// AppendTo as the caller, the pre-write rules, the owner and the secure-matter refusal, the I-1 stamp) on the request
+    /// <see cref="ExecuteAsync"/> sends. Returns the refusal (<see cref="BudgetInquiryOutcome.NotConfirmed"/>,
+    /// <see cref="BudgetInquiryOutcome.Invalid"/>, <see cref="BudgetInquiryOutcome.Refused"/>, or
+    /// <see cref="BudgetInquiryOutcome.CreateFailed"/> for a check that faulted, could not run or met a temporary Dataverse
+    /// failure), with the same outcome and words <see cref="ExecuteAsync"/> gives for it on a FIRST send, or <c>null</c> when
     /// the inquiry would proceed. The commit route calls it before its first write so a refusal leaves nothing behind.
     /// </summary>
-    /// <remarks>The secure-matter test mirrors <see cref="Sprk.Bff.Api.Services.RecordCreation.RecordCreationService"/>'s step 7 for this table (a non-child table
-    /// cannot be created under a secure record), which ported the owned create's rule (<c>OwnedChildWrite.CreateAsync</c>,
-    /// deleted in 017); if step 7 changes, change it here (pinned by a parity test).</remarks>
+    /// <remarks>DI-010 (#2484): this used to repeat the create's checks by hand (WhoAmI, Create/AppendTo, an owner question, a
+    /// secure-matter refusal), more loosely than the create, so a refusal at the create's steps 2–10 recorded the decision with
+    /// no service request and no email. There is no copy now: the preflight asks the create's own steps 1–10. A fault reading
+    /// the matter's record type still propagates (the commit route answers it as a preflight that could not run).
+    /// <para>This is the FIRST send's preflight only. A resume whose service request already landed creates nothing (it calls
+    /// <see cref="SendOnlyAsync"/>), so its preflight is <see cref="SendOnlyPreflightAsync"/>: what send-only checks and the
+    /// caller's AppendTo on the records the communication is filed under, never the create's decision, which would refuse an
+    /// inquiry whose service request exists (the matter made secure since, the caller's Create removed).</para></remarks>
     public async Task<BudgetInquiryResult?> PreflightAsync(BudgetInquiryRequest request, CancellationToken ct)
     {
         if (Validate(request) is { } invalid)
@@ -256,30 +438,53 @@ public sealed class BudgetInquiryExecutor(
             return typed.Refusal;
 
         var item = BuildItem(request, typed.TypeId);
-        var me = await CallerWriteAuthorization.WhoAmIAsync(user, ct).ConfigureAwait(false);
-        if (me.Failure is not null)
-            return new(BudgetInquiryOutcome.Refused, Error: me.Failure.ErrorMessage ?? "The calling user could not be identified.");
+        if (ResolveCreator(request, preflight: true) is not { } resolved)
+            return CreatorUnavailable;
 
-        var check = await CallerWriteAuthorization.CheckCallerMayCreateAsync(user, me.SystemUserId, Table, item, null, ct).ConfigureAwait(false);
-        if (!check.Succeeded)
-            return new(BudgetInquiryOutcome.Refused,
-                Error: check.Denied ?? check.ClientFailure?.ErrorMessage ?? "You do not have permission to send this inquiry.");
+        var (context, creator) = resolved;
+        var refusal = await creator.DecideOnlyAsync(CreationRequest(item, context), CreationPrincipal(), ct).ConfigureAwait(false);
+        if (refusal is null)
+            return null;
 
-        var owner = await ownership.ResolveOwnerAsync(
-            OwnedChildWrite.OwnershipOf(Table, item, CallerObjectId(), me.SystemUserId) with // 194b R (B3): the one builder
-            {
-                RequestedBy = RecordRequester.Of(me.SystemUserId),
-            },
-            ct).ConfigureAwait(false);
-
-        if (!owner.IsOwned)
-            return new(BudgetInquiryOutcome.Refused, Error: owner.Reason ?? "no owner was resolved for the inquiry");
-        if (owner.IsSecureOwner)
-            return new(BudgetInquiryOutcome.Refused,
-                Error: "A service request cannot be created under a secure matter here. It was NOT created.");
-
-        return null;
+        logger.LogInformation(
+            "Budget inquiry refused by its preflight | MatterId: {MatterId} {Kind} {Code} correlationId={CorrelationId}",
+            request.MatterId, refusal.Kind, refusal.Code, context.TraceIdentifier);
+        return RefusalResult(refusal, context.TraceIdentifier);
     }
+
+    /// <summary>No request (or no service) to create in: nothing is created, and nothing passes (NFR-01, no fallback).</summary>
+    private static BudgetInquiryResult CreatorUnavailable => new(BudgetInquiryOutcome.CreateFailed, Error: "The service request could not be created.");
+
+    /// <summary>
+    /// The ONE server create, resolved from the request's services as <c>DecisionRouteCores.CreateChildAsync</c> does (the service
+    /// is internal and this executor's constructor is public), or <see langword="null"/> when there is no request or no service
+    /// (logged). DI-010: the preflight and the create resolve it the same way; the log says which one could not run.
+    /// </summary>
+    private (HttpContext Context, RecordCreationService Creator)? ResolveCreator(BudgetInquiryRequest request, bool preflight = false)
+    {
+        try
+        {
+            var context = http.HttpContext
+                ?? throw new InvalidOperationException("The service request is created as the signed-in user and needs an HTTP request.");
+            return (context, context.RequestServices.GetRequiredService<RecordCreationService>());
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // Before the create is sent: no row exists.
+            if (preflight)
+                logger.LogWarning(ex, "Budget inquiry check could not run (preflight) | MatterId: {MatterId}", request.MatterId);
+            else
+                logger.LogWarning(ex, "Budget inquiry service request not created | MatterId: {MatterId}", request.MatterId);
+            return null;
+        }
+    }
+
+    /// <summary>DI-010 (#2484): the create request, the same for the preflight's decision and the create (which adds its id).</summary>
+    private static RecordCreationRequest CreationRequest(DataverseWriteItemMapper.MappedItem item, HttpContext context) =>
+        new(Table, new RecordCreationPayload.Mapped(item)) { CorrelationId = context.TraceIdentifier };
+
+    /// <summary>The caller, as the create is asked: under their own token, with their Entra object id.</summary>
+    private RecordCreationPrincipal CreationPrincipal() => RecordCreationPrincipal.ForCaller(user, CallerObjectId());
 
     private static BudgetInquiryResult? Validate(BudgetInquiryRequest request)
     {
@@ -364,31 +569,16 @@ public sealed class BudgetInquiryExecutor(
         // faults or times out after Dataverse committed it can still be named.
         var chosenId = FreshRecordId.Create(); // one per create: the create is an upsert by id
 
-        HttpContext context;
-        RecordCreationService creator;
-        try
-        {
-            context = http.HttpContext
-                ?? throw new InvalidOperationException("The service request is created as the signed-in user and needs an HTTP request.");
-            creator = context.RequestServices.GetRequiredService<RecordCreationService>();
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            // Before the create is sent: no row exists.
-            logger.LogWarning(ex, "Budget inquiry service request not created | MatterId: {MatterId}", request.MatterId);
-            return new(BudgetInquiryOutcome.CreateFailed, Error: "The service request could not be created.");
-        }
+        if (ResolveCreator(request) is not { } resolved)
+            return CreatorUnavailable;
 
+        var (context, creator) = resolved;
         RecordCreationOutcome created;
         try
         {
             created = await creator.CreateAsync(
-                    new RecordCreationRequest(Table, new RecordCreationPayload.Mapped(item))
-                    {
-                        CorrelationId = context.TraceIdentifier,
-                        PreChosenId = chosenId,
-                    },
-                    RecordCreationPrincipal.ForCaller(user, CallerObjectId()),
+                    CreationRequest(item, context) with { PreChosenId = chosenId },
+                    CreationPrincipal(),
                     ct)
                 .ConfigureAwait(false);
         }
@@ -430,13 +620,121 @@ public sealed class BudgetInquiryExecutor(
     /// </summary>
     public async Task<BudgetInquiryResult> SendOnlyAsync(BudgetInquiryRequest request, Guid serviceRequestId, CancellationToken ct)
     {
-        if (Validate(request) is { } invalid)
+        if (SendOnlyRefusal(request, serviceRequestId) is { } invalid)
             return invalid;
-        if (serviceRequestId == Guid.Empty)
-            return new(BudgetInquiryOutcome.Invalid, Error: "The earlier attempt's service request is not known.");
 
         ct.ThrowIfCancellationRequested();
         return await SendEmailAsync(request, serviceRequestId).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// DI-010 (#2484): a RESUME's preflight, for an inquiry whose service request <paramref name="serviceRequestId"/> an earlier
+    /// attempt created; the commit route asks it before any write or send, and <see cref="SendOnlyAsync"/> then only sends. First
+    /// what send-only checks (<see cref="SendOnlyRefusal"/>), then, AS THE CALLER, AppendTo on every record the send files the
+    /// <c>sprk_communication</c> under (<see cref="CommunicationAnchors"/>: the matter and the service request). The send writes that
+    /// row app-only, so a caller who lost the right to file under either since the first attempt is refused here, not written for.
+    /// Never the create's decision: a resume creates nothing, and the first send asked no Create on the communication.
+    /// Returns <c>null</c> when it would send. A record that is missing, unreadable or not appendable answers alike: the create's
+    /// uniform not-found (<see cref="RefusalResult"/>, <see cref="BudgetInquiryOutcome.Refused"/>). A check that faulted, or the
+    /// caller's Dataverse answering with a status a retry may clear, is <see cref="BudgetInquiryOutcome.CreateFailed"/> (a check
+    /// that could not run); only the caller's own cancellation propagates.
+    /// </summary>
+    /// <remarks>DI-010 review K1: until this, the resume asked only <see cref="SendOnlyRefusal"/>, so the app-only communication
+    /// write ran without the caller's current AppendTo on the matter.</remarks>
+    public async Task<BudgetInquiryResult?> SendOnlyPreflightAsync(BudgetInquiryRequest request, Guid serviceRequestId, CancellationToken ct)
+    {
+        if (SendOnlyRefusal(request, serviceRequestId) is { } invalid)
+            return invalid;
+
+        RecordCreationRefusal? refusal;
+        try
+        {
+            refusal = await CallerMayFileCommunicationUnderAsync(request.MatterId, serviceRequestId, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            // Fail closed: a check that could not be answered never passes. Nothing is sent or written.
+            logger.LogWarning(ex,
+                "Budget inquiry resume check could not run | MatterId: {MatterId}, ServiceRequestId: {ServiceRequestId}",
+                request.MatterId, serviceRequestId);
+            return new(BudgetInquiryOutcome.CreateFailed, Error: "The inquiry could not be checked, so it was not sent.");
+        }
+
+        if (refusal is null)
+            return null;
+
+        var correlationId = http.HttpContext?.TraceIdentifier ?? string.Empty;
+        logger.LogInformation(
+            "Budget inquiry resume refused before the send | MatterId: {MatterId}, ServiceRequestId: {ServiceRequestId} {Kind} {Code} correlationId={CorrelationId}",
+            request.MatterId, serviceRequestId, refusal.Kind, refusal.Code, correlationId);
+        return RefusalResult(refusal, correlationId);
+    }
+
+    /// <summary>
+    /// The records the inquiry's <c>sprk_communication</c> is filed under (<see cref="InquiryEmailSender.Build"/>'s associations): the
+    /// service request (<c>sprk_regardingservicerequest</c>, the primary association) and the matter (<c>sprk_regardingmatter</c>,
+    /// D-216). The core-ancestor stamp derives the same matter. The outside firm is written on the service request only, never on
+    /// the communication. The matter is first, so its refusal answers when both refuse.
+    /// </summary>
+    internal static DataverseWriteItemMapper.MappedLookup[] CommunicationAnchors(Guid matterId, Guid serviceRequestId) =>
+    [
+        new("sprk_regardingmatter", MatterTable, "sprk_matters", matterId),
+        new("sprk_regardingservicerequest", Table, "sprk_servicerequests", serviceRequestId),
+    ];
+
+    /// <summary>
+    /// AS THE CALLER (WhoAmI, then <see cref="CallerWriteAuthorization.CheckCallerMayAppendToAsync"/> under their own token): whether
+    /// they may file the communication under <see cref="CommunicationAnchors"/>. <c>null</c> when they may; otherwise the refusal, in
+    /// the create's own shapes (RecordCreationService's step 1 and step 5 answers), so <see cref="RefusalResult"/> words it as the
+    /// first send would. A fault propagates (the caller fails closed).
+    /// </summary>
+    private async Task<RecordCreationRefusal?> CallerMayFileCommunicationUnderAsync(Guid matterId, Guid serviceRequestId, CancellationToken ct)
+    {
+        var me = await CallerWriteAuthorization.WhoAmIAsync(user, ct).ConfigureAwait(false);
+        if (me.Failure is { } whoFailure)
+        {
+            return Sprk.Bff.Api.Api.ChildRecordEndpoints.IsUnresolvedCaller(whoFailure)
+                ? new RecordCreationRefusal(RecordCreationRefusalKind.PrincipalUnresolved,
+                    Sprk.Bff.Api.Api.ChildRecordEndpoints.CallerUnresolvedReasonCode,
+                    "You could not be identified in Dataverse, so the inquiry was not sent.")
+                { ClientFailure = whoFailure }
+                : UpstreamCheckFailed(whoFailure);
+        }
+
+        var appendTo = await CallerWriteAuthorization.CheckCallerMayAppendToAsync(
+                user, me.SystemUserId, CommunicationAnchors(matterId, serviceRequestId), ct)
+            .ConfigureAwait(false);
+        if (appendTo.Succeeded)
+            return null;
+        if (appendTo.ClientFailure is { } failure)
+            return UpstreamCheckFailed(failure);
+
+        // Anything else refuses (fail closed) with the uniform not-found: missing, unreadable and unappendable look alike.
+        return new RecordCreationRefusal(RecordCreationRefusalKind.NotFoundOrDenied, RecordCreationRefusal.NotFoundCode,
+            appendTo.Denied ?? "You do not have permission to file this inquiry under the records it names.")
+        { RefusedColumn = appendTo.RefusedColumn };
+    }
+
+    /// <summary>A question asked as the caller failed at Dataverse: the create's own upstream shape (its status decides temporary).</summary>
+    private static RecordCreationRefusal UpstreamCheckFailed(DataverseUserResponse failure) =>
+        new(RecordCreationRefusalKind.Upstream, failure.ErrorCode ?? RecordCreationRefusal.UpstreamCode,
+            $"Dataverse refused or failed a check made as you (HTTP {failure.StatusCode}), so the inquiry was not sent.")
+        {
+            ClientFailure = failure,
+        };
+
+    /// <summary>
+    /// DI-010 (#2484): everything <see cref="SendOnlyAsync"/> checks before it sends, WITHOUT reading, writing or sending
+    /// (confirmation, shape, a known service request), or <c>null</c> when it would send. The first step of a resume's preflight
+    /// (<see cref="SendOnlyPreflightAsync"/>), never the create's decision: a resume creates nothing.
+    /// </summary>
+    internal static BudgetInquiryResult? SendOnlyRefusal(BudgetInquiryRequest request, Guid serviceRequestId)
+    {
+        if (Validate(request) is { } invalid)
+            return invalid;
+        return serviceRequestId == Guid.Empty
+            ? new(BudgetInquiryOutcome.Invalid, Error: "The earlier attempt's service request is not known.")
+            : null;
     }
 
     /// <summary>The email, last: the row exists, so the outcome from here on ALWAYS carries its id. The send is deliberately not
@@ -456,7 +754,9 @@ public sealed class BudgetInquiryExecutor(
             }
 
             return new(BudgetInquiryOutcome.Sent, serviceRequestId, sent.CommunicationId,
-                ArchivalWarning: string.IsNullOrWhiteSpace(sent.ArchivalWarning) ? null : sent.ArchivalWarning);
+                ArchivalWarning: string.IsNullOrWhiteSpace(sent.ArchivalWarning) ? null : sent.ArchivalWarning,
+                RepliesNotTracked: sent.RepliesNotTracked,
+                ReplyRoutingNotChecked: sent.ReplyRoutingNotChecked);
         }
         catch (Exception ex)
         {
@@ -504,19 +804,34 @@ public sealed class BudgetInquiryExecutor(
     /// Task 017 (2d-3; ADR-019, NFR-07): a <see cref="RecordCreationService"/> refusal in this executor's EXISTING outcome
     /// contract, by kind (the Office precedent, <c>OfficeService.MapQuickCreateRefusal</c>). A check or owner decision that
     /// faulted (<see cref="RecordCreationRefusalKind.Unavailable"/>, the I-1 stamp's <c>stamp_unavailable</c> included) is
-    /// <see cref="BudgetInquiryOutcome.CreateFailed"/>, as the old core's throw was; every other refusal is
+    /// <see cref="BudgetInquiryOutcome.CreateFailed"/>, as the old core's throw was; so is a temporary Dataverse failure of a
+    /// question asked as the caller (DI-010: an <see cref="RecordCreationRefusalKind.Upstream"/> refusal whose status,
+    /// <see cref="RecordCreationProblemMap.StatusOf"/>, is 429, 503 or 504 — the Office To Do route's reading,
+    /// <c>OfficeService.MapTodoRefusal</c>), which a retry may clear. Every other refusal is
     /// <see cref="BudgetInquiryOutcome.Refused"/>, as the old core's refusals were. The text is the shared map's
     /// (<see cref="RecordCreationProblemMap"/>): the uniform not-found, and fixed words for a fault — never Dataverse's.
+    /// Used by the preflight and the create alike.
     /// </summary>
     internal static BudgetInquiryResult RefusalResult(RecordCreationRefusal refusal, string correlationId)
     {
         ArgumentNullException.ThrowIfNull(refusal);
         var detail = RecordCreationProblemMap.ToProblemDetails(
             refusal, Table, string.IsNullOrWhiteSpace(correlationId) ? Guid.NewGuid().ToString("N") : correlationId).Detail;
-        return new(
-            refusal.Kind == RecordCreationRefusalKind.Unavailable ? BudgetInquiryOutcome.CreateFailed : BudgetInquiryOutcome.Refused,
-            Error: detail);
+        return new(IsTemporary(refusal) ? BudgetInquiryOutcome.CreateFailed : BudgetInquiryOutcome.Refused, Error: detail);
     }
+
+    /// <summary>A refusal a retry may clear: a check that faulted (<see cref="RecordCreationRefusalKind.Unavailable"/>), or an
+    /// <see cref="RecordCreationRefusalKind.Upstream"/> one the shared map reads as 429, 503 or 504. By the caller's own Dataverse
+    /// status that is 429, 408, 504, and every status the map does not name (it names only 400, 401, 403, 404, 408, 429 and 504):
+    /// any 5xx, another 4xx (409, 412, 422 …), and no status at all (a request that never left the BFF). Only 400, 401, 403 and 404
+    /// are not temporary.</summary>
+    private static bool IsTemporary(RecordCreationRefusal refusal) => refusal.Kind switch
+    {
+        RecordCreationRefusalKind.Unavailable => true,
+        RecordCreationRefusalKind.Upstream => RecordCreationProblemMap.StatusOf(refusal)
+            is StatusCodes.Status429TooManyRequests or StatusCodes.Status503ServiceUnavailable or StatusCodes.Status504GatewayTimeout,
+        _ => false,
+    };
 
     /// <summary>The service request body. Deliberately has no <c>sprk_responseduedate</c> (D-56) and no disposition.</summary>
     internal static string BuildBody(BudgetInquiryRequest request, Guid matterTypeId)

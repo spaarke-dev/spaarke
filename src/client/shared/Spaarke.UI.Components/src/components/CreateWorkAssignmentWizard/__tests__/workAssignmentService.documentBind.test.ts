@@ -61,17 +61,12 @@ describe('WorkAssignmentService.createWorkAssignment — document parent bind (t
     _resetNavPropCacheForTests();
     jest.spyOn(console, 'warn').mockImplementation(() => undefined);
     jest.spyOn(console, 'info').mockImplementation(() => undefined);
-    jest.spyOn(EntityCreationService.prototype, 'uploadFilesToSpe').mockResolvedValue({
-      success: true,
-      successCount: 1,
-      failureCount: 0,
-      uploadedFiles: [FILE],
-      errors: [],
-    } as never);
-    jest.spyOn(EntityCreationService.prototype, 'indexUploadedFiles').mockResolvedValue([]);
-    createDocs = jest
-      .spyOn(EntityCreationService.prototype, 'createDocumentRecords')
-      .mockResolvedValue({ success: true, linkedCount: 1, createdDocumentIds: ['doc-1'], warnings: [] });
+    // One chain per file (bff-performance-r1 FR-03, task 033): upload, document and attach behind one call.
+    createDocs = jest.spyOn(EntityCreationService.prototype, 'uploadAndCreateDocuments').mockResolvedValue({
+      upload: { success: true, successCount: 1, failureCount: 0, uploadedFiles: [FILE], errors: [] },
+      documents: { success: true, linkedCount: 1, createdDocumentIds: ['doc-1'], warnings: [] },
+      documentProfile: Promise.resolve(),
+    });
   });
 
   afterEach(() => {
@@ -90,12 +85,20 @@ describe('WorkAssignmentService.createWorkAssignment — document parent bind (t
       'https://bff.example',
       undefined
     );
-    const result = await service.createWorkAssignment(form(), [], [
-      { id: 'l1', name: 'brief.pdf' } as unknown as IUploadedFile,
-    ]);
+    const result = await service.createWorkAssignment(
+      form(),
+      [],
+      [{ id: 'l1', name: 'brief.pdf' } as unknown as IUploadedFile]
+    );
     expect(result.status).not.toBe('error');
     expect(createDocs).toHaveBeenCalledTimes(1);
-    return createDocs.mock.calls[0];
+    // The nav-prop is discovered while the uploads run, so it is passed as a promise.
+    const link = createDocs.mock.calls[0][2] as {
+      parentEntityName: string;
+      parentEntityId: string;
+      navigationProperty: string | Promise<string>;
+    };
+    return [link.parentEntityName, link.parentEntityId, await link.navigationProperty];
   }
 
   it.each([
@@ -111,5 +114,28 @@ describe('WorkAssignmentService.createWorkAssignment — document parent bind (t
   it('with a single relationship to the work assignment (unchanged path) binds that one', async () => {
     const [, , navProp] = await run([PARENT_REL]);
     expect(navProp).toBe('sprk_WorkAssignment');
+  });
+
+  // bff-performance-r1 (FR-02): the server queues indexing when a file is attached; Finish sends no `index-file` request
+  // and adds no indexing warning.
+  it('sends no index-file request and adds no indexing warning', async () => {
+    stubFetch([PARENT_REL]);
+    const ds = makeDataService();
+    const inner = jest.fn(
+      async (_url: string, _init?: RequestInit) =>
+        ({ ok: false, status: 404, json: async () => ({}), text: async () => '' }) as Response
+    );
+    const service = new WorkAssignmentService(ds, bffChildWriteFetch(ds, inner), 'https://bff.example', undefined);
+
+    const result = await service.createWorkAssignment(
+      form(),
+      [],
+      [{ id: 'l1', name: 'brief.pdf' } as unknown as IUploadedFile]
+    );
+
+    expect(result.status).not.toBe('error');
+    expect(createDocs).toHaveBeenCalledTimes(1);
+    expect(inner.mock.calls.filter(([url]) => String(url).includes('index-file'))).toHaveLength(0);
+    expect(result.warnings.filter(w => /index/i.test(w))).toEqual([]);
   });
 });

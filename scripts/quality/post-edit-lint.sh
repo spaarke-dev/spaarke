@@ -8,7 +8,13 @@
 #   .ps1      → Invoke-ScriptAnalyzer via pwsh
 #   .cs       → not here (cannot finish in 4 s; see the case statement)
 #
-# Registered in .claude/settings.json as a PostToolUse hook with matcher "Edit|Write".
+# Registered in .claude/settings.json as a PostToolUse hook with matcher "Edit|Write" and
+# "async": true: it runs in the background, the edit never waits for it, and Claude Code delivers
+# its additionalContext to the agent on the next turn.
+#
+# Why async (2026-12-09): ESLint spends ~7 ms on the rules for one file but 11-20 s loading the
+# package config and plugins on this Windows machine, so the old synchronous 4 s cap was always
+# hit. Every TS/TSX edit then waited ~5 s and got no finding at all.
 #
 # Exit codes:
 #   0 — Always (lint violations are advisory, not blocking)
@@ -16,7 +22,11 @@
 #              due to ERR trap, but theoretically possible)
 #
 # Constraints:
-#   - Must complete in < 5 seconds (timeout 4 on all linter invocations)
+#   - Claude Code does not enforce a timeout on async hooks, so this script caps each linter
+#     itself (POST_EDIT_LINT_TIMEOUT, default 60 s) and kills the whole process tree at the cap
+#   - Repeated edits of one file lint only the latest (debounce), and at most
+#     POST_EDIT_LINT_SLOTS (default 2) linters run at once machine-wide; a run that cannot get a
+#     slot within 30 s is skipped (the Stop gate still lints changed files)
 #   - Must not crash the Claude Code session
 #   - Must handle missing linters gracefully
 # ============================================================================
@@ -49,6 +59,43 @@ EXT_LOWER="${EXT_LOWER,,}"
 case "$EXT_LOWER" in ts|tsx|ps1) ;; *) exit 0 ;; esac
 
 [ -f "$FILE" ] || exit 0   # deleted, or not a real path
+
+LINT_CAP="${POST_EDIT_LINT_TIMEOUT:-60}"
+
+# --- Debounce: a later edit of the same file supersedes this run ---
+# Shared across sessions on purpose (one temp folder per user), so the slot cap below is machine-wide.
+STATE_DIR="${TMPDIR:-/tmp}/post-edit-lint"
+mkdir -p "$STATE_DIR" 2>/dev/null || true
+KEY="${FILE//[^A-Za-z0-9]/_}"
+# Keep the tail of a long path. Guarded: `${KEY: -150}` on a shorter string is EMPTY in bash, which made
+# every file share one stamp, so an edit of file B cancelled file A's lint (found live 2026-12-09).
+if [ "${#KEY}" -gt 150 ]; then KEY="${KEY: -150}"; fi
+STAMP="$STATE_DIR/$KEY.stamp"
+echo "$$" >"$STAMP" 2>/dev/null || true
+sleep "${POST_EDIT_LINT_DEBOUNCE:-2}"
+LATEST=""
+read -r LATEST <"$STAMP" 2>/dev/null || LATEST=""
+[ "$LATEST" = "$$" ] || exit 0
+
+# --- Machine-wide cap on concurrent linters (each ESLint start costs 10-20 s of CPU) ---
+SLOT=""
+release_slot() { if [ -n "$SLOT" ]; then rm -rf "$SLOT" 2>/dev/null || true; fi; }
+trap release_slot EXIT
+SLOTS="${POST_EDIT_LINT_SLOTS:-2}"
+SLOT_WAIT_END=$((SECONDS + 30))
+while :; do
+  for ((n = 1; n <= SLOTS; n++)); do
+    s="$STATE_DIR/slot.$n"
+    if mkdir "$s" 2>/dev/null; then echo "$EPOCHSECONDS" >"$s/t" 2>/dev/null || true; SLOT="$s"; break; fi
+    # A slot older than the cap plus margin belongs to a run that died without cleaning up.
+    t=""
+    read -r t <"$s/t" 2>/dev/null || t=""
+    if [ -n "$t" ] && [ $((EPOCHSECONDS - t)) -gt $((LINT_CAP + 120)) ]; then rm -rf "$s" 2>/dev/null || true; fi
+  done
+  if [ -n "$SLOT" ]; then break; fi
+  if [ "$SECONDS" -ge "$SLOT_WAIT_END" ]; then exit 0; fi
+  sleep 1
+done
 
 # Prefer `python` (used only to JSON-encode findings): on Windows, `python3` is often the Microsoft
 # Store alias stub (…/WindowsApps/python3), which does not reliably forward stdin and has been seen
@@ -127,8 +174,7 @@ case "$EXT_LOWER" in
       D=$(dirname "$D")
     done
     [ -n "$ESLINT" ] || exit 0
-    # POST_EDIT_LINT_TIMEOUT overrides the 4 s cap (used by the hook's own controls).
-    OUTPUT=$(capped_in_dir "${POST_EDIT_LINT_TIMEOUT:-4}" "$CFGDIR" "$ESLINT" "${REL#"$CFGDIR"/}")
+    OUTPUT=$(capped_in_dir "$LINT_CAP" "$CFGDIR" "$ESLINT" "${REL#"$CFGDIR"/}")
     # A file the package's config ignores is not a finding.
     FINDINGS=$(echo "$OUTPUT" | grep -E '^[[:space:]]+[0-9]+:[0-9]+[[:space:]]+(error|warning)[[:space:]]' | grep -v 'File ignored because' || true)
     ;;
@@ -136,12 +182,12 @@ case "$EXT_LOWER" in
   ps1)
     # PowerShell files: use PSScriptAnalyzer via pwsh
     command -v pwsh &>/dev/null || { echo "[post-edit-lint] pwsh not found, skipping PowerShell lint" >&2; exit 0; }
-    OUTPUT=$(timeout 4 pwsh -NoProfile -Command "
+    OUTPUT=$(capped_in_dir "$LINT_CAP" "$PWD" pwsh -NoProfile -Command "
       if (Get-Module -ListAvailable -Name PSScriptAnalyzer) {
         Invoke-ScriptAnalyzer -Path '$FILE' -Severity Warning,Error |
           ForEach-Object { 'line ' + \$_.Line + ': ' + \$_.Severity + ' ' + \$_.RuleName + ' - ' + \$_.Message }
       }
-    " 2>&1) || true
+    ")
     FINDINGS=$(echo "$OUTPUT" | grep -E '^line [0-9]+: (Warning|Error) ' || true)
     ;;
 

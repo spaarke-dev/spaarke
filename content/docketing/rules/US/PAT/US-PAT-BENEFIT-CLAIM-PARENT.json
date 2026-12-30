@@ -1,0 +1,112 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "US-PAT-BENEFIT-CLAIM-PARENT",
+  "version": 1,
+  "title": "US continuing application: present the benefit claim",
+  "description": "Draft - not counsel-verified. Authored by task 205 from the cited authorities (no legacy rule); anchor corrected by review R4b-1. Built from the legacy priority-claim rule (45). A continuation, continuation-in-part, divisional or bypass continuation must present its benefit claim to each prior-filed application within the later of 4 months from its own filing date and 16 months from that application's filing date (37 CFR 1.78(d)(3)), so the binding date is the later of 4 months from its filing date and 16 months from its earliest procedural ancestor (asset.parentChain.earliestFilingDate, the earliest filing date in parentChain, derived by the fact reader), not only the immediate parent; an earlier claimed priority or provisional date (asset.dates.earliestPriority) moves the 16-month leg earlier. No office filter: a US right's procedural ancestors are US applications or the PCT application it entered from (designating the US), foreign priority is a link, not an ancestor, and an extra earlier ancestor could only make the date earlier. When the chain is missing or an ancestor has no filing date the ancestor date is null and the rule reports it missing; it never falls back to the immediate parent. A benefit claim to an application outside the procedural chain is not seen.",
+  "ruleType": "DeadlineFamily",
+  "assurance": "authored-draft",
+  "gaps": ["G205-03", "G205-04", "G205-13"],
+  "effective": {
+    "from": "2013-12-18"
+  },
+  "governingDate": {
+    "kind": "assetDate",
+    "fact": "asset.dates.filing"
+  },
+  "scope": {
+    "offices": ["US"],
+    "ipTypes": ["PATENT"]
+  },
+  "match": {
+    "trigger": "ASSET.FILING.RECORDED",
+    "tests": [
+      {
+        "attr": "asset.filingType.code",
+        "test": "in",
+        "values": ["US-PAT-CON", "US-PAT-CIP", "US-PAT-DIV", "US-PAT-BYP"]
+      }
+    ]
+  },
+  "hitPolicy": "Unique",
+  "slot": "US-PAT-PRIORITY-CLAIM",
+  "members": [
+    {
+      "key": "due",
+      "taskType": "PAT.PRIORITY_CLAIM.FILE",
+      "class": "Mandatory",
+      "closureGroup": "CLAIM",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "assetDate",
+          "fact": "asset.parentChain.earliestFilingDate"
+        },
+        {
+          "op": "plus",
+          "period": "P1Y4M"
+        },
+        {
+          "op": "earliestOf",
+          "kind": "assetDate",
+          "fact": "asset.dates.earliestPriority",
+          "period": "P1Y4M",
+          "sign": "plus",
+          "whenNull": "ignore"
+        },
+        {
+          "op": "latestOf",
+          "kind": "assetDate",
+          "fact": "asset.dates.filing",
+          "period": "P4M",
+          "sign": "plus",
+          "whenNull": "cannotEvaluate"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "USPTO"
+        }
+      ],
+      "terminal": true
+    }
+  ],
+  "closureGroups": [
+    {
+      "code": "CLAIM",
+      "policy": "firstCompletes",
+      "closeGate": "Confirm",
+      "closingActions": [
+        {
+          "actionTypeCode": "US.PAT.PRIORITY_CLAIM.FILED",
+          "closeOutcome": "Completed",
+          "target": "allOpen"
+        }
+      ]
+    }
+  ],
+  "sources": [
+    {
+      "authorityCode": "37CFR1.78",
+      "part": "offset",
+      "member": "due",
+      "locator": "37 CFR 1.78(d)(3)"
+    },
+    {
+      "authorityCode": "35USC120",
+      "part": "general",
+      "locator": "35 U.S.C. 120"
+    },
+    {
+      "authorityCode": "MPEP-211.02",
+      "part": "general",
+      "locator": "MPEP 211.02"
+    }
+  ]
+}

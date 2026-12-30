@@ -45,35 +45,50 @@ async function openWizard(): Promise<HTMLElement> {
   return screen.findByRole('dialog', { name: 'Decide invoice', hidden: true });
 }
 
-const next = (d: HTMLElement) => within(d).getByRole('button', { name: 'Next', hidden: true });
-const radio = (d: HTMLElement, name: RegExp) => within(d).getByRole('radio', { name, hidden: true });
-const finishBtn = (d: HTMLElement, name: RegExp) => within(d).getByRole('button', { name, hidden: true });
-const skipNotify = (d: HTMLElement) => within(d).getByRole('button', { name: 'Skip', hidden: true });
+
+/**
+ * A dialog is its content (the data-layout body) and the footer after it (Cancel, Next, Skip, the submit). Search the part that holds the target,
+ * and press a button by its text: a role query computes the role and name of every match in what it searches, which is slow (#1906). The role
+ * query kept below (finishBtn) is for the assertions on state; what a press does is asserted after it.
+ */
+const bodyElement = (d: HTMLElement) => d.querySelector('[data-layout]') as HTMLElement;
+const bodyOf = (d: HTMLElement) => within(bodyElement(d));
+const footerOf = (d: HTMLElement) => within(bodyElement(d).nextElementSibling as HTMLElement);
+const press = (d: HTMLElement, name: string | RegExp) => {
+  const text = footerOf(d).getByText(name);
+  // The text must sit in a button: a click that lands elsewhere would let a "was not called" check pass on nothing.
+  const button = text.closest('button');
+  if (!button) throw new Error(`No button holds the text "${text.textContent}"`);
+  fireEvent.click(button);
+};
+const pick = (d: HTMLElement, name: RegExp) => bodyOf(d).getByLabelText(name);
+const finishBtn = (d: HTMLElement, name: RegExp) => footerOf(d).getByRole('button', { name, hidden: true });
+
 const noteBox = (d: HTMLElement) => within(d).getByLabelText('Note for the decision') as HTMLTextAreaElement;
 const typeNote = (d: HTMLElement, text: string) => fireEvent.change(noteBox(d), { target: { value: text } });
 
 async function toConfirmViaReject(d: HTMLElement, reason = 'Duplicate of an earlier invoice') {
-  fireEvent.click(radio(d, /^Reject/));
-  fireEvent.click(next(d));
+  fireEvent.click(pick(d, /^Reject/));
+  press(d, 'Next');
   fireEvent.change(within(d).getByLabelText('Reason for the decision'), { target: { value: reason } });
-  fireEvent.click(next(d));
-  fireEvent.click(skipNotify(d));
+  press(d, 'Next');
+  press(d, 'Skip');
   await within(d).findByTestId('confirm-decision');
 }
 
 async function toConfirmViaReturn(d: HTMLElement, reason = 'Please correct the rates') {
-  fireEvent.click(radio(d, /^Return/));
-  fireEvent.click(next(d));
+  fireEvent.click(pick(d, /^Return/));
+  press(d, 'Next');
   fireEvent.change(within(d).getByLabelText('Reason for the decision'), { target: { value: reason } });
-  fireEvent.click(next(d));
-  fireEvent.click(skipNotify(d));
+  press(d, 'Next');
+  press(d, 'Skip');
   await within(d).findByTestId('confirm-decision');
 }
 
 async function toConfirmViaApprove(d: HTMLElement) {
-  fireEvent.click(next(d)); // Decision -> Invoice adjustment
+  press(d, 'Next'); // Decision -> Invoice adjustment
   await within(d).findByLabelText('Adjustment value');
-  fireEvent.click(within(d).getByRole('button', { name: 'Skip', hidden: true }));
+  press(d, 'Skip');
   await within(d).findByTestId('confirm-decision');
 }
 
@@ -110,7 +125,7 @@ describe('the decision wizard: the Note box on the Confirm step', () => {
     const d = await openWizard();
     await toConfirmViaApprove(d);
     typeNote(d, '  Agreed with the partner  ');
-    fireEvent.click(finishBtn(d, /Approve .*5,000\.00 & record/));
+    press(d, /Approve .*5,000\.00 & record/);
     await waitFor(() => expect(decision.approve).toHaveBeenCalledWith(INVOICE_ID, '  Agreed with the partner  '));
   });
 
@@ -120,7 +135,7 @@ describe('the decision wizard: the Note box on the Confirm step', () => {
     const d = await openWizard();
     await toConfirmViaReject(d, 'Duplicate of an earlier invoice');
     typeNote(d, 'Second duplicate this month');
-    fireEvent.click(finishBtn(d, /Reject & record/));
+    press(d, /Reject & record/);
     await waitFor(() => expect(decision.reject).toHaveBeenCalledWith(INVOICE_ID, 'Duplicate of an earlier invoice', 'Second duplicate this month'));
   });
 
@@ -130,7 +145,7 @@ describe('the decision wizard: the Note box on the Confirm step', () => {
     const d = await openWizard();
     await toConfirmViaReturn(d, 'Please correct the rates');
     typeNote(d, 'Rates only; hours are fine');
-    fireEvent.click(finishBtn(d, /Return to firm & record/));
+    press(d, /Return to firm & record/);
     await waitFor(() => expect(decision.returnToFirm).toHaveBeenCalledWith(INVOICE_ID, 'Please correct the rates', 'Rates only; hours are fine'));
   });
 
@@ -144,7 +159,7 @@ describe('the decision wizard: the Note box on the Confirm step', () => {
     const d = await openWizard();
     await toConfirmViaReject(d);
     if (text) typeNote(d, text);
-    fireEvent.click(finishBtn(d, /Reject & record/));
+    press(d, /Reject & record/);
     await waitFor(() => expect(decision.reject).toHaveBeenCalledTimes(1));
     // Two arguments only: no third argument (not undefined, not "", not null).
     expect(decision.reject.mock.calls[0]).toEqual([INVOICE_ID, 'Duplicate of an earlier invoice']);
@@ -156,7 +171,7 @@ describe('the decision wizard: the Note box on the Confirm step', () => {
     renderDecisions(clean(), decision);
     const d = await openWizard();
     await toConfirmViaApprove(d);
-    fireEvent.click(finishBtn(d, /Approve .*5,000\.00 & record/));
+    press(d, /Approve .*5,000\.00 & record/);
     await waitFor(() => expect(decision.approve).toHaveBeenCalledTimes(1));
     expect(decision.approve.mock.calls[0]).toEqual([INVOICE_ID]);
   });
@@ -175,7 +190,7 @@ describe('the decision wizard: the Note box on the Confirm step', () => {
     expect(decision.reject).not.toHaveBeenCalled();
     typeNote(d, ` ${'z'.repeat(2000)} `);
     await waitFor(() => expect(finishBtn(d, /Reject & record/)).toBeEnabled());
-    fireEvent.click(finishBtn(d, /Reject & record/));
+    press(d, /Reject & record/);
     await waitFor(() => expect(decision.reject).toHaveBeenCalledTimes(1));
     expect(decision.reject.mock.calls[0][2]).toBe(` ${'z'.repeat(2000)} `);
   });
@@ -190,7 +205,7 @@ describe('the decision wizard: the Note box on the Confirm step', () => {
     const d = await openWizard();
     await toConfirmViaReject(d);
     typeNote(d, 'a note');
-    fireEvent.click(finishBtn(d, /Reject & record/));
+    press(d, /Reject & record/);
     await waitFor(() => expect(within(within(d).getByTestId('decision-note-field')).getByText(detail)).toBeInTheDocument());
     // Review round 1: the field message is the only message. The shell's error bar says nothing (no second alert outside the Note field), and
     // the wizard stays on the Confirm step with Finish available for another try.
@@ -216,11 +231,11 @@ describe('the decision wizard: the Note box on the Confirm step', () => {
     const d = await openWizard();
     await toConfirmViaReject(d, 'Duplicate of an earlier invoice');
     typeNote(d, 'Keep this note');
-    fireEvent.click(finishBtn(d, /Reject & record/));
+    press(d, /Reject & record/);
     expect(await within(d).findByRole('alert', { hidden: true })).toHaveTextContent('The invoice changed.');
     expect(noteBox(d).value).toBe('Keep this note');
     expect(within(d).getByTestId('confirm-reason')).toHaveTextContent('Duplicate of an earlier invoice');
-    fireEvent.click(finishBtn(d, /Reject & record/));
+    press(d, /Reject & record/);
     await waitFor(() => expect(decision.reject).toHaveBeenCalledTimes(2));
     expect(decision.reject.mock.calls[1]).toEqual([INVOICE_ID, 'Duplicate of an earlier invoice', 'Keep this note']);
   });
@@ -234,12 +249,12 @@ describe('the decision wizard: the Note box on the Confirm step', () => {
     const d = await openWizard();
     await toConfirmViaReject(d);
     typeNote(d, 'The first note');
-    fireEvent.click(finishBtn(d, /Reject & record/));
+    press(d, /Reject & record/);
     expect(await within(d).findByRole('alert', { hidden: true })).toHaveTextContent('It was saved in part: repeat it to finish.');
     expect(noteBox(d)).toHaveAttribute('readonly');
     expect(within(d).getByTestId('decision-note-locked')).toBeInTheDocument();
     expect(noteBox(d).value).toBe('The first note');
-    fireEvent.click(finishBtn(d, /Reject & record/));
+    press(d, /Reject & record/);
     await waitFor(() => expect(decision.reject).toHaveBeenCalledTimes(2));
     expect(decision.reject.mock.calls[1]).toEqual(decision.reject.mock.calls[0]);
     expect(decision.reject.mock.calls[1][2]).toBe('The first note');
@@ -251,7 +266,7 @@ describe('the decision wizard: the Note box on the Confirm step', () => {
     renderDecisions(rej, mockDecisionApi(approval({ status: 'Rejected', canApprove: false, decidedBy: 'Pat Approver' })));
     fireEvent.click(await screen.findByTestId('view-decision'));
     const d = await screen.findByRole('dialog', { name: 'Invoice decision', hidden: true });
-    fireEvent.click(next(d));
+    press(d, 'Next');
     await within(d).findByLabelText('Reason for the decision');
     expect(within(d).queryByLabelText('Note for the decision')).not.toBeInTheDocument();
   });
@@ -280,7 +295,7 @@ describe('the blocked submission: the Note box on Override and Return', () => {
     expect(blockedNote(dialog)).not.toHaveAttribute('maxlength');
     expect(within(dialog).getByTestId('blocked-note-count')).toHaveTextContent('0 / 2,000 characters');
     fireEvent.change(blockedNote(dialog), { target: { value: ' Checked with the firm ' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Override', hidden: true }));
+    press(dialog, 'Override');
     await waitFor(() => expect(decision.overrideBlocked).toHaveBeenCalledWith(SUBMISSION_ID, 'Known resubmission', ' Checked with the firm '));
   });
 
@@ -291,7 +306,7 @@ describe('the blocked submission: the Note box on Override and Return', () => {
     const dialog = await dialogOf('Return to firm');
     fireEvent.change(within(dialog).getByLabelText('Reason'), { target: { value: 'Please resubmit without the duplicate' } });
     fireEvent.change(blockedNote(dialog), { target: { value: 'Duplicate of INV-7' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Return', hidden: true }));
+    press(dialog, 'Return');
     await waitFor(() => expect(decision.returnBlocked).toHaveBeenCalledWith(SUBMISSION_ID, 'Please resubmit without the duplicate', 'Duplicate of INV-7'));
   });
 
@@ -302,7 +317,7 @@ describe('the blocked submission: the Note box on Override and Return', () => {
     const decision = mockDecisionApi(held());
     const { dialog } = await openOverride(decision, [heldReview(), review([line(1)])]);
     if (text) fireEvent.change(blockedNote(dialog), { target: { value: text } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Override', hidden: true }));
+    press(dialog, 'Override');
     await waitFor(() => expect(decision.overrideBlocked).toHaveBeenCalledTimes(1));
     expect(decision.overrideBlocked.mock.calls[0]).toEqual([SUBMISSION_ID, 'Known resubmission']);
   });
@@ -314,7 +329,7 @@ describe('the blocked submission: the Note box on Override and Return', () => {
     expect(blockedNote(dialog).value).toHaveLength(2500);
     expect(within(dialog).getByTestId('blocked-note-count')).toHaveTextContent('2,500 / 2,000 characters');
     expect(within(dialog).getByTestId('blocked-note-field')).toHaveTextContent('The note may be at most 2000 characters.');
-    expect(within(dialog).getByRole('button', { name: 'Override', hidden: true })).toBeDisabled();
+    expect(footerOf(dialog).getByRole('button', { name: 'Override', hidden: true })).toBeDisabled();
     expect(decision.overrideBlocked).not.toHaveBeenCalled();
   });
 
@@ -323,7 +338,7 @@ describe('the blocked submission: the Note box on Override and Return', () => {
     decision.overrideBlocked.mockResolvedValue(failed(problem(400, 'ebilling.note_invalid_characters', { detail: 'The note contains a control character that cannot be saved. Remove it and try again.' })));
     const { dialog } = await openOverride(decision);
     fireEvent.change(blockedNote(dialog), { target: { value: 'bad\u0007note' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Override', hidden: true }));
+    press(dialog, 'Override');
     await waitFor(() => expect(within(within(dialog).getByTestId('blocked-note-field')).getByText(/control character/)).toBeInTheDocument());
     expect(within(dialog).queryByTestId('blocked-error')).not.toBeInTheDocument();
     expect(blockedNote(dialog).value).toBe('bad\u0007note');
@@ -340,7 +355,7 @@ describe('the blocked submission: the Note box on Override and Return', () => {
     await waitFor(() => expect(decision.getBlocked).toHaveBeenCalledTimes(1));
     const reads = api.getReview.mock.calls.length;
     const approvals = decision.getApproval.mock.calls.length;
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Override', hidden: true }));
+    press(dialog, 'Override');
     expect(await within(dialog).findByTestId('blocked-error')).toHaveTextContent('(ebilling.blocked.concurrent_change)');
     expect(blockedNote(dialog).value).toBe('Keep this note');
     expect(within(dialog).getByLabelText('Reason')).toHaveValue('Known resubmission');
@@ -351,7 +366,7 @@ describe('the blocked submission: the Note box on Override and Return', () => {
     // The page was read again, to show what the server holds (the hold may be gone).
     await waitFor(() => expect(api.getReview.mock.calls.length).toBeGreaterThan(reads));
     expect(decision.getApproval.mock.calls.length).toBeGreaterThan(approvals);
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Override', hidden: true }));
+    press(dialog, 'Override');
     await waitFor(() => expect(decision.overrideBlocked).toHaveBeenCalledTimes(2));
     expect(decision.overrideBlocked.mock.calls[1]).toEqual([SUBMISSION_ID, 'Known resubmission', 'Keep this note']);
   });
@@ -363,7 +378,7 @@ describe('the blocked submission: the Note box on Override and Return', () => {
     fireEvent.change(blockedNote(dialog), { target: { value: 'Keep this note' } });
     await waitFor(() => expect(decision.getBlocked).toHaveBeenCalledTimes(1));
     const reads = api.getReview.mock.calls.length;
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Override', hidden: true }));
+    press(dialog, 'Override');
     expect(await within(dialog).findByTestId('blocked-error')).toHaveTextContent('(ebilling.blocked.not_blocked)');
     expect(blockedNote(dialog)).not.toHaveAttribute('readonly');
     expect(within(dialog).getByLabelText('Reason')).not.toHaveAttribute('readonly');
@@ -379,11 +394,11 @@ describe('the blocked submission: the Note box on Override and Return', () => {
     );
     const { dialog } = await openOverride(decision);
     fireEvent.change(blockedNote(dialog), { target: { value: 'The first note' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Override', hidden: true }));
+    press(dialog, 'Override');
     expect(await within(dialog).findByTestId('blocked-error')).toHaveTextContent('It was saved in part: repeat it to finish.');
     expect(blockedNote(dialog)).toHaveAttribute('readonly');
     expect(blockedNote(dialog).value).toBe('The first note');
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Override', hidden: true }));
+    press(dialog, 'Override');
     await waitFor(() => expect(decision.overrideBlocked).toHaveBeenCalledTimes(2));
     expect(decision.overrideBlocked.mock.calls[1]).toEqual(decision.overrideBlocked.mock.calls[0]);
   });
@@ -400,7 +415,7 @@ describe('the invoice adjustment: the Note box on add and remove', () => {
   async function toAdjust(decision: MockDecisionApi, reviews: InvoiceReview | InvoiceReview[] = clean()) {
     const { api } = renderDecisions(reviews, decision);
     const d = await openWizard();
-    fireEvent.click(next(d));
+    press(d, 'Next');
     fireEvent.change(await within(d).findByLabelText('Adjustment value'), { target: { value: '5' } });
     fireEvent.change(within(d).getByLabelText('Adjustment reason'), { target: { value: 'Courtesy' } });
     return { api, d };
@@ -489,13 +504,13 @@ describe('the invoice adjustment: the Note box on add and remove', () => {
   async function toRemoveForm(decision: MockDecisionApi, reviews: InvoiceReview | InvoiceReview[]) {
     const { api } = renderDecisions(reviews, decision);
     const d = await openWizard();
-    fireEvent.click(next(d));
+    press(d, 'Next');
     fireEvent.click(await within(d).findByTestId(`remove-adjustment-${lineId(90)}`));
     const confirm = await screen.findByRole('dialog', { name: 'Remove adjustment', hidden: true });
     return { api, d, confirm };
   }
   const removeNote = (confirm: HTMLElement) => within(confirm).getByLabelText('Removal note') as HTMLTextAreaElement;
-  const submitRemove = (confirm: HTMLElement) => fireEvent.click(within(confirm).getByRole('button', { name: 'Remove', hidden: true }));
+  const submitRemove = (confirm: HTMLElement) => press(confirm, 'Remove');
 
   it('remove sends the note in the DELETE', async () => {
     const decision = mockDecisionApi();

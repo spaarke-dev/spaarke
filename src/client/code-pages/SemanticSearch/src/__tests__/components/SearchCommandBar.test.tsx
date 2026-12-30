@@ -289,15 +289,18 @@ describe('SearchCommandBar', () => {
       expect(overflowItem('Send to Index')).toBeInTheDocument();
     });
 
-    it.each<SearchDomain>(['matters', 'projects', 'invoices'])('hides the document commands for the %s domain', domain => {
-      renderCommandBar({ activeDomain: domain });
-      openOverflow();
+    it.each<SearchDomain>(['matters', 'projects', 'invoices'])(
+      'hides the document commands for the %s domain',
+      domain => {
+        renderCommandBar({ activeDomain: domain });
+        openOverflow();
 
-      expect(screen.queryByRole('menuitem', { name: 'Open in Web' })).not.toBeInTheDocument();
-      expect(screen.queryByRole('menuitem', { name: 'Open in Desktop' })).not.toBeInTheDocument();
-      expect(screen.queryByRole('menuitem', { name: 'Download' })).not.toBeInTheDocument();
-      expect(screen.queryByRole('menuitem', { name: 'Send to Index' })).not.toBeInTheDocument();
-    });
+        expect(screen.queryByRole('menuitem', { name: 'Open in Web' })).not.toBeInTheDocument();
+        expect(screen.queryByRole('menuitem', { name: 'Open in Desktop' })).not.toBeInTheDocument();
+        expect(screen.queryByRole('menuitem', { name: 'Download' })).not.toBeInTheDocument();
+        expect(screen.queryByRole('menuitem', { name: 'Send to Index' })).not.toBeInTheDocument();
+      }
+    );
 
     it.each<SearchDomain>(['documents', 'matters', 'projects', 'invoices'])(
       'always offers Refresh, Delete, Email a Link and Save Search (%s domain)',

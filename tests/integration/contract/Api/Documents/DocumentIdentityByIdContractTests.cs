@@ -8,6 +8,7 @@ using Microsoft.Xrm.Sdk;
 using Moq;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Tests.Services.Documents;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Api.Documents;
@@ -28,7 +29,14 @@ namespace Sprk.Bff.Api.Tests.Api.Documents;
 /// never touches SharePoint Embedded, so its <c>SpeFileStore</c> double is a placeholder the route never calls.</para>
 /// </remarks>
 public class DocumentIdentityByIdContractTests
+    : SharedHostTest<DocumentIdentitySharedHost>, IClassFixture<DocumentIdentitySharedHost>
 {
+    // bff-test-host-sharing-r1 task 032: one host for the class; each test states its doubles through Factory(..) (Fixture.Use(..)).
+    public DocumentIdentityByIdContractTests(DocumentIdentitySharedHost fixture)
+        : base(fixture)
+    {
+    }
+
     private const int ObjectDoesNotExist = -2147220969; // 0x80040217
 
     // ── Authorized: same shape as resolve-identity ────────────────────────────────────────────
@@ -61,7 +69,7 @@ public class DocumentIdentityByIdContractTests
                 It.IsAny<CancellationToken>()))
             .ReturnsAsync(new Entity(slot, relatedId) { [complementaryColumn] = complementaryValue });
 
-        using var factory = Factory(entityService, GrantingAccessSource(documentId));
+        var factory = Factory(entityService, GrantingAccessSource(documentId));
         var response = await AuthenticatedClient(factory).GetAsync($"/api/documents/{documentId:D}/identity");
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
@@ -87,7 +95,7 @@ public class DocumentIdentityByIdContractTests
         // The Quick Save case the route exists for: known document, no record yet — the pane may offer filing.
         var documentId = Guid.NewGuid();
 
-        using var factory = Factory(DocumentRow(documentId), GrantingAccessSource(documentId));
+        var factory = Factory(DocumentRow(documentId), GrantingAccessSource(documentId));
         var response = await AuthenticatedClient(factory).GetAsync($"/api/documents/{documentId:D}/identity");
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
@@ -107,7 +115,7 @@ public class DocumentIdentityByIdContractTests
         // test — proving the filter denies BEFORE the handler, the only place metadata enters a response.
         var entityService = new Mock<IGenericEntityService>(MockBehavior.Strict);
 
-        using var factory = Factory(entityService, DenyingAccessSource(documentId));
+        var factory = Factory(entityService, DenyingAccessSource(documentId));
         var response = await AuthenticatedClient(factory).GetAsync($"/api/documents/{documentId:D}/identity");
 
         response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
@@ -128,7 +136,7 @@ public class DocumentIdentityByIdContractTests
         // filter answers exactly as it does for "not yours". The route is not an existence oracle.
         var unknownId = Guid.NewGuid();
 
-        using var factory = Factory(new Mock<IGenericEntityService>(MockBehavior.Strict), DenyingAccessSource(unknownId));
+        var factory = Factory(new Mock<IGenericEntityService>(MockBehavior.Strict), DenyingAccessSource(unknownId));
         var response = await AuthenticatedClient(factory).GetAsync($"/api/documents/{unknownId:D}/identity");
 
         response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
@@ -140,7 +148,7 @@ public class DocumentIdentityByIdContractTests
     {
         var documentId = Guid.NewGuid();
 
-        using var factory = Factory(
+        var factory = Factory(
             new Mock<IGenericEntityService>(MockBehavior.Strict), new Mock<IAccessDataSource>(MockBehavior.Strict));
         var response = await factory.CreateClient().GetAsync($"/api/documents/{documentId:D}/identity");
 
@@ -158,7 +166,7 @@ public class DocumentIdentityByIdContractTests
             .Setup(e => e.RetrieveAsync("sprk_document", documentId, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(Fault(ObjectDoesNotExist, "sprk_document With Id = ... Does Not Exist"));
 
-        using var factory = Factory(entityService, GrantingAccessSource(documentId));
+        var factory = Factory(entityService, GrantingAccessSource(documentId));
         var response = await AuthenticatedClient(factory).GetAsync($"/api/documents/{documentId:D}/identity");
 
         response.StatusCode.Should().Be(HttpStatusCode.NotFound);
@@ -174,7 +182,7 @@ public class DocumentIdentityByIdContractTests
             .Setup(e => e.RetrieveAsync("sprk_document", documentId, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new TimeoutException("The request channel timed out while waiting for a reply."));
 
-        using var factory = Factory(entityService, GrantingAccessSource(documentId));
+        var factory = Factory(entityService, GrantingAccessSource(documentId));
         var response = await AuthenticatedClient(factory).GetAsync($"/api/documents/{documentId:D}/identity");
 
         response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
@@ -186,7 +194,7 @@ public class DocumentIdentityByIdContractTests
     {
         // The filter decides first (a real data source denies a non-GUID: no row, no rights → 403). Should anything
         // ever allow one, the handler still refuses it with 400 before any Dataverse read.
-        using var factory = Factory(new Mock<IGenericEntityService>(MockBehavior.Strict), GrantingAccessSource("not-a-guid"));
+        var factory = Factory(new Mock<IGenericEntityService>(MockBehavior.Strict), GrantingAccessSource("not-a-guid"));
         var response = await AuthenticatedClient(factory).GetAsync("/api/documents/not-a-guid/identity");
 
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
@@ -195,9 +203,9 @@ public class DocumentIdentityByIdContractTests
 
     // ── helpers ───────────────────────────────────────────────────────────────────────────────
 
-    private static DocumentIdentityTestWebAppFactory Factory(
+    private DocumentIdentityTestWebAppFactory Factory(
         Mock<IGenericEntityService> entityService, Mock<IAccessDataSource> accessSource)
-        => new(
+        => Fixture.Use(
             // Placeholder: this route never reaches SharePoint Embedded.
             DocumentUrlIdentityResolutionTests.Spe(DocumentUrlIdentityResolutionTests.ResolvedFor("unused-drive", "unused-item")),
             entityService,

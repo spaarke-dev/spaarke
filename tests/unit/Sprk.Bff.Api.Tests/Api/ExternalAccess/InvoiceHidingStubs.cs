@@ -20,9 +20,12 @@ internal sealed class InvoiceHidingStub
     private readonly List<Guid[]> _calls = new();
 
     private readonly HashSet<Guid> _perInvoiceFault = new();
+    private readonly Func<CallerPrincipal, IReadOnlyCollection<Guid>>? _hiddenFor;
 
-    private InvoiceHidingStub(IEnumerable<Guid> hidden, bool fault, ExternalInvoiceHiding? real = null)
+    private InvoiceHidingStub(
+        IEnumerable<Guid> hidden, bool fault, ExternalInvoiceHiding? real = null, Func<CallerPrincipal, IReadOnlyCollection<Guid>>? hiddenFor = null)
     {
+        _hiddenFor = hiddenFor;
         _hidden = hidden.ToHashSet();
         _fault = fault;
         _real = real;
@@ -53,6 +56,11 @@ internal sealed class InvoiceHidingStub
     /// <summary>Hides exactly <paramref name="invoices"/>.</summary>
     public static InvoiceHidingStub Hiding(params Guid[] invoices) => new(invoices, fault: false);
 
+    /// <summary>Hides, for each asking principal, exactly the invoices <paramref name="hiddenFor"/> names for it (a decision that
+    /// differs between the list's principal and a narrower one).</summary>
+    public static InvoiceHidingStub HidingFor(Func<CallerPrincipal, IReadOnlyCollection<Guid>> hiddenFor) =>
+        new(Array.Empty<Guid>(), fault: false, hiddenFor: hiddenFor);
+
     /// <summary>The read failed: every asked invoice is hidden (<see cref="InvoiceVisibilityResult.Faulted"/>).</summary>
     public static InvoiceHidingStub Faulting() => new(Array.Empty<Guid>(), fault: true);
 
@@ -68,7 +76,8 @@ internal sealed class InvoiceHidingStub
             return _real(caller, asked, ct);
         if (_fault)
             return Task.FromResult(InvoiceVisibilityResult.ReadFailed(asked));
-        var hidden = asked.Where(_hidden.Contains).Distinct().ToDictionary(id => id, _ => InvoiceHiddenReason.SourceHidden);
+        var hiddenSet = _hiddenFor is null ? _hidden : _hiddenFor(caller).ToHashSet();
+        var hidden = asked.Where(hiddenSet.Contains).Distinct().ToDictionary(id => id, _ => InvoiceHiddenReason.SourceHidden);
         foreach (var id in asked.Where(_perInvoiceFault.Contains).Distinct())
             hidden[id] = InvoiceHiddenReason.ReadFailed;
         return Task.FromResult(new InvoiceVisibilityResult(asked, hidden, faulted: false));

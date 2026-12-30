@@ -1,0 +1,78 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-TM-POSTREG-008",
+  "synthetic": true,
+  "channel": "pdfText",
+  "document": {
+    "fileName": "notice-tm-postreg-008.pdf",
+    "text": "United States Patent and Trademark Office\nTrademark Correspondence\nRegistration Number: 7,433,025\nMark: CALDERWICK\nIssue Date: 09/08/2026\nApplicant: Ardenwick Foods Technology LLC\nAttorney Docket No.: MRB-5075\n\nThe office has looked at the owner's recent maintenance filing (a Section 9 renewal application) and found a problem with it. The owner must fix it within three (3) months of 09/08/2026 or risk losing the registration.\n\nGoods and services: Class 3: non-medicated skin care preparations.\n\n[scan quality: reduced; page 1 of 1]\n\nTrademark examining attorneys communicate by electronic mail; replies are filed through the electronic system."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.TM.POSTREG.OA.ISSUED",
+    "ipType": "TRADEMARK",
+    "office": "US",
+    "recognition": {
+      "expected": "interpreter",
+      "signals": []
+    },
+    "baseDate": {
+      "kind": "notificationDate",
+      "value": "2026-09-08",
+      "span": {
+        "part": "document",
+        "start": 127,
+        "end": 137,
+        "text": "09/08/2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "responsePeriod",
+        "value": "P3M",
+        "span": {
+          "part": "document",
+          "start": 366,
+          "end": 382,
+          "text": "three (3) months"
+        }
+      },
+      {
+        "name": "affectedFiling",
+        "value": "SECTION_9",
+        "span": {
+          "part": "document",
+          "start": 275,
+          "end": 306,
+          "text": "a Section 9 renewal application"
+        }
+      },
+      {
+        "name": "markText",
+        "value": "CALDERWICK",
+        "span": {
+          "part": "document",
+          "start": 104,
+          "end": 114,
+          "text": "CALDERWICK"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "registrationNumber",
+      "normalised": "7433025",
+      "span": {
+        "part": "document",
+        "start": 88,
+        "end": 97,
+        "text": "7,433,025"
+      }
+    },
+    "variant": [
+      "interpreter-only",
+      "scan-pdf",
+      "numeric-date",
+      "no-code-no-title"
+    ]
+  }
+}

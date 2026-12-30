@@ -2,6 +2,7 @@ using System.Text.Json;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using Sprk.Bff.Api.Api.Ai;
 using Sprk.Bff.Api.Configuration;
 using Sprk.Bff.Api.Models.Ai.Chat;
 using Sprk.Bff.Api.Services.Ai;
@@ -249,6 +250,31 @@ public sealed class SideEffectGateAIFunction : AIFunction
                     "falling through to the confirmation gate (no honest-❌ shortcut on uncertain validation).",
                     Name, _sessionId);
                 preValidation = ToolValidationResult.Success();
+            }
+
+            // DI-181 (#3291): the handler's ASYNC pre-confirm validation — a refusal that needs a read as the caller (default:
+            // valid, no I/O, so every other handler is unchanged). Awaited only after the synchronous check passed. A definite
+            // refusal renders the same honest refusal with no dialog; a fault is NOT proof of doom, so it falls through to the
+            // dialog (the handler's post-confirm check still fails closed). The caller's cancellation token is the only bound:
+            // a cancelled turn propagates, and no new timeout is added.
+            if (preValidation.IsValid)
+            {
+                try
+                {
+                    preValidation = await adapter.ValidateForGateAsync(arguments, cancellationToken).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex,
+                        "[DI-181][gate] async pre-confirm validation faulted — tool={ToolName} session={SessionId}; " +
+                        "falling through to the confirmation gate (the post-confirm check still decides).",
+                        Name, _sessionId);
+                    preValidation = ToolValidationResult.Success();
+                }
             }
 
             if (!preValidation.IsValid)
@@ -621,6 +647,7 @@ public sealed class SideEffectGateAIFunction : AIFunction
                 SideEffectClass = PendingPlanManager.ToLedgerSideEffectClass(_declaredClass),
                 Risk = "none",
                 ArgsJson = argsJson,
+                DocumentRef = SessionContentRestore.UsedSourcesOf(CurrentRequest),
                 Title = Name,
             },
             cancellationToken).ConfigureAwait(false);
@@ -650,6 +677,9 @@ public sealed class SideEffectGateAIFunction : AIFunction
                "tool again this turn, do NOT assume it succeeded, and do NOT fabricate its result. " +
                "Tell the user the action is awaiting their explicit confirmation.";
     }
+
+    /// <summary>The request of the turn that invoked the tool.</summary>
+    private HttpContext? CurrentRequest => _rootServices.GetService<IHttpContextAccessor>()?.HttpContext;
 
     /// <summary>
     /// Appends the executed result as an addressable <c>loop@t{n}</c> ledger output (ADR-040
@@ -686,6 +716,7 @@ public sealed class SideEffectGateAIFunction : AIFunction
                 Turn = turn,
                 Disposition = _declaredClass == ToolSideEffectClass.Communicate ? "email" : "record",
                 Payload = capped.Payload,
+                DocumentRef = SessionContentRestore.DocumentRefOfNewRow(CurrentRequest, session),
                 CreatedAt = DateTimeOffset.UtcNow,
             };
 

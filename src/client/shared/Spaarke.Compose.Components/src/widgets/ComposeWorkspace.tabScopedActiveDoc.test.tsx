@@ -172,6 +172,7 @@ describe('ComposeWorkspace — Wave 3 Part 3: tab-scoped re-registration on tab_
 
     await waitFor(() => expect(registerActiveDocumentSpy).toHaveBeenCalledTimes(2));
     expect(registerActiveDocumentSpy.mock.calls[1][0].documentSessionId).toBe('sess-doc-1');
+    expect(registerActiveDocumentSpy.mock.calls[1][0].sourceDocumentId).toBe('spe-item-1');
   });
 
   it('re-registers when the DIRECT "compose" widget tab becomes active by widgetType alone (spaarkeai-compose-r2)', async () => {

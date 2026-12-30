@@ -1,0 +1,32 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-NEG-CLIENT-009",
+  "synthetic": true,
+  "channel": "email",
+  "email": {
+    "from": "Gideon Marchetti-Lowe <gideon@ardenwick.example>",
+    "to": [
+      "docketing@tavistock-rune.example"
+    ],
+    "sentAt": "2026-07-16T14:43:00Z",
+    "subject": "Do not pay maintenance fee on patent 11,870,972",
+    "body": "Hi,\n\nThe product line using patent 11,870,972 has been discontinued. Please do not pay the next maintenance fee and let it lapse. Please confirm in writing that you received this instruction.\n\nThanks,\nGideon Marchetti-Lowe"
+  },
+  "label": {
+    "kind": "negative",
+    "negativeCategory": "client-instruction",
+    "route": "intake",
+    "routeReason": "Client abandon-by-non-payment decision; pay/abandon instruction goes to the docketing harness.",
+    "lookAlikeOf": "US.PAT.MAINTFEE.REMINDER.MAILED",
+    "assetMatch": {
+      "numberKind": "patentNumber",
+      "normalised": "11870972",
+      "span": {
+        "part": "email.subject",
+        "start": 37,
+        "end": 47,
+        "text": "11,870,972"
+      }
+    }
+  }
+}

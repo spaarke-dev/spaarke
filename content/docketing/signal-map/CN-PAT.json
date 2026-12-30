@@ -1,0 +1,787 @@
+{
+  "schemaVersion": "1.0",
+  "signalMapId": "CN-PAT",
+  "description": "Draft - not counsel-verified. CNIPA notices recognised by their printed title or by the five-digit form code printed at the bottom left of each page (CNIPA standard ZC 0004-2001, task 512). The standard dates from 2001, so notices issued today may carry other or six-digit codes (G512-07). Titles marked K in the task notes are known CNIPA terms the research pass did not see on a page; the second and third office action titles follow the standard's 'number filled in' title. Target Action types are the task 203 draft Actions, copied to catalog/CN-PAT.json and catalog/MULTI-PAT.json unchanged (G512-01). Acceptance, publication, deemed-withdrawal, registration-formalities and reexamination-decision notices have no catalog Action (G512-04). Every entry is capped at yellow.",
+  "assurance": "authored-draft",
+  "gaps": ["G512-01", "G512-02", "G512-04", "G512-07", "G512-08"],
+  "entries": [
+    {
+      "id": "CN-PAT-0001",
+      "source": "OFFICE_CN",
+      "signalKind": "titlePhrase",
+      "precedence": "titlePhrase",
+      "matchMode": "phrase",
+      "value": "第一次审查意见通知书",
+      "scope": {
+        "offices": ["CN"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTICE_OF_FIRST_OFFICE_ACTION_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/CN/email-signals-cn/EML-CN-001", "email/CN/email-signals-cn/EML-CN-002"],
+      "citation": {
+        "authorityCode": "CNIPA-ZC-0004-2001",
+        "edition": "2001",
+        "part": "general",
+        "locator": "ZC 0004-2001 form code table: 第一次审查意见通知书",
+        "url": "https://www.cnipa.gov.cn/attach/0/862a8aaa3aa0410e9d87d34f439a92e2.pdf"
+      }
+    },
+    {
+      "id": "CN-PAT-0002",
+      "source": "OFFICE_CN",
+      "signalKind": "titlePhrase",
+      "precedence": "titlePhrase",
+      "matchMode": "phrase",
+      "value": "第二次审查意见通知书",
+      "scope": {
+        "offices": ["CN"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTICE_OF_SECOND_AND_SUBSEQUENT_OFFICE_ACTION_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/CN/email-signals-cn/EML-CN-003", "email/CN/email-signals-cn/EML-CN-004"]
+    },
+    {
+      "id": "CN-PAT-0003",
+      "source": "OFFICE_CN",
+      "signalKind": "titlePhrase",
+      "precedence": "titlePhrase",
+      "matchMode": "phrase",
+      "value": "第三次审查意见通知书",
+      "scope": {
+        "offices": ["CN"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTICE_OF_SECOND_AND_SUBSEQUENT_OFFICE_ACTION_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/CN/email-signals-cn/EML-CN-005"]
+    },
+    {
+      "id": "CN-PAT-0004",
+      "source": "OFFICE_CN",
+      "signalKind": "titlePhrase",
+      "precedence": "titlePhrase",
+      "matchMode": "phrase",
+      "value": "补正通知书",
+      "scope": {
+        "offices": ["CN"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTICE_TO_CORRECT_APPLICATION_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/CN/email-signals-cn/EML-CN-006"],
+      "citation": {
+        "authorityCode": "CNIPA-ZC-0004-2001",
+        "edition": "2001",
+        "part": "general",
+        "locator": "ZC 0004-2001 form code table: 补正通知书",
+        "url": "https://www.cnipa.gov.cn/attach/0/862a8aaa3aa0410e9d87d34f439a92e2.pdf"
+      }
+    },
+    {
+      "id": "CN-PAT-0005",
+      "source": "OFFICE_CN",
+      "signalKind": "titlePhrase",
+      "precedence": "titlePhrase",
+      "matchMode": "phrase",
+      "value": "办理手续补正通知书",
+      "scope": {
+        "offices": ["CN"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.INVITATION_TO_REMEDY_DEFICIENCIES_IN_APPLICATION_DOCUMENTS",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/CN/email-signals-cn/EML-CN-007"],
+      "citation": {
+        "authorityCode": "CNIPA-ZC-0004-2001",
+        "edition": "2001",
+        "part": "general",
+        "locator": "ZC 0004-2001 form code table: 办理手续补正通知书",
+        "url": "https://www.cnipa.gov.cn/attach/0/862a8aaa3aa0410e9d87d34f439a92e2.pdf"
+      }
+    },
+    {
+      "id": "CN-PAT-0006",
+      "source": "OFFICE_CN",
+      "signalKind": "titlePhrase",
+      "precedence": "titlePhrase",
+      "matchMode": "phrase",
+      "value": "发明专利申请进入实质审查程序通知书",
+      "scope": {
+        "offices": ["CN"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTICE_OF_ENTRY_TO_SUBSTANTIVE_EXAMINATION",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/CN/email-signals-cn/EML-CN-008"],
+      "citation": {
+        "authorityCode": "CNIPA-ZC-0004-2001",
+        "edition": "2001",
+        "part": "general",
+        "locator": "ZC 0004-2001 form code table: 发明专利申请进入实质审查程序通知书",
+        "url": "https://www.cnipa.gov.cn/attach/0/862a8aaa3aa0410e9d87d34f439a92e2.pdf"
+      }
+    },
+    {
+      "id": "CN-PAT-0007",
+      "source": "OFFICE_CN",
+      "signalKind": "titlePhrase",
+      "precedence": "titlePhrase",
+      "matchMode": "phrase",
+      "value": "发明专利申请公布及进入实质审查程序通知书",
+      "scope": {
+        "offices": ["CN"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTICE_OF_ENTRY_TO_SUBSTANTIVE_EXAMINATION",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/CN/email-signals-cn/EML-CN-009"],
+      "citation": {
+        "authorityCode": "CNIPA-ZC-0004-2001",
+        "edition": "2001",
+        "part": "general",
+        "locator": "ZC 0004-2001 form code table: 发明专利申请公布及进入实质审查程序通知书",
+        "url": "https://www.cnipa.gov.cn/attach/0/862a8aaa3aa0410e9d87d34f439a92e2.pdf"
+      }
+    },
+    {
+      "id": "CN-PAT-0008",
+      "source": "OFFICE_CN",
+      "signalKind": "titlePhrase",
+      "precedence": "titlePhrase",
+      "matchMode": "phrase",
+      "value": "发明专利申请进入实质审查阶段通知书",
+      "scope": {
+        "offices": ["CN"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTICE_OF_ENTRY_TO_SUBSTANTIVE_EXAMINATION",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/CN/email-signals-cn/EML-CN-010"],
+      "citation": {
+        "authorityCode": "CNIPA-GUIDE-2020",
+        "part": "general",
+        "locator": "CNIPA applicant guide: 发明专利申请进入实质审查阶段通知书",
+        "url": "https://www.cnipa.gov.cn/art/2020/6/5/art_1517_92473.html"
+      }
+    },
+    {
+      "id": "CN-PAT-0009",
+      "source": "OFFICE_CN",
+      "signalKind": "titlePhrase",
+      "precedence": "titlePhrase",
+      "matchMode": "phrase",
+      "value": "复审通知书",
+      "scope": {
+        "offices": ["CN"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTIFICATION_OF_REEXAMINATION_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/CN/email-signals-cn/EML-CN-011"],
+      "citation": {
+        "authorityCode": "CNIPA-ZC-0004-2001",
+        "edition": "2001",
+        "part": "general",
+        "locator": "ZC 0004-2001 form code table: 复审通知书",
+        "url": "https://www.cnipa.gov.cn/attach/0/862a8aaa3aa0410e9d87d34f439a92e2.pdf"
+      }
+    },
+    {
+      "id": "CN-PAT-0010",
+      "source": "OFFICE_CN",
+      "signalKind": "titlePhrase",
+      "precedence": "titlePhrase",
+      "matchMode": "phrase",
+      "value": "驳回决定",
+      "scope": {
+        "offices": ["CN"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.DECISION_OF_FINAL_REJECTION_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/CN/email-signals-cn/EML-CN-012"],
+      "citation": {
+        "authorityCode": "CNIPA-ZC-0004-2001",
+        "edition": "2001",
+        "part": "general",
+        "locator": "ZC 0004-2001 form code table: 驳回决定",
+        "url": "https://www.cnipa.gov.cn/attach/0/862a8aaa3aa0410e9d87d34f439a92e2.pdf"
+      }
+    },
+    {
+      "id": "CN-PAT-0011",
+      "source": "OFFICE_CN",
+      "signalKind": "titlePhrase",
+      "precedence": "titlePhrase",
+      "matchMode": "phrase",
+      "value": "授予发明专利权通知书",
+      "scope": {
+        "offices": ["CN"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.DECISION_TO_GRANT_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/CN/email-signals-cn/EML-CN-013"],
+      "citation": {
+        "authorityCode": "CNIPA-ZC-0004-2001",
+        "edition": "2001",
+        "part": "general",
+        "locator": "ZC 0004-2001 form code table: 授予发明专利权通知书",
+        "url": "https://www.cnipa.gov.cn/attach/0/862a8aaa3aa0410e9d87d34f439a92e2.pdf"
+      }
+    },
+    {
+      "id": "CN-PAT-0012",
+      "source": "OFFICE_CN",
+      "signalKind": "titlePhrase",
+      "precedence": "titlePhrase",
+      "matchMode": "phrase",
+      "value": "专利权终止通知书",
+      "scope": {
+        "offices": ["CN"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTIFICATION_OF_TERMINATION_OF_PATENT_RIGHT",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/CN/email-signals-cn/EML-CN-014"]
+    },
+    {
+      "id": "CN-PAT-0013",
+      "source": "OFFICE_CN",
+      "signalKind": "titlePhrase",
+      "precedence": "titlePhrase",
+      "matchMode": "phrase",
+      "value": "PCT/CN 503",
+      "scope": {
+        "offices": ["CN"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.ISSUANCE_OF_THE_NATIONAL_APPLICATION_NOTIFICATION",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/CN/email-signals-cn/EML-CN-015"],
+      "migratedFrom": [3783]
+    },
+    {
+      "id": "CN-PAT-0014",
+      "source": "OFFICE_CN",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "21301",
+      "scope": {
+        "offices": ["CN"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTICE_OF_FIRST_OFFICE_ACTION_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/CN/email-signals-cn/EML-CN-016"],
+      "citation": {
+        "authorityCode": "CNIPA-ZC-0004-2001",
+        "edition": "2001",
+        "part": "general",
+        "locator": "ZC 0004-2001 form code table: 21301",
+        "url": "https://www.cnipa.gov.cn/attach/0/862a8aaa3aa0410e9d87d34f439a92e2.pdf"
+      }
+    },
+    {
+      "id": "CN-PAT-0015",
+      "source": "OFFICE_CN",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "21302",
+      "scope": {
+        "offices": ["CN"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTICE_OF_FIRST_OFFICE_ACTION_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/CN/email-signals-cn/EML-CN-017"],
+      "citation": {
+        "authorityCode": "CNIPA-ZC-0004-2001",
+        "edition": "2001",
+        "part": "general",
+        "locator": "ZC 0004-2001 form code table: 21302",
+        "url": "https://www.cnipa.gov.cn/attach/0/862a8aaa3aa0410e9d87d34f439a92e2.pdf"
+      }
+    },
+    {
+      "id": "CN-PAT-0016",
+      "source": "OFFICE_CN",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "21303",
+      "scope": {
+        "offices": ["CN"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTICE_OF_SECOND_AND_SUBSEQUENT_OFFICE_ACTION_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/CN/email-signals-cn/EML-CN-018"],
+      "citation": {
+        "authorityCode": "CNIPA-ZC-0004-2001",
+        "edition": "2001",
+        "part": "general",
+        "locator": "ZC 0004-2001 form code table: 21303",
+        "url": "https://www.cnipa.gov.cn/attach/0/862a8aaa3aa0410e9d87d34f439a92e2.pdf"
+      }
+    },
+    {
+      "id": "CN-PAT-0017",
+      "source": "OFFICE_CN",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "21208",
+      "scope": {
+        "offices": ["CN"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTICE_TO_CORRECT_APPLICATION_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/CN/email-signals-cn/EML-CN-019"],
+      "citation": {
+        "authorityCode": "CNIPA-ZC-0004-2001",
+        "edition": "2001",
+        "part": "general",
+        "locator": "ZC 0004-2001 form code table: 21208",
+        "url": "https://www.cnipa.gov.cn/attach/0/862a8aaa3aa0410e9d87d34f439a92e2.pdf"
+      }
+    },
+    {
+      "id": "CN-PAT-0018",
+      "source": "OFFICE_CN",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "21209",
+      "scope": {
+        "offices": ["CN"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTICE_TO_CORRECT_APPLICATION_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/CN/email-signals-cn/EML-CN-020"],
+      "citation": {
+        "authorityCode": "CNIPA-ZC-0004-2001",
+        "edition": "2001",
+        "part": "general",
+        "locator": "ZC 0004-2001 form code table: 21209",
+        "url": "https://www.cnipa.gov.cn/attach/0/862a8aaa3aa0410e9d87d34f439a92e2.pdf"
+      }
+    },
+    {
+      "id": "CN-PAT-0019",
+      "source": "OFFICE_CN",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "21210",
+      "scope": {
+        "offices": ["CN"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTICE_TO_CORRECT_APPLICATION_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/CN/email-signals-cn/EML-CN-021"],
+      "citation": {
+        "authorityCode": "CNIPA-ZC-0004-2001",
+        "edition": "2001",
+        "part": "general",
+        "locator": "ZC 0004-2001 form code table: 21210",
+        "url": "https://www.cnipa.gov.cn/attach/0/862a8aaa3aa0410e9d87d34f439a92e2.pdf"
+      }
+    },
+    {
+      "id": "CN-PAT-0020",
+      "source": "OFFICE_CN",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "21211",
+      "scope": {
+        "offices": ["CN"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTICE_TO_CORRECT_APPLICATION_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/CN/email-signals-cn/EML-CN-022"],
+      "citation": {
+        "authorityCode": "CNIPA-ZC-0004-2001",
+        "edition": "2001",
+        "part": "general",
+        "locator": "ZC 0004-2001 form code table: 21211",
+        "url": "https://www.cnipa.gov.cn/attach/0/862a8aaa3aa0410e9d87d34f439a92e2.pdf"
+      }
+    },
+    {
+      "id": "CN-PAT-0021",
+      "source": "OFFICE_CN",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "21212",
+      "scope": {
+        "offices": ["CN"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTICE_TO_CORRECT_APPLICATION_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/CN/email-signals-cn/EML-CN-023"],
+      "citation": {
+        "authorityCode": "CNIPA-ZC-0004-2001",
+        "edition": "2001",
+        "part": "general",
+        "locator": "ZC 0004-2001 form code table: 21212",
+        "url": "https://www.cnipa.gov.cn/attach/0/862a8aaa3aa0410e9d87d34f439a92e2.pdf"
+      }
+    },
+    {
+      "id": "CN-PAT-0022",
+      "source": "OFFICE_CN",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "21213",
+      "scope": {
+        "offices": ["CN"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTICE_TO_CORRECT_APPLICATION_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/CN/email-signals-cn/EML-CN-024"],
+      "citation": {
+        "authorityCode": "CNIPA-ZC-0004-2001",
+        "edition": "2001",
+        "part": "general",
+        "locator": "ZC 0004-2001 form code table: 21213",
+        "url": "https://www.cnipa.gov.cn/attach/0/862a8aaa3aa0410e9d87d34f439a92e2.pdf"
+      }
+    },
+    {
+      "id": "CN-PAT-0023",
+      "source": "OFFICE_CN",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "21214",
+      "scope": {
+        "offices": ["CN"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.INVITATION_TO_REMEDY_DEFICIENCIES_IN_APPLICATION_DOCUMENTS",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/CN/email-signals-cn/EML-CN-025"],
+      "citation": {
+        "authorityCode": "CNIPA-ZC-0004-2001",
+        "edition": "2001",
+        "part": "general",
+        "locator": "ZC 0004-2001 form code table: 21214",
+        "url": "https://www.cnipa.gov.cn/attach/0/862a8aaa3aa0410e9d87d34f439a92e2.pdf"
+      }
+    },
+    {
+      "id": "CN-PAT-0024",
+      "source": "OFFICE_CN",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "21229",
+      "scope": {
+        "offices": ["CN"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTICE_OF_ENTRY_TO_SUBSTANTIVE_EXAMINATION",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/CN/email-signals-cn/EML-CN-026"],
+      "citation": {
+        "authorityCode": "CNIPA-ZC-0004-2001",
+        "edition": "2001",
+        "part": "general",
+        "locator": "ZC 0004-2001 form code table: 21229",
+        "url": "https://www.cnipa.gov.cn/attach/0/862a8aaa3aa0410e9d87d34f439a92e2.pdf"
+      }
+    },
+    {
+      "id": "CN-PAT-0025",
+      "source": "OFFICE_CN",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "21231",
+      "scope": {
+        "offices": ["CN"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTICE_OF_ENTRY_TO_SUBSTANTIVE_EXAMINATION",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/CN/email-signals-cn/EML-CN-027"],
+      "citation": {
+        "authorityCode": "CNIPA-ZC-0004-2001",
+        "edition": "2001",
+        "part": "general",
+        "locator": "ZC 0004-2001 form code table: 21231",
+        "url": "https://www.cnipa.gov.cn/attach/0/862a8aaa3aa0410e9d87d34f439a92e2.pdf"
+      }
+    },
+    {
+      "id": "CN-PAT-0026",
+      "source": "OFFICE_CN",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "20411",
+      "scope": {
+        "offices": ["CN"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTIFICATION_OF_REEXAMINATION_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/CN/email-signals-cn/EML-CN-028"],
+      "citation": {
+        "authorityCode": "CNIPA-ZC-0004-2001",
+        "edition": "2001",
+        "part": "general",
+        "locator": "ZC 0004-2001 form code table: 20411",
+        "url": "https://www.cnipa.gov.cn/attach/0/862a8aaa3aa0410e9d87d34f439a92e2.pdf"
+      }
+    },
+    {
+      "id": "CN-PAT-0027",
+      "source": "OFFICE_CN",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "21215",
+      "scope": {
+        "offices": ["CN"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.DECISION_OF_FINAL_REJECTION_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/CN/email-signals-cn/EML-CN-029"],
+      "citation": {
+        "authorityCode": "CNIPA-ZC-0004-2001",
+        "edition": "2001",
+        "part": "general",
+        "locator": "ZC 0004-2001 form code table: 21215",
+        "url": "https://www.cnipa.gov.cn/attach/0/862a8aaa3aa0410e9d87d34f439a92e2.pdf"
+      }
+    },
+    {
+      "id": "CN-PAT-0028",
+      "source": "OFFICE_CN",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "21307",
+      "scope": {
+        "offices": ["CN"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.DECISION_OF_FINAL_REJECTION_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/CN/email-signals-cn/EML-CN-030"],
+      "citation": {
+        "authorityCode": "CNIPA-ZC-0004-2001",
+        "edition": "2001",
+        "part": "general",
+        "locator": "ZC 0004-2001 form code table: 21307",
+        "url": "https://www.cnipa.gov.cn/attach/0/862a8aaa3aa0410e9d87d34f439a92e2.pdf"
+      }
+    },
+    {
+      "id": "CN-PAT-0029",
+      "source": "OFFICE_CN",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "21308",
+      "scope": {
+        "offices": ["CN"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.DECISION_OF_FINAL_REJECTION_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/CN/email-signals-cn/EML-CN-031"],
+      "citation": {
+        "authorityCode": "CNIPA-ZC-0004-2001",
+        "edition": "2001",
+        "part": "general",
+        "locator": "ZC 0004-2001 form code table: 21308",
+        "url": "https://www.cnipa.gov.cn/attach/0/862a8aaa3aa0410e9d87d34f439a92e2.pdf"
+      }
+    },
+    {
+      "id": "CN-PAT-0030",
+      "source": "OFFICE_CN",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "21501",
+      "scope": {
+        "offices": ["CN"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.DECISION_TO_GRANT_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/CN/email-signals-cn/EML-CN-032"],
+      "citation": {
+        "authorityCode": "CNIPA-ZC-0004-2001",
+        "edition": "2001",
+        "part": "general",
+        "locator": "ZC 0004-2001 form code table: 21501",
+        "url": "https://www.cnipa.gov.cn/attach/0/862a8aaa3aa0410e9d87d34f439a92e2.pdf"
+      }
+    },
+    {
+      "id": "CN-PAT-0031",
+      "source": "OFFICE_CN",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "21502",
+      "scope": {
+        "offices": ["CN"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.DECISION_TO_GRANT_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/CN/email-signals-cn/EML-CN-033"],
+      "citation": {
+        "authorityCode": "CNIPA-ZC-0004-2001",
+        "edition": "2001",
+        "part": "general",
+        "locator": "ZC 0004-2001 form code table: 21502",
+        "url": "https://www.cnipa.gov.cn/attach/0/862a8aaa3aa0410e9d87d34f439a92e2.pdf"
+      }
+    }
+  ]
+}

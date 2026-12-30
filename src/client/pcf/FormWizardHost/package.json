@@ -1,0 +1,42 @@
+{
+  "name": "spaarke-form-wizard-host",
+  "version": "1.0.0",
+  "private": true,
+  "description": "PCF control: the form-level wizard host (spaarke-mda-darkmode-theme-r3 task 060, FR-20). Mounts the shared InAppWizardHost on a model-driven main form and publishes the opener ribbon scripts and VisualHost call, so record-launched create wizards open in SprkModal instead of the navigateTo frame. Renders nothing until a launch.",
+  "scripts": {
+    "prebuild": "node ../../shared/Spaarke.UI.Components/scripts/ensure-dist-fresh.js",
+    "build": "pcf-scripts build",
+    "prebuild:prod": "node ../../shared/Spaarke.UI.Components/scripts/ensure-dist-fresh.js",
+    "build:prod": "pcf-scripts build --buildMode production",
+    "clean": "pcf-scripts clean",
+    "lint": "pcf-scripts lint",
+    "rebuild": "pcf-scripts rebuild",
+    "refreshTypes": "pcf-scripts refreshTypes"
+  },
+  "dependencies": {
+    "@spaarke/auth": "file:../../shared/Spaarke.Auth",
+    "@spaarke/ui-components": "file:../../shared/Spaarke.UI.Components"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.25.1",
+    "@fluentui/react-components": "9.68.0",
+    "@fluentui/react-icons": "^2.0.0",
+    "@microsoft/eslint-plugin-power-apps": "^0.2.51",
+    "@types/powerapps-component-framework": "^1.3.16",
+    "@types/react": "^16.14.60",
+    "@types/react-dom": "^16.9.24",
+    "@types/xrm": "^9.0.88",
+    "ajv": "^8.20.0",
+    "eslint": "^8.57.1",
+    "eslint-plugin-promise": "^7.1.0",
+    "eslint-plugin-react": "^7.37.2",
+    "eslint-plugin-react-hooks": "^7.0.1",
+    "globals": "^15.15.0",
+    "pcf-scripts": "^1",
+    "pcf-start": "^1",
+    "react": "^16.14.0",
+    "react-dom": "^16.14.0",
+    "typescript": "^5.8.3",
+    "typescript-eslint": "^8.31.0"
+  }
+}

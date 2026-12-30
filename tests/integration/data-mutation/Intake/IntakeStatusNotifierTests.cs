@@ -1,8 +1,11 @@
 using System.Text.RegularExpressions;
 using FluentAssertions;
 using Microsoft.Xrm.Sdk;
+using Sprk.Bff.Api.Infrastructure.Exceptions;
+using Sprk.Bff.Api.Models;
 using Sprk.Bff.Api.Services.Communication.Channels;
 using Sprk.Bff.Api.Services.Communication.Models;
+using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Intake;
 using Xunit;
 using static Sprk.Bff.Api.Tests.Integration.DataMutation.Intake.IntakeApprovalTestBed;
@@ -257,6 +260,42 @@ public class IntakeStatusNotifierTests
             s.Communication.InReplyToMessageId == "<origin@example.test>" && s.Communication.ReplyParentSetByServer);
     }
 
+    /// <summary>Task 040: an email that started its request is not filed on it; the request names it (sprk_regardingcommunication).</summary>
+    [Theory]
+    [InlineData(false, "<origin@example.test>")]
+    [InlineData(true, null)] // the same rules decide whether it may be the parent
+    public async Task TheEmailTheRequestCameInBy_IsTheParent_WhenItIsUsable(bool internalOnly, string? parent)
+    {
+        var bed = OptedIn();
+        var email = Guid.Parse("04000000-0000-4000-8000-0000000000c9");
+        SeedParent(bed, row =>
+        {
+            row.Id = email;
+            row.Attributes.Remove("sprk_regardingservicerequest");
+            row["sprk_isinternalonly"] = internalOnly;
+        });
+        var request = bed.Dataverse.Get(IntakeRunStore.RequestEntity, IntakeRunTestBed.RequestId);
+        request["sprk_regardingcommunication"] = new EntityReference("sprk_communication", email);
+        bed.Dataverse.Seed(request);
+
+        await RunAsync(bed);
+
+        Sent(bed)[0].Communication.InReplyToMessageId.Should().Be(parent);
+    }
+
+    [Fact]
+    public async Task WhenTheEmailTheRequestCameInByIsDeleted_TheStatusEmailIsStillSent()
+    {
+        var bed = OptedIn();
+        var request = bed.Dataverse.Get(IntakeRunStore.RequestEntity, IntakeRunTestBed.RequestId);
+        request["sprk_regardingcommunication"] = new EntityReference("sprk_communication", Guid.Parse("04000000-0000-4000-8000-0000000000ca"));
+        bed.Dataverse.Seed(request);
+
+        await RunAsync(bed);
+
+        Sent(bed)[0].Communication.InReplyToMessageId.Should().BeNull();
+    }
+
     [Fact]
     public async Task WithNoOriginatingMessage_TheFirstEmailStartsAThread_AndTheNextRepliesToIt()
     {
@@ -269,6 +308,124 @@ public class IntakeStatusNotifierTests
         sent[0].Communication.ReplyParentSetByServer.Should().BeFalse();
         sent[1].Communication.InReplyToMessageId.Should().Be("<status-1@example.test>", "the first status email's message id");
         sent[1].Communication.ReplyParentSetByServer.Should().BeTrue();
+    }
+
+    /// <summary>
+    /// Dev, 2026-12-29: Graph failed <c>createReply</c> and the requester was never told that the request was returned. A reply that provably
+    /// did not go out is sent once more, unthreaded, with the same content. MUTATION: without the second send no approval email is sent.
+    /// </summary>
+    [Theory]
+    [InlineData("GRAPH_SEND_FAILED", EmailChannelSender.SendOutcomeNotSent)]
+    [InlineData(EmailChannelSender.ReplyParentNotFoundCode, null)]
+    public async Task AReplyThatProvablyDidNotGoOut_IsSentOnceUnthreaded_AndIsNoFailure(string code, string? outcome)
+    {
+        var bed = OptedIn();
+        var replies = FailReplies(bed, code, outcome);
+
+        var runId = await RunAsync(bed);
+
+        replies.Should().ContainSingle("the approval email replies to the first one");
+        Texts(bed).Should().Equal(InReviewText, AwaitingApprovalText);
+        var resent = Sent(bed)[1].Communication;
+        resent.InReplyToMessageId.Should().BeNull();
+        resent.ReplyParentSetByServer.Should().BeFalse();
+        resent.Should().BeEquivalentTo(replies[0], o => o.Excluding(c => c.InReplyToMessageId).Excluding(c => c.ReplyParentSetByServer));
+        Failures(bed, runId).Should().BeEmpty();
+    }
+
+    /// <summary>
+    /// The address and the opt-in are read again before the resend: a change made while the reply was failing means no second email.
+    /// MUTATION: without that read, the old address gets an email in both cases.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AChangeWhileTheReplyFails_MeansNoResend(bool addressChanged)
+    {
+        var bed = OptedIn();
+        FailReplies(bed, "GRAPH_SEND_FAILED", EmailChannelSender.SendOutcomeNotSent);
+        var fail = bed.Status.Channel.ReplyFault!;
+        bed.Status.Channel.ReplyFault = request =>
+        {
+            var row = bed.Dataverse.Get(IntakeRunStore.RequestEntity, IntakeRunTestBed.RequestId);
+            if (addressChanged)
+            {
+                row = bed.Dataverse.Get("contact", row.GetAttributeValue<EntityReference>("sprk_requestedby").Id);
+                row["emailaddress1"] = "someone-new@example.test";
+            }
+            else
+            {
+                row["sprk_sendemailupdates"] = false;
+            }
+
+            bed.Dataverse.Seed(row);
+            return fail(request);
+        };
+
+        var runId = await RunAsync(bed);
+
+        Texts(bed).Should().Equal([InReviewText], "only the first email, sent before the change");
+        if (addressChanged)
+        {
+            Failures(bed, runId).Should().Contain(
+                IntakeRunStore.StatusEmailFailureKey(IntakeRequestStages.AwaitingApproval), IntakeStatusNotifier.Codes.SendFailed);
+        }
+        else
+        {
+            Failures(bed, runId).Should().BeEmpty();
+        }
+    }
+
+    /// <summary>
+    /// The resent email is stored in the parent's thread and follows that thread's rules, as the reply would have been.
+    /// MUTATION: without the thread on the resend, the row of a Private thread is not internal-only.
+    /// </summary>
+    [Theory]
+    [InlineData(100000000, false)] // Open
+    [InlineData(100000001, true)] // Private
+    public async Task TheResentEmail_KeepsTheParentsThread_AndItsPrivacy(int privacyState, bool internalOnly)
+    {
+        var bed = OptedIn();
+        var thread = Guid.Parse("02000000-0000-4000-8000-0000000000d1");
+        bed.Dataverse.Seed(new Entity("sprk_communicationthread", thread) { ["sprk_privacystate"] = new OptionSetValue(privacyState) });
+        SeedParent(bed, row => row["sprk_communicationthread"] = new EntityReference("sprk_communicationthread", thread));
+        FailReplies(bed, "GRAPH_SEND_FAILED", EmailChannelSender.SendOutcomeNotSent);
+
+        await RunAsync(bed);
+
+        Sent(bed).Should().HaveCount(2).And.OnlyContain(s => s.Communication.ThreadId == thread && s.Communication.InReplyToMessageId == null);
+        var rows = bed.Dataverse.All("sprk_communication")
+            .Where(r => r.GetAttributeValue<string>("sprk_internetmessageid") != "<origin@example.test>").ToList();
+        rows.Should().NotBeEmpty().And.OnlyContain(r => r.GetAttributeValue<bool>("sprk_isinternalonly") == internalOnly);
+    }
+
+    /// <summary>A reply that may have gone out is never followed by another email. MUTATION: resending on any failure sends a second one.</summary>
+    [Theory]
+    [InlineData(EmailChannelSender.SendOutcomeUnknown)]
+    [InlineData(null)] // no outcome is not "not sent"
+    public async Task AReplyWhoseOutcomeIsUnknown_IsNotSentAgain_AndIsRecorded(string? outcome)
+    {
+        var bed = OptedIn();
+        FailReplies(bed, "GRAPH_SEND_FAILED", outcome);
+
+        var runId = await RunAsync(bed);
+
+        Texts(bed).Should().Equal(InReviewText);
+        Failures(bed, runId).Should().Contain(
+            IntakeRunStore.StatusEmailFailureKey(IntakeRequestStages.AwaitingApproval), IntakeStatusNotifier.Codes.SendFailed);
+    }
+
+    /// <summary>Makes the mail channel fail every threaded reply with this problem; returns the replies it was asked for.</summary>
+    private static List<SendCommunicationRequest> FailReplies(IntakeRunTestBed bed, string code, string? outcome)
+    {
+        var replies = new List<SendCommunicationRequest>();
+        bed.Status.Channel.ReplyFault = request =>
+        {
+            replies.Add(request.Communication);
+            return new SdapProblemException(code, "Email Send Failed", "test", 500,
+                outcome is null ? null : new Dictionary<string, object> { [EmailChannelSender.SendOutcomeExtension] = outcome });
+        };
+        return replies;
     }
 
     // ── FR-12 (d): the channel default ────────────────────────────────────────────────────────────────────
@@ -384,6 +541,97 @@ public class IntakeStatusNotifierTests
 
         bed.Run.RequestStage().Should().Be(IntakeRequestStages.Returned);
         Texts(bed.Run).Should().Equal(InReviewText, AwaitingApprovalText, ReturnedText);
+    }
+
+    // ── Task 041: a run finished without documents ─────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task ARunFinishedWithoutDocuments_TellsTheRequesterThatOnce_OverAFailedLastWriteAndARedelivery()
+    {
+        var bed = OptedIn();
+        var runId = await bed.HeldAtReturnAsync(IntakeRunCodes.ReturnReleaseFailed, CoreAncestorResolver.ReturnReleaseHoldCodes.SubjectRestricted);
+        (bed.Door.HoldWith, bed.Door.HoldDetail) = (null, null);
+        await bed.Store.RecordRedriveAsync(runId, CancellationToken.None, requireHeld: true, "admin-1", withoutDocuments: true);
+        var failures = 0;
+        bed.Dataverse.RunWriteHook = (_, fields) =>
+            fields.TryGetValue(IntakeRunStore.RunStatus, out var status) && status is OptionSetValue { Value: (int)ProcessingJobStatus.Completed } && failures++ == 0
+                ? new TimeoutException("Test: the last run write timed out.")
+                : null;
+
+        for (var delivery = 0; delivery < 3; delivery++)
+        {
+            try
+            {
+                await bed.CreateHandler().ProcessAsync(IntakeRunTestBed.Job(runId), CancellationToken.None);
+            }
+            catch (TimeoutException)
+            {
+                // The delivery that ended after the email: the next one does the step again.
+            }
+        }
+
+        failures.Should().BeGreaterThan(1, "the last write failed once and was done again");
+        bed.RunStatus(runId).Should().Be((int)ProcessingJobStatus.Completed);
+        bed.RequestStage().Should().Be(IntakeRequestStages.Returned);
+        Texts(bed).Should().Equal(InReviewText, AwaitingApprovalText, "Your request has been reviewed. No documents are returned with it.");
+    }
+
+    [Theory]
+    [InlineData(true, IntakeStatusCycles.ReturnWithoutDocuments)]
+    [InlineData(false, IntakeStatusCycles.Return)]
+    public async Task TheHandler_NamesTheReturnByTheRunsDecision(bool withoutDocuments, string cycleKey)
+    {
+        var bed = OptedIn();
+        var runId = await bed.HeldAtReturnAsync(IntakeRunCodes.ReturnReleaseFailed, CoreAncestorResolver.ReturnReleaseHoldCodes.SubjectRestricted);
+        (bed.Door.HoldWith, bed.Door.HoldDetail) = (null, null);
+        await bed.Store.RecordRedriveAsync(runId, CancellationToken.None, requireHeld: true, "admin-1", withoutDocuments);
+
+        await bed.CreateHandler().ProcessAsync(IntakeRunTestBed.Job(runId), CancellationToken.None);
+
+        bed.Status.Markers.Claimed.Keys.Where(k => k.StartsWith($"intake-status:{runId:N}:{IntakeRequestStages.Returned}:", StringComparison.Ordinal))
+            .Should().Equal(IntakeStatusNotifier.MarkerKey(new IntakeStageChange(IntakeRunTestBed.RequestId, runId, IntakeRequestStages.Returned, cycleKey)));
+    }
+
+    [Theory]
+    [InlineData(IntakeStatusCycles.Return, ReturnedText)]
+    [InlineData(IntakeStatusCycles.ReturnWithoutDocuments, IntakeDoorReturnBase.WithoutDocumentsText)]
+    public async Task TheReturnedEmail_SaysWhatTheCycleNames_Once(string cycleKey, string text)
+    {
+        var bed = OptedIn();
+        var runId = await bed.CreateRunAsync("return-pass");
+
+        for (var write = 0; write < 2; write++)
+        {
+            await bed.Store.WriteRequestStageAsync(IntakeRunTestBed.RequestId, runId, IntakeRequestStages.Returned, makeCurrentRun: true, cycleKey, CancellationToken.None);
+        }
+
+        Texts(bed).Should().Equal(text);
+    }
+
+    // ── Task 043: the email door's return email is the requester's notice of the return ────────────────────────
+
+    [Theory]
+    [InlineData(IntakeChannels.Email, false)]
+    [InlineData(IntakeChannels.FrontDoor, true)]
+    [InlineData(IntakeChannels.Console, true)]
+    [InlineData(IntakeChannels.Copilot, true)]
+    public async Task ReturnedIsEmailedOnEveryChannelButEmail_AndTheOtherStagesOnEveryChannel(int channel, bool returnedIsEmailed)
+    {
+        var bed = OptedIn();
+        var request = bed.Dataverse.Get(IntakeRunStore.RequestEntity, IntakeRunTestBed.RequestId);
+        request[IntakeRunStore.RequestChannel] = new OptionSetValue(channel);
+        bed.Dataverse.Seed(request);
+        var runId = await bed.CreateRunAsync("return-pass");
+
+        await bed.Store.WriteRequestStageAsync(IntakeRunTestBed.RequestId, runId, IntakeRequestStages.InReview, makeCurrentRun: true, IntakeStatusCycles.Receive, CancellationToken.None);
+        await bed.Store.WriteRequestStageAsync(IntakeRunTestBed.RequestId, runId, IntakeRequestStages.Returned, makeCurrentRun: false, IntakeStatusCycles.Return, CancellationToken.None);
+
+        bed.RequestStage().Should().Be(IntakeRequestStages.Returned);
+        Texts(bed).Should().Equal(returnedIsEmailed ? [InReviewText, ReturnedText] : [InReviewText]);
+        bed.Status.Markers.Claimed.ContainsKey(IntakeStatusNotifier.MarkerKey(
+                new IntakeStageChange(IntakeRunTestBed.RequestId, runId, IntakeRequestStages.Returned, IntakeStatusCycles.Return)))
+            .Should().Be(returnedIsEmailed, "a status email that is not sent uses no marker");
+        Failures(bed, runId).Should().BeEmpty();
     }
 
     // ── Review F1-3: a write that leaves the stage as it was does not email, and neither does its redelivery ──

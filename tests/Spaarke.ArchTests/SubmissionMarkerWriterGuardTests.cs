@@ -70,6 +70,9 @@ public class SubmissionMarkerWriterGuardTests
     private static readonly IReadOnlyList<(string File, string Name)> KnownAliases = new[]
     {
         ("src/server/api/Sprk.Bff.Api/Services/Dataverse/ParentLineage.cs", "SubmissionMarkerColumn"), // task 088
+        // Data-onboarding 015 slice 4b: the one definition, which InheritedAccessPermission.SubmissionMarkerColumn is assigned. Read-only
+        // (the shared column rule's narrowing arm, a refusal); a write through it is found by Key.
+        ("src/server/shared/Spaarke.Dataverse/Invariants/RecordColumnSets.cs", "SubmissionMarkerColumn"),
         (Stager, "DocumentSubmissionMarkerColumn"), // task 095
     };
 
@@ -78,7 +81,7 @@ public class SubmissionMarkerWriterGuardTests
     {
         var scan = new Scan();
         foreach (var f in SourceScan.ServerSourceFiles())
-            ScanFile(Normalize(SourceScan.Relative(f)), File.ReadAllLines(f), scan);
+            ScanFile(Normalize(SourceScan.Relative(f)), SourceScan.ReadLines(f), scan);
 
         // Non-vacuity: both approved writers and both approved callers are seen.
         foreach (var w in ApprovedWriters)
@@ -102,7 +105,7 @@ public class SubmissionMarkerWriterGuardTests
     {
         Assert.Null(typeof(Spaarke.Dataverse.UpdateDocumentRequest).GetProperty("RestrictedBySubmission"));
 
-        var carriers = new[] { typeof(Spaarke.Dataverse.CreateDocumentRequest).Assembly, typeof(Program).Assembly }
+        var carriers = new[] { typeof(Spaarke.Dataverse.CreateDocumentRequest).Assembly, typeof(Program).Assembly, OnboardingJobHostAssembly.Value }
             .SelectMany(LoadableTypes)
             .Where(t => t.GetProperty("RestrictedBySubmission", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance) is not null)
             .Select(t => t.FullName)
@@ -115,7 +118,7 @@ public class SubmissionMarkerWriterGuardTests
     public void EveryConstantHoldingTheColumnIsMatchedByTheScan()
     {
         var found = SourceScan.ServerSourceFiles()
-            .SelectMany(f => AliasesIn(File.ReadAllLines(f)).Select(name => (File: Normalize(SourceScan.Relative(f)), Name: name)))
+            .SelectMany(f => AliasesIn(SourceScan.ReadLines(f)).Select(name => (File: Normalize(SourceScan.Relative(f)), Name: name)))
             .ToList();
 
         var problems = found.Except(KnownAliases).Select(a => $"NEW constant {a.Name} in {a.File}: list it")
@@ -156,8 +159,10 @@ public class SubmissionMarkerWriterGuardTests
         Assert.Contains(problems, p => p.StartsWith("NEW writer", StringComparison.Ordinal) && p.Contains("OtherWriter"));
         Assert.Contains(problems, p => p.StartsWith("CALLED from", StringComparison.Ordinal) && p.Contains("RefreshDocumentUpdate"));
         Assert.Contains(problems, p => p.StartsWith("SUBMISSION FLAG", StringComparison.Ordinal) && p.Contains("WorkerCreateAsync"));
+        // Task 155c: a positional flag and a named one both fire; a third argument named linkedAccess alone does not.
+        Assert.Equal(2, problems.Count(p => p.StartsWith("SUBMISSION FLAG", StringComparison.Ordinal) && p.Contains("WorkerCreateAsync")));
         // Must not fire: the approved create, the approved request, its create caller and the reads add nothing more.
-        Assert.Equal(5, problems.Count);
+        Assert.Equal(6, problems.Count);
         Assert.DoesNotContain(problems, p => p.Contains(" in ApprovedCreate") || p.Contains(" in ApprovedRequest")
             || p.Contains("Reads") || p.Contains(" CreateDocumentAsync:") || p.StartsWith("NO NARROWING", StringComparison.Ordinal));
 
@@ -177,6 +182,10 @@ public class SubmissionMarkerWriterGuardTests
         Assert.True(KeyMatches("SubmissionMarkerColumn"));
         Assert.True(KeyMatches("DocumentSubmissionMarkerColumn"));
         Assert.True(KeyMatches("InheritedAccessPermission.SubmissionMarkerColumn"));
+        // Data-onboarding 015 slice 4b: the shared definition is a key, and a constant assigned it is an alias.
+        Assert.True(KeyMatches("Spaarke.Dataverse.Invariants.RecordColumnSets.SubmissionMarkerColumn"));
+        Assert.Equal(new[] { "SharedKey" },
+            AliasesIn(new[] { "    internal const string SharedKey = Spaarke.Dataverse.Invariants.RecordColumnSets.SubmissionMarkerColumn;" }).ToArray());
     }
 
     private static bool KeyMatches(string name) => KeyedWrites[0].IsMatch($"update[{name}] = value;");
@@ -220,7 +229,7 @@ public class SubmissionMarkerWriterGuardTests
     {
         var uses = new List<Use>();
         foreach (var f in SourceScan.ServerSourceFiles())
-            uses.AddRange(ScanUses(Normalize(SourceScan.Relative(f)), File.ReadAllLines(f)));
+            uses.AddRange(ScanUses(Normalize(SourceScan.Relative(f)), SourceScan.ReadLines(f)));
 
         // Non-vacuity: the approved call of each is seen.
         Assert.True(uses.Any(u => u.Kind == UseKind.NarrowingPass && u.File == NarrowingCaller.File && u.Member == NarrowingCaller.Member),
@@ -545,12 +554,19 @@ public class SubmissionMarkerWriterGuardTests
     private static readonly Regex WriterCall = new(
         @"\b(?<callee>StageDocumentCommunicationFields|ApplyEmailCommunicationOutcome|ApprovedCreate|ApprovedRequest)\s*\((?<args>[^;]*)", RegexOptions.Compiled);
 
-    /// <summary>A third argument to the outcome: the submission flag.</summary>
+    /// <summary>
+    /// A third argument to the outcome: the submission flag. Task 155c: an argument from the third on that is NAMED
+    /// <c>linkedAccess:</c> is the decided Access Permission of a linked document (the worker passes the save's carried decision
+    /// that way), not the flag; any other third argument, positional or named, is the flag.
+    /// </summary>
     private static bool PassesSubmissionFlag(Call call) =>
-        call.Callee is "ApplyEmailCommunicationOutcome" or "ApprovedRequest" && call.Args.Split(',').Length >= 3;
+        call.Callee is "ApplyEmailCommunicationOutcome" or "ApprovedRequest"
+        && TopLevelArguments(call.Args).Args.Skip(2).Any(arg => !LinkedAccessArgument.IsMatch(arg));
+
+    private static readonly Regex LinkedAccessArgument = new(@"^\s*linkedAccess\s*:(?!:)", RegexOptions.Compiled);
 
     private static readonly Regex Alias = new(
-        @"\b(?:const|static\s+readonly)\s+string\s+(\w+)\s*=\s*""sprk_restrictedbysubmission""\s*;", RegexOptions.Compiled);
+        @"\b(?:const|static\s+readonly)\s+string\s+(\w+)\s*=\s*(?:""sprk_restrictedbysubmission""|(?:\w+\.)*RecordColumnSets\.SubmissionMarkerColumn)\s*;", RegexOptions.Compiled);
 
     private static readonly Regex Declaration = new(
         @"^\s*(?:(?:public|private|protected|internal|static|async|override|virtual|sealed|abstract|extern|unsafe|new|partial|readonly)\s+)*" +
@@ -658,6 +674,8 @@ public class SubmissionMarkerWriterGuardTests
             {
                 var restricted = ApprovedRequest(request, id);
                 var marked = ApprovedRequest(request, id, true);
+                var linked = ApprovedRequest(request, id, linkedAccess: decided?.Access);
+                var namedFlag = ApprovedRequest(request, id, submission: true, linkedAccess: decided);
                 await Task.CompletedTask;
             }
 

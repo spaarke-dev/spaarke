@@ -83,6 +83,12 @@ public sealed partial class RecordCreationServicePipelineSeamTests
     private Exception? _resolverFault;
     private Func<string, RecordTableRule?> _tableRules = RecordTableRules.Find;
 
+    /// <summary>The request the service's create runs in (none by default: a caller's right then raises nothing after its create).</summary>
+    private readonly HttpContextAccessor _requests = new();
+
+    /// <summary>The create's clock; it stands still unless a test moves it.</summary>
+    private readonly Microsoft.Extensions.Time.Testing.FakeTimeProvider _createClock = new();
+
     public RecordCreationServicePipelineSeamTests()
     {
         _user = new JournalingUserClient(_scripted, _journal);
@@ -401,6 +407,74 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         problem.Extensions["errorCode"].Should().Be(RecordCreationRefusal.OwnerUnavailableCode);
         problem.Detail.Should().NotContain("teams");
         _creates.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("sprk_accessinheritance")]
+    [InlineData("SPRK_AccessInheritance")]
+    public async Task CreateAsync_ACommunicationPayloadNamingItsAccessRecord_IsRefusedForACaller_AndCreatesNothing(string column)
+    {
+        // #4311 (must fire): a communication's access record is the BFF's alone, as a document's is. The create is app-only, so
+        // field security would not stop a caller's value; before #4311 it was written as given.
+        var body = new Dictionary<string, object>
+        {
+            ["sprk_subject"] = "Hello",
+            ["sprk_RegardingMatter_bind"] = $"/sprk_matters({OrdinaryMatter:D})",
+            [column] = "{\"v\":1,\"parents\":[],\"floorPermission\":100000000}",
+        };
+
+        var outcome = await Service().CreateAsync(WebApiRequest("sprk_communication", body), AsCaller(), CancellationToken.None);
+
+        outcome.Refusal!.Kind.Should().Be(RecordCreationRefusalKind.BlockedColumn);
+        outcome.Refusal.Detail.Should().ContainEquivalentOf("sprk_accessinheritance");
+        Journal().Should().NotContain(["user:check", "owner", "create"]);
+        _creates.Should().BeEmpty();
+        _scripted.Posts.Should().BeEmpty();
+        _scripted.Patches.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task CreateAsync_ACallersFiledCommunication_IsCreatedAppOnly_AndNothingIsWrittenAsTheCaller()
+    {
+        // #4311 (piece C, the identity pin): the column is field-secured to the BFF's writer profile, so the record may be written
+        // only as the app. A caller's create reads and checks as the caller and writes once, app-only; the caller's client is sent
+        // no write at all, so no payload naming the record ever runs as the caller.
+        var outcome = await Service().CreateAsync(
+            WebApiRequest("sprk_communication", new { sprk_subject = "Hello", sprk_RegardingMatter_bind = $"/sprk_matters({OrdinaryMatter:D})" }),
+            AsCaller(), CancellationToken.None);
+
+        outcome.Succeeded.Should().BeTrue(outcome.Refusal?.Detail);
+        var (table, _, _) = _creates.Should().ContainSingle().Subject;
+        table.Should().Be("sprk_communication");
+        Journal().Should().NotContain(["user:post", "user:patch", "user:delete"]);
+        _scripted.Posts.Should().BeEmpty("the row is never created as the caller");
+        _scripted.Patches.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task CreateAsync_ACallersCommunicationUnderARestrictedMatter_CarriesTheDecidedAccessRecord_InItsAppOnlyCreate()
+    {
+        // #4311 F3-1 (must fire): a communication records its own narrowing, so its create carries the decided value AND its
+        // sprk_accessinheritance record in the one app-only create body (InCreateAccessPermissionAsync -> BindInCreateAccessPermission).
+        _stamps.Set("sprk_matter", OrdinaryMatter, InheritedAccessPermission.Column, new OptionSetValue(InheritedAccessPermission.Restricted));
+        _communicationsHaveAccessRecordColumn = true; // the schema script has added the record column
+
+        var outcome = await Service().CreateAsync(
+            WebApiRequest("sprk_communication", new { sprk_subject = "Hello", sprk_RegardingMatter_bind = $"/sprk_matters({OrdinaryMatter:D})" }),
+            AsCaller(), CancellationToken.None);
+
+        outcome.Succeeded.Should().BeTrue(outcome.Refusal?.Detail);
+        var (table, _, fields) = _creates.Should().ContainSingle("one create, app-only").Subject;
+        table.Should().Be("sprk_communication");
+        fields.Should().ContainKey(InheritedAccessPermission.Column).WhoseValue.Should().Be(InheritedAccessPermission.Restricted);
+        fields.Should().ContainKey(AccessInheritance.Column, "the decided record rides the same create");
+        var (record, unreadable) = AccessInheritance.Parse(fields[AccessInheritance.Column] as string);
+        unreadable.Should().BeFalse();
+        record!.OwnPermission.Should().BeNull("a new row's inherited value is not its own");
+        record.FloorPermission.Should().Be(InheritedAccessPermission.Restricted);
+        record.Parents.Should().Contain($"sprk_matter:{OrdinaryMatter:D}");
+        _scripted.Posts.Should().BeEmpty("the record is never written as the caller");
+        _scripted.Patches.Should().BeEmpty();
     }
 
     [Fact]
@@ -739,6 +813,7 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         outcome.Refusal!.Kind.Should().Be(RecordCreationRefusalKind.OwnerUnresolved);
         outcome.Refusal.Code.Should().Be(RecordOwnerRefusal.NoOwnerSource);
         outcome.Refusal.Detail.Should().Contain("could not be decided consistently").And.Contain("NOT created");
+        outcome.Refusal.OwnerDecision!.NoParentAndNoActingUser.Should().BeFalse("the row names a parent");
         Problem(outcome, "sprk_workassignment").Status.Should().Be(StatusCodes.Status409Conflict);
         _createAttempts.Should().BeEmpty();
     }
@@ -757,6 +832,7 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         outcome.Refusal!.Kind.Should().Be(RecordCreationRefusalKind.OwnerUnresolved, outcome.Refusal.Detail);
         outcome.Refusal.Code.Should().Be(RecordOwnerRefusal.NoOwnerSource);
         outcome.Refusal.Detail.Should().Contain("cannot be filed under a secure record").And.Contain("NOT created");
+        outcome.Refusal.OwnerDecision!.NoParentAndNoActingUser.Should().BeFalse("the row names a parent");
         Problem(outcome, "task").Status.Should().Be(StatusCodes.Status409Conflict);
         _createAttempts.Should().BeEmpty();
     }
@@ -817,10 +893,11 @@ public sealed partial class RecordCreationServicePipelineSeamTests
                 return Journaled("restamp", () => _stamps.Service.RetrieveAsync(t, id, c, ct));
             });
         restampEntities
-            .Setup(e => e.UpdateAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
-            .Returns((string t, Guid id, Dictionary<string, object> f, CancellationToken ct) => Journaled("restamp", async () =>
+            .Setup(e => e.UpdateIfRowVersionMatchesAsync(
+                It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
+            .Returns((string t, Guid id, string v, Dictionary<string, object> f, CancellationToken ct) => Journaled("restamp", async () =>
             {
-                await _stamps.Service.UpdateAsync(t, id, f, ct);
+                await _stamps.Service.UpdateIfRowVersionMatchesAsync(t, id, v, f, ct);
                 ApplyToTheCreatedShareRow(t, id, f); // task 042b: one Dataverse, as the mirror after it reads the row
             }));
         restampEntities
@@ -840,7 +917,7 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         return new RecordCreationService(
             resolver, _appOnly.Object, _readBack.Object, SecureRootFilingGateFixtures.NothingSecure(), restamper, shares,
             new JournalingScopes(new ServiceCollection().AddSingleton(_recordTypes.Object).BuildServiceProvider().GetRequiredService<IServiceScopeFactory>(), _journal),
-            _publisher, _logger)
+            _publisher, _logger, _telemetry, _requests, _createClock)
         {
             TableRules = t => _tableRules(t),
         };
@@ -961,6 +1038,7 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         }
 
         _stamps.Row(table, id, [.. lookups]);
+        _afterCreate?.Invoke(table, id, fields);
         if (SecureChildLineage.IsChild(table))
         {
             _shareWorld.Add(table, id, [.. shareColumns]);

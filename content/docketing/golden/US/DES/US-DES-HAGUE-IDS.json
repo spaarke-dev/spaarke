@@ -1,0 +1,130 @@
+{
+  "schemaVersion": "rule-golden-v1",
+  "ruleKey": "US-DES-HAGUE-IDS",
+  "description": "Draft - not counsel-verified. Hague designation of the US: information disclosure statement within 3 months of the publication of the international registration (promoted from legacy 208/2123, corrected). Synthetic facts (publications on Fridays, the International Designs Bulletin day); dates computed by hand on the USPTO calendar and checked with an independent script, not with the engine.",
+  "asOf": "2026-12-08",
+  "calendarKnownAt": "2026-12-08T12:00:00Z",
+  "facts": {
+    "asset.office.st3Code": "US",
+    "asset.ipType": "DESIGN",
+    "asset.filingType.code": "XX-DES-HD"
+  },
+  "cases": [
+    {
+      "key": "published-october-weekend-roll",
+      "title": "International registration designating the US published Friday 2026-10-30: 3 months is Saturday 2027-01-30, rolled to Monday 2027-02-01",
+      "source": "37 CFR 1.97(b)(4); 35 U.S.C. 21(b); MPEP 609.04(b); rule US-DES-HAGUE-IDS",
+      "action": {
+        "typeCode": "US.DES.HAGUE.IR.PUBLISHED",
+        "baseDate": "2026-10-30"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "due",
+            "taskType": "PAT.IDS.FILE",
+            "class": "Mandatory",
+            "computed": "2027-01-30",
+            "due": "2027-02-01"
+          }
+        ]
+      }
+    },
+    {
+      "key": "published-thanksgiving-weekend",
+      "title": "Published Friday 2027-08-27: 3 months is Saturday 2027-11-27 (after Thanksgiving), rolled to Monday 2027-11-29",
+      "source": "37 CFR 1.97(b)(4); 35 U.S.C. 21(b); rule US-DES-HAGUE-IDS",
+      "action": {
+        "typeCode": "US.DES.HAGUE.IR.PUBLISHED",
+        "baseDate": "2027-08-27"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "due",
+            "taskType": "PAT.IDS.FILE",
+            "class": "Mandatory",
+            "computed": "2027-11-27",
+            "due": "2027-11-29"
+          }
+        ]
+      }
+    },
+    {
+      "key": "published-april-no-roll",
+      "title": "Published Friday 2027-04-02: 3 months is Friday 2027-07-02, a business day",
+      "source": "37 CFR 1.97(b)(4); rule US-DES-HAGUE-IDS",
+      "action": {
+        "typeCode": "US.DES.HAGUE.IR.PUBLISHED",
+        "baseDate": "2027-04-02"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "due",
+            "taskType": "PAT.IDS.FILE",
+            "class": "Mandatory",
+            "computed": "2027-07-02",
+            "due": "2027-07-02"
+          }
+        ]
+      }
+    },
+    {
+      "key": "ids-filed-closes",
+      "title": "Filing the IDS completes the item (inferred group: a person confirms)",
+      "source": "rule US-DES-HAGUE-IDS closing Action",
+      "action": {
+        "typeCode": "US.PAT.IDS.FILED",
+        "baseDate": "2026-12-15"
+      },
+      "openBlocks": [
+        {
+          "blockId": "blk-hague-ids-1",
+          "ruleKey": "US-DES-HAGUE-IDS",
+          "ruleVersion": 1
+        }
+      ],
+      "expect": {
+        "tasks": [],
+        "closes": [
+          {
+            "taskTypes": ["PAT.IDS.FILE"],
+            "outcome": "Completed",
+            "gate": "Confirm"
+          }
+        ]
+      }
+    },
+    {
+      "key": "neg-national-design",
+      "title": "Negative: a national US design application has no international registration (its IDS window is US-PAT-IDS-FILING)",
+      "source": "37 CFR 1.97(b)(1), (b)(4); rule US-DES-HAGUE-IDS match tests",
+      "action": {
+        "typeCode": "US.DES.HAGUE.IR.PUBLISHED",
+        "baseDate": "2026-10-30"
+      },
+      "facts": {
+        "asset.filingType.code": "US-DES-APP"
+      },
+      "expect": {
+        "tasks": []
+      }
+    },
+    {
+      "key": "neg-designation-of-another-office",
+      "title": "Negative: a Hague designation of the European Union is not a US designation",
+      "source": "rule US-DES-HAGUE-IDS scope (office US)",
+      "action": {
+        "typeCode": "US.DES.HAGUE.IR.PUBLISHED",
+        "baseDate": "2026-10-30"
+      },
+      "facts": {
+        "asset.office.st3Code": "EM"
+      },
+      "expect": {
+        "tasks": []
+      }
+    }
+  ]
+}

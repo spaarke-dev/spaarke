@@ -1,0 +1,116 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-PAT-CTRS-006",
+  "synthetic": true,
+  "channel": "emailWithAttachment",
+  "email": {
+    "from": "USPTO Patent Center Notices <no-reply@notices.uspto.example>",
+    "to": [
+      "docketing@tavistock-rune.example"
+    ],
+    "sentAt": "2026-11-24T14:41:00Z",
+    "subject": "Restriction Requirement - Application 16/542994",
+    "body": "Please find attached the official communication for application 16/542994.\nThe full text is in the attached PDF. No further action has been taken on our side.\n\nDocket system notice, do not reply."
+  },
+  "attachments": [
+    {
+      "fileName": "communication-006.pdf",
+      "contentType": "application/pdf",
+      "textSource": "pdfText",
+      "text": "United States Patent and Trademark Office\nRestriction Requirement\nDocument Code: CTRS\nMail Date: 24 Nov 2026\nApplication No.: 16/542994\nExaminer: Odette Marchbanks    Art Unit: 2545\nApplicant: Sablecrest Diagnostics Inc.\nAttorney Docket No.: QDA-1015\n\nThe application contains claims directed to distinct inventions, namely Group I (claims 1-12) and Group II (claims 13-22). Election of a single group, with or without traverse, is required.\n\nThe period for reply is 2 months from the date shown above; later replies need paid extensions.\n\nRelated earlier application: 18/760,267.\n\nPlease reply to: Commissioner for Patents, Office of Correspondence."
+    }
+  ],
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.PAT.OA.RESTRICTION.MAILED",
+    "ipType": "PATENT",
+    "office": "US",
+    "recognition": {
+      "expected": "documentCode",
+      "signals": [
+        {
+          "kind": "ifwDocumentCode",
+          "value": "CTRS",
+          "span": {
+            "part": "attachment.0",
+            "start": 81,
+            "end": 85,
+            "text": "CTRS"
+          }
+        },
+        {
+          "kind": "titlePhrase",
+          "value": "Restriction Requirement",
+          "span": {
+            "part": "email.subject",
+            "start": 0,
+            "end": 23,
+            "text": "Restriction Requirement"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "mailDate",
+      "value": "2026-11-24",
+      "span": {
+        "part": "attachment.0",
+        "start": 97,
+        "end": 108,
+        "text": "24 Nov 2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "responsePeriod",
+        "value": "P2M",
+        "span": {
+          "part": "attachment.0",
+          "start": 467,
+          "end": 475,
+          "text": "2 months"
+        }
+      },
+      {
+        "name": "restrictionGroups",
+        "value": [
+          "I:1-12",
+          "II:13-22"
+        ],
+        "span": {
+          "part": "attachment.0",
+          "start": 324,
+          "end": 373,
+          "text": "Group I (claims 1-12) and Group II (claims 13-22)"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "applicationNumber",
+      "normalised": "16542994",
+      "span": {
+        "part": "email.subject",
+        "start": 38,
+        "end": 47,
+        "text": "16/542994"
+      },
+      "distractors": [
+        {
+          "numberKind": "applicationNumber",
+          "normalised": "18760267",
+          "span": {
+            "part": "attachment.0",
+            "start": 569,
+            "end": 579,
+            "text": "18/760,267"
+          }
+        }
+      ]
+    },
+    "variant": [
+      "multi-number",
+      "day-month-date",
+      "attachment"
+    ]
+  }
+}

@@ -1,0 +1,100 @@
+[
+  {
+    "Time": "2026-12-09T10:00:50Z",
+    "User": "c0ffee01",
+    "Method": "server/discover",
+    "Tool": null,
+    "Outcome": null
+  },
+  {
+    "Time": "2026-12-09T10:00:51Z",
+    "User": "c0ffee01",
+    "Method": "tools/list",
+    "Tool": null,
+    "Outcome": null
+  },
+  {
+    "Time": "2026-12-09T10:01:00Z",
+    "User": "c0ffee01",
+    "Method": "tools/call",
+    "Tool": null,
+    "Outcome": null
+  },
+  {
+    "Time": "2026-12-09T10:01:01Z",
+    "User": "c0ffee01",
+    "Method": null,
+    "Tool": "spaarke_review_agreement",
+    "Outcome": "ok"
+  },
+  {
+    "Time": "2026-12-09T10:20:50Z",
+    "User": "c0ffee01",
+    "Method": "tools/list",
+    "Tool": null,
+    "Outcome": null
+  },
+  {
+    "Time": "2026-12-09T10:21:00Z",
+    "User": "c0ffee01",
+    "Method": "tools/call",
+    "Tool": null,
+    "Outcome": null
+  },
+  {
+    "Time": "2026-12-09T10:21:01Z",
+    "User": "c0ffee01",
+    "Method": null,
+    "Tool": "spaarke_summarize_redline",
+    "Outcome": "ok"
+  },
+  {
+    "Time": "2026-12-09T10:40:50Z",
+    "User": "c0ffee01",
+    "Method": "tools/list",
+    "Tool": null,
+    "Outcome": null
+  },
+  {
+    "Time": "2026-12-09T10:41:00Z",
+    "User": "c0ffee01",
+    "Method": "tools/call",
+    "Tool": null,
+    "Outcome": null
+  },
+  {
+    "Time": "2026-12-09T10:41:01Z",
+    "User": "c0ffee01",
+    "Method": null,
+    "Tool": "spaarke_get_agreement_review",
+    "Outcome": "ok"
+  },
+  {
+    "Time": "2026-12-09T11:00:50Z",
+    "User": "c0ffee01",
+    "Method": "tools/list",
+    "Tool": null,
+    "Outcome": null
+  },
+  {
+    "Time": "2026-12-09T11:01:00Z",
+    "User": "c0ffee01",
+    "Method": "tools/call",
+    "Tool": null,
+    "Outcome": null
+  },
+  {
+    "Time": "2026-12-09T11:01:01Z",
+    "User": "c0ffee01",
+    "Method": null,
+    "Tool": "spaarke_search_documents",
+    "Outcome": "ok"
+  },
+  {
+    "Time": "2026-12-09T11:20:50Z",
+    "User": "c0ffee01",
+    "Method": "tools/list",
+    "Tool": null,
+    "Outcome": null
+  }
+]

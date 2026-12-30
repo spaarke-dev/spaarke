@@ -1,0 +1,75 @@
+{
+  "$comment": "Mirror of sprk_analysisaction.sprk_inputschema for agreement-redline-summary (specialist-legal-agents-contracts-r2 task 021, FR-18). The Action is reached only through IAgreementAi.SummarizeRedlineAsync (the Binding carries no tool description, so it is never loop-projected); the schema documents the operand the facade sends as the '## Input' section ({ contract_type, side, positions, changes }): changes are the SUBSTANTIVE changes of the markup-changes document the contract engine's markup_reader.py writes (a format-only change is never sent), reduced to what the model needs and bounded by the facade; positions are the signed-in caller's compiled positions for that side, never retrieved and never chosen by an agent (FR-09). Property-level \"required\": true is FORBIDDEN (use the object-level required array). actionCode carries NO version suffix. The tenant id travels in the LinearRunContext, never in the operand. Deployed to the row by scripts/ebilling/Ensure-ActionRow.ps1 -ActionCode agreement-redline-summary (task 040, owner go).",
+  "actionCode": "agreement-redline-summary",
+  "environment": "spaarkedev1",
+  "inputSchema": {
+    "type": "object",
+    "required": ["contract_type", "side", "positions", "changes"],
+    "properties": {
+      "contract_type": {
+        "type": "string",
+        "description": "The sprk_agreementtype key of the agreement, for example msa."
+      },
+      "side": {
+        "type": "string",
+        "description": "The party the review is for: one of mutual, disclosing, receiving, customer, supplier, provider, licensor, licensee, controller, processor."
+      },
+      "positions": {
+        "type": "array",
+        "description": "The caller's compiled positions in force for that side, in compile order.",
+        "items": {
+          "type": "object",
+          "required": ["topic", "position"],
+          "properties": {
+            "topic": {
+              "type": "string",
+              "description": "The catalogue topic id, for example msa.term."
+            },
+            "position": {
+              "type": "string",
+              "description": "The position, plain text."
+            }
+          }
+        }
+      },
+      "changes": {
+        "type": "array",
+        "description": "The counterparty's substantive changes in document order. Never a format-only change.",
+        "items": {
+          "type": "object",
+          "required": ["change_id", "kind", "clause", "to_clause", "old_text", "new_text", "context"],
+          "properties": {
+            "change_id": {
+              "type": "string",
+              "description": "The reader's id for the change (c1, c2, ...). The answer is keyed by it."
+            },
+            "kind": {
+              "type": "string",
+              "description": "insert, delete, replace or move."
+            },
+            "clause": {
+              "type": ["string", "null"],
+              "description": "The clause number in the original document where the change is (for a move, where the text came from); null when there is none."
+            },
+            "to_clause": {
+              "type": ["string", "null"],
+              "description": "A move's destination clause; null for any other kind."
+            },
+            "old_text": {
+              "type": ["string", "null"],
+              "description": "The removed text (delete, replace, move); null for an insertion. May be cut short."
+            },
+            "new_text": {
+              "type": ["string", "null"],
+              "description": "The added text (insert, replace, move); null for a deletion. May be cut short."
+            },
+            "context": {
+              "type": ["string", "null"],
+              "description": "The start of the clause the change is in; null when there is none. May be cut short."
+            }
+          }
+        }
+      }
+    }
+  }
+}

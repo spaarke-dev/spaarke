@@ -1,15 +1,10 @@
 using System.Security.Claims;
-using System.Text.Encodings.Web;
 using System.Text.RegularExpressions;
 using FluentAssertions;
-using Microsoft.AspNetCore.Authentication;
-using Microsoft.AspNetCore.TestHost;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Options;
 using Moq;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Services.Ai.Context;
+using Sprk.Bff.Api.Services.Communication;
 using Sprk.Bff.Api.Tests.Integration.Contract.Signals;
 using Xunit;
 using static Sprk.Bff.Api.Tests.Api.Communication.CommunicationRecordAuthorizationHost;
@@ -39,8 +34,14 @@ public sealed class CommunicationSendContractBaselineTests : IClassFixture<Commu
 
     // ── The frozen bodies (recorded 2026-12-02 on 82c75f0a70, before the extraction) ─────────────────────────
 
+    /// <summary>
+    /// The success body, re-recorded 2026-12-09 (bff-performance-r1 task 021, owner decision #d021): the ONE intended change is
+    /// <c>archivalWarning</c>, from a string (the inline .eml archive's failure text on this host) to null. The host's queue now
+    /// answers, as production's does, so the email's post-send work (the .eml archive among it) is queued: <c>archivedDocumentId</c>
+    /// and <c>archivalWarning</c> are both null, meaning "archive pending". Every other member, value and the order are unchanged.
+    /// </summary>
     private const string SentBody =
-        """{"communicationId":"<guid-1>","graphMessageId":"<volatile>","status":659490002,"sentAt":"<volatile>","from":"noreply@contoso.com","correlationId":"<volatile>","archivedDocumentId":null,"archivalWarning":"<volatile>","attachmentCount":0,"attachmentRecordWarning":null}""";
+        """{"communicationId":"<guid-1>","graphMessageId":"<volatile>","status":659490002,"sentAt":"<volatile>","from":"noreply@contoso.com","correlationId":"<volatile>","archivedDocumentId":null,"archivalWarning":null,"attachmentCount":0,"attachmentRecordWarning":null}""";
 
     private const string NoRecipientBody =
         """{"type":"https://spaarke.com/errors/VALIDATION_ERROR","title":"Validation Error","detail":"At least one recipient (To) is required.","status":400,"correlationId":"<volatile>","extensions":{"code":"VALIDATION_ERROR","correlationId":"<volatile>"}}""";
@@ -82,6 +83,8 @@ public sealed class CommunicationSendContractBaselineTests : IClassFixture<Commu
 
         await AssertFrozenAsync(response, 200, "application/json; charset=utf-8", SentBody, generatedGuids: true);
         _host.EmailSender.Sent.Should().ContainSingle();
+        _host.SubmittedJobs.Should().ContainSingle(j => j.JobType == CommunicationPostSendJobHandler.JobTypeName,
+            "the body records the queued shape (task 021, #d021)");
     }
 
     // ── a 400 the service raises ─────────────────────────────────────────────────────────────────────────────
@@ -141,18 +144,9 @@ public sealed class CommunicationSendContractBaselineTests : IClassFixture<Commu
     [Fact]
     public async Task Send_Unauthenticated_Returns401()
     {
-        using var anonymous = _host.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
-        {
-            services.AddAuthentication().AddScheme<AuthenticationSchemeOptions, AnonymousAuthHandler>(AnonymousAuthHandler.SchemeName, _ => { });
-            services.PostConfigure<AuthenticationOptions>(o =>
-            {
-                o.DefaultAuthenticateScheme = AnonymousAuthHandler.SchemeName;
-                o.DefaultChallengeScheme = AnonymousAuthHandler.SchemeName;
-            });
-        }));
-        using var client = anonymous.CreateClient();
-
-        var response = await client.SendAsync(Request(HttpMethod.Post, SendRoute, SendBody(), withToken: false));
+        // No authenticated caller: the class host's test auth handler answers NoResult for the anonymous header, so the route's own
+        // challenge answers 401 (owner decision 2026-12-12, task 036). A request with no token alone is still authenticated there.
+        var response = await _host.SendAsync(Request(HttpMethod.Post, SendRoute, SendBody(), withToken: false, anonymous: true));
 
         await AssertFrozenAsync(response, 401, string.Empty, string.Empty);
         _host.EmailSender.Sent.Should().BeEmpty();
@@ -227,12 +221,12 @@ public sealed class CommunicationSendContractBaselineTests : IClassFixture<Commu
 
     /// <summary>
     /// Success-body members whose VALUE changes per run, beyond <see cref="GoldenContract.VolatileFields"/>: <c>sentAt</c> (the clock),
-    /// <c>graphMessageId</c> (the per-request correlation id: Graph sendMail returns no message id) and <c>archivalWarning</c> (the
-    /// after-send .eml archive's failure text, which on this host comes from its <c>IDataverseService</c> double, not from the route).
-    /// The members themselves, their order and every other value stay pinned.
+    /// <c>graphMessageId</c> (the per-request correlation id: Graph sendMail returns no message id). Task 021 (#d021): <c>archivalWarning</c>
+    /// left this set; with the archive queued its value is a fixed null, so it is pinned like every other member. The members
+    /// themselves, their order and every other value stay pinned.
     /// </summary>
     private static readonly Regex VolatileSuccessMembers = new(
-        "(\"(?:sentAt|graphMessageId|archivalWarning)\"\\s*:\\s*)\"[^\"]*\"", RegexOptions.Compiled | RegexOptions.CultureInvariant);
+        "(\"(?:sentAt|graphMessageId)\"\\s*:\\s*)\"[^\"]*\"", RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
     /// <summary>Status, Content-Type and the normalised body, exactly.</summary>
     private static async Task AssertFrozenAsync(
@@ -246,14 +240,5 @@ public sealed class CommunicationSendContractBaselineTests : IClassFixture<Commu
             $"the REST bytes of POST {SendRoute} are frozen (task 040).{Environment.NewLine}"
             + $"  expected: {status} {contentType}{Environment.NewLine}{body}{Environment.NewLine}"
             + $"  actual:   {observed.Status} {observed.ContentType}{Environment.NewLine}{actualBody}");
-    }
-
-    /// <summary>Authenticates nobody: the route's own authentication challenge answers.</summary>
-    private sealed class AnonymousAuthHandler(IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder)
-        : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
-    {
-        public const string SchemeName = "SendContractAnonymous";
-
-        protected override Task<AuthenticateResult> HandleAuthenticateAsync() => Task.FromResult(AuthenticateResult.NoResult());
     }
 }

@@ -311,11 +311,7 @@ internal sealed class SearchDocumentsTool : McpToolDefinition
             partial ? " The results may be incomplete." : string.Empty,
             response.Results.Count, kept.Count, truncated, limit, offset, offsetContinues);
 
-        var text = new System.Text.StringBuilder()
-            .Append(page.Header)
-            .Append('\n')
-            .Append(lines)
-            .ToString();
+        var text = SearchToolSupport.TextOf(page, kept.Count, lines);
 
         return DecisionToolCall.Success(
             text, new SearchDocumentsContent(kept, limit, offset, page.HasMore, truncated, page.NextOffset, warnings is { Count: > 0 } ? warnings : null));

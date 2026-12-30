@@ -189,8 +189,8 @@ export function renderMatchReason(raw: string): React.ReactNode[] {
   return nodes.length > 0 ? nodes : [raw.replace(ANY_TAG_PATTERN, '')];
 }
 
-// Recreated locally per `.claude/patterns/ui/thin-scrollbar.md` — the add-in does not depend on
-// `@spaarke/ui-components` (this project's documented ADR-012 Path-A exception). Values match the
+// Recreated locally per `.claude/patterns/ui/thin-scrollbar.md` — the add-in does not import the
+// `@spaarke/ui-components` barrel; it takes only exact-path aliases to Xrm-free files. Values match the
 // canonical `src/client/shared/Spaarke.UI.Components/src/theme/scrollbar.ts` exactly (hidden until
 // hover / focus-within, ADR-051 A1). Semantic tokens only (ADR-021): `colorNeutralStroke1` resolves to
 // the correct thumb color in both light and dark theme automatically — no hardcoded hex, no branching.

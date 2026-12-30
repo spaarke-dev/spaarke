@@ -4,6 +4,7 @@ using System.Text.Json;
 using Azure.Messaging.ServiceBus;
 using Microsoft.Extensions.Options;
 using Sprk.Bff.Api.Configuration;
+using Sprk.Bff.Api.Infrastructure.Auth;
 
 namespace Sprk.Bff.Api.Services.Jobs;
 
@@ -13,18 +14,32 @@ namespace Sprk.Bff.Api.Services.Jobs;
 /// </summary>
 public class JobSubmissionService
 {
-    private readonly ServiceBusClient _serviceBusClient;
+    private readonly ServiceBusSenderCache _senderCache;
     private readonly ILogger<JobSubmissionService> _logger;
     private readonly string _queueName;
     private readonly string _communicationQueueName;
 
+    /// <summary>
+    /// Standalone construction (the ~30 unit tests that mock this class pass a client): builds a private
+    /// <see cref="ServiceBusSenderCache"/> over <paramref name="serviceBusClient"/>. The container does NOT use this constructor:
+    /// <c>JobProcessingModule</c> registers the service with the shared cache through the constructor below.
+    /// </summary>
     public JobSubmissionService(
         IOptions<ServiceBusOptions> serviceBusOptions,
         ILogger<JobSubmissionService> logger,
         ServiceBusClient serviceBusClient)
+        : this(serviceBusOptions, logger,
+            new ServiceBusSenderCache(serviceBusClient ?? throw new ArgumentNullException(nameof(serviceBusClient))))
+    {
+    }
+
+    public JobSubmissionService(
+        IOptions<ServiceBusOptions> serviceBusOptions,
+        ILogger<JobSubmissionService> logger,
+        ServiceBusSenderCache senderCache)
     {
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
-        _serviceBusClient = serviceBusClient ?? throw new ArgumentNullException(nameof(serviceBusClient));
+        _senderCache = senderCache ?? throw new ArgumentNullException(nameof(senderCache));
 
         var options = serviceBusOptions?.Value ?? throw new ArgumentNullException(nameof(serviceBusOptions));
         _queueName = options.QueueName;
@@ -128,7 +143,8 @@ public class JobSubmissionService
     {
         try
         {
-            var sender = _serviceBusClient!.CreateSender(queueName);
+            // The shared per-queue sender: the cache owns its lifetime, so it is not disposed here.
+            var sender = _senderCache.Get(queueName);
 
             // Serialize job to JSON
             var messageBody = JsonSerializer.Serialize(job, new JsonSerializerOptions

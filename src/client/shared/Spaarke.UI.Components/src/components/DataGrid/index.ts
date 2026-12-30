@@ -37,6 +37,11 @@ export type {
   UrlParentContextSpec,
 } from './DataGridPageShell';
 
+// ─── MatterDrillThroughPage — the body of a matter-scoped drill-through Custom Page (#3052) ───
+// sprk_invoicespage / sprk_kpiassessmentspage: Matter id from the URL or host form -> parentContext -> DataGridPageShell.
+export { MatterDrillThroughPage, parseMatterId } from './MatterDrillThroughPage';
+export type { MatterDrillThroughPageProps } from './MatterDrillThroughPage';
+
 // ─── Side-pane infrastructure (task 035 generalization) ───
 // Cross-iframe filter transport + React hook + lifecycle orchestrator. Used by
 // DataGridPageShell internally and exposed for hosts that mount <DataGrid />

@@ -21,6 +21,7 @@ import { _resetNavPropCacheForTests, type IResolverWriteContext } from '../../..
 import type { EmailConnectionsReviewProps } from '../../EmailAssociationsAndTracking/EmailAssociationsAndTracking.types';
 
 const HOST_ID = '22222222-2222-2222-2222-222222222222';
+const MATTER_ID = '22222222-2222-4222-8222-000000000001';
 const STATUS_PENDING = 100000001;
 const STATUS_RESOLVED = 100000000;
 
@@ -53,7 +54,14 @@ function makeWriteContext(): IResolverWriteContext {
   return {
     webApi: {
       updateRecord: jest.fn().mockResolvedValue({}),
-      retrieveMultipleRecords: jest.fn().mockResolvedValue({ entities: [] }),
+      // Candidate names are resolved through the reader's own access: the reader can read the matter.
+      retrieveMultipleRecords: jest.fn(async (entity: string) =>
+        entity === 'sprk_recordtype_ref'
+          ? { entities: [{ sprk_recorddisplaynamefield: 'test_name', sprk_regardingrecordnumberfield: 'test_number' }] }
+          : entity === 'sprk_matter'
+            ? { entities: [{ sprk_matterid: MATTER_ID, test_name: 'Acme v Beta', test_number: 'MAT-1' }] }
+            : { entities: [] }
+      ),
     } as unknown as IResolverWriteContext['webApi'],
     hostEntity: 'sprk_communication',
     hostRecordId: HOST_ID,
@@ -81,7 +89,7 @@ function provenance(): string {
       {
         field: 'sprk_regardingmatter',
         targetEntity: 'sprk_matter',
-        targetId: 'mtr-1',
+        targetId: MATTER_ID,
         targetName: 'Acme v Beta',
         reinforcedConfidence: 0.82,
         deterministicConfidence: 0.82,
@@ -140,7 +148,7 @@ describe('RelatedToCell', () => {
     fireEvent.click(screen.getByTestId('related-to-open-picker'));
 
     expect(await screen.findByTestId('email-connections-review')).toBeInTheDocument();
-    expect(screen.getByRole('radio', { name: /Acme v Beta/ })).toBeInTheDocument();
+    expect(await screen.findByRole('radio', { name: /Acme v Beta/ })).toBeInTheDocument();
   });
 
   it('Confirm writes via the single applyRegardingSelection path (hostRecordId===communicationId); fires onConfirmed', async () => {

@@ -47,7 +47,7 @@ public class RecordTableCopiedDefaultGuardTests
         foreach (var file in SourceScan.ServerSourceFiles())
         {
             var relative = SourceScan.Relative(file).Replace('\\', '/');
-            var text = File.ReadAllText(file);
+            var text = SourceScan.ReadText(file);
 
             var declared = Declarations(text);
             if (declared > 0 && relative != Registry)

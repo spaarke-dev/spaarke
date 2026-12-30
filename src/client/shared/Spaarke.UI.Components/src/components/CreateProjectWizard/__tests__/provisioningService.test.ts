@@ -781,7 +781,8 @@ describe('provisionSecureProject — failure classification', () => {
           { systemUserId, reasonCode: 'sdap.provision.principal_external_on_restricted', message: 'x' },
         ],
         noInternalReader: true,
-        noInternalReaderMessage: 'Nobody internal can open this project now. An administrator must share it with an internal user.',
+        noInternalReaderMessage:
+          'Nobody internal can open this project now. An administrator must share it with an internal user.',
       })
     );
 

@@ -41,6 +41,7 @@ import tempfile
 import zipfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import playbook_parse  # noqa: E402  (collapse_repeated_version for the provenance line)
 try:
     from lxml import etree
     import safe_docx
@@ -63,8 +64,8 @@ MANUAL_HEADING = "Changes to make by hand"
 NOT_APPLIED = "Not applied – make this change by hand: "
 SUMMARY_BOOKMARK = "Sprk_Summary"
 DEFAULT_RATINGS_INTRO = ("This page is an internal review aid. It rates each playbook topic against {{review_basis}}; "
-                         "the colour of the Rating cell follows the rating. Draft for attorney review; not legal "
-                         "advice. Remove this page and the margin comments before the document is used.")
+                         "the colour of the Rating cell follows the rating. "
+                         "Remove this page and the margin comments before the document is used.")
 DEFAULT_INTRO = ("This page is an internal review aid. It lists each proposed revision, linked to the clause, "
                  "based on {{review_basis}}, for the {{side}} party with a {{posture}} posture. "
                  "Remove this page and the margin comments before sending the agreement to the other side.")
@@ -292,7 +293,7 @@ def insert_summary(doc, plan, intro, refusals=None):
         sub += " – " + " and ".join(ag["parties"])
     block.append(para([run(sub, size_half_pts=18, italic=True)], after=60))
     if plan.get("provenance"):
-        block.append(para([run(plan["provenance"], size_half_pts=16, italic=True, colour="404040")], after=60))
+        block.append(para([run(playbook_parse.collapse_repeated_version(plan["provenance"]), size_half_pts=16, italic=True, colour="404040")], after=60))
     block.append(para([run(fill_intro(intro, plan, len(rows)), size_half_pts=17)], after=120))
     if ratings:
         block.append(build_ratings_table(ratings))

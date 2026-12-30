@@ -2,13 +2,10 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using FluentAssertions;
-using Microsoft.AspNetCore.TestHost;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
 using Spaarke.Dataverse;
-using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Models.Office;
 using Sprk.Bff.Api.Tests.Api.Office;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Sprk.Bff.Api.Tests.Services.Compose;
 using Xunit;
 
@@ -34,7 +31,15 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave;
 /// </remarks>
 [Trait("status", "task-138-word-add-in-r1")]
 public class OfficeEmailReSaveAddsAttachmentsTests
+    : SharedHostTest<OfficeVersionSaveOptionalSwapsHost>, IClassFixture<OfficeVersionSaveOptionalSwapsHost>
 {
+    // bff-test-host-sharing-r1 task 012: one host for the class; each test takes a fresh world (Fixture.UseNewWorld()), and the
+    // fixture empties the distributed and memory caches between tests, so no idempotency replay or finalization mark leaks.
+    public OfficeEmailReSaveAddsAttachmentsTests(OfficeVersionSaveOptionalSwapsHost fixture)
+        : base(fixture)
+    {
+    }
+
     private const string RfcId = "<CAF0-138-resave@mail.example.com>";
     private const string A = "Settlement terms.pdf";
     private const string B = "Exhibit A.pdf";
@@ -49,9 +54,8 @@ public class OfficeEmailReSaveAddsAttachmentsTests
     [Fact]
     public async Task ReSave_NamingAMissingAttachment_QueuesExactlyThatOne_UnderTheExistingEml_AndNoSecondEml()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseNewWorld();
+        var client = Fixture.CreateClient();
         var emlId = await FirstSaveWithChildren(client, world, A);
 
         var response = await client.SendAsync(Post(EmailSave(new List<string> { A, B }), "resave-ab"));
@@ -72,9 +76,8 @@ public class OfficeEmailReSaveAddsAttachmentsTests
     [Fact]
     public async Task ReSave_NamingOnlyWhatIsSaved_IsAlreadySaved_AndQueuesNothing()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseNewWorld();
+        var client = Fixture.CreateClient();
         await FirstSaveWithChildren(client, world, A);
 
         var response = await client.SendAsync(Post(EmailSave(new List<string> { A }), "resave-a"));
@@ -90,9 +93,8 @@ public class OfficeEmailReSaveAddsAttachmentsTests
     [Fact]
     public async Task ReSave_OfEveryAttachment_QueuesEachOneNotYetSaved_AndOnlyThose()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseNewWorld();
+        var client = Fixture.CreateClient();
         await FirstSaveWithChildren(client, world, A);
 
         var response = await client.SendAsync(Post(EmailSave(selection: null), "resave-all"));
@@ -106,9 +108,8 @@ public class OfficeEmailReSaveAddsAttachmentsTests
     public async Task ReSave_SelectingNone_IsAlreadySaved_AsBefore()
     {
         // The from-email route forces []: empty means none, so there is never an add.
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseNewWorld();
+        var client = Fixture.CreateClient();
         await FirstSaveWithChildren(client, world, A);
 
         var response = await client.SendAsync(Post(EmailSave(new List<string>()), "resave-none"));
@@ -121,9 +122,8 @@ public class OfficeEmailReSaveAddsAttachmentsTests
     [Fact]
     public async Task ReSave_ByACallerWhoLostWriteOnTheSavedEmail_IsRefused_AndQueuesNothing()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseNewWorld();
+        var client = Fixture.CreateClient();
         var emlId = await FirstSaveWithChildren(client, world, A);
         world.AccessByDocumentId[emlId] = AccessRights.Read; // access changed since the first save
 
@@ -138,18 +138,13 @@ public class OfficeEmailReSaveAddsAttachmentsTests
     [Fact]
     public async Task ReSave_ByACallerWhoMayNoLongerFileToTheRecord_IsRefused_AndQueuesNothing()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        await FirstSaveWithChildren(factory.CreateClient(), world, A);
+        var world = Fixture.UseNewWorld();
+        await FirstSaveWithChildren(Fixture.CreateClient(), world, A);
 
         // The same world, the caller now able only to READ the record (EntityAccessFilter's question on every request).
-        using var readOnly = factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
-        {
-            services.RemoveAll<CallerRecordAccessProbe>();
-            services.AddScoped(_ => ComposeServiceCollaborators.Probe(ComposeServiceCollaborators.ReadOnly).Object);
-        }));
+        Fixture.Probe.Set(ComposeServiceCollaborators.Probe(ComposeServiceCollaborators.ReadOnly).Object);
 
-        var response = await readOnly.CreateClient().SendAsync(Post(EmailSave(new List<string> { A, B }), "resave-no-record"));
+        var response = await Fixture.CreateClient().SendAsync(Post(EmailSave(new List<string> { A, B }), "resave-no-record"));
 
         response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
         world.FinalizationPayloads.Should().ContainSingle();
@@ -159,9 +154,8 @@ public class OfficeEmailReSaveAddsAttachmentsTests
     [Fact]
     public async Task ReSave_AfterTheSavedEmailWasDeleted_IsAlreadySaved_AndCreatesNoOrphan()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseNewWorld();
+        var client = Fixture.CreateClient();
         var emlId = await FirstSaveWithChildren(client, world, A);
         world.Documents.Remove(emlId);
 

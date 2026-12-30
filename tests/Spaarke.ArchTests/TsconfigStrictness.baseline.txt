@@ -1,0 +1,3 @@
+# Tracked tsconfig*.json under src/ whose effective compilerOptions.strict is not true (or cannot be read), with a one-line reason each.
+# Format: repo-relative path | reason. Ratchet: a new non-strict config fails TsconfigStrictnessCensusTests; delete a line when its config becomes strict or is removed.
+# Empty since #3807: every tsconfig*.json under src/ is strict. A config that genuinely cannot be strict goes here, with the reason.

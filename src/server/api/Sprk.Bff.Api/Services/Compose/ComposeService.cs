@@ -98,6 +98,9 @@ public class ComposeService : IComposeService
     // NOT uniformly cased — never derive one by convention). A PDF-sourced create-on-save copies
     // every non-empty lookup from the source PDF's record onto the new Word document's record so the
     // two file side-by-side under the same matter/project/….
+    // spaarke-ip-module-r1 task 030, uac-r2 C1: that includes the IP links (sprk_relatedipfamily, sprk_relatedipright), on
+    // purpose. A copy of content filed under an IP family stays filed under it (never external, stored like the source);
+    // dropping the link would leave the copy decided by its matter alone, visible where the source is not.
     internal static readonly string[] DocumentAssociationLookupAttributes =
         DocumentLinkFields.LogicalNames.ToArray();
 
@@ -295,7 +298,10 @@ public class ComposeService : IComposeService
         ComposePdfModelProjector? pdfModelProjector = null,
         // FR-C3 (email-communication-intelligence-r2, merged from master 2026-08-07): content-dedup
         // graduate-on-divergence detector — union of both branches' trailing optional params.
-        ContentDedupDetector? dedupDetector = null)
+        ContentDedupDetector? dedupDetector = null,
+        // GitHub #3677: who the saving person is, for "Modified by" (the same resolver the document PUT route uses). Null in a bare
+        // test constructor: no modifier person is recorded.
+        Sprk.Bff.Api.Services.Ai.Context.ICallerSystemUserResolver? callerResolver = null)
     {
         _spe = spe;
         _sessions = sessions;
@@ -334,7 +340,7 @@ public class ComposeService : IComposeService
         // Task 070 cluster 2b — record RESOLUTION. Constructed after _dedupDetector because it takes it.
         _recordResolution = new ComposeRecordResolution(_sessions, _dataverse, _logger, _dedupDetector);
         // Cluster 2a takes 2b: the promotion path resolves an existing row before creating one.
-        _createOnSave = new ComposeCreateOnSavePromoter(_dataverse, _logger, _dedupDetector, _recordResolution, ownership);
+        _createOnSave = new ComposeCreateOnSavePromoter(_dataverse, _logger, _dedupDetector, _recordResolution, ownership, callerResolver);
         // FR-08 (task 050): ADR-009 Redis when present in every non-test host, null (no staleness
         // re-anchor) in a bare test constructor.
         _cache = cache;
@@ -1079,10 +1085,13 @@ public class ComposeService : IComposeService
         // unified-access-control-r2 task 164 (owner round 16 item 2): a Path B session's DocumentId is the SPE drive-item
         // id, and its chat turns are authorized by the caller's own SPE read of that item — which needs the drive too.
         // Recorded on EVERY load (new or resumed), so a session that pre-dates the field gains it on the next open.
+        var documentDriveId = request.DocumentRecordId.HasValue ? null : request.DriveId;
         session = session with
         {
             ReferenceMap = referenceMap,
-            DocumentDriveId = request.DocumentRecordId.HasValue ? null : request.DriveId,
+            DocumentDriveId = documentDriveId,
+            // The outputs of this file that were written before its drive was recorded name the drive from here on.
+            Outputs = SessionLedger.WithDriveOf(session.Outputs, session.DocumentId, documentDriveId),
         };
         await _sessions.UpdateSessionCacheAsync(session, cancellationToken).ConfigureAwait(false);
 

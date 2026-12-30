@@ -2,6 +2,7 @@ using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse;
+using Spaarke.Dataverse.FieldMapping;
 using Sprk.Bff.Api.Services.Dataverse.FieldMapping;
 using Xunit;
 
@@ -750,6 +751,44 @@ public class CreateTimeFieldMappingTests
         var (target, _) = Run(new[] { second, first }, source);
 
         target[TargetColumn].Should().Be("default wins");
+    }
+
+    /// <summary>DI-071 (#4657): with one Execution Order the higher rule id writes last, in whichever order the rules were read.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Apply_TwoRulesOnTheSameTargetWithOneExecutionOrder_TheHigherRuleIdWins_WhateverTheReadOrder(bool higherIdFirst)
+    {
+        var lower = DefaultRule(Text, "lower id");
+        lower.Id = Guid.Parse("00000000-0000-0000-0000-000000000001");
+        lower.ExecutionOrder = 5;
+        var higher = DefaultRule(Text, "higher id");
+        higher.Id = Guid.Parse("00000000-0000-0000-0000-000000000002");
+        higher.ExecutionOrder = 5;
+
+        var (target, _) = Run(higherIdFirst ? new[] { higher, lower } : new[] { lower, higher }, source: null);
+
+        target[TargetColumn].Should().Be("higher id");
+    }
+
+    /// <summary>DI-071 (#4657): whether a blank text the caller sent counts as supplied follows the rules' own order too.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Apply_ABlankTextUnderTwoRulesWithOneExecutionOrder_IsJudgedTheSame_WhateverTheReadOrder(bool higherIdFirst)
+    {
+        var text = DefaultRule(Text, "mapped");
+        text.Id = Guid.Parse("00000000-0000-0000-0000-000000000001");
+        var choice = DefaultRule(CreateTimeFieldMapping.FieldTypeOptionSet, "1");
+        choice.Id = Guid.Parse("00000000-0000-0000-0000-000000000002");
+        choice.SourceField = SourceColumn;
+        choice.MappingType = Copy; // gives no value: there is no source
+        var target = new Entity("sprk_event") { [TargetColumn] = "  " };
+
+        CreateTimeFieldMapping.ApplyFillOnly(
+            higherIdFirst ? [choice, text] : [text, choice], target, source: null, new HashSet<string>(), [], NullLogger.Instance);
+
+        target[TargetColumn].Should().Be("mapped");
     }
 
     // ─────────────────────────────── never throws; one bad rule never aborts the rest ───────────────────────────────

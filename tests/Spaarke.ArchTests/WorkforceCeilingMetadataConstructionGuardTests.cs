@@ -48,7 +48,7 @@ public class WorkforceCeilingMetadataConstructionGuardTests
     }
 
     private static IEnumerable<(string Path, string Text)> ServerFiles() =>
-        SourceScan.ServerSourceFiles().Select(f => (Path.GetRelativePath(SourceScan.RepoRoot, f), File.ReadAllText(f)));
+        SourceScan.ServerSourceFiles().Select(f => (Path.GetRelativePath(SourceScan.RepoRoot, f), SourceScan.ReadText(f)));
 
     [Fact(DisplayName = "Task 186 review round 3: only the declaration extensions create a WorkforceCeilingMetadata")]
     public void NoServerCodeOutsideTheDeclaringFile_CreatesAWorkforceCeilingMetadata()
@@ -68,7 +68,7 @@ public class WorkforceCeilingMetadataConstructionGuardTests
         var declaring = Path.Combine(SourceScan.RepoRoot, DeclaringFile.Replace('/', Path.DirectorySeparatorChar));
         Assert.True(File.Exists(declaring), $"{DeclaringFile} moved; update the guard.");
 
-        var code = SourceScan.CodeText(File.ReadAllText(declaring).Split('\n'));
+        var code = SourceScan.CodeText(SourceScan.ReadText(declaring).Split('\n'));
         Assert.True(Creation.Matches(code).Count >= 4, "the four extensions call the three factories; the pattern no longer sees them.");
     }
 

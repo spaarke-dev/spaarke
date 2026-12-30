@@ -197,7 +197,7 @@ Or restore original sitemap XML from backup.
 ## Related Files
 
 - `src/solutions/EventsPage/` - Events Custom Page source code
-- `infrastructure/dataverse/ribbon/ThemeMenuRibbons/` - Theme menu for Events entity
+- `infrastructure/dataverse/ribbon/ThemeSwitch/` - Light/Dark Theme switch for the Events entity (`sprk_event` is one line in `theme-switch.tables.json`; replaces the per-entity `ThemeMenuRibbons/` folder)
 - `projects/events-workspace-apps-UX-r1/spec.md` - Project specification
 
 ---

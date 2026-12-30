@@ -33,7 +33,11 @@ import { initializeAuth, resolveViewerAuth } from './authInit';
 import { DocumentViewerApp } from './SpeDocumentViewer';
 import { getApiBaseUrl } from '../../shared/utils/environmentVariables';
 // Deep dist/ path only (ADR-022, src/client/pcf/CLAUDE.md): never the bare barrel or a src/ path.
-import { getEffectiveDarkMode, setupThemeListener } from '@spaarke/ui-components/dist/utils/themeStorage';
+import {
+  getColorSchemeClassName,
+  getEffectiveDarkMode,
+  setupThemeListener,
+} from '@spaarke/ui-components/dist/utils/themeStorage';
 
 /**
  * Heuristics borrowed from the old PCF class. When the control is hosted inside
@@ -246,6 +250,7 @@ export const SpeDocumentViewerHost: React.FC<ISpeDocumentViewerHostProps> = ({ c
   return (
     <FluentProvider
       theme={theme}
+      className={getColorSchemeClassName(isDarkTheme)}
       style={{
         width: '100%',
         height: `${controlHeight}px`,

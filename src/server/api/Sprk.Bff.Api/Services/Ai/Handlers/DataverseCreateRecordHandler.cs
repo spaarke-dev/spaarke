@@ -165,6 +165,18 @@ internal sealed partial class DataverseCreateRecordHandler : IToolHandler
     /// <summary>ebilling-r1 DEF-061 fix round 1: the Procedure Version, created and published only by <c>ProcedureService</c> (its own refusal words).</summary>
     internal const string ProcedureVersionTable = "sprk_procedureversion";
 
+    /// <summary>ebilling-r1 #4482: the Procedure, created only by <c>ProcedureService</c> (its own refusal words).</summary>
+    internal const string ProcedureTable = "sprk_procedure";
+
+    /// <summary>ebilling-r1 #4482: the rate card, created only by <c>RateCardImportService</c> (its own refusal words).</summary>
+    internal const string RateCardTable = "sprk_ratecard";
+
+    /// <summary>spaarke-data-onboarding-r1 task 036b: the onboarding import batch, created and moved only by its writers (its own refusal words).</summary>
+    internal const string ImportBatchTable = "sprk_importbatch";
+
+    /// <summary>spaarke-ai-platform-consolidation-r1 task 062 (uac-r2 review): the playbook run row, written only by <c>PlaybookRunRecordStore</c> (its own refusal words).</summary>
+    internal const string PlaybookRunTable = "sprk_playbookrun";
+
     /// <summary>ebilling-r1 task 096b (EB-D-201): the invoice, created only by the submission operation (the Create Invoice wizard).</summary>
     internal const string InvoiceTable = "sprk_invoice";
 
@@ -183,6 +195,12 @@ internal sealed partial class DataverseCreateRecordHandler : IToolHandler
         $"Do NOT retry this create — {tablename} is blocked on this tool unconditionally and no argument change makes it " +
         "valid; open the Create Invoice wizard from the matter, project or work assignment and submit the invoice there.";
 
+    /// <summary>spaarke-rules-engine-r1 task 418 (uac-r2 pass 1 item 2): the policy and its versions, written only by their typed writers (their own refusal words).</summary>
+    internal const string PolicyTable = "sprk_policy";
+
+    /// <summary>The policy version (see <see cref="PolicyTable"/>).</summary>
+    internal const string PolicyVersionTable = "sprk_policyversion";
+
     /// <summary>The single rejection message for an <see cref="IsCreatedOnlyByItsWriter"/> create (user- and model-facing).</summary>
     internal static string CreatedOnlyByItsWriterCreateBlockedMessage(string tablename) =>
         string.Equals(tablename, InvoiceLineTable, StringComparison.Ordinal)
@@ -195,6 +213,31 @@ internal sealed partial class DataverseCreateRecordHandler : IToolHandler
               "versions are created and published only from the Procedure's versions page. " +
               $"Do NOT retry this create — {tablename} is blocked on this tool unconditionally and no argument change makes it " +
               "valid; create the version from the Procedure's versions page instead."
+            : string.Equals(tablename, ProcedureTable, StringComparison.Ordinal)
+            ? $"'{tablename}' records can't be created from chat — this create was REJECTED and nothing was written. " +
+              "Procedures are created only from the Procedures page. " +
+              $"Do NOT retry this create — {tablename} is blocked on this tool unconditionally and no argument change makes it " +
+              "valid; create the Procedure from the Procedures page instead."
+            : string.Equals(tablename, RateCardTable, StringComparison.Ordinal)
+            ? $"'{tablename}' records can't be created from chat — this create was REJECTED and nothing was written. " +
+              "Rate cards are created only by importing a rate file into a draft version of a Rate card Procedure. " +
+              $"Do NOT retry this create — {tablename} is blocked on this tool unconditionally and no argument change makes it " +
+              "valid; import the rates from the Procedure's versions page instead."
+            : string.Equals(tablename, ImportBatchTable, StringComparison.Ordinal)
+            ? $"'{tablename}' records can't be created from chat — this create was REJECTED and nothing was written. Import " +
+              "batches are created and moved through their steps only by Spaarke's data onboarding. " +
+              $"Do NOT retry this create — {tablename} is blocked on this tool unconditionally and no argument change makes it " +
+              "valid; start or continue the import from data onboarding instead."
+            : string.Equals(tablename, PlaybookRunTable, StringComparison.Ordinal)
+            ? $"'{tablename}' records can't be created from chat — this create was REJECTED and nothing was written. Playbook " +
+              "run records are written only by Spaarke itself, when a playbook runs. " +
+              $"Do NOT retry this create — {tablename} is blocked on this tool unconditionally and no argument change makes it " +
+              "valid; start the playbook instead."
+            : string.Equals(tablename, PolicyTable, StringComparison.Ordinal) || string.Equals(tablename, PolicyVersionTable, StringComparison.Ordinal)
+            ? $"'{tablename}' records can't be created from chat — this create was REJECTED and nothing was written. Policies " +
+              "and policy versions are written only from their administration pages (docketing settings, billing rules, ontology policies). " +
+              $"Do NOT retry this create — {tablename} is blocked on this tool unconditionally and no argument change makes it " +
+              "valid; make the change on its administration page instead."
             : $"'{tablename}' records can't be created from chat — this create was REJECTED and nothing was written. They are " +
               "created only by Spaarke itself: a signal when its rule is evaluated, a decision record or a budget revision when a " +
               $"decision is committed. Do NOT retry this create — {tablename} is blocked on this tool unconditionally and no argument " +
@@ -231,12 +274,16 @@ internal sealed partial class DataverseCreateRecordHandler : IToolHandler
     private readonly Sprk.Bff.Api.Services.Ai.Membership.IIdentityNormalizationService _identity;
     private readonly IServiceScopeFactory? _scopes;
     private readonly RecordCreationService _recordCreation;
+    private readonly IHttpContextAccessor? _requests;
 
     /// <param name="scopes">Task 142 (L1): the scope the Assigned-To materializer is resolved from after a root is
     /// created. Optional so a host composing the tool framework without the external-access module still resolves this
     /// handler (CLAUDE.md §10 F.1); the materializer itself is looked up with GetService and skipped when absent.</param>
     /// <param name="recordCreation">Field-mapping-server-write-path-r1 task 017 (2d-3): the ONE server create every owned
     /// create goes through, as the caller. Scoped and registered unconditionally (OfficeModule); this handler is scoped too.</param>
+    /// <param name="requests">bff-performance-r1 task 011: the request whose table-metadata reads are shared
+    /// (<see cref="ChatToolMetadataReads"/>). Registered by AddToolFramework (AddHttpContextAccessor); optional so a test
+    /// composition keeps compiling — absent, each call keeps a memo of its own.</param>
     public DataverseCreateRecordHandler(
         IDataverseUserClient dataverse,
         ILogger<DataverseCreateRecordHandler> logger,
@@ -244,9 +291,11 @@ internal sealed partial class DataverseCreateRecordHandler : IToolHandler
         Sprk.Bff.Api.Services.Dataverse.IRecordOwnershipResolver ownership,
         Sprk.Bff.Api.Services.Ai.Membership.IIdentityNormalizationService identity,
         RecordCreationService recordCreation,
-        IServiceScopeFactory? scopes = null)
+        IServiceScopeFactory? scopes = null,
+        IHttpContextAccessor? requests = null)
     {
         _scopes = scopes;
+        _requests = requests;
         _dataverse = dataverse ?? throw new ArgumentNullException(nameof(dataverse));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _handoffUrlBuilder = handoffUrlBuilder ?? throw new ArgumentNullException(nameof(handoffUrlBuilder));
@@ -357,6 +406,52 @@ internal sealed partial class DataverseCreateRecordHandler : IToolHandler
         return ToolValidationResult.Success();
     }
 
+    /// <inheritdoc />
+    /// <remarks>
+    /// #2485: the refusal <see cref="ValidateChat"/> cannot make without a read — a table the service does not create
+    /// (<see cref="RecordTableRules.Find"/> has no rule for it) whose rows have an owner, so the create would take the owned path
+    /// (<see cref="OwnedChildWrite.PathFor"/>) and be refused after the confirmation. Asked as the caller, in the words of that
+    /// refusal. A registered table and a per-user table are answered without a read. A thread is refused only when it is filed
+    /// (unfiled, it keeps its creator and is created as the user), so its item is mapped first. A table or an item that cannot be
+    /// read is no proof, so it keeps its dialog and the post-confirm check decides.
+    /// </remarks>
+    public async ValueTask<ToolValidationResult> ValidateChatBeforeConfirmAsync(
+        ChatInvocationContext context, AnalysisTool tool, CancellationToken cancellationToken)
+    {
+        if (!TryParseArgs(context.ToolArgumentsJson, out var tablename, out var item, out _)
+            || RecordTableRules.Find(tablename) is not null
+            || OwnedChildWrite.PerUserTables.Contains(tablename))
+        {
+            return ToolValidationResult.Success();
+        }
+
+        var metadata = ChatToolMetadataReads.For(_dataverse, _requests);
+        var table = await metadata.GetAsync(TableMetadataPath(tablename), cancellationToken).ConfigureAwait(false);
+        if (table is not { IsSuccess: true, Body: { } body }
+            || GetString(body, "OwnershipType") is not { } ownershipType
+            || !OwnedChildWrite.HasRowOwner(ownershipType))
+        {
+            return ToolValidationResult.Success();
+        }
+
+        if (OwnedChildWrite.KeepsItsCreatorWhenUnfiled(tablename))
+        {
+            var mapped = await DataverseWriteItemMapper.MapAsync(metadata, tablename, item, cancellationToken).ConfigureAwait(false);
+            if (mapped.ValidationError is not null || mapped.ClientFailure is not null
+                || OwnedChildWrite.PathFor(tablename, mapped.Item!, ownershipType) != OwnedChildWrite.WritePath.Owned)
+            {
+                return ToolValidationResult.Success();
+            }
+        }
+
+        return ToolValidationResult.Failure(
+            RefusalText(RecordCreationRefusal.TableUnsupported(tablename), tablename, correlationId: string.Empty));
+    }
+
+    /// <summary>The one table-metadata read of this tool, before and after the confirmation.</summary>
+    private static string TableMetadataPath(string tablename) =>
+        $"EntityDefinitions(LogicalName='{tablename}')?$select=EntitySetName,PrimaryIdAttribute,OwnershipType";
+
     /// <summary>
     /// Task 017 review F-2 (AIR2-034: a create that can never succeed is refused before it suspends): the text of the refusal
     /// <see cref="RecordCreationService"/> gives at step 2 for a column the server owns (the autonumber, a root's container /
@@ -366,9 +461,9 @@ internal sealed partial class DataverseCreateRecordHandler : IToolHandler
     /// </summary>
     /// <remarks>
     /// <para>Proof is limited to what needs no I/O. A registered table (<see cref="RecordTableRules.Find"/>) is the service's;
-    /// a table outside the registry is refused post-confirm as <c>table_unsupported</c> only if it is team- or user-owned, which
-    /// is table metadata and not known here, so it is NOT pre-refused (an organisation-owned table is a valid run-as-user
-    /// create). A per-user table and a communication or thread (unfiled, it keeps its creator) may take the run-as-user path
+    /// a table outside the registry is refused as <c>table_unsupported</c> only if it is team- or user-owned, which is table
+    /// metadata and not known here (an organisation-owned table is a valid run-as-user create):
+    /// <see cref="ValidateChatBeforeConfirmAsync"/> reads it and refuses before the dialog. A per-user table and a communication or thread (unfiled, it keeps its creator) may take the run-as-user path
     /// (<see cref="OwnedChildWrite.PathFor"/>), where the service is not asked, so they are not pre-refused either — except
     /// for a BFF-owned communication column (fm task 054b), which every create path refuses.</para>
     /// </remarks>
@@ -468,9 +563,12 @@ internal sealed partial class DataverseCreateRecordHandler : IToolHandler
         try
         {
             // Entity-set + primary-id resolution under the USER's token (read-handler pattern):
-            // a table invisible to the user 404s here, BEFORE any write is attempted.
-            var metaResponse = await _dataverse.GetAsync(
-                $"EntityDefinitions(LogicalName='{tablename}')?$select=EntitySetName,PrimaryIdAttribute,OwnershipType",
+            // a table invisible to the user 404s here, BEFORE any write is attempted. Task 011: this call's metadata reads (this
+            // one and the write mapper's) are asked once per request (ChatToolMetadataReads); every other read, each access
+            // check and the create stay on the caller's own client.
+            var metadata = ChatToolMetadataReads.For(_dataverse, _requests);
+            var metaResponse = await metadata.GetAsync(
+                TableMetadataPath(tablename),
                 cancellationToken).ConfigureAwait(false);
             if (!metaResponse.IsSuccess)
             {
@@ -497,7 +595,7 @@ internal sealed partial class DataverseCreateRecordHandler : IToolHandler
             if (RecordTableRules.OwnsSearchIndex(tablename))
                 item = RecordTableRules.WithoutSearchIndex(item, RecordTableRules.SearchIndexOriginCaller, searchIndexDrops);
 
-            var mapped = await DataverseWriteItemMapper.MapAsync(_dataverse, tablename, item, cancellationToken).ConfigureAwait(false);
+            var mapped = await DataverseWriteItemMapper.MapAsync(metadata, tablename, item, cancellationToken).ConfigureAwait(false);
             if (mapped.ValidationError is not null)
             {
                 return LogOutcome(context, tablename, Error(tool, mapped.ValidationError, ToolErrorCodes.ValidationFailed, startedAt), stopwatch);
@@ -704,8 +802,9 @@ internal sealed partial class DataverseCreateRecordHandler : IToolHandler
             }
         }
 
+        // Task 011: the re-map re-reads the table's relationships, which the first map read in this request (ChatToolMetadataReads).
         var remapped = await DataverseWriteItemMapper.MapAsync(
-            _dataverse, tablename, OwnedChildWrite.WithLookup(item, forColumn.Column, forColumn.RelatedTable, person.Value), ct)
+            ChatToolMetadataReads.For(_dataverse, _requests), tablename, OwnedChildWrite.WithLookup(item, forColumn.Column, forColumn.RelatedTable, person.Value), ct)
             .ConfigureAwait(false);
         if (remapped.ClientFailure is { } remapFailure)
             return (mapped, null, remapFailure);
@@ -976,7 +1075,9 @@ internal sealed partial class DataverseCreateRecordHandler : IToolHandler
 
         var appendTo = await CallerWriteAuthorization.CheckCallerMayAppendToAsync(
             _dataverse, me.SystemUserId,
-            item.Lookups.Where(l => Sprk.Bff.Api.Services.Dataverse.RecordOwnershipResolver.IsOwnershipParent(l.RelatedTable)),
+            // The lookups that file the row (a citation, judged with its target, files nothing: a landed row's batch stamp, 036a).
+            item.Lookups.Where(l => Sprk.Bff.Api.Services.Dataverse.RecordOwnershipResolver.IsOwnershipParent(l.RelatedTable)
+                                    && !Sprk.Bff.Api.Services.Dataverse.RecordOwnershipResolver.IsCitation(tablename, l.Column, l.RelatedTable)),
             ct).ConfigureAwait(false);
         if (appendTo.Denied is { } denied)
             return Error(tool, denied, DataverseUserClientErrorCodes.AccessDenied, startedAt);

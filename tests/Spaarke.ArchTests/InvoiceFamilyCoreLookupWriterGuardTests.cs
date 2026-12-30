@@ -121,10 +121,10 @@ public class InvoiceFamilyCoreLookupWriterGuardTests
             "the child-record update route: the regarding pair and resolver fields are decided before its write"),
         ("Sprk.Bff.Api.Api.ChildRecordEndpoints", "UpdateAsync", OwnedWrite, "RefileAsync",
             "the child-record update route: a re-file of a family row goes through the re-file core"),
-        ("Sprk.Bff.Api.Services.Ai.Handlers.DataverseUpdateRecordHandler", "ExecuteChatAsync", OwnedWrite, "KeepPairInStepAsync",
-            "the chat update tool: the pair and resolver fields are decided in its step before the write (it writes through the locked-write seam)"),
-        ("Sprk.Bff.Api.Services.Ai.Handlers.DataverseUpdateRecordHandler", "RefileIfFiledAsync", OwnedWrite, "RefileAsync",
-            "the chat update tool: a re-file of a family row goes through the re-file core"),
+        ("Sprk.Bff.Api.Services.Records.RecordUpdateService", "ApplyAsync", OwnedWrite, "KeepPairInStepAsync",
+            "the caller's update (chat update tool and Copilot record tools, task 041): the pair and resolver fields are decided in its step before the write (it writes through the locked-write seam)"),
+        ("Sprk.Bff.Api.Services.Records.RecordUpdateService", "RefileIfFiledAsync", OwnedWrite, "RefileAsync",
+            "the caller's update (task 041): a re-file of a family row goes through the re-file core"),
         (OwnedWrite, "RefileAsync", OwnedWrite, "CheckInvoiceFamilyAsync",
             "the re-file core decides the family row before it moves it"),
         (OwnedWrite, "CheckInvoiceFamilyAsync", OwnedWrite, "DecideInvoiceFamilyAsync",
@@ -154,6 +154,10 @@ public class InvoiceFamilyCoreLookupWriterGuardTests
     /// </summary>
     private static readonly IReadOnlyDictionary<string, ReviewedType> Reviewed = new Dictionary<string, ReviewedType>(StringComparer.Ordinal)
     {
+        ["Sprk.Bff.Api.Api.ChildRecordEndpoints"] = new(
+            "(a) spaarkeai-mcp-bff-api-r3 task 028: POSTs the Project-Matter N:N $ref (sprk_projects(id)/sprk_Project_Matter_nn/$ref) as the "
+            + "caller; writes no column of any row, and no invoice-family row (the type names the family tables for its other routes)",
+            ["LinkProjectToMatterAsync"]),
         ["Sprk.Bff.Api.Services.Access.ExternalTeamShareSynchronizer"] = new(
             "(a) names the family tables to re-own rows; writes only ownerid (a team) with a row-version guard", ["ReownAsync"]),
         ["Sprk.Bff.Api.Services.Access.SecureRootInheritance"] = new(
@@ -168,16 +172,16 @@ public class InvoiceFamilyCoreLookupWriterGuardTests
             "(a) writes sprk_communication triage, owner and review-log columns; the family tables are only regarding record types",
             ["AnnotateTriageSummaryAsync", "AssignOwningTeamAsync", "CreateReviewLogAsync", "PersistTriageResultAsync"]),
         ["Sprk.Bff.Api.Services.Communication.CommunicationService"] = new(
-            "(a) creates and updates sprk_communication and its attachment rows; the invoice is a regarding record type",
+            "(a) creates and updates sprk_communication and its attachment rows; the invoice is a regarding record type " +
+            "(the email's sprk_document rows are created by EmailDocumentFilingMirror.CreateFiling itself, task 158 round 5a)",
             [
-                "ArchiveExistingAttachmentsAsync", "ArchiveOutboundAttachmentsAsync", "ArchiveToSpeAsync", "CreateAttachmentRecordsAsync",
-                "CreatePreparedRecordAsync", "PostToRecordThreadAsync", "RetirePostWithoutThreadAsync", "StampInternetMessageIdAsync",
+                "ArchiveExistingAttachmentsAsync", "CreateAttachmentRecordsAsync", "CreatePreparedRecordAsync", "PostToRecordThreadAsync", "RetirePostWithoutThreadAsync", "StampInternetMessageIdAsync",
             ]),
         ["Sprk.Bff.Api.Services.Communication.EmailUploadCaptureService"] = new(
             "(a) creates sprk_communication; the invoice is only a regarding record type", ["CaptureWithOutcomeAsync"]),
         ["Sprk.Bff.Api.Services.Dataverse.InvoiceFamilyLockedWrite"] = new(
             "(c) the post-decision writer of the locked lookups, as the application, after the caller's guard decision. Callers (pinned by "
-            + "EveryLockedWriteCaller_IsOnTheRosterOrDelegates): ChildRecordEndpoints.UpdateAsync and DataverseUpdateRecordHandler.ExecuteChatAsync "
+            + "EveryLockedWriteCaller_IsOnTheRosterOrDelegates): ChildRecordEndpoints.UpdateAsync and RecordUpdateService.ApplyAsync "
             + "(delegates: OwnedChildWrite), OwnedChildWrite.RefileAsync (delegate chain to the roster), and FieldMappingEndpoints, "
             + "UpdateRecordActionCore and DataverseUpdateHandler (roster: CheckGenericUpdateAsync)",
             ["PatchAsCallerAsync", "UpdateExistingSplitAsync"]),
@@ -190,17 +194,18 @@ public class InvoiceFamilyCoreLookupWriterGuardTests
             ["CompensateAsync", "CompleteAsync", "CreateBatchAsync", "ReleaseClaimAsync"]),
         ["Sprk.Bff.Api.Services.Finance.EligibleApproverResolver"] = new(
             "(a) associates eligible approvers and stamps the resolved-on column of an approval", ["SyncAsync"]),
+        ["Sprk.Bff.Api.Services.Finance.FinanceRollupService"] = new(
+            "(a) reads an invoice's matter and project lookups (task 199 refresh); writes only the roll-up figures on the matter or project row itself",
+            ["WriteRollupAsync"]),
         ["Sprk.Bff.Api.Services.Finance.InvoiceCorrectionReevaluation"] = new(
             "(a) writes a submission's findings and status and a line's status only",
             ["DeriveStatusAsync", "PatchFindingsAsync", "ReconcileSignalsAsync", "RecordFollowedThroughAsync", "RederivePendingAsync"]),
-        ["Sprk.Bff.Api.Services.Finance.SpendSnapshotService"] = new(
-            "(a) upserts its own spend-snapshot rows (its matter / project lookups are the snapshot's, not a family row's)", ["UpsertSnapshotAsync"]),
         ["Sprk.Bff.Api.Services.Finance.Submission.SubmissionCommitGate"] = new(
             "(a) writes a submission's status and failure columns, reopens a superseded invoice's status and rolls back its own rows",
             ["CompensateAsync", "NoteUndoHeldAsync", "ReopenSupersededAsync", "UndoAsync"]),
         ["Sprk.Bff.Api.Services.Finance.SubmissionOverrideService"] = new(
-            "(a) writes a submission's status and an invoice's decision note and review detail in one transaction",
-            ["DecideLockedAsync", "RepairReleasedColumnsAsync"]),
+            "(a) writes a submission's status and an invoice's decision note and review detail in one transaction, and a submission's findings JSON (its Signal set, DEF-030)",
+            ["DecideLockedAsync", "RepairReleasedColumnsAsync", "StoreHumanDecisionSetAsync"]),
         ["Sprk.Bff.Api.Services.Office.OfficeDocumentPersistence"] = new(
             "(a) writes sprk_document and its association lookups; the invoice is a document's association target, not a family row",
             ["CreateDocumentWithSpePointersAsync", "GraduateLinkedCopyIfDivergedAsync", "LinkEditableCopyToCanonicalAsync", "RecordNewVersionAsync"]),
@@ -208,8 +213,9 @@ public class InvoiceFamilyCoreLookupWriterGuardTests
             "(a) writes the ontology's own policy and version rows",
             ["PublishVersionAsync", "SavePolicyAsync", "StampAndMoveAsync", "StampInForceToAsync"]),
         ["Sprk.Bff.Api.Services.Workspace.TodoGenerationService"] = new(
-            "(a) creates to-do rows with their own regarding pair; the invoice and matter are query targets and regarding record types",
-            ["CreateTodoAsync"]),
+            "(a) creates to-do rows with their own regarding pair; the invoice and matter are query targets and regarding record types. "
+            + "ebilling-r1 202b: CloseSettledInvoiceTodosAsync updates only a sprk_todo's statecode and statuscode (it reads the invoice's status)",
+            ["CloseSettledInvoiceTodosAsync", "CreateTodoAsync"]),
     };
 
     /// <summary>
@@ -219,7 +225,13 @@ public class InvoiceFamilyCoreLookupWriterGuardTests
     private static readonly IReadOnlyDictionary<string, ReviewedType> ReviewedOnRoster = new Dictionary<string, ReviewedType>(StringComparer.Ordinal)
     {
         ["Sprk.Bff.Api.Services.Dataverse.CoreAncestorResolver"] = new(
-            "(a) writes the access-permission column only", ["RefreshDocumentAccessPermissionAsync", "RefreshInheritedAccessPermissionAsync"]),
+            "(a) writes the access-permission column only (and a document's access record with it: the Return release, " +
+            "spaarke-intake-pipeline-r1 task 021b, ExecuteReturnReleaseAsync writes only sprk_document rows)",
+            ["ExecuteReturnReleaseAsync", "RefreshDocumentAccessPermissionAsync", "RefreshInheritedAccessPermissionAsync"]),
+        ["Sprk.Bff.Api.Services.Dataverse.OwnedChildWrite"] = new(
+            "(a) rules-engine task 405ag: the caller's PATCH of an event (sprk_events, named in the method) on the row version its lock read; it addresses no "
+            + "other table. RefileAsync, which calls it, decides every family row and writes it through InvoiceFamilyLockedWrite",
+            ["PatchEventOnVersionAsync"]),
         ["Sprk.Bff.Api.Services.Finance.InvoiceAdjustmentService"] = new(
             "(a) writes a line's active state and the invoice totals; the added line's row is decided by Check where it is built",
             ["ApplyRemoveAsync", "FinishAddAsync", "UndoRemovalAsync"]),

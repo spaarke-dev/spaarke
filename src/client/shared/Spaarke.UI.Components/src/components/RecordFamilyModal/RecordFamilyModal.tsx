@@ -57,6 +57,7 @@ import {
   Tooltip,
   tokens,
 } from '@fluentui/react-components';
+import { thinScrollbarStyle } from '../../theme/scrollbar';
 import { BrowseModal } from '../SprkModal';
 import type { PreviewModalMetadataItem } from '../SprkModal';
 import type { ResponseFetchFn } from '../../utils/fetchTypes';
@@ -189,6 +190,7 @@ const useStyles = makeStyles({
     flexGrow: 1,
     minHeight: 0,
     overflow: 'auto',
+    ...thinScrollbarStyle,
     padding: `${tokens.spacingVerticalS} ${tokens.spacingHorizontalL}`,
   },
   selectCell: {

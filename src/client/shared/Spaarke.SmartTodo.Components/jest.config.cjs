@@ -36,6 +36,16 @@ module.exports = {
   setupFilesAfterEnv: ['<rootDir>/jest.setup.cjs'],
   moduleNameMapper: {
     '\\.(css|less|scss|sass)$': 'identity-obj-proxy',
+    // One React and one Fluent for the whole run (#3122). TodoAISummaryDialog.test.tsx loads the shared
+    // AI-summary frame from the ui-components SOURCE, whose own node_modules holds a second copy of both;
+    // two copies break hooks ("reading 'useContext'") and Fluent's context. Same pinning as
+    // Spaarke.UI.Components/jest.config.js.
+    '^react$': '<rootDir>/node_modules/react',
+    '^react/(.*)$': '<rootDir>/node_modules/react/$1',
+    '^react-dom$': '<rootDir>/node_modules/react-dom',
+    '^react-dom/(.*)$': '<rootDir>/node_modules/react-dom/$1',
+    '^@fluentui/react-components$': '<rootDir>/node_modules/@fluentui/react-components',
+    '^@fluentui/react-icons$': '<rootDir>/node_modules/@fluentui/react-icons',
   },
   transformIgnorePatterns: [
     'node_modules/(?!(d3-force|d3-dispatch|d3-quadtree|d3-timer|marked)/)',

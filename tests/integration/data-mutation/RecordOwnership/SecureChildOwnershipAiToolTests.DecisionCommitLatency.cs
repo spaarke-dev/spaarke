@@ -111,6 +111,15 @@ public sealed partial class SecureChildOwnershipAiToolTests
         services.AddTransient<IDataverseUserClient>(_ => callers.NewClient(callerWire));
         services.AddSingleton(creation);
         services.AddSingleton(appOnly);
+        // Create-latency item 2: the route's own create window reads the same off switch from the request's configuration (one
+        // configuration in production), so a switched-off commit's route creates open no window of their own either.
+        IConfiguration? switchConfiguration = windowSwitch is null
+            ? null
+            : new ConfigurationBuilder()
+                .AddInMemoryCollection(new Dictionary<string, string?> { [DecisionAccessWindow.EnabledConfigKey] = windowSwitch })
+                .Build();
+        if (switchConfiguration is not null)
+            services.AddSingleton(switchConfiguration);
 
         var http = Commit.Http();
         if (withoutAccessWindow)
@@ -123,12 +132,8 @@ public sealed partial class SecureChildOwnershipAiToolTests
 
         var probe = new DecisionCommitCallProfile.ProfiledProbe(profile, Commit.Caller);
         var rig = new Commit.Rig { ActiveBudgets = 0, ProbeOverride = probe };
-        if (windowSwitch is not null)
-        {
-            rig.Configuration = new ConfigurationBuilder()
-                .AddInMemoryCollection(new Dictionary<string, string?> { [DecisionAccessWindow.EnabledConfigKey] = windowSwitch })
-                .Build();
-        }
+        if (switchConfiguration is not null)
+            rig.Configuration = switchConfiguration;
 
         rig.AddSignal(Commit.Primary, DecisionLane.Decide, OrdinaryMatter, PfVersion);
         rig.Entities.Setup(e => e.RetrieveAsync("sprk_policyversion", PfVersion, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
@@ -242,10 +247,10 @@ public sealed partial class SecureChildOwnershipAiToolTests
         result.Status.Should().Be(DecisionCommitStatus.Recorded, result.Detail);
         w.Callers.ClientsCreated.Should().BeGreaterThanOrEqualTo(4,
             "production resolves a fresh transient DataverseUserClient per create, so the share is across distinct client instances");
-        var repeated = w.Profile.MetadataReads.GroupBy(c => c.Key).Where(g => g.Count() > 1).ToList();
+        var repeated = w.Profile.DuplicateMetadataReads;
         repeated.Should().BeEmpty(
             "every repeat of a metadata path within one commit request is answered from the request's memo: "
-            + string.Join("; ", repeated.Select(g => $"{g.Key} x{g.Count()} <- {string.Join(", ", g.Select(c => $"{c.Stage}: {c.Site}"))}")));
+            + string.Join("; ", repeated));
         w.Profile.MetadataReads.Select(c => c.Key).Distinct().Count().Should().Be(21, "the distinct metadata paths this decision needs");
     }
 

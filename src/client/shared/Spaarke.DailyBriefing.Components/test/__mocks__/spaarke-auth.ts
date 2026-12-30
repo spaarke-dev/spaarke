@@ -39,6 +39,12 @@ export interface RuntimeConfigStoreOptions {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export const createRuntimeConfigStore: (options?: RuntimeConfigStoreOptions) => any = () => ({});
 
+// `getAuthProvider` (messaging-communication-app-r4 task 011): `CommunicationsWorkspaceWidget.tsx` reads the host BFF base URL
+// from the initialised provider. No provider is initialised in these tests, so it answers an empty URL (the widget's own
+// "unresolved" fallback). Left out of the drift guard below: a full `SpaarkeAuthProvider` is far larger than this needs.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export const getAuthProvider: (...args: unknown[]) => any = () => ({ getConfig: () => ({ bffBaseUrl: '' }) });
+
 // Drift guard (task 092, 2026-10-04) — the 3 exports added in this task,
 // checked against the real `@spaarke/auth` module via `satisfies`.
 // `authenticatedFetch` (pre-existing, a `jest.Mock`) intentionally excluded —

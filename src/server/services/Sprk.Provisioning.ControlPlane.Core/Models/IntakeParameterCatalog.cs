@@ -75,7 +75,9 @@ public static class IntakeParameterCatalog
     /// A run against an existing stamp: the registry row's current <c>sprk_provisionedon</c>, the operator's
     /// acknowledgement that the run re-runs THIS provisioned stamp. POST /api/runs requires it, equal to the row's, whenever
     /// the row records a provisioning (<see cref="Sprk.Provisioning.ControlPlane.Core.Models.RegistryRunAdmissionRule"/>,
-    /// ISS-031). Only the endpoint reads it: unlike <c>provisionedOn</c> it does NOT switch any handler to upgrade mode.
+    /// ISS-031). Unlike <c>provisionedOn</c> it does NOT switch any handler to upgrade mode; H2a (its eBilling check) and
+    /// H11b (never "proven fresh", so no external-access switch is written and other-directory guests are reviewed) read
+    /// it only to know the run is against an existing stamp.
     /// </summary>
     public const string UpgradeOfProvisionedOn = "upgradeOfProvisionedOn";
 
@@ -140,6 +142,14 @@ public static class IntakeParameterCatalog
     /// H4b writes <c>WorkforceIdentity__CustomerTenantIds__N</c> on both slots; H13 T7 checks them.
     /// </summary>
     public const string CustomerWorkforceTenantIds = "customerWorkforceTenantIds";
+
+    /// <summary>
+    /// P2 B (H11b) — OPTIONAL: the Dataverse systemuser ids of guests a person confirmed are customer staff (the script's
+    /// -InternalUserIds). A JSON array of GUID strings, stored canonical. Rule:
+    /// <see cref="Sprk.Provisioning.ControlPlane.Core.Models.CustomerStaffSystemUsersRule"/> (POST /api/runs, H11b).
+    /// H11b never flags a listed user and never reviews one as unresolved.
+    /// </summary>
+    public const string CustomerStaffSystemUserIds = "customerStaffSystemUserIds";
 
     /// <summary>
     /// The customer's full name (T237: the intake file's <c>displayName</c>, recorded once on the registry row as
@@ -215,6 +225,7 @@ public static class IntakeParameterCatalog
         new("openAiLocation", "Azure OpenAI region passed to customer.bicep (H2a) and checked by H0's OpenAI quota + pin probes (default westus3)."),
         new(ContainerTypeId, "SPE container-type id for the environment (spaarke-constants.yaml). Required GUID (T228 / G19). H4b (SharePointEmbedded__ContainerTypeId setting), H8, H13; selects the owning-app credential (SpeContainerOptions.ContainerTypeOwners) for H0, H8 and T6."),
         new(CustomerWorkforceTenantIds, "T255 (INCOMING-141): JSON array of the CUSTOMER's Entra tenant id(s) whose employees use the stamp — Model 1: the customer's home tenant, never Spaarke's or the run's tenantId; Model 2: the customer's tenant. Required for every model; 1-10 distinct non-zero GUIDs, never a CIAM tenant (CustomerWorkforceTenantsRule, validated at POST /api/runs and stored canonical). H4b writes WorkforceIdentity__CustomerTenantIds__N on both slots; H13 T7 checks them."),
+        new(CustomerStaffSystemUserIds, "P2 B (H11b): OPTIONAL JSON array of Dataverse systemuser ids of guests a person confirmed are customer staff (Set-ExternalFlagForB2BGuests.ps1 -InternalUserIds); 1-500 distinct non-zero GUIDs (CustomerStaffSystemUsersRule, validated at POST /api/runs and stored canonical). H11b never flags a listed user, never reviews one as unresolved, and reports a listed id that is not a guest. Model 1 only (H11b skips Model 2)."),
         new(DisplayName, "The customer's full name (T237 displayName; also the registry row's sprk_name). T259 (ISS-010): required for every run; 1-160 characters, no control characters, no leading or trailing whitespace, never the Secure Record unit's name (CustomerBusinessUnitIntake, validated at POST /api/runs). H10 creates the customer's business unit with this name directly under the Dataverse root and creates the BFF's application users in it; H11 puts every guest in it."),
         new(IdentityPreset, "H11 identity preset: B2BGuest | NativeAccount (design.md D6); a Model1 run takes only B2BGuest (owner D2, T232). Required; validated at POST /api/runs (UserProvisioningIntake)."),
         new(UsersJson, "H11 users to provision: JSON array of {firstName, lastName, email, companyName} — names required for NativeAccount, email for B2BGuest; 1 to 500 entries. Required; validated at POST /api/runs (UserProvisioningIntake). Stored in the run document (owner decision D15)."),
@@ -238,7 +249,7 @@ public static class IntakeParameterCatalog
         new("buildId", "BFF build to deploy (H9 optional — defaults to latest.json). H13 reads the deployed build from H9's output."),
 
         // --- Upgrade mode (an existing stamp) ---------------------------------------
-        new(UpgradeOfProvisionedOn, "A run against an existing stamp: the registry row's current sprk_provisionedon. POST /api/runs requires it, equal to the row's, whenever the row records a provisioning (ISS-031). No handler runs in upgrade mode on it; H2a reads it only to mark a run against an existing stamp for its eBilling check (ebillingEnabled must be sent when the stamp has its Content Understanding account)."),
+        new(UpgradeOfProvisionedOn, "A run against an existing stamp: the registry row's current sprk_provisionedon. POST /api/runs requires it, equal to the row's, whenever the row records a provisioning (ISS-031). No handler runs in upgrade mode on it; H2a reads it only to mark a run against an existing stamp for its eBilling check (ebillingEnabled must be sent when the stamp has its Content Understanding account), and H11b to treat the stamp as not fresh (no external-access switch written; guests of other directories reviewed before they are flagged)."),
         new("provisionedOn", "Upgrade mode: when the stamp was first provisioned (H0, H2a, H4, H4b). H0 then requires the four version keys below."),
         new("currentBffVersion", "Upgrade run: deployed BFF version (H0 compatibility check)."),
         new("currentSolutionVersion", "Upgrade run: deployed solution version (H0 compatibility check)."),

@@ -20,13 +20,13 @@ namespace Sprk.Bff.Api.Services.Communication.Access;
 internal static class PrivateContextColumns
 {
     /// <summary>The reference to a matter.</summary>
-    internal const string Matter = "sprk_privatecontextmatter";
+    internal const string Matter = PrivateContextReference.Matter;
 
     /// <summary>The reference to a project.</summary>
-    internal const string Project = "sprk_privatecontextproject";
+    internal const string Project = PrivateContextReference.Project;
 
     /// <summary>The reference to a work assignment.</summary>
-    internal const string WorkAssignment = "sprk_privatecontextworkassignment";
+    internal const string WorkAssignment = PrivateContextReference.WorkAssignment;
 
     /// <summary>The referenced table → its reference column. Core records only (MR-1 rule 1).</summary>
     internal static readonly IReadOnlyDictionary<string, string> ColumnByTable =
@@ -47,7 +47,7 @@ internal static class PrivateContextColumns
         };
 
     /// <summary>All three reference columns.</summary>
-    internal static readonly IReadOnlyList<string> All = new[] { Matter, Project, WorkAssignment };
+    internal static readonly IReadOnlyList<string> All = PrivateContextReference.All;
 
     // ── A private message is never filed (owner, 2026-11-22; UAC-r2: fail closed wherever a filing is read) ─────────────────────
 
@@ -55,25 +55,11 @@ internal static class PrivateContextColumns
     private const string CommunicationTable = "sprk_communication";
 
     /// <summary>
-    /// Whether <paramref name="row"/> (a <c>sprk_communication</c> read with the reference columns) is a PRIVATE message: any
-    /// reference column holds a record. A private message holds no filing anywhere, so every reader of a filing that meets one
-    /// treats it as filed under nothing. A <c>null</c> or an <see cref="EntityReference"/> to <see cref="Guid.Empty"/> is no
-    /// reference; any other value cannot be read as "no reference", so it counts as one (fail closed). A column the row was not
-    /// read with is no reference: the caller reads the columns that exist (<see cref="PresentColumnsOf"/>).
+    /// Whether <paramref name="row"/> (a <c>sprk_communication</c> read with the reference columns) is a PRIVATE message. The test
+    /// is <see cref="PrivateContextReference.IsPrivate"/> (shared with the bulk-import derivation); the caller reads the columns
+    /// that exist (<see cref="PresentColumnsOf"/>).
     /// </summary>
-    internal static bool IsPrivate(Entity row)
-    {
-        ArgumentNullException.ThrowIfNull(row);
-        foreach (var column in All)
-        {
-            if (!row.Attributes.TryGetValue(column, out var value) || value is null)
-                continue;
-            if (value is not EntityReference reference || reference.Id != Guid.Empty)
-                return true;
-        }
-
-        return false;
-    }
+    internal static bool IsPrivate(Entity row) => PrivateContextReference.IsPrivate(row);
 
     /// <summary>
     /// The reference columns a read of <paramref name="table"/> adds so <see cref="IsPrivate"/> can answer: on

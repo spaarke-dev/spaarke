@@ -506,7 +506,7 @@ foreach ($appId in $BffApplicationIds) {
     if (-not $u) { Report 'FAIL' "no application user for appId $appId in this environment"; continue }
     $bffUsers += $u
 }
-# Task 267 (#2618): every default team but the ontology writer unit's -- that team must be in NO field-security profile (H7b S24).
+# Task 267 (#2618) + OQ-1 (a) 2026-12-06: every default team but the reserved units' (the ontology writer unit's, H7b S24; the External Collaborators unit's) -- those must be in NO field-security profile.
 $defaultTeamSplit = Split-DvDefaultTeamsByOntologyWriterUnit -Api $Api -Headers $headers -DefaultTeams @((Invoke-DvGet 'teams?$select=teamid,name,_businessunitid_value&$filter=isdefault eq true').value)
 $defaultTeams = $defaultTeamSplit.ReaderTeams
 function Ensure-Member([string]$ProfileId, [string]$ProfileName, [string]$Nav, [string]$Set, $Id, [string]$Label) {
@@ -522,7 +522,8 @@ function Ensure-Member([string]$ProfileId, [string]$ProfileName, [string]$Nav, [
 foreach ($u in $bffUsers) { Ensure-Member $writerId $WriterProfileName 'systemuserprofiles_association' 'systemusers' $u.systemuserid "app user '$($u.fullname)'" }
 foreach ($t in $defaultTeams) { Ensure-Member $readerId $ReaderProfileName 'teamprofiles_association' 'teams' $t.teamid "default team '$($t.name)'" }
 foreach ($t in @(Get-DvOntologyWriterUnitTeamsOnProfile -Api $Api -Headers $headers -ProfileId $readerId -WriterUnitTeams $defaultTeamSplit.WriterUnitTeams)) {
-    Report 'FAIL' "default team '$($t.name)' of the '$OntologyWriterBusinessUnitName' business unit is on $ReaderProfileName -- the ontology writer's unit team must be in NO field-security profile (H7b S24 refuses it); remove it from the profile by hand"
+    $ru = Get-DvReservedUnitOfTeam -Split $defaultTeamSplit -Team $t
+    Report 'FAIL' "default team '$($t.name)' of the '$($ru.Name)' business unit is on $ReaderProfileName -- $($ru.Reason); remove it from the profile by hand"
 }
 
 # The writer profile's membership IS the lock: a human - or a team - added to it can name anyone as a record's creator.

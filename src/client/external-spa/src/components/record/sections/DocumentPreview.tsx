@@ -28,45 +28,13 @@ import { makeStyles, MessageBar, MessageBarBody, Spinner, Text, tokens } from '@
 import { documentContentPath, type DocumentRoot } from '../../../api/web-api-client';
 import { BlobTooLargeError, bffApiBlob } from '../../../auth/bff-client';
 import { downloadFailureLogText, downloadFailureMessage, readFromParents } from '../../DocumentLibrary';
+import { previewKindOf } from '../../previewKind';
 
 /** Largest file shown inline: 25 MB (owner 2026-11-09). A file of exactly this size is previewed. */
 export const PREVIEW_MAX_BYTES = 26_214_400;
 
-export type PreviewKind = { kind: 'pdf'; mime: 'application/pdf' } | { kind: 'image'; mime: string };
-
-const PREVIEWABLE: Readonly<Record<string, PreviewKind>> = {
-  pdf: { kind: 'pdf', mime: 'application/pdf' },
-  png: { kind: 'image', mime: 'image/png' },
-  jpg: { kind: 'image', mime: 'image/jpeg' },
-  jpeg: { kind: 'image', mime: 'image/jpeg' },
-  gif: { kind: 'image', mime: 'image/gif' },
-  webp: { kind: 'image', mime: 'image/webp' },
-};
-
-/**
- * How a document previews, or null (Download only). `fileType` is the row's `sprk_filetype` (the BFF stores the upper-cased
- * extension without its dot: "PDF"); when it is blank or absent the extension of `name` decides. A `fileType` that is present
- * and not previewable (DOCX) is final: the name is not consulted then.
- */
-export function previewKindOf(
-  fileType: string | null | undefined,
-  name: string | null | undefined
-): PreviewKind | null {
-  const fromType = (fileType ?? '').trim().replace(/^\./, '').toLowerCase();
-  let extension = fromType;
-  if (!extension) {
-    const dot = (name ?? '').trim().lastIndexOf('.');
-    extension =
-      dot >= 0
-        ? (name ?? '')
-            .trim()
-            .slice(dot + 1)
-            .toLowerCase()
-        : '';
-  }
-  // Own-property lookup only: an extension such as "constructor" is not a type.
-  return Object.prototype.hasOwnProperty.call(PREVIEWABLE, extension) ? PREVIEWABLE[extension] : null;
-}
+// The file-type rule lives in components/previewKind.ts (shared with the Documents list); re-exported for existing importers.
+export { previewKindOf, type PreviewKind } from '../../previewKind';
 
 /** The document to preview: the parents to ask (BFF order) and the name for the accessible names. */
 export interface PreviewFile {

@@ -13,7 +13,9 @@
 
 import type { IDataService, INavigationService } from '../../types/serviceInterfaces';
 import type { IUploadedFile } from './wizardTypes';
+import type { IHostStagedFile } from '../FileUpload/fileUploadTypes';
 import type { AuthenticatedFetchFn } from '../../utils/fetchTypes';
+import type { IAiPrefillSession } from '../../hooks/useAiPrefill';
 
 // ---------------------------------------------------------------------------
 // Form state
@@ -181,6 +183,17 @@ export interface ICreateRecordStepProps {
    * upload to the BFF AI pre-fill endpoint.
    */
   uploadedFiles: IUploadedFile[];
+
+  /**
+   * Files the host already holds (spaarkeai-mcp-bff-api-r3 task 030): when non-empty the AI pre-fill runs from these
+   * (their ids, through `authenticatedFetch`) instead of `uploadedFiles`. Omitted: the pre-fill uses `uploadedFiles`.
+   */
+  hostStagedFiles?: ReadonlyArray<IHostStagedFile>;
+  /**
+   * The wizard's pre-fill session (#4272; `useAiPrefill`): this step records the fields the user changes in it, so a
+   * Back-then-Next remount neither re-runs an applied pre-fill nor overwrites them. Omitted: every mount pre-fills.
+   */
+  prefillSession?: IAiPrefillSession;
 
   /**
    * Called by the step when form validity changes.  The parent wizard uses

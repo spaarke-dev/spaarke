@@ -385,7 +385,7 @@ public class SystemUserOidLookupDisabledGuardTests
         var found = SourceScan.ServerSourceFiles()
             .Select(f => (File: SourceScan.Relative(f).Replace('\\', '/'), Path: f))
             .Where(f => !f.File.Contains(".Tests/", StringComparison.Ordinal))
-            .Select(f => (f.File, Lines: Violations(File.ReadAllLines(f.Path))))
+            .Select(f => (f.File, Lines: Violations(SourceScan.ReadLines(f.Path))))
             .Where(r => r.Lines.Count > 0)
             .ToList();
 

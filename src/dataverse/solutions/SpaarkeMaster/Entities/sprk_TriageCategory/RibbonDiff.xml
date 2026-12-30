@@ -1,14 +1,111 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <RibbonDiffXml xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
-  <CustomActions />
+  <CustomActions>
+    <CustomAction Id="sprk.ThemeSwitch.sprk_triagecategory.Form.CustomAction" Location="Mscrm.Form.sprk_triagecategory.MainTab.ExportData.Controls._children" Sequence="1000">
+      <CommandUIDefinition>
+        <FlyoutAnchor Id="sprk.ThemeSwitch.sprk_triagecategory.Form.Flyout" Sequence="1000" Command="sprk.ThemeSwitch.sprk_triagecategory.Command" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_triagecategory.Flyout.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_triagecategory.Flyout.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_triagecategory.Flyout.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_triagecategory.Flyout.ToolTipDescription" Image16by16="$webresource:sprk_ThemeMenu16.svg" Image32by32="$webresource:sprk_ThemeMenu32.svg" ModernImage="$webresource:sprk_ThemeMenu16.svg" PopulateDynamically="false" TemplateAlias="o1">
+          <Menu Id="sprk.ThemeSwitch.sprk_triagecategory.Form.Menu">
+            <MenuSection Id="sprk.ThemeSwitch.sprk_triagecategory.Form.Section" Title="$LocLabels:sprk.ThemeSwitch.sprk_triagecategory.Section.Title" Sequence="10" DisplayMode="Menu16">
+              <Controls Id="sprk.ThemeSwitch.sprk_triagecategory.Form.Controls">
+                <Button Id="sprk.ThemeSwitch.sprk_triagecategory.Form.Light" Command="sprk.ThemeSwitch.sprk_triagecategory.SetLight" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_triagecategory.Light.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_triagecategory.Light.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_triagecategory.Light.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_triagecategory.Light.ToolTipDescription" Image16by16="$webresource:sprk_ThemeLight16.svg" ModernImage="$webresource:sprk_ThemeLight16.svg" Sequence="20" />
+                <Button Id="sprk.ThemeSwitch.sprk_triagecategory.Form.Dark" Command="sprk.ThemeSwitch.sprk_triagecategory.SetDark" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_triagecategory.Dark.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_triagecategory.Dark.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_triagecategory.Dark.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_triagecategory.Dark.ToolTipDescription" Image16by16="$webresource:sprk_ThemeDark16.svg" ModernImage="$webresource:sprk_ThemeDark16.svg" Sequence="30" />
+              </Controls>
+            </MenuSection>
+          </Menu>
+        </FlyoutAnchor>
+      </CommandUIDefinition>
+    </CustomAction>
+    <CustomAction Id="sprk.ThemeSwitch.sprk_triagecategory.Grid.CustomAction" Location="Mscrm.HomepageGrid.sprk_triagecategory.MainTab.ExportData.Controls._children" Sequence="1000">
+      <CommandUIDefinition>
+        <FlyoutAnchor Id="sprk.ThemeSwitch.sprk_triagecategory.Grid.Flyout" Sequence="1000" Command="sprk.ThemeSwitch.sprk_triagecategory.Command" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_triagecategory.Flyout.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_triagecategory.Flyout.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_triagecategory.Flyout.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_triagecategory.Flyout.ToolTipDescription" Image16by16="$webresource:sprk_ThemeMenu16.svg" Image32by32="$webresource:sprk_ThemeMenu32.svg" ModernImage="$webresource:sprk_ThemeMenu16.svg" PopulateDynamically="false" TemplateAlias="o1">
+          <Menu Id="sprk.ThemeSwitch.sprk_triagecategory.Grid.Menu">
+            <MenuSection Id="sprk.ThemeSwitch.sprk_triagecategory.Grid.Section" Title="$LocLabels:sprk.ThemeSwitch.sprk_triagecategory.Section.Title" Sequence="10" DisplayMode="Menu16">
+              <Controls Id="sprk.ThemeSwitch.sprk_triagecategory.Grid.Controls">
+                <Button Id="sprk.ThemeSwitch.sprk_triagecategory.Grid.Light" Command="sprk.ThemeSwitch.sprk_triagecategory.SetLight" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_triagecategory.Light.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_triagecategory.Light.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_triagecategory.Light.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_triagecategory.Light.ToolTipDescription" Image16by16="$webresource:sprk_ThemeLight16.svg" ModernImage="$webresource:sprk_ThemeLight16.svg" Sequence="20" />
+                <Button Id="sprk.ThemeSwitch.sprk_triagecategory.Grid.Dark" Command="sprk.ThemeSwitch.sprk_triagecategory.SetDark" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_triagecategory.Dark.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_triagecategory.Dark.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_triagecategory.Dark.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_triagecategory.Dark.ToolTipDescription" Image16by16="$webresource:sprk_ThemeDark16.svg" ModernImage="$webresource:sprk_ThemeDark16.svg" Sequence="30" />
+              </Controls>
+            </MenuSection>
+          </Menu>
+        </FlyoutAnchor>
+      </CommandUIDefinition>
+    </CustomAction>
+  </CustomActions>
   <Templates>
     <RibbonTemplates Id="Mscrm.Templates"></RibbonTemplates>
   </Templates>
-  <CommandDefinitions />
+  <CommandDefinitions>
+    <CommandDefinition Id="sprk.ThemeSwitch.sprk_triagecategory.Command">
+      <EnableRules>
+        <EnableRule Id="sprk.ThemeSwitch.sprk_triagecategory.EnableRule" />
+      </EnableRules>
+      <DisplayRules />
+      <Actions />
+    </CommandDefinition>
+    <CommandDefinition Id="sprk.ThemeSwitch.sprk_triagecategory.SetDark">
+      <EnableRules />
+      <DisplayRules />
+      <Actions>
+        <JavaScriptFunction Library="$webresource:sprk_ThemeMenu.js" FunctionName="Spaarke.Theme.setTheme">
+          <StringParameter Value="dark" />
+          <CrmParameter Value="PrimaryControl" />
+        </JavaScriptFunction>
+      </Actions>
+    </CommandDefinition>
+    <CommandDefinition Id="sprk.ThemeSwitch.sprk_triagecategory.SetLight">
+      <EnableRules />
+      <DisplayRules />
+      <Actions>
+        <JavaScriptFunction Library="$webresource:sprk_ThemeMenu.js" FunctionName="Spaarke.Theme.setTheme">
+          <StringParameter Value="light" />
+          <CrmParameter Value="PrimaryControl" />
+        </JavaScriptFunction>
+      </Actions>
+    </CommandDefinition>
+  </CommandDefinitions>
   <RuleDefinitions>
     <TabDisplayRules />
     <DisplayRules />
-    <EnableRules />
+    <EnableRules>
+      <EnableRule Id="sprk.ThemeSwitch.sprk_triagecategory.EnableRule">
+        <CustomRule FunctionName="Spaarke.Theme.isEnabled" Library="$webresource:sprk_ThemeMenu.js" Default="true" />
+      </EnableRule>
+    </EnableRules>
   </RuleDefinitions>
-  <LocLabels />
+  <LocLabels>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_triagecategory.Dark.Label">
+      <Titles>
+        <Title description="Dark" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_triagecategory.Dark.ToolTipDescription">
+      <Titles>
+        <Title description="Dark background with light text" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_triagecategory.Flyout.Label">
+      <Titles>
+        <Title description="Dark Mode" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_triagecategory.Flyout.ToolTipDescription">
+      <Titles>
+        <Title description="Choose your preferred color theme" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_triagecategory.Light.Label">
+      <Titles>
+        <Title description="Light" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_triagecategory.Light.ToolTipDescription">
+      <Titles>
+        <Title description="Light background with dark text" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_triagecategory.Section.Title">
+      <Titles>
+        <Title description="Color Theme" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+  </LocLabels>
 </RibbonDiffXml>

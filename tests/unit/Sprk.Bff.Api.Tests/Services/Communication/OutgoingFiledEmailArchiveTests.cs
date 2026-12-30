@@ -58,6 +58,9 @@ public class OutgoingFiledEmailArchiveTests
         public required List<string> UploadPaths { get; init; }
         public required List<JobContract> Jobs { get; init; }
 
+        /// <summary>Every update of a <c>sprk_document</c> (plain or conditional) after a create.</summary>
+        public List<Guid> DocumentUpdates { get; init; } = new();
+
         public List<(Entity Entity, Guid Id)> Communications =>
             Created.Where(c => c.Entity.LogicalName == "sprk_communication").ToList();
 
@@ -363,6 +366,60 @@ public class OutgoingFiledEmailArchiveTests
         response.ArchivalWarning.Should().BeNull();
     }
 
+    // ── #3119 (DI-173): a send as user reads the switch from the account that sends, never from a client-supplied FromMailbox ──
+
+    [Fact]
+    public async Task UserMode_SenderOptedOut_NamingAnOptedInFromMailbox_IsNotArchived()
+    {
+        // The email goes out as the signed-in user; the opted-in shared mailbox the request names must not override their choice.
+        var h = Build(optedOutMailbox: UserMailbox);
+        var request = Request(SendMode.User) with { Associations = [Matter(MatterId)], FromMailbox = SharedMailbox };
+
+        var response = await h.Sut.SendAsync(request, UserContext());
+
+        h.ArchivedEmls.Should().BeEmpty();
+        h.UploadPaths.Should().BeEmpty();
+        response.ArchivalWarning.Should().Be(OptOutWarning);
+    }
+
+    [Fact]
+    public async Task UserMode_SenderOptedOut_NamingAnUnknownFromMailbox_IsNotArchived()
+    {
+        // A FromMailbox with no account row defaulted to archive before the fix.
+        var h = Build(optedOutMailbox: UserMailbox);
+        var request = Request(SendMode.User) with { Associations = [Matter(MatterId)], FromMailbox = "nobody@contoso.com" };
+
+        var response = await h.Sut.SendAsync(request, UserContext());
+
+        h.ArchivedEmls.Should().BeEmpty();
+        response.ArchivalWarning.Should().Be(OptOutWarning);
+    }
+
+    [Fact]
+    public async Task UserMode_SenderOptedIn_NamingAnOptedOutFromMailbox_IsArchived()
+    {
+        var h = Build(optedOutMailbox: SharedMailbox);
+        var request = Request(SendMode.User) with { Associations = [Matter(MatterId)], FromMailbox = SharedMailbox };
+
+        var response = await h.Sut.SendAsync(request, UserContext());
+
+        h.ArchivedEmls.Should().ContainSingle();
+        response.ArchivalWarning.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task SharedMailboxPath_StillReadsTheFromMailboxSwitch_NotTheCallersOwn()
+    {
+        // Must-not-fire: the app-only path is unchanged. The shared mailbox is opted out; the (unused) user account is not.
+        var h = Build(optedOutMailbox: SharedMailbox);
+        var request = Request(SendMode.SharedMailbox) with { Associations = [Matter(MatterId)], FromMailbox = SharedMailbox };
+
+        var response = await h.Sut.SendAsync(request, null);
+
+        h.ArchivedEmls.Should().BeEmpty();
+        response.ArchivalWarning.Should().Be(OptOutWarning);
+    }
+
     [Theory]
     [InlineData(SendMode.SharedMailbox)]
     [InlineData(SendMode.User)]
@@ -495,6 +552,37 @@ public class OutgoingFiledEmailArchiveTests
     [Theory]
     [InlineData(SendMode.SharedMailbox)]
     [InlineData(SendMode.User)]
+    public async Task ArchivedEml_IsFiledLikeTheCommunicationAsReadJustBeforeItsCreate_NotAsTheSendBuiltIt(SendMode mode)
+    {
+        // Task 158 round 5 (item 2a): a person re-files the communication to another matter after it was created and before
+        // its .eml is (the Graph send and the upload run in between). The .eml follows the communication as it is THEN.
+        var h = Build(asRead: row =>
+        {
+            row["sprk_regardingmatter"] = new EntityReference("sprk_matter", OtherMatterId);
+            row["sprk_regardingrecordid"] = OtherMatterId.ToString();
+        });
+
+        await h.Sut.SendAsync(Request(mode) with { Associations = [Matter(MatterId)] }, mode == SendMode.User ? UserContext() : null);
+
+        h.Communications.Single().Entity.GetAttributeValue<EntityReference>("sprk_regardingmatter").Id.Should().Be(MatterId,
+            "the send built and created it on the first matter");
+        var eml = h.ArchivedEmls.Should().ContainSingle().Subject.Entity;
+        eml.GetAttributeValue<EntityReference>("sprk_matter").Id.Should().Be(OtherMatterId,
+            "filed like the communication as read just before the create, never the row the send built");
+        LinkColumnsOn(eml).Should().Equal(["sprk_matter"]);
+    }
+
+    /// <summary>The communication as a read answers it, changed by <paramref name="change"/> (a write that landed meanwhile).</summary>
+    private static Entity? AsRead(Entity? row, Action<Entity>? change)
+    {
+        if (row is not null)
+            change?.Invoke(row);
+        return row;
+    }
+
+    [Theory]
+    [InlineData(SendMode.SharedMailbox)]
+    [InlineData(SendMode.User)]
     public async Task BudgetInquiryShape_ArchivedEml_IsLinkedToTheMatter(SendMode mode)
     {
         var h = Build();
@@ -539,63 +627,50 @@ public class OutgoingFiledEmailArchiveTests
     [Theory]
     [InlineData(SendMode.SharedMailbox)]
     [InlineData(SendMode.User)]
-    public async Task LinkedEml_ItsAccessPermissionIsRefreshedAfterTheCreate(SendMode mode)
+    public async Task LinkedEml_ItsAccessPermissionIsDecidedInTheCreate_NeverPatchedAfterIt(SendMode mode)
     {
+        // Task 158 round 4a (uac-r2 condition 2; FYI accepted): the Access Permission moves into the create. The refresh that
+        // read the created document and patched it after the create is gone, so no document is read back.
         var refresh = new DocumentRefreshProbe();
-        var h = Build(coreAncestors: refresh.Resolver);
-
-        await h.Sut.SendAsync(Request(mode) with { Associations = [Matter(MatterId)] }, mode == SendMode.User ? UserContext() : null);
-
-        var eml = h.ArchivedEmls.Should().ContainSingle().Subject;
-        refresh.Documents.Should().Contain(eml.Id, "a linked document takes its record's Access Permission at once (I-16)");
-    }
-
-    [Theory]
-    [InlineData(SendMode.SharedMailbox)]
-    [InlineData(SendMode.User)]
-    public async Task LinkedEml_ARefreshThatFails_NeverFailsTheArchive(SendMode mode)
-    {
-        var refresh = new DocumentRefreshProbe(fails: true);
         var h = Build(coreAncestors: refresh.Resolver);
 
         var response = await h.Sut.SendAsync(
             Request(mode) with { Associations = [Matter(MatterId)] }, mode == SendMode.User ? UserContext() : null);
 
         var eml = h.ArchivedEmls.Should().ContainSingle().Subject;
-        refresh.Documents.Should().Contain(eml.Id);
-        response.ArchivedDocumentId.Should().Be(eml.Id, "the reconciliation job corrects the value within its cycle");
+        eml.Entity.GetAttributeValue<EntityReference>("sprk_matter").Id.Should().Be(MatterId, "filed in the create");
+        eml.Entity.GetAttributeValue<OptionSetValue>("sprk_accesspermission").Should().NotBeNull(
+            "the matter's Access Permission is decided for the create payload itself");
+        refresh.Documents.Should().BeEmpty("nothing reads the created document back to patch it");
+        h.DocumentUpdates.Should().BeEmpty("one write: the create");
         response.ArchivalWarning.Should().BeNull();
     }
 
     [Theory]
-    [InlineData(CommunicationDirection.Outgoing, true)]
-    [InlineData(CommunicationDirection.Incoming, false)]
-    public async Task OnDemandArchive_LinksAnOutgoingEmail_NeverAnIncomingOne(CommunicationDirection direction, bool linked)
+    [InlineData(CommunicationDirection.Outgoing)]
+    [InlineData(CommunicationDirection.Incoming)]
+    public async Task OnDemandArchive_FilesAResolvedEmail_SentOrReceived(CommunicationDirection direction)
     {
         var communicationId = Guid.NewGuid();
         var h = Build(sourceCommunication: new Entity("sprk_communication", communicationId)
         {
+            ["sprk_associationstatus"] = new OptionSetValue(Sprk.Bff.Api.Services.Communication.Engine.AssociationStatusCodes.Resolved), // task 158 ruling 1
             ["sprk_subject"] = "Filed earlier",
             ["sprk_to"] = "recipient@example.com",
             ["sprk_direction"] = new OptionSetValue((int)direction),
             ["sprk_regardingmatter"] = new EntityReference("sprk_matter", MatterId),
             ["sprk_regardingrecordid"] = MatterId.ToString(),
+            ["sprk_communicationtype"] = new OptionSetValue((int)CommunicationType.Email),
         });
 
         var result = await h.Sut.ArchiveExistingAsync(communicationId, CancellationToken.None);
 
         var eml = h.ArchivedEmls.Should().ContainSingle().Subject;
         result.ArchiveDocumentId.Should().Be(eml.Id);
-        if (linked)
-        {
-            LinkColumnsOn(eml.Entity).Should().Equal(["sprk_matter"],
-                "the on-demand archive of an outgoing email is linked from the communication's regarding");
-            eml.Entity.GetAttributeValue<EntityReference>("sprk_matter").Id.Should().Be(MatterId);
-        }
-        else
-        {
-            LinkColumnsOn(eml.Entity).Should().BeEmpty("an inbound email's archive is not linked by this path");
-        }
+        // The must-not-fire (an unresolved email's archive is not filed) lives in OutboundAttachmentArchiveTests.CreateFiling.cs.
+        LinkColumnsOn(eml.Entity).Should().Equal(["sprk_matter"],
+            "task 158 round 4a: the on-demand archive of a Resolved email, sent or received, is filed like it");
+        eml.Entity.GetAttributeValue<EntityReference>("sprk_matter").Id.Should().Be(MatterId);
     }
 
     [Theory]
@@ -622,22 +697,38 @@ public class OutgoingFiledEmailArchiveTests
     }
 
     [Fact]
-    public void StageArchiveRecordLink_PrimaryWins_WhenTheMapMapsIt()
+    public async Task ArchiveCreateFiling_PrimaryWins_WhenTheMapMapsIt()
     {
         // The primary (a project) is not first in RegardingFieldMap order (the matter is), and still wins.
+        // Task 158 round 5a: driven through the create-time helper itself (CreateFiling.PlanAsync), not a copy of its staging.
         var projectId = Guid.NewGuid();
-        var communication = new Entity("sprk_communication", Guid.NewGuid())
+        var communicationId = Guid.NewGuid();
+        var communication = new Entity("sprk_communication", communicationId)
         {
+            ["sprk_communicationtype"] = new OptionSetValue((int)CommunicationType.Email),
             ["sprk_regardingmatter"] = new EntityReference("sprk_matter", MatterId),
             ["sprk_regardingproject"] = new EntityReference("sprk_project", projectId),
             ["sprk_regardingrecordid"] = projectId.ToString(),
+            ["sprk_associationstatus"] = new OptionSetValue(Sprk.Bff.Api.Services.Communication.Engine.AssociationStatusCodes.Resolved), // task 158 ruling 1
         };
-        var document = new Entity("sprk_document");
+        var document = new Entity("sprk_document", Guid.NewGuid())
+        {
+            ["sprk_relatedcommunication"] = new EntityReference("sprk_communication", communicationId),
+            ["sprk_sourcetype"] = new OptionSetValue(EmailDocumentClassifier.SourceTypeEmailAttachment),
+        };
+        var filing = new EmailDocumentFilingMirror.CreateFiling(
+            new RecordOwnershipResolverDouble(), new DocumentRefreshProbe().Resolver, Mock.Of<IGenericEntityService>(),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance);
 
-        CommunicationService.StageArchiveRecordLink(document, communication).Should().BeTrue();
+        var plan = await filing.PlanAsync(document, communicationId, communication, null, CancellationToken.None);
 
-        LinkColumnsOn(document).Should().Equal(["sprk_project"]);
-        document.GetAttributeValue<EntityReference>("sprk_project").Id.Should().Be(projectId);
+        plan.Outcome.Should().Be(EmailDocumentFilingMirror.CreateFilingOutcome.Filed, plan.ReasonCode);
+        var planned = new Entity("sprk_document");
+        foreach (var (column, value) in plan.Columns)
+            planned[column] = value;
+        LinkColumnsOn(planned).Should().Equal(["sprk_project"]);
+        planned.GetAttributeValue<EntityReference>("sprk_project").Id.Should().Be(projectId);
+        planned.GetAttributeValue<EntityReference>("sprk_relatedmatter").Id.Should().Be(MatterId, "the matter is not governing, so it is related");
     }
 
     /// <summary>The record-association columns a document create may write (DocumentAssociationMap's columns), as written.</summary>
@@ -667,8 +758,25 @@ public class OutgoingFiledEmailArchiveTests
                             throw new InvalidOperationException("Dataverse unavailable");
                     }
 
-                    return new Entity(table, id);
+                    // Task 158 round 4a: a record holds its Access Permission (an unknown one decides nothing: fail closed).
+                    return new Entity(table, id)
+                    {
+                        [Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.Column] =
+                            new OptionSetValue(Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.Standard),
+                    };
                 });
+            // Task 158 round 4a: the parent walk's batched reads answer every record asked for, Standard.
+            reads.Setup(s => s.RetrieveMultipleAsync(It.IsAny<Microsoft.Xrm.Sdk.Query.QueryExpression>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync((Microsoft.Xrm.Sdk.Query.QueryExpression query, CancellationToken _) => new EntityCollection(
+                    query.Criteria.Conditions
+                        .Where(c => c.AttributeName == query.EntityName + "id")
+                        .SelectMany(c => c.Values.OfType<Guid>())
+                        .Select(id => new Entity(query.EntityName, id)
+                        {
+                            [Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.Column] =
+                                new OptionSetValue(Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.Standard),
+                        })
+                        .ToList()));
             Resolver = new Sprk.Bff.Api.Services.Dataverse.CoreAncestorResolver(
                 reads.Object,
                 CoreAncestorResolverFixtures.ProbeReturning(
@@ -708,7 +816,7 @@ public class OutgoingFiledEmailArchiveTests
     private static Harness Build(
         Entity? sourceCommunication = null, string? optedOutMailbox = null, bool uploadFails = false, Entity? targetThread = null,
         Sprk.Bff.Api.Services.Dataverse.CoreAncestorResolver? coreAncestors = null,
-        string[]? accountAddresses = null, bool accountReadFails = false)
+        string[]? accountAddresses = null, bool accountReadFails = false, Action<Entity>? asRead = null)
     {
         var options = new CommunicationOptions
         {
@@ -723,7 +831,11 @@ public class OutgoingFiledEmailArchiveTests
         entityService
             .Setup(s => s.RetrieveAsync("sprk_communication", It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((string _, Guid id, string[] _, CancellationToken _) =>
-                sourceCommunication is not null && sourceCommunication.Id == id ? sourceCommunication : null!);
+                sourceCommunication is not null && sourceCommunication.Id == id
+                    ? sourceCommunication
+                    // Task 158 round 5 (item 2): one Dataverse — the create-time helper reads the communication itself just
+                    // before each document's create, and gets the row the send created.
+                    : AsRead(OutboundAttachmentArchiveTests.CreatedRow(created, id), asRead)!);
         entityService
             .Setup(s => s.RetrieveAsync("sprk_communicationthread", It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((string _, Guid id, string[] _, CancellationToken _) =>
@@ -731,6 +843,16 @@ public class OutgoingFiledEmailArchiveTests
         entityService
             .Setup(s => s.RetrieveMultipleAsync(It.IsAny<Microsoft.Xrm.Sdk.Query.QueryExpression>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new EntityCollection());
+        var documentUpdates = new List<Guid>();
+        entityService
+            .Setup(s => s.UpdateAsync("sprk_document", It.IsAny<Guid>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
+            .Callback((string _, Guid id, Dictionary<string, object> _, CancellationToken _) => documentUpdates.Add(id))
+            .Returns(Task.CompletedTask);
+        entityService
+            .Setup(s => s.UpdateIfRowVersionMatchesAsync(
+                "sprk_document", It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
+            .Callback((string _, Guid id, string _, Dictionary<string, object> _, CancellationToken _) => documentUpdates.Add(id))
+            .Returns(Task.CompletedTask);
         entityService
             .Setup(s => s.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((Entity e, CancellationToken _) =>
@@ -799,7 +921,7 @@ public class OutgoingFiledEmailArchiveTests
             Mock.Of<ILogger<CommunicationService>>(),
             scopeFactory: SpeScopeFactoryStub.Create(spe.Object, SpeScopeFactoryStub.NonSecureContainerResolver()));
 
-        return new Harness { Sut = sut, Created = created, UploadPaths = uploadPaths, Jobs = jobs };
+        return new Harness { Sut = sut, Created = created, UploadPaths = uploadPaths, Jobs = jobs, DocumentUpdates = documentUpdates };
     }
 
     private static Mock<SpeFileStore> BuildSpeFileStore(List<string> uploadPaths, bool uploadFails)

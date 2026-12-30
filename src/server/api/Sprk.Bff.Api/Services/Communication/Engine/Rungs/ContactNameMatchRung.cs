@@ -99,7 +99,7 @@ public sealed class ContactNameMatchRung : IAssociationRung
         {
             if (phraseLocation.Count >= opts.MaxCandidates)
                 return;
-            foreach (var phrase in ExtractCandidatePhrases(text, opts))
+            foreach (var phrase in ExtractCandidatePhrases(text, opts, context.ReportFailedLookup))
             {
                 if (!phraseLocation.ContainsKey(phrase))
                     phraseLocation[phrase] = location;
@@ -141,11 +141,11 @@ public sealed class ContactNameMatchRung : IAssociationRung
                     continue;
 
                 var displayName = string.IsNullOrWhiteSpace(fullName) ? phrase : fullName;
-                // Escape the user-controlled name so an embedded double-quote can't corrupt the
-                // quote-delimited provenance mini-format the review UI parses (see RungProvenanceFormat).
+                // Provenance stores ids, not display values: the contact's name is NOT written here — the
+                // candidate's targetEntity/targetId identify it, and names are resolved for the reader at display
+                // time. The reason is engine-generated (location only).
                 var provenance =
-                    $"contact-name-match:where={location}:matched=fullname:" +
-                    $"name=\"{RungProvenanceFormat.EscapeValue(displayName)}\":reason=\"name in {location}\"";
+                    $"contact-name-match:where={location}:matched=fullname:reason=\"name in {location}\"";
 
                 var match = new RungMatch
                 {
@@ -161,10 +161,10 @@ public sealed class ContactNameMatchRung : IAssociationRung
             }
         }
 
-        var matches = best.Values
-            .OrderByDescending(m => m.Confidence)
-            .Take(opts.MaxCandidates)
-            .ToArray();
+        var ranked = best.Values.OrderByDescending(m => m.Confidence).ToArray();
+        if (ranked.Skip(opts.MaxCandidates).Any(m => m.Confidence >= AssociationStatusMapper.SuggestFloor))
+            context.ReportFailedLookup?.Invoke();
+        var matches = ranked.Take(opts.MaxCandidates).ToArray();
 
         var elapsed = Stopwatch.GetElapsedTime(startTs);
         _logger.LogInformation(
@@ -183,7 +183,8 @@ public sealed class ContactNameMatchRung : IAssociationRung
     /// <see cref="ContactNameMatchOptions.MaxCandidates"/>. Best-effort (NFR-06): a regex timeout yields no
     /// phrases for this section.
     /// </summary>
-    private static IReadOnlyList<string> ExtractCandidatePhrases(string? text, ContactNameMatchOptions opts)
+    private static IReadOnlyList<string> ExtractCandidatePhrases(
+        string? text, ContactNameMatchOptions opts, Action? reportFailedLookup)
     {
         if (string.IsNullOrWhiteSpace(text))
             return Array.Empty<string>();
@@ -218,6 +219,7 @@ public sealed class ContactNameMatchRung : IAssociationRung
         catch (RegexMatchTimeoutException)
         {
             // Defensive: treat a pathological input as yielding no phrases for this section (NFR-06).
+            reportFailedLookup?.Invoke();
         }
 
         return phrases;

@@ -37,6 +37,8 @@ using Sprk.Bff.Api.Api.ExternalAccess.Dtos;
 using Sprk.Bff.Api.Infrastructure.Errors;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Communication;
+using Sprk.Bff.Api.Services.Communication.Models;
+using Sprk.Bff.Api.Services.Communication.Tracking;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Dataverse.Privileges;
 
@@ -324,8 +326,8 @@ public static class ExternalMessageEndpoints
                 new ExternalMessageDto
                 {
                     SprkCommunicationid = posted.CommunicationId.ToString("D"),
-                    SprkSubject = posted.Subject,
-                    SprkBody = posted.Body,
+                    SprkSubject = PortalMessageText.WithoutReference(posted.Subject, html: false),
+                    SprkBody = PortalMessageText.WithoutReference(posted.Body, posted.BodyFormat == BodyFormat.HTML),
                     SprkBodyformat = (int)posted.BodyFormat,
                     SprkDirection = (int)posted.Direction,
                     // The display name is Dataverse's (the stamped lookup's name); the thread read returns it.
@@ -526,6 +528,14 @@ public static class ExternalMessageEndpoints
                 principal, privileges, WorkforceRoleCeilingGate.PostMessageOn(root.EntityLogicalName), ct).ConfigureAwait(false);
         if (!ceilingAdmits || !ExternalDataService.CanStampCreator(principal))
             return false;
+
+        // #3154 review round 2 (#3619): decided on the principal the post route would hand its handler, so a right only the
+        // linked WorkforceHome contact's grants give is not offered where the role does not let that contact post. With no checker
+        // nothing linked-only is offered (fail closed).
+        principal = privileges is null
+            ? principal.WithoutLinkedContactOnlyRights()
+            : await WorkforceRoleCeilingGate.PrincipalForRouteAsync(
+                principal, privileges, WorkforceRoleCeilingGate.PostMessageOn(root.EntityLogicalName), ct).ConfigureAwait(false);
 
         var rights = RightsFromGate(root, id, principal, gate).Rights;
         if (DataverseConfirmedEntitySet(root) is { } entitySet)
@@ -1058,11 +1068,12 @@ public static class ExternalMessageEndpoints
             ? systemUserId != Guid.Empty && message.SentBy == systemUserId
             : principal.ContactId is { } contactId && contactId != Guid.Empty && message.CreatedByContactId == contactId;
 
-    private static ExternalMessageDto ToExternalDto(ThreadMessageDto message, CallerPrincipal principal) => new()
+    internal static ExternalMessageDto ToExternalDto(ThreadMessageDto message, CallerPrincipal principal) => new()
     {
         SprkCommunicationid = message.MessageId.ToString("D"),
-        SprkSubject = message.Subject,
-        SprkBody = message.Body,
+        // The portal shows a message without its filing reference.
+        SprkSubject = PortalMessageText.WithoutReference(message.Subject, html: false),
+        SprkBody = PortalMessageText.WithoutReference(message.Body, message.BodyFormat == (int)BodyFormat.HTML),
         SprkBodyformat = message.BodyFormat,
         SprkDirection = message.Direction,
         SenderName = message.SentByName,

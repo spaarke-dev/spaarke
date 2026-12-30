@@ -19,8 +19,9 @@ This guide explains the complete code quality system in the Spaarke development 
 |-------|------|-------|-----------|
 | **Pre-commit** | Every `git commit` | Husky + lint-staged (Prettier, ESLint, dotnet format) | Yes |
 | **Task-level** | During Claude Code task execution | code-review, adr-check, lint (Step 9.5) | Yes |
-| **PR gates** | Every pull request (`CI / Router` + `Client lint`, required; `CI Standalone Checks`, advisory) | Compile, ArchTests, eval/tenant/Compose gates, format of changed C# files (Tier 1, blocking); whole-solution format, lint, full unit tests (Tier 2, advisory); dependency audit, Release build, Compose client gate, client typecheck, PCF ESLint (standalone, advisory) | Router + Client lint: Yes |
-| **Nightly** | Weeknights Mon-Fri 6 AM UTC | Full test suite, SonarCloud, Claude AI review, dependency audit | Advisory |
+| **PR gates** | Every pull request (`CI / Router` + `Client lint`, required; `CI Standalone Checks`, advisory) | Compile, ArchTests, eval/tenant/Compose gates, format of changed C# files (Tier 1, blocking); whole-solution format, lint (Tier 2, advisory); full unit tests (Tier 2; a new, repeated failure fails `Router`); dependency audit, Release build, Compose client gate, client typecheck, PCF ESLint (standalone, advisory) | Router + Client lint: Yes |
+| **Hourly on master** | Minute 23, on the newest commit; by hand on any master commit | Full unit tests (`ci-master-full-tests.yml`); they do not run after every merge | Needed for a deploy: the commit status `master-full-unit-tests` ([details](ci-cd-workflow.md#ci-master-full-testsyml--master-full-tests)) |
+| **Nightly** | Daily 09:40 UTC | Full test suite, SonarCloud, Claude AI review, dependency audit | Advisory |
 | **Weekly** | Fridays 10 PM UTC | Trend aggregation from nightly runs | Advisory |
 | **Quarterly** | Manual trigger | Full audit runbook | Advisory |
 
@@ -643,7 +644,7 @@ dotnet sonarscanner end /d:sonar.token="$SONAR_TOKEN"
 One shared, **type-aware** ESLint 9 toolchain lints the client packages against each package's own tsconfig and blocks only **new** violations. It lives in `scripts/quality/client-lint/` (own `package.json`; packages do not get their own ESLint setups).
 
 - **Rule (P2):** `@typescript-eslint/no-unnecessary-condition` at `error`, on non-test `src/**`. It flags a dead `if (!res.ok)` / `res.status === 404` after `AuthenticatedFetchFn` (which resolves to `OkResponse`: `ok: true`, 2xx). Nothing else is enabled; existing rules are untouched.
-- **Covered:** Spaarke.UI.Components, AI.Widgets, Compose.Components, Communication.Components, DailyBriefing.Components, `src/solutions/{SpaarkeAi,LegalWorkspace,Reporting}`, the five eBilling code pages `src/solutions/{InvoiceFiles,InvoiceReview,CreateInvoiceWizard,RuleReview,RecordProcedures}` (their `npm run lint` runs `client-lint check --package <id>`), `src/client/code-pages/SemanticSearch`. Not covered: external SPA and office-addins (their fetch returns non-2xx on purpose).
+- **Covered:** Spaarke.UI.Components, AI.Widgets, Compose.Components, Communication.Components, DailyBriefing.Components, `src/solutions/{SpaarkeAi,LegalWorkspace,Reporting}`, the five eBilling code pages `src/solutions/{InvoiceFiles,InvoiceReview,CreateInvoiceWizard,RuleReview,RecordProcedures}` (their `npm run lint` runs `client-lint check --package <id>`), `src/solutions/RulesBrowser` (rules-engine-r1 task 606, `--package rules-browser`), `src/client/code-pages/SemanticSearch`. Not covered: external SPA and office-addins (their fetch returns non-2xx on purpose).
 - **Type resolution:** the runner generates a lint tsconfig per package (`.generated/`, gitignored) that extends the package tsconfig and points every `@spaarke/*` at sibling **source**, so nothing has to be built first. Third-party types come from each package's own `node_modules`, hence the `install` step.
 
 ### Run it
@@ -656,6 +657,7 @@ node scripts/quality/client-lint/client-lint.mjs install
 node scripts/quality/client-lint/client-lint.mjs check                          # all packages; exit 0 = no new violations
 node scripts/quality/client-lint/client-lint.mjs check --package spaarkeai      # one package (ids: see eslint.client.config.mjs)
 node scripts/quality/client-lint/client-lint.mjs controls                       # must-fire / must-not-fire fixtures
+node scripts/quality/client-lint/client-lint.mjs orphans                        # test files no Jest/Vitest config selects (also part of a whole-repo `check`)
 ```
 
 `check` takes about 1 minute for all ten packages on a warm dev box (UI.Components is the longest at 10-65 s depending on machine load). CI runs `controls` then `check` in the standalone workflow `.github/workflows/client-lint.yml` (check `Client lint (type-aware ratchet)`). It runs on every PR and reports success without linting when no covered path changed, so it can be a required check without leaving unrelated PRs waiting; master pushes run it only when a covered path changed. It is a required check on master (ruleset 21824191 requires `Router` and `Client lint (type-aware ratchet)`).
@@ -670,6 +672,16 @@ Today's violations are recorded per file and rule in `scripts/quality/client-lin
 - **Lockfiles:** on a dev box, `install` can rewrite a stale tracked `package-lock.json`; commit the regenerated lock (CI fails on a stale one: `npm install --package-lock-only --legacy-peer-deps` in that dir).
 - **Re-baselining everything** (`client-lint.mjs baseline`) is rare and reviewed in the PR; the diff must be explained.
 - **Controls:** `scripts/quality/client-lint/controls/` holds a dead `!res.ok` after `AuthenticatedFetchFn` (must fire) and `!res.ok` after `ResponseFetchFn` / raw `fetch` (must not).
+
+#### Orphaned-test guard
+
+`client-lint check` (the whole-repo run CI uses; `--package` runs skip it) first fails when a tracked `*.test|spec.ts(x)` file under `src/solutions/**` or `src/client/**` is selected by **no** Jest/Vitest config, so no runner ever executes it (GitHub #3927: two such files sat unnoticed). A file counts as covered when some config's `roots` + `testMatch` (and not `testPathIgnorePatterns`), or Vitest's `test.include` (and not `test.exclude`), select it; `node_modules` and `dist` paths are never checked. There is no baseline: the count is zero, so a new orphan fails the run.
+
+- **Run alone:** `node scripts/quality/client-lint/client-lint.mjs orphans` (about 4 s, needs no install). `controls` also runs its must-fire / must-not-fire fixtures.
+- **Fix an orphan:** move the file where a config's roots and `testMatch` select it (usually an `__tests__` folder). A package with no runner whose code a runner's consumer bundles gets its tests under that consumer (the #3868 and #3927 precedent); a new runner needs a CI job that runs it, which the guard does not check.
+- **How configs are read:** as text, not imported (an import would need every solution's dependencies and a TypeScript loader). The fields must be plain string-array literals in one config object. These are reported as `UNREADABLE CONFIG` and fail the run (fail closed): a spread, a variable, more than one object that looks like a Jest config, `testRegex`, `rootDir`, `projects`; for Vitest, `root`, `test.dir`, a `test` block that is not one inline object, and a `mergeConfig` without an inline `test.include`. Simplify the config or extend `scripts/quality/client-lint/orphaned-tests.mjs`.
+- **In CI:** `client-lint.yml` runs it on every PR or master push that changes a test file or a `jest.config.*` / `vitest.config.*` anywhere under `src/`, including folders the lint does not cover (a PCF, `office-addins`, ...). When the lint itself runs, the Ratchet step's whole-repo `check` runs the guard; otherwise the separate `Orphaned tests` step does, without installing anything.
+- **Limit:** it proves a config *selects* the file, not that CI *invokes* that config. A package whose runner no workflow calls still passes. A Jest config kept in a `package.json` `jest` key, or Vitest settings kept in a `vite.config.*`, are not read: a test covered only that way is reported as an orphan (fail closed; none exist today). Not modelled, so a config using them would be reported as covering files it does not run (none of the 48 does): Jest `modulePathIgnorePatterns`, a `moduleFileExtensions` without `ts`, and path filters passed as CLI flags in a `test` script. Only `.ts` / `.tsx` test files are checked; `.js` / `.mjs` tests (a few exist under `src/solutions`) are not.
 
 #### Catch policy
 
@@ -720,13 +732,15 @@ The legacy `sdap-ci.yml` pipeline was **retired on 2026-10-14** (archived at `do
 | **Format (changed C# files)** | Tier 1 | `scripts/quality/check-changed-cs-format.sh`: `dotnet format whitespace --folder --verify-no-changes` over the PR's changed `*.cs` under `src/` and `tests/` (<1 min, parallel) | Yes |
 | **Client lint (type-aware ratchet)** | `client-lint.yml` | Typed ESLint ratchet over the client packages | Yes (required) |
 | **Format**, **Lint** | Tier 2 | `dotnet format whitespace --verify-no-changes` over the whole solution (a backstop for the Tier 1 changed-files check); Prettier + PCF ESLint | Advisory |
-| **Full Unit Tests (Debug)** | Tier 2 | Whole unit suite in 4 shards, two-pass retry classifier | Advisory |
+| **Full Unit Tests (Debug)** | Tier 2 (pull requests); `ci-master-full-tests.yml` (master, hourly) | Whole unit suite in shards, two-pass retry classifier | **Blocking on `fail`** (see below) |
 | **ADR Compliance**, **Plugin Size**, **Markdown Link Validator**, **Last Reviewed Stamp** | Tier 2 | As named; one "Tier 2 Advisory Report" PR comment | Advisory |
 | **Dependencies audit** | `ci-standalone-checks.yml` | `dotnet list package --vulnerable --include-transitive` outside the accepted-risk list | Advisory (alert on master) |
 | **Release build + BFF publish** | `ci-standalone-checks.yml` | Release build of the solution (FR-B07); BFF publish + `deployment-packages` artifact | Advisory (alert on master) |
 | **Compose Client Gate** | `ci-standalone-checks.yml` | `@spaarke/compose-components` jest save-contract suite | Advisory (alert on master) |
 | **Client typecheck** | `ci-standalone-checks.yml` | Shared-lib `tsc` builds + `Spaarke.AI.Widgets` `tsc --noEmit` | Advisory (alert on master) |
 | **PCF ESLint** | `ci-standalone-checks.yml` | `eslint .` in `src/client/pcf` on every non-docs PR (Tier 2 `lint` runs only on SpaarkeAi/BFF changes) | Advisory (alert on master) |
+
+**Unit-test verdict (blocking since 2026-12-23).** `Router` fails when the verdict is `fail`: a test method failed both passes of the run and is not in `tests/.known-unit-test-failures.json`, or the tests did not build or run, or a shard's verdict was lost. A test that fails once and passes on the retry does not count. A shard that was cancelled or timed out gives `no-verdict`, unless another shard reported `fail`. That fails `Router` too (since 2026-12-25): re-run the failed jobs (`gh run rerun <run-id> --failed`). If the same shard times out again, find the step where it stopped and fix the cause. After a `fail` caused by the runner, re-run all jobs. Fix a failing test or the code; delete a test when what it covers is gone. The known-failures list is only for a test that already fails on master at the merge base, with an issue number, and its entry is removed by the PR that fixes or deletes the test. Tests are identified by method (`Namespace.Class.Method`), not display name. Logic: `scripts/ci/classify-and-retry.ps1`, `unit-test-verdict.ps1`, `aggregate-unit-test-verdicts.ps1`, `select-blocking-failures.ps1`; controls: `tests/scripts/Unit-Test-Verdict.Tests.ps1`, `Select-BlockingFailures.Tests.ps1`.
 
 Advisory does not mean ignorable. On master every red check raises a **quality alert** assigned to the owner, and a red `Router` on master raises `router-master` (`master-ci-alert.yml`). See [CI/CD Workflow Guide — How CI problems are surfaced](ci-cd-workflow.md#how-ci-problems-are-surfaced).
 
@@ -756,7 +770,7 @@ Spec budgets: Tier 1 p95 ≤ 3 min, Tier 2 p95 ≤ 8 min (see [CI/CD Workflow Gu
 
 > **`nightly-quality.yml` removed** 2026-06-01 (commit `902bebc49c`, `github-actions-rationalization-r1` Wave C, D-03) — it was a `src/` regression blocker that NFR-01 forbade fixing in place. It has **no 1:1 successor**: SonarCloud analysis and the nightly Claude Code AI review are not run anywhere in this repo's CI today.
 
-The current nightly sweep is `nightly-health.yml` (daily, 06:00 UTC). For full trigger details, manual dispatch options, and troubleshooting, see the [CI/CD Workflow Guide - Scheduled Workflows](ci-cd-workflow.md#scheduled-workflows).
+The current nightly sweep is `nightly-health.yml` (daily, 09:40 UTC). For full trigger details, manual dispatch options, and troubleshooting, see the [CI/CD Workflow Guide - Scheduled Workflows](ci-cd-workflow.md#scheduled-workflows).
 
 ### Jobs
 
@@ -820,12 +834,12 @@ Claude Code hooks provide real-time quality feedback during AI-assisted developm
 
 | Hook Event | Matcher | Script | Purpose |
 |-----------|---------|--------|---------|
-| `PostToolUse` | `Edit\|Write` | `scripts/quality/post-edit-lint.sh` | Returns lint findings for the edited file (advisory) |
+| `PostToolUse` | `Edit\|Write` | `scripts/quality/post-edit-lint.sh` | Returns lint findings for the edited file (advisory; runs in the background, findings arrive on the next turn) |
 | `Stop` | (all) | `scripts/quality/task-quality-gate.sh` | Blocking quality gate over the session's changes when Claude ends a turn |
 
 ### How They Work
 
-- **PostToolUse (Edit/Write)**: After Claude edits a `.ts`/`.tsx` or `.ps1` file, the hook runs the matching linter (ESLint from the nearest ESLint-config folder with that package's own `eslint`; PSScriptAnalyzer) under a 4-second cap and returns findings to Claude as `additionalContext`. Advisory; never blocks. Type-aware ESLint configs usually exceed the cap and report nothing here; the Stop gate covers them. `.cs` is not linted per edit: no C# formatter finishes in 4 seconds.
+- **PostToolUse (Edit/Write)**: After Claude edits a `.ts`/`.tsx` or `.ps1` file, the hook runs the matching linter (ESLint from the nearest ESLint-config folder with that package's own `eslint`; PSScriptAnalyzer) and returns findings to Claude as `additionalContext`. It is registered with `"async": true`, so the edit never waits: Claude Code delivers the findings on the next turn. ESLint spends milliseconds on the rules but 11–20 s loading a package's config and plugins on Windows, which is why the old synchronous 4-second cap never produced a finding (fixed 2026-12-09). Each linter is capped at 60 s (`POST_EDIT_LINT_TIMEOUT`) with its process tree killed at the cap; repeated edits of one file lint only the latest (2 s debounce); at most 2 linters run at once across all sessions (`POST_EDIT_LINT_SLOTS`), and a run that waits more than 30 s for a slot is skipped. Advisory; never blocks. `.cs` is not linted per edit: the Stop gate and CI tier2 `format` cover C#.
 - **Stop**: When Claude is about to end its turn, the gate checks the session's changes (edits vs `HEAD` plus untracked files): it builds each project that owns a changed `.cs` file, runs `tsc --noEmit` for each `tsconfig.json` that owns a changed `.ts`/`.tsx` file, lints changed files (advisory: `dotnet format whitespace --folder` per project, ESLint per config folder), and runs `tests/Spaarke.ArchTests` when C# changed. It **blocks** (exit 2, report on stderr) only on definite code failures: compiler errors, TypeScript errors located in a changed file, failing arch tests, or a new `projects/x-*` folder. Timeouts, file locks, restore errors and missing tools are warnings. It blocks at most once per stop (`stop_hook_active`); a failure that persists after that becomes a warning to the user. The build omits `-warnaserror` because `Directory.Build.props` owns the warning policy (as CI tier1 `compile` does). Run it by hand with `bash scripts/quality/task-quality-gate.sh </dev/null`. This complements, and does not replace, the `task-execute` Step 9.5 quality gates.
 
 ---
@@ -1192,7 +1206,7 @@ cd tests/e2e && npx playwright test --project=edge specs/universal-dataset-grid/
 
 **Playwright configuration**: `tests/e2e/config/playwright.config.ts` (Edge primary, 60s timeout, Power Apps URLs)
 
-**PCF controls in the codebase**: AssociationResolver, DocumentRelationshipViewer, RelatedDocumentCount, ScopeConfigEditor, SemanticSearchControl, SpaarkeGridCustomizer, ThemeEnforcer, UniversalDatasetGrid, UniversalQuickCreate, UpdateRelatedButton, VisualHost (AIMetadataExtractor and DrillThroughWorkspace deleted 2026-07, ai-architecture-redesign-r1; EmailProcessingMonitor deleted 2026-09-25)
+**PCF controls in the codebase**: AssociationResolver, DocumentRelationshipViewer, RelatedDocumentCount, ScopeConfigEditor, SemanticSearchControl, SpaarkeGridCustomizer, UniversalDatasetGrid, UniversalQuickCreate, VisualHost (AIMetadataExtractor and DrillThroughWorkspace deleted 2026-07, ai-architecture-redesign-r1; EmailProcessingMonitor deleted 2026-09-25; UpdateRelatedButton deleted 2026-12-16)
 
 **ADR constraints validated**: ADR-006 (PCF over webresources), ADR-012 (shared component library), ADR-021 (Fluent UI v9, dark mode), ADR-022 (PCF uses React 16 platform libraries)
 

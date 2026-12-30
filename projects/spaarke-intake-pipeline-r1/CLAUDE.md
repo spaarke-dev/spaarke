@@ -81,7 +81,7 @@ All dated 2026-11-25; rationale in `design.md` §13/§10.1, `spec.md` "Owner Cla
 - Q3: Python engines in a Container Apps Job; the C# port and ComposeShadowPatchEngine were rejected.
 - Q4: invoices in Phase 3, only after eBilling UAT sign-off.
 - Q5: the sending identity is the shared legal mailbox.
-- Q6: the NDA standard is the accelerator's, consumed pinned at v1.2. Counsel ratification gates customer rollout.
+- Q6: the NDA standard is the accelerator's, consumed pinned at v1.2. Counsel ratification gates customer rollout. **Superseded 2026-12-06:** move the pin to "Spaarke NDA – Mutual v1.3" after the accelerator's content PR merges, aligning every resource (embedded file, stamp, tests, fixtures, prompt, dev Action, docs); mutual-only for r1 (`notes/decisions.md`).
 - Q7: intake mailboxes, plus suggest-only Job B at other mailboxes.
 
 **Scope and workflow (spec interview)**
@@ -113,6 +113,19 @@ All dated 2026-11-25; rationale in `design.md` §13/§10.1, `spec.md` "Owner Cla
 - **`spaarkeai-mcp-bff-api-r1`:** shares the MCP server under `Api/Mcp/` (FR-21). Follow its tool pattern; don't change the host.
 - **`customer-provisioning-orchestration-r1`:** owes the Container Apps environment, the Job and the registry per stamp (a provisioning step) and the mailbox RBAC.
 - **`specialist-legal-agents-r1`:** the origin project; it owns review AI and attorney profiles (out of scope here).
+  - Owner D-A7 (2026-12-04, relayed by consolidation-r1): the specialist NDA review runs server-side by **extending our `IAgreementAi`** (`Services/Ai/PublicContracts/IAgreementAi.cs`). It asks for: a server-issued review id as provenance; an outcome for every position, including clauses the document lacks; the ratchet as an escalate-only input to `RiskTierResolver`. Its `sprk_playbookrun` writes go through consolidation's `PlaybookRunRecordStore` (#3660).
+  - Agreed with specialist (2026-12-05):
+    - Its facade proposal comes at its Wave C start, which waits for our Phase 1 to close.
+    - Changes are additive only: new methods or optional fields, and no change to the four existing methods or to `AgreementEditPlan`.
+    - Specialist writes the code; we review the facade diff.
+    - **Tell specialist if our Phase 1 close date moves, or if anything we ship changes `AgreementEditPlan`.**
+  - Owner D-A13 (2026-12-05, relayed by specialist; #3737): Microsoft's Legal for Cowork is off for Spaarke users, so Spaarke owns general contract review (MSA, services, licence, DPA…), not only NDAs. Specialist's Wave C `IAgreementAi` proposal therefore adds a contract-type profile, still additive only, specialist writes and we review. Intake's own scope is unchanged.
+  - Agree any `IAgreementAi` change with specialist before either side codes it. The intake NDA harness is the existing consumer, so its tests must stay green. A change to the facade's contract goes to the owner (root §6, API contract).
+- **`spaarke-ai-platform-consolidation-r1`** (session local_eb6b8a72-956c-4807-9ba2-543f707c39e9; owner decision 2026-12-04, its design §5/§12):
+  - it will extract the request-agnostic core of `IntakeRunJobHandler`/`IntakeRunStore` as the durable run mode for coded workflows;
+  - no change to `Services/Intake/**` before this project's Phase 1 closes, and after that only with our agreement (our tests are the parity suite);
+  - tell that session when Phase 1 closes, and name any planned change to those two files;
+  - it is now the AI coordination point: FR-21 Copilot register (R4) rows go to it. The register, rules R1–R8 and the removal runbook moved to `projects/spaarke-ai-platform-consolidation-r1/coordination/` (PR #3670, merged c0298b2a3f).
 - **Open PR #1494** (notification delivery) touches `IncomingCommunicationJobHandler.cs`. Rebase over it if it merges first.
 
 ## 5. Environment and live actions

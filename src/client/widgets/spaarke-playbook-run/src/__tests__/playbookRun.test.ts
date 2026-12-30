@@ -73,6 +73,11 @@ describe('parseRunState', () => {
     expect(parsed.ok && parsed.value.outcome).toBe('interrupted');
   });
 
+  it('knows the timed_out outcome of a run the server read as lost (#3178)', () => {
+    const parsed = parseRunState({ runId: RUN, status: 'failed', result: { outcome: 'timed_out' } });
+    expect(parsed.ok && parsed.value.outcome).toBe('timed_out');
+  });
+
   it('clamps progress to 0..100 and ignores a field of the wrong type', () => {
     expect(parseRunState({ runId: RUN, status: 'running', progress: 250 }).ok && true).toBe(true);
     const high = parseRunState({ runId: RUN, status: 'running', progress: 250 });
@@ -223,8 +228,10 @@ describe('labels', () => {
 
   it('every outcome has a word', () => {
     expect(
-      ['queued', 'running', 'completed', 'failed', 'cancelled', 'interrupted'].map(o => outcomeLabel(o as never))
-    ).toEqual(['Queued', 'Running', 'Completed', 'Failed', 'Stopped', 'Interrupted']);
+      ['queued', 'running', 'completed', 'failed', 'cancelled', 'interrupted', 'timed_out'].map(o =>
+        outcomeLabel(o as never)
+      )
+    ).toEqual(['Queued', 'Running', 'Completed', 'Failed', 'Stopped', 'Interrupted', 'Timed out']);
   });
 
   it('the progress line reads the counts', () => {

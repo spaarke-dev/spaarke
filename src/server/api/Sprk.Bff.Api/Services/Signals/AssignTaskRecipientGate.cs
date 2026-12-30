@@ -116,8 +116,9 @@ public sealed record AssignTaskRecipient(AssignTaskRecipientKind Kind, AssignTas
 /// (<see cref="ExternalDataService.CheckLiveParentsAsync"/>, tasks 039/187) withholds a task also filed to a secure record the
 /// contact cannot read. The principal is composed ONCE per decision, by the contact's sign-in plane (fix round 3): a
 /// WorkforceHome contact as its home sign-in resolves it (<see cref="WorkforcePrincipalStrategy.ComposeAsync"/>: grants,
-/// standing-grant membership and organization expansion), and only when no licensed user carries its home pair (the portal
-/// resolves that sign-in as the user, never as this contact); every other contact as a CIAM sign-in
+/// standing-grant membership and organization expansion) when no licensed user carries its home pair, and as THAT user's
+/// principal when one enabled user does (the portal resolves the sign-in as the user, whose rights include this contact's
+/// grants since #3154: <see cref="ComposeLinkedUserPrincipalAsync"/>); every other contact as a CIAM sign-in
 /// (<see cref="CiamContactPrincipalStrategy.ComposeAsync"/>: grants only). Both run Secure suppression, No Access and
 /// Restricted.</item>
 /// <item><b>Nobody else</b>, and nobody when a check cannot be made (ADR-003).</item>
@@ -144,6 +145,25 @@ public class AssignTaskRecipientGate
     private readonly IAccessibleRecordSetService _accessibleSet;
     private readonly ExternalDataService _portalData;
     private readonly ILogger<AssignTaskRecipientGate> _logger;
+    private readonly Sprk.Bff.Api.Services.Ai.Membership.IIdentityNormalizationService? _userIdentity;
+
+    /// <param name="userIdentity">#3154 review round 1: derives a home-linked user's own contact, as the portal's home
+    /// sign-in does (<c>WorkforcePrincipalResolver</c>), to compose that user's principal. Without it a home-linked assignee
+    /// is Unverified (fail closed).</param>
+    public AssignTaskRecipientGate(
+        IContactIdentityStore identities,
+        AssignedAccessStore links,
+        ExternalParticipationService participations,
+        SecureShareNoAccessGuard noAccessGuard,
+        CallerRecordAccessProbe probe,
+        IAccessibleRecordSetService accessibleSet,
+        ExternalDataService portalData,
+        ILogger<AssignTaskRecipientGate> logger,
+        Sprk.Bff.Api.Services.Ai.Membership.IIdentityNormalizationService userIdentity)
+        : this(identities, links, participations, noAccessGuard, probe, accessibleSet, portalData, logger)
+    {
+        _userIdentity = userIdentity;
+    }
 
     public AssignTaskRecipientGate(
         IContactIdentityStore identities,
@@ -325,36 +345,50 @@ public class AssignTaskRecipientGate
         // resolves to, so the contact's own access is not what the person sees (and the "represents" step above cannot see
         // that link: it reads sprk_primarycontact and the Spaarke-tenant oid only).
         var plane = PortalPlaneOf(contact);
+        Guid? linkedUser = null;
         if (plane == ExternalContactPlane.WorkforceHome)
         {
-            switch (await HomeLinkAsync(contact, ct).ConfigureAwait(false))
+            var link = await HomeLinkDecisionAsync(contact, ct).ConfigureAwait(false);
+            switch (link.Outcome)
             {
                 case HomeLinkOutcome.NotLinked:
                     break;
                 case HomeLinkOutcome.Disabled:
                     return Refuse(AssignTaskRefusal.NoAccess, contact.ContactId, taskId,
                         "the contact's home sign-in is linked to a disabled user, so the portal admits it nowhere");
+                case HomeLinkOutcome.Enabled when link.SystemUserId is { } user && user != Guid.Empty:
+                    // #3154 (R4 D-40, owner ruling "Yes, union"): that sign-in resolves as the licensed user, whose rights
+                    // include this contact's grants. Decided as that user's principal, below.
+                    linkedUser = user;
+                    break;
                 case HomeLinkOutcome.Enabled:
                     return Refuse(AssignTaskRefusal.Unverified, contact.ContactId, taskId,
-                        "the contact's home sign-in resolves in the portal as a licensed user, not as this contact");
+                        "the contact's home sign-in resolves as a licensed user whose id could not be read");
                 default:
                     return Refuse(AssignTaskRefusal.Unverified, contact.ContactId, taskId,
                         "whether a licensed user carries the contact's home sign-in could not be read");
             }
         }
 
-        // ONE principal per decision, the one the portal builds for this contact's sign-in plane: the matter Read and the
-        // events list's per-row rule below are asked of the same composition.
-        ContactPrincipalComposition composed;
+        // ONE principal per decision, the one the portal builds for this contact's sign-in: the matter Read and the events
+        // list's per-row rule below are asked of the same composition. A home sign-in a licensed user carries is that user's
+        // principal (#3154: its own term ∪ its derived contact's grants ∪ this linked contact's grants).
+        ContactPrincipalComposition? composed;
         try
         {
-            composed = await ComposePortalPrincipalAsync(contact, plane, ct).ConfigureAwait(false);
+            composed = linkedUser is { } systemUser
+                ? await ComposeLinkedUserPrincipalAsync(contact, systemUser, ct).ConfigureAwait(false)
+                : await ComposePortalPrincipalAsync(contact, plane, ct).ConfigureAwait(false);
         }
         catch (HomeTenantUnreadableException ex)
         {
             // Never an empty-tenant principal: the WorkforceHome composition needs the stored tenant (r4 task 045, #2499).
             return Refuse(AssignTaskRefusal.Unverified, contact.ContactId, taskId, ex.Message);
         }
+
+        if (composed is null)
+            return Refuse(AssignTaskRefusal.Unverified, contact.ContactId, taskId,
+                "the licensed user the contact's home sign-in resolves to could not be composed");
 
         var rights = ContactRights(composed, grantTable, core.Id);
         if (rights is not { } answered)
@@ -451,13 +485,18 @@ public class AssignTaskRecipientGate
     /// <c>GetContactAsync</c> row, whose select leaves the A9 column out by design, so it carries none. A pair that cannot be
     /// read or parsed, or a read that throws, is <see cref="HomeLinkOutcome.Denied"/> (could not tell).
     /// </summary>
-    internal virtual async Task<HomeLinkOutcome> HomeLinkAsync(ContactBindingRow contact, CancellationToken ct)
+    internal virtual async Task<HomeLinkOutcome> HomeLinkAsync(ContactBindingRow contact, CancellationToken ct) =>
+        (await HomeLinkDecisionAsync(contact, ct).ConfigureAwait(false)).Outcome;
+
+    /// <summary><see cref="HomeLinkAsync"/>'s whole decision: the outcome and, for <see cref="HomeLinkOutcome.Enabled"/>, the
+    /// user that carries the pair (#3154 review round 1: the user the gate then decides as).</summary>
+    internal virtual async Task<HomeLinkDecision> HomeLinkDecisionAsync(ContactBindingRow contact, CancellationToken ct)
     {
         if (contact.Binding.Oid is not { } homeOid)
         {
             _logger.LogWarning(AssignTaskNotifierEvents.EmailSkipped,
                 "[ASSIGN-TASK-NOTIFY] WorkforceHome contact {ContactId} carries no readable home pair.", contact.ContactId);
-            return HomeLinkOutcome.Denied;
+            return new HomeLinkDecision(HomeLinkOutcome.Denied);
         }
 
         try
@@ -468,18 +507,18 @@ public class AssignTaskRecipientGate
                 _logger.LogWarning(AssignTaskNotifierEvents.EmailSkipped,
                     "[ASSIGN-TASK-NOTIFY] WorkforceHome contact {ContactId} carries no readable home pair ({Status}).",
                     contact.ContactId, tenant.Status);
-                return HomeLinkOutcome.Denied;
+                return new HomeLinkDecision(HomeLinkOutcome.Denied);
             }
 
             var lookup = await _identities.FindHomeLinkedSystemUsersAsync(homeTenant, homeOid, ct).ConfigureAwait(false);
-            return ContactBindingDecision.DecideHomeLink(lookup, homeTenant, homeOid).Outcome;
+            return ContactBindingDecision.DecideHomeLink(lookup, homeTenant, homeOid);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             _logger.LogWarning(AssignTaskNotifierEvents.EmailSkipped,
                 "[ASSIGN-TASK-NOTIFY] the home tenant or home link read for contact {ContactId} threw ({ExceptionType}).",
                 contact.ContactId, ex.GetType().Name);
-            return HomeLinkOutcome.Denied;
+            return new HomeLinkDecision(HomeLinkOutcome.Denied);
         }
     }
 
@@ -506,6 +545,42 @@ public class AssignTaskRecipientGate
         }
 
         return await CiamContactPrincipalStrategy.ComposeAsync(_accessibleSet, contact.ContactId, contact.Email, oid, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// #3154 review round 1 (F4; R4 D-40, owner ruling "Yes, union"): the principal the portal composes for a WorkforceHome
+    /// contact's home sign-in that the stored link resolves as licensed user <paramref name="systemUserId"/> — the systemuser
+    /// principal <c>WorkforcePrincipalResolver</c> builds for it (<see cref="LinkedHomeUserPrincipal.ComposeAsync"/>, on the
+    /// stored tenant and the bound oid; shared with the grant notifier since round 3).
+    /// </summary>
+    /// <returns><see langword="null"/> (Unverified) when the user's derived contact cannot be read, or no identity service was
+    /// supplied, or when the linked-contact lookup did not read cleanly or threw (review round 2: unknown, not "no link"). A
+    /// removed or inactive linked contact adds no grants but its walls still bind (round 3). An evaluator fault propagates (the
+    /// decision is Unverified); an unreadable stored tenant throws
+    /// <see cref="HomeTenantUnreadableException"/>. Cancellation propagates.</returns>
+    internal virtual async Task<ContactPrincipalComposition?> ComposeLinkedUserPrincipalAsync(
+        ContactBindingRow contact, Guid systemUserId, CancellationToken ct)
+    {
+        if (_userIdentity is null || contact.Binding.Oid is not { } homeOid)
+        {
+            _logger.LogWarning(AssignTaskNotifierEvents.EmailSkipped,
+                "[ASSIGN-TASK-NOTIFY] contact {ContactId}'s home sign-in resolves as user {UserId}, whose principal cannot be " +
+                "composed here (no identity service or no bound oid).", contact.ContactId, systemUserId);
+            return null;
+        }
+
+        var homeTenant = await ReadStoredHomeTenantAsync(contact.ContactId, ct).ConfigureAwait(false);
+
+        var (composed, unverified) = await LinkedHomeUserPrincipal.ComposeAsync(
+                _identities, _userIdentity, _accessibleSet, systemUserId, homeTenant, homeOid, contact.Email, ct)
+            .ConfigureAwait(false);
+        if (composed is null)
+        {
+            _logger.LogWarning(AssignTaskNotifierEvents.EmailSkipped,
+                "[ASSIGN-TASK-NOTIFY] user {UserId}'s principal could not be composed: {Reason}.", systemUserId, unverified);
+        }
+
+        return composed;
     }
 
     /// <summary>The contact's stored home tenant, or <see cref="HomeTenantUnreadableException"/> (fail closed; the same

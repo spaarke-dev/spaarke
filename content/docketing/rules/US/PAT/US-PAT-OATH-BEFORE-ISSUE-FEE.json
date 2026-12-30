@@ -1,0 +1,121 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "US-PAT-OATH-BEFORE-ISSUE-FEE",
+  "version": 1,
+  "title": "US allowance: inventor oath or declaration on file before the issue fee",
+  "description": "Draft - not counsel-verified. Promoted by task 205 from the legacy rules listed in migratedFrom (task 203 draft US-PAT-L105); codes are proposals and every roll is new content. The oath or declaration must be filed no later than the date the issue fee is paid, so the check is due with the issue fee (3 months from the notice of allowance). Retriggered on the notice of allowance instead of the allowance-date milestone (G205-11). A Hague international design application designating the US (XX-DES-HD) must include the oath or declaration; when a notice of allowability states that it has not been filed, it must be filed no later than the date the issue fee is paid, a period not extendable under 37 CFR 1.136 (37 CFR 1.1067(b)). That is the date this check already uses, so the Hague designation is listed (G208-08); the date follows the issue-fee period, which for Hague designations is still open (G208-10).",
+  "ruleType": "DeadlineFamily",
+  "assurance": "migrated-draft",
+  "migratedFrom": [52, 105],
+  "migrationConfidence": "low",
+  "gaps": ["MG-08", "MG-09", "MS-07", "MS-15", "G205-11", "G208-10"],
+  "effective": {
+    "from": "1900-01-01"
+  },
+  "governingDate": {
+    "kind": "actionBaseDate"
+  },
+  "scope": {
+    "offices": ["US"],
+    "ipTypes": ["PATENT", "DESIGN"]
+  },
+  "match": {
+    "trigger": "US.PAT.NOA.MAILED",
+    "tests": [
+      {
+        "attr": "asset.filingType.code",
+        "test": "in",
+        "values": [
+          "US-PAT-UTIL",
+          "US-PAT-CON",
+          "US-PAT-CIP",
+          "US-PAT-DIV",
+          "US-PAT-BYP",
+          "US-PAT-NS",
+          "US-PAT-RE",
+          "US-PAT-PLANT",
+          "US-DES-APP",
+          "US-DES-CON",
+          "US-DES-DIV",
+          "XX-DES-HD"
+        ]
+      }
+    ]
+  },
+  "hitPolicy": "Unique",
+  "slot": "US-PAT-OATH-BEFORE-ISSUE-FEE",
+  "members": [
+    {
+      "key": "due",
+      "taskType": "PAT.OATH.CHECK",
+      "class": "Recommended",
+      "closureGroup": "OATH",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "actionBaseDate"
+        },
+        {
+          "op": "plus",
+          "period": "P3M"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "USPTO"
+        }
+      ],
+      "terminal": true
+    }
+  ],
+  "closureGroups": [
+    {
+      "code": "OATH",
+      "policy": "firstCompletes",
+      "closeGate": "Confirm",
+      "closingActions": [
+        {
+          "actionTypeCode": "US.PAT.OATH.FILED",
+          "closeOutcome": "Completed",
+          "target": "allOpen"
+        }
+      ],
+      "inferred": true
+    }
+  ],
+  "sources": [
+    {
+      "authorityCode": "35USC115",
+      "part": "offset",
+      "member": "due",
+      "locator": "35 U.S.C. 115(f)"
+    },
+    {
+      "authorityCode": "37CFR1.53",
+      "part": "general",
+      "locator": "37 CFR 1.53(f)(3)"
+    },
+    {
+      "authorityCode": "MPEP-602.01A",
+      "part": "general",
+      "locator": "MPEP 602.01(a)"
+    },
+    {
+      "authorityCode": "37CFR1.1067",
+      "part": "offset",
+      "member": "due",
+      "locator": "37 CFR 1.1067(b)"
+    },
+    {
+      "authorityCode": "35USC389",
+      "part": "general",
+      "locator": "35 U.S.C. 389(b)"
+    }
+  ]
+}

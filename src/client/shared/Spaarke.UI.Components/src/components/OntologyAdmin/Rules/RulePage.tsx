@@ -249,7 +249,12 @@ export const RulePage: React.FC<RulePageProps> = ({ service, policyId, onBack, o
         {inactive ? null : (
           <div className={styles.controls}>
             {onNewVersion === undefined ? null : (
-              <Button appearance="primary" onClick={() => onNewVersion(detail)} disabled={saving} data-testid="rule-new-version-button">
+              <Button
+                appearance="primary"
+                onClick={() => onNewVersion(detail)}
+                disabled={saving}
+                data-testid="rule-new-version-button"
+              >
                 New version
               </Button>
             )}
@@ -260,7 +265,12 @@ export const RulePage: React.FC<RulePageProps> = ({ service, policyId, onBack, o
               onChange={(_event, data) => void onToggle(data.checked)}
               data-testid="rule-enabled-switch"
             />
-            <Button appearance="secondary" onClick={() => setRetireOpen(true)} disabled={saving} data-testid="rule-retire-button">
+            <Button
+              appearance="secondary"
+              onClick={() => setRetireOpen(true)}
+              disabled={saving}
+              data-testid="rule-retire-button"
+            >
               Retire
             </Button>
           </div>
@@ -299,7 +309,10 @@ export const RulePage: React.FC<RulePageProps> = ({ service, policyId, onBack, o
         <Facts
           rows={[
             ['Open items', describeOpenItems(summary.metrics, detail.metricsAvailability)],
-            [lastFiredLabel(detail.lastFiredWindowDays), describeLastFired(summary.metrics, detail.metricsAvailability, detail.lastFiredWindowDays)],
+            [
+              lastFiredLabel(detail.lastFiredWindowDays),
+              describeLastFired(summary.metrics, detail.metricsAvailability, detail.lastFiredWindowDays),
+            ],
             [
               `Action rate (${detail.actionRateWindowDays} days, this version)`,
               describeActionRate(summary.metrics, detail.minimumJudged, detail.metricsAvailability),
@@ -345,7 +358,9 @@ export const RulePage: React.FC<RulePageProps> = ({ service, policyId, onBack, o
           </MessageBar>
         ) : (
           <>
-            <Text size={200} className={styles.term}>Actions offered</Text>
+            <Text size={200} className={styles.term}>
+              Actions offered
+            </Text>
             <ul className={styles.list}>
               {plan.actions.map(action => (
                 <li key={action.code}>
@@ -355,7 +370,9 @@ export const RulePage: React.FC<RulePageProps> = ({ service, policyId, onBack, o
             </ul>
             {plan.nextSteps.length > 0 ? (
               <>
-                <Text size={200} className={styles.term}>Next steps</Text>
+                <Text size={200} className={styles.term}>
+                  Next steps
+                </Text>
                 <ul className={styles.list}>
                   {plan.nextSteps.map(step => (
                     <li key={step.code}>
@@ -365,7 +382,9 @@ export const RulePage: React.FC<RulePageProps> = ({ service, policyId, onBack, o
                 </ul>
               </>
             ) : null}
-            <Text size={200} className={styles.term}>Dismissal reasons</Text>
+            <Text size={200} className={styles.term}>
+              Dismissal reasons
+            </Text>
             <ul className={styles.list}>
               {plan.dismissalReasons.map(reason => (
                 <li key={reason}>

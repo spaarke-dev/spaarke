@@ -1,0 +1,122 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="021" project="ci-self-hosting-r1">
+  <metadata>
+    <title>Secret scanning with gitleaks in three layers</title>
+    <phase>3 Private-readiness</phase>
+    <gate>blocked until 010 and 020 are complete</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Adds a blocking Tier 1 job and commit hooks; security control</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Well-specified wiring of a standard tool in four known places</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>B</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>010, 020</deps>
+    <tags>ci-cd, devops, testing</tags>
+  </metadata>
+
+  <prompt>Add gitleaks before commit, before push, as a blocking Tier 1 job on the PR commit range, and as a nightly full-history scan that reports through quality-alert.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in gitleaks configuration, husky hooks and GitHub Actions.</role>
+  <goal>A commit containing a credential pattern is refused locally, fails the Router if the hook was skipped, and is reported by the nightly scan; known false positives from task 020 are allow-listed by path or fingerprint with a reason each.</goal>
+
+  <context>
+    <background>GitHub secret scanning and push protection end when the repository goes private, and cannot be bought on a personal account. The repo has no scanner of its own. Spec FR-09, design section 4.3.</background>
+    <relevant-files>
+      <file role="new">.gitleaks.toml</file>
+      <file role="modify">.husky/pre-commit</file>
+      <file role="modify">.husky/pre-push</file>
+      <file role="modify">.github/workflows/ci-tier1-blocking.yml</file>
+      <file role="modify">.github/workflows/ci-router.yml</file>
+      <file role="modify">.github/workflows/nightly-health.yml</file>
+      <file role="new">scripts/quality/install-gitleaks.ps1</file>
+      <file role="canonical-reference">.github/actions/quality-alert/action.yml</file>
+      <file role="canonical-reference">projects/ci-self-hosting-r1/notes/private-readiness.md</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="010" status="pending">Move scheduled workflows out of the peak (C5)</dependency>
+      <dependency task="020" status="pending">Private-readiness inventory and history scan</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">The Tier 1 job `secret-scan` runs on every PR and master push, including docs-only diffs (a secret can be committed in a markdown file), and is part of the Router's adjudication set, so its failure fails the required check.</constraint>
+    <constraint source="project">gitleaks is installed in CI from a pinned release version with its SHA-256 checked in the workflow; no third-party action is used for it.</constraint>
+    <constraint source="project">Every allow-list entry in .gitleaks.toml names a path or a finding fingerprint and carries a comment with the reason. No rule is disabled globally and no directory broader than a fixtures folder is excluded.</constraint>
+    <constraint source="project">The hooks must not block a developer who has no gitleaks binary: they print one line with the install command (scripts/quality/install-gitleaks.ps1) and continue. CI is the enforcing layer.</constraint>
+    <constraint source="project">Hooks run under 5 seconds on a normal commit: the pre-commit hook scans staged changes only (`gitleaks protect --staged`), the pre-push hook scans the pushed range only.</constraint>
+    <constraint source="project">This task does not weaken, skip or delete a test or a CI check to make something pass; a failing test is fixed in this task's PR (root CLAUDE.md section 6; spec NFR-01).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/ci-self-hosting-r1/CLAUDE.md</file>
+      <file>projects/ci-self-hosting-r1/spec.md</file>
+      <file>projects/ci-self-hosting-r1/design.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>.claude/skills/ci-cd/SKILL.md</file>
+      <file>.claude/skills/ai-procedure-maintenance/SKILL.md</file>
+    </files>
+    <patterns>
+      <pattern name="quality alert" location=".github/actions/quality-alert/action.yml">Opens, updates and closes one issue per failing scheduled check; copy the call in nightly-health.yml</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Write .gitleaks.toml: extend the default rules; add allow-list entries for the false positives classified in notes/private-readiness.md, each with a reason.</step>
+    <step order="2">Write scripts/quality/install-gitleaks.ps1 (downloads the pinned version, checks the SHA-256, places the binary on the user's PATH) and add the hook lines to .husky/pre-commit and .husky/pre-push.</step>
+    <step order="3">Add job `secret-scan` to ci-tier1-blocking.yml: fetch the PR range (or the push range), run gitleaks on it with the config, fail on any finding, print path, line and rule only.</step>
+    <step order="4">In ci-router.yml make the scan run on docs-only diffs too, and add it to the adjudication set of `router-result` (the JSON built in the "Build adjudication set" step).</step>
+    <step order="5">Add a nightly job to nightly-health.yml: full-history scan, result to the existing `alerts` matrix as check `secret-scan-history`.</step>
+    <step order="6">Seeding proof, on a throwaway branch: commit a file with a generated fake AWS-style key; confirm the pre-commit hook refuses it; commit with the hook bypassed in a scratch clone and confirm the Tier 1 job fails; confirm an allow-listed fixture path passes. Delete the branch. Record in task notes.</step>
+    <step order="7">Add "Enforced by" lines: docs/procedures/ci-cd-workflow.md gets a short "Secret scanning" section naming the four layers.</step>
+    <step order="8">Run actionlint and the ArchTests and verify all pass.</step>
+    <step order="9">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="10">If any deviations from plan, document in projects/ci-self-hosting-r1/notes/.</step>
+  </steps>
+
+  <escalation>
+    <trigger>Ask for the owner's approval before allow-listing a finding that task 020 classified as a real secret, because that would hide a live credential instead of rotating it (root CLAUDE.md §6 and §9).</trigger>
+  </escalation>
+
+  <justification>
+    <existing>notes/reuse-scan.md row 4: no gitleaks, trufflehog or detect-secrets anywhere; two ArchTests hold secret regexes scoped to provisioning templates (tests/Spaarke.ArchTests/CosmosProvisioningSecretGuardTests.cs:487). CAPABILITY-INDEX: no row.</existing>
+    <extension>No. Those ArchTests check specific templates and fixtures; a commit-range scanner with maintained rules for hundreds of providers cannot be grown out of two regex lists. The hooks, Tier 1 workflow and nightly are extended, not duplicated.</extension>
+    <cost-of-doing-nothing>After the switch to private nothing detects a credential committed to the repository: GitHub's scanning and push protection stop (spec FR-09).</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="gh">GitHub CLI: read runs, jobs and settings; open PRs</tool>
+    <tool name="dotnet">Build and run ArchTests and unit tests</tool>
+    <tool name="terminal">pwsh, bash, az, actionlint</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">.gitleaks.toml</output>
+    <output type="code">.husky/pre-commit</output>
+    <output type="code">.husky/pre-push</output>
+    <output type="code">.github/workflows/ci-tier1-blocking.yml</output>
+    <output type="code">.github/workflows/nightly-health.yml</output>
+    <output type="code">scripts/quality/install-gitleaks.ps1</output>
+    <output type="docs">docs/procedures/ci-cd-workflow.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Given a staged file with a seeded credential pattern, `git commit` is refused by the pre-commit hook when gitleaks is installed.</criterion>
+    <criterion testable="true">Given the same commit pushed with hooks skipped, the `secret-scan` job fails and the Router is red.</criterion>
+    <criterion testable="true">Given a docs-only PR containing the seeded pattern, the `secret-scan` job still runs and fails.</criterion>
+    <criterion testable="true">Negative: a file under an allow-listed fixtures path with the same pattern passes all layers.</criterion>
+    <criterion testable="true">Negative: with no gitleaks binary installed, `git commit` succeeds and prints the install command.</criterion>
+    <criterion testable="true">Negative: the job log shows path, line and rule id and never the matched value.</criterion>
+    <criterion testable="true">The nightly scan reports through quality-alert check `secret-scan-history`.</criterion>
+    <criterion testable="true">actionlint and all ArchTests pass.</criterion>
+  </acceptance-criteria>
+
+  <notes>The Router's adjudication set is a printf-built JSON in ci-router.yml; adding a job means adding it to `needs`, to the JSON and to `allowed-skips` only if it can legitimately skip (this one cannot).</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

@@ -1,0 +1,111 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="012" project="spaarke-ai-platform-consolidation-r1">
+  <metadata>
+    <title>One writer for records-index documents</title>
+    <phase>1 Defects</phase>
+    <gate>startable</gate>
+    <status>completed</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Task tags include bff-api; modifies .cs code in two services</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Consolidation onto an existing writer with a canonical reference (RecordSyncJob)</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>A</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>none</deps>
+    <tags>bff-api, azure-search</tags>
+  </metadata>
+
+  <prompt>Make the admin re-sync and the scheduled RecordSyncJob write records-index documents through one mapper and one upload path, so both emit the same field names for the same record.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in ASP.NET Core, the Azure AI Search SDK and the BFF records-index pipeline.</role>
+  <goal>RecordSyncJob.MapToSearchDocument and its upload are the only records-index writer; DataverseIndexSyncService's bulk, incremental and single-record sync call them; a test proves both paths emit identical JSON field names.</goal>
+
+  <context>
+    <background>FR-03, #3655. Two writers: RecordSyncJob.MapToSearchDocument (RecordSyncJob.cs:856, RecordSearchDocument :98) and DataverseIndexSyncService.TransformToDocument/UploadDocumentsAsync (DataverseIndexSyncService.cs:366-460, SearchIndexDocument). Only RecordSearchDocument writes privilege_group_ids; only SearchIndexDocument declares contentVector; nullability of recordDescription, keywords, lastModified differs. Admin routes /api/admin/record-matching/sync, /sync-incremental, /status (RecordMatchingAdminEndpoints.cs:28-49) use IDataverseIndexSyncService. SearchIndexDocument is also the read model of RecordSearchService and RecordMatchService. Task 042 later fills organizations/people in the one writer.</background>
+    <relevant-files>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/RecordMatching/DataverseIndexSyncService.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Jobs/RecordSyncJob.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/RecordMatching/SearchIndexDocument.cs</file>
+      <file role="modify">tests/unit/Sprk.Bff.Api.Tests/Services/Jobs/RecordSyncJobTests.cs</file>
+      <file role="new">tests/integration/regression/Issue3655_RecordsIndexOneWriterTests.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Jobs/RecordSyncJob.cs (MapToSearchDocument :856, UploadBatchWithRetryAsync :908)</file>
+      <file role="canonical-reference">infrastructure/ai-search/spaarke-records-index.json</file>
+    </relevant-files>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-010">DI changes stay inside the existing registrations (AnalysisServicesModule.cs:1892, JobProcessingModule.cs:194); no new interface for the writer.</constraint>
+    <constraint source="ADR-008">The admin routes keep their SystemAdmin authorization; only what they call changes.</constraint>
+    <constraint source="ADR-015">Sync logs in touched files carry ids, counts and timings only.</constraint>
+    <constraint source="project">Both paths keep writing the AzureAd tenant as tenantId; tests/Spaarke.ArchTests/TenantIsolation/I2_AiSearchTenantIdFilterTests.cs keeps passing.</constraint>
+    <constraint source="project">The implementer states the Placement Justification in the PR (`.claude/constraints/bff-extensions.md`) and verifies BFF publish size ≤ 60 MB with the per-task delta (`.claude/constraints/azure-deployment.md`).</constraint>
+    <constraint source="project">AnalysisServicesModule.cs is shared with PR #1507: check it before editing; run /conflict-check before the PR (project CLAUDE.md §4).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/patterns/api/endpoint-definition.md</file>
+      <file>.claude/patterns/api/endpoint-filters.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/adr/ADR-010-di-minimalism.md</file>
+      <file>.claude/adr/ADR-008-endpoint-filters.md</file>
+      <file>.claude/adr/ADR-015-ai-data-governance.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>docs/architecture/AI-SEARCH-INDEX-CATALOG.md</file>
+      <file>docs/guides/ai-search-azure-setup.md</file>
+      <file>.claude/patterns/testing/integration-tests.md</file>
+    </files>
+    <patterns>
+      <pattern name="Indexing pipeline" location=".claude/patterns/ai/indexing-pipeline.md">Index documents follow the index JSON schema exactly.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Make RecordSyncJob's mapper and upload callable from DataverseIndexSyncService without changing the scheduled job's behaviour.</step>
+    <step order="2">Route BulkSyncAsync, IncrementalSyncAsync and SyncRecordAsync through them; delete TransformToDocument and UploadDocumentsAsync; keep RemoveRecordAsync and GetStatusAsync working.</step>
+    <step order="3">Keep SearchIndexDocument as the read model; remove write-only members (e.g. contentVector) only after confirming no reader uses them.</step>
+    <step order="4">Add Issue3655_RecordsIndexOneWriterTests: one record through both paths serializes to the same JSON property set.</step>
+    <step order="5">Run `dotnet test` for Sprk.Bff.Api.Tests and tests/Spaarke.ArchTests.</step>
+    <step order="6">Update tasks/TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="7">Record deviations in projects/spaarke-ai-platform-consolidation-r1/notes/.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If a reader depends on a field only the admin writer produced (e.g. contentVector), STOP and escalate.</trigger>
+    <trigger>If the index JSON schema and RecordSearchDocument disagree on a field name, STOP and escalate; do not change the index schema here.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>notes/reuse-scan.md row 7 (extend RecordSyncJob). CAPABILITY-INDEX row 15 (index for search). The new file tests existing surface; no production surface is added.</existing>
+    <extension>No: RecordSyncJobTests.cs covers only the scheduled path; a cross-path parity test has no file to extend.</extension>
+    <cost-of-doing-nothing>Nothing fails when the paths drift again, and admin re-sync rows lose privilege_group_ids (#3655).</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">Build and test the BFF and ArchTests</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/RecordMatching/DataverseIndexSyncService.cs</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Jobs/RecordSyncJob.cs</output>
+    <output type="test">tests/integration/regression/Issue3655_RecordsIndexOneWriterTests.cs</output>
+    <output type="test">tests/unit/Sprk.Bff.Api.Tests/Services/Jobs/RecordSyncJobTests.cs</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Given one Dataverse record, the admin path and RecordSyncJob serialize identical JSON property names, including privilege_group_ids, tenantId and matterTypeId.</criterion>
+    <criterion testable="true">DataverseIndexSyncService contains no records-index upload other than the call into the shared writer.</criterion>
+    <criterion testable="true">Negative: a record with empty name, description and reference maps without exception, identically on both paths.</criterion>
+    <criterion testable="true">Admin /sync, /sync-incremental and /status keep their responses and authorization (existing tests pass).</criterion>
+    <criterion testable="true">RecordSyncJobTests, I2_AiSearchTenantIdFilterTests and the new regression test pass.</criterion>
+    <criterion testable="true">Cover the stated contract plus the edge cases named above; anything beyond needs a one-line justification in task notes.</criterion>
+  </acceptance-criteria>
+
+  <notes>spec.md FR-03. "Record search matches a re-synced row in dev" is checked in task 016. Organizations/people stay empty (task 042; RecordSyncJob.cs:886 TODO).</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

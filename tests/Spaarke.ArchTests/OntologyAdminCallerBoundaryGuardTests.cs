@@ -92,7 +92,7 @@ public class OntologyAdminCallerBoundaryGuardTests
                 sawProbeFile = true;
             }
 
-            violations.AddRange(FindCapabilityReferences(Relative(file), File.ReadAllLines(file)));
+            violations.AddRange(FindCapabilityReferences(Relative(file), SourceScan.ReadLines(file)));
         }
 
         // Non-vacuity: the one exempt file still exists under the name this guard matches on.
@@ -110,7 +110,7 @@ public class OntologyAdminCallerBoundaryGuardTests
     {
         var routeFile = SourceScan.ServerSourceFiles()
             .Single(f => string.Equals(Path.GetFileName(f), RouteFileName, StringComparison.Ordinal));
-        var calls = File.ReadAllLines(routeFile).Sum(l => ProbeCall.Matches(SourceScan.StripLineComment(l)).Count);
+        var calls = SourceScan.ReadLines(routeFile).Sum(l => ProbeCall.Matches(SourceScan.StripLineComment(l)).Count);
 
         Assert.Equal(1, calls);
     }
@@ -124,7 +124,7 @@ public class OntologyAdminCallerBoundaryGuardTests
 
         foreach (var file in SourceScan.ServerSourceFiles())
         {
-            var lines = File.ReadAllLines(file);
+            var lines = SourceScan.ReadLines(file);
             var relative = Relative(file);
             if (!IsOntologyAdminFile(relative, lines))
             {

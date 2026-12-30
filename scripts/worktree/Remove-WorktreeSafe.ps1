@@ -128,6 +128,7 @@ foreach ($wt in $plan) {
     $links = [System.Collections.Generic.List[object]]::new()
     $stack = [System.Collections.Generic.Stack[System.IO.DirectoryInfo]]::new()
     $stack.Push([System.IO.DirectoryInfo]::new($wt))
+    $bytes = [long]0
     while ($stack.Count -gt 0) {
         $dir = $stack.Pop()
         try { $entries = @($dir.EnumerateFileSystemInfos()) } catch {
@@ -140,7 +141,7 @@ foreach ($wt in $plan) {
             $isLink = [bool]($e.Attributes -band [System.IO.FileAttributes]::ReparsePoint)
             $isDir = [bool]($e.Attributes -band [System.IO.FileAttributes]::Directory)
             if (-not $isLink) {
-                if ($isDir) { $stack.Push([System.IO.DirectoryInfo]$e) }
+                if ($isDir) { $stack.Push([System.IO.DirectoryInfo]$e) } else { $bytes += $e.Length }
                 continue
             }
             $target = Get-LinkTargetFull $e
@@ -152,7 +153,7 @@ foreach ($wt in $plan) {
             })
         }
     }
-    $scans += [pscustomobject]@{ Wt = $wt; Links = $links }
+    $scans += [pscustomobject]@{ Wt = $wt; Links = $links; Bytes = $bytes }
 }
 if ($refusals) {
     foreach ($r in $refusals) { [Console]::Error.WriteLine("REFUSED  $r") }
@@ -177,6 +178,7 @@ foreach ($scan in $scans) {
         }
     }
     Write-Host "$($scan.Wt) : $removed link(s) removed"
+    Write-Host "$($scan.Wt) : $($scan.Bytes) bytes scanned"        # read by Clean-DevMachine.ps1
     $outside = @($scan.Links | Where-Object { $_.Outside })
     if ($outside.Count) {
         Write-Host "  links pointing OUTSIDE this worktree ($($outside.Count)) - these would have been deleted through:"

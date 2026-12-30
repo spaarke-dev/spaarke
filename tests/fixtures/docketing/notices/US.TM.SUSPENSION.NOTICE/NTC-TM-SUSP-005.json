@@ -1,0 +1,82 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-TM-SUSP-005",
+  "synthetic": true,
+  "channel": "email",
+  "email": {
+    "from": "Gideon Marchetti-Lowe <gideon@ardenwick.example>",
+    "to": [
+      "docketing@pcd-ip.example"
+    ],
+    "sentAt": "2026-06-15T15:44:00Z",
+    "subject": "FW: letter from the trademark office",
+    "body": "Hello,\n\nWe received the letter below on June 15, 2026 and we are not sure what it means for us. Can you tell us what has to happen and by when?\n\nThanks,\nGideon Marchetti-Lowe\n\n---------- Forwarded letter ----------\n\nUnited States Patent and Trademark Office\nTrademark Correspondence\nSerial Number: 97/521,631\nMark: QUILLAVEX\nIssue Date: June 12, 2026\nApplicant: Ardenwick Foods Technology LLC\nAttorney Docket No.: HPM-9251\n\nThe trademark office has paused its work on the application because of a pending cancellation proceeding involving a cited registration. Nothing has to be filed now; the examiner will look again in 6 months.\n\nGoods and services: Class 41: educational workshops in woodworking.\n\nTrademark examining attorneys communicate by electronic mail; replies are filed through the electronic system."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.TM.SUSPENSION.NOTICE",
+    "ipType": "TRADEMARK",
+    "office": "US",
+    "recognition": {
+      "expected": "interpreter",
+      "signals": []
+    },
+    "baseDate": {
+      "kind": "notificationDate",
+      "value": "2026-06-12",
+      "span": {
+        "part": "email.body",
+        "start": 337,
+        "end": 350,
+        "text": "June 12, 2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "suspensionReason",
+        "value": "CANCELLATION_PROCEEDING",
+        "span": {
+          "part": "email.body",
+          "start": 495,
+          "end": 559,
+          "text": "a pending cancellation proceeding involving a cited registration"
+        }
+      },
+      {
+        "name": "statusCheckPeriod",
+        "value": "P6M",
+        "span": {
+          "part": "email.body",
+          "start": 622,
+          "end": 630,
+          "text": "6 months"
+        }
+      },
+      {
+        "name": "markText",
+        "value": "QUILLAVEX",
+        "span": {
+          "part": "email.body",
+          "start": 315,
+          "end": 324,
+          "text": "QUILLAVEX"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "serialNumber",
+      "normalised": "97521631",
+      "span": {
+        "part": "email.body",
+        "start": 298,
+        "end": 308,
+        "text": "97/521,631"
+      }
+    },
+    "variant": [
+      "interpreter-only",
+      "forwarded-by-client",
+      "no-code-no-title"
+    ]
+  }
+}

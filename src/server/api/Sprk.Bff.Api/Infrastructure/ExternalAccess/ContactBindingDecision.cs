@@ -1846,7 +1846,22 @@ public static class ContactBindingDecision
     }
 
     /// <summary>
-    /// The rows of a <see cref="ContactsBoundToQuery"/> result as the lookup <see cref="DecideBoundContact"/>
+    /// <see cref="ContactsBoundToQuery(Guid)"/> for a set of object ids: every contact bound to any of them, EVERY statecode. Not bounded:
+    /// the caller reads every page. Read the rows with <see cref="BoundContactLookup"/>.
+    /// </summary>
+    public static QueryExpression ContactsBoundToQuery(IReadOnlyCollection<Guid> oids)
+    {
+        ArgumentNullException.ThrowIfNull(oids);
+        var query = new QueryExpression("contact")
+        {
+            ColumnSet = new ColumnSet("contactid", "statecode", ExternalObjectIdColumn, IdentityPlaneColumn),
+        };
+        query.Criteria.AddCondition(ExternalObjectIdColumn, ConditionOperator.In, oids.Select(oid => (object)oid.ToString("D")).ToArray());
+        return query;
+    }
+
+    /// <summary>
+    /// The rows of a <see cref="ContactsBoundToQuery(Guid)"/> result as the lookup <see cref="DecideBoundContact"/>
     /// reads. A row whose <c>statecode</c> is absent maps to an unknown state, which is not active (ADR-003: only
     /// <c>statecode = 0</c> resolves).
     /// </summary>
@@ -2104,12 +2119,7 @@ public static class ContactBindingDecision
             return Deny(LookupDenyCode(lookup.Status));
         }
 
-        var matches = lookup.Rows
-            .Where(r => r.ContactId != Guid.Empty
-                        && r.RawPlane == WorkforceHomePlaneValue
-                        && IsGuid(r.RawExternalTenantId, homeTenantId)
-                        && IsGuid(r.RawOid, homeObjectId))
-            .ToList();
+        var matches = HomeContactMatches(lookup, homeTenantId, homeObjectId);
 
         if (matches.Count > 1)
         {
@@ -2131,6 +2141,34 @@ public static class ContactBindingDecision
 
         return null;
     }
+
+    /// <summary>
+    /// #3154 round 3: the ONE row <see cref="DecideHomeContact"/> decided for (tid, oid), whatever its state — active,
+    /// inactive or removed — by the same three conditions; <c>null</c> when the read failed, none matches, or several do.
+    /// Lets a home-linked user's composition keep an inactive or removed linked contact as a veto subject (a wall names a
+    /// person) while that contact adds no grants.
+    /// </summary>
+    internal static ContactBindingRow? MatchHomeContact(ContactLookup lookup, Guid homeTenantId, Guid homeObjectId)
+    {
+        ArgumentNullException.ThrowIfNull(lookup);
+        if (lookup.Status != LookupStatus.Read)
+        {
+            return null;
+        }
+
+        var matches = HomeContactMatches(lookup, homeTenantId, homeObjectId);
+        return matches.Count == 1 ? matches[0] : null;
+    }
+
+    /// <summary>The rows on plane WorkforceHome bound (field-secured oid) to <paramref name="homeObjectId"/> in
+    /// <paramref name="homeTenantId"/>.</summary>
+    private static List<ContactBindingRow> HomeContactMatches(ContactLookup lookup, Guid homeTenantId, Guid homeObjectId)
+        => lookup.Rows
+            .Where(r => r.ContactId != Guid.Empty
+                        && r.RawPlane == WorkforceHomePlaneValue
+                        && IsGuid(r.RawExternalTenantId, homeTenantId)
+                        && IsGuid(r.RawOid, homeObjectId))
+            .ToList();
 
     /// <summary>
     /// Design §6 step 2 (owner 2026-10-15): is <paramref name="email"/> an ENABLED systemuser's <c>internalemailaddress</c> OR

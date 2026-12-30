@@ -20,6 +20,9 @@
 
 export * from './provenance';
 export * from './ConnectionsWriteHandler';
+// Candidate display values through the reader's own access (host webApi; runtime import of @spaarke/ui-components, as
+// ConnectionsWriteHandler has).
+export * from './candidateDisplayResolver';
 // UAT Fix #6 — shared resolveReview/resolveRegarding wiring for every
 // ReconciliationWorkspace mount (code page, SpaarkeAi widget, LegalWorkspace section).
 // Type-only imports of component prop types keep this Layer-1 module React-free at runtime.

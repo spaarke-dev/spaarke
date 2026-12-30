@@ -315,11 +315,15 @@ public class CommunicationWorkspaceReadSeamTests
         // used only by ReadRegardingAppOnlyAsync after the external endpoint gates the record) PLUS the optional
         // IGenericEntityService and IDataverseRecordShareService (field-mapping-server-write-path-r1 task 055: the
         // Messages list's 1:1 shape check, DirectMessageRecipient.ReadStrictPairShapeAsync, reviewed by
-        // unified-access-control-r2; it only narrows the impersonated list and never widens a read; 8 total).
+        // unified-access-control-r2; it only narrows the impersonated list and never widens a read) PLUS the optional
+        // ThreadAttachmentReadNarrowing (messaging-communication-app-r4, uac-r2 access gate F1: it only omits an external
+        // caller's attachment refs whose document THE narrowing hides; 9 total).
         // The banned-seam guard above is the durable protection against a resurrected union path; the identity
-        // resolver, the app-only external seam and the two task-055 shape-check collaborators are the ONLY
-        // sanctioned additions.
-        readServiceParamTypeNames.Should().HaveCount(8);
+        // resolver, the app-only external seam, the two task-055 shape-check collaborators and the F1 attachment narrowing
+        // are the ONLY sanctioned additions.
+        readServiceParamTypeNames.Should().HaveCount(9);
+        readServiceParamTypeNames.Should().Contain("ThreadAttachmentReadNarrowing",
+            "access gate F1 omits an external caller's hidden attachment refs (hides only)");
         readServiceParamTypeNames.Should().Contain("IAppOnlyCommunicationQuery",
             "task 033 adds the external-plane app-only seam");
         readServiceParamTypeNames.Should().Contain("ISystemUserIdentityResolver",
@@ -342,9 +346,8 @@ public class CommunicationWorkspaceReadSeamTests
         ChannelType = CommunicationType.Message,
         Direction = CommunicationDirection.Incoming,
         Message = new NormalizedMessage { Direction = CommunicationDirection.Incoming },
-        AcsThreadId = null, // ⇒ the REAL MessagingThreadKeyStrategy returns Skip (no groupable channel key) —
-                            // the genuine real-world Tier-2/3 trigger (a chat message before the ACS echo assigns
-                            // its thread id), not a synthetic stub outcome.
+        // no CreateWhenNoChannelKey ⇒ the REAL MessagingThreadKeyStrategy returns Skip (a Message has no channel key) —
+        // the genuine real-world Tier-2/3 trigger (a record-filed message), not a synthetic stub outcome.
     };
 
     private static void SetupRegardingRead(Mock<IGenericEntityService> entity, Guid communicationId, DataverseEntity communication) =>
@@ -390,7 +393,7 @@ public class CommunicationWorkspaceReadSeamTests
     }
 
     private static ThreadResolver CreateRealResolverWithMessagingStrategy(Mock<IGenericEntityService> entity) =>
-        new(new IThreadKeyStrategy[] { new MessagingThreadKeyStrategy(entity.Object) }, entity.Object, new Sprk.Bff.Api.Tests.TestInfrastructure.RecordOwnershipResolverDouble(), NullLogger<ThreadResolver>.Instance);
+        new(new IThreadKeyStrategy[] { new MessagingThreadKeyStrategy() }, entity.Object, new Sprk.Bff.Api.Tests.TestInfrastructure.RecordOwnershipResolverDouble(), NullLogger<ThreadResolver>.Instance);
 
     [Fact]
     public async Task ResolveAndAssignThreadAsync_RealStrategySkipsWithRegarding_LadderCreatesRecordDefaultThenIdempotentlyJoins()

@@ -38,6 +38,7 @@
  */
 
 import { ViewService, getXrm, type IViewDefinition, type XrmContext, type XrmUtility } from '@spaarke/ui-components';
+import { formatEntityFallbackLabel } from '@spaarke/ui-components/services/navigator/navigatorCaptureService';
 import { CORE_ENTITY_SET } from './editedByMeService';
 import type { SearchIndexEntry } from './navigatorSearchIndex';
 
@@ -52,13 +53,6 @@ const KNOWN_ENTITY_CHIP_LABELS: Record<string, string> = {
   sprk_matter: 'Matter',
   sprk_document: 'Document',
 };
-
-/** "sprk_project" -> "Project". Local duplicate — see module docblock. */
-function formatEntityFallbackLabel(entityLogicalName: string): string {
-  const stripped = entityLogicalName.replace(/^[a-z]+_/, '');
-  if (!stripped) return entityLogicalName;
-  return stripped.charAt(0).toUpperCase() + stripped.slice(1);
-}
 
 function chipForEntity(entityLogicalName: string): string {
   return KNOWN_ENTITY_CHIP_LABELS[entityLogicalName] ?? formatEntityFallbackLabel(entityLogicalName);

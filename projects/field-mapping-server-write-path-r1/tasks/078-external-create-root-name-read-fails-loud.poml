@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="078" project="field-mapping-server-write-path-r1">
+  <metadata>
+    <title>External to-do and event creates refuse on a failed root-name read (#1409)</title>
+    <phase>6 W6 Standard, guards, docs, retirement</phase>
+    <gate>UAC-r2 access review of the PR before merge (ExternalDataService is external-access code); owner go in UAC-r2's session for any dev deploy</gate>
+    <status>completed</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Changes a BFF create path on the external-access surface (.cs, bff-api).</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Small, fully specified change that copies an existing pattern (ResolveRecordTypeRefAsync's refusal) and an existing helper (GetSingleOrThrowAsync); no design choice left open.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W6</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>077</deps>
+    <tags>bff-api, dataverse, external-access</tags>
+    <estimated-effort>2-3 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Owner 2026-12-03: "Take #1409". ExternalDataService.GetRootDisplayNameAsync reads the root's display name through GetSingleAsync, which returns null both for a 404 and for a failed read (non-success status, transport error, token failure). So a transient Dataverse failure writes an empty sprk_regardingrecordname on an external to-do (CreateTodoAsync) and, since task 077, on an external event (CreateEventAsync). Make a failed read refuse the create with a 503, the same way a failed record-type read already does (ResolveRecordTypeRefAsync).</prompt>
+  <role>SPAARKE BFF developer; Dataverse Web API; ADR-024 regarding pair.</role>
+  <goal>A failed root-name read refuses the external to-do or event create with a 503 and a per-row-type code before anything is written. A 404 and a successful read behave exactly as today.</goal>
+
+  <knowledge>
+    <files>
+      <file>src/server/api/Sprk.Bff.Api/Infrastructure/ExternalAccess/ExternalDataService.cs: GetRootDisplayNameAsync (~4122), GetSingleAsync (~4996), GetSingleOrThrowAsync (~5031, reuse it), DataverseUnavailableException (~1915), ResolveRecordTypeRefAsync (~4735, the refusal pattern to copy), TodoRecordTypeRefusal / EventRecordTypeRefusal constants, CreateTodoAsync (~3898; the comment above its root-name read), CreateEventAsync (~3465)</file>
+      <file>tests/integration/regression/Issue963_ExternalDataPagingTests.cs (~423: the to-do failed type-read test to copy)</file>
+      <file>tests/integration/data-mutation/ExternalAccess/ExternalEventResolverFieldsWriteTests.cs (~100-118: the event failed type-read test to copy)</file>
+      <file>.claude/adr/ADR-024, ADR-038; .claude/constraints/bff-extensions.md</file>
+    </files>
+  </knowledge>
+
+  <constraints>
+    <constraint>Reuse GetSingleOrThrowAsync. Do not add a third single-row reader, and do not change GetSingleAsync.</constraint>
+    <constraint>A DataverseUnavailableException from the root-name read becomes an SdapProblemException, status 503: code todo_root_unreadable for the to-do create and event_root_unreadable for the event create; title "The {to-do|event} could not be created"; detail "Its record could not be read just now, so nothing was created. Please try again." Pass the refusal in as CreateTodoAsync/CreateEventAsync already pass the record-type refusal (a (Code, Noun) pair). An event refusal never names a to-do. Log the failure at Error once, with the entity and the outcome, never the row's values.</constraint>
+    <constraint>A 404 keeps today's behaviour: an empty name, and the create goes on (the root passed the route's access check moments before; if it was deleted in between, the POST's root bind fails on its own). A 200 whose name is missing or not a string also stays an empty name.</constraint>
+    <constraint>A cancelled request still surfaces OperationCanceledException (GetSingleOrThrowAsync already does this; do not wrap it).</constraint>
+    <constraint>The refusal happens before any POST. Nothing else in either payload, the route filters, the owner team, the creator stamp or any read path changes.</constraint>
+    <constraint>Leave the other GetSingleAsync callers alone (GetProjectByIdAsync, GetDocumentParentAndNameAsync, GetTodoRootAsync): they are access pre-checks where null is a documented deny (ADR-003 fail-closed). Say so in the task notes.</constraint>
+    <constraint>Update the doc comments that say an unreadable root yields an empty name (GetRootDisplayNameAsync summary, the CreateTodoAsync comment above the read).</constraint>
+    <constraint>Do not edit the project's do-not-edit or call-only files (project CLAUDE.md).</constraint>
+    <constraint>New tests go under tests/integration/** or tests/unit/domain/** (KEEP paths). Prefer adding cases to the two files named in knowledge.</constraint>
+  </constraints>
+
+  <steps mode="directional">
+    <step>Give GetRootDisplayNameAsync a (Code, Noun) refusal parameter, read through GetSingleOrThrowAsync, and turn DataverseUnavailableException into the 503 SdapProblemException. Add TodoRootRefusal and EventRootRefusal constants next to the record-type ones; pass them from CreateTodoAsync and CreateEventAsync.</step>
+    <step>Update the two doc comments.</step>
+    <step>Tests for both creates, then build, filtered verify-suites, ArchTests without --no-build, publish delta, CVE check; notes/task-078-notes.md.</step>
+  </steps>
+
+  <acceptance-criteria>
+    <criterion>Must fire: to-do create, root GET answers 500 → SdapProblemException 503, code todo_root_unreadable, and no POST is sent.</criterion>
+    <criterion>Must fire: event create, root GET answers 500 → SdapProblemException 503, code event_root_unreadable, title does not contain "to-do", and no POST is sent.</criterion>
+    <criterion>Must fire: a transport failure on the root GET (handler throws HttpRequestException) refuses the same way, for at least one of the two creates.</criterion>
+    <criterion>Must not fire: root GET answers 404 → the create proceeds with sprk_regardingrecordname = "" (pins today's behaviour), for at least one of the two creates.</criterion>
+    <criterion>Must not fire: root GET answers 200 with the name → the POST carries that name (existing tests keep passing unedited).</criterion>
+    <criterion>A failed record-type read keeps its own codes (todo_record_type_unreadable, event_record_type_unreadable); existing tests pass.</criterion>
+    <criterion>Build clean; filtered suites green; ArchTests green; publish delta recorded; no new HIGH CVE.</criterion>
+  </acceptance-criteria>
+
+  <outputs>
+    <output>ExternalDataService.cs; tests; notes/task-078-notes.md (placement: modification of existing surface, two new refusal constants with their §11 answers; evidence; publish delta; CVE; the other GetSingleAsync callers' assessment).</output>
+  </outputs>
+</task>

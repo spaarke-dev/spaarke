@@ -8,7 +8,6 @@
  * navigating the page to Entra with no user action. Deleting the `noInteraction` check in `acquireStandaloneBffToken` (or not
  * passing it from the poll) makes the first test fail.
  */
-import * as React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { FluentProvider, webLightTheme } from '@fluentui/react-components';

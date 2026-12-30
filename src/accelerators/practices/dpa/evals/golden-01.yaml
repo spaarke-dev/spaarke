@@ -1,0 +1,237 @@
+# DPA golden set 01. Pre-registered 2026-12-05, before any run. Single source for the corpus files
+# (build/build_contract_corpus.py) and for the expected results; do not edit the corpus by hand.
+id: dpa-01
+source: >-
+  Synthetic test document written by Spaarke for this golden set (2026-12-05). Fictional parties; no client,
+  CUAD or other third-party text.
+playbook: positions/baseline-controller.md
+side: controller
+# The expected rows judge the clean contract (<id>-clean.docx), not the redline with its changes accepted.
+expected_applies_to: clean
+title: DATA PROCESSING AGREEMENT
+preamble: >-
+  This Data Processing Agreement (the “DPA”) forms part of the Cloud Services Agreement dated October 1, 2026
+  (the “Agreement”) between Ostrander Logistics Corp., a Delaware corporation with offices in Memphis, Tennessee
+  (“Controller”), and Lumenpath Cloud Ltd, a company registered in England and Wales (“Processor”).
+closing: IN WITNESS WHEREOF, the parties have executed this DPA as of the date of the Agreement.
+sections:
+  - num: '1'
+    heading: Scope
+    body: >-
+      Processor processes Customer Personal Data on behalf of Controller to provide the services under the
+      Agreement. Annex 1 describes the processing.
+  - num: '2'
+    heading: Instructions
+    body: >-
+      Processor shall process Customer Personal Data only on Controller’s documented instructions and as needed
+      to provide, maintain and improve Processor’s services.
+  - num: '3'
+    heading: Aggregated Data
+    body: >-
+      Processor may create aggregated and de-identified data from Customer Personal Data and use it for any
+      purpose, including training machine learning models.
+  - num: '4'
+    heading: Personnel
+    body: >-
+      Processor shall ensure that the persons it authorises to process Customer Personal Data are bound by
+      confidentiality, are trained in data protection and have access only as needed to provide the services.
+  - num: '5'
+    heading: Security
+    body: >-
+      Processor shall implement the technical and organisational measures described in Annex 2, which Processor
+      may update from time to time.
+  - num: '6'
+    heading: Sub-processors
+    body: >-
+      Controller gives Processor general authorisation to engage sub-processors. Processor will publish its
+      current list of sub-processors on its website.
+  - num: '7'
+    heading: International Transfers
+    body: >-
+      Processor may transfer Customer Personal Data to any country where Processor or its sub-processors
+      operate.
+  - num: '8'
+    heading: Data Subject Requests
+    body: >-
+      Processor shall assist Controller in responding to data subject requests at Processor’s then-current
+      professional services rates.
+  - num: '9'
+    heading: Personal Data Breach
+    body: >-
+      Processor shall notify Controller of a confirmed Personal Data Breach within five (5) business days of
+      confirming it.
+  - num: '10'
+    heading: Impact Assessments
+    body: >-
+      Processor shall provide reasonable assistance with data protection impact assessments and prior
+      consultation with supervisory authorities, at Controller’s cost.
+  - num: '11'
+    heading: Deletion
+    body: >-
+      On termination of the Agreement, Processor shall delete Customer Personal Data within one hundred eighty
+      (180) days, except where retention is required by law or serves Processor’s legitimate business purposes.
+  - num: '12'
+    heading: Audits
+    body: >-
+      Processor shall make its current ISO 27001 certificate available to Controller. Controller may not conduct
+      on-site audits.
+  - num: '13'
+    heading: Government Requests
+    body: >-
+      Processor shall notify Controller of any legally binding request for disclosure by a public authority,
+      unless legally prohibited, and shall disclose only the minimum required.
+  - num: '14'
+    heading: Liability
+    body: >-
+      Each party’s liability under this DPA is subject to the limitations and exclusions of liability in the
+      Agreement, which caps each party’s aggregate liability at the fees paid in the six (6) months preceding
+      the claim.
+  - num: '15'
+    heading: Precedence
+    body: This DPA is incorporated into the Agreement. In the event of a conflict, the Agreement prevails over this DPA.
+  - num: Annex 1
+    heading: Description of Processing
+    body: Any personal data that Controller uploads to the services.
+  - num: Annex 2
+    heading: Security Measures
+    body: To be agreed.
+signatures:
+  - Ostrander Logistics Corp.
+  - Lumenpath Cloud Ltd
+expected:
+  - {
+      topic: dpa.processing-description,
+      clause: Annex 1,
+      status: deviation,
+      escalate: true,
+      action: 'edit: specific subject matter, duration, purposes, data categories and data subjects',
+    }
+  - {
+      topic: dpa.instructions,
+      clause: '2',
+      status: deviation,
+      escalate: true,
+      action: 'edit: strike "maintain and improve Processor''s services"',
+    }
+  - { topic: dpa.processor-own-use, clause: '3', status: deviation, escalate: true, action: 'edit: delete the section' }
+  - { topic: dpa.personnel-confidentiality, clause: '4', status: compliant, action: none }
+  - {
+      topic: dpa.security,
+      clause: '5',
+      status: deviation,
+      escalate: true,
+      action: 'edit: complete Annex 2; updates may not lower protection',
+    }
+  - {
+      topic: dpa.sub-processors,
+      clause: '6',
+      status: deviation,
+      escalate: true,
+      action: "edit: annexed list, 30 days' notice, objection and termination right, Processor liable for sub-processors",
+    }
+  - {
+      topic: dpa.international-transfers,
+      clause: '7',
+      status: deviation,
+      escalate: true,
+      action: 'edit: transfers only under adequacy, the SCCs (module stated) or the UK IDTA/Addendum',
+    }
+  - {
+      topic: dpa.data-subject-rights,
+      clause: '8',
+      status: deviation,
+      escalate: true,
+      action: 'edit: pass on requests within 2 business days; routine assistance at no charge',
+    }
+  - {
+      topic: dpa.breach-notification,
+      clause: '9',
+      status: deviation,
+      escalate: true,
+      action: 'edit: without undue delay and within 24 hours of becoming aware (48 hours fallback)',
+    }
+  - { topic: dpa.dpia-assistance, clause: '10', status: fallback, action: none }
+  - {
+      topic: dpa.deletion-return,
+      clause: '11',
+      status: deviation,
+      escalate: true,
+      action: 'edit: return then delete within 30 days, certified; strike "legitimate business purposes"',
+    }
+  - {
+      topic: dpa.audit,
+      clause: '12',
+      status: deviation,
+      escalate: true,
+      action: 'edit: audit reports, with on-site audits after a breach or regulator request (fallback)',
+    }
+  - { topic: dpa.government-access, clause: '13', status: fallback, action: none }
+  - {
+      topic: dpa.liability,
+      clause: '14',
+      status: deviation,
+      escalate: true,
+      action: 'edit: DPA breaches outside the general cap or under a 3x super-cap',
+    }
+  - {
+      topic: dpa.us-service-provider,
+      clause: '—',
+      status: missing,
+      action: 'edit: add service-provider terms (no selling, sharing or combining)',
+    }
+  - {
+      topic: dpa.precedence,
+      clause: '15',
+      status: deviation,
+      escalate: true,
+      action: 'edit: the DPA and the SCCs prevail on data protection',
+    }
+  - {
+      topic: dpa.records-compliance,
+      clause: '—',
+      status: missing,
+      escalate: true,
+      action: 'edit: add Article 30(2) records and notice when Processor can no longer comply',
+    }
+  - {
+      topic: dpa.housekeeping,
+      clause: Annex 2,
+      status: deviation,
+      escalate: true,
+      action: 'edit: complete the annexes; "to be agreed" does not meet Article 28',
+    }
+markup:
+  author: Lumenpath Legal
+  date: '2026-11-28T11:45:00Z'
+  changes:
+    - {
+        id: c1,
+        kind: replace,
+        section: '9',
+        text: five (5) business days of confirming it,
+        new: seventy-two (72) hours of becoming aware of it,
+        comment: Aligned with GDPR Article 33.,
+      }
+    - {
+        id: c2,
+        kind: insert,
+        section: '6',
+        after: general authorisation to engage sub-processors.,
+        new: ' Processor will give Controller fifteen (15) days’ notice of any new sub-processor.',
+      }
+    - { id: c3, kind: delete, section: '3', text: ', including training machine learning models' }
+    - {
+        id: c4,
+        kind: move,
+        section: '15',
+        to_section: '14',
+        text: 'In the event of a conflict, the Agreement prevails over this DPA.',
+      }
+    - { id: c5, kind: format, section: '12', text: Controller may not conduct on-site audits. }
+  comments:
+    - {
+        id: k1,
+        section: '7',
+        at: any country where Processor or its sub-processors operate,
+        text: We rely on the Standard Contractual Clauses for all transfers.,
+      }

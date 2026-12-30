@@ -1,0 +1,76 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-PAT-MISSING-005",
+  "synthetic": true,
+  "channel": "email",
+  "email": {
+    "from": "Ysolde Fairweather <ysolde@halvorsen.example>",
+    "to": [
+      "docketing@tavistock-rune.example"
+    ],
+    "sentAt": "2026-10-02T16:31:00Z",
+    "subject": "FW: letter from the patent office",
+    "body": "Hello,\n\nWe received the letter below on October 2, 2026 and we are not sure what it means for us. Can you tell us what has to happen and by when?\n\nThanks,\nYsolde Fairweather\n\n---------- Forwarded letter ----------\n\nUnited States Patent and Trademark Office\nOffice Communication\nMail Date: September 30, 2026\nApplication No.: 18/546,488\nExaminer: Casimir Dunleavy    Art Unit: 3434\nApplicant: Halvorsen Pellam Materials Co.\nAttorney Docket No.: OKR-2697\n\nThe office has received the application but says it is not complete: it still needs the filing fee, search fee and examination fee. The applicant has two (2) months from September 30, 2026 to provide them, after which the case will be treated as dropped.\n\nPlease reply to: Commissioner for Patents, Office of Correspondence."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.PAT.MISSINGPARTS.MAILED",
+    "ipType": "PATENT",
+    "office": "US",
+    "recognition": {
+      "expected": "interpreter",
+      "signals": []
+    },
+    "baseDate": {
+      "kind": "mailDate",
+      "value": "2026-09-30",
+      "span": {
+        "part": "email.body",
+        "start": 289,
+        "end": 307,
+        "text": "September 30, 2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "responsePeriod",
+        "value": "P2M",
+        "span": {
+          "part": "email.body",
+          "start": 604,
+          "end": 618,
+          "text": "two (2) months"
+        }
+      },
+      {
+        "name": "missingItems",
+        "value": [
+          "FILING_FEE",
+          "SEARCH_FEE",
+          "EXAM_FEE"
+        ],
+        "span": {
+          "part": "email.body",
+          "start": 538,
+          "end": 584,
+          "text": "the filing fee, search fee and examination fee"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "applicationNumber",
+      "normalised": "18546488",
+      "span": {
+        "part": "email.body",
+        "start": 325,
+        "end": 335,
+        "text": "18/546,488"
+      }
+    },
+    "variant": [
+      "interpreter-only",
+      "forwarded-by-client",
+      "no-code-no-title"
+    ]
+  }
+}

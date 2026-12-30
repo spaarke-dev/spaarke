@@ -10,7 +10,7 @@ import { renderWithProviders } from '../../../__mocks__/pcfMocks';
 import { createMockNavigationService } from '../../../__mocks__/mockNavigationService';
 import type { ICreateRecordWizardConfig } from '../../CreateRecordWizard';
 import type { IDataService } from '../../../types/serviceInterfaces';
-import { ACTIVE_CONTACT_LOOKUP_FILTERS } from '../../LookupField/lookupFilters';
+import { ACTIVE_CONTACT_LOOKUP_FILTERS, PICKABLE_EVENT_TYPE_LOOKUP_FILTERS } from '../../LookupField/lookupFilters';
 import { CreateEventWizard } from '../CreateEventWizard';
 
 const mockShell: { config?: ICreateRecordWizardConfig } = {};
@@ -56,7 +56,11 @@ describe('CreateEventWizard — Enter Info side pane wiring', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Select Assigned To' }));
     await waitFor(() => expect(nav.openLookup).toHaveBeenCalledTimes(2));
 
-    expect(nav.openLookup.mock.calls[0][0]).toEqual({ entityType: 'sprk_eventtype_ref' });
+    expect(nav.openLookup.mock.calls[0][0]).toEqual({
+      entityType: 'sprk_eventtype_ref',
+      filters: PICKABLE_EVENT_TYPE_LOOKUP_FILTERS,
+      disableMru: true,
+    });
     expect(nav.openLookup.mock.calls[1][0]).toEqual({ entityType: 'contact', filters: ACTIVE_CONTACT_LOOKUP_FILTERS });
   });
 

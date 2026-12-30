@@ -167,6 +167,25 @@ public sealed class VersionSaveAiRefreshSeamTests : IDisposable
         keys.Should().OnlyHaveUniqueItems("each save is its own refresh, so no content hash can collapse two of them");
     }
 
+    [Fact]
+    public async Task TwoPeoplesSavesOfOneEmail_AreEachFinalized_AndEachMessageOnlyOnce()
+    {
+        // #4858: the same request (one email, one record), saved by two people: two jobs, two .eml documents.
+        var request = EmailSave();
+        var (first, second) = (Guid.NewGuid(), Guid.NewGuid());
+        (_pipeline.SpeText["01FIRST"], _pipeline.SpeText["01SECOND"]) = ("mail", "mail");
+
+        var firstJobs = await _pipeline.FinalizeAsync(request, Guid.NewGuid(), "01FIRST", first, isVersionSave: false);
+        var secondJobs = await _pipeline.FinalizeAsync(request, Guid.NewGuid(), "01SECOND", second, isVersionSave: false);
+
+        ProfiledDocuments(firstJobs).Should().Equal(first.ToString());
+        ProfiledDocuments(secondJobs).Should().Equal(new[] { second.ToString() }, "the first person's finished job is not this save's");
+        (await _pipeline.DeliverAsync(_pipeline.FinalizationMessages[^1], _pipeline.Worker)).Should().BeEmpty("the same job delivered again");
+
+        static IEnumerable<string> ProfiledDocuments(IEnumerable<JobContract> jobs) =>
+            jobs.Where(j => j.JobType == AppOnlyDocumentAnalysisJobHandler.JobTypeName).Select(j => j.SubjectId);
+    }
+
     /// <summary>
     /// Task 048 (spaarkeai-word-add-in-r1) renamed this test from
     /// "...AndNeverTrim" and updated its two stale assertions (the <c>ReplaceStaleChunks</c> payload
@@ -391,7 +410,9 @@ public sealed class VersionSaveAiRefreshSeamTests : IDisposable
                 resolver.Object,
                 TestDocumentIndexParentResolver.Over(),
                 new RagTelemetry(),
-                NullLogger<RagIndexingJobHandler>.Instance);
+                new Sprk.Bff.Api.Services.NotificationService(Moq.Mock.Of<Spaarke.Dataverse.IGenericEntityService>(), Microsoft.Extensions.Logging.Abstractions.NullLogger<Sprk.Bff.Api.Services.NotificationService>.Instance),
+                NullLogger<RagIndexingJobHandler>.Instance,
+                TestMigrationGuard.Native());
 
             var analysis = new Mock<IAppOnlyAnalysisService>();
             analysis.Setup(a => a.AnalyzeDocumentAsync(It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
@@ -401,7 +422,10 @@ public sealed class VersionSaveAiRefreshSeamTests : IDisposable
                     return AppOnlyDocumentAnalysisResult.Success(documentId, null);
                 });
             _profileHandler = new AppOnlyDocumentAnalysisJobHandler(
-                analysis.Object, Idempotency, _documentTelemetry, NullLogger<AppOnlyDocumentAnalysisJobHandler>.Instance);
+                analysis.Object, Idempotency, _documentTelemetry, NullLogger<AppOnlyDocumentAnalysisJobHandler>.Instance,
+                new Sprk.Bff.Api.Services.Office.OfficeJobStatusService(
+            Moq.Mock.Of<Spaarke.Dataverse.IProcessingJobService>(), Moq.Mock.Of<Sprk.Bff.Api.Services.Office.IJobStatusService>(), TimeProvider.System,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<Sprk.Bff.Api.Services.Office.OfficeJobStatusService>.Instance));
         }
 
         public Dictionary<string, string> SpeText { get; } = new(StringComparer.Ordinal);
@@ -439,7 +463,6 @@ public sealed class VersionSaveAiRefreshSeamTests : IDisposable
         {
             await _queue.QueueUploadFinalizationAsync(
                 saveJobId,
-                $"save-{saveJobId:N}",
                 "corr-029",
                 "user-029",
                 request,

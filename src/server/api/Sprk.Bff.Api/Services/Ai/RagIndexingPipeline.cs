@@ -233,16 +233,17 @@ public sealed partial class RagIndexingPipeline
     /// This method REUSES the existing pipeline's chunking (knowledge granularity only —
     /// session-files index uses the 2048-char / 200-overlap profile, NOT the discovery
     /// 4096-char profile), embedding generation, and document-build helpers. It introduces
-    /// only the session-files-specific delete + upload helpers (mirroring the existing
+    /// only the session-files-specific upload + delete helpers (mirroring the existing
     /// discovery-index helpers). Per R5 reuse mandate (CLAUDE.md §3.1), this is an
     /// additive extension to the existing pipeline — NOT a parallel
     /// <c>SessionFilesIndexingPipeline</c>.
     /// </para>
     /// <para>
     /// Idempotency (ADR-004): re-indexing the same
-    /// <c>(documentId, tenantId, sessionId)</c> triple deletes any prior session-files
-    /// chunks before uploading the new chunks, matching the existing
-    /// <see cref="IndexDocumentAsync"/> contract.
+    /// <c>(documentId, tenantId, sessionId)</c> triple uploads the new chunks first and then
+    /// deletes the chunks of the triple that were not among them, so a write that fails leaves
+    /// the earlier chunks in place. Surplus chunks are deleted only when the index accepted every
+    /// new chunk.
     /// </para>
     /// <para>
     /// Constraints:
@@ -313,18 +314,7 @@ public sealed partial class RagIndexingPipeline
             // Step 3: Resolve the session-files SearchClient.
             var sessionFilesClient = _searchIndexClient.GetSearchClient(_aiSearchOptions.SessionFilesIndexName);
 
-            // Step 4: Delete stale chunks for (documentId, tenantId, sessionId) — ADR-004 idempotency.
-            // NOTE: this path does NOT touch the knowledge index (_ragService.DeleteBySourceDocumentAsync)
-            // and does NOT touch the discovery index (DeleteDiscoveryChunksAsync). Isolation verified by
-            // RagIndexingPipelineTests.IndexSessionFile_does_not_call_knowledge_or_discovery_indexes.
-            var deleted = await DeleteSessionFileChunksAsync(
-                sessionFilesClient, documentId, tenantId, sessionId, cancellationToken);
-
-            _logger.LogDebug(
-                "Deleted stale session-files chunks for documentId={DocumentId} sessionId={SessionId}: {Deleted} chunks",
-                documentId, sessionId, deleted);
-
-            // Step 5: Build KnowledgeDocument[] with sessionId populated (chunk-id suffix "s" for "session").
+            // Step 4: Build KnowledgeDocument[] with sessionId populated (chunk-id suffix "s" for "session").
             // BuildKnowledgeDocuments was extended with an optional trailing sessionId parameter
             // so existing customer-corpus call signatures remain unchanged (back-compat).
             var sessionDocs = BuildKnowledgeDocuments(
@@ -332,9 +322,25 @@ public sealed partial class RagIndexingPipeline
                 chunkIdSuffix: "s",
                 sessionId: sessionId);
 
-            // Step 6: Upload to the session-files index (mirrors UploadDiscoveryDocumentsAsync).
+            // Step 5: Upload to the session-files index (mirrors UploadDiscoveryDocumentsAsync).
             var indexed = await UploadSessionFileDocumentsAsync(
                 sessionFilesClient, sessionDocs, cancellationToken);
+
+            // Step 6: Delete the earlier chunks of (documentId, tenantId, sessionId) that were not written again —
+            // ADR-004 idempotency. After the upload, and only when every chunk was accepted.
+            // NOTE: this path does NOT touch the knowledge index (_ragService.DeleteBySourceDocumentAsync)
+            // and does NOT touch the discovery index (DeleteDiscoveryChunksAsync). Isolation verified by
+            // RagIndexingPipelineTests.IndexSessionFile_does_not_call_knowledge_or_discovery_indexes.
+            if (indexed == sessionDocs.Count)
+            {
+                var deleted = await DeleteSessionFileChunksAsync(
+                    sessionFilesClient, documentId, tenantId, sessionId, cancellationToken,
+                    keepIds: sessionDocs.Select(d => d.Id).ToHashSet(StringComparer.Ordinal));
+
+                _logger.LogDebug(
+                    "Deleted surplus session-files chunks for documentId={DocumentId} sessionId={SessionId}: {Deleted} chunks",
+                    documentId, sessionId, deleted);
+            }
 
             stopwatch.Stop();
 
@@ -357,6 +363,7 @@ public sealed partial class RagIndexingPipeline
                 DocumentId = documentId,
                 KnowledgeChunksIndexed = indexed,
                 DiscoveryChunksIndexed = 0,
+                SessionChunksRefused = sessionDocs.Count - indexed,
                 DurationMs = stopwatch.ElapsedMilliseconds
             };
         }
@@ -525,8 +532,30 @@ public sealed partial class RagIndexingPipeline
     }
 
     /// <summary>
-    /// R5 (spec §4.2 / FR-09 / ADR-014): deletes all existing session-files-index chunks
-    /// for the <c>(documentId, tenantId, sessionId)</c> triple by searching for them with
+    /// Removes the session-files-index chunks of one file of a session and returns how many deletes the index accepted.
+    /// </summary>
+    /// <param name="justWrittenChunkCount">
+    /// The number of chunks the caller sent a moment ago, which a search does not find yet: they are deleted by their ids.
+    /// </param>
+    internal async Task DeleteSessionFileChunksAsync(
+        string documentId,
+        string tenantId,
+        string sessionId,
+        CancellationToken cancellationToken,
+        int justWrittenChunkCount = 0)
+    {
+        var client = _searchIndexClient.GetSearchClient(_aiSearchOptions.SessionFilesIndexName);
+        foreach (var ids in Enumerable.Range(0, justWrittenChunkCount).Select(i => $"{documentId}_s_{i}").Chunk(1000))
+        {
+            await client.DeleteDocumentsAsync("id", ids, cancellationToken: cancellationToken);
+        }
+
+        await DeleteSessionFileChunksAsync(client, documentId, tenantId, sessionId, cancellationToken);
+    }
+
+    /// <summary>
+    /// R5 (spec §4.2 / FR-09 / ADR-014): deletes the session-files-index chunks
+    /// of the <c>(documentId, tenantId, sessionId)</c> triple, except <paramref name="keepIds"/>, by searching for them with
     /// an OData filter then calling <see cref="SearchClient.DeleteDocumentsAsync"/>.
     /// Mirrors <see cref="DeleteDiscoveryChunksAsync"/> but adds the <c>sessionId</c>
     /// predicate to enforce session isolation.
@@ -535,29 +564,31 @@ public sealed partial class RagIndexingPipeline
     /// The filter shape is <c>documentId eq '...' and tenantId eq '...' and sessionId eq '...'</c>
     /// — all three predicates are required per ADR-014 (tenantId) + R5 FR-09 (sessionId)
     /// + ADR-004 idempotency (documentId). Verified by
-    /// <c>IndexSessionFile_idempotency_deletes_before_upload</c>.
+    /// <c>IndexSessionFile_idempotency_writes_then_removes_surplus_chunks</c>.
     /// </remarks>
     private async Task<int> DeleteSessionFileChunksAsync(
         SearchClient sessionFilesClient,
         string documentId,
         string tenantId,
         string sessionId,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        IReadOnlySet<string>? keepIds = null)
     {
         var filter = $"documentId eq '{EscapeOData(documentId)}' and tenantId eq '{EscapeOData(tenantId)}' and sessionId eq '{EscapeOData(sessionId)}'";
-        return await DeleteAllMatchingChunksAsync(sessionFilesClient, filter, cancellationToken);
+        return await DeleteAllMatchingChunksAsync(sessionFilesClient, filter, cancellationToken, keepIds);
     }
 
     /// <summary>
-    /// Removes every chunk matching <paramref name="filter"/> from <paramref name="client"/>'s index and returns how many
-    /// deletes the index accepted. A document can hold more than one search page of chunks, so this pages through all of
+    /// Removes every chunk matching <paramref name="filter"/>, except <paramref name="keepIds"/>, from
+    /// <paramref name="client"/>'s index and returns how many deletes the index accepted. A document can hold more than one search page of chunks, so this pages through all of
     /// them and deletes in batches the index accepts (at most 1,000 actions per request). Every id is collected before any
     /// is deleted: paging with <c>Skip</c> over a set that is being deleted from would step over rows.
     /// </summary>
     private static async Task<int> DeleteAllMatchingChunksAsync(
         SearchClient client,
         string filter,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        IReadOnlySet<string>? keepIds = null)
     {
         const int pageSize = 1000;
         var idsToDelete = new List<string>();
@@ -582,8 +613,11 @@ public sealed partial class RagIndexingPipeline
                 returned++;
                 if (!string.IsNullOrEmpty(result.Document?.Id) && seen.Add(result.Document.Id))
                 {
-                    idsToDelete.Add(result.Document.Id);
                     added++;
+                    if (keepIds?.Contains(result.Document.Id) != true)
+                    {
+                        idsToDelete.Add(result.Document.Id);
+                    }
                 }
             }
 

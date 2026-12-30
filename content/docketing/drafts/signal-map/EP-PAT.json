@@ -1,0 +1,3314 @@
+{
+  "schemaVersion": "1.0",
+  "signalMapId": "EP-PAT",
+  "description": "Draft - not counsel-verified. Migrated by task 203 from the legacy document rules of EP; codes are proposals, every entry is capped at yellow and dated at the document date as the legacy rules did.",
+  "assurance": "migrated-draft",
+  "gaps": [
+    "MS-15",
+    "MS-17",
+    "MS-19",
+    "MS-22"
+  ],
+  "entries": [
+    {
+      "id": "EP-PAT-0001",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1040",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_1040",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        2922
+      ]
+    },
+    {
+      "id": "EP-PAT-0002",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "prefix",
+      "value": "1042",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.INVITATION_TO_REMEDY_DEFICIENCIES_FOR_THE_ACCORDANCE_OF_THE_FILING_DATE_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        885
+      ]
+    },
+    {
+      "id": "EP-PAT-0003",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "prefix",
+      "value": "1043A",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_1043A",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3987
+      ]
+    },
+    {
+      "id": "EP-PAT-0004",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "prefix",
+      "value": "1044",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_1044",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        2925
+      ]
+    },
+    {
+      "id": "EP-PAT-0005",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1045",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMM_PURSUANT_TO_ARTICLE_90_3_AND_RULE_60_EPC_DEFICIENCIES_CONCERNING_DESIGNATION_OF_INVENTOR",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3949
+      ]
+    },
+    {
+      "id": "EP-PAT-0006",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "prefix",
+      "value": "1047",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMMUNICATION_PURSUANT_TO_RULE_55",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3493
+      ]
+    },
+    {
+      "id": "EP-PAT-0007",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1051",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMMUNICATION_TO_FILE_CORRECTED_DECLARATION_OF_PRIORITY_UNDER_RULE_52_EPC",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        888
+      ]
+    },
+    {
+      "id": "EP-PAT-0008",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1052",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.ACKNOWLEDGEMENT_OF_RECEIPT_OF_DOCUMENTS_UNDER_RULE_25_EPO_1052",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3464
+      ]
+    },
+    {
+      "id": "EP-PAT-0009",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1054",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTICE_OF_DEFICIENCIES_CONCERNING_THE_DEPOSIT_OF_BIOLOGICAL_MATERIALS_UNDER_RULE_31_2",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        892
+      ]
+    },
+    {
+      "id": "EP-PAT-0010",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1060",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_1060",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        2926
+      ]
+    },
+    {
+      "id": "EP-PAT-0011",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1064A",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMMUNICATION_CONCERNING_THE_PRIORITY_DOCUMENT_UNDER_RULE_53_1_EPC",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3621
+      ]
+    },
+    {
+      "id": "EP-PAT-0012",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1064B",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMMUNICATION_CONCERNING_THE_PRIORITY_DOCUMENT",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3512
+      ]
+    },
+    {
+      "id": "EP-PAT-0013",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1064C",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMMUNICATION_CONCERNING_THE_PRIORITY_DOCUMENT",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3512
+      ]
+    },
+    {
+      "id": "EP-PAT-0014",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1066",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_1066",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        2927
+      ]
+    },
+    {
+      "id": "EP-PAT-0015",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1067",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMM_IN_ACCORDANCE_WITH_THE_GUIDELINES_FOR_EXAMINATION_IN_THE_EUROPEAN_PATENT_OFFICE_EPO_1067",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3513
+      ]
+    },
+    {
+      "id": "EP-PAT-0016",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "prefix",
+      "value": "1068",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.INVITATION_TO_FILE_CLAIMS_AND_PAY_FEE_UNDER_RULE_45_EPC",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        893
+      ]
+    },
+    {
+      "id": "EP-PAT-0017",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1075",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTIFICATION_OF_TERMINATION_OF_REPRESENTATIVE_S_AUTHORIZATION",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3566
+      ]
+    },
+    {
+      "id": "EP-PAT-0018",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1078",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_1078",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        903
+      ]
+    },
+    {
+      "id": "EP-PAT-0019",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1082A",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMMUNICATION_TO_PROCEED_WITH_EXAMINATION_UNDER_RULE_70_2",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3299
+      ]
+    },
+    {
+      "id": "EP-PAT-0020",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1087",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_1087",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        2929
+      ]
+    },
+    {
+      "id": "EP-PAT-0021",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1088",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.DECISION_TO_REFUSE_EUROPEAN_PATENT_APPLICATION_PURSUANT_TO_ARTICLE_90_5_EPO_FORM_1088_1088A",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3541
+      ]
+    },
+    {
+      "id": "EP-PAT-0022",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1088N",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.DEC_PURSUANT_TO_RULE_56_4_6_MISSING_PARTS_OF_THE_DESC_AND_OR_DRAWINGS_EPO_FORM_1108N",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        4039
+      ]
+    },
+    {
+      "id": "EP-PAT-0023",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1088P",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.DECISION_TO_REFUSE_EUROPEAN_PATENT_APPLICATION_PURSUANT_TO_RULE_163_6_EPO_FORM_1088P",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3525
+      ]
+    },
+    {
+      "id": "EP-PAT-0024",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1088S",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.DECISION_TO_REFUSE_EP_PATENT_APPLN_PURSUANT_TO_ART_90_5_AND_RULE_30_3_163_3_EPO_FORM_1088S",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3523
+      ]
+    },
+    {
+      "id": "EP-PAT-0025",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "prefix",
+      "value": "1090",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_1090",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        2930
+      ]
+    },
+    {
+      "id": "EP-PAT-0026",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1091",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_1091",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        2931
+      ]
+    },
+    {
+      "id": "EP-PAT-0027",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1092",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_1092",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        897
+      ]
+    },
+    {
+      "id": "EP-PAT-0028",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1096",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_1096",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        2934
+      ]
+    },
+    {
+      "id": "EP-PAT-0029",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1097",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_1097",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        2935
+      ]
+    },
+    {
+      "id": "EP-PAT-0030",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1098",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTIFICATION_OF_TERMINATION_OF_REPRESENTATIVE_S_AUTHORIZATION",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3567
+      ]
+    },
+    {
+      "id": "EP-PAT-0031",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "prefix",
+      "value": "1099",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_1099",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        2936
+      ]
+    },
+    {
+      "id": "EP-PAT-0032",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1100",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_1100",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        2937
+      ]
+    },
+    {
+      "id": "EP-PAT-0033",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1103A",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.INVITATION_TO_CORRECT_DEFICIENCIES_R_135_1",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3548
+      ]
+    },
+    {
+      "id": "EP-PAT-0034",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1107A",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMMUNICATION_PURSUANT_TO_RULES_56_3_OR_5",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3535
+      ]
+    },
+    {
+      "id": "EP-PAT-0035",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1107N",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMMUNICATION_PURSUANT_TO_RULES_56_2_3_OR_5",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3495
+      ]
+    },
+    {
+      "id": "EP-PAT-0036",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1108A",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.DEC_PURSUANT_TO_RULE_56_4_6_DIVS_MISSING_PARTS_OF_THE_DESC_AND_OR_DRAWINGS_EPO_FORM_1108A",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        4031
+      ]
+    },
+    {
+      "id": "EP-PAT-0037",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "prefix",
+      "value": "1112",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_1112",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        2938
+      ]
+    },
+    {
+      "id": "EP-PAT-0038",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1114",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMMUNICATION_PURSUANT_TO_RULE_43_1",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3491
+      ]
+    },
+    {
+      "id": "EP-PAT-0039",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1116",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMMUNICATION_ON_INVALID_DESIGNATION_EXTENSION_OF_STATES",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        907
+      ]
+    },
+    {
+      "id": "EP-PAT-0040",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1117",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMMUNICATION_PURSUANT_TO_RULE_19_1",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3489
+      ]
+    },
+    {
+      "id": "EP-PAT-0041",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1133",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTIFICATION_OF_EUROPEAN_PUBLICATION_NUMBER_UNDER_ARTICLE_67_3",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3564
+      ]
+    },
+    {
+      "id": "EP-PAT-0042",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "prefix",
+      "value": "1139",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMMUNICATION_REGARDING_OBSERVATIONS_BY_THIRD_PARTIES_UNDER_RULE_114_2_EPC",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        908
+      ]
+    },
+    {
+      "id": "EP-PAT-0043",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "prefix",
+      "value": "1139A",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.ACKNOWLEDGEMENT_OF_RECEIPT_OF_OBSERVATIONS_BY_THIRD_PARTIES_UNDER_RULE_115_EPC",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        2877
+      ]
+    },
+    {
+      "id": "EP-PAT-0044",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1144",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.DECISION_ON_THE_REQUEST_FOR_FURTHER_PROCESSING_UNDER_RULE_135_3",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3518
+      ]
+    },
+    {
+      "id": "EP-PAT-0045",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1145",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.DECISION_TO_ALLOW_THE_REQUEST_FOR_RE_ESTABLISHMENT_OF_RIGHTS",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3540
+      ]
+    },
+    {
+      "id": "EP-PAT-0046",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1145P",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.DECISION_TO_ALLOW_A_REQUEST_FOR_RESTORATION_OF_THE_RIGHT_OF_PRIORITY_R_49TER_2_PCT",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3521
+      ]
+    },
+    {
+      "id": "EP-PAT-0047",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "prefix",
+      "value": "1146",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMMUNICATION_PURSUANT_TO_RULE_50_3",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3569
+      ]
+    },
+    {
+      "id": "EP-PAT-0048",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1148",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.DOCUMENTS_DISCOVERED_AFTER_DISPATCH_OF_EUROPEAN_SEARCH_REPORT",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        909
+      ]
+    },
+    {
+      "id": "EP-PAT-0049",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1180",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.REQUEST_FOR_RECTIFICATION_OF_THE_DESIGNATION_OF_INVENTOR",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3585
+      ]
+    },
+    {
+      "id": "EP-PAT-0050",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1187",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.REVISED_REQUEST_FOR_GRANT_FORM",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3588
+      ]
+    },
+    {
+      "id": "EP-PAT-0051",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1191",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.CORRECTION_TO_THE_PUBLISHED_EUROPEAN_PATENT_APPLICATION",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3517
+      ]
+    },
+    {
+      "id": "EP-PAT-0052",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1192",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.CANCELLATION_OF_THE_EUROPEAN_PATENT_BULLETIN_OF_THE_PUBLICATION_OF_THE_SEARCH_REPORT",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3472
+      ]
+    },
+    {
+      "id": "EP-PAT-0053",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1193",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMMUNICATION_PURSUANT_TO_RULE_144_D",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3486
+      ]
+    },
+    {
+      "id": "EP-PAT-0054",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1197",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMMUNICATION_RELATING_TO_THE_PPH_PROGRAM",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3508
+      ]
+    },
+    {
+      "id": "EP-PAT-0055",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1203",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTIFICATION_OF_PUBLICATION_UNDER_OF_ARTICLE_67_3",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3565
+      ]
+    },
+    {
+      "id": "EP-PAT-0056",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "prefix",
+      "value": "1205A",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_1205A",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        2941
+      ]
+    },
+    {
+      "id": "EP-PAT-0057",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "prefix",
+      "value": "1205N",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_1205N",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3986
+      ]
+    },
+    {
+      "id": "EP-PAT-0058",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1206",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMMUNICATION_PURSUANT_TO_RULE_159_1_A_AND_RULE_49_5_PCT",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3487
+      ]
+    },
+    {
+      "id": "EP-PAT-0059",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1207",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMMUNICATION_REFERRING_TO_THE_DESIGNATION_EXTENSION_OF_STATES",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3499
+      ]
+    },
+    {
+      "id": "EP-PAT-0060",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1208",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULES_112_1_AND_160_1_EPC_EPO_FORM_1208",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3577
+      ]
+    },
+    {
+      "id": "EP-PAT-0061",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1212",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMMUNICATION_PURSUANT_TO_RULE_163_1_DEFICIENCIES_CONCERNING_DESIGNATION_OF_INVENTOR",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3488
+      ]
+    },
+    {
+      "id": "EP-PAT-0062",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1219",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMMUNICATION_OF_EUROPEAN_PUBLICATION_UNDER_ARTICLE_67_3",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3506
+      ]
+    },
+    {
+      "id": "EP-PAT-0063",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1221",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.REVISED_FORM_1200_FOR_ENTRY_INTO_NATIONAL_PHASE_1221",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3587
+      ]
+    },
+    {
+      "id": "EP-PAT-0064",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1222",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMMUNICATION_PURSUANT_TO_RULE13BIS_4_PCT_AND_RULE_31_2",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3498
+      ]
+    },
+    {
+      "id": "EP-PAT-0065",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1224",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMMUNICATION_PURSUANT_TO_RULES_70_2_AND_70A_2_EPC",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        851
+      ]
+    },
+    {
+      "id": "EP-PAT-0066",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1227",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.INVITATION_TO_FILE_OBSERVATIONS_PURSUANT_TO_RULE_49TER_1_D_AND_E_PCT",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3551
+      ]
+    },
+    {
+      "id": "EP-PAT-0067",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1227A",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.CONFIRMATION_RESTORATION_PRIORITY_RIGHT_R_49TER_1_PCT",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3546
+      ]
+    },
+    {
+      "id": "EP-PAT-0068",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "prefix",
+      "value": "1228",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_1228",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        2939
+      ]
+    },
+    {
+      "id": "EP-PAT-0069",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "prefix",
+      "value": "1229",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_1229",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        2940
+      ]
+    },
+    {
+      "id": "EP-PAT-0070",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1230",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.INFORMATION_RELATING_TO_THE_FILING_OF_A_VOLUNTARY_DIVISIONAL_APPLICATION",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3530
+      ]
+    },
+    {
+      "id": "EP-PAT-0071",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1506A",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.INVITATION_TO_ELECT_INDEPENDENT_CLAIM_UNDER_RULE_62A_1",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3295
+      ]
+    },
+    {
+      "id": "EP-PAT-0072",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1506B",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.INVITATION_PURSUANT_TO_RULE_62_1_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3314
+      ]
+    },
+    {
+      "id": "EP-PAT-0073",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1507",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMMUNICATION_REGARDING_TRANSMISSION_OF_THE_EUROPEAN_SEARCH_REPORT_RULE_61_63",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        900
+      ]
+    },
+    {
+      "id": "EP-PAT-0074",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1507.1",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMMUNICATION_TRANSMITTING_DECLARATION_UNDER_63_EPC",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3474
+      ]
+    },
+    {
+      "id": "EP-PAT-0075",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1507.2",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMMUNICATION_REGARDING_TRANSMISSION_OF_THE_PARTIAL_EUROPEAN_SEARCH_REPORT_RULE_64_1",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        2948
+      ]
+    },
+    {
+      "id": "EP-PAT-0076",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1507.2S",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMMUNICATION_REGARDING_TRANSMISSION_OF_THE_PARTIAL_EUROPEAN_SEARCH_REPORT_RULE_164_1",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        2876
+      ]
+    },
+    {
+      "id": "EP-PAT-0077",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1507.3",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMMUNICATION_PARTIAL_SEARCH_REPORT_EPO_FORM_1507_3",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3475
+      ]
+    },
+    {
+      "id": "EP-PAT-0078",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1507.3S",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMMUNICATION_REGARDING_TRANSMISSION_OF_THE_PARTIAL_EUROPEAN_SEARCH_REPORT_RULE_164_1",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        2876
+      ]
+    },
+    {
+      "id": "EP-PAT-0079",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1507.4",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMMUNICATION_SEARCH_REPORT_OR_SUPPLEMENTARY_SEARCH_REPORT",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3476
+      ]
+    },
+    {
+      "id": "EP-PAT-0080",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1507N",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMMUNICATION_TRANSMISSION_EUROPEAN_SEARCH_REPORT_EPO_FORM_1507N",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3500
+      ]
+    },
+    {
+      "id": "EP-PAT-0081",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1507U",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMMUNICATION_REGARDING_EXTENDED_SEARCH_REPORT_RULE_62",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3318
+      ]
+    },
+    {
+      "id": "EP-PAT-0082",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1507US",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMMUNICATION_REGARDING_TRANSMISSION_OF_THE_PARTIAL_EUROPEAN_SEARCH_REPORT_RULE_164_1",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        2876
+      ]
+    },
+    {
+      "id": "EP-PAT-0083",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1507W",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMMUNICATION_SEARCH_REPORT_OR_SUPPLEMENTARY_SEARCH_REPORT",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3476
+      ]
+    },
+    {
+      "id": "EP-PAT-0084",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "2001L",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMMUNICATION_PURSUANT_TO_ARTICLE_105B_1_AND_RULE_95_2",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3483
+      ]
+    },
+    {
+      "id": "EP-PAT-0085",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "prefix",
+      "value": "2002",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMMUNICATION_UNDER_RULE_164_2_A",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3537
+      ]
+    },
+    {
+      "id": "EP-PAT-0086",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "2010",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.DECISION_TO_ALLOW_FURTHER_PROCESSING_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        2521
+      ]
+    },
+    {
+      "id": "EP-PAT-0087",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "2014",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.DECISION_TO_ALLOW_THE_REQUEST_FOR_RE_ESTABLISHMENT_OF_RIGHTS_R_136_4",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3539
+      ]
+    },
+    {
+      "id": "EP-PAT-0088",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "prefix",
+      "value": "2015C",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_2015C",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        1809
+      ]
+    },
+    {
+      "id": "EP-PAT-0089",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "2017A",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.INVITATION_TO_CORRECT_DEFICIENCIES_R_135_1",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3534
+      ]
+    },
+    {
+      "id": "EP-PAT-0090",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "prefix",
+      "value": "2021",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_2021A_B_G_K",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        2943
+      ]
+    },
+    {
+      "id": "EP-PAT-0091",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "2022",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMMUNICATION_PURSUANT_TO_RULE_114_2",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3485
+      ]
+    },
+    {
+      "id": "EP-PAT-0092",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "2039",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.CANCELLATION_OF_PUBLISHED_SEARCH_REPORT",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3471
+      ]
+    },
+    {
+      "id": "EP-PAT-0093",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "prefix",
+      "value": "2045",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.CONFIRMATION_REQUEST_ORAL_HEARING_PURSUANT_TO_ARTICLE_116_EPC_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        2880
+      ]
+    },
+    {
+      "id": "EP-PAT-0094",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "2050",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.REFUSAL_OF_REQUEST_FOR_CORRECTION_AFTER_GRANT",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3583
+      ]
+    },
+    {
+      "id": "EP-PAT-0095",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "2050A",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMMUNICATION_CONCERNING_REQUEST_FOR_AMENDMENT_APPLICATION_2S",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3501
+      ]
+    },
+    {
+      "id": "EP-PAT-0096",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "2050AO",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMM_CONCERNING_REQUEST_FOR_CORRECTION_OF_ERRORS_IN_DOCUMENTS_FILED_WITH_THE_EPO_EPO_27CA864B",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        4057
+      ]
+    },
+    {
+      "id": "EP-PAT-0097",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "2050B",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.REFUSAL_OF_REQUEST_FOR_CORRECTION_AFTER_GRANT",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3583
+      ]
+    },
+    {
+      "id": "EP-PAT-0098",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "2050BO",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMM_REQ_TO_CORRECT_DOCUMENT_ERRORS_AFTER_PATENT_MAINTAINED_IN_AMENDED_FORM_EPO_FORM_2050BO",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        4048
+      ]
+    },
+    {
+      "id": "EP-PAT-0099",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "prefix",
+      "value": "2052",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.CORRECTION_OF_A_DECISION_UNDER_RULE_140_2052",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3511
+      ]
+    },
+    {
+      "id": "EP-PAT-0100",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "2053A",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMMUNICATION_CONCERNING_REQUEST_FOR_CORRECTION_UNDER_RULE_140",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3502
+      ]
+    },
+    {
+      "id": "EP-PAT-0101",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "2053B",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.DECISION_REFUSING_A_REQUEST_FOR_CORRECTIONS_OF_ERRORS_R_140",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3520
+      ]
+    },
+    {
+      "id": "EP-PAT-0102",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "prefix",
+      "value": "2054",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMMUNICATION_CONCERNING_CORRECTIONS_OF_THE_PATENT_SPECIFICATION_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        2525
+      ]
+    },
+    {
+      "id": "EP-PAT-0103",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "2056",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.ANNEX_TO_EPO_FORM_2004_COMMUNICATION_PURSUANT_TO_RULE_71_3",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3468
+      ]
+    },
+    {
+      "id": "EP-PAT-0104",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "2062",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.CORRECTION_OF_THE_BIBLIOGRAPHIC_DATA",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3516
+      ]
+    },
+    {
+      "id": "EP-PAT-0105",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "2062C",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.RECTIFICATION_TO_THE_DESIGNATION_OF_THE_INVENTOR_UNDER_RULE_21",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3582
+      ]
+    },
+    {
+      "id": "EP-PAT-0106",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "2062P",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.CORRECTION_OF_PUBLICATION_ERRORS_IN_THE_EUROPEAN_PATENT_SPECIFICATION",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3515
+      ]
+    },
+    {
+      "id": "EP-PAT-0107",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "2063",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.FEEDBACK_SEARCH_EXAMINER",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3528
+      ]
+    },
+    {
+      "id": "EP-PAT-0108",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "prefix",
+      "value": "2077",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.ACKNOWLEDGEMENT_OF_WITHDRAWAL_OF_THE_EUROPEAN_PATENT_APPLICATION",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3465
+      ]
+    },
+    {
+      "id": "EP-PAT-0109",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "2079",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.SURRENDER_OF_THE_EUROPEAN_PATENT_EPO_FORM_2079",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3591
+      ]
+    },
+    {
+      "id": "EP-PAT-0110",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "2093",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.INVITATION_UNDER_ARTICLE_94_3_TO_FILE_OBSERVATIONS",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3559
+      ]
+    },
+    {
+      "id": "EP-PAT-0111",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "2093A",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.INVITATION_TO_FILE_TRANSLATIONS_OF_THE_CLAIMS_AS_COMMUNICATED_UNDER_RULE_71_3",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3552
+      ]
+    },
+    {
+      "id": "EP-PAT-0112",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "2094",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMMUNICATION_IN_RESPONSE_TO_A_REQUEST_TO_CORRECT_OR_AMEND_APPLICATION_DOCUMENTS",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3504
+      ]
+    },
+    {
+      "id": "EP-PAT-0113",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "2111",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.CANCELLATION_OF_COMMUNICATION_UNDER_RULE_112_1",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3470
+      ]
+    },
+    {
+      "id": "EP-PAT-0114",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "2320",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.REQUEST_FOR_WRITTEN_EVIDENCE_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        2469
+      ]
+    },
+    {
+      "id": "EP-PAT-0115",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "2327",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.INTERLOCUTORY_DECISION_IN_OPPOSITION_PROCEEDINGS_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        2527
+      ]
+    },
+    {
+      "id": "EP-PAT-0116",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "prefix",
+      "value": "2384A",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_2384A",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3908
+      ]
+    },
+    {
+      "id": "EP-PAT-0117",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "2502B",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.INVITATION_TO_GIVE_NOTICE_OF_APPOINTMENT_OF_A_PROFESSIONAL_REPRESENTATIVE",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3553
+      ]
+    },
+    {
+      "id": "EP-PAT-0118",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "2532G",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMMUNICATION_TO_FILE_A_TRANSLATION_OF_THE_EARLIER_APPLICATION_R_53_3_EPO_FORM_2532G",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3509
+      ]
+    },
+    {
+      "id": "EP-PAT-0119",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "2561",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_2561",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3573
+      ]
+    },
+    {
+      "id": "EP-PAT-0120",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "prefix",
+      "value": "2569",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.DEFICIENCIES_CONCERNING_THE_REQUEST_FOR_ACCELERATED_PROSECUTION_PACE",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3526
+      ]
+    },
+    {
+      "id": "EP-PAT-0121",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "2593",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_2593",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3574
+      ]
+    },
+    {
+      "id": "EP-PAT-0122",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "2594",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_2594",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3575
+      ]
+    },
+    {
+      "id": "EP-PAT-0123",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "2597",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMMUNICATION_CONFIRMING_WITHDRAWAL_FROM_REPRESENTATION",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3478
+      ]
+    },
+    {
+      "id": "EP-PAT-0124",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "2598",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMMUNICATION_IN_RESPONSE_TO_CORRECT_OR_AMEND_APPLICATION_DOCUMENTS_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        2529
+      ]
+    },
+    {
+      "id": "EP-PAT-0125",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "2710",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.RECTIFICATION_ART_109_1",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3581
+      ]
+    },
+    {
+      "id": "EP-PAT-0126",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "prefix",
+      "value": "2904",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.INVITATION_TO_PROVIDE_INFORMATION_ON_PRIOR_ART_PURSUANT_TO_ARTICLE_124_AND_RULE_141",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3556
+      ]
+    },
+    {
+      "id": "EP-PAT-0127",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "prefix",
+      "value": "2911",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMMUNICATION_FROM_THE_EXAMINING_DIVISION_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        913
+      ]
+    },
+    {
+      "id": "EP-PAT-0128",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "3030",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTIFICATION_OF_APPEAL_DECISION_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        2463
+      ]
+    },
+    {
+      "id": "EP-PAT-0129",
+      "source": "EPO",
+      "signalKind": "titlePhrase",
+      "precedence": "titlePhrase",
+      "matchMode": "exact",
+      "value": "Annex",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTIFICATION_OF_EUROPEAN_PUBLICATION_NUMBER_UNDER_ARTICLE_67_3",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3564
+      ]
+    },
+    {
+      "id": "EP-PAT-0130",
+      "source": "EPO",
+      "signalKind": "titlePhrase",
+      "precedence": "titlePhrase",
+      "matchMode": "exact",
+      "value": "Brief communication to applicant/representative",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTIFICATION_OF_EUROPEAN_PUBLICATION_NUMBER_UNDER_ARTICLE_67_3",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3564
+      ]
+    },
+    {
+      "id": "EP-PAT-0131",
+      "source": "EPO",
+      "signalKind": "titlePhrase",
+      "precedence": "titlePhrase",
+      "matchMode": "exact",
+      "value": "Letter which had not been notified",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTIFICATION_OF_EUROPEAN_PUBLICATION_NUMBER_UNDER_ARTICLE_67_3",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3564
+      ]
+    },
+    {
+      "id": "EP-PAT-0132",
+      "source": "EPO",
+      "signalKind": "titlePhrase",
+      "precedence": "titlePhrase",
+      "matchMode": "exact",
+      "value": "Notification of forthcoming publication",
+      "scope": {
+        "offices": [
+          "EP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTIFICATION_OF_EUROPEAN_PUBLICATION_NUMBER_UNDER_ARTICLE_67_3",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3564
+      ]
+    }
+  ]
+}

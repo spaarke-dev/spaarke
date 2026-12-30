@@ -67,6 +67,7 @@ public static class DocumentUrlIdentityResolution
     private const string GraphDriveIdAttribute = "sprk_graphdriveid";
     private const string DocumentNameAttribute = "sprk_documentname";
     private const string FileNameAttribute = "sprk_filename";
+    private const string FileSizeAttribute = "sprk_filesize";
     private const string EmailMessageIdAttribute = "sprk_emailmessageid";
     private const string IsEmailArchiveAttribute = "sprk_isemailarchive";
     private const string ParentDocumentAttribute = "sprk_parentdocument";
@@ -78,6 +79,10 @@ public static class DocumentUrlIdentityResolution
     private const string CommunicationLogicalName = "sprk_communication";
     private const string CommunicationIdAttribute = "sprk_communicationid";
     private const string CommunicationInternetMessageIdAttribute = "sprk_internetmessageid";
+
+    // Task 157a: the communication's state. Its Access Permission is read through InheritedAccessPermission.Column, the one
+    // constant for that column (ArchTest DocumentAccessPermissionWriterGuardTests).
+    private const string StateCodeAttribute = "statecode";
 
     /// <summary>The alias of the communication joined by <see cref="ResolveByEmailMessageIdAsync"/>.</summary>
     internal const string CommunicationLinkAlias = "relatedcommunication";
@@ -102,8 +107,14 @@ public static class DocumentUrlIdentityResolution
     private static readonly string[] RelatedRecordAttributes =
         { "sprk_matter", "sprk_project", "sprk_invoice", "sprk_workassignment" };
 
+    // Task 154 (review F1): sprk_parentdocument too, so a document saved under an .eml archive (an email document that carries
+    // no communication link of its own) is recognised as one (ToResolution).
     private static readonly string[] LookupColumns =
-        new[] { "sprk_documentid", GraphDriveIdAttribute, DocumentNameAttribute, FileNameAttribute, RelatedCommunicationAttribute }
+        new[]
+            {
+                "sprk_documentid", GraphDriveIdAttribute, DocumentNameAttribute, FileNameAttribute, RelatedCommunicationAttribute,
+                ParentDocumentAttribute,
+            }
             .Concat(RelatedRecordAttributes)
             .ToArray();
 
@@ -200,12 +211,21 @@ public static class DocumentUrlIdentityResolution
     /// record it is filed to is DERIVED from it (<see cref="ResolveDerivedRelatedRecordAsync"/>), and only shown when the
     /// caller may read that record.
     /// </param>
+    /// <param name="RelatedRecordIsDerived">
+    /// spaarkeai-word-add-in-r1 task 154 (R1): <see langword="true"/> when <see cref="RelatedRecord"/> is set on an email
+    /// document — one that carries <see cref="RelatedCommunication"/>, or (review F1) one saved under another document
+    /// (<c>sprk_parentdocument</c>, an attachment saved under its .eml). Such a document's filing follows its communication's
+    /// (the email filing mirror; earlier, the archive link), and its access follows the communication, not the record, so
+    /// the document's authorization does not cover the record: the caller must confirm its own Read on it before showing it,
+    /// exactly as for a record derived through the communication.
+    /// </param>
     public sealed record Resolution(
         Guid DocumentId,
         string? DocumentName,
         string? FileName,
         EntityReference? RelatedRecord,
-        EntityReference? RelatedCommunication = null);
+        EntityReference? RelatedCommunication = null,
+        bool RelatedRecordIsDerived = false);
 
     /// <summary>Exactly one of the two is set: an identity, or the reason there is none.</summary>
     public sealed record Result(Resolution? Identity, string? NoIdentityReason)
@@ -484,11 +504,73 @@ public static class DocumentUrlIdentityResolution
     }
 
     /// <summary>
+    /// spaarkeai-word-add-in-r1 task 157a (R11): the email's <c>sprk_communication</c>, found app-only by the key the archive lookup already
+    /// matches communications on (<c>sprk_internetmessageid</c> = the email's RFC Message-ID): the record it is filed to
+    /// (<see cref="CommunicationRecordOf"/>, the one rule the derived card uses) and its own <c>sprk_accesspermission</c>. One query, Active
+    /// rows only; when several match, the newest by <c>createdon</c> wins, <c>sprk_communicationid</c> breaking a tie, as on the archive
+    /// lookup. <see langword="null"/> when none matches. Throws 503 (<c>identity_resolution_unavailable</c>) when Dataverse cannot answer.
+    /// </summary>
+    /// <remarks>App-only, like every read in this type: nothing read here reaches a response until the caller's own checks on the
+    /// communication and on its record have passed (<c>DocumentEmailIdentityFilter</c>). The Access Permission is read here, app-only, so a
+    /// value that field security masks for the caller is still seen by the Restricted veto.</remarks>
+    public static async Task<EmailCommunication?> FindEmailCommunicationAsync(
+        string internetMessageId,
+        IGenericEntityService dataverse,
+        ILogger logger,
+        CancellationToken ct)
+    {
+        var query = new QueryExpression(CommunicationLogicalName)
+        {
+            ColumnSet = new ColumnSet(CommunicationRegardingAttributes
+                .Append(Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.Column)
+                .ToArray()),
+            TopCount = 1,
+        };
+        query.Criteria.AddCondition(CommunicationInternetMessageIdAttribute, ConditionOperator.Equal, internetMessageId);
+        query.Criteria.AddCondition(StateCodeAttribute, ConditionOperator.Equal, 0);
+        query.AddOrder(CreatedOnAttribute, OrderType.Descending);
+        query.AddOrder(CommunicationIdAttribute, OrderType.Descending);
+
+        EntityCollection rows;
+        try
+        {
+            rows = await dataverse.RetrieveMultipleAsync(query, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            ct.ThrowIfCancellationRequested();
+
+            // The message id is not logged: it identifies a message in the caller's mailbox.
+            logger.LogWarning(ex,
+                "Email identity: Dataverse could not answer the email's communication lookup; reporting unavailable, NOT " +
+                "\"not saved\".");
+            throw EmailLookupUnavailable();
+        }
+
+        var row = rows?.Entities.FirstOrDefault(r => r.Id != Guid.Empty);
+        return row is null
+            ? null
+            : new EmailCommunication(
+                row.Id,
+                CommunicationRecordOf(row),
+                row.GetAttributeValue<OptionSetValue>(Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.Column)?.Value);
+    }
+
+    /// <summary>
+    /// Task 157a: the email's communication as <see cref="FindEmailCommunicationAsync"/> read it, app-only.
+    /// </summary>
+    /// <param name="Id">The <c>sprk_communicationid</c>.</param>
+    /// <param name="Record">The record it is filed to, or <see langword="null"/> when it is filed to none of the four types.</param>
+    /// <param name="AccessPermission">Its own <c>sprk_accesspermission</c> value; <see langword="null"/> when not set (Standard).</param>
+    public sealed record EmailCommunication(Guid Id, EntityReference? Record, int? AccessPermission);
+
+    /// <summary>
     /// spaarkeai-word-add-in-r1 task 143: the email's STANDALONE attachment documents — saved on their own, without the email
     /// (<c>SaveContentType.Attachment</c>): <c>sprk_document</c> rows that are not the email archive (<c>sprk_isemailarchive</c>
     /// false or empty), have no <c>.eml</c> parent (<c>sprk_parentdocument</c> empty), and are linked
     /// (<c>sprk_relatedcommunication</c>) to the <c>sprk_communication</c> whose <c>sprk_internetmessageid</c> is the email's RFC
-    /// Message-ID. Only the id and the two names (<c>sprk_documentname</c>, <c>sprk_filename</c>) are read.
+    /// Message-ID. Only the id, the two names (<c>sprk_documentname</c>, <c>sprk_filename</c>) and (task 157a) the file size
+    /// (<c>sprk_filesize</c>) are read.
     /// </summary>
     /// <remarks>
     /// App-only, like every read in this type: the caller decides which of them may be named to the user
@@ -503,7 +585,7 @@ public static class DocumentUrlIdentityResolution
     {
         var query = new QueryExpression(DocumentLogicalName)
         {
-            ColumnSet = new ColumnSet(DocumentNameAttribute, FileNameAttribute),
+            ColumnSet = new ColumnSet(DocumentNameAttribute, FileNameAttribute, FileSizeAttribute),
         };
         query.Criteria.AddCondition(ParentDocumentAttribute, ConditionOperator.Null);
         var notArchive = new FilterExpression(LogicalOperator.Or);
@@ -524,6 +606,50 @@ public static class DocumentUrlIdentityResolution
                 Id = row.Id.ToString("D"),
                 Name = row.GetAttributeValue<string>(DocumentNameAttribute) ?? string.Empty,
                 FileName = row.GetAttributeValue<string>(FileNameAttribute),
+                // The same mapping as the child read (IDocumentDataverseService.GetDocumentsByParentAsync): a whole-number column.
+                FileSize = row.Contains(FileSizeAttribute) ? row.GetAttributeValue<int>(FileSizeAttribute) : null,
+            })
+            .ToList();
+    }
+
+    /// <summary>
+    /// Task 171: the documents the email's own attachment rows (<c>sprk_communicationattachment</c>) point at, each under the
+    /// ATTACHMENT's name (<c>sprk_name</c>) with the document's size. An email sent from Spaarke attaches a document that is
+    /// already saved: it is no child of the <c>.eml</c>, so without this the pane offers to save a second copy of it.
+    /// </summary>
+    /// <remarks>
+    /// App-only, as <see cref="FindStandaloneEmailAttachmentsAsync"/>: the caller checks <c>read</c> on each before it is named.
+    /// A document with no recorded size is left out: the document may have changed since it was sent, and the pane tells the sent
+    /// file from a changed one by its size only. Its name in the pane is the attachment's, never the document's own.
+    /// </remarks>
+    public static async Task<IReadOnlyList<DocumentEntity>> FindAttachedDocumentsAsync(
+        Guid communicationId,
+        IGenericEntityService dataverse,
+        CancellationToken ct)
+    {
+        const string alias = "doc";
+        var query = new QueryExpression("sprk_communicationattachment")
+        {
+            ColumnSet = new ColumnSet("sprk_name", "sprk_document"),
+        };
+        query.Criteria.AddCondition("sprk_communication", ConditionOperator.Equal, communicationId);
+        var document = query.AddLink(DocumentLogicalName, "sprk_document", "sprk_documentid", JoinOperator.Inner);
+        document.EntityAlias = alias;
+        document.Columns = new ColumnSet(FileSizeAttribute);
+
+        var rows = await dataverse.RetrieveMultipleAsync(query, ct);
+        return ((IEnumerable<Entity>?)rows?.Entities ?? Array.Empty<Entity>())
+            .Select(row => (
+                Document: row.GetAttributeValue<EntityReference>("sprk_document"),
+                Name: row.GetAttributeValue<string>("sprk_name"),
+                Size: row.GetAttributeValue<AliasedValue>($"{alias}.{FileSizeAttribute}")?.Value as int?))
+            .Where(r => r.Document is { } linked && linked.Id != Guid.Empty && !string.IsNullOrWhiteSpace(r.Name) && r.Size is > 0)
+            .Select(r => new DocumentEntity
+            {
+                Id = r.Document!.Id.ToString("D"),
+                Name = r.Name!,
+                FileName = r.Name,
+                FileSize = r.Size,
             })
             .ToList();
     }
@@ -531,15 +657,27 @@ public static class DocumentUrlIdentityResolution
     /// <summary>The one place a <c>sprk_document</c> row becomes a <see cref="Resolution"/> — shared by the URL, the
     /// id and the email paths so the routes cannot drift on names or slot order.</summary>
     private static Resolution ToResolution(Entity row)
-        => new(
+    {
+        var related = FirstRelatedRecord(row);
+        var communication = row.GetAttributeValue<EntityReference>(RelatedCommunicationAttribute) is { } linked
+            && linked.Id != Guid.Empty
+                ? linked
+                : null;
+
+        // Review F1 (task 154): a document saved under an .eml archive carries only sprk_parentdocument, and the mirror files it
+        // with its communication too.
+        var savedUnderAnotherDocument = row.GetAttributeValue<EntityReference>(ParentDocumentAttribute) is { } parent
+            && parent.Id != Guid.Empty;
+
+        // R1 (task 154): an email document's own slot is its communication's filing, so it is shown only after a Read check.
+        return new(
             row.Id,
             row.GetAttributeValue<string>(DocumentNameAttribute),
             row.GetAttributeValue<string>(FileNameAttribute),
-            FirstRelatedRecord(row),
-            row.GetAttributeValue<EntityReference>(RelatedCommunicationAttribute) is { } communication
-                && communication.Id != Guid.Empty
-                ? communication
-                : null);
+            related,
+            communication,
+            RelatedRecordIsDerived: related is not null && (communication is not null || savedUnderAnotherDocument));
+    }
 
     /// <summary>
     /// Task 132: the record a document is filed to THROUGH its communication — the first populated regarding of

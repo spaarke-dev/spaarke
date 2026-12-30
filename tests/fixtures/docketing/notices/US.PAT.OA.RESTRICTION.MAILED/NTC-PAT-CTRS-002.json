@@ -1,0 +1,104 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-PAT-CTRS-002",
+  "synthetic": true,
+  "channel": "emailWithAttachment",
+  "email": {
+    "from": "USPTO Patent Center Notices <no-reply@notices.uspto.example>",
+    "to": [
+      "docketing@ashgrove-whitlow.example"
+    ],
+    "sentAt": "2026-07-29T19:06:00Z",
+    "subject": "Requirement for Restriction/Election - Application 19/834606",
+    "body": "Please find attached the official communication for application 19/834606.\nThe full text is in the attached PDF. No further action has been taken on our side.\n\nDocket system notice, do not reply."
+  },
+  "attachments": [
+    {
+      "fileName": "communication-002.pdf",
+      "contentType": "application/pdf",
+      "textSource": "pdfText",
+      "text": "United States Patent and Trademark Office\nRequirement for Restriction/Election\nDocument Code: CTRS\nMail Date: 2026-07-29\nApplication No.: 19/834606\nExaminer: Casimir Dunleavy    Art Unit: 2443\nApplicant: Ardenwick Foods Technology LLC\nAttorney Docket No.: BRX-1304\n\nThe application contains claims directed to distinct inventions, namely Group I (claims 1-12) and Group II (claims 13-22). Election of a single group, with or without traverse, is required.\n\nThe period for reply is TWO MONTHS from the date shown above; later replies need paid extensions.\n\nPlease reply to: Commissioner for Patents, Office of Correspondence."
+    }
+  ],
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.PAT.OA.RESTRICTION.MAILED",
+    "ipType": "PATENT",
+    "office": "US",
+    "recognition": {
+      "expected": "documentCode",
+      "signals": [
+        {
+          "kind": "ifwDocumentCode",
+          "value": "CTRS",
+          "span": {
+            "part": "attachment.0",
+            "start": 94,
+            "end": 98,
+            "text": "CTRS"
+          }
+        },
+        {
+          "kind": "titlePhrase",
+          "value": "Requirement for Restriction/Election",
+          "span": {
+            "part": "email.subject",
+            "start": 0,
+            "end": 36,
+            "text": "Requirement for Restriction/Election"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "mailDate",
+      "value": "2026-07-29",
+      "span": {
+        "part": "attachment.0",
+        "start": 110,
+        "end": 120,
+        "text": "2026-07-29"
+      }
+    },
+    "fields": [
+      {
+        "name": "responsePeriod",
+        "value": "P2M",
+        "span": {
+          "part": "attachment.0",
+          "start": 481,
+          "end": 491,
+          "text": "TWO MONTHS"
+        }
+      },
+      {
+        "name": "restrictionGroups",
+        "value": [
+          "I:1-12",
+          "II:13-22"
+        ],
+        "span": {
+          "part": "attachment.0",
+          "start": 338,
+          "end": 387,
+          "text": "Group I (claims 1-12) and Group II (claims 13-22)"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "applicationNumber",
+      "normalised": "19834606",
+      "span": {
+        "part": "email.subject",
+        "start": 51,
+        "end": 60,
+        "text": "19/834606"
+      }
+    },
+    "variant": [
+      "clean-attachment",
+      "iso-date",
+      "number-no-commas"
+    ]
+  }
+}

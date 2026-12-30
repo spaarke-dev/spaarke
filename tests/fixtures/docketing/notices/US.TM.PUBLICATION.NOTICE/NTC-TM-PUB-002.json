@@ -1,0 +1,101 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-TM-PUB-002",
+  "synthetic": true,
+  "channel": "emailWithAttachment",
+  "email": {
+    "from": "USPTO Trademark Notices <no-reply@tmnotices.uspto.example>",
+    "to": [
+      "docketing@tavistock-rune.example"
+    ],
+    "sentAt": "2026-04-13T08:54:00Z",
+    "subject": "Notice of Publication Under 12(a) - Serial 97/509591",
+    "body": "Please find attached the official communication for serial 97/509591.\nThe full text is in the attached PDF. No further action has been taken on our side.\n\nDocket system notice, do not reply."
+  },
+  "attachments": [
+    {
+      "fileName": "communication-002.pdf",
+      "contentType": "application/pdf",
+      "textSource": "pdfText",
+      "text": "United States Patent and Trademark Office\nNotice of Publication Under 12(a)\nSerial Number: 97/509591\nMark: TORQUILLA\nNotice Date: 2026-04-10\nApplicant: Peverell Sound Labs Inc.\nAttorney Docket No.: FVB-1182\n\nPublication is scheduled for 2026-04-21. The opposition period runs THIRTY DAYS from publication, and may be extended on request.\n\nGoods and services: Class 35: online retail store services featuring kitchenware.\n\nTrademark examining attorneys communicate by electronic mail; replies are filed through the electronic system."
+    }
+  ],
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.TM.PUBLICATION.NOTICE",
+    "ipType": "TRADEMARK",
+    "office": "US",
+    "recognition": {
+      "expected": "titlePhrase",
+      "signals": [
+        {
+          "kind": "titlePhrase",
+          "value": "Notice of Publication Under 12(a)",
+          "span": {
+            "part": "email.subject",
+            "start": 0,
+            "end": 33,
+            "text": "Notice of Publication Under 12(a)"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "notificationDate",
+      "value": "2026-04-10",
+      "span": {
+        "part": "attachment.0",
+        "start": 130,
+        "end": 140,
+        "text": "2026-04-10"
+      }
+    },
+    "fields": [
+      {
+        "name": "publicationDate",
+        "value": "2026-04-21",
+        "span": {
+          "part": "attachment.0",
+          "start": 237,
+          "end": 247,
+          "text": "2026-04-21"
+        }
+      },
+      {
+        "name": "oppositionPeriod",
+        "value": "P30D",
+        "span": {
+          "part": "attachment.0",
+          "start": 276,
+          "end": 287,
+          "text": "THIRTY DAYS"
+        }
+      },
+      {
+        "name": "markText",
+        "value": "TORQUILLA",
+        "span": {
+          "part": "attachment.0",
+          "start": 107,
+          "end": 116,
+          "text": "TORQUILLA"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "serialNumber",
+      "normalised": "97509591",
+      "span": {
+        "part": "email.subject",
+        "start": 43,
+        "end": 52,
+        "text": "97/509591"
+      }
+    },
+    "variant": [
+      "clean-attachment",
+      "iso-date",
+      "number-no-commas"
+    ]
+  }
+}

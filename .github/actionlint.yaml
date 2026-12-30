@@ -1,0 +1,6 @@
+# Labels of the self-hosted CI runners (projects/ci-self-hosting-r1; scripts/ci-runners), so that actionlint accepts
+# them in `runs-on`.
+self-hosted-runner:
+  labels:
+    - spaarke-ci
+    - spaarke-ci-light

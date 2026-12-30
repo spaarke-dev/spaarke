@@ -82,6 +82,31 @@ public class CoreAncestorStampReconciliationJobTests
         world.Lookup("sprk_todo", Todo, "sprk_regardingmatter").Should().Be(MatterB);
     }
 
+    [Fact(DisplayName = "Row version: three version conflicts are a partial run, and the next run repairs the row")]
+    public async Task ThreeVersionConflicts_AreAPartialRun_AndTheNextRunRepairsTheRow()
+    {
+        var world = new StampWorld()
+            .Row("sprk_communication", Communication, [("sprk_regardingmatter", "sprk_matter", MatterB)])
+            .Row("sprk_todo", Todo,
+                [("sprk_regardingcommunication", "sprk_communication", Communication), ("sprk_regardingmatter", "sprk_matter", MatterA)],
+                pairId: Communication.ToString());
+        world.BeforeUpdate = (entity, id) => world.Set(entity, id, "sprk_name", Guid.NewGuid().ToString());
+        var job = Job(world);
+
+        var first = await job.ExecuteAsync(Context(), CancellationToken.None);
+
+        first.Success.Should().BeFalse();
+        Counts(first).GetProperty("repairFailures").GetInt32().Should().Be(1);
+        Counts(first).GetProperty("repaired").GetInt32().Should().Be(0);
+        world.Patches.Should().BeEmpty();
+
+        world.BeforeUpdate = null;
+        var second = await job.ExecuteAsync(Context(), CancellationToken.None);
+
+        second.Success.Should().BeTrue(second.ErrorMessage);
+        world.Lookup("sprk_todo", Todo, "sprk_regardingmatter").Should().Be(MatterB);
+    }
+
     [Fact(DisplayName = "Task 156: a stale event and the to-do under it converge in ONE run (the repair cascades)")]
     public async Task StaleChain_ConvergesInOneRun()
     {
@@ -137,6 +162,70 @@ public class CoreAncestorStampReconciliationJobTests
             Counts(run).GetProperty("stale").GetInt32().Should().Be(1);
             Counts(run).GetProperty("mode").GetString().Should().Be("report-only");
         }
+    }
+
+    [Fact(DisplayName = "Data onboarding 016: a stale row of an unreleased import batch is skipped; task 061's check-only run reports it and writes nothing; after release it is repaired")]
+    public async Task StaleRowOfAnUnreleasedBatch_IsSkipped_CheckOnlyReportsIt_AndReleaseRepairsIt()
+    {
+        var batch = Guid.Parse("01600000-0000-4000-8000-0000000000b1");
+        var migratedEvent = Guid.Parse("01600000-0000-4000-8000-0000000000e1");
+        var world = new StampWorld()
+            .WithColumn("sprk_event", "sprk_importbatch")
+            .Row("sprk_importbatch", batch)
+            .Set("sprk_importbatch", batch, "sprk_batchstatus", new Microsoft.Xrm.Sdk.OptionSetValue((int)Spaarke.Dataverse.Onboarding.ImportBatchStatus.Verified))
+            .Row("sprk_communication", Communication, [("sprk_regardingmatter", "sprk_matter", MatterB)])
+            .Row("sprk_event", migratedEvent,
+                [("sprk_regardingcommunication", "sprk_communication", Communication), ("sprk_regardingmatter", "sprk_matter", MatterA),
+                 ("sprk_importbatch", "sprk_importbatch", batch)],
+                pairId: Communication.ToString());
+
+        var scheduled = await Job(world, migrationGuard: TestMigrationGuard.Over(world.Service)).ExecuteAsync(Context(), CancellationToken.None);
+
+        scheduled.Success.Should().BeTrue(scheduled.ErrorMessage);
+        world.Patches.Should().BeEmpty("a row of an unreleased batch is not repaired");
+        Counts(scheduled).GetProperty("suppressed").GetInt32().Should().Be(1);
+        Counts(scheduled).GetProperty("stale").GetInt32().Should().Be(0);
+
+        var checkOnly = await Job(world, migrationGuard: TestMigrationGuard.Over(world.Service))
+            .ExecuteAsync(Context(), checkOnlyBatchId: batch, CancellationToken.None);
+
+        world.Patches.Should().BeEmpty("a check-only run writes nothing");
+        Counts(checkOnly).GetProperty("stale").GetInt32().Should().Be(1, "the bypass shows the batch's stale row");
+        Counts(checkOnly).GetProperty("mode").GetString().Should().Be("report-only");
+
+        world.Set("sprk_importbatch", batch, "sprk_batchstatus", new Microsoft.Xrm.Sdk.OptionSetValue((int)Spaarke.Dataverse.Onboarding.ImportBatchStatus.Released));
+        world.Set("sprk_importbatch", batch, "sprk_releasedby", new Microsoft.Xrm.Sdk.EntityReference("systemuser", TestMigrationGuard.Person));
+        var released = await Job(world, migrationGuard: TestMigrationGuard.Over(world.Service)).ExecuteAsync(Context(), CancellationToken.None);
+
+        released.Success.Should().BeTrue(released.ErrorMessage);
+        world.Lookup("sprk_event", migratedEvent, "sprk_regardingmatter").Should().Be(MatterB, "a released row is repaired as before");
+    }
+
+    [Theory(DisplayName = "Data onboarding 016: a migrated event with no import batch is skipped like one of a batch, and counted apart")]
+    [InlineData(true, 0)]
+    [InlineData(false, 1)]
+    public async Task AMigratedEvent_IsSkipped_AndCountedApartWhenItHasNoBatch(bool withBatch, int withoutBatch)
+    {
+        var batch = Guid.Parse("01600000-0000-4000-8000-0000000000b2");
+        var migrated = Guid.Parse("01600000-0000-4000-8000-0000000000e2");
+        List<(string, string, Guid)> lookups =
+            [("sprk_regardingcommunication", "sprk_communication", Communication), ("sprk_regardingmatter", "sprk_matter", MatterA)];
+        if (withBatch)
+            lookups.Add(("sprk_importbatch", "sprk_importbatch", batch));
+        var world = new StampWorld()
+            .WithColumn("sprk_event", "sprk_importbatch")
+            .WithColumn("sprk_event", "sprk_source")
+            .Row("sprk_importbatch", batch)
+            .Row("sprk_communication", Communication, [("sprk_regardingmatter", "sprk_matter", MatterB)])
+            .Row("sprk_event", migrated, [.. lookups], pairId: Communication.ToString());
+        world.Set("sprk_event", migrated, "sprk_source", new Microsoft.Xrm.Sdk.OptionSetValue(4));
+
+        var run = await Job(world, migrationGuard: TestMigrationGuard.Over(world.Service)).ExecuteAsync(Context(), CancellationToken.None);
+
+        run.Success.Should().BeTrue(run.ErrorMessage);
+        world.Patches.Should().BeEmpty();
+        Counts(run).GetProperty("suppressed").GetInt32().Should().Be(1);
+        Counts(run).GetProperty("suppressedFlagWithoutBatch").GetInt32().Should().Be(withoutBatch);
     }
 
     [Fact(DisplayName = "Task 156: the Office carrier to-do (a direct matter) is never touched by the job")]
@@ -702,6 +791,24 @@ public class CoreAncestorStampReconciliationJobTests
             .Should().Equal("sprk_decisionrecord", "sprk_signal", "sprk_signals");
     }
 
+    [Theory(DisplayName = "Row version: a run that finds stale rows in a held table says that nothing repairs them until the hold is lifted")]
+    [InlineData(null, true)]
+    [InlineData("", false)]
+    public async Task HeldTable_TheRunSaysNothingRepairsIt(string? reportOnlyTables, bool held)
+    {
+        var world = new StampWorld()
+            .Row("sprk_communication", Communication, [("sprk_regardingmatter", "sprk_matter", MatterB)])
+            .Row("sprk_signal", SignalOfTodoUnderEvent,
+                [("sprk_regardingcommunication", "sprk_communication", Communication), ("sprk_regardingmatter", "sprk_matter", MatterA)],
+                pairId: Communication.ToString());
+        var log = new StampLog<CoreAncestorStampReconciliationJob>();
+
+        await Job(world, reportOnlyTables: reportOnlyTables, logger: log).ExecuteAsync(Context(), CancellationToken.None);
+
+        log.Lines.Count(l => l.Contains("nothing repairs them until the hold is lifted")).Should().Be(held ? 1 : 0);
+        world.Lookup("sprk_signal", SignalOfTodoUnderEvent, "sprk_regardingmatter").Should().Be(held ? MatterA : MatterB);
+    }
+
     private static readonly Guid SignalOfTodoUnderEvent = Guid.Parse("14400000-0000-0000-0000-000000000503");
 
     [Fact(DisplayName = "Ontology task 144 (uac-r2 K2): a stale chain event -> to-do -> Signal repaired from the EVENT writes the to-do, HOLDS the Signal two hops down (the depth >= 2 cascade honours the hold), and the job then reports it")]
@@ -742,6 +849,35 @@ public class CoreAncestorStampReconciliationJobTests
             .Should().Contain($"sprk_signal:{SignalOfTodoUnderEvent:D}");
         world.Lookup("sprk_signal", SignalOfTodoUnderEvent, "sprk_regardingmatter").Should().Be(MatterA);
         world.Patches.Should().NotContain(p => p.Entity == "sprk_signal");
+    }
+
+    private static readonly Guid Renewal = Guid.Parse("a0600000-0000-4000-8000-000000000001");
+    private static readonly Guid OtherRenewal = Guid.Parse("a0600000-0000-4000-8000-000000000002");
+    private static readonly Guid RenewedRight = Guid.Parse("a0600000-0000-4000-8000-0000000000a1");
+    private static readonly Guid FamilyBefore = Guid.Parse("a0600000-0000-4000-8000-0000000000f1");
+    private static readonly Guid FamilyNow = Guid.Parse("a0600000-0000-4000-8000-0000000000f2");
+
+    [Theory(DisplayName = "spaarke-ip-module-r1: a renewal period that still says its right's former family is repaired by the job, by default; one that agrees isn't written; held, it's only reported")]
+    [InlineData(null, true)]
+    [InlineData("sprk_iprenewal", false)]
+    public async Task StaleRenewal_IsRepairedByTheJob(string? reportOnlyTables, bool repaired)
+    {
+        const string stamp = "sprk_regardingipfamily";
+        var world = new StampWorld()
+            .WithColumn("sprk_iprenewal", "sprk_rightid").WithColumn("sprk_iprenewal", stamp)
+            .Row("sprk_ipright", RenewedRight, [("sprk_familyid", "sprk_ipfamily", FamilyNow), (stamp, "sprk_ipfamily", FamilyNow)])
+            .Row("sprk_iprenewal", Renewal, [("sprk_rightid", "sprk_ipright", RenewedRight), (stamp, "sprk_ipfamily", FamilyBefore)])
+            .Row("sprk_iprenewal", OtherRenewal, [("sprk_rightid", "sprk_ipright", RenewedRight), (stamp, "sprk_ipfamily", FamilyNow)]);
+
+        var run = await Job(world, reportOnlyTables: reportOnlyTables).ExecuteAsync(Context(), CancellationToken.None);
+
+        run.Success.Should().BeTrue(run.ErrorMessage);
+        Counts(run).GetProperty("sampleStale").EnumerateArray().Select(e => e.GetString()).Should().Equal($"sprk_iprenewal:{Renewal:D}");
+        world.Lookup("sprk_iprenewal", Renewal, stamp).Should().Be(repaired ? FamilyNow : FamilyBefore);
+        if (repaired)
+            world.Patches.Should().ContainSingle().Which.Fields.Keys.Should().Equal([stamp], "the stamp column and no other");
+        else
+            world.Patches.Should().BeEmpty();
     }
 
     [Fact(DisplayName = "Ontology task 144: with writes OFF, a stale Signal is reported and nothing at all is written")]
@@ -805,10 +941,13 @@ public class CoreAncestorStampReconciliationJobTests
         IIdempotencyService? idempotency = null,
         IDistributedCache? cursors = null,
         int? pageSize = null,
-        int? maxPages = null)
+        int? maxPages = null,
+        Spaarke.Dataverse.Onboarding.MigrationGuard? migrationGuard = null,
+        ILogger<CoreAncestorStampReconciliationJob>? logger = null)
     {
         var services = new ServiceCollection();
         services.AddSingleton(world.Service);
+        services.AddSingleton(migrationGuard ?? TestMigrationGuard.Native());
         services.AddSingleton(idempotency ?? new IdempotencyService(
             new MemoryDistributedCache(Options.Create(new MemoryDistributedCacheOptions())),
             NullLogger<IdempotencyService>.Instance));
@@ -831,7 +970,7 @@ public class CoreAncestorStampReconciliationJobTests
             world.Restamper,
             TimeProvider.System,
             new ConfigurationBuilder().AddInMemoryCollection(settings).Build(),
-            NullLogger<CoreAncestorStampReconciliationJob>.Instance)
+            logger ?? NullLogger<CoreAncestorStampReconciliationJob>.Instance)
         {
             ScanPageSize = pageSize ?? CoreAncestorStampReconciliationJob.PageSize,
             ScanMaxPages = maxPages ?? CoreAncestorStampReconciliationJob.MaxPages,

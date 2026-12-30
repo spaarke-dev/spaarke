@@ -14,7 +14,7 @@
           <cell name="sprk_eventtype_ref" width="104" />
           <cell name="sprk_regardingrecordname" width="150" />
           <cell name="sprk_description" width="106" />
-          <cell name="sprk_eventstatus" width="111" />
+          <cell name="statuscode" width="111" />
           <cell name="sprk_duedate" width="100" />
           <cell name="sprk_completeddate" width="132" />
           <cell name="createdon" width="125" />
@@ -139,7 +139,7 @@
           <attribute name="sprk_eventtype_ref" />
           <attribute name="ownerid" />
           <attribute name="sprk_description" />
-          <attribute name="sprk_eventstatus" />
+          <attribute name="statuscode" />
           <filter type="and">
             <condition attribute="sprk_eventtype_ref" operator="in">
               <value uiname="Deadline" uitype="sprk_eventtype_ref">{e0043c4b-99ff-f011-8406-7c1e525abd8b}</value>

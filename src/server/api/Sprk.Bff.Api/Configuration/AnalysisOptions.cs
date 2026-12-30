@@ -27,6 +27,15 @@ public class AnalysisOptions
     /// </summary>
     public bool MultiDocumentEnabled { get; set; } = false;
 
+    /// <summary>
+    /// FR-14 / NFR-02 (spaarke-ai-platform-consolidation-r1 task 030, #3660): the System-run switch. When true, AI runs no person started
+    /// (scheduled, app-only document analysis, background jobs) write their <c>sprk_playbookrun</c> row through
+    /// <c>PlaybookRunRecordStore</c>, as a person's run always does. Off by default until run-record retention is decided (owner item A11,
+    /// #3179) and the bulk-upload load is measured on dev (task 034); turning it on needs a reason stated in the PR (mcp-r2's condition,
+    /// 2026-12-08). Read once per request scope.
+    /// </summary>
+    public bool SystemRunRecordsEnabled { get; set; } = false;
+
     // === Azure AI Foundry / Prompt Flow ===
     //
     // REMOVED 2026-08-21 by spaarke-auth-v4-dataverse-MI task 055 (FR-E6): PromptFlowEndpoint and

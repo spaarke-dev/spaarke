@@ -1,0 +1,121 @@
+{
+  "schemaVersion": "rule-golden-v1",
+  "ruleKey": "US-TM-OA-RESPONSE",
+  "description": "Draft - not counsel-verified. US trademark Office action response (task 207). Synthetic facts (no client data); expected dates computed by hand from the cited authority on the USPTO calendar (calendars/USPTO.json) and checked with an independent script, not with the engine.",
+  "asOf": "2026-12-08",
+  "calendarKnownAt": "2026-12-08T12:00:00Z",
+  "facts": {
+    "asset.office.st3Code": "US",
+    "asset.ipType": "TRADEMARK",
+    "asset.filingType.code": "US-TM-APP"
+  },
+  "cases": [
+    {
+      "key": "oa-issued-both-dates-roll",
+      "title": "Office action issued Friday 2027-03-05: 3 months ends Saturday 2027-06-05, rolls to Monday 2027-06-07; the extended 6-month date ends Sunday 2027-09-05, Labor Day 2027-09-06, rolls to 2027-09-07",
+      "source": "37 CFR 2.62(a)(1), (a)(2) (3 months, one 3-month extension on request, Office actions issued on or after 2022-12-03); 37 CFR 2.196 and 15 U.S.C. 1062(b) (last day on a Saturday, Sunday or DC federal holiday moves to the next business day); TMEP 711, 711.01",
+      "action": { "typeCode": "US.TM.OA.ISSUED", "baseDate": "2027-03-05" },
+      "expect": {
+        "tasks": [
+          {
+            "member": "response",
+            "taskType": "TM.RESP.OA",
+            "class": "Mandatory",
+            "computed": "2027-06-05",
+            "due": "2027-06-07",
+            "finalDue": "2027-09-07"
+          },
+          {
+            "member": "extended",
+            "taskType": "TM.RESP.OA",
+            "class": "Mandatory",
+            "computed": "2027-09-05",
+            "due": "2027-09-07"
+          }
+        ]
+      }
+    },
+    {
+      "key": "divisional-application",
+      "title": "Office action on a divided application (US-TM-DIV) issued 2027-01-20: due 2027-04-20, extended 2027-07-20 (no roll)",
+      "source": "37 CFR 2.62(a)(1), (a)(2); 37 CFR 2.87 (a divided application keeps the prosecution of the original); TMEP 711",
+      "action": { "typeCode": "US.TM.OA.ISSUED", "baseDate": "2027-01-20" },
+      "facts": { "asset.filingType.code": "US-TM-DIV" },
+      "expect": {
+        "tasks": [
+          {
+            "member": "response",
+            "taskType": "TM.RESP.OA",
+            "class": "Mandatory",
+            "computed": "2027-04-20",
+            "due": "2027-04-20",
+            "finalDue": "2027-07-20"
+          },
+          {
+            "member": "extended",
+            "taskType": "TM.RESP.OA",
+            "class": "Mandatory",
+            "computed": "2027-07-20",
+            "due": "2027-07-20"
+          }
+        ]
+      }
+    },
+    {
+      "key": "response-filed-completes",
+      "title": "A response filed completes the whole block (every open Task)",
+      "source": "37 CFR 2.62(a); rule US-TM-OA-RESPONSE closing Action",
+      "action": { "typeCode": "US.TM.OA.RESPONSE.FILED", "baseDate": "2027-05-10" },
+      "openBlocks": [{ "blockId": "blk-tm-oa-1", "ruleKey": "US-TM-OA-RESPONSE", "ruleVersion": 1 }],
+      "expect": {
+        "tasks": [],
+        "closes": [{ "taskTypes": ["TM.RESP.OA"], "outcome": "Completed", "gate": "Confirm" }]
+      }
+    },
+    {
+      "key": "extension-filed-extends-earliest",
+      "title": "An extension request filed closes the earliest open Task (the 3-month date) as Extended; the 6-month Task stays open",
+      "source": "37 CFR 2.62(a)(2); TMEP 711.01",
+      "action": { "typeCode": "US.TM.OA.EXTENSION.FILED", "baseDate": "2027-05-10" },
+      "openBlocks": [{ "blockId": "blk-tm-oa-1", "ruleKey": "US-TM-OA-RESPONSE", "ruleVersion": 1 }],
+      "expect": {
+        "tasks": [],
+        "closes": [{ "taskTypes": ["TM.RESP.OA"], "outcome": "Extended", "gate": "Confirm" }]
+      }
+    },
+    {
+      "key": "abandoned-not-applicable",
+      "title": "A notice of abandonment closes the open block as not applicable",
+      "source": "37 CFR 2.65(a) (failure to respond abandons the application); rule US-TM-OA-RESPONSE block closing Action",
+      "action": { "typeCode": "US.TM.ABANDONED.NOTICE", "baseDate": "2027-10-01" },
+      "openBlocks": [{ "blockId": "blk-tm-oa-1", "ruleKey": "US-TM-OA-RESPONSE", "ruleVersion": 1 }],
+      "expect": {
+        "tasks": [],
+        "closes": [{ "taskTypes": ["TM.RESP.OA"], "outcome": "NotApplicable", "gate": "Confirm" }]
+      }
+    },
+    {
+      "key": "neg-before-2022-regime",
+      "title": "Not applicable: an Office action issued 2022-11-30, before the 3-month regime, produces nothing from this rule (legacy 602 regime, out of scope)",
+      "source": "37 CFR 2.62(a) as amended effective 2022-12-03 (87 FR 431); rule effective.from",
+      "action": { "typeCode": "US.TM.OA.ISSUED", "baseDate": "2022-11-30" },
+      "expect": { "tasks": [] }
+    },
+    {
+      "key": "neg-madrid-extension",
+      "title": "Not applicable: an Office action on a Section 66(a) extension of protection is not this rule's (US-TM-OA-RESPONSE-MADRID takes it)",
+      "source": "37 CFR 2.62(a) (the 3-month period does not apply to Section 66(a)); TMEP 711",
+      "action": { "typeCode": "US.TM.OA.ISSUED", "baseDate": "2027-03-05" },
+      "facts": { "asset.filingType.code": "XX-TM-MD" },
+      "expect": { "tasks": [] }
+    },
+    {
+      "key": "neg-patent",
+      "title": "Not applicable: a patent right produces nothing",
+      "source": "rule US-TM-OA-RESPONSE scope (trademarks only)",
+      "action": { "typeCode": "US.TM.OA.ISSUED", "baseDate": "2027-03-05" },
+      "facts": { "asset.ipType": "PATENT", "asset.filingType.code": "US-PAT-UTIL" },
+      "expect": { "tasks": [] }
+    }
+  ]
+}

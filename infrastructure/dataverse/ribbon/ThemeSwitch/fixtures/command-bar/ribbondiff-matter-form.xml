@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Fixture for the command-bar change kinds (task 044 input): a Matter RibbonDiff with the wizard buttons the owner's Create menu
+  names, a Playbook Library button, a grid New button, a dead HideCustomAction and a live one. Shaped like the real export;
+  nothing here is deployed. Used by tests/scripts/Set-ThemeSwitchRibbon.Tests.ps1.
+-->
+<RibbonDiffXml xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <CustomActions>
+    <CustomAction Id="sprk.Wizard.Matter.CreateEvent.CustomAction" Location="Mscrm.Form.sprk_matter.MainTab.Actions.Controls._children" Sequence="50">
+      <CommandUIDefinition>
+        <Button Id="sprk.Wizard.Matter.CreateEvent.Button" Command="sprk.Wizard.Matter.CreateEvent.Command" LabelText="$LocLabels:sprk.Wizard.Matter.CreateEvent.Label" TemplateAlias="o1" />
+      </CommandUIDefinition>
+    </CustomAction>
+    <CustomAction Id="sprk.Wizard.Matter.CreateProject.CustomAction" Location="Mscrm.Form.sprk_matter.MainTab.Actions.Controls._children" Sequence="51">
+      <CommandUIDefinition>
+        <Button Id="sprk.Wizard.Matter.CreateProject.Button" Command="sprk.Wizard.Matter.CreateProject.Command" LabelText="$LocLabels:sprk.Wizard.Matter.CreateProject.Label" TemplateAlias="o1" />
+      </CommandUIDefinition>
+    </CustomAction>
+    <CustomAction Id="sprk.Wizard.Matter.CreateTodo.CustomAction" Location="Mscrm.Form.sprk_matter.MainTab.Actions.Controls._children" Sequence="52">
+      <CommandUIDefinition>
+        <Button Id="sprk.Wizard.Matter.CreateTodo.Button" Command="sprk.Wizard.Matter.CreateTodo.Command" LabelText="$LocLabels:sprk.Wizard.Matter.CreateTodo.Label" Image16by16="$webresource:sprk_ToDoCheckmark32.svg" TemplateAlias="o1" />
+      </CommandUIDefinition>
+    </CustomAction>
+    <CustomAction Id="sprk.Wizard.Matter.SummarizeFiles.CustomAction" Location="Mscrm.Form.sprk_matter.MainTab.Actions.Controls._children" Sequence="53">
+      <CommandUIDefinition>
+        <Button Id="sprk.Wizard.Matter.SummarizeFiles.Button" Command="sprk.Wizard.Matter.SummarizeFiles.Command" LabelText="$LocLabels:sprk.Wizard.Matter.SummarizeFiles.Label" TemplateAlias="o1" />
+      </CommandUIDefinition>
+    </CustomAction>
+    <CustomAction Id="sprk.Wizard.Matter.FindSimilar.CustomAction" Location="Mscrm.Form.sprk_matter.MainTab.Actions.Controls._children" Sequence="54">
+      <CommandUIDefinition>
+        <Button Id="sprk.Wizard.Matter.FindSimilar.Button" Command="sprk.Wizard.Matter.FindSimilar.Command" LabelText="$LocLabels:sprk.Wizard.Matter.FindSimilar.Label" TemplateAlias="o1" />
+      </CommandUIDefinition>
+    </CustomAction>
+    <CustomAction Id="sprk.Wizard.Matter.PlaybookLibrary.CustomAction" Location="Mscrm.Form.sprk_matter.MainTab.Actions.Controls._children" Sequence="55">
+      <CommandUIDefinition>
+        <FlyoutAnchor Id="sprk.Wizard.Matter.PlaybookLibrary.Flyout" Command="sprk.Wizard.Matter.PlaybookLibrary.Command" LabelText="$LocLabels:sprk.Wizard.Matter.PlaybookLibrary.Label" TemplateAlias="o1">
+          <Menu Id="sprk.Wizard.Matter.PlaybookLibrary.Menu">
+            <MenuSection Id="sprk.Wizard.Matter.PlaybookLibrary.Section" Sequence="10" DisplayMode="Menu16">
+              <Controls Id="sprk.Wizard.Matter.PlaybookLibrary.Controls">
+                <Button Id="sprk.Wizard.Matter.PlaybookLibrary.Button" Command="sprk.Wizard.Matter.PlaybookLibrary.Command" LabelText="$LocLabels:sprk.Wizard.Matter.PlaybookLibrary.Label" Sequence="10" />
+              </Controls>
+            </MenuSection>
+          </Menu>
+        </FlyoutAnchor>
+      </CommandUIDefinition>
+    </CustomAction>
+    <CustomAction Id="sprk.Matter.NewWizard.Grid.CustomAction" Location="Mscrm.HomepageGrid.sprk_matter.MainTab.Actions.Controls._children" Sequence="5">
+      <CommandUIDefinition>
+        <Button Id="sprk.Matter.NewWizard.Grid.Button" Command="sprk.Matter.NewWizard.Grid.Command" LabelText="$LocLabels:sprk.Matter.NewWizard.Grid.Label" ModernImage="CommandBarNewIcon" Sequence="5" TemplateAlias="o1" />
+      </CommandUIDefinition>
+    </CustomAction>
+    <HideCustomAction HideActionId="sprk.Mscrm.HomepageGrid.sprk_matter.Import.Hide" Location="Mscrm.HomepageGrid.sprk_matter.Import" />
+    <HideCustomAction HideActionId="sprk.Mscrm.HomepageGrid.sprk_matter.MBPF.ConvertTo.Hide" Location="Mscrm.HomepageGrid.sprk_matter.MBPF.ConvertTo" />
+  </CustomActions>
+  <Templates>
+    <RibbonTemplates Id="Mscrm.Templates"></RibbonTemplates>
+  </Templates>
+  <CommandDefinitions>
+    <CommandDefinition Id="sprk.Wizard.Matter.CreateEvent.Command"><EnableRules /><DisplayRules /><Actions /></CommandDefinition>
+    <CommandDefinition Id="sprk.Wizard.Matter.CreateProject.Command"><EnableRules /><DisplayRules /><Actions /></CommandDefinition>
+    <CommandDefinition Id="sprk.Wizard.Matter.CreateTodo.Command"><EnableRules /><DisplayRules /><Actions /></CommandDefinition>
+    <CommandDefinition Id="sprk.Wizard.Matter.SummarizeFiles.Command"><EnableRules /><DisplayRules /><Actions /></CommandDefinition>
+    <CommandDefinition Id="sprk.Wizard.Matter.FindSimilar.Command"><EnableRules /><DisplayRules /><Actions /></CommandDefinition>
+    <CommandDefinition Id="sprk.Wizard.Matter.PlaybookLibrary.Command"><EnableRules /><DisplayRules /><Actions /></CommandDefinition>
+    <CommandDefinition Id="sprk.Matter.NewWizard.Grid.Command"><EnableRules /><DisplayRules /><Actions /></CommandDefinition>
+  </CommandDefinitions>
+  <RuleDefinitions>
+    <TabDisplayRules />
+    <DisplayRules />
+    <EnableRules />
+  </RuleDefinitions>
+  <LocLabels>
+    <LocLabel Id="sprk.Wizard.Matter.CreateEvent.Label"><Titles><Title description="Create Event" languagecode="1033" /></Titles></LocLabel>
+    <LocLabel Id="sprk.Wizard.Matter.CreateProject.Label"><Titles><Title description="Create Project" languagecode="1033" /></Titles></LocLabel>
+    <LocLabel Id="sprk.Wizard.Matter.CreateTodo.Label"><Titles><Title description="Create To Do" languagecode="1033" /></Titles></LocLabel>
+    <LocLabel Id="sprk.Wizard.Matter.SummarizeFiles.Label"><Titles><Title description="Summarize Files" languagecode="1033" /></Titles></LocLabel>
+    <LocLabel Id="sprk.Wizard.Matter.FindSimilar.Label"><Titles><Title description="Find Similar" languagecode="1033" /></Titles></LocLabel>
+    <LocLabel Id="sprk.Wizard.Matter.PlaybookLibrary.Label"><Titles><Title description="Playbook Library" languagecode="1033" /></Titles></LocLabel>
+    <LocLabel Id="sprk.Matter.NewWizard.Grid.Label"><Titles><Title description="+New Matter" languagecode="1033" /></Titles></LocLabel>
+  </LocLabels>
+</RibbonDiffXml>

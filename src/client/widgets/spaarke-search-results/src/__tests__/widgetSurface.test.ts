@@ -3,7 +3,7 @@
  *
  * Source guard for the search results widget's isolation rules (spaarkeai-mcp-bff-api-r2 task 035; spec FR-12, FR-16, ADR-021): it declares no
  * network origin, holds no token, stores nothing, and uses semantic tokens only. It reads hits only from the host's tool results and calls only
- * the two search tools through the host. This file scans the widget's own `src/` and, after `npm run build`, the BUILT page (which also holds the
+ * the two search tools and `spaarke_get_document` (a document's open links) through the host. This file scans the widget's own `src/` and, after `npm run build`, the BUILT page (which also holds the
  * Console component and the UI framework, which a source scan cannot see). The shared transport and every widget's source are scanned, with the
  * same patterns, by `shared/mcp/__tests__/widgetMcpTransport.test.ts`. Must-fire controls prove each pattern matches what it is meant to catch.
  */
@@ -46,6 +46,8 @@ const HTML_OR_NAVIGATION =
 const BUILT_FORBIDDEN =
   /(?<![\w.])fetch\s*\(|\.fetch\s*\(|XMLHttpRequest|sendBeacon|localStorage|sessionStorage|indexedDB|document\.cookie|acquireToken|\bBearer\b|\bmsal\b|\bXrm\b/;
 const BUILT = resolve(__dirname, '../../dist/index.html');
+/** A quoted MCP tool name of the Spaarke server. */
+const TOOL_NAME = /'spaarke_[a-z_]+'/g;
 
 const files = sourceFiles(SRC);
 const label = (f: string) => relative(SRC, f).replace(/\\/g, '/');
@@ -83,10 +85,18 @@ describe('widget source surface', () => {
     expect(files.filter(f => RAW_COLOUR.test(code(f))).map(label)).toEqual([]);
   });
 
-  it('calls only the two search tools the server publishes for it', () => {
+  it('calls only the two search tools and spaarke_get_document, the tools the server publishes for it', () => {
     const source = readFileSync(join(SRC, 'search/searchResults.ts'), 'utf8');
     expect(source).toContain("'spaarke_search_documents'");
     expect(source).toContain("'spaarke_find_records'");
+    expect(source).toContain("'spaarke_get_document'");
+    // No other tool name appears in the widget's own source: a fourth tool is a decision to make here, not a drift.
+    const names = new Set(files.flatMap(f => code(f).match(TOOL_NAME) ?? []));
+    expect([...names].sort()).toEqual([
+      "'spaarke_find_records'",
+      "'spaarke_get_document'",
+      "'spaarke_search_documents'",
+    ]);
   });
 
   // dist/ exists after `npm run build`. The build script runs this file as its last step (npm_lifecycle_event=build), and there a missing dist/
@@ -96,11 +106,18 @@ describe('widget source surface', () => {
     const html = readFileSync(BUILT, 'utf8');
     expect(html).toContain('spaarke_search_documents'); // the guard is looking at the right file
     expect(html).toContain('spaarke_find_records');
+    expect(html).toContain('spaarke_get_document');
     expect(html.match(new RegExp(BUILT_FORBIDDEN.source, 'g')) ?? []).toEqual([]);
   });
 });
 
 describe('guard controls (each pattern fires on what it is meant to catch)', () => {
+  it('TOOL_NAME finds a quoted Spaarke tool name and nothing else', () => {
+    expect("call('spaarke_get_document', {})".match(TOOL_NAME)).toEqual(["'spaarke_get_document'"]);
+    expect("call('spaarke_complete_decision')".match(TOOL_NAME)).toEqual(["'spaarke_complete_decision'"]);
+    expect('const x = "spaarke_find_records"; call(\'other_tool\')'.match(TOOL_NAME)).toBeNull();
+  });
+
   it.each([
     ['fetch call', 'await fetch(url)'],
     ['window.fetch', 'window.fetch'],

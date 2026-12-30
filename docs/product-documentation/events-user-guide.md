@@ -171,16 +171,16 @@ All fields that were configured for automatic population from the parent record 
 
 **Important**: This overwrites any changes you've made to these fields. If you've manually edited a field after creating the event, the refresh will replace your changes with the parent's current values.
 
-### Using the Update Related Feature (Admin Only)
+### Pushing Parent Changes to Existing Events
 
-The **Update Related** button allows administrators or authorized users to push updates to all Events that are linked to a parent record.
+The **Push Updates** button on a parent record (for example a Matter) pushes its mapped values to the Events and other records filed under it.
 
 **When This Is Used:**
-- An administrator updates a Matter's client information
-- They want all Events linked to that Matter to reflect the new client information
-- They click **Update Related** to push these changes to all Events at once
+- Someone updates a Matter's client information
+- They want the Events already filed under that Matter to reflect the new information
+- They click **Push Updates** on the Matter, review the records in the Record Family panel, and confirm
 
-**Note**: This feature is typically available only to users with administrative permissions.
+The button appears only on records that are the source of an active field-mapping profile.
 
 ---
 

@@ -61,6 +61,15 @@ public class CommunicationServiceCallerCancelsAfterSendTests
                 _updates.Add((entity, fields));
             })
             .Returns(Task.CompletedTask);
+        _entities
+            .Setup(s => s.UpdateIfRowVersionMatchesAsync(
+                It.IsAny<string>(), It.IsAny<Guid>(), "77", It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
+            .Callback<string, Guid, string, Dictionary<string, object>, CancellationToken>((entity, _, _, fields, ct) =>
+            {
+                ct.ThrowIfCancellationRequested();
+                _updates.Add((entity, fields));
+            })
+            .Returns(Task.CompletedTask);
 
         // The shared mailbox's send account: one send-enabled row, so the send-count increment runs (shared-mailbox path).
         var account = new Entity("sprk_communicationaccount", AccountId);
@@ -78,7 +87,7 @@ public class CommunicationServiceCallerCancelsAfterSendTests
             .Returns<string, Guid, string[], CancellationToken>((name, id, _, ct) =>
             {
                 ct.ThrowIfCancellationRequested();
-                var row = new Entity(name, id);
+                var row = new Entity(name, id) { RowVersion = "77" };
                 row["sprk_sendstoday"] = 4;
                 return Task.FromResult(row);
             });
@@ -93,8 +102,10 @@ public class CommunicationServiceCallerCancelsAfterSendTests
                 return Task.FromResult<Guid?>(null);
             });
         _enrichment
-            .Setup(e => e.EnrichAsync(It.IsAny<Guid>(), It.IsAny<CommunicationDirection>(), It.IsAny<NormalizedMessage>(), It.IsAny<Guid?>(), It.IsAny<CancellationToken>()))
-            .Returns<Guid, CommunicationDirection, NormalizedMessage, Guid?, CancellationToken>((id, _, _, _, ct) =>
+            // bff-performance-r1 task 010: the send calls the overload that carries the request's owner lookups.
+            .Setup(e => e.EnrichAsync(It.IsAny<Guid>(), It.IsAny<CommunicationDirection>(), It.IsAny<NormalizedMessage>(), It.IsAny<Guid?>(),
+                It.IsAny<Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache?>(), It.IsAny<CancellationToken>()))
+            .Returns<Guid, CommunicationDirection, NormalizedMessage, Guid?, Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache?, CancellationToken>((id, _, _, _, _, ct) =>
             {
                 ct.ThrowIfCancellationRequested();
                 _enriched.Add(id);

@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The content CLI of spaarke-rules-engine-r1 (task 200, FR-10): validate, analyze and golden over content/docketing/.
+       It is the gate the content CI (task 202) calls. Console structure follows src/server/tools/Spaarke.Rules.Migration
+       (net10.0, nullable, warnings as errors), but it holds no raw-legacy reader: it reads only the repository's own content.
+       File I/O lives here, never in the pure core (Spaarke.Rules, NFR-01). No package references of its own (ADR-029):
+       System.Text.Json ships in the framework, NodaTime comes with the core, and arguments are parsed by hand.
+       Not part of the BFF publish. Task 201 adds build-bundle and task 211 adds diff to this CLI. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <AssemblyName>Spaarke.Rules.Cli</AssemblyName>
+    <RootNamespace>Spaarke.Rules.Cli</RootNamespace>
+    <IsPackable>false</IsPackable>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Spaarke.Rules.Cli.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\shared\Spaarke.Rules\Spaarke.Rules.csproj" />
+  </ItemGroup>
+
+</Project>

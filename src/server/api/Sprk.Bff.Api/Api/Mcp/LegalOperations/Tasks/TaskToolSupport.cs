@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Http;
 using ModelContextProtocol.Protocol;
 using Sprk.Bff.Api.Api.Events.Dtos;
@@ -163,6 +164,66 @@ internal static class TaskToolSupport
     /// </summary>
     internal static string? OpenLink(string? baseUrl, Guid eventId) =>
         baseUrl is null ? null : $"{baseUrl}/main.aspx?pagetype=entityrecord&etn={EventsCapability.EventTable}&id={eventId:D}";
+
+    // Routing eval F6 (spaarkeai-mcp-bff-api-r2 task 041): Microsoft 365 Copilot Chat left list_tasks and create_task out of its callable
+    // tools while their priority and regarding type were integer codes (first with an integer enum, then with a 100000000–100000003
+    // range). Every tool Copilot keeps takes text, so the model sees these two as closed sets of lower-case labels; the server maps a
+    // label to the option value the capability already takes. A number (the earlier contract) is still read and passed on, so the
+    // capability judges it as before.
+
+    /// <summary>The priority labels the task tools take, in option-set order: low, normal, high, urgent (<see cref="Spaarke.Dataverse.EventPriority.All"/>).</summary>
+    internal static readonly IReadOnlyList<(string Label, int Value)> PriorityLabels =
+        Spaarke.Dataverse.EventPriority.All.Select(p => (p.Label.ToLowerInvariant(), p.Value)).ToArray();
+
+    /// <summary>The record-type labels the task tools take, in code order (<see cref="Spaarke.Dataverse.RegardingRecordType"/> 0–7).</summary>
+    internal static readonly IReadOnlyList<(string Label, int Value)> RegardingTypeLabels =
+    [
+        ("project", Spaarke.Dataverse.RegardingRecordType.Project),
+        ("matter", Spaarke.Dataverse.RegardingRecordType.Matter),
+        ("invoice", Spaarke.Dataverse.RegardingRecordType.Invoice),
+        ("analysis", Spaarke.Dataverse.RegardingRecordType.Analysis),
+        ("account", Spaarke.Dataverse.RegardingRecordType.Account),
+        ("contact", Spaarke.Dataverse.RegardingRecordType.Contact),
+        ("work_assignment", Spaarke.Dataverse.RegardingRecordType.WorkAssignment),
+        ("budget", Spaarke.Dataverse.RegardingRecordType.Budget),
+    ];
+
+    /// <summary>The schema of a label argument: a string with a closed enum of <paramref name="labels"/>.</summary>
+    internal static JsonObject LabelSchema(IReadOnlyList<(string Label, int Value)> labels, string description) => new()
+    {
+        ["type"] = "string",
+        ["enum"] = new JsonArray(labels.Select(l => (JsonNode)JsonValue.Create(l.Label)!).ToArray()),
+        ["description"] = description,
+    };
+
+    /// <summary>
+    /// Reads a label argument: one of <paramref name="labels"/> (any case) gives its value; a whole number is passed on as it is, for the
+    /// capability to judge. Anything else (an unknown label, a fraction, another kind) is false.
+    /// </summary>
+    internal static bool TryReadLabel(JsonElement element, IReadOnlyList<(string Label, int Value)> labels, out int value)
+    {
+        value = 0;
+        if (element.ValueKind == JsonValueKind.Number)
+        {
+            return element.TryGetInt32(out value);
+        }
+
+        if (element.ValueKind != JsonValueKind.String || element.GetString()?.Trim() is not { Length: > 0 } text)
+        {
+            return false;
+        }
+
+        foreach (var (label, code) in labels)
+        {
+            if (string.Equals(label, text, StringComparison.OrdinalIgnoreCase))
+            {
+                value = code;
+                return true;
+            }
+        }
+
+        return false;
+    }
 }
 
 /// <summary>One task as the list tool returns it (and the get tool's core): id, subject, due date, status, priority, regarding record name.</summary>

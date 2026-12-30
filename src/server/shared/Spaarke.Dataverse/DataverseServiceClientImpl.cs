@@ -6,6 +6,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.PowerPlatform.Dataverse.Client;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
+using Spaarke.Dataverse.Onboarding;
 
 namespace Spaarke.Dataverse;
 
@@ -41,11 +42,117 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
     private ServiceClient _serviceClient => _lazyServiceClient.Value;
 
     /// <summary>
+    /// Whether <c>sprk_modifiedbyperson</c> exists in this environment, learned from the faults that say it does not (GitHub #3677):
+    /// the BFF can be deployed before <c>scripts/Set-DocumentModifiedByPersonSchema.ps1</c> runs. Process-wide by default; a test
+    /// hands its own (with a fake clock).
+    /// </summary>
+    internal DocumentModifierPersonAvailability ModifierColumn { get; init; } = DocumentModifierPersonAvailability.Shared;
+
+    /// <summary>
+    /// A test seam for the document reads and writes that name <c>sprk_modifiedbyperson</c>: the organization service they call
+    /// instead of the lazy <see cref="ServiceClient"/> (which needs a live connection). Null in production. The association look-ups
+    /// of <see cref="OneOfAsync"/> and <see cref="QueryContactMembershipsAsync"/> use it too.
+    /// </summary>
+    internal IOrganizationServiceAsync2? OrganizationServiceOverride { get; init; }
+
+    private IOrganizationServiceAsync2 DocumentCalls => OrganizationServiceOverride ?? _serviceClient;
+
+    private LandingColumnProbe? _landingProbe;
+
+    /// <summary>
+    /// Whether task 012's landing columns exist in this environment, asked of metadata once (data onboarding task 016):
+    /// a read that selects one leaves it out where it is absent, so this BFF can deploy before task 012 is applied.
+    /// </summary>
+    internal LandingColumnProbe LandingProbe =>
+        LazyInitializer.EnsureInitialized(ref _landingProbe, () => new LandingColumnProbe(LandingColumnExistsAsync, _logger))!;
+
+    /// <summary>The metadata read behind <see cref="LandingProbe"/>: one <c>RetrieveEntityRequest</c> for the table's attributes
+    /// (the <see cref="GetColumnMetadataAsync"/> read). A fault propagates; the probe treats it as "present" (fail closed).
+    /// The seam a test answers from memory and counts.</summary>
+    protected virtual async Task<bool> LandingColumnExistsAsync(string table, string column, CancellationToken ct)
+    {
+        var columns = await GetColumnMetadataAsync(table, ct).ConfigureAwait(false);
+        return columns.ContainsKey(column);
+    }
+
+    /// <summary>
     /// Exposes the underlying ServiceClient for direct SDK operations (QueryExpression, UpsertRequest, etc.)
-    /// Used by domain services (e.g., SpendSnapshotService) that need generic entity operations
+    /// Used by domain services (e.g., FetchService) that need generic entity operations
     /// beyond what IDataverseService provides. Triggers the lazy connect on first access.
     /// </summary>
     public ServiceClient OrganizationService => _lazyServiceClient.Value;
+
+    /// <summary>The configuration key for <see cref="EnableAffinityCookie"/>.</summary>
+    public const string EnableAffinityCookieConfigKey = "Dataverse:EnableAffinityCookie";
+
+    /// <summary>
+    /// Whether THIS instance's <see cref="ServiceClient"/> keeps the affinity cookie (spaarke-data-onboarding-r1 task 014, FR-14).
+    /// Read from <see cref="EnableAffinityCookieConfigKey"/>; absent means true, the SDK default, so the BFF's interactive client is
+    /// unchanged. A bulk caller builds its own instance with <c>false</c>, so each request may route to any web server (higher
+    /// throughput; each service-protection limit is per server, research §2). It is applied to this instance's own client only.
+    /// </summary>
+    internal bool EnableAffinityCookie { get; }
+
+    /// <summary>
+    /// Pure: <see cref="EnableAffinityCookieConfigKey"/> as a flag. Absent or blank is true; <c>true</c>/<c>false</c> in any case
+    /// are read as such; any other value throws, so a typo cannot silently leave the bulk client on one server.
+    /// </summary>
+    internal static bool ReadEnableAffinityCookie(IConfiguration configuration)
+    {
+        var raw = configuration[EnableAffinityCookieConfigKey];
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return true;
+        }
+
+        return bool.TryParse(raw.Trim(), out var enabled)
+            ? enabled
+            : throw new InvalidOperationException($"{EnableAffinityCookieConfigKey} must be true or false.");
+    }
+
+    /// <summary>The configuration key for <see cref="MaxRetryCount"/>.</summary>
+    public const string MaxRetryCountConfigKey = "Dataverse:MaxRetryCount";
+
+    /// <summary>
+    /// The SDK retry count for THIS instance's <see cref="ServiceClient"/> (task 014). Null (the key absent) leaves the SDK default,
+    /// so the BFF's interactive client is unchanged. A bulk caller sets 0: the SDK would otherwise absorb each 429 itself, so the
+    /// writer could not count it, honour its <c>Retry-After</c> under its own pacing, or report it (FR-14).
+    /// </summary>
+    internal int? MaxRetryCount { get; }
+
+    /// <summary>
+    /// Pure: <see cref="MaxRetryCountConfigKey"/> as a count. Absent or blank is null; a whole number of 0 or more is read as such;
+    /// anything else throws.
+    /// </summary>
+    internal static int? ReadMaxRetryCount(IConfiguration configuration)
+    {
+        var raw = configuration[MaxRetryCountConfigKey];
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return null;
+        }
+
+        return int.TryParse(raw.Trim(), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var count)
+            ? count
+            : throw new InvalidOperationException($"{MaxRetryCountConfigKey} must be a whole number of 0 or more.");
+    }
+
+    /// <summary>
+    /// Pure: applies this instance's client settings through the given setters, changing only what was configured away from the SDK
+    /// default (the affinity cookie only when off; the retry count only when set).
+    /// </summary>
+    internal static void ApplyClientSettings(bool enableAffinityCookie, int? maxRetryCount, Action<bool> setAffinityCookie, Action<int> setMaxRetryCount)
+    {
+        if (!enableAffinityCookie)
+        {
+            setAffinityCookie(false);
+        }
+
+        if (maxRetryCount is { } count)
+        {
+            setMaxRetryCount(count);
+        }
+    }
 
     /// <param name="confidentialClients">
     /// Ordered credential provider (auth-v4 task 021/022), supplied by the BFF. Used ONLY in the
@@ -76,6 +183,10 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
         TokenCredential? managedIdentityCredential = null)
     {
         _logger = logger;
+        EnableAffinityCookie = ReadEnableAffinityCookie(configuration);
+        MaxRetryCount = ReadMaxRetryCount(configuration);
+        var enableAffinityCookie = EnableAffinityCookie;
+        var maxRetryCount = MaxRetryCount;
 
         var dataverseUrl = configuration["Dataverse:ServiceUrl"];
         if (string.IsNullOrEmpty(dataverseUrl))
@@ -200,6 +311,11 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
                     _logger.LogError("Failed to connect Dataverse ServiceClient: {Error}", error);
                     throw new InvalidOperationException($"Failed to connect to Dataverse: {error}");
                 }
+
+                // Task 014: only an instance configured with Dataverse:EnableAffinityCookie / Dataverse:MaxRetryCount changes the
+                // SDK defaults.
+                ApplyClientSettings(
+                    enableAffinityCookie, maxRetryCount, on => client.EnableAffinityCookie = on, count => client.MaxRetryCount = count);
                 _logger.LogInformation("Dataverse ServiceClient connected successfully to {OrgName} ({OrgId})",
                     client.ConnectedOrgFriendlyName, client.ConnectedOrgId);
                 return client;
@@ -319,6 +435,9 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
         // field-mapping-server-write-path-r1 task 030b (FR-18): the association, in this one write, never a follow-up update.
         StageDocumentAssociation(document, request);
 
+        // spaarkeai-word-add-in-r1 task 155a: the rest of an email's filing (its sprk_related{type} records), in this same write.
+        StageDocumentRelatedFiling(document, request);
+
         // field-mapping-server-write-path-r1 task 034: an attachment's parent link, in this same write.
         StageDocumentParent(document, request);
 
@@ -328,10 +447,27 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
         // spaarke-intake-pipeline-r1 task 015: the request an intake output is filed on and its standard stamp, in this same write.
         StageDocumentIntakeFields(document, request);
 
+        // spaarkeai-word-add-in-r1 task 155g: an email document's classification (its archive flag or its source type), in this
+        // same write.
+        StageDocumentEmailClassification(document, request);
+
         document["statuscode"] = new OptionSetValue(1); // Draft
         document["statecode"] = new OptionSetValue(0);  // Active
 
-        var documentId = await _serviceClient.CreateAsync(document, ct);
+        // GitHub #3677: a document created on a person's behalf is also last changed by that person ("Modified by" is not empty on a
+        // row that was only ever created). Same person as sprk_createdbyperson; a writer that acts for nobody stamps neither. Retried
+        // once without the column when the environment does not have it yet (DocumentModifierPersonAvailability).
+        var documentId = await ModifierColumn.RunAsync(
+            includeModifierPerson =>
+            {
+                if (includeModifierPerson)
+                    DocumentModifierPersonColumn.StampIfKnown(document, request.CreatedByPersonId);
+                else
+                    document.Attributes.Remove(DocumentModifierPersonColumn.LogicalName);
+                return DocumentCalls.CreateAsync(document, ct);
+            },
+            _logger,
+            usesColumn: request.CreatedByPersonId is { } creator && creator != Guid.Empty);
         _logger.LogInformation("Document created with ID: {DocumentId}", documentId);
         return documentId.ToString();
     }
@@ -406,6 +542,49 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
     }
 
     /// <summary>
+    /// Stages <see cref="CreateDocumentRequest.RelatedFiling"/> onto the document <see cref="CreateDocumentAsync"/> creates, each as
+    /// <c>[column] = EntityReference(target table, id)</c>, so an email document takes its communication's whole filing in the ONE
+    /// create write (spaarkeai-word-add-in-r1 task 155a). No related filing writes nothing. Pure (no I/O), as
+    /// <see cref="StageDocumentAssociation"/> is.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">A bind with an empty record id, on a column that is not one of
+    /// <see cref="EmailDocumentFilingMap.RelatedFields"/> with its verified target, named twice, or already held by
+    /// <see cref="CreateDocumentRequest.Association"/> (refused before any write).</exception>
+    internal static void StageDocumentRelatedFiling(Entity document, CreateDocumentRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        ArgumentNullException.ThrowIfNull(request);
+
+        if (request.RelatedFiling is not { Count: > 0 } binds)
+            return;
+
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        if (request.Association is { } association)
+            seen.Add(association.Field.LogicalName);
+
+        foreach (var bind in binds)
+        {
+            if (bind.RecordId == Guid.Empty)
+                throw new InvalidOperationException("A document's related filing is created with the id of each record it is filed to (task 155a).");
+
+            if (!EmailDocumentFilingMap.IsRelatedField(bind.Field))
+            {
+                throw new InvalidOperationException(
+                    $"'{bind.Field.LogicalName}' -> '{bind.Field.TargetEntityLogicalName}' is not a related filing column; "
+                    + "a create's related filing is set through EmailDocumentFilingMap.TryApply (task 155a).");
+            }
+
+            if (!seen.Add(bind.Field.LogicalName))
+            {
+                throw new InvalidOperationException(
+                    $"'{bind.Field.LogicalName}' is named twice in a document's create (its association or its related filing; task 155a).");
+            }
+
+            document[bind.Field.LogicalName] = new EntityReference(bind.Field.TargetEntityLogicalName, bind.RecordId);
+        }
+    }
+
+    /// <summary>
     /// Stages <see cref="CreateDocumentRequest.ParentDocumentLookup"/> onto the document <see cref="CreateDocumentAsync"/> creates,
     /// as <c>sprk_parentdocument = EntityReference(sprk_document, id)</c> (field-mapping-server-write-path-r1 task 034). No parent
     /// writes nothing. Pure (no I/O), as <see cref="StageDocumentAssociation"/> is.
@@ -476,6 +655,29 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
             document[SourceStandardColumn] = request.SourceStandard;
     }
 
+    /// <summary>
+    /// Stages <see cref="CreateDocumentRequest.IsEmailArchive"/> (<c>sprk_isemailarchive</c>) and
+    /// <see cref="CreateDocumentRequest.SourceType"/> (<c>sprk_sourcetype</c>, a choice) onto the document
+    /// <see cref="CreateDocumentAsync"/> creates, so an email document is classified in the ONE create write
+    /// (spaarkeai-word-add-in-r1 task 155g). Unset values write nothing. Pure (no I/O), as
+    /// <see cref="StageDocumentIntakeFields"/> is.
+    /// </summary>
+    internal static void StageDocumentEmailClassification(Entity document, CreateDocumentRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        ArgumentNullException.ThrowIfNull(request);
+
+        if (request.IsEmailArchive is { } isEmailArchive)
+            document[DocumentIsEmailArchiveColumn] = isEmailArchive;
+
+        if (request.SourceType is { } sourceType)
+            document[DocumentSourceTypeColumn] = new OptionSetValue(sourceType);
+    }
+
+    // Task 155g (spaarkeai-word-add-in-r1): an email document's classification columns. The SDK writes by LOGICAL name.
+    private const string DocumentIsEmailArchiveColumn = "sprk_isemailarchive";
+    private const string DocumentSourceTypeColumn = "sprk_sourcetype";
+
     // Task 015 (spaarke-intake-pipeline-r1): sprk_document.sprk_relatedservicerequest → sprk_servicerequest (DocumentLinkFields) and
     // the standard stamp (scripts/Add-IntakeSourceStandardColumns.ps1). The SDK writes by LOGICAL name.
     private const string DocumentRelatedServiceRequestColumn = "sprk_relatedservicerequest";
@@ -495,6 +697,39 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
     // sprk_accesspermission "Restricted" (InheritedAccessPermission.Restricted in the BFF; docs/data-model/child-access-permission.md).
     private const int RestrictedAccessPermission = 100000002;
 
+    /// <summary>
+    /// The columns <see cref="GetDocumentAsync"/> selects: the document fields below, then <paramref name="guardColumns"/> (the
+    /// MigrationGuard columns this environment has: <see cref="LandingColumnProbe"/>). Internal so a test pins the set.
+    /// </summary>
+    internal static string[] DocumentReadColumns(IEnumerable<string> guardColumns) =>
+    [
+        // Base document fields (MapToDocumentEntity)
+        "sprk_documentname", "sprk_documentdescription", "sprk_containerid",
+        "sprk_hasfile", "sprk_filename", "sprk_filesize", "sprk_mimetype",
+        "sprk_graphitemid", "sprk_graphdriveid", "statuscode", "createdon", "modifiedon",
+        // Document Profile fields (task 021 / FR-07) — populated by AI via
+        // DocumentProfileFieldMapper + written by CreateDocumentAsync below. Previously
+        // selected nowhere: DocumentEntity already modeled Summary/Tldr/Keywords/
+        // DocumentType as properties, but no caller of GetDocumentAsync ever selected or
+        // mapped the underlying columns, so the pane-facing GET this task extends
+        // (/api/v1/documents/{id}) always returned them null. sprk_filesummarystatus is
+        // new (DocumentEntity.SummaryStatus, added task 021).
+        "sprk_filesummary", "sprk_filetldr", "sprk_filekeywords", "sprk_filesummarystatus",
+        "sprk_documenttype",
+        // Email fields (MapToDocumentEntityWithEmailFields)
+        "sprk_emailsubject", "sprk_emailfrom", "sprk_emailto", "sprk_emailcc",
+        "sprk_emaildate", "sprk_emailbody", "sprk_isemailarchive", "sprk_parentdocument",
+        // Lookup fields (MapToDocumentEntityWithLookups)
+        "sprk_matter", "sprk_project", "sprk_invoice", "sprk_emailconversationindex",
+        // Search index tracking (multi-container-multi-index-r1 + R3 FR-3H3.2 dual-write) — required by
+        // VisualizationService to bind the correct SearchClient for Find Similar.
+        // Legacy sprk_searchindexed + sprk_searchindexedon preserved per spec line 366; new
+        // sprk_searchindex{queued,completed}on are the canonical lifecycle markers post-R3.
+        "sprk_searchindexed", "sprk_searchindexname", "sprk_searchindexedon",
+        "sprk_searchindexqueuedon", "sprk_searchindexcompletedon",
+        .. guardColumns,
+    ];
+
     public async Task<DocumentEntity?> GetDocumentAsync(string id, CancellationToken ct = default)
     {
         _logger.LogDebug("GetDocumentAsync called for ID: {Id}", id);
@@ -503,34 +738,16 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
         {
             // Explicit column selection: only retrieve fields used by MapToDocumentEntityWithLookups
             // This reduces payload by 60-80% compared to ColumnSet(true) which returns 30-60+ columns
-            var entity = await _serviceClient.RetrieveAsync(
+            // Data onboarding task 016 (FR-19): the landing batch and "content not migrated" (task 012's columns), so the
+            // document profile and index pipeline asks MigrationGuard from the row it already reads. Selected only where the
+            // environment has them (a one-time metadata probe): where task 012 is not applied the read still works and the
+            // guard sees "no batch".
+            var guardColumns = await LandingProbe.PresentAsync(
+                MigrationGuard.DocumentTable, MigrationGuard.ColumnsFor(MigrationGuard.DocumentTable), ct);
+            var entity = await DocumentCalls.RetrieveAsync(
                 "sprk_document",
                 Guid.Parse(id),
-                new ColumnSet(
-                    // Base document fields (MapToDocumentEntity)
-                    "sprk_documentname", "sprk_documentdescription", "sprk_containerid",
-                    "sprk_hasfile", "sprk_filename", "sprk_filesize", "sprk_mimetype",
-                    "sprk_graphitemid", "sprk_graphdriveid", "statuscode", "createdon", "modifiedon",
-                    // Document Profile fields (task 021 / FR-07) — populated by AI via
-                    // DocumentProfileFieldMapper + written by CreateDocumentAsync below. Previously
-                    // selected nowhere: DocumentEntity already modeled Summary/Tldr/Keywords/
-                    // DocumentType as properties, but no caller of GetDocumentAsync ever selected or
-                    // mapped the underlying columns, so the pane-facing GET this task extends
-                    // (/api/v1/documents/{id}) always returned them null. sprk_filesummarystatus is
-                    // new (DocumentEntity.SummaryStatus, added task 021).
-                    "sprk_filesummary", "sprk_filetldr", "sprk_filekeywords", "sprk_filesummarystatus",
-                    "sprk_documenttype",
-                    // Email fields (MapToDocumentEntityWithEmailFields)
-                    "sprk_emailsubject", "sprk_emailfrom", "sprk_emailto", "sprk_emailcc",
-                    "sprk_emaildate", "sprk_emailbody", "sprk_isemailarchive", "sprk_parentdocument",
-                    // Lookup fields (MapToDocumentEntityWithLookups)
-                    "sprk_matter", "sprk_project", "sprk_invoice", "sprk_emailconversationindex",
-                    // Search index tracking (multi-container-multi-index-r1 + R3 FR-3H3.2 dual-write) — required by
-                    // VisualizationService to bind the correct SearchClient for Find Similar.
-                    // Legacy sprk_searchindexed + sprk_searchindexedon preserved per spec line 366; new
-                    // sprk_searchindex{queued,completed}on are the canonical lifecycle markers post-R3.
-                    "sprk_searchindexed", "sprk_searchindexname", "sprk_searchindexedon",
-                    "sprk_searchindexqueuedon", "sprk_searchindexcompletedon"),
+                new ColumnSet(DocumentReadColumns(guardColumns)),
                 ct);
 
             if (entity == null)
@@ -556,6 +773,69 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
             _logger.LogError(ex, "GetDocumentAsync: Error retrieving document {Id}. Message: {Message}", id, ex.Message);
             throw;
         }
+    }
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<DocumentEntity>> GetDocumentSearchDetailsAsync(
+        IReadOnlyCollection<Guid> documentIds, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(documentIds);
+        var ids = documentIds.Where(id => id != Guid.Empty).Distinct().Select(id => (object)id).ToArray();
+        if (ids.Length == 0)
+        {
+            return Array.Empty<DocumentEntity>();
+        }
+
+        // A fault that says sprk_modifiedbyperson does not exist (BFF deployed before the schema script) is retried once without the
+        // column, so the page still gets its names, sizes and summaries; any other fault propagates.
+        var results = await ModifierColumn.RunAsync(
+            includeModifierPerson => DocumentCalls.RetrieveMultipleAsync(BuildDocumentSearchDetailsQuery(ids, includeModifierPerson), ct),
+            _logger);
+        return results.Entities.Select(MapToDocumentEntity).ToList();
+    }
+
+    /// <summary>
+    /// The query of <see cref="GetDocumentSearchDetailsAsync"/>: one query for the page instead of one Retrieve per result
+    /// (#3500). Only the columns a search result shows; no statecode filter, so an inactive document reads the same as through
+    /// <see cref="GetDocumentAsync"/>. Internal and pure (InternalsVisibleTo the BFF tests): the column set is pinned without a
+    /// Dataverse connection.
+    /// </summary>
+    internal static QueryExpression BuildDocumentSearchDetailsQuery(IReadOnlyCollection<object> ids, bool includeModifierPerson = true)
+    {
+        var query = new QueryExpression("sprk_document")
+        {
+            // "Created by" is sprk_createdbyperson, never createdby: the BFF writes documents app-only, so createdby holds its
+            // application user, not a person (GitHub #3677). "Modified by" is modifiedby when that user is a person, else
+            // sprk_modifiedbyperson (see AddModifierLink / ModifierName); never modifiedonbehalfby / createdonbehalfby.
+            ColumnSet = new ColumnSet(
+                "sprk_documentname", "createdon", "modifiedon", RecordCreatorPersonColumn.LogicalName,
+                "modifiedby",
+                "sprk_filesize", "sprk_filesummary", "sprk_filetldr", "sprk_graphdriveid", "sprk_graphitemid"),
+            TopCount = ids.Count,
+        };
+        // Left out while the column does not exist in the environment (DocumentModifierPersonAvailability).
+        if (includeModifierPerson)
+            query.ColumnSet.AddColumn(DocumentModifierPersonColumn.LogicalName);
+        AddModifierLink(query);
+        query.Criteria.Conditions.Add(new ConditionExpression("sprk_documentid", ConditionOperator.In, ids.ToArray()));
+        return query;
+    }
+
+    /// <summary>The alias of the <c>modifiedby</c> user link of <see cref="AddModifierLink"/>.</summary>
+    internal const string ModifierLinkAlias = "modifier";
+
+    /// <summary>
+    /// Joins the <c>modifiedby</c> user (left outer) so the SAME round trip says whether that user is a person: an application
+    /// user has an <c>applicationid</c>, a person has none (GitHub #3677). Dataverse omits a null column from the row, so
+    /// <c>systemuserid</c> is selected too — it is how <see cref="ModifierName"/> tells "joined, applicationid empty" (a person)
+    /// from "no link row".
+    /// </summary>
+    internal static void AddModifierLink(QueryExpression query)
+    {
+        var link = query.AddLink("systemuser", "modifiedby", "systemuserid", JoinOperator.LeftOuter);
+        link.EntityAlias = ModifierLinkAlias;
+        // accessmode: SYSTEM and the other non-interactive accounts have no applicationid either (SystemUserPerson).
+        link.Columns = new ColumnSet("systemuserid", "applicationid", "accessmode", "fullname");
     }
 
     public async Task<AnalysisEntity?> GetAnalysisAsync(string id, CancellationToken ct = default)
@@ -1358,7 +1638,22 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
         if (request.SearchIndexCompletedOn.HasValue)
             document["sprk_searchindexcompletedon"] = request.SearchIndexCompletedOn.Value;
 
-        await _serviceClient.UpdateAsync(document, ct);
+        // GitHub #3677: the person whose change this is (modifiedby is the BFF application user for these app-only writes).
+        // Only a caller that writes a change a person made sets it; a system write leaves it null and the column untouched.
+        // Retried once without the column when the environment does not have it yet (DocumentModifierPersonAvailability), so the
+        // rest of the update still lands.
+        await ModifierColumn.RunAsync(
+            async includeModifierPerson =>
+            {
+                if (includeModifierPerson)
+                    DocumentModifierPersonColumn.StampIfKnown(document, request.ModifiedByPersonId);
+                else
+                    document.Attributes.Remove(DocumentModifierPersonColumn.LogicalName);
+                await DocumentCalls.UpdateAsync(document, ct);
+                return true;
+            },
+            _logger,
+            usesColumn: request.ModifiedByPersonId is { } modifier && modifier != Guid.Empty);
         _logger.LogInformation("Document updated: {DocumentId} ({FieldCount} fields)", id, document.Attributes.Count);
     }
 
@@ -1497,34 +1792,63 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
     // Relationship Query Operations (Visualization)
     // ========================================
 
-    public async Task<IEnumerable<DocumentEntity>> GetDocumentsByMatterAsync(Guid matterId, Guid? excludeDocumentId = null, CancellationToken ct = default)
+    public async Task<IEnumerable<DocumentEntity>> GetDocumentsByMatterAsync(
+        Guid matterId, Guid? excludeDocumentId = null, int limit = IDocumentDataverseService.DocumentsByRecordDefaultLimit, CancellationToken ct = default)
     {
-        return await GetDocumentsByLookupAsync("sprk_matter", matterId, excludeDocumentId, "Matter", ct);
+        return await GetDocumentsByLookupAsync("sprk_matter", matterId, excludeDocumentId, limit, "Matter", ct);
     }
 
     public async Task<IEnumerable<DocumentEntity>> GetDocumentsByProjectAsync(Guid projectId, Guid? excludeDocumentId = null, CancellationToken ct = default)
     {
-        return await GetDocumentsByLookupAsync("sprk_project", projectId, excludeDocumentId, "Project", ct);
+        return await GetDocumentsByLookupAsync(
+            "sprk_project", projectId, excludeDocumentId, IDocumentDataverseService.DocumentsByRecordDefaultLimit, "Project", ct);
     }
 
     public async Task<IEnumerable<DocumentEntity>> GetDocumentsByInvoiceAsync(Guid invoiceId, Guid? excludeDocumentId = null, CancellationToken ct = default)
     {
-        return await GetDocumentsByLookupAsync("sprk_invoice", invoiceId, excludeDocumentId, "Invoice", ct);
+        return await GetDocumentsByLookupAsync(
+            "sprk_invoice", invoiceId, excludeDocumentId, IDocumentDataverseService.DocumentsByRecordDefaultLimit, "Invoice", ct);
     }
 
     public async Task<IEnumerable<DocumentEntity>> GetDocumentsByWorkAssignmentAsync(Guid workAssignmentId, Guid? excludeDocumentId = null, CancellationToken ct = default)
     {
-        return await GetDocumentsByLookupAsync("sprk_workassignment", workAssignmentId, excludeDocumentId, "WorkAssignment", ct);
+        return await GetDocumentsByLookupAsync(
+            "sprk_workassignment", workAssignmentId, excludeDocumentId, IDocumentDataverseService.DocumentsByRecordDefaultLimit, "WorkAssignment", ct);
     }
 
     private async Task<IEnumerable<DocumentEntity>> GetDocumentsByLookupAsync(
         string lookupField,
         Guid lookupValue,
         Guid? excludeDocumentId,
+        int limit,
         string entityDisplayName,
         CancellationToken ct)
     {
         _logger.LogDebug("Querying documents by {EntityDisplayName}: {LookupValue}", entityDisplayName, lookupValue);
+
+        // Retried once without sprk_modifiedbyperson when the environment does not have it yet (DocumentModifierPersonAvailability).
+        var results = await ModifierColumn.RunAsync(
+            includeModifierPerson => DocumentCalls.RetrieveMultipleAsync(
+                BuildDocumentsByLookupQuery(lookupField, lookupValue, excludeDocumentId, limit, includeModifierPerson), ct),
+            _logger);
+
+        _logger.LogDebug("Found {Count} documents for {EntityDisplayName} {LookupValue}",
+            results.Entities.Count, entityDisplayName, lookupValue);
+
+        return results.Entities.Select(MapToDocumentEntityWithLookups).ToList();
+    }
+
+    /// <summary>
+    /// The query of the documents-by-record reads: the documents whose <paramref name="lookupField"/> is <paramref name="lookupValue"/>,
+    /// newest first (<c>modifiedon</c> descending, then <c>sprk_documentid</c> ascending, so ties never reorder between calls and a cut
+    /// keeps the same rows every time; GitHub #3206), at most <paramref name="limit"/> rows. Internal and pure (InternalsVisibleTo the BFF
+    /// tests): the order and the cut are pinned without a Dataverse connection.
+    /// </summary>
+    internal static QueryExpression BuildDocumentsByLookupQuery(
+        string lookupField, Guid lookupValue, Guid? excludeDocumentId, int limit, bool includeModifierPerson = true)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(limit, 1);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(limit, IDocumentDataverseService.DocumentsByRecordMaxLimit);
 
         var query = new QueryExpression("sprk_document")
         {
@@ -1534,8 +1858,10 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
                 "sprk_graphitemid", "sprk_graphdriveid", "sprk_filepath",
                 "sprk_matter", "sprk_project", "sprk_invoice",
                 "sprk_emailconversationindex", "sprk_isemailarchive", "sprk_parentdocument",
+                // "Created by" and "Modified by" of an associated-only search row (GitHub #3677).
+                RecordCreatorPersonColumn.LogicalName, "modifiedby",
                 "statuscode", "statecode", "createdon", "modifiedon"),
-            TopCount = 50,
+            TopCount = limit,
             Criteria = new FilterExpression
             {
                 Conditions =
@@ -1544,6 +1870,10 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
                 }
             }
         };
+        // Left out while the column does not exist in the environment (DocumentModifierPersonAvailability).
+        if (includeModifierPerson)
+            query.ColumnSet.AddColumn(DocumentModifierPersonColumn.LogicalName);
+        AddModifierLink(query);
 
         if (excludeDocumentId.HasValue)
         {
@@ -1551,12 +1881,10 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
                 new ConditionExpression("sprk_documentid", ConditionOperator.NotEqual, excludeDocumentId.Value));
         }
 
-        var results = await _serviceClient.RetrieveMultipleAsync(query, ct);
+        query.AddOrder("modifiedon", OrderType.Descending);
+        query.AddOrder("sprk_documentid", OrderType.Ascending);
 
-        _logger.LogDebug("Found {Count} documents for {EntityDisplayName} {LookupValue}",
-            results.Entities.Count, entityDisplayName, lookupValue);
-
-        return results.Entities.Select(MapToDocumentEntityWithLookups).ToList();
+        return query;
     }
 
     public async Task<IEnumerable<DocumentEntity>> GetDocumentsByConversationIndexAsync(string conversationIndexPrefix, Guid? excludeDocumentId = null, CancellationToken ct = default)
@@ -1620,6 +1948,10 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
         }
 
         doc.EmailConversationIndex = entity.GetAttributeValue<string>("sprk_emailconversationindex");
+
+        // Data onboarding task 016: the guard's facts (absent columns read as a native row).
+        doc.ImportBatchId = entity.GetAttributeValue<EntityReference>("sprk_importbatch")?.Id;
+        doc.ContentNotMigrated = entity.GetAttributeValue<bool?>("sprk_contentnotmigrated") ?? false;
 
         return doc;
     }
@@ -1996,6 +2328,55 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
         new(entity?.ObjectTypeCode, entity?.IsAuditEnabled?.Value);
 
     /// <inheritdoc />
+    public async Task<IReadOnlyList<TablePrivilege>> GetTablePrivilegesAsync(string entityLogicalName, CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(entityLogicalName);
+        var request = new Microsoft.Xrm.Sdk.Messages.RetrieveEntityRequest
+        {
+            LogicalName = entityLogicalName.Trim().ToLowerInvariant(),
+            EntityFilters = Microsoft.Xrm.Sdk.Metadata.EntityFilters.Privileges,
+        };
+
+        var response = (Microsoft.Xrm.Sdk.Messages.RetrieveEntityResponse)await _serviceClient.ExecuteAsync(request, ct).ConfigureAwait(false);
+        return TablePrivilegesOf(response.EntityMetadata?.Privileges);
+    }
+
+    /// <summary>The privileges a table's metadata states. Metadata without them is a fault, never "none". Pure, and <c>public static</c> for
+    /// direct testability (the <see cref="ColumnMetadataOf"/> precedent).</summary>
+    public static IReadOnlyList<TablePrivilege> TablePrivilegesOf(Microsoft.Xrm.Sdk.Metadata.SecurityPrivilegeMetadata[]? privileges) =>
+        privileges is null
+            ? throw new InvalidOperationException("The table's metadata came back without its privileges.")
+            : [.. privileges.Select(privilege => new TablePrivilege(privilege.PrivilegeId, privilege.Name, privilege.PrivilegeType.ToString()))];
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<HeldPrivilege>> GetRolePrivilegesAsync(Guid roleId, CancellationToken ct = default)
+    {
+        var response = (Microsoft.Crm.Sdk.Messages.RetrieveRolePrivilegesRoleResponse)await _serviceClient.ExecuteAsync(
+            new Microsoft.Crm.Sdk.Messages.RetrieveRolePrivilegesRoleRequest { RoleId = roleId }, ct).ConfigureAwait(false);
+        return HeldPrivilegesOf(response.RolePrivileges);
+    }
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<HeldPrivilege>> GetHeldPrivilegesAsync(Guid userId, IReadOnlyCollection<string> names, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(names);
+        var response = (Microsoft.Crm.Sdk.Messages.RetrieveUserSetOfPrivilegesByNamesResponse)await _serviceClient.ExecuteAsync(
+            new Microsoft.Crm.Sdk.Messages.RetrieveUserSetOfPrivilegesByNamesRequest { UserId = userId, PrivilegeNames = [.. names] }, ct).ConfigureAwait(false);
+        return HeldPrivilegesOf(response.RolePrivileges);
+    }
+
+    /// <summary>The privileges of an answer. No answer is a fault, never "none". Pure (the <see cref="TablePrivilegesOf"/> reason).</summary>
+    public static IReadOnlyList<HeldPrivilege> HeldPrivilegesOf(Microsoft.Crm.Sdk.Messages.RolePrivilege[]? privileges) =>
+        privileges is null
+            ? throw new InvalidOperationException("The question for privileges got no answer.")
+            : [.. privileges.Select(privilege => new HeldPrivilege(
+                privilege.PrivilegeId,
+                privilege.Depth,
+                privilege.RecordFilterId != Guid.Empty
+                    || privilege.Depth is < Microsoft.Crm.Sdk.Messages.PrivilegeDepth.Basic or > Microsoft.Crm.Sdk.Messages.PrivilegeDepth.Global,
+                privilege.BusinessUnitId))];
+
+    /// <inheritdoc />
     /// <remarks>One <c>RetrieveEntityRequest</c> (relationships, published metadata), projected by <see cref="AssignCascadesOf"/>.
     /// A fault propagates, and so does a response without the entity's relationships: the caller fails closed.</remarks>
     public async Task<IReadOnlyList<AssignCascadeRelationship>> GetAssignCascadesAsync(
@@ -2071,7 +2452,10 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
                 .ToArray();
             columns[attribute.LogicalName] = new ColumnMetadata(
                 attribute.LogicalName, attribute.AttributeType?.ToString(), attribute.IsValidForUpdate, attribute.IsSecured, maxLength,
-                range.Min, range.Max, targets, options, attribute.ColumnNumber, attribute.IsAuditEnabled?.Value);
+                range.Min, range.Max, targets, options, attribute.ColumnNumber, attribute.IsAuditEnabled?.Value,
+                attribute.IsValidForCreate,
+                (attribute as Microsoft.Xrm.Sdk.Metadata.DateTimeAttributeMetadata)?.DateTimeBehavior?.Value,
+                attribute.SourceType);
         }
 
         return columns;
@@ -2134,6 +2518,14 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
             CreatedOn = entity.GetAttributeValue<DateTime>("createdon"),
             ModifiedOn = entity.GetAttributeValue<DateTime>("modifiedon"),
 
+            // GitHub #3677: the person who created the document, never createdby (the BFF's application user on most rows).
+            // Null when the column is empty or was not selected.
+            CreatedBy = CreatorPersonName(entity),
+
+            // GitHub #3677: the modifiedby user when that user is a person, else the stamped modifier person, else null — never
+            // the application user. Null when the columns were not selected.
+            ModifiedBy = ModifierName(entity),
+
             // Document Profile fields (task 021 / FR-07). GetAttributeValue<T> returns default(T) for
             // any column not in the caller's ColumnSet, so this is safe to populate unconditionally
             // across every caller of MapToDocumentEntity (list paths included) — callers that didn't
@@ -2172,6 +2564,55 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
             SearchIndexQueuedOn = entity.Contains("sprk_searchindexqueuedon") ? entity.GetAttributeValue<DateTime>("sprk_searchindexqueuedon") : null,
             SearchIndexCompletedOn = entity.Contains("sprk_searchindexcompletedon") ? entity.GetAttributeValue<DateTime>("sprk_searchindexcompletedon") : null
         };
+    }
+
+    /// <summary>
+    /// The display name of the person in <see cref="RecordCreatorPersonColumn.LogicalName"/>: the SDK's formatted value for the
+    /// lookup, else the reference's own name. Null when the column is empty, was not selected, or the reference carries no name;
+    /// never falls back to <c>createdby</c> (GitHub #3677).
+    /// </summary>
+    private static string? CreatorPersonName(Entity entity) => LookupName(entity, RecordCreatorPersonColumn.LogicalName);
+
+    /// <summary>
+    /// The display name of a lookup: the SDK's formatted value, else the reference's own name. Null when the column is empty, was
+    /// not selected, or the reference carries no name.
+    /// </summary>
+    private static string? LookupName(Entity entity, string column)
+    {
+        var name = entity.FormattedValues.TryGetValue(column, out var formatted)
+            ? formatted
+            : entity.GetAttributeValue<EntityReference>(column)?.Name;
+        return string.IsNullOrWhiteSpace(name) ? null : name;
+    }
+
+    /// <summary>
+    /// "Modified by" of a document row (GitHub #3677, owner decision 2026-12-07): (a) the <c>modifiedby</c> user's name when that
+    /// user is a PERSON — the link of <see cref="AddModifierLink"/> matched a user with no <c>applicationid</c> — because a person's
+    /// direct edit (a form, a client write) is then the latest change; (b) otherwise the stamped
+    /// <see cref="DocumentModifierPersonColumn.LogicalName"/> person's name; (c) otherwise null. Never the application user: a
+    /// <c>modifiedby</c> that is an application user, or a row read without the link, falls through to (b).
+    /// </summary>
+    private static string? ModifierName(Entity entity)
+    {
+        var linked = entity.Contains(ModifierLinkAlias + ".systemuserid");
+        var hasApplicationId = entity.Contains(ModifierLinkAlias + ".applicationid");
+        var accessMode = entity.GetAttributeValue<AliasedValue>(ModifierLinkAlias + ".accessmode")?.Value switch
+        {
+            OptionSetValue option => option.Value,
+            int number => number,
+            _ => (int?)null,
+        };
+        // A person is a user with no applicationid AND an interactive access mode: SYSTEM / INTEGRATION and the other non-interactive
+        // service accounts have no applicationid either (SystemUserPerson, owner rule 2026-10-13). A disabled person still shows.
+        if (linked && SystemUserPerson.IsPerson(hasApplicationId, accessMode))
+        {
+            var person = LookupName(entity, "modifiedby")
+                         ?? (entity.GetAttributeValue<AliasedValue>(ModifierLinkAlias + ".fullname")?.Value as string);
+            if (!string.IsNullOrWhiteSpace(person))
+                return person;
+        }
+
+        return LookupName(entity, DocumentModifierPersonColumn.LogicalName);
     }
 
     // ========================================
@@ -3685,6 +4126,624 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
                "either all of them were applied or none were, never a partial set.";
     }
 
+    // ========================================
+    // Bulk message primitives (spaarke-data-onboarding-r1 task 013, FR-14 / NFR-09)
+    // CreateMultiple, UpsertMultiple, ExecuteMultiple continue-on-error. One request per call; chunking, the
+    // parallel pool, split-and-retry and the affinity cookie belong to the bulk writer (task 014).
+    // Pure builders and mappers (internal static, InternalsVisibleTo the BFF unit tests) plus one thin I/O wrapper.
+    // ========================================
+
+    /// <summary>Most rows (or requests) one bulk primitive call takes: <c>ExecuteMultiple</c>'s documented batch size and the top of
+    /// Microsoft's 100–1,000 guidance for <c>CreateMultiple</c> / <c>UpsertMultiple</c>.</summary>
+    public const int MaxBulkMessageRows = 1000;
+
+    /// <summary>Dataverse service protection fault codes: number of requests, execution time, concurrent requests.</summary>
+    internal static readonly IReadOnlySet<int> ServiceProtectionErrorCodes = new HashSet<int> { -2147015902, -2147015903, -2147015898 };
+
+    /// <summary>Sends one <c>CreateMultipleRequest</c> — see <see cref="IGenericEntityService.CreateMultipleAsync"/>.</summary>
+    public Task<BulkMessageResult> CreateMultipleAsync(IReadOnlyList<Entity> targets, bool suppressFlows, CancellationToken ct = default)
+    {
+        // Validation lives in the builder and throws before any I/O, unwrapped.
+        var request = BuildCreateMultipleRequest(targets, suppressFlows);
+        return SendBulkMessageAsync(
+            request, request.Targets.EntityName, targets.Count, transactional: true,
+            response => MapCreateMultipleResponse(request.Targets.EntityName, targets.Count, response), ct);
+    }
+
+    /// <summary>Sends one <c>UpsertMultipleRequest</c> — see <see cref="IGenericEntityService.UpsertMultipleAsync"/>.</summary>
+    public Task<BulkMessageResult> UpsertMultipleAsync(IReadOnlyList<Entity> targets, CancellationToken ct = default)
+    {
+        var request = BuildUpsertMultipleRequest(targets);
+        return SendBulkMessageAsync(
+            request, request.Targets.EntityName, targets.Count, transactional: true,
+            response => MapUpsertMultipleResponse(request.Targets.EntityName, targets.Count, response), ct);
+    }
+
+    /// <summary>Sends one continue-on-error <c>ExecuteMultipleRequest</c> — see
+    /// <see cref="IGenericEntityService.ExecuteMultipleContinueOnErrorAsync"/>.</summary>
+    public Task<BulkMessageResult> ExecuteMultipleContinueOnErrorAsync(IReadOnlyList<OrganizationRequest> requests, CancellationToken ct = default)
+    {
+        var request = BuildExecuteMultipleContinueOnErrorRequest(requests, out var entityLogicalName);
+        return SendBulkMessageAsync(
+            request, entityLogicalName, requests.Count, transactional: false,
+            response => MapExecuteMultipleResponse(entityLogicalName, requests, response), ct);
+    }
+
+    /// <summary>
+    /// The I/O wrapper shared by the three primitives: sends the request once (the SDK's built-in throttle retry is the only retry),
+    /// maps the response or the failure, then stamps the measured round trip and the server's DOP hint. Caller cancellation
+    /// propagates; any other exception becomes a result. Logs ids-free counts, codes and durations only — never a fault message, which
+    /// can quote row values (NFR-07).
+    /// </summary>
+    private async Task<BulkMessageResult> SendBulkMessageAsync(
+        OrganizationRequest request,
+        string entityLogicalName,
+        int rowCount,
+        bool transactional,
+        Func<OrganizationResponse?, BulkMessageResult> mapSuccess,
+        CancellationToken ct)
+    {
+        var started = TimeProvider.System.GetTimestamp();
+        BulkMessageResult result;
+
+        try
+        {
+            var response = await _serviceClient.ExecuteAsync(request, ct);
+            result = mapSuccess(response);
+        }
+        catch (Exception ex) when (!(ex is OperationCanceledException && ct.IsCancellationRequested))
+        {
+            result = MapBulkMessageFailure(request.RequestName, entityLogicalName, rowCount, transactional, ex);
+        }
+
+        result = result with
+        {
+            Elapsed = TimeProvider.System.GetElapsedTime(started),
+            RecommendedDegreesOfParallelism = ReadDegreesOfParallelism(),
+        };
+
+        LogBulkMessageResult(_logger, result);
+        return result;
+    }
+
+    /// <summary>
+    /// The server's DOP hint, or null. Never throws: when the lazy connect itself failed, touching the client again would rethrow
+    /// the connect error past the result the primitive promises to return (the failure is already mapped as the result).
+    /// </summary>
+    private int? ReadDegreesOfParallelism()
+    {
+        try
+        {
+            return _lazyServiceClient.IsValueCreated ? NormaliseDegreesOfParallelism(_serviceClient.RecommendedDegreesOfParallelism) : null;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Pure apart from the logger: the one log line a bulk primitive writes — table, counts, codes, durations and the DOP hint. Never a
+    /// fault message, row value or exception (a Dataverse fault text can quote row values; NFR-07).
+    /// </summary>
+    internal static void LogBulkMessageResult(ILogger logger, BulkMessageResult result)
+    {
+        var level = result.RequestFaultCode is null && result.FailedCount == 0 && result.NotSentCount == 0
+            ? LogLevel.Information
+            : LogLevel.Warning;
+        var errorCode = result.RequestFaultCode is null ? null : result.Rows.FirstOrDefault()?.ErrorCode;
+        var rowCount = result.Rows.Count;
+        var entityLogicalName = result.EntityLogicalName;
+        logger.Log(
+            level,
+            "[DATAVERSE] {MessageName} on {EntityLogicalName}: {RowCount} rows, {CreatedCount} created, {UpdatedCount} updated, " +
+            "{FailedCount} failed, {NotSentCount} not sent in {ElapsedMs} ms (request fault {RequestFaultCode}, error code {ErrorCode}, " +
+            "rolled back {RequestRolledBack}, outcome unknown {OutcomeUnknown}, retry-after {RetryAfterMs} ms, DOP {RecommendedDop})",
+            result.MessageName,
+            entityLogicalName,
+            rowCount,
+            result.CreatedCount,
+            result.UpdatedCount,
+            result.FailedCount,
+            result.NotSentCount,
+            (long)result.Elapsed.TotalMilliseconds,
+            result.RequestFaultCode,
+            errorCode,
+            result.RequestRolledBack,
+            result.OutcomeUnknown,
+            (long)result.RetryAfterTotal.TotalMilliseconds,
+            result.RecommendedDegreesOfParallelism);
+    }
+
+    /// <summary>Pure: the DOP hint as a positive count, or null when the client has none.</summary>
+    internal static int? NormaliseDegreesOfParallelism(int hint) => hint > 0 ? hint : null;
+
+    /// <summary>
+    /// Pure (no-I/O) builder for <see cref="CreateMultipleAsync"/>: one <c>CreateMultipleRequest</c> whose <c>Targets</c> are the
+    /// rows in input order. Validated by <see cref="ValidateBulkTargets"/>; its only optional parameter is the flow suppression,
+    /// when <paramref name="suppressFlows"/> asks for it (ADR-002: no bypass of plug-ins).
+    /// </summary>
+    internal static Microsoft.Xrm.Sdk.Messages.CreateMultipleRequest BuildCreateMultipleRequest(IReadOnlyList<Entity> targets, bool suppressFlows)
+    {
+        var entityLogicalName = ValidateBulkTargets(targets, nameof(targets));
+        var request = new Microsoft.Xrm.Sdk.Messages.CreateMultipleRequest
+        {
+            Targets = new EntityCollection(targets.ToList()) { EntityName = entityLogicalName },
+        };
+        if (suppressFlows)
+        {
+            request.Parameters[WriteRequestParameters.SuppressFlows] = true;
+        }
+
+        return request;
+    }
+
+    /// <summary>
+    /// Pure (no-I/O) builder for <see cref="UpsertMultipleAsync"/>: one <c>UpsertMultipleRequest</c> whose <c>Targets</c> are the
+    /// rows in input order. Beyond <see cref="ValidateBulkTargets"/>, every row must carry key attributes and no two rows may share a
+    /// key (Dataverse faults the whole payload when they do); the exception names row indexes only, never key values.
+    /// </summary>
+    internal static Microsoft.Xrm.Sdk.Messages.UpsertMultipleRequest BuildUpsertMultipleRequest(IReadOnlyList<Entity> targets)
+    {
+        var entityLogicalName = ValidateBulkTargets(targets, nameof(targets));
+
+        var firstIndexByKey = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        for (var index = 0; index < targets.Count; index++)
+        {
+            var keys = targets[index].KeyAttributes;
+            if (keys is null || keys.Count == 0)
+                throw new ArgumentException(
+                    $"The row at index {index} has no key attributes; UpsertMultiple rows are keyed by an alternate key.", nameof(targets));
+
+            var signature = KeySignature(keys);
+            if (firstIndexByKey.TryGetValue(signature, out var first))
+                throw new ArgumentException(
+                    $"The rows at index {first} and {index} share an alternate key; Dataverse refuses the whole UpsertMultiple payload " +
+                    "when two targets share a key. Deduplicate before sending.",
+                    nameof(targets));
+
+            firstIndexByKey[signature] = index;
+        }
+
+        return new Microsoft.Xrm.Sdk.Messages.UpsertMultipleRequest
+        {
+            Targets = new EntityCollection(targets.ToList()) { EntityName = entityLogicalName },
+        };
+    }
+
+    /// <summary>Request parameters that skip Dataverse server-side logic; a bulk message never carries one (ADR-002). Compared case-insensitively.</summary>
+    private static readonly string[] BypassParameterNames =
+        ["BypassBusinessLogicExecution", "BypassBusinessLogicExecutionStepIds", "BypassCustomPluginExecution", "SuppressDuplicateDetection"];
+
+    /// <summary>
+    /// Pure (no-I/O) builder for <see cref="ExecuteMultipleContinueOnErrorAsync"/>: one <c>ExecuteMultipleRequest</c> holding the
+    /// requests in input order, <c>ContinueOnError = true</c> and <c>ReturnResponses = true</c> (each row's outcome is read from its
+    /// response). Throws <see cref="ArgumentException"/> before any I/O for a null or empty list, more than
+    /// <see cref="MaxBulkMessageRows"/> requests, a null entry, a request that is not a <c>CreateRequest</c> / <c>UpsertRequest</c> /
+    /// <c>UpdateRequest</c> with a target, a request carrying a bypass parameter (<c>BypassBusinessLogicExecution</c>,
+    /// <c>BypassBusinessLogicExecutionStepIds</c>, <c>BypassCustomPluginExecution</c>, <c>SuppressDuplicateDetection</c>;
+    /// any letter case), or requests for two tables.
+    /// </summary>
+    internal static Microsoft.Xrm.Sdk.Messages.ExecuteMultipleRequest BuildExecuteMultipleContinueOnErrorRequest(
+        IReadOnlyList<OrganizationRequest> requests, out string entityLogicalName)
+    {
+        if (requests is null || requests.Count == 0)
+            throw new ArgumentException("Requests list cannot be null or empty.", nameof(requests));
+
+        if (requests.Count > MaxBulkMessageRows)
+            throw new ArgumentException(
+                $"{requests.Count} requests exceed the {MaxBulkMessageRows}-request limit of one ExecuteMultiple; chunk before sending.",
+                nameof(requests));
+
+        string? table = null;
+        var batch = new Microsoft.Xrm.Sdk.Messages.ExecuteMultipleRequest
+        {
+            Requests = new OrganizationRequestCollection(),
+            Settings = new Microsoft.Xrm.Sdk.ExecuteMultipleSettings { ContinueOnError = true, ReturnResponses = true },
+        };
+
+        for (var index = 0; index < requests.Count; index++)
+        {
+            var request = requests[index]
+                ?? throw new ArgumentException($"The request at index {index} is null.", nameof(requests));
+
+            var target = request switch
+            {
+                Microsoft.Xrm.Sdk.Messages.CreateRequest create => create.Target,
+                Microsoft.Xrm.Sdk.Messages.UpsertRequest upsert => upsert.Target,
+                Microsoft.Xrm.Sdk.Messages.UpdateRequest update => update.Target,
+                _ => throw new ArgumentException(
+                    $"The request at index {index} is a {request.GetType().Name}; only CreateRequest, UpsertRequest and UpdateRequest are sent.",
+                    nameof(requests)),
+            };
+
+            if (target is null || string.IsNullOrEmpty(target.LogicalName))
+                throw new ArgumentException($"The request at index {index} has no target table.", nameof(requests));
+
+            // The "no bypass" contract (ADR-002): a caller cannot smuggle a plugin / business-logic / duplicate-detection bypass in
+            // through an inner request's parameters. Parameter names only are reported, never values.
+            foreach (var bypass in BypassParameterNames)
+            {
+                if (request.Parameters.Keys.Any(k => string.Equals(k, bypass, StringComparison.OrdinalIgnoreCase)))
+                    throw new ArgumentException(
+                        $"The request at index {index} carries the parameter '{bypass}'; bulk messages never bypass business logic, plugins or duplicate detection.",
+                        nameof(requests));
+            }
+
+            table ??= target.LogicalName;
+            if (!string.Equals(table, target.LogicalName, StringComparison.Ordinal))
+                throw new ArgumentException(
+                    $"The request at index {index} targets {target.LogicalName}, not {table}; one call sends rows of one table.",
+                    nameof(requests));
+
+            batch.Requests.Add(request);
+        }
+
+        entityLogicalName = table!;
+        return batch;
+    }
+
+    /// <summary>
+    /// Pure: the shared row checks of <see cref="BuildCreateMultipleRequest"/> and <see cref="BuildUpsertMultipleRequest"/> — 1 to
+    /// <see cref="MaxBulkMessageRows"/> non-null rows, all of one named table. Returns that table.
+    /// </summary>
+    private static string ValidateBulkTargets(IReadOnlyList<Entity> targets, string paramName)
+    {
+        if (targets is null || targets.Count == 0)
+            throw new ArgumentException("Targets list cannot be null or empty.", paramName);
+
+        if (targets.Count > MaxBulkMessageRows)
+            throw new ArgumentException(
+                $"{targets.Count} rows exceed the {MaxBulkMessageRows}-row limit of one bulk request; chunk before sending.", paramName);
+
+        string? table = null;
+        for (var index = 0; index < targets.Count; index++)
+        {
+            var row = targets[index] ?? throw new ArgumentException($"The row at index {index} is null.", paramName);
+            if (string.IsNullOrEmpty(row.LogicalName))
+                throw new ArgumentException($"The row at index {index} has no table (logical name).", paramName);
+
+            table ??= row.LogicalName;
+            if (!string.Equals(table, row.LogicalName, StringComparison.Ordinal))
+                throw new ArgumentException(
+                    $"The row at index {index} is a {row.LogicalName} row, not {table}; one bulk request holds rows of one table.", paramName);
+        }
+
+        return table!;
+    }
+
+    /// <summary>Pure: a comparable text of an alternate key — key names and values, order-independent. Compared case-insensitively
+    /// by the caller, as Dataverse's default collation compares text keys.</summary>
+    private static string KeySignature(KeyAttributeCollection keys) =>
+        string.Join(
+            "\u001F",
+            keys.OrderBy(k => k.Key, StringComparer.OrdinalIgnoreCase)
+                .Select(k => k.Key + "\u001E" + k.Value switch
+                {
+                    null => "\u0000",
+                    EntityReference reference => reference.LogicalName + ":" + reference.Id.ToString("D"),
+                    OptionSetValue option => option.Value.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    IFormattable formattable => formattable.ToString(null, System.Globalization.CultureInfo.InvariantCulture),
+                    var other => other.ToString(),
+                }));
+
+    /// <summary>
+    /// Pure: a <c>CreateMultiple</c> success as outcomes — row <c>i</c> Created with <c>Ids[i]</c>. A response that is not a
+    /// <c>CreateMultipleResponse</c>, or whose id count differs from the row count, cannot be matched to the rows: every row is then
+    /// <see cref="BulkFaultCodes.OutcomeUnknown"/> (the request succeeded, so the rows may exist; nothing is inferred).
+    /// </summary>
+    internal static BulkMessageResult MapCreateMultipleResponse(string entityLogicalName, int rowCount, OrganizationResponse? response)
+    {
+        const string message = "CreateMultiple";
+        if (response is not Microsoft.Xrm.Sdk.Messages.CreateMultipleResponse created || created.Ids is null || created.Ids.Length != rowCount)
+            return UnmatchedSuccess(message, entityLogicalName, rowCount);
+
+        var rows = new BulkRowOutcome[rowCount];
+        for (var index = 0; index < rowCount; index++)
+            rows[index] = new BulkRowOutcome(index, BulkRowOutcomeKind.Created, created.Ids[index]);
+
+        return new BulkMessageResult { MessageName = message, EntityLogicalName = entityLogicalName, Rows = rows };
+    }
+
+    /// <summary>
+    /// Pure: an <c>UpsertMultiple</c> success as outcomes — row <c>i</c> Created or Updated from <c>Results[i].RecordCreated</c>, with
+    /// <c>Results[i].Target.Id</c>. A response that cannot be matched to the rows is <see cref="BulkFaultCodes.OutcomeUnknown"/>, as in
+    /// <see cref="MapCreateMultipleResponse"/>.
+    /// </summary>
+    internal static BulkMessageResult MapUpsertMultipleResponse(string entityLogicalName, int rowCount, OrganizationResponse? response)
+    {
+        const string message = "UpsertMultiple";
+        if (response is not Microsoft.Xrm.Sdk.Messages.UpsertMultipleResponse upserted || upserted.Results is null
+            || upserted.Results.Length != rowCount || upserted.Results.Any(r => r is null))
+            return UnmatchedSuccess(message, entityLogicalName, rowCount);
+
+        var rows = new BulkRowOutcome[rowCount];
+        for (var index = 0; index < rowCount; index++)
+        {
+            var result = upserted.Results[index];
+            rows[index] = new BulkRowOutcome(
+                index,
+                result.RecordCreated ? BulkRowOutcomeKind.Created : BulkRowOutcomeKind.Updated,
+                NonEmpty(result.Target?.Id));
+        }
+
+        return new BulkMessageResult { MessageName = message, EntityLogicalName = entityLogicalName, Rows = rows };
+    }
+
+    /// <summary>
+    /// Pure: a continue-on-error <c>ExecuteMultiple</c> response as outcomes, by each item's <c>RequestIndex</c>. A faulted item is
+    /// Failed (<see cref="BulkFaultCodes.RowFaulted"/>, code and message of the fault <see cref="FindDecidingRowFault"/> picks from the
+    /// fault and its inner faults). A <c>CreateResponse</c> is Created with its id; an
+    /// <c>UpsertResponse</c> Created or Updated from <c>RecordCreated</c>; an <c>UpdateResponse</c> Updated with the request target's id.
+    /// A row with no item is NotSent (<see cref="BulkFaultCodes.NoResponse"/>). An item with neither fault nor a response of the
+    /// request's kind is <see cref="BulkFaultCodes.OutcomeUnknown"/>.
+    /// </summary>
+    internal static BulkMessageResult MapExecuteMultipleResponse(
+        string entityLogicalName, IReadOnlyList<OrganizationRequest> requests, OrganizationResponse? response)
+    {
+        const string message = "ExecuteMultiple";
+        if (response is not Microsoft.Xrm.Sdk.Messages.ExecuteMultipleResponse batch || batch.Responses is null)
+            return UnmatchedSuccess(message, entityLogicalName, requests.Count);
+
+        var items = new Dictionary<int, ExecuteMultipleResponseItem>();
+        foreach (var item in batch.Responses)
+        {
+            if (item is not null && item.RequestIndex >= 0 && item.RequestIndex < requests.Count)
+                items.TryAdd(item.RequestIndex, item);
+        }
+
+        var rows = new BulkRowOutcome[requests.Count];
+        for (var index = 0; index < requests.Count; index++)
+        {
+            if (!items.TryGetValue(index, out var item))
+            {
+                rows[index] = new BulkRowOutcome(index, BulkRowOutcomeKind.NotSent, FaultCode: BulkFaultCodes.NoResponse,
+                    Message: "Dataverse returned no response for this request, so it did not run.");
+                continue;
+            }
+
+            if (item.Fault is { } itemFault)
+            {
+                var fault = FindDecidingRowFault(itemFault);
+                rows[index] = new BulkRowOutcome(index, BulkRowOutcomeKind.Failed, FaultCode: BulkFaultCodes.RowFaulted,
+                    ErrorCode: fault.ErrorCode, Message: fault.Message);
+                continue;
+            }
+
+            rows[index] = (requests[index], item.Response) switch
+            {
+                (Microsoft.Xrm.Sdk.Messages.CreateRequest, Microsoft.Xrm.Sdk.Messages.CreateResponse created) =>
+                    new BulkRowOutcome(index, BulkRowOutcomeKind.Created, NonEmpty(created.id)),
+                (Microsoft.Xrm.Sdk.Messages.UpsertRequest, Microsoft.Xrm.Sdk.Messages.UpsertResponse upserted) =>
+                    new BulkRowOutcome(index, upserted.RecordCreated ? BulkRowOutcomeKind.Created : BulkRowOutcomeKind.Updated,
+                        NonEmpty(upserted.Target?.Id)),
+                (Microsoft.Xrm.Sdk.Messages.UpdateRequest update, Microsoft.Xrm.Sdk.Messages.UpdateResponse) =>
+                    new BulkRowOutcome(index, BulkRowOutcomeKind.Updated, NonEmpty(update.Target?.Id)),
+                _ => new BulkRowOutcome(index, BulkRowOutcomeKind.Failed, FaultCode: BulkFaultCodes.OutcomeUnknown,
+                    Message: "Dataverse returned neither a fault nor a response of this request's kind; whether it was applied is unknown."),
+            };
+        }
+
+        return new BulkMessageResult { MessageName = message, EntityLogicalName = entityLogicalName, Rows = rows };
+    }
+
+    /// <summary>
+    /// Pure: a failed bulk request as outcomes. The <see cref="OrganizationServiceFault"/> is looked for through the exception chain
+    /// (the SDK may wrap it).
+    /// <list type="bullet">
+    /// <item>No fault (a timeout, a dropped connection): every row Failed, <see cref="BulkFaultCodes.OutcomeUnknown"/>.</item>
+    /// <item>A service protection fault (in the fault or an inner fault): Dataverse refused the request before it ran — every row
+    /// NotSent, <see cref="BulkFaultCodes.Throttled"/>, with the fault's <c>Retry-After</c> recorded.</item>
+    /// <item>A duplicate-key fault of a <paramref name="transactional"/> request: every row Failed,
+    /// <see cref="BulkFaultCodes.OutcomeUnknown"/>, not rolled back — the colliding row may be one an earlier attempt of the same
+    /// create wrote (task 014 review F2), so the caller reads the rows by key before deciding anything.</item>
+    /// <item><paramref name="transactional"/> (<c>CreateMultiple</c> / <c>UpsertMultiple</c> on a standard table): Dataverse rolled the
+    /// whole request back — every row Failed and <see cref="BulkMessageResult.RequestRolledBack"/> true, with
+    /// <see cref="BulkFaultCodes.MessageNotSupported"/> when the table lacks the message, otherwise
+    /// <see cref="BulkFaultCodes.BulkRequestFaulted"/>. A fault carrying elastic-table per-row details
+    /// (<c>Plugin.BulkApiErrorDetails</c>) means a partial success these primitives do not model: outcome unknown.</item>
+    /// <item>Not transactional (<c>ExecuteMultiple</c>): a fault of the whole batch may follow applied rows — outcome unknown.</item>
+    /// </list>
+    /// </summary>
+    internal static BulkMessageResult MapBulkMessageFailure(
+        string messageName, string entityLogicalName, int rowCount, bool transactional, Exception failure)
+    {
+        ArgumentNullException.ThrowIfNull(failure);
+
+        OrganizationServiceFault? fault = null;
+        for (var current = failure; current is not null && fault is null; current = current.InnerException)
+        {
+            if (current is FaultException<OrganizationServiceFault> faultException)
+                fault = faultException.Detail;
+        }
+
+        if (fault is null)
+        {
+            return AllRows(messageName, entityLogicalName, rowCount, BulkRowOutcomeKind.Failed, BulkFaultCodes.OutcomeUnknown,
+                errorCode: null,
+                $"The {messageName} request did not complete ({failure.GetType().Name}: {failure.Message}) and Dataverse returned no fault; " +
+                "whether rows were applied is unknown.",
+                rolledBack: false, outcomeUnknown: true);
+        }
+
+        if (FindServiceProtectionFault(fault) is { } throttle)
+        {
+            var retryAfter = ReadRetryAfter(throttle);
+            return AllRows(messageName, entityLogicalName, rowCount, BulkRowOutcomeKind.NotSent, BulkFaultCodes.Throttled,
+                throttle.ErrorCode, throttle.Message, rolledBack: false, outcomeUnknown: false) with
+            {
+                RetryAfterWaits = retryAfter is { } wait ? [wait] : [],
+            };
+        }
+
+        // A duplicate key does NOT mean "nothing of these rows exists": this request was refused, but the key it collided with may
+        // be the row an earlier attempt of the same create wrote before its reply was lost (task 014 review F2). The rows' state is
+        // unknown until the caller reads them by key; never report it as a clean rollback the caller may resend as a create.
+        if (transactional && FindDuplicateKeyFault(fault) is { } duplicate)
+        {
+            return AllRows(messageName, entityLogicalName, rowCount, BulkRowOutcomeKind.Failed, BulkFaultCodes.OutcomeUnknown,
+                duplicate.ErrorCode,
+                $"The {messageName} request was refused on a duplicate key ({duplicate.Message}); a row holding that key exists and may be " +
+                "one an earlier attempt created, so whether each row is stored is unknown until it is read by key.",
+                rolledBack: false, outcomeUnknown: true);
+        }
+
+        if (!transactional || fault.ErrorDetails?.ContainsKey("Plugin.BulkApiErrorDetails") == true)
+        {
+            return AllRows(messageName, entityLogicalName, rowCount, BulkRowOutcomeKind.Failed, BulkFaultCodes.OutcomeUnknown,
+                fault.ErrorCode,
+                $"The {messageName} request faulted as a whole ({fault.Message}); it is not all-or-nothing here, so whether rows were applied is unknown.",
+                rolledBack: false, outcomeUnknown: true);
+        }
+
+        var code = IsBulkMessageNotSupported(fault) ? BulkFaultCodes.MessageNotSupported : BulkFaultCodes.BulkRequestFaulted;
+        return AllRows(messageName, entityLogicalName, rowCount, BulkRowOutcomeKind.Failed, code, fault.ErrorCode, fault.Message,
+            rolledBack: true, outcomeUnknown: false);
+    }
+
+    /// <summary>
+    /// Pure: whether a fault says the table does not support the bulk message. Dataverse answers such a request with "The
+    /// '&lt;message&gt;' method does not support entities of type '&lt;table&gt;'. MessageProcessorCache returned
+    /// MessageProcessor.Empty."; Microsoft documents no dedicated error code, so the text is tested (the fault and its inner faults).
+    /// </summary>
+    internal static bool IsBulkMessageNotSupported(OrganizationServiceFault fault)
+    {
+        for (var current = fault; current is not null; current = current.InnerFault)
+        {
+            if (current.Message is { } text
+                && (text.Contains("does not support entities of type", StringComparison.OrdinalIgnoreCase)
+                    || text.Contains("MessageProcessor.Empty", StringComparison.OrdinalIgnoreCase)))
+                return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>Dataverse duplicate-key fault codes: <c>DuplicateRecord</c> (0x80040237, "SQL integrity violation"),
+    /// <c>DuplicateRecordEntityKey</c> (0x80060892, an alternate key violated) and <c>CrmSQLUniqueIndexOrConstraintViolation</c>
+    /// (0x80073002). Microsoft Learn, "Web service error codes".</summary>
+    internal static readonly IReadOnlySet<int> DuplicateKeyErrorCodes = new HashSet<int> { -2147220937, -2147088238, -2147012606 };
+
+    /// <summary>
+    /// The CLOSED list of fault codes that lie in the row's own data: a value the row carries, or lacks, breaks its column's
+    /// definition. Only such a fault is final for a bulk load (<see cref="Bulk.BulkRecordWriter"/> records it and replays it on a
+    /// rerun). Several of them also depend on the column's settings (required, length, range): after an administrator widens a column, only a
+    /// deliberate "judge again" of the batch sends the row again (task 037). A code whose cause can lie wholly outside the row (privilege, missing table or column, plug-in,
+    /// throttle, SQL, missing lookup target, duplicate key, state, or an option value
+    /// not deployed yet, <c>PicklistValueOutOfRange</c> 0x8004431A) is not listed, and an unknown code is not either: the row is then
+    /// sent again, which costs a request, while a wrongly listed code would replay the failure on every rerun. Names, values and
+    /// messages: Microsoft Learn, "Web service error codes (Microsoft Dataverse)".
+    /// <list type="bullet">
+    /// <item><c>RequiredFieldMissing</c> (0x80040200): "Required field missing."</item>
+    /// <item><c>InvalidDateTime</c> (0x80040239): "The date-time format is invalid, or value is outside the supported range."</item>
+    /// <item><c>InvalidCharactersInField</c> (0x80040278): "The field '{0}' contains one or more invalid characters."</item>
+    /// <item><c>MoneySizeExceeded</c> (0x80040317): "Supplied value exceeded the MIN/MAX value of Money Type field."</item>
+    /// <item><c>IntegerValueOutOfRange</c> (0x8004432F): "An integer provided is outside of the allowed values for this attribute."</item>
+    /// <item><c>DecimalValueOutOfRange</c> (0x80044330): "A decimal value provided is outside of the allowed values for this attribute."</item>
+    /// <item><c>StringLengthTooLong</c> (0x80044331): "A string value provided is too long."</item>
+    /// <item><c>CrmSQLCharLengthTooLong</c> (0x80073001): "A string value provided is too long."</item>
+    /// </list>
+    /// </summary>
+    internal static readonly IReadOnlySet<int> RowDataErrorCodes = new HashSet<int>
+    {
+        unchecked((int)0x80040200),
+        unchecked((int)0x80040239),
+        unchecked((int)0x80040278),
+        unchecked((int)0x80040317),
+        unchecked((int)0x8004432F),
+        unchecked((int)0x80044330),
+        unchecked((int)0x80044331),
+        unchecked((int)0x80073001),
+    };
+
+    /// <summary>Codes that say nothing about the cause, so an inner fault may name it: none (0) and <c>UnExpected</c> (0x80040216,
+    /// "An unexpected error occurred."; Microsoft Learn, "Web service error codes").</summary>
+    private static readonly IReadOnlySet<int> UninformativeErrorCodes = new HashSet<int> { 0, unchecked((int)0x80040216) };
+
+    /// <summary>
+    /// Pure: the fault that decides what became of one faulted row, from the row's fault and its inner faults. A fault that is not
+    /// about the row's own data always wins over one that is, wherever it stands, so a row is never taken for final while any fault of
+    /// the chain has another cause. In this order:
+    /// <list type="number">
+    /// <item>a service protection fault;</item>
+    /// <item>a duplicate-key fault (the writer resolves it by a keyed read);</item>
+    /// <item>the outermost fault with any other code that is neither in <see cref="RowDataErrorCodes"/> nor uninformative (a privilege,
+    /// a plug-in, a version mismatch, a code not known here);</item>
+    /// <item>the outermost fault in <see cref="RowDataErrorCodes"/>: every other fault of the chain is then a data fault too, or
+    /// says nothing (<see cref="UninformativeErrorCodes"/>);</item>
+    /// <item>the row's fault itself.</item>
+    /// </list>
+    /// </summary>
+    internal static OrganizationServiceFault FindDecidingRowFault(OrganizationServiceFault fault) =>
+        FindServiceProtectionFault(fault)
+        ?? FindDuplicateKeyFault(fault)
+        ?? FindFault(fault, code => !RowDataErrorCodes.Contains(code) && !UninformativeErrorCodes.Contains(code))
+        ?? FindFault(fault, RowDataErrorCodes.Contains)
+        ?? fault;
+
+    /// <summary>Pure: the fault (or inner fault) carrying a duplicate-key error code, or null.</summary>
+    internal static OrganizationServiceFault? FindDuplicateKeyFault(OrganizationServiceFault fault) =>
+        FindFault(fault, DuplicateKeyErrorCodes.Contains);
+
+    /// <summary>Pure: the fault (or inner fault) carrying a service protection error code, or null.</summary>
+    internal static OrganizationServiceFault? FindServiceProtectionFault(OrganizationServiceFault fault) =>
+        FindFault(fault, ServiceProtectionErrorCodes.Contains);
+
+    /// <summary>Pure: the outermost of the fault and its inner faults whose error code matches, or null.</summary>
+    private static OrganizationServiceFault? FindFault(OrganizationServiceFault fault, Func<int, bool> matches)
+    {
+        for (var current = fault; current is not null; current = current.InnerFault)
+        {
+            if (matches(current.ErrorCode))
+                return current;
+        }
+
+        return null;
+    }
+
+    /// <summary>Pure: the <c>Retry-After</c> a service protection fault carries in its <c>ErrorDetails</c> (a <see cref="TimeSpan"/>,
+    /// or a number of seconds), or null when it carries none.</summary>
+    internal static TimeSpan? ReadRetryAfter(OrganizationServiceFault fault)
+    {
+        if (fault.ErrorDetails is null || !fault.ErrorDetails.TryGetValue("Retry-After", out var value))
+            return null;
+
+        return value switch
+        {
+            TimeSpan wait when wait >= TimeSpan.Zero => wait,
+            int seconds when seconds >= 0 => TimeSpan.FromSeconds(seconds),
+            double seconds when seconds >= 0 => TimeSpan.FromSeconds(seconds),
+            _ => null,
+        };
+    }
+
+    private static Guid? NonEmpty(Guid? id) => id is { } value && value != Guid.Empty ? value : null;
+
+    private static BulkMessageResult UnmatchedSuccess(string messageName, string entityLogicalName, int rowCount) =>
+        AllRows(messageName, entityLogicalName, rowCount, BulkRowOutcomeKind.Failed, BulkFaultCodes.OutcomeUnknown, errorCode: null,
+            $"Dataverse answered the {messageName} request without a fault, but the response could not be matched to the rows; " +
+            "whether each row was applied is unknown.",
+            rolledBack: false, outcomeUnknown: true);
+
+    private static BulkMessageResult AllRows(
+        string messageName, string entityLogicalName, int rowCount, BulkRowOutcomeKind kind, string faultCode, int? errorCode,
+        string message, bool rolledBack, bool outcomeUnknown)
+    {
+        var rows = new BulkRowOutcome[rowCount];
+        for (var index = 0; index < rowCount; index++)
+            rows[index] = new BulkRowOutcome(index, kind, null, faultCode, errorCode, message);
+
+        return new BulkMessageResult
+        {
+            MessageName = messageName,
+            EntityLogicalName = entityLogicalName,
+            Rows = rows,
+            RequestRolledBack = rolledBack,
+            OutcomeUnknown = outcomeUnknown,
+            RequestFaultCode = faultCode,
+        };
+    }
+
     public async Task<Entity> RetrieveByAlternateKeyAsync(
         string entityLogicalName,
         KeyAttributeCollection alternateKeyValues,
@@ -4212,22 +5271,21 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
         return results.Entities.Count > 0 ? results.Entities[0] : null;
     }
 
-    public async Task<Entity?> QueryContactByEmailAsync(string emailAddress, CancellationToken ct = default)
+    public async Task<Entity?> QueryContactByEmailAsync(string emailAddress, CancellationToken ct = default, Action? reportFailedLookup = null)
     {
         _logger.LogDebug("Querying contact by email: {Email}", emailAddress);
 
         var query = new QueryExpression("contact")
         {
             ColumnSet = new ColumnSet("contactid", "fullname", "parentcustomerid"),
-            TopCount = 1
+            TopCount = 2 // one more than is used, to see that there is a second
         };
         query.Criteria.Conditions.Add(
             new ConditionExpression("emailaddress1", ConditionOperator.Equal, emailAddress));
         query.Criteria.Conditions.Add(
             new ConditionExpression("statecode", ConditionOperator.Equal, 0)); // Active only
 
-        var results = await _serviceClient.RetrieveMultipleAsync(query, ct);
-        return results.Entities.Count > 0 ? results.Entities[0] : null;
+        return await OneOfAsync(query, reportFailedLookup, ct);
     }
 
     public async Task<IReadOnlyList<Entity>> QueryContactsByFullNameAsync(string fullName, CancellationToken ct = default)
@@ -4270,18 +5328,18 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
         query.Criteria.Conditions.Add(
             new ConditionExpression("statecode", ConditionOperator.Equal, 0)); // Active only
 
-        var results = await _serviceClient.RetrieveMultipleAsync(query, ct);
+        var results = await DocumentCalls.RetrieveMultipleAsync(query, ct);
         return results.Entities.ToList();
     }
 
-    public async Task<Entity?> QueryAccountByDomainAsync(string domain, CancellationToken ct = default)
+    public async Task<Entity?> QueryAccountByDomainAsync(string domain, CancellationToken ct = default, Action? reportFailedLookup = null)
     {
         _logger.LogDebug("Querying account by domain: {Domain}", domain);
 
         var query = new QueryExpression("account")
         {
             ColumnSet = new ColumnSet("accountid", "name"),
-            TopCount = 1
+            TopCount = 2 // one more than is used, to see that there is a second
         };
         // Match on the sprk_domain field (exact). account + sprk_organization both carry sprk_domain
         // (owner-added 2026-07-14); replaces the prior loose emailaddress1 substring match.
@@ -4290,44 +5348,51 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
         query.Criteria.Conditions.Add(
             new ConditionExpression("statecode", ConditionOperator.Equal, 0)); // Active only
 
-        var results = await _serviceClient.RetrieveMultipleAsync(query, ct);
-        return results.Entities.Count > 0 ? results.Entities[0] : null;
+        return await OneOfAsync(query, reportFailedLookup, ct);
     }
 
-    public async Task<Entity?> QueryOrganizationByDomainAsync(string domain, CancellationToken ct = default)
+    public async Task<Entity?> QueryOrganizationByDomainAsync(string domain, CancellationToken ct = default, Action? reportFailedLookup = null)
     {
         _logger.LogDebug("Querying sprk_organization by domain: {Domain}", domain);
 
         var query = new QueryExpression("sprk_organization")
         {
             ColumnSet = new ColumnSet("sprk_organizationid", "sprk_organizationname"),
-            TopCount = 1
+            TopCount = 2 // one more than is used, to see that there is a second
         };
         query.Criteria.Conditions.Add(
             new ConditionExpression("sprk_domain", ConditionOperator.Equal, domain));
         query.Criteria.Conditions.Add(
             new ConditionExpression("statecode", ConditionOperator.Equal, 0)); // Active only
 
-        var results = await _serviceClient.RetrieveMultipleAsync(query, ct);
-        return results.Entities.Count > 0 ? results.Entities[0] : null;
+        return await OneOfAsync(query, reportFailedLookup, ct);
     }
 
-    public async Task<Entity?> QueryMatterByReferenceNumberAsync(string referenceNumber, CancellationToken ct = default)
+    public async Task<Entity?> QueryMatterByReferenceNumberAsync(string referenceNumber, CancellationToken ct = default, Action? reportFailedLookup = null)
     {
         _logger.LogDebug("Querying sprk_matter by reference number: {ReferenceNumber}", referenceNumber);
 
         var query = new QueryExpression("sprk_matter")
         {
             ColumnSet = new ColumnSet("sprk_matterid", "sprk_name"),
-            TopCount = 1
+            TopCount = 2 // one more than is used, to see that there is a second
         };
         query.Criteria.Conditions.Add(
             new ConditionExpression("sprk_referencenumber", ConditionOperator.Equal, referenceNumber));
         query.Criteria.Conditions.Add(
             new ConditionExpression("statecode", ConditionOperator.Equal, 0)); // Active only
 
-        var results = await _serviceClient.RetrieveMultipleAsync(query, ct);
-        return results.Entities.Count > 0 ? results.Entities[0] : null;
+        return await OneOfAsync(query, reportFailedLookup, ct);
+    }
+
+    /// <summary>The first row of <paramref name="query"/>, which asks for two; a second row is reported.</summary>
+    private async Task<Entity?> OneOfAsync(QueryExpression query, Action? reportFailedLookup, CancellationToken ct)
+    {
+        var rows = (await DocumentCalls.RetrieveMultipleAsync(query, ct)).Entities;
+        if (rows.Count > 1)
+            reportFailedLookup?.Invoke();
+
+        return rows.Count > 0 ? rows[0] : null;
     }
 
     public async Task<Entity?> QueryRecordTypeRefAsync(string entityLogicalName, CancellationToken ct = default)

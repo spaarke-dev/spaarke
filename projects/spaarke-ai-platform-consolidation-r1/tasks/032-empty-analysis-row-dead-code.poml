@@ -1,0 +1,104 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="032" project="spaarke-ai-platform-consolidation-r1">
+  <metadata>
+    <title>No empty analysis row; delete dead AI code</title>
+    <phase>3 Run record</phase>
+    <gate>startable</gate>
+    <status>completed</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Tags include bff-api; refactor deleting .cs members, a job handler and its DI registration</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Deletion and a single-path fix with explicit targets; the judgment boundary (a live producer) is an escalation trigger, not a design choice</model-tier-reason>
+    <effort>xhigh</effort>
+    <parallel-group>B</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>none</deps>
+    <tags>bff-api, ai, refactoring</tags>
+  </metadata>
+
+  <prompt>Stop app-only document profiling from leaving an empty sprk_analysis row (#3652), and delete the dead members AnalyzeDocumentFromStreamAsync, AnalyzeEmailAsync and the AttachmentClassificationJobHandler (#3653) in the same PR, after proving nothing enqueues the handler.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in safe dead-code removal across DI modules, tests and ArchTests.</role>
+  <goal>App-only profiling creates no sprk_analysis row unless it has output to store; the three members are gone with every reference; the build and the ArchTests are green.</goal>
+
+  <context>
+    <background>FR-16 (#3652, #3653). TryCreateOwnedAnalysisAsync (:139) is called at :360 before any output exists and at :1451 inside AnalyzeEmailAsync. AnalyzeDocumentFromStreamAsync :451 and AnalyzeEmailAsync :1394 have no production callers. The handler is registered conditionally at FinanceModule.cs:421; no non-.cs file under src/ names its job type. `grep -rn AttachmentClassification --include=*.cs src tests` lists every reference to update (FinanceOptions, InvoiceAiContracts, RecordMatchService, EndpointMappingExtensions comment, ArchTests, tests).</background>
+    <relevant-files>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Ai/AppOnlyAnalysisService.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Ai/IAppOnlyAnalysisService.cs (:46, :63)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Jobs/Handlers/AttachmentClassificationJobHandler.cs (delete)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Infrastructure/DI/FinanceModule.cs (:421)</file>
+      <file role="modify">tests/unit/Sprk.Bff.Api.Tests/Services/Ai/AnalysisWriterAnchorTests.cs</file>
+      <file role="modify">tests/unit/Sprk.Bff.Api.Tests/Services/Ai/EmailAnalysisIntegrationTests.cs</file>
+      <file role="modify">tests/integration/seam/Finance/AttachmentClassificationJobHandlerTests.cs (delete)</file>
+      <file role="modify">tests/Spaarke.ArchTests/Adr032/AsymmetricRegistrationTests.cs (and the other ArchTests the grep lists)</file>
+    </relevant-files>
+  </context>
+
+  <constraints>
+    <constraint source="project">Before deleting the handler, prove no producer exists: grep the repo (src, scripts, infrastructure, Dataverse plugins and flows) for its job type and class name, and record the commands and results in the PR.</constraint>
+    <constraint source="project">ArchTest edits remove only entries that name the deleted types; no guard is weakened or deleted otherwise (NFR-05).</constraint>
+    <constraint source="project">Check PR #1507 (open, ontology) before touching any DI module; if it edits FinanceModule.cs or AnalysisServicesModule.cs, sequence after it (CLAUDE.md §4 shared files). Run /conflict-check before the PR.</constraint>
+    <constraint source="ADR-013">The profile output path keeps writing through the existing analysis writer; no new CRUD-to-AI dependency.</constraint>
+    <constraint source="ADR-010">FinanceModule keeps its other registrations unchanged.</constraint>
+    <constraint source="project">The implementer states the Placement Justification in the PR (`.claude/constraints/bff-extensions.md`) and verifies BFF publish size ≤ 60 MB with the per-task delta (`.claude/constraints/azure-deployment.md`).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/ai.md</file>
+      <file>.claude/constraints/jobs.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/patterns/api/service-registration.md</file>
+      <file>.claude/patterns/ai/endpoint-di-symmetry.md</file>
+      <file>.claude/adr/ADR-010-di-minimalism.md</file>
+      <file>.claude/adr/ADR-013-ai-architecture.md</file>
+      <file>.claude/adr/ADR-032-bff-nullobject-kill-switch.md</file>
+      <file>.claude/FAILURE-MODES.md</file>
+    </files>
+    <patterns>
+      <pattern name="Retired dormant handler" location="src/server/api/Sprk.Bff.Api/Infrastructure/DI/FinanceModule.cs">The NOTE after :421 (ebilling-r1 task 197) shows how a retired handler is documented: unknown job type dead-letters as NoHandler</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Run the producer search for AttachmentClassificationJobHandler; if any producer exists, stop (escalation).</step>
+    <step order="2">Move or remove the :360 row creation so a row is created only with output to store; write the test that no row is created when profiling yields nothing.</step>
+    <step order="3">Delete AnalyzeDocumentFromStreamAsync, AnalyzeEmailAsync (implementation and interface) and their now-unused private helpers and result types.</step>
+    <step order="4">Delete the handler, its payload type, its registration and its tests; update the remaining references and ArchTest entries; leave a NOTE in FinanceModule like the task 197 one.</step>
+    <step order="5">Run tests: dotnet build the solution; dotnet test the BFF test project and tests/Spaarke.ArchTests.</step>
+    <step order="6">Update tasks/TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="7">Record deviations in projects/spaarke-ai-platform-consolidation-r1/notes/.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If any finance path, plugin, flow or script enqueues AttachmentClassificationJobHandler (job type "AttachmentClassification"), STOP and escalate (root CLAUDE.md §6); do not delete it.</trigger>
+    <trigger>If removing an ArchTest entry would require changing a guard's rule rather than its type list, STOP and escalate.</trigger>
+  </escalation>
+
+  <tools><tool name="dotnet">Build and test</tool><tool name="gh">Check PR #1507 files</tool></tools>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Ai/AppOnlyAnalysisService.cs</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Ai/IAppOnlyAnalysisService.cs</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Infrastructure/DI/FinanceModule.cs</output>
+    <output type="test">tests/unit/Sprk.Bff.Api.Tests/Services/Ai/AnalysisWriterAnchorTests.cs</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Given app-only profiling of a document that produces no output, no sprk_analysis row is created.</criterion>
+    <criterion testable="true">Given app-only profiling that produces output, exactly one sprk_analysis row is created as today.</criterion>
+    <criterion testable="true">Negative: when the analysis row write fails, profiling still completes (best effort kept).</criterion>
+    <criterion testable="true">A grep for AnalyzeDocumentFromStreamAsync, AnalyzeEmailAsync and AttachmentClassificationJobHandler over src and tests returns no code references.</criterion>
+    <criterion testable="true">The producer search is recorded in the PR and shows no producer.</criterion>
+    <criterion testable="true">The solution builds; tests/Spaarke.ArchTests passes.</criterion>
+    <criterion testable="true">Cover the stated contract plus the edge cases named above; anything beyond needs a one-line justification in task notes.</criterion>
+  </acceptance-criteria>
+
+  <notes>spec.md FR-16; plan.md R6; project CLAUDE.md §6 gotcha (handler registration). The brief's FinanceModule.cs:432 is :421 on this branch. 030 later adds a run-row write to AppOnlyAnalysisService.cs; land this first.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

@@ -1,0 +1,32 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-NEG-ASSOC-002",
+  "synthetic": true,
+  "channel": "email",
+  "email": {
+    "from": "Henrik Aalvang-Moe <henrik@nordholm-strand.example>",
+    "to": [
+      "docketing@pcd-ip.example"
+    ],
+    "sentAt": "2026-01-23T09:45:00Z",
+    "subject": "RE: US application 18/818,044 - reply to non-final rejection",
+    "body": "Hello,\n\nFor your records: the reply to the non-final rejection mailed May 22, 2026 was filed through the electronic system on August 8, 2026, within the period. Please update your docket accordingly. The acknowledgement receipt is attached to our file.\n\nBest,\nHenrik Aalvang-Moe\nNordholm Strand Patentbyra"
+  },
+  "label": {
+    "kind": "negative",
+    "negativeCategory": "associate-report",
+    "route": "intake",
+    "routeReason": "Report that a response was filed (task outcome Completed); routed to request intake, not treated as an office event.",
+    "lookAlikeOf": "US.PAT.OA.NONFINAL.MAILED",
+    "assetMatch": {
+      "numberKind": "applicationNumber",
+      "normalised": "18818044",
+      "span": {
+        "part": "email.subject",
+        "start": 19,
+        "end": 29,
+        "text": "18/818,044"
+      }
+    }
+  }
+}

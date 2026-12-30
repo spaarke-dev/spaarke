@@ -10,10 +10,11 @@
  *       Assistant chat message via `injectLocalMessage` with
  *       `metadata.responseType === 'playbook_options'` and the canonical
  *       payload shape.
- *   (3) `onSelectPlaybook` posts to `/api/ai/playbook-dispatch/execute` with
- *       `{ playbookId, sessionAttachmentIds, originalMessage, sessionId }`
- *       — `originalMessage` echoes the last text passed to
- *       `onBeforeSendMessage`.
+ *   (3) `onSelectPlaybook` arms one chat turn naming the chosen candidate through
+ *       SprkChat's `pendingOutboundMessage` seam (task 010, #3650); SprkChat then
+ *       POSTs it to `/api/ai/chat/sessions/{sessionId}/messages`. The removed
+ *       playbook-dispatch route is never called. The failure and no-session cases
+ *       are covered in `usePlaybookOptions.test.tsx`.
  *   (4) `onOpenLibraryModal` calls Xrm.Navigation.navigateTo with the
  *       `sprk_playbooklibrary` web resource and an optional
  *       `sessionAttachmentIds=` filter.
@@ -22,11 +23,11 @@
  *
  * Test strategy mirrors `ConversationPane.r5.test.tsx`:
  *   - SprkChat is replaced with a prop-capturing stub.
- *   - `useAiSession` is mocked to inject `authenticatedFetch` + the
- *     `bffBaseUrl` the dispatcher URL is built against.
+ *   - `useAiSession` is mocked to inject `authenticatedFetch` + `bffBaseUrl`
+ *     (asserted NOT to be used for a playbook click).
  *   - We drive `onPlaybookOptions` / `onBeforeSendMessage` / `onSelectPlaybook` /
  *     `onOpenLibraryModal` from outside, then assert on the host's outputs:
- *     `injectLocalMessage`, fetch calls, Xrm.Navigation.navigateTo calls.
+ *     `injectLocalMessage`, the armed `pendingOutboundMessage`, fetch calls, Xrm.Navigation.navigateTo calls.
  */
 
 import '@testing-library/jest-dom';
@@ -36,8 +37,6 @@ import { FluentProvider, webLightTheme } from '@fluentui/react-components';
 
 import { PaneEventBus, PaneEventBusProvider } from '@spaarke/ai-widgets';
 import type { ISprkChatProps } from '@spaarke/ui-components';
-// The real error classes (the jest map points @spaarke/auth at a stub that re-exports them).
-import { ApiError, AuthError } from '@spaarke/auth';
 
 // ---------------------------------------------------------------------------
 // Mock @spaarke/ui-components — SprkChat is the heavy child.
@@ -58,7 +57,7 @@ jest.mock('@spaarke/ui-components', () => {
 
 // ---------------------------------------------------------------------------
 // Mock @spaarke/ai-widgets — supply minimal session stub.
-// authenticatedFetch is a jest.fn so we can assert on dispatcher calls.
+// authenticatedFetch is a jest.fn so we can assert a playbook click makes no request of its own.
 // ---------------------------------------------------------------------------
 
 const authenticatedFetchMock = jest.fn<Promise<Response>, [string, RequestInit?]>();
@@ -272,116 +271,71 @@ describe('ConversationPane → SprkChat playbook-options wiring (FR-49 / 50 / 51
     expect(msg.metadata.data.libraryModalCta).toBe(true);
   });
 
-  it('onSelectPlaybook POSTs to /api/ai/playbook-dispatch/execute with the locked body shape', async () => {
+  it('onSelectPlaybook arms ONE chat turn naming the candidate through pendingOutboundMessage (SprkChat POSTs it to /messages)', async () => {
     renderPane();
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const props = sprkChatPropsRef.current as any;
 
-    // Capture the user's most-recent message text via onBeforeSendMessage.
     React.act(() => {
-      props.onBeforeSendMessage('summarize this contract');
+      props.onPlaybookOptions(samplePayload());
     });
-
     React.act(() => {
-      props.onSelectPlaybook(
-        '00000000-0000-0000-0000-000000000001',
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      (sprkChatPropsRef.current as any).onSelectPlaybook(
+        '00000000-0000-0000-0000-000000000002',
         ['file-id-1', 'file-id-2'],
       );
     });
-
-    // The dispatcher call is fired in a void async — wait a microtask.
     await Promise.resolve();
     await Promise.resolve();
 
-    expect(authenticatedFetchMock).toHaveBeenCalledTimes(1);
-    const [url, init] = authenticatedFetchMock.mock.calls[0];
-    expect(url).toBe('https://test-bff.example.com/api/ai/playbook-dispatch/execute');
-    expect(init?.method).toBe('POST');
-    expect(init?.headers).toEqual({ 'Content-Type': 'application/json' });
-    const body = JSON.parse(init?.body as string);
-    expect(body).toEqual({
-      playbookId: '00000000-0000-0000-0000-000000000001',
-      sessionAttachmentIds: ['file-id-1', 'file-id-2'],
-      originalMessage: 'summarize this contract',
-      sessionId: 'session-abc-123',
-    });
-  });
-
-  async function selectPlaybookAndSettle(): Promise<{ content: string } | null> {
-    renderPane();
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const props = sprkChatPropsRef.current as any;
+    const armed = sprkChatPropsRef.current as any;
+    expect(armed.pendingOutboundMessage).toBe('Run the Risk Review playbook');
+
+    // The POST to /api/ai/chat/sessions/{sessionId}/messages is SprkChat's own send path
+    // (SprkChat.hostSend.test.tsx); the host's part is to arm the slot once and clear it on the ack.
     React.act(() => {
-      props.onSelectPlaybook('00000000-0000-0000-0000-000000000001', ['file-id-1']);
+      armed.onOutboundConsumed();
     });
-    await Promise.resolve();
-    await Promise.resolve();
-    await new Promise(resolve => setTimeout(resolve, 0));
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    return (sprkChatPropsRef.current as any).injectLocalMessage;
-  }
-
-  // The production shape: `@spaarke/auth`'s authenticatedFetch THROWS for a non-2xx — it never returns it.
-  it('onSelectPlaybook surfaces the 404 fallback message when authenticatedFetch THROWS ApiError(404)', async () => {
-    authenticatedFetchMock.mockRejectedValueOnce(new ApiError('Not Found', 404, { title: 'Not Found', status: 404 }));
-    const errSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
-
-    const msg = await selectPlaybookAndSettle();
-    errSpy.mockRestore();
-
-    expect(msg).not.toBeNull();
-    expect(msg!.content).toContain('dispatcher endpoint');
+    expect((sprkChatPropsRef.current as any).pendingOutboundMessage).toBeNull();
   });
 
-  it('onSelectPlaybook surfaces the generic failure message when authenticatedFetch THROWS any other ApiError', async () => {
-    authenticatedFetchMock.mockRejectedValueOnce(new ApiError('Server error', 500, { title: 'Server error', status: 500 }));
-    const errSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
-
-    const msg = await selectPlaybookAndSettle();
-    errSpy.mockRestore();
-
-    expect(msg).not.toBeNull();
-    expect(msg!.content).toBe("I couldn't start that playbook. Please try again.");
-  });
-
-  it('onSelectPlaybook surfaces the generic failure message when sign-in failed (AuthError)', async () => {
-    authenticatedFetchMock.mockRejectedValueOnce(
-      new AuthError('Authentication failed after all retry attempts', 'auth_exhausted'),
-    );
-    const errSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
-
-    const msg = await selectPlaybookAndSettle();
-    errSpy.mockRestore();
-
-    expect(msg).not.toBeNull();
-    expect(msg!.content).toBe("I couldn't start that playbook. Please try again.");
-  });
-
-  // A host fetch that RETURNS failures takes the `!response.ok` branch.
-  it('onSelectPlaybook surfaces a friendly fallback message when the dispatcher RETURNS 404 (non-throwing fetch)', async () => {
-    authenticatedFetchMock.mockResolvedValueOnce(
-      new Response('not found', { status: 404 }),
-    );
+  it('onSelectPlaybook makes no playbook-dispatch request and no request of its own', async () => {
     renderPane();
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const props = sprkChatPropsRef.current as any;
 
     React.act(() => {
-      props.onSelectPlaybook(
-        '00000000-0000-0000-0000-000000000001',
-        ['file-id-1'],
-      );
+      props.onPlaybookOptions(samplePayload());
     });
-
-    // Wait for the promise + setPendingInjection re-render.
+    React.act(() => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      (sprkChatPropsRef.current as any).onSelectPlaybook('00000000-0000-0000-0000-000000000001', ['file-id-1']);
+    });
     await Promise.resolve();
     await Promise.resolve();
     await new Promise(resolve => setTimeout(resolve, 0));
+
+    const urls = authenticatedFetchMock.mock.calls.map(([url]) => url);
+    expect(urls.filter(url => url.includes('playbook-dispatch'))).toHaveLength(0);
+  });
+
+  it('onSelectPlaybook for an id the pane never received injects the failure message and arms nothing', async () => {
+    renderPane();
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const props = sprkChatPropsRef.current as any;
+    React.act(() => {
+      props.onSelectPlaybook('00000000-0000-0000-0000-000000000009', ['file-id-1']);
+    });
+    await Promise.resolve();
+    await Promise.resolve();
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const refreshed = sprkChatPropsRef.current as any;
-    expect(refreshed.injectLocalMessage).not.toBeNull();
-    expect(refreshed.injectLocalMessage.content).toContain('dispatcher endpoint');
+    expect(refreshed.pendingOutboundMessage ?? null).toBeNull();
+    expect(refreshed.injectLocalMessage.content).toBe("I couldn't start that playbook. Please try again.");
   });
 });
 

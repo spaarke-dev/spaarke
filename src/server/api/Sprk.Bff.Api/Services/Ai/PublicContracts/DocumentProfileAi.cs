@@ -32,7 +32,7 @@ namespace Sprk.Bff.Api.Services.Ai.PublicContracts;
 /// <c>SessionOutput</c>); its record-write leg is explicitly NotImplemented. A save-time document
 /// profile writes to a Dataverse record, not a chat ledger, so the applicable ADR-043 surface is the
 /// completion engine only. The retired playbook/node engine
-/// (<c>PlaybookOrchestrationService</c> / <c>AppOnlyAnalysisService.ExecutePlaybookAnalysisAsync</c>)
+/// (<c>PlaybookOrchestrationService</c>; the app-only profile fallback onto it was deleted by consolidation-r1 task 066)
 /// is NOT in this path.
 /// </para>
 /// <para>

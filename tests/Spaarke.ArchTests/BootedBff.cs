@@ -9,6 +9,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
+using Sprk.Bff.Api.Infrastructure.DI;
 using Xunit;
 
 namespace Spaarke.ArchTests;
@@ -192,6 +193,11 @@ public sealed class BootedApp : IDisposable
             builder.ConfigureTestServices(services =>
             {
                 services.UseStubTokenCredential();
+
+                // Every gate that decides whether a route is MAPPED, on (as the settings below do for configuration gates): the held-change
+                // accept route is mapped only where UpdateFieldHandler is a registered outcome handler (spaarke-rules-engine-r1 task 422,
+                // D-422-9), which no environment does in R1.
+                services.AddUpdateFieldOutcomeHandler();
                 if (_validateOnBuild)
                 {
                     // The validating boot proves every registration is constructible, hosted services included. Their

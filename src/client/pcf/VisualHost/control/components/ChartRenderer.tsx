@@ -21,6 +21,7 @@ import {
   type IMiniTableColumn,
   GaugeVisual,
   HorizontalStackedBar,
+  ChartThemeBridge,
   resolveCardConfig,
 } from '@spaarke/visuals';
 import { CalendarVisual, type ICalendarEvent } from './CalendarVisual';
@@ -147,9 +148,10 @@ const getVisualTypeName = (visualType: VisualType): string => {
 };
 
 /**
- * ChartRenderer - Renders the appropriate chart based on visual type
+ * ChartRenderer content - Renders the appropriate chart based on visual type.
+ * Always rendered inside `ChartThemeBridge` (see `ChartRenderer` below).
  */
-export const ChartRenderer: React.FC<IChartRendererProps> = ({
+const ChartRendererContent: React.FC<IChartRendererProps> = ({
   chartDefinition,
   chartData,
   onDrillInteraction,
@@ -495,3 +497,19 @@ export const ChartRenderer: React.FC<IChartRendererProps> = ({
     }
   }
 };
+
+/**
+ * ChartRenderer - Renders the appropriate chart based on visual type.
+ *
+ * ISS-066: BarChart / LineChart / AreaChart / DonutChart wrap
+ * `@fluentui/react-charting`, which is styled through Fluent v8 and never sees
+ * the v9 `FluentProvider`, so a dark or high-contrast app left the axis text,
+ * gridlines and tooltip light. Every visual renders inside `ChartThemeBridge`
+ * (the one chart-rendering entry point of this host), which maps the v8 theme
+ * to v9 token CSS variables; it adds no DOM and is inert for non-chart visuals.
+ */
+export const ChartRenderer: React.FC<IChartRendererProps> = props => (
+  <ChartThemeBridge>
+    <ChartRendererContent {...props} />
+  </ChartThemeBridge>
+);

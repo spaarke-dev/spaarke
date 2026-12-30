@@ -1,0 +1,117 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="043" project="spaarke-ai-platform-consolidation-r1">
+  <metadata>
+    <title>Indexing failures retried; catch-up sweep job</title>
+    <phase>4 D6</phase>
+    <gate>startable</gate>
+    <status>completed</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Tags include bff-api; creates a scheduled job (.cs) and changes the post-upload indexing path</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Owner fixed the design (RagIndexingJobHandler retry + IScheduledJob like DeletedDocumentIndexSweepJob); explicit canonical references</model-tier-reason>
+    <effort>xhigh</effort>
+    <parallel-group>C</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>none</deps>
+    <tags>bff-api, worker, job, background</tags>
+  </metadata>
+
+  <prompt>Stop swallowing failed post-upload index attempts: hand each to the existing RagIndexingJobHandler as a retryable job, and add a catch-up IScheduledJob, built like DeletedDocumentIndexSweepJob, that enqueues documents never indexed (#3657).</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in BFF job handlers, IScheduledJob and the RAG indexing pipeline.</role>
+  <goal>A failed post-upload index attempt becomes a RagIndexing job, logged with identifiers only; a disabled-by-default catch-up job enqueues unindexed documents idempotently; tests for both pass.</goal>
+
+  <context>
+    <background>FR-21 (#3657); owner decision 2026-12-07 (notes/decisions.md#reuse). EnqueueIfApplicableAsync indexes inline (OBO) and on failure logs and returns Failed (:244-266); IndexBffUploadedDocumentAsync returns Pending when its enqueue fails. EnqueueAppOnlyIfApplicableAsync (:271) already builds a RagIndexing job. Completion is stamped as SearchIndexCompletedOn. The enqueuer's remarks record a past 403 of the app-only handler on OBO uploads.</background>
+    <relevant-files>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Ai/PostUploadIndexingEnqueuer.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/RelocatedFileIndexing.cs (:215-260)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Jobs/Handlers/RagIndexingJobHandler.cs (retryable vs poisoned :272-284)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Ai/Jobs/DeletedDocumentIndexSweepJob.cs</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Ai/Jobs/UnindexedDocumentCatchUpJob.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Infrastructure/DI/AnalysisServicesModule.cs (beside :139-145)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/appsettings.template.json</file>
+      <file role="new">tests/integration/regression/Issue3657_PostUploadIndexRetryTests.cs</file>
+      <file role="new">tests/integration/regression/Issue3657_UnindexedDocumentCatchUpTests.cs</file>
+      <file role="canonical-reference">tests/integration/regression/Issue3351_DeletedDocumentChunksRemovedTests.cs</file>
+    </relevant-files>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-036">The catch-up is an IScheduledJob registered through AddScheduledJob, one dispatch per tick, Options Enabled=false by default; no new sprk_processingjob JobType.</constraint>
+    <constraint source="ADR-052">No hand-rolled timer BackgroundService; ScheduledRagIndexingService is not extended or called.</constraint>
+    <constraint source="ADR-004">Retry and catch-up jobs carry a per-document idempotency key; payloads carry identifiers only.</constraint>
+    <constraint source="ADR-016">The catch-up pages its reads and caps enqueues per run.</constraint>
+    <constraint source="ADR-015">New log lines carry ids, counts and exception type names only (no file names, no exception messages).</constraint>
+    <constraint source="project">PR #3860 (open) edits PostUploadIndexingEnqueuer.cs and IPostUploadIndexingEnqueuer.cs; PR #1507 (open) may edit AnalysisServicesModule.cs. Check both before editing; rebase on them if they merge first. Run /conflict-check before the PR.</constraint>
+    <constraint source="project">A failed index attempt never fails the upload.</constraint>
+    <constraint source="project">The implementer states the Placement Justification in the PR (`.claude/constraints/bff-extensions.md`) and verifies BFF publish size ≤ 60 MB with the per-task delta (`.claude/constraints/azure-deployment.md`).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/jobs.md</file>
+      <file>.claude/patterns/api/background-workers.md</file>
+      <file>.claude/patterns/api/scheduled-jobs.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>docs/data-model/sprk_document-search-index-lifecycle.md</file>
+      <file>.claude/adr/ADR-004-job-contract.md</file>
+      <file>.claude/adr/ADR-036-background-job-infrastructure.md</file>
+      <file>.claude/adr/ADR-052-workload-placement.md</file>
+    </files>
+    <patterns>
+      <pattern name="Scheduled sweep" location="src/server/api/Sprk.Bff.Api/Services/Ai/Jobs/DeletedDocumentIndexSweepJob.cs">Enabled option, cron constant, heartbeat, scope per run</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Check PRs #3860 and #1507; record their state in task notes.</step>
+    <step order="2">On a failed or throwing inline index attempt with a DocumentId, enqueue an app-only RagIndexing job (reuse EnqueueAppOnlyIfApplicableAsync); keep the upload outcome.</step>
+    <step order="3">Write UnindexedDocumentCatchUpJob: select sprk_document rows with a file and no SearchIndexCompletedOn past a grace period, paged and capped; enqueue each via the same path.</step>
+    <step order="4">Register it beside DeletedDocumentIndexSweepJob with Enabled=false; add its section to appsettings.template.json.</step>
+    <step order="5">Write the retry and catch-up tests.</step>
+    <step order="6">Run tests: the BFF test project and tests/Spaarke.ArchTests.</step>
+    <step order="7">Update tasks/TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="8">Record deviations in projects/spaarke-ai-platform-consolidation-r1/notes/.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the app-only RagIndexingJobHandler cannot read OBO-uploaded files (403), STOP and escalate; do not persist user tokens or add a guest-app registration.</trigger>
+    <trigger>If PR #3860 changes the enqueue contract this task relies on, STOP and escalate.</trigger>
+    <trigger>If WorkloadPlacementGuardTests or another ArchTest rejects the new job, STOP and escalate rather than adding a baseline entry.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>notes/reuse-scan.md row 8 (owner verdict: retry via RagIndexingJobHandler; catch-up IScheduledJob like DeletedDocumentIndexSweepJob). CAPABILITY-INDEX: IScheduledJob host (src/server/shared/Spaarke.Scheduling/IScheduledJob.cs).</existing>
+    <extension>Retry: yes, reuses RagIndexingJobHandler. Catch-up: no; no scheduled job selects never-indexed documents (DeletedDocumentIndexSweepJob only removes).</extension>
+    <cost-of-doing-nothing>A document whose post-upload index attempt fails stays out of search until a user presses Send to Index.</cost-of-doing-nothing>
+  </justification>
+
+  <tools><tool name="dotnet">Build and test</tool><tool name="gh">Check PRs #3860 and #1507</tool></tools>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Ai/PostUploadIndexingEnqueuer.cs</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Ai/Jobs/UnindexedDocumentCatchUpJob.cs</output>
+    <output type="test">tests/integration/regression/Issue3657_PostUploadIndexRetryTests.cs</output>
+    <output type="test">tests/integration/regression/Issue3657_UnindexedDocumentCatchUpTests.cs</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">When the inline index attempt fails or throws, one RagIndexing job is enqueued for the document and the upload succeeds.</criterion>
+    <criterion testable="true">The failure log carries identifiers and the exception type only.</criterion>
+    <criterion testable="true">When the retry enqueue also fails, the upload succeeds and the document is left for the catch-up.</criterion>
+    <criterion testable="true">Catch-up selects documents with a file and no SearchIndexCompletedOn past the grace period; it skips indexed, file-less and too-recent ones.</criterion>
+    <criterion testable="true">Catch-up stops at its per-run cap; a second run over the same state uses the same idempotency keys.</criterion>
+    <criterion testable="true">Negative: with Enabled=false the job does not dispatch.</criterion>
+<criterion testable="true">Owner decision 2026-12-08 (task 041 escalation): catch-up also re-indexes a document whose profile completed AFTER its last index (party names written after the index ran, on the app-only upload paths: external, Console, email, Office). A document indexed after its profile is not re-selected. Identify the profile's completion from an existing column; if none can tell the order, stop and report instead of adding a column.</criterion>
+<criterion testable="true">Owner decision 2026-12-09 (supersedes the column comparison above, which no existing column supports): the app-only profile completion queues one re-index of its document through IPostUploadIndexingEnqueuer, keyed so a redelivery queues nothing new and a later re-profile queues again; a queue fault never fails the profile.</criterion>
+    <criterion testable="true">Cover the stated contract plus the edge cases named above; anything beyond needs a one-line justification in task notes.</criterion>
+  </acceptance-criteria>
+
+  <notes>spec.md FR-21, NFR-03, NFR-04. Enabling in dev is task 044.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

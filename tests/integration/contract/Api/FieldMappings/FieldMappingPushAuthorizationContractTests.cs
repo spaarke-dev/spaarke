@@ -21,6 +21,7 @@ using Spaarke.Dataverse;
 using Sprk.Bff.Api.Api.FieldMappings;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Communication;
+using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Api.FieldMappings;
@@ -141,6 +142,31 @@ public partial class FieldMappingPushAuthorizationContractTests
         host.FieldMappings.Verify(f => f.QueryChildRecordIdsAsync(
             It.IsAny<string>(), It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()),
             Times.Never, "the app-only child query (and its double-prefix bug) is no longer on this path");
+    }
+
+    [Theory(DisplayName = "rules-engine 405b: a push that would set a renewal Task to Completed is refused for that child by the route itself while renewals are on; while they are off it is written as before. Each child's stamps are read once in both positions, for whether it is a notice on a right (task 405d)")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Push_CompletingARenewalTask_FollowsTheSwitch(bool renewalsOn)
+    {
+        var stamps = new Sprk.Bff.Api.Tests.TestInfrastructure.RenewalStampReads { RenewalsOn = renewalsOn };
+        stamps.MemberKeys[ChildA] = Sprk.Bff.Api.Tests.TestInfrastructure.RenewalStampReads.RenewalDue;
+        await using var host = await PushHost.StartAsync(configure: services => services.AddSingleton(stamps.Renewals));
+        stamps.On(host.Entities);
+        host.Probe.Rights = AccessRights.Read;
+        host.ExtraSourceAttributes.Add("statuscode");
+        host.ArrangeHappyPathData(
+            rules: [PushHost.Rule("statuscode", FieldMappingFieldType.OptionSet, "statuscode", FieldMappingFieldType.OptionSet)],
+            extraSourceColumns: new() { ["statuscode"] = JsonSerializer.SerializeToElement(EventStatusCode.Completed) });
+
+        var response = await host.SendAsync(Authenticated(PushBody()));
+        var text = await response.Content.ReadAsStringAsync();
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, text);
+        JsonNode.Parse(text)!["updatedCount"]!.GetValue<int>().Should().Be(renewalsOn ? 1 : 2, text);
+        host.UpdateOnlyWrites.Select(w => w.Id).Should().BeEquivalentTo(renewalsOn ? [ChildB] : new[] { ChildA, ChildB });
+        text.Contains("rules.close.use_closure_route", StringComparison.Ordinal).Should().Be(renewalsOn);
+        stamps.Asked.Should().HaveCount(2);
     }
 
     [Fact]
@@ -447,6 +473,10 @@ public partial class FieldMappingPushAuthorizationContractTests
     [InlineData("sprk_decisionrecord")]
     [InlineData("sprk_budgetrevision")]
     [InlineData("sprk_invoicecorrection")]
+    [InlineData("sprk_processingjob")]
+    [InlineData("sprk_rulesimulation")]
+    [InlineData("sprk_docketreminder")]
+    [InlineData("sprk_notificationoutbox")]
     public async Task Push_ToATableOnlyItsWriterChanges_Is400_AndNothingIsAsked(string targetEntity)
     {
         await using var host = await PushHost.StartAsync();
@@ -462,6 +492,29 @@ public partial class FieldMappingPushAuthorizationContractTests
         host.ProbedSources.Should().BeEmpty();
         host.VerifyNothingReadOrWritten();
         host.MetadataQueries.Should().BeEmpty();
+    }
+
+    public static TheoryData<string> ImportBatchSecured => ImportBatchSecuredColumnCases.All();
+
+    /// <summary>spaarke-data-onboarding-r1 task 049 (uac-r2 DEF-45): a push whose profile maps onto a column that decides whether an import
+    /// batch may load is refused on the request, for each such column, before the profile is read.</summary>
+    [Theory]
+    [MemberData(nameof(ImportBatchSecured))]
+    public async Task Push_ARuleOntoAnImportBatchSecuredColumn_Is400_AndNothingIsAsked(string column)
+    {
+        const string table = ImportBatchSecuredColumnCases.Table;
+        await using var host = await PushHost.StartAsync();
+        host.Probe.Rights = AccessRights.Read | AccessRights.Write;
+        host.ArrangeHappyPathData(targetEntity: table, targetSet: "sprk_importbatches", lookupsToSource: ["sprk_matter"],
+            rules: [PushHost.Rule("sprk_clientreference", 0, column, 0)]);
+
+        var response = await host.SendAsync(Authenticated(PushBody(targetEntity: table)));
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        JsonNode.Parse(await response.Content.ReadAsStringAsync())!["errors"]!["targetEntity"]![0]!.GetValue<string>()
+            .Should().Be(Sprk.Bff.Api.Services.RecordCreation.RecordTableRules.ChangedOnlyByItsWriterMessage(table));
+        host.ProbedSources.Should().BeEmpty();
+        host.VerifyNothingReadOrWritten();
     }
 
     // =========================================================================================
@@ -883,6 +936,7 @@ public partial class FieldMappingPushAuthorizationContractTests
             var sourceRelationships = new List<Dictionary<string, JsonElement>>
             {
                 Relationship("sprk_assignedattorney1", "contact"),
+                Relationship("sprk_assignedattorney2", "contact"),
                 Relationship("sprk_client", "account"),
                 Relationship("sprk_client", "contact"),
             };
@@ -895,6 +949,7 @@ public partial class FieldMappingPushAuthorizationContractTests
                 Attribute("sprk_matterid", "Uniqueidentifier", secured: SecurityOf("sprk_matterid")),
                 Attribute("sprk_clientreference", "String", secured: SecurityOf("sprk_clientreference")),
                 Attribute("sprk_assignedattorney1", "Lookup", secured: SecurityOf("sprk_assignedattorney1")),
+                Attribute("sprk_assignedattorney2", "Lookup", secured: SecurityOf("sprk_assignedattorney2")),
                 Attribute("sprk_assignedattorney1name", "String", validOData: false, secured: SecurityOf("sprk_assignedattorney1name")),
                 Attribute("sprk_client", "Customer", secured: SecurityOf("sprk_client")),
                 .. ExtraSourceAttributes.Select(column => Attribute(column, "String", secured: SecurityOf(column))),
@@ -1107,6 +1162,7 @@ public partial class FieldMappingPushAuthorizationContractTests
             builder.Services.AddSingleton(sp => new Sprk.Bff.Api.Services.Dataverse.RecordFamilyReader(
                 sp.GetRequiredService<IImpersonatedCommunicationQuery>(),
                 new Microsoft.AspNetCore.DataProtection.EphemeralDataProtectionProvider(),
+                Sprk.Bff.Api.Tests.TestInfrastructure.TestLandingColumns.AllPresent(),
                 Microsoft.Extensions.Logging.Abstractions.NullLogger<Sprk.Bff.Api.Services.Dataverse.RecordFamilyReader>.Instance));
             builder.Services.AddSingleton(_ => RefusingParticipations());
             configure?.Invoke(builder.Services);

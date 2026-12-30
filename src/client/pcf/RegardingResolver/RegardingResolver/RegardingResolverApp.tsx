@@ -319,6 +319,13 @@ import type { ISecureFlagReader } from './handlers/bffWrites';
 
 const BUILD_DATE = '2026-10-05';
 
+/**
+ * spaarkeai-word-add-in-r1 task 158 fix round 3 (item 4): the warning shown when the BFF saved a re-file with some of the
+ * email's documents still being filed (its 409 `refile_unfinished`). The same words as `STILL_FILING_WARNING` in
+ * `@spaarke/communication-components`, which this control does not depend on.
+ */
+export const STILL_FILING_WARNING = 'Some documents from this email are still being filed.';
+
 // ---------------------------------------------------------------------------
 // Styles
 //
@@ -867,6 +874,9 @@ export const RegardingResolverApp: React.FC<IRegardingResolverAppProps> = ({
 
   // Local transient state — errors + write-in-flight indicator.
   const [error, setError] = React.useState<string | null>(null);
+  // spaarkeai-word-add-in-r1 task 158 fix round 3 (item 4): a write the BFF SAVED with some of the email's documents still
+  // being filed (its 409 `refile_unfinished`, which is no refusal) — shown as a warning, never as an error.
+  const [warning, setWarning] = React.useState<string | null>(null);
   const [isWriting, setIsWriting] = React.useState(false);
   const [selectedTarget, setSelectedTarget] = React.useState<IRegardingSelection | null>(null);
 
@@ -1298,6 +1308,8 @@ export const RegardingResolverApp: React.FC<IRegardingResolverAppProps> = ({
             console.warn('[RegardingResolver] Auto-detect UPDATE-mode applyRegardingSelection failed:', result.error);
             return;
           }
+          // Task 158 fix round 3 (item 4): saved; some of the email's documents are still being filed.
+          if (result.documentsStillFiling) setWarning(STILL_FILING_WARNING);
 
           setSelectedTarget(selection);
 
@@ -1418,6 +1430,7 @@ export const RegardingResolverApp: React.FC<IRegardingResolverAppProps> = ({
       };
 
       setError(null);
+      setWarning(null);
       setIsWriting(true);
       try {
         // Delegate to the shared write path — nav-prop discovery + 15-field
@@ -1428,6 +1441,9 @@ export const RegardingResolverApp: React.FC<IRegardingResolverAppProps> = ({
           setError(result.error ?? 'Failed to apply regarding fields.');
           return;
         }
+        // Task 158 fix round 3 (item 4): the BFF's 409 refile_unfinished is no refusal — the selection was saved; the
+        // email's documents still moving are the server's to finish. The refresh below still runs.
+        if (result.documentsStillFiling) setWarning(STILL_FILING_WARNING);
 
         setSelectedTarget(selection);
 
@@ -1671,6 +1687,11 @@ export const RegardingResolverApp: React.FC<IRegardingResolverAppProps> = ({
       {error && (
         <MessageBar intent="error" data-testid="regarding-resolver-error">
           <MessageBarBody>{error}</MessageBarBody>
+        </MessageBar>
+      )}
+      {warning && (
+        <MessageBar intent="warning" data-testid="regarding-resolver-still-filing-warning">
+          <MessageBarBody>{warning}</MessageBarBody>
         </MessageBar>
       )}
 

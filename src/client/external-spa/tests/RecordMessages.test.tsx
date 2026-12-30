@@ -121,16 +121,16 @@ beforeEach(() => {
 // ---------------------------------------------------------------------------
 
 describe('the thread', () => {
-  it('lists the messages oldest-to-newest with sender and time', async () => {
+  it('lists messages with no thread newest first, with sender and time', async () => {
     thread = [dto(1), dto(2, { sendername: 'Dana Okafor' }), dto(3)];
     renderMessages();
 
     const items = await screen.findAllByTestId('record-message');
     expect(items).toHaveLength(3);
     expect(items.map(li => li.textContent)).toEqual([
-      expect.stringContaining('body 1'),
-      expect.stringContaining('body 2'),
       expect.stringContaining('body 3'),
+      expect.stringContaining('body 2'),
+      expect.stringContaining('body 1'),
     ]);
     expect(within(items[1]).getByTestId('record-message-sender').textContent).toBe('Dana Okafor');
     const time = within(items[1]).getByTestId('record-message-time');
@@ -159,7 +159,7 @@ describe('the thread', () => {
     const items = await screen.findAllByTestId('record-message');
     expect(items.map(li => li.getAttribute('data-mine'))).toEqual(['false', 'true', 'false']);
     const senders = items.map(li => within(li).getByTestId('record-message-sender').textContent);
-    expect(senders).toEqual(['You', 'You', 'Unknown sender']);
+    expect(senders).toEqual(['Unknown sender', 'You', 'You']); // newest first
   });
 
   it('shows an empty state with the compose box', async () => {
@@ -368,7 +368,7 @@ describe('sending', () => {
     // The new row is the server's (isMine from the thread), the box is empty, and Send is off again.
     const items = screen.getAllByTestId('record-message');
     expect(items).toHaveLength(2);
-    expect(items[1].getAttribute('data-mine')).toBe('true');
+    expect(items[0].getAttribute('data-mine')).toBe('true'); // newest first
     expect(box().value).toBe('');
     expect(sendButton().disabled).toBe(true);
   });
@@ -480,7 +480,7 @@ describe('sending', () => {
   it('if the post worked but the re-read fails, says so, keeps the thread, and clears the sent draft', async () => {
     thread = [dto(1)];
     let readFails = false;
-    bffApiCall.mockImplementation(async (path: string, options?: RequestInit) => {
+    bffApiCall.mockImplementation(async (_path: string, options?: RequestInit) => {
       if (options?.method === 'POST') {
         readFails = true;
         return dto(99);
@@ -1495,9 +1495,12 @@ describe('message threads (task 035, FR-22)', () => {
   const entries = (): HTMLElement[] => Array.from(screen.getByTestId('record-messages-list').children) as HTMLElement[];
   const bodyOf = (el: Element): string => el.querySelector('[data-testid="record-message-text"]')?.textContent ?? '';
 
-  it('replies group under their thread, oldest first, the conversation sitting where its latest message is', async () => {
+  const threads = (): HTMLElement[] => screen.getAllByTestId('record-message-thread');
+  const header = (name: RegExp | string): HTMLElement => screen.getByRole('button', { name });
+
+  it('threads are listed most recently active first, each with its heading and count; the newest is open, the others closed', async () => {
     thread = [
-      dto(1, { threadId: T1 }),
+      dto(1, { threadId: T1, sprk_subject: 'Budget' }),
       dto(2, { threadId: T2 }),
       dto(3, { threadId: T1 }),
       dto(4, { threadId: null }),
@@ -1507,20 +1510,93 @@ describe('message threads (task 035, FR-22)', () => {
 
     await screen.findByTestId('record-messages-list');
     const list = entries();
-    // T1 (latest message 5) is last; T2 has a single message, so it is a plain item; the unthreaded one stands alone.
+    // T1 (latest message 5) is first; the unthreaded message stands alone; T2 is a thread of one message.
     expect(list.map(el => el.getAttribute('data-testid'))).toEqual([
-      'record-message',
+      'record-message-thread',
       'record-message',
       'record-message-thread',
     ]);
-    expect(bodyOf(list[0])).toBe('body 2');
+    expect(within(list[0]).getAllByTestId('record-message').map(bodyOf)).toEqual(['body 1', 'body 3', 'body 5']);
+    expect(header('Budget, 3 messages').getAttribute('aria-expanded')).toBe('true');
     expect(bodyOf(list[1])).toBe('body 4');
-    const group = list[2];
-    expect(within(group).getByTestId('record-message-thread-count').textContent).toBe(
-      '3 messages in this conversation'
-    );
-    expect(within(group).getAllByTestId('record-message').map(bodyOf)).toEqual(['body 1', 'body 3', 'body 5']);
-    expect(within(group).getByRole('group', { name: 'Conversation, 3 messages' })).toBeTruthy();
+    expect(header('Conversation, 1 message').getAttribute('aria-expanded')).toBe('false');
+    expect(within(list[2]).queryByTestId('record-message')).toBeNull();
+    expect(threads().map(t => within(t).getByTestId('record-message-thread-count').textContent)).toEqual(['3', '1']);
+  });
+
+  it('a heading opens and closes its own thread only', async () => {
+    thread = [dto(1, { threadId: T1, sprk_subject: 'One' }), dto(2, { threadId: T2, sprk_subject: 'Two' })];
+    renderMessages();
+    await screen.findByTestId('record-messages-list');
+
+    fireEvent.click(header('One, 1 message'));
+    expect(screen.getAllByTestId('record-message').map(bodyOf)).toEqual(['body 2', 'body 1']);
+    fireEvent.click(header('Two, 1 message'));
+    expect(screen.getAllByTestId('record-message').map(bodyOf)).toEqual(['body 1']);
+    expect(header('Two, 1 message').getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('two readers of the same thread each see a heading and count from their own messages, with nothing about the rest', async () => {
+    const all = [
+      dto(1, { threadId: T1, sprk_subject: 'Budget' }),
+      dto(2, { threadId: T1, sprk_subject: 'Hearing <b>date</b>' }),
+    ];
+    thread = all;
+    const one = renderMessages();
+    await screen.findByTestId('record-messages-list');
+    expect(header('Budget, 2 messages')).toBeTruthy();
+    one.unmount();
+
+    thread = [all[1]];
+    renderMessages();
+    await screen.findByTestId('record-messages-list');
+    // The subject is text: its markup is shown, never rendered.
+    expect(screen.getByTestId('record-message-thread-heading').textContent).toBe('Hearing <b>date</b>');
+    expect(screen.getByTestId('record-message-thread-heading').querySelector('b')).toBeNull();
+    expect(screen.getByTestId('record-message-thread-count').textContent).toBe('1');
+    expect(screen.getByTestId('record-detail-messages').textContent).not.toContain('Budget');
+  });
+
+  it('a new message opens its closed thread; a thread with nothing new stays closed', async () => {
+    thread = [dto(1, { threadId: T1, sprk_subject: 'One' }), dto(2, { threadId: T2, sprk_subject: 'Two' })];
+    let refresh: ThreadRefreshAction | null = null;
+    renderMessages({ embedded: true, onRefreshActionChange: a => (refresh = a) });
+    await screen.findByTestId('record-messages-list');
+    fireEvent.click(header('Two, 1 message')); // both closed now
+
+    thread = [...thread, dto(3, { threadId: T1 })];
+    await act(async () => {
+      (refresh as ThreadRefreshAction | null)?.onClick();
+    });
+
+    await waitFor(() => expect(header('One, 2 messages').getAttribute('aria-expanded')).toBe('true'));
+    expect(header('Two, 1 message').getAttribute('aria-expanded')).toBe('false');
+    expect(screen.getAllByTestId('record-message').map(bodyOf)).toEqual(['body 1', 'body 3']);
+  });
+
+  it('a sent message is visible even when its thread was closed', async () => {
+    thread = [dto(1, { threadId: T1, sprk_subject: 'One' })];
+    installNetwork(body => {
+      thread = [...thread, dto(2, { threadId: T1, sprk_body: body.sprk_body, isMine: true })];
+      return dto(99);
+    });
+    renderMessages();
+    await screen.findByTestId('record-messages-list');
+    fireEvent.click(header('One, 1 message'));
+    expect(screen.queryByTestId('record-message')).toBeNull();
+
+    type('hello');
+    fireEvent.click(sendButton());
+
+    await waitFor(() => expect(screen.getAllByTestId('record-message').map(bodyOf)).toEqual(['body 1', 'hello']));
+  });
+
+  it('the new-message notice sits above the list, where the newest thread is', async () => {
+    thread = [dto(1, { threadId: T1 })];
+    renderMessages();
+    const list = await screen.findByTestId('record-messages-list');
+    const region = screen.getByTestId('record-messages-new-region');
+    expect(region.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it('an unthreaded message stands alone, even beside messages with the same subject, sender and time', async () => {
@@ -1533,13 +1609,13 @@ describe('message threads (task 035, FR-22)', () => {
     expect(screen.getAllByTestId('record-message')).toHaveLength(3);
   });
 
-  it('messages on different threads are not merged, and a thread of one is not drawn as a conversation', async () => {
-    thread = [dto(1, { threadId: T1 }), dto(2, { threadId: T2 })];
+  it('messages on different threads are not merged, whatever their subjects', async () => {
+    thread = [dto(1, { threadId: T1, sprk_subject: 'Same' }), dto(2, { threadId: T2, sprk_subject: 'Same' })];
     renderMessages();
 
     await screen.findByTestId('record-messages-list');
-    expect(screen.queryByTestId('record-message-thread')).toBeNull();
-    expect(screen.getAllByTestId('record-message').map(el => bodyOf(el))).toEqual(['body 1', 'body 2']);
+    expect(threads()).toHaveLength(2);
+    expect(within(threads()[0]).getAllByTestId('record-message').map(bodyOf)).toEqual(['body 2']);
   });
 
   it('a body with a remote image renders without that image source, inside a conversation too', async () => {
@@ -1580,9 +1656,7 @@ describe('message threads (task 035, FR-22)', () => {
       (refresh as ThreadRefreshAction | null)?.onClick();
     });
 
-    await waitFor(() =>
-      expect(screen.getByTestId('record-message-thread-count').textContent).toBe('3 messages in this conversation')
-    );
+    await waitFor(() => expect(screen.getByTestId('record-message-thread-count').textContent).toBe('3'));
     expect(screen.getAllByTestId('record-message')).toHaveLength(3);
   });
 });

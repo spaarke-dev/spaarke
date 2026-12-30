@@ -11,8 +11,8 @@
       "expected": {
         "outcomeClass": "dispatch",
         "consumerType": "create-todo",
-        "catalogStatus": "live-catalog",
-        "seededBy": "task 002 (FR-A1/FR-A2) — CREATE-TODO@v1 Action + create-todo Binding live on spaarkedev1; mirror/constant parity pending"
+        "catalogStatus": "existing",
+        "seededBy": "task 002 (FR-A1/FR-A2) — CREATE-TODO@v1 Action + create-todo Binding live on spaarkedev1; ConsumerTypes constant added by fix/ai-catalog-boot-drift; mirror parity pending"
       },
       "notes": "E-002-05 — explicit 'to-do' noun selects the To Do create capability"
     },
@@ -25,8 +25,8 @@
       "expected": {
         "outcomeClass": "dispatch",
         "consumerType": "create-todo",
-        "catalogStatus": "live-catalog",
-        "seededBy": "task 002 (FR-A1/FR-A2) — live on spaarkedev1; mirror/constant parity pending"
+        "catalogStatus": "existing",
+        "seededBy": "task 002 (FR-A1/FR-A2) — live on spaarkedev1; ConsumerTypes constant added by fix/ai-catalog-boot-drift; mirror parity pending"
       },
       "notes": "E-002-06 — personal-action 'to do' noun selects create-todo"
     },
@@ -39,8 +39,8 @@
       "expected": {
         "outcomeClass": "dispatch",
         "consumerType": "create-project",
-        "catalogStatus": "live-catalog",
-        "seededBy": "UAT1 (2026-07-18) — CREATE-PROJECT@v1 Action + create-project Binding live on spaarkedev1 (mirror of create-matter); mirror/constant parity pending"
+        "catalogStatus": "existing",
+        "seededBy": "UAT1 (2026-07-18) — CREATE-PROJECT@v1 Action + create-project Binding live on spaarkedev1 (mirror of create-matter); ConsumerTypes constant added by fix/ai-catalog-boot-drift; mirror parity pending"
       },
       "notes": "E-UAT1-01 — core project trigger. ucId=UC-B-6 (the conversational-creation trigger family; no distinct §3 project UC — mirrors create-matter's UC-B-6)"
     },
@@ -53,8 +53,8 @@
       "expected": {
         "outcomeClass": "dispatch",
         "consumerType": "create-project",
-        "catalogStatus": "live-catalog",
-        "seededBy": "UAT1 (2026-07-18) — live on spaarkedev1; mirror/constant parity pending"
+        "catalogStatus": "existing",
+        "seededBy": "UAT1 (2026-07-18) — live on spaarkedev1; ConsumerTypes constant added by fix/ai-catalog-boot-drift; mirror parity pending"
       },
       "notes": "E-UAT1-02 — start/set-up synonym"
     },
@@ -67,8 +67,8 @@
       "expected": {
         "outcomeClass": "dispatch",
         "consumerType": "create-project",
-        "catalogStatus": "live-catalog",
-        "seededBy": "UAT1 (2026-07-18) — live on spaarkedev1; mirror/constant parity pending"
+        "catalogStatus": "existing",
+        "seededBy": "UAT1 (2026-07-18) — live on spaarkedev1; ConsumerTypes constant added by fix/ai-catalog-boot-drift; mirror parity pending"
       },
       "notes": "E-UAT1-03 — 'set up' synonym"
     },
@@ -167,7 +167,7 @@
         "outcomeClass": "dispatch",
         "consumerType": "create-todo",
         "notConsumerType": "list-tasks",
-        "catalogStatus": "live-catalog",
+        "catalogStatus": "existing",
         "seededBy": "task 002"
       },
       "notes": "E-050-07 — explicit create-todo unaffected by the list cue"
@@ -211,7 +211,7 @@
         "outcomeClass": "dispatch",
         "consumerType": "create-project",
         "notConsumerType": "create-matter",
-        "catalogStatus": "live-catalog",
+        "catalogStatus": "existing",
         "seededBy": "UAT1 (2026-07-18)"
       },
       "notes": "E-UAT1-06 — the 'project' noun selects create-project, not create-matter"

@@ -111,6 +111,47 @@ public static class OntologyWriterTelemetry
         SkipsCounter.Add(1, new KeyValuePair<string, object?>("reason", reason));
 
     /// <summary>
+    /// <c>customMetrics/ip.renewal.standing_record_unapplied</c> (spaarke-ip-module-r1 task 064a, uac-r2 condition 3): a standing-instruction
+    /// Decision Record that was written while its renewal row was then refused or could not be written. The record stays (append-only) and is
+    /// ignored by every consumer, which needs the row and the record together; a retryable cause is finished by the next trigger. Same
+    /// <see cref="MeterName"/> (CLAUDE.md §11: the Decision Record domain's existing meter, no second one).
+    /// </summary>
+    private static readonly Counter<long> IpRenewalStandingUnappliedCounter = Meter.CreateCounter<long>(
+        name: "ip.renewal.standing_record_unapplied",
+        unit: "{record}",
+        description: "Count of standing renewal Decision Records written whose renewal row write was refused or failed, by refusal code.");
+
+    /// <summary>Records one unapplied standing renewal record. <paramref name="code"/> is one of <c>IpRenewalDecisionRules</c>' bounded codes.</summary>
+    public static void RecordIpRenewalStandingUnapplied(string code) =>
+        IpRenewalStandingUnappliedCounter.Add(1, new KeyValuePair<string, object?>("code", code));
+
+    /// <summary>
+    /// <c>customMetrics/ip.renewal.standing_skip</c> (spaarke-ip-module-r1 task 064g, uac-r2 ruling on 064g's shape): a standing instruction that
+    /// met a period whose current decision a person made, and did not re-decide it. Nothing was written. Same <see cref="MeterName"/>.
+    /// </summary>
+    private static readonly Counter<long> IpRenewalStandingSkipCounter = Meter.CreateCounter<long>(
+        name: "ip.renewal.standing_skip",
+        unit: "{period}",
+        description: "Count of renewal periods a standing instruction left undecided because a person decided them, by skip code.");
+
+    /// <summary>Records one standing skip. <paramref name="code"/> is one of <c>IpRenewalDecisionRules</c>' bounded codes.</summary>
+    public static void RecordIpRenewalStandingSkip(string code) =>
+        IpRenewalStandingSkipCounter.Add(1, new KeyValuePair<string, object?>("code", code));
+
+    /// <summary>
+    /// <c>customMetrics/ip.renewal.lapse_date_no_zone</c> (spaarke-ip-module-r1 task 064g-1, uac-r2): a move away from Abandon judged against
+    /// its lapse date with no usable office zone, so the lapse date did not close it. Same <see cref="MeterName"/>.
+    /// </summary>
+    private static readonly Counter<long> IpRenewalLapseDateNoZoneCounter = Meter.CreateCounter<long>(
+        name: "ip.renewal.lapse_date_no_zone",
+        unit: "{decision}",
+        description: "Count of renewal decisions leaving Abandon whose lapse date could not be judged for want of an office time zone.");
+
+    /// <summary>Records one no-zone lapse-date judgement. <paramref name="code"/> is <c>IpRenewalDecisionRules.LapseDateNoZoneCode</c>.</summary>
+    public static void RecordIpRenewalLapseDateNoZone(string code) =>
+        IpRenewalLapseDateNoZoneCounter.Add(1, new KeyValuePair<string, object?>("code", code));
+
+    /// <summary>
     /// Records one <c>sprk_policyversion</c> validation refusal (task 022). <paramref name="reason"/> MUST be
     /// one of <see cref="OntologyWriterFailureReason"/>'s bounded-cardinality constants — never the rule body,
     /// the message template, or a validator error string.
@@ -176,6 +217,16 @@ public static class OntologyWriterTelemetry
         unit: "{signal}",
         description: "Signals the re-evaluating job wrote, updated, closed, re-raised, reassigned or was refused, by action.");
 
+    /// <summary>
+    /// <c>customMetrics/ontology.evaluator.policies_unevaluable</c> (ISS-064): policies a run could not evaluate because their subject
+    /// table or a column they name is not in this environment's schema. Not a failure of the run; it is how a stamp whose solution is
+    /// narrower than the policy set is kept visible.
+    /// </summary>
+    private static readonly Counter<long> EvaluatorPoliciesUnevaluableCounter = Meter.CreateCounter<long>(
+        name: "ontology.evaluator.policies_unevaluable",
+        unit: "{policy}",
+        description: "Policies the re-evaluating job could not evaluate because a table or column they name is not in this environment.");
+
     private static long _lastEvaluatedUnixSeconds;
 
     /// <summary>
@@ -189,10 +240,16 @@ public static class OntologyWriterTelemetry
         description: "Unix time of the re-evaluating job's last completed run in this instance (D-61: run-level, not per Signal).");
 
     /// <summary>Records one run of the re-evaluating job (task 031).</summary>
-    public static void RecordEvaluatorRun(bool succeeded, DateTimeOffset evaluatedAt, IReadOnlyDictionary<string, long> signalsByAction)
+    public static void RecordEvaluatorRun(
+        bool succeeded, DateTimeOffset evaluatedAt, IReadOnlyDictionary<string, long> signalsByAction, int policiesUnevaluable = 0)
     {
         ArgumentNullException.ThrowIfNull(signalsByAction);
         EvaluatorRunsCounter.Add(1, new KeyValuePair<string, object?>("outcome", succeeded ? "succeeded" : "failed"));
+        if (policiesUnevaluable > 0)
+        {
+            EvaluatorPoliciesUnevaluableCounter.Add(policiesUnevaluable);
+        }
+
         foreach (var (action, count) in signalsByAction)
         {
             if (count > 0)
@@ -365,6 +422,10 @@ public static class OntologyWriterFailureReason
     /// <summary>Ontology task 145 (D-123, review F1): clearing stored evidence detail that is no longer within the Signal's secure
     /// family failed in Dataverse.</summary>
     public const string SignalEvidenceRedactFailed = "signal_evidence_redact_failed";
+
+    /// <summary>spaarke-intake-pipeline-r1 (owner, 2026-12-11): filling an open Signal's empty stored evidence with its raiser's context
+    /// lines failed in Dataverse (<c>SignalWriter.FillEmptyEvidenceAsync</c>).</summary>
+    public const string SignalEvidenceFillFailed = "signal_evidence_fill_failed";
 
     /// <summary>Task 031 (D-35), task 143: re-owning a no-core Signal to its item's current owner team failed (uac-r2's
     /// <c>ReownOrdinaryRowAsync</c> answered Failed, or faulted).</summary>

@@ -8,7 +8,7 @@
  *   import { createEbillingViteConfig } from "../vite.ebilling.shared";
  *   export default createEbillingViteConfig(path.dirname(fileURLToPath(import.meta.url)));
  *
- * It is the wizard pages' factory (`../vite.wizard.shared.ts`) plus what the five e-billing configs had that the wizards did not: the
+ * It is the code-page factory (`../vite.wizard.shared.ts`) plus what the five e-billing configs had that the wizards did not: the
  * single-copy dedupe of React, Fluent and `scheduler`, and the CommonJS mixed-module transform. Output shape is unchanged from the five
  * per-page copies this replaced: a single-file HTML (`dist/index.html`, JS and CSS inlined) that the page's `build` script renames to its
  * web resource name.
@@ -19,12 +19,12 @@
  * @param pageDir absolute path of the page folder (its `node_modules` and `src` are used).
  */
 import path from "path";
-import { createWizardViteConfig } from "./vite.wizard.shared";
+import { createCodePageViteConfig, SINGLE_COPY_DEDUPE } from "./vite.wizard.shared";
 
 export function createEbillingViteConfig(pageDir: string) {
-  return createWizardViteConfig(pageDir, {
+  return createCodePageViteConfig(pageDir, {
     extraSourceDirs: [path.resolve(__dirname, "_ebilling-shared")],
-    dedupe: ["react", "react-dom", "scheduler", "@fluentui/react-components", "@fluentui/react-icons"],
+    dedupe: SINGLE_COPY_DEDUPE,
     commonjsMixedEsModules: true,
   });
 }

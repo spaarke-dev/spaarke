@@ -231,9 +231,14 @@ describe('TodoService.createTodo -- file upload + document link (ISS-027 / task 
       expect(column in docPayload).toBe(false);
     }
     expect(docPayload['sprk_documentname']).toBe('brief.pdf');
-    const attach = authenticatedFetch.mock.calls.find(([url]: [string]) => url.endsWith('/api/v1/documents/doc-guid-x/file'));
+    const attach = authenticatedFetch.mock.calls.find(([url]: [string]) =>
+      url.endsWith('/api/v1/documents/doc-guid-x/file')
+    );
     expect(attach).toBeDefined();
-    expect(JSON.parse((attach as [string, RequestInit])[1].body as string)).toEqual({ driveId: 'drive-1', itemId: 'drive-item-1' });
+    expect(JSON.parse((attach as [string, RequestInit])[1].body as string)).toEqual({
+      driveId: 'drive-1',
+      itemId: 'drive-item-1',
+    });
   });
 
   it('withFiles_fallsBackToLiteralNavProp_whenDiscoveryReturnsNoEntries', async () => {

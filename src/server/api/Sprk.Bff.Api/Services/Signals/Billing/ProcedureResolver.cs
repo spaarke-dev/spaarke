@@ -1111,6 +1111,9 @@ public static class ProcedureResolver
                     ProcedureEntity.VersionEffectiveToColumn, ProcedureEntity.VersionStatusColumn,
                     // DEF-061: an environment without this column rejects the query, which propagates (fail closed): a missing column is
                     // never read as "not published". A row's own null (the SDK omits an empty column) is the only "not published".
+                    // The column is field-secured (#4482): a reader without read on it gets the same null and no error, so the identity
+                    // behind this read (the BFF's application user) must be able to read it. Set-EbillingProcedurePeopleFieldSecurity.ps1
+                    // -Verify checks the lock.
                     ProcedureEntity.VersionPublishedOnColumn),
                 NoLock = true,
             };

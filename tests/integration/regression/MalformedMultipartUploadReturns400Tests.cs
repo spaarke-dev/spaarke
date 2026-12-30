@@ -164,6 +164,10 @@ public sealed class MalformedMultipartUploadReturns400Tests : IClassFixture<Malf
         {
         }
 
+        // The client can see the cancellation before the route has run its catch, so wait for the server's outcome first: the route's own
+        // 499 line, or an Error from the global handler (which the assertions below then report).
+        await _fixture.Warnings.WaitForAsync(e => (e.Level == LogLevel.Debug && e.Message.Contains("answered 499")) || e.Level >= LogLevel.Error, TimeSpan.FromSeconds(30));
+
         _fixture.Warnings.Entries.Where(e => e.Level >= LogLevel.Warning && !e.Message.StartsWith("Bearer token present but unreadable")).Select(e => e.Level + ": " + e.Message)
             .Should().BeEmpty("an abandoned upload is not a fault and must not reach the global handler (the fake-auth host's own bearer-token warning is unrelated)");
         // The route itself handled it (the test server can report an abandoned request to the client as a cancellation, so the status alone cannot show that).

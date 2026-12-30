@@ -22,8 +22,10 @@ namespace Spaarke.ArchTests;
 /// falling back to the relationship's referenced name for a table the solution does not carry. Privilege names are compared
 /// case-insensitively: Dataverse resolves them that way, and the repo already holds both <c>prvAppendTosprk_analysisaction</c>
 /// (Spaarke AI Analysis Admin) and the live <c>prvAppendTosprk_AnalysisAction</c> spelling.</para>
-/// <para><b>Two further sources.</b> Every key of <see cref="TodoRegardingBuilder.SignalAndDecisionRecordRegardingLookupByEntity"/>
-/// (the parents the BFF actually writes a regarding lookup to), and <see cref="SubjectTablesWithoutLookup"/>.</para>
+/// <para><b>Two further sources.</b> Every key of both ledger tables' regarding maps
+/// (<see cref="TodoRegardingBuilder.RegardingLookupsByHostTable"/> for <c>sprk_signal</c> and <c>sprk_decisionrecord</c>: the parents the BFF
+/// actually writes a regarding lookup to, including a Decision-Record-only subject such as <c>sprk_importbatch</c>, spaarke-data-onboarding-r1
+/// task 036a), and <see cref="SubjectTablesWithoutLookup"/>.</para>
 /// </remarks>
 public class OntologyWriterAppendToGuardTests
 {
@@ -47,6 +49,19 @@ public class OntologyWriterAppendToGuardTests
     /// </summary>
     private static readonly string[] StandingGrants = ["prvAppendToUser"];
 
+    /// <summary>
+    /// Required grants the role source does not hold YET, each with its reason (a ratchet: a line the role then holds fails as stale).
+    /// Empty: spaarke-ip-module-r1 task 023 criterion 4 slice B declared the IP grants (AppendTo on the right and the family) in the role
+    /// source, with the rest of the IP close grant (<c>IpCloseWriterRoleGuardTests</c>); the live role follows through
+    /// <c>scripts/Set-OntologyWriterIpCloseGrant.ps1</c> (uac-r2 gate, owner OK).
+    /// </summary>
+    private static readonly IReadOnlyDictionary<string, string> PendingRoleGrants = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Every parent the BFF writes a regarding lookup to on a ledger table: the union of the two hosts' maps (task 023 criterion 4 split
+    /// them: the Decision Record's adds the IP right and family; the Signal's does not).</summary>
+    private static IEnumerable<string> LedgerRegardingParents() =>
+        LedgerTables.SelectMany(t => TodoRegardingBuilder.RegardingLookupsByHostTable[t].Keys).Distinct(StringComparer.OrdinalIgnoreCase);
+
     private static string SolutionRoot => Path.Combine(SourceScan.RepoRoot, "src", "dataverse", "solutions", "SpaarkeMaster");
 
     [Fact(DisplayName = "Spaarke Ontology Service holds AppendTo on every Signal / Decision Record lookup target (DI-107)")]
@@ -59,6 +74,11 @@ public class OntologyWriterAppendToGuardTests
 
         var role = File.ReadAllText(Path.Combine(SolutionRoot, "Roles", WriterRoleFile));
         var missing = Missing(role, required.Concat(StandingGrants));
+
+        // A pending grant that the role now holds is stale: delete its line (the ratchet only shrinks).
+        var stale = PendingRoleGrants.Keys.Where(p => !Missing(role, [p]).Any()).ToList();
+        Assert.True(stale.Count == 0, "Stale PendingRoleGrants line(s), the role now holds them; delete them:\n  " + string.Join("\n  ", stale));
+        missing = missing.Where(m => !PendingRoleGrants.ContainsKey(m)).ToList();
 
         Assert.True(missing.Count == 0,
             "Spaarke Ontology Service is missing AppendTo on a table a Signal / Decision Record lookup points at; the writer's create/update "
@@ -82,9 +102,13 @@ public class OntologyWriterAppendToGuardTests
             Assert.Contains(expected, required, StringComparer.OrdinalIgnoreCase);
         }
 
-        // Every parent the BFF writes a regarding lookup to.
-        foreach (var parent in TodoRegardingBuilder.SignalAndDecisionRecordRegardingLookupByEntity.Keys)
+        // Every parent the BFF writes a regarding lookup to, on either ledger table.
+        foreach (var parent in LedgerRegardingParents())
             Assert.Contains("prvAppendTo" + SchemaSuffix(parent, EntitySchemaNames()), required, StringComparer.OrdinalIgnoreCase);
+
+        // spaarke-data-onboarding-r1 task 036a: the Decision-Record-only subject, required through the Decision Record's own map. Task
+        // 011's script creates the column; the solution's relationship files declare it (Other/Relationships/sprk_importbatch.xml, from the DEV export).
+        Assert.Contains("prvAppendTosprk_importbatch", required, StringComparer.OrdinalIgnoreCase);
 
         // The ebilling 026 subject.
         Assert.Contains("prvAppendTosprk_BillingEvent", required, StringComparer.OrdinalIgnoreCase);
@@ -171,7 +195,7 @@ public class OntologyWriterAppendToGuardTests
 
         foreach (var target in LookupTargets())
             tables.Add(SchemaSuffix(target, schemaNames));
-        foreach (var parent in TodoRegardingBuilder.SignalAndDecisionRecordRegardingLookupByEntity.Keys)
+        foreach (var parent in LedgerRegardingParents())
             tables.Add(SchemaSuffix(parent, schemaNames));
         foreach (var subject in SubjectTablesWithoutLookup)
             tables.Add(SchemaSuffix(subject, schemaNames));

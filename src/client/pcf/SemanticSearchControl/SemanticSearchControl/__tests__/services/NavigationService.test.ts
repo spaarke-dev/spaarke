@@ -33,13 +33,6 @@ jest.mock('@spaarke/auth', () => ({
   authenticatedFetch: jest.fn(),
 }));
 
-// Mock `./ThemeService` — its `getEffectiveDarkMode` transitively imports
-// `@spaarke/ui-components` (ESM), which ts-jest does not transform.
-// The envelope encoder does not use ThemeService.
-jest.mock('../../services/ThemeService', () => ({
-  getEffectiveDarkMode: jest.fn().mockReturnValue(false),
-}));
-
 import { buildSemanticSearchEnvelope } from '../../services/NavigationService';
 
 /**

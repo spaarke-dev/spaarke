@@ -8,7 +8,7 @@ namespace Spaarke.ArchTests;
 /// the ENDPOINT (FinanceAuthorizationFilter), and the two services behind them stay caller-free.
 /// </summary>
 /// <remarks>
-/// <para><b>Why this is a boundary, not a preference.</b> <c>SpendSnapshotGenerationJobHandler</c> calls
+/// <para><b>Why this is a boundary, not a preference.</b> <c>SignalReevaluationJob</c> (ontology task 232) calls
 /// <c>FinanceRollupService</c> from a background job with no caller token. A caller check moved INTO the service
 /// would either break that job or tempt an app-only fallback — the exact disclosure task 130 closes. So neither
 /// service may take a dependency on anything that carries a caller: the authorization seam, the access data
@@ -57,7 +57,7 @@ public class RecalculateServicesCallerFreeGuardTests
         Assert.True(
             result.IsSuccessful,
             "A recalculate service took a dependency on caller context. The caller check belongs in the route's "
-            + "FinanceAuthorizationFilter: SpendSnapshotGenerationJobHandler calls FinanceRollupService with no "
+            + "FinanceAuthorizationFilter: SignalReevaluationJob calls FinanceRollupService with no "
             + "caller, so a check inside the service breaks the job or invites an app-only fallback. Failing types: "
             + string.Join(", ", result.FailingTypeNames ?? Array.Empty<string>()));
     }

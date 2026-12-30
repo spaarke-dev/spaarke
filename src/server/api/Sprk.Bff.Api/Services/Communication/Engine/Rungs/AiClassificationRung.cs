@@ -26,6 +26,12 @@ namespace Sprk.Bff.Api.Services.Communication.Engine.Rungs;
 /// rung-3 structural detectors emit metadata-only signals.
 /// </para>
 /// <para>
+/// <b>When it runs.</b> Inside the evaluation, except for an email saved from Outlook, whose save leaves it out
+/// (<see cref="AssociationContext.DeferClassification"/>) and whose enrichment job adds the same signals to the stored trail
+/// (<see cref="IncomingAssociationResolver.AddDeferredClassificationAsync"/>, spaarkeai-word-add-in-r1 task 167). Every signal's
+/// provenance starts with <see cref="AssociationProvenanceJson.ClassificationPrefix"/>; that is how a stored one is recognised.
+/// </para>
+/// <para>
 /// <b>Privilege is a flag, never a decision (ADR-015).</b> When the classification flags privilege, the rung
 /// emits an additional metadata-only signal (<c>Category="privilege-flag"</c>) — a signal for the reviewer,
 /// never a filing/redaction decision.

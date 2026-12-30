@@ -96,17 +96,12 @@ public sealed class ArmWhatIfDriftDetector : IUpgradeDriftDetector
             $"/subscriptions/{request.SubscriptionId}", deploymentName);
         var deploymentResource = _armClient.GetArmDeploymentResource(deploymentResourceId);
 
-        // RequestFailedException is intentionally NOT caught here — it is a
-        // genuine infra fault (per IUpgradeDriftDetector's contract: "infra
-        // faults... throw so the handler can classify per §4C") and
-        // H2aBicepInfraDeployHandler's own catch around this detector call
-        // already logs with fuller context (runId + customerId); a
-        // catch-log-rethrow here would just duplicate that log entry at a
-        // lower information level (parity with ArmKeyVaultRefProbe, task 123).
-        var operation = await deploymentResource
+        // RequestFailedException is intentionally NOT caught here — it is a genuine infra fault (per IUpgradeDriftDetector's
+        // contract: "infra faults... throw so the handler can classify per §4C"), and H2aBicepInfraDeployHandler's own catch logs
+        // it once, with fuller context and without ARM's text (the call sends app-setting values).
+        var result = (await deploymentResource
             .WhatIfAsync(WaitUntil.Completed, whatIfContent, cancellationToken)
-            .ConfigureAwait(false);
-        var result = operation.Value;
+            .ConfigureAwait(false)).Value;
 
         var driftChanges = (result.Changes ?? Array.Empty<WhatIfChange>())
             .Where(IsNonBenignChange)
@@ -143,8 +138,7 @@ public sealed class ArmWhatIfDriftDetector : IUpgradeDriftDetector
         var summary = driftChanges.Select(c => new
         {
             resourceId = c.ResourceId,
-            changeType = c.ChangeType.ToString(),
-            unsupportedReason = c.UnsupportedReason,
+            changeType = c.ChangeType.ToString(), // ARM's free text (unsupportedReason) stays out: the call sends app-setting values.
         });
         var payload = new
         {

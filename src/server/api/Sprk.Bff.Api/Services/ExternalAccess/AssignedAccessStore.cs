@@ -1006,7 +1006,8 @@ public class AssignedAccessStore
     }
 
     /// <summary>
-    /// Task 114 (owner round 67 amendment 4(b)): roots of one type whose Access Permission is RESTRICTED, newest change
+    /// Task 114 (owner round 67 amendment 4(b)): roots of one type whose Access Permission is RESTRICTED (or, #3705, a value
+    /// that is no known level, which ranks as Restricted), newest change
     /// first (<c>$orderby=modifiedon desc</c>, so a capped scan keeps the most recently changed roots and drops the
     /// oldest) — the candidates of <see cref="Sprk.Bff.Api.Infrastructure.ExternalAccess.RestrictedExternalShareRemover"/> in the
     /// job (a share made through the platform's Share dialog after the record became Restricted). <c>Truncated</c> when more
@@ -1030,7 +1031,11 @@ public class AssignedAccessStore
         ExternalGrantRootType rootType, DateTimeOffset? modifiedSince, CancellationToken ct)
     {
         var idColumn = RootIdColumnFor(rootType);
-        var filter = $"sprk_accesspermission eq {ExternalParticipationService.AccessPermissionRestricted}";
+        // #3705: a value that is no known level ranks as Restricted, so it is a candidate too (every value but blank, Standard
+        // and Limited; InheritedAccessPermission.RanksAsRestricted).
+        var filter = string.Create(CultureInfo.InvariantCulture,
+            $"(sprk_accesspermission ne null and sprk_accesspermission ne {Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.Standard} " +
+            $"and sprk_accesspermission ne {Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.Limited})");
         if (modifiedSince is { } since)
             filter += string.Create(CultureInfo.InvariantCulture, $" and modifiedon ge {since.UtcDateTime:yyyy-MM-ddTHH:mm:ssZ}");
 

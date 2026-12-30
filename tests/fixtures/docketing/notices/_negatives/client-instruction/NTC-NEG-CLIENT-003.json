@@ -1,0 +1,32 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-NEG-CLIENT-003",
+  "synthetic": true,
+  "channel": "email",
+  "email": {
+    "from": "Ysolde Fairweather <ysolde@fennimore.example>",
+    "to": [
+      "docketing@tavistock-rune.example"
+    ],
+    "sentAt": "2026-07-22T19:42:00Z",
+    "subject": "Renew registration 7,192,771",
+    "body": "Dear team,\n\nPlease renew our registration No. 7,192,771 when the window opens. Same goods and services, no changes. Let us know the cost in advance.\n\nRegards,\nYsolde Fairweather"
+  },
+  "label": {
+    "kind": "negative",
+    "negativeCategory": "client-instruction",
+    "route": "intake",
+    "routeReason": "Client renewal instruction; an instruction, not an office notice (D-DK renewal decision).",
+    "lookAlikeOf": "US.TM.POSTREG.OA.ISSUED",
+    "assetMatch": {
+      "numberKind": "registrationNumber",
+      "normalised": "7192771",
+      "span": {
+        "part": "email.subject",
+        "start": 19,
+        "end": 28,
+        "text": "7,192,771"
+      }
+    }
+  }
+}

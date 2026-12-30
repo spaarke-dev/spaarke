@@ -102,7 +102,7 @@ public partial class SignalReevaluationJobTests
         signals.Take(2).Should().OnlyContain(s => !IsOpen(h, s));
         signals.Skip(2).Should().OnlyContain(s => IsOpen(h, s), "the rest stay open and are reported, to be closed by a run that reads them");
         h.Log.Should().Contain(e => e.Level == LogLevel.Error && e.EventId.Id == OntologyWriterEvents.EvaluatorPolicyFailed.Id
-            && e.Exception is TimeoutException && e.Message.Contains("on page 2") && e.Message.Contains("2 were read in all"));
+            && e.Exception == null && e.Message.Contains("(TimeoutException)") && e.Message.Contains("on page 2") && e.Message.Contains("2 were read in all"));
         h.Log.Should().Contain(e => e.Level == LogLevel.Error && e.Message.Contains("were not all read: 2 were read"));
     }
 
@@ -155,7 +155,7 @@ public partial class SignalReevaluationJobTests
         outcome.IsComplete.Should().BeFalse();
         outcome.PolicyFailures.Should().Be(1);
         signals.Take(2).Should().OnlyContain(s => !IsOpen(h, s));
-        h.Log.Should().Contain(e => e.Level == LogLevel.Error && e.Exception != null && e.Exception.Message.Contains("id cursor did not advance"));
+        h.Log.Should().Contain(e => e.Level == LogLevel.Error && e.Exception == null && e.Message.Contains("(InvalidOperationException)"));
     }
 
     [Fact]
@@ -239,7 +239,7 @@ public partial class SignalReevaluationJobTests
         faulted.IsComplete.Should().BeFalse();
         faulted.Policies.Should().HaveCount(2);
         h.Log.Should().Contain(e => e.Level == LogLevel.Error && e.EventId.Id == OntologyWriterEvents.EvaluatorPolicyFailed.Id
-            && e.Exception is TimeoutException && e.Message.Contains("enabled policies could not be read on page 2") && e.Message.Contains("2 were read in all"));
+            && e.Exception == null && e.Message.Contains("(TimeoutException)") && e.Message.Contains("enabled policies could not be read on page 2") && e.Message.Contains("2 were read in all"));
 
         // More full pages than the bound: reported truncated, not returned as the whole list.
         h.Sysadmin.FaultOn = null;

@@ -68,4 +68,61 @@ public sealed class IntakeEngineStepModelTests
         state.StepRunsDispatch("outputs", new IntakeEngineDispatchId(run, "redline", 1)).Should().BeFalse("a step that is no operation runs no dispatch");
         state.StepRunsDispatch(null, new IntakeEngineDispatchId(run, "redline", 1)).Should().BeFalse();
     }
+
+    // ── Task 021c-1: a step key of subject k ≥ 1 is "name@k" (IntakeSubjectKeys) ─────────────────────────────
+
+    [Theory]
+    [InlineData("segment@1", "segment", 1)]
+    [InlineData("redline.repair@1", "redline.repair", 1)]
+    [InlineData("redline@1", "redline", 1)]
+    [InlineData("redline@12", "redline", 12)]
+    [InlineData("redline", "redline", 0)]
+    [InlineData("redline@0", "redline@0", 0)]
+    [InlineData("redline@01", "redline@01", 0)]
+    [InlineData("redline@", "redline@", 0)]
+    [InlineData("redline@x", "redline@x", 0)]
+    [InlineData("redline@-1", "redline@-1", 0)]
+    [InlineData("@1", "@1", 0)]
+    public void Split_IsTheNameAndSubjectOfAScopedKey_AndAnyOtherKeyIsASubjectZeroName(string key, string name, int subject)
+    {
+        IntakeSubjectKeys.Split(key).Should().Be((name, subject));
+        if (subject > 0)
+        {
+            IntakeSubjectKeys.Scope(name, subject).Should().Be(key, "Scope and Split are inverses");
+        }
+    }
+
+    [Fact]
+    public void Scope_IsTheNameForSubjectZero_SoARunWithOneSubjectKeepsItsKeys() =>
+        IntakeSubjectKeys.Scope("redline.repair", 0).Should().Be("redline.repair");
+
+    [Theory]
+    [InlineData("segment@1", "segment", false)]
+    [InlineData("redline@1", "redline", false)]
+    [InlineData("redline.repair@1", "redline", true)]
+    [InlineData("redline.repair@2", "redline", true)]
+    [InlineData("outputs@1", null, false)]
+    public void OperationOfStep_AndIsRepairStep_SplitASubjectKeyFirst(string step, string? operation, bool isRepair)
+    {
+        IntakeEngineOperations.OperationOfStep(step).Should().Be(operation);
+        IntakeEngineOperations.IsRepairStep(step).Should().Be(isRepair);
+    }
+
+    [Fact]
+    public void BeginExternalStep_ASecondSubjectsStepTakesTheNextAttemptOfItsOperation_AndOnlyMatchesItsOwnDispatch()
+    {
+        var run = Guid.Parse("01300000-0000-4000-8000-0000000000a9");
+        var state = new IntakeRunState();
+
+        state.BeginExternalStep("segment", Now).Should().Be(1);
+        state.BeginExternalStep("segment@1", Now).Should().Be(2);
+        state.BeginExternalStep("redline", Now).Should().Be(2);
+        state.BeginExternalStep("redline@1", Now).Should().Be(3);
+        state.BeginExternalStep("redline.repair@1", Now).Should().Be(4);
+
+        state.StepRunsDispatch("segment@1", new IntakeEngineDispatchId(run, "segment", 2)).Should().BeTrue();
+        state.StepRunsDispatch("segment@1", new IntakeEngineDispatchId(run, "segment", 1)).Should().BeFalse("attempt 1 is subject 0's segment");
+        state.StepRunsDispatch("redline@1", new IntakeEngineDispatchId(run, "redline", 2)).Should().BeFalse("attempt 2 is subject 0's redline");
+        state.StepRunsDispatch("redline.repair@1", new IntakeEngineDispatchId(run, "redline", 4)).Should().BeTrue();
+    }
 }

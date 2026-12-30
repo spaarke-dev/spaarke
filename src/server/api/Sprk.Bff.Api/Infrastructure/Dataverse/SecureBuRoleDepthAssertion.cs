@@ -115,6 +115,12 @@ public static class SecureBuRoleDepthAssertion
         ("sprk_policy", "prvReadsprk_Policy"),
         ("sprk_policyversion", "prvReadsprk_PolicyVersion"),
         ("sprk_storedfile", "prvReadsprk_StoredFile"),
+
+        // spaarke-rules-engine-r1 task 418 (uac-r2 pass 1 item 1): the docketing administrator marker IS this privilege, and the rows are
+        // impact reports and change sets owned by the restricted-content owner team (413a-2b D6), so the census grades its Read like the
+        // hard-deny tables' (listed whatever the owner decides on the role's depth, which is held). Not a hard-deny table of the resolver
+        // (RecordOwnershipResolver.RestrictedContentTables): the only depth-list entry outside it.
+        ("sprk_rulesimulation", "prvReadsprk_RuleSimulation"),
     };
 
     /// <summary>The role that legitimately anchors ownership inside the secure BU (design §5.1a).</summary>

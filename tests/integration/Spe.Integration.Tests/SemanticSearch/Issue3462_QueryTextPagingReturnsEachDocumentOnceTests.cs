@@ -246,12 +246,16 @@ public sealed class Issue3462_QueryTextPagingReturnsEachDocumentOnceTests
     [Fact]
     public async Task ARowOfAnEarlierPage_IsNeverEnrichedFromDataverse()
     {
-        var index = IndexWithDocumentAAtRows0And25();
+        // Dataverse document ids are GUIDs; only those are read from Dataverse (#3500). Document A is at rows 0 and 25.
+        static string Id(int n) => $"00000000-0000-4000-8000-{n:D12}";
+        var documentA = Id(999);
+        var index = new RankedIndex(Enumerable.Range(0, 60).Select(i => (string?)(i is 0 or 25 ? documentA : Id(i))).ToList());
 
         var page = await index.CreateService().SearchAsync(Request(limit: 20, offset: 25), Tenant);
 
+        page.Results.Should().HaveCount(19);
         index.EnrichedIds.Should().BeEquivalentTo(page.Results.Select(r => r.DocumentId));
-        index.EnrichedIds.Should().NotContain("doc-A");
+        index.EnrichedIds.Should().NotContain(documentA);
     }
 
     private static SemanticSearchRequest Request(
@@ -453,11 +457,11 @@ public sealed class Issue3462_QueryTextPagingReturnsEachDocumentOnceTests
 
             var documents = new Mock<IDocumentDataverseService>();
             documents
-                .Setup(d => d.GetDocumentAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
-                .ReturnsAsync((string id, CancellationToken _) =>
+                .Setup(d => d.GetDocumentSearchDetailsAsync(It.IsAny<IReadOnlyCollection<Guid>>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync((IReadOnlyCollection<Guid> ids, CancellationToken _) =>
                 {
-                    EnrichedIds.Add(id);
-                    return new DocumentEntity { Id = id, Name = id };
+                    EnrichedIds.AddRange(ids.Select(id => id.ToString()));
+                    return ids.Select(id => new DocumentEntity { Id = id.ToString(), Name = id.ToString() }).ToList();
                 });
 
             return new SemanticSearchService(

@@ -1,9 +1,12 @@
 # Pester 5.7.1. Run: Import-Module Pester -RequiredVersion 5.7.1 -Force; Invoke-Pester tests/scripts/Set-ThreadFlagFieldSecurity.Tests.ps1
 # CI: .github/workflows/ci-standalone-checks.yml, job owner-teams-script-tests (ubuntu-latest).
 # field-mapping-server-write-path-r1 task 054b: scripts/Set-ThreadFlagFieldSecurity.ps1 over a mocked Dataverse (every write
-# is a test failure). Pins precondition (p0): each of the eight columns must exist before anything else is read or written,
-# in every mode; a missing sprk_directrecipient names scripts/Set-DirectRecipientSchema.ps1 -Apply and exits 1.
-# Must not fire: with all eight columns present the script passes (p0) and goes on to the profile reads.
+# is a test failure). Pins precondition (p0): each of the nine columns must exist before anything else is read or written,
+# in every mode; a missing sprk_directrecipient or private-context column names "import SpaarkeMaster 1.3.6.0 or later"
+# (#3729) FIRST, and its schema script only as the fallback for an environment not on that release (dev), and exits 1; a
+# missing retry marker sprk_documentfilingpending (task 154) names "import SpaarkeMaster 1.3.7.0 or later" first and
+# scripts/Set-DocumentFilingMarkerSchema.ps1 only as the dev fallback, and never the DirectMessage:* rule.
+# Must not fire: with all nine columns present the script passes (p0) and goes on to the profile reads.
 
 BeforeAll {
     $script:RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..' '..')).Path
@@ -19,7 +22,7 @@ BeforeAll {
     function Reset-World {
         $global:SetThreadFlagFieldSecurityTest_Columns = @{
             sprk_communicationthread = @('sprk_communicationthreadid', 'sprk_name', 'sprk_threadtype', 'sprk_isdefaultthread')
-            sprk_communication       = @('sprk_communicationid', 'sprk_name', 'sprk_sentby', 'sprk_directrecipient', 'sprk_communicationthread', 'sprk_privatecontextmatter', 'sprk_privatecontextproject', 'sprk_privatecontextworkassignment')
+            sprk_communication       = @('sprk_communicationid', 'sprk_name', 'sprk_sentby', 'sprk_directrecipient', 'sprk_communicationthread', 'sprk_privatecontextmatter', 'sprk_privatecontextproject', 'sprk_privatecontextworkassignment', 'sprk_documentfilingpending')
         }
         $global:SetThreadFlagFieldSecurityTest_Reads = [System.Collections.Generic.List[string]]::new()
     }
@@ -55,7 +58,7 @@ Describe 'Set-ThreadFlagFieldSecurity.ps1 precondition (p0): every target column
         }
     }
 
-    It 'refuses with exit 1 and names Set-DirectRecipientSchema.ps1 -Apply when sprk_directrecipient is missing (<Mode>)' -ForEach @(
+    It 'refuses with exit 1, naming the SpaarkeMaster 1.3.6.0 import before Set-DirectRecipientSchema.ps1, when sprk_directrecipient is missing (<Mode>)' -ForEach @(
         @{ Mode = 'dry run'; Extra = @{} }
         @{ Mode = 'Apply'; Extra = @{ Apply = $true } }
         @{ Mode = 'Verify'; Extra = @{ Verify = $true } }
@@ -66,8 +69,10 @@ Describe 'Set-ThreadFlagFieldSecurity.ps1 precondition (p0): every target column
 
         $r.Thrown | Should -BeNullOrEmpty
         $r.ExitCode | Should -Be 1
-        $r.Output | Should -Match 'sprk_communication\.sprk_directrecipient does not exist'
-        $r.Output | Should -Match 'Set-DirectRecipientSchema\.ps1 -Apply'
+        $r.Output | Should -Match 'sprk_communication\.sprk_directrecipient does not exist in this environment; import SpaarkeMaster 1\.3\.6\.0 or later first'
+        $r.Output | Should -Match 'not on SpaarkeMaster 1\.3\.6\.0 or later, e\.g\. dev: run scripts/Set-DirectRecipientSchema\.ps1 -Apply'
+        $r.Output.IndexOf('Import SpaarkeMaster 1.3.6.0 or later') | Should -BeLessThan $r.Output.IndexOf('run scripts/Set-DirectRecipientSchema.ps1 -Apply instead')
+        $r.Output.IndexOf('Import SpaarkeMaster 1.3.6.0 or later') | Should -BeGreaterThan -1
         $r.Output | Should -Match 'Nothing was written'
         # 054b's binding rule applies while a 054b column is missing: -Apply and -Verify say to leave the Direct settings unset.
         if ($Mode -ne 'dry run') { $r.Output | Should -Match 'leave DirectMessage:BusinessUnitName and DirectMessage:OwnerTeamName UNSET' }
@@ -75,7 +80,7 @@ Describe 'Set-ThreadFlagFieldSecurity.ps1 precondition (p0): every target column
         @($global:SetThreadFlagFieldSecurityTest_Reads | Where-Object { $_ -notmatch '/organizations\?|/Attributes\?' }) | Should -BeNullOrEmpty
     }
 
-    It 'refuses with exit 1 and names Set-PrivateContextSchema.ps1 -Apply when <Column> is missing (<Mode>) (task 056b)' -ForEach @(
+    It 'refuses with exit 1, naming the SpaarkeMaster 1.3.6.0 import before Set-PrivateContextSchema.ps1, when <Column> is missing (<Mode>) (task 056b)' -ForEach @(
         foreach ($c in @('sprk_privatecontextmatter', 'sprk_privatecontextproject', 'sprk_privatecontextworkassignment')) {
             foreach ($m in @(@{ Mode = 'dry run'; Extra = @{} }, @{ Mode = 'Apply'; Extra = @{ Apply = $true } }, @{ Mode = 'Verify'; Extra = @{ Verify = $true } })) {
                 @{ Column = $c; Mode = $m.Mode; Extra = $m.Extra }
@@ -88,8 +93,10 @@ Describe 'Set-ThreadFlagFieldSecurity.ps1 precondition (p0): every target column
 
         $r.Thrown | Should -BeNullOrEmpty
         $r.ExitCode | Should -Be 1
-        $r.Output | Should -Match "sprk_communication\.$Column does not exist"
-        $r.Output | Should -Match 'Set-PrivateContextSchema\.ps1 -Apply'
+        $r.Output | Should -Match "sprk_communication\.$Column does not exist in this environment; import SpaarkeMaster 1\.3\.6\.0 or later first"
+        $r.Output | Should -Match 'not on SpaarkeMaster 1\.3\.6\.0 or later, e\.g\. dev: run scripts/Set-PrivateContextSchema\.ps1 -Apply'
+        $r.Output.IndexOf('Import SpaarkeMaster 1.3.6.0 or later') | Should -BeGreaterThan -1
+        $r.Output.IndexOf('Import SpaarkeMaster 1.3.6.0 or later') | Should -BeLessThan $r.Output.IndexOf('run scripts/Set-PrivateContextSchema.ps1 -Apply instead')
         $r.Output | Should -Not -Match 'Set-DirectRecipientSchema'
         # An environment missing only the 056 columns may already run Direct messages: never told to leave DirectMessage:* unset.
         $r.Output | Should -Not -Match 'DirectMessage:'
@@ -106,9 +113,32 @@ Describe 'Set-ThreadFlagFieldSecurity.ps1 precondition (p0): every target column
         $r = Invoke-Script $Extra
 
         $r.ExitCode | Should -Be 1
+        $r.Output | Should -Match 'Import SpaarkeMaster 1\.3\.6\.0 or later'
         $r.Output | Should -Match 'Set-DirectRecipientSchema\.ps1 -Apply'
         $r.Output | Should -Match 'Set-PrivateContextSchema\.ps1 -Apply'
         $r.Output | Should -Match 'leave DirectMessage:BusinessUnitName and DirectMessage:OwnerTeamName UNSET'
+    }
+
+    It 'refuses with exit 1, naming the SpaarkeMaster 1.3.7.0 import before Set-DocumentFilingMarkerSchema.ps1, when the retry marker is missing (<Mode>) (task 154)' -ForEach @(
+        @{ Mode = 'dry run'; Extra = @{} }
+        @{ Mode = 'Apply'; Extra = @{ Apply = $true } }
+        @{ Mode = 'Verify'; Extra = @{ Verify = $true } }
+    ) {
+        $global:SetThreadFlagFieldSecurityTest_Columns['sprk_communication'] = @($global:SetThreadFlagFieldSecurityTest_Columns['sprk_communication'] | Where-Object { $_ -ne 'sprk_documentfilingpending' })
+
+        $r = Invoke-Script $Extra
+
+        $r.Thrown | Should -BeNullOrEmpty
+        $r.ExitCode | Should -Be 1
+        $r.Output | Should -Match 'sprk_communication\.sprk_documentfilingpending does not exist in this environment; import SpaarkeMaster 1\.3\.7\.0 or later first'
+        $r.Output | Should -Match 'not on SpaarkeMaster 1\.3\.7\.0 or later, e\.g\. dev: run scripts/Set-DocumentFilingMarkerSchema\.ps1 -Apply'
+        $r.Output.IndexOf('Import SpaarkeMaster 1.3.7.0 or later') | Should -BeGreaterThan -1
+        $r.Output.IndexOf('Import SpaarkeMaster 1.3.7.0 or later') | Should -BeLessThan $r.Output.IndexOf('run scripts/Set-DocumentFilingMarkerSchema.ps1 -Apply instead')
+        $r.Output | Should -Not -Match 'Set-DirectRecipientSchema|Set-PrivateContextSchema'
+        # The marker is not a 054b column: its absence never tells an environment to leave the Direct settings unset.
+        $r.Output | Should -Not -Match 'DirectMessage:'
+        $r.Output | Should -Match 'Nothing was written'
+        @($global:SetThreadFlagFieldSecurityTest_Reads | Where-Object { $_ -notmatch '/organizations\?|/Attributes\?' }) | Should -BeNullOrEmpty
     }
 
     It 'refuses with exit 1 when one of the solution columns is missing, naming it' {
@@ -120,9 +150,10 @@ Describe 'Set-ThreadFlagFieldSecurity.ps1 precondition (p0): every target column
         $r.ExitCode | Should -Be 1
         $r.Output | Should -Match 'sprk_communicationthread\.sprk_threadtype does not exist'
         $r.Output | Should -Not -Match 'Set-DirectRecipientSchema'
+        $r.Output | Should -Not -Match '1\.3\.6\.0'
     }
 
-    It 'passes (p0) and goes on to the profile reads when all eight columns exist (must not fire)' {
+    It 'passes (p0) and goes on to the profile reads when all nine columns exist (must not fire)' {
         $r = Invoke-Script @{ Verify = $true }
 
         $r.Thrown | Should -Be $global:SetThreadFlagFieldSecurityTest_PastP0

@@ -3,7 +3,7 @@
 > **Project**: ebilling-r1, EB-D-148 (tasks 080, 081, 089, 116; docs task 189)
 > **Last Updated**: 2026-11-25
 > **Solution**: `SpaarkeMaster` (unmanaged). Source: `src/dataverse/solutions/SpaarkeMaster/Entities/{sprk_procedure,sprk_procedureversion,sprk_procedureassignment}/Entity.xml`, `Other/Relationships/sprk_procedure.xml`, `Other/Relationships/sprk_procedureversion.xml` and the global choices under `OptionSets/`.
-> **Scripts**: `scripts/ebilling/Deploy-EbillingProcedureSchema.ps1` (tables, columns, relationships, field security; idempotent), `scripts/ebilling/Deploy-EbillingProcedureVersionPublishedOn.ps1` (`sprk_publishedon`).
+> **Scripts**: `scripts/ebilling/Deploy-EbillingProcedureSchema.ps1` (tables, columns, relationships, field security; idempotent), `scripts/ebilling/Deploy-EbillingProcedureVersionPublishedOn.ps1` (`sprk_publishedon`), `scripts/ebilling/Deploy-EbillingProcedurePersonColumns.ps1` (who published, re-dated or retired, and when; run it before the BFF build that writes them).
 > **Rationale**: [procedure-and-file-model.md](../../projects/ebilling-r1/notes/procedure-and-file-model.md) sections 3, 5, 6. Where this page and the model differ, this page follows the deployed schema.
 
 A **Procedure** is the internal record of a document that drives policy or rules: client billing guidelines, a firm's rate card, billing instructions, an internal standard. It is provenance only: it is never evaluated and never cited in place of a policy version. Each issue of it is a **Procedure Version**, which carries the effective dates and status, owns the policy versions and the rate card published from it, and is the parent of its source file (a [Stored File](sprk_storedfile.md)). A **Procedure Assignment** makes one core record (matter, project or work assignment) subject to a Procedure by hand, or overrides it there: pin a version, exclude the Procedure, or exclude one rule.
@@ -23,7 +23,7 @@ sprk_procedureassignment ──> core record (sprk_matter | sprk_project | sprk_
 
 ## sprk_procedure (Procedure)
 
-User-owned, entity set `sprk_procedures`, primary name `sprk_name`, auditing on.
+User-owned, entity set `sprk_procedures`, primary name `sprk_name`, auditing on. Owner: the customer's memberless `Spaarke Restricted Content Owners` team (`RecordOwnershipContext.ForProcedure`, ISS-080), never the caller's business-unit default team, which may hold no Read here (EB-D-168); a caller homed in the root or in the Secure Record unit is refused.
 
 ### Fields
 
@@ -39,12 +39,13 @@ User-owned, entity set `sprk_procedures`, primary name `sprk_name`, auditing on.
 | External Contact | `sprk_externalcontact` | Lookup -> `contact` | No | The external contact for the document. |
 | Internal Contact | `sprk_internalcontact` | Lookup -> `contact` | No | The internal contact for the document. |
 | Status | `sprk_status` | Choice, global `sprk_procedurestatus` | No | Active or Retired. A custom choice, not `statecode`, so it can be field-secured. |
+| Retired By / On | `sprk_retiredby`, `sprk_retiredon` | Lookup → `systemuser`; date and time (UTC instant) | No | Who retired the Procedure, and when (#4482). Written only by the BFF, in the write that makes it Retired; a second run that only finishes closing findings keeps them. Field-secured. |
 | Notes | `sprk_notes` | Multiline text (100,000) | No | Free text. |
 | Created By (Person) | `sprk_createdbyperson` | Lookup -> `systemuser` | No | The person who asked for the record; stamped by the BFF (D-173 shape). |
 
 `statecode` / `statuscode` keep the platform defaults (Active 1 / Inactive 2) and carry no Procedure meaning; the lifecycle is `sprk_status`.
 
-**Field security.** `sprk_appliesto`, `sprk_firm`, `sprk_area`, `sprk_proceduretype`, `sprk_status` and `sprk_createdbyperson` are field-secured: read for every user, create and update for the BFF application user only (the "Spaarke BFF-Managed Field Writers" and "Readers" profiles; `Set-ChildRecordCreatorPersonSchema.ps1` for the creator column).
+**Field security.** `sprk_appliesto`, `sprk_firm`, `sprk_area`, `sprk_proceduretype`, `sprk_status`, `sprk_retiredby`, `sprk_retiredon` and `sprk_createdbyperson` are field-secured: read for every user, create and update for the BFF application user only (the "Spaarke BFF-Managed Field Writers" and "Readers" profiles; `Set-ChildRecordCreatorPersonSchema.ps1` for the creator column, `scripts/ebilling/Set-EbillingProcedurePeopleFieldSecurity.ps1` for the retire columns).
 
 ### Relationships
 
@@ -66,7 +67,7 @@ A Procedure has no filing lookup. Its secure-child and external-marker classific
 
 ## sprk_procedureversion (Procedure Version)
 
-User-owned, entity set `sprk_procedureversions`, primary name `sprk_name` (Text 200, application-required; for example "Version 2"), auditing on.
+User-owned, entity set `sprk_procedureversions`, primary name `sprk_name` (Text 200, application-required; for example "Version 2"), auditing on. Owner: as `sprk_procedure`.
 
 ### Fields
 
@@ -79,7 +80,10 @@ User-owned, entity set `sprk_procedureversions`, primary name `sprk_name` (Text 
 | Effective From | `sprk_effectivefrom` | Date and time (BFF writes a date only) | No | First work date covered. Half-open `[from, to)`. |
 | Effective To | `sprk_effectiveto` | Date and time (BFF writes a date only) | No | Work date the version stops covering (exclusive). Empty = open ended. |
 | Status | `sprk_status` | Choice, global `sprk_procedureversionstatus` | No | Draft, Active, Superseded, Retired. A custom choice, not `statecode`. |
-| Published On | `sprk_publishedon` | Date and time (UTC instant) | No | When the BFF published the version. Written once in the publish write and never moved; empty on a Draft and on a version published before the column existed. Decides whether the version opened a window (D-203). Not field-secured. |
+| Published On | `sprk_publishedon` | Date and time (UTC instant) | No | When the BFF published the version. Written once in the publish write and never moved; empty on a Draft and on a version published before the column existed. Decides whether the version opened a window (D-203). Field-secured. |
+| Published By | `sprk_publishedby` | Lookup → `systemuser` (delete RemoveLink) | No | Who published the version (#4482). |
+| Dates Changed By / On | `sprk_dateschangedby`, `sprk_dateschangedon` | Lookup → `systemuser`; date and time (UTC instant) | No | Who last changed the version's dates through the dates route, and when. An earlier change is in the audit history. |
+| Retired By / On | `sprk_retiredby`, `sprk_retiredon` | Lookup → `systemuser`; date and time (UTC instant) | No | Who retired the version, and when. Retiring it again changes nothing. |
 | Not Converted | `sprk_notconverted` | Two options, default No | No | Drafted marker (task 116, EB-D-211): the BFF writes Yes last, after the rules and the not-converted list, so a redelivered draft job that reads Yes calls no model. |
 | Not Converted List | `sprk_notconvertedlist` | Multiline text (100,000) | No | JSON list of the parts of the version's document that drafting could not convert into rules. Written before the marker. |
 | Created By (Person) | `sprk_createdbyperson` | Lookup -> `systemuser` | No | Stamped by the BFF. |
@@ -88,7 +92,7 @@ The version has no file column: its source file is the [Stored File](sprk_stored
 
 `statecode` / `statuscode` keep the platform defaults (Active 1 / Inactive 2); the lifecycle is `sprk_status`.
 
-**Field security** (read for every user, create and update for the BFF application user only): `sprk_effectivefrom`, `sprk_effectiveto`, `sprk_status`, `sprk_notconverted`, `sprk_notconvertedlist`, `sprk_createdbyperson`.
+**Field security** (read for every user, create and update for the BFF application user only): `sprk_effectivefrom`, `sprk_effectiveto`, `sprk_status`, `sprk_notconverted`, `sprk_notconvertedlist`, `sprk_createdbyperson`, and who published, re-dated or retired and when (`sprk_publishedby`, `sprk_publishedon`, `sprk_dateschangedby`, `sprk_dateschangedon`, `sprk_retiredby`, `sprk_retiredon`; `scripts/ebilling/Set-EbillingProcedurePeopleFieldSecurity.ps1`).
 
 ### Alternate key
 
@@ -169,7 +173,7 @@ Optionally `sprk_firm` limits an override to one firm's invoices. The shapes and
 
 ### Access classification
 
-A **secure child** of the one core record it names: lineage entries on `sprk_matter`, `sprk_project` and `sprk_workassignment` (`Services/Access/SecureChildLineage.cs`, entry `sprk_procedureassignment`), so it follows that record's isolation, including a Secure record's. Its `sprk_procedure`, `sprk_pinnedversion` and `sprk_excludedpolicy` lookups cite and file nothing (`RecordOwnershipResolver.CitationLookups`). It is never visible to external callers (hard-deny marker in the registry), and the BFF routes refuse flagged-external callers before any read.
+A **secure child** of the one core record it names: lineage entries on `sprk_matter`, `sprk_project` and `sprk_workassignment` (`Services/Access/SecureChildLineage.cs`, entry `sprk_procedureassignment`), so it follows that record's isolation, including a Secure record's. Its `sprk_procedure`, `sprk_pinnedversion` and `sprk_excludedpolicy` lookups cite and file nothing (`OwnershipParents.IsCitation`). It is never visible to external callers (hard-deny marker in the registry), and the BFF routes refuse flagged-external callers before any read.
 
 ## Global choices
 

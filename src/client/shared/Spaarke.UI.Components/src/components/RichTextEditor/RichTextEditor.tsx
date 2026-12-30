@@ -21,6 +21,7 @@
 import * as React from 'react';
 import { useCallback, useEffect, useImperativeHandle, forwardRef } from 'react';
 import { makeStyles, tokens, Spinner } from '@fluentui/react-components';
+import { thinScrollbarStyle } from '../../theme/scrollbar';
 
 // Lexical core
 import { LexicalComposer } from '@lexical/react/LexicalComposer';
@@ -175,6 +176,7 @@ const useStyles = makeStyles({
     flex: 1,
     position: 'relative' as const,
     overflow: 'auto',
+    ...thinScrollbarStyle,
   },
   contentEditable: {
     outline: 'none',

@@ -10,7 +10,7 @@
 // REAL CHECK: queries the BFF app-registration's service principal in the
 // TARGET TENANT for its oauth2PermissionGrants, and confirms the aggregate
 // granted scope string contains every value in
-// EntraAppRegPermissionCatalog.ScopeValues (6 as of ISS-018 F6 — see that
+// EntraAppRegPermissionCatalog.ScopeValues (7 as of #3542 — see that
 // file's header for why this is NOT the app-only catalog H10 owns).
 //
 // SP-NOT-FOUND SEMANTICS: for a MULTI-TENANT app (a Model 2 customer-tenant

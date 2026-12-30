@@ -12,7 +12,8 @@ namespace Sprk.Bff.Api.Services.Finance.Procedures;
 /// <remarks>
 /// <para><b>Write members</b> (each throws): <see cref="CreateAsync"/>, <see cref="UpsertAsync"/>, <see cref="UpdateAsync"/>,
 /// <see cref="UpdateIfRowVersionMatchesAsync"/>, <see cref="BulkUpdateAsync"/>, <see cref="BulkUpdateIfRowVersionsMatchAsync"/>,
-/// <see cref="ExecuteTransactionAsync"/>, <see cref="DeleteAsync"/> and <see cref="AssociateAsync"/>. They are explicit interface members of
+/// <see cref="ExecuteTransactionAsync"/>, <see cref="CreateMultipleAsync"/>, <see cref="UpsertMultipleAsync"/>,
+/// <see cref="ExecuteMultipleContinueOnErrorAsync"/>, <see cref="DeleteAsync"/> and <see cref="AssociateAsync"/>. They are explicit interface members of
 /// THIS type, so a subclass (<see cref="ProcedureRowOverlay"/>) inherits the refusal and cannot override it. Every interface member is
 /// implemented here, including the ones with a default body, so no call falls through to a default.</para>
 /// <para><b>Enforced by:</b> <c>ProcedureDryRunPlanningContractTests</c> (every interface member is classified as a read or a write, and each
@@ -71,6 +72,15 @@ internal class WriteRefusingEntityService : IGenericEntityService
     public Task<TableAuditMetadata> GetTableAuditMetadataAsync(string entityLogicalName, CancellationToken ct = default) =>
         _inner.GetTableAuditMetadataAsync(entityLogicalName, ct);
 
+    public Task<IReadOnlyList<TablePrivilege>> GetTablePrivilegesAsync(string entityLogicalName, CancellationToken ct = default) =>
+        _inner.GetTablePrivilegesAsync(entityLogicalName, ct);
+
+    public Task<IReadOnlyList<HeldPrivilege>> GetRolePrivilegesAsync(Guid roleId, CancellationToken ct = default) =>
+        _inner.GetRolePrivilegesAsync(roleId, ct);
+
+    public Task<IReadOnlyList<HeldPrivilege>> GetHeldPrivilegesAsync(Guid userId, IReadOnlyCollection<string> names, CancellationToken ct = default) =>
+        _inner.GetHeldPrivilegesAsync(userId, names, ct);
+
     public Task<IReadOnlyList<AssignCascadeRelationship>> GetAssignCascadesAsync(string entityLogicalName, CancellationToken ct = default) =>
         _inner.GetAssignCascadesAsync(entityLogicalName, ct);
 
@@ -102,6 +112,15 @@ internal class WriteRefusingEntityService : IGenericEntityService
 
     Task IGenericEntityService.ExecuteTransactionAsync(IReadOnlyList<OrganizationRequest> requests, CancellationToken ct) =>
         throw Refused(nameof(IGenericEntityService.ExecuteTransactionAsync));
+
+    Task<BulkMessageResult> IGenericEntityService.CreateMultipleAsync(IReadOnlyList<Entity> targets, bool suppressFlows, CancellationToken ct) =>
+        throw Refused(nameof(IGenericEntityService.CreateMultipleAsync));
+
+    Task<BulkMessageResult> IGenericEntityService.UpsertMultipleAsync(IReadOnlyList<Entity> targets, CancellationToken ct) =>
+        throw Refused(nameof(IGenericEntityService.UpsertMultipleAsync));
+
+    Task<BulkMessageResult> IGenericEntityService.ExecuteMultipleContinueOnErrorAsync(IReadOnlyList<OrganizationRequest> requests, CancellationToken ct) =>
+        throw Refused(nameof(IGenericEntityService.ExecuteMultipleContinueOnErrorAsync));
 
     Task IGenericEntityService.DeleteAsync(string entityLogicalName, Guid id, CancellationToken ct) =>
         throw Refused(nameof(IGenericEntityService.DeleteAsync));

@@ -119,10 +119,10 @@ After deployment, verify the data:
 | `tools.json` | 6 | AI tools (Entity Extractor, Classifier, etc.) |
 | `knowledge.json` | 5 | Knowledge sources (Contract Terms, Risk Categories) |
 | `skills.json` | 3 | AI skills (Contract Analysis, Risk Assessment) |
-| `playbooks.json` | 4 | Complete workflows (Quick Review, Contract Analysis, **Document Profile**, Risk Scan) |
+| `playbooks.json` | 5 | Complete workflows (Quick Review, Contract Analysis, **Document Profile**, Risk Scan, Email Analysis); each `id` is the deployed `sprk_playbookcode` (one id per playbook across the seed files, #3661) |
 | `output-types.json` | 5 | Field mappings for Document Profile (TL;DR, Summary, Keywords, Type, Entities) |
 
-### Document Profile Playbook (PB-011)
+### Document Profile Playbook (PB-002)
 
 **Special system playbook** used by UniversalQuickCreate PCF for auto-generating document summaries on upload.
 

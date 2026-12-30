@@ -250,11 +250,15 @@ public class SecurableEntityRegistryTests
 
     [Theory(DisplayName = "Task 151: a cached value that is not exactly a valid current-format catalog is a miss")]
     [InlineData("{\"v\":1,\"known\":[\"sprk_project\"],\"securable\":[\"sprk_project\"]}")]   // older format version
-    [InlineData("{\"v\":2,\"known\":[\"sprk_project\"],\"securable\":[\"sprk_matter\"]}")]    // securable ⊄ known
-    [InlineData("{\"v\":2,\"known\":[],\"securable\":[\"sprk_project\"]}")]                    // empty known set
-    [InlineData("{\"v\":2,\"known\":[\"sprk_project\"],\"securable\":[]}")]                    // empty securable set
-    [InlineData("{\"v\":2,\"known\":[],\"securable\":[]}")]                                    // both empty
-    [InlineData("{\"v\":2,\"securable\":[\"sprk_project\"]}")]                                // known set missing
+    [InlineData("{\"v\":2,\"known\":[\"sprk_project\"],\"securable\":[\"sprk_project\"]}")]   // previous format (#3980): no container list
+    [InlineData("{\"v\":3,\"known\":[\"sprk_project\"],\"securable\":[\"sprk_matter\"],\"containers\":[\"sprk_matter\"]}")]    // securable ⊄ known
+    [InlineData("{\"v\":3,\"known\":[],\"securable\":[\"sprk_project\"],\"containers\":[\"sprk_project\"]}")]                  // empty known set
+    [InlineData("{\"v\":3,\"known\":[\"sprk_project\"],\"securable\":[],\"containers\":[\"sprk_project\"]}")]                  // empty securable set
+    [InlineData("{\"v\":3,\"known\":[],\"securable\":[],\"containers\":[]}")]                                                 // all empty
+    [InlineData("{\"v\":3,\"securable\":[\"sprk_project\"],\"containers\":[\"sprk_project\"]}")]                              // known set missing
+    [InlineData("{\"v\":3,\"known\":[\"sprk_project\"],\"securable\":[\"sprk_project\"]}")]                                    // container list missing
+    [InlineData("{\"v\":3,\"known\":[\"sprk_project\"],\"securable\":[\"sprk_project\"],\"containers\":[\"sprk_matter\"]}")]   // containers ⊄ known
+    [InlineData("{\"v\":3,\"known\":[\"sprk_project\",\"sprk_document\"],\"securable\":[\"sprk_project\"],\"containers\":[\"sprk_document\"]}")] // no securable table owns a container
     public async Task MalformedOrForeignCacheValue_IsAMiss(string cachedJson)
     {
         var harness = new Harness(Meta("sprk_project", secure: true), Meta("sprk_invoice", secure: false));
@@ -368,19 +372,76 @@ public class SecurableEntityRegistryTests
     // Machinery
     // ============================================================================================
 
-    private static EntityMetadata Meta(string logicalName, bool secure)
+    /// <param name="container">Whether the table carries sprk_containerid; defaults to <paramref name="secure"/>
+    /// (every secure root does). #3980: sprk_ipright and sprk_ipfamily are securable without it.</param>
+    private static EntityMetadata Meta(string logicalName, bool secure, bool? container = null)
     {
         var entity = new EntityMetadata { LogicalName = logicalName };
 
-        // The attribute query is filtered to sprk_issecure, so an entity without it comes back with an EMPTY
-        // attribute collection — the shape that must still count as KNOWN. `Attributes` has a non-public
-        // setter in the SDK (it is normally populated by deserialization).
-        AttributeMetadata[] attributes = secure
-            ? [new BooleanAttributeMetadata { LogicalName = SecurableEntityRegistry.SecureFlagAttribute }]
-            : [];
-        typeof(EntityMetadata).GetProperty(nameof(EntityMetadata.Attributes))!.SetValue(entity, attributes);
+        // The attribute query is filtered to sprk_issecure OR sprk_containerid, so an entity with neither comes back
+        // with an EMPTY attribute collection — the shape that must still count as KNOWN. `Attributes` has a
+        // non-public setter in the SDK (it is normally populated by deserialization).
+        var attributes = new List<AttributeMetadata>();
+        if (secure)
+        {
+            attributes.Add(new BooleanAttributeMetadata { LogicalName = SecurableEntityRegistry.SecureFlagAttribute });
+        }
+
+        if (container ?? secure)
+        {
+            attributes.Add(new StringAttributeMetadata { LogicalName = SecurableEntityRegistry.ContainerAttribute });
+        }
+
+        typeof(EntityMetadata).GetProperty(nameof(EntityMetadata.Attributes))!.SetValue(entity, attributes.ToArray());
 
         return entity;
+    }
+
+    // ============================================================================================
+    // #3980 — which securable tables can own a container
+    // ============================================================================================
+
+    [Fact(DisplayName = "#3980: container owners are the securable tables that carry sprk_containerid — not a securable table without it")]
+    public async Task ContainerOwners_AreTheSecurableTablesCarryingTheColumn()
+    {
+        var harness = new Harness(
+            Meta("sprk_project", secure: true),
+            Meta("sprk_ipright", secure: true, container: false),
+            Meta("sprk_ipfamily", secure: true, container: false),
+            Meta("sprk_document", secure: false, container: true),
+            Meta("contact", secure: false));
+
+        (await harness.Registry.GetSecurableContainerOwnersAsync()).Should().BeEquivalentTo(["sprk_project"]);
+        (await harness.Registry.GetSecurableEntitiesAsync()).Should().BeEquivalentTo(
+            ["sprk_project", "sprk_ipright", "sprk_ipfamily"],
+            "a table without the container column is still securable: its secure records are refused, never shared");
+        harness.FetchCount.Should().Be(1, "both answers come from the one metadata round trip");
+    }
+
+    [Fact(DisplayName = "#3980: the container owners are cached with the catalog and served from it")]
+    public async Task ContainerOwners_RoundTripThroughTheCache()
+    {
+        var harness = new Harness(
+            Meta("sprk_project", secure: true), Meta("sprk_ipright", secure: true, container: false));
+        (await harness.Registry.GetSecurableContainerOwnersAsync()).Should().BeEquivalentTo(["sprk_project"]);
+
+        // A second registry (a new scope) on the same cache: served from the cached value, not from metadata.
+        var next = new Harness(harness.Cache, throws: new InvalidOperationException("metadata must not be queried"));
+        (await next.Registry.GetSecurableContainerOwnersAsync()).Should().BeEquivalentTo(["sprk_project"]);
+        next.FetchCount.Should().Be(0);
+    }
+
+    [Fact(DisplayName = "#3980: securable tables with NONE carrying sprk_containerid throws, and is not cached")]
+    public async Task NoSecurableTableCarriesTheColumn_Throws_AndIsNotCached()
+    {
+        var harness = new Harness(
+            Meta("sprk_project", secure: true, container: false), Meta("sprk_document", secure: false, container: true));
+
+        var act = async () => await harness.Registry.GetSecurableContainerOwnersAsync();
+
+        await act.Should().ThrowAsync<InvalidOperationException>(
+            "read as 'no table can own a container', the reverse lookup would call every container unowned");
+        (await harness.Cache.GetAsync(SecurableEntityRegistry.CacheKey)).Should().BeNull();
     }
 
     /// <summary>

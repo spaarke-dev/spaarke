@@ -465,6 +465,7 @@ public sealed partial class InvoiceLineDecisionServiceTests
         job.JobType.Should().Be("InvoiceIndexing");
         job.SubjectId.Should().Be(w.InvoiceId.ToString());
         job.IdempotencyKey.Should().Be($"invoice-index-{w.InvoiceId:N}-d{command.DecisionId:N}");
+        w.Queue.RollupSent.Should().ContainSingle().Which.IdempotencyKey.Should().Be($"invoice-rollup-{w.InvoiceId:N}-d{command.DecisionId:N}");
 
         // Another decision on the invoice has its own key (a fixed per-invoice key would drop every re-index after the first).
         var other = Command(w, LineDecisionAction.Disallow, [new(second.Id)], "Block billing");

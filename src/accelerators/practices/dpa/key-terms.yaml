@@ -1,0 +1,98 @@
+# DPA key-term columns: the default column list for a key-term compare across data processing agreements
+# (Phase 1 row 25, D-A13). Format: core/shared-references/key-term-columns.md.
+# Status: TEST list, not attorney-approved. Written 2026-12-05.
+# A column shared with another practice keeps the same id, label, type and values there.
+practice: dpa
+version: '0.1.0'
+status: mvp-test
+columns:
+  - id: counterparty
+    label: Counterparty
+    capture: The processor's legal name and entity type as the preamble gives it; note a different name in the signature block.
+    type: text
+  - id: effective-date
+    label: Effective date
+    capture: The date the DPA takes effect, or the main agreement it follows; note a blank.
+    type: date
+  - id: processing-description
+    label: Processing described
+    capture: The subject matter, duration, purposes, categories of personal data and categories of data subjects, as the DPA or its annex gives them.
+    type: text
+    topic: dpa.processing-description
+  - id: data-use
+    label: Own use of customer data
+    capture: The widest purpose for which the processor may use the personal data for itself; add whether that use is limited to aggregated or de-identified data.
+    type: choice
+    values:
+      - No own use
+      - Service or product improvement
+      - AI or model training
+      - Any purpose
+    topic: dpa.processor-own-use
+  - id: security
+    label: Security measures
+    capture: The security measures (an annex, or a standard such as ISO 27001 or SOC 2) and whether the processor may change them in a way that lowers protection.
+    type: text
+    topic: dpa.security
+  - id: sub-processors
+    label: Sub-processors
+    capture: How sub-processors are authorised (general or specific), the days of notice for a new one, the controller's right to object, and whether the processor stays liable for them.
+    type: text
+    topic: dpa.sub-processors
+  - id: transfer-mechanism
+    label: Transfer mechanism
+    capture: Every mechanism the DPA relies on for transfers out of the EEA, UK or Switzerland; add the Standard Contractual Clauses module if stated.
+    type: choice
+    multiple: true
+    values:
+      - No transfers outside the EEA, UK or Switzerland
+      - Transfers with no mechanism stated
+      - Adequacy decision
+      - EU Standard Contractual Clauses
+      - UK IDTA or Addendum
+      - Binding corporate rules
+      - Other mechanism
+    topic: dpa.international-transfers
+  - id: breach-notice
+    label: Breach notice
+    capture: The time to notify the controller of a personal data breach; add what starts the clock (awareness or confirmation).
+    type: duration
+    topic: dpa.breach-notification
+  - id: data-subject-requests
+    label: Data subject requests
+    capture: How fast the processor passes on data subject requests, whether it answers data subjects directly, and whether its help is charged.
+    type: text
+    topic: dpa.data-subject-rights
+  - id: deletion
+    label: Return and deletion
+    capture: What happens to the data at the end (return, deletion or both), the deadline, certification, and any retention exceptions.
+    type: text
+    topic: dpa.deletion-return
+  - id: audit
+    label: Audit rights
+    capture: What the controller may audit, how often, on what notice, and whether audit reports or certificates replace on-site audits.
+    type: text
+    topic: dpa.audit
+  - id: dpa-liability
+    label: Liability under the DPA
+    capture: Where liability under the DPA sits; add the amount of a separate cap (or of the main agreement's cap if the DPA states it) and whether fines and third-party claims are covered or excluded as consequential loss.
+    type: choice
+    values:
+      - Uncapped
+      - Separate cap
+      - Under the main agreement's cap
+    topic: dpa.liability
+  - id: precedence
+    label: Precedence
+    capture: Which document prevails if the DPA, the Standard Contractual Clauses and the main agreement conflict.
+    type: choice
+    values:
+      - Standard Contractual Clauses, then the DPA, then the main agreement
+      - DPA prevails over the main agreement
+      - DPA prevails on data protection matters only
+      - Main agreement prevails
+    topic: dpa.precedence
+  - id: governing-law
+    label: Governing law and forum
+    capture: The governing law and forum for the DPA, or the statement that the main agreement's apply.
+    type: text

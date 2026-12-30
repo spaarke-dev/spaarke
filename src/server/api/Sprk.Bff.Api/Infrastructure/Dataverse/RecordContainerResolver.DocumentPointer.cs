@@ -1,3 +1,4 @@
+using System.Runtime.ExceptionServices;
 using System.Collections.Concurrent;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
@@ -670,6 +671,15 @@ public sealed partial class RecordContainerResolver
     /// <para><b>Fail closed.</b> An unreadable row, a link whose resolution throws (an ambiguous or unreadable ancestor,
     /// a secure record with no container) or no derivable container is NOT decided; the strict rule refuses and the
     /// migration reports it.</para>
+    /// <para><b>IP links</b> (spaarke-ip-module-r1 task 030, uac-r2 C1/C2; task 032c, owner 2026-12-09 option 1a):
+    /// <c>sprk_relatedipfamily</c> (a root) and <c>sprk_relatedipright</c> (an intermediate) are resolved like every other
+    /// link: an ordinary family to its own business unit's container, a right to its own (the family's, by the ownership rule),
+    /// after its family is read. So a document under matter M and family F follows the multi-link rule above unchanged: M
+    /// secure → M's own container (secure dominates); both ordinary → either business-unit container, M's first (the IP links
+    /// are last in <see cref="DocumentLinkFields"/> order). A SECURE family or right refuses
+    /// (<see cref="IpSecureFamilyNotSupportedCode"/>) and so does a family with no readable business unit or a right that names
+    /// no single family (<see cref="AncestorUnresolvedCode"/> 409); the refusal wins over every other link (<c>Undecided</c>,
+    /// its code kept as <c>RefusalCode</c>). No container is ever less restrictive than the most restrictive link's.</para>
     /// </remarks>
     public async Task<DocumentContainerDerivation> DeriveDocumentContainersAsync(Guid documentId, CancellationToken ct = default)
     {
@@ -680,15 +690,17 @@ public sealed partial class RecordContainerResolver
 
         try
         {
-            return await DeriveDocumentContainersCoreAsync(documentId, ct).ConfigureAwait(false);
+            return await DeriveDocumentContainersCoreAsync(documentId, ct, withPrimary: true).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             throw;
         }
         catch (SdapProblemException ex) when (ex.StatusCode == 409
-                                              && ex.Code is AncestorAmbiguousCode or AncestorUnresolvedCode)
+                                              && ex.Code is AncestorAmbiguousCode or AncestorUnresolvedCode or IpSecureFamilyNotSupportedCode)
         {
+            // spaarke-ip-module-r1 task 030 (uac-r2 review C2, 2026-12-09); task 032c: the secure IP family refusal is a verdict
+            // too, named by its code; it still yields Undecided (fail closed).
             // #3390: the resolver REFUSED the record's filing as undecidable data (two secure roots, or a missing row above
             // it) and already logged why. A verdict, not a fault: no exception is logged again, and the code is kept so a
             // caller can report it by name. The 503 form of container_ancestor_unresolved (a failed read) is a fault below.
@@ -709,12 +721,14 @@ public sealed partial class RecordContainerResolver
     /// ran and found nothing derivable; an exception is a derivation that could not be made (a Dataverse fault). The public
     /// method folds the latter into <c>Undecided</c> (the contract the download, relocator and migration callers rely on);
     /// the delete's pointer verdict (<see cref="StrictRefusalAsync"/>) tells them apart so a fault is a 503, not a 409
-    /// (R3 ISS-004 re-check F3-1). Cancellation of the caller propagates from both.
+    /// (R3 ISS-004 re-check F3-1). Cancellation of the caller propagates from both. Without <paramref name="withPrimary"/> the
+    /// primary of a filed email's document is not worked out (task 172: it costs reads a pointer check does not need).
     /// </summary>
-    private Task<DocumentContainerDerivation> DeriveDocumentContainersCoreAsync(Guid documentId, CancellationToken ct)
+    private Task<DocumentContainerDerivation> DeriveDocumentContainersCoreAsync(
+        Guid documentId, CancellationToken ct, bool withPrimary = false)
         => documentId == Guid.Empty
             ? Task.FromResult(DocumentContainerDerivation.Undecided("an empty document id names no document"))
-            : DeriveCoreAsync(documentId, depth: 0, ct);
+            : DeriveCoreAsync(documentId, depth: 0, ct, withPrimary: withPrimary);
 
     /// <summary>
     /// The container(s) a COMMUNICATION's content belongs in — the communication pipeline's own answer (its secure root's
@@ -726,8 +740,11 @@ public sealed partial class RecordContainerResolver
     /// moved file but is not linked to the moved document is classified by the subtree of the record its communication is
     /// regarding — inside the moved file's container (re-keyed to the copy), outside it (the source stays for it), or
     /// undecidable (pending). Fail closed: an unreadable communication or an ambiguous / refused resolution is NOT decided.
+    /// <para>word-add-in-r1 task 172: a filed email's content may also be in its record's container, which is then allowed beside the
+    /// archive.</para>
     /// </remarks>
-    internal async Task<DocumentContainerDerivation> DeriveCommunicationContainersAsync(Guid communicationId, CancellationToken ct = default)
+    internal async Task<DocumentContainerDerivation> DeriveCommunicationContainersAsync(
+        Guid communicationId, CancellationToken ct = default)
     {
         if (communicationId == Guid.Empty)
         {
@@ -736,8 +753,34 @@ public sealed partial class RecordContainerResolver
 
         try
         {
-            var decision = await ResolveForRecordWithFixedFallbackAsync(CommunicationEntity, communicationId, _archiveContainerId, ct)
+            var read = new RowRead(FiledEmailColumns);
+            var decision = await ResolveForRecordWithFixedFallbackAsync(CommunicationEntity, communicationId, _archiveContainerId, ct, read)
                 .ConfigureAwait(false);
+            if (decision.Outcome == ContainerDecisionOutcome.ResolvedFallback && ContainerOf(decision) is { } archive
+                && await PlaceOfFiledEmailAsync(read.Row, ct).ConfigureAwait(false)
+                    is { Container: { } filedTo } place)
+            {
+                if (place.IsSecure)
+                {
+                    return new DocumentContainerDerivation(
+                        true, [filedTo], filedTo, IsSecure: true, "the secure container of the communication's record");
+                }
+
+                var both = Distinct([archive, filedTo]);
+                var primary = both.Count == 1
+                    ? new FiledEmailPrimary(archive, IsSettled: false)
+                    : await PrimaryOfFiledEmailAsync(place, archive, otherwise: archive, documents: [], ct).ConfigureAwait(false);
+                return new DocumentContainerDerivation(
+                    true, both, primary.Container, IsSecure: false,
+                    "the communication's container or its record's (not secure)" + (primary.Container is null ? LevelNotKnown : string.Empty))
+                {
+                    // Only the way back: an attachment row never keeps a file out of the archive. An older email's archive is not settled.
+                    MovesTo = _filedEmailContainerSince is not null && primary.IsSettled && IsSameContainerId(primary.Container, archive)
+                        ? archive : null,
+                    IsPlaceUnknown = _filedEmailContainerSince is not null && primary.Container is null,
+                };
+            }
+
             return decision.Outcome switch
             {
                 ContainerDecisionOutcome.ResolvedSecure when !string.IsNullOrWhiteSpace(decision.ContainerId)
@@ -760,11 +803,214 @@ public sealed partial class RecordContainerResolver
         }
     }
 
-    private async Task<DocumentContainerDerivation> DeriveCoreAsync(Guid documentId, int depth, CancellationToken ct)
+    /// <summary>
+    /// Tasks 171 and 172 (word-add-in-r1; uac-r2's conditions 2026-12-26/27): whether attachments may still be stored beside
+    /// <paramref name="emlDocumentId"/> in <paramref name="driveId"/>, asked right before the write of every attachments-only add and
+    /// of every first save's attachments (#4868).
+    /// The <c>.eml</c>'s records are read now, its communication and what that is filed under included.
+    /// <list type="bullet">
+    /// <item>One of them is secure: only that secure record's own container.</item>
+    /// <item>None is, and the save accepted the add because Spaarke keeps the <c>.eml</c> in the shared email archive
+    /// (<paramref name="besideArchivedEml"/>, <c>UploadFinalizationPayload.BesideArchivedEml</c>): the archive must still be allowed.</item>
+    /// <item>None is, any other add: stored as the save decided, also when no business unit stamps a container
+    /// (<see cref="DocumentContainerDerivation.OrdinaryWithoutContainer"/>: the save uses its default one). An <c>.eml</c> linked
+    /// only through its communication can lie in its record's business-unit container, which its own derivation does not name.</item>
+    /// <item>Its communication's filing cannot be verified (a service request it is filed under, a stale copy): the walk stopped
+    /// before it read every record the communication names, so one of them may be secure. Each of them is then resolved itself,
+    /// live with the records above it, as the save does (<see cref="CommunicationsRecordsAreOrdinaryAsync"/>), and so are the
+    /// <c>.eml</c> row's own links. All ordinary: stored as the save decided; anything else: nothing is stored.</item>
+    /// <item>Two different secure containers: only the one the <c>.eml</c> row's own links alone name.</item>
+    /// <item>Anything else undecided, or a fault: <see langword="false"/>.</item>
+    /// </list>
+    /// The children are filed to the picked record (<paramref name="pickEntity"/> / <paramref name="pickId"/>, as the save named it),
+    /// which the <c>.eml</c> may no longer be filed to: it is resolved last, live, and when it is secure only its own container is
+    /// allowed. An add with no picked record passes none. A first save filed like its communication passes that
+    /// filing's records instead (<paramref name="filedTo"/>): each one the <c>.eml</c> no longer names is resolved the same way.
+    /// </summary>
+    internal async Task<bool> MayStillStoreBesideEmlAsync(
+        Guid emlDocumentId, string driveId, bool besideArchivedEml, string? pickEntity, Guid? pickId,
+        IReadOnlyCollection<EntityReference>? filedTo = null, CancellationToken ct = default)
+    {
+        if (emlDocumentId == Guid.Empty)
+        {
+            return false;
+        }
+
+        try
+        {
+            return await EmlsRecordsAllowAsync(emlDocumentId, driveId, besideArchivedEml, ct).ConfigureAwait(false)
+                && await PickAllowsAsync(pickEntity, pickId, driveId, ct).ConfigureAwait(false)
+                && await CarriedFilingAllowsAsync(emlDocumentId, filedTo, driveId, ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogInformation(
+                ex, "[DOCUMENT-CONTAINER] Whether attachments may still be stored beside document {DocumentId} could not be told.",
+                emlDocumentId);
+            return false;
+        }
+    }
+
+    /// <summary><see cref="MayStillStoreBesideEmlAsync"/>'s first half: the <c>.eml</c>'s records. Faults propagate.</summary>
+    private async Task<bool> EmlsRecordsAllowAsync(Guid emlDocumentId, string driveId, bool besideArchivedEml, CancellationToken ct)
+    {
+        string refusal;
+        try
+        {
+            var derived = await DeriveCoreAsync(emlDocumentId, depth: 0, ct).ConfigureAwait(false);
+            if (derived.Decided)
+            {
+                return derived.IsSecure
+                    ? !besideArchivedEml && derived.Allows(driveId)
+                    : !besideArchivedEml || derived.Allows(driveId);
+            }
+
+            if (derived.OrdinaryWithoutContainer)
+            {
+                return !besideArchivedEml;
+            }
+
+            if (!derived.TwoSecureContainers)
+            {
+                return false;
+            }
+
+            refusal = AncestorAmbiguousCode;
+        }
+        catch (SdapProblemException ex) when (
+            ex.StatusCode == 409 && ex.Code is AncestorUnverifiableCode or AncestorStaleCode or AncestorAmbiguousCode)
+        {
+            refusal = ex.Code;
+        }
+
+        if (besideArchivedEml)
+        {
+            return false;
+        }
+
+        var own = await DeriveCoreAsync(emlDocumentId, depth: 0, ct, withCommunication: false).ConfigureAwait(false);
+        if (own is { Decided: true, IsSecure: true })
+        {
+            return own.Allows(driveId);
+        }
+
+        // The communication is read AFTER the .eml's own links: a re-file writes it first, so it is not missed in between.
+        return refusal != AncestorAmbiguousCode && (own.Decided || own.OrdinaryWithoutContainer)
+            && await CommunicationsRecordsAreOrdinaryAsync(emlDocumentId, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>Its second half: the record the children are filed to, when the add names one. Faults propagate.</summary>
+    private async Task<bool> PickAllowsAsync(string? pickEntity, Guid? pickId, string driveId, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(pickEntity) || pickId is not { } id || id == Guid.Empty)
+        {
+            return true;
+        }
+
+        var decision = await ResolveForRecordAsync(pickEntity, id, ct).ConfigureAwait(false);
+        return decision.Outcome switch
+        {
+            ContainerDecisionOutcome.ResolvedSecure => IsSameContainerId(decision.ContainerId, driveId),
+            ContainerDecisionOutcome.ResolvedFallback or ContainerDecisionOutcome.Unresolved => true,
+            _ => false,
+        };
+    }
+
+    /// <summary>
+    /// #4868: the records a first save files its children to, as the save decided them. The <c>.eml</c> may have been re-filed since,
+    /// so a record its row no longer names was not read by <see cref="EmlsRecordsAllowAsync"/>. A party owns no content. Faults propagate.
+    /// </summary>
+    private async Task<bool> CarriedFilingAllowsAsync(
+        Guid emlDocumentId, IReadOnlyCollection<EntityReference>? filedTo, string driveId, CancellationToken ct)
+    {
+        if (filedTo is not { Count: > 0 })
+        {
+            return true;
+        }
+
+        var row = await _entityService.RetrieveAsync(
+            "sprk_document", emlDocumentId, DocumentLinkFields.LogicalNames.ToArray(), ct).ConfigureAwait(false);
+        foreach (var record in filedTo)
+        {
+            if (ChildAncestorLinks.KindOf(record.LogicalName) is not (ChildAncestorLinks.RecordKind.Root or ChildAncestorLinks.RecordKind.Intermediate)
+                || DocumentLinkFields.LogicalNames.Any(column => row?.GetAttributeValue<EntityReference>(column)?.Id == record.Id))
+            {
+                continue;
+            }
+
+            if (!await PickAllowsAsync(record.LogicalName, record.Id, driveId, ct).ConfigureAwait(false))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Task 172: whether every record the document's communication names (each typed link the walk reads) is itself resolved, live
+    /// with the records above it, and is not secure. The regarding pair must name one of them, or a party (a contact or an
+    /// organization owns no content). Faults and refusals propagate (the caller stores nothing).
+    /// </summary>
+    private async Task<bool> CommunicationsRecordsAreOrdinaryAsync(Guid documentId, CancellationToken ct)
+    {
+        var link = DocumentLinkFields.All.Single(l =>
+            string.Equals(l.TargetEntityLogicalName, CommunicationEntity, StringComparison.Ordinal));
+        var document = await _entityService.RetrieveAsync("sprk_document", documentId, [link.LogicalName], ct).ConfigureAwait(false);
+        if (document?.GetAttributeValue<EntityReference>(link.LogicalName) is not { Id: var communicationId }
+            || communicationId == Guid.Empty
+            || ChildAncestorLinks.For(CommunicationEntity) is not { } links)
+        {
+            return false;
+        }
+
+        var communication = await _entityService.RetrieveAsync(
+            CommunicationEntity, communicationId, links.AllColumns.Distinct(StringComparer.Ordinal).ToArray(), ct).ConfigureAwait(false);
+        if (communication is null)
+        {
+            return false;
+        }
+
+        var records = links.LinkColumns
+            .Select(column => communication.GetAttributeValue<EntityReference>(column))
+            .Where(record => record is not null && record.Id != Guid.Empty)
+            .ToList();
+        var pair = communication.GetAttributeValue<string>(RegardingRecordIdColumn);
+        if (!string.IsNullOrWhiteSpace(pair)
+            && !(Guid.TryParse(pair, out var named)
+                 && (records.Any(record => record.Id == named)
+                     || links.PartyRegardingColumns.Any(c => communication.GetAttributeValue<EntityReference>(c)?.Id == named))))
+        {
+            return false;
+        }
+
+        foreach (var record in records)
+        {
+            var decision = await ResolveForRecordAsync(record.LogicalName, record.Id, ct).ConfigureAwait(false);
+            if (decision.Outcome is not (ContainerDecisionOutcome.ResolvedFallback or ContainerDecisionOutcome.Unresolved))
+            {
+                return false;
+            }
+        }
+
+        return records.Count > 0;
+    }
+
+    private static List<string> Distinct(IEnumerable<string> containers) => containers.Distinct(StringComparer.Ordinal).ToList();
+
+    private async Task<DocumentContainerDerivation> DeriveCoreAsync(
+        Guid documentId, int depth, CancellationToken ct, bool withCommunication = true, bool withPrimary = false,
+        (Guid Id, bool IsEmailFile)? child = null)
     {
         var columns = DocumentLinkFields.LogicalNames
             .Append(ParentDocumentColumn)
             .Append(OwningBusinessUnitColumn)
+            .Append(EmailDocumentClassifier.SourceTypeColumn)
+            .Append(EmailDocumentClassifier.EmailArchiveColumn)
             .Distinct(StringComparer.Ordinal)
             .ToArray();
         var row = await _entityService.RetrieveAsync("sprk_document", documentId, columns, ct).ConfigureAwait(false);
@@ -776,6 +1022,12 @@ public sealed partial class RecordContainerResolver
         var secure = new List<string>();
         var plain = new List<string>();
         var consulted = new List<string>();
+        var linkedRecords = new List<Guid>();
+        string? archive = null;
+        FiledEmailPlace? filedEmail = null;
+        var isUnconfirmedEmail = false;
+        var isEmailFile = EmailDocumentClassifier.IsFileOfEmail(row);
+        var unverifiable = new List<(Guid Record, ExceptionDispatchInfo Refusal)>();
 
         foreach (var link in DocumentLinkFields.All)
         {
@@ -787,13 +1039,42 @@ public sealed partial class RecordContainerResolver
             ContainerDecision decision;
             if (string.Equals(link.TargetEntityLogicalName, CommunicationEntity, StringComparison.Ordinal))
             {
-                decision = await ResolveForRecordWithFixedFallbackAsync(CommunicationEntity, linkedId, _archiveContainerId, ct)
+                if (!withCommunication)
+                {
+                    continue; // task 172: only the document's own record links (MayStillStoreBesideEmlAsync)
+                }
+
+                var read = new RowRead(FiledEmailColumns);
+                decision = await ResolveForRecordWithFixedFallbackAsync(CommunicationEntity, linkedId, _archiveContainerId, ct, read)
                     .ConfigureAwait(false);
+
+                // Task 172: the files of a filed email may also be in its record's container. A document only linked to the email by
+                // hand is no file of it, and keeps the rule it had.
+                if (isEmailFile && decision.Outcome == ContainerDecisionOutcome.ResolvedFallback
+                    && ContainerOf(decision) is { } archiveContainer)
+                {
+                    archive = archiveContainer;
+                    filedEmail = await PlaceOfFiledEmailAsync(read.Row, ct).ConfigureAwait(false);
+                    isUnconfirmedEmail = IsUnconfirmedEmail(read.Row);
+                }
             }
             else if (ChildAncestorLinks.KindOf(link.TargetEntityLogicalName) is ChildAncestorLinks.RecordKind.Root
                      or ChildAncestorLinks.RecordKind.Intermediate)
             {
-                decision = await ResolveForRecordAsync(link.TargetEntityLogicalName, linkedId, ct).ConfigureAwait(false);
+                try
+                {
+                    decision = await ResolveForRecordAsync(link.TargetEntityLogicalName, linkedId, ct).ConfigureAwait(false);
+                }
+                catch (SdapProblemException refusal) when (isEmailFile && IsUnverifiable(refusal))
+                {
+                    // Decided after the loop, when the email's own answer is known.
+                    unverifiable.Add((linkedId, ExceptionDispatchInfo.Capture(refusal)));
+                    consulted.Add(link.LogicalName);
+                    linkedRecords.Add(linkedId);
+                    continue;
+                }
+
+                linkedRecords.Add(linkedId);
             }
             else
             {
@@ -818,20 +1099,38 @@ public sealed partial class RecordContainerResolver
             }
         }
 
-        if (secure.Count == 0 && plain.Count == 0 && consulted.Count == 0 && depth == 0
+        // Task 172: a filed email's file is linked to the email's record as well. When that record's filing cannot be verified but the
+        // email's own walk answered ordinary, its files are in the archive (PreferredContainerOfFiledEmailAsync): the same answer
+        // here. Any other record that cannot be verified, or a secure one beside it, stays a refusal.
+        if (unverifiable.Count > 0
+            && (secure.Count > 0 || filedEmail is not { IsUnverifiable: true }
+                || unverifiable.Any(u => u.Record != filedEmail.Email.Governing.Id)))
+        {
+            unverifiable[0].Refusal.Throw();
+        }
+
+        // Task 172: after the document's own answers, so that the first of them stays the primary while the setting is off.
+        if (filedEmail?.Container is { } filedTo)
+        {
+            (filedEmail.IsSecure ? secure : plain).Add(filedTo);
+        }
+
+        // A document linked to a communication never asks its parent, also when that link is left out here (task 172).
+        if (secure.Count == 0 && plain.Count == 0 && consulted.Count == 0 && depth == 0 && withCommunication
             && row.GetAttributeValue<EntityReference>(ParentDocumentColumn) is { Id: var parentId }
             && parentId != Guid.Empty && parentId != documentId)
         {
-            var viaParent = await DeriveCoreAsync(parentId, depth: 1, ct).ConfigureAwait(false);
+            var viaParent = await DeriveCoreAsync(
+                parentId, depth: 1, ct, withPrimary: withPrimary, child: (documentId, isEmailFile)).ConfigureAwait(false);
             return viaParent.Decided
                 ? viaParent with { Reason = $"the parent document's: {viaParent.Reason}" }
-                : DocumentContainerDerivation.Undecided($"the parent document's container: {viaParent.Reason}");
+                : DocumentContainerDerivation.Undecided($"the parent document's container: {viaParent.Reason}") with { OrdinaryWithoutContainer = viaParent.OrdinaryWithoutContainer };
         }
 
         var distinctSecure = secure.Distinct(StringComparer.Ordinal).ToList();
         if (distinctSecure.Count > 1)
         {
-            return DocumentContainerDerivation.Undecided("its records resolve to two different secure containers (ambiguous)");
+            return DocumentContainerDerivation.Undecided("its records resolve to two different secure containers (ambiguous)") with { TwoSecureContainers = true };
         }
 
         if (distinctSecure.Count == 1)
@@ -844,15 +1143,38 @@ public sealed partial class RecordContainerResolver
         var distinctPlain = plain.Distinct(StringComparer.Ordinal).ToList();
         if (distinctPlain.Count > 0)
         {
+            // Task 172: a filed email's file, unless the document is also linked to a record the email is not filed to. With one
+            // container there is nothing to choose, so nothing more is read.
+            IReadOnlyList<Guid> documents = child is { } c ? [documentId, c.Id] : [documentId];
+            var primary = new FiledEmailPrimary(distinctPlain[0], IsSettled: false);
+            if (withPrimary && distinctPlain.Count > 1 && archive is not null)
+            {
+                if (filedEmail is not null && linkedRecords.All(filedEmail.Email.Records.Contains))
+                {
+                    primary = await PrimaryOfFiledEmailAsync(filedEmail, archive, otherwise: distinctPlain[0], documents, ct)
+                        .ConfigureAwait(false);
+                }
+                else if (isUnconfirmedEmail && _filedEmailContainerSince is not null)
+                {
+                    primary = await PrimaryOfUnconfirmedEmailAsync(archive, otherwise: distinctPlain[0], documents, ct).ConfigureAwait(false);
+                }
+            }
+
+            // Slice 2: only while the setting is set, and only for an email file: a child document put under the .eml by hand stays.
+            var mayMove = _filedEmailContainerSince is not null && child is not { IsEmailFile: false };
             return new DocumentContainerDerivation(
-                true, distinctPlain, distinctPlain[0], IsSecure: false,
-                $"the container(s) of its record(s) ({string.Join(", ", consulted)})");
+                true, distinctPlain, primary.Container, IsSecure: false,
+                $"the container(s) of its record(s) ({string.Join(", ", consulted)})"
+                + (primary.Container is null ? LevelNotKnown : string.Empty))
+            {
+                MovesTo = mayMove && primary.IsSettled ? primary.Container : null,
+                IsPlaceUnknown = mayMove && primary.Container is null,
+            };
         }
 
         if (consulted.Count > 0)
         {
-            return DocumentContainerDerivation.Undecided(
-                $"its records ({string.Join(", ", consulted)}) resolve to no container (their business units stamp none)");
+            return DocumentContainerDerivation.Undecided($"its records ({string.Join(", ", consulted)}) resolve to no container (their business units stamp none)") with { OrdinaryWithoutContainer = true };
         }
 
         // Unfiled: the owning business unit's container — where the record-less upload routes store the bytes.
@@ -873,7 +1195,7 @@ public sealed partial class RecordContainerResolver
             { Unfiled = true };
         }
 
-        return DocumentContainerDerivation.Undecided("it is unfiled and its business unit stamps no container");
+        return DocumentContainerDerivation.Undecided("it is unfiled and its business unit stamps no container") with { OrdinaryWithoutContainer = true };
     }
 
     /// <summary>
@@ -1367,7 +1689,8 @@ public sealed partial class RecordContainerResolver
     {
         // The document's record links are the ONE canonical vocabulary (DocumentLinkFields — every sprk_document
         // record-link lookup, verified against live metadata). A link whose target this resolver cannot resolve to a
-        // secure container simply does not match; it never widens what is honoured.
+        // secure container simply does not match; it never widens what is honoured. An IP link (task 030, uac-r2 C1) is
+        // refused by the resolver, so it never matches either: it can only leave a pointer unhonoured, never honour one.
         var columns = DocumentLinkFields.LogicalNames.Append(ParentDocumentColumn).ToArray();
         var row = await _entityService.RetrieveAsync("sprk_document", documentId, columns, ct).ConfigureAwait(false);
         if (row is null)
@@ -1423,7 +1746,8 @@ public sealed partial class RecordContainerResolver
 /// </summary>
 /// <param name="Decided">A container could be derived. When false the strict rule refuses and the migration reports it.</param>
 /// <param name="AllowedContainers">Every container the file may live in: exactly one when <paramref name="IsSecure"/>.</param>
-/// <param name="PrimaryContainer">The one a misplaced file is moved into.</param>
+/// <param name="PrimaryContainer">The one a misplaced file is moved into. Decided without one (task 172): the containers a filed
+/// email's file may be in are known, but its Access Permission is not, so nothing is moved.</param>
 /// <param name="IsSecure">The derivation is a secure record's own container.</param>
 /// <param name="Reason">Why — for logs and the migration report.</param>
 public sealed record DocumentContainerDerivation(
@@ -1441,15 +1765,43 @@ public sealed record DocumentContainerDerivation(
         => Decided && AllowedContainers.Any(c => RecordContainerResolver.IsSameContainerId(c, drive));
 
     /// <summary>
+    /// word-add-in-r1 task 172: the one allowed container a filed email's own file belongs in, so the re-file pass moves it there from
+    /// another allowed one (an email filed after it was stored, or narrowed since). <see langword="null"/>: it stays in any allowed
+    /// container. Always null while <c>Communication:FiledEmailContainerSince</c> is unset.
+    /// </summary>
+    public string? MovesTo { get; init; }
+
+    /// <summary>
+    /// Task 172: a filed email's own file whose Access Permission could not be told, so <see cref="MovesTo"/> is not known. The re-file
+    /// pass asks again. Never set while <c>Communication:FiledEmailContainerSince</c> is unset.
+    /// </summary>
+    public bool IsPlaceUnknown { get; init; }
+
+    /// <summary>Task 172: does a file in <paramref name="drive"/> belong in another allowed container (<see cref="MovesTo"/>)?</summary>
+    public bool MovesFrom(string? drive) => MovesTo is { } target && !RecordContainerResolver.IsSameContainerId(target, drive);
+
+    /// <summary>
     /// #2159: derived for an UNFILED document (no record link and no parent document's filing applied): its owning business
     /// unit's container or the unfiled default.
     /// </summary>
     public bool Unfiled { get; init; }
 
     /// <summary>
+    /// Task 172 (word-add-in-r1): not decided only because no business unit stamps a container: every record was read and none is
+    /// secure (a contact or organization link owns no content and is not read). <see langword="false"/> for every other undecided
+    /// outcome (a fault, a refusal, an ambiguous filing).
+    /// </summary>
+    public bool OrdinaryWithoutContainer { get; init; }
+
+    /// <summary>Task 172: not decided because the document's records resolve to two different secure containers.</summary>
+    public bool TwoSecureContainers { get; init; }
+
+    /// <summary>
     /// #3390: not decided because the resolver REFUSED the document's filing as undecidable data — the 409 forms of
     /// <c>container_ancestor_ambiguous</c> and <c>container_ancestor_unresolved</c> (two secure roots, or a missing row above
-    /// it) — with that code. <see langword="null"/> for every other outcome, including a failed read (the 503 form).
+    /// it) — with that code, and (spaarke-ip-module-r1 task 032c, uac-r2 C2) <c>container_ip_secure_family_not_supported</c>, a
+    /// filing that reaches a secure IP family or right. <see langword="null"/> for every other outcome, including a failed read
+    /// (the 503 form).
     /// </summary>
     public string? RefusalCode { get; init; }
 }

@@ -1,0 +1,89 @@
+{
+  "schemaVersion": "golden-case-v1",
+  "id": "case-001",
+  "title": "Event on the 31st; period ends in a 30-day month",
+  "category": "month-year-arithmetic",
+  "origin": {
+    "kind": "research-3.3",
+    "item": "1"
+  },
+  "jurisdiction": "US",
+  "assurance": "authored-draft",
+  "status": "active",
+  "phase": 1,
+  "description": "No 31 June exists: the period ends on the last day of June, not 1 July.",
+  "operatorChain": [
+    {
+      "op": "anchor",
+      "from": "actionBaseDate"
+    },
+    {
+      "op": "plus",
+      "period": "P3M"
+    },
+    {
+      "op": "roll",
+      "mode": "forward",
+      "calendar": "FIX-USPTO"
+    }
+  ],
+  "inputs": {
+    "dates": {
+      "actionBaseDate": "2027-03-31"
+    },
+    "calendarKnownAt": "2026-12-08T00:00:00Z"
+  },
+  "calendarRefs": [
+    "FIX-USPTO"
+  ],
+  "expected": {
+    "computed": "2027-06-30",
+    "rolled": "2027-06-30"
+  },
+  "variants": [
+    {
+      "key": "aug31-plus-1m",
+      "title": "31 August + 1 month ends on 30 September",
+      "inputs": {
+        "dates": {
+          "actionBaseDate": "2027-08-31"
+        },
+        "calendarKnownAt": "2026-12-08T00:00:00Z"
+      },
+      "operatorChain": [
+        {
+          "op": "anchor",
+          "from": "actionBaseDate"
+        },
+        {
+          "op": "plus",
+          "period": "P1M"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "FIX-USPTO"
+        }
+      ],
+      "expected": {
+        "computed": "2027-09-30",
+        "rolled": "2027-09-30"
+      }
+    }
+  ],
+  "source": [
+    {
+      "kind": "office-practice",
+      "citation": "MPEP 710.01(a) (statutory period computed by calendar date from the date on the action)",
+      "evidence": "S",
+      "url": "https://www.uspto.gov/web/offices/pac/mpep/s710.html"
+    },
+    {
+      "kind": "statute",
+      "citation": "35 U.S.C. 21(b); 37 CFR 1.7(a)",
+      "evidence": "K",
+      "url": "https://www.law.cornell.edu/uscode/text/35/21",
+      "note": "Saturday, Sunday or Federal holiday within the District of Columbia: next succeeding business day."
+    }
+  ]
+}

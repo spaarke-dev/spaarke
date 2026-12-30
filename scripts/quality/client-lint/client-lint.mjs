@@ -8,7 +8,10 @@
  *   node scripts/quality/client-lint/client-lint.mjs baseline [--package <id>]  re-record current violations (rare; reviewed in the PR).
  *                                                                               With --package: only that package, merged into the JSON.
  *                                                                               After moving/renaming a file with recorded findings, run this, then explain the diff in the PR.
- *   node scripts/quality/client-lint/client-lint.mjs controls                   assert the must-fire / must-not-fire fixtures
+ *   node scripts/quality/client-lint/client-lint.mjs controls                   assert the must-fire / must-not-fire fixtures (ESLint rules AND the orphaned-test guard)
+ *   node scripts/quality/client-lint/client-lint.mjs orphans                    fail on a tracked *.test|spec.ts(x) under src/solutions or src/client that no Jest/Vitest
+ *                                                                               config selects (#3927; see orphaned-tests.mjs). Needs no install. `check` (without
+ *                                                                               --package) runs it first, so the CI "Ratchet" step enforces it.
  *
  * `check` is the default. Run from anywhere; the runner pins cwd to the repo root (suppression keys are repo-relative).
  * First-time setup: `npm install --legacy-peer-deps --no-audit --no-fund` in this directory, then `install`.
@@ -17,6 +20,7 @@ import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { runControls as runOrphanControls, runOrphanScan } from "./orphaned-tests.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(HERE, "..", "..", "..");
@@ -25,10 +29,14 @@ const SUPPRESSIONS = path.join(HERE, "eslint-suppressions.json");
 const ESLINT_BIN = path.join(HERE, "node_modules", "eslint", "bin", "eslint.js");
 const NPM = process.platform === "win32" ? "npm.cmd" : "npm";
 
-const { PACKAGES, TYPE_ONLY_PACKAGES, controlsConfig } = await import(pathToFileURL(CONFIG).href);
-
 const args = process.argv.slice(2);
 const command = args[0] && !args[0].startsWith("--") ? args.shift() : "check";
+
+// `orphans` needs neither the ESLint toolchain nor the package dependencies (it only reads config files as text), so it
+// runs before the config import below, which pulls in typescript-eslint.
+if (command === "orphans") process.exit(runOrphanScan(REPO_ROOT));
+
+const { PACKAGES, TYPE_ONLY_PACKAGES, controlsConfig } = await import(pathToFileURL(CONFIG).href);
 const pkgFlag = args.indexOf("--package");
 const only = pkgFlag >= 0 ? args[pkgFlag + 1] : null;
 const selected = only ? PACKAGES.filter((p) => p.id === only) : PACKAGES;
@@ -43,10 +51,24 @@ const MARK_QUIET = /^\s*\/\/ @control must-not-fire\b/;
 
 const NUC_RULE = "@typescript-eslint/no-unnecessary-condition";
 // Exact number of must-fire controls per rule: deleting or silently skipping a fixture fails the run.
-const EXPECTED_FIRE = { [NUC_RULE]: 2, "no-restricted-syntax": 6, "spaarke-client/catch-disable-needs-reason": 3 };
+const EXPECTED_FIRE = {
+  [NUC_RULE]: 2,
+  "no-restricted-syntax": 6,
+  "spaarke-client/catch-disable-needs-reason": 3,
+  "@typescript-eslint/no-floating-promises": 2,
+  "@typescript-eslint/no-misused-promises": 2,
+  "@typescript-eslint/no-deprecated": 1,
+};
 
 // Rules whose existing violations are recorded in eslint-suppressions.json by `baseline`.
-const SUPPRESSED_RULES = [NUC_RULE, "no-restricted-syntax", "spaarke-client/catch-disable-needs-reason"];
+const SUPPRESSED_RULES = [
+  NUC_RULE,
+  "no-restricted-syntax",
+  "spaarke-client/catch-disable-needs-reason",
+  "@typescript-eslint/no-floating-promises",
+  "@typescript-eslint/no-misused-promises",
+  "@typescript-eslint/no-deprecated",
+];
 
 /** What ESLint is pointed at for a package: its `src/` plus any folder of shared source it imports (`extraDirs`, issue 2965). */
 const lintTargets = (p) => [`${p.dir}/src`, ...(p.extraDirs ?? [])];
@@ -110,21 +132,27 @@ async function install() {
 }
 
 async function check() {
+  // A whole-repo check also enforces the orphaned-test guard (#3927). It is repo-wide, so `--package` runs skip it.
+  const orphanExit = only ? 0 : runOrphanScan(REPO_ROOT);
   requireToolchain();
   const timings = [];
-  let exit = 0;
+  let exit = orphanExit;
+  let lintFailed = false;
   let stale = false;
   // One ESLint process per package keeps each TypeScript program (and heap) small and gives per-package timing.
   // The suppressions file is shared; ESLint only reconciles entries for files it linted.
   for (const p of selected) {
     const r = await runEslint([], lintTargets(p), CONFIG, (t) => (stale ||= STALE_RE.test(t)));
     timings.push([p.id, r.ms, r.code]);
-    if (r.code !== 0) exit = r.code;
+    if (r.code !== 0) {
+      exit = r.code;
+      lintFailed = true;
+    }
   }
   console.log("\nclient-lint timings:");
   for (const [id, ms, code] of timings) console.log(`  ${id.padEnd(28)} ${fmt(ms).padStart(8)}  ${code === 0 ? "ok" : "FAILED"}`);
   console.log(`  ${"total".padEnd(28)} ${fmt(timings.reduce((a, t) => a + t[1], 0)).padStart(8)}`);
-  if (exit !== 0) {
+  if (lintFailed) {
     console.error(
       "\nclient-lint FAILED: a NEW violation (fix it, or justify it with `// eslint-disable-next-line <rule> -- reason`),\n" +
         "or suppressions that no longer occur (run `prune` and commit eslint-suppressions.json).",
@@ -229,6 +257,7 @@ async function controls() {
     }
   }
   console.log(`controls: ${mustFire} must-fire, ${mustNot} must-not-fire, ${bad} failure(s)`);
+  bad += runOrphanControls(); // the orphaned-test guard's own fixtures (synthetic configs; prints its own counts)
   process.exit(bad ? 1 : 0);
 }
 

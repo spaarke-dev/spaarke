@@ -1,6 +1,6 @@
 ---
 source: https://fluent2.microsoft.design/get-started/whatisnew
-fetched: 2026-05-26
+fetched: 2026-12-11
 summary: System-level changes from Fluent 1 → 2 (cohesive color, token system, standardized corners, customizability, usage guidance, accessibility notation).
 loadWhen: orientation only — historical context.
 ---

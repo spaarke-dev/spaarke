@@ -1,0 +1,124 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="034" project="ci-self-hosting-r1">
+  <metadata>
+    <title>Runner health check, canary workflow, alerts and budget</title>
+    <phase>4 Runner infrastructure</phase>
+    <gate>blocked until 030 is complete</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>New workflows and alert rules; 6+ steps</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Wiring of existing patterns (quality-alert, alerts.bicep) with explicit thresholds</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>D</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>030</deps>
+    <tags>ci-cd, bicep, azure, devops, testing</tags>
+  </metadata>
+
+  <prompt>Add the scheduled runner health check (on a hosted runner), the manual canary workflow, Azure Monitor alerts for the runner VMs, a cost budget for the runner resource group, and the daily check for a production deploy window left open.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in GitHub Actions scheduled workflows, the GitHub REST API and Azure Monitor alert rules in Bicep.</role>
+  <goal>runner-health.yml reports runner state, queue time and repository visibility every 15 minutes through quality-alert; runner-canary.yml runs one job per label and prints tool versions; the runner stack carries heartbeat and budget alerts and runner-disk.yml covers disk; a daily job reports a deploy-identity role assignment older than 2 hours.</goal>
+
+  <context>
+    <background>A dead or dirty runner must be noticed before PRs stop getting verdicts, and a runner must never serve a public repository. Spec FR-17, design section 6.5.</background>
+    <relevant-files>
+      <file role="new">.github/workflows/runner-health.yml</file>
+      <file role="new">.github/workflows/runner-canary.yml</file>
+      <file role="new">scripts/ci/runner-health.ps1</file>
+      <file role="new">tests/scripts/Runner-Health.Tests.ps1</file>
+      <file role="modify">infrastructure/bicep/stacks/ci-runners.bicep</file>
+      <file role="new">infrastructure/bicep/modules/ci-runner-alerts.bicep</file>
+      <file role="canonical-reference">.github/actions/quality-alert/action.yml</file>
+      <file role="canonical-reference">.github/workflows/master-ci-alert.yml</file>
+      <file role="canonical-reference">infrastructure/bicep/alerts.bicep</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="030" status="pending">Runner Bicep module, stack and deploy script</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">runner-health.yml runs on a literal `ubuntu-latest` (a health check must not depend on the thing it checks) and uses only the default GITHUB_TOKEN with `actions: read` and `issues: write`. If listing runners needs a permission the default token lacks, report it: the alternative is a fine-grained token, which is an owner step.</constraint>
+    <constraint source="project">Checks and thresholds: a registered runner offline in two consecutive checks; repository visibility `public` while any runner is registered (alert on the first check); queue time median above 2 minutes or p90 above 10 minutes over the last 24 hours; zero registered runners while CI_SELF_HOSTED is `true`. With no runner registered and the variable not `true`, the check reports ok and stays silent.</constraint>
+    <constraint source="project">The open-window check needs Azure read access: it runs in the same workflow on the daily cron only, in a job that signs in with OIDC using a reader identity on the production resource groups. That job keeps a literal hosted runner and is covered by guard rule (b). Creating the reader identity is an owner step; until it exists the job is skipped with a notice, not failed.</constraint>
+    <constraint source="project">runner-canary.yml is workflow_dispatch only, with one job on each of the two labels as literals inside a workflow that is on the guard's allow-list for this purpose, printing dotnet --info, node --version, pwsh version, free disk, the slot user and `sudo -n true` failing.</constraint>
+    <constraint source="project">OS and data disk used above 85% is reported by an hourly job on the runner (runner-disk.yml) that runner-health.yml reads; not by an Azure alert, which needs a VM identity (NFR-04; amended 2026-12-23, notes/decisions.md). Alerts in Bicep: VM heartbeat missing for 10 minutes; a Cost Management budget on the resource group with notifications at 80% and 100% to the address in the existing CRITICAL_ALERTS_EMAIL convention, passed as a parameter. The budget amount is a parameter with no default.</constraint>
+    <constraint source="project">This task does not weaken, skip or delete a test or a CI check to make something pass; a failing test is fixed in this task's PR (root CLAUDE.md section 6; spec NFR-01).</constraint>
+    <constraint source="project">The runner application is root-owned and does not update itself (task 031). GitHub stops giving jobs to a runner that is too far behind, normally 30 days after a release, so the health check reports the installed runner version and warns well before that limit.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/ci-self-hosting-r1/CLAUDE.md</file>
+      <file>projects/ci-self-hosting-r1/spec.md</file>
+      <file>projects/ci-self-hosting-r1/design.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>.claude/skills/ci-cd/SKILL.md</file>
+      <file>.claude/skills/azure-deploy/SKILL.md</file>
+      <file>.claude/constraints/azure-deployment.md</file>
+      <file>docs/procedures/workflow-incident-response.md</file>
+    </files>
+    <patterns>
+      <pattern name="unit test structure" location=".claude/patterns/testing/unit-test-structure.md">Arrange-act-assert layout and naming for new test classes</pattern>
+      <pattern name="mocking" location=".claude/patterns/testing/mocking-patterns.md">How external calls are replaced in tests</pattern>
+      <pattern name="quality alert" location=".github/actions/quality-alert/action.yml">check, status ok or failing, summary, run-url; one issue per check</pattern>
+      <pattern name="alert rules in Bicep" location="infrastructure/bicep/alerts.bicep">Metric alert and action group conventions</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Write scripts/ci/runner-health.ps1: reads runners, recent job queue times and repository visibility through `gh api`; returns one status object per check. Pester tests with recorded API fixtures for each threshold and the silent case.</step>
+    <step order="2">Write runner-health.yml: cron every 15 minutes plus a daily cron for the window check; matrix of checks into quality-alert, copying the `alerts` job of master-ci-alert.yml.</step>
+    <step order="3">Write runner-canary.yml and add it to the runner policy guard's allow-list with a comment.</step>
+    <step order="4">Write ci-runner-alerts.bicep and call it from the stack; extend Deploy-CiRunners.ps1 parameters for the budget amount and alert address.</step>
+    <step order="5">Add the Pester test file to the script-test job in ci-standalone-checks.yml.</step>
+    <step order="6">Run `az bicep build`, actionlint, the Pester tests and the ArchTests and verify all pass.</step>
+    <step order="7">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="8">If any deviations from plan, document in projects/ci-self-hosting-r1/notes/.</step>
+  </steps>
+
+  <escalation>
+    <trigger>Ask for the owner's approval before creating the reader identity, its federated credential or any token for the health check, because they are identities and credentials (root CLAUDE.md §6 and §9). The workflow lands without them and skips that job.</trigger>
+    <trigger>Ask for the owner's approval before adding the canary workflow to the guard's allow-list if rule (a) cannot express "literal self-hosted label in this one file" without a general exception, because widening a new security guard is the owner's call (root CLAUDE.md §6).</trigger>
+  </escalation>
+
+  <justification>
+    <existing>notes/reuse-scan.md rows 6 and 7: .github/actions/quality-alert/action.yml:1 and its callers (reused); .github/workflows/report-workflow-health.yml:61 (weekly run counts); infrastructure/bicep/alerts.bicep (pattern). No workflow or script reads runner state. CAPABILITY-INDEX: no row.</existing>
+    <extension>No. The weekly report cannot notice an offline runner within minutes, and the alert action only reports what a caller measures. The action and the alert conventions are reused.</extension>
+    <cost-of-doing-nothing>Without it an offline runner or a full disk shows up as PRs waiting with no verdict, and a runner left registered on a public repository goes unnoticed (spec FR-17, NFR-04).</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="gh">GitHub CLI: read runs, jobs and settings; open PRs</tool>
+    <tool name="dotnet">Build and run ArchTests and unit tests</tool>
+    <tool name="terminal">pwsh, bash, az, actionlint</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">.github/workflows/runner-health.yml</output>
+    <output type="code">.github/workflows/runner-canary.yml</output>
+    <output type="code">scripts/ci/runner-health.ps1</output>
+    <output type="test">tests/scripts/Runner-Health.Tests.ps1</output>
+    <output type="code">infrastructure/bicep/modules/ci-runner-alerts.bicep</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Given fixtures with one runner offline in two consecutive checks, the script reports `failing` for check runner-offline; with it back online, `ok`.</criterion>
+    <criterion testable="true">Given visibility `public` and one registered runner, the script reports `failing` on the first check.</criterion>
+    <criterion testable="true">Negative: with no runner registered and CI_SELF_HOSTED unset, every check reports `ok` and no issue is opened (this is the state on master when this task merges).</criterion>
+    <criterion testable="true">Negative: a GitHub API error makes the workflow fail visibly; it does not report `ok`.</criterion>
+    <criterion testable="true">runner-health.yml and the window-check job use literal hosted runners and pass guard rule (b).</criterion>
+    <criterion testable="true">The compiled stack contains the heartbeat and budget alerts; the budget amount has no default. runner-health reports a disk above 85%, and a failed, missing or stale runner-disk result, as failing (tests).</criterion>
+    <criterion testable="true">actionlint, Pester tests and all ArchTests pass. Test scope: each threshold, the silent case and the API-error case.</criterion>
+    <criterion testable="true">A runner version older than the newest release by more than 14 days raises the alert; a current version does not (both covered by a test with fake API data).</criterion>
+  </acceptance-criteria>
+
+  <notes>A 15-minute cron on a hosted runner is about 96 runs a day at well under a minute each: about 1,500 hosted minutes a month, inside or near the Pro allowance. Scheduled workflows can start late by several minutes; thresholds use two consecutive checks for that reason.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

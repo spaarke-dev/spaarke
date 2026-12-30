@@ -20,6 +20,8 @@ namespace Sprk.Bff.Api.Services.Communication;
 /// <see cref="IncomingAssociationResolver"/> persists that provenance to
 /// <c>sprk_communication.sprk_associationprovenance</c> before enrichment runs. Reading THAT back is the
 /// non-invasive way to reuse the signal without touching either frozen file or adding a second live path.
+/// For an email saved from Outlook the enrichment job runs rung 5 and stores its signals in the same place just before enrichment
+/// (<see cref="IncomingAssociationResolver.AddDeferredClassificationAsync"/>, spaarkeai-word-add-in-r1 task 167).
 /// </para>
 /// <para>
 /// <b>Format.</b> <see cref="Engine.Rungs.AiClassificationRung.MapResult"/> encodes the classification into

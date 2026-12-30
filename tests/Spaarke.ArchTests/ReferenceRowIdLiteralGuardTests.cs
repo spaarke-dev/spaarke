@@ -287,7 +287,9 @@ public sealed class ReferenceRowIdLiteralGuardTests
         Assert.True(files.Count > 300, $"Only {files.Count} product source files were scanned; the guard would be vacuous.");
 
         var hits = FindHits(files.Select(f => (f, File.ReadAllText(Abs(f)))));
-        Assert.Contains(hits, h => h.Path.EndsWith("PortfolioService.cs", StringComparison.Ordinal) && seedIds.Contains(h.Id));
+        // The shared Task event-type id (EventTypeRef.TaskId) is a seed key: proves seed matching runs on real hits (#2809 moved the
+        // former PortfolioService copy here).
+        Assert.Contains(hits, h => h.Path.EndsWith("Spaarke.Dataverse/Models.cs", StringComparison.Ordinal) && seedIds.Contains(h.Id));
 
         var solutionIds = LoadSolutionComponentIds();
         Assert.Contains("eaf22dcb-9aff-f011-8406-7c1e525abd8b", solutionIds); // an Event main form: proves the solution scan is not vacuous

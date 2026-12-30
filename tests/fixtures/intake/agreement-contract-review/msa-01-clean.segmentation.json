@@ -1,0 +1,285 @@
+{
+  "paragraphs": 23,
+  "has_tracked_changes": false,
+  "revised_parts": [],
+  "has_comments": false,
+  "has_hidden_text": false,
+  "sections": [
+    {
+      "index": 0,
+      "number": null,
+      "heading": null,
+      "para_key": "MASTER SERVICES",
+      "auto_numbered": false,
+      "text": "MASTER SERVICES AGREEMENT",
+      "anchor_text": {
+        "visible": "MASTER SERVICES AGREEMENT",
+        "editable": "MASTER SERVICES AGREEMENT"
+      }
+    },
+    {
+      "index": 1,
+      "number": null,
+      "heading": null,
+      "para_key": "This Master Services",
+      "auto_numbered": false,
+      "text": "This Master Services Agreement (the “Agreement”) is entered into as of December 1, 2026 (the “Effective Date”) by and between Cobalt Ridge Foods, Inc., a Delaware corporation with offices in Omaha, Nebraska (“Customer”), and Tessellate Systems LLC, a Colorado limited liability company with offices in Denver, Colorado (“Supplier”).",
+      "anchor_text": {
+        "visible": "This Master Services Agreement (the “Agreement”) is entered into as of December 1, 2026 (the “Effective Date”) by and between Cobalt Ridge Foods, Inc., a Delaware corporation with offices in Omaha, Nebraska (“Customer”), and Tessellate Systems LLC, a Colorado limited liability company with offices in Denver, Colorado (“Supplier”).",
+        "editable": "This Master Services Agreement (the “Agreement”) is entered into as of December 1, 2026 (the “Effective Date”) by and between Cobalt Ridge Foods, Inc., a Delaware corporation with offices in Omaha, Nebraska (“Customer”), and Tessellate Systems LLC, a Colorado limited liability company with offices in Denver, Colorado (“Supplier”)."
+      }
+    },
+    {
+      "index": 2,
+      "number": "1",
+      "heading": "Structure",
+      "para_key": "1. Structure.",
+      "auto_numbered": false,
+      "text": "1.\tStructure. This Agreement governs each order form signed by the parties (an “Order Form”). If an Order Form conflicts with this Agreement, the Order Form prevails. Supplier’s online Terms of Service at tessellate.example/terms are incorporated into this Agreement by reference.",
+      "anchor_text": {
+        "visible": "1.\tStructure. This Agreement governs each order form signed by the parties (an “Order Form”). If an Order Form conflicts with this Agreement, the Order Form prevails. Supplier’s online Terms of Service at tessellate.example/terms are incorporated into this Agreement by reference.",
+        "editable": "1.\tStructure. This Agreement governs each order form signed by the parties (an “Order Form”). If an Order Form conflicts with this Agreement, the Order Form prevails. Supplier’s online Terms of Service at tessellate.example/terms are incorporated into this Agreement by reference."
+      }
+    },
+    {
+      "index": 3,
+      "number": "2",
+      "heading": "Term and Renewal",
+      "para_key": "2. Term and Renewal.",
+      "auto_numbered": false,
+      "text": "2.\tTerm and Renewal. This Agreement has an initial term of three (3) years and renews automatically for successive three (3) year terms unless either party gives notice of non-renewal at least one hundred twenty (120) days before the end of the then-current term.",
+      "anchor_text": {
+        "visible": "2.\tTerm and Renewal. This Agreement has an initial term of three (3) years and renews automatically for successive three (3) year terms unless either party gives notice of non-renewal at least one hundred twenty (120) days before the end of the then-current term.",
+        "editable": "2.\tTerm and Renewal. This Agreement has an initial term of three (3) years and renews automatically for successive three (3) year terms unless either party gives notice of non-renewal at least one hundred twenty (120) days before the end of the then-current term."
+      }
+    },
+    {
+      "index": 4,
+      "number": "3",
+      "heading": "Termination",
+      "para_key": "3. Termination.",
+      "auto_numbered": false,
+      "text": "3.\tTermination. Either party may terminate this Agreement for material breach not cured within thirty (30) days of written notice, or immediately if the other party becomes insolvent. Supplier may terminate this Agreement for convenience on thirty (30) days’ notice.",
+      "anchor_text": {
+        "visible": "3.\tTermination. Either party may terminate this Agreement for material breach not cured within thirty (30) days of written notice, or immediately if the other party becomes insolvent. Supplier may terminate this Agreement for convenience on thirty (30) days’ notice.",
+        "editable": "3.\tTermination. Either party may terminate this Agreement for material breach not cured within thirty (30) days of written notice, or immediately if the other party becomes insolvent. Supplier may terminate this Agreement for convenience on thirty (30) days’ notice."
+      }
+    },
+    {
+      "index": 5,
+      "number": "4",
+      "heading": "Fees and Payment",
+      "para_key": "4. Fees and Payment.",
+      "auto_numbered": false,
+      "text": "4.\tFees and Payment. Customer shall pay each invoice within thirty (30) days. Late amounts bear interest at one and one-half percent (1.5%) per month. Supplier may suspend the Services if any amount, including a disputed amount, remains overdue fifteen (15) days after written notice.",
+      "anchor_text": {
+        "visible": "4.\tFees and Payment. Customer shall pay each invoice within thirty (30) days. Late amounts bear interest at one and one-half percent (1.5%) per month. Supplier may suspend the Services if any amount, including a disputed amount, remains overdue fifteen (15) days after written notice.",
+        "editable": "4.\tFees and Payment. Customer shall pay each invoice within thirty (30) days. Late amounts bear interest at one and one-half percent (1.5%) per month. Supplier may suspend the Services if any amount, including a disputed amount, remains overdue fifteen (15) days after written notice."
+      }
+    },
+    {
+      "index": 6,
+      "number": "5",
+      "heading": "Price Changes",
+      "para_key": "5. Price Changes.",
+      "auto_numbered": false,
+      "text": "5.\tPrice Changes. On each renewal, Supplier may increase the fees by up to five percent (5%) on sixty (60) days’ notice.",
+      "anchor_text": {
+        "visible": "5.\tPrice Changes. On each renewal, Supplier may increase the fees by up to five percent (5%) on sixty (60) days’ notice.",
+        "editable": "5.\tPrice Changes. On each renewal, Supplier may increase the fees by up to five percent (5%) on sixty (60) days’ notice."
+      }
+    },
+    {
+      "index": 7,
+      "number": "6",
+      "heading": "Taxes",
+      "para_key": "6. Taxes. Customer",
+      "auto_numbered": false,
+      "text": "6.\tTaxes. Customer shall pay all taxes relating to this Agreement.",
+      "anchor_text": {
+        "visible": "6.\tTaxes. Customer shall pay all taxes relating to this Agreement.",
+        "editable": "6.\tTaxes. Customer shall pay all taxes relating to this Agreement."
+      }
+    },
+    {
+      "index": 8,
+      "number": "7",
+      "heading": "Warranties",
+      "para_key": "7. Warranties.",
+      "auto_numbered": false,
+      "text": "7.\tWarranties. Supplier warrants that the Services will be performed in a professional and workmanlike manner for ninety (90) days after performance. EXCEPT AS STATED IN THIS SECTION, SUPPLIER DISCLAIMS ALL WARRANTIES.",
+      "anchor_text": {
+        "visible": "7.\tWarranties. Supplier warrants that the Services will be performed in a professional and workmanlike manner for ninety (90) days after performance. EXCEPT AS STATED IN THIS SECTION, SUPPLIER DISCLAIMS ALL WARRANTIES.",
+        "editable": "7.\tWarranties. Supplier warrants that the Services will be performed in a professional and workmanlike manner for ninety (90) days after performance. EXCEPT AS STATED IN THIS SECTION, SUPPLIER DISCLAIMS ALL WARRANTIES."
+      }
+    },
+    {
+      "index": 9,
+      "number": "8",
+      "heading": "Limitation of Liability",
+      "para_key": "8. Limitation",
+      "auto_numbered": false,
+      "text": "8.\tLimitation of Liability. Each party’s aggregate liability under this Agreement shall not exceed the fees paid by Customer in the three (3) months preceding the claim. Neither party is liable for indirect, consequential or special damages, including lost profits or loss of data.",
+      "anchor_text": {
+        "visible": "8.\tLimitation of Liability. Each party’s aggregate liability under this Agreement shall not exceed the fees paid by Customer in the three (3) months preceding the claim. Neither party is liable for indirect, consequential or special damages, including lost profits or loss of data.",
+        "editable": "8.\tLimitation of Liability. Each party’s aggregate liability under this Agreement shall not exceed the fees paid by Customer in the three (3) months preceding the claim. Neither party is liable for indirect, consequential or special damages, including lost profits or loss of data."
+      }
+    },
+    {
+      "index": 10,
+      "number": "9",
+      "heading": "Infringement Indemnity",
+      "para_key": "9. Infringement",
+      "auto_numbered": false,
+      "text": "9.\tInfringement Indemnity. Supplier shall defend Customer against any third-party claim alleging that the Services infringe a United States patent, and pay the resulting damages, provided the claim does not arise from use of the Services in combination with any Customer system or data.",
+      "anchor_text": {
+        "visible": "9.\tInfringement Indemnity. Supplier shall defend Customer against any third-party claim alleging that the Services infringe a United States patent, and pay the resulting damages, provided the claim does not arise from use of the Services in combination with any Customer system or data.",
+        "editable": "9.\tInfringement Indemnity. Supplier shall defend Customer against any third-party claim alleging that the Services infringe a United States patent, and pay the resulting damages, provided the claim does not arise from use of the Services in combination with any Customer system or data."
+      }
+    },
+    {
+      "index": 11,
+      "number": "10",
+      "heading": "Intellectual Property",
+      "para_key": "10. Intellectual",
+      "auto_numbered": false,
+      "text": "10.\tIntellectual Property. Supplier owns all Deliverables. Supplier grants Customer a non-exclusive licence to use the Deliverables during the term of this Agreement.",
+      "anchor_text": {
+        "visible": "10.\tIntellectual Property. Supplier owns all Deliverables. Supplier grants Customer a non-exclusive licence to use the Deliverables during the term of this Agreement.",
+        "editable": "10.\tIntellectual Property. Supplier owns all Deliverables. Supplier grants Customer a non-exclusive licence to use the Deliverables during the term of this Agreement."
+      }
+    },
+    {
+      "index": 12,
+      "number": "11",
+      "heading": "Confidentiality",
+      "para_key": "11. Confidentiality.",
+      "auto_numbered": false,
+      "text": "11.\tConfidentiality. Each party shall protect the other party’s confidential information with reasonable care during the term and for three (3) years after termination, except information that is public, already known to it, independently developed or rightfully received from a third party.",
+      "anchor_text": {
+        "visible": "11.\tConfidentiality. Each party shall protect the other party’s confidential information with reasonable care during the term and for three (3) years after termination, except information that is public, already known to it, independently developed or rightfully received from a third party.",
+        "editable": "11.\tConfidentiality. Each party shall protect the other party’s confidential information with reasonable care during the term and for three (3) years after termination, except information that is public, already known to it, independently developed or rightfully received from a third party."
+      }
+    },
+    {
+      "index": 13,
+      "number": "12",
+      "heading": "Data Protection",
+      "para_key": "12. Data Protection.",
+      "auto_numbered": false,
+      "text": "12.\tData Protection. Supplier shall implement reasonable security measures and notify Customer of any security breach affecting Customer data within seventy-two (72) hours. Supplier may use Customer data in aggregated form to improve its services.",
+      "anchor_text": {
+        "visible": "12.\tData Protection. Supplier shall implement reasonable security measures and notify Customer of any security breach affecting Customer data within seventy-two (72) hours. Supplier may use Customer data in aggregated form to improve its services.",
+        "editable": "12.\tData Protection. Supplier shall implement reasonable security measures and notify Customer of any security breach affecting Customer data within seventy-two (72) hours. Supplier may use Customer data in aggregated form to improve its services."
+      }
+    },
+    {
+      "index": 14,
+      "number": "13",
+      "heading": "Subcontracting",
+      "para_key": "13. Subcontracting.",
+      "auto_numbered": false,
+      "text": "13.\tSubcontracting. Supplier may subcontract any of its obligations under this Agreement.",
+      "anchor_text": {
+        "visible": "13.\tSubcontracting. Supplier may subcontract any of its obligations under this Agreement.",
+        "editable": "13.\tSubcontracting. Supplier may subcontract any of its obligations under this Agreement."
+      }
+    },
+    {
+      "index": 15,
+      "number": "14",
+      "heading": "Assignment",
+      "para_key": "14. Assignment.",
+      "auto_numbered": false,
+      "text": "14.\tAssignment. Neither party may assign this Agreement without the other party’s consent, except that either party may assign it to a successor in a merger or a sale of substantially all of its assets.",
+      "anchor_text": {
+        "visible": "14.\tAssignment. Neither party may assign this Agreement without the other party’s consent, except that either party may assign it to a successor in a merger or a sale of substantially all of its assets.",
+        "editable": "14.\tAssignment. Neither party may assign this Agreement without the other party’s consent, except that either party may assign it to a successor in a merger or a sale of substantially all of its assets."
+      }
+    },
+    {
+      "index": 16,
+      "number": "15",
+      "heading": "Non-Solicitation",
+      "para_key": "15. Non-Solicitation.",
+      "auto_numbered": false,
+      "text": "15.\tNon-Solicitation. During the term and for twelve (12) months after it, Customer shall not hire any employee of Supplier, and Customer shall pay a fee of fifty percent (50%) of the employee’s first-year salary for any hire in breach of this Section.",
+      "anchor_text": {
+        "visible": "15.\tNon-Solicitation. During the term and for twelve (12) months after it, Customer shall not hire any employee of Supplier, and Customer shall pay a fee of fifty percent (50%) of the employee’s first-year salary for any hire in breach of this Section.",
+        "editable": "15.\tNon-Solicitation. During the term and for twelve (12) months after it, Customer shall not hire any employee of Supplier, and Customer shall pay a fee of fifty percent (50%) of the employee’s first-year salary for any hire in breach of this Section."
+      }
+    },
+    {
+      "index": 17,
+      "number": "16",
+      "heading": "Force Majeure",
+      "para_key": "16. Force Majeure.",
+      "auto_numbered": false,
+      "text": "16.\tForce Majeure. Neither party is liable for delay caused by events beyond its reasonable control.",
+      "anchor_text": {
+        "visible": "16.\tForce Majeure. Neither party is liable for delay caused by events beyond its reasonable control.",
+        "editable": "16.\tForce Majeure. Neither party is liable for delay caused by events beyond its reasonable control."
+      }
+    },
+    {
+      "index": 18,
+      "number": "17",
+      "heading": "Governing Law and Disputes",
+      "para_key": "17. Governing",
+      "auto_numbered": false,
+      "text": "17.\tGoverning Law and Disputes. This Agreement is governed by the laws of the State of Colorado. Any dispute shall be resolved by binding arbitration in Denver, Colorado.",
+      "anchor_text": {
+        "visible": "17.\tGoverning Law and Disputes. This Agreement is governed by the laws of the State of Colorado. Any dispute shall be resolved by binding arbitration in Denver, Colorado.",
+        "editable": "17.\tGoverning Law and Disputes. This Agreement is governed by the laws of the State of Colorado. Any dispute shall be resolved by binding arbitration in Denver, Colorado."
+      }
+    },
+    {
+      "index": 19,
+      "number": "18",
+      "heading": "Publicity",
+      "para_key": "18. Publicity.",
+      "auto_numbered": false,
+      "text": "18.\tPublicity. Supplier may identify Customer as a customer, including by its name and logo, in Supplier’s marketing materials.",
+      "anchor_text": {
+        "visible": "18.\tPublicity. Supplier may identify Customer as a customer, including by its name and logo, in Supplier’s marketing materials.",
+        "editable": "18.\tPublicity. Supplier may identify Customer as a customer, including by its name and logo, in Supplier’s marketing materials."
+      }
+    },
+    {
+      "index": 20,
+      "number": null,
+      "heading": null,
+      "para_key": "IN WITNESS WHEREOF,",
+      "auto_numbered": false,
+      "text": "IN WITNESS WHEREOF, the parties have executed this Agreement as of the Effective Date.",
+      "anchor_text": {
+        "visible": "IN WITNESS WHEREOF, the parties have executed this Agreement as of the Effective Date.",
+        "editable": "IN WITNESS WHEREOF, the parties have executed this Agreement as of the Effective Date."
+      }
+    },
+    {
+      "index": 21,
+      "number": null,
+      "heading": "Cobalt Ridge Foods, Inc",
+      "para_key": "Cobalt Ridge Foods, Inc. By:",
+      "auto_numbered": false,
+      "text": "Cobalt Ridge Foods, Inc.\tBy: ____________________\tName:\tTitle:",
+      "anchor_text": {
+        "visible": "Cobalt Ridge Foods, Inc.\tBy: ____________________\tName:\tTitle:",
+        "editable": "Cobalt Ridge Foods, Inc.\tBy: ____________________\tName:\tTitle:"
+      }
+    },
+    {
+      "index": 22,
+      "number": null,
+      "heading": "Tessellate Systems, Inc",
+      "para_key": "Tessellate Systems,",
+      "auto_numbered": false,
+      "text": "Tessellate Systems, Inc.\tBy: ____________________\tName:\tTitle:",
+      "anchor_text": {
+        "visible": "Tessellate Systems, Inc.\tBy: ____________________\tName:\tTitle:",
+        "editable": "Tessellate Systems, Inc.\tBy: ____________________\tName:\tTitle:"
+      }
+    }
+  ]
+}

@@ -1,0 +1,84 @@
+{
+  "schemaVersion": "rule-golden-v1",
+  "ruleKey": "US-PAT-ISSUE-FEE",
+  "description": "Draft - not counsel-verified. Issue fee after the notice of allowance (task 004 block 4). Synthetic facts; dates computed by hand on the USPTO calendar (task 204) and checked independently.",
+  "asOf": "2026-12-08",
+  "calendarKnownAt": "2026-12-08T12:00:00Z",
+  "facts": {
+    "asset.office.st3Code": "US",
+    "asset.ipType": "PATENT",
+    "asset.filingType.code": "US-PAT-UTIL"
+  },
+  "cases": [
+    {
+      "key": "noa-juneteenth-roll",
+      "title": "Three months land on the observed Juneteenth holiday (Fri 18 Jun 2027) and roll to Monday",
+      "source": "35 U.S.C. 151(a); 37 CFR 1.311(a); 35 U.S.C. 21(b); rule US-PAT-ISSUE-FEE",
+      "action": {
+        "typeCode": "US.PAT.NOA.MAILED",
+        "baseDate": "2027-03-18"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "payIssueFee",
+            "taskType": "PAT.ISSUE_FEE.PAY",
+            "class": "Mandatory",
+            "computed": "2027-06-18",
+            "due": "2027-06-21"
+          }
+        ]
+      }
+    },
+    {
+      "key": "design-noa",
+      "title": "A design allowance gets the same 3-month issue fee",
+      "source": "35 U.S.C. 151(a); rule US-PAT-ISSUE-FEE",
+      "action": {
+        "typeCode": "US.PAT.NOA.MAILED",
+        "baseDate": "2027-01-05"
+      },
+      "facts": {
+        "asset.ipType": "DESIGN",
+        "asset.filingType.code": "US-DES-APP"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "payIssueFee",
+            "taskType": "PAT.ISSUE_FEE.PAY",
+            "class": "Mandatory",
+            "computed": "2027-04-05",
+            "due": "2027-04-05"
+          }
+        ]
+      }
+    },
+    {
+      "key": "fee-paid-closes",
+      "title": "Issue fee paid closes the group",
+      "source": "rule US-PAT-ISSUE-FEE closing Action",
+      "action": {
+        "typeCode": "US.PAT.ISSUE_FEE.PAID",
+        "baseDate": "2027-05-01"
+      },
+      "openBlocks": [
+        {
+          "blockId": "blk-fee-1",
+          "ruleKey": "US-PAT-ISSUE-FEE",
+          "ruleVersion": 1
+        }
+      ],
+      "expect": {
+        "tasks": [],
+        "closes": [
+          {
+            "taskTypes": ["PAT.ISSUE_FEE.PAY"],
+            "outcome": "Completed",
+            "gate": "Confirm"
+          }
+        ]
+      }
+    }
+  ]
+}

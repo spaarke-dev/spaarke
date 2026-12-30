@@ -172,6 +172,24 @@ public class TodoRegardingBuilderTests
     }
 
     [Fact]
+    public async Task ApplyResolverFieldsAsync_WhenAReportCardRegardingIsAlreadySet_Throws_TheGuardSeesIt()
+    {
+        // DI-017 (#2556): before the report card was a target, a set sprk_regardingreportcard was invisible to the guard, so a
+        // second regarding was written beside it.
+        var builder = CreateBuilder();
+        var entity = new Entity("sprk_todo")
+        {
+            ["sprk_regardingreportcard"] = new EntityReference("sprk_reportcard", Guid.NewGuid())
+        };
+
+        var act = async () => await builder.ApplyResolverFieldsAsync(
+            entity, "sprk_matter", Guid.NewGuid(), "Acme", ct: CancellationToken.None);
+
+        await act.Should().ThrowAsync<InvalidOperationException>()
+            .WithMessage("*at most one specific regarding lookup*");
+    }
+
+    [Fact]
     public async Task ApplyResolverFieldsAsync_WhenSameRegardingAlreadySet_AlsoThrows()
     {
         // Arrange — same specific lookup already populated; the rule is "exactly one fresh write"
@@ -254,7 +272,8 @@ public class TodoRegardingBuilderTests
     [InlineData("sprk_organization", "sprk_regardingorganization")]
     [InlineData("contact", "sprk_regardingcontact")]
     [InlineData("sprk_document", "sprk_regardingdocument")]
-    public async Task ApplyResolverFieldsAsync_All11SupportedParents_MapToCorrectSpecificLookup(
+    [InlineData("sprk_reportcard", "sprk_regardingreportcard")] // DI-017 (#2556)
+    public async Task ApplyResolverFieldsAsync_All12SupportedParents_MapToCorrectSpecificLookup(
         string parentEntityName, string expectedLookupAttribute)
     {
         // Arrange

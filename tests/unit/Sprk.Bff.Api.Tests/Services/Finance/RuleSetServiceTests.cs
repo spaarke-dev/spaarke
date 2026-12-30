@@ -134,7 +134,8 @@ public sealed partial class RuleSetServiceTests
                     QueryTokens.Add(token);
                     var matched = (Rows.GetValueOrDefault(q.EntityName) ?? new List<Entity>())
                         .Where(r => IgnoreQueryFilters && q.EntityName != "sprk_organization" ? true : Matches(r, q.Criteria))
-                        .Select(Clone);
+                        .Select(Clone)
+                        .Where(r => q.LinkEntities.All(link => JoinCard(r, link)));
                     IOrderedEnumerable<Entity>? ordered = null;
                     foreach (var order in q.Orders) // the real query's order, as Dataverse applies it
                     {
@@ -386,6 +387,13 @@ public sealed partial class RuleSetServiceTests
                         if (Rows.GetValueOrDefault(target.LogicalName)?.Any(r => r.Id == target.Id) != true)
                         {
                             return (unchecked((int)0x80040217), $"{target.LogicalName} With Id = {target.Id} Does Not Exist");
+                        }
+
+                        if (delete.ConcurrencyBehavior == ConcurrencyBehavior.IfRowVersionMatches
+                            && RowVersions.GetValueOrDefault(target.Id).ToString(System.Globalization.CultureInfo.InvariantCulture) != target.RowVersion)
+                        {
+                            Refusals.Add((target.LogicalName, new[] { target.Id }));
+                            return (unchecked((int)0x80060882), "The version of the existing record doesn't match the RowVersion property provided.");
                         }
 
                         Writes.Add((Write.Delete, target.LogicalName, target.Id, new Dictionary<string, object>()));
@@ -672,6 +680,33 @@ public sealed partial class RuleSetServiceTests
             return c;
         }
 
+        /// <summary>
+        /// ISS-083: the rate read's inner join to its card (<c>InvoiceResolutionService.BuildRateQuery</c>): the row stays only when its card exists
+        /// and meets the link's criteria, and gets the card's columns under the link's alias. Any other link is left out, as before.
+        /// </summary>
+        private bool JoinCard(Entity row, LinkEntity link)
+        {
+            if (link.LinkToEntityName != "sprk_ratecard")
+            {
+                return true;
+            }
+
+            var id = row.GetAttributeValue<EntityReference>(link.LinkFromAttributeName)?.Id;
+            if (Rows.GetValueOrDefault("sprk_ratecard")?.SingleOrDefault(c => c.Id == id) is not { } card || !Matches(card, link.LinkCriteria))
+            {
+                return false;
+            }
+
+            if (!row.Contains("statecode")) row["statecode"] = new OptionSetValue(0); // Dataverse always answers a row's state
+            foreach (var column in link.Columns.Columns)
+            {
+                var value = card.Contains(column) ? card[column] : column == "statecode" ? new OptionSetValue(0) : null;
+                if (value is not null) row[$"{link.EntityAlias}.{column}"] = new AliasedValue("sprk_ratecard", column, value);
+            }
+
+            return true;
+        }
+
         private static IComparable? OrderKey(Entity row, string attribute)
         {
             var value = attribute == row.LogicalName + "id" ? row.Id : row.Contains(attribute) ? row[attribute] : null;
@@ -703,6 +738,8 @@ public sealed partial class RuleSetServiceTests
                 ConditionOperator.Equal => actual is not null && Equals(actual, wanted[0]),
                 ConditionOperator.In => actual is not null && wanted.Any(w => Equals(actual, w)),
                 ConditionOperator.Null => actual is null,
+                ConditionOperator.OnOrBefore => actual is DateTime before && before.Date <= ((DateTime)wanted[0]!).Date,
+                ConditionOperator.OnOrAfter => actual is DateTime after && after.Date >= ((DateTime)wanted[0]!).Date,
                 // Task 117: SQL semantics (a null never matches), the id cursor (the fake orders ids as Guid.CompareTo, as OrderKey does) and the age floor.
                 ConditionOperator.NotEqual => actual is not null && !Equals(actual, wanted[0]),
                 ConditionOperator.GreaterThan => actual is IComparable gt && wanted[0] is not null && gt.CompareTo(wanted[0]) > 0,

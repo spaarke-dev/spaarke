@@ -57,7 +57,7 @@ The Legal Workspace provides multi-step wizards for creating Dataverse entity re
 |-----------|----------|---------|
 | **MatterService** | shared `components/CreateMatterWizard/matterService.ts` | Matter-specific orchestrator (entity payload, follow-on actions). **Moved out of the solution.** LegalWorkspace's residual `components/CreateMatter/` copy was deleted in #2968 (#2866); `FilePreview/FilePreviewDialog.tsx` now uses `searchUsersAsLookup` from the shared `services/userLookup.ts` |
 | **ProjectService** | shared `components/CreateProjectWizard/projectService.ts` | Project-specific orchestrator. **Moved out of the solution** — `src/solutions/LegalWorkspace/src/components/CreateProject/` no longer exists |
-| **xrmProvider.ts** | `services/xrmProvider.ts` | Frame-walk to find Xrm global, user ID, SPE container resolution |
+| **xrmProvider.ts** | `@spaarke/ui-components` `utils/xrmProvider.ts` | Frame-walk to find Xrm global, user ID, SPE container resolution |
 | **`@spaarke/auth`** | shared library | OBO token acquisition for BFF API calls — wizards call `authenticatedFetch` from `@spaarke/auth` per [ADR-028](../../.claude/adr/ADR-028-spaarke-auth-architecture.md). The legacy `services/bffAuthProvider.ts` was deleted in Auth v2 task 031. |
 | **runtimeConfig.ts** | `config/runtimeConfig.ts` | BFF base URL and MSAL configuration (typed accessors consumed by `initAuth()`) |
 

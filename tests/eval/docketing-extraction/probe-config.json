@@ -1,0 +1,61 @@
+{
+  "$comment": "Task 013 extraction probe runs. No endpoint, key or secret lives here: the live backend reads the Azure OpenAI endpoint from the environment variable named in endpointEnv and gets an Entra token from the signed-in Azure CLI at run time (held in memory only). Prices are list prices recorded on the date shown; re-check before reuse.",
+  "corpus": "tests/fixtures/docketing/notices",
+  "catalog": "tests/eval/docketing-extraction/field-catalog.json",
+  "prompt": "tests/eval/docketing-extraction/docket-extract.jps.json",
+  "endpointEnv": "DOCKET_PROBE_AOAI_ENDPOINT",
+  "apiVersion": "2024-10-21",
+  "request": {
+    "temperature": 0,
+    "seed": 13,
+    "maxTokens": 1200,
+    "timeoutSeconds": 60,
+    "maxRetries": 3,
+    "maxRetryWaitSeconds": 30
+  },
+  "pricing": {
+    "aoai-gpt-4.1-mini-regional-standard": {
+      "inputPer1M": 0.44,
+      "cachedInputPer1M": 0.11,
+      "outputPer1M": 1.76,
+      "source": "Azure retail prices API (prices.azure.com), eastus, meters 'gpt 4.1 mini Inp regnl', 'gpt 4.1 mini cached Inp regnl', 'gpt 4.1 mini Outp regnl', read 2026-12-08. The DEV deployment named gpt-4o-mini runs model gpt-4.1-mini 2025-04-14 on SKU Standard (regional)."
+    }
+  },
+  "runs": {
+    "jps-gpt41mini-given-type": {
+      "arm": "jps-structured-outputs",
+      "mode": "given-type",
+      "deployment": "gpt-4o-mini",
+      "expectedModel": "gpt-4.1-mini",
+      "logprobs": false,
+      "pricing": "aoai-gpt-4.1-mini-regional-standard",
+      "description": "Extraction only. The Action type is supplied (the deterministic signal map decided it), so only that type's facts are asked for. Positives only."
+    },
+    "jps-gpt41mini-interpret": {
+      "arm": "jps-structured-outputs",
+      "mode": "interpret",
+      "deployment": "gpt-4o-mini",
+      "expectedModel": "gpt-4.1-mini",
+      "logprobs": true,
+      "pricing": "aoai-gpt-4.1-mini-regional-standard",
+      "description": "AI signal interpreter shape. The model chooses from all 18 Action types or NONE (harder than production, where the right's office and filing type narrow the set) and extracts that type's facts. All 184 items."
+    },
+    "jps-gpt41mini-interpret-p2": {
+      "arm": "jps-structured-outputs",
+      "mode": "interpret",
+      "deployment": "gpt-4o-mini",
+      "expectedModel": "gpt-4.1-mini",
+      "logprobs": true,
+      "pricing": "aoai-gpt-4.1-mini-regional-standard",
+      "prompt": "tests/eval/docketing-extraction/docket-extract.p2.jps.json",
+      "description": "Same as jps-gpt41mini-interpret with prompt p2 (two rules changed after reading the v1 errors on this corpus). Tuned on the evaluation corpus, so optimistic; it shows whether the v1 misses are prompt-level."
+    },
+    "cu-docket-probe-v1": {
+      "arm": "content-understanding",
+      "mode": "interpret",
+      "analyzer": "cu-analyzer.sprk-docket-probe-v1.json",
+      "blocked": "U-02: needs an owner-approved Content Understanding resource (or owner OK to add a probe analyzer to an existing one) before any live call. Not run.",
+      "description": "Content Understanding custom analyzer arm. Blocked; see notes/extraction-probe.md."
+    }
+  }
+}

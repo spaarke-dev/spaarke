@@ -15,6 +15,7 @@ rework: fix-round-1 task 191f (adversarial review R1-R7, §6)
 - **Profiles:**
   - Reader: the existing "Spaarke BFF-Managed Field Readers" (Read). It is on every business unit's default team,
     including the External Collaborators unit's. `Set-RecordCreatorPersonSchema.ps1` maintains it.
+    - *Superseded by OQ-1 (a), 2026-12-06: the External Collaborators unit's team holds neither profile; (p2) now FAILs it on the reader.*
   - Writer: a new profile, "Spaarke Access Marker Writers" (Read, Create, Update), with the fixed id
     `60b9344e-f253-49cd-af1a-4be2cf52c3a1`.
     - Its members are every internal business unit's default team and the BFF application users. "Internal" means
@@ -184,6 +185,7 @@ The raw output stays outside the repo, because it lists System Administrator hol
 1. Deploy a BFF that no longer puts a marker in a caller create (R1).
 2. Run `scripts/Set-ExternalCollaboratorRole.ps1 -Apply` (191d): it creates the External Collaborators unit and role.
 3. Run `scripts/Set-RecordCreatorPersonSchema.ps1 -Apply`: it puts the reader on the new unit's default team.
+   *Superseded by OQ-1 (a), 2026-12-06: it leaves the External Collaborators unit's team out.*
 4. Dry run `scripts/Set-AccessMarkerFieldSecurity.ps1 -EnvironmentUrl <env> -BffApplicationIds <ids>`. Every
    precondition must be OK, WOULD or INFO, with no FAIL.
 5. Run the same command with `-BffOmitsMarkersFromCallerCreates -Apply` in a quiet window (K5).

@@ -8,7 +8,6 @@
  *
  * The result-screen wiring (`InvoiceSubmitPage` passes `renderReport`) is asserted in `InvoiceSubmitPage.test.tsx`.
  */
-import * as React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { FluentProvider, webDarkTheme, webLightTheme } from '@fluentui/react-components';

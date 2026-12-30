@@ -1,0 +1,148 @@
+{
+  "schemaVersion": "rule-golden-v1",
+  "ruleKey": "US-DES-TERM",
+  "description": "Draft - not counsel-verified. US design term of 15 years from grant for applications filed on or after 2015-05-13; no maintenance fee. Synthetic facts (grants on Tuesdays, the USPTO issue day); term-end dates computed by hand (grant plus 15 years, not rolled) and checked with an independent script, not with the engine.",
+  "asOf": "2026-12-08",
+  "calendarKnownAt": "2026-12-08T12:00:00Z",
+  "facts": {
+    "asset.office.st3Code": "US",
+    "asset.ipType": "DESIGN",
+    "asset.filingType.code": "US-DES-APP"
+  },
+  "cases": [
+    {
+      "key": "granted-15-years-not-rolled",
+      "title": "Design filed 2019-03-04, granted Tuesday 2021-06-15: the term ends 15 years later on Sunday 2036-06-15; the date is not rolled; only the term item is planned, no maintenance fee and no renewal",
+      "source": "35 U.S.C. 173 (15 years from the date of grant); 37 CFR 1.362(b) (no maintenance fees for design patents); MPEP 1505; rule US-DES-TERM",
+      "action": {
+        "typeCode": "US.DES.GRANTED",
+        "baseDate": "2021-06-15"
+      },
+      "facts": {
+        "asset.dates.filing": "2019-03-04",
+        "asset.dates.grant": "2021-06-15"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "termEnd",
+            "taskType": "DES.TERM.END",
+            "class": "Optional",
+            "computed": "2036-06-15",
+            "due": "2036-06-15"
+          }
+        ],
+        "renewals": []
+      }
+    },
+    {
+      "key": "hague-designation-15-years",
+      "title": "Hague designation of the US (international registration 2021-04-06), US grant Tuesday 2022-09-13: the term ends 2037-09-13",
+      "source": "35 U.S.C. 173; 35 U.S.C. 384(a) (the international registration date is the US filing date); 37 CFR 1.362(b); rule US-DES-TERM",
+      "action": {
+        "typeCode": "US.DES.GRANTED",
+        "baseDate": "2022-09-13"
+      },
+      "facts": {
+        "asset.filingType.code": "XX-DES-HD",
+        "asset.dates.filing": "2021-04-06",
+        "asset.dates.grant": "2022-09-13"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "termEnd",
+            "taskType": "DES.TERM.END",
+            "class": "Optional",
+            "computed": "2037-09-13",
+            "due": "2037-09-13"
+          }
+        ]
+      }
+    },
+    {
+      "key": "continuation-of-pre-2015-parent",
+      "title": "Design continuation filed 2016-02-02 from a parent filed 2014-01-07, granted 2017-10-03: the continuation's own filing date governs, so 15 years: 2032-10-03",
+      "source": "Pub. L. 112-211 section 103 (applies to applications filed on or after 2015-05-13); 35 U.S.C. 173; MPEP 1505; rule US-DES-TERM (G208-03)",
+      "action": {
+        "typeCode": "US.DES.GRANTED",
+        "baseDate": "2017-10-03"
+      },
+      "facts": {
+        "asset.filingType.code": "US-DES-CON",
+        "asset.dates.filing": "2016-02-02",
+        "asset.parent.dates.filing": "2014-01-07",
+        "asset.dates.grant": "2017-10-03"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "termEnd",
+            "taskType": "DES.TERM.END",
+            "class": "Optional",
+            "computed": "2032-10-03",
+            "due": "2032-10-03"
+          }
+        ]
+      }
+    },
+    {
+      "key": "filed-on-effective-date",
+      "title": "Boundary: filed on 2015-05-13 itself, granted 2016-05-10: 15 years, 2031-05-10 (a Saturday, not rolled)",
+      "source": "Pub. L. 112-211 section 103 (on or after 2015-05-13); 35 U.S.C. 173; rule US-DES-TERM",
+      "action": {
+        "typeCode": "US.DES.GRANTED",
+        "baseDate": "2016-05-10"
+      },
+      "facts": {
+        "asset.dates.filing": "2015-05-13",
+        "asset.dates.grant": "2016-05-10"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "termEnd",
+            "taskType": "DES.TERM.END",
+            "class": "Optional",
+            "computed": "2031-05-10",
+            "due": "2031-05-10"
+          }
+        ]
+      }
+    },
+    {
+      "key": "neg-filed-before-effective-date",
+      "title": "Negative: filed 2015-05-12, the day before: this rule plans nothing (US-DES-TERM-14Y takes it)",
+      "source": "Pub. L. 112-211 section 103; rule US-DES-TERM effective window",
+      "action": {
+        "typeCode": "US.DES.GRANTED",
+        "baseDate": "2016-05-10"
+      },
+      "facts": {
+        "asset.dates.filing": "2015-05-12",
+        "asset.dates.grant": "2016-05-10"
+      },
+      "expect": {
+        "tasks": []
+      }
+    },
+    {
+      "key": "neg-utility-patent",
+      "title": "Negative: a utility patent is not a design (its term and maintenance fees are planned elsewhere)",
+      "source": "35 U.S.C. 154 (utility term); rule US-DES-TERM match tests",
+      "action": {
+        "typeCode": "US.DES.GRANTED",
+        "baseDate": "2021-06-15"
+      },
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.filingType.code": "US-PAT-UTIL",
+        "asset.dates.filing": "2019-03-04",
+        "asset.dates.grant": "2021-06-15"
+      },
+      "expect": {
+        "tasks": []
+      }
+    }
+  ]
+}

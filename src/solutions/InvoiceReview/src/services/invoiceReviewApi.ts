@@ -476,10 +476,17 @@ export function firmsFailureMessage(f: ApiFailure): string {
   return "The firms for this record couldn't be loaded. Retry in a moment.";
 }
 
+/**
+ * A 403 whose rights check the server could not make (#4351): nothing is known about the reviewer's rights, so the page never turns read-only
+ * on it and never says they lack a permission. `toFailure` puts the server's `reasonCode` in `errorCode`.
+ */
+export const isRightsUnanswered = (f: ApiFailure): boolean => f.status === 403 && f.errorCode === 'sdap.access.error.system_failure';
+
 /** The page-level sentence for a failed read of the review. */
 export function loadFailureMessage(f: ApiFailure): string {
   if (f.signInFailed) return 'Sign-in could not be verified for this session. Retry, or reload the page.';
   if (f.errorCode === CODE_EBILLING_DISABLED) return 'eBilling is not enabled in this environment.';
+  if (isRightsUnanswered(f)) return 'Your access to this invoice could not be checked. Retry in a moment.';
   if (f.status === 403) return 'You do not have access to this invoice.';
   if (f.status === 404) return 'This invoice could not be found, or you do not have access to it.';
   if (f.status === 503) return 'The invoice is temporarily unavailable. Retry in a moment.';
@@ -555,10 +562,11 @@ export function staysInNoteDialog(f: ApiFailure): boolean {
 
 /**
  * True when a failed REPEAT (the page's Repeat after a 503 incomplete) says nothing final about the change: no answer at all (status 0, a
- * sign-in failure included), any other 5xx, or a 409 `busy` / `line_add.changed`. The earlier send already saved the change, so the reviewer
+ * sign-in failure included), any other 5xx, a 403 whose rights check got no answer, or a 409 `busy` / `line_add.changed`. The earlier send already saved the change, so the reviewer
  * must still be able to Repeat the SAME request: the form is closed, and a reopened form would mint a new id and add a duplicate.
  */
 export function isRetryableRepeatFailure(f: ApiFailure): boolean {
+  if (isRightsUnanswered(f)) return true;
   if (f.status === 403 || isIncomplete(f)) return false;
   if (f.status === 0 || f.status >= 500) return true;
   return f.status === 409 && (f.errorCode === CODE_BUSY || f.errorCode === CODE_ADD_LINE_CHANGED);

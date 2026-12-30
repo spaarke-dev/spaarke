@@ -1,0 +1,121 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="030" project="ci-self-hosting-r1">
+  <metadata>
+    <title>Runner Bicep module, stack and deploy script</title>
+    <phase>4 Runner infrastructure</phase>
+    <gate>blocked until D3 and D5 are answered in task 001</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>New infrastructure code with security constraints; 6+ steps</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Single-component Bicep with a canonical deploy-script reference</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>C</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>001</deps>
+    <tags>bicep, azure, infrastructure, testing</tags>
+  </metadata>
+
+  <prompt>Write the Bicep for the CI runner resource group (VNet, NSG, public IP for outbound, Linux VM with local NVMe, OS disk) as a module and a stack, a deploy script with what-if, and a guard test that the runner VM has no identity, no role assignment and no inbound rule.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in Azure Bicep, Linux VMs and network security groups.</role>
+  <goal>`infrastructure/bicep/stacks/ci-runners.bicep` builds and lints clean, `scripts/ci-runners/Deploy-CiRunners.ps1 -WhatIf` shows the planned resources, and an ArchTest fails if the module gains an identity, a role assignment or an inbound allow rule. Nothing is deployed by this task.</goal>
+
+  <context>
+    <background>Runners must be reproducible from code so that re-imaging is the standard cure and nothing is hand-configured. CI machines hold no Azure identity. Spec FR-13, NFR-04; design section 2.2.</background>
+    <relevant-files>
+      <file role="new">infrastructure/bicep/modules/ci-runner-vm.bicep</file>
+      <file role="new">infrastructure/bicep/stacks/ci-runners.bicep</file>
+      <file role="new">infrastructure/bicep/parameters/ci-runners.bicepparam</file>
+      <file role="new">scripts/ci-runners/Deploy-CiRunners.ps1</file>
+      <file role="new">tests/Spaarke.ArchTests/CiRunnerBicepGuardTests.cs</file>
+      <file role="canonical-reference">scripts/Deploy-RedisCache.ps1</file>
+      <file role="canonical-reference">infrastructure/bicep/stacks/ai-foundry-stack.bicep</file>
+      <file role="canonical-reference">tests/Spaarke.ArchTests/CustomerStampKeylessTemplateTests.cs</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="001" status="pending">Record owner decisions D1 to D7</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">The VM resource declares no `identity` block. The stack contains no `Microsoft.Authorization/roleAssignments` resource whose principal is the VM. The NSG has no inbound allow rule except the Azure defaults; an explicit deny-all inbound rule is present.</constraint>
+    <constraint source="project">Parameters: location (default eastus), vmSize (default Standard_D16ads_v5), vmCount (default 1; the burst VM is the second instance with the same module), osDiskSizeGb (default 128), adminPublicKey (SSH public key, required, no password authentication), tags. No parameter holds a secret; no registration token appears in Bicep or a parameter file.</constraint>
+    <constraint source="project">Image: Canonical Ubuntu 24.04 LTS Gen2, latest. cloud-init customData is loaded from scripts/ci-runners/cloud-init.yaml with loadTextContent; this task creates that file with a placeholder that only installs nothing and writes a marker, and task 031 fills it.</constraint>
+    <constraint source="project">The deploy script copies the structure of scripts/Deploy-RedisCache.ps1: -WhatIf runs `az deployment group what-if`; without -WhatIf it requires -Confirm semantics (SupportsShouldProcess, ConfirmImpact High). It checks vCPU quota for the VM family in the region before deploying and stops with a clear message when quota is short.</constraint>
+    <constraint source="ADR-038">CiRunnerBicepGuardTests scans the module and stack source text, with must-fire cases built from in-memory Bicep snippets (an identity block, a role assignment, an inbound allow rule) and a must-not-fire case for the committed files.</constraint>
+    <constraint source="project">This task does not weaken, skip or delete a test or a CI check to make something pass; a failing test is fixed in this task's PR (root CLAUDE.md section 6; spec NFR-01).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/ci-self-hosting-r1/CLAUDE.md</file>
+      <file>projects/ci-self-hosting-r1/spec.md</file>
+      <file>projects/ci-self-hosting-r1/design.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>.claude/skills/azure-deploy/SKILL.md</file>
+      <file>.claude/constraints/azure-deployment.md</file>
+      <file>.claude/skills/script-aware/SKILL.md</file>
+    </files>
+    <patterns>
+      <pattern name="unit test structure" location=".claude/patterns/testing/unit-test-structure.md">Arrange-act-assert layout and naming for new test classes</pattern>
+      <pattern name="mocking" location=".claude/patterns/testing/mocking-patterns.md">How external calls are replaced in tests</pattern>
+      <pattern name="resource-group Bicep deploy with what-if" location="scripts/Deploy-RedisCache.ps1">Parameter handling, what-if path at line 361, deploy path</pattern>
+      <pattern name="Bicep source guard" location="tests/Spaarke.ArchTests/CustomerStampKeylessTemplateTests.cs">Scans Bicep text for forbidden patterns with negative controls</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read the two canonical references and the existing stack file for naming and parameter conventions.</step>
+    <step order="2">Write the module: VNet 10.250.0.0/24 with one subnet, NSG with deny-all inbound, Standard public IP, NIC, VM (Gen2, Trusted Launch, boot diagnostics on managed storage, no identity, SSH key only), OS disk Premium SSD. Outputs: VM name, resource id, private IP.</step>
+    <step order="3">Write the stack that calls the module vmCount times and the parameter file.</step>
+    <step order="4">Write the placeholder scripts/ci-runners/cloud-init.yaml.</step>
+    <step order="5">Write Deploy-CiRunners.ps1 with -WhatIf, the quota check and the confirm requirement.</step>
+    <step order="6">Write CiRunnerBicepGuardTests with the three must-fire cases and the must-not-fire case; seeding proof: add `identity: { type: 'SystemAssigned' }` to the module, confirm the named test fails, restore.</step>
+    <step order="7">Run `az bicep build` and `az bicep lint` on the stack (deploy-infrastructure.yml runs the same on the PR).</step>
+    <step order="8">Run `dotnet test tests/Spaarke.ArchTests --filter FullyQualifiedName~CiRunnerBicepGuardTests` and verify all pass.</step>
+    <step order="9">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="10">If any deviations from plan, document in projects/ci-self-hosting-r1/notes/.</step>
+  </steps>
+
+  <escalation>
+    <trigger>Ask for the owner's approval before running Deploy-CiRunners.ps1 without -WhatIf or any `az` command that creates a resource, because it creates billed Azure resources (root CLAUDE.md §6). `az bicep build` and a what-if against an existing resource group are allowed; creating the resource group is not.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>notes/reuse-scan.md rows 1 and 2: infrastructure/bicep/modules/vnet.bicep:195 (application VNet with Redis and private-endpoint subnets); scripts/Deploy-RedisCache.ps1:361 (what-if deploy). No VM, scale set or disk resource exists in the repo. CAPABILITY-INDEX: no row.</existing>
+    <extension>No. vnet.bicep is the application network; extending it would give CI machines a route to application resources, which the design forbids. The deploy script copies the existing pattern instead of adding a general one.</extension>
+    <cost-of-doing-nothing>Without it no runner can exist as code: a hand-built VM cannot be re-imaged, so a dirty runner has no standard cure and FR-13 fails.</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="gh">GitHub CLI: read runs, jobs and settings; open PRs</tool>
+    <tool name="dotnet">Build and run ArchTests and unit tests</tool>
+    <tool name="terminal">pwsh, bash, az, actionlint</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">infrastructure/bicep/modules/ci-runner-vm.bicep</output>
+    <output type="code">infrastructure/bicep/stacks/ci-runners.bicep</output>
+    <output type="code">infrastructure/bicep/parameters/ci-runners.bicepparam</output>
+    <output type="code">scripts/ci-runners/Deploy-CiRunners.ps1</output>
+    <output type="test">tests/Spaarke.ArchTests/CiRunnerBicepGuardTests.cs</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">`az bicep build` and `az bicep lint` succeed on the stack with no warning.</criterion>
+    <criterion testable="true">The compiled template contains no identity on the VM, no role assignment, no inbound allow rule, no password authentication and no parameter marked or named as a secret.</criterion>
+    <criterion testable="true">Negative: adding an identity block, a role assignment for the VM, or an inbound allow rule each makes a named guard test fail (seeding proof for the identity case recorded).</criterion>
+    <criterion testable="true">Negative: Deploy-CiRunners.ps1 with insufficient quota stops before deployment with a message naming the family, region, needed and available vCPUs (tested with the quota call mocked or a -QuotaOverride test switch).</criterion>
+    <criterion testable="true">Deploy-CiRunners.ps1 -WhatIf performs no write.</criterion>
+    <criterion testable="true">No Azure resource was created by this task.</criterion>
+    <criterion testable="true">All ArchTests pass. Test scope: the three forbidden patterns and the clean case.</criterion>
+  </acceptance-criteria>
+
+  <notes>infrastructure/bicep/** is in the router's `dotnet_tests` filter, so this PR runs the full unit suite: expected.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

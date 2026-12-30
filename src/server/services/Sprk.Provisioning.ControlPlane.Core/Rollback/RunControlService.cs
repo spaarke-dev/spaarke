@@ -421,6 +421,9 @@ public sealed class RunControlService : IRunControlService
         var attempt = priorAttempts + 1;
         run.HandlerRetryAttempts[verifier] = attempt;
         run.ResetAutoRetries(verifier); // T186 L44
+        // Records WHICH gate the operator advanced (the verifier re-run alone does not say): a gate whose approval is the
+        // advance itself reads it (GateEntry.AdvanceRequestedAt); the verifier's next Pending write resets it.
+        gate.AdvanceRequestedAt = _timeProvider.GetUtcNow();
 
         var replace = await _repository.ReplaceRunAsync(run, read.ETag, cancellationToken).ConfigureAwait(false);
         switch (replace)

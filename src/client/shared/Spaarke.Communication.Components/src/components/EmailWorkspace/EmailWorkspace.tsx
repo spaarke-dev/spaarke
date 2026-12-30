@@ -40,7 +40,15 @@
  * standard hooks only, no `as React.ComponentType` cast.
  */
 import * as React from 'react';
-import { makeStyles, tokens, Text, MessageBar, MessageBarBody } from '@fluentui/react-components';
+import {
+  makeStyles,
+  tokens,
+  Text,
+  Button,
+  MessageBar,
+  MessageBarActions,
+  MessageBarBody,
+} from '@fluentui/react-components';
 import { resolveInitialInvoiceRecord, type ICommunicationAssociation } from '@spaarke/ui-components';
 import { EmailViewSelector, useEmailViews } from '../EmailViewSelector';
 import { EmailReadingPaneShell } from '../EmailReadingPaneShell';
@@ -49,7 +57,17 @@ import { EmailReadingHeader, EmailReadingAttachments } from '../EmailReadingHead
 import { EmailRecipients } from '../EmailRecipients';
 import { EmailConnectionsReview, ConfirmedChip, useConnectionsReviewStyles } from '../EmailAssociationsAndTracking';
 import { useEmailComposeActions } from '../EmailComposeActions';
-import { derivePrimaryReview, summarizePrimaryReview, clearPrimaryRegarding, bffRefile } from '../../logic/connections';
+import {
+  derivePrimaryReview,
+  summarizePrimaryReview,
+  clearPrimaryRegarding,
+  resetAssociationStatus,
+  leftBehindNotice,
+  STILL_FILING_WARNING,
+  bffRefile,
+  bffAssociationStatus,
+  type IResolverWriteContext,
+} from '../../logic/connections';
 import {
   archiveFailureNotice,
   launchCreate,
@@ -406,33 +424,114 @@ export const EmailWorkspace: React.FC<EmailWorkspaceProps> = ({
   const associationSummary = React.useMemo(() => summarizePrimaryReview(primaryModel), [primaryModel]);
   const connStyles = useConnectionsReviewStyles();
 
+  // Task 158 fix round 3 (item 1): what the confirmed chip's remove came to, shown on THAT email — a refusal, the defined
+  // "filing cleared, status not reset" outcome with its retry, or the documents the clear left behind. Never a silent result.
+  const [chipNotice, setChipNotice] = React.useState<{
+    communicationId: string;
+    intent: 'error' | 'success' | 'warning';
+    message: string;
+    retryStatusReset: boolean;
+  } | null>(null);
+
+  // The chip's write context. This chip does not know the status the email had before it was confirmed, so a status reset
+  // (the remove's second step, or its retry) is to null (the review panel's own Undo restores the prior one).
+  const chipWriteContext = React.useCallback(
+    (communicationId: string): IResolverWriteContext => ({
+      webApi,
+      hostEntity: COMMUNICATION_ENTITY,
+      hostRecordId: communicationId,
+      // UAC-r2 task 147 r1: a regarding write is a re-file — through the BFF.
+      refileThroughBff: bffRefile(authenticatedFetch, bffBaseUrl),
+      // Task 158 part 3c: the status reset too, alone, through the same route.
+      associationStatusThroughBff: bffAssociationStatus(authenticatedFetch, bffBaseUrl),
+    }),
+    // Task 158 part 3d: the fetch and the BFF URL too, so a host that swaps its fetch is used by the next remove.
+    [webApi, authenticatedFetch, bffBaseUrl]
+  );
+
   // Remove the confirmed primary from the header chip (nulls exactly that one
   // regarding lookup; every sibling association stays). `id` is the selected
   // communication (host record) — resolved per-selection in `renderBody`.
+  // Task 158 fix round 3 (item 1): `clearPrimaryRegarding` answers `{ success: false }` without throwing, so its result is
+  // read: a refusal is shown; "filing cleared, status not reset" is shown with a Retry of the status reset alone; a success
+  // shows the documents the clear left behind (and "still being filed" when the BFF said so).
   const removePrimary = React.useCallback(
     (entity: string, communicationId: string): void => {
       void (async () => {
+        setChipNotice(null);
         try {
           // Fully clear the single primary (denorm fields + typed lookup + status),
           // NOT just a typed-lookup unlink — a denorm-only primary has no typed
           // lookup to null, so plain unlink silently no-oped (owner UAT item 2).
-          await clearPrimaryRegarding(
-            {
-              webApi,
-              hostEntity: COMMUNICATION_ENTITY,
-              hostRecordId: communicationId,
-              // UAC-r2 task 147 r1: a regarding write is a re-file — through the BFF.
-              refileThroughBff: bffRefile(authenticatedFetch, bffBaseUrl),
-            },
-            entity
-          );
+          const res = await clearPrimaryRegarding(chipWriteContext(communicationId), entity);
+          if (!res.success) {
+            setChipNotice({
+              communicationId,
+              intent: 'error',
+              message: res.error ?? 'Could not remove this association.',
+              retryStatusReset: res.filingClearedStatusNotReset === true,
+            });
+            // The filing WAS cleared: show the email as it is now.
+            if (res.filingClearedStatusNotReset) record.reload();
+            return;
+          }
+          if (typeof res.documentsLeftBehind === 'number' && res.documentsLeftBehind > 0) {
+            setChipNotice({
+              communicationId,
+              intent: 'success',
+              message: leftBehindNotice(res.documentsLeftBehind, 'Undone'),
+              retryStatusReset: false,
+            });
+          } else if (res.documentsStillFiling) {
+            setChipNotice({
+              communicationId,
+              intent: 'warning',
+              message: `Undone. ${STILL_FILING_WARNING}`,
+              retryStatusReset: false,
+            });
+          }
           record.reload();
         } catch (err) {
-          console.warn('[EmailWorkspace] remove association failed:', err);
+          setChipNotice({
+            communicationId,
+            intent: 'error',
+            message: err instanceof Error ? err.message : 'Could not remove this association.',
+            retryStatusReset: false,
+          });
         }
       })();
     },
-    [webApi, record.reload]
+    [chipWriteContext, record.reload]
+  );
+
+  // The retry the chip offers when its remove cleared the filing but could not reset the status: the status reset alone.
+  const retryChipStatusReset = React.useCallback(
+    (communicationId: string): void => {
+      void (async () => {
+        const res = await resetAssociationStatus(chipWriteContext(communicationId), null);
+        if (!res.success) {
+          setChipNotice({
+            communicationId,
+            intent: 'error',
+            message: res.error ?? 'The review status was not reset.',
+            retryStatusReset: true,
+          });
+          return;
+        }
+        setChipNotice(
+          res.documentsStillFiling
+            ? {
+                communicationId,
+                intent: 'warning',
+                message: `Undone. ${STILL_FILING_WARNING}`,
+                retryStatusReset: false,
+              }
+            : null
+        );
+        record.reload();
+      })();
+    },
+    [chipWriteContext, record.reload]
   );
 
   return (
@@ -464,6 +563,24 @@ export const EmailWorkspace: React.FC<EmailWorkspaceProps> = ({
           renderHeader={() => <EmailReadingHeader subject={record.recordState?.subject ?? null} />}
           renderBody={id => (
             <div className={s.bodyRegion}>
+              {chipNotice?.communicationId === id && (
+                <div className={s.archiveNotice}>
+                  <MessageBar intent={chipNotice.intent} data-testid="association-remove-notice">
+                    <MessageBarBody>{chipNotice.message}</MessageBarBody>
+                    {chipNotice.retryStatusReset && (
+                      <MessageBarActions>
+                        <Button
+                          size="small"
+                          onClick={() => retryChipStatusReset(id)}
+                          data-testid="association-remove-status-reset-retry"
+                        >
+                          Retry
+                        </Button>
+                      </MessageBarActions>
+                    )}
+                  </MessageBar>
+                </div>
+              )}
               {archiveNotice?.communicationId === id && (
                 <div className={s.archiveNotice}>
                   <MessageBar intent={archiveNotice.intent} data-testid={archiveNotice.testId}>
@@ -543,6 +660,8 @@ export const EmailWorkspace: React.FC<EmailWorkspaceProps> = ({
                     hostRecordId: id,
                     // UAC-r2 task 147 r1 (owner round 28 item 1): regarding writes re-file through the BFF.
                     refileThroughBff: bffRefile(authenticatedFetch, bffBaseUrl),
+                    // Task 158 part 3c (owner ruling 2): the Confirm and Undo status changes, through the same route.
+                    associationStatusThroughBff: bffAssociationStatus(authenticatedFetch, bffBaseUrl),
                     // FR-A4 (R-1): after a human confirms, record affinity to the BFF so the AffinityRung
                     // learns this email's signals → this record. Fire-and-forget + best-effort — the .catch
                     // swallows failures so a learning signal never affects the confirmation (mirrors the

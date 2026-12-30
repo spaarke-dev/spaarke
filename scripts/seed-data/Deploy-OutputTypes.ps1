@@ -6,7 +6,7 @@
 #   .\Deploy-OutputTypes.ps1 -DryRun
 #
 # Prerequisites:
-#   - Playbooks must be deployed first (PB-011 "Document Profile" must exist)
+#   - Playbooks must be deployed first (PB-002 "Document Profile" must exist)
 #   - Run: .\Deploy-Playbooks.ps1
 
 param(

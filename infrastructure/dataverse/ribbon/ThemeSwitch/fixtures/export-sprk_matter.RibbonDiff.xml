@@ -1,0 +1,153 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Fixture: a FRESH export of a table's RibbonDiff as it looks after several projects customised it. Holds
+    - the earlier per-entity Theme menu (sprk.ThemeMenu.Matter.*: a CustomAction, a command with an enable rule, LocLabels),
+    - unrelated commands that must survive a merge unchanged: an Access flyout (sprk.Access.*), a create-privilege
+      command (sprk.CreatePrivilege.*), a wizard button (sprk.matter.wizard.*) and a HideCustomAction.
+  Used by tests/scripts/Set-ThemeSwitchRibbon.Tests.ps1. Ids are shaped like the real ones; nothing here is deployed.
+-->
+<RibbonDiffXml xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <CustomActions>
+    <CustomAction Id="sprk.ThemeMenu.Matter.FlyoutAnchor.CustomAction" Location="Mscrm.HomepageGrid.sprk_matter.MainTab.Actions.Controls._children" Sequence="900">
+      <CommandUIDefinition>
+        <FlyoutAnchor Id="sprk.ThemeMenu.Matter.FlyoutAnchor" Command="sprk.ThemeMenu.Matter.FlyoutCommand" LabelText="$LocLabels:sprk.ThemeMenu.Matter.Label" Image16by16="$webresource:sprk_ThemeMenu16.svg" Image32by32="$webresource:sprk_ThemeMenu32.svg" TemplateAlias="o1">
+          <Menu Id="sprk.ThemeMenu.Matter.Menu">
+            <MenuSection Id="sprk.ThemeMenu.Matter.Section" Sequence="10" DisplayMode="Menu16">
+              <Controls Id="sprk.ThemeMenu.Matter.Controls">
+                <Button Id="sprk.ThemeMenu.Matter.SetAuto" Command="sprk.ThemeMenu.Matter.SetAuto.Command" LabelText="$LocLabels:sprk.ThemeMenu.Matter.Auto.Label" Sequence="10" />
+                <Button Id="sprk.ThemeMenu.Matter.SetLight" Command="sprk.ThemeMenu.Matter.SetLight.Command" LabelText="$LocLabels:sprk.ThemeMenu.Matter.Light.Label" Sequence="20" />
+              </Controls>
+            </MenuSection>
+          </Menu>
+        </FlyoutAnchor>
+      </CommandUIDefinition>
+    </CustomAction>
+    <CustomAction Id="sprk.Access.Matter.Form.CustomAction" Location="Mscrm.Form.sprk_matter.MainTab.Actions.Controls._children" Sequence="40">
+      <CommandUIDefinition>
+        <FlyoutAnchor Id="sprk.Access.Matter.Form.Flyout" Command="sprk.Access.Matter.Menu.Command" LabelText="$LocLabels:sprk.Access.Matter.Label" TemplateAlias="o1">
+          <Menu Id="sprk.Access.Matter.Form.Menu">
+            <MenuSection Id="sprk.Access.Matter.Form.Section" Sequence="10" DisplayMode="Menu16">
+              <Controls Id="sprk.Access.Matter.Form.Controls">
+                <Button Id="sprk.Access.Matter.Form.Update" Command="sprk.Access.Matter.Update.Command" LabelText="$LocLabels:sprk.Access.Matter.Update.Label" Sequence="10" />
+              </Controls>
+            </MenuSection>
+          </Menu>
+        </FlyoutAnchor>
+      </CommandUIDefinition>
+    </CustomAction>
+    <CustomAction Id="sprk.matter.wizard.CustomAction" Location="Mscrm.HomepageGrid.sprk_matter.MainTab.Actions.Controls._children" Sequence="30">
+      <CommandUIDefinition>
+        <Button Id="sprk.matter.wizard.Button" Command="sprk.matter.wizard.Command" LabelText="$LocLabels:sprk.matter.wizard.Label" TemplateAlias="o1" ModernImage="Add" />
+      </CommandUIDefinition>
+    </CustomAction>
+    <HideCustomAction HideActionId="sprk.Mscrm.HomepageGrid.sprk_matter.Import.Hide" Location="Mscrm.HomepageGrid.sprk_matter.Import" />
+  </CustomActions>
+  <Templates>
+    <RibbonTemplates Id="Mscrm.Templates"></RibbonTemplates>
+  </Templates>
+  <CommandDefinitions>
+    <CommandDefinition Id="sprk.ThemeMenu.Matter.FlyoutCommand">
+      <EnableRules>
+        <EnableRule Id="sprk.ThemeMenu.Matter.EnableRule" />
+      </EnableRules>
+      <DisplayRules />
+      <Actions />
+    </CommandDefinition>
+    <CommandDefinition Id="sprk.ThemeMenu.Matter.SetAuto.Command">
+      <EnableRules />
+      <DisplayRules />
+      <Actions>
+        <JavaScriptFunction Library="$webresource:sprk_ThemeMenu.js" FunctionName="Spaarke.Theme.setTheme">
+          <StringParameter Value="auto" />
+        </JavaScriptFunction>
+      </Actions>
+    </CommandDefinition>
+    <CommandDefinition Id="sprk.ThemeMenu.Matter.SetLight.Command">
+      <EnableRules />
+      <DisplayRules />
+      <Actions>
+        <JavaScriptFunction Library="$webresource:sprk_ThemeMenu.js" FunctionName="Spaarke.Theme.setTheme">
+          <StringParameter Value="light" />
+        </JavaScriptFunction>
+      </Actions>
+    </CommandDefinition>
+    <CommandDefinition Id="sprk.Access.Matter.Menu.Command">
+      <EnableRules />
+      <DisplayRules />
+      <Actions />
+    </CommandDefinition>
+    <CommandDefinition Id="sprk.Access.Matter.Update.Command">
+      <EnableRules>
+        <EnableRule Id="sprk.Access.Matter.CanUpdate.EnableRule" />
+      </EnableRules>
+      <DisplayRules />
+      <Actions>
+        <JavaScriptFunction Library="$webresource:sprk_AccessRibbon.js" FunctionName="Spaarke.Access.updateAccess">
+          <CrmParameter Value="PrimaryControl" />
+        </JavaScriptFunction>
+      </Actions>
+    </CommandDefinition>
+    <CommandDefinition Id="sprk.CreatePrivilege.Matter.NewCommand">
+      <EnableRules />
+      <DisplayRules>
+        <DisplayRule Id="sprk.CreatePrivilege.Matter.CanCreate.DisplayRule" />
+      </DisplayRules>
+      <Actions />
+    </CommandDefinition>
+    <CommandDefinition Id="sprk.matter.wizard.Command">
+      <EnableRules />
+      <DisplayRules />
+      <Actions>
+        <JavaScriptFunction Library="$webresource:sprk_MatterWizard.js" FunctionName="Spaarke.Matter.openWizard" />
+      </Actions>
+    </CommandDefinition>
+  </CommandDefinitions>
+  <RuleDefinitions>
+    <TabDisplayRules />
+    <DisplayRules>
+      <DisplayRule Id="sprk.CreatePrivilege.Matter.CanCreate.DisplayRule">
+        <CustomRule Library="$webresource:sprk_CreatePrivilege.js" FunctionName="Spaarke.CreatePrivilege.canCreate" Default="true" />
+      </DisplayRule>
+    </DisplayRules>
+    <EnableRules>
+      <EnableRule Id="sprk.ThemeMenu.Matter.EnableRule">
+        <CustomRule FunctionName="Spaarke.Theme.isEnabled" Library="$webresource:sprk_ThemeMenu.js" Default="true" />
+      </EnableRule>
+      <EnableRule Id="sprk.Access.Matter.CanUpdate.EnableRule">
+        <CustomRule FunctionName="Spaarke.Access.canUpdateAccess" Library="$webresource:sprk_AccessRibbon.js" Default="false" />
+      </EnableRule>
+    </EnableRules>
+  </RuleDefinitions>
+  <LocLabels>
+    <LocLabel Id="sprk.ThemeMenu.Matter.Label">
+      <Titles>
+        <Title description="Dark Mode" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeMenu.Matter.Auto.Label">
+      <Titles>
+        <Title description="Auto" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeMenu.Matter.Light.Label">
+      <Titles>
+        <Title description="Light" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.Access.Matter.Label">
+      <Titles>
+        <Title description="Access" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.Access.Matter.Update.Label">
+      <Titles>
+        <Title description="Update Access" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.matter.wizard.Label">
+      <Titles>
+        <Title description="New Matter" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+  </LocLabels>
+</RibbonDiffXml>

@@ -35,9 +35,33 @@ public sealed partial class PolicyDefinitionTests
         definitions.Select(d => d.Source).Should().Equal(DoLane, KnowPromotion, IntakeApproval);
         definitions.Select(d => d.Kind).Should().Equal("do-lane-policies", "know-promotion-policies", "intake-approval-policies");
         definitions.Should().OnlyContain(d => d.Problems.Count == 0, "these files are what H12b writes to every stamp");
-        definitions.Select(d => d.Policies.Count).Should().Equal(4, 1, 2);
-        definitions[1].Policies.Single().Versions.Select(v => v.VersionNumber).Should().Equal(1, 2, 3);
-        definitions[1].Policies.Single().CurrentVersion.Should().Be(3);
+        definitions.Select(d => d.Policies.Count).Should().Equal(4, 2, 2);
+        definitions[1].Policies.Single(p => p.Code == "POL-MATTER-NOBUDGET").Versions.Select(v => v.VersionNumber).Should().Equal(1, 2, 3);
+        definitions[1].Policies.Single(p => p.Code == "POL-MATTER-NOBUDGET").CurrentVersion.Should().Be(3);
+    }
+
+    [Fact]
+    public void ISS071_TheCommitBudgetPolicy_IsDevsRow_WithDevsIds_RuleAndDecisionPlan()
+    {
+        // spaarkedev1, 2026-12-05: sprk_policy 4d204810-61bf-f111-aaaf-0022482913fc and its current version 2.
+        const string devRuleBody =
+            "{\"type\":\"Existence\",\"subject\":\"sprk_matter\",\"when\":{},\"all\":[{\"exists\":\"sprk_communication\",\"path\":\"sprk_regardingmatter\"," +
+            "\"filter\":{\"sprk_triagecategory\":[\"8b62dd84-1fbc-f111-aaaf-3833c5e9614d\",\"8d62dd84-1fbc-f111-aaaf-3833c5e9614d\"]," +
+            "\"sprk_receiveddate\":{\">=\":\"now-30d\"},\"sprk_reviewoutcome\":{\"<>\":100000003}}},{\"notExists\":\"sprk_budgetrevision\"," +
+            "\"path\":\"sprk_matter\",\"filter\":{\"sprk_revisedon\":{\">=\":\"now-30d\"}}}]}";
+
+        var policy = PolicyDefinition.Embedded[1].Policies.Single(p => p.Code == "POL-COMMIT-BUDGET");
+
+        policy.PolicyId.Should().Be(Guid.Parse("4d204810-61bf-f111-aaaf-0022482913fc"));
+        (policy.Name, policy.Lane, policy.SubjectType, policy.WorkType, policy.Priority, policy.CountsTowardSuppression)
+            .Should().Be(("Classified fee or scope change, with no budget revision since", "Decide", "Matter", "Approve or rebudget", 500, true));
+        policy.Current.VersionId.Should().Be(Guid.Parse("e51906ea-62c2-f111-a05a-7c1e520a989f"));
+        policy.Current.RuleBodyCompact.Should().Be(devRuleBody, "the stamp evaluates exactly dev's rule");
+        policy.Current.DecisionPlanCompact.Should().Be("{\"actions\":[\"send-budget-inquiry\",\"revise-budget\",\"approve-variance\"],\"nextSteps\":[]}");
+
+        // The rule names the two triage categories by id: both must be rows every stamp receives (ISS-039 seed).
+        var seeded = ReferenceDataSet.Tables.Single(t => t.Table == "sprk_triagecategory").Rows.Select(r => r.Id).ToList();
+        seeded.Should().Contain([Guid.Parse("8b62dd84-1fbc-f111-aaaf-3833c5e9614d"), Guid.Parse("8d62dd84-1fbc-f111-aaaf-3833c5e9614d")]);
     }
 
     [Theory]

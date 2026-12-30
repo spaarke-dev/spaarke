@@ -47,7 +47,9 @@ public static class WorkspaceAiEndpoints
             .WithDescription(
                 "Accepts an entity type and entity ID, fetches the entity from Dataverse, " +
                 "and calls the AI Playbook platform (WorkspaceAiService → PlaybookOrchestrationService) " +
-                "to generate a structured analysis response with suggested actions.")
+                "to generate a structured analysis response with suggested actions. " +
+                "When the playbook cannot produce an analysis the response is still 200 but carries " +
+                "isFallback=true: its text is canned template text, not an analysis of the record.")
             .Produces<AiSummaryResponse>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
@@ -151,6 +153,8 @@ public static class WorkspaceAiEndpoints
     /// Handles POST /api/workspace/ai/summary.
     /// Validates the request, resolves user identity, calls the AI summary service,
     /// and returns a structured <see cref="AiSummaryResponse"/> or appropriate ProblemDetails.
+    /// A playbook failure, timeout or empty result is NOT a ProblemDetails: the service degrades to template
+    /// text and the 200 body carries <see cref="AiSummaryResponse.IsFallback"/> = <c>true</c>.
     /// </summary>
     private static async Task<IResult> HandleAiSummary(
         AiSummaryRequest request,

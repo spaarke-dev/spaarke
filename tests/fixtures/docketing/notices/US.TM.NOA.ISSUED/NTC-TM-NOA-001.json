@@ -1,0 +1,78 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-TM-NOA-001",
+  "synthetic": true,
+  "channel": "pdfText",
+  "document": {
+    "fileName": "notice-tm-noa-001.pdf",
+    "text": "United States Patent and Trademark Office\nNotice of Allowance\nSerial Number: 97/500,001\nMark: CALDERWICK\nIssue Date: June 12, 2026\nApplicant: Brindlecombe Instruments Ltd\nAttorney Docket No.: MRB-1418\n\nNotice of Allowance\n\nThe application was filed on an intent-to-use basis and was not opposed. Applicant must file a statement of use, or a request for an extension of time to file one, within 6 months of the issue date of this notice. Further extensions are available in six-month steps for a fee, up to the maximum allowed.\n\nGoods and services: Class 42: software as a service for laboratory data.\n\nTrademark examining attorneys communicate by electronic mail; replies are filed through the electronic system."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.TM.NOA.ISSUED",
+    "ipType": "TRADEMARK",
+    "office": "US",
+    "recognition": {
+      "expected": "titlePhrase",
+      "signals": [
+        {
+          "kind": "titlePhrase",
+          "value": "Notice of Allowance",
+          "span": {
+            "part": "document",
+            "start": 42,
+            "end": 61,
+            "text": "Notice of Allowance"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "notificationDate",
+      "value": "2026-06-12",
+      "span": {
+        "part": "document",
+        "start": 117,
+        "end": 130,
+        "text": "June 12, 2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "statementOfUsePeriod",
+        "value": "P6M",
+        "span": {
+          "part": "document",
+          "start": 394,
+          "end": 402,
+          "text": "6 months"
+        }
+      },
+      {
+        "name": "markText",
+        "value": "CALDERWICK",
+        "span": {
+          "part": "document",
+          "start": 94,
+          "end": 104,
+          "text": "CALDERWICK"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "serialNumber",
+      "normalised": "97500001",
+      "span": {
+        "part": "document",
+        "start": 77,
+        "end": 87,
+        "text": "97/500,001"
+      },
+      "fixtureRightId": "5b1c2d3e-0000-4000-8000-000000000140"
+    },
+    "variant": [
+      "clean-pdf",
+      "fixture-number"
+    ]
+  }
+}

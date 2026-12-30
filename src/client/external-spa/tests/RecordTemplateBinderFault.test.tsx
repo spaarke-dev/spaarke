@@ -67,7 +67,8 @@ const binderFault = (): ApiError =>
 const me = {
   contactId: guid(7),
   email: 'g@firm-a.example',
-  projects: [{ projectId: PROJECT, accessLevel: 'Collaborate' }],
+  // #3576: Invite user follows the BFF's own canInvite / canListIssuedGrants on the entry.
+  projects: [{ projectId: PROJECT, accessLevel: 'Collaborate', canInvite: true, canListIssuedGrants: true }],
 };
 
 /** The waits `withBinderFaultRetry` asked for (the retry delays only). */

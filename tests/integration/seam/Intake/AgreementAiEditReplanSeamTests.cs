@@ -164,7 +164,7 @@ public sealed class AgreementAiEditReplanSeamTests
             ["sections", "has_tracked_changes", "has_comments", "has_hidden_text", "standard", "topics", "kept_edits", "refused_edits"]);
         input.GetProperty("sections").GetArrayLength().Should().Be(19, "the whole closed para_key list is sent, as in the first pass");
         input.GetProperty("topics").EnumerateArray().Select(t => t.GetProperty("id").GetString()).Should().Equal(["nda.term"], "only the refused edit's topic");
-        input.GetProperty("standard").GetProperty("version").GetString().Should().Be("1.2");
+        input.GetProperty("standard").GetProperty("version").GetString().Should().Be("1.3");
 
         var refused = input.GetProperty("refused_edits").EnumerateArray().Should().ContainSingle().Subject;
         refused.GetProperty("refused_index").GetInt32().Should().Be(1);

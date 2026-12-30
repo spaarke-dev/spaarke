@@ -5,9 +5,11 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Mvc;
 using Sprk.Bff.Api.Api.Filters;
 using Sprk.Bff.Api.Configuration;
+using Sprk.Bff.Api.Infrastructure.Exceptions;
 using Sprk.Bff.Api.Models.Ai;
 using Sprk.Bff.Api.Services.Ai;
 using Sprk.Bff.Api.Services.Ai.Chat;
+using Sprk.Bff.Api.Services.Ai.Sessions;
 
 namespace Sprk.Bff.Api.Api.Ai;
 
@@ -388,6 +390,16 @@ public static class SummarizeSessionEndpoint
                     response, StatusCodes.Status404NotFound, "Not Found",
                     "The chat session was not found.",
                     ErrorCodeSessionNotFound, correlationId, cancellationToken);
+                return;
+            }
+
+            // The session could not be read when the result was saved: nothing was stored, the client can retry.
+            if (ex is SdapProblemException { Code: SessionPersistenceService.StoreUnavailableCode } unavailable)
+            {
+                logger.LogWarning(
+                    "[SUMMARIZE-SESSION] Session store unavailable. errorCode={ErrorCode} tenant={TenantId} session={SessionId}",
+                    unavailable.Code, tenantId, sessionId);
+                await WriteIResultAsync(httpContext, SessionOwnershipFilterExtensions.SessionStoreUnavailable(httpContext));
                 return;
             }
 

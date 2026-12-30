@@ -82,11 +82,12 @@ Describe 'the script''s table and solution wiring' {
         $homes = [regex]::Match($text, '(?ms)^\$SolutionHomes = @\{(.*?)^\}').Groups[1].Value
         $homes | Should -Match '(?m)^\s+sprk_signal\s+= @\(''SpaarkeMaster'', ''OntologyPlatformSolution''\)'
         # exactly the three ontology tables, the four eBilling tables (ebilling-r1 task 013), the two Procedure tables and the two
-        # policy tables (task 081), the rule set and Procedure assignment (task 090) and the Stored File (task 086) have solution homes; every other child's
+        # policy tables (task 081), the rule set and Procedure assignment (task 090), the Stored File (task 086) and the IP wizard run
+        # and the IP right link (spaarke-ip-module-r1 037b), the IP renewal (063) and the import batch (spaarke-data-onboarding-r1 048) have solution homes; every other child's
         # column stays in SpaarkeCore
         @([regex]::Matches($homes, '(?m)^\s+(sprk_\w+)\s+=') | ForEach-Object { $_.Groups[1].Value } | Sort-Object) |
-            Should -Be @('sprk_budgetrevision', 'sprk_decisionrecord', 'sprk_externalidentifier', 'sprk_invoiceapproval',
-                'sprk_invoicecorrection', 'sprk_invoicesubmission', 'sprk_policy', 'sprk_policyversion', 'sprk_procedure',
+            Should -Be @('sprk_budgetrevision', 'sprk_decisionrecord', 'sprk_externalidentifier', 'sprk_importbatch', 'sprk_invoiceapproval',
+                'sprk_invoicecorrection', 'sprk_invoicesubmission', 'sprk_iprenewal', 'sprk_iprightlink', 'sprk_ipwizardrun', 'sprk_policy', 'sprk_policyversion', 'sprk_procedure',
                 'sprk_procedureassignment', 'sprk_procedureversion', 'sprk_ruleset', 'sprk_signal', 'sprk_storedfile')
     }
 
@@ -121,6 +122,26 @@ Describe 'the script''s table and solution wiring' {
         $homes | Should -Match "(?m)^\s+sprk_storedfile\s+= @\('SpaarkeMaster'\)"
         # 088 created the column (canonical relationship name); a home means no mode of this script creates it (F3).
         $text | Should -Not -Match "(?m)^\`$OntologyWriterTables = @\([^)]*'sprk_storedfile'"
+    }
+
+    It 'spaarke-ip-module-r1 037b: lists sprk_ipwizardrun in $Tables with SpaarkeMaster as its only home, outside the narrow profile' {
+        $text = Get-Content -Raw $script:ScriptPath
+        $homes = [regex]::Match($text, '(?ms)^\$SolutionHomes = @\{(.*?)^\}').Groups[1].Value
+        $text | Should -Match "(?m)^\`$Tables = @\([^)]*'sprk_ipwizardrun'[^)]*\)"
+        $homes | Should -Match "(?m)^\s+sprk_ipwizardrun\s+= @\('SpaarkeMaster'\)"
+        # Set-IpWizardRunSchema.ps1 creates the column with the table (canonical relationship name); a home means no mode of this
+        # script creates it (F3).
+        $text | Should -Not -Match "(?m)^\`$OntologyWriterTables = @\([^)]*'sprk_ipwizardrun'"
+    }
+
+    It 'spaarke-ip-module-r1 037b b3a: lists sprk_iprightlink in $Tables with SpaarkeMaster as its only home, outside the narrow profile' {
+        $text = Get-Content -Raw $script:ScriptPath
+        $homes = [regex]::Match($text, '(?ms)^\$SolutionHomes = @\{(.*?)^\}').Groups[1].Value
+        $text | Should -Match "(?m)^\`$Tables = @\([^)]*'sprk_iprightlink'[^)]*\)"
+        $homes | Should -Match "(?m)^\s+sprk_iprightlink\s+= @\('SpaarkeMaster'\)"
+        # Set-IpLinkSchema.ps1 creates the column with the link table (canonical relationship name); a home means no mode of this
+        # script creates it (F3).
+        $text | Should -Not -Match "(?m)^\`$OntologyWriterTables = @\([^)]*'sprk_iprightlink'"
     }
 
     It 'D-136: the narrow profile covers exactly sprk_budgetrevision, sprk_decisionrecord and sprk_signal' {
@@ -160,6 +181,8 @@ Describe 'a simulated run' {
             # Task 267 (#2618): the business units named 'Spaarke Ontology Writer', every default team, and the teams on the reader
             # profile. 'ok' has none of them (as before task 267); a scenario sets them.
             $global:SimCpWriterUnits = @()
+            # OQ-1 (a), 2026-12-06: the business units named 'External Collaborators' (none in 'ok').
+            $global:SimCpExternalUnits = @()
             $global:SimCpDefaultTeams = @()
             $global:SimCpReaderTeams = @()
         }
@@ -169,7 +192,7 @@ Describe 'a simulated run' {
         # the canonical relationship name).
         $global:SimCpMasterOnlyTables = @('sprk_invoicesubmission', 'sprk_invoiceapproval', 'sprk_externalidentifier', 'sprk_invoicecorrection',
             'sprk_procedure', 'sprk_procedureversion', 'sprk_policy', 'sprk_policyversion', 'sprk_ruleset', 'sprk_procedureassignment',
-            'sprk_storedfile')
+            'sprk_storedfile', 'sprk_importbatch', 'sprk_ipwizardrun', 'sprk_iprightlink', 'sprk_iprenewal')
         # Task 081: the tables a field-permission POST was sent for (the write list records only "POST fieldpermissions"), and no
         # real waiting: Ensure-FieldPermission's retry sleeps are shadowed so a refused grant fails fast instead of after two minutes.
         $global:SimCpPermissionPosts = [System.Collections.Generic.List[string]]::new()
@@ -240,6 +263,7 @@ Describe 'a simulated run' {
             if ($path -like 'systemusers?*applicationid eq *') { return @{ value = @(@{ systemuserid = $bff; fullname = 'BFF' }) } }
             if ($path -like 'systemusers?*applicationid ne null*') { return @{ value = @() } }
             if ($path -like "businessunits?*name eq 'Spaarke Ontology Writer'*") { return @{ value = @($global:SimCpWriterUnits | ForEach-Object { @{ businessunitid = $_; name = 'Spaarke Ontology Writer' } }) } }
+            if ($path -like "businessunits?*name eq 'External Collaborators'*") { return @{ value = @($global:SimCpExternalUnits | ForEach-Object { @{ businessunitid = $_; name = 'External Collaborators' } }) } }
             if ($path -like 'teams?*') {
                 if ($path -notlike '*_businessunitid_value*') { throw "simulation: the default-team read must select _businessunitid_value ($path)" }
                 return @{ value = @($global:SimCpDefaultTeams) }
@@ -307,7 +331,12 @@ Describe 'a simulated run' {
             if ($path -match '^EntityDefinitions\(LogicalName=''(\w+)''\)\?\$select=EntitySetName') { return @{ EntitySetName = "$($Matches[1])s" } }
             if ($path -like "solutions?*uniquename eq '*'") {
                 $n = $path -replace ".*uniquename eq '([^']+)'.*", '$1'
-                return @{ value = @(@{ solutionid = (SimCp-Guid "sol-$n"); uniquename = $n }) }
+                # 'customer*': SpaarkeMaster arrived managed and the development solution was never delivered. 'dev-no-ontology' is a
+                # development environment (unmanaged) that should have it.
+                if ($n -eq 'OntologyPlatformSolution' -and $global:SimCpScenario -in 'customer', 'customer-master-gap', 'dev-no-ontology') { return @{ value = @() } }
+                if ($n -eq 'SpaarkeMaster' -and $global:SimCpScenario -eq 'customer-no-master') { return @{ value = @() } }
+                if ($n -eq 'OntologyPlatformSolution' -and $global:SimCpScenario -eq 'customer-no-master') { return @{ value = @() } }
+                return @{ value = @(@{ solutionid = (SimCp-Guid "sol-$n"); uniquename = $n; ismanaged = ($global:SimCpScenario -like 'customer*') }) }
             }
             if ($path -like 'solutioncomponents?*') {
                 $sid = $path -replace '.*_solutionid_value eq ([0-9a-fA-F-]+).*', '$1'
@@ -326,7 +355,7 @@ Describe 'a simulated run' {
                 }
                 elseif ($sid -eq (SimCp-Guid 'sol-SpaarkeMaster')) {
                     # SpaarkeMaster holds the budget revision, decision record and signal tables AND the D-136 narrow profile.
-                    $rows += $budgetRevisionTable
+                    if ($global:SimCpScenario -ne 'customer-master-gap') { $rows += $budgetRevisionTable }
                     $rows += $decisionRecordTable
                     $rows += $signalTable
                     foreach ($t in $global:SimCpMasterOnlyTables) { $rows += @{ objectid = (SimCp-Guid "table-$t"); componenttype = 1; rootcomponentbehavior = 0 } }
@@ -352,7 +381,7 @@ Describe 'a simulated run' {
     }
     AfterAll {
         foreach ($f in 'az', 'Invoke-RestMethod', 'SimCp-Guid', 'SimCp-Rel', 'SimCp-Reset', 'Start-Sleep') { Remove-Item "function:global:$f" -ErrorAction SilentlyContinue }
-        Remove-Variable SimCpTables, SimCpHomeTables, SimCpMasterOnlyTables, SimCpScenario, SimCpWrites, SimCpNarrowExists, SimCpNarrow, SimCpNarrowUsers, SimCpNarrowTeams, SimCpNarrowExtra, SimCpPermissionPosts, SimCpWriterUnits, SimCpDefaultTeams, SimCpReaderTeams -Scope Global -ErrorAction SilentlyContinue
+        Remove-Variable SimCpTables, SimCpHomeTables, SimCpMasterOnlyTables, SimCpScenario, SimCpWrites, SimCpNarrowExists, SimCpNarrow, SimCpNarrowUsers, SimCpNarrowTeams, SimCpNarrowExtra, SimCpPermissionPosts, SimCpWriterUnits, SimCpExternalUnits, SimCpDefaultTeams, SimCpReaderTeams -Scope Global -ErrorAction SilentlyContinue
     }
 
     It 'passes: the maker relationship name is accepted, and the column is found in SpaarkeMaster and OntologyPlatformSolution, not reported missing from SpaarkeCore' {
@@ -429,6 +458,38 @@ Describe 'a simulated run' {
         $run.ExitCode | Should -Be 1
     }
 
+    It 'customer: passes without the development solution when SpaarkeMaster is installed managed, and says so once' {
+        SimCp-Reset; $global:SimCpScenario = 'customer'
+        $run = Invoke-SimulatedVerify
+        $run.Text | Should -Not -Match "FAIL\s+solution 'OntologyPlatformSolution'"
+        @([regex]::Matches($run.Text, "INFO\s+solution 'OntologyPlatformSolution' is not installed")).Count | Should -Be 1
+        $run.Text | Should -Match 'OK\s+sprk_budgetrevision\.sprk_createdbyperson in SpaarkeMaster'
+        $run.Text | Should -Match 'OK\s+sprk_decisionrecord\.sprk_createdbyperson in SpaarkeMaster'
+        $run.Text | Should -Match 'OK\s+sprk_signal\.sprk_createdbyperson in SpaarkeMaster'
+        $run.Text | Should -Match 'VERIFY PASS'
+        $run.ExitCode | Should -Be 0
+    }
+
+    It 'customer: still fails when the managed SpaarkeMaster does not carry a column' {
+        SimCp-Reset; $global:SimCpScenario = 'customer-master-gap'
+        $run = Invoke-SimulatedVerify
+        $run.Text | Should -Match 'MISSING\s+sprk_budgetrevision\.sprk_createdbyperson in SpaarkeMaster'
+        $run.Text | Should -Match 'VERIFY FAIL'
+        $run.ExitCode | Should -Be 1
+    }
+
+    It 'still fails without the development solution where SpaarkeMaster is <State>' -ForEach @(
+        @{ State = 'unmanaged (a development environment)'; Scenario = 'dev-no-ontology' }
+        @{ State = 'not installed'; Scenario = 'customer-no-master' }
+    ) {
+        SimCp-Reset; $global:SimCpScenario = $Scenario
+        $run = Invoke-SimulatedVerify
+        $run.Text | Should -Match "FAIL\s+solution 'OntologyPlatformSolution' \(which carries sprk_signal\) not found"
+        $run.Text | Should -Not -Match 'is not expected here'
+        $run.Text | Should -Match 'VERIFY FAIL'
+        $run.ExitCode | Should -Be 1
+    }
+
     # ── Task 267 (#2618): the ontology writer's business unit keeps its default team out of the reader profile ─────────
     # H7b (procedure version 8) skips that team at S11/S16 and refuses it in any profile at S24; the script follows the same rule
     # through scripts/common/OntologyWriterUnit.ps1.
@@ -488,6 +549,84 @@ Describe 'a simulated run' {
         $global:SimCpWriterUnits = @((SimCp-Guid 'bu-writer'), (SimCp-Guid 'bu-writer-2'))
         $global:SimCpDefaultTeams = @(@{ teamid = (SimCp-Guid 'team-root'); name = 'Root team'; _businessunitid_value = (SimCp-Guid 'bu-root') })
         { Invoke-SimulatedRun @{ Apply = $true } } | Should -Throw -ExpectedMessage "*Found 2 business units named 'Spaarke Ontology Writer'*"
+        @($global:SimCpWrites | Where-Object { $_ -like '*teamprofiles_association*' }).Count | Should -Be 0
+    }
+
+    # ── OQ-1 (a), 2026-12-06: the External Collaborators unit's default team holds NO field-security profile ─────────
+    # The same reserved-unit rule as the ontology writer's (scripts/common/OntologyWriterUnit.ps1).
+    It 'OQ-1 must fire: -Apply never adds the External Collaborators team to the reader profile, and adds the others' {
+        SimCp-Reset
+        $global:SimCpExternalUnits = @((SimCp-Guid 'bu-external'))
+        $global:SimCpDefaultTeams = @(
+            @{ teamid = (SimCp-Guid 'team-root'); name = 'Root team'; _businessunitid_value = (SimCp-Guid 'bu-root') },
+            @{ teamid = (SimCp-Guid 'team-external'); name = 'External team'; _businessunitid_value = (SimCp-Guid 'bu-external') })
+        $run = Invoke-SimulatedRun @{ Apply = $true }
+        @($run.Writes | Where-Object { $_ -like 'POST fieldsecurityprofiles(*)/teamprofiles_association/$ref' }).Count | Should -Be 1
+        $run.Text | Should -Match "DONE\s+added default team 'Root team' to Spaarke BFF-Managed Field Readers"
+        $run.Text | Should -Not -Match "default team 'External team'"
+    }
+
+    It 'OQ-1 must fire: -Verify does not demand the External Collaborators team (it passes without it)' {
+        SimCp-Reset
+        $global:SimCpExternalUnits = @((SimCp-Guid 'bu-external'))
+        $global:SimCpDefaultTeams = @(
+            @{ teamid = (SimCp-Guid 'team-root'); name = 'Root team'; _businessunitid_value = (SimCp-Guid 'bu-root') },
+            @{ teamid = (SimCp-Guid 'team-external'); name = 'External team'; _businessunitid_value = (SimCp-Guid 'bu-external') })
+        $global:SimCpReaderTeams = @((SimCp-Guid 'team-root'))
+        $run = Invoke-SimulatedVerify
+        $run.Text | Should -Not -Match 'External team'
+        $run.Text | Should -Match 'VERIFY PASS'
+        $run.ExitCode | Should -Be 0
+    }
+
+    It 'OQ-1 must fire: -Verify FAILs when the External Collaborators team IS on the reader profile, names the decision, and removes nothing' {
+        SimCp-Reset
+        $global:SimCpExternalUnits = @((SimCp-Guid 'bu-external'))
+        $global:SimCpDefaultTeams = @(
+            @{ teamid = (SimCp-Guid 'team-root'); name = 'Root team'; _businessunitid_value = (SimCp-Guid 'bu-root') },
+            @{ teamid = (SimCp-Guid 'team-external'); name = 'External team'; _businessunitid_value = (SimCp-Guid 'bu-external') })
+        $global:SimCpReaderTeams = @((SimCp-Guid 'team-root'), (SimCp-Guid 'team-external'))
+        $run = Invoke-SimulatedVerify
+        $run.Text | Should -Match "FAIL\s+default team 'External team' of the 'External Collaborators' business unit is on Spaarke BFF-Managed Field Readers -- the External Collaborators unit's team must be in NO field-security profile \(owner decision OQ-1 \(a\), 2026-12-06\)"
+        $run.Text | Should -Match 'VERIFY FAIL'
+        $run.ExitCode | Should -Be 1
+        $run.Writes.Count | Should -Be 0
+    }
+
+    It 'OQ-1 must fire: -Apply FAILs (and removes nothing) when the External Collaborators team is already on the reader profile' {
+        SimCp-Reset
+        $global:SimCpExternalUnits = @((SimCp-Guid 'bu-external'))
+        $global:SimCpDefaultTeams = @(
+            @{ teamid = (SimCp-Guid 'team-root'); name = 'Root team'; _businessunitid_value = (SimCp-Guid 'bu-root') },
+            @{ teamid = (SimCp-Guid 'team-external'); name = 'External team'; _businessunitid_value = (SimCp-Guid 'bu-external') })
+        $global:SimCpReaderTeams = @((SimCp-Guid 'team-root'), (SimCp-Guid 'team-external'))
+        $run = Invoke-SimulatedRun @{ Apply = $true }
+        $run.Text | Should -Match "FAIL\s+default team 'External team' of the 'External Collaborators' business unit is on Spaarke BFF-Managed Field Readers"
+        @($run.Writes | Where-Object { $_ -like 'DELETE *' -or $_ -like '*teamprofiles_association*' }).Count | Should -Be 0
+    }
+
+    It 'OQ-1 must not fire: both reserved units present, the other teams are still demanded' {
+        SimCp-Reset
+        $global:SimCpWriterUnits = @((SimCp-Guid 'bu-writer'))
+        $global:SimCpExternalUnits = @((SimCp-Guid 'bu-external'))
+        $global:SimCpDefaultTeams = @(
+            @{ teamid = (SimCp-Guid 'team-root'); name = 'Root team'; _businessunitid_value = (SimCp-Guid 'bu-root') },
+            @{ teamid = (SimCp-Guid 'team-other'); name = 'Other team'; _businessunitid_value = (SimCp-Guid 'bu-other') },
+            @{ teamid = (SimCp-Guid 'team-writer'); name = 'Writer team'; _businessunitid_value = (SimCp-Guid 'bu-writer') },
+            @{ teamid = (SimCp-Guid 'team-external'); name = 'External team'; _businessunitid_value = (SimCp-Guid 'bu-external') })
+        $global:SimCpReaderTeams = @((SimCp-Guid 'team-root'))
+        $run = Invoke-SimulatedVerify
+        $run.Text | Should -Match "MISSING\s+Spaarke BFF-Managed Field Readers member: default team 'Other team'"
+        $run.Text | Should -Not -Match "member: default team 'Writer team'"
+        $run.Text | Should -Not -Match "member: default team 'External team'"
+        $run.ExitCode | Should -Be 1
+    }
+
+    It 'OQ-1: two business units named ''External Collaborators'' stop the run before any profile write' {
+        SimCp-Reset
+        $global:SimCpExternalUnits = @((SimCp-Guid 'bu-external'), (SimCp-Guid 'bu-external-2'))
+        $global:SimCpDefaultTeams = @(@{ teamid = (SimCp-Guid 'team-root'); name = 'Root team'; _businessunitid_value = (SimCp-Guid 'bu-root') })
+        { Invoke-SimulatedRun @{ Apply = $true } } | Should -Throw -ExpectedMessage "*Found 2 business units named 'External Collaborators'*"
         @($global:SimCpWrites | Where-Object { $_ -like '*teamprofiles_association*' }).Count | Should -Be 0
     }
 

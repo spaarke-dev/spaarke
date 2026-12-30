@@ -8,8 +8,9 @@
   library playbooks rendered (four-column and readable), skills assembled, review method and Start here
   documents written, package gates (unique file names, path length, custom instruction length), and two
   zips under build/out/package/:
-    Spaarke Legal Accelerator - Individual base v0.1.zip   (extract into OneDrive Documents)
-    Spaarke test documents v0.1.zip                        (test files, decoy, Screens folder)
+    Spaarke Legal Accelerator - Individual base v<version>.zip   (extract into OneDrive Documents)
+    Spaarke test documents v<version>.zip                        (test files, decoy, Screens folder)
+  <version> is the accelerator.yaml version, the same one the skills show.
   Exit code 0 only when every gate passes.
 
 .EXAMPLE

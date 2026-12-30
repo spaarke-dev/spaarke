@@ -1,0 +1,91 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="707" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>Deploy the Phase 1 BFF drop 2 (IP integration, decisions, preview, build, simulate)</title>
+    <phase>1 Official-rule spine</phase>
+    <gate>owner OK; uac-r2 gate</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Deployment of merged code through the gate session; no code written here.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Same fixed procedure as 701 (size check, gate request, readback).</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W14</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Live DEV change through the uac-r2 gate; must run alone.</parallel-reason>
+    <deps>701, 405, 406, 410, 414, 415, 416, 417, 605</deps>
+    <tags>deploy, azure, bff-api</tags>
+  </metadata>
+
+  <prompt>Request the second BFF deploy through the uac-r2 gate. It adds IP integration (405), families (406), decisions (410), impact preview (414), docket build (415, 416), the EngineRun entries (417) and simulate (605).</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in the Spaarke BFF deploy procedure and the uac-r2 gate process.</role>
+  <goal>The gate session has deployed a master SHA containing the drop-2 tasks; the read-back and an admin preview smoke test plus an anonymous 401 check pass; the publish size is recorded at most 60 MB; the owner OK and gate reference are recorded.</goal>
+
+  <context>
+    <background>FR-18, FR-19, FR-24, FR-25, FR-38. Same procedure as 701. The IP module and onboarding code these tasks depend on must already be deployed on DEV. The FR-25 write code requires the ADR-002 WP-7 amendment merged before or with task 416.</background>
+    <relevant-files>
+      <file role="canonical-reference">scripts/Test-BffDevDeployReadback.ps1</file>
+      <file role="canonical-reference">.claude/skills/bff-deploy/SKILL.md</file>
+      <file role="canonical-reference">projects/spaarke-rules-engine-r1/notes/deploy-701-phase1-bff-spine.md</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="701" status="pending">Task 701: Deploy Phase 1 BFF spine to DEV (uac-r2 gate).</dependency>
+      <dependency task="405" status="pending">Task 405: IP integration: gateway, renewal raises, renewal and stage writes.</dependency>
+      <dependency task="406" status="pending">Task 406: `CreateFamilyMembers` and `CreateRecord` via IP family wizard.</dependency>
+      <dependency task="410" status="pending">Task 410: Decision closures on the Decide lane (PCT national phase, pay-or-abandon).</dependency>
+      <dependency task="414" status="pending">Task 414: Impact preview job.</dependency>
+      <dependency task="415" status="pending">Task 415: Docket build I: batch consumer and as-of-cutover evaluation.</dependency>
+      <dependency task="416" status="pending">Task 416: Docket build II: reconciliation diff and bulk apply.</dependency>
+      <dependency task="417" status="pending">Task 417: Bulk-entry contribution: `EngineRun` principal, parity corpus rows, MigrationGuard kind.</dependency>
+      <dependency task="605" status="pending">Task 605: MCP simulate tool and date echo check.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Scope: send the uac-r2 gate session the master SHA containing all drop-2 tasks; wait for its confirmation and gate result. Never run the deploy yourself. Scope: the BFF deploy.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/api.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">live DEV change: needs owner OK before executing. State the BFF drop-2 deploy request and wait for the owner's yes in chat.</step>
+    <step order="2">Check that the IP module and onboarding code these tasks depend on are deployed on DEV; check the publish size is at most 60 MB (escalate above 55 MB) and record it.</step>
+    <step order="3">Send the deploy request to the uac-r2 gate session via /bff-deploy; wait for its confirmation and gate result and record the reference.</step>
+    <step order="4">Run scripts/Test-BffDevDeployReadback.ps1; smoke test an admin impact preview call (200) and an anonymous 401 check.</step>
+    <step order="5">Run context-handoff and record what changed, where and when in notes/deploy-707-phase1-bff-drop-2.md.</step>
+    <step order="6">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` - the bracketed ASCII token is mandatory, the emoji alone is not greppable; then run pwsh scripts/check-task-status-drift.ps1.</step>
+    <step order="7">If anything deviated from the plan, document it in projects/spaarke-rules-engine-r1/notes/ (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the IP module or onboarding code that these tasks depend on is not deployed on DEV, STOP and escalate per CLAUDE.md section 6.</trigger>
+    <trigger>If the gate rejects the deploy, STOP; do not deploy the BFF any other way.</trigger>
+  </escalation>
+
+  <tools>
+    <tool name="pwsh">Read-back script and smoke tests</tool>
+    <tool name="SendMessage">BFF deploy request to the uac-r2 gate session</tool>
+  </tools>
+
+  <outputs>
+    <output type="docs">projects/spaarke-rules-engine-r1/notes/deploy-707-phase1-bff-drop-2.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">The owner OK is recorded.</criterion>
+    <criterion testable="true">The gate deploy reference is recorded.</criterion>
+    <criterion testable="true">The read-back passes, including an admin preview call (200) and an anonymous call (401).</criterion>
+    <criterion testable="true">The publish size is recorded and is at most 60 MB.</criterion>
+  </acceptance-criteria>
+
+  <notes>Brief section 707 ("as for 701"). The notes file path is derived.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

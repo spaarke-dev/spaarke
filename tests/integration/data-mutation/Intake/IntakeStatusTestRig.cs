@@ -34,8 +34,9 @@ internal sealed class IntakeStatusTestRig
     /// </summary>
     internal static readonly IReadOnlySet<string> RequestColumns = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
-        "sprk_intakestage", "sprk_requesttype", "sprk_intakechannel", "sprk_currentrun", "sprk_sendemailupdates", "sprk_correlationid",
+        "sprk_intakestage", "statecode", "sprk_requesttype", "sprk_intakechannel", "sprk_currentrun", "sprk_sendemailupdates", "sprk_correlationid",
         "sprk_requestedby", "sprk_servicerequestnumber", "sprk_assignedtointernal", "ownerid", "versionnumber", "sprk_name",
+        "sprk_regardingcommunication", // task 040: an email request's thread parent; in SpaarkeMaster Entity.xml
     };
 
     public RecordingMailChannel Channel { get; } = new();
@@ -109,6 +110,9 @@ internal sealed class IntakeStatusTestRig
 
         public Func<Exception?>? Fault { get; set; }
 
+        /// <summary>When set, a send that replies to a message fails with what this returns.</summary>
+        public Func<ChannelSendRequest, Exception>? ReplyFault { get; set; }
+
         /// <summary>When set, the send reports no provider message id (the Sent Items read-back found nothing).</summary>
         public bool WithoutMessageIds { get; set; }
 
@@ -117,6 +121,11 @@ internal sealed class IntakeStatusTestRig
             if (Fault?.Invoke() is { } fault)
             {
                 return Task.FromException<ChannelSendResult>(fault);
+            }
+
+            if (request.Communication.InReplyToMessageId is not null && ReplyFault is { } replyFault)
+            {
+                return Task.FromException<ChannelSendResult>(replyFault(request));
             }
 
             lock (Sent)

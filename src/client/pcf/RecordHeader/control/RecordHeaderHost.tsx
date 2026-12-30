@@ -33,7 +33,11 @@
 
 import * as React from 'react';
 import { FluentProvider, teamsHighContrastTheme, type Theme } from '@fluentui/react-components';
-import { resolveThemeWithUserPreference, setupThemeListener } from '@spaarke/ui-components/dist/utils/themeStorage';
+import {
+  getColorSchemeClassName,
+  resolveThemeWithUserPreference,
+} from '@spaarke/ui-components/dist/utils/themeStorage';
+import { useResolvedPcfTheme } from '@spaarke/ui-components/dist/hooks/useResolvedPcfTheme';
 import { RecordHeaderView } from './RecordHeaderView';
 
 export interface IRecordHeaderHostProps {
@@ -90,30 +94,11 @@ export const RecordHeaderHost: React.FC<IRecordHeaderHostProps> = ({
   layoutJson,
   context,
 }) => {
-  const [theme, setTheme] = React.useState<Theme>(() => resolveTheme(context));
-
-  React.useEffect(() => {
-    // Shared listener covers localStorage + custom event + Power Apps context.
-    const cleanupShared = setupThemeListener(() => setTheme(resolveTheme(context)), context);
-
-    // High-contrast media-query listener (not covered by the shared listener).
-    let hcQuery: MediaQueryList | null = null;
-    const handleHc = (): void => setTheme(resolveTheme(context));
-    try {
-      hcQuery = window.matchMedia('(forced-colors: active)');
-      hcQuery.addEventListener('change', handleHc);
-    } catch {
-      // matchMedia unavailable
-    }
-
-    return () => {
-      cleanupShared();
-      if (hcQuery) hcQuery.removeEventListener('change', handleHc);
-    };
-  }, [context]);
+  // Live theme: re-resolved on a stored theme change and on a forced-colors change (shared hook, #2866).
+  const theme = useResolvedPcfTheme(resolveTheme, context);
 
   return (
-    <FluentProvider theme={theme} style={{ width: '100%' }}>
+    <FluentProvider theme={theme} className={getColorSchemeClassName()} style={{ width: '100%' }}>
       {/*
         Keyed on recordId: the 022 hook clears its pending buffers immediately
         on a recordId change but `values` lags one frame until the refetch

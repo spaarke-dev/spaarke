@@ -106,7 +106,8 @@ public sealed class MatterSummaryWorkflowTests
 
         world.Paths.Should().Contain(p => p.StartsWith($"sprk_matters({MatterId:D})?$select=", StringComparison.Ordinal));
         world.Paths.Should().Contain(p => p.StartsWith("sprk_events?", StringComparison.Ordinal)
-            && p.Contains($"_sprk_regardingmatter_value eq {MatterId:D}", StringComparison.Ordinal));
+            && p.Contains($"_sprk_regardingmatter_value eq {MatterId:D} and (sprk_eventtypecode eq null or sprk_eventtypecode ne 'SYS.DOCKET_CANDIDATE')&", StringComparison.Ordinal),
+            "a docket candidate is left out, an event without a type code stays (rules engine 500b)");
         world.Paths.Should().Contain(p => p.StartsWith("sprk_documents?", StringComparison.Ordinal)
             && p.Contains($"_sprk_matter_value eq {MatterId:D}", StringComparison.Ordinal));
         world.Paths.Should().NotContain(p => p.Contains(OtherMatterId.ToString("D"), StringComparison.OrdinalIgnoreCase));
@@ -245,8 +246,7 @@ public sealed class MatterSummaryWorkflowTests
                 InternalAssignee = Full(MaxNameChars),
             },
             new HealthSection(true, Full(MaxHealthChars)),
-            new FinanceSection(true, decimal.MaxValue, decimal.MaxValue, decimal.MinValue, decimal.MaxValue,
-                Enumerable.Repeat(new SignalFact(Full(MaxCodeChars), Full(MaxCodeChars)), MaxSignals).ToList()),
+            new FinanceSection(true, decimal.MaxValue, decimal.MaxValue, decimal.MinValue, decimal.MaxValue),
             new EventsSection(true, Enumerable.Repeat(new EventFact
             {
                 Name = Full(MaxNameChars),
@@ -303,6 +303,23 @@ public sealed class MatterSummaryWorkflowTests
         var documents = world.CapturedInput!.Value.GetProperty("documents");
         documents.GetProperty("available").GetBoolean().Should().BeFalse();
         documents.GetProperty("items").GetArrayLength().Should().Be(0);
+    }
+
+    // ebilling-r1 task 201 (owner decision 2026-12-15): the matter summary is saved to the matter for every reader, so it never carries per-caller
+    // alerts. The workflow has no alert reader at all (its constructor takes none), and the narrator's operand has no alert member, whether or not
+    // there is a user. The allowed-finance path is proved in MatterSummaryFinanceAuthorizationTests.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ExecuteAsync_NeverCarriesAlerts_WithOrWithoutAUser(bool hasRequestContext)
+    {
+        var world = new World { HasRequestContext = hasRequestContext };
+
+        await world.RunAsync();
+
+        var operand = world.CapturedInput!.Value;
+        operand.GetProperty("finance").TryGetProperty("activeSignals", out _).Should().BeFalse();
+        operand.GetRawText().Should().NotContainEquivalentOf("alert").And.NotContainEquivalentOf("signal");
     }
 
     // ── Output: passed through, normalized to sum-chat-v1 ────────────────────────────────────────────────────────────────
@@ -400,26 +417,102 @@ public sealed class MatterSummaryWorkflowTests
         BuildHealth(column).Available.Should().BeFalse();
 
     [Fact]
-    public void BuildFinance_CarriesTotalsAndSignalKinds_NotSignalMessagesOrInvoices()
+    public void BuildFinance_CarriesTotals_NotAlertsOrInvoices_EvenWhenTheSummaryHoldsSignals()
+    {
+        // Owner decision 2026-12-15: the narrative is saved to the matter for every reader, so alerts never reach it. The summary's own
+        // ActiveSignals is not read at all: a summary that holds some still gives facts and an operand with no alert member or line.
+        var finance = BuildFinance(
+            new FinanceSummaryDto
+            {
+                CurrentSpend = 1200m,
+                Budget = 5000m,
+                BudgetVariance = 3800m,
+                VelocityPct = 12.5m,
+                ActiveSignals = [new SpendSignalDto { SignalType = "CachedList", Severity = "Warning", Message = "SECRET-CACHED" }],
+                RecentInvoices = [new RecentInvoiceDto()],
+            });
+
+        var json = ToOperand(new MatterSummaryInput(new MatterFacts(), HealthSection.Unavailable, finance,
+            EventsSection.Unavailable, DocumentsSection.Unavailable));
+
+        finance.Available.Should().BeTrue();
+        typeof(FinanceSection).GetProperties().Select(p => p.Name).Should().NotContain(
+            n => n.Contains("Signal", StringComparison.OrdinalIgnoreCase) || n.Contains("Alert", StringComparison.OrdinalIgnoreCase),
+            "the facts have no alert member at all");
+        json.GetProperty("finance").EnumerateObject().Select(p => p.Name).Should().BeEquivalentTo(
+            ["available", "currentSpend", "budget", "budgetVariance", "velocityPct", "velocityBasis"]);
+        json.GetRawText().Should().NotContain("SECRET-CACHED").And.NotContain("CachedList").And.NotContain("recentInvoices")
+            .And.NotContainEquivalentOf("signal").And.NotContainEquivalentOf("alert");
+        BuildFinance(null).Available.Should().BeFalse();
+    }
+
+    // ebilling-r1 task 198 (owner decision 2026-12-07, EB-D-275): a matter with a budget and no counted invoice now has a summary with spend
+    // 0. The narrator gets it as an available section with the zero spend and the budget, and no velocity (null is omitted), so it is
+    // narrated as "nothing spent against the budget", not as missing finance.
+    [Fact]
+    public void BuildFinance_ZeroSpendBudgetOnlySummary_IsAvailableWithZeroSpendAndNoVelocity()
+    {
+        var finance = BuildFinance(new FinanceSummaryDto { CurrentSpend = 0m, Budget = 5000m, BudgetVariance = 5000m, VelocityPct = null });
+
+        var json = ToOperand(new MatterSummaryInput(new MatterFacts(), HealthSection.Unavailable, finance,
+            EventsSection.Unavailable, DocumentsSection.Unavailable)).GetProperty("finance");
+
+        finance.Available.Should().BeTrue();
+        json.GetProperty("available").GetBoolean().Should().BeTrue();
+        json.GetProperty("currentSpend").GetDecimal().Should().Be(0m, "a zero spend is a figure, not an absent one");
+        json.GetProperty("budget").GetDecimal().Should().Be(5000m);
+        json.GetProperty("budgetVariance").GetDecimal().Should().Be(5000m);
+        json.TryGetProperty("velocityPct", out _).Should().BeFalse("no velocity without prior-month spend; the null is omitted");
+        json.TryGetProperty("activeSignals", out _).Should().BeFalse("no alerts were read for it; none is passed");
+    }
+
+    // ebilling-r1 task 198 round 4: the summary's velocity is month to date, and the narrator's prompt does not explain it, so the facts carry
+    // velocityBasis beside velocityPct, exactly when velocityPct is present. Before, the operand had a bare velocityPct.
+    [Theory]
+    [InlineData("-100", true)]
+    [InlineData("12.5", true)]
+    [InlineData(null, false)]
+    public void BuildFinance_VelocityBasis_TravelsExactlyWithVelocity(string? velocity, bool present)
     {
         var finance = BuildFinance(new FinanceSummaryDto
         {
-            CurrentSpend = 1200m,
-            Budget = 5000m,
-            BudgetVariance = 3800m,
-            VelocityPct = 12.5m,
-            ActiveSignals = Enumerable.Range(0, 15)
-                .Select(i => new SpendSignalDto { SignalType = "BudgetWarning", Severity = "Warning", Message = "SECRET-MESSAGE" }).ToList(),
-            RecentInvoices = [new RecentInvoiceDto()],
+            CurrentSpend = 100m,
+            Budget = 1000m,
+            BudgetVariance = 900m,
+            VelocityPct = velocity is null ? null : decimal.Parse(velocity, System.Globalization.CultureInfo.InvariantCulture),
         });
 
         var json = ToOperand(new MatterSummaryInput(new MatterFacts(), HealthSection.Unavailable, finance,
-            EventsSection.Unavailable, DocumentsSection.Unavailable)).GetRawText();
+            EventsSection.Unavailable, DocumentsSection.Unavailable)).GetProperty("finance");
 
-        finance.Available.Should().BeTrue();
-        finance.ActiveSignals.Should().HaveCount(MaxSignals);
-        json.Should().NotContain("SECRET-MESSAGE").And.NotContain("recentInvoices");
-        BuildFinance(null).Available.Should().BeFalse();
+        json.TryGetProperty("velocityPct", out _).Should().Be(present);
+        json.TryGetProperty("velocityBasis", out var basis).Should().Be(present, "the basis travels with the figure and only with it");
+        if (present)
+        {
+            basis.GetString().Should().Be("this month so far compared with all of last month; low early in a month");
+        }
+    }
+
+    // EB-D-277 (owner, 2026-12-07) and the owner decision of 2026-12-15: an over-budget matter's narrative is told nothing about alerts, so it
+    // cannot report "no alerts" or "none open" (nor list any). That holds whether the summary's own list is empty or not.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void BuildFinance_OverBudget_SaysNothingAboutAlerts(bool summaryHoldsSignals)
+    {
+        var summary = new FinanceSummaryDto
+        {
+            CurrentSpend = 1500m,
+            Budget = 1000m,
+            BudgetVariance = -500m,
+            ActiveSignals = summaryHoldsSignals ? [new SpendSignalDto { SignalType = "Budget", Severity = "Critical", Message = "m" }] : [],
+        };
+
+        var json = ToOperand(new MatterSummaryInput(new MatterFacts(), HealthSection.Unavailable, BuildFinance(summary),
+            EventsSection.Unavailable, DocumentsSection.Unavailable)).GetProperty("finance");
+
+        json.GetProperty("budgetVariance").GetDecimal().Should().Be(-500m);
+        json.TryGetProperty("activeSignals", out _).Should().BeFalse("an empty list would read as \"no alerts\"; alerts are never part of the summary");
     }
 
     // ── Helpers ──────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -490,6 +583,7 @@ public sealed class MatterSummaryWorkflowTests
         public Mock<IDataverseUserClient> UserClient { get; } = new(MockBehavior.Strict);
         public Mock<IActionRunner> Runner { get; } = new(MockBehavior.Strict);
         public Mock<IFinanceSummaryService> Finance { get; } = new(MockBehavior.Strict);
+
         public Mock<AnalysisActionService> Actions { get; }
         public List<string> Paths { get; } = [];
         public HashSet<Guid> HiddenDocuments { get; } = [];

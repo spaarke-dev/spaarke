@@ -20,7 +20,7 @@
         platform-added set is the 9 privileges Dataverse puts on a role by itself: the 5 plugin-metadata reads on every
         role it creates, and the 4 SharePoint privileges AddPrivilegesRole puts back after an import. It is the same list
         as provisioning's H7b S29 (SecureRecordSetupProcedure.DecisionRecordReaderPlatformAddedPrivileges) and
-        Deploy-EbillingBillingAdminRole.ps1 $PlatformDefaults, so both checks agree (owner, 2026-11-25). Those 9 are
+        the platformDefaults of config/billing-admin-role-grants.json (Deploy-EbillingBillingAdminRole.ps1), so both checks agree (owner, 2026-11-25). Those 9 are
         reported, never stripped and never a gap. Any other privilege is drift. -Apply first strips each of those
         (removal only, this role only, on the root role, as Set-CustomerOwnerTeams.ps1 does; Dataverse propagates it to
         the per-business-unit copies), reads the role back and requires the declared privilege with nothing else outside
@@ -76,7 +76,7 @@ $PinnedPrivilege = 'prvReadsprk_DecisionRecord'
 $PinnedDepth = 'Global'
 # Added by the platform, not by SpaarkeMaster: reported, never stripped, never a gap. Keep this list identical to
 # SecureRecordSetupProcedure.DecisionRecordReaderPlatformAddedPrivileges (provisioning H7b S29) and
-# Deploy-EbillingBillingAdminRole.ps1 $PlatformDefaults.
+# the platformDefaults of config/billing-admin-role-grants.json (Deploy-EbillingBillingAdminRole.ps1).
 $PlatformAdded = 'prvReadPluginAssembly', 'prvReadPluginType', 'prvReadSdkMessage', 'prvReadSdkMessageProcessingStep',
 'prvReadSdkMessageProcessingStepImage', 'prvCreateSharePointData', 'prvReadSharePointData', 'prvWriteSharePointData', 'prvReadSharePointDocument'
 

@@ -1,0 +1,100 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-PAT-CTNF-001",
+  "synthetic": true,
+  "channel": "pdfText",
+  "document": {
+    "fileName": "notice-pat-ctnf-001.pdf",
+    "text": "United States Patent and Trademark Office\nNon-Final Office Action\nDocument Code: CTNF\nMail Date: September 30, 2026\nApplication No.: 18/200,001\nExaminer: Isolde Brannock    Art Unit: 3722\nApplicant: Lindenmoor Aerospace Components Ltd\nAttorney Docket No.: QDA-9350\n\nSummary of Action\n\n1. Claims 1-8 are pending and are rejected on the grounds set out below.\n2. The claims stand rejected as obvious over the references listed on the attached cited-references form.\n3. A shortened statutory period for reply is set to expire 3 months from the mailing date of this communication. Failure to reply within the period will cause the application to become abandoned. The period may be extended for a fee, but in no event beyond six (6) months from the mailing date.\n\nPlease reply to: Commissioner for Patents, Office of Correspondence."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.PAT.OA.NONFINAL.MAILED",
+    "ipType": "PATENT",
+    "office": "US",
+    "recognition": {
+      "expected": "documentCode",
+      "signals": [
+        {
+          "kind": "ifwDocumentCode",
+          "value": "CTNF",
+          "span": {
+            "part": "document",
+            "start": 81,
+            "end": 85,
+            "text": "CTNF"
+          }
+        },
+        {
+          "kind": "titlePhrase",
+          "value": "Non-Final Office Action",
+          "span": {
+            "part": "document",
+            "start": 42,
+            "end": 65,
+            "text": "Non-Final Office Action"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "mailDate",
+      "value": "2026-09-30",
+      "span": {
+        "part": "document",
+        "start": 97,
+        "end": 115,
+        "text": "September 30, 2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "responsePeriod",
+        "value": "P3M",
+        "span": {
+          "part": "document",
+          "start": 523,
+          "end": 531,
+          "text": "3 months"
+        }
+      },
+      {
+        "name": "statutoryMax",
+        "value": "P6M",
+        "span": {
+          "part": "document",
+          "start": 721,
+          "end": 735,
+          "text": "six (6) months"
+        }
+      },
+      {
+        "name": "claimsRejected",
+        "value": [
+          "1-8"
+        ],
+        "span": {
+          "part": "document",
+          "start": 295,
+          "end": 298,
+          "text": "1-8"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "applicationNumber",
+      "normalised": "18200001",
+      "span": {
+        "part": "document",
+        "start": 133,
+        "end": 143,
+        "text": "18/200,001"
+      },
+      "fixtureRightId": "5b1c2d3e-0000-4000-8000-000000000112"
+    },
+    "variant": [
+      "clean-pdf",
+      "fixture-number"
+    ]
+  }
+}

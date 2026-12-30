@@ -79,6 +79,7 @@
 
 import React, { useCallback, useMemo, useRef } from 'react';
 import { makeStyles, mergeClasses, tokens } from '@fluentui/react-components';
+import { thinScrollbarStyle } from '../../theme/scrollbar';
 import {
   DocumentAddRegular,
   FolderAddRegular,
@@ -263,6 +264,7 @@ const useStyles = makeStyles({
     height: '100%',
     minHeight: 0,
     overflowY: 'auto',
+    ...thinScrollbarStyle,
     alignContent: 'start',
   },
 });

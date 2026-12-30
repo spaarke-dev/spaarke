@@ -17,7 +17,7 @@
 - [ ] You hold the Global Administrator role in the Spaarke tenant. The same person creates the Teams Developer Portal registration and the connector, and holds the AI Administrator role (the research notes rank "same admin for both" as a precaution, `notes/phase0-results.md` and `notes/phase0-registration-facts.md` (c)).
 - [ ] Every user who will use the connector has a **Microsoft 365 Copilot licence** (see [Users](#users)).
 - [ ] Node 20 or later, only to build the plugin package. Python 3 to run the package guard (Step 5).
-- [ ] **Dev tenant only:** the Copilot registration rules R1–R8 apply ([`.claude/constraints/copilot-tenant.md`](../../.claude/constraints/copilot-tenant.md)). Every artifact below already has a row in the register, `projects/copilot-platform-coordination/notes/tenant-inventory.md`: C1 the connector, C3 the plugin package, A1 the Developer Portal OAuth registration, A2 the Entra app. A new or replaced artifact gets its row there **before** it is created or uploaded (R4). The rules are a development-process rule and do not go into customer tenants.
+- [ ] **Dev tenant only:** the Copilot registration rules R1–R8 apply ([`.claude/constraints/copilot-tenant.md`](../../.claude/constraints/copilot-tenant.md)). Every artifact below already has a row in the register, `projects/spaarke-ai-platform-consolidation-r1/coordination/tenant-inventory.md`: C1 the connector, C3 the plugin package, A1 the Developer Portal OAuth registration, A2 the Entra app. A new or replaced artifact gets its row there **before** it is created or uploaded (R4). The rules are a development-process rule and do not go into customer tenants.
 
 **Who runs what.** The Global Admin runs every portal step (Entra, Teams Developer Portal, Microsoft 365 admin center). The agent prepares the values, runs read-only checks (Azure CLI reads, App Insights queries, HTTP probes) and records results. The agent never sees a secret value and never enters one anywhere. Creating or rotating the client secret needs the owner's confirmation in the session first (root `CLAUDE.md` §9).
 
@@ -114,7 +114,7 @@ The tenant registers the server **once**, as this connector. Do not also add an 
 
 - **Allowed (R1′, owner 2026-11-30):** a declarative agent may carry its own private MCP action on the same URL, with the same OAuth registration (Step 3). An agent cannot see the tenant connector, so this is how an agent reaches the tools. Inside the agent the model sees one copy; outside it, none.
 - Each such agent asks each user to sign in once more, the first time it is used, even though it shares the registration.
-- The rules, the register and the removal runbook are owned by copilot-platform-coordination ([`.claude/constraints/copilot-tenant.md`](../../.claude/constraints/copilot-tenant.md)).
+- The rules, the register and the removal runbook are owned by the AI coordination project, spaarke-ai-platform-consolidation-r1 ([`.claude/constraints/copilot-tenant.md`](../../.claude/constraints/copilot-tenant.md)).
 
 ### Step 5: The plugin package "Spaarke" (agent builds; Global Admin uploads)
 
@@ -128,13 +128,11 @@ The package carries **skills only** (`spaarke-decisions`) and no connector. A pa
    ```
 
    `npm run build` runs `scripts/validate-plugin.mjs` first and refuses to build an invalid package, then writes `dist/spaarke-plugin.zip` (manifest and icons at the zip root, `skills/spaarke-decisions/` beside them). `npm test` runs the gate's own tests. `dist/` is git-ignored.
-2. Run the Copilot package guard on the built zip, from the repository root. It must pass (it did on 2026-12-01):
+2. The build then runs the Copilot package guard on that zip as a product package (`py -3` on Windows, `python3` elsewhere). The last line must say the zip `passes`. If the guard fails, or Python cannot be found, the build deletes the zip and exits 1, so there is nothing to upload. The guard checks R1–R4: no package connector for a Spaarke MCP URL, the `spaarke-…` names, product naming, and that the app id is in the register. To run it on its own, from the repository root:
 
    ```bash
    python scripts/quality/check-copilot-packages.py --package src/solutions/CopilotPlugins/spaarke/dist/spaarke-plugin.zip --product
    ```
-
-   On Windows use `py -3` for `python`. It checks R1–R4: no package connector for a Spaarke MCP URL, the `spaarke-…` names, product naming, and that the app id is in the register.
 3. Upload (Global Admin): Microsoft 365 admin center › Agents › Tools › **Registry** › upload `spaarke-plugin.zip`. Approve it there.
    - **Install scope.** Dev records the owner and the test user (register row C3). A wider scope is the owner's choice and goes in that row. After upload, check the **Users** tab.
    - **Never upload this package through Cowork › Customize › Plugins.** After a Cowork upload, the admin center refuses that app id for good, even once the Cowork upload is removed. Its only message is "We couldn't validate this manifest file" (accelerator-r1, 2026-11-27). Test through the admin center, or give a Cowork test build a different app id.
@@ -144,7 +142,7 @@ The package carries **skills only** (`spaarke-decisions`) and no connector. A pa
 
 **Check:** in Cowork, `/` lists `/spaarke-decisions` with the badge "Spaarke", and the task's Plugins panel shows "Spaarke (decisions)" beside "Spaarke MCP".
 
-**Updating the package.** Keep the app id and raise `version` in `appPackage/manifest.json`. Then build, run the guard and upload in the same Registry; the admin center shows it as a new version of the existing plugin. An update can take about 40 minutes to reach users, so test about 45 minutes after the upload, not minutes after (registration rules, R1 packaging note). Uploading again within that time most likely restarts the delay.
+**Updating the package.** Keep the app id and raise `version` in `appPackage/manifest.json`. Then build (the build runs the guard) and upload in the same Registry; the admin center shows it as a new version of the existing plugin. An update can take about 40 minutes to reach users, so test about 45 minutes after the upload, not minutes after (registration rules, R1 packaging note). Uploading again within that time most likely restarts the delay.
 
 ## Users
 
@@ -205,7 +203,7 @@ If step 4 fails, put the old secret back in the Developer Portal (it still exist
 | **Kill switch** | Unset or set `false` the App Service setting `Mcp__Enabled` and restart the app. Dev: `spaarke-bff-dev`. | The route stays mapped. Authenticated callers get `503` ProblemDetails with `errorCode` `mcp.disabled` and no tool runs. Anonymous callers still get `401`. The setting is read once at startup, so a restart is needed. |
 | Host/Origin check back to log-only | Delete the App Service setting `Mcp__OriginCheck__Mode` (or set it to `LogOnly`). The app restarts. | Nothing is refused; one `[MCP-ORIGIN]` Information line per request again. Use it if Copilot calls start getting `403` `mcp.*_not_allowed`, then fix the host list and turn Enforce back on. |
 | Previous BFF build | Redeploy the previous SHA with the `bff-deploy` skill (dev deploys go through the uac-r2 session, with the owner's go per SHA). | Back to the earlier code. |
-| Stop Copilot reaching it | Microsoft 365 admin center › remove or turn off the "Spaarke MCP" connector; remove "Spaarke" from Agents › Tools › Registry. Agents with their own action on the URL (R1′) keep calling until they are removed too; the register lists them, and copilot-platform-coordination's `notes/removal-runbook.md` has the steps. Record each removal in the register. | Copilot and Cowork stop calling. The Chat **Sources** switch is not an off switch: it does not stop tool calls. |
+| Stop Copilot reaching it | Microsoft 365 admin center › remove or turn off the "Spaarke MCP" connector; remove "Spaarke" from Agents › Tools › Registry. Agents with their own action on the URL (R1′) keep calling until they are removed too; the register lists them, and `projects/spaarke-ai-platform-consolidation-r1/coordination/removal-runbook.md` has the steps. Record each removal in the register. | Copilot and Cowork stop calling. The Chat **Sources** switch is not an off switch: it does not stop tool calls. |
 | Cut sign-in for everyone | Delete the client secret in Entra, or remove the connector app from the BFF app's authorized client applications. | New and refreshed sign-ins fail. The pre-change `preAuthorizedApplications` list is the 10 entries without the connector (dev, 2026-11-08). |
 
 Turning the switch on in a new environment is a per-environment owner decision. Dev was switched on first, 2026-11-24.
@@ -237,7 +235,7 @@ Turning the switch on in a new environment is a per-environment owner decision. 
 
 - [`SPAARKE-MCP-SERVER-ARCHITECTURE.md`](../architecture/SPAARKE-MCP-SERVER-ARCHITECTURE.md): the server, its auth flow and its tools.
 - [`HOW-TO-ADD-AN-MCP-TOOL.md`](HOW-TO-ADD-AN-MCP-TOOL.md): add a tool or an area.
-- [`.claude/constraints/copilot-tenant.md`](../../.claude/constraints/copilot-tenant.md): the dev-tenant registration rules R1–R8, the package guard and the register (`projects/copilot-platform-coordination/notes/tenant-inventory.md`).
+- [`.claude/constraints/copilot-tenant.md`](../../.claude/constraints/copilot-tenant.md): the dev-tenant registration rules R1–R8, the package guard and the register (`projects/spaarke-ai-platform-consolidation-r1/coordination/tenant-inventory.md`).
 - [`.claude/adr/ADR-028-spaarke-auth-architecture.md`](../../.claude/adr/ADR-028-spaarke-auth-architecture.md), Amendment A10.
 - The earlier declarative agent "Spaarke AI" and its deployment guide were retired 2026-11-25 (spaarkeai-mcp-bff-api-r2).
 - `src/solutions/CopilotPlugins/spaarke/`: the plugin package source.

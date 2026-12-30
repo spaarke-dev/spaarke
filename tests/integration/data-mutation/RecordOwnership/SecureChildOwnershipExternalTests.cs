@@ -185,7 +185,7 @@ public sealed class SecureChildOwnershipExternalTests : IClassFixture<ExternalCh
             new CreateExternalTodoRequest { SprkName = "Respond" },
             ExternalDataService.TryGetRootBinding(ExternalDataService.TodoRootKind.Project)!, projectId, "Project", null, team);
         var @event = ExternalDataService.BuildEventCreatePayload(
-            ExternalDataService.TodoRootKind.Project, projectId, new CreateExternalEventRequest { SprkName = "Hearing" }, team);
+            ExternalDataService.TodoRootKind.Project, projectId, new CreateExternalEventRequest { SprkName = "Hearing" }, team, "Project", null);
         var document = ExternalDataService.BuildDocumentCreatePayload(
             ExternalDataService.DocumentParentKind.Project, projectId, new ExternalUploadedFilePointers("b!drive", "item-1", "brief.pdf", 3, null), team);
 
@@ -283,7 +283,9 @@ public sealed class ExternalChildOwnershipTestFixture : ExternalCollaborationTes
             var registry = new Mock<ISecurableEntityRegistry>();
             registry.Setup(r => r.ClassifyEntityAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(EntitySecurability.Securable);
+            registry.Setup(r => r.GetSecurableContainerOwnersAsync(It.IsAny<CancellationToken>())).ReturnsAsync(TestEntityCatalog.EverySecurableTableOwnsAContainer);
             var records = new Mock<IGenericEntityService>();
+
             records.Setup(r => r.RetrieveAsync("sprk_project", It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync((string entity, Guid id, string[] _, CancellationToken _) => new Entity(entity, id)
                 {
@@ -371,7 +373,7 @@ public sealed class ExternalChildOwnershipTestFixture : ExternalCollaborationTes
             CancellationToken ct = default)
         {
             EventCreators.Add(creator);
-            EventOwners.Add(BoundOwner(BuildEventCreatePayload(rootKind, rootId, request, owningTeamId)));
+            EventOwners.Add(BoundOwner(BuildEventCreatePayload(rootKind, rootId, request, owningTeamId, "", null)));
             return Task.FromResult(new ExternalEventDto { SprkEventid = Guid.NewGuid().ToString(), SprkName = request.SprkName });
         }
 

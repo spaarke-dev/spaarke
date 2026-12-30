@@ -1,0 +1,111 @@
+{
+  "schemaVersion": "golden-case-v1",
+  "id": "case-008",
+  "title": "Composite periods: EP regional phase at 31 months, then 6 months from the R.161/162 communication; two anchors, each rolled once",
+  "category": "month-year-arithmetic",
+  "origin": {
+    "kind": "research-3.3",
+    "item": "8"
+  },
+  "jurisdiction": "EP",
+  "assurance": "authored-draft",
+  "status": "active",
+  "phase": 1,
+  "description": "The second period is anchored on the communication, never on the rolled first date; each date is rolled exactly once.",
+  "operatorChain": [
+    {
+      "op": "anchor",
+      "from": "communicationDate"
+    },
+    {
+      "op": "plus",
+      "period": "P6M"
+    },
+    {
+      "op": "notificationFiction",
+      "kind": "EPO-7-DAY-EXCESS",
+      "documentDate": "communicationDate",
+      "receivedDate": "communicationReceivedDate"
+    },
+    {
+      "op": "roll",
+      "mode": "forward",
+      "calendar": "FIX-EPO"
+    }
+  ],
+  "inputs": {
+    "dates": {
+      "priorityDate": "2024-06-01",
+      "communicationDate": "2027-04-30",
+      "communicationReceivedDate": "2027-05-03"
+    },
+    "calendarKnownAt": "2026-12-08T00:00:00Z"
+  },
+  "calendarRefs": [
+    "FIX-EPO"
+  ],
+  "expected": {
+    "computed": "2027-10-30",
+    "rolled": "2027-11-02",
+    "rollReason": "2027-10-30 Saturday; 2027-10-31 Sunday; 2027-11-01 EPO Munich closed"
+  },
+  "variants": [
+    {
+      "key": "regional-phase-31m",
+      "title": "31 months from priority: 1 Jan 2027 closed, rolls to 4 January",
+      "operatorChain": [
+        {
+          "op": "anchor",
+          "from": "priorityDate"
+        },
+        {
+          "op": "plus",
+          "period": "P31M"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "FIX-EPO"
+        }
+      ],
+      "expected": {
+        "computed": "2027-01-01",
+        "rolled": "2027-01-04",
+        "rollReason": "2027-01-01 EPO closed; 2-3 January weekend"
+      }
+    }
+  ],
+  "source": [
+    {
+      "kind": "treaty",
+      "citation": "EPC Rule 159(1) (31 months from priority); Rules 161(1) and 162(2) (6 months from the communication)",
+      "evidence": "K"
+    },
+    {
+      "kind": "treaty",
+      "citation": "EPC Rule 131(2)-(5) (start the day after the event; same-numbered day, else last day of the month)",
+      "evidence": "K",
+      "url": "https://www.epo.org/en/legal/epc/2020/r131.html"
+    },
+    {
+      "kind": "treaty",
+      "citation": "EPC Rules 126(2) and 127(2) as amended with effect from 1 November 2023 (document date; excess over 7 days extends the period); 10-day rule for documents dated before 1 November 2023",
+      "evidence": "S",
+      "url": "https://www.epo.org/en/legal/epc/2020/r126.html",
+      "note": "Research section 3.1 [S]."
+    },
+    {
+      "kind": "treaty",
+      "citation": "EPC Rule 134(1) (closure of any EPO filing office extends to the first day all are open)",
+      "evidence": "V",
+      "url": "https://www.epo.org/en/legal/epc/2020/r134.html",
+      "note": "Research section 3.1 [V]."
+    },
+    {
+      "kind": "official-notice",
+      "citation": "OJ EPO 2026, A30 (closing days 2027, notice of 27 May 2026)",
+      "evidence": "V",
+      "note": "Research section 3.2 [V]. Office assignment of office-specific days is inferred (Munich; Berlin; The Hague)."
+    }
+  ]
+}

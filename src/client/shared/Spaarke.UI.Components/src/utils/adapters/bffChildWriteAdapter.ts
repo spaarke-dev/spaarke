@@ -38,7 +38,7 @@ import { isApiError, problemOf } from '../thrownFetchError';
  * same route: the server decides the owner, applies field mapping (fill-only) and, for a project filed under a secure
  * record, creates it secure. The Matter and Project wizards move onto it in tasks 021 and 022.
  * Pinned to the server's `ChildRecordEndpoints.CreateTables` by `ChildRecordCreateTablesAgreementTests` (the server also
- * creates two ribbon-only tables this client set does not hold).
+ * creates ribbon-only tables this client set does not hold).
  * ebilling-r1 task 096b (EB-D-201): `sprk_invoice` is not a create table; invoices are created only by submission (the Create
  * Invoice wizard and the Outlook Submit Invoice). Re-filing an invoice is unchanged (`REFILE_ROUTES`).
  */
@@ -52,6 +52,9 @@ export const BFF_CHILD_CREATE_TABLES: ReadonlySet<string> = new Set([
   'sprk_workassignment',
   'sprk_matter',
   'sprk_project',
+  // spaarke-ip-module-r1 task 042: the IP create wizard posts the right through the same route (FR-07: the BFF writes, the
+  // wizard previews). Only `sprk_ipright`: the other IP data tables stay server-only until a wizard of theirs needs them.
+  'sprk_ipright',
 ]);
 
 /**
@@ -137,8 +140,8 @@ export function splitFilingPayload(payload: Record<string, unknown>): {
 
 /**
  * Every CHILD table whose owner follows what it is filed under — the server's ownership parents
- * (`RecordOwnershipResolver.OwnershipParentEntities`) minus the four roots (project, matter, work assignment, service
- * request). Task 147 r1c: a host control that re-files a row of one of these tables must go through the BFF; one with no
+ * (`RecordOwnershipResolver.OwnershipParentEntities`) minus the roots (project, matter, work assignment, service
+ * request, and the IP family from spaarke-ip-module-r1 task 030). Task 147 r1c: a host control that re-files a row of one of these tables must go through the BFF; one with no
  * BFF re-file route is REFUSED rather than written through `Xrm.WebApi` (its owner would not follow the move). Pinned to
  * the C# list by `Spaarke.ArchTests.SecureChildNewCommandAgreementTests`.
  */
@@ -151,6 +154,8 @@ export const OWNERSHIP_CHILD_TABLES: ReadonlySet<string> = new Set([
   'sprk_document',
   'sprk_event',
   'sprk_invoice',
+  // spaarke-ip-module-r1 task 030: a right is filed under its family (RecordOwnershipResolver.OwnershipParentEntities).
+  'sprk_ipright',
   'sprk_kpiassessment',
   'sprk_memo',
   'sprk_policy',
@@ -298,7 +303,87 @@ export async function updateChildRecordViaBff(
   table: string,
   id: string,
   payload: Record<string, unknown>
-): Promise<void> {
+): Promise<ICommunicationStatusChange> {
+  const response = await patchThroughRefileRoute(authenticatedFetch, bffBaseUrl, table, id, payload);
+  // Task 158 fix round 1 (finding 4e): a communication's filing change that left some of the email's documents behind
+  // answers 200 with the count; every other success is a 204, which says nothing about them.
+  return { documentsLeftBehind: response.status === 200 ? await leftBehindOf(response) : null };
+}
+
+/**
+ * spaarkeai-word-add-in-r1 task 158 part 3c: what the BFF answers for a communication's association status change.
+ * `documentsLeftBehind` is the number of the email's documents the caller may not change, which therefore stayed where
+ * they were (0 when every one followed, or when nothing moved); `null` only when the answer did not say.
+ */
+export interface ICommunicationStatusChange {
+  documentsLeftBehind: number | null;
+  /**
+   * Task 158 fix round 1 (finding 2): the change WAS saved, but some of the email's documents are not filed with it yet
+   * (409 {@link REFILE_UNFINISHED_CODE}); the server's alignment pass finishes them. Absent on every other answer.
+   */
+  documentsStillFiling?: true;
+}
+
+/**
+ * The BFF's reason code for "the communication's change was saved, but some of its email documents are not filed with it
+ * yet" (409). Not a refusal: the change stands.
+ */
+export const REFILE_UNFINISHED_CODE = 'refile_unfinished';
+
+/**
+ * Whether `err` is the BFF's 409 {@link REFILE_UNFINISHED_CODE} (the change was saved), not a refusal. Read by shape (its
+ * `status` and `reasonCode`, as {@link ChildRecordWriteError} carries them), so a bundle holding two copies of this module
+ * still answers it.
+ */
+export function isRefileUnfinished(err: unknown): boolean {
+  if (typeof err !== 'object' || err === null) return false;
+  const { status, reasonCode } = err as { status?: unknown; reasonCode?: unknown };
+  return status === 409 && reasonCode === REFILE_UNFINISHED_CODE;
+}
+
+/**
+ * spaarkeai-word-add-in-r1 task 158 part 3c (owner ruling 2): changes a communication's association status ALONE through
+ * its filing route, `PATCH /api/communications/{id}/filing` with the body `{ "sprk_associationstatus": status }` (a defined
+ * option value, or `null`). The server makes it the caller's own update; Resolved files the email's documents with the
+ * communication, and the 200 body counts those the caller could not change ({@link ICommunicationStatusChange}). Task 158
+ * fix round 1 (finding 2): a 409 {@link REFILE_UNFINISHED_CODE} is no refusal — the status was saved and some of the
+ * email's documents are still being filed — so it resolves with `documentsStillFiling`. Rejects with a
+ * {@link ChildRecordWriteError} carrying the server's message and `reasonCode` — nothing was written — on a refusal (400,
+ * 403, 404, or any other 409), whether the injected fetch returns the non-2xx or throws it as an `ApiError`.
+ */
+export async function changeCommunicationStatusViaBff(
+  authenticatedFetch: ResponseFetchFn,
+  bffBaseUrl: string,
+  communicationId: string,
+  status: number | null
+): Promise<ICommunicationStatusChange> {
+  let response: Response;
+  try {
+    response = await patchThroughRefileRoute(authenticatedFetch, bffBaseUrl, 'sprk_communication', communicationId, {
+      sprk_associationstatus: status,
+    });
+  } catch (err) {
+    if (isRefileUnfinished(err)) return { documentsLeftBehind: null, documentsStillFiling: true };
+    throw err;
+  }
+  return { documentsLeftBehind: await leftBehindOf(response) };
+}
+
+/** The `documentsLeftBehind` count of a 200 body; `null` when the body does not say. */
+async function leftBehindOf(response: Response): Promise<number | null> {
+  const body = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+  const left = body?.['documentsLeftBehind'];
+  return typeof left === 'number' && Number.isInteger(left) && left >= 0 ? left : null;
+}
+
+/** The one PATCH of a BFF re-file route ({@link REFILE_ROUTES}): the 2xx response, or the refusal as a {@link ChildRecordWriteError}. */
+async function patchThroughRefileRoute(
+  authenticatedFetch: ResponseFetchFn,
+  bffBaseUrl: string,
+  table: string,
+  id: string,
+  payload: Record<string, unknown>
+): Promise<Response> {
   const route = REFILE_ROUTES[(table ?? '').toLowerCase()];
   if (!route) {
     throw new ChildRecordWriteError(`'${table}' records are not re-filed through the BFF.`, 0);
@@ -323,6 +408,7 @@ export async function updateChildRecordViaBff(
   if (!response.ok) {
     throw await failureOf(response, 'The record could not be updated');
   }
+  return response;
 }
 
 /**
@@ -393,6 +479,48 @@ export async function fileProjectUnderMatter(
     throw failure;
   }
   return 'filed';
+}
+
+/**
+ * Links an existing project and an existing matter — the Project ↔ Matter N:N (`sprk_Project_Matter_nn`) — through the BFF,
+ * as the caller: `PUT /api/v1/child-records/sprk_project/{projectId}/matters/{matterId}` (spaarkeai-mcp-bff-api-r3 task 028,
+ * FR-16; owner 2026-12-13, ADR-002 path C). The wizards wrote this `$ref` to Dataverse from the browser; no Create wizard writes
+ * Dataverse directly now. The server checks Read + Append on both the project and the matter before it writes; a pair
+ * that is already linked answers 204 (idempotent). The link confers nothing: {@link fileProjectUnderMatter} files the project.
+ *
+ * Resolves when the server answered 2xx; rejects with the server's words otherwise ({@link ChildRecordWriteError}, whether the
+ * injected fetch returns the non-2xx or throws it as an `ApiError`) — the caller shows them in its association warning. With no
+ * `authenticatedFetch` / `bffBaseUrl` nothing is sent (never an unauthenticated request) and it rejects.
+ */
+export async function linkProjectToMatter(
+  authenticatedFetch: ResponseFetchFn | undefined,
+  bffBaseUrl: string | undefined,
+  projectId: string,
+  matterId: string
+): Promise<void> {
+  if (!authenticatedFetch || typeof bffBaseUrl !== 'string') {
+    throw new ChildRecordWriteError(
+      'this screen is not connected to the Spaarke service, which must save the link.',
+      0,
+      'child_record.bff_not_configured'
+    );
+  }
+
+  let response: Response;
+  try {
+    response = await authenticatedFetch(
+      joinUrl(bffBaseUrl, `/api/v1/child-records/sprk_project/${cleanId(projectId)}/matters/${cleanId(matterId)}`),
+      { method: 'PUT' }
+    );
+  } catch (err) {
+    if (isApiError(err)) {
+      throw new ChildRecordWriteError(err.message, err.status, reasonCodeOf(problemOf(err)));
+    }
+    throw err;
+  }
+  if (!response.ok) {
+    throw await failureOf(response, 'The project and the matter could not be linked');
+  }
 }
 
 /** The server's code for "the project is already filed under another matter and no move was asked" (409, nothing written). */
@@ -482,7 +610,7 @@ export function withBffChildWrites(
           ? notConfigured(entityName)
           : FILING_ONLY_REFILE_TABLES.has((entityName ?? '').toLowerCase())
             ? updateFilingThenRest(authenticatedFetch!, bffBaseUrl!, inner, entityName, id, data)
-            : updateChildRecordViaBff(authenticatedFetch!, bffBaseUrl!, entityName, id, data),
+            : updateChildRecordViaBff(authenticatedFetch!, bffBaseUrl!, entityName, id, data).then(() => undefined),
     deleteRecord: (entityName, id) => inner.deleteRecord(entityName, id),
   };
   Object.defineProperty(service, BFF_CHILD_WRITES, { value: true, enumerable: false });

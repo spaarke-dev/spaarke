@@ -96,6 +96,20 @@ internal static class InvoiceFamilyWriterScan
             + string.Join(" | ", UnguardedWrites.Select(u => $"{u.Method} -> {string.Join(",", u.Writes)}")) + ")";
     }
 
+    /// <summary>
+    /// A type whose string constants are declared elsewhere: the scan counts the named type's constants as the type's own.
+    /// Data-onboarding task 015 slice 4d-2 moved the core-ancestor lists (family tables and core columns among them) from
+    /// <c>CoreAncestorResolver</c> to <c>Spaarke.Dataverse.CoreAncestorTaxonomy</c>; the resolver holds the same lists by
+    /// reference, so its writes stay watched. If the lists leave that type too, the resolver's reviewed entry goes stale and
+    /// the guard fails.
+    /// </summary>
+    private static readonly IReadOnlyDictionary<string, Type> ConstantsDeclaredIn = new Dictionary<string, Type>(StringComparer.Ordinal)
+    {
+        [typeof(Sprk.Bff.Api.Services.Dataverse.CoreAncestorResolver).FullName!] = typeof(Spaarke.Dataverse.CoreAncestorTaxonomy),
+        // Slice 4d-4 moved the ownership-parent tables from the resolver to OwnershipParents, in the same way.
+        [typeof(Sprk.Bff.Api.Services.Dataverse.RecordOwnershipResolver).FullName!] = typeof(Spaarke.Dataverse.Invariants.OwnershipParents),
+    };
+
     internal static HashSet<string> Tables() => TableNames().ToHashSet(StringComparer.OrdinalIgnoreCase);
 
     private static IEnumerable<string> TableNames() =>
@@ -199,7 +213,12 @@ internal static class InvoiceFamilyWriterScan
             var writes = new Dictionary<string, SortedSet<string>>(StringComparer.Ordinal);
             var guardedKeys = new Dictionary<string, SortedSet<string>>(StringComparer.Ordinal);
 
-            foreach (var type in group)
+            var declaredElsewhere = ConstantsDeclaredIn.TryGetValue(group.Key, out var declaring)
+                ? IlCallScan.WithNested(declaring).ToList()
+                : [];
+
+            // The declaring type's bodies give constants only; its calls and writes are not the scanned type's.
+            foreach (var (type, constantsOnly) in group.Select(t => (t, false)).Concat(declaredElsewhere.Select(t => (t, true))))
             {
                 foreach (var body in IlCallScan.DeclaredBodies(type))
                 {
@@ -224,7 +243,7 @@ internal static class InvoiceFamilyWriterScan
 
                                 break;
 
-                            case OperandType.InlineMethod:
+                            case OperandType.InlineMethod when !constantsOnly:
                                 var target = IlCallScan.Resolve(body, instruction.Operand, (m, t, ta, ma) => m.ResolveMethod(t, ta, ma));
                                 if (target is null)
                                 {

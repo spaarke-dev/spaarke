@@ -1,0 +1,79 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-PAT-ADVS-004",
+  "synthetic": true,
+  "channel": "pdfText",
+  "document": {
+    "fileName": "notice-pat-advs-004.pdf",
+    "text": "United States Patent and Trademark Offlce\nAdvisory Action\nMail Date: 06/05/2026\nApplication No.: 17 / 801,409\nExarniner: Tavish Ormerod    Art Unit: 3022\nApp1icant: Halvorsen Pellam Materials Co.\nAttorney Docl<et No.: CVH-1709\n\nApplicant's after-final reply of record does not place tl1e application in condition for allowance. The final rejection dated 05/08/2026 is maintained. The statutory period of THREE MONTHS measured from the final rejection is not restarted by this advisory action.\n\nPlease reply to: Commissioner for Patents, Office of Correspondence."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.PAT.OA.ADVISORY.MAILED",
+    "ipType": "PATENT",
+    "office": "US",
+    "recognition": {
+      "expected": "titlePhrase",
+      "signals": [
+        {
+          "kind": "titlePhrase",
+          "value": "Advisory Action",
+          "span": {
+            "part": "document",
+            "start": 42,
+            "end": 57,
+            "text": "Advisory Action"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "mailDate",
+      "value": "2026-06-05",
+      "span": {
+        "part": "document",
+        "start": 69,
+        "end": 79,
+        "text": "06/05/2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "finalActionDate",
+        "value": "2026-05-08",
+        "span": {
+          "part": "document",
+          "start": 354,
+          "end": 364,
+          "text": "05/08/2026"
+        }
+      },
+      {
+        "name": "responsePeriod",
+        "value": "P3M",
+        "span": {
+          "part": "document",
+          "start": 404,
+          "end": 416,
+          "text": "THREE MONTHS"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "applicationNumber",
+      "normalised": "17801409",
+      "span": {
+        "part": "document",
+        "start": 97,
+        "end": 109,
+        "text": "17 / 801,409"
+      }
+    },
+    "variant": [
+      "pdf-ocr-noise",
+      "numeric-date",
+      "number-spaced-slash",
+      "title-only"
+    ]
+  }
+}

@@ -1,0 +1,90 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="511b" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>Docketing intake harness: interpret step</title>
+    <phase>2 Auto docketing from email and documents</phase>
+    <gate>intake-pipeline-r1 (harness only); unified-access-control-r2 (review)</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Production BFF code that decides which text is sent to a model; FULL.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Access-relevant decision about document text; needs design and an adversarial review.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-safe>false</parallel-safe>
+    <deps>511, 414, 508, 509</deps>
+    <tags>bff-api, ai, security</tags>
+  </metadata>
+
+  <prompt>Add the interpret step to the docketing intake harness (511): for an item whose right is matched and whose Action was not recognised, ask the docketing interpreter (508) and stage its answer for the gate (500).</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in ASP.NET Core, the Spaarke intake harness framework and record access.</role>
+  <goal>After the match step, an open item gets an Action type code with its score from the interpreter when the document's text may be sent, and stays with a person in every other case. The staged result and the logs do not tell why no call was made.</goal>
+
+  <context>
+    <background>Split from 511 on 2026-12-28. 511 ships matching without a model call. Before the start: get the requirements for this step from unified-access-control-r2.</background>
+    <relevant-files>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Intake/Harnesses/Docketing/DocketingInterpretStep.cs</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Intake/Harnesses/Docketing/DocketingInterpretCheck.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Intake/Harnesses/Docketing/DocketingMatchStep.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/IDocketSignalInterpreter.cs</file>
+      <file role="new">tests/unit/Sprk.Bff.Api.Tests/Services/Rules/IntakeHarness/*.cs</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="511" status="in-progress">Task 511: Docketing intake harness (matching).</dependency>
+      <dependency task="414" status="in-progress">Task 414: interpreter changes and the measurement (issue 4774).</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Request shape, settled with task 414 on 2026-12-28 (issue 4774): one part named "document", source kind Document, no sent date, the right's office, numbers and filing type, no projection, received on = the day the document was filed. An email file's subject, sender, recipients and date are header lines in that text. A change to the shape or to the right's own text is told to task 414 first, because a measurement holds only for the shape it measured.</constraint>
+    <constraint source="project">The function that gives a right's own text stays pure (text and matched numbers in, text out), so the evaluation builds its items through the same code, without Dataverse.</constraint>
+    <constraint source="project">A document's text is sent only when everything it names is known and may be read; whatever cannot be told is a no. The check runs for every call and nothing is kept.</constraint>
+    <constraint source="project">Scope: only the Docketing harness folder under Services/Intake/ and the harness's own registration.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/spaarke-intake-pipeline-r1/README.md</file>
+      <file>.claude/constraints/ai.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Gate: get the requirements for this step from unified-access-control-r2 and agree the approach before any code.</step>
+    <step order="2">Build the step and its check on the merged code of 511, with a test for each requirement.</step>
+    <step order="3">Send the final request shape and the SHA to task 414, which measures it.</step>
+    <step order="4">Run the Rules and Intake tests and the ArchTests; measure publish size; run the CVE scan; one adversarial review, then unified-access-control-r2 and intake-pipeline-r1.</step>
+    <step order="5">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` - the bracketed ASCII token is mandatory; then run pwsh scripts/check-task-status-drift.ps1.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If a requirement of unified-access-control-r2 cannot be met, STOP and take the approach back to it and the owner.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>The docketing interpreter (508) and the harness's match step (511).</existing>
+    <extension>One more step of the same harness; no new endpoint, table or package.</extension>
+    <cost-of-doing-nothing>Letters whose Action the signal maps do not recognise are docketed by hand.</cost-of-doing-nothing>
+  </justification>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Intake/Harnesses/Docketing/*.cs</output>
+    <output type="test">tests/unit/Sprk.Bff.Api.Tests/Services/Rules/IntakeHarness/*.cs</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">An open item of a document that may be sent gets the interpreter's Action type code, score and failed checks, and the gate decides its band.</criterion>
+    <criterion testable="true">The request has exactly the shape settled with task 414, and that shape has been measured.</criterion>
+    <criterion testable="true">Negative: a document that may not be sent makes no call; its staged result and its log lines are the same for every reason.</criterion>
+    <criterion testable="true">Negative: an interpreter that is off or fails leaves the match step's result unchanged.</criterion>
+    <criterion testable="false">unified-access-control-r2 has agreed on the exact merged head and confirmed that its requirements are met.</criterion>
+  </acceptance-criteria>
+
+  <notes>Precondition for any yellow candidate from a document's text: a count on real letters of how many name their right unambiguously. Until then every such candidate is red (511).
+The TASK-INDEX.md row is rules-engine-r1's to add.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

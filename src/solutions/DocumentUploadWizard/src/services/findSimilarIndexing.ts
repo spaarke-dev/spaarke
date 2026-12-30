@@ -2,8 +2,9 @@
  * Find Similar step: make sure the chosen document is in the search index before the viewer opens.
  *
  * POST /api/ai/rag/index-file requires `tenantId` (the BFF returns 400 without it, GitHub #3299). The body is the one the
- * upload itself sends (`buildRagIndexFileBody`): it names the document, so the server holds it to that row, and the
- * same parent, so this request cannot clear the parent the upload stored.
+ * upload used to send (`buildRagIndexFileBody`): it names the document, so the server holds it to that row, and names the
+ * parent explicitly. The upload itself no longer indexes; the queued index the attach route starts derives its parent from the
+ * document row, while this request carries the parent the wizard was given.
  */
 import { buildBffApiUrl } from "@spaarke/auth";
 import type { authenticatedFetch } from "@spaarke/auth";

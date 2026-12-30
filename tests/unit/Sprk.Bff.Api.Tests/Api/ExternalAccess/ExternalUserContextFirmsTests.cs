@@ -103,6 +103,8 @@ public sealed class ExternalUserContextFirmsTests
             var services = new ServiceCollection();
             services.AddSingleton(Participations.Object);
             services.AddSingleton(Harness.Build());
+            // r4 #3576: /me's action flags ask the Workforce-role ceiling (never read for the CIAM callers these tests use).
+            services.AddSingleton(Mock.Of<Sprk.Bff.Api.Services.Dataverse.Privileges.IDataversePrivilegeChecker>());
             return services.BuildServiceProvider();
         }
 
@@ -440,7 +442,7 @@ public sealed class ExternalUserContextFirmsTests
 
         me.ContactId.Should().Be(ContactId);
         me.Email.Should().Be("ann@firm.example");
-        me.Projects.Should().Equal(new ProjectAccessEntry(projectId, "Collaborate"));
+        me.Projects.Select(p => (p.ProjectId, p.AccessLevel)).Should().Equal((projectId, "Collaborate"));
         me.SystemUserId.Should().BeNull();
         // The wire names the SPA reads: the old four are unchanged, the new one is "firms" (camelCase), each entry {firmId, name}.
         var json = System.Text.Json.JsonSerializer.Serialize(me, Web);

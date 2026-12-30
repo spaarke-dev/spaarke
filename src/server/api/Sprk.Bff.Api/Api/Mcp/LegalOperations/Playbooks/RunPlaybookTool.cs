@@ -227,8 +227,9 @@ internal sealed class RunPlaybookTool : McpToolDefinition
                 try
                 {
                     // The exact documentIds and parameters instances below are what 007's method decides on and what the run gets.
+                    // Task 061: the parameters are the run's typed arguments, checked against the playbook's declaration at start.
                     started = await runs.StartAsCallerAsync(
-                        http!, input.PlaybookId, input.DocumentIds, input.Parameters, input.Instructions, cancellationToken);
+                        http!, input.PlaybookId, input.DocumentIds, RunArguments.FromStringMap(input.Parameters), input.Instructions, cancellationToken);
                 }
                 catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
                 {
@@ -390,6 +391,12 @@ internal sealed class RunPlaybookTool : McpToolDefinition
                 refusal.ReasonCode!,
                 $"The parameter '{Cut(refusal.RejectedParameterKey)}' was refused: {Cut(refusal.RejectedParameterReason, 200)}. "
                 + "Send the call again without it, or with a value the JPS playbook accepts.",
+                StatusCodes.Status400BadRequest),
+            // Task 061 (mcp-r2 2026-12-10, required change A): a 400 that names the argument and the expected type, never the value.
+            PlaybookRunAuthorizationOutcome.ArgumentsInvalid => new McpToolError(
+                RunArgumentReasonCodes.Invalid,
+                RunArgumentMessages.Describe(
+                    Cut(refusal.ArgumentCheck?.ArgumentName), refusal.ArgumentCheck?.Problem, refusal.ArgumentCheck?.ExpectedType),
                 StatusCodes.Status400BadRequest),
             PlaybookRunAuthorizationOutcome.PlaybookUnavailable => new McpToolError(
                 refusal.ReasonCode!, "The JPS playbook was not found, or the signed-in user may not use it.", StatusCodes.Status404NotFound),

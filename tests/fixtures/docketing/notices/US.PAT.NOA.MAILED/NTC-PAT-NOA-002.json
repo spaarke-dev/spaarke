@@ -1,0 +1,103 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-PAT-NOA-002",
+  "synthetic": true,
+  "channel": "emailWithAttachment",
+  "email": {
+    "from": "USPTO Patent Center Notices <no-reply@notices.uspto.example>",
+    "to": [
+      "docketing@ashgrove-whitlow.example"
+    ],
+    "sentAt": "2026-01-28T10:59:00Z",
+    "subject": "Notice of Allowability and Fees Due - Application 19/675750",
+    "body": "Please find attached the official communication for application 19/675750.\nThe full text is in the attached PDF. No further action has been taken on our side.\n\nDocket system notice, do not reply."
+  },
+  "attachments": [
+    {
+      "fileName": "communication-002.pdf",
+      "contentType": "application/pdf",
+      "textSource": "pdfText",
+      "text": "United States Patent and Trademark Office\nNotice of Allowability and Fees Due\nDocument Code: NOA\nDate Mailed: 2026-01-27\nApplication No.: 19/675750\nExaminer: Wystan Pell    Art Unit: 2379\nApplicant: Sablecrest Diagnostics Inc.\nAttorney Docket No.: QDA-7801\n\nAllowed claims: 1-24. The application is in condition for issue once the issue fee is received. Payment is due 3 months from the date this notice was mailed, and the period is not extendable.\n\nPlease reply to: Commissioner for Patents, Office of Correspondence."
+    }
+  ],
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.PAT.NOA.MAILED",
+    "ipType": "PATENT",
+    "office": "US",
+    "recognition": {
+      "expected": "documentCode",
+      "signals": [
+        {
+          "kind": "ifwDocumentCode",
+          "value": "NOA",
+          "span": {
+            "part": "attachment.0",
+            "start": 93,
+            "end": 96,
+            "text": "NOA"
+          }
+        },
+        {
+          "kind": "titlePhrase",
+          "value": "Notice of Allowability and Fees Due",
+          "span": {
+            "part": "email.subject",
+            "start": 0,
+            "end": 35,
+            "text": "Notice of Allowability and Fees Due"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "mailDate",
+      "value": "2026-01-27",
+      "span": {
+        "part": "attachment.0",
+        "start": 110,
+        "end": 120,
+        "text": "2026-01-27"
+      }
+    },
+    "fields": [
+      {
+        "name": "issueFeePeriod",
+        "value": "P3M",
+        "span": {
+          "part": "attachment.0",
+          "start": 369,
+          "end": 377,
+          "text": "3 months"
+        }
+      },
+      {
+        "name": "allowedClaims",
+        "value": [
+          "1-24"
+        ],
+        "span": {
+          "part": "attachment.0",
+          "start": 274,
+          "end": 278,
+          "text": "1-24"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "applicationNumber",
+      "normalised": "19675750",
+      "span": {
+        "part": "email.subject",
+        "start": 50,
+        "end": 59,
+        "text": "19/675750"
+      }
+    },
+    "variant": [
+      "clean-attachment",
+      "iso-date",
+      "number-no-commas"
+    ]
+  }
+}

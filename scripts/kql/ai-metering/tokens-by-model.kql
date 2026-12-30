@@ -1,7 +1,8 @@
 // tokens-by-model.kql — token spend per tenant per model per entry path
 // Purpose: cost attribution — which tenants spend which tokens on which
-//          model/deployment, split by entry path (text/click/event/coded) and
-//          source (loop vs executor).
+//          model/deployment, split by entry path (text/click/event/coded, request =
+//          a signed-in route with no seam of its own, background = a job, no tenant; #3557)
+//          and source (loop vs executor).
 // Expected columns: tenantId, model, entryPath, source, tokensIn, tokensOut
 let window = 7d;
 customMetrics

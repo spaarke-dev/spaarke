@@ -2,8 +2,8 @@
  * Provenance identity + full-candidate-list tests (email-communication-intelligence-r2).
  *
  *  - R3-CARD-1: `looksLikeGuid` classifies a raw Dataverse GUID vs a real name, and
- *    `deriveConnections` falls back to a contributor's embedded `name="…"` when the flat
- *    candidate carries no `targetName` (so a card shows the name, never the opaque GUID).
+ *    `deriveConnections` names a slot by its id (provenance tokens are not a source of
+ *    display values; the card shows a type label until the reader's own access names it).
  *  - R3-CARD-2: `derivePrimaryReview` exposes the FULL above-floor candidate set
  *    (`allCandidates`) behind the top-3 (`PRIMARY_CANDIDATE_SLOTS`) strip cap — the data
  *    the "See all" modal renders.
@@ -87,16 +87,22 @@ describe('R3-CARD-1 · looksLikeGuid', () => {
 });
 
 describe('R3-CARD-1 · deriveConnections name fallback', () => {
-  it('uses a contributor\'s embedded name="…" when the flat candidate has no targetName (never the raw GUID)', () => {
+  it('never takes a name or number from name="…"/number="…" tokens or the doc targetName (the slot keeps its id)', () => {
     const doc = parseProvenance(
       provenanceJson([
-        rawCand('sprk_regardingmatter', 'sprk_matter', GUID, 0.9, { name: 'Acme v Beta', number: 'MAT-1' }),
+        rawCand('sprk_regardingmatter', 'sprk_matter', GUID, 0.9, {
+          targetName: 'Recorded Name',
+          name: 'Acme v Beta',
+          number: 'MAT-1',
+        }),
       ])
     )!;
     const [conn] = deriveConnections(doc, false);
-    expect(conn.targetName).toBe('Acme v Beta');
-    expect(conn.targetName).not.toBe(GUID);
-    expect(looksLikeGuid(conn.targetName)).toBe(false);
+    expect(conn.targetName).toBe(GUID);
+    expect(conn.recordNumber).toBeUndefined();
+    expect(JSON.stringify(conn)).not.toMatch(/Acme v Beta|MAT-1|Recorded Name/);
+    // The match reason (a non-display fact) still comes through.
+    expect(conn.matchReason).toBe('Matched name in subject line');
   });
 
   it('falls back to the raw targetId only when NO name is recoverable (documents the GUID-only case the card guards)', () => {
@@ -134,9 +140,9 @@ describe('R3-CARD-2 · derivePrimaryReview.allCandidates (full set behind the to
     expect(model.candidates).toHaveLength(3);
     expect(model.allCandidates).toHaveLength(4);
     // Ranked highest-first; the hidden 4th is the lowest above-floor candidate.
-    expect(model.allCandidates.map(c => c.targetName)).toEqual(['Alpha', 'Bravo', 'Charlie', 'Delta']);
-    expect(model.candidates.map(c => c.targetName)).toEqual(['Alpha', 'Bravo', 'Charlie']);
-    expect(model.candidates.map(c => c.targetName)).not.toContain('Delta');
+    expect(model.allCandidates.map(c => c.targetId)).toEqual(['mtr-1', 'mtr-2', 'mtr-3', 'mtr-4']);
+    expect(model.candidates.map(c => c.targetId)).toEqual(['mtr-1', 'mtr-2', 'mtr-3']);
+    expect(model.candidates.map(c => c.targetId)).not.toContain('mtr-4');
   });
 
   it('drops below-floor (<70%) candidates from BOTH lists', () => {
@@ -145,7 +151,7 @@ describe('R3-CARD-2 · derivePrimaryReview.allCandidates (full set behind the to
       rawCand('sprk_regardingmatter', 'sprk_matter', 'mtr-weak', 0.4, { name: 'TooWeak' }),
     ]);
     const model = derivePrimaryReview(json, STATUS_PENDING, []);
-    expect(model.allCandidates.map(c => c.targetName)).toEqual(['Alpha']);
+    expect(model.allCandidates.map(c => c.targetId)).toEqual(['mtr-1']);
   });
 
   it('leaves allCandidates empty when there are no candidates', () => {

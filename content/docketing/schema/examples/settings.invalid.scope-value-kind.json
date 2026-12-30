@@ -1,0 +1,32 @@
+{
+  "schemaVersion": "1.0",
+  "description": "Schema example only - INVALID on purpose: a jurisdiction value must be an ST.3 office code, and a client exclusion value a GUID.",
+  "profile": "Standard",
+  "releaseApply": { "mode": "Approve", "impactReportRequired": true },
+  "ruleApplicability": {
+    "entries": [{ "scopeKind": "jurisdiction", "values": ["Germany"], "enabled": false }],
+    "excludedRuleKeys": []
+  },
+  "recordScope": { "exclusions": [{ "scopeKind": "client", "value": "client-1" }] },
+  "fieldWriteControl": { "legalStatusFields": "Confirm", "otherFields": "Auto", "fields": [] },
+  "gateOverrides": [],
+  "manualValuesWin": true,
+  "recalculation": { "approvalRole": "DOCKETING_ADMINISTRATOR", "previewRequired": true },
+  "projection": { "horizon": "P20Y", "maxSteps": 200, "expectations": [] },
+  "reminders": {
+    "dispatchHorizon": "P6M",
+    "digestLowUrgency": true,
+    "defaultDelivery": "inApp",
+    "suppressedReminderSets": []
+  },
+  "killSwitches": {
+    "engine": true,
+    "missSweep": true,
+    "reminderSweep": true,
+    "usptoOdpPoller": false,
+    "usptoTsdrPoller": false,
+    "aiExtraction": false,
+    "aiInterpreter": false
+  },
+  "severityOverrides": {}
+}

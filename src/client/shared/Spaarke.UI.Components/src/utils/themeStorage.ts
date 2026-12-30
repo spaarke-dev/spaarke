@@ -38,6 +38,8 @@
 
 import { Theme, webLightTheme, webDarkTheme } from '@fluentui/react-components';
 import { normalizeRecordRef } from './guid';
+import { getXrm } from './xrmContext';
+import { OOB_MODAL_SIZES } from './adapters/oobModalSizes';
 
 // ============================================================================
 // Constants
@@ -356,6 +358,65 @@ export function applyMdaTheme(theme: ThemePreference): void {
   }
 }
 
+/**
+ * The sessionStorage key under which `sprk_ThemeMenu.js` notes a record whose dialog a theme change closed
+ * (owner, 2026-12-06). The ribbon script is the only writer; its `RESUME_KEY`, value shape and age limit match these,
+ * and themeMenuDialogResume.test.ts runs the two together. Value: `{ entityName, entityId, theme, at }`.
+ */
+export const RESUME_DIALOG_RECORD_KEY = 'spaarke-theme-resume-record';
+/** A noted record older than this is dropped, not reopened. */
+export const RESUME_DIALOG_RECORD_MAX_AGE_MS = 30000;
+
+/**
+ * Reopen, in the standard record dialog (ADR-050 Layout 1), the record whose dialog a theme change closed.
+ *
+ * The Dark Mode button on a record form shown in a dialog reloads the top page into the new theme, which drops the
+ * dialog; the ribbon script notes the record first. A table page reopens it from the ribbon script itself. The
+ * Console has no table command bar, so it calls this once when it mounts at full page.
+ *
+ * The note is removed on every read. It is honoured only when well formed, at most
+ * {@link RESUME_DIALOG_RECORD_MAX_AGE_MS} old, and in the theme the page is now in (a reload the user cancelled
+ * leaves the old theme, so a later page never opens a stale dialog). Never throws.
+ *
+ * @returns True when a dialog was requested
+ */
+export function resumeThemeDialogRecord(): boolean {
+  let raw: string | null;
+  let topWindow: Window;
+  try {
+    topWindow = window.top || window;
+    raw = topWindow.sessionStorage.getItem(RESUME_DIALOG_RECORD_KEY);
+    if (raw === null) return false;
+    topWindow.sessionStorage.removeItem(RESUME_DIALOG_RECORD_KEY);
+  } catch {
+    return false; // blocked storage or a cross-origin top
+  }
+
+  try {
+    const noted = JSON.parse(raw) as { entityName?: unknown; entityId?: unknown; theme?: unknown; at?: unknown } | null;
+    const record = normalizeRecordRef(noted?.entityName, noted?.entityId);
+    const age = Date.now() - Number(noted?.at);
+    const pageIsDark = buildMdaThemeUrl(topWindow.location.href, 'dark') === null;
+    if (!record || !(age >= 0 && age <= RESUME_DIALOG_RECORD_MAX_AGE_MS) || (noted?.theme === 'dark') !== pageIsDark) {
+      return false;
+    }
+
+    const navigation = getXrm('navigation')?.Navigation;
+    if (!navigation?.navigateTo) return false;
+    void Promise.resolve(
+      navigation.navigateTo(
+        { pageType: 'entityrecord', entityName: record.entityType, entityId: record.id },
+        { target: 2, position: 1, width: OOB_MODAL_SIZES.record.width, height: OOB_MODAL_SIZES.record.height }
+      )
+    ).catch(() => {
+      // The user can open the record again; nothing else depends on it
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 // ============================================================================
 // Code Page Theme Resolution
 // ============================================================================
@@ -424,6 +485,47 @@ export function applyColorScheme(isDark: boolean, root?: HTMLElement): void {
   } catch {
     // Never throw from theme plumbing (NFR-03)
   }
+}
+
+/** Class names that set CSS `color-scheme`; see {@link getColorSchemeClassName}. */
+export const COLOR_SCHEME_CLASS_NAMES = {
+  dark: 'sprk-color-scheme-dark',
+  light: 'sprk-color-scheme-light',
+} as const;
+
+const COLOR_SCHEME_STYLE_ELEMENT_ID = 'sprk-color-scheme-classes';
+
+/**
+ * Class name that sets CSS `color-scheme` (spec FR-06), for a PCF host's `FluentProvider` `className`.
+ *
+ * A PCF on a model-driven form does not own the page root (the platform does), so the scheme has to sit on the
+ * provider. It must be a class, not an inline `style`: Fluent copies the provider's class names, but not its style,
+ * to every dialog, menu, popover and listbox it portals to `<body>` (`applyStylesToPortals`). With an inline style the
+ * native controls in those portals (a date input, scrollbars) drew in the light scheme in Dark (task 046, D-046-1).
+ *
+ * The two rules are injected once per document; no hook, so a class-based `ReactControl` can call it in
+ * `updateView`. Never throws (NFR-03).
+ *
+ * @param isDark - the resolved choice; defaults to the stored Spaarke choice (FR-10 rule)
+ * @param doc - document to inject the rules into; defaults to the current `document`
+ */
+export function getColorSchemeClassName(isDark: boolean = getUserThemePreference() === 'dark', doc?: Document): string {
+  try {
+    const target = doc ?? (typeof document !== 'undefined' ? document : undefined);
+    if (target && !target.getElementById(COLOR_SCHEME_STYLE_ELEMENT_ID)) {
+      const style = target.createElement('style');
+      style.id = COLOR_SCHEME_STYLE_ELEMENT_ID;
+      style.textContent =
+        `.${COLOR_SCHEME_CLASS_NAMES.dark}{color-scheme:dark}` +
+        `.${COLOR_SCHEME_CLASS_NAMES.light}{color-scheme:light}`;
+      // A document built without a <head> has none (`document.head` is typed non-null); use the root element then.
+      (target.querySelector('head') ?? target.documentElement).appendChild(style);
+    }
+    // eslint-disable-next-line no-restricted-syntax -- NFR-03: theme plumbing never throws; the class name is still returned and only the injected rule is missing
+  } catch {
+    // Never throw from theme plumbing (NFR-03); the class name is still returned
+  }
+  return isDark ? COLOR_SCHEME_CLASS_NAMES.dark : COLOR_SCHEME_CLASS_NAMES.light;
 }
 
 // ============================================================================

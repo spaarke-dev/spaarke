@@ -26,6 +26,8 @@ Violations of I1-I5 surface via ArchTests + are Critical findings in code-review
 
 ## KV credential lifecycle — BINDING per ADR-028 Amendment A4 + E-3 closure (§6.5 resolution 2026-08-25; supersedes the r3-handoff never-delete list)
 
+**In short (owner, 2026-12-23).** A new environment's app identity signs in with managed identity only (the stamp still gets its generated webhook secrets and an Application Insights connection string): provisioning writes neither `BFF-API-ClientSecret` nor `Dataverse-ClientSecret`, in any form (prong 1). The only copies of those two secrets are the old ones in vaults that existed before the migration; they are kept untouched as rollback copies until the sunset date in prong 2, and nothing in a secret-free environment reads them (prong 3's legacy chain can still read `BFF-API-ClientSecret` in an unmigrated environment). Do not copy them to a new vault, do not delete them, and do not add either name to a new environment's deployment or seed list. Both names stay in the secret catalog (`scripts/canonical-secret-catalog/manifest.yaml`) as `never_delete: true` entries: that is what blocks them (`FileKvSecretManifest` refuses to serve any entry without them), so do not remove them. If a provisioning step seems to need one of them, that is a defect in the step: stop and ask the owner (root `CLAUDE.md` §6).
+
 > **History**: the r3-handoff blanket rule "NEVER delete `Dataverse-ClientSecret` / `BFF-API-ClientSecret`" was
 > superseded on 2026-08-24 when auth-v4 task 033 closed ADR-028 Exception E-3 — exactly the supersession
 > pre-authorized by this project's spec.md FR-39. E-3 closure facts: app settings `API_CLIENT_SECRET` /
@@ -54,13 +56,13 @@ copy from deletion — it never required H4 to write a new one.
 `BFF-API-ClientSecret` or `Dataverse-ClientSecret` (no sentinel, no real value). Copies already in a platform vault stay
 untouched — never delete them.
 
-**2. NEVER purge or delete the rollback copies before 2026-11-23** (Path A, time-boxed): do not purge the
+**2. NEVER purge or delete the rollback copies before 2027-03-23** (Path A, time-boxed): do not purge the
 soft-deleted `BFF-API-ClientSecret` / `bff-api-client-secret` KV entries, and do not delete the still-live
 `Dataverse-ClientSecret` KV secret. Its old rationale is stale (the shared-lib consumer is migrated on master),
 but it is auth-v4's live rollback copy during the soak window (obligation 051-E; rollback proven config-only,
 decisions/031 §5.6 — NOTE: proven on a slot pair already carrying `keyVaultReferenceIdentity`; a fresh slot
 needs that site property re-asserted first). Retirement belongs to auth-v4's runbook — never a provisioning
-sweep, test cleanup, or "temporary" removal. **Sunset 2026-11-23**: auth-v4 retires it or the owner re-reviews;
+sweep, test cleanup, or "temporary" removal. **Sunset 2027-03-23** (extended by the owner on 2026-12-23 from 2026-11-23; the copies affect nothing while they sit unused): auth-v4 retires it or the owner re-reviews;
 do not silently extend.
 
 **3. Unmigrated environments — the original rule survives unchanged**: for any environment whose LIVE credential
@@ -176,6 +178,7 @@ Full mechanic: `.claude/patterns/provisioning/run-context-contract.md`; evidence
 - **H1 refuses a subscription that is not the customer's alone**: outside the run's tenant, or holding another `rg-spaarke-{otherId}-*` group (`SubscriptionDedication`) — before it writes anything.
 - **H5 adopts, never creates**: URL rule → `GET /WhoAmI` as the L2 Worker identity (401/403 → Resumable `worker-not-app-user`; the operator adds that identity as a System Administrator application user, PRQ-C-09).
 - **DAG**: H10 ← H3, H5 and H6 ← H10 — H6/H7/H7b sign in as the BFF app registration, an application user only once H10 has registered it. H11 ← H10, H7. H12b ← H11, H7c (direct, #2429 review: a run in flight across the H7c deploy). H7b ← H6; H7c ← H7b; H9 ← H3, H4b, H6, H7b, H7c; H13 ← H14, H7b, H7c (T256; H7c #2429).
+- **H12b `search-index-catalog` needs the BFF allow-list union first (#3515).** Stamps run the PUBLISHED BFF artifact (`latest.json`), not master. Before a Worker with this scope runs against a stamp, that stamp's BFF must allow the settings list plus the active `sprk_aisearchindex` rows; an older BFF treats the rows alone as the allow-list, and the seeded rows would narrow it to the files and records indexes. Enforced by: prose — the BFF artifact manifest carries no capability marker the Worker could check before seeding.
 - **The L2 identity holds Owner on each customer subscription** (owner decision 2026-10-06 — customer.bicep writes role assignments): granted by the operator with `infrastructure/bicep/modules/controlplane-subscription-rbac.bicep` at that subscription (PRQ-S-04). It is never deployed on the platform subscription, and L2 never grants itself access to a subscription.
 
 ## Model 1 users — B2B guests, environment security group, pay-as-you-go (BINDING — owner D2 + 2026-10-07; T232)
@@ -203,7 +206,7 @@ Full mechanic: `.claude/patterns/provisioning/run-context-contract.md`; evidence
   (exact https origins, same on every stamp). Never add a customer's Dataverse origin (`CorsModule` admits
   `*.dynamics.com` / `*.powerapps.com` by suffix), never a wildcard, never a `*.azurestaticapps.net` host.
 - **H3 sets exactly** the customer BFF registration's `spa.redirectUris` (the customer's Dataverse origin from intake
-  `dataverseEnvUrl`, via `DataverseEnvironmentUrlRule`) and `api.preAuthorizedApplications` (Worker setting
+  `dataverseEnvUrl`, via `DataverseEnvironmentUrlRule`, plus its two sign-in redirect pages under `/WebResources/`, #3691) and `api.preAuthorizedApplications` (Worker setting
   `EntraAppRegOptions__PreAuthorizedClientAppIds__N` on `user_impersonation`). It PATCHes only that registration — never a
   shared client app. A shared client's own sign-in redirects live on that client app, once, never per customer.
 - **Demo-only pre-authorization:** H3 adds `EntraAppRegOptions__DemoPreAuthorizedClientAppIds__N` (the "Spaarke Operator
@@ -270,7 +273,7 @@ Full mechanic: `.claude/patterns/provisioning/run-context-contract.md`; evidence
 - Every run deploys ONE dedicated stamp (`customer.bicep`) into the customer's own subscription — Model 1 paid by Spaarke, Model 2 by the customer. No cost concept may assume a shared platform: no `shared-trial` tier, no "marginal" or "shared floor" envelope, no per-model cost branch.
 - `tier` (smb | enterprise | dedicated = the keys of `H0Options.DefaultCeilingsUsd`) and `estimatedMonthlyUsd` are **required for every model**, validated by ONE rule set (`Handlers/Preflight/CostEnvelopeIntake`) at POST /api/runs and again by H0; the intake schema's `tier` enum equals that table (parity test).
 - H0 refuses an estimate above the tier ceiling (`quota-cost-overrun`, Resumable) with **no waiver** — `costEnvelopePolicy` / `warnAndProceed` are retired and refused as unknown keys. `H0Options.CostEnvelopeAbortsPreflight=false` is the only switch.
-- H13 compares the subscription's cost with ONE `H13AcceptanceOptions.DedicatedStampEnvelopeUsd` ($400; $337.04 fixed at 2026-10-06 list prices). Re-derive it (and the guide §3.2 breakdown) whenever `customer.bicep`'s SKUs change.
+- H13 compares the subscription's cost with ONE `H13AcceptanceOptions.DedicatedStampEnvelopeUsd` ($400; about $362 fixed: $337.04 plus about $25 for the alert e-mails of a Model 1 stamp, at 2026-10-06 list prices). Re-derive it (and the guide §3.2 breakdown) whenever `customer.bicep`'s SKUs change.
 
 ## SPE: container type per model, container per customer — app-only isolation is in code (BINDING, owner D28 / T227b)
 

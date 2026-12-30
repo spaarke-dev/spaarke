@@ -1,6 +1,6 @@
 # Spaarke MCP Server Architecture
 
-> **Last Updated**: 2026-11-30 (Host/Origin check, ISS-007 #2835)
+> **Last Updated**: 2026-12-25 (record tools, `spaarkeai-mcp-bff-api-r3`)
 > **Purpose**: How the BFF hosts Spaarke's MCP server (`/mcp/{area}`), who may call it, and how the Decide lane and Decision wizard reach Microsoft 365 Copilot Chat and Cowork through it.
 
 ---
@@ -17,7 +17,7 @@ The server accepts only ADR-028 Amendment A10 tokens: a delegated `user_imperson
 
 | Component | Path | Responsibility |
 |---|---|---|
-| Route mapping | `src/server/api/Sprk.Bff.Api/Api/Mcp/McpEndpoints.cs` | One `MapMcp` per area; the endpoint filter chain; the 256 KiB request limit; `McpEnabledFilter` (kill switch) |
+| Route mapping | `src/server/api/Sprk.Bff.Api/Api/Mcp/McpEndpoints.cs` | One `MapMcp` per area; the endpoint filter chain; the 48 MiB request limit (`MaxRequestBodyBytes`) (an over-limit body is answered 413 by the global exception handler); `McpEnabledFilter` (kill switch) |
 | Options | `src/server/api/Sprk.Bff.Api/Api/Mcp/McpOptions.cs` | `Mcp:Enabled`, default `false` |
 | DI module | `src/server/api/Sprk.Bff.Api/Infrastructure/DI/McpModule.cs` | Stateless transport; kill-switch swap; per-request tool and resource sets |
 | Tool catalog | `src/server/api/Sprk.Bff.Api/Api/Mcp/McpToolCatalog.cs` | `McpAreaAttribute`, `McpToolDefinition`, `McpAreaMetadata`; finds tools by attribute and partitions them by area; `NullMcpToolCatalog` |
@@ -29,6 +29,7 @@ The server accepts only ADR-028 Amendment A10 tokens: a delegated `user_imperson
 | Lookup search | `src/server/api/Sprk.Bff.Api/Services/Signals/IDecisionLookupSearch.cs`, `DecisionLookupSearch.cs` | The wizard's person, budget and firm search |
 | Tools | `src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/Decisions/` | `ShowDecisionsTool.cs`, `ListDecisionPageTool.cs`, `GetDecisionPlanTool.cs`, `SearchDecisionLookupTool.cs`, `CompleteDecisionTool.cs` |
 | Tool helpers | same folder | `DecisionToolCall.cs` (closed-argument check, telemetry line), `PlanAndLookupToolSupport.cs` (row bounds), `DecideLaneCategories.cs`, `DecisionsTextSummary.cs` |
+| Record tools | `src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/Records/` | Create, view and update a matter or project ([The record tools](#the-record-tools-create-view-and-update-a-matter-or-project)); staged state in `Services/Records/` |
 | Widget resource | `src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/DecisionsWidgetResource.cs` | Serves `ui://spaarke/decisions.html` through `resources/read` |
 | Widget source | `src/client/widgets/spaarke-decisions/` | The single-file React widget (lane and wizard) |
 | Rate limit | `src/server/api/Sprk.Bff.Api/Infrastructure/DI/RateLimitingModule.cs` | The `mcp` policy |
@@ -53,7 +54,7 @@ A chat turn through the connector:
 2. `.RequireAuthorization()` runs the default workforce JwtBearer scheme: signature, lifetime, Spaarke-tenant issuer, BFF audience. No token gives `401` with `WWW-Authenticate: Bearer`.
 3. `McpConnectorTokenFilter` applies the A10 rule (next section). A refused token gives `401` with `invalid_token` and `errorCode` `mcp.token_not_accepted`; no tool, list or handshake runs.
 4. `McpOriginCheckFilter` checks `Host` and `Origin` ([Host/Origin check](#hostorigin-check)). In Enforce mode a refused request gives `403` with `errorCode` `mcp.origin_not_allowed` or `mcp.host_not_allowed`.
-5. The `mcp` rate-limit policy, the 256 KiB body limit and response-buffering-off apply. Over the limit gives `429` or `413`.
+5. The `mcp` rate-limit policy, the 48 MiB body limit (`McpEndpoints.MaxRequestBodyBytes`) and response-buffering-off apply. Over the rate limit gives `429`; over the body limit gives `413` (ProblemDetails code `request_rejected`) before any tool runs.
 6. `McpEnabledFilter` checks the kill switch. Off gives `503` `mcp.disabled`.
 7. The SDK transport dispatches. Its authorization filters check each tool's `[Authorize]` on `tools/list` (hides the tool) and `tools/call` (refuses it).
 8. The tool reads `IHttpContextAccessor.HttpContext` and passes exactly that to the capability. A null context or an unauthenticated caller is `UserContextRequired` before any read; nothing falls back to app-only.
@@ -132,6 +133,73 @@ Conventions common to the tools:
 - **Writes are enforced on the server.** `CompleteDecisionTool` calls `CommitAsync`. `DecisionCommitService` stays the single owner of Confirm, idempotency, the invoice-review refusal and the caller's rights. The tool is app-only and not idempotent (a retry that carries a send choice can send an inquiry email again). No behaviour depends on a host consent prompt: the host shows none for widget-initiated writes (Phase 0 T3).
 - **Descriptions** are "use for / not for", at most 1,024 characters. The server's own MCP `instructions` field is not relied on: Copilot ignored it in testing (Phase 0 T7).
 
+## The record tools (create, view and update a matter or project)
+
+Added by `spaarkeai-mcp-bff-api-r3`. All eight are in area `legal-operations`, bare `[Authorize]`, closed-world and not destructive, in `Api/Mcp/LegalOperations/Records/`. They cover two record types, `matter` and `project`. User guidance: [`SPAARKE-COPILOT-RECORDS-USER-GUIDE.md`](../guides/SPAARKE-COPILOT-RECORDS-USER-GUIDE.md).
+
+| Tool | Visibility | `readOnlyHint` | `idempotentHint` | Purpose |
+|---|---|---|---|---|
+| `spaarke_show_record` | model and app; opens the record card | true | true | Finds one record by id, number or exact title and shows its summary card |
+| `spaarke_create_record` | model and app; opens the create window | false (`ModelCallableWrites`) | true | Stages a create draft from the user's words and files. Writes nothing to Dataverse or SPE |
+| `spaarke_update_record` | model and app; opens the record card | false (`ModelCallableWrites`) | true | Stages a proposed change. Writes nothing to Dataverse or SPE |
+| `spaarke_get_record_card` | app only | true | true | The card's field values, the row version and the Console link |
+| `spaarke_get_record_draft` | app only | true | true | The draft or proposal, its files' names and sizes, and the pre-fill stage and result; the widgets poll it |
+| `spaarke_search_record_lookup` | app only | true | true | Type-ahead for a lookup field of the create form |
+| `spaarke_commit_record_create` | app only | false | true | Creates the record when the user presses Finish, then saves the staged files; or discards the draft |
+| `spaarke_save_record_changes` | app only | false | true | Saves the ticked changes when the user presses Save, and the files if the user said so; or discards the proposal |
+
+**Stage, review, commit.** The model can only stage. The create, the update and the file save happen in an app-only tool, after the user's own press, as the caller.
+
+- **Create** goes through `RecordCreationService`, the Console's create pipeline. The files are saved one by one after the record exists; a file that is not saved is a warning, and the record stands.
+- **Update** goes through `RecordUpdateService` with `If-Match` on the row version read at staging. A record that changed since is `record.changed`, and nothing is written.
+- **Once per draft.** Both saves are keyed by the draft id, not by `idempotencyKey`, so a double press writes once. A write whose outcome is unknown is never repeated.
+- **Files that share a name** are both kept: the document keeps the user's name and the stored file gets a free one (`StagedDocumentPersistService`).
+
+**Finding the record.** An id is decided by the caller's own Read right. A number or exact title is looked up in the caller record search and, when that has no exact match or one by title only, in Dataverse as the caller, because the search index lags behind new records. The Dataverse lookup checks at most 5 matches within 10 seconds. No fuzzy match is taken. A record the caller cannot read gives the same answer as one that does not exist.
+
+| `reasonCode` | Meaning |
+|---|---|
+| `record.not_found` | No such record, or the caller may not read it |
+| `record.ambiguous` | More than one match; at most 5 are listed by number and title |
+| `ACCESS_CHECK_UNAVAILABLE`, `record.unavailable` | The check or the read did not answer; never reported as "not found" |
+| `record.field_not_editable` | The field is outside the Copilot allow-list |
+| `record.files_too_many`, `record.files_too_large`, `record.file_type_not_allowed`, `record.file_invalid` | A file limit or rule (below) |
+| `record.draft_not_found`, `record.draft_store_unavailable` | The draft expired or is not this caller's; the store did not answer |
+| `record.changed` | Another change landed first; nothing written |
+| `record.file_question_unanswered`, `record.lookup_pick_invalid` | The card's answer or pick is missing or not valid; nothing written |
+| `record.create_outcome_unknown`, `record.save_outcome_unknown` | The write may have happened; check the record |
+| `record.already_created`, `record.already_saved` | A cancel came after the save |
+| `record.commit_cancelled`, `record.save_cancelled` | The caller ended the call before the write started. Nothing was written; the draft is kept |
+| `record.file_not_saved` | A Save with only a file, and the file was not saved. The proposal is kept, so Save can be pressed again |
+| `record.proposal_too_large` | The proposed change is over the result limit. Stage it again with shorter values or fewer files |
+| `record.field_not_lookup` | A lookup search on a field that is not a lookup; no query was run |
+| `record.versioned_update_unsupported` | The change cannot be written with the row-version check, so nothing was written |
+
+**Fields.** `RecordFieldSets` is the closed list. Editable: Title, Description, Type, Practice Area, Assigned To. Shown only: Number. Refused by name: Assigned To External, Assigned Attorney 1 and 2, Assigned Paralegal 1 and 2, Assigned Law Firm 1 and 2.
+
+**Draft store.** `RecordDraftStore` over `ITenantCache` (Redis). The key is tenant, caller `oid` and draft id, so another caller's draft id finds nothing. A draft lives 4 hours. It holds the hints, the files (one entry each), the pre-fill stage and result, or the update proposal. It never stores an authorization decision.
+
+**Pre-fill job.** Files are read outside the tool call by `RecordPrefillJobHandler` (job type `RecordPrefill`, the BFF's Service Bus job queue). The message carries ids only, never file bytes, names or values. Stages: queued, reading, extracting, then one of done, nothing found, not configured or failed. The draft stays usable in every case. For an update, the job only proposes Title, Description, Type and Practice Area, and a typed change wins over a proposal from the file.
+
+**Files.**
+
+| Limit | Value | Constant |
+|---|---|---|
+| Files per draft | 5 | `RecordDraftStore.MaxFiles` |
+| Size of one file | 10 MB | `RecordDraftStore.MaxFileBytes` |
+| Size of all files | 30 MB | `RecordDraftStore.MaxTotalBytes` |
+| Types | `.pdf`, `.docx`, `.xlsx`, `.eml` | `PreFillStagedFile.ValidateStagedFiles` (the Console's rule) |
+| Draft lifetime | 4 hours | `RecordDraftStore.DraftLifetime` |
+| Whole request | 48 MiB, then `413` before the tool runs | `McpEndpoints.MaxRequestBodyBytes` |
+
+Files arrive as base64 in the `files` argument. Cowork passes the attached file's bytes; Copilot Chat has no documented way to pass a file to a tool, so Chat fills the form from text only.
+
+**Widgets.** `ui://spaarke/record-create.html` (`src/client/widgets/spaarke-record-create/`) hosts the shared Create Matter and Create Project wizards. `ui://spaarke/record-card.html` (`src/client/widgets/spaarke-record-card/`) shows the summary, or the old and new values of a proposed change. Both are embedded and served like the decisions widget, with an empty CSP, and reach the server only through the app-only tools.
+
+**Slow commits.** The create and the save run on their own 4-minute deadline (`CommitRecordCreateTool.CommitDeadline`, `SaveRecordChangesTool.SaveDeadline`), not the caller's, because Copilot stops waiting at about 30 s and a create with about 30 MB of files can take that long. The create runs once per draft: the form asks again and gets the same result, so there is one record.
+
+**Kill switch.** `Mcp:Enabled=false` turns off the route, so all eight tools and both widgets go with it.
+
 ## The widget and its embedding
 
 - **Source.** `src/client/widgets/spaarke-decisions/` (React, Fluent v9 semantic tokens, host light and dark themes). `src/App.tsx` is the shell; `src/lane/` is the Decide lane; `src/wizard/` is the Decision wizard dialog; `src/mcp/mcpHost.ts` is the connection to the MCP Apps host (built on `@modelcontextprotocol/ext-apps`).
@@ -148,7 +216,7 @@ Conventions common to the tools:
 | Kill switch | `Mcp:Enabled` (environment variable `Mcp__Enabled`), default `false`. Off: the route stays mapped and answers `503` `mcp.disabled` before any tool runs. Read once at startup; a change needs a restart. | `McpOptions.cs`, `McpModule.cs`, `McpToolCatalog.cs` (`NullMcpToolCatalog`), `McpEndpoints.cs` (`McpEnabledFilter`) |
 | Host/Origin check | `Mcp:OriginCheck:Mode` (`LogOnly` default, `Enforce` in every environment that turns the server on), `AllowedHosts` (the BFF's public host names), `AllowedOrigins` (empty). Read per request; an App Service setting change restarts the app anyway. | `McpOriginCheckFilter.cs`; [Host/Origin check](#hostorigin-check) |
 | Rate limit | Policy `mcp`: 60 requests per minute per caller, sliding window of 6 segments, no queue. Keyed on the caller (`oid`, else `sub`). | `RateLimitingModule.cs` |
-| Request size | 256 KiB per request (`McpEndpoints.MaxRequestBodyBytes`), enforced by Kestrel; over it gives `413`. | `McpEndpoints.cs` |
+| Request size | 48 MiB per request (`McpEndpoints.MaxRequestBodyBytes`; sized for a 30 MiB file set base64-encoded in one call, r3 FR-17), enforced by Kestrel; over it gives `413` before any tool runs (the MCP SDK does not catch Kestrel's `BadHttpRequestException`; the global exception handler in `MiddlewarePipelineExtensions` maps it to its status with code `request_rejected` and logs a Warning). Authentication, the connector-token check, the Origin check and the rate limit answer first. | `McpEndpoints.cs` |
 | Result size | Every tool result under 64 KiB (Cowork's inline cap). The plan row is bounded: at most 100 evidence lines and 20,000 bytes of them, clipped text; a plan too large to leave room is the fixed error `mcp.plan_too_large`. | `PlanAndLookupToolSupport.cs`; test `tests/integration/regression/Mcp/McpResultSizeTests.cs` |
 | Widget size | Fail above 3 MB | `scripts/check-bundle-size.mjs` |
 | Latency targets | p95 3 s for show, page and plan; 1.5 s for lookup; 15 s for complete; all under the host's 30 s ceiling | measured in `projects/spaarkeai-mcp-bff-api-r1/notes/nfr-measurements.md` |
@@ -185,7 +253,7 @@ The kill switch follows ADR-032: the SDK services and the route are registered a
 | DNS-rebinding guard | Host/Origin endpoint filter after authentication; no `Origin` passes; Enforce per environment after a LogOnly observation | The MCP transport requires `Origin` validation; Copilot calls server to server and sends no `Origin`; running after auth keeps `401` the answer to anonymous probes | ADR-028 A10 |
 | Disabled state | Null-object catalog, 503 | A feature kill switch that cannot leave a dependency missing | ADR-032, ADR-018 |
 | Errors | `isError` tool result with REST `reasonCode` | The model and widget can read and correct; a transport error shows as "connector failed" | ADR-019 |
-| Writes | App-only, server-enforced | The host's confirmation cannot be relied on | ADR-028 A10 |
+| Writes | App-only, or a reversible write with a retry key from a closed list; server-enforced | The host's confirmation cannot be relied on | ADR-028 A10 |
 | Model-visible output | Counts and slim rows; privileged items counted only | Record text must not reach the model | ADR-015 |
 | AI-internal types | No tool injects a type from `Services/Ai/**` outside its public contracts; the route guard enforces it | Keeps the AI pipeline behind its facade | ADR-013 |
 
@@ -194,10 +262,10 @@ The kill switch follows ADR-032: the SDK services and the route are registered a
 - **MUST** add a new product area as a new `/mcp/{area}` route on this host. **MUST NOT** build a second MCP server.
 - **MUST** pass exactly `IHttpContextAccessor.HttpContext` to the capability and fail closed on a missing or unauthenticated caller. **MUST NOT** fall back to an app-only client.
 - **MUST** keep the route stateless. **MUST NOT** add session state, background work or an SSE stream.
-- **MUST** put `[Authorize]` (an allowed policy), an explicit `ReadOnly` and a title on every tool. **MUST** make any non-read-only tool app-only.
+- **MUST** put `[Authorize]` (an allowed policy), an explicit `ReadOnly` and a title on every tool. **MUST** make any non-read-only tool app-only, unless it is a reversible write with a retry key that is named in `McpToolAuthorization.ModelCallableWrites`.
 - **MUST NOT** register tools, prompts or resources by any route other than the catalog and the sanctioned widget collection in `McpModule`.
 - **MUST NOT** log a token, claim value, argument or record text on `/mcp/*`.
-- **MUST** keep every tool result under 64 KiB and every request under 256 KiB.
+- **MUST** keep every tool result under 64 KiB and every request under `McpEndpoints.MaxRequestBodyBytes` (48 MiB); a larger body gets `413` before any tool runs.
 - **MUST** register the server once per tenant. **MUST NOT** also add an `agentConnectors` entry for the same URL in a plugin package.
 - **MUST NOT** use the connector's Entra SSO option.
 - **MUST** set `Mcp__OriginCheck__AllowedHosts__0..n` (every public host name of the BFF) and `Mcp__OriginCheck__Mode=Enforce` in every environment where `Mcp__Enabled` is true. **MUST NOT** put `*` in `AllowedHosts` or any browser origin in `AllowedOrigins` without a recorded reason.
@@ -210,6 +278,7 @@ The kill switch follows ADR-032: the SDK services and the route are registered a
 - [`.claude/adr/ADR-032-bff-nullobject-kill-switch.md`](../../.claude/adr/ADR-032-bff-nullobject-kill-switch.md): the kill switch.
 - [`.claude/adr/ADR-016-ai-rate-limits.md`](../../.claude/adr/ADR-016-ai-rate-limits.md) and [`.claude/adr/ADR-019-problemdetails.md`](../../.claude/adr/ADR-019-problemdetails.md): rate limits and error shape.
 - [`HOW-TO-ADD-AN-MCP-TOOL.md`](../guides/HOW-TO-ADD-AN-MCP-TOOL.md): add a tool or an area.
+- [`SPAARKE-COPILOT-RECORDS-USER-GUIDE.md`](../guides/SPAARKE-COPILOT-RECORDS-USER-GUIDE.md): what users can do with matters and projects.
 - [`SPAARKE-COPILOT-CONNECTOR-RUNBOOK.md`](../guides/SPAARKE-COPILOT-CONNECTOR-RUNBOOK.md): register, verify, rotate, roll back.
 - [`.claude/skills/mcp-tool-handler/SKILL.md`](../../.claude/skills/mcp-tool-handler/SKILL.md): the agent-facing rules.
 - Project record: `projects/spaarkeai-mcp-bff-api-r1/` (`spec.md`, `notes/decisions.md`, `notes/phase0-results.md`).

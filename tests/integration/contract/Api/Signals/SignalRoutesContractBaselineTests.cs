@@ -1,6 +1,5 @@
 using System.Net;
 using System.Net.Http.Headers;
-using System.Runtime.CompilerServices;
 using System.Security.Claims;
 using System.Text;
 using System.Text.Encodings.Web;
@@ -125,8 +124,8 @@ public sealed partial class DecisionCommitServiceTests
                 builder.Services.AddSingleton(rig.User.Object);
                 builder.Services.AddSingleton(rig.Service());
                 // Task 013 (B-1): the plan and suppression routes now call the decision capability, registered as SignalsModule registers
-                // it. This host maps no worklist route, so the capability's list collaborator is a stateless placeholder that is never called.
-                builder.Services.AddSingleton((SignalReadService)RuntimeHelpers.GetUninitializedObject(typeof(SignalReadService)));
+                // it. This host maps no worklist route, so the capability's list collaborator only says who the caller is (#4478).
+                builder.Services.AddSingleton(DecisionCapabilityFixtures.SignalReadFor(rig.Reader));
                 // Task 018: the capability takes the FR-04 privilege derivation (registered by SignalsModule in the real host).
                 builder.Services.AddScoped<WorkItemPrivilege>();
                 builder.Services.AddScoped<IDecisionCapability, DecisionCapability>();
@@ -229,6 +228,30 @@ public sealed partial class DecisionCommitServiceTests
         [Fact]
         public async Task Plan_200_PathB() =>
             Verify("plan.200.path-b", await GetAsync(new Rig(), PlanRoute), 200);
+
+        /// <summary>Issue #3549 (DI-194): when the matter's outside firm supplies the budget inquiry's To pre-fill, the same action carries the
+        /// firm as <c>prefillFirm</c> (id and name). The member is omitted when there is none, so every baseline above is unchanged.</summary>
+        [Fact]
+        public async Task Plan_200_BudgetInquiryCarriesTheOutsideFirmAsPrefillFirm_WhenItsContactSuppliesTo()
+        {
+            var firm = Guid.Parse("c0430000-0000-4000-8000-0000000000f1");
+            var contact = Guid.Parse("c0430000-0000-4000-8000-0000000000f2");
+            var rig = new Rig();
+            rig.User.Setup(u => u.GetAsync(It.Is<string>(p => p.StartsWith("sprk_matters(", StringComparison.Ordinal) && p.Contains("_sprk_assignedlawfirm1_value")), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(DataverseUserResponse.Ok(200, JsonSerializer.SerializeToElement(new { _sprk_assignedlawfirm1_value = firm.ToString("D") })));
+            rig.User.Setup(u => u.GetAsync(It.Is<string>(p => p.StartsWith($"sprk_organizations({firm:D})", StringComparison.Ordinal)), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(DataverseUserResponse.Ok(200, JsonSerializer.SerializeToElement(new { sprk_organizationname = "Acme Law LLP", _sprk_primarycontact1_value = contact.ToString("D") })));
+            rig.User.Setup(u => u.GetAsync(It.Is<string>(p => p.StartsWith($"contacts({contact:D})", StringComparison.Ordinal)), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(DataverseUserResponse.Ok(200, JsonSerializer.SerializeToElement(new { emailaddress1 = "lead@firm.example", fullname = "Lead Counsel" })));
+
+            var observed = await GetAsync(rig, PlanRoute);
+
+            observed.Status.Should().Be(200, observed.Body);
+            observed.Body.Should().Contain($"\"prefillFirm\":{{\"id\":\"{firm:D}\",\"name\":\"Acme Law LLP\"}}");
+            var actions = JsonDocument.Parse(observed.Body).RootElement.GetProperty("actions").EnumerateArray().ToList();
+            actions.Where(a => a.TryGetProperty("prefillFirm", out _)).Select(a => a.GetProperty("code").GetString())
+                .Should().Equal("send-budget-inquiry");
+        }
 
         [Fact]
         public async Task Plan_200_CreateBudgetTakesReviseBudgetsPlace_WhenTheMatterHasNoBudget()
@@ -368,6 +391,35 @@ public sealed partial class DecisionCommitServiceTests
             {
                 prerequisite.TryGetProperty("canClaim", out _).Should().BeFalse("not serialized unless the caller could claim an unclaimed item: Claim is offered only to someone who can use it");
             }
+        }
+
+        [Theory]
+        [InlineData("team-read-fault")]
+        [InlineData("rights-probe-fault")]
+        [InlineData("rights-probe-unknown")]
+        public async Task Plan_200_IntakeApproval_WhenTheCallersClaimabilityCouldNotBeRead_KeepsTheClaimGate_AndReadsTheRefusedEdits(string fault)
+        {
+            // Re-check F1: the claim fact the REAL intake handler answers on a faulted team read or rights probe (Unclaimed, Claim not offered,
+            // marked unknown so the WORKLIST keeps the item in Decide) must reach the plan as before: the claim prerequisite present and
+            // unsatisfied, Claim not offered, and the refused edits read. Never a plan with no gate.
+            var bed = await new Sprk.Bff.Api.Tests.Integration.DataMutation.Intake.IntakeApprovalTestBed().AwaitingApprovalAsync();
+            if (fault == "team-read-fault") bed.TeamsFault.Add(Sprk.Bff.Api.Tests.Integration.DataMutation.Intake.IntakeApprovalTestBed.Alice.UserId); else if (fault == "rights-probe-unknown") bed.RightsUnknown.Add(Sprk.Bff.Api.Tests.Integration.DataMutation.Intake.IntakeApprovalTestBed.Alice.Token); else bed.RightsFault.Add(Sprk.Bff.Api.Tests.Integration.DataMutation.Intake.IntakeApprovalTestBed.Alice.Token);
+            var claim = await Sprk.Bff.Api.Tests.Integration.Auth.Intake.IntakeWorkItemClaimHandlerTests.RealClaimOfTheRequestAsync(bed, Sprk.Bff.Api.Tests.Integration.DataMutation.Intake.IntakeApprovalTestBed.Alice);
+            claim.ClaimabilityUnknown.Should().BeTrue("the precondition: the real handler marks the fault");
+            var claims = RequestClaims(claim);
+            claims.RefusedEdits = new WorkItemRefusedEditsRead(true, new DecisionPlanRefusedEdits(1, 1, [new DecisionPlanRefusedEdit(2, "not_unique", "nda.a")]));
+
+            var observed = await GetAsync(IntakeOnItsOwnRequestRig(), PlanRoute, claims: claims);
+
+            observed.Status.Should().Be(200, observed.Body);
+            var root = JsonDocument.Parse(observed.Body).RootElement;
+            var prerequisite = root.GetProperty("prerequisites").EnumerateArray().Should().ContainSingle("the plan keeps its claim gate on a fault").Subject;
+            prerequisite.GetProperty("kind").GetString().Should().Be(DecisionPlanPrerequisite.ClaimKind);
+            prerequisite.GetProperty("satisfied").GetBoolean().Should().BeFalse();
+            prerequisite.TryGetProperty("canClaim", out _).Should().BeFalse("Claim is not offered when nobody could say the caller can claim");
+            prerequisite.TryGetProperty("claimedByOther", out _).Should().BeFalse("nobody holds it");
+            root.GetProperty("refusedEdits").GetProperty("count").GetInt32().Should().Be(1, "the refused-edits notice is still shown");
+            claims.RefusedAsked.Should().ContainSingle().Which.Should().Be(IntakeRequest);
         }
 
         // ── spaarke-intake-pipeline-r1 task 015b (FR-09f): the approval item's "changes to make by hand" ──────────────────────────────

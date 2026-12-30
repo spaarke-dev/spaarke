@@ -1,0 +1,78 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-TM-SUSP-008",
+  "synthetic": true,
+  "channel": "pdfText",
+  "document": {
+    "fileName": "notice-tm-susp-008.pdf",
+    "text": "United States Patent and Trademark Office\nTrademark Correspondence\nSerial Number: 97/525,309\nMark: GLIMMERDALE\nIssue Date: 04/23/2026\nApplicant: Brindlecombe Instruments Ltd\nAttorney Docket No.: CVH-7219\n\nThe trademark office has paused its work on the application because of a pending request to divide the application. Nothing has to be filed now; the examiner will look again in SIX MONTHS.\n\nGoods and services: Class 9: downloadable software for fleet scheduling.\n\n[scan quality: reduced; page 1 of 1]\n\nTrademark examining attorneys communicate by electronic mail; replies are filed through the electronic system."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.TM.SUSPENSION.NOTICE",
+    "ipType": "TRADEMARK",
+    "office": "US",
+    "recognition": {
+      "expected": "interpreter",
+      "signals": []
+    },
+    "baseDate": {
+      "kind": "notificationDate",
+      "value": "2026-04-23",
+      "span": {
+        "part": "document",
+        "start": 123,
+        "end": 133,
+        "text": "04/23/2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "suspensionReason",
+        "value": "REQUEST_TO_DIVIDE",
+        "span": {
+          "part": "document",
+          "start": 276,
+          "end": 319,
+          "text": "a pending request to divide the application"
+        }
+      },
+      {
+        "name": "statusCheckPeriod",
+        "value": "P6M",
+        "span": {
+          "part": "document",
+          "start": 382,
+          "end": 392,
+          "text": "SIX MONTHS"
+        }
+      },
+      {
+        "name": "markText",
+        "value": "GLIMMERDALE",
+        "span": {
+          "part": "document",
+          "start": 99,
+          "end": 110,
+          "text": "GLIMMERDALE"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "serialNumber",
+      "normalised": "97525309",
+      "span": {
+        "part": "document",
+        "start": 82,
+        "end": 92,
+        "text": "97/525,309"
+      }
+    },
+    "variant": [
+      "interpreter-only",
+      "scan-pdf",
+      "numeric-date",
+      "no-code-no-title"
+    ]
+  }
+}

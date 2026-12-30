@@ -4,7 +4,7 @@
     <title>Migrate Create Matter wizard to the server write path; NFR-02 latency before/after (FR-16)</title>
     <phase>3 W3 Product creators onto the service</phase>
     <gate>020 complete</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Modifies .ts/.tsx in Spaarke.UI.Components; tags include frontend, deploy, testing (TEST-MODIFYING override).</rigor-reason>
     <model-tier>sonnet</model-tier>

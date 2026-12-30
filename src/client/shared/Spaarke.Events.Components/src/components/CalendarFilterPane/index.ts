@@ -6,7 +6,7 @@
  * widget `CalendarSection` — they serve different user intents.
  */
 
-export { CalendarFilterPane, toIsoDateString } from './CalendarFilterPane';
+export { CalendarFilterPane } from './CalendarFilterPane';
 export type {
   CalendarFilterPaneProps,
   CalendarFilterPaneOutput,

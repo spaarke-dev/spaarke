@@ -2,6 +2,17 @@
 
 Two-write rule: every entry here has a GitHub issue, and every issue has an entry.
 
+## Close-out review (task 090, 2026-12-08)
+
+Every entry not already closed was checked against master and its GitHub issue. This table is the current disposition; an entry's own Status row below may be older.
+
+| Disposition | Entries |
+|---|---|
+| **Closed: fixed on master** (issue closed) | DI-001 (#2124), DI-012 (#2502, FR-40), DI-056 (#3359, duplicate of #3363), DI-003 (#2181, #3648), DI-004 (#2188), DI-005 (#2220), DI-008 (#2480 closed 2026-12-08: Repair's `NotRepairedTables` {task, account}; contact by 052f's cascade rules), DI-024 (#3803), DI-031 (#2874 closed 2026-12-08), DI-033 (#2919 closed 2026-12-08; live re-check is UAC-r2's U-11), DI-038 (#3795), DI-043 (#3176), DI-047 (#3246, 2fb28ef39b), DI-051 (#3258 closed 2026-12-08, 08ba672339), DI-053 (#3326), DI-054 (#3327), DI-058 (#3600), DI-059 (#1409), DI-060 (#3684), DI-061 (#3862, #3869; dev re-time after candidate 66), DI-063 and DI-064 (#3897, #3898, #3900; browser check after the next Console deploy) |
+| **Fixed in the close-out** | DI-023 (#2636): row I-18 rewritten in PR #3917. DI-028 (#2771): deployment guide §6.5.5 corrected in PR #3917 (the provisioning flow already requires the setting per stamp, guide §6.5 list). DI-039 (#3039), DI-044 (#3190), DI-052 (#3280): PR #3922 (also the test-diet move of `PushSourceValueShapeTests.cs`) |
+| **Open, ours, needs a decision or a larger change** | DI-002 (#2137): `TodoSourceAccessFilter` keeps its own Read gate (push uses the shared `MappingSourceReadProbe`). DI-006 (#2238, K). DI-007 (#2479, K; waits for the first system creator). DI-010 (#2484, K3). DI-013 (#2538): the two `scripts/backfill-multi-container-multi-index/` scripts contradict FR-40 (owner: delete or keep with a warning). DI-015 (#2540, with ebilling-r1). DI-017 (#2556, owner decision, then UAC-r2 review). DI-018 (#2557, UAC-r2 review). DI-022 (#2633, owner-accepted gap). DI-026 (#2701: dev PASS; a reusable check for other environments is not built). DI-029 (#2772: 045e is on master; the non-create paths are not re-verified). DI-045 (#2098, out of scope by spec) |
+| **Handed off** (another project owns the fix) | DI-011 (#2485, chat), DI-014 (#2539, AI playbooks), DI-016 (#2549, BFF platform), DI-020 (#2625, inbound mail), DI-021 (#2626, rate card / rule set imports), DI-025 (#2652: `DirectMessageRecipient` is call-only for this project; unified-access-control-r2), DI-030 (#2817, Office save), DI-034 (#2920, fan-out owner; looks fixed, owner to confirm), DI-035 (#2936, messaging-r3), DI-036 (#2977, messages-enhancements with UAC-r2), DI-037 (#2990), DI-040 (#3126, communication path), DI-041 (#3135, Office save), DI-042 (#3156, upload pipeline), DI-046 (#3245, UAC-r2; closed), DI-048 (#3248), DI-049 (#3249), DI-050 (#3256, theme r3), DI-055 (#3358), DI-057 (#3360), DI-062 (#3879, word-add-in-r1) |
+
 ## DI-001 — Engine writes the wrong CLR type for Default→Money and expression→non-text targets
 
 | Field | Value |
@@ -32,6 +43,7 @@ Two-write rule: every entry here has a GitHub issue, and every issue has an entr
 | **Class** | F2: a real path in every newly provisioned environment once 040 lands |
 | **Owner task** | **040**: the seeder sets `sprk_syncmode` = Manual Refresh on seeded Copy rules; the deployment guide runs `Set-FieldMappingRuleSyncMode.ps1` after an upgrade |
 | **Failure** | Seeded Copy rules have an empty mode (One-time), so `/push`'s Manual Refresh selection ignores them until the script is run. On dev, 20 of 25 rules are empty |
+| **Residual (2026-12-04)** | A rule created by hand in the native form defaults to One-time, and the push skipped it with only a count. **Task 079, PR #3648**: the push names each such plain-data rule (warning + `oneTimeRuleColumns`), the Family preview lists them, and the admin guide gets Step 2a. Merged 2026-12-04 as 24dfe2cb9b; #2181 CLOSED. Not deployed yet. |
 
 ## DI-004 — Mapping reads the source app-only; field-secured source columns are copied
 
@@ -245,7 +257,7 @@ Two-write rule: every entry here has a GitHub issue, and every issue has an entr
 | **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/2648 |
 | **Class** | K, known limit; accepted by UAC-r2 2026-11-09 |
 | **Failure** | Step 3½ fills an adapter default only where the column is still empty (`RecordCreationService.cs` ~:587). When the mapping-source strip later removes the mapped value, the rebuild keeps only the surviving mapped values (`RecordCreationService.Mapping.cs` ~:513-517), so the displaced default is lost. Concrete case: the Office To Do's Assigned To (the caller's own contact, `OfficeService.cs` ~:2969-2987) ends up empty. Fix: re-run the defaults fill over the stripped columns AND re-run the caller's write checks (AppendTo on a lookup) on what it fills. The seam test `..._IsNotReapplied_KnownLimitK4` pins today's behaviour; flip it when fixed |
-| **Status** | Open |
+| **Status** | Fixed: #3803 (merged 2026-12-06, 883097ea92); issue closed. |
 
 ## DI-025 — Converge the Direct recipient stamp's participant read onto the shared Direct-thread reader
 
@@ -371,7 +383,7 @@ Two-write rule: every entry here has a GitHub issue, and every issue has an entr
 | **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3023 |
 | **Class** | Cosmetic (ProblemDetails title). The status, `reasonCode` and detail are correct, and clients branch on `reasonCode`. |
 | **Need** | `ProblemDetailsHelper.RecordOwnerRefused` picks its title from the code: `not_fileable` and `check_unavailable` get their own titles. Add a contract test for each. |
-| **Status** | Filed. Fix with the next BFF change in this area. |
+| **Status** | Fixed: #3795 (merged 2026-12-06, 4fad3de935); issue closed. |
 
 ## DI-039 — The Create Event wizard binds Assigned To by a column-name fragment (found in the 024 live check)
 
@@ -531,4 +543,106 @@ Two-write rule: every entry here has a GitHub issue, and every issue has an entr
 | **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3327 |
 | **Class** | Wording, user-visible. `RecordFamilyActionPanel.tsx` `SKIPPED_RULES_TEXT` says skipped fields are copied only at create; since #3326 a push also skips a rule whose target is server-managed, which is never copied by a mapping. |
 | **Need** | One fixed line covering both reasons; update its tests; rebuild the consumers that bundle the shared library. |
-| **Status** | Filed. Shared-library change with its own deploy; not in #3326. |
+| **Status** | Fixed in PR #3404 (merged ad2b0401ba, 2026-11-30): the line names all three skip reasons. DEPLOYED to dev 2026-11-30 19:49Z on the owner's go: `sprk_recordfamily` from master ad8da9160e (live bytes = local build, 951,754 bytes, new text present). TrackingFieldTrio PCF NOT deployed: it bundles only the read-only RecordFamilyModal, not the action panel, so #3404 does not reach it; its fresh master build differs from dev 1.0.69 only by #3346 (another project's focus fix), left to that project. |
+
+## DI-055 — Wizard step title and subtitle run together on one line
+
+| Field | Value |
+|---|---|
+| **Found** | 2026-11-29, owner's dark-mode review (023/024/027). |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3358 |
+| **Class** | Pre-existing, user-visible, shared library. Fluent v9 `Text` is inline unless `block`; the step header's title and subtitle have no `block`. About 23 step files. |
+| **Need** | `block` on both (or one shared step header), a render test, and a rebuild of the code pages that bundle the library. |
+| **Status** | Filed. Not caused by this project. |
+
+## DI-056 — Console invoice wizard warns that some records could not be loaded
+
+| Field | Value |
+|---|---|
+| **Found** | 2026-11-29, owner's dark-mode review (screenshot of the Quick Start invoice wizard). |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3359 |
+| **Class** | Functional, user-visible; ebilling-r1's wizard. One of the three record-kind reads in `internalInvoiceSubmission.ts` `loadRecords` fails. Suspect (unconfirmed): the project `$select` column names. |
+| **Need** | Find the failing read's error, fix it, test each kind's `$select`. |
+| **Status** | Closed 2026-11-30 as a duplicate of #3363 (ebilling ISS-060). The project read named `sprk_name`/`sprk_referencenumber` (400 on dev); master fixed it in 7513b3eb46; Console deploys 673a698312 and 8945615fc6 include it. |
+
+## DI-057 — Record-launched wizards: light platform frame in dark mode; double header on the invoice wizard
+
+| Field | Value |
+|---|---|
+| **Found** | 2026-11-29, owner's dark-mode review. |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3360 |
+| **Class** | Pre-existing, user-visible. Record launches use the platform dialog frame (light title bar); the invoice wizard adds its own header and close inside it; its firm list's scrollbar is light; the dark palette differs between hosts. |
+| **Need** | Part of a theme and modal review (owner, 2026-11-29: a rigorous top-tier review, outside this project). |
+| **Status** | Filed. Not caused by this project. |
+
+## DI-058 — External to-do and event creates do not write sprk_regardingrecordnumber
+
+| Field | Value |
+|---|---|
+| **Found** | 2026-12-03, task 077 adversarial review (#2686). |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3600 |
+| **Class** | Pre-existing, user-visible. ADR-024 asks for five resolver fields; `WriteRegardingResolverFields`, shared by both external creates, writes four. The internal event create writes the number. |
+| **Need** | Read the root's number column with its name, write it in the same POST, add a contract test per root; any backfill needs the owner's go. |
+| **Status** | Fixed: #3804 (merged 2026-12-06, 96b370e6e3); issue closed. |
+
+## DI-059 — External event create writes an empty regarding name on a failed root read
+
+| Field | Value |
+|---|---|
+| **Found** | 2026-12-03, task 077 adversarial review (#2686). |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/1409 (existing to-do issue; comment added for the event create) |
+| **Class** | Known limit, same as the to-do create. `GetRootDisplayNameAsync` treats a failed read as "no row", so the create proceeds with an empty `sprk_regardingrecordname` and a log line. Never refuses a create. |
+| **Need** | One fix for both creates: a fail-loud read, and refuse with 503 if the name is required. |
+| **Status** | Closed 2026-12-04: task 078, PR #3629 merged as 993a41a5af (both creates refuse a failed read with a 503 after the access gate); #1409 closed. |
+
+## DI-060 — Family push panel does not show per-child email-document link skips
+
+| Field | Value |
+|---|---|
+| **Found** | 2026-12-04, task 080 adversarial review (K1). |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3684 |
+| **Class** | Known limit, user-visible. The server returns each per-child skip (`fieldResults[].recordId`, code `field_mapping.email_document_link_not_mapped`) and names the column in `warnings`; the panel reads neither. |
+| **Need** | The panel renders the skips from structured fields with its own fixed text (as `oneTimeRuleColumns`, #2181); optionally an additive structured list on the response. |
+| **Status** | Fixed: #3799 (merged 2026-12-06, 6f3aa9d1c7); issue closed. |
+
+## DI-061 — Family view read takes 10–25 s (child tables queried one at a time)
+
+| Field | Value |
+|---|---|
+| **Found** | 2026-12-07, Track A 076(c) live check on dev (build 4ade5f9186). |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3862 |
+| **Class** | Fix-now class (user-visible), not fixed in Track A: Track A runs live checks only, and a BFF change needs a deploy through uac-r2. |
+| **Evidence** | PAT-942404 (56 members) 9.7–13.3 s per call; LITG-153116 (500, truncated) 11.5–25.8 s. Each request makes 122–145 Dataverse calls whose summed time equals the request time. November p95 was 8 s. No 5xx in 45 days. |
+| **Cause** | `RecordFamilyReader.ExpandAsync` awaits one query per (listed edge, parent-id chunk) in turn; `PrimaryOfAsync` per child adds more. |
+| **Need** | Run one level's edge queries concurrently (bounded), keeping `Sequence` order deterministic, the `Wanted` budget and read-as-caller unchanged. Target: a 56-member family under 3 s. |
+| **Status** | Fixed: PR #3869 merged 2026-12-07 as 8ffab01acc (per-level first pages fetched concurrently, at most 8 per read, consumed in order). Reaches dev with the next uac-r2 candidate; re-time PAT-942404 and LITG-153116 there. |
+
+## DI-062 — Office save files an email's documents only to the pane's record
+
+| Field | Value |
+|---|---|
+| **Found** | 2026-12-07, filed by word-add-in-r1 against this project's Office save create path (task 030b named exception). |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3879 |
+| **Class** | Known limit, user-visible. The Office save writes an email's new `.eml` and attachment documents under the add-in pane's target record only. The email's other filings (its `sprk_related{type}` records) are not copied to the documents, so their filing differs from the email's (owner rules 2026-11-27, 2026-12-04 Q2, 2026-12-05 option A). |
+| **Need** | Reuse the create-time helper that word-add-in-r1 task 158 adds for the inbound, send and archive paths (one computation shared with the mirror and backfill, one write on the create, owner through `RecordOwnershipResolver`, the shared stamp path). |
+| **Status** | Handed over 2026-12-07: word-add-in-r1 does it as its own follow-up after #3907 (task 158) merges, reusing `EmailDocumentFilingMirror.CreateFiling`; it sends the merge SHA and the follow-up PR. Not this project's to close. |
+
+## DI-063 — Create wizards' notification email does not offer the wizard's files
+
+| Field | Value |
+|---|---|
+| **Found** | 2026-12-07, owner during task 021 (MAT-000120). |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3897 |
+| **Class** | Feature gap, user-visible. The "Send Notification Email" follow-on step lists none of the files added in the same wizard run, so they cannot be attached; the email goes out without them. |
+| **Need** | The step lists the wizard's files with an include/exclude choice; at Finish the chosen files' new documents are attached through the send route's document-attachment path. One shared helper for every create wizard with a files step. |
+| **Status** | Fixed: PR #3900 merged 2026-12-07 as e2be1b02a9 (also fixes positional document-id mapping in `indexUploadedFiles`). Browser check on dev waits on the next Console deploy. |
+
+## DI-064 — Project filing banner overlaps the Create Matter "Enter Info" heading
+
+| Field | Value |
+|---|---|
+| **Found** | 2026-12-07, during task 021 on dev (1440×900). |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3898 |
+| **Class** | Defect, user-visible layout. |
+| **Need** | The banner and its keep/move options sit in normal flow without overlapping the step heading. |
+| **Status** | Fixed: PR #3900 merged 2026-12-07 as e2be1b02a9 (wizard shell keeps a direct-child MessageBar at content height). Browser check on dev waits on the next Console deploy. |

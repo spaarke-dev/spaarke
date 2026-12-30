@@ -365,12 +365,13 @@ if ($reader) {
     $onReader = @($reader.teamprofiles_association | ForEach-Object { Lc $_.teamid })
     $allDefaultTeams = @(Get-All 'teams?$select=teamid,name,_businessunitid_value&$filter=isdefault eq true')
     if ($allDefaultTeams.Count -eq 0) { Report 'FAIL' 'no business-unit default team was read' }
-    # Every default team but the ontology writer unit's belongs on the reader profile; that one must be in NO field-security
-    # profile (H7b S24), so finding it there is a FAIL and it is never required.
+    # Every default team but the reserved units' (the ontology writer unit's, H7b S24; the External Collaborators unit's, OQ-1 (a))
+    # belongs on the reader profile; those must be in NO field-security profile, so finding one there is a FAIL and it is never required.
     $defaultTeamSplit = Split-DvDefaultTeamsByOntologyWriterUnit -Api $Api -Headers $headers -DefaultTeams $allDefaultTeams
     $defaultTeams = $defaultTeamSplit.ReaderTeams
     foreach ($t in $defaultTeamSplit.WriterUnitTeams | Where-Object { $onReader -contains (Lc $_.teamid) }) {
-        Report 'FAIL' "default team '$($t.name)' of the '$OntologyWriterBusinessUnitName' business unit is on the reader profile; the ontology writer's unit team must be in NO field-security profile (H7b S24 refuses it). Remove it by hand"
+        $ru = Get-DvReservedUnitOfTeam -Split $defaultTeamSplit -Team $t
+        Report 'FAIL' "default team '$($t.name)' of the '$($ru.Name)' business unit is on the reader profile; $($ru.Reason). Remove it by hand"
     }
     foreach ($t in $defaultTeams | Where-Object { $onReader -notcontains (Lc $_.teamid) }) {
         Report 'FAIL' "default team '$($t.name)' is NOT on the reader profile; its users read the columns empty"

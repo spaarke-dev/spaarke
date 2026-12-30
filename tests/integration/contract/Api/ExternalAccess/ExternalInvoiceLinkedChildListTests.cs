@@ -140,7 +140,11 @@ public sealed class ExternalInvoiceLinkedChildListTests : IClassFixture<External
         body.Value.Select(d => d.SprkName).Should().BeEquivalentTo("Own firm's invoice", "No invoice");
         body.Value.Should().HaveCount(2);
         body.Truncated.Should().BeFalse();
-        _hiding.Calls.Should().ContainSingle("one invoice decision per page");
+        // One invoice decision per page, first. A row the caller created and filed under an invoice (sprk_invoice, a delete parent)
+        // also puts that invoice to the predicate once more, after the page, for its per-row canDelete (D-58): only the invoices the
+        // page kept, in one call.
+        _hiding.Calls[0].Should().BeEquivalentTo(new[] { _other, _own }, "one invoice decision per page");
+        _hiding.Calls.Skip(1).All(call => call.SequenceEqual(new[] { _own })).Should().BeTrue("the per-row canDelete asks about the own invoice only");
     }
 
     [Fact(DisplayName = "130-0 fix1 documents (must fire): a document linked to the caller's own invoice AND another firm's is absent (any linked invoice not visible hides it)")]

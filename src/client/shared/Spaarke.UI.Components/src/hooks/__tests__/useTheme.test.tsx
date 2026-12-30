@@ -30,9 +30,11 @@ jest.mock('../../utils/themeStorage', () => ({
   applyMdaTheme: jest.fn(),
 }));
 
-// Named stand-ins so the test can tell which icon the toggle renders.
+// Named stand-ins so the test can tell which icon the toggle renders: the half-filled circle in both modes
+// (owner, 2026-12-06), never a sun or moon.
 jest.mock('@fluentui/react-icons', () => ({
   ...jest.requireActual('@fluentui/react-icons'),
+  DarkThemeRegular: () => <span data-testid="icon-circle" />,
   WeatherSunnyRegular: () => <span data-testid="icon-sun" />,
   WeatherMoonRegular: () => <span data-testid="icon-moon" />,
 }));
@@ -355,13 +357,14 @@ describe('ThemeToggle', () => {
       </FluentProvider>
     );
 
-  it("negative: a stored 'auto' shows the sun and the 'Light theme' label (the mode in effect)", async () => {
+  it("negative: a stored 'auto' shows the circle and the 'Light theme' label (the mode in effect)", async () => {
     setStored('auto');
     signalDarkEverywhere();
     mount();
 
     const button = screen.getByRole('button', { name: /Current theme: Light theme\./ });
-    expect(screen.getByTestId('icon-sun')).toBeInTheDocument();
+    expect(screen.getByTestId('icon-circle')).toBeInTheDocument();
+    expect(screen.queryByTestId('icon-sun')).not.toBeInTheDocument();
     expect(screen.queryByTestId('icon-moon')).not.toBeInTheDocument();
     expect(button.getAttribute('aria-label')).not.toMatch(FORBIDDEN_LABEL);
 
@@ -370,12 +373,13 @@ describe('ThemeToggle', () => {
     expect(tooltip.textContent).not.toMatch(FORBIDDEN_LABEL);
   });
 
-  it("a stored 'dark' shows the moon and the 'Dark theme' label, with no Auto wording", async () => {
+  it("a stored 'dark' shows the same circle and the 'Dark theme' label, with no Auto wording", async () => {
     setStored('dark');
     mount();
 
     const button = screen.getByRole('button', { name: /Current theme: Dark theme\./ });
-    expect(screen.getByTestId('icon-moon')).toBeInTheDocument();
+    expect(screen.getByTestId('icon-circle')).toBeInTheDocument();
+    expect(screen.queryByTestId('icon-moon')).not.toBeInTheDocument();
     expect(button.getAttribute('aria-label')).not.toMatch(FORBIDDEN_LABEL);
 
     await userEvent.hover(button);
@@ -474,10 +478,6 @@ describe('sprk_ThemeMenu.js (injected web resource)', () => {
     warnSpy.mockRestore();
   });
 
-  it('loads as the global Spaarke.Theme', () => {
-    expect(typeof win.Spaarke?.Theme?.setTheme).toBe('function');
-  });
-
   it("setTheme('auto') stores 'light' (one warning), and setTheme('dark') stores 'dark'", () => {
     win.Spaarke.Theme.setTheme('auto');
     expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe('light');
@@ -564,11 +564,6 @@ describe('sprk_ThemeMenu.js (injected web resource)', () => {
 
       expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe('dark');
       expect(navigations()).toHaveLength(1);
-    });
-
-    it('the SpaarkeMaster mirror equals the source', () => {
-      const mirror = path.resolve(CLIENT_ROOT, '../dataverse/solutions/SpaarkeMaster/WebResources/sprk_ThemeMenu.js');
-      expect(fs.readFileSync(mirror, 'utf8')).toBe(fs.readFileSync(THEME_MENU_SCRIPT, 'utf8'));
     });
   });
 

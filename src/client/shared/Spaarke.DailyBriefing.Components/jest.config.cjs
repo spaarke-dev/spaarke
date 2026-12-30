@@ -45,6 +45,9 @@ module.exports = {
     // task 098: the dependency-free `dateLocal` module runs for real (deep import; no mock).
     "^@spaarke/ui-components/utils/dateLocal$":
       "<rootDir>/../Spaarke.UI.Components/src/utils/dateLocal.ts",
+    // #3100: `types/notifications.ts` re-exports the shared result helpers (import-free) — runs for real.
+    "^@spaarke/ui-components/utils/result$":
+      "<rootDir>/../Spaarke.UI.Components/src/utils/result.ts",
     // task 092, 2026-10-04 — `legalWorkspaceSectionRegistry.test.ts` imports
     // `sectionRegistry.ts`, whose `composeEditor.registration.ts` section
     // imports `@spaarke/compose-components` (not otherwise a dependency of
@@ -52,6 +55,12 @@ module.exports = {
     "^@spaarke/compose-components$":
       "<rootDir>/test/__mocks__/spaarke-compose-components.tsx",
     "^@spaarke/ai-widgets$":
+      "<rootDir>/test/__mocks__/spaarke-ai-widgets.tsx",
+    // ip-module task 041: the entity-view widget deep import of `ip.registration.ts` (same stand-in file).
+    "^@spaarke/ai-widgets/widgets/workspace/DataverseEntityViewWidget$":
+      "<rootDir>/test/__mocks__/spaarke-ai-widgets.tsx",
+    // rules-engine task 609: the same for `docketing.registration.ts`.
+    "^@spaarke/ai-widgets/widgets/workspace/DocketingWidget$":
       "<rootDir>/test/__mocks__/spaarke-ai-widgets.tsx",
     // task 081 round 6 (R5-3): the Code Page handler under test
     // (solutions/DailyBriefing/src/browsePlaybooks.ts) imports this package by

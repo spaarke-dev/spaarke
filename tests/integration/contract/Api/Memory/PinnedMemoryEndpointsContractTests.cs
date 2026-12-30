@@ -23,6 +23,8 @@ using Spaarke.Dataverse;
 using Sprk.Bff.Api.Api.Memory;
 using Sprk.Bff.Api.Models.Memory;
 using Sprk.Bff.Api.Services.Ai.Memory;
+using Sprk.Bff.Api.Tests.Api.Office;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Api.Memory;
@@ -52,12 +54,16 @@ namespace Sprk.Bff.Api.Tests.Api.Memory;
 /// </list>
 /// </para>
 /// </remarks>
-public class PinnedMemoryEndpointsContractTests : IClassFixture<PinnedMemoryEndpointsTestFixture>
+public class PinnedMemoryEndpointsContractTests
+    : SharedHostTest<PinnedMemoryEndpointsTestFixture>, IClassFixture<PinnedMemoryEndpointsTestFixture>
 {
+    // bff-test-host-sharing-r1 task 033: one host for the class. The repository mock and the caches are reset before every test, and
+    // the caller's identity is set per request (X-Test-Omit-Tid on a client whose token has no tid claim), not per host.
     private readonly PinnedMemoryEndpointsTestFixture _fixture;
     private readonly JsonSerializerOptions _jsonOptions = new(JsonSerializerDefaults.Web);
 
     public PinnedMemoryEndpointsContractTests(PinnedMemoryEndpointsTestFixture fixture)
+        : base(fixture)
     {
         _fixture = fixture;
     }
@@ -510,8 +516,28 @@ public class PinnedMemoryEndpointsContractTests : IClassFixture<PinnedMemoryEndp
 // Test fixture — mirrors WorkspaceStateEndpointsTestFixture pattern
 // =============================================================================
 
-public class PinnedMemoryEndpointsTestFixture : WebApplicationFactory<Program>
+/// <remarks>
+/// Shared-host fixture (bff-test-host-sharing-r1 task 033): one host for <see cref="PinnedMemoryEndpointsContractTests"/>.
+/// <see cref="SharedHostFixture.BeginTest"/> resets <see cref="RepositoryMock"/> and empties the two caches; the caller's identity
+/// is chosen per client (<see cref="CreateAuthenticatedClientWithoutTenantClaim"/> sends <c>X-Test-Omit-Tid</c>, which
+/// <see cref="PinnedMemoryFakeAuthHandler"/> reads from each request).
+/// </remarks>
+public class PinnedMemoryEndpointsTestFixture : WebApplicationFactory<Program>, ISharedHostFixture
 {
+    private ResettableDistributedCache? _distributedCache;
+    private IServiceProvider? _hostServices;
+
+    public PinnedMemoryEndpointsTestFixture()
+    {
+        SharedHost = new SharedHostFixture(GetType());
+        SharedHost.Register(RepositoryMock.Reset);
+        SharedHost.Register(() => _distributedCache?.Reset());
+        SharedHost.Register(() => (_hostServices?.GetService<IMemoryCache>() as MemoryCache)?.Clear());
+    }
+
+    /// <summary>The reset registry and overlap guard.</summary>
+    public SharedHostFixture SharedHost { get; }
+
     public Mock<IPinnedContextRepository> RepositoryMock { get; } = new(MockBehavior.Loose);
 
     public const string TestTenantId = "00000000-0000-0000-0000-0000000ten070";
@@ -594,7 +620,17 @@ public class PinnedMemoryEndpointsTestFixture : WebApplicationFactory<Program>
             config.AddInMemoryCollection(dict);
         });
 
-        return base.CreateHost(builder);
+        // The host is built once. WithWebHostBuilder on it would run CreateHost/ConfigureWebHost again on this instance
+        // and repoint the caches the reset clears; vary the configuration with a fixture of its own instead.
+        if (_hostServices is not null)
+        {
+            throw new InvalidOperationException(
+                $"{GetType().Name} is a shared host and is built once; use a separate fixture instead of WithWebHostBuilder.");
+        }
+
+        var host = base.CreateHost(builder);
+        _hostServices = host.Services; // the reset clears its IMemoryCache between tests
+        return host;
     }
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
@@ -616,7 +652,8 @@ public class PinnedMemoryEndpointsTestFixture : WebApplicationFactory<Program>
             var cacheDescriptor = services.SingleOrDefault(d => d.ServiceType == typeof(IDistributedCache));
             if (cacheDescriptor != null)
                 services.Remove(cacheDescriptor);
-            services.AddSingleton<IDistributedCache, MemoryDistributedCache>();
+            _distributedCache = new ResettableDistributedCache();
+            services.AddSingleton<IDistributedCache>(_distributedCache);
             services.AddSingleton<IMemoryCache, MemoryCache>(sp =>
                 new MemoryCache(Options.Create(new MemoryCacheOptions())));
 
@@ -629,6 +666,20 @@ public class PinnedMemoryEndpointsTestFixture : WebApplicationFactory<Program>
             dataverseMock.Setup(d => d.TestConnectionAsync()).ReturnsAsync(true);
             services.RemoveAll<IDataverseService>();
             services.AddSingleton(dataverseMock.Object);
+
+            services.AddAuthentication(options =>
+            {
+                options.DefaultAuthenticateScheme = PinnedMemoryFakeAuthHandler.SchemeName;
+                options.DefaultChallengeScheme = PinnedMemoryFakeAuthHandler.SchemeName;
+            })
+            .AddScheme<AuthenticationSchemeOptions, PinnedMemoryFakeAuthHandler>(
+                PinnedMemoryFakeAuthHandler.SchemeName, _ => { });
+
+            services.PostConfigure<AuthenticationOptions>(options =>
+            {
+                options.DefaultAuthenticateScheme = PinnedMemoryFakeAuthHandler.SchemeName;
+                options.DefaultChallengeScheme = PinnedMemoryFakeAuthHandler.SchemeName;
+            });
         });
     }
 
@@ -643,59 +694,35 @@ public class PinnedMemoryEndpointsTestFixture : WebApplicationFactory<Program>
 
     private HttpClient CreateClientWithClaims(bool includeTid, bool includeAuth)
     {
-        var factory = this.WithWebHostBuilder(builder =>
-        {
-            builder.ConfigureTestServices(services =>
-            {
-                services.AddSingleton(new PinnedMemoryAuthOptions(includeTid));
-
-                services.AddAuthentication(options =>
-                {
-                    options.DefaultAuthenticateScheme = PinnedMemoryFakeAuthHandler.SchemeName;
-                    options.DefaultChallengeScheme = PinnedMemoryFakeAuthHandler.SchemeName;
-                })
-                .AddScheme<AuthenticationSchemeOptions, PinnedMemoryFakeAuthHandler>(
-                    PinnedMemoryFakeAuthHandler.SchemeName, _ => { });
-
-                services.PostConfigure<AuthenticationOptions>(options =>
-                {
-                    options.DefaultAuthenticateScheme = PinnedMemoryFakeAuthHandler.SchemeName;
-                    options.DefaultChallengeScheme = PinnedMemoryFakeAuthHandler.SchemeName;
-                });
-            });
-        });
-
-        var client = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        var client = CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
 
         if (includeAuth)
         {
             client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", TestBearerToken);
         }
 
+        if (!includeTid)
+        {
+            client.DefaultRequestHeaders.Add(PinnedMemoryFakeAuthHandler.OmitTidHeader, "1");
+        }
+
         return client;
     }
-}
-
-internal sealed class PinnedMemoryAuthOptions
-{
-    public bool IncludeTid { get; }
-    public PinnedMemoryAuthOptions(bool includeTid) => IncludeTid = includeTid;
 }
 
 internal sealed class PinnedMemoryFakeAuthHandler : AuthenticationHandler<AuthenticationSchemeOptions>
 {
     public const string SchemeName = "PinnedMemoryFakeAuth";
 
-    private readonly PinnedMemoryAuthOptions _opts;
+    /// <summary>A request that carries this header is authenticated WITHOUT a <c>tid</c> claim (the 401-missing-claim path).</summary>
+    public const string OmitTidHeader = "X-Test-Omit-Tid";
 
     public PinnedMemoryFakeAuthHandler(
         IOptionsMonitor<AuthenticationSchemeOptions> options,
         ILoggerFactory logger,
-        UrlEncoder encoder,
-        PinnedMemoryAuthOptions opts)
+        UrlEncoder encoder)
         : base(options, logger, encoder)
     {
-        _opts = opts;
     }
 
     protected override Task<AuthenticateResult> HandleAuthenticateAsync()
@@ -715,7 +742,7 @@ internal sealed class PinnedMemoryFakeAuthHandler : AuthenticationHandler<Authen
             new("name", "Pinned Memory Test User"),
         };
 
-        if (_opts.IncludeTid)
+        if (!Request.Headers.ContainsKey(OmitTidHeader))
         {
             claims.Add(new Claim("tid", PinnedMemoryEndpointsTestFixture.TestTenantId));
         }

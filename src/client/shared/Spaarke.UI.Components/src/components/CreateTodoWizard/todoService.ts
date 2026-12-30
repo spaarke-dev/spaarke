@@ -42,6 +42,12 @@ import { TODO_REGARDING_CATALOG } from '../../services/TodoRegardingUpdateBuilde
 import { EntityCreationService } from '../../services/EntityCreationService';
 import type { AuthenticatedFetchFn } from '../../services/EntityCreationService';
 import type { IUploadedFile } from '../FileUpload/fileUploadTypes';
+import {
+  attachWizardFilesToEmail,
+  emailAttachesWizardFiles,
+  sendComposedEmail,
+} from '../EmailComposer/composeOnlySend';
+import type { IComposedEmail } from '../EmailComposer/composeOnlySend';
 import { createWebApiFromDataService } from '../../utils/adapters/dataServiceWebApiAdapter';
 
 // ---------------------------------------------------------------------------
@@ -59,6 +65,24 @@ export interface ICreateTodoResult {
    * Empty/undefined when nothing warned.
    */
   warnings?: string[];
+  /**
+   * The `sprk_document` created for each attached file, by `IUploadedFile.id` (#3897): the Finish email attaches the files
+   * the user kept in the Send Email step through it. A file that did not upload or whose document was not created has no
+   * entry. Empty when there were no files.
+   */
+  documentIdByFileId?: Record<string, string>;
+  /**
+   * Set when `createTodo` was given the Finish email: its warnings (chosen wizard files left out, then a failed send),
+   * kept apart from `warnings` so the dialog lists them after the create's own, as before the send moved in here
+   * (bff-performance-r1 FR-03). Unset when no email was given.
+   */
+  emailWarnings?: string[];
+}
+
+/** The Finish email `createTodo` sends once the to do exists (task 182, D-219). */
+interface ITodoFollowOnEmail {
+  email: IComposedEmail;
+  onResolveShareLink?: (documentId: string) => Promise<string | null>;
 }
 
 // ---------------------------------------------------------------------------
@@ -127,10 +151,9 @@ export class TodoService {
    *
    * After the record exists, uploads any attached files to SPE and creates one
    * `sprk_document` row per file, linked through the discovered `sprk_relatedtodo`
-   * nav-prop (task 119 / ISS-027). Mirrors `MatterService.createMatter`'s
-   * upload → discover nav-prop → createDocumentRecords sequence
-   * (matterService.ts:356-408): create-first (`uploadFilesToSpe` requires the
-   * record id — EntityCreationService.ts:479-484), never throws on a failed
+   * nav-prop (task 119 / ISS-027), one chain per file through
+   * `EntityCreationService.uploadAndCreateDocuments` as `MatterService.createMatter` does (bff-performance-r1
+   * FR-03): create-first (the upload is keyed on the record id), never throws on a failed
    * upload or a failed document-record create — both degrade to entries in
    * `warnings` instead.
    *
@@ -139,12 +162,17 @@ export class TodoService {
    * @param uploadedFiles — Files attached in the wizard's "Add file(s)" step. Omitted/empty
    *   means the upload → link sequence is skipped entirely (zero-files path is unchanged).
    *
+   * @param followOnEmail — Optional Finish email (task 182), sent filed under the new to do. It starts as soon as the to do
+   *   exists, alongside the uploads, unless it attaches wizard files: then it waits for their documents
+   *   (bff-performance-r1 FR-03). Its warnings come back in `emailWarnings`.
+   *
    * @returns A `ICreateTodoResult` — never throws.
    */
   async createTodo(
     formValues: ICreateTodoFormState,
     regarding?: AssociationResult | null,
-    uploadedFiles: IUploadedFile[] = []
+    uploadedFiles: IUploadedFile[] = [],
+    followOnEmail?: { email: IComposedEmail; onResolveShareLink?: (documentId: string) => Promise<string | null> }
   ): Promise<ICreateTodoResult> {
     // Non-fatal diagnostics accumulated during creation (the server's create warnings, the upload).
     const warnings: string[] = [];
@@ -288,62 +316,120 @@ export class TodoService {
     }
 
     // 5. Upload attached files to SPE + create linked sprk_document records (ISS-027 / task
-    //    119). Deliberately OUTSIDE the try/catch above — the to do already exists at this
-    //    point, so an upload/link problem must degrade to a warning, never to a report that
-    //    the to do failed to create. Create-first, always: uploadFilesToSpe requires the
-    //    record id (EntityCreationService.ts:479-484). Skipped entirely when there are no
-    //    files — the zero-files path stays byte-identical. Mirrors
-    //    MatterService.createMatter's upload → discover nav-prop → createDocumentRecords
-    //    sequence (matterService.ts:356-408), which places this step outside its own create
-    //    try/catch for the same reason.
-    if (uploadedFiles.length > 0) {
-      const entityService = this._getEntityCreationService();
-      if (!entityService) {
-        warnings.push('File upload skipped -- upload is not configured for this to do creation path.');
-      } else {
-        const uploadResult = await entityService.uploadFilesToSpe('sprk_todo', todoId, uploadedFiles);
+    //    119), and the Finish email when the dialog passed one, OVERLAPPED (bff-performance-r1 FR-03, task 033).
+    //    Deliberately OUTSIDE the try/catch above — the to do already exists at this point, so an upload/link problem
+    //    must degrade to a warning, never to a report that the to do failed to create. Create-first, always: the upload
+    //    is keyed on the record id. Skipped entirely when there are no files — the zero-files path stays byte-identical.
+    //    An email that attaches wizard files waits for their documents; one without them starts with the uploads.
+    const filesStep = this._fileWizardDocuments(todoId, formValues, uploadedFiles);
+    const emailStep = followOnEmail
+      ? (emailAttachesWizardFiles(followOnEmail.email, uploadedFiles)
+          ? filesStep.then(files => files.documentIdByFileId)
+          : Promise.resolve({})
+        ).then(documentIdByFileId =>
+          this._sendFollowOnEmail(todoId, formValues.title.trim(), uploadedFiles, followOnEmail, documentIdByFileId)
+        )
+      : Promise.resolve(undefined);
 
-        if (!uploadResult.success) {
-          warnings.push(
-            `File upload failed (${uploadResult.failureCount} of ${uploadedFiles.length}). ` +
-              'Files can be added from the to do record.'
-          );
-        } else if (uploadResult.uploadedFiles.length > 0) {
-          // Discover the sprk_document -> sprk_todo nav-prop at runtime. The column is
-          // sprk_relatedtodo (Models.cs DocumentLinkFields.All), nav-prop sprk_RelatedToDo —
-          // there is no bare `sprk_todo` column and no existing TypeScript call site to copy
-          // the string from, so this mirrors matterService.ts:371-372 with a literal fallback.
-          const docNavProps = toNavPropMap(await discoverNavProps('sprk_document'));
-          const docTodoNavProp = docNavProps['sprk_relatedtodo'] ?? 'sprk_RelatedToDo';
-
-          const linkResult = await entityService.createDocumentRecords(
-            'sprk_todos',
-            todoId,
-            docTodoNavProp,
-            uploadResult.uploadedFiles,
-            {
-              parentRecordName: formValues.title.trim(),
-            }
-          );
-          if (linkResult.warnings.length > 0) {
-            warnings.push(...linkResult.warnings);
-          }
-        }
-
-        if (uploadResult.failureCount > 0 && uploadResult.successCount > 0) {
-          warnings.push(
-            `${uploadResult.failureCount} file(s) failed to upload: ` +
-              uploadResult.errors.map(e => e.fileName).join(', ')
-          );
-        }
-      }
-    }
+    // Both settle before either result is read, so no request is left running behind the result.
+    await Promise.allSettled([filesStep, emailStep]);
+    const files = await filesStep;
+    const emailWarnings = await emailStep;
+    // The Document Profile requests went out when the last document existed; the create ends after them.
+    await files.documentProfile;
+    warnings.push(...files.warnings);
 
     return {
       todoId,
       todoName: formValues.title.trim(),
       success: true,
       warnings,
+      documentIdByFileId: files.documentIdByFileId,
+      ...(emailWarnings ? { emailWarnings } : {}),
     };
+  }
+
+  /**
+   * Upload the wizard files against the to do and file each as a `sprk_document` under it, one chain per file
+   * (`uploadAndCreateDocuments`); the `sprk_document` → to do nav-prop is discovered while the uploads run. Returns the
+   * step's warnings in their old order, the document per wizard file and the Document Profile requests to await.
+   */
+  private async _fileWizardDocuments(
+    todoId: string,
+    formValues: ICreateTodoFormState,
+    uploadedFiles: IUploadedFile[]
+  ): Promise<{ warnings: string[]; documentIdByFileId: Record<string, string>; documentProfile: Promise<void> }> {
+    const warnings: string[] = [];
+    if (uploadedFiles.length === 0) {
+      return { warnings, documentIdByFileId: {}, documentProfile: Promise.resolve() };
+    }
+    const entityService = this._getEntityCreationService();
+    if (!entityService) {
+      warnings.push('File upload skipped -- upload is not configured for this to do creation path.');
+      return { warnings, documentIdByFileId: {}, documentProfile: Promise.resolve() };
+    }
+
+    const {
+      upload: uploadResult,
+      documents: linkResult,
+      documentProfile,
+    } = await entityService.uploadAndCreateDocuments(
+      { entityLogicalName: 'sprk_todo', recordId: todoId },
+      uploadedFiles,
+      {
+        parentEntityName: 'sprk_todos',
+        parentEntityId: todoId,
+        // The sprk_document -> sprk_todo nav-prop, discovered during the uploads. The column is sprk_relatedtodo
+        // (Models.cs DocumentLinkFields.All), nav-prop sprk_RelatedToDo — there is no bare `sprk_todo` column, so a
+        // literal fallback covers a discovery that finds nothing.
+        navigationProperty: discoverNavProps('sprk_document').then(
+          entries => toNavPropMap(entries)['sprk_relatedtodo'] ?? 'sprk_RelatedToDo'
+        ),
+        options: { parentRecordName: formValues.title.trim() },
+      }
+    );
+
+    if (!uploadResult.success) {
+      warnings.push(
+        `File upload failed (${uploadResult.failureCount} of ${uploadedFiles.length}). ` +
+          'Files can be added from the to do record.'
+      );
+    } else if (linkResult.warnings.length > 0) {
+      warnings.push(...linkResult.warnings);
+    }
+
+    if (uploadResult.failureCount > 0 && uploadResult.successCount > 0) {
+      warnings.push(
+        `${uploadResult.failureCount} file(s) failed to upload: ` + uploadResult.errors.map(e => e.fileName).join(', ')
+      );
+    }
+
+    return { warnings, documentIdByFileId: linkResult.documentIdByClientFileId ?? {}, documentProfile };
+  }
+
+  /**
+   * The Finish email (task 182, D-219; FR-15: filed under the `sprk_todo`, NOT an event) with the wizard files the user
+   * kept attached as the documents created from them (#3897). Returns the warnings in their old order: the left-out
+   * files, then a failed send.
+   */
+  private async _sendFollowOnEmail(
+    todoId: string,
+    todoName: string,
+    uploadedFiles: IUploadedFile[],
+    followOnEmail: ITodoFollowOnEmail,
+    documentIdByFileId: Record<string, string>
+  ): Promise<string[]> {
+    const warnings: string[] = [];
+    const withFiles = attachWizardFilesToEmail(followOnEmail.email, uploadedFiles, documentIdByFileId);
+    if (withFiles.warning) warnings.push(withFiles.warning);
+    // The create above already required the fetch and base URL, so both are set here.
+    const emailResult = await sendComposedEmail(withFiles.email, {
+      associations: [{ entityType: 'sprk_todo', entityId: todoId, entityName: todoName }],
+      authenticatedFetch: this._authenticatedFetch!,
+      bffBaseUrl: this._bffBaseUrl!,
+      onResolveShareLink: followOnEmail.onResolveShareLink,
+    });
+    if (!emailResult.success && emailResult.warning) warnings.push(emailResult.warning);
+    return warnings;
   }
 }

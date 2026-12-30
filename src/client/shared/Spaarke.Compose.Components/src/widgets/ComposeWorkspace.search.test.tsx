@@ -52,6 +52,8 @@ jest.mock('@spaarke/auth', () => ({
 const openLookupMock = jest.fn();
 const retrieveRecordMock = jest.fn();
 jest.mock('@spaarke/ui-components', () => ({
+  // No signed-in person: the editor keeps no copy in the browser.
+  personalStorage: () => null,
   // The real hook, from source: this factory replaces the whole module, and before task 033 the hook came unmocked
   // from the retired document-operations package.
   useDocumentActions: jest.requireActual('../../../Spaarke.UI.Components/src/hooks/useDocumentActions')

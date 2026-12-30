@@ -63,7 +63,8 @@ public sealed class IntakeTriageStepTests
             .Which.Value.Should().Be((int)ProcessingJobStatus.Completed, "the terminal write is the run's last");
 
         // (d) Nothing after the classification that decided triage: no harness step, no persist, no door return, no job, no AI call more.
-        bed.ClassifyCalls.Should().Be(1);
+        // Task 021c-4: a request type with no classifier (policy question) is never sent to the agreement classifier.
+        bed.ClassifyCalls.Should().Be(requestType == 100000002 ? 0 : 1);
         bed.Harness.StepCalls.Should().BeEmpty();
         bed.Harness.PersistCalls.Should().Be(0);
         bed.Door.Keys.Should().BeEmpty("no reply and no return through the door");
@@ -77,7 +78,7 @@ public sealed class IntakeTriageStepTests
     [Fact]
     public async Task ARedeliveryAfterTheRunCompleted_WritesNothing_AndQueuesNoSecondTrigger()
     {
-        var bed = Bed(100000002, 0.93, true);
+        var bed = Bed(100000000, 0.93, false); // task 021c-4: a type with a classifier, so the AI call can be counted
         var runId = await bed.CreateRunAsync();
         await bed.CreateHandler().ProcessAsync(IntakeRunTestBed.Job(runId), CancellationToken.None);
         var writes = bed.Dataverse.Writes.Count;
@@ -144,7 +145,7 @@ public sealed class IntakeTriageStepTests
     [Fact]
     public async Task ATriggerNotQueuedOnTheFinalDelivery_HoldsTheRun_AndARedriveCompletesIt()
     {
-        var bed = Bed(100000002, 0.93, true);
+        var bed = Bed(100000000, 0.93, false); // task 021c-4: a type with a classifier, so the AI call can be counted
         bed.Signals.Setup(s => s.EnqueueAsync(It.IsAny<SignalTriggerKind>(), It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(false);
         var runId = await bed.CreateRunAsync();

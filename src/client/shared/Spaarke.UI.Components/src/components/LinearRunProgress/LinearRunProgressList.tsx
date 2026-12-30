@@ -17,6 +17,7 @@
  */
 import * as React from 'react';
 import { Spinner, Text, makeStyles, tokens } from '@fluentui/react-components';
+import { thinScrollbarStyle } from '../../theme/scrollbar';
 import type { LinearRunEvent } from '../../hooks/useLinearRunProgress';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -64,6 +65,7 @@ const useStyles = makeStyles({
     borderRadius: tokens.borderRadiusMedium,
     maxHeight: '320px',
     overflowY: 'auto',
+    ...thinScrollbarStyle,
     // Ensure predictable width in constrained wizard steps.
     minWidth: 0,
   },

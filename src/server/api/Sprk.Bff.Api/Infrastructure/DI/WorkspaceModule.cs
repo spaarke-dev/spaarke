@@ -113,6 +113,12 @@ public static class WorkspaceModule
         // Concrete registration per ADR-010 (no interface seam needed for single implementation).
         services.AddScoped<ProjectPreFillService>();
 
+        // RecordDraftStore (spaarkeai-mcp-bff-api-r3 task 011, spec FR-15): the Redis-backed (ITenantCache) store of Copilot create drafts
+        // and update proposals with their staged files and pre-fill state, keyed tenant + caller oid + draft id, 4 h TTL (owner D-004).
+        // Singleton to match ITenantCache's lifetime; concrete per ADR-010 (the cache is the test seam). The tools (tasks 023, 024, 026,
+        // 042, 043) and the pre-fill job inject it. Stores no authorization decision (ADR-009).
+        services.AddSingleton<Sprk.Bff.Api.Services.Records.RecordDraftStore>();
+
         // IEventsCapability (spaarkeai-mcp-bff-api-r2 task 006, spec FR-07 part 1): the ONE owner of the event list, get, create
         // and complete rules and their authorization, which the REST routes (EventEndpoints) and the MCP tools (tasks 025, 036)
         // share. Scoped: it takes the request's HttpContext per call. Interface seam per ADR-010: the MCP tools are tested

@@ -22,8 +22,8 @@ namespace Sprk.Bff.Api.Services.Jobs.Handlers;
 /// reads the current rows, so jobs from two changes that run out of order still converge on the latest state, and an at-least-once
 /// re-delivery rewrites the same document (<c>MergeOrUpload</c> keyed by the invoice id; ADR-004).</para>
 /// <para><b>Enqueue keys carry the change.</b> <see cref="BuildJob"/> puts the change in the idempotency key, which
-/// <see cref="JobSubmissionService"/> uses as the Service Bus <c>MessageId</c> for duplicate detection. A fixed per-invoice key would drop
-/// every re-index after the first.</para>
+/// <see cref="JobSubmissionService"/> uses as the Service Bus <c>MessageId</c>: one identity per change. Duplicate detection is off on the job
+/// queues (<c>JobQueueDuplicateDetectionOffGuardTests</c>), so the broker does not de-duplicate on it; the handler's rebuild is idempotent.</para>
 /// <para><b>Registered unconditionally</b> (FinanceModule flag-off rule), so a queued message never dead-letters <c>NoHandler</c>. It degrades by
 /// completing: <c>Ebilling:Enabled</c> off does nothing; no <see cref="SearchIndexClient"/> (search not configured) logs one warning; no
 /// <see cref="IInvoiceAi"/> embedding indexes the document without a vector.</para>
@@ -104,36 +104,6 @@ public sealed class InvoiceIndexingJobHandler : IJobHandler
             CreatedAt = DateTimeOffset.UtcNow,
             Payload = JsonDocument.Parse(JsonSerializer.Serialize(new { InvoiceId = invoiceId, Change = change })),
         };
-    }
-
-    /// <summary>
-    /// The one best-effort producer of an invoice's re-index, shared by every service that changes what the document holds (the lifecycle
-    /// move, a line decision, an adjustment, a correction's follow-through, an override). The change is already committed when this runs, so
-    /// a missing submitter (a test seam) does nothing and a failed enqueue is logged (ids only, ADR-015) and never fails or undoes the change:
-    /// the index catches up at the next change. It ignores the caller's cancellation for the same reason (a caller that cancels now must not
-    /// leave the index stale).
-    /// </summary>
-    /// <param name="jobs">The job submitter; null does nothing.</param>
-    /// <param name="logger">The producer's logger.</param>
-    /// <param name="invoiceId">The invoice to re-index.</param>
-    /// <param name="change">Unique per change (see <see cref="BuildJob"/>): never a constant per invoice.</param>
-    internal static async Task TryEnqueueAsync(JobSubmissionService? jobs, ILogger logger, Guid invoiceId, string change)
-    {
-        if (jobs is null)
-        {
-            return;
-        }
-
-        try
-        {
-            await jobs.SubmitJobAsync(BuildJob(invoiceId, change, correlationId: null), CancellationToken.None).ConfigureAwait(false);
-        }
-        catch (Exception ex)
-        {
-            logger.LogWarning(
-                "Invoice {InvoiceId}: the re-index could not be queued after change {Change} ({ExceptionType}); the index catches up at the next change",
-                invoiceId, change, ex.GetType().Name);
-        }
     }
 
     public async Task<JobOutcome> ProcessAsync(JobContract job, CancellationToken ct)

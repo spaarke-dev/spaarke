@@ -1,0 +1,101 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="013" project="ci-self-hosting-r1">
+  <metadata>
+    <title>Office namespaces run once per commit (C3)</title>
+    <phase>2 Run less</phase>
+    <gate>blocked until 011 and 012 are complete</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Modifies code files (.cs guard test) and test selection across two workflows</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Same pattern as task 012, second pair of workflows</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>C</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>011, 012</deps>
+    <tags>ci-cd, testing, unit-test</tags>
+  </metadata>
+
+  <prompt>Make the Office server-test namespaces run in one place per commit: when office-addins-tests.yml runs its server legs for a commit, the router's `api-office` and `office-version-save` shards do not run the same tests again.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in xUnit test filters, path filters and GitHub Actions.</role>
+  <goal>For any commit, each Office-scope test runs exactly once across ci-router and office-addins-tests; a guard test proves the two filter sets cover the namespace between them.</goal>
+
+  <context>
+    <background>office-addins-tests.yml runs five server legs (about 3,000 minutes a week) over namespaces the Tier 2 shards also run (about 1,500 minutes a week). Spec FR-02, design cut C3.</background>
+    <relevant-files>
+      <file role="modify">.github/workflows/ci-tier2-advisory.yml</file>
+      <file role="modify">.github/workflows/ci-router.yml</file>
+      <file role="modify">.github/workflows/office-addins-tests.yml</file>
+      <file role="modify">tests/Spaarke.ArchTests/TestShardFilterSyncGuardTests.cs</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="011" status="pending">Start delay from one place, 90 seconds (C4)</dependency>
+      <dependency task="012" status="pending">Seam namespaces run once per PR run (C2)</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-038">Each Office-scope test that runs on a commit today still runs on that commit, exactly once, in a job whose failure blocks at least as strongly as the job it ran in before.</constraint>
+    <constraint source="project">Choose one owner for the Office namespaces by which job blocks today: read both workflows and the master ruleset comment in ci-router.yml, and state the choice and reason in the PR description. If the Office legs are not part of a required check, the router shards stay the owner and the Office legs are the ones removed for commits where the router runs them.</constraint>
+    <constraint source="project">office-addins-tests.yml is path-filtered. A commit that does not trigger it must still run the Office namespaces in the router shards.</constraint>
+    <constraint source="project">This task does not weaken, skip or delete a test or a CI check to make something pass; a failing test is fixed in this task's PR (root CLAUDE.md section 6; spec NFR-01).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/ci-self-hosting-r1/CLAUDE.md</file>
+      <file>projects/ci-self-hosting-r1/spec.md</file>
+      <file>projects/ci-self-hosting-r1/design.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>.claude/skills/ci-cd/SKILL.md</file>
+    </files>
+    <patterns>
+      <pattern name="unit test structure" location=".claude/patterns/testing/unit-test-structure.md">Arrange-act-assert layout and naming for new test classes</pattern>
+      <pattern name="mocking" location=".claude/patterns/testing/mocking-patterns.md">How external calls are replaced in tests</pattern>
+      <pattern name="workflow-scanning guard" location="tests/Spaarke.ArchTests/TestShardFilterSyncGuardTests.cs">Reads workflow YAML from the repo root and asserts an invariant, with negative controls</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">List the five server-leg filters in office-addins-tests.yml and the `api-office` and `office-version-save` filters in ci-tier2-advisory.yml; record which tests are in both.</step>
+    <step order="2">Decide the owner per the constraint and implement it: either pass a classify output from ci-router.yml that skips the two shards when the Office workflow's paths match, or drop the duplicated legs from office-addins-tests.yml.</step>
+    <step order="3">Keep the unit-test verdict aggregation correct: a shard skipped on purpose is reported as not due, not as `no-verdict`.</step>
+    <step order="4">Extend TestShardFilterSyncGuardTests with: the union of the router Office shards and the Office server legs equals the Office namespace; the path filter that skips one side is identical to the trigger paths of the other.</step>
+    <step order="5">Seeding proof: change one side's path list only, confirm the named test fails, restore.</step>
+    <step order="6">Run the ArchTests and the scripts tests for the verdict scripts (tests/scripts/Unit-Test-Verdict.Tests.ps1).</step>
+    <step order="7">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="8">If any deviations from plan, document in projects/ci-self-hosting-r1/notes/.</step>
+  </steps>
+
+  <escalation>
+    <trigger>Ask for the owner's approval before making any Office test run only in a job that does not block merge when it blocks today, because that weakens a gate (root CLAUDE.md §6).</trigger>
+  </escalation>
+
+  <tools>
+    <tool name="gh">GitHub CLI: read runs, jobs and settings; open PRs</tool>
+    <tool name="dotnet">Build and run ArchTests and unit tests</tool>
+    <tool name="terminal">pwsh, bash, az, actionlint</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">.github/workflows/ci-tier2-advisory.yml</output>
+    <output type="code">.github/workflows/office-addins-tests.yml</output>
+    <output type="test">tests/Spaarke.ArchTests/TestShardFilterSyncGuardTests.cs</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Given a commit that triggers office-addins-tests.yml, each Office-scope test runs once across both workflows.</criterion>
+    <criterion testable="true">Given a commit that does not trigger office-addins-tests.yml but runs unit tests, the Office namespaces run in the router shards as before.</criterion>
+    <criterion testable="true">Negative: a shard skipped by this rule yields unit-test verdict `pass` or not-due for that shard, never `no-verdict` or `fail`.</criterion>
+    <criterion testable="true">Negative: the path lists of the two sides differing by one entry makes a named guard test fail (seeding proof recorded).</criterion>
+    <criterion testable="true">All ArchTests and the verdict script tests pass. Test scope: the two guard rules and their negative cases.</criterion>
+  </acceptance-criteria>
+
+  <notes>scripts/ci/aggregate-unit-test-verdicts.ps1 reads one verdict file per shard; check how it treats a missing shard.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

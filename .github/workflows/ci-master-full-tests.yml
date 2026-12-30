@@ -1,0 +1,138 @@
+name: Master Full Tests
+
+# The unit test shards on master (ci-self-hosting-r1, cut 3; owner decision 2026-12-25). They no longer run after every
+# merge: once an hour on the newest master commit, and by hand on any master commit:
+#
+#   gh workflow run ci-master-full-tests.yml --ref master -f sha=<full SHA>
+#
+# EVIDENCE: the commit status `master-full-unit-tests` on the tested commit. `success` only when every shard ran and
+# passed, `failure` for anything else, `pending` while it runs; no status means not tested. The conclusion of a run is
+# not evidence: an hourly run with nothing to test also concludes `success`.
+#
+# The hourly run tests nothing when the newest commit already has a green result, or when nothing in the router's
+# `dotnet_tests` paths changed since the last green one. A manual run always tests.
+#
+# The Tier 1 seam tests are not in the shards: ci-router.yml runs them on every push. Alerts: master-ci-alert.yml.
+# Undo: the repository variable CI_MASTER_TESTS_EVERY_PUSH=true makes ci-router.yml run the shards on every push again;
+# this workflow keeps running next to it.
+#
+# Decisions and tests: scripts/ci/master-full-tests.ps1, tests/scripts/Master-Full-Tests.Tests.ps1.
+# Guard for this file: tests/Spaarke.ArchTests/TestShardFilterSyncGuardTests.cs.
+
+# A manual run is found by the commit it tests.
+run-name: ${{ inputs.sha && format('Full tests of {0}', inputs.sha) || 'Hourly full tests' }}
+
+on:
+  schedule:
+    - cron: '23 * * * *'
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: 'The master commit to test (full 40-character SHA). Every shard runs.'
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  # An hourly run in progress is finished, and the next one waits for it. Every manual run has its own group, so
+  # nothing cancels it: GitHub drops a waiting run when a third run joins its group.
+  group: ${{ github.event_name == 'schedule' && 'master-full-tests-hourly' || format('master-full-tests-{0}', github.run_id) }}
+  cancel-in-progress: false
+
+jobs:
+  decide:
+    name: Choose the commit
+    runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && 'spaarke-ci-light' || 'ubuntu-latest' }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      statuses: read # the last green commit
+    outputs:
+      run: ${{ steps.decide.outputs.run }}
+      sha: ${{ steps.decide.outputs.sha }}
+    steps:
+      - name: Checkout (newest master commit, with history)
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: master
+          fetch-depth: 0
+          sparse-checkout: |
+            scripts/ci
+            .github/workflows
+
+      - name: Decide what to test
+        id: decide
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TEST_SHA: ${{ inputs.sha }}
+        run: ./scripts/ci/master-full-tests.ps1 -Mode Decide
+
+  # The two jobs that write the status run on hosted runners and check out master's own scripts, never the tested commit.
+  pending:
+    name: Mark the commit as running
+    needs: decide
+    if: needs.decide.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      statuses: write
+    steps:
+      - name: Checkout (status script only)
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          sparse-checkout: scripts/ci
+
+      - name: Write the status
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TEST_SHA: ${{ needs.decide.outputs.sha }}
+        run: ./scripts/ci/master-full-tests.ps1 -Mode Pending
+
+  tests:
+    # The checks appear on the commit this workflow started from, so their name says which commit they tested.
+    name: Unit tests of ${{ needs.decide.outputs.sha }}
+    needs: [decide, pending]
+    # A failed `pending` does not stop the tests: `result` writes the status that counts.
+    if: ${{ !cancelled() && needs.decide.outputs.run == 'true' }}
+    permissions:
+      contents: read
+      pull-requests: write # declared by the called workflow; its only user, the PR comment job, does not run here
+    uses: ./.github/workflows/ci-tier2-advisory.yml
+    with:
+      checkout-sha: ${{ needs.decide.outputs.sha }}
+      run-unit-tests: ${{ 'true' }}
+      run-format: ${{ 'false' }}
+      run-lint: ${{ 'false' }}
+      run-adr-compliance: ${{ 'false' }}
+      run-markdown: ${{ 'false' }}
+      run-last-reviewed: ${{ 'false' }}
+      run-plugin-size: ${{ 'false' }}
+
+  result:
+    name: Record the result
+    needs: [decide, pending, tests]
+    if: ${{ always() && needs.decide.outputs.run == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      statuses: write
+    steps:
+      - name: Checkout (status script only)
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          sparse-checkout: scripts/ci
+
+      - name: Write the status (fails unless every shard passed)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TEST_SHA: ${{ needs.decide.outputs.sha }}
+          VERDICT: ${{ needs.tests.outputs.unit-tests-result }}
+          RETRIED: ${{ needs.tests.outputs.unit-tests-retried }}
+          TESTS_RESULT: ${{ needs.tests.result }}
+        run: ./scripts/ci/master-full-tests.ps1 -Mode Result

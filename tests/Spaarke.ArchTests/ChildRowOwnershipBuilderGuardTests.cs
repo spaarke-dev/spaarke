@@ -38,6 +38,12 @@ public class ChildRowOwnershipBuilderGuardTests
     [
         new(Bff("Services.Dataverse.RecordOwnershipContext"), "ContentOf",
             "Content an existing record holds is owned like that record: one record, no child row's filing order."),
+        new(Bff("Services.Dataverse.RecordOwnershipContext"), "ForOfficialRulesRelease",
+            "spaarke-rules-engine-r1 Q-700-1: an Official rules release row names no parent at all (the root's product content team owns it; the resolver refuses the question if it gains one), so no filing order exists. Callers pinned by OfficialRulesReleaseOwnerCallerGuardTests."),
+        new(Bff("Services.Dataverse.RecordOwnershipContext"), "ForRulesChangeSet",
+            "spaarke-rules-engine-r1 413a-2b (D6): a rules change set row names no parent at all (the customer's restricted-content team above the application user's own unit owns it; the resolver refuses the question if it gains one), so no filing order exists. Callers pinned by RulesChangeSetOwnerCallerGuardTests."),
+        new(Bff("Services.Dataverse.RecordOwnershipContext"), "ForRulesReminder",
+            "spaarke-rules-engine-r1 task 412 (uac-r2 ruling 2026-12-22): a reminder row's question names no parent at all (owned as a rules change set is; the resolver refuses the question if it gains one), so no filing order exists. Caller pinned by RulesChangeSetOwnerCallerGuardTests."),
         new(Bff("Services.Signals.GateDecisionRecordSharing"), "AskOwnerAsync",
             "Whether a Decision Record may be shared, not which owner a child row gets."),
         new(Bff("Services.Access.SecureRootInheritance"), "UnsecureOwnerQuestionOf",
@@ -54,6 +60,8 @@ public class ChildRowOwnershipBuilderGuardTests
             "A grant is an access row filed under exactly its root (099b K1: the reconciler asks the same one parent)."),
         new(Bff("Api.ExternalAccess.ExternalIntakeEndpoints"), "SubmitServiceRequestAsync",
             "A new service request is a root owned by its requester contact's business unit: no parent order."),
+        new(Bff("Services.Intake.IntakeRequestSubmitService"), "SubmitMailAsync",
+            "spaarke-intake-pipeline-r1 task 040: a new service request from an email is a root owned by its mailbox's business unit, or (task 041) by the team of the person who accepted the email: no parent order."),
         new(Bff("Services.Dataverse.RecordOwnershipResolver"), "ResolveReparentOwnerAsync",
             "The resolver's own re-file: InPrimaryOrder over the row's columns after the change, then its thread filing and inherited parents."),
         new(Bff("Services.Dataverse.RecordOwnershipResolver"), "ResolveOwnerOnlyAsync",
@@ -71,10 +79,6 @@ public class ChildRowOwnershipBuilderGuardTests
             "Single parent: the analysis (sprk_analysisoutput writes only sprk_analysisid as a parent; R4-2)."),
         new(Bff("Services.Ai.AnalysisResultPersistence"), "StoreDocumentProfileOutputsAsync",
             "Single parent: the analysis (sprk_analysisoutput writes only sprk_analysisid as a parent; R4-2)."),
-        new(Bff("Services.Ai.AppOnlyAnalysisService"), "ExecutePlaybookAnalysisAsync",
-            "Single parent: the analysis (sprk_analysisoutput writes only sprk_analysisid as a parent; R4-2)."),
-        new(Bff("Services.Finance.SpendSnapshotService"), "ResolveSnapshotOwnerAsync",
-            "Single parent: the matter OR the project, one per path, never both (R4-2)."),
     ];
 
     private static string Bff(string type) => "Sprk.Bff.Api." + type;

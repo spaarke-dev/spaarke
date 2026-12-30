@@ -1,6 +1,6 @@
 ---
 source: https://www.microsoft.com/en-us/power-platform/blog/power-apps/virtual-code-components-for-power-apps-using-react-and-fluent-ui-react-platform-libraries/
-fetched: 2026-05-26
+fetched: 2026-12-11
 summary: Public-preview announcement of virtual PCFs (`pac pcf init -fw react`) with platform-provided React + Fluent libraries. 98% smaller bundles. Background for the modern theming story.
 loadWhen: orientation only — background context for why platform-library PCFs exist. Operational setup covered by patterns/pcf/fluent-v9-modern-theming.md.
 notes: |

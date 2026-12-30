@@ -457,7 +457,6 @@ public sealed class SendToIndexAuthorizationFixture : WebApplicationFactory<Prog
                 ["DocumentIntelligence:OpenAiKey"] = "test-key",
                 ["DocumentIntelligence:OpenAiDeployment"] = "gpt-4o",
                 ["Analysis:Enabled"] = "true",
-                ["Analysis:UseStubResolver"] = "true",
                 ["DocumentIntelligence:AiSearchEndpoint"] = "https://test.search.windows.net",
                 ["DocumentIntelligence:AiSearchKey"] = "test-search-key",
                 ["OfficeRateLimit:Enabled"] = "false",

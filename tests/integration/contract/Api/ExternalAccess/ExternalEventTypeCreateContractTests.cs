@@ -109,7 +109,7 @@ public sealed class ExternalEventTypeCreateContractTests : IClassFixture<Externa
     private Dictionary<string, object?> SentPayload()
     {
         var args = _fixture.Data.LastCreateEventArgs!.Value;
-        return ExternalDataService.BuildEventCreatePayload(args.Kind, args.RootId, args.Request, args.OwningTeamId);
+        return ExternalDataService.BuildEventCreatePayload(args.Kind, args.RootId, args.Request, args.OwningTeamId, "Root", null);
     }
 
     private bool TaskRowWasProbed() =>
@@ -201,7 +201,7 @@ public sealed class ExternalEventTypeCreateContractTests : IClassFixture<Externa
         var request = new Sprk.Bff.Api.Api.ExternalAccess.Dtos.CreateExternalEventRequest { SprkName = "x", EventType = "todo" };
 
         var act = () => ExternalDataService.BuildEventCreatePayload(
-            ExternalDataService.TodoRootKind.Matter, Matter, request, Guid.Parse("a0080000-0000-4000-8000-00000000e0aa"));
+            ExternalDataService.TodoRootKind.Matter, Matter, request, Guid.Parse("a0080000-0000-4000-8000-00000000e0aa"), "Matter", null);
 
         act.Should().Throw<ArgumentOutOfRangeException>();
     }

@@ -13,7 +13,7 @@ public sealed partial class SignalReadRouteTests
 {
     private Task<SignalReadResult> ReadOneAsync(
         World world, Guid actingAs, Guid signalId, WorklistSet set = WorklistSet.Lanes, IDictionary<Guid, WorklistItemExtras>? extras = null) =>
-        WithServiceAsync(world, actingAs, s => s.ReadAsync(set, Signed(actingAs), CancellationToken.None, extras, onlySignalId: signalId));
+        WithServiceAsync(world, actingAs, s => s.ReadAsync(set, Signed(actingAs), CancellationToken.None, extras, narrowing: new SignalReadNarrowing(SignalId: signalId)));
 
     private static IReadOnlyList<WorklistItemRow> RowsOf(SignalReadResult result) =>
         [.. result.Response!.Lanes.SelectMany(l => l.Groups).SelectMany(g => g.Items)];
@@ -159,7 +159,7 @@ public sealed partial class SignalReadRouteTests
     }
 
     [Fact]
-    public async Task Task222_LatencyHarness_TheRepresentativeLane_IsFasterConcurrentThanOneRequestAtATime()
+    public async Task Task222_LatencyHarness_TheRepresentativeLane_OverlapsReadsWhenGivenMorePermits()
     {
         const int latencyMs = 40;
         var timings = new List<(int Permits, int Caller, int App, int Peak, long Ms)>();
@@ -188,7 +188,10 @@ public sealed partial class SignalReadRouteTests
 
         var (one, many) = (timings[0], timings[1]);
         (many.Caller, many.App).Should().Be((one.Caller, one.App), "the same reads, only overlapped");
-        many.Ms.Should().BeLessThan(one.Ms, "overlapped reads finish sooner");
+        // Structural, not wall-clock (DI-188 #3429): elapsed-time order between two runs is not guaranteed on a loaded agent.
+        // The timings stay in the output line above.
+        one.Peak.Should().Be(1, "one permit serialises the reads");
+        many.Peak.Should().BeGreaterThan(1, "more permits overlap the reads");
     }
 
     // ---------------------------------------------------------------------------------------------------------------

@@ -403,23 +403,39 @@ public class InvoiceFamilyFieldLockGuardTests
         (typeof(Sprk.Bff.Api.Services.RecordCreation.RecordCreationService), "CreateAsync",
             "The unified create's one app-only write (no impersonation argument) after CallerWriteAuthorization asks Create/Append and AppendTo as the caller (C7)."),
 
+        // Not a family table: the IP module's typed key-field change (spaarke-ip-module-r1 task 021).
+        (typeof(Sprk.Bff.Api.Services.Ip.IpKeyFieldChange), "ApplyAsync",
+            "Writes, as the caller or, with another parent, filing type or filing date, as the application, a sprk_ipright or sprk_ipfamily only (IpKeyFieldChange.FieldsByTable), and only their key fields "
+            + "(ParseChange refuses any other column): no invoice-family table, so no locked column."),
+        (typeof(Sprk.Bff.Api.Services.Ip.IpPartyChange), "ApplyAsync",
+            "spaarke-ip-module-r1 task 035: PATCHes, as the caller, a sprk_ipinventorlink or sprk_ipownership only (IpPartyChange.EntitySetByTable), "
+            + "and only their rule columns and inherited flag (ParseChange refuses any other column): no invoice-family table, so no locked column."),
+        (typeof(Sprk.Bff.Api.Services.Ip.IpKeyFieldChange), "MoveFamilyAsync",
+            "Task 030: the same change's family move of a sprk_ipright, PATCHed as the caller inside the ONE reparent: no "
+            + "invoice-family table, so no locked column."),
+        (typeof(Sprk.Bff.Api.Services.Ip.IpAdminService), "RenumberAsync",
+            "spaarke-ip-module-r1 task 027: PATCHes, as the caller, a sprk_ipfamily or sprk_ipright's reference number, key copy and alias only: "
+            + "no invoice-family table, so no locked column."),
+
         // A configured column written as a JSON string: a lookup is set only through its navigation (<nav>@odata.bind).
         (typeof(Sprk.Bff.Api.Services.Ai.TopicRegistryWorkProductPersister), "PersistAsync",
             "Writes one registry-declared column of the host record as a JSON envelope STRING; a locked column is a lookup, which Dataverse sets only from a reference (<nav>@odata.bind), never from a string."),
 
         // Fixed tables outside the invoice family.
+        (typeof(Sprk.Bff.Api.Services.Dataverse.OwnedChildWrite), "PatchEventOnVersionAsync",
+            "rules-engine task 405ag: PATCHes, as the caller, a sprk_event only (the entity set is named in the method); not a family table."),
         (typeof(Sprk.Bff.Api.Services.Finance.FinanceRollupService), "WriteRollupAsync",
             "Writes a matter's or project's finance rollup columns; not a family table."),
         (typeof(Sprk.Bff.Api.Services.ScorecardCalculatorService), "UpdateEntityGradesAsync",
             "Writes a matter's or project's six grade columns; not a family table."),
         (typeof(Sprk.Bff.Api.Services.Dataverse.ProjectMatterFiling), "FileAsync",
             "Writes a sprk_project (its other columns as the caller, its regarding pair as the app); not a family table."),
+        (typeof(Sprk.Bff.Api.Api.ChildRecordEndpoints), "LinkProjectToMatterAsync",
+            "spaarkeai-mcp-bff-api-r3 task 028: POSTs the Project-Matter N:N $ref (sprk_projects(id)/sprk_Project_Matter_nn/$ref) as the caller; an association, no column of any row, and no family table."),
         (typeof(Sprk.Bff.Api.Api.Events.EventDueAssigneeWrite), "ApplyAsync",
             "Writes a sprk_event's due date and assignee columns; not a family table."),
         (typeof(Sprk.Bff.Api.Api.Reporting.ReportingEndpoints), "UpdateReport",
             "Writes a sprk_report row's own columns; not a family table."),
-        (typeof(Sprk.Bff.Api.Services.Finance.SignalEvaluationService), "UpsertSignalAsync",
-            "Writes a sprk_spendsignal; not a family table."),
         (typeof(Sprk.Bff.Api.Services.Ontology.OntologyAdminAuthoringService), "SavePolicyAsync",
             "Writes a sprk_policy's current-version pointer; not a family table."),
         (typeof(Sprk.Bff.Api.Services.Ontology.OntologyAdminAuthoringService), "StampAndMoveAsync",
@@ -575,8 +591,12 @@ public class InvoiceFamilyFieldLockGuardTests
             // own single PATCH; no direct caller write remains beside it.
             [(typeof(Sprk.Bff.Api.Services.Dataverse.OwnedChildWrite), "RefileAsync")] = (0, "C4: the re-file's write callback is PatchAsCallerAsync only."),
             [(typeof(Sprk.Bff.Api.Api.ChildRecordEndpoints), "UpdateAsync")] = (0, "C5: the ordinary update is PatchAsCallerAsync only."),
-            [(typeof(Sprk.Bff.Api.Services.Ai.Handlers.DataverseUpdateRecordHandler), "ExecuteChatAsync")] = (0,
-                "C6: the ordinary update is PatchAsCallerAsync only (the re-file goes through OwnedChildWrite.RefileAsync)."),
+            [(typeof(Sprk.Bff.Api.Services.Records.RecordUpdateService), "ApplyAsync")] = (1,
+                "C6: the chat update (task 041 moved it here) is PatchAsCallerAsync only (the re-file goes through OwnedChildWrite.RefileAsync). "
+                + "The one direct write is the Copilot versioned PATCH (IDataverseUserClient.PatchAsync with expectedVersion, FR-12), reached only "
+                + "after VersionedUpdateUnsupported has refused the whole table for every table with InvoiceFamilyLockedWrite locked columns (all six "
+                + "InvoiceFamilyCoreRecordGuard.CoreRecordLookups tables; the LockedColumnsOf check is the only refusal for the four that are not "
+                + "reparentable children) and for every reparentable child, so it cannot carry a locked column."),
         };
 
     [Fact(DisplayName = "#2799 review 1: a member that goes through InvoiceFamilyLockedWrite makes no direct caller-identity write beyond its pinned, reasoned count")]
@@ -593,7 +613,7 @@ public class InvoiceFamilyFieldLockGuardTests
                      (typeof(Sprk.Bff.Api.Services.Dataverse.DataverseUpdateHandler), "PatchAsync"),
                      (typeof(Sprk.Bff.Api.Services.Dataverse.OwnedChildWrite), "RefileAsync"),
                      (typeof(Sprk.Bff.Api.Api.ChildRecordEndpoints), "UpdateAsync"),
-                     (typeof(Sprk.Bff.Api.Services.Ai.Handlers.DataverseUpdateRecordHandler), "ExecuteChatAsync"),
+                     (typeof(Sprk.Bff.Api.Services.Records.RecordUpdateService), "ApplyAsync"),
                  })
         {
             if (!counts.ContainsKey((type, method)))
@@ -673,7 +693,7 @@ public class InvoiceFamilyFieldLockGuardTests
                      (typeof(Sprk.Bff.Api.Services.Dataverse.DataverseUpdateHandler), "PatchAsync"),
                      (typeof(Sprk.Bff.Api.Services.Dataverse.OwnedChildWrite), "RefileAsync"),
                      (typeof(Sprk.Bff.Api.Api.ChildRecordEndpoints), "UpdateAsync"),
-                     (typeof(Sprk.Bff.Api.Services.Ai.Handlers.DataverseUpdateRecordHandler), "ExecuteChatAsync"),
+                     (typeof(Sprk.Bff.Api.Services.Records.RecordUpdateService), "ApplyAsync"),
                  })
         {
             if (!methods.TryGetValue((type, method), out var splits) || !splits)

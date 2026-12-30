@@ -1,0 +1,137 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<RibbonDiffXml xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <CustomActions>
+    <CustomAction Id="sprk.IpCreate.sprk_ipright.Form.New.CustomAction" Location="Mscrm.Form.sprk_ipright.MainTab.ModernClient.Controls._children" Sequence="18">
+      <CommandUIDefinition>
+        <Button Id="sprk.IpCreate.sprk_ipright.Form.New" Command="sprk.IpCreate.sprk_ipright.Form.New.Command" Alt="$LocLabels:sprk.IpCreate.sprk_ipright.New.Alt" LabelText="$LocLabels:sprk.IpCreate.sprk_ipright.New.LabelText" ToolTipTitle="$LocLabels:sprk.IpCreate.sprk_ipright.New.ToolTipTitle" ToolTipDescription="$LocLabels:sprk.IpCreate.sprk_ipright.New.ToolTipDescription" Image32by32="/_imgs/ribbon/newrecord32.png" Image16by16="/_imgs/ribbon/newrecord16.png" ModernImage="Add" Sequence="18" TemplateAlias="o1" />
+      </CommandUIDefinition>
+    </CustomAction>
+    <CustomAction Id="sprk.IpRightActions.sprk_ipright.Form.CustomAction" Location="Mscrm.Form.sprk_ipright.MainTab.ModernClient.Controls._children" Sequence="19">
+      <CommandUIDefinition>
+        <Button Id="sprk.IpRightActions.sprk_ipright.Form" Command="sprk.IpRightActions.sprk_ipright.Form.Command" Alt="$LocLabels:sprk.IpRightActions.sprk_ipright.Alt" LabelText="$LocLabels:sprk.IpRightActions.sprk_ipright.LabelText" ToolTipTitle="$LocLabels:sprk.IpRightActions.sprk_ipright.ToolTipTitle" ToolTipDescription="$LocLabels:sprk.IpRightActions.sprk_ipright.ToolTipDescription" Image32by32="/_imgs/ribbon/Edit_32.png" Image16by16="/_imgs/ribbon/Edit_16.png" ModernImage="Edit" Sequence="19" TemplateAlias="o1" />
+      </CommandUIDefinition>
+    </CustomAction>
+    <CustomAction Id="sprk.IpCreate.sprk_ipright.Grid.New.CustomAction" Location="Mscrm.HomepageGrid.sprk_ipright.MainTab.Management.Controls._children" Sequence="5">
+      <CommandUIDefinition>
+        <Button Id="sprk.IpCreate.sprk_ipright.Grid.New" Command="sprk.IpCreate.sprk_ipright.Grid.New.Command" Alt="$LocLabels:sprk.IpCreate.sprk_ipright.New.Alt" LabelText="$LocLabels:sprk.IpCreate.sprk_ipright.New.LabelText" ToolTipTitle="$LocLabels:sprk.IpCreate.sprk_ipright.New.ToolTipTitle" ToolTipDescription="$LocLabels:sprk.IpCreate.sprk_ipright.New.ToolTipDescription" Image32by32="/_imgs/ribbon/newrecord32.png" Image16by16="/_imgs/ribbon/newrecord16.png" ModernImage="Add" Sequence="5" TemplateAlias="o1" />
+      </CommandUIDefinition>
+    </CustomAction>
+    <CustomAction Id="sprk.IpCreate.sprk_ipright.SubGrid.New.CustomAction" Location="Mscrm.SubGrid.sprk_ipright.MainTab.Management.Controls._children" Sequence="5">
+      <CommandUIDefinition>
+        <Button Id="sprk.IpCreate.sprk_ipright.SubGrid.New" Command="sprk.IpCreate.sprk_ipright.SubGrid.New.Command" Alt="$LocLabels:sprk.IpCreate.sprk_ipright.New.Alt" LabelText="$LocLabels:sprk.IpCreate.sprk_ipright.New.LabelText" ToolTipTitle="$LocLabels:sprk.IpCreate.sprk_ipright.New.ToolTipTitle" ToolTipDescription="$LocLabels:sprk.IpCreate.sprk_ipright.New.ToolTipDescription" Image32by32="/_imgs/ribbon/newrecord32.png" Image16by16="/_imgs/ribbon/newrecord16.png" ModernImage="Add" Sequence="5" TemplateAlias="o1" />
+      </CommandUIDefinition>
+    </CustomAction>
+    <HideCustomAction HideActionId="sprk.Mscrm.Form.sprk_ipright.NewRecord.Hide" Location="Mscrm.Form.sprk_ipright.NewRecord" />
+    <HideCustomAction HideActionId="sprk.Mscrm.Form.sprk_ipright.SaveAndNew.Hide" Location="Mscrm.Form.sprk_ipright.SaveAndNew" />
+    <HideCustomAction HideActionId="sprk.Mscrm.HomepageGrid.sprk_ipright.NewRecord.Hide" Location="Mscrm.HomepageGrid.sprk_ipright.NewRecord" />
+    <HideCustomAction HideActionId="sprk.Mscrm.SubGrid.sprk_ipright.AddNewStandard.Hide" Location="Mscrm.SubGrid.sprk_ipright.AddNewStandard" />
+    <HideCustomAction HideActionId="sprk.Mscrm.SubGrid.sprk_ipright.NewRecord.Hide" Location="Mscrm.SubGrid.sprk_ipright.NewRecord" />
+    <HideCustomAction HideActionId="sprk.Mscrm.SubGrid.sprk_ipright.AddExistingStandard.Hide" Location="Mscrm.SubGrid.sprk_ipright.AddExistingStandard" />
+  </CustomActions>
+  <Templates>
+    <RibbonTemplates Id="Mscrm.Templates"></RibbonTemplates>
+  </Templates>
+  <CommandDefinitions>
+    <CommandDefinition Id="sprk.IpCreate.sprk_ipright.Form.New.Command">
+      <EnableRules />
+      <DisplayRules>
+        <DisplayRule Id="sprk.CreatePrivilege.sprk_ipright.DisplayRule" />
+      </DisplayRules>
+      <Actions>
+        <JavaScriptFunction FunctionName="Spaarke.Commands.Wizards.openCreateIpRightFromForm" Library="$webresource:sprk_wizard_commands">
+          <CrmParameter Value="PrimaryControl" />
+        </JavaScriptFunction>
+      </Actions>
+    </CommandDefinition>
+    <CommandDefinition Id="sprk.IpRightActions.sprk_ipright.Form.Command">
+      <EnableRules />
+      <DisplayRules>
+        <DisplayRule Id="sprk.IpRightActions.sprk_ipright.FormExisting.DisplayRule" />
+        <DisplayRule Id="sprk.WritePrivilege.sprk_ipright.DisplayRule" />
+      </DisplayRules>
+      <Actions>
+        <JavaScriptFunction FunctionName="Spaarke.Commands.Wizards.openIpRightActionsFromForm" Library="$webresource:sprk_wizard_commands">
+          <CrmParameter Value="PrimaryControl" />
+        </JavaScriptFunction>
+      </Actions>
+    </CommandDefinition>
+    <CommandDefinition Id="sprk.IpCreate.sprk_ipright.Grid.New.Command">
+      <EnableRules />
+      <DisplayRules>
+        <DisplayRule Id="sprk.CreatePrivilege.sprk_ipright.DisplayRule" />
+      </DisplayRules>
+      <Actions>
+        <JavaScriptFunction FunctionName="Spaarke.Commands.Wizards.openCreateIpRightStandalone" Library="$webresource:sprk_wizard_commands" />
+      </Actions>
+    </CommandDefinition>
+    <CommandDefinition Id="sprk.IpCreate.sprk_ipright.SubGrid.New.Command">
+      <EnableRules />
+      <DisplayRules>
+        <DisplayRule Id="sprk.CreatePrivilege.sprk_ipright.DisplayRule" />
+      </DisplayRules>
+      <Actions>
+        <JavaScriptFunction FunctionName="Spaarke.Commands.Wizards.openCreateIpRightFromForm" Library="$webresource:sprk_wizard_commands">
+          <CrmParameter Value="PrimaryControl" />
+          <CrmParameter Value="SelectedControl" />
+        </JavaScriptFunction>
+      </Actions>
+    </CommandDefinition>
+  </CommandDefinitions>
+  <RuleDefinitions>
+    <TabDisplayRules />
+    <DisplayRules>
+      <DisplayRule Id="sprk.CreatePrivilege.sprk_ipright.DisplayRule">
+        <EntityPrivilegeRule EntityName="sprk_ipright" PrivilegeType="Create" PrivilegeDepth="Basic" />
+      </DisplayRule>
+      <DisplayRule Id="sprk.IpRightActions.sprk_ipright.FormExisting.DisplayRule">
+        <FormStateRule State="Existing" />
+      </DisplayRule>
+      <DisplayRule Id="sprk.WritePrivilege.sprk_ipright.DisplayRule">
+        <EntityPrivilegeRule EntityName="sprk_ipright" PrivilegeType="Write" PrivilegeDepth="Basic" />
+      </DisplayRule>
+    </DisplayRules>
+    <EnableRules />
+  </RuleDefinitions>
+  <LocLabels>
+    <LocLabel Id="sprk.IpRightActions.sprk_ipright.Alt">
+      <Titles>
+        <Title description="Right actions" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.IpRightActions.sprk_ipright.LabelText">
+      <Titles>
+        <Title description="Right actions" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.IpRightActions.sprk_ipright.ToolTipDescription">
+      <Titles>
+        <Title description="Change this IP right's stage, filing or national-phase entry date, or key fields; the server checks every change" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.IpRightActions.sprk_ipright.ToolTipTitle">
+      <Titles>
+        <Title description="Right actions" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.IpCreate.sprk_ipright.New.Alt">
+      <Titles>
+        <Title description="New IP Right" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.IpCreate.sprk_ipright.New.LabelText">
+      <Titles>
+        <Title description="New IP Right" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.IpCreate.sprk_ipright.New.ToolTipDescription">
+      <Titles>
+        <Title description="Create a new IP right in Spaarke, so it is filed, numbered and checked by the server" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.IpCreate.sprk_ipright.New.ToolTipTitle">
+      <Titles>
+        <Title description="New IP Right" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+  </LocLabels>
+</RibbonDiffXml>

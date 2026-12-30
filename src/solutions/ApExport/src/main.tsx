@@ -17,8 +17,7 @@
  */
 
 import * as React from 'react';
-import { parseDataParams, createXrmNavigationService } from '@spaarke/ui-components';
-import { useCodePageBootstrap } from '../../_ebilling-shared/codePageBootstrap';
+import { parseDataParams, createXrmNavigationService, useCodePageBootstrap } from '@spaarke/ui-components';
 import { CodePageMessage, CodePageSpinner, CodePageSurface } from '../../_ebilling-shared/codePageChrome';
 import { mountWizardPage } from '@spaarke/ui-components/utils/mountWizardPage';
 import { App } from './App';

@@ -147,6 +147,46 @@ describe('InvoiceSubmissionWizard — steps', () => {
     expect(next()).toBeDisabled();
   });
 
+  it('Record: a failed load offers Retry, which reads the list again and shows it; focus stays in the step', async () => {
+    const loadRecords = jest
+      .fn()
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce({ records: [MATTER, PROJECT] });
+    mount({}, { loadRecords });
+    const failed = await screen.findByTestId('records-read-failed');
+    const retry = screen.getByTestId('records-read-retry');
+    expect(failed).toContainElement(retry);
+    expect(loadRecords).toHaveBeenCalledTimes(1);
+
+    retry.focus();
+    fireEvent.click(retry);
+    expect(document.activeElement).toBe(screen.getByTestId('records-read-state'));
+    expect(await screen.findByRole('radio', { name: /Acme v\. Roadrunner/ })).toBeInTheDocument();
+    expect(loadRecords).toHaveBeenCalledTimes(2);
+    expect(screen.queryByTestId('records-read-failed')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('records-read-retry')).not.toBeInTheDocument();
+  });
+
+  it('Record: a partial list offers Retry, which reads again and drops the note once the list is complete', async () => {
+    const loadRecords = jest
+      .fn()
+      .mockResolvedValueOnce({ records: [MATTER], partial: true })
+      .mockResolvedValueOnce({ records: [MATTER, PROJECT] });
+    mount({}, { loadRecords });
+    const partial = await screen.findByTestId('records-partial');
+    fireEvent.click(screen.getByTestId('records-read-retry'));
+    expect(partial).not.toBeInTheDocument();
+    expect(await screen.findByRole('radio', { name: /Patent portfolio/ })).toBeInTheDocument();
+    expect(loadRecords).toHaveBeenCalledTimes(2);
+    expect(screen.queryByTestId('records-partial')).not.toBeInTheDocument();
+  });
+
+  it('Record: a complete or capped list offers no Retry (a cap is not a fault)', async () => {
+    mount({}, { loadRecords: jest.fn().mockResolvedValue({ records: [MATTER, PROJECT], truncated: true }) });
+    await screen.findByTestId('records-truncated');
+    expect(screen.queryByTestId('records-read-retry')).not.toBeInTheDocument();
+  });
+
   it('File: a non-PDF is refused on the client and the step cannot advance; a PDF is accepted', async () => {
     const utils = mount();
     await chooseRecord(/Acme/);

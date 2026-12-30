@@ -22,9 +22,10 @@ The key design decision is separating the PR gate from deployment and from provi
 |----------|------|---------|---------|
 | **CI Router** | `ci-router.yml` | PR → master, push → master, merge_group | A required status check (`CI / Router`; the ruleset also requires `Client lint (type-aware ratchet)`): classifies the diff, dispatches a blocking Tier 1 + an advisory Tier 2, and aggregates the result (Tier 2 is excluded from adjudication by construction, so it can never redden the gate) |
 | **CI Tier 1 (Blocking)** | `ci-tier1-blocking.yml` | `workflow_call` from the router | Compile (whole solution), full NetArchTest ArchTest suite, changed-surface smoke, auth smoke, golden-utterance eval gate, I1–I5 tenant-isolation invariants, Compose fidelity corpus round-trip |
-| **CI Tier 2 (Advisory)** | `ci-tier2-advisory.yml` | `workflow_call` from the router | Format, lint, full unit-test suite, ADR compliance, markdown-link validation, Last-Reviewed stamp, plugin size; every job is `continue-on-error: true` |
+| **CI Tier 2 (Advisory)** | `ci-tier2-advisory.yml` | `workflow_call` from the router; its unit-test shards also from `ci-master-full-tests.yml` | Format, lint, full unit-test suite, ADR compliance, markdown-link validation, Last-Reviewed stamp, plugin size; every job is `continue-on-error: true` |
 | **CI Standalone Checks** | `ci-standalone-checks.yml` | PR → master (`paths-ignore`: docs-only), push → master, `workflow_dispatch` | NOT required. Checks with no Router equivalent: dependency audit, Release build + BFF publish (uploads `deployment-packages` on master pushes), Compose client gate, shared-lib / `Spaarke.AI.Widgets` `tsc`. On master each failing job raises a `ci-standalone/<job>` quality alert |
-| **Master CI Alert** | `master-ci-alert.yml` | `workflow_run` on `CI` (master) | Raises/clears the `router-master` and `tier2-master/full-unit-tests` quality alerts so a red master is never silent |
+| **Master Full Tests** | `ci-master-full-tests.yml` | Hourly, `workflow_dispatch` (`sha`) | Every unit-test shard on the newest master commit, or on the given one; the evidence is the commit status `master-full-unit-tests`. A push to master does not run the shards |
+| **Master CI Alert** | `master-ci-alert.yml` | `workflow_run` on `CI` and `Master Full Tests` (master) | Raises/clears the `router-master` and `tier2-master` quality alerts so a red master is never silent |
 
 > **`sdap-ci.yml` ("SDAP CI") and `sdap-ci-docs-only.yml` retired 2026-10-14** (task CICD-077). Both were moved to `docs/archive/workflows/` and no longer run. Their jobs went to Tier 1 / Tier 2, `ci-standalone-checks.yml` and `nightly-health.yml` (Trivy fs scan, coverage); the job-by-job map is `projects/ci-cd-unit-test-remediation-r1/notes/sdap-ci-retirement.md`.
 
@@ -34,12 +35,12 @@ The key design decision is separating the PR gate from deployment and from provi
 
 | Workflow | File | Trigger | Purpose |
 |----------|------|---------|---------|
-| **Deploy BFF API** | `deploy-bff-api.yml` | Manual dispatch only (the `push: master` auto-deploy trigger was removed — BFF deploys are operator-driven) | Build -> test -> deploy to staging slot -> verify staging health -> swap to production (approval gate) -> verify production -> auto-rollback on failure |
-| **Environment Promotion** | `deploy-promote.yml` | Manual dispatch only | Direct-target deploy to dev / staging / production (each deploys independently, not a chain); production requires reviewer approval |
-| **Deploy Office Add-ins** | `deploy-office-addins.yml` | Push to master (`src/client/office-addins/**`), manual dispatch | Build and deploy the unified Outlook+Word add-in to an Azure Static Web App |
-| **Deploy SpaarkeAi** | `deploy-spaarke-ai.yml` | Push to master (SpaarkeAi / LegalWorkspace paths), manual dispatch | Build the single-file bundle, deploy as the `sprk_spaarkeai` Dataverse web resource; auto-deploys to dev, production requires reviewer approval |
+| **Publish BFF Artifact** | `publish-bff-artifact.yml` | Manual dispatch only | Build -> gates -> publish the BFF build for customers. Deploys nothing: the control plane's H9 step deploys it to a customer; dev is deployed with `scripts/Deploy-BffApi.ps1` |
+| **Environment Promotion** | `deploy-promote.yml` | Manual dispatch only | Direct-target deploy to dev / staging / production (each deploys independently, not a chain); production needs the [production gate](../procedures/production-release.md#production-deploy-window-github-workflows) |
+| **Deploy Office Add-ins** | `deploy-office-addins.yml` | Push to master (`src/client/office-addins/**`; build only), manual dispatch | Build the unified Outlook+Word add-in; a manual dispatch uploads it to an Azure Static Web App (the release coordinator: `gh workflow run deploy-office-addins.yml -f commit_sha=<full SHA on master>`) |
+| **Deploy SpaarkeAi** | `deploy-spaarke-ai.yml` | Push to master (Console paths; build only), manual dispatch | Build the single-file bundle, deploy as the `sprk_spaarkeai` Dataverse web resource; the release coordinator starts it for dev; production is a manual dispatch behind the `production` environment (the deploy window does not cover Dataverse) |
 
-> **`deploy-slot-swap.yml` removed** 2026-06-01 (commit `902bebc49c`, D-06 — zero-merge consolidation): `deploy-bff-api.yml` was already a functional superset for the in-use production-only slot-swap path.
+> **`deploy-slot-swap.yml` removed** 2026-06-01 (commit `902bebc49c`, D-06 — zero-merge consolidation): `deploy-bff-api.yml` covered the slot-swap path. That workflow was deleted 2026-12-27 (its production App Service was decommissioned 2026-08-31).
 
 ### Infrastructure
 
@@ -72,7 +73,7 @@ The key design decision is separating the PR gate from deployment and from provi
 
 | Workflow | File | Trigger | Purpose |
 |----------|------|---------|---------|
-| **nightly-health** | `nightly-health.yml` | Daily (06:00 UTC), manual dispatch | Flake hunt, bundle-size drift, vuln scan, full integration suite, coverage observation (ADR-038: observation only, never a gate), Trivy filesystem scan, dependency audit, Graph app-role parity; aggregates into a rolling GitHub issue |
+| **nightly-health** | `nightly-health.yml` | Daily (09:40 UTC), manual dispatch | Flake hunt, bundle-size drift, vuln scan, full integration suite, coverage observation (ADR-038: observation only, never a gate), Trivy filesystem scan, dependency audit, Graph app-role parity; aggregates into a rolling GitHub issue |
 | **report-workflow-health** | `report-workflow-health.yml` | Weekly (Monday 9 AM UTC), manual dispatch | Rolling 7-day per-workflow success-rate report across every `.github/workflows/*.yml`; creates/updates a tracking issue |
 | **ADR Architecture Audit** | `adr-audit.yml` | Weekly (Monday 9 AM UTC), manual dispatch | Runs `Spaarke.ArchTests` NetArchTest suite; groups violations by ADR; creates/updates/closes tracking issue |
 
@@ -86,15 +87,16 @@ The key design decision is separating the PR gate from deployment and from provi
 
 The BFF API uses Azure App Service deployment slots for zero-downtime deployments.
 
-### Flow (deploy-bff-api.yml)
+### Flow (control plane step H9)
 
-1. **Build**: `dotnet publish` produces deployment package
-2. **Test**: Unit tests run in parallel (skippable for emergency deploys)
-3. **Deploy to Staging Slot**: Zip deploy to `staging` slot; 15s warm-up wait
-4. **Verify Staging**: `/healthz` health check with 12 retries at 5s intervals; `/ping` smoke test
-5. **Swap to Production**: Requires manual approval via `production` GitHub environment protection; executes `az webapp deployment slot swap`
-6. **Verify Production**: `/healthz` health check on production URL
-7. **Auto-Rollback**: If production health check fails, automatically swaps back to previous version; if rollback also fails, logs manual intervention command
+1. **Build**: `publish-bff-artifact.yml` builds the BFF, runs the gates and publishes the zip with its manifest `latest.json`
+2. **Verify the build**: H9 reads the manifest and stops on a missing or red gate result
+3. **Slot guard**: sets `Scheduling__RunScheduledJobs=false` on the staging slot, so it runs no scheduled jobs
+4. **Deploy to Staging Slot**: Kudu zip deploy, then a `/healthz` check
+5. **Swap to Production**, then a `/healthz` check on the production URL
+6. **Auto-Rollback**: if that check fails, H9 swaps back to the previous version
+
+`scripts/Deploy-BffApi.ps1 -UseSlotDeploy` follows the same slot steps for a build made on the operator's machine.
 
 ### Key Properties
 
@@ -112,13 +114,13 @@ The BFF API uses Azure App Service deployment slots for zero-downtime deployment
 ```
 dispatch(target_environment=dev)        ──> Dev        (smoke tests: /ping, /healthz)
 dispatch(target_environment=staging)    ──> Staging    (smoke tests + CORS integration check)
-dispatch(target_environment=production) ──> Production (requires `production` GitHub Environment reviewer approval, then smoke tests)
+dispatch(target_environment=production, artifact_sha=<master commit>) ──> Production (needs the production gate, then smoke tests)
 ```
 
 1. **Plan**: Resolves the dispatched `target_environment` into a single deploy flag (`deploy_dev` / `deploy_staging` / `deploy_prod`) and the artifact run ID
-2. **Dev / Staging / Production**: Only the flagged environment's job runs; `production` additionally gates on `environment: production` reviewer approval
+2. **Dev / Staging / Production**: Only the flagged environment's job runs; `production` additionally needs the [production gate](../procedures/production-release.md#production-deploy-window-github-workflows)
 
-Each target is an operationally independent App Service in its own resource group — the gate that matters is the GitHub Environment protection rule on `production`, not workflow-internal chaining.
+Each target is an operationally independent App Service in its own resource group — the gate that matters is the production gate, not workflow-internal chaining. It has two parts: the deploy window, in which the owner gives the deploy identity its Azure role for one deploy, and the reviewer of the GitHub environment `production`, which applies only while the repository is public.
 
 ## Quality Gates
 
@@ -161,7 +163,8 @@ Iterates every `.github/workflows/*.yml`, queries each workflow's 7-day run hist
 |-----------|-----------|-----------|-------|
 | Depends on | Azure App Service | Deployment slots, slot swap | Zero-downtime deployment |
 | Depends on | Azure OIDC | Federated credentials | `id-token: write` permission |
-| Depends on | GitHub Environments | Protection rules, required reviewers | Manual approval gates |
+| Depends on | GitHub Environments | OIDC subject per environment, branch restriction; required reviewers while the repository is public | Part of the production gate |
+| Depends on | Azure RBAC | Role granted for one deploy by `scripts/deploy/Open-ProdDeployWindow.ps1` | Part of the production gate |
 | Consumed by | Developers | PR checks, deployment summaries | Quality feedback loop |
 | Consumed by | Operations | Issue-based reporting | Nightly/weekly tracking issues |
 
@@ -174,14 +177,14 @@ Iterates every `.github/workflows/*.yml`, queries each workflow's 7-day run hist
 | Slot-swap for API deployment | Staging slot + swap | Zero-downtime; instant rollback by re-swapping | -- |
 | OIDC for Azure auth | Federated credentials, no stored secrets | More secure; no secret rotation needed | -- |
 | ADR tests non-blocking | PR comment, not merge blocker | Avoid blocking velocity while building awareness | -- |
-| Nightly health checks | Separate from CI; `nightly-health.yml` runs daily 06:00 UTC | Deeper analysis without slowing PRs | -- |
+| Nightly health checks | Separate from CI; `nightly-health.yml` runs daily 09:40 UTC | Deeper analysis without slowing PRs | -- |
 | Rolling GitHub issues | Single issue updated nightly, separate weekly | Prevents issue sprawl; trend visibility | -- |
 | Matrix build (Debug + Release) | Both configs tested in CI | Catches config-specific issues (e.g., conditional compilation) | -- |
 
 ## Constraints
 
 - **MUST**: Never `cancel-in-progress` on deployment workflows
-- **MUST**: Require manual approval (GitHub environment protection) before production deployments
+- **MUST**: Keep a human decision before every production deployment (the [production gate](../procedures/production-release.md#production-deploy-window-github-workflows))
 - **MUST**: Auto-rollback if production health check fails after swap
 - **MUST**: Use OIDC federated credentials for Azure login (no stored client secrets)
 - **MUST NOT**: Skip tests in CI for regular deployments (only `workflow_dispatch` with `skip-tests` for emergencies)

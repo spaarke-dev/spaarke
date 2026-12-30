@@ -1,0 +1,224 @@
+{
+  "schemaVersion": "rule-golden-v1",
+  "ruleKey": "GB-PAT-ANNUITY-DIVISIONAL",
+  "description": "Draft - not counsel-verified. Synthetic rights (no client data). Expected dates come from the cited law, not from the engine.",
+  "calendarKnownAt": "2026-12-09T00:00:00Z",
+  "facts": { "asset.renewalScope.code": "ENGINE_MANAGED", "asset.renewalInstruction.code": "ASK", "asset.renewalInstruction.source": "DEFAULT", "asset.renewalInstruction.fromPeriod": null },
+  "cases": [
+    {
+      "key": "divisional-year-five",
+      "title": "Divisional filed 2021-11-10: year 5 counts from the filing date of the earlier application",
+      "source": "Patents Act 1977, sections 15(9) and 25; Patents Rules 2007, rule 37",
+      "action": { "typeCode": "ASSET.GRANT.RECORDED", "baseDate": "2023-06-10" },
+      "asOf": "2023-06-10",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "GB",
+        "asset.filingType.code": "XX-PAT-DIV",
+        "asset.status.stageCode": "GRANTED",
+        "asset.parent.filingTypeCode": "XX-PAT-APP",
+        "asset.parent.dates.filing": "2020-03-15",
+        "asset.parentChain.firstApplication.filingTypeCode": "XX-PAT-APP",
+        "asset.parentChain.firstApplication.filingDate": "2020-03-15",
+        "asset.dates.filing": "2021-11-10",
+        "asset.dates.grant": "2023-06-10",
+        "asset.renewal": null
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "period:5/due",
+            "taskType": "TASK.PAY_ANNUAL_MAINTENANCE_FEE",
+            "class": "Mandatory",
+            "computed": "2024-03-31",
+            "due": "2024-03-31",
+            "finalDue": "2024-09-30"
+          }
+        ],
+        "renewals": [
+          {
+            "member": "period:5",
+            "period": 5,
+            "periodKind": "ANNUITY",
+            "basisDate": "2020-03-15",
+            "due": "2024-03-31",
+            "graceEnd": "2024-09-30",
+            "nextRenewal": "2024-03-31"
+          }
+        ]
+      }
+    },
+    {
+      "key": "divisional-of-a-pct-entry",
+      "title": "Divisional of a PCT entry: year 5 counts from the international filing date, 2020-03-15",
+      "source": "Patents Act 1977, sections 15(9), 25 and 89B(1); Patents Rules 2007, rule 37",
+      "action": { "typeCode": "ASSET.GRANT.RECORDED", "baseDate": "2023-06-10" },
+      "asOf": "2023-06-10",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "GB",
+        "asset.filingType.code": "XX-PAT-DIV",
+        "asset.status.stageCode": "GRANTED",
+        "asset.parent.filingTypeCode": "XX-PAT-NP",
+        "asset.parent.dates.filing": "2020-03-15",
+        "asset.parentChain.firstApplication.filingTypeCode": "WO-PAT-PCT",
+        "asset.parentChain.firstApplication.filingDate": "2020-03-15",
+        "asset.dates.filing": "2021-11-10",
+        "asset.dates.grant": "2023-06-10",
+        "asset.renewal": null
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "period:5/due",
+            "taskType": "TASK.PAY_ANNUAL_MAINTENANCE_FEE",
+            "class": "Mandatory",
+            "computed": "2024-03-31",
+            "due": "2024-03-31",
+            "finalDue": "2024-09-30"
+          }
+        ],
+        "renewals": [
+          {
+            "member": "period:5",
+            "period": 5,
+            "periodKind": "ANNUITY",
+            "basisDate": "2020-03-15",
+            "due": "2024-03-31",
+            "graceEnd": "2024-09-30",
+            "nextRenewal": "2024-03-31"
+          }
+        ]
+      }
+    },
+    {
+      "key": "divisional-of-a-divisional",
+      "title": "Divisional of a divisional: year 5 counts from the filing date of the first application, 2020-03-15",
+      "source": "Patents Act 1977, sections 15(9) and 25; Patents Rules 2007, rule 37",
+      "action": { "typeCode": "ASSET.GRANT.RECORDED", "baseDate": "2023-06-10" },
+      "asOf": "2023-06-10",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "GB",
+        "asset.filingType.code": "XX-PAT-DIV",
+        "asset.status.stageCode": "GRANTED",
+        "asset.parent.filingTypeCode": "XX-PAT-DIV",
+        "asset.parent.dates.filing": "2021-04-20",
+        "asset.parentChain.firstApplication.filingTypeCode": "XX-PAT-APP",
+        "asset.parentChain.firstApplication.filingDate": "2020-03-15",
+        "asset.dates.filing": "2021-11-10",
+        "asset.dates.grant": "2023-06-10",
+        "asset.renewal": null
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "period:5/due",
+            "taskType": "TASK.PAY_ANNUAL_MAINTENANCE_FEE",
+            "class": "Mandatory",
+            "computed": "2024-03-31",
+            "due": "2024-03-31",
+            "finalDue": "2024-09-30"
+          }
+        ],
+        "renewals": [
+          {
+            "member": "period:5",
+            "period": 5,
+            "periodKind": "ANNUITY",
+            "basisDate": "2020-03-15",
+            "due": "2024-03-31",
+            "graceEnd": "2024-09-30",
+            "nextRenewal": "2024-03-31"
+          }
+        ]
+      }
+    },
+    {
+      "key": "neg-divisional-of-a-pct-entry",
+      "title": "Divisional of a PCT entry whose PCT application is not recorded: nothing, the first application of the chain is not known",
+      "source": "Patents Rules 2007, rules 37 and 38; Patents Act 1977, section 25(4)",
+      "action": { "typeCode": "ASSET.GRANT.RECORDED", "baseDate": "2023-06-10" },
+      "asOf": "2023-06-10",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "GB",
+        "asset.filingType.code": "XX-PAT-DIV",
+        "asset.status.stageCode": "GRANTED",
+        "asset.parent.filingTypeCode": "XX-PAT-NP",
+        "asset.parent.dates.filing": "2020-03-15",
+        "asset.parentChain.firstApplication.filingTypeCode": "XX-PAT-NP",
+        "asset.parentChain.firstApplication.filingDate": "2020-03-15",
+        "asset.dates.filing": "2021-11-10",
+        "asset.dates.grant": "2023-06-10",
+        "asset.renewal": null
+      },
+      "expect": { "tasks": [], "renewals": [], "reason": "FirstApplicationTypeNotCounted" }
+    },
+    {
+      "key": "neg-divisional-with-a-pct-parent",
+      "title": "Divisional whose recorded parent is a PCT application: not planned, a divisional comes from a national application",
+      "source": "Patents Rules 2007, rules 37 and 38; Patents Act 1977, section 25(4)",
+      "action": { "typeCode": "ASSET.GRANT.RECORDED", "baseDate": "2023-06-10" },
+      "asOf": "2023-06-10",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "GB",
+        "asset.filingType.code": "XX-PAT-DIV",
+        "asset.status.stageCode": "GRANTED",
+        "asset.parent.filingTypeCode": "WO-PAT-PCT",
+        "asset.parent.dates.filing": "2020-03-15",
+        "asset.parentChain.firstApplication.filingTypeCode": "WO-PAT-PCT",
+        "asset.parentChain.firstApplication.filingDate": "2020-03-15",
+        "asset.dates.filing": "2021-11-10",
+        "asset.dates.grant": "2023-06-10",
+        "asset.renewal": null
+      },
+      "expect": { "tasks": [], "renewals": [], "reason": "RuleNotMatched" }
+    },
+    {
+      "key": "three-years-together",
+      "title": "Counted from 2018-09-20, granted 2024-07-01: years 5 to 7 are one payment; the anniversary 2024-09-20 is within the three months after the grant",
+      "source": "Patents Rules 2007, rule 37(3); Patents (Fees) Rules 2007, rule 4(2) and (4); Patents Act 1977, section 25(4)",
+      "action": { "typeCode": "ASSET.GRANT.RECORDED", "baseDate": "2024-07-01" },
+      "asOf": "2024-07-01",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "GB",
+        "asset.filingType.code": "XX-PAT-DIV",
+        "asset.status.stageCode": "GRANTED",
+        "asset.parent.filingTypeCode": "XX-PAT-APP",
+        "asset.parent.dates.filing": "2018-09-20",
+        "asset.parentChain.firstApplication.filingTypeCode": "XX-PAT-APP",
+        "asset.parentChain.firstApplication.filingDate": "2018-09-20",
+        "asset.dates.filing": "2022-03-10",
+        "asset.dates.grant": "2024-07-01",
+        "asset.renewal": null
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "period:5/due",
+            "taskType": "TASK.PAY_ANNUAL_MAINTENANCE_FEE",
+            "class": "Mandatory",
+            "computed": "2024-10-31",
+            "due": "2024-10-31",
+            "finalDue": "2025-04-30"
+          }
+        ],
+        "renewals": [
+          {
+            "member": "period:5",
+            "period": 5,
+            "throughPeriod": 7,
+            "periodKind": "ANNUITY",
+            "basisDate": "2018-09-20",
+            "due": "2024-10-31",
+            "graceEnd": "2025-04-30",
+            "nextRenewal": "2024-10-31"
+          }
+        ]
+      }
+    }
+  ]
+}

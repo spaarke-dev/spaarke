@@ -287,7 +287,7 @@ public class ExternalMessageEndpointsTests
             "_sprk_createdbycontact_value,_createdby_value,createdon,sprk_isinternalonly,sprk_privilegeclassification,statuscode," +
             "_sprk_communicationthread_value,_sprk_regardingproject_value,_sprk_regardingmatter_value,_sprk_regardingworkassignment_value," +
             "_sprk_regardinganalysis_value,_sprk_regardingbudget_value,_sprk_regardingevent_value," +
-            "_sprk_regardinginvoice_value,_sprk_regardingreportcard_value," +
+            "_sprk_regardinginvoice_value,_sprk_regardingipfamily_value,_sprk_regardingipright_value,_sprk_regardingreportcard_value," +
             // ebilling-r1 task 130-0b F3b fix round 1: the one filing edge the invoice ancestor walk follows that is not selected above.
             "_sprk_regardingservicerequest_value&" +
             "$expand=createdby($select=applicationid,accessmode)&");
@@ -2031,6 +2031,55 @@ public class ExternalMessageEndpointsTests
             "matters", record, Holding("matters", record, ExternalAccessLevel.Collaborate, CallerPrincipalPlane.Workforce), null);
 
         CanCreateOf(result).Should().BeFalse();
+    }
+
+    // #3154 review round 2 (part 4): the post box for a licensed user whose Create on the matter is ONLY its linked
+    // WorkforceHome contact's (CallerPrincipal.LinkedContactOnlyRights). It is decided on the principal the post route would
+    // hand its handler: with no checker nothing linked-only is offered (fail closed); with a checker, only where the role
+    // lets that contact post (the post route's ceiling, Create on sprk_communication).
+
+    /// <summary>A licensed user (not Dataverse-decided) holding Collaborate on <paramref name="matter"/>; <paramref name="linkedOnly"/>:
+    /// all of it only through the linked contact's grant.</summary>
+    private CallerPrincipal LinkedUserOn(Guid matter, bool linkedOnly)
+    {
+        var systemUserId = Guid.NewGuid();
+        _identity.Setup(i => i.IsExternalAsync(systemUserId, It.IsAny<CancellationToken>())).ReturnsAsync(false);
+        var collaborate = ExternalAccessLevels.ToAccessRights(ExternalAccessLevel.Collaborate);
+        return new CallerPrincipal
+        {
+            Plane = CallerPrincipalPlane.Workforce,
+            ContactId = Guid.NewGuid(),
+            SystemUserId = systemUserId,
+            Email = "licensed@customer.test",
+            ProjectAccess = Array.Empty<CallerProjectAccess>(),
+            MatterAccess = new Dictionary<Guid, AccessRights> { [matter] = collaborate },
+            WorkAssignmentAccess = new Dictionary<Guid, AccessRights>(),
+            LinkedContactOnlyRights = linkedOnly
+                ? new Dictionary<(ExternalGrantRootType, Guid), AccessRights> { [(ExternalGrantRootType.Matter, matter)] = collaborate }
+                : new Dictionary<(ExternalGrantRootType, Guid), AccessRights>(),
+            LinkedContactGrantsOpenRecords = linkedOnly,
+        };
+    }
+
+    [Theory]
+    [InlineData("linked-only, no checker", true, "none", false)]                     // must fire: fail closed
+    [InlineData("linked-only, role lacks Create on sprk_communication", true, "unmet", false)] // must fire
+    [InlineData("linked-only, role meets the post ceiling", true, "met", true)]       // must not
+    [InlineData("the user's own, no checker", false, "none", true)]                   // must not: only the linked term is withheld
+    public async Task Thread_ForALinkedUser_CanCreate_IsThePostRoutesAnswer_ForTheLinkedTerm(
+        string because, bool linkedOnly, string checker, bool expected)
+    {
+        var record = Guid.NewGuid();
+        SetupMessages();
+        Sprk.Bff.Api.Tests.AccessControl.WorkforceCeilingDouble? ceiling = checker == "none"
+            ? null
+            : new Sprk.Bff.Api.Tests.AccessControl.WorkforceCeilingDouble();
+        if (checker == "unmet")
+            ceiling!.Ceiling = CeilingRouteTestData.Without(WorkforceRoleCeilingGate.CommunicationTable, AccessRights.Create);
+
+        var result = await GetWithCeiling("matters", record, LinkedUserOn(record, linkedOnly), ceiling);
+
+        CanCreateOf(result).Should().Be(expected, because);
     }
 
     // A caller whose access Dataverse decides (FR-20): the thread asks Dataverse exactly what the post route asks — through

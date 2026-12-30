@@ -208,10 +208,12 @@ Describe 'Set-BffDecisionRecordReaderRole.ps1 (mocked Dataverse)' {
         { & $script:Script @a 6>&1 2>&1 | Out-Null } | Should -Throw
     }
 
-    It 'the platform-added list is the same in this script, in Deploy-EbillingBillingAdminRole.ps1 and in provisioning H7b S29' {
+    It 'the platform-added list is the same in this script, in Deploy-EbillingBillingAdminRole.ps1 (its grants file) and in provisioning H7b S29' {
         $mine = Get-ScriptListValue $script:Script '$PlatformAdded'
         @($mine | Sort-Object) | Should -Be @($script:PlatformNine | Sort-Object)
-        $admin = Get-ScriptListValue (Join-Path $script:RepoRoot 'scripts' 'ebilling' 'Deploy-EbillingBillingAdminRole.ps1') '$PlatformDefaults'
+        # Deploy-EbillingBillingAdminRole.ps1 reads its $PlatformDefaults from config/billing-admin-role-grants.json.
+        $admin = @((Get-Content -Raw (Join-Path $script:RepoRoot 'config' 'billing-admin-role-grants.json') | ConvertFrom-Json).platformDefaults)
+        $admin.Count | Should -Be 9
         @($admin | Sort-Object) | Should -Be @($mine | Sort-Object)
         $cs = Get-Content -Raw (Join-Path $script:RepoRoot 'src' 'server' 'services' 'Sprk.Provisioning.ControlPlane.Core' 'Handlers' 'SecureRecordSetup' 'SecureRecordSetupProcedure.cs')
         $block = [regex]::Match($cs, 'DecisionRecordReaderPlatformAddedPrivileges\s*=\s*\[(?<b>[^\]]*)\]')

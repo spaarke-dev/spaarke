@@ -36,7 +36,7 @@ The column is **secured** (`IsSecured` 1) and sits in the same two field securit
 
 | Profile | Members | Read | Update | Create |
 |---|---|---|---|---|
-| `Spaarke BFF-Managed Field Readers` | Every business unit default team (every user keeps reading it; a secured column is hidden from anyone without Read) | Yes | No | No |
+| `Spaarke BFF-Managed Field Readers` | Every business unit default team (every user keeps reading it; a secured column is hidden from anyone without Read), except the ontology writer's unit and `External Collaborators` (owner decision OQ-1 (a), 2026-12-06: that team holds no field-security profile) | Yes | No | No |
 | `Spaarke BFF-Managed Field Writers` | The BFF application user(s) only | Yes | Yes | Yes |
 
 The precedent for a secured contact lookup written by the BFF is `sprk_externalrecordaccess.sprk_grantedbycontact`.

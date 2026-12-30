@@ -63,7 +63,7 @@ import {
   type ITodoActionWebApi,
   type ToolbarActionContext,
 } from '../ToolbarActions';
-import type { ITodo } from '../../../types/entities';
+import type { ITodo } from '@spaarke/smart-todo-components';
 
 // ---------------------------------------------------------------------------
 // Test fixtures

@@ -977,6 +977,49 @@ describe('v1.6.0 BFF re-file (task 147 r1)', () => {
     expect(result.error).toBe('A record this to-do is filed under was not found.');
   });
 
+  // spaarkeai-word-add-in-r1 task 158 fix round 3 (item 4): a re-file the BFF saved with some of the email's documents
+  // still being filed (its 409 refile_unfinished, which `refileThroughBff` resolves as `documentsStillFiling`) is a
+  // success, flagged — never an error.
+  test('task 158 fix 3 item 4: a selection the BFF saved with documents still being filed is a success, flagged', async () => {
+    const webApi = makeWebApi();
+    const refile = jest.fn().mockResolvedValue({ documentsStillFiling: true });
+    const result = await applyRegardingSelection(
+      { webApi, refileThroughBff: refile, hostEntity: 'sprk_todo', hostRecordId: HOST_TODO },
+      { entityType: 'sprk_matter', recordId: MATTER_1, recordName: 'M' },
+      undefined,
+      makeFetch({ sprk_todo: FULL_NAV_PROPS }) as unknown as typeof fetch
+    );
+
+    expect(result.success).toBe(true);
+    expect(result.documentsStillFiling).toBe(true);
+    expect(result.error).toBeUndefined();
+  });
+
+  test('task 158 fix 3 item 4: a CLEAR the BFF saved with documents still being filed is a success, flagged', async () => {
+    const webApi = makeWebApi();
+    const refile = jest.fn().mockResolvedValue({ documentsStillFiling: true });
+    const result = await clearRegarding(
+      { webApi, refileThroughBff: refile, hostEntity: 'sprk_todo', hostRecordId: HOST_TODO },
+      makeFetch({ sprk_todo: FULL_NAV_PROPS }) as unknown as typeof fetch
+    );
+
+    expect(result.success).toBe(true);
+    expect(result.documentsStillFiling).toBe(true);
+  });
+
+  test('task 158 fix 3 item 4: a plain re-file carries no documentsStillFiling flag', async () => {
+    const webApi = makeWebApi();
+    const result = await applyRegardingSelection(
+      { webApi, refileThroughBff: jest.fn().mockResolvedValue({}), hostEntity: 'sprk_todo', hostRecordId: HOST_TODO },
+      { entityType: 'sprk_matter', recordId: MATTER_1, recordName: 'M' },
+      undefined,
+      makeFetch({ sprk_todo: FULL_NAV_PROPS }) as unknown as typeof fetch
+    );
+
+    expect(result.success).toBe(true);
+    expect(result.documentsStillFiling).toBeUndefined();
+  });
+
   test('a CLEAR of a saved child host goes through the BFF too (a re-file out of its parent)', async () => {
     const webApi = makeWebApi();
     const refile = jest.fn().mockResolvedValue(undefined);

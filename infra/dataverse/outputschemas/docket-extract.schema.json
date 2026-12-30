@@ -1,0 +1,77 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "baseDateKind",
+    "baseDateValue",
+    "baseDateQuote",
+    "assetNumberKind",
+    "assetNumberNormalised",
+    "assetNumberQuote",
+    "facts"
+  ],
+  "properties": {
+    "baseDateKind": {
+      "type": "string",
+      "enum": [
+        "mailDate",
+        "notificationDate",
+        "documentDate",
+        "transactionDate",
+        "NONE"
+      ],
+      "description": "Which of the office's own dates the base date is: mailDate (mailing date), notificationDate (issue or notification date), documentDate (date printed on the document itself) or transactionDate (date of the office transaction the item reports). NONE when no office date is stated."
+    },
+    "baseDateValue": {
+      "type": "string",
+      "description": "The office's own date for this communication as yyyy-MM-dd, restating a date the item prints. Never the date an email was sent or forwarded, never a response due date, never computed. Empty when the date is not stated, or when day and month cannot be told apart."
+    },
+    "baseDateQuote": {
+      "type": "string",
+      "description": "Passage copied exactly from one part of the item that states the base date. Empty when baseDateValue is empty."
+    },
+    "assetNumberKind": {
+      "type": "string",
+      "description": "The kind of office number assetNumberNormalised is, using a kind name from numberKinds in the Input when supplied (for example applicationNumber or serialNumber). NONE when there is no number."
+    },
+    "assetNumberNormalised": {
+      "type": "string",
+      "description": "The office number of the right this communication is about, without spaces, slashes or commas. Not the number of a parent, related, priority or earlier application. Empty when the item does not make clear which number it is about."
+    },
+    "assetNumberQuote": {
+      "type": "string",
+      "description": "Passage copied exactly from one part of the item that states the number, as printed. Empty when assetNumberNormalised is empty."
+    },
+    "facts": {
+      "type": "array",
+      "description": "The facts actionType declares and the item states, one entry per fact. Empty when the item states none. Never a fact actionType does not declare, never a placeholder.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "values",
+          "quote"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The fact name, copied from the facts actionType declares."
+          },
+          "values": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The fact value or values normalised by the fact type: date yyyy-MM-dd, period P3M or P30D, integer digits, boolean true or false, code or codeList values from the fact vocabulary. One entry for a single value."
+          },
+          "quote": {
+            "type": "string",
+            "description": "Passage copied exactly from one part of the item that states the value. Never empty for a returned fact."
+          }
+        }
+      }
+    }
+  }
+}

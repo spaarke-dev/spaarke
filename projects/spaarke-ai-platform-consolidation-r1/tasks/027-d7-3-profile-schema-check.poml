@@ -1,0 +1,103 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="027" project="spaarke-ai-platform-consolidation-r1">
+  <metadata>
+    <title>D7-3: accelerator profile validates against the positions schema</title>
+    <phase>2b D7</phase>
+    <gate>blocked: specialist Phase 1 positions schema merged</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Tags testing, unit-test; adds one test-only .cs file in tests/Spaarke.ArchTests, no production code.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Schema-validation test with a canonical reference (D7SharedNdaStandardGuardTests) once the schema exists.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Gated on specialist-legal-agents-r1's Phase 1 positions schema; not schedulable until it merges.</parallel-reason>
+    <deps>none</deps>
+    <tags>testing, unit-test</tags>
+  </metadata>
+
+  <prompt>Once the server positions schema has merged, add a blocking ArchTest that validates the accelerator profile file format and the NDA topic catalogue against that schema and its topic ids, so a user's profile imports into Spaarke.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in xUnit source-scan tests and JSON Schema.</role>
+  <goal>`tests/Spaarke.ArchTests/D7ProfilePositionsSchemaGuardTests.cs` passes on the branch and fires on an unknown topic id and on an invalid position.</goal>
+
+  <context>
+    <background>FR-12 (D7 item 3: the positions schema and topic ids, the upgrade path). The profile is written by `spaarke-accelerator-setup` (`references/profile-template.md`): a "House positions" section, one line per position as `topic id: position`. The topic catalogue is `src/accelerators/practices/nda/topics.yaml`; `playbook_parse.py --profile` reads the same lines. The schema does not exist yet; specialist-legal-agents-r1 owns it. RC1: topic ids unchanged (coordination-map D7 row 3).</background>
+    <relevant-files>
+      <file role="new">tests/Spaarke.ArchTests/D7ProfilePositionsSchemaGuardTests.cs</file>
+      <file role="canonical-reference">tests/Spaarke.ArchTests/D7SharedNdaStandardGuardTests.cs</file>
+      <file role="canonical-reference">src/accelerators/core/skills/spaarke-accelerator-setup/references/profile-template.md</file>
+      <file role="canonical-reference">src/accelerators/practices/nda/topics.yaml</file>
+      <file role="canonical-reference">src/accelerators/core/engines/playbook_parse.py</file>
+    </relevant-files>
+  </context>
+
+  <constraints>
+    <constraint source="project">Scope: gate. Start only when the specialist schema is on master; record its path and commit in task notes. Do not guess or create it.</constraint>
+    <constraint source="project">Scope: the rule. Every `topics.yaml` topic id exists in the schema; a house-position line in the template's format with a known id and an accepted position validates; an unknown id or a rejected position fails. Schema ids missing from the catalogue are reported only if the owners say they must match.</constraint>
+    <constraint source="project">Scope: content ownership. The schema is specialist-legal-agents-r1's; the template and catalogue acclerator-r1's. This task changes neither.</constraint>
+    <constraint source="project">Scope: test project. The guard lives in `tests/Spaarke.ArchTests` (blocking tier) with must-fire and must-not-fire controls over in-memory profile text.</constraint>
+    <constraint source="project">Scope: coordination (coordination/README.md). specialist-legal-agents-r1 and acclerator-r1 agree the check before merge; record replies in task notes for 070 to log.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>projects/spaarke-ai-platform-consolidation-r1/coordination/coordination-map.md</file>
+    </files>
+    <patterns>
+      <pattern name="D7 guard" location="tests/Spaarke.ArchTests/D7SharedNdaStandardGuardTests.cs">Reads accelerator files; owners named in the failure message.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Confirm the schema is merged; record its path, commit and topic-id source in notes.</step>
+    <step order="2">Write the facts: catalogue ids are schema ids; a well-formed house-positions section validates.</step>
+    <step order="3">Add controls: unknown id fails; rejected position fails; valid line passes; another practice's prefix is ignored, as `playbook_parse.py` does.</step>
+    <step order="4">Seeding proof: rename one id in an in-memory catalogue, confirm the guard fails naming it; record in notes.</step>
+    <step order="5">Send the check to specialist-legal-agents-r1 and acclerator-r1; record replies in notes.</step>
+    <step order="6">Run tests: `dotnet test tests/Spaarke.ArchTests`; all pass.</step>
+    <step order="7">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="8">If any deviations from plan, document in projects/spaarke-ai-platform-consolidation-r1/notes/</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the schema cannot express a profile house position, STOP and report to specialist-legal-agents-r1, acclerator-r1 and the owner; do not adapt either side.</trigger>
+    <trigger>If catalogue and schema ids differ on master, STOP and report the drift; a baseline needs both owners' agreement.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>CAPABILITY-INDEX: no row for D7 checks. notes/reuse-scan.md: no D7-3 row (no schema yet); `playbook_parse.py --profile` checks a playbook catalogue, not the server schema.</existing>
+    <extension>No: D7SharedNdaStandardGuardTests checks D7-1; its pattern is reused.</extension>
+    <cost-of-doing-nothing>A standalone-edition profile fails to import into Spaarke, and no build fails when the schema or the catalogue changes.</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">Run tests/Spaarke.ArchTests</tool>
+    <tool name="gh">Confirm the schema PR merged</tool>
+  </tools>
+
+  <outputs>
+    <output type="test">tests/Spaarke.ArchTests/D7ProfilePositionsSchemaGuardTests.cs</output>
+    <output type="docs">projects/spaarke-ai-platform-consolidation-r1/notes/027-d7-3-schema.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Must-not-fire: the guard passes against the real catalogue, template format and schema.</criterion>
+    <criterion testable="true">Must-fire: a profile line with an unknown topic id is reported with the id.</criterion>
+    <criterion testable="true">Must-fire: a profile line with a position the schema rejects is reported.</criterion>
+    <criterion testable="true">Negative: a line for another practice's prefix is not reported.</criterion>
+    <criterion testable="true">Schema path and commit, the seeding proof and both owners' agreement are recorded in task notes before merge.</criterion>
+    <criterion testable="true">Cover the stated contract plus the edge cases named above; anything beyond needs a one-line justification in task notes.</criterion>
+  </acceptance-criteria>
+
+  <notes>Spec FR-12, NFR-05. Receiving covers 20 of 24 topics by design: a playbook fact, not a schema failure.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

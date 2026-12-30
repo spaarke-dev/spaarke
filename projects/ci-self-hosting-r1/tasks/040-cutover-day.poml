@@ -1,0 +1,119 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="040" project="ci-self-hosting-r1">
+  <metadata>
+    <title>Cutover day: Pro, private, verify, register, canary</title>
+    <phase>5 Cutover and migration</phase>
+    <gate>blocked until 020-026 (except a cancelled 015), 032 and 034 are complete and the owner sets the date (D1, D2)</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Irreversible and outward-facing ordered procedure; depends on 3+ tasks</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>High-risk ordered procedure with security-critical ordering and many owner approvals</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Ordered live procedure with the owner; main session (the coordinator) only</parallel-reason>
+    <deps>001, 020, 021, 022, 023, 024, 025, 026, 032, 034</deps>
+    <tags>devops, ci-cd, azure, config</tags>
+  </metadata>
+
+  <prompt>Run cutover day with the owner: confirm readiness, then in order: GitHub Pro, repository private, ruleset verified, production trust narrowed, runner VM deployed and registered, canary green. Verify after every step and stop at the first failed verification.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Release coordinator running a live change with the owner. You prepare, verify and record; the owner performs every purchase, setting change and registration.</role>
+  <goal>The repository is private on GitHub Pro; the master ruleset blocks a red PR; production deploy workflows trust only the new identities; the runner VM is deployed and its runners are registered and idle; the canary is green; CI_SELF_HOSTED is still unset. notes/cutover-log.md records each step, who did it, the time and the verification result.</goal>
+
+  <context>
+    <background>A self-hosted runner must never serve a public repository, and the protections that end with the switch must already be replaced. The order of operations is the safety mechanism. Design section 5.2 step 3.</background>
+    <relevant-files>
+      <file role="canonical-reference">projects/ci-self-hosting-r1/design.md</file>
+      <file role="canonical-reference">projects/ci-self-hosting-r1/notes/private-readiness.md</file>
+      <file role="canonical-reference">projects/ci-self-hosting-r1/notes/prod-window-owner-steps.md</file>
+      <file role="canonical-reference">projects/ci-self-hosting-r1/notes/secrets-map.md</file>
+      <file role="canonical-reference">scripts/ci-runners/README.md</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="001" status="pending">Record owner decisions D1 to D7</dependency>
+      <dependency task="020" status="pending">Private-readiness inventory and history scan</dependency>
+      <dependency task="021" status="pending">Secret scanning with gitleaks in three layers</dependency>
+      <dependency task="022" status="pending">Trivy without SARIF upload; artifact retention</dependency>
+      <dependency task="023" status="pending">No deploy secret reaches a CI job</dependency>
+      <dependency task="024" status="pending">Runner expression in the router tiers and the runner policy guard</dependency>
+      <dependency task="025" status="pending">Pin actions by commit SHA in CI workflows</dependency>
+      <dependency task="026" status="pending">Production deploy window</dependency>
+      <dependency task="032" status="pending">Benchmark one VM and recommend a size</dependency>
+      <dependency task="034" status="pending">Runner health check, canary workflow, alerts and budget</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Order is binding: (1) readiness check, (2) GitHub Pro, (3) private, (4) ruleset verification, (5) settings read-back, (6) production trust narrowed and proven, (7) VM deployed, (8) runners registered, (9) canary. No step starts before the previous step's verification has passed and been written to the log.</constraint>
+    <constraint source="project">No runner is registered while `gh api repos/spaarke-dev/spaarke --jq .visibility` returns `public`. Check immediately before step 8.</constraint>
+    <constraint source="project">Every purchase, repository setting, federated-credential change and runner registration is done by the owner, or by this session only after the owner approves that specific action in this conversation on that day. An approval given earlier or for another step does not count.</constraint>
+    <constraint source="project">If step 4 fails (a PR with a failing required check can be merged), the next action is to ask the owner to make the repository public again; nothing later runs.</constraint>
+    <constraint source="project">This task does not set CI_SELF_HOSTED. Task 041 does.</constraint>
+    <constraint source="project">No secret, token or registration token is written to the log, a file or a command argument.</constraint>
+    <constraint source="project">This task does not weaken, skip or delete a test or a CI check to make something pass; a failing test is fixed in this task's PR (root CLAUDE.md section 6; spec NFR-01).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/ci-self-hosting-r1/CLAUDE.md</file>
+      <file>projects/ci-self-hosting-r1/spec.md</file>
+      <file>projects/ci-self-hosting-r1/design.md</file>
+      <file>.claude/constraints/provisioning.md</file>
+      <file>.claude/constraints/azure-deployment.md</file>
+      <file>.claude/constraints/auth.md</file>
+      <file>docs/guides/GITHUB-ACTIONS-AZURE-OIDC-SETUP.md</file>
+      <file>docs/procedures/production-release.md</file>
+      <file>docs/procedures/workflow-incident-response.md</file>
+      <file>.claude/skills/ci-cd/SKILL.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">Readiness: confirm on master that tasks 020 to 026 (except a cancelled 015), 032 and 034 are done; the "must fix before the switch" and "owner must rotate" lists in notes/private-readiness.md are empty; no deploy secret is at repository level (or the recorded exceptions); the Router is green on master; no production deploy is in progress. Tell every active session, through the coordinator, that CI settings change today.</step>
+    <step order="2">Owner: buy GitHub Pro for the account. Verify: `gh api user --jq .plan.name` (as the owner) reports pro.</step>
+    <step order="3">Owner: change the repository to private. Verify: visibility is `private`; a logged-out request to the repository URL returns 404.</step>
+    <step order="4">Verify the ruleset: `gh api repos/spaarke-dev/spaarke/rulesets` shows `master: require CI Router` active with both required checks. Then prove it: open a scratch PR whose Router fails (a deliberate compile error in a scratch file) and confirm the merge is blocked in the UI and by `gh pr merge`. Close the PR and delete the branch. If the merge is not blocked: stop and ask the owner to switch back to public.</step>
+    <step order="5">Read back settings against notes/private-readiness.md: environments and their branch rules, variables, secret names, Actions permissions. Record every difference. Confirm the gitleaks Tier 1 job ran on the scratch PR and that the Trivy jobs pass without SARIF upload.</step>
+    <step order="6">Owner, from notes/prod-window-owner-steps.md: remove the `environment:production` (and external-spa-prod) trust from the shared app so only the new identities are trusted. Verify with a production workflow dry run chosen by the owner: refused without a window. If the owner schedules a real production deploy today, verify once with a window.</step>
+    <step order="7">With the owner's approval: deploy the runner stack with the size from notes/benchmark.md (what-if first). Verify: what-if after deploy shows no change; the VM has no identity; the NSG has no inbound allow rule.</step>
+    <step order="8">Check visibility is `private`. Owner: create a repository registration token and type it into scripts/ci-runners/register-runners.sh through `az vm run-command`. Verify: `gh api repos/spaarke-dev/spaarke/actions/runners` lists every slot as online and idle with the right labels.</step>
+    <step order="9">Dispatch runner-canary.yml. Verify: both jobs green; tool versions match global.json and .nvmrc; `sudo -n true` fails; free disk above 50%.</step>
+    <step order="10">Confirm runner-health.yml's next run reports ok for every check.</step>
+    <step order="11">Write notes/cutover-log.md: each step, who, when (UTC), verification output (no secrets), and anything deferred.</step>
+    <step order="12">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="13">If any deviations from plan, document in projects/ci-self-hosting-r1/notes/.</step>
+  </steps>
+
+  <escalation>
+    <trigger>Ask for the owner's approval, separately and on the day, before each of: buying GitHub Pro; changing visibility; changing any federated credential; deploying the runner stack; registering runners; and before asking to switch back to public. Each is a purchase, a repository setting, an identity change or a billed resource that only the owner decides (root CLAUDE.md §6). Carry on with read-only verification while waiting.</trigger>
+    <trigger>Ask for the owner's approval before any production deploy or dry run that could change production, because production deploys are the owner's (root CLAUDE.md §6).</trigger>
+  </escalation>
+
+  <tools>
+    <tool name="gh">GitHub CLI: read runs, jobs and settings; open PRs</tool>
+    <tool name="dotnet">Build and run ArchTests and unit tests</tool>
+    <tool name="terminal">pwsh, bash, az, actionlint</tool>
+  </tools>
+
+  <outputs>
+    <output type="docs">projects/ci-self-hosting-r1/notes/cutover-log.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Repository visibility is `private` and the account plan is Pro.</criterion>
+    <criterion testable="true">A scratch PR with a failing Router could not be merged (evidence in the log).</criterion>
+    <criterion testable="true">Negative: a production deploy workflow dispatched without an open window is refused by Azure (evidence in the log).</criterion>
+    <criterion testable="true">Negative: the log shows visibility `private` checked immediately before runner registration; no runner registration predates the visibility change (compare timestamps).</criterion>
+    <criterion testable="true">Every runner slot is online and idle; the canary is green on both labels; the slot user cannot sudo.</criterion>
+    <criterion testable="true">CI_SELF_HOSTED is unset at the end of this task, and a ready PR still runs on hosted runners.</criterion>
+    <criterion testable="true">notes/cutover-log.md contains no token or secret value (verified with gitleaks on the file).</criterion>
+  </acceptance-criteria>
+
+  <notes>After the switch hosted runners are 2 vCPU and billed until wave 1: keep the gap between this task and task 041 short. The owner can run the visibility change from Settings → General → Danger Zone; this session never does it.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

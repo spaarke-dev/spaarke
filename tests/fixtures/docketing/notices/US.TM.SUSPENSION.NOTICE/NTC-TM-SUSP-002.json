@@ -1,0 +1,101 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-TM-SUSP-002",
+  "synthetic": true,
+  "channel": "emailWithAttachment",
+  "email": {
+    "from": "USPTO Trademark Notices <no-reply@tmnotices.uspto.example>",
+    "to": [
+      "docketing@ashgrove-whitlow.example"
+    ],
+    "sentAt": "2026-10-26T17:32:00Z",
+    "subject": "Notice of Suspension - Serial 97/431838",
+    "body": "Please find attached the official communication for serial 97/431838.\nThe full text is in the attached PDF. No further action has been taken on our side.\n\nDocket system notice, do not reply."
+  },
+  "attachments": [
+    {
+      "fileName": "communication-002.pdf",
+      "contentType": "application/pdf",
+      "textSource": "pdfText",
+      "text": "United States Patent and Trademark Office\nNotice of Suspension\nSerial Number: 97/431838\nMark: SUNDERLING\nIssue Date: 2026-10-21\nApplicant: Oakhallow Robotics Corporation\nAttorney Docket No.: FVB-3926\n\nExamination is suspended because of a pending request to divide the application. The applicant need not respond now. Status will be reviewed every 6 months.\n\nGoods and services: Class 9: downloadable software for fleet scheduling.\n\nTrademark examining attorneys communicate by electronic mail; replies are filed through the electronic system."
+    }
+  ],
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.TM.SUSPENSION.NOTICE",
+    "ipType": "TRADEMARK",
+    "office": "US",
+    "recognition": {
+      "expected": "titlePhrase",
+      "signals": [
+        {
+          "kind": "titlePhrase",
+          "value": "Notice of Suspension",
+          "span": {
+            "part": "email.subject",
+            "start": 0,
+            "end": 20,
+            "text": "Notice of Suspension"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "notificationDate",
+      "value": "2026-10-21",
+      "span": {
+        "part": "attachment.0",
+        "start": 117,
+        "end": 127,
+        "text": "2026-10-21"
+      }
+    },
+    "fields": [
+      {
+        "name": "suspensionReason",
+        "value": "REQUEST_TO_DIVIDE",
+        "span": {
+          "part": "attachment.0",
+          "start": 237,
+          "end": 280,
+          "text": "a pending request to divide the application"
+        }
+      },
+      {
+        "name": "statusCheckPeriod",
+        "value": "P6M",
+        "span": {
+          "part": "attachment.0",
+          "start": 348,
+          "end": 356,
+          "text": "6 months"
+        }
+      },
+      {
+        "name": "markText",
+        "value": "SUNDERLING",
+        "span": {
+          "part": "attachment.0",
+          "start": 94,
+          "end": 104,
+          "text": "SUNDERLING"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "serialNumber",
+      "normalised": "97431838",
+      "span": {
+        "part": "email.subject",
+        "start": 30,
+        "end": 39,
+        "text": "97/431838"
+      }
+    },
+    "variant": [
+      "clean-attachment",
+      "iso-date",
+      "number-no-commas"
+    ]
+  }
+}

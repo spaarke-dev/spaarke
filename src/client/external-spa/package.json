@@ -11,7 +11,8 @@
     "lint": "eslint src tests",
     "lint:fix": "eslint src tests --fix",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit -p tsconfig.json"
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "typecheck:tests": "node ../../../scripts/tsc-surface-gate.mjs --project tsconfig.test.json --baseline tsc-tests-baseline.json --fail-on-stale"
   },
   "dependencies": {
     "@azure/msal-browser": "^5.5.0",

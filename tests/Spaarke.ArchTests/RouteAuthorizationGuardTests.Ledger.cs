@@ -40,6 +40,11 @@ public partial class RouteAuthorizationGuardTests
             + "and into Api/Ontology/OntologyAdminAuthoringEndpoints.cs by OntologyAdminAuthoringEndpoints.MapOntologyAdminAuthoringEndpoints"
             + "(group) (task 101), and calls app.MapOntologyAdminClassificationEndpoints() for Api/Ontology/OntologyAdminClassificationEndpoints.cs "
             + "(task 103), which declares its own group under the same URL prefix; it also registers GET /capabilities itself (task 104)."),
+        new Aggregator("Api/Rules/RulesEndpoints.cs",
+            "/api/rules + RequireAuthorization (RulesEndpoints.cs, spaarke-rules-engine-r1 task 210, FR-13), bound into the Rules{Area}Endpoints files "
+            + "by RulesEndpoints.Register{Area}Routes(group) (qualified, because the slots are partial methods in other files). Pure aggregator: it registers "
+            + "no route itself, so it is not a census file; the area files with no route yet are empty stubs. Each area's file joins GovernedFiles "
+            + "when its task registers a route."),
         new Aggregator("Api/ExternalAccess/ExternalAccessEndpoints.cs",
             "externalGroup /api/v1/external + RequireAuthorization(ExternalCollaboration) + CallerPrincipal (:54-57) and "
             + "adminGroup /api/v1/external-access + RequireAuthorization + AddDelegationRuleFilter (:123-126), bound into "
@@ -177,10 +182,78 @@ public partial class RouteAuthorizationGuardTests
         // ---- admin, insights, memory, notifications ----
         new GovernedFile("Api/Admin/JobsEndpoints.cs", Scope.RouteLevelGate,
             "/api/admin/jobs/* — background-job inspection and control, SystemAdmin."),
+        new GovernedFile("Api/Admin/OnboardingAdminEndpoints.cs", Scope.RouteLevelGate,
+            "POST /api/admin/onboarding/batches/{batchId}/approve (spaarke-data-onboarding-r1 task 036c, FR-03): approve a validated "
+            + "import batch, behind AddImportBatchAuthorizationFilter (membership of the configured batch approver team AND the batch owned by "
+            + "that team; the caller from WhoAmI over their own token, membership and owner read app-only). A non-member, an unknown batch and a "
+            + "foreign one are the same 404; every other refusal, fault or timeout is the same 403; inside, the "
+            + "caller's own Read on the batch is asked with their token and a missing or unreadable batch is one 404. Task 048 adds POST "
+            + "/api/admin/onboarding/batches (create; membership of the same team, every refusal 403) and PUT "
+            + "/api/admin/onboarding/batches/{batchId}/trigger-policy (membership AND the batch owned by that team; a non-member, an unknown "
+            + "batch and a foreign one are the same 404), behind the same filter with OnboardingCapability.OperateBatch. Task 035 adds PUT "
+            + "/api/admin/onboarding/batches/{batchId}/fallback-team, authorized as the trigger-policy route is. Task 034 adds "
+            + "GET /api/admin/onboarding/batches/{batchId}/match-pairs and POST /api/admin/onboarding/batches/{batchId}/match-confirmations, "
+            + "authorized as the approve route is; inside, a caller flagged external and one without their own Read on the batch get the same 404, "
+            + "a record is read as the caller, and whoever created or staged the batch cannot confirm."),
         new GovernedFile("Api/Admin/IntakeRunsAdminEndpoints.cs", Scope.RouteLevelGate,
             "/api/admin/intake/* — intake run list and detail, intake dead-letter lists and re-drive, SystemAdmin on the group (spaarke-intake-pipeline-r1 task 023)."),
+        new GovernedFile("Api/Admin/HeldEmailAdminEndpoints.cs", Scope.RouteLevelGate,
+            "/api/admin/communications/held — held inbound e-mails: list, send again, remove, SystemAdmin on the group (admin-monitoring-list-r1 task 023b)."),
         new GovernedFile("Api/Admin/MembershipAdminEndpoints.cs", Scope.RouteLevelGate,
             "/api/admin/membership/* — membership discovery audit and cache refresh, SystemAdmin."),
+        new GovernedFile("Api/Rules/RulesStoreEndpoints.cs", Scope.GroupGated,
+            "/api/rules/releases* — rules release import and the applied release's manifest row, SystemAdmin on each route (spaarke-rules-engine-r1 task 210, FR-13), "
+            + "then the docketing administrator marker RequireDocketingAdministrator (task 418); the rules browser reads of a release's rules (task 606a, FR-39) "
+            + "carry the same two."),
+        new GovernedFile("Api/Rules/RulesAdminEndpoints.cs", Scope.GroupGated,
+            "/api/rules/settings* — the docketing settings (read, one version, propose, apply), SystemAdmin on each route then the docketing administrator "
+            + "marker RequireDocketingAdministrator (the caller's own prvReadsprk_RuleSimulation, asked as the caller; spaarke-rules-engine-r1 task 418, FR-26)."),
+        new GovernedFile("Api/Rules/RulesProvenanceEndpoints.cs", Scope.GroupGated,
+            "/api/rules/tasks/{id}/provenance (internal users only first: the closure and interactive routes' RequireInternalCallerAsync, a contact, a flagged or unresolvable "
+            + "caller or a lookup fault is the uniform 403 and nothing is read; uac-r2 pre-master route pass K2; then the caller's Read on the Task through the shared record-route filter) and /api/rules/reports/by-version "
+            + "(SystemAdmin, then the docketing administrator marker RequireDocketingAdministrator, task 418; per-reader counts, aggregate only) under the "
+            + "/api/rules group (spaarke-rules-engine-r1 task 419, FR-27)."),
+        new GovernedFile("Api/Rules/RulesInteractiveEndpoints.cs", Scope.GroupGated,
+            "/api/rules/actions/{actionId}/preview and /commit — internal users only first (the closure routes' RequireInternalCallerAsync; a contact, a flagged or "
+            + "unresolvable caller or a lookup fault is 403; uac-r2 pre-master ruling 2026-12-13), then each carries RecordRouteAccessAuthorizationFilter(\"write\", sprk_events, actionId): the caller's own "
+            + "rights on the Action's sprk_event row (no Read, an absent row or a probe fault: the uniform 404; Read without Write: 403), BEFORE anything is read or "
+            + "evaluated; the right's facts are then read as the caller (an unreadable right: the same uniform 404). The commit executes only the plan that hashes to "
+            + "the previewed hash (409 otherwise) through the one executor (spaarke-rules-engine-r1 task 408, FR-16). 401/403/404 proven by "
+            + "tests/integration/auth/Rules/InteractiveAuthTests.cs."),
+        new GovernedFile("Api/Rules/RulesFieldOutcomesEndpoints.cs", Scope.GroupGated,
+            "/api/rules/events/{targetId}/held-changes/{heldChangeId}/accept — three endpoint filters before the handler, all as the caller and failing closed "
+            + "(uac-r2 K1): internal users only (CallerExternality.ClassifyCallerAsync; a contact, a flagged or unresolvable caller or a lookup fault is 403), "
+            + "RecordRouteAccessAuthorizationFilter(\"read\", sprk_events, heldChangeId) and RecordRouteAccessAuthorizationFilter(\"write\", sprk_events, targetId) "
+            + "(no Read, an absent row or a probe fault: the uniform 404; Read without Write on the target: 403). An unknown held change and one naming another row "
+            + "are the same uniform 404. AcceptHeldChangeService.AcceptAsync's only caller (AcceptHeldChangeCallerGuardTests) (spaarke-rules-engine-r1 task 422). "
+            + "401/403/404 proven by tests/integration/auth/Rules/HeldChangeAcceptAuthTests.cs."),
+        new GovernedFile("Api/Rules/RulesReminderSweepEndpoints.cs", Scope.GroupGated,
+            "/api/rules/tasks/{taskId}/reminders/{offset}/snooze, /suppress and /override — internal users only (the closure routes' RequireInternalCallerAsync; a contact, a "
+            + "flagged or unresolvable caller or a lookup fault is 403), then RecordRouteAccessAuthorizationFilter on the Task's sprk_event row, as the caller: \"read\" for a snooze "
+            + "(owner ruling 2026-12-23: it moves the caller's own reminder only), \"write\" for suppress and override (no Read, an absent row or a probe fault: the uniform 404; "
+            + "Read without Write: 403). The person a snooze belongs to is the systemuserid the first filter resolved, never the request's (spaarke-rules-engine-r1 #4473). "
+            + "401/403/404 proven by tests/integration/auth/Rules/ReminderRequestAuthTests.cs."),
+        new GovernedFile("Api/Rules/RulesReviewQueueEndpoints.cs", Scope.GroupGated,
+            "/api/rules/review-queue: the docket candidate review queue (spaarke-rules-engine-r1 task 501, FR-28, FR-29). The list, the card and the four dispositions "
+            + "are internal users only (RequireInternalCallerAsync). The card adds RequireReadableCandidate (the caller reads the candidate's right, else the uniform 404) "
+            + "reassign and dismiss RequireWritableCandidate (also the caller's Write on that right: Read without Write is 403), confirm and correct RequireConfirmableCandidate (also the event create check and every fact value readable); the list checks each candidate in its "
+            + "handler path (HandlerDecisions); the labelled-example export is administrators only (AdminOnlyRoutes). 401/403/404 proven by "
+            + "tests/integration/auth/Rules/ReviewQueueAuthTests.cs."),
+        new GovernedFile("Api/Rules/RulesClosuresEndpoints.cs", Scope.GroupGated,
+            "/api/rules/tasks/{taskId}/close, /api/rules/tasks/{taskId}/confirm and /api/rules/tasks/close-bulk — internal users only (CallerExternality.ClassifyCallerAsync; a contact, a flagged or "
+            + "unresolvable caller or a lookup fault is 403), then the caller's own Write on each Task: the close and the confirm carry RecordRouteAccessAuthorizationFilter(\"write\", "
+            + "sprk_events, taskId) (no Read, an absent row or a probe fault: the uniform 404; Read without Write: 403), the bulk close asks the same decision "
+            + "(DecideRouteRecordAsync) per item in its handler (HandlerDecisions), and a close that closes firstCompletes siblings asks it for every sibling too "
+            + "(spaarke-rules-engine-r1 task 409a; the confirm is task 409b: one held item, no siblings, the source Action check, then the origin check, then the right check). "
+            + "Every close, bulk item and confirm also asks it for the row's source Action, before the origin check (task 409c: an absent Action, no Read, no Write or a fault is one 403). "
+            + "401/403/404 proven by tests/integration/auth/Rules/ClosureAuthTests.cs."),
+        new GovernedFile("Api/Rules/RulesTimelineEndpoints.cs", Scope.GroupGated,
+            "/api/rules/rights/{id}/timeline and /api/rules/families/{id}/timeline — read-only, under the /api/rules group (signed-in), internal users only (AddEndpointFilter(RequireInternalCallerAsync), the shared uac-r2 filter: a contact, an external or a lookup fault is a 403 before anything is read; TimelineAuthTests must-fire). The right is then read AS THE CALLER, with no "
+            + "record-route filter because the route names an IP right (sprk_ipright, not in this build) and no Action: its facts through the fact source with FactCaller.ForUser "
+            + "(an unreadable right: the same uniform 404 as an absent one, before anything else is read), its recorded Actions and Tasks through IDataverseUserClient "
+            + "(the caller's own security context: an event the caller cannot read is in no entry and no count; their refusal is 403), and a family's members listed as the caller "
+            + "(IFamilyMemberSource; none registered today: 503). Nothing is written (spaarke-rules-engine-r1 task 420, FR-20, FR-37). 401/403/404 proven by "
+            + "tests/integration/auth/Rules/TimelineAuthTests.cs."),
         new GovernedFile("Api/Admin/RecordMatchingAdminEndpoints.cs", Scope.RouteLevelGate,
             "/api/admin/record-matching/* — record-index sync behind sign-in only (sweep S-47, S-48, S-77; task 165)."),
         new GovernedFile("Api/Insights/InsightEndpoints.cs", Scope.RouteLevelGate,
@@ -202,6 +275,12 @@ public partial class RouteAuthorizationGuardTests
             "/api/memory/pins/* — the caller's pins; create/update take a caller-chosen matter, checked AppendTo as the caller "
             + "before the write, and update/delete answer another user's pin exactly as an unknown one (task 166; sweep S-43, "
             + "S-68; owner round 12 item 4)."),
+        new GovernedFile("Api/AgentProfiles/AgentProfileEndpoints.cs", Scope.RouteLevelGate,
+            "/api/agent-profile/* — the profile page (specialist-legal-agents-contracts-r2 task 030). The /matter/{matterId} routes carry "
+            + "the credited AddRecordRouteAccessAuthorizationFilter on sprk_matters (Read to view, Write to change; no Read is the uniform "
+            + "404). The /person routes act on the token's own user only (no id names another user) and are waived below. Every route is "
+            + "internal users only: the resolver and writer classify the caller with CallerExternality.ClassifyCallerAsync (a flagged "
+            + "sprk_isexternal caller is the 403 CALLER_EXTERNAL, a lookup fault the 503 PROFILE_UNAVAILABLE; uac-r2 F1)."),
         new GovernedFile("Api/Notifications/NotificationsEndpoints.cs", Scope.RouteLevelGate,
             "the caller's own notification negotiate, pending list and dismiss."),
 
@@ -212,11 +291,10 @@ public partial class RouteAuthorizationGuardTests
             + "precondition (task 161; sweep S-07, S-33..S-35, S-58..S-62); GET /{id}/status was DELETED (S-79)."),
         new GovernedFile("Api/CommunicationTemplateEndpoints.cs", Scope.RouteLevelGate,
             "the email composer's template render: Read on the regarding record and an impersonated template read (task 161; "
-            + "sweep S-08)."),
+            + "sweep S-08); and the template LIST (GET /api/communications/templates, ontology task 189, #3806): one query run "
+            + "AS the caller, no id, no app-only read."),
         new GovernedFile("Api/CommunicationDraftEndpoints.cs", Scope.RouteLevelGate,
             "the email composer's AI draft over caller-supplied text."),
-        new GovernedFile("Api/AcsEventGridEndpoints.cs", Scope.RouteLevelGate,
-            "the ACS Event Grid ingress — anonymous, with an OPTIONAL shared secret (task-167 UNOWNED-NEW, assigned to 161)."),
 
         // ---- Compose: the eight files the /api/compose aggregator binds ----
         // Reasons ported from the integration branch's guard (task 166's rewrites), in this structure's shape.
@@ -363,6 +441,15 @@ public partial class RouteAuthorizationGuardTests
             + "fault are one 404 with no data. The read is app-only (IntakeRunStore, intake job type only, status columns only); a read "
             + "fault after authorization is 503; an output document id is shown only when it is filed on the request and the caller can "
             + "read it (IntakeRunStatusService.CallerReadableOutputs, asked as the caller; an unknown answer is 503)."),
+        new GovernedFile("Api/Intake/IntakeSubmitEndpoints.cs", Scope.RouteLevelGate,
+            "POST /api/intake/requests (spaarke-intake-pipeline-r1 task 022, FR-14) -- the Console door: submit ONE file the caller uploaded "
+            + "into their own chat session as one service request. The route carries the credited AddEndpointFilter<IntakeSubmitAuthorizationFilter>: "
+            + "the door switch (503), the idempotency key and request type (400), then the session named in the body must be the caller's own "
+            + "(SessionOwnershipFilterExtensions.FindOwnedSessionAsync, the SessionOwnershipFilter lookup; a missing, unowned or another "
+            + "user's session is the one 404, and so is a file not in that session's upload manifest). The bytes are read from the session's "
+            + "own upload cache, never from a caller-named id. The request is owned by the caller's default team through the owner "
+            + "resolver (ActingUserTeam; a refusal creates nothing: 403 / 500); the container is the resolver's fallback container only "
+            + "(a secure or fail-closed answer is 422)."),
         new GovernedFile("Api/FieldMappings/FieldMappingEndpoints.cs", Scope.RouteLevelGate,
             "field-mapping configuration reads, type validation, and the push route: Read on the source as the caller, children "
             + "read and written impersonated (task 166; sweep S-67)."),
@@ -371,9 +458,11 @@ public partial class RouteAuthorizationGuardTests
         new GovernedFile("Api/Finance/FinanceRollupEndpoints.cs", Scope.RouteLevelGate,
             "matter/project rollup recalculation, Read on the parent as the caller (task 130)."),
         new GovernedFile("Api/Finance/RateCardImportEndpoints.cs", Scope.RouteLevelGate,
-            "/api/finance/ratecards/* (ebilling-r1 task 078, FR-29) -- rate card and timekeeper workbook template, import and publish. "
+            "/api/finance/ratecards/* (ebilling-r1 task 078, FR-29) -- rate card and timekeeper workbook template, import, publish and the delete of a Draft card. "
             + "Each route declares the Dataverse table privileges the caller must hold (AddFinanceAuthorizationFilter, D-76, fail closed), "
-            + "plus a Read check on any matter, project or work assignment the card is scoped to; the eBilling kill switch runs after it."),
+            + "then the eBilling kill switch, then the caller's rights on the card's place: import asks Read on the Procedure Version and Write on "
+            + "the Procedure it belongs to (read from the stored row; a missing or unreadable version is one 404); publish and delete ask Write on the "
+            + "Procedure of the card's version, which the write then re-checks. Nobody is asked for Write on the version (ISS-082, ISS-084)."),
         new GovernedFile("Api/Finance/RuleSetEndpoints.cs", Scope.RouteLevelGate,
             "/api/finance/rulesets/* (ebilling-r1 task 076, FR-28) -- list / read a rule set with its rules, "
             + "edit / accept / reject a rule, publish, assign, visibility. Task 116 RETIRED POST / (create from a source document) and POST "
@@ -395,14 +484,14 @@ public partial class RouteAuthorizationGuardTests
             + "sprk_policy; POST .../retire -- the same plus Write on sprk_policy. Task 116 adds two routes in this file (the count of endpoint "
             + "files is unchanged): POST .../versions/{versionId}/draft -- BillingAdminAuthorization.DraftProcedureVersion: Write on the Procedure "
             + "(Record path) plus DraftRules() (Write on sprk_ruleset, Create on sprk_policy and sprk_policyversion) plus DecideRule()'s privileges "
-            + "(what a reject of the drafts needs), no Delete check (EB-D-216); then, in the handler, the version's own Read and Write (K1), and "
+            + "(what a reject of the drafts needs), no Delete check (EB-D-216); then, in the handler, Read on the version and Write on its Procedure (K1; ISS-082), and "
             + "BEFORE any read of draft state the reject route's two caller checks on the version's rule set, by the same bodies its filters run: "
             + "RuleSetEndpoints.CallerAccessToTheRuleSetRefusalAsync (Read on the set, answered as the missing-version 404, its record when "
             + "record-scoped) and BillingAdminAuthorization.CallerRightsOnTheRuleSetsProcedureRefusalAsync (Write on its Procedure, 403) "
             + "(EB-D-216a: row-level rights on draft rows are not the gate). A superseded draft outside the checked set or version is 409 "
             + "ruleset.redraft_scope_mismatch, nothing written; the route holds the drafting job's per-version lock around plan, deactivate and "
             + "queue (409 ruleset.drafting_in_progress when a run holds it), and the application deactivates the drafts all or none; PUT .../versions/{versionId}/file "
-            + "-- WriteProcedure, then the file store's own step 0 and the caller's Write on the version (UploadForCallerAsync). On both, a version of "
+            + "-- WriteProcedure, then the file store's own step 0 and the caller's right to change the version (UploadForCallerAsync; ISS-082). On both, a version of "
             + "another Procedure is the unknown-id 404. The eBilling kill switch runs after it."),
         new GovernedFile("Api/Finance/ProcedureAssignmentEndpoints.cs", Scope.RouteLevelGate,
             "POST /api/finance/{matters|projects|workassignments}/{recordId}/procedure-assignments and .../rule-overrides/exclude (ebilling-r1 "
@@ -587,6 +676,17 @@ public partial class RouteAuthorizationGuardTests
             + "Task 260 (ISS-014) adds the stamp's read-only secure-record isolation census behind the same role: it reads the "
             + "security directory (business units, roles, users, teams) as the BFF and returns only the scheduled job's result "
             + "(status, verdict, findings) — no business record is read or returned, nothing is written."),
+        new GovernedFile("Api/Onboarding/OwnerAnswersEndpoints.cs", Scope.RouteLevelGate,
+            "POST /api/onboarding/batches/{batchId}/owner-answers (spaarke-data-onboarding-r1 task 015 slice 4e-2): the import job asks "
+            + "which team owns the rows it is about to write, behind AddOwnerAnswersAuthorizationFilter (an application role of its own "
+            + "on an app-only token, and one enabled application user), then the batch must be one that identity claimed, or a Staged "
+            + "one nobody else claimed; every other batch is one 404. Reads only; answers a team id or a code, never a person or the "
+            + "Secure team."),
+        new GovernedFile("Api/Onboarding/PersonAnswersEndpoints.cs", Scope.RouteLevelGate,
+            "POST /api/onboarding/batches/{batchId}/person-answers (spaarke-data-onboarding-r1 task 035): the import job asks who the "
+            + "entries of a users map are, behind AddOwnerAnswersAuthorizationFilter and the owner-answers route's own batch gate "
+            + "(OwnerAnswersEndpoints.OpenAsync); every other batch is the same one 404. Reads only; answers a contact id, a user id or "
+            + "a code, never a name, and one code for a user that is missing, ambiguous, an application or outside the customer's units."),
         new GovernedFile("Api/ExternalAccess/PersonAccessAdministrationEndpoints.cs", Scope.RouteLevelGate,
             "POST /api/v1/external-access/remove-person and /reinstate-person: person-level removal and reinstatement of external "
             + "access, behind AddExternalAccessAdministratorAuthorizationFilter (membership of the standing-grant administrators "
@@ -611,8 +711,69 @@ public partial class RouteAuthorizationGuardTests
             + "app-only, version-conditioned pair write). Field-mapping task 020 (FR-15): the create also takes sprk_matter and "
             + "sprk_project (roots: the same caller checks, record-first owner, a project under a secure record created into "
             + "isolation by the secure-create plan) and the optional mappingSourceEntity/mappingSourceId query, which authorizes "
-            + "nothing: the source is Read-probed AS THE CALLER in the service (FR-04), unreadable = no mapping + a warning."),
+            + "nothing: the source is Read-probed AS THE CALLER in the service (FR-04), unreadable = no mapping + a warning. "
+            + "spaarkeai-mcp-bff-api-r3 task 028 (FR-16; owner 2026-12-13, ADR-002 path C): PUT .../sprk_project/{projectId}/matters/{matterId} "
+            + "links an existing project and matter (the N:N sprk_Project_Matter_nn); credited by AddRecordRouteAccessAuthorizationFilter "
+            + "TWICE (ChildRecordEndpoints.cs MapChildRecordEndpoints): project.link_matter (Read+Append) on sprk_projects({projectId}), "
+            + "matter.link_project (Read+Append; a symmetric N:N needs Append on both tables) on sprk_matters({matterId}); no Read is the uniform 404. The handler "
+            + "(LinkProjectToMatterAsync) then writes the $ref as the caller through IDataverseUserClient only; no app-only client."),
 
+        // ---- IP module: added by spaarke-ip-module-r1 task 021 (owner 2026-12-08, E1) ----
+        new GovernedFile("Api/Ip/IpEndpoints.cs", Scope.RouteLevelGate,
+            "The /api/ip group: internal users only on the whole group (the shared AddEndpointFilter(RequireInternalCallerAsync): a contact, a flagged or unresolvable caller or a lookup fault is 403 "
+            + "before anything is read; RouteAuthorizationGuardTests.Ip, IpEndpointsContractTests). "
+            + "PATCH /api/ip/{table}/{id:guid}/key-fields -- the typed change of an IP right's or family's key fields. The decision is in "
+            + "the handler, AS THE CALLER (IDataverseUserClient): the row is read as the caller (unreadable and missing: one 404), the "
+            + "records the change names are read as the caller, and the one write is the caller's own version-conditional PATCH, so "
+            + "Dataverse applies their Write, Append and AppendTo. IP records are created through the child-records route. "
+            + "Task 025: DELETE /api/ip/iprightlinks/{id:guid} -- the one BFF delete of an IP link (every generic delete refuses the table); "
+            + "the link, its right and the right's links are read AS THE CALLER, the required-link rule runs, and the delete is the caller's own. "
+            + "Task 023 adds PATCH /api/ip/rights/{id:guid}/stage (the typed stage change) to the same group, decided the same way (see its HandlerDecision). "
+            + "Task 035 adds PATCH /api/ip/{table}/{id:guid}/party (the typed change of an inventor link's or ownership row's rule columns), decided the same way. "
+            + "Task 064 adds GET /api/ip/rights/{id:guid}/reinstatement and POST /api/ip/rights/{id:guid}/reinstate (the reinstatement of a lapsed right and its preview), decided the same way. "
+            + "B4 adds PATCH /api/ip/rights/{id:guid}/base-date (the typed change of a right's two base dates): read as the caller, Write checked as the caller, "
+            + "written by the application (see its HandlerDecision). "
+            + "GET and POST /api/ip/renewals/{id:guid}/close-period (a person closes a renewal period, and what the form shows before), GET and POST /api/ip/renewals/{id:guid}/closed-by-mistake and "
+            + "POST /api/ip/renewals/{id:guid}/true-outcome (a person states that the close was a mistake, and records what is true): the caller's Read, and Write for a POST, on the renewal's right "
+            + "are asked AS THE CALLER before the availability, the row or a rule; a renewal that is not there and a right the caller may not use are one 404 (see their HandlerDecisions)."),
+
+        // ---- IP administration: added by spaarke-ip-module-r1 task 027 (FR-04, FR-15, FR-27) ----
+        new GovernedFile("Api/Ip/IpAdminEndpoints.cs", Scope.RouteLevelGate,
+            "The IP administrator routes under /api/ip/admin (their own group, mapped from MapIpEndpoints): PATCH /filing-types/{id:guid} (a firm's name, hidden flag and suffix only; "
+            + "any other column is ip_reference_row_protected before a read), GET and PUT /numbering (the family pattern and scope, validated by IpNumberPattern.Parse), "
+            + "POST /families/{id:guid}/renumber and POST /rights/{id:guid}/renumber (audited, old number kept as an alias), and POST /renewals/{id:guid}/true-outcome (the true outcome of a period whose statement "
+            + "of a mistake has a record that is not trusted; the administrator's own Read and Write on the right are asked as well), and GET /unfinished (what stays unfinished on IP rights: found as the application, "
+            + "answered with the rights the administrator can read, id and name read as the caller, and one general mark for all others; it writes nothing). The whole group is for internal users only "
+            + "(the shared AddEndpointFilter(RequireInternalCallerAsync), first) and sits behind AddIpAdministratorAuthorizationFilter (the IP Administrator role, named in configuration, assigned to the caller directly; one uniform 403)."),
+
+        // ---- IP module lookups: added by spaarke-ip-module-r1 task 028 (FR-13, FR-25) ----
+        new GovernedFile("Api/Ip/IpLookupEndpoints.cs", Scope.RouteLevelGate,
+            "GET /api/ip/lookups/{offices,filing-types,allowed-parents} and POST /api/ip/lookups/inventor-matches (POST so the inventor name is never in a URL) -- the pickers' read routes, in their own authorized, "
+            + "rate-limited /api/ip/lookups group (the internal scheme only: the external collaboration scheme is not accepted), internal users only on the whole group "
+            + "(the shared AddEndpointFilter(RequireInternalCallerAsync), 403 before any lookup). offices, filing-types and "
+            + "inventor-matches decide in the handler, AS THE CALLER (IDataverseUserClient): every list is the caller's own read, so Dataverse applies "
+            + "their table privileges and row access (HandlerDecisions). allowed-parents carries the credited AddRecordRouteAccessAuthorizationFilter "
+            + "(read on the family named in the query, one 403 for a denied and an unknown family) and then reads the family's rights as the caller."),
+
+        // ---- IP family wizard: added by spaarke-ip-module-r1 task 036 (FR-19, NFR-02) ----
+        new GovernedFile("Api/Ip/IpFamilyWizardEndpoints.cs", Scope.RouteLevelGate,
+            "POST /api/ip/family-wizard/preview and POST /api/ip/family-wizard/commit (POST so member facts are never in a URL), in their own authorized, rate-limited "
+            + "/api/ip/family-wizard group mapped from MapIpEndpoints, internal users only on the whole group (the shared AddEndpointFilter(RequireInternalCallerAsync), "
+            + "403 before the body is judged). Both carry the credited AddRecordRouteAccessAuthorizationFilter (read on the basis right's FAMILY, "
+            + "the family read off the basis right AS THE CALLER; a right the caller cannot read, an unknown right and a denied family are one 403), after a shape-only "
+            + "filter. The preview then reads everything as the caller (IpFamilyWizardService) and writes nothing; the commit (task 037b b2b) "
+            + "then runs IpWizardCallerGate fresh as the caller (Write on the family, Read+AppendTo on the basis, Create, AppendTo on the matter, "
+            + "eligibility, wall, approvers) and binds the run before any write; every refusal is the gate's one 403."),
+        // ---- IP fact read model: added by spaarke-ip-module-r1 task 061 (FR-21, FR-23) ----
+        new GovernedFile("Api/Ip/IpFactEndpoints.cs", Scope.RouteLevelGate,
+            "GET /api/ip/rights/{id:guid}/facts, in its own authorized, rate-limited /api/ip/rights group mapped from MapIpEndpoints, internal users only on the whole group "
+            + "(the shared AddEndpointFilter(RequireInternalCallerAsync): 403, whatever the right). The route carries the credited "
+            + "AddRecordRouteAccessAuthorizationFilter in its fixed-entity-set form (read on sprk_iprights, route key id, as the caller): a right the caller cannot read, an id that names no right "
+            + "and a probe fault are one uniform 404 (ProblemDetailsHelper.UniformRecordNotFound). The handler requires the filter's published answer for this right "
+            + "(TryGetAuthorizedRights; none, or no Read, is the same 404), then reads the right as the application through IpFactSource (the engine port IIpFactSource's one adapter), "
+            + "resolving the caller as an enabled, internal person; EVERY related right the document shows (ancestor, child or designation, link end), in the same family or another, is held to the "
+            + "caller's own Read on that right and is absent, as if it did not exist, when unreadable. Every handler refusal (right gone, no person, family unreadable, an unanswered question) is the "
+            + "filter's own 404 body. Identifiers, codes, dates and counts only (ADR-015)."),
         // ---- Office add-in ----
         new GovernedFile("Api/Office/OfficeEndpoints.cs", Scope.RouteLevelGate,
             "/api/office/* — save (EntityAccessFilter + OfficeVersionSave), jobs (JobOwnershipFilter), todo and quickcreate "
@@ -687,6 +848,17 @@ public partial class RouteAuthorizationGuardTests
             + "sprk_processingjob, this route only; the group's filter refuses a workforce contact whose role lacks either (403) before "
             + "the requester check. Output document ids are only those the requester's own GET /servicerequests/{id}/documents would "
             + "list (ExternalProjectDataEndpoints.ListedDocumentIdsAsync, that route's workforce ceiling included)."),
+        new GovernedFile("Api/ExternalAccess/ExternalIntakeClassificationEndpoints.cs", Scope.GroupGated,
+            "POST /api/v1/external/servicerequests/{id}/documents/{documentId}/classification (spaarke-intake-pipeline-r1 task 021c-4) and "
+            + "POST /api/v1/external/servicerequests/{id}/submit (task 021c-5) on the COLLABORATION group: classify the caller's own upload "
+            + "for the Front Door subject picker, and submit the ticked uploads for review. Both handlers ask the upload route's record gate "
+            + "(ExternalProjectDataEndpoints.RightsForDocumentParentAsync: the requester of the service request through the "
+            + "service-requests module) and require Create, then the document gate IntakeRunStore.IsRequesterContentAsync (active, filed "
+            + "on this request, created by the caller by the upload writer's creator rule) on the document or on every ticked id; anything "
+            + "else is the uniform 404. Workforce ceiling: classify RequireWorkforceCeiling(WorkforceRoleCeilingGate.UploadServiceRequestDocument), "
+            + "the upload route's own; submit RequireWorkforceCeiling(WorkforceRoleCeilingGate.SubmitServiceRequest), the create route's "
+            + "(uac-r2 ruling: submit completes the requester's own create). App-only reads and writes, no OBO; the answers carry no "
+            + "reasoning and no document text."),
         new GovernedFile("Api/ExternalAccess/ExternalInvoiceSubmissionEndpoints.cs", Scope.GroupGated,
             "POST /api/v1/external/{matters|projects|workassignments}/{id}/invoice-submissions, GET /api/v1/external/invoice-submissions"
             + "/{id} and GET /api/v1/external/invoice-submissions (ebilling-r1 task 044, FR-17 SPA channel, NFR-10) on the COLLABORATION "
@@ -1355,7 +1527,87 @@ public partial class RouteAuthorizationGuardTests
     // r2 task 001's AgentEndpoints.cs removal (-1).
     // 161 / 158 -> 160 (2026-12-01, spaarke-intake-pipeline-r1 merge of master 0478529063): master 158 plus this branch's net +2
     // (task 025 net 0, task 024 +2).
-    private const int ExpectedEndpointFileCount = 160;
+    // 160 -> 161 (2026-12-02, spaarke-intake-pipeline-r1 task 021c-4). Net +1: Api/ExternalAccess/ExternalIntakeClassificationEndpoints.cs
+    // ADDED -- POST /api/v1/external/servicerequests/{id:guid}/documents/{documentId:guid}/classification (GroupGated; the decision is
+    // in the handler: HandlerDecisions below, the upload route's RightsForDocumentParentAsync). Classified by GovernedFiles.
+    // 161 -> 162 (2026-12-05, spaarke-intake-pipeline-r1 task 022, FR-14). Net +1: Api/Intake/IntakeSubmitEndpoints.cs ADDED --
+    // POST /api/intake/requests (RouteLevelGate: the credited AddEndpointFilter<IntakeSubmitAuthorizationFilter>, the caller's own
+    // chat session). Classified by GovernedFiles.
+    // 162 -> 163 (2026-12-09, spaarke-data-onboarding-r1 task 036c, FR-03). Net +1: Api/Admin/OnboardingAdminEndpoints.cs ADDED --
+    // POST /api/admin/onboarding/batches/{batchId:guid}/approve. Classified by GovernedFiles (RouteLevelGate), AdminMechanism
+    // (AddImportBatchAuthorizationFilter) and AdminOnlyRoutes. The filter consults OnboardingCapabilityAuthority (DecisionServices: WhoAmI
+    // through CallerRecordAccessProbe, then one app-only teammembership read), so it passes Rule B.
+    // 163 unchanged (2026-12-09, spaarke-data-onboarding-r1 task 048): two routes added to Api/Admin/OnboardingAdminEndpoints.cs
+    // (POST /batches, PUT /batches/{batchId:guid}/trigger-policy), no file added. AdminOnlyRoutes and the mechanism text updated.
+    // Unchanged again (2026-12-27, the same project, task 035): PUT /batches/{batchId:guid}/fallback-team added to that file.
+    // Unchanged again (2026-12-30, the same project, task 034): GET match-pairs and POST match-confirmations added to that file.
+    // 162 -> 163 (2026-12-09, spaarke-rules-engine-r1 task 210, FR-13). Net +1: Api/Rules/RulesStoreEndpoints.cs ADDED --
+    // POST /api/rules/releases and GET /api/rules/releases/current under the /api/rules group (GroupGated: the /api/rules group of RulesEndpoints.cs, a pinned aggregator; each route carries
+    // RequireAuthorization("SystemAdmin")). Classified by GovernedFiles and credited by AdminOnlyRoutes below. The other 29 Rules*Endpoints.cs
+    // files are empty stubs (no route) and join the census only when their task registers one.
+    // 162 -> 163 (2026-12-08, spaarke-ip-module-r1 task 021; owner E1). Net +1: Api/Ip/IpEndpoints.cs ADDED -- PATCH
+    // /api/ip/{table}/{id:guid}/key-fields (RouteLevelGate, its own /api/ip group; the decision is in the handler, AS THE CALLER:
+    // HandlerDecisions below). Classified by GovernedFiles. Rebase note: other branches move this count too; recount at merge.
+    // 163 -> 164 (2026-12-10, spaarke-ip-module-r1 task 027). Net +1: Api/Ip/IpAdminEndpoints.cs ADDED -- the /api/ip/admin routes (RouteLevelGate, behind
+    // AddIpAdministratorAuthorizationFilter, an admin mechanism; AdminOnlyRoutes group added with it). Classified by GovernedFiles. Rebase note: recount at merge.
+    // 164 -> 165 (2026-12-10, spaarke-ip-module-r1 task 028, merged after 027). Net +1: Api/Ip/IpLookupEndpoints.cs ADDED -- GET /api/ip/lookups/* (RouteLevelGate, its own
+    // /api/ip/lookups group; offices, filing-types and inventor-matches decide in the handler AS THE CALLER: HandlerDecisions below; allowed-parents is
+    // credited by AddRecordRouteAccessAuthorizationFilter). Classified by GovernedFiles. Rebase note: other branches move this count too; recount at merge.
+    // 165 -> 166 (2026-12-11, spaarke-ip-module-r1 task 036). Net +1: Api/Ip/IpFamilyWizardEndpoints.cs ADDED -- POST /api/ip/family-wizard/{preview,commit}
+    // (RouteLevelGate, its own group; both credited by AddRecordRouteAccessAuthorizationFilter on the basis right's family). Classified by GovernedFiles.
+    // Rebase note: other branches move this count too; recount at merge.
+    // 166 + 163 -> 167 (2026-12-11, merge of origin/master into work/spaarke-ip-module-r1). Net +5 over 162: the four IP files above and
+    // Api/Rules/RulesStoreEndpoints.cs from master. Both sides' rows are kept.
+    // 167 -> 168 (2026-12-13, spaarke-ip-module-r1 task 061). Net +1: Api/Ip/IpFactEndpoints.cs ADDED -- GET /api/ip/rights/{id:guid}/facts (RouteLevelGate, its own
+    // /api/ip/rights group; credited by AddRecordRouteAccessAuthorizationFilter on the right). Classified by GovernedFiles. Rebase note: recount at merge.
+    // 163 -> 164 (2026-12-11, spaarke-rules-engine-r1 task 419, FR-27). Net +1: Api/Rules/RulesProvenanceEndpoints.cs ADDED --
+    // GET /api/rules/tasks/{id}/provenance (AddRecordRouteAccessAuthorizationFilter("read", "sprk_events", "id")) and GET /api/rules/reports/by-version
+    // (RequireAuthorization("SystemAdmin")) under the /api/rules group. Classified by GovernedFiles; the report route is credited by AdminOnlyRoutes below.
+    // 164 -> 165 (2026-12-11, spaarke-rules-engine-r1 task 408, FR-16). Net +1: Api/Rules/RulesInteractiveEndpoints.cs ADDED --
+    // POST /api/rules/actions/{actionId}/preview and /commit under the /api/rules group (RouteLevelGate: the credited
+    // AddRecordRouteAccessAuthorizationFilter("write", sprk_events, actionId) on each route). Classified by GovernedFiles.
+    // 165 -> 166 (2026-12-11, spaarke-rules-engine-r1 task 422, uac-r2 K1). Net +1: Api/Rules/RulesFieldOutcomesEndpoints.cs ADDED --
+    // POST /api/rules/events/{targetId}/held-changes/{heldChangeId}/accept under the /api/rules group (the internal-caller filter, then the credited
+    // AddRecordRouteAccessAuthorizationFilter("read", sprk_events, heldChangeId) and ("write", sprk_events, targetId)). Classified by GovernedFiles.
+    // 166 -> 167 (2026-12-11, spaarke-rules-engine-r1 task 409a, FR-19). Net +1: Api/Rules/RulesClosuresEndpoints.cs ADDED --
+    // POST /api/rules/tasks/{taskId}/close (the internal-caller filter, then the credited AddRecordRouteAccessAuthorizationFilter("write", sprk_events, taskId))
+    // and POST /api/rules/tasks/close-bulk (the internal-caller filter; the per-item Write decision in the handler: HandlerDecisions). Classified by GovernedFiles.
+    // 167 -> 168 (2026-12-12, spaarke-rules-engine-r1 task 418, FR-26). Net +1: Api/Rules/RulesAdminEndpoints.cs ADDED --
+    // GET /api/rules/settings, GET /api/rules/settings/versions/{versionId}, POST /api/rules/settings/proposals and POST .../{versionId}/apply under the
+    // /api/rules group (each RequireAuthorization("SystemAdmin") then RequireDocketingAdministrator). Classified by GovernedFiles; credited by AdminOnlyRoutes below.
+    // 163 -> 162 (master): Api/AcsEventGridEndpoints.cs deleted with the ACS removal (messaging-communication-app-r4 task 023).
+    // 168 / 162 -> 167 (2026-12-13, spaarke-rules-engine-r1 merge of master 05aeab8523): this branch's net +5 (tasks 419, 408, 422,
+    // 409a, 418 above) with master's ACS removal (-1).
+    // 167 -> 168 (2026-12-13, spaarke-rules-engine-r1 task 420, FR-20, FR-37, on the merged rules branch). Net +1: Api/Rules/RulesTimelineEndpoints.cs ADDED --
+    // GET /api/rules/rights/{id}/timeline and GET /api/rules/families/{id}/timeline under the /api/rules group (the internal-caller filter, then the right is read
+    // as the caller in the handler path, HandlerDecisions). Classified by GovernedFiles.
+    // 168 / 168 -> 173 (2026-12-17, merge of origin/master into work/spaarke-ip-module-r1). The IP branch's 168 was 162 + master's
+    // RulesStoreEndpoints.cs + the five IP files (IpEndpoints, IpAdminEndpoints, IpLookupEndpoints, IpFamilyWizardEndpoints, IpFactEndpoints);
+    // master's 168 is 162 + the seven Rules*Endpoints.cs files above - the ACS removal. Union: 162 + 7 - 1 + 5 = 173. Both sides' rows are kept.
+    // 168 -> 169 (2026-12-10, specialist-legal-agents-contracts-r2 task 030; renumbered at the 2026-12-11, 2026-12-12 and 2026-12-13 master merges). Net +1: Api/AgentProfiles/AgentProfileEndpoints.cs ADDED --
+    // /api/agent-profile/* (RouteLevelGate: the credited AddRecordRouteAccessAuthorizationFilter on the matter routes; the person routes
+    // are caller-scoped and waived). Classified by GovernedFiles.
+    // 169 -> 170 (2026-12-23, spaarke-rules-engine-r1 #4473, FR-22). Net +1: Api/Rules/RulesReminderSweepEndpoints.cs ADDED --
+    // PUT /api/rules/tasks/{taskId}/reminders/{offset}/snooze, /suppress and /override under the /api/rules group (the internal-caller filter, then the credited
+    // AddRecordRouteAccessAuthorizationFilter(sprk_events, taskId): "read" for snooze, "write" for the other two). Classified by GovernedFiles.
+    // 170 -> 171 (2026-12-23, merge of master into spaarke-data-onboarding-r1): the onboarding OnboardingAdminEndpoints.cs (+1 above) with
+    // master's 170.
+    // 171 -> 172 (2026-12-23, spaarke-data-onboarding-r1 task 015 slice 4e-2). Net +1: Api/Onboarding/OwnerAnswersEndpoints.cs ADDED --
+    // POST /api/onboarding/batches/{batchId:guid}/owner-answers. Classified by GovernedFiles (RouteLevelGate), AdminMechanism
+    // (AddOwnerAnswersAuthorizationFilter), AdminOnlyRoutes and ClaimOnlyFilters; the role's own guard is OwnerAnswersRoleGuardTests.
+    // 173 / 170 -> 175 (merge of origin/master 104fee2e03 into work/spaarke-ip-module-r1). Both sides stood on 168: the IP branch's five IP files
+    // (above) and master's two (AgentProfileEndpoints.cs, RulesReminderSweepEndpoints.cs). Union: 168 + 5 + 2 = 175. Both sides' rows are kept.
+    // 172 / 175 -> 177 (2026-12-26, merge of master 85c236d745 into spaarke-data-onboarding-r1). Both sides stood on 170: this branch's two
+    // onboarding files (above) and the IP module's five. 170 + 2 + 5 = 177. Both sides' rows are kept.
+    // 177 -> 178 (2026-12-26, spaarke-rules-engine-r1 task 501, FR-29). Net +1: Api/Rules/RulesReviewQueueEndpoints.cs ADDED --
+    // /api/rules/review-queue under the /api/rules group (the candidate review queue). Classified by GovernedFiles.
+    // 178 -> 179 (2026-12-26, spaarke-data-onboarding-r1 task 035). Net +1: Api/Onboarding/PersonAnswersEndpoints.cs ADDED --
+    // POST /api/onboarding/batches/{batchId:guid}/person-answers. Classified by GovernedFiles (RouteLevelGate) and AdminOnlyRoutes behind
+    // the existing AddOwnerAnswersAuthorizationFilter; OwnerAnswersRoleGuardTests pins the role to the two routes.
+    // 179 -> 180 (2026-12-29, admin-monitoring-list-r1 task 023b, FR-22). Net +1: Api/Admin/HeldEmailAdminEndpoints.cs ADDED --
+    // the /api/admin/communications/held group. Classified by GovernedFiles (RouteLevelGate: the group carries
+    // RequireAuthorization("SystemAdmin")) and credited by AdminOnlyRoutes below.
+    private const int ExpectedEndpointFileCount = 180;
 
     // =============================================================================================
     // THE CREDITED ALLOW-LIST — the only attachment forms Rule A credits as a per-resource decision
@@ -1401,9 +1653,9 @@ public partial class RouteAuthorizationGuardTests
             "Each route declares the id it authorizes; the filter evaluates it as the caller via GetCallerRecordAccessAsync + "
             + "OperationAccessPolicy.HasRequiredRights (FinanceAuthorizationFilter.cs:409-412), uniform 404 on deny (task 130)."),
         new CreditedForm("RequireWriteOnTheRuleSetsProcedure", "Api/Finance/BillingAdminAuthorization.cs",
-            "Reads the route rule set's Procedure (BillingAdminAuthorization.cs:301) and, when set, asks the caller's own Write on "
-            + "sprk_procedures via CallerReadCheck.CheckAsync (:319); a read fault or an unanswered question is 403 system_failure (:307, :332) "
-            + "(ebilling-r1 081, uac D; /draft added in re-check round 2; the body is CallerRightsOnTheRuleSetsProcedureRefusalAsync (:295), "
+            "Reads the route rule set's Procedure (BillingAdminAuthorization.cs:298) and, when set, asks the caller's own Write on "
+            + "sprk_procedures via CallerReadCheck.CheckAsync (:316); a read fault or an unanswered question is 403 system_failure (:304, :329) "
+            + "(ebilling-r1 081, uac D; /draft added in re-check round 2; the body is CallerRightsOnTheRuleSetsProcedureRefusalAsync (:292), "
             + "which the Procedure Version /draft handler also calls for the version's rule set, task 116 fix round 5)."),
         new CreditedForm("RequireWriteOnTheVersionsProcedure", "Api/Finance/RateCardImportEndpoints.cs",
             "Reads the Procedure of the route's procedureVersionId app-only (RateCardImportEndpoints.cs:148, :241) and asks the caller's own Write "
@@ -1416,15 +1668,15 @@ public partial class RouteAuthorizationGuardTests
             + "read fault or an unanswered question 403 system_failure (:206, :217, :280); it records the version it checked (:231) and the "
             + "service refuses 409 ratecard.version_changed if the card names another (ebilling-r1 085 fix round 1, uac-r2 approved)."),
         new CreditedForm("RequireReadOnTheRuleSetsProcedure", "Api/Finance/BillingAdminAuthorization.cs",
-            "The sibling for the rule set READ: the same Procedure resolution (BillingAdminAuthorization.cs:301) and CallerReadCheck.CheckAsync "
-            + "(:319) asking Read; denied is 403 insufficient_rights (:329), an unanswered question or a read fault 403 system_failure (:307, :332) "
+            "The sibling for the rule set READ: the same Procedure resolution (BillingAdminAuthorization.cs:298) and CallerReadCheck.CheckAsync "
+            + "(:316) asking Read; denied is 403 insufficient_rights (:326), an unanswered question or a read fault 403 system_failure (:304, :329) "
             + "(ebilling-r1 081, uac r2 I-P5)."),
         new CreditedForm("RequireAccessToTheRuleSet", "Api/Finance/RuleSetEndpoints.cs",
-            "Asks the caller's own Read on the route rule set via CallerReadCheck.CheckAsync (RuleSetEndpoints.cs:468) and answers anything but "
-            + "Readable with the uniform 404 ruleset.not_found (:473) before reading the set; then reads the set's record home app-only "
-            + "(:479, a fault is 403 system_failure :484) and, for a record-scoped set, asks the caller's Read on its core record through "
-            + "FinanceAuthorizationFilter.CallerHoldsRightsAsync, the record routes' own check (:502); a refusal, a fault or no single core "
-            + "record is the same 404 (:496, :513), and only then 409 ruleset.record_scoped (:528) (ebilling-r1 089e; the body is "
+            "Asks the caller's own Read on the route rule set via CallerReadCheck.CheckAsync (RuleSetEndpoints.cs:483) and answers anything but "
+            + "Readable with the uniform 404 ruleset.not_found (:488) before reading the set; then reads the set's record home app-only "
+            + "(:494, a fault is 403 system_failure :499) and, for a record-scoped set, asks the caller's Read on its core record through "
+            + "FinanceAuthorizationFilter.CallerHoldsRightsAsync, the record routes' own check (:517); a refusal, a fault or no single core "
+            + "record is the same 404 (:511, :528), and only then 409 ruleset.record_scoped (:535) (ebilling-r1 089e; the body is "
             + "CallerAccessToTheRuleSetRefusalAsync, which the Procedure Version /draft handler also calls, task 116 fix round 5)."),
         new CreditedForm("RequireReadOnTheOverridesSubject", "Api/Finance/ProcedureAssignmentEndpoints.cs",
             "Reads the route record's stored override through ProcedureAssignmentService.SubjectOfOverrideAsync "
@@ -1452,7 +1704,7 @@ public partial class RouteAuthorizationGuardTests
             "OWNER-COMPARISON: loads the job and 403s unless its recorded creator is the caller (JobOwnershipFilter.cs:178, :220); "
             + "a blank creator is denied (task 067/120)."),
         new CreditedForm("AddTodoSourceAccessFilter", "Api/Filters/TodoSourceAccessFilter.cs",
-            "Read on EVERY caller-supplied source id via CallerRecordAccessProbe.GetCallerRightsAsync "
+            "Read on EVERY caller-supplied source id via the shared MappingSourceReadProbe.CheckCallerReadOnSetAsync "
             + "(TodoSourceAccessFilter.cs:182), one constant deny body (word-add-in-r1 task 064)."),
         new CreditedForm("AddQuickCreateSourceAccessFilter", "Api/Filters/QuickCreateSourceAccessFilter.cs",
             "Read on the caller-named SOURCE record via CallerRecordAccessProbe.GetCallerRightsAsync "
@@ -1480,10 +1732,22 @@ public partial class RouteAuthorizationGuardTests
             + "(DataverseAuthorizationFilter.cs:128-148) — the correct decision for SCHEMA routes, which serve no record."),
 
         // ---- added at the task-167 integration (2026-10-05), from the fix tasks' ledger inputs; each filter read ----
+        new CreditedForm("RequireReadableCandidate", "Services/Rules/Intake/ReviewQueue/CandidateAuthorization.cs",
+            "Reads the route's candidate and asks ICandidateAccess.CanCallerReadAsync on its right, as the caller (CandidateAuthorization.cs:93-106); no candidate, "
+            + "an unreadable right and a check that faults (the check throws, this filter denies) are the uniform 404 (spaarke-rules-engine-r1 task 501)."),
+        new CreditedForm("RequireWritableCandidate", "Services/Rules/Intake/ReviewQueue/CandidateAuthorization.cs",
+            "The read decision of RequireReadableCandidate, then the caller's Write on the candidate's right (sprk_iprights) with "
+            + "RecordRouteAccessAuthorizationFilter.DecideRouteRecordAsync over CallerRecordAccessProbe (CandidateAuthorization.cs:108-124): Read without Write is "
+            + "403, anything else not allowed the uniform 404 (spaarke-rules-engine-r1 task 501)."),
+        new CreditedForm("RequireConfirmableCandidate", "Services/Rules/Intake/ReviewQueue/CandidateAuthorization.cs",
+            "The decision of RequireWritableCandidate, then the ordinary event create's own (RecordRouteAccessAuthorizationFilter.DecideDeclaredTargetAsync: "
+            + "prvCreatesprk_Event and Read + AppendTo on the right, 403), then every stored fact value, and each fact a correction names with a span, readable "
+            + "by the caller (CandidateFactVisibility; 403 rules.review.source_withheld): CandidateAuthorization.cs:133-164 (spaarke-rules-engine-r1 task 501)."),
         new CreditedForm("AddAnalysisRecordAuthorizationFilter", "Api/Filters/AnalysisAuthorizationFilter.cs",
             "Task 162 (was NonDeciding): AnalysisAccess mode resolves the analysis-read rule (ResolveAnalysisReadTargetsAsync) "
-            + "and hands it to FinanceAuthorizationFilter (AnalysisAuthorizationFilter.cs:382-401, :860-879) — Read on EVERY "
-            + "populated anchor, or the verified creator for a personal analysis; every failure is the uniform 404."),
+            + "and hands it to FinanceAuthorizationFilter (AnalysisAuthorizationFilter.cs:461-493, :1329-1347) — Read on EVERY "
+            + "populated anchor, or the verified creator for a personal analysis; every failure is the uniform 404, and a route "
+            + "that passes faultIsUnavailable: true answers 503 instead of 404 when a read failed (never a pass-through)."),
         new CreditedForm("AddAnalysisCreateAuthorizationFilter", "Api/Filters/AnalysisAuthorizationFilter.cs",
             "Task 162 f1 (G5): the Create privilege on sprk_analysis, analysis.attach (Read + AppendTo) on the body document, "
             + "the playbook-use decision and Read on every scope row, as the caller through FinanceAuthorizationFilter "
@@ -1523,6 +1787,12 @@ public partial class RouteAuthorizationGuardTests
             + "CallerRecordAccessProbe.GetCallerRightsForAuthorizationGateAsync (IntakeRunStatusService.cs:126) and answers None for no "
             + "token, an empty id and any fault (:121, :132); the filter itself requires Read in AccessRights (IntakeRunStatusEndpoints.cs:128); "
             + "a refusal, a missing service or an unparsable id is the one 404 (:124, :130)."),
+        new CreditedForm("AddEndpointFilter<IntakeSubmitAuthorizationFilter>", "Api/Intake/IntakeSubmitAuthorizationFilter.cs",
+            "spaarke-intake-pipeline-r1 task 022: the route acts only on a session the caller owns: the one lookup of "
+            + "SessionOwnershipFilterExtensions.FindOwnedSessionAsync (OwnerOid equals the caller; the same rule as AddSessionOwnershipFilter, "
+            + "SessionOwnershipFilter.cs:231) answers the one 404 for a missing, unowned or foreign session or a missing chat store "
+            + "(IntakeSubmitAuthorizationFilter.cs:61-64, :71-74); a caller with no identity is 401 (:55-58); the door switch off is 503 before "
+            + "anything is read (:30-34). It creates nothing itself."),
         new CreditedForm("AddEndpointFilter<ExternalIntakeRunStatusAuthorizationFilter>", "Api/ExternalAccess/ExternalIntakeRunStatusEndpoints.cs",
             "spaarke-intake-pipeline-r1 task 024: the caller must be the route's service request's requester, from the message routes' "
             + "servicerequests requester scope (ExternalMessageEndpoints.GetRecordRightsDecisionAsync, "
@@ -1598,11 +1868,27 @@ public partial class RouteAuthorizationGuardTests
             "The Provisioning.KeylessProof APPLICATION role on an app-only token (KeylessProofAuthorizationFilter.cs IsAdmitted: "
             + "no scp, idtyp absent or 'app') — a machine credential H3 assigns only to the L2 Worker identity "
             + "(allowedMemberTypes Application, so no user can hold it). Customer-provisioning task 230b."),
+        new AdminMechanism("AddOwnerAnswersAuthorizationFilter",
+            "The Onboarding.OwnerAnswers APPLICATION role on an app-only token of this tenant for this API (AppOnlyRoleToken.IsAdmitted, "
+            + "the keyless filter's test), whose object id names exactly one enabled application user (OwnerAnswersAuthorizationFilter.cs "
+            + "ApplicationUserOfAsync); none, two, a disabled one or a person is 403, a failed read 503. A machine credential the "
+            + "migration identity alone holds. spaarke-data-onboarding-r1 task 015 slice 4e-2."),
+        new AdminMechanism("AddImportBatchAuthorizationFilter",
+            "Membership of the configured onboarding batch approver team (OnboardingCapabilityAuthority): the caller's systemuserid "
+            + "from WhoAmI over their own token, the team resolved as the ownership resolver resolves it (one non-default Owner team in "
+            + "the customer subtree), one app-only teammembership read per call; any fault, timeout, empty WhoAmI, or missing or "
+            + "ambiguous team is the same 403. No cache. spaarke-data-onboarding-r1 task 036c. Task 048 (OperateBatch): the same team, by id "
+            + "only; on a route naming a batch, the batch must also be owned by that team (one app-only read of its ownerid), and a "
+            + "non-member, an unknown batch or a foreign one are one 404."),
         new AdminMechanism("AddExternalAccessAdministratorAuthorizationFilter",
             "Membership of the standing-grant administrators field security profile, direct or through a team "
             + "(ExternalAccessAdministratorAuthority): the caller's systemuserid from WhoAmI over their own token, the profile "
             + "resolved by its pinned name to exactly one id, one app-credential membership query; any fault, timeout, empty "
             + "WhoAmI, or missing or ambiguous profile is the same 403. No cache. External-access-r3 slice C3."),
+        new AdminMechanism("AddIpAdministratorAuthorizationFilter",
+            "A Dataverse security role, named in configuration (Ip:AdministratorRoleName, default 'Spaarke IP Administrator') and assigned to the "
+            + "caller directly (IpAdministratorAuthority): the caller's systemuserid from WhoAmI over their own token, one app-credential role query; any fault, "
+            + "timeout, empty WhoAmI or blank role name is the same 403. No cache. spaarke-ip-module-r1 task 027 (FR-27)."),
     };
 
     // =============================================================================================
@@ -1685,6 +1971,16 @@ public partial class RouteAuthorizationGuardTests
             + "changes it is decided by the Share table privilege; the route's per-record decision is its owner filter.",
             "changesPublicFlag ? await AuthorizeCallerTablePrivilegeAsync(context, next, SharePlaybookPrivilege) : await "
             + "next(context) (PlaybookAuthorizationFilter.cs, AuthorizePublicFlagChangeAsync)"),
+        // spaarke-rules-engine-r1 task 422 (uac-r2 K1) and task 409a (uac-r2 409a Q4: the closure routes attach the SAME filter, so the row and its pin
+        // moved here from a copied RequireInternalCloserAsync): the held-change accept and closure routes admit internal users only. An identity precondition by
+        // design (never a record); the accept route's per-record decisions are its two credited AddRecordRouteAccessAuthorizationFilter calls, the
+        // close route's its one, and the bulk close's its handler's (HandlerDecisions). spaarke-ip-module-r1: every /api/ip group attaches it
+        // too (the five endpoint files of Api/Ip, held by RouteAuthorizationGuardTests.Ip); a route's own decision stays its credited filter's, its
+        // administrator gate's or its handler's (HandlerDecisions).
+        new NonDecidingAttachment("AddEndpointFilter(RequireInternalCallerAsync)", "Api/Rules/RulesFieldOutcomesEndpoints.cs", "-",
+            "An identity precondition by design: CallerExternality.ClassifyCallerAsync refuses a contact, a flagged sprk_isexternal or an "
+            + "unresolvable caller (and a lookup fault) with 403, and passes an internal user to next; it names no record.",
+            "verdict = await CallerExternality.ClassifyCallerAsync(...); ... return await next(context) (RulesFieldOutcomesEndpoints.cs, RequireInternalCallerAsync)"),
         new NonDecidingAttachment("AddSpeAdminTenantScopeFilter", "Api/Filters/SpeAdminTenantScopeFilter.cs", "165",
             "Since task 165 it decides per config (uniform 404; 503 when unverifiable — fail CLOSED), per container (its "
             + "business-unit binding; an unbound container reaches nobody) and per container type, and confines the "
@@ -1742,6 +2038,9 @@ public partial class RouteAuthorizationGuardTests
         new NotAuthorizationForm("WithMetadata(new McpAreaMetadata)",
             "spaarkeai-mcp-bff-api-r1 task 020: endpoint METADATA naming the product area the route serves (/mcp/{area}); McpModule reads it to "
             + "choose the route's tool set. Not a filter; decides nothing."),
+        new NotAuthorizationForm("WithMetadata(new ReportsSessionStoreFaults)",
+            "Endpoint METADATA on chat session routes (the tabs, the compose outputs, the delete). SessionOwnershipFilter, which decides, reads it to answer "
+            + "503 session.store-unavailable when the session store cannot be read; the request is refused either way. Decides nothing."),
         new NotAuthorizationForm("AddEndpointFilter(ValidateCreateEventRequestAsync)",
             "Task 159: POST /api/v1/events request SHAPE only (EventEndpoints.cs:201-214, no I/O), run BEFORE the route's "
             + "RecordRouteAccessAuthorizationFilter so a 400 never becomes a 403; it decides nothing about any record."),
@@ -1764,9 +2063,27 @@ public partial class RouteAuthorizationGuardTests
             + "version-create route, applied only when the route's Procedure is a Rate card Procedure, because copy-forward then creates cards "
             + "(BillingAdminAuthorization.cs). It only narrows who may call; the route's record decision stays its AddFinanceAuthorizationFilter "
             + "and it decides nothing about any record."),
+        new NotAuthorizationForm("RequireDocketingAdministrator",
+            "spaarke-rules-engine-r1 task 418 (owner decision 2026-12-11): a table-privilege requirement (the caller's own prvReadsprk_RuleSimulation, asked "
+            + "of Dataverse as the caller through CallerRecordAccessProbe.CallerPrivilegeAnswerAsync; DocketingAdminMarker.cs), and held through a role assigned to the caller's own systemuser, never a team (DocketingAdminRoleGrant, app-only; uac-r2 K4) chained AFTER "
+            + "RequireAuthorization(\"SystemAdmin\") on the /api/rules/releases and /api/rules/settings routes. It only narrows who may call an AdminOnlyRoutes "
+            + "surface (not held 403, a fault 403 system_failure) and decides nothing about any record."),
         new NotAuthorizationForm("AddEndpointFilter(ValidateFilingRequestAsync)",
             "Task 147 r1c: PATCH /api/v1/events/{id}/filing request SHAPE only (EventEndpoints.cs:172-177, "
             + "ChildRecordEndpoints.FilingShapeProblem, no I/O), before the route's RecordRouteAccessAuthorizationFilter(\"write\")."),
+        // ---- IP module lookups: added by spaarke-ip-module-r1 task 028 ----
+        new NotAuthorizationForm("AddEndpointFilter(ValidateParentLookupAsync)",
+            "Task 028: GET /api/ip/lookups/allowed-parents request SHAPE only (IpLookupEndpoints.cs:415-424, no I/O: a filing type code and a family id), "
+            + "run BEFORE the route's AddRecordRouteAccessAuthorizationFilter(\"read\") on the family so a 400 never becomes a 403; it decides nothing about any record."),
+        // ---- IP family wizard: added by spaarke-ip-module-r1 task 036 ----
+        new NotAuthorizationForm("AddEndpointFilter(ValidateWizardRequestAsync)",
+            "Task 036: POST /api/ip/family-wizard/{preview,commit} request SHAPE only (IpFamilyWizardEndpoints.ValidateWizardRequestAsync -> "
+            + "IpFamilyWizardService.ShapeProblem, no I/O: a basis right id, a known action, 1-200 offices, known fact keys), run BEFORE the routes' "
+            + "AddRecordRouteAccessAuthorizationFilter(\"read\") on the basis right's family so a 400 never becomes a 403; it decides nothing about any record."),
+        new NotAuthorizationForm("AddEndpointFilter(ValidatePreviewRequestAsync)",
+            "Task 037b engine path: POST /api/ip/family-wizard/preview request SHAPE only (IpFamilyWizardEndpoints.ValidatePreviewRequestAsync -> "
+            + "IpFamilyWizardService.PreviewShapeProblem, no I/O: the commit's shape, and an engine-path body is a 400), run BEFORE the route's "
+            + "AddRecordRouteAccessAuthorizationFilter(\"read\") on the basis right's family so a 400 never becomes a 403; it decides nothing about any record."),
         new NotAuthorizationForm("AddEndpointFilter(ValidateDueAssigneeRequestAsync)",
             "Ontology platform R1 task 044: PATCH /api/v1/events/{id}/due-assignee request SHAPE only (EventDueAssigneeWrite.ShapeProblem, "
             + "no I/O): at least a due date or an assignee. It runs before the route's RecordRouteAccessAuthorizationFilter(\"write\") "
@@ -1870,8 +2187,6 @@ public partial class RouteAuthorizationGuardTests
             WebhookSignatureControl(), RateLimitControl("webhook-graph")),
         PublicRoute("POST /api/communications/incoming-webhook", "Graph mail-notification webhook",
             WebhookSignatureControl(), RateLimitControl("webhook-graph")),
-        PublicRoute("POST /api/communications/acs/eventgrid", "Pending 161 (the shared secret is optional)",
-            RateLimitControl("webhook-graph")),
     };
 
     // =============================================================================================
@@ -1922,13 +2237,18 @@ public partial class RouteAuthorizationGuardTests
     private const string RegistrationApproverRole = "AddRegistrationAuthorizationFilter";
     private const string KeylessProofRole = "AddKeylessProofAuthorizationFilter";
     private const string ExternalAccessAdministrator = "AddExternalAccessAdministratorAuthorizationFilter";
+    private const string OnboardingBatchApprover = "AddImportBatchAuthorizationFilter";
+    private const string OwnerAnswersRole = "AddOwnerAnswersAuthorizationFilter";
+    private const string IpAdministratorRole = "AddIpAdministratorAuthorizationFilter";
 
     private static readonly IReadOnlyList<AdminOnlyGroup> AdminOnlyRoutes = new[]
     {
         new AdminOnlyGroup("Api/Admin/JobsEndpoints.cs", SystemAdminPolicy,
             "Background-job inspection, history, trigger and enable/disable: the scheduler is an operator control "
             + "plane, behind SystemAdmin by owner decision Q6 (R3 task 020). The record repair pass's on-demand run (fm task "
-            + "052c) is in the same group: 401/403/202 proven by tests/integration/auth/Admin/RecordRepairPassTriggerAuthTests.cs.",
+            + "052c) is in the same group: 401/403/202 proven by tests/integration/auth/Admin/RecordRepairPassTriggerAuthTests.cs. So is the "
+            + "email-document filing job's manual run (spaarkeai-word-add-in-r1 task 158 part 2C2): 401/403/202 proven by "
+            + "tests/integration/auth/Admin/EmailDocumentFilingRunRouteTests.cs.",
             new[]
             {
                 "GET /api/admin/jobs",
@@ -1938,6 +2258,21 @@ public partial class RouteAuthorizationGuardTests
                 "POST /api/admin/jobs/{jobId}/enable",
                 "POST /api/admin/jobs/{jobId}/disable",
                 "POST /api/admin/jobs/record-repair-pass/runs",
+                "POST /api/admin/jobs/email-document-filing-alignment/runs",
+            }),
+        new AdminOnlyGroup("Api/Admin/OnboardingAdminEndpoints.cs", OnboardingBatchApprover,
+            "Import batch approval (spaarke-data-onboarding-r1 task 036c, FR-03): the approver team is the authority, configured per "
+            + "environment (OnboardingAdmin:BatchApproverTeam*); inside, the caller's own Read on the named batch is asked with their token "
+            + "and four-eyes refuses an approver who staged or validated the batch. 401/403 proven by "
+            + "tests/integration/contract/Api/Admin/OnboardingAdminEndpointsContractTests.cs and tests/integration/auth/Admin/OnboardingApproveAuthTests.cs.",
+            new[]
+            {
+                "POST /api/admin/onboarding/batches/{batchId:guid}/approve",
+                "POST /api/admin/onboarding/batches",
+                "PUT /api/admin/onboarding/batches/{batchId:guid}/trigger-policy",
+                "PUT /api/admin/onboarding/batches/{batchId:guid}/fallback-team",
+                "GET /api/admin/onboarding/batches/{batchId:guid}/match-pairs",
+                "POST /api/admin/onboarding/batches/{batchId:guid}/match-confirmations",
             }),
         new AdminOnlyGroup("Api/Admin/IntakeRunsAdminEndpoints.cs", SystemAdminPolicy,
             "Intake run inspection and recovery: the run list and detail, the intake dead-letter lists and the re-drive of a dead-lettered "
@@ -1951,6 +2286,16 @@ public partial class RouteAuthorizationGuardTests
                 "POST /api/admin/intake/dlq/redrive",
                 "POST /api/admin/intake/runs/{runId:guid}/redrive",
             }),
+        new AdminOnlyGroup("Api/Admin/HeldEmailAdminEndpoints.cs", SystemAdminPolicy,
+            "Held inbound e-mails: the messages in the dead-letter queue of the communication queue, and the two ways to settle one, are an "
+            + "operator control plane behind SystemAdmin (admin-monitoring-list-r1 task 023b, FR-22). Responses carry ids, a time and codes only; "
+            + "401/403 proven by tests/integration/contract/Api/Admin/HeldEmailAdminEndpointsContractTests.cs.",
+            new[]
+            {
+                "GET /api/admin/communications/held",
+                "POST /api/admin/communications/held/{sequenceNumber:long}/send-again",
+                "DELETE /api/admin/communications/held/{sequenceNumber:long}",
+            }),
         new AdminOnlyGroup("Api/Admin/MembershipAdminEndpoints.cs", SystemAdminPolicy,
             "Membership-field discovery audit and metadata-cache refresh: tenant-wide configuration diagnostics "
             + "for operators, SystemAdmin by owner decision Q6 (R3 task 036).",
@@ -1958,6 +2303,49 @@ public partial class RouteAuthorizationGuardTests
             {
                 "GET /api/admin/membership/discovered/{entityType}",
                 "POST /api/admin/membership/refresh-metadata",
+            }),
+        new AdminOnlyGroup("Api/Rules/RulesStoreEndpoints.cs", SystemAdminPolicy,
+            "Docketing rules release import and the applied release's manifest row: an operator control plane behind SystemAdmin (spaarke-rules-engine-r1 task 210, FR-13), "
+            + "narrowed by task 418's docketing administrator marker (RequireDocketingAdministrator: the caller's own prvReadsprk_RuleSimulation; not held 403, a fault "
+            + "403 system_failure). The import verifies the bundle against its manifest before it writes anything; responses carry ids "
+            + "and the content hash only. 401/403 proven by tests/integration/auth/Rules/ReleaseImportAuthTests.cs. Task 606a (FR-39) adds the rules browser reads "
+            + "(the applied release's rules, slim and paged; one rule version in controlled English with its sources): read-only release content, no record data; "
+            + "the same policy and marker; 401/403 by the same matrix, 200/400/404 by tests/integration/auth/Rules/ReleaseRulesAuthTests.cs.",
+            new[]
+            {
+                "POST /api/rules/releases",
+                "GET /api/rules/releases/current",
+                "GET /api/rules/releases/current/rules",
+                "GET /api/rules/releases/{releaseId}/rules/{ruleKey}",
+            }),
+        new AdminOnlyGroup("Api/Rules/RulesAdminEndpoints.cs", SystemAdminPolicy,
+            "The docketing settings (spaarke-rules-engine-r1 task 418, FR-26): read, one version, save a proposal, apply it. Tenant-wide engine configuration for "
+            + "docketing administrators: SystemAdmin, narrowed by the docketing administrator marker (RequireDocketingAdministrator: the caller's own "
+            + "prvReadsprk_RuleSimulation, asked of Dataverse as the caller; owner decision 2026-12-11). The writes are app-only policy versions with the caller as "
+            + "author; a Mandatory rule cannot be switched off and a gate only tightens. 401/403/404 proven by tests/integration/auth/Rules/AdminAuthTests.cs.",
+            new[]
+            {
+                "GET /api/rules/settings",
+                "GET /api/rules/settings/versions/{versionId:guid}",
+                "POST /api/rules/settings/proposals",
+                "POST /api/rules/settings/proposals/{versionId:guid}/apply",
+            }),
+        new AdminOnlyGroup("Api/Rules/RulesProvenanceEndpoints.cs", SystemAdminPolicy,
+            "The by-version report (how many Tasks each rule version created and how many are open): aggregate counts only, no Task id or text, read as the caller "
+            + "through the caller's own Dataverse context so a Task the reader cannot read is not counted (spaarke-rules-engine-r1 task 419, FR-27), then task 418's "
+            + "docketing administrator marker (RequireDocketingAdministrator; uac-r2 pass 1 item 5). 401/403 proven by tests/integration/auth/Rules/ProvenanceAuthTests.cs. The provenance route beside it is credited by the internal-caller filter and the record-route filter (internal callers proven by the same file).",
+            new[]
+            {
+                "GET /api/rules/reports/by-version",
+            }),
+        new AdminOnlyGroup("Api/Rules/RulesReviewQueueEndpoints.cs", SystemAdminPolicy,
+            "The labelled-example export of corrected docket candidates (spaarke-rules-engine-r1 task 501): codes, channels, method, band, confidence, fact names and "
+            + "which fields changed, with no identifier or value; and the candidates to look at (task 500b): ids and codes, of rights the caller can read; SystemAdmin, narrowed by the docketing administrator marker (RequireDocketingAdministrator). "
+            + "401/403 proven by tests/integration/auth/Rules/ReviewQueueAuthTests.cs.",
+            new[]
+            {
+                "GET /api/rules/review-queue/attention",
+                "GET /api/rules/review-queue/labelled-examples",
             }),
         new AdminOnlyGroup("Api/Platform/KeylessProofEndpoints.cs", KeylessProofRole,
             "PROVISIONING AUTOMATION behind the Provisioning.KeylessProof application role (no user acts): L2's acceptance gate "
@@ -1969,6 +2357,23 @@ public partial class RouteAuthorizationGuardTests
                 "POST /api/platform/keyless-proof",
                 "POST /api/platform/secure-record-isolation-census",
             }),
+        new AdminOnlyGroup("Api/Onboarding/OwnerAnswersEndpoints.cs", OwnerAnswersRole,
+            "ONBOARDING IMPORT JOB behind the Onboarding.OwnerAnswers application role (no user acts; spaarke-data-onboarding-r1 task 015 "
+            + "slice 4e-2): who owns the rows a batch is about to write. The handler then checks the batch with one read: Loading, claimed "
+            + "by this identity, under an approval that holds, or Staged and claimed by nobody else. Answers team ids and codes only; no "
+            + "record's content, no person, never the Secure team's id. Tests: tests/integration/auth/Onboarding/OwnerAnswersRouteAuthTests.cs.",
+            new[]
+            {
+                "POST /api/onboarding/batches/{batchId:guid}/owner-answers",
+            }),
+        new AdminOnlyGroup("Api/Onboarding/PersonAnswersEndpoints.cs", OwnerAnswersRole,
+            "ONBOARDING IMPORT JOB behind the same application role (no user acts; spaarke-data-onboarding-r1 task 035): who the people of a "
+            + "users map are. The batch check is the owner-answers route's own code. Answers contact and user ids and codes only; no name, no "
+            + "record. Tests: tests/integration/auth/Onboarding/PersonAnswersRouteAuthTests.cs.",
+            new[]
+            {
+                "POST /api/onboarding/batches/{batchId:guid}/person-answers",
+            }),
         new AdminOnlyGroup("Api/ExternalAccess/PersonAccessAdministrationEndpoints.cs", ExternalAccessAdministrator,
             "PERSON-LEVEL external-access administration: remove a person (marker, revoke every grant, evict caches, clear the "
             + "invite state) and reinstate one (clear the marker only). The person is not a record the route names, so the "
@@ -1977,6 +2382,23 @@ public partial class RouteAuthorizationGuardTests
             {
                 "POST /api/v1/external-access/remove-person",
                 "POST /api/v1/external-access/reinstate-person",
+            }),
+        new AdminOnlyGroup("Api/Ip/IpAdminEndpoints.cs", IpAdministratorRole,
+            "IP MODULE administration behind the IP Administrator role (FR-27): a firm's filing-type name, hidden flag and suffix (never the "
+            + "reference columns), the family numbering pattern and scope, and the audited renumber of a family or right. The filing type and the "
+            + "numbering are firm-wide settings, not a record a per-resource right can decide; the renumber reads and writes the row AS THE CALLER, "
+            + "so Dataverse still applies their record rights. The true outcome of a renewal period whose statement of a mistake is not trusted asks the administrator's own Read and Write on the renewal's right "
+            + "before anything else (IpRenewalByHand.CallerOfAsync), as the ordinary route does. 401/403 and the exact route set are proven by "
+            + "tests/unit/Sprk.Bff.Api.Tests/Api/Ip/IpAdminEndpointsTests.cs (task 027).",
+            new[]
+            {
+                "PATCH /api/ip/admin/filing-types/{id:guid}",
+                "GET /api/ip/admin/numbering",
+                "PUT /api/ip/admin/numbering",
+                "POST /api/ip/admin/families/{id:guid}/renumber",
+                "POST /api/ip/admin/rights/{id:guid}/renumber",
+                "POST /api/ip/admin/renewals/{id:guid}/true-outcome",
+                "GET /api/ip/admin/unfinished",
             }),
         new AdminOnlyGroup("Api/Ai/RagEndpoints.cs", RagApiKeyCredential,
             "enqueue-indexing is SERVICE AUTOMATION behind the RagApiKey machine credential (no user acts). The key "
@@ -2255,6 +2677,25 @@ public partial class RouteAuthorizationGuardTests
 
     private static readonly IReadOnlyList<HandlerDecision> HandlerDecisions = new[]
     {
+        new HandlerDecision("POST /api/rules/tasks/close-bulk", "CloseTasksInBulk", "CallerRecordAccessProbe", Array.Empty<string>(),
+            "spaarke-rules-engine-r1 task 409a: every item's taskId (the only caller-chosen record) is decided AS THE CALLER with the record-route filter's own "
+            + "decision, RecordRouteAccessAuthorizationFilter.DecideRouteRecordAsync(\"write\", sprk_events, taskId) over CallerRecordAccessProbe "
+            + "(RulesClosuresEndpoints.cs:142, CloseBulkItemAsync, one hop from CloseTasksInBulk), before that item is closed: no Read (absent, fault) is the item's notFound, Read without Write its "
+            + "forbidden, and neither is written. The body's rightId is checked by the service against the right stamped on the Task and its Action's (ClosureRight, task 408b B1)."),
+        new HandlerDecision("GET /api/rules/rights/{id:guid}/timeline", "GetRightTimeline", "IDataverseUserClient", new[] { "TimelineService.GetRightAsync", "ActualEventReader.ReadAsync" },
+            "spaarke-rules-engine-r1 task 420: the route names one IP right. The right is first read as the caller (TimelineService.cs:179, FactCaller.ForUser: an unreadable right is the uniform 404, "
+            + "before any event is read), then its recorded events through IDataverseUserClient as the caller (ActualEventReader.cs:165, row security decides: an event the "
+            + "caller cannot read is in no entry; their refusal is 403). As the application one question is asked, about returned engine rows only: verified or not, and of which right (ActualEventReader.cs:232). Nothing is written. 401/403/404 are proven by TimelineAuthTests."),
+        new HandlerDecision("GET /api/rules/families/{id:guid}/timeline", "GetFamilyTimeline", "IDataverseUserClient", new[] { "TimelineService.GetFamilyAsync", "ActualEventReader.ReadAsync" },
+            "spaarke-rules-engine-r1 task 420: the route names a family; its members are listed as the caller (IFamilyMemberSource) and each member right is read as the caller, so a member the caller cannot read is omitted. The right is first read as the caller (TimelineService.cs:179, FactCaller.ForUser: an unreadable right is the uniform 404, "
+            + "before any event is read), then its recorded events through IDataverseUserClient as the caller (ActualEventReader.cs:165, row security decides: an event the "
+            + "caller cannot read is in no entry; their refusal is 403). As the application one question is asked, about returned engine rows only: verified or not, and of which right (ActualEventReader.cs:232). Nothing is written. 401/403/404 are proven by TimelineAuthTests."),
+        new HandlerDecision("GET /api/rules/review-queue", "ListReviewQueue", "ICandidateAccess", new[] { "ReviewQueueService.ListAsync" },
+            "spaarke-rules-engine-r1 task 501: the list names no record. ReviewQueueService.ListAsync asks ICandidateAccess.CanCallerReadAsync, as the caller, for a "
+            + "candidate's right before the candidate is shown (ReviewQueueService.cs:101). A candidate of an unreadable right is left out with no count or flag; a "
+            + "continuation is returned only when a further readable candidate was found or the row budget ended the reading. The check throws on a fault and the "
+            + "list denies that right: its candidates are left out and the page says it is incomplete; 503 when no check answered. "
+            + "Proven by tests/integration/auth/Rules/ReviewQueueAuthTests.cs."),
         new HandlerDecision("POST /api/ai/rag/send-to-index", "SendToIndex", "AuthorizationService", Array.Empty<string>(),
             "Every body DocumentId is authorized as the caller "
             + "(AuthorizationService.GetCallerRecordAccessAsync, RagEndpoints.cs:765) before any read, and the "
@@ -2272,6 +2713,10 @@ public partial class RouteAuthorizationGuardTests
         new HandlerDecision("GET /api/communications/threads", "ListThreadsAsync", "IImpersonatedCommunicationQuery", new[] { "CommunicationThreadReadService.ListThreadsAsync" },
             "The thread list is a query run AS the caller (CommunicationThreadReadService.cs:747): the query is "
             + "the gate."),
+        new HandlerDecision("GET /api/communications/templates", "ListTemplatesAsync", "IImpersonatedCommunicationQuery", Array.Empty<string>(),
+            "The template list is ONE query run AS the caller (CommunicationTemplateEndpoints.cs:385, caller resolved "
+            + ":352, unresolved = 403 CALLER_NOT_RESOLVED and a failed caller lookup = 503, both before any read): the query is the gate, no app-only read, no "
+            + "post-filter. Takes no id (CallerScopedOnly): it selects nothing by a caller-chosen id (ontology task 189, #3806)."),
         new HandlerDecision("GET /api/communications/by-regarding/{entityType}/{id:guid}", "GetCommunicationsByRegardingAsync", "IImpersonatedCommunicationQuery", new[] { "CommunicationThreadReadService.ReadByRegardingAsync" },
             "Threads and messages for the caller-chosen record are queried AS the caller "
             + "(CommunicationThreadReadService.cs:330)."),
@@ -2279,8 +2724,8 @@ public partial class RouteAuthorizationGuardTests
             "Every filter (thread, regarding, participant) narrows a query run AS the caller "
             + "(CommunicationThreadReadService.cs:908)."),
         new HandlerDecision("GET /api/communications/queue-feed", "GetQueueFeedAsync", "IImpersonatedCommunicationQuery", new[] { "CommunicationQueueFeedService.GetQueueFeedAsync" },
-            "The feed's communications are queried AS the caller (CommunicationQueueFeedService.cs:151); the "
-            + "app-only proposal read (:233) is keyed only by those visible ids."),
+            "The feed's communications are queried AS the caller (CommunicationQueueFeedService.cs:177); the "
+            + "app-only proposal read (:273) is keyed only by those visible ids."),
         // Task 171: the read goes through ComposeSpeAccess.DownloadForComposeAsync — APP-ONLY exactly when
         // ComposeDocumentAuthorizationFilter authorized the item's sprk_document row (read) and verified its pointer;
         // otherwise (no row — Compose Path B) ON BEHALF OF the caller, where SPE decides both caller-chosen ids.
@@ -2370,6 +2815,18 @@ public partial class RouteAuthorizationGuardTests
         new HandlerDecision("POST /api/v1/external/servicerequests/{id:guid}/documents", "UploadServiceRequestDocument", "IsRecordAccessible", new[] { "ExternalProjectDataEndpoints.RightsForDocumentParentAsync" },
             "Delegates to UploadDocumentForParent: Read and Create only for the requester (module.IsRecordAccessible, "
             + "ExternalProjectDataEndpoints.cs:989) before any SPE write."),
+        // spaarke-intake-pipeline-r1 task 021c-4: the classify route asks the upload route's own record gate.
+        new HandlerDecision("POST /api/v1/external/servicerequests/{id:guid}/documents/{documentId:guid}/classification", "ClassifyDocumentAsync", "IsRecordAccessible", new[] { "ExternalProjectDataEndpoints.RightsForDocumentParentAsync" },
+            "Create on the service request only for its requester (module.IsRecordAccessible through RightsForDocumentParentAsync in "
+            + "RequestGateAsync, ExternalIntakeClassificationEndpoints.cs:326, :334; anything less is the uniform 404), then the documentId: "
+            + "IntakeRunStore.IsRequesterContentAsync (:143) - active, filed on this request and created by the caller - "
+            + "else the same uniform 404, before any content read or AI call (:187)."),
+        // spaarke-intake-pipeline-r1 task 021c-5: the submit route asks the same gates, in the classify route's order.
+        new HandlerDecision("POST /api/v1/external/servicerequests/{id:guid}/submit", "SubmitForReviewAsync", "IsRecordAccessible", new[] { "ExternalProjectDataEndpoints.RightsForDocumentParentAsync" },
+            "Create on the service request only for its requester (module.IsRecordAccessible through RightsForDocumentParentAsync in "
+            + "RequestGateAsync, ExternalIntakeClassificationEndpoints.cs:326, :334; anything less is the uniform 404), then the selection "
+            + "(:236, 400) and IntakeRunStore.IsRequesterContentAsync on EVERY ticked id (:252) - active, filed on this request and created "
+            + "by the caller - else the same uniform 404, then the reviewable-format check (:264, 400), before any write or job send (:285)."),
         new HandlerDecision("GET /api/v1/external/servicerequests/{id:guid}/documents/{documentId:guid}/versions", "GetServiceRequestDocumentVersions", "IsRecordAccessible", new[] { "ExternalProjectDataEndpoints.RightsForDocumentParentAsync" },
             "Delegates to ListDocumentVersionsForParent: the requester check (ExternalProjectDataEndpoints.cs:989) and the "
             + "document's service-request scoping (:1445, IsReadableUnder: also Read on every SECURE linked root, by effective status (ExternalMultiRootRule / ExternalDataService.GetNonSecureRootsAsync; unknown counts as secure), one uniform 403) before the version read."),
@@ -2730,6 +3187,167 @@ public partial class RouteAuthorizationGuardTests
             + "IDataverseUserClient conditional on the row version it read (WriteAsync, :350, :410-411; a concurrent change is a 412, returned as a 409 "
             + "with no closure, :427; a Console User is refused by Dataverse, 403), and ONLY THEN calls task 033's PolicyRetired closure "
             + "(CloseOpenSignalsAsync, :361): a refused write returns before the closure (:351-358)."),
+        new HandlerDecision("PATCH /api/ip/{table}/{id:guid}/key-fields", "ChangeKeyFieldsAsync", "IDataverseUserClient",
+            new[] { "IpKeyFieldChange.ApplyAsync" },
+            "spaarke-ip-module-r1 task 021 (owner 2026-12-08, E1): the shape is refused before any I/O (IpKeyFieldChange.cs:123 ParseChange, a closed set of key "
+            + "fields per table); the stored row is read AS THE CALLER through IDataverseUserClient (:207; a 403 or 404 is the one 404); for a right, "
+            + "before any rule, Write (and Append when a lookup is pointed at another record) is asked AS THE CALLER (:218 CallerWriteAsync, WhoAmI and RetrievePrincipalAccess "
+            + "under their token; a right that is missing is 403, a question that gets no answer 503), then the stored stage, lifecycle and closed reason are compared with the application's read of them "
+            + "(DEF-40 (c), :220 StoredStatusRefusalAsync, app-only read by primary key; its status, filing type and parent reach no rule and no answer, its two base dates are what the rules, the comparisons and the change request go by; a "
+            + "different status, filing type or parent, or a base date only the caller's read has, is 500, a moved version 409, nothing written); the IP "
+            + "checks read the records the change names as the caller (:238, OwnedChildWrite.CallerDisplayRecords); the one write of a change without another parent, filing type or filing date is the "
+            + "caller's own PATCH through IDataverseUserClient (:390), conditional on the version read, so Dataverse decides Write, Append "
+            + "and AppendTo on the row and on every record it binds. A change that gives a right another parent, filing type or filing date is written by the application instead: directly before it, "
+            + "Read, Write and Append on the right, and Read and AppendTo on every record a lookup newly names, and Read on a parent that is replaced or cleared, are asked AS THE CALLER, and that no other column of the write is "
+            + "field-secured (CallerMayMakeChangeAsync; 403 record_creation.denied, or 503 when a question gets no answer, nothing written); the write is one ExecuteTransaction on the version read first, of a closed set of "
+            + "columns (ApplicationColumns, IpKeyFieldApplicationWriteGuardTests) with sprk_keychangebyid, the change request row and, for a validation whose parent alone changes, its creating Action's "
+            + "sprk_basedate (ActionToTakeAlongAsync, the shared decision and trust check). A change with another parent runs that transaction inside the ONE reparent (MoveParentAsync, IRecordOwnershipResolver.ReparentAsync, after the caller's "
+            + "Read and AppendTo on the new parent), which settles the owner app-only; its refusal is one fixed text (403, or 500 when it could not be decided), nothing written; an owner that was not settled after the write is 409 record_owner_unsettled, "
+            + "(before that reparent and after the caller's rights the parents above the new parent are read app-only, ParentChainRefusalAsync: a parent that is the right itself or is filed below it is 400 ip_parent_not_possible, one fixed text without an id; parents not followed to the top are 500 ip_check_failed) "
+            + "after which the Action's date is set by the right as it is then and a second change request is recorded (OwnerUnsettledAsync). A transaction Dataverse refused is 500 ip_check_failed, nothing changed; a fault without a known outcome is 503 ip_save_not_confirmed. The stored base dates are the application's read, "
+            + "after the caller's own read of the right. A parent the filing date comes from is read AS THE CALLER; when they opened it and it shows no filing date, whether one is stored is read app-only by primary key "
+            + "(IpInternationalFilingDateRule.ParentAsync), and one that is stored is the refusal of a parent they can't open, which names no date; the parent's filing type goes the same way (StoredTypeReads). The rights filed under the right are listed app-only with their "
+            + "filing types (IpRightsBelow); one the caller can't open refuses the change with one fixed text, without an id or a count. Task 030: a right's FAMILY MOVE first asks AppendTo on the new "
+            + "family AS THE CALLER (MoveFamilyAsync, CallerWriteAuthorization.CheckCallerMayAppendToAsync; a denial is the one 404) "
+            + "before the ONE reparent (IRecordOwnershipResolver.ReparentAsync) decides the owner app-only and runs that same PATCH. B4: a new filing type on "
+            + "a right in an active stage reads the new type's creating-action code AS THE CALLER and needs the base date it names (BaseDateRefusalAsync; "
+            + "400 ip_base_date_required, nothing written). Before the write of another filing type or filing date, after the caller's Write is confirmed, the right's creating Action is read app-only by primary key at its four "
+            + "ids (CreatingActionAsync, IpCreatingActionWriter.ReadActionsOfAsync; a fault is 500, nothing written). An Action of the earlier filing type is told in the 200 answer as fixed sentences without an id, a name, a date "
+            + "or a number. After the commit an active right with no creating Action raises CONFIRMED (IpCreatingActionRaiser.AfterStageMoveHookAsync, which asks AppendTo AS THE CALLER); after a change with another parent a raise refused for them is told in the 200 answer as one fixed sentence, else it never changes the answer. The change request row of another parent, filing type or filing date "
+            + "(IpBaseDateChange.ChangeRowAsync: ids, codes and the replaced date, owned by the Secure Record owner team, never read back to the caller) is in that transaction; without it nothing is written (503 or 500). Another filing date of a right that is a PCT application or a European patent before or after the change "
+            + "(SourceFilingDateAsync, the filing types' codes read AS THE CALLER) is 503 while the setting Ip:PctFilingDateCorrection:Enabled is off, except the first date of a right that holds none; on, the 200 answer has two fixed sentences and no other right is read or written."),
+        new HandlerDecision("DELETE /api/ip/iprightlinks/{id:guid}", "DeleteLinkAsync", "IDataverseUserClient",
+            new[] { "IpLinkChange.DeleteAsync" },
+            "spaarke-ip-module-r1 task 025 (coordinator 2026-12-09): the link is read AS THE CALLER through IDataverseUserClient "
+            + "(IpLinkChange.cs:51 DeleteAsync; a 403 or 404 is the one 404), then its right (:65) and the right's links (:81) as the caller; "
+            + "IpLinkRules.CheckLinkChangeAsync (:100) refuses (400 ip_required_link_missing) the removal of a link the right's filing type "
+            + "requires while the right is not Planned, reading the filing type and stage as the caller (OwnedChildWrite.CallerDisplayRecords); "
+            + "the one write is the caller's own DELETE through IDataverseUserClient (:118), so Dataverse decides Delete on the link. Every "
+            + "generic delete refuses the table (RecordTableRule.GenericDeleteOnlyRefused), so this is the only BFF path."),
+        new HandlerDecision("PATCH /api/ip/rights/{id:guid}/stage", "ChangeStageAsync", "IDataverseUserClient",
+            new[] { "IpStageChange.ApplyAsync" },
+            "spaarke-ip-module-r1 task 023 (FR-14; owner E1 typed change), as changed by DEF-40 (c) (uac-r2 rulings 2026-12-22): the shape is refused before any I/O "
+            + "(IpStageChange.cs:180 ParseChange: the stage, the closed reason and the approval columns only; the lifecycle is refused by name); the stored right is read AS THE CALLER "
+            + "through IDataverseUserClient (:190, IpKeyFieldChange.ReadStoredAsync; a 403 or 404 is the one 404; a stage with no readable lifecycle is 500, nothing written). Before any rule, "
+            + "Write and Append on the right are asked AS THE CALLER (:198 CallerOnRight.CheckRightAsync: WhoAmI under their token, then CallerRecordAccessProbe, OBO RetrievePrincipalAccess); "
+            + "once they are held, the same check compares the stored stage, lifecycle and closed reason with the application's read of them (IpKeyFieldChange.StoredStatusRefusalAsync, app-only read by "
+            + "primary key; its status reaches no rule and no answer, its two base dates are what the base-date rule goes by; a different status, or a base date only the caller's read has, is 500, a moved version 409, nothing written). "
+            + "The classification and status checks read the stage, closed-reason and linked records as the caller (:356, OwnedChildWrite.CallerDisplayRecords); every move out of Planned (or from no "
+            + "stage into an active one) reads the filing type's creating-action code as the caller and needs the base date that code names (task 062, owner 2026-12-17; a failed read refuses). "
+            + "Task 064 (:211 ReinstatementRequiredAsync, after the caller's Write): a right closed as lapsed is never moved to a stage that does not close, nor to another closed reason when its "
+            + "renewal rows (read app-only, as counted by IpRenewalHistory) show a lapse; an unreadable history is a retryable 503; nothing of the rows reaches the answer. "
+            + "Then AppendTo on every row the write names (stage, closed reason, approver) is asked AS THE CALLER (:257 CheckedWrite.CheckLookupsAsync, CallerWriteAuthorization.CheckCallerMayAppendToAsync). "
+            + "Denied, unknown and faulted are one 403 record_creation.denied, told apart in the log by code and ids; an approver the caller cannot name is a 404 that says so. Only then the "
+            + "APPLICATION writes, once: the fixed StageChangeColumns (IGenericEntityService.UpdateIfRowVersionMatchesAsync, :564 WriteStageAsync), conditional on the version read first. The write "
+            + "takes a CheckedWrite, which only the check can construct (IpStageChangeAppWriteGuardTests). A NON-ROUTINE close (:263) passes the same check and takes the same result; approval columns "
+            + "in its body are refused, and the writer identity (Spaarke Ontology Service, DecisionRecordWriter.CommitIpCloseAsync, :846) sends the right's version-conditional update (the fixed "
+            + "NonRoutineCloseColumns, built server-side, BuildCloseUpdate :911) and the Decision Record's create in ONE ExecuteTransaction. Known limit: rights checked before the write can change in between. "
+            + "Task 062: after the committed move out of Planned, the creating Action (CONFIRMED) is written app-only as an sprk_event (a fixed body; AppendTo on the right is checked as the caller first, IpCreatingActionRaiser) and handed to the rules engine; a failure never changes this answer. "
+            + "Rules-engine task 405d: a move from Closed to an active stage is signalled to the rules engine (IpReopenRaise: the right's id, the version the write was conditional on and the acting person; no write). "
+            + "When such a write has no known outcome, the right's version, stage and lifecycle are read again app-only by primary key (IpKeyFieldChange.StoredStatusAsApplicationAsync), only to decide "
+            + "whether to signal: the answer is the same 500 whatever it finds."),
+        new HandlerDecision("GET /api/ip/rights/{id:guid}/reinstatement", "PreviewReinstatementAsync", "IDataverseUserClient",
+            new[] { "IpStageChange.PreviewReinstatementAsync" },
+            "spaarke-ip-module-r1 task 064 slice R1a: internal users only (RequireInternalCallerAsync); the date's shape is refused before any I/O; the stored right is read AS THE CALLER through IDataverseUserClient "
+            + "(IpStageChange.Reinstatement.cs:196, IpKeyFieldChange.ReadStoredAsync; a 403 or 404 is the one 404); then the stage change's own check asks Write and Append on it AS THE CALLER "
+            + "(:200 CallerOnRight.CheckRightAsync; denied, unknown and faulted are one 403 record_creation.denied), before the lapse is judged or a renewal is read. Then 409 ip_reinstatement.not_available "
+            + "(:203 NotAvailableRefusal) unless the rules engine takes a reinstatement, before anything else is read (IpReinstatementAvailabilityGuardTests). The filing type's creating-action code is "
+            + "read AS THE CALLER (:207 BeforeTheRightRefusalAsync) and a date before the one the right starts from is 400. Only then the right's renewal rows "
+            + "are read app-only (RenewalHistoryAsync) and the answer says which period lapsed, its due date, whether it is open and whether design items have rows: facts of the right the caller may "
+            + "change. Writes nothing."),
+        new HandlerDecision("POST /api/ip/rights/{id:guid}/reinstate", "ReinstateAsync", "IDataverseUserClient",
+            new[] { "IpStageChange.ReinstateAsync" },
+            "spaarke-ip-module-r1 task 064 slice R1a: internal users only (RequireInternalCallerAsync); the shape is refused before any I/O (IpStageChange.Reinstatement.cs:237 ParseReinstatement: a closed set of properties); the stored right is read AS THE CALLER "
+            + "through IDataverseUserClient (:241, IpKeyFieldChange.ReadStoredAsync; a 403 or 404 is the one 404); Write and Append on it are asked AS THE CALLER by the stage change's own check (:246 "
+            + "CallerOnRight.CheckRightAsync; one 403 record_creation.denied), before a Decision Record, a rule or a renewal is read. Then 409 ip_reinstatement.not_available (:249 NotAvailableRefusal) unless the rules engine takes a "
+            + "reinstatement, for a repeat too (IpReinstatementAvailabilityGuardTests). The move is judged by the stage change's own rules as the caller (:303 "
+            + "ResolveMoveAsync, the base-date rule), the office's date is not before the one the right starts from (:318 BeforeTheRightRefusalAsync), and AppendTo on the stage is asked AS THE CALLER (:320 CheckedWrite.CheckLookupsAsync). Then the right's renewal rows are read app-only and the lapsed "
+            + "period must be the one the caller was shown. The one write is the writer identity's (DecisionRecordWriter.CommitIpReinstateAsync): the right's version-conditional update (the fixed "
+            + "NonRoutineCloseColumns, only to an active stage) and the Decision Record's create in ONE ExecuteTransaction; it takes a CheckedWrite, which only the check can construct "
+            + "(IpStageChangeAppWriteGuardTests, IpCloseWriterCallSiteGuardTests). A repeat of a recorded request is answered from its Decision Record, read app-only after the caller's Write is confirmed and "
+            + "used only when IpReinstatementRecord trusts it. Known limit: rights checked before the write can change in between. After the commit the CONFIRMED raise and the reinstatement raise run (neither for a repeat on a right that is Closed again); a "
+            + "failure of either never changes the answer. A commit whose outcome is not known is 500 ip_reinstatement.not_confirmed."),
+        new HandlerDecision("PATCH /api/ip/rights/{id:guid}/base-date", "ChangeBaseDateAsync", "IDataverseUserClient",
+            new[] { "IpBaseDateChange.ApplyAsync" },
+            "spaarke-ip-module-r1 B4 (owner rule 2026-12-17; uac-r2 option (b)): the shape is refused before any I/O (IpBaseDateChange.cs:85 ParseChange: sprk_filingdate "
+            + "and sprk_nationalphaseentrydate only, each yyyy-MM-dd or null); the stored right is read AS THE CALLER through IDataverseUserClient "
+            + "(IpBaseDateChange.cs:138, IpKeyFieldChange.ReadStoredAsync; a 403 or 404 is the one 404); Write on the right is asked AS THE CALLER through CallerRecordAccessProbe (OBO "
+            + "RetrievePrincipalAccess, IpBaseDateChange.cs:144 and :357, as the stage change asks it: a denial is 403, an unknown "
+            + "answer 500 ip_check_failed, nothing written); the stored stage, lifecycle and closed reason are then compared with the application's read of them (DEF-40 (c), :148 "
+            + "IpKeyFieldChange.StoredStatusRefusalAsync, whose two base dates are what the rules, the comparisons and the change request go by; a different status, or a base date only the caller's read has, is 500, a moved version 409, "
+            + "nothing written); a parent the filing date comes from is read AS THE CALLER, and when they opened it and it shows no filing date, whether one is stored is read app-only by primary key "
+            + "(IpInternationalFilingDateRule.ParentAsync): one that is stored is the refusal of a parent they can't open, which names no date; a clear of an active right's date reads its filing type's creating-action code AS THE CALLER "
+            + "(IpBaseDateChange.cs:155, IpStageChange.CallerBaseDateVerdictAsync) and refuses clearing the date the code needs (400 ip_base_date_required). "
+            + "B4 engine base-date sync (IpBaseDateChange.cs:177 ActionsToSyncAsync): when the change SETS the date the right's filing-type code names (an Action of another code, from an earlier filing type, is left alone; the code read AS THE CALLER, "
+            + "IpStageChange.CallerCreatingActionCodeAsync) and the right has a creating Action, the Action is found only at 062's deterministic ids (:255 "
+            + "IpCreatingActionWriter.ActionIdsOf, read app-only by primary key) and must pass 062's trust check (:310 IsAppWrittenActionOf: created by the application, not on a "
+            + "user's behalf, regarding this right), else 500 ip_check_failed with nothing written (a foreign row beside the real Action is skipped, with a Warning); no filing type is 400 ip_filing_type_required. Only then the application writes: the two date columns alone "
+            + "(IpBaseDateChange.cs:188, IGenericEntityService.UpdateIfRowVersionMatchesAsync), or, with an Action to keep in step, the right's version-conditional update and the "
+            + "Action's sprk_basedate alone (IpCreatingActionWriter.BaseDateUpdate, the same value, conditional on the Action's version read with the trust check) in ONE ExecuteTransaction (:195); either way conditional on the version read in this "
+            + "request, so a stage change committed in between is a 409 with nothing written. The dates are not field-secured (IpBaseDateChangeFieldSecurityGuardTests); the "
+            + "Action update's callers are pinned (IpCreatingActionWriterGuardTests). Known limits: rights checked before the write can change in between. "
+            + "Another filing date or entry date, or another base date of the Action while both dates stay, adds the create of one change request row to that transaction (ChangeRowAsync, IpProcessingJobStore.RowForTransaction: ids and the replaced date, owned by the Secure Record owner "
+            + "team, never read back to the caller); without an owner team nothing is written (503). Another filing date of a PCT application or a European patent (DateCorrectionAsync, the filing type's code read AS THE CALLER) is 503 "
+            + "ip_pct_filing_date_not_available for every one of them while the setting Ip:PctFilingDateCorrection:Enabled is off, except the first date of one that holds none (204, no other right read or written). On, the rights directly below that take their date from it (the phase rights of a PCT application, the validations and the unitary patent of a European patent) are listed AS THE CALLER before the write "
+            + "(IpPctFilingDateCorrection.ReadableRightsBelowAsync); after it, each is read again AS THE CALLER and the application writes its filing date and the caller's name only, conditional on the version read, "
+            + "when it still holds the replaced date or none (CopyAsync; Read on that right is what the caller needs, not Write). A validation's creating Action, read app-only at its ids (ActionToMoveAsync, the same trust check), gets the same "
+            + "base date in the same transaction, or neither is written; the reason is logged as a code and the answer says NOT_YET only. The 200 answer names those rights by id with an outcome, and always the same two sentences. "
+            + "The application's read of a validation's creating Action decides between FOLLOWED and NOT_YET for that right; the answer has nothing else of it. The stored base dates the change is compared with are the "
+            + "application's read, after the caller's own read of the right. After a save with no creating Action there, one that was created in between from the replaced date is moved app-only in its own transaction with its own change request "
+            + "row, while the right holds the saved date (LateActionLeftAsync, IpLateActionMove.MoveLateActionAsync, the same trust check); when it is not, the 200 answer has one fixed sentence without an id or a date."),
+        new HandlerDecision("GET /api/ip/renewals/{id:guid}/close-period", "PreviewClosePeriodAsync", "CallerRecordAccessProbe",
+            new[] { "IpRenewalByHand.PreviewCloseAsync", "IpRenewalByHand.CallerOfAsync" },
+            "spaarke-ip-module-r1, close a renewal period by hand, slice S5: internal users only (RequireInternalCallerAsync). IpRenewalByHand.CallerOfAsync (IpRenewalByHand.cs:92) identifies the caller (GetCallerSystemUserIdAsync, OBO WhoAmI), reads app-only the row's "
+            + "lookup to its right and nothing else of the row (IpRenewalHistorySource.ReadRightOfAsync), and asks the caller's own rights on that right through CallerRecordAccessProbe (GetCallerRightsForAuthorizationGateOrUnknownAsync, OBO RetrievePrincipalAccess): Read is required. A renewal that is not "
+            + "there and a denied right are ONE 404 ip_record_not_found; a check that is not answered is 503 ip_renewal_access_not_checked. Only then the availability (503 ip_renewal_close_not_available), and "
+            + "only then the row's content is read app-only (IpRenewalDecisionWriter.LookAsync, caller-pinned). A Task that is being closed is named only to a caller whose Read on that Task is confirmed. Writes nothing."),
+        new HandlerDecision("POST /api/ip/renewals/{id:guid}/close-period", "ClosePeriodAsync", "CallerRecordAccessProbe",
+            new[] { "IpRenewalByHand.CloseAsync", "IpRenewalByHand.CallerOfAsync" },
+            "spaarke-ip-module-r1, close a renewal period by hand, slice S5: internal users only (RequireInternalCallerAsync); the shape is refused before any I/O (a closed set of properties). The caller check is the "
+            + "preview's (IpRenewalByHand.Close.cs:79 CallerOfAsync), with Read AND Write on the renewal's right; then the availability with the chosen outcome (IpRenewalCloseAvailability.IsAvailableAsync); then the row is read app-only and judged. The writes are the "
+            + "application's: a keyed Decision Record that names the caller as the person who confirmed it (DecisionRecordWriter.WriteIpPeriodCloseAsync), then the renewal's outcome and decision columns by "
+            + "W5 (IpRenewalDecisionWriter.RecordPersonCloseAsync: under the right's lease, conditional on the version the person saw, judged again, and only with that record), then the raise to the rules engine. Each "
+            + "has this one caller (IpPeriodCloseCallerGuardTests, IpRenewalDecisionWriterCallerGuardTests). Known limit: rights checked before the write can change in between."),
+        new HandlerDecision("GET /api/ip/renewals/{id:guid}/closed-by-mistake", "PreviewMistakeAsync", "CallerRecordAccessProbe",
+            new[] { "IpRenewalByHand.PreviewMistakeAsync", "IpRenewalByHand.CallerOfAsync" },
+            "spaarke-ip-module-r1, close a renewal period by hand, slice S6: internal users only (RequireInternalCallerAsync). The caller check is the one of GET /api/ip/renewals/{id:guid}/close-period "
+            + "(IpRenewalByHand.Mistake.cs:114 CallerOfAsync, which asks the rights as the caller): Read on the renewal's right, one 404 for no access and for no such renewal. Only then the "
+            + "availability (IpRenewalCloseAvailability.IsAvailableAsync), and only then the row and the right's statements are read app-only. Writes nothing."),
+        new HandlerDecision("POST /api/ip/renewals/{id:guid}/closed-by-mistake", "StateMistakeAsync", "CallerRecordAccessProbe",
+            new[] { "IpRenewalByHand.StateMistakeAsync", "IpRenewalByHand.CallerOfAsync" },
+            "spaarke-ip-module-r1, close a renewal period by hand, slice S6: internal users only; the shape is refused before any I/O (a closed set of properties). The same caller check with Read AND Write "
+            + "(IpRenewalByHand.Mistake.cs:167 CallerOfAsync), then the availability, then the row app-only. It writes no row: one keyed Decision Record that names the caller as the person who confirmed it "
+            + "(DecisionRecordWriter.WriteIpPeriodCorrectionAsync, caller-pinned), whose trust is checked before and after, then the raise to the rules engine. Known limit: rights checked before the write can change in between."),
+        new HandlerDecision("POST /api/ip/renewals/{id:guid}/true-outcome", "RecordTrueOutcomeAsync", "CallerRecordAccessProbe",
+            new[] { "IpRenewalByHand.RecordTrueOutcomeAsync", "IpRenewalByHand.CallerOfAsync" },
+            "spaarke-ip-module-r1, close a renewal period by hand, slice S6: internal users only; the shape is refused before any I/O. The same caller check with Read AND Write (IpRenewalByHand.Mistake.cs:240 CallerOfAsync), "
+            + "then the availability with the chosen outcome, then the row and the statements app-only. The writes are the application's: a keyed Decision Record that names the caller, then the row by W5 "
+            + "(IpRenewalDecisionWriter.RecordCorrectedOutcomeAsync: under the right's lease, conditional on the version the person saw, only with a trusted statement in force), then the raise. A statement whose record is "
+            + "not trusted is refused here; POST /api/ip/admin/renewals/{id:guid}/true-outcome takes it, behind the IP Administrator role, with this same caller check."),
+        // ---- IP module lookups: added by spaarke-ip-module-r1 task 028 (allowed-parents is credited by its record filter, so it has no entry) ----
+        new HandlerDecision("GET /api/ip/lookups/offices", "OfficesAsync", "IDataverseUserClient", Array.Empty<string>(),
+            "spaarke-ip-module-r1 task 028 (FR-19 step 3): the shape is refused before any I/O (IpLookupEndpoints.cs:194 ipType, filingType); the filing types and "
+            + "the offices are read AS THE CALLER through IDataverseUserClient (IpLookupEndpoints.cs:199 ReadLiveFilingTypesAsync, :203 ReadAsync -> user.GetAsync), so "
+            + "Dataverse decides Read on the reference tables; a denied read keeps the caller's 403 (ReadFailure). The list is the write path's own office and "
+            + "generic-shadow rules (IpClassificationRules) over those rows; reference data, no record content."),
+        new HandlerDecision("GET /api/ip/lookups/filing-types", "FilingTypesAsync", "IDataverseUserClient", Array.Empty<string>(),
+            "spaarke-ip-module-r1 task 028 (FR-25): ipType and office are required before any I/O (IpLookupEndpoints.cs:235-238); the live filing types and the office are "
+            + "read AS THE CALLER through IDataverseUserClient (IpLookupEndpoints.cs:240 ReadLiveFilingTypesAsync, :244 ReadOfficeByCodeAsync -> ReadAsync -> user.GetAsync), "
+            + "so Dataverse decides Read; the firm's hidden and inactive filing types are left out and the firm's names applied. An unknown office code is an empty list."),
+        new HandlerDecision("POST /api/ip/lookups/inventor-matches", "InventorMatchesAsync", "IDataverseUserClient", Array.Empty<string>(),
+            "spaarke-ip-module-r1 task 028 (FR-13): name is required and employerId must be an id before any I/O (IpLookupEndpoints.cs:373, body bound by InventorMatchesAsync); the inventors of the "
+            + "employer are read AS THE CALLER through IDataverseUserClient (IpLookupEndpoints.cs:388 ReadAsync -> user.GetAsync), so Dataverse decides the table "
+            + "privilege (a caller with no IP role gets its 403) and which rows are readable; only id, name, employer and status are selected (the four "
+            + "column-secured personal columns never are), nothing is logged but counts, and the answer is Cache-Control: no-store."),
+        new HandlerDecision("PATCH /api/ip/{table}/{id:guid}/party", "ChangePartyAsync", "IDataverseUserClient",
+            new[] { "IpPartyChange.ApplyAsync" },
+            "spaarke-ip-module-r1 task 035 (DEF-6; owner E1 typed change): the shape is refused before any I/O (IpPartyChange.cs:95 ParseChange: the order, share, "
+            + "owner and period columns of an inventor link or ownership row only; the right and the family are refused by name); the stored row is read AS THE "
+            + "CALLER through IDataverseUserClient (IpPartyChange.cs:175; a 403 or 404 is the one 404); the party rules run on the row as it will be, reading the "
+            + "right's other inventor links as the caller (IpPartyChange.cs:202 IpPartyRules.CheckAsync, :268 CallerSiblings; an unreadable or paged list is a refusal, "
+            + "never an empty one; a link the caller cannot read is not in the order check, a known limit); the one write is the caller's own PATCH through "
+            + "IDataverseUserClient (IpPartyChange.cs:241), conditional on the version read, so Dataverse decides Write and Append on the row and AppendTo on the "
+            + "organisation or contact it binds (the owner is bound as the caller, so AppendTo is checked on it, not Read, as on create)."),
         new HandlerDecision("POST /api/v1/child-records/{table}", "CreateAsync", "IDataverseUserClient", Array.Empty<string>(),
             "Task 147 r1 (G5): every check is asked AS THE CALLER through IDataverseUserClient — WhoAmI first (a caller it "
             + "cannot name is the single 403, ontology task 046; ChildRecordEndpoints.RefusalResult, reached from ChildRecordEndpoints.cs:205 CreateAsync), the payload mapped with the "
@@ -2738,7 +3356,13 @@ public partial class RouteAuthorizationGuardTests
             + "record before the app-only create — for a work assignment (task 046, D-113) with the secure-create plan. "
             + "Field-mapping task 020: a matter or project (the plan for a project) the same way; a named or inferred mapping "
             + "source adds no decision to the handler (ADR-008 path A): CallerRecordAccessProbe asks Read on it as the caller "
-            + "inside the service, and a denied, missing or malformed source maps nothing, with a warning, never a refusal."),
+            + "inside the service, and a denied, missing or malformed source maps nothing, with a warning, never a refusal. "
+            + "Task 062: after the commit, a created IP right outside Planned with its base date gets its creating Action (CREATED) written app-only as an sprk_event "
+            + "(a fixed body; AppendTo on the right is checked as the caller first, IpCreatingActionRaiser.AfterCreateHookAsync, called by the tail of "
+            + "RecordCreationService.CreateAsync for every caller create of a right, so the chat create tool raises it too; not by this handler); a failure never changes this answer. "
+            + "Dateless active create (owner 2026-12-17): before the write, a right created in an active stage reads its filing type's creating-action code as "
+            + "the caller (the create's pre-write reader, IpBaseDateRule.CheckCreateAsync) and needs the base date that code names (400 ip_base_date_required, "
+            + "400 ip_filing_type_required, 500 ip_check_failed; nothing written)."),
         new HandlerDecision("PATCH /api/v1/child-records/{table}/{id:guid}", "RefileAsync", "IDataverseUserClient", Array.Empty<string>(),
             "Task 147 r1: the re-file is the caller's own PATCH through IDataverseUserClient (ChildRecordEndpoints.cs:410-412 → "
             + "UpdateAsync, :569): an unreadable row is the uniform 404, AppendTo on every new parent and F3 on a move out of a "
@@ -2769,15 +3393,15 @@ public partial class RouteAuthorizationGuardTests
             + "(FieldMappingEndpoints.cs:474, :776), then the source and the children are read and written impersonated as "
             + "the caller (:530, :710); an unauthorized source is the uniform 404."),
         new HandlerDecision("GET /api/v1/records/{table}/{id:guid}/family", "GetFamilyAsync", "CallerRecordAccessProbe", Array.Empty<string>(),
-            "Task 072 (FR-31): the caller's systemuserid (WhoAmI on their own token, RecordFamilyEndpoints.cs:212) and Read on the "
-            + "ANCHOR through CallerRecordAccessProbe.GetCallerRightsForAuthorizationGateAsync on the reader's own entity set for the "
-            + "route table (:139, :152, :164) before anything is read; no Read, an unknown id, a non-family table and a probe fault "
+            "Task 072 (FR-31): the caller's systemuserid (WhoAmI on their own token, RecordFamilyEndpoints.cs:203) and Read on the "
+            + "ANCHOR through the shared MappingSourceReadProbe.CheckCallerReadOnSetAsync on the reader's own entity set for the "
+            + "route table (:137, :148, :155) before anything is read; no Read, an unknown id, a non-family table and a probe fault "
             + "are the uniform 404. The walk then reads every member AS THE CALLER (RecordFamilyReader over "
-            + "IImpersonatedCommunicationQuery, :173): a record the caller cannot read is never listed."),
+            + "IImpersonatedCommunicationQuery, :164): a record the caller cannot read is never listed."),
         new HandlerDecision("POST /api/compose/active-document", "RegisterActiveDocument", "IDataverseUserClient", Array.Empty<string>(),
             "Task 166 r1 (was UNOWNED-NEW): the body session must be the caller's (ResolveOwnedSessionAsync, "
-            + "ComposeActiveDocumentEndpoints.cs:402), and a STORED document is recorded only when the caller can read its row "
-            + "through IDataverseUserClient (:268-272) — the pointer recorded is that row's, never the body's."),
+            + "ComposeActiveDocumentEndpoints.cs:431), and a STORED document is recorded only when the caller can read its row "
+            + "through IDataverseUserClient (:286-292) — the pointer recorded is that row's, never the body's."),
         new HandlerDecision("GET /api/reporting/embed-token", "GetEmbedToken", "IDataverseUserClient", Array.Empty<string>(),
             "Task 166 r1 (sweep S-71): the sprk_report row is read AS THE CALLER (ReadCatalogRowAsync over IDataverseUserClient, "
             + "ReportingEndpoints.cs:234); an unreadable row is the uniform 404 before Power BI is asked, the workspace comes "
@@ -2802,6 +3426,45 @@ public partial class RouteAuthorizationGuardTests
             "Task 166 r1/r2 (sweep S-70): the row is read AS THE CALLER (ReadCatalogRowAsync, ReportingEndpoints.cs:720); an "
             + "unreadable row is the uniform 404 before Power BI is asked, and the export carries the server-computed "
             + "business-unit RLS identity (503 without it)."),
+
+        // spaarke-ai-platform-consolidation-r1 task 031 (FR-15), uac-r2 review F4 (2026-12-10): the three run READ routes were Permanent
+        // CallerScopedOnly. Since 031 an administrator, and for a run no person started a reader of its document or record, reads by a
+        // runId THEY choose, which CallerScopedOnly ("no caller-chosen id of another principal's record") does not describe. The decision
+        // is the store's (PlaybookRunRecordStore.DecideReadAsync), reached through the engine's read; the seam is its one entry point,
+        // GetOwnedRunAsync (CallerContextSeams). The in-memory branch answers the run's starter only (PlaybookOrchestrationService.cs:683
+        // FindRunStartedByCaller: the caller's token oid is the run's StartedByOid, by the store's own IsSameOid; PlaybookRunStarterRouteTests);
+        // anyone else goes on to the store's decision. PlaybookOrchestrationService is
+        // Scoped, AnalysisServicesModule.cs:1447; _activeRuns is an instance field, PlaybookOrchestrationService.cs:64. Cancel stays a
+        // Permanent CallerScopedOnly waiver: it is the starter's only. Behaviour: PlaybookRunReadAccessTests, PlaybookRunPersistenceTests.
+        // Task 062 (uac-r2 review, 2026-12-10): the sprk_onbehalfofuser person reads as the starter does (full scope, never cancel);
+        // task 063f: on a run no person started, full scope only when its stored onBehalfOfScope is full (else status only), and only
+        // while the user is enabled (K-a); the lookup is bounded and caught (K-b). uac-r2 F1/F2: an administrator who is also that person
+        // reads as an administrator; a No Access entry on the run's subject at read time drops the person to status (bounded, caught).
+        // PlaybookRunOnBehalfOfTests.
+        new HandlerDecision("GET /api/ai/playbooks/runs/{runId:guid}", "GetRunStatus", "GetOwnedRunAsync",
+            new[] { "PlaybookOrchestrationService.GetRunStatusAsync" },
+            "The in-memory run when the caller started it (PlaybookOrchestrationService.cs:683, token oid equals StartedByOid), else the durable sprk_playbookrun row (app-only) at Status scope "
+            + "(PlaybookOrchestrationService.cs:486, ReadOwnedStoredRunAsync :717 with the request's principal), returned only when "
+            + "PlaybookRunRecordStore.DecideReadAsync (PlaybookRunRecordStore.cs:1692) grants this caller: the starter (token oid equals "
+            + "sprk_triggeredby's), or the sprk_onbehalfofuser person (full scope, or status only on a no-starter run whose stored onBehalfOfScope is not full or whose subject a No Access entry now walls them off; an enabled user only; never cancel), a caller passing the SystemAdmin policy, "
+            + "or, for a run no person started (sprk_triggersource not Person "
+            + "and no sprk_triggeredby), a caller whose own Read on the run's first document (IAiAuthorizationService, :1861) or its "
+            + "matter/project/work assignment/invoice (AuthorizationService.GetCallerRecordAccessAsync, :1879) passes, one check per read, "
+            + "bounded, a fault refusing; that reader's status leaves out the free-text errorMessage. Anyone else, and an unknown id, get "
+            + "the same 404 (PlaybookRunEndpoints.cs:252)."),
+        new HandlerDecision("GET /api/ai/playbooks/runs/{runId:guid}/stream", "StreamRunStatus", "GetOwnedRunAsync",
+            new[] { "PlaybookOrchestrationService.GetRunStatusAsync" },
+            "Reads through GetRunStatusAsync (PlaybookRunEndpoints.cs:287), as GET .../runs/{runId}: the in-memory run when the caller started it, "
+            + "else the durable row by PlaybookRunRecordStore.DecideReadAsync (PlaybookRunRecordStore.cs:1692) at Status scope (the starter, "
+            + "or the sprk_onbehalfofuser person (full scope, or status only on a no-starter run whose stored onBehalfOfScope is not full or whose subject a No Access entry now walls them off; an enabled user only; never cancel), a SystemAdmin, a subject reader of a no-starter run). A caller it "
+            + "refuses, and an unknown id, get the same 404 (PlaybookRunEndpoints.cs:290); a running run streams metrics only."),
+        new HandlerDecision("GET /api/ai/playbooks/runs/{runId:guid}/detail", "GetRunDetail", "GetOwnedRunAsync",
+            new[] { "PlaybookOrchestrationService.GetRunDetailAsync" },
+            "The in-memory run when the caller started it (PlaybookOrchestrationService.cs:683), else the durable row at Full scope (PlaybookOrchestrationService.cs:576), returned only "
+            + "when PlaybookRunRecordStore.DecideReadAsync (PlaybookRunRecordStore.cs:1692) grants the starter, or the sprk_onbehalfofuser "
+            + "person (full scope, or status only on a no-starter run whose stored onBehalfOfScope is not full or whose subject a No Access entry now walls them off; an enabled user only; never cancel), or a SystemAdmin; a "
+            + "document or record reader of a run no person started gets the status route, never the detail. A caller it refuses, "
+            + "and an unknown id, get the same 404 (PlaybookRunEndpoints.cs:477)."),
     };
 
     /// <summary>
@@ -2840,6 +3503,15 @@ public partial class RouteAuthorizationGuardTests
                 "The OBO SPE download: SPE evaluates the caller's own permission on the (driveId, itemId) the caller named."),
             ["ForUserAsync"] = ("Infrastructure/Graph/IGraphClientFactory.cs",
                 "The OBO Graph client: every SPE call made with it is evaluated against the caller's own permissions."),
+            // spaarke-ai-platform-consolidation-r1 task 031, uac-r2 review F4: the playbook run row's one read entry. The decision itself,
+            // DecideReadAsync, sits three calls below the route handler, past the presence check's one-level helper expansion, so the
+            // seam is the store read that always applies it (both overloads; the three-argument one reads at Full scope).
+            ["GetOwnedRunAsync"] = ("Services/Ai/PlaybookRuns/PlaybookRunRecordStore.cs",
+                "The run row's one read decision (FR-15): PlaybookRunRecordStore.GetOwnedRunAsync returns the app-only row only when "
+                + "DecideReadAsync (PlaybookRunRecordStore.cs:1692) grants the request's principal: its starter, or the sprk_onbehalfofuser "
+                + "person (full scope, or status only on a no-starter run whose stored onBehalfOfScope is not full or whose subject a No Access entry now walls them off; an enabled user only; never cancel), a SystemAdmin, or, at Status scope for a run no person "
+                + "started, a caller whose own Read on its first document (IAiAuthorizationService) or record (AuthorizationService) "
+                + "passes; otherwise null, the unknown-run answer."),
         };
 
     // =============================================================================================
@@ -2864,8 +3536,12 @@ public partial class RouteAuthorizationGuardTests
         "IDataversePrivilegeChecker",    // DataverseAuthorizationFilter: entity-level Read privilege (schema routes)
         "WorkspaceLayoutService",        // owner-scoped layout lookups, deny on mismatch
         "CallerRecordAccessProbe",       // OBO RetrievePrincipalAccess, fails closed
+        "ICandidateAccess",              // spaarke-rules-engine-r1 task 501: whether the caller can read a docket candidate's right. Only its
+                                         // caller check (CanCallerReadAsync) counts, not the named-user one; it throws on a fault and callers deny
         "IntakeApprovalService",         // spaarke-intake-pipeline-r1 task 017: AuthorizeAsync asks CallerRecordAccessProbe (Read AND Write
                                          // on the request), then owning-team membership and the caller's own contact; every fault denies
+        "OnboardingCapabilityAuthority", // spaarke-data-onboarding-r1 task 036c: WhoAmI through CallerRecordAccessProbe over the caller's
+                                         // token, the configured team, one app-only teammembership read; every fault and timeout denies
     };
 
     /// <summary>
@@ -2893,6 +3569,12 @@ public partial class RouteAuthorizationGuardTests
                 + "ICommunicationAccessFilter's job') false for twelve routes (S-07, S-33..S-35, S-58..S-62). Since task 161 the "
                 + "per-record decision is CommunicationRecordAuthorizationFilter, attached AFTER this filter in each such route's "
                 + "chain and credited in its own right; routes carrying ONLY this filter must scope their reads in the handler.",
+            ["IntakeSubmitAuthorizationFilter"] =
+                "spaarke-intake-pipeline-r1 task 022: decides from an OWNER COMPARISON, not a decision service: the session named in the "
+                + "body must be the caller's own (SessionOwnershipFilterExtensions.FindOwnedSessionAsync, OwnerOid equals the caller; "
+                + "the SessionOwnershipFilter lookup), else the one 404; plus the door switch and the body validation. It reads no record "
+                + "right because the route names no record: the request it creates is the caller's own, owned by their default team "
+                + "through the owner resolver.",
             ["WorkspaceAuthorizationFilter"] =
                 "Resolves the caller's oid, denies 401 when absent, and stashes it in HttpContext.Items. A claim-resolution "
                 + "precondition by construction; it earns no Rule A credit.",
@@ -2916,6 +3598,11 @@ public partial class RouteAuthorizationGuardTests
                 "Provisioning acceptance surface (task 230b). Decides from the token's claims — the Provisioning.KeylessProof "
                 + "application role on an app-only token (no scp; idtyp absent or 'app') — one of the admin mechanisms. The "
                 + "route reads no record; it returns per-service status and timing only.",
+            ["OwnerAnswersAuthorizationFilter"] =
+                "The import job's door (spaarke-data-onboarding-r1 task 015 slice 4e-2). Decides from the token's claims (the "
+                + "Onboarding.OwnerAnswers application role, app-only) and from one read of the caller's own systemuser row — one of the "
+                + "admin mechanisms. Which batch it may ask about is the endpoint's own check (OwnerAnswersEndpoints.Decide, for "
+                + "the owner-answers and the person-answers route).",
             ["ReportingAuthorizationFilter"] =
                 "Power BI embed surface. Decides from role claims checked against configuration — a module role, not a record "
                 + "decision; it earns no Rule A credit (NonDecidingAttachments).",
@@ -3448,9 +4135,9 @@ public partial class RouteAuthorizationGuardTests
             + "the validationToken handshake (ComposeSyncEndpoints.cs:104-110) only echoes the token."),
         Permanent("POST /api/communications/incoming-webhook", PermanentBasis.AnonymousByDesign, "167",
             "Graph mail-notification webhook. Mandatory control: RequireWebhookSignature at "
-            + "CommunicationEndpoints.cs:513, which fails closed with no key or header "
-            + "(WebhookSignatureFilter.cs:93-117), and RequireRateLimiting(\"webhook-graph\") at :517 (defense in depth); "
-            + "the validationToken handshake (CommunicationEndpoints.cs:1291-1301) only echoes the token."),
+            + "CommunicationEndpoints.cs:579, which fails closed with no key or header "
+            + "(WebhookSignatureFilter.cs:93-117), and RequireRateLimiting(\"webhook-graph\") at :583 (defense in depth); "
+            + "the validationToken handshake (CommunicationEndpoints.cs:1433-1443) only echoes the token."),
 
         // ---------- the task-167 UNOWNED-NEW findings — ASSIGNED at the integration (2026-10-05) ----------
         // The 21 of notes/task-167-every-route-authorization-guard.md §3, each given to the task whose surface it is
@@ -3459,23 +4146,15 @@ public partial class RouteAuthorizationGuardTests
         // CommunicationRecordAuthorizationFilter), POST /api/compose/active-document (166 r1, HandlerDecision) and
         // refresh-profile (166 r1 re-keyed it to {documentId:guid} behind DocumentAuthorizationFilter("write")). None is
         // UNOWNED-NEW any more (ExpectedUnownedNewCount = 0).
-        Pending("POST /api/communications/acs/eventgrid", "161", Gap.NoDecision,
-            "[medium] ANONYMOUS, and no MANDATORY authenticity control. The ?sig= shared secret is enforced "
-            + "only when configured (AcsEventGridIngressService.cs:68-69); the mandatory topic allow-list "
-            + "(:121-141) checks a topic string the caller writes in the body. Anyone who knows the ACS topic id "
-            + "can enqueue forged chat events. Its only control until then: RequireRateLimiting(\"webhook-graph\") at "
-            + "AcsEventGridEndpoints.cs:32 (600/min per IP)."),
-        Pending("GET /api/ai/chat/context-mappings/analysis/{analysisId}", "164", Gap.NoDecision,
-            "[medium] Refuted by ACCIDENT, not by a decision: the app-only Retrieve asks for attributes that do "
-            + "not exist (AnalysisChatContextResolver.cs:267-277). AiAuthorizationFilter does not decide here. "
-            + "Fix the attributes and it reads any analysis's chat context."),
-        Pending("GET /api/ai/chat/sessions/by-analysis/{analysisId:guid}", "164", Gap.NoDecision,
-            "[medium] The handler returns the most recent session bound to ANY analysis with no owner check "
-            + "(ChatEndpoints.cs:2278-2303). Safe today only because AiAuthorizationFilter authorizes the "
-            + "analysis id as a DOCUMENT id and so always denies."),
+        // GET /api/ai/chat/context-mappings/analysis/{analysisId:guid} — RESOLVED by GitHub #4309 and its waiver deleted:
+        // re-keyed to {analysisId:guid} behind AddAnalysisRecordAuthorizationFilter (the same analysis-read rule as
+        // GET /api/ai/analysis/{analysisId:guid}), so it is credited per resource by that form (CreditedForms above).
+        // GET /api/ai/chat/sessions/by-analysis/{analysisId:guid} — the lookup of a session by Analysis asks for the caller's
+        // Read on the Analysis (AddAnalysisRecordAuthorizationFilter, credited per resource by CreditedForms above) and returns
+        // the caller's own session (SessionOwnershipFilterExtensions.FindOwnedSessionAsync; SessionOwnershipGuardTests Rule 4).
         Pending("DELETE /api/ai/chat/context-mappings/cache", "164", Gap.NoDecision,
             "[low] Any signed-in user evicts EVERY cached context mapping, not tenant-scoped "
-            + "(EvictAllCachedMappingsAsync, ChatEndpoints.cs:1946). An operator action with no admin policy."),
+            + "(EvictAllCachedMappingsAsync, ChatEndpoints.cs:2058). An operator action with no admin policy."),
         Pending("POST /api/ai/chat/export/word", "164", Gap.NoDecision,
             "[low] Loads the body SessionId in the tenant with no owner check (ChatWordExportEndpoints.cs:117): "
             + "a session-existence oracle. The container comes from configuration (:249-267) and the upload is "
@@ -3539,7 +4218,7 @@ public partial class RouteAuthorizationGuardTests
             + "`surface` query value filters the catalog and selects no record."),
         Permanent("GET /api/ai/chat/context-mappings", PermanentBasis.ReferenceData, "167",
             "Chat context-mapping configuration for an entity TYPE (ChatContextMappingService.ResolveAsync, "
-            + "ChatEndpoints.cs:1914). `entityType` is a table name, not a record id."),
+            + "ChatEndpoints.cs:2026). `entityType` is a table name, not a record id."),
         Permanent("GET /api/ai/tools/handlers", PermanentBasis.ReferenceData, "167",
             "In-process catalog of registered IAiToolHandler classes (HandlerEndpoints.cs:82-87): class, tool "
             + "name and description. No Dataverse, no id."),
@@ -3628,13 +4307,13 @@ public partial class RouteAuthorizationGuardTests
         // ---------- P:CallerScopedOnly ----------
         Permanent("GET /api/ai/chat/event-rules/opt-out", PermanentBasis.CallerScopedOnly, "167",
             "Reads the caller's own opt-out flag keyed by the tid + oid claims "
-            + "(ChatDocumentEndpoints.cs:1557-1565). Takes no id."),
+            + "(ChatDocumentEndpoints.cs:1848-1857). Takes no id."),
         Permanent("PUT /api/ai/chat/event-rules/opt-out", PermanentBasis.CallerScopedOnly, "167",
             "Writes the caller's own opt-out flag keyed by the tid + oid claims "
-            + "(ChatDocumentEndpoints.cs:1581-1589). Takes no id."),
+            + "(ChatDocumentEndpoints.cs:1872-1881). Takes no id."),
         Permanent("GET /api/ai/chat/sessions", PermanentBasis.CallerScopedOnly, "167",
             "Lists only sessions whose owner is the caller: ListRecentSessionsAsync(tenantId, ownerOid) with "
-            + "ownerOid from the token (ChatEndpoints.cs:2122-2135, issue #863). Takes no id."),
+            + "ownerOid from the token (ChatEndpoints.cs:2234-2247, issue #863). Takes no id."),
         Permanent("POST /api/ai/daily-briefing/render", PermanentBasis.CallerScopedOnly, "167",
             "The caller's own briefing: the systemuserid is server-derived (DailyBriefingEndpoints.cs:115, "
             + ":131) and the collector reads every row AS the caller via IImpersonatedCommunicationQuery "
@@ -3643,27 +4322,17 @@ public partial class RouteAuthorizationGuardTests
             "Sends the caller's own briefing (server-derived systemuserid, DailyBriefingEndpoints.cs:191; rows "
             + "read as the caller, DailyBriefingCollector.cs:718). A colleague recipient must be an active "
             + "internal user (:220); no record id is taken."),
-        // spaarkeai-mcp-bff-api-r2 task 005 (FR-13) re-based these four: a run not in the request's own in-memory map
-        // is now read from its durable record, and only for the caller who started it (uac-r2 to review).
-        Permanent("GET /api/ai/playbooks/runs/{runId:guid}", PermanentBasis.CallerScopedOnly, "167",
-            "The in-memory store is per REQUEST (PlaybookOrchestrationService is Scoped, AnalysisServicesModule.cs:1342; "
-            + "_activeRuns is an instance field, PlaybookOrchestrationService.cs:63). A run not in it is read from "
-            + "sprk_playbookrun ONLY for the caller whose token oid equals the run's sprk_triggeredby oid "
-            + "(ReadOwnedStoredRunAsync, PlaybookOrchestrationService.cs:669; owner check PlaybookRunRecordStore.cs:203); anyone else gets the uniform 404. "
-            + "Proven by PlaybookRunPersistenceTests (task 005)."),
-        Permanent("GET /api/ai/playbooks/runs/{runId:guid}/stream", PermanentBasis.CallerScopedOnly, "167",
-            "Reads through GetRunStatusAsync, as GET .../runs/{runId}: the request's own in-memory run, else the "
-            + "durable record for the caller who started it only (PlaybookRunRecordStore.cs:203). Another "
-            + "caller's run is a 404."),
+        // spaarkeai-mcp-bff-api-r2 task 005 (FR-13) re-based the run routes: a run not in the request's own in-memory map is read from
+        // its durable record. spaarke-ai-platform-consolidation-r1 task 031 (FR-15) let an administrator and, for a run no person
+        // started, a document or record reader read by a runId they choose, so the three READ routes are no longer CallerScopedOnly:
+        // uac-r2 review F4 (2026-12-10) moved them to HandlerDecisions (PlaybookRunRecordStore.DecideReadAsync). Cancel stays here: it
+        // is the starter's only.
         Permanent("POST /api/ai/playbooks/runs/{runId:guid}/cancel", PermanentBasis.CallerScopedOnly, "167",
-            "Cancels only a run in the current request's scoped in-memory store (AnalysisServicesModule.cs:1342; "
-            + "PlaybookOrchestrationService.cs:63). Its not-found check reads GetRunStatusAsync, which returns a stored "
-            + "run to its starter only (PlaybookRunRecordStore.cs:203); another caller's run is a 404 and is "
-            + "never cancelled."),
-        Permanent("GET /api/ai/playbooks/runs/{runId:guid}/detail", PermanentBasis.CallerScopedOnly, "167",
-            "The request's own in-memory run (AnalysisServicesModule.cs:1342; PlaybookOrchestrationService.cs:63), "
-            + "else the durable record for the caller who started it only (ReadOwnedStoredRunAsync, "
-            + "PlaybookOrchestrationService.cs:669; PlaybookRunRecordStore.cs:203). Another caller's run is a 404."),
+            "Cancels through IPlaybookRunAi.CancelAsCallerAsync (task 013, FR-04), whose owner check is the STARTER's only "
+            + "(task 031: DetachedPlaybookRunner.cs:950 reads in RunReadMode.StarterOnly): the instance's run table by StartedByOid, else "
+            + "GetRunStatusAsync / the coded run record, whose StartedByOid must be the caller's even when the FR-15 read rule "
+            + "would let an administrator or document reader read the run. Another caller's run is a 404 and nothing is "
+            + "recorded; only then is the stop written to the caller's tenant cache key for that run id."),
         Permanent("POST /api/communications/threads/direct", PermanentBasis.CallerScopedOnly, "167",
             "Finds the caller's own Direct thread with one colleague, or creates one OWNED by the caller and "
             + "shares Read to that colleague (DirectThreadAccessService.cs:62-100). The caller is always a party; "
@@ -3672,7 +4341,10 @@ public partial class RouteAuthorizationGuardTests
             "The resolved caller principal's own access context: ExternalUserContextEndpoint.HandleAsync (the mapped handler) returns "
             + "Handle's answer (ExternalUserContextEndpoint.cs:46, :75 — caller.ReadableProjects; :86 — caller.ReadableRecordLevels, the "
             + "caller's own MatterAccess / WorkAssignmentAccess filtered to Read, r4 task 008) plus the caller's own firms "
-            + "(ExternalInvoiceSubmissionAuthorizationFilter.ReadCallerFirmsAsync: the caller contact's memberships only, id and name). "
+            + "(ExternalInvoiceSubmissionAuthorizationFilter.ReadCallerFirmsAsync, ExternalUserContextEndpoint.cs:382: the caller contact's "
+            + "memberships only, id and name), and per listed record its action flags (r4 #3576/#3159, :189, :208): the route ceilings and "
+            + "the grant, revoke and submit filters' own decisions (:258, :270 DecideGrantorAsync; :288 DecideSubmitCallerAsync) on the "
+            + "same principal's RightsOn, over ONE read of the caller's own contact memberships (:358). Flags authorize nothing. "
             + "Takes no id."),
         Permanent("GET /api/v1/external/me/entitlements", PermanentBasis.CallerScopedOnly, "167",
             "The caller principal's own module entitlements (MeEntitlementsEndpoint.cs:32). Takes no id."),
@@ -3709,6 +4381,23 @@ public partial class RouteAuthorizationGuardTests
             + "MemoryGovernanceEndpoints.cs:270, :279); an item of another subject is not addressable."),
         Permanent("DELETE /api/memory/user", PermanentBasis.CallerScopedOnly, "167",
             "Erases the caller's own memory subject (MemoryGovernanceEndpoints.cs:304, :316). Takes no id."),
+        Permanent("GET /api/agent-profile", PermanentBasis.CallerScopedOnly, "030",
+            "The caller's own profile: the layers are read for the systemuserid the token resolves to (AgentProfileEndpoints.cs:84 -> "
+            + "AgentProfileResolver/AgentProfileStore; internal users only: a flagged sprk_isexternal caller is the 403 CALLER_EXTERNAL "
+            + "and a lookup fault the 503 PROFILE_UNAVAILABLE, AgentProfileResolver.ResolveCallerAsync, uac-r2 F1); the route takes no id."),
+        Permanent("PUT /api/agent-profile/person", PermanentBasis.CallerScopedOnly, "030",
+            "Writes only the person row of the token's own user (AgentProfileEndpoints.cs:136 -> AgentProfileWriter, which finds the row by "
+            + "sprk_owneruser = the resolved systemuserid and re-checks it; internal users only: a flagged sprk_isexternal caller is the "
+            + "403 CALLER_EXTERNAL and a lookup fault the 503 PROFILE_UNAVAILABLE, uac-r2 F1); the route and body name no user."),
+        Permanent("POST /api/agent-profile/person/import", PermanentBasis.CallerScopedOnly, "030",
+            "Imports into the token's own person layer only (AgentProfileEndpoints.cs:196 -> AgentProfileWriter.ImportAsync; internal "
+            + "users only: a flagged sprk_isexternal caller is the 403 CALLER_EXTERNAL and a lookup fault the 503 PROFILE_UNAVAILABLE, "
+            + "uac-r2 F1); the route and body name no user."),
+        Permanent("POST /api/agent-profile/person/rollback", PermanentBasis.OwnerComparison, "030",
+            "Copies a version only when it belongs to the token's own person row (AgentProfileEndpoints.cs:171 -> "
+            + "AgentProfileWriter.RollbackAsync compares the version's profile to the caller's row; internal users only: a flagged "
+            + "sprk_isexternal caller is the 403 CALLER_EXTERNAL and a lookup fault the 503 PROFILE_UNAVAILABLE, uac-r2 F1); "
+            + "another user's version and an unknown one are the same VERSION_NOT_FOUND 404."),
         Permanent("GET /api/memory/pins", PermanentBasis.CallerScopedOnly, "167",
             "The caller's own pins: GetByUserAsync(tenantId, userId) from the token "
             + "(PinnedMemoryEndpoints.cs:210, :217)."),
@@ -3769,7 +4458,7 @@ public partial class RouteAuthorizationGuardTests
             + "ever reads rows, re-classify."),
         Permanent("GET /api/ai/chat/playbooks", PermanentBasis.CallerScopedOnly, "167",
             "The picker list: the caller's own playbooks (ListUserPlaybooksAsync with the server-derived caller "
-            + "id, ChatEndpoints.cs:1815-1824) plus public ones. Takes no id. Owner round 12 item 6; the filter fix "
+            + "id, ChatEndpoints.cs:1925-1931) plus public ones. Takes no id. Owner round 12 item 6; the filter fix "
             + "is task 164's."),
 
         // ---------- P:OwnerComparison (owner round 12 item 4) ----------

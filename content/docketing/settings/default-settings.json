@@ -1,0 +1,48 @@
+{
+  "schemaVersion": "1.0",
+  "description": "Default docketing settings (draft). Seeded by task 418 as version 1 of the DK-SETTINGS policy, idempotently: a tenant that already has a version is never overwritten. Safe defaults: the deterministic engine and its sweeps run, a rules release waits for approval after its impact report, legal-status fields are Confirm, and the pollers and the AI parts are off until the owner turns them on (tasks 704 and 706).",
+  "profile": "Standard",
+  "releaseApply": {
+    "mode": "Approve",
+    "impactReportRequired": true
+  },
+  "ruleApplicability": {
+    "entries": [],
+    "excludedRuleKeys": []
+  },
+  "recordScope": {
+    "exclusions": []
+  },
+  "fieldWriteControl": {
+    "legalStatusFields": "Confirm",
+    "otherFields": "Auto",
+    "fields": []
+  },
+  "gateOverrides": [],
+  "manualValuesWin": true,
+  "recalculation": {
+    "approvalRole": "DOCKETING_ADMINISTRATOR",
+    "previewRequired": true
+  },
+  "projection": {
+    "horizon": "P20Y",
+    "maxSteps": 200,
+    "expectations": []
+  },
+  "reminders": {
+    "dispatchHorizon": "P6M",
+    "digestLowUrgency": true,
+    "defaultDelivery": "inApp",
+    "suppressedReminderSets": []
+  },
+  "killSwitches": {
+    "engine": true,
+    "missSweep": true,
+    "reminderSweep": true,
+    "usptoOdpPoller": false,
+    "usptoTsdrPoller": false,
+    "aiExtraction": false,
+    "aiInterpreter": false
+  },
+  "severityOverrides": {}
+}

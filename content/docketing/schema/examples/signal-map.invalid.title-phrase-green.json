@@ -1,0 +1,113 @@
+{
+  "schemaVersion": "1.0",
+  "signalMapId": "US-PAT",
+  "description": "Schema example only - INVALID on purpose: a title phrase can never earn green trust.",
+  "assurance": "authored-draft",
+  "entries": [
+    {
+      "id": "US-PAT-0001",
+      "source": "USPTO_PATENTS",
+      "signalKind": "ifwDocumentCode",
+      "precedence": "structuredCode",
+      "matchMode": "exact",
+      "value": "CTNF",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "2000-01-01"
+      },
+      "actionTypeCode": "US.PAT.OA.NONFINAL.MAILED",
+      "baseDate": "mailDate",
+      "facts": [
+        {
+          "name": "mailDate",
+          "from": "mailDate"
+        }
+      ],
+      "maxTrust": "green",
+      "fixtures": [
+        "us-pat/ctnf-001"
+      ]
+    },
+    {
+      "id": "US-PAT-0002",
+      "source": "USPTO_PATENTS",
+      "signalKind": "ifwDocumentCode",
+      "precedence": "structuredCode",
+      "matchMode": "exact",
+      "value": "CTFR",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "2000-01-01"
+      },
+      "actionTypeCode": "US.PAT.OA.FINAL.MAILED",
+      "baseDate": "mailDate",
+      "maxTrust": "green"
+    },
+    {
+      "id": "US-PAT-0003",
+      "source": "USPTO_PATENTS",
+      "signalKind": "ifwDocumentCode",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "NOA",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "PATENT",
+          "DESIGN"
+        ]
+      },
+      "effective": {
+        "from": "2000-01-01"
+      },
+      "actionTypeCode": "US.PAT.ALLOWANCE.MAILED",
+      "baseDate": "mailDate",
+      "maxTrust": "green"
+    },
+    {
+      "id": "US-PAT-0004",
+      "source": "USPTO_PATENTS",
+      "signalKind": "titlePhrase",
+      "precedence": "titlePhrase",
+      "matchMode": "phrase",
+      "value": "Notice of Allowance and Fee(s) Due",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "PATENT",
+          "DESIGN"
+        ]
+      },
+      "effective": {
+        "from": "2000-01-01"
+      },
+      "actionTypeCode": "US.PAT.ALLOWANCE.MAILED",
+      "baseDate": "documentDate",
+      "facts": [
+        {
+          "name": "mailDate",
+          "from": "documentDate"
+        }
+      ],
+      "maxTrust": "green"
+    }
+  ]
+}

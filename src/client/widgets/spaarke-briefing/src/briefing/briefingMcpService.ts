@@ -148,14 +148,14 @@ export function createBriefingMcpService({
   };
 
   return {
-    async renderBriefing(windows?: BriefingWindowParams): Promise<NarrationResult> {
+    // The component passes its default windows on every read, but this widget hides the Preferences menu, so they are never the
+    // user's choice. Send none: the tool applies the caller's saved Daily Digest windows, else the same defaults (#3232). Passing
+    // the component's defaults would override the saved ones, because an explicit argument wins.
+    async renderBriefing(_windows?: BriefingWindowParams): Promise<NarrationResult> {
       const openedWith = await opening.take(openingWaitMs);
       if (openedWith !== undefined) return finish(openedWith, mapBriefingResult(openedWith));
 
-      const result = await transport.callTool(
-        GET_BRIEFING_TOOL,
-        windows ? { dueWithinDays: windows.dueWithinDays, recencyHours: windows.recencyHours } : {}
-      );
+      const result = await transport.callTool(GET_BRIEFING_TOOL, {});
       const text = result.content?.find(block => block.type === 'text')?.text;
       return finish(
         result.structuredContent,

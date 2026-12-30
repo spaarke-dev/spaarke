@@ -25,7 +25,7 @@
  */
 
 import * as React from 'react';
-import { makeStyles, tokens, Spinner, MessageBar, MessageBarBody, Text } from '@fluentui/react-components';
+import { makeStyles, tokens, Text } from '@fluentui/react-components';
 import { authenticatedFetch } from '@spaarke/auth';
 import {
   TimelineComposeBox,
@@ -35,13 +35,28 @@ import {
   cleanGuid,
   getXrm,
 } from '@spaarke/ui-components';
+import { createXrmEmailComposeHandlers } from '@spaarke/ui-components/dist/components/EmailComposer';
+import {
+  usePublicFeatureFlag,
+  MESSAGE_ATTACHMENTS_FEATURE_FLAG,
+} from '@spaarke/ui-components/dist/services/publicFeatureFlags';
 import { IInputs } from './generated/ManifestTypes';
 import {
   usePcfAuthBootstrap,
   createHostContext,
+  PcfNotice,
+  PcfShellFrame,
+  PcfVersionText,
   type IHostFormPage,
+  type PcfShellNotice,
+  readPcfManifestSettings,
 } from '@spaarke/communication-components/logic/pcf-host';
-import { resolveMessageTarget, resolveInternalOnlySeed, type IResolvedMessageTarget } from './hostContext';
+import {
+  describeSendOutcome,
+  resolveMessageTarget,
+  resolveInternalOnlySeed,
+  type IResolvedMessageTarget,
+} from './hostContext';
 import { getMsalClientId, getBffApiAppId, getApiBaseUrl, getTenantId } from '../../shared/utils/environmentVariables';
 
 /** The environment-variable readers the shared auth bootstrap resolves its settings with. */
@@ -56,20 +71,14 @@ const TimelineComposeBoxR16 = TimelineComposeBox as unknown as React.ComponentTy
 
 const SPRK_COMMUNICATION = 'sprk_communication';
 
+// The loading / error / unavailable frame and the version text are shared with the other PCFs (#3096).
 const useStyles = makeStyles({
-  root: { height: '100%', width: '100%', display: 'flex', flexDirection: 'column' },
-  notice: { paddingInline: tokens.spacingHorizontalM, paddingBlock: tokens.spacingVerticalXS },
   headerRow: {
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingInline: tokens.spacingHorizontalM,
     paddingTop: tokens.spacingVerticalXS,
-  },
-  versionText: {
-    fontSize: tokens.fontSizeBase100,
-    color: tokens.colorNeutralForeground4,
-    whiteSpace: 'nowrap',
   },
 });
 
@@ -111,16 +120,16 @@ export const CommunicationMessageActionsApp: React.FC<ICommunicationMessageActio
 }) => {
   const s = useStyles();
 
-  const manifestClientAppId = (context.parameters.clientAppId?.raw ?? '').trim();
-  const manifestBffAppId = (context.parameters.bffAppId?.raw ?? '').trim();
-  const manifestApiBaseUrl = (context.parameters.apiBaseUrl?.raw ?? '').trim();
-  const showVersionFooter = context.parameters.showVersionFooter?.raw !== false;
+  const { showVersionFooter, ...manifestAuth } = readPcfManifestSettings(context.parameters);
 
   const hostEntityName = React.useMemo(() => getHostEntityName(), []);
-  const hostRecordId = React.useMemo(() => getHostRecordId(), []);
+  // A new record has no id until it is saved, so read it again on each render until there is one, then keep it.
+  const hostRecordIdRef = React.useRef<string | undefined>(undefined);
+  if (!hostRecordIdRef.current) hostRecordIdRef.current = getHostRecordId();
+  const hostRecordId = hostRecordIdRef.current;
   const webApi = context.webAPI;
 
-  const [status, setStatus] = React.useState<string | null>(null);
+  const [status, setStatus] = React.useState<ReturnType<typeof describeSendOutcome> | null>(null);
   const [isSending, setIsSending] = React.useState(false);
 
   // Record fields only apply to the sprk_communication placement (the thread placement needs no
@@ -137,12 +146,18 @@ export const CommunicationMessageActionsApp: React.FC<ICommunicationMessageActio
   const { authReady, authError, bffBaseUrl } = usePcfAuthBootstrap({
     controlLabel: 'Message actions are',
     webApi,
-    manifestClientAppId,
-    manifestBffAppId,
-    manifestApiBaseUrl,
+    ...manifestAuth,
     env: PCF_ENV,
     getClientUrl,
   });
+
+  // Attach: the upload and document-picker handlers the email composer gets in PCFs, passed only once the BFF reports
+  // `messageAttachments: true` on its anonymous `GET /api/config` (absent, failed or not yet loaded: no attach control).
+  const composeHandlers = React.useMemo(
+    () => createXrmEmailComposeHandlers({ authenticatedFetch, bffBaseUrl }),
+    [bffBaseUrl]
+  );
+  const attachmentsEnabled = usePublicFeatureFlag(bffBaseUrl, MESSAGE_ATTACHMENTS_FEATURE_FLAG);
 
   // Load the sprk_communication record's channel + thread lookup when placed on that entity.
   React.useEffect(() => {
@@ -206,9 +221,12 @@ export const CommunicationMessageActionsApp: React.FC<ICommunicationMessageActio
       setIsSending(true);
       setStatus(null);
       try {
-        await sendCommunication(
+        const result = await sendCommunication(
           {
             to: payload.to,
+            cc: payload.cc,
+            bcc: payload.bcc,
+            subject: payload.subject,
             body: payload.body,
             bodyFormat: payload.bodyFormat === 'PlainText' ? 'text' : 'html',
             attachmentDocumentIds: payload.attachmentDocumentIds,
@@ -219,8 +237,10 @@ export const CommunicationMessageActionsApp: React.FC<ICommunicationMessageActio
           },
           { authenticatedFetch, bffBaseUrl }
         );
-        setStatus(target.mode === 'respond' ? 'Reply sent.' : 'Message sent.');
+        setStatus(describeSendOutcome(target.mode, result));
         await refreshHostForm();
+        // The box keeps the files this names as not attached; the notice above tells the user which ones.
+        return result;
       } finally {
         setIsSending(false);
       }
@@ -228,53 +248,39 @@ export const CommunicationMessageActionsApp: React.FC<ICommunicationMessageActio
     [target.threadId, target.inReplyToMessageId, target.mode, bffBaseUrl]
   );
 
+  // Nothing to respond to (#4767): users open emails on the same form as Messages, and a new record is not a message yet.
+  // Before the notices: a sign-in error of a control that has nothing to offer here would only distract.
+  if (target.mode === 'notMessage' || (hostEntityName === SPRK_COMMUNICATION && !hostRecordId)) return null;
+
+  let notice: PcfShellNotice | undefined;
   if (authError) {
-    return (
-      <div className={s.notice}>
-        <MessageBar intent="error">
-          <MessageBarBody>{authError}</MessageBarBody>
-        </MessageBar>
-      </div>
-    );
-  }
-
-  if (!authReady || (hostEntityName === SPRK_COMMUNICATION && !recordLoaded)) {
-    return (
-      <div className={s.notice}>
-        <Spinner size="tiny" label="Preparing message actions…" />
-      </div>
-    );
-  }
-
-  if (target.mode === 'unsupported') {
-    return (
-      <div className={s.notice}>
-        <MessageBar intent="info">
-          <MessageBarBody>
-            Message actions are unavailable — place this control on the sprk_communicationthread form, or on a
-            Message-typed sprk_communication record.
-          </MessageBarBody>
-        </MessageBar>
-      </div>
-    );
+    notice = { kind: 'error', message: authError };
+  } else if (!authReady || (hostEntityName === SPRK_COMMUNICATION && !recordLoaded)) {
+    notice = { kind: 'loading', label: 'Preparing message actions…' };
+  } else if (target.mode === 'unsupported' && hostEntityName === SPRK_COMMUNICATION) {
+    notice = {
+      kind: 'error',
+      message:
+        'Message actions are unavailable because the type of this communication is not known. Try refreshing the page.',
+    };
+  } else if (target.mode === 'unsupported') {
+    notice = {
+      kind: 'info',
+      message:
+        'Message actions are unavailable — place this control on the sprk_communicationthread form, or on a Message-typed sprk_communication record.',
+    };
   }
 
   return (
-    <div className={s.root}>
+    <PcfShellFrame notice={notice}>
       <div className={s.headerRow}>
         <Text weight="semibold" size={200}>
           {target.mode === 'respond' ? 'Respond' : 'Compose message'}
         </Text>
-        {showVersionFooter && <Text className={s.versionText}>v{version}</Text>}
+        {showVersionFooter && <PcfVersionText version={version} />}
       </div>
 
-      {status && (
-        <div className={s.notice}>
-          <MessageBar intent="success">
-            <MessageBarBody>{status}</MessageBarBody>
-          </MessageBar>
-        </div>
-      )}
+      {status && <PcfNotice notice={status} />}
 
       <TimelineComposeBoxR16
         defaultTo={fromEmail ? [fromEmail] : undefined}
@@ -283,7 +289,14 @@ export const CommunicationMessageActionsApp: React.FC<ICommunicationMessageActio
         isSending={isSending}
         onSend={handleSend}
         disabled={readOnly}
+        // Only the thread's audience can read a message posted into it (#4522), so naming recipients would mislead.
+        hideRecipients={!!target.threadId}
+        onUploadLocalAttachment={attachmentsEnabled ? composeHandlers.onUploadLocalAttachment : undefined}
+        onLookupRecord={attachmentsEnabled ? composeHandlers.onLookupRecord : undefined}
+        allowEmptyBodyWithAttachments
+        discardUploadsAfterSend
+        hostShowsNotAttached
       />
-    </div>
+    </PcfShellFrame>
   );
 };

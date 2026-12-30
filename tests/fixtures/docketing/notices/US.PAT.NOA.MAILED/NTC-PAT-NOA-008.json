@@ -1,0 +1,70 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-PAT-NOA-008",
+  "synthetic": true,
+  "channel": "pdfText",
+  "document": {
+    "fileName": "notice-pat-noa-008.pdf",
+    "text": "United States Patent and Trademark Office\nOffice Communication\nDate Mailed: 07/27/2026\nApplication No.: 19/575,979\nExaminer: Casimir Dunleavy    Art Unit: 2030\nApplicant: Ardenwick Foods Technology LLC\nAttorney Docket No.: BRX-6422\n\nThe examiner has accepted the application and will let it become a patent. Claims 1-20 are approved. The applicant has 3 months from 07/27/2026 to pay the fee to issue the patent; this deadline cannot be lengthened.\n\n[scan quality: reduced; page 1 of 1]\n\nPlease reply to: Commissioner for Patents, Office of Correspondence."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.PAT.NOA.MAILED",
+    "ipType": "PATENT",
+    "office": "US",
+    "recognition": {
+      "expected": "interpreter",
+      "signals": []
+    },
+    "baseDate": {
+      "kind": "mailDate",
+      "value": "2026-07-27",
+      "span": {
+        "part": "document",
+        "start": 76,
+        "end": 86,
+        "text": "07/27/2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "issueFeePeriod",
+        "value": "P3M",
+        "span": {
+          "part": "document",
+          "start": 352,
+          "end": 360,
+          "text": "3 months"
+        }
+      },
+      {
+        "name": "allowedClaims",
+        "value": [
+          "1-20"
+        ],
+        "span": {
+          "part": "document",
+          "start": 315,
+          "end": 319,
+          "text": "1-20"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "applicationNumber",
+      "normalised": "19575979",
+      "span": {
+        "part": "document",
+        "start": 104,
+        "end": 114,
+        "text": "19/575,979"
+      }
+    },
+    "variant": [
+      "interpreter-only",
+      "scan-pdf",
+      "numeric-date",
+      "no-code-no-title"
+    ]
+  }
+}

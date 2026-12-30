@@ -50,31 +50,41 @@ public class RecordNameMatchRungTests
         match.Rung.Should().Be(RungKind.RecordNameMatch);
         match.Provenance.Should().Contain("where=subject");
         match.Provenance.Should().Contain("reason=\"name in subject\"");
-        match.Provenance.Should().Contain("Smith v Smith");
+        match.Provenance.Should().NotContain("Smith v Smith", "provenance stores ids, not display values");
     }
 
     [Fact]
-    public async Task Evaluate_WhenRecordNameContainsQuotes_NeutralizesThemInProvenance()
+    public async Task Evaluate_ProvenanceStoresIdsNotDisplayValues_ExactFormat()
     {
-        // A record name with embedded double-quotes must not corrupt the quote-delimited provenance
-        // mini-format the CommunicationConnections review UI parses (provenance.ts parseNameMatch uses
-        // key="([^"]*)" with NO unescape). The name value is neutralized; number/reason stay parseable
-        // and the real display name still rides on Target.Name untouched.
+        // Provenance stores ids, not display values: no name="…" / number="…" segment, and the candidate itself
+        // (Target) carries the entity + id. Names are resolved for the reader at display time.
         var matterId = Guid.NewGuid();
-        SetupIndex(RungTestSupport.Hit(RecordEntityType.Matter, matterId, 0.7, "Smith \"Slippery\" Co"));
+        SetupIndex(new RecordSearchResult
+        {
+            RecordId = matterId.ToString(),
+            RecordType = RecordEntityType.Matter,
+            RecordName = "Smith \"Slippery\" Co",
+            ReferenceNumbers = new[] { "MAT-000777" },
+            ConfidenceScore = 0.7,
+        });
 
         var matches = await Build().EvaluateAsync(
             RungTestSupport.Envelope(subject: "Fw: engagement for Smith Slippery Co", bodyText: null),
             new AssociationContext(), CancellationToken.None);
 
         var match = matches.Should().ContainSingle().Subject;
-        match.Target!.Name.Should().Be("Smith \"Slippery\" Co");   // real name preserved for display
+        match.Target!.Name.Should().Be("Smith \"Slippery\" Co");   // the in-memory candidate keeps its name
+        match.Target!.Id.Should().Be(matterId);
+        match.Target!.LogicalName.Should().Be(RecordEntityType.Matter);
 
-        // The name segment carries only its two delimiter quotes — the embedded pair is neutralized.
-        var nameSegment = match.Provenance.Split(":number=")[0];
-        nameSegment.Count(ch => ch == '"').Should().Be(2);
+        match.Provenance.Should().Be(
+            $"record-name-match:{RecordEntityType.Matter}:where=subject:matched=name:reason=\"name in subject\"");
+        match.Provenance.Should().NotContain("name=\"");
+        match.Provenance.Should().NotContain("number=\"");
+        match.Provenance.Should().NotContain("Slippery");
+        match.Provenance.Should().NotContain("MAT-000777");
 
-        // reason remains extractable by the client's key-anchored regex despite the quoted name.
+        // reason stays extractable by the client's key-anchored regex.
         System.Text.RegularExpressions.Regex.Match(match.Provenance, "reason=\"([^\"]*)\"")
             .Groups[1].Value.Should().Be("name in subject");
     }
@@ -205,7 +215,7 @@ public class RecordNameMatchRungTests
         var match = matches.Should().ContainSingle().Subject;
         match.Target!.Id.Should().Be(matterId);
         match.Confidence.Should().Be(0.90);                     // E1: BodyNumberConfidence (below a subject number)
-        match.Provenance.Should().Contain("REAL-2026-123456.02");
+        match.Provenance.Should().NotContain("REAL-2026-123456.02", "provenance stores ids, not display values");
         match.Provenance.Should().Contain("matched=number");
         match.Provenance.Should().Contain("where=body");
     }
@@ -337,7 +347,7 @@ public class RecordNameMatchRungTests
         match.Confidence.Should().Be(0.90);                     // E1: BodyNumberConfidence (a body number ranks below a subject number)
         match.Rung.Should().Be(RungKind.RecordNameMatch);       // Suggest-only — never auto-file-eligible
         match.Provenance.Should().Contain("where=body");
-        match.Provenance.Should().Contain("REAL-2026-123456.02");
+        match.Provenance.Should().NotContain("REAL-2026-123456.02", "provenance stores ids, not display values");
     }
 
     [Fact]
@@ -366,8 +376,9 @@ public class RecordNameMatchRungTests
         matches[0].Confidence.Should().Be(0.97);                 // subject number
         matches[1].Target!.Id.Should().Be(smithId);
         matches[1].Confidence.Should().Be(0.90);                 // body number, ranked below
-        matches.Should().Contain(m => m.Provenance.Contains("where=subject") && m.Provenance.Contains("PAT-942665"));
-        matches.Should().Contain(m => m.Provenance.Contains("where=body") && m.Provenance.Contains("REAL-2026-123456.02"));
+        matches.Should().Contain(m => m.Target!.Id == patentId && m.Provenance.Contains("where=subject") && m.Provenance.Contains("matched=number"));
+        matches.Should().Contain(m => m.Target!.Id == smithId && m.Provenance.Contains("where=body") && m.Provenance.Contains("matched=number"));
+        matches.Should().OnlyContain(m => !m.Provenance.Contains("PAT-942665") && !m.Provenance.Contains("REAL-2026-123456.02"));
     }
 
     [Fact]

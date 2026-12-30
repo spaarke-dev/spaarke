@@ -1,0 +1,73 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-TM-ABN-007",
+  "synthetic": true,
+  "channel": "email",
+  "email": {
+    "from": "USPTO Trademark Notices <no-reply@tmnotices.uspto.example>",
+    "to": [
+      "docketing@tavistock-rune.example"
+    ],
+    "sentAt": "2026-03-27T14:58:00Z",
+    "subject": "Notice of Abandonment - Serial 97377100",
+    "body": "A new communication has been issued for serial 97377100.\nType: Notice of Abandonment\nDate: 2026-03-26\nAbandoned: failure to respond to the office action.\n\nThis message was generated automatically. The official document is available in your account."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.TM.ABANDONED.NOTICE",
+    "ipType": "TRADEMARK",
+    "office": "US",
+    "recognition": {
+      "expected": "titlePhrase",
+      "signals": [
+        {
+          "kind": "titlePhrase",
+          "value": "Notice of Abandonment",
+          "span": {
+            "part": "email.subject",
+            "start": 0,
+            "end": 21,
+            "text": "Notice of Abandonment"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "notificationDate",
+      "value": "2026-03-26",
+      "span": {
+        "part": "email.body",
+        "start": 91,
+        "end": 101,
+        "text": "2026-03-26"
+      }
+    },
+    "fields": [
+      {
+        "name": "abandonmentReason",
+        "value": "NO_REPLY",
+        "span": {
+          "part": "email.body",
+          "start": 113,
+          "end": 152,
+          "text": "failure to respond to the office action"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "serialNumber",
+      "normalised": "97377100",
+      "span": {
+        "part": "email.subject",
+        "start": 31,
+        "end": 39,
+        "text": "97377100"
+      }
+    },
+    "variant": [
+      "notification-email",
+      "iso-date",
+      "number-gap-noise"
+    ]
+  }
+}

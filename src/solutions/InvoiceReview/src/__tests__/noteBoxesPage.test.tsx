@@ -25,6 +25,14 @@ function renderPage(api: MockApi) {
 
 const normal = () => review([line(1), flagged(2), flagged(4)]);
 const row = (n: number) => screen.getByTestId(`line-row-${lineId(n)}`);
+// A button of a dialog is pressed by its text: a role query computes the role and name of every button it matches, which is slow (#1906). What the press does is asserted after it.
+const press = (scope: HTMLElement, name: string) => {
+  const text = within(scope).getByText(name);
+  // The text must sit in a button: a click that lands elsewhere would let a "was not called" check pass on nothing.
+  const button = text.closest('button');
+  if (!button) throw new Error(`No button holds the text "${text.textContent}"`);
+  fireEvent.click(button);
+};
 
 /** The pane of line 2 (a flagged line with a suggested reduction), open. */
 async function openLine2(api: MockApi) {
@@ -65,7 +73,7 @@ describe('the line decision: the Note box', () => {
   it('sends a note with an Accept, which has no reason', async () => {
     const api = mockApi(normal());
     await openLine2(api);
-    fireEvent.click(screen.getByRole('radio', { name: /^Accept at/ }));
+    fireEvent.click(screen.getByLabelText(/^Accept at/));
     typeNote('Fine on a second look');
     fireEvent.click(confirm());
     await waitFor(() => expect(api.decideLine).toHaveBeenCalledTimes(1));
@@ -195,8 +203,8 @@ describe('the bulk decision: one Note for every selected line', () => {
   async function openBulk(api: MockApi) {
     renderPage(api);
     await screen.findByTestId('review-title');
-    fireEvent.click(within(row(2)).getByRole('checkbox'));
-    fireEvent.click(within(row(4)).getByRole('checkbox'));
+    fireEvent.click(within(row(2)).getByLabelText('Select line 2'));
+    fireEvent.click(within(row(4)).getByLabelText('Select line 4'));
     fireEvent.click(screen.getByTestId('bulk-disallow'));
     return screen.findByRole('dialog');
   }
@@ -206,7 +214,7 @@ describe('the bulk decision: one Note for every selected line', () => {
     const dialog = await openBulk(api);
     fireEvent.change(within(dialog).getByLabelText('Reason'), { target: { value: 'Duplicate entries' } });
     fireEvent.change(within(dialog).getByLabelText('Note'), { target: { value: 'Same entry twice' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Disallow 2 lines' }));
+    press(dialog, 'Disallow 2 lines');
     await waitFor(() => expect(api.decideLines).toHaveBeenCalledTimes(1));
     expect(api.decideLines.mock.calls[0][1]).toEqual({
       decisionId: expect.any(String),
@@ -225,7 +233,7 @@ describe('the bulk decision: one Note for every selected line', () => {
     const dialog = await openBulk(api);
     fireEvent.change(within(dialog).getByLabelText('Reason'), { target: { value: 'Duplicate entries' } });
     fireEvent.change(within(dialog).getByLabelText('Note'), { target: { value: '   ' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Disallow 2 lines' }));
+    press(dialog, 'Disallow 2 lines');
     await waitFor(() => expect(api.decideLines).toHaveBeenCalledTimes(1));
     expect(Object.keys(api.decideLines.mock.calls[0][1])).not.toContain('note');
   });
@@ -236,7 +244,7 @@ describe('the bulk decision: one Note for every selected line', () => {
     const dialog = await openBulk(api);
     fireEvent.change(within(dialog).getByLabelText('Reason'), { target: { value: 'Duplicate entries' } });
     fireEvent.change(within(dialog).getByLabelText('Note'), { target: { value: 'bad\u0007note' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Disallow 2 lines' }));
+    press(dialog, 'Disallow 2 lines');
     await waitFor(() => expect(within(within(dialog).getByTestId('bulk-note-field')).getByText(/control character/)).toBeInTheDocument());
     expect(screen.queryByTestId('notice')).not.toBeInTheDocument();
     expect(within(dialog).queryByTestId('bulk-error')).not.toBeInTheDocument();
@@ -252,7 +260,7 @@ describe('the bulk decision: one Note for every selected line', () => {
     const dialog = await openBulk(api);
     fireEvent.change(within(dialog).getByLabelText('Reason'), { target: { value: 'Duplicate entries' } });
     fireEvent.change(within(dialog).getByLabelText('Note'), { target: { value: 'Same entry twice' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Disallow 2 lines' }));
+    press(dialog, 'Disallow 2 lines');
     fireEvent.click(await screen.findByTestId('notice-repeat'));
     await waitFor(() => expect(api.decideLines).toHaveBeenCalledTimes(2));
     expect(api.decideLines.mock.calls[1][1]).toEqual(api.decideLines.mock.calls[0][1]);
@@ -319,7 +327,7 @@ describe('the corrections: a Note on correct, confirm and the header', () => {
     const dialog = await screen.findByRole('dialog');
     fireEvent.change(within(dialog).getByLabelText('Correct value'), { target: { value: '2.5' } });
     fireEvent.change(within(dialog).getByLabelText('Note'), { target: { value: ' Per the timesheet ' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Save correction' }));
+    press(dialog, 'Save correction');
     await waitFor(() => expect(api.correctLine).toHaveBeenCalledTimes(1));
     expect(api.correctLine).toHaveBeenCalledWith(INVOICE_ID, lineId(7), { field: 'Hours', value: '2.5', confirm: false, note: ' Per the timesheet ' });
   });
@@ -331,7 +339,7 @@ describe('the corrections: a Note on correct, confirm and the header', () => {
     const dialog = await screen.findByRole('dialog');
     fireEvent.change(within(dialog).getByLabelText('Correct value'), { target: { value: '2.5' } });
     fireEvent.change(within(dialog).getByLabelText('Note'), { target: { value: '  ' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Save correction' }));
+    press(dialog, 'Save correction');
     await waitFor(() => expect(api.correctLine).toHaveBeenCalledTimes(1));
     expect(Object.keys(api.correctLine.mock.calls[0][2])).toEqual(['field', 'value', 'confirm']);
   });
@@ -343,7 +351,7 @@ describe('the corrections: a Note on correct, confirm and the header', () => {
     const dialog = await screen.findByRole('dialog');
     expect(api.correctLine).not.toHaveBeenCalled();
     fireEvent.change(within(dialog).getByLabelText('Note'), { target: { value: 'Matches the PDF' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm as read' }));
+    press(dialog, 'Confirm as read');
     await waitFor(() => expect(api.correctLine).toHaveBeenCalledTimes(1));
     expect(api.correctLine).toHaveBeenCalledWith(INVOICE_ID, lineId(7), { field: 'Hours', value: null, confirm: true, note: 'Matches the PDF' });
   });
@@ -356,7 +364,7 @@ describe('the corrections: a Note on correct, confirm and the header', () => {
     const dialog = await screen.findByRole('dialog');
     fireEvent.change(within(dialog).getByLabelText('Correct value'), { target: { value: 'INV-2025-78233' } });
     fireEvent.change(within(dialog).getByLabelText('Note'), { target: { value: 'Typo on the scan' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Save correction' }));
+    press(dialog, 'Save correction');
     await waitFor(() =>
       expect(api.correctHeader).toHaveBeenCalledWith(INVOICE_ID, { field: 'FirmInvoiceNumber', value: 'INV-2025-78233', confirm: false, note: 'Typo on the scan' })
     );
@@ -370,7 +378,7 @@ describe('the corrections: a Note on correct, confirm and the header', () => {
     const dialog = await screen.findByRole('dialog');
     fireEvent.change(within(dialog).getByLabelText('Correct value'), { target: { value: '2.5' } });
     fireEvent.change(within(dialog).getByLabelText('Note'), { target: { value: 'a note' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Save correction' }));
+    press(dialog, 'Save correction');
     await waitFor(() => expect(within(within(dialog).getByTestId('correct-note-field')).getByText('The note may be at most 2000 characters.')).toBeInTheDocument());
     expect(within(dialog).queryByTestId('correct-error')).not.toBeInTheDocument();
     expect(screen.queryByTestId('notice')).not.toBeInTheDocument();
@@ -384,7 +392,7 @@ describe('the corrections: a Note on correct, confirm and the header', () => {
     fireEvent.click(within(pane).getByTestId('confirm-Hours'));
     const dialog = await screen.findByRole('dialog');
     fireEvent.change(within(dialog).getByLabelText('Note'), { target: { value: 'bad\u0007' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm as read' }));
+    press(dialog, 'Confirm as read');
     await waitFor(() => expect(within(within(dialog).getByTestId('confirm-note-field')).getByText(/control character/)).toBeInTheDocument());
     expect(within(dialog).queryByTestId('confirm-error')).not.toBeInTheDocument();
   });
