@@ -7,6 +7,7 @@
 ## Now (2026-12-29): browser checks done
 - 019, 029, 039 complete on build 110; record in `notes/deploy-dev-049.md`.
 - **#4894 (owner go 2026-12-29; owner: wait for the dev check before 090):** fix 1 (#4917) failed on build 112; fix 2 (#4959, a743357419) failed on build 113 on 2026-12-30 09:06-09:13Z and is a REGRESSION: Copilot refuses to answer for completed runs (4 of 4 chats; a failed run and a document search answered normally). Fix 3: PR #4971, merged as 8917bd47e0 (2026-12-30 11:46Z), live on dev build 114: one factual sentence in the result, tool description unchanged. Check 2026-12-30 15:27Z PARTIAL: no refusal, points to the card, but "get the results" still adds that the output was not in the API response. Owner ACCEPTED it 2026-12-30; #4894 closed. Next: ask the owner for the go for the 090 wrap-up.
+- **For 090 (from mcp-r3, #4242, build 112, four 30 MB creates at once):** create call 2.9-3.7 s, pre-fill 36.5-39.3 s (about 20 s for one; a queued job, not a tool call), /healthz 0.4 s, no 5xx, private bytes 815 to 3,057 MB. mcp-r3 is adding a large-request limit on the MCP route (r2 has no objection).
 
 ## Earlier (2026-12-15): Spaarke 1.3.0 live, but the search skill isn't taking effect
 - **Dev:** BFF build 89 (884d3aa147) live since 2026-12-15 16:51:09Z, GATE PASS; rollback 88 (7ec14b022b). Builds 86–89 changed nothing in Api/Mcp.
