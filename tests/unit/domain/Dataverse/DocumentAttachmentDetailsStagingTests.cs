@@ -46,16 +46,31 @@ public class DocumentAttachmentDetailsStagingTests
     }
 
     [Theory]
-    [InlineData(100, true)]
-    [InlineData(101, false)]
-    public void AMimeTypeItsColumnCannotHold_IsLeftOut(int length, bool staged) =>
-        Stage(Minimal() with { MimeType = new string('a', length) }).Contains("sprk_mimetype").Should().Be(staged);
+    [InlineData("sprk_mimetype", 100)]
+    [InlineData("sprk_filetype", 10)]
+    [InlineData("sprk_parentfilename", 500)]
+    [InlineData("sprk_parentgraphitemid", 200)]
+    [InlineData("sprk_emailconversationindex", 1000)]
+    [InlineData("sprk_emailparentid", 1000)]
+    public void AValueItsColumnCannotHold_IsLeftOut(string column, int columnLength)
+    {
+        Stage(Holding(columnLength)).Contains(column).Should().BeTrue();
+        Stage(Holding(columnLength + 1)).Contains(column).Should().BeFalse("Dataverse would refuse the whole create");
 
-    [Theory]
-    [InlineData(10, true)]
-    [InlineData(11, false)]
-    public void AFileTypeItsColumnCannotHold_IsLeftOut(int length, bool staged) =>
-        Stage(Minimal() with { FileType = new string('a', length) }).Contains("sprk_filetype").Should().Be(staged);
+        static EmailAttachmentDetails Holding(int length)
+        {
+            var text = new string('a', length);
+            return Minimal() with
+            {
+                MimeType = text,
+                FileType = text,
+                ParentFileName = text,
+                ParentGraphItemId = text,
+                ConversationIndex = text,
+                ParentMessageId = text,
+            };
+        }
+    }
 
     [Fact]
     public void UnknownDetails_StageNoColumn() =>

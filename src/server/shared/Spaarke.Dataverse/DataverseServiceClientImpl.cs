@@ -695,24 +695,20 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
         document["sprk_documenttype"] = new OptionSetValue(details.DocumentType);
         document["sprk_relationshiptype"] = new OptionSetValue(details.RelationshipType);
 
-        // A received email may declare any type and any extension: one the column cannot hold is left out, never a reason to lose the
-        // attachment.
-        if (details.MimeType is { Length: <= MimeTypeColumnLength } mimeType)
-            document["sprk_mimetype"] = mimeType;
-        if (details.FileType is { Length: <= FileTypeColumnLength } fileType)
-            document["sprk_filetype"] = fileType;
-        if (details.ParentFileName is not null)
-            document["sprk_parentfilename"] = details.ParentFileName;
-        if (details.ParentGraphItemId is not null)
-            document["sprk_parentgraphitemid"] = details.ParentGraphItemId;
-        if (details.ConversationIndex is not null)
-            document["sprk_emailconversationindex"] = details.ConversationIndex;
-        if (details.ParentMessageId is not null)
-            document["sprk_emailparentid"] = details.ParentMessageId;
-    }
+        // The sender decides these, or their length is not ours: one its column cannot hold is left out, never a reason to lose the attachment.
+        StageIfItFits("sprk_mimetype", details.MimeType, 100);
+        StageIfItFits("sprk_filetype", details.FileType, 10);
+        StageIfItFits("sprk_parentfilename", details.ParentFileName, 500);
+        StageIfItFits("sprk_parentgraphitemid", details.ParentGraphItemId, 200);
+        StageIfItFits("sprk_emailconversationindex", details.ConversationIndex, 1000);
+        StageIfItFits("sprk_emailparentid", details.ParentMessageId, 1000);
 
-    private const int MimeTypeColumnLength = 100;
-    private const int FileTypeColumnLength = 10;
+        void StageIfItFits(string column, string? value, int columnLength)
+        {
+            if (value is not null && value.Length <= columnLength)
+                document[column] = value;
+        }
+    }
 
     // Task 155g (spaarkeai-word-add-in-r1): an email document's classification columns. The SDK writes by LOGICAL name.
     private const string DocumentIsEmailArchiveColumn = "sprk_isemailarchive";
