@@ -4061,3 +4061,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-30: consolidation-r1 task 063h (a run under documents): design agreed with changes before code. Rules: a run asks for the rights of its starter on every document at the start, before every step and at the hand-over; a check without an answer is a retry, never a yes; the run row holds ids and codes only.
 - 2026-12-30: word-add-in-r1 PR 5044 (#4857) AGREED at 0e175098b81b7d25307af3396ed63d1c2310ff02: an attachment document is complete from its one create; a retry queues the missing jobs of saved attachments. Landed SHA to come.
 - 2026-12-30: word-add-in-r1 PR 5044 (#4857) AGREED at the new head 52c4b0b49c0112e94e7135dadf7d7a5493aeeb05 (replaces 0e175098b8).
+- 2026-12-30: word-add-in-r1 PR 5044 (#4857) AGREED at the new head 8012f7dc04c3b0f075eff82e55f5ee703f5cf22a (replaces 52c4b0b49c).
