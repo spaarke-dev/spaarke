@@ -172,3 +172,10 @@ No build, for dev or any other environment, from a commit that contains #4924 wi
 ## Onboarding job after #4972 (data-onboarding, 2026-12-30)
 
 A server with #4972 (`9480c4d9ca`) must be live in an environment before an onboarding job build with its follow-up (slice 10b, not merged yet) runs there. The job is not deployed anywhere.
+
+## Invoice dates to Date Only (#5017, #3859, ebilling, 2026-12-30)
+
+- **One way, cannot be undone:** `sprk_invoice.sprk_invoicedate` and `sprk_billingevent.sprk_eventdate`. ebilling reports the owner's yes for DEV ONLY (read it in its session before running).
+- **On dev:** code live first; then the script's dry run (lists what it cannot place, saves the old values), then `-Apply`, after `docs/data-model/sprk_invoice-date-columns.md` section 3.
+- **Every other environment:** importing a SpaarkeMaster package that contains #5017 makes the change by itself. So first the owner's yes for that environment and the dry run there. At ACME the package goes in before the server: check that the server running there copes.
+- **Merge held by me** until the ACME commit is named, or until the two `Entity.xml` files are in a later PR (asked 18:3xZ).
