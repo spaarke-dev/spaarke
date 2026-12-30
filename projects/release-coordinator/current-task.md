@@ -7,7 +7,7 @@
 
 | Field | Value |
 |---|---|
-| **Active** | **Build 116 goes to dev at 19:28Z 2026-12-30** (background `go116.ps1`: server, read-back, Console `9b2eb65ef488`, page `sprk_recorddecisions` `93bb96a466dc`). If this still says so after 19:36Z: read healthz, the live ProductVersion and both hashes first; never run it twice blindly. All gates passed 19:22Z (247 names, counts 0, queues 0 active). Saved: snapshot of 115 `C:/wtbffe-e81be54b7c/deploy/rollback/wwwroot-20261230T183624Z`, Console `1ae3030f93c1`, page `b66e53a5b1ae` |
+| **Active** | **Build 116 is LIVE on dev** (server 19:28:12Z, Console 19:31:00Z, page 19:31:16Z, 2026-12-30). LIVE notices sent. Watch until 20:02Z; then log it, tell IP and uac-r2 the end. Looks (a) and (c) by intake, (b) by spa-r4 |
 | **Gates of 115 (all passed)** | Full tests run 52791029111, no "Failed!"; CI green; AGREE uac-r2, rules-engine, IP; 246 setting names same, no must-be-off name; rights, renewals, families 0; queues 0 active (17:32Z) |
 | **After LIVE** | 1. Log it in `notes/deploy-log.md`. 2. LIVE notices: ai-consolidation (at once: history list, plus uac-r2's three looks: upload and refusal, history, Compose undo; it sends results to me and uac-r2), messaging (#4997: open an ordinary archived e-mail in the preview, formatting still there), uac-r2 (live time and SHA; say the Console bundle was built at `6d2c0372f2`), IP, rules-engine, intake. 3. Watch 30 min: `gate-bff-dev.ps1 -Start -End`, `extra109.sh`, count "OpenAI call retried"; log. 4. Tell IP and uac-r2 the end |
 | **Way back from 115** | uac-r2's agreement first; server 114 `cd08965c20` (snapshot `C:/wtbffe-0a3b89d1bf/deploy/rollback/wwwroot-20261230T162753Z`) and its Console `18556e093d33` (restore point of 14:07:56Z) together; Compose text saved as documents first. Ask uac-r2 before if a match confirmation or a renewal row exists. Below 114: 113 `2e60f20634` with Console `79d4084b32` (`9614c3e0eeeb`); 112 server alone after that. 111 only until IP's first right (section below) |
@@ -50,10 +50,10 @@ Imported 00:38Z, stored definitions right; NOT live in the app. The server's app
 
 | Surface | Commit / version | Rollback |
 |---|---|---|
-| BFF | Build 115 `0a3b89d1bf5031ef7aacad7a36a2a808ffb2e87b`, since 2026-12-30 17:43:15Z, 247 settings (`SystemAlerts__Enabled` true, dev only) | 114 with its Console (deploy log) |
+| BFF | Build 116 `e81be54b7c3fcda87c69d4133defa3c693c4bff1`, since 2026-12-30 19:28:12Z, 247 settings (`SystemAlerts__Enabled` true, dev only) | 115 with its Console and page (deploy log) |
 | Four wizard pages (create matter, project, work assignment; summarize files) | `4b9813e656`, 2026-12-28 11:40:42Z | Restore points `-20261210T04320xZ.html` |
 | External portal | `external-spa-dev-c6fecc13f0`, 2026-12-30 05:47:16Z | Tag `external-spa-dev-cc4de21355` |
-| Console | `6d2c0372f2`, 2026-12-30 17:45:59Z, `1ae3030f93c1` | `cd08965c20` (`18556e093d33`), together with server 114 |
+| Console | file hash `9b2eb65ef488`, source `a1854a0937`, 2026-12-30 19:31:00Z | file hash `1ae3030f93c1` (source `6d2c0372f2`), together with server 115 |
 | IP's three pages, `bff_auth.js`, EventDetailSidePane, SmartTodo | `5c23b8f816`, 2026-12-30 05:10Z to 05:15Z (hashes in the deploy log) | Restore points of 04:31Z, together with server 111 |
 | Ten pages | `edbca08cb3`, 2026-12-29 02:54Z (hashes in the deploy log) | `C:/code_files/spaarke-restore-points/dev/webresources`, files of before 02:53Z |
 | `sprk_procedurespage` | `421a7378f5`, 2026-12-25 16:12:22Z, sha `1a5f8b62…` | `sprk_procedurespage-20261224T141433Z.html` |
@@ -62,7 +62,7 @@ Imported 00:38Z, stored definitions right; NOT live in the app. The server's app
 | `sprk_communicationconversationpage.html` | `e25dd1a715`, 2026-12-26 03:35:37Z, sha `f23f5785…` | `sprk_communicationconversationpage-20261224T185516Z.html` |
 | `sprk_fieldmapping_push` | `e25dd1a715`, 2026-12-26 03:35:15Z | `sprk_fieldmapping_push-20261207T025301Z.js` |
 | Office add-ins | `e25dd1a715`, 2026-12-26 02:51Z | The same workflow with `95ed14b0dc` |
-| `sprk_recorddecisions` | `28fa3ef6a6` (19:45Z) | Restore points |
+| `sprk_recorddecisions` | `e81be54b7c`, 2026-12-30 19:31:16Z, `93bb96a466dc` | `b66e53a5b1ae`, restore points |
 | Other web resources | No single commit; full read-back of 301 on 2026-12-23 ~19:00Z | Restore points, `drift-20261223T1900Z` |
 | PCF | 24 controls, own versions; newest from `e25dd1a715` (2026-12-26): CommunicationActions 1.3.36, CommunicationConversationPanel 1.18.21, CommunicationMessageActions 1.0.15, SemanticSearchControl 1.1.103; CommunicationTimeline 1.0.17 from `aee6f64718`; FormWizardHost 1.0.2 from `4b9813e656` (2026-12-28 11:52Z) | Previous solution version; live files `pcf\*-build102-round` |
 

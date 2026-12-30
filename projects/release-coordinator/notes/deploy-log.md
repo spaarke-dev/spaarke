@@ -2,6 +2,14 @@
 
 Newest first. One section per deploy or rollback: date, surface, commit, who asked, checks, read-back, watch result, rollback target.
 
+## 2026-12-30: Dev build 116, `e81be54b7c3fcda87c69d4133defa3c693c4bff1`, server, Console and Record Decisions page
+
+- **Times:** server started 19:28:12Z, read back 19:30:34Z (exact commit, healthz and healthz/dataverse 200, api/me anonymous 401, 4 critical files match). Console 19:31:00Z, live file hash `9b2eb65ef488` = the CI bundle of run 52796498975, source commit `a1854a0937` (no client change after it). `sprk_recorddecisions` 19:31:16Z, live file hash `93bb96a466dc` = the build from this commit. No setting, package or schema.
+- **New since 115:** #5001 (ai-consolidation 063c), #4999 (intake, record number in the Decision wizard), #4995 (rules preview text), #5000 (Word playbook export, no caller; its dev writes are NOT part of this), #5008 (spa-r4), #5003 (IP family change).
+- **Gates:** full tests SUCCESS (run 52812690658, no "Failed!"), CI green; AGREE of uac-r2, rules-engine and IP; ontology no objection; 247 setting names unchanged; rights, renewals and families 0; queues 0 active; no user traffic.
+- **Way back:** ask uac-r2 first. Server 115 `0a3b89d1bf` (snapshot `C:/wtbffe-e81be54b7c/deploy/rollback/wwwroot-20261230T183624Z`) with the Console file of hash `1ae3030f93c1` (source commit `6d2c0372f2`) and the page file of hash `b66e53a5b1ae`, both in the restore points. Count open change requests of the kind FAMILY before: 0 = fine, else to uac-r2.
+- **Watch:** 19:28Z to 20:02Z, running.
+
 ## 2026-12-30: System alerts switched on, dev only
 
 - **18:31:24Z:** `SystemAlerts__Enabled` = `true` on the dev server (owner's "Yes, dev only", 18:01Z, admin monitoring's session; uac-r2 and rules-engine: no objection). 247 setting names, that one the only new one. `AdministratorTeamId` and `AzureResourceGroupId` stay unset: nobody gets a bell or an e-mail.
