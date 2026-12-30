@@ -236,12 +236,13 @@
 
 .PARAMETER Verify
     Read-only check with a pass/fail exit code (1 names each gap). Cannot be combined with -Apply. IP targets also: 3 when there is no
-    gap, but an IP role has no holder to ask (the help of scripts/Set-IpFieldSecurity.ps1).
+    gap, but an IP role has no holder to ask, or an Entra group team has it (the help of scripts/Set-IpFieldSecurity.ps1).
 
 .PARAMETER ListSystemAdministrators
     Every target: print the NAMES of the System Administrator role holders (users and teams) in the informational
     section. Without it only their counts are printed (#2799 review 2: a run's output is shared in notes and tickets, and
-    names people; an operator who needs the list asks for it).
+    names people; an operator who needs the list asks for it). The role is known by the role template id of its root role, not by
+    its name.
 
 .EXAMPLE
     .\Set-DocumentPointerFieldSecurity.ps1 -EnvironmentUrl https://spaarkedev1.crm.dynamics.com `
@@ -548,7 +549,6 @@ function Get-DvPrivilege([string]$TableName, [string[]]$Kinds) {
         $named[0]
     }
 }
-function Get-DvPrivilegeName([string]$TableName, [string[]]$Kinds) { Get-DvPrivilege $TableName $Kinds | ForEach-Object { "$($_.Name)" } }
 function Get-DvEnabledUser {
     $people = @(Get-DvAll "systemusers?`$select=systemuserid,applicationid,accessmode,_businessunitid_value&`$filter=isdisabled eq false" -ListRequired)
     if ($people.Count -eq 0) { throw 'no enabled user was read' }
@@ -573,6 +573,13 @@ function Get-DvPlatformRoleName($Role) {
 }
 # The System Administrator role by its role template id, the same in every environment; a role's name proves nothing about it.
 $SystemAdministratorTemplateId = '627090ff-40a3-4053-8790-584edc5be201'
+# Every role that is System Administrator: the root role with that template id, and its copy in each business unit. A role whose root role is not in
+# the answer is not one. An answer that cannot be read throws.
+function Get-DvAdministratorRole {
+    $roles = @(Get-DvAll 'roles?$select=roleid,_parentrootroleid_value,_roletemplateid_value' 5000 -ListRequired | Where-Object { $_.roleid })
+    $rootIds = @($roles | Where-Object { "$($_._parentrootroleid_value)" -eq "$($_.roleid)" -and "$($_._roletemplateid_value)" -eq $SystemAdministratorTemplateId } | ForEach-Object { "$($_.roleid)" })
+    $roles | Where-Object { "$($_._parentrootroleid_value)" -in $rootIds }
+}
 # Which root roles give one of the privileges, asked per privilege and not per role: each with its platform name, if it has one, whether it is
 # System Administrator, and the privileges it gives. A role that the answer names may be a root or the copy of a business unit; the copy has the rights of
 # its root. Name, managed state and template id are read for the roots found only. Also the list of all roles. An answer that cannot be read throws.
@@ -626,18 +633,19 @@ function Get-DvRoleGrant([string]$UserId, [hashtable]$Giving) {
     Get-DvRootRole $roles $Giving
 }
 # The Entra group teams (teamtype 2 security group, 3 Office group), judged by their roles whoever is listed: Dataverse lists only the members who
-# have signed in (assertion U1 of Remove-AppOnlyAiTableEndUserPrivileges.ps1). Giving: how many hold a role other than System Administrator with
-# one of the named privileges. Untold: how many have roles that could not be read. A list of teams that cannot be read throws.
+# have signed in (assertion U1 of Remove-AppOnlyAiTableEndUserPrivileges.ps1). One row per team. Unit: its business unit. Told: whether its roles could
+# be read. Gives: whether one of them gives one of the named privileges; GivesByOther: one other than System Administrator. A list of teams that
+# cannot be read throws.
 function Get-DvGroupTeamGrant([hashtable]$Giving) {
-    $count = 0; $untold = 0
-    foreach ($team in @(Get-DvAll 'teams?$select=teamid&$filter=teamtype eq 2 or teamtype eq 3' -ListRequired)) {
+    foreach ($team in @(Get-DvAll 'teams?$select=teamid,_businessunitid_value&$filter=teamtype eq 2 or teamtype eq 3' -ListRequired)) {
+        $roots = @(); $told = $true
         try {
             if (-not $team.teamid) { throw 'a team was read without its id' }
             $roles = @(Get-DvAll "teams($($team.teamid))/teamroles_association?`$select=roleid,_parentrootroleid_value" -ListRequired)
-            if (@(Get-DvRootRole $roles $Giving | Where-Object { $_.Gives.Count -gt 0 -and -not $_.Administrator }).Count -gt 0) { $count++ }
-        } catch { $untold++ }
+            $roots = @(Get-DvRootRole $roles $Giving | Where-Object { $_.Gives.Count -gt 0 })
+        } catch { $told = $false }
+        [pscustomobject]@{ Unit = "$($team._businessunitid_value)"; Told = $told; Gives = $roots.Count -gt 0; GivesByOther = @($roots | Where-Object { -not $_.Administrator }).Count -gt 0 }
     }
-    [pscustomobject]@{ Giving = $count; Untold = $untold }
 }
 # Who holds a role that gives one of the privileges (Get-DvGivingRole): the holders of each such root and of every copy of it, directly and through
 # a team of any type. A list that cannot be read, or a role without its id or its root role, throws.
@@ -676,12 +684,12 @@ function Read-ColumnSecurity([string]$TableName, [string]$ColumnName, [string]$S
     if ($IsIpTarget -and $answer.IsSecured -isnot [bool]) { throw "whether $TableName.$ColumnName is field-secured could not be read (empty answer)" }
     $answer
 }
+# Whether the user holds System Administrator (Get-DvAdministratorRole), own or through a team. While the root roles cannot be read, nobody does.
 function Test-DvSystemAdministrator([string]$UserId) {
-    $template = '627090ff-40a3-4053-8790-584edc5be201'
-    $direct = @((Invoke-DvGet "systemusers($UserId)/systemuserroles_association?`$select=name,_roletemplateid_value").value)
-    $viaTeams = @((Invoke-DvGet "systemusers($UserId)/teammembership_association?`$select=teamid&`$expand=teamroles_association(`$select=name,_roletemplateid_value)").value |
-        ForEach-Object { @($_.teamroles_association) })
-    @(@($direct) + @($viaTeams) | Where-Object { $_ -and ("$($_._roletemplateid_value)" -eq $template -or $_.name -eq 'System Administrator') }).Count -gt 0
+    $held = @(Get-DvRow "systemusers($UserId)/systemuserroles_association?`$select=roleid")
+    foreach ($team in @(Get-DvRow "systemusers($UserId)/teammembership_association?`$select=teamid" | Where-Object { $_ })) { $held += @(Get-DvRow "teams($($team.teamid))/teamroles_association?`$select=roleid") }
+    $administratorIds = try { @(Get-DvAdministratorRole | ForEach-Object { "$($_.roleid)" }) } catch { @() }
+    @($held | Where-Object { $_ -and "$($_.roleid)" -in $administratorIds }).Count -gt 0
 }
 function Invoke-DvWrite([string]$Method, [string]$Path, $Body, [hashtable]$Extra = @{}) {
     $h = $headers.Clone(); foreach ($k in $Extra.Keys) { $h[$k] = $Extra[$k] }
@@ -1444,6 +1452,7 @@ $unsecuredColumns = [System.Collections.Generic.List[string]]::new()   # IP targ
 $rowlessColumns = [System.Collections.Generic.List[string]]::new()     # the same: secured, and a profile has no row
 $unheldRoles = [System.Collections.Generic.List[string]]::new()        # the same: an IP role without a holder to ask
 $unheldTeamRoles = [System.Collections.Generic.List[string]]::new()    # the same: of those, the roles that a team has
+$groupTeamRoles = [System.Collections.Generic.List[string]]::new()     # the same: an IP role that an Entra group team has
 foreach ($pairToLock in $Pairs) {
     # Get-Permission, Grant-Permission, Set-ColumnSecured and Write-MaskedRecovery read $Table from this scope.
     $Table = $pairToLock.Table
@@ -1539,25 +1548,61 @@ foreach ($pairToLock in $Pairs) {
     foreach ($o in $otherWriters) { Report 'FAIL' "profile '$($o.fieldsecurityprofileid.name)' can also write $Table.$column — only '$WriterProfileName'$(if ($hasOntologyWriter) { " and '$OntologyProfileName'" }) may" }
 }
 
+# The second question about the reserved units, for their Entra group teams: none may hold a role that gives Read on the table, System Administrator
+# included, whoever is listed as a member (Get-DvGroupTeamGrant). A team whose business unit was not answered counts as one of them. The other group
+# teams are counted, as information. Only an answer that passes its control is taken (Test-DvGivingRoleControl).
+function Test-DvReservedGroupTeam([string]$TableName, $Privilege, [string[]]$ReservedIds) {
+    $unproved = "so it is not proved that no Entra group team of a reserved business unit gives Read on $TableName"
+    try {
+        $source = Get-DvGivingRole @($Privilege)
+        if (-not (Test-DvGivingRoleControl $source.Giving @("$($Privilege.Name)"))) {
+            Report 'FAIL' "the roles are judged only when the platform names the System Administrator role for Read on $TableName and the account that runs this holds that role, own or through a team, $unproved"
+            return
+        }
+        $teams = @(Get-DvGroupTeamGrant $source.Giving)
+    } catch { Report 'FAIL' "the Entra group teams, or the roles that give Read on $TableName, could not be read, $unproved"; return }
+    $reserved, $others = $teams.Where({ -not $_.Unit -or $_.Unit -in $ReservedIds }, 'Split')
+    $giving = @($reserved | Where-Object { $_.Gives }).Count
+    $untold = @($reserved | Where-Object { -not $_.Told }).Count
+    $of = "Entra group team(s) of the $($ReservedIds.Count) reserved business unit(s)"
+    if ($untold) { Report 'FAIL' "$untold $of have roles that could not be read, $unproved" }
+    if ($giving) { Report 'FAIL' "$giving $of hold a role that gives Read on $TableName; none may" }
+    if (-not $untold -and -not $giving) { Report 'OK' "0 $of hold a role that gives Read on $TableName" }
+    $othersGiving = @($others | Where-Object { $_.Gives }).Count
+    $othersUntold = @($others | Where-Object { -not $_.Told }).Count
+    if ($othersGiving -or $othersUntold) { Report 'INFO' "$othersGiving other Entra group team(s) hold a role that gives Read on $TableName$(if ($othersUntold) { "; the roles of $othersUntold more could not be read" }). Members of a group team who never signed in to this environment were not asked" }
+}
+
 if ($IsIpTarget -and $Verify) {
     # The platform's own answer per person (rights through teams included), as counts. An unsecured column was reported above.
     Write-Host "`nReaders (RetrievePrincipalAttributePrivileges)"
     $Step = 'reading who reads the columns'
     # A role that is not there, or a read that fails, is a FAIL, never "no holder". Its error text is not printed: it can hold an id.
+    # The System Administrators by the template id of the root role, the two IP roles by name.
     $admins = $null; $holdersOf = @{}; $teamsOf = @{}
     foreach ($roleName in 'System Administrator', 'Spaarke IP User', 'Spaarke IP Administrator') {
-        $holders = @{}; $teamsOf[$roleName] = 0
+        $holders = @{}; $teamsOf[$roleName] = 0; $groupTeamCount = 0
         try {
-            $roles = @(Get-DvAll "roles?`$select=roleid&`$filter=name eq '$roleName'" -ListRequired)
+            $roles = @(if ($roleName -eq 'System Administrator') { Get-DvAdministratorRole } else { Get-DvAll "roles?`$select=roleid&`$filter=name eq '$roleName'" -ListRequired })
             if ($roles.Count -eq 0) { Report 'FAIL' "${roleName}: the role is not in this environment, so Read is not proved"; continue }
             foreach ($role in $roles) {
                 $users = @(Get-DvAll "roles($($role.roleid))/systemuserroles_association?`$select=systemuserid,isdisabled" -ListRequired)
-                foreach ($tm in @(Get-DvAll "roles($($role.roleid))/teamroles_association?`$select=teamid" -ListRequired)) { $teamsOf[$roleName]++; $users += @(Get-DvAll "teams($($tm.teamid))/teammembership_association?`$select=systemuserid,isdisabled" -ListRequired) }
+                foreach ($tm in @(Get-DvAll "roles($($role.roleid))/teamroles_association?`$select=teamid,teamtype" -ListRequired)) {
+                    $teamsOf[$roleName]++
+                    # Every team that is not known to be an owner (0) or access (1) team counts as an Entra group team.
+                    if ($tm.teamtype -notin 0, 1) { $groupTeamCount++ }
+                    $users += @(Get-DvAll "teams($($tm.teamid))/teammembership_association?`$select=systemuserid,isdisabled" -ListRequired)
+                }
                 foreach ($u in @($users | Where-Object { $_ -and -not $_.isdisabled })) { $holders["$($u.systemuserid)"] = $true }
             }
         } catch { Report 'FAIL' "${roleName}: its holders could not be counted (a read failed), so Read is not proved"; continue }
-        if ($roleName -eq 'System Administrator') { $admins = $holders }
-        elseif ($null -ne $admins) { $holdersOf[$roleName] = @($holders.Keys | Where-Object { -not $admins.ContainsKey($_) }) }
+        if ($roleName -eq 'System Administrator') { $admins = $holders; continue }
+        if ($null -ne $admins) { $holdersOf[$roleName] = @($holders.Keys | Where-Object { -not $admins.ContainsKey($_) }) }
+        if ($groupTeamCount -gt 0) {
+            # Dataverse lists a member of a group team from the first sign-in on, so this role is never fully checked.
+            $groupTeamRoles.Add($roleName)
+            Write-Host "  NOT FULLY CHECKED: $groupTeamCount Entra group team(s) have $roleName; members of a group team who never signed in to this environment were not asked" -ForegroundColor Yellow
+        }
     }
     $securedIds = @{}
     foreach ($p in $Pairs) {
@@ -1599,14 +1644,16 @@ if ($IsIpTarget -and $Verify) {
         # The platform answers per user. An answer that cannot be read is a FAIL; its error text is not printed: it can hold an id.
         $readTable = $TargetSpec.ReadersOf
         Write-Host "`nEvery enabled user with Read on $readTable (RetrieveUserSetOfPrivilegesByNames)"
-        $people = @(); $privilege = $null
+        $people = @(); $readPrivilege = $null; $privilege = $null
         try {
-            $privilege = Get-DvPrivilegeName $readTable 'Read'
+            $readPrivilege = Get-DvPrivilege $readTable 'Read'
+            $privilege = "$($readPrivilege.Name)"
             $people = @(Get-DvEnabledUser)
         } catch { $people = @(); Report 'FAIL' "the enabled users, or the Read privilege of $readTable, could not be read, so neither question about every user is proved" }
 
+        $reservedIds = @($defaultTeamSplit.ReservedUnits | ForEach-Object { $_.BusinessUnitId } | Where-Object { $_ })
+        if ($readPrivilege) { Test-DvReservedGroupTeam $readTable $readPrivilege $reservedIds }
         if ($people.Count -gt 0) {
-            $reservedIds = @($defaultTeamSplit.ReservedUnits | ForEach-Object { $_.BusinessUnitId } | Where-Object { $_ })
             $readers = 0; $reservedReaders = 0; $unread = 0; $leftOut = 0
             $canRead = @{}; foreach ($k in $securedIds.Keys) { $canRead[$k] = 0 }
             foreach ($person in $people) {
@@ -1694,7 +1741,8 @@ function Test-DvOnlyAppWrites([string]$TableName) {
     if ($differ) { Report $state "the platform's answer and the roles differ for $differ enabled user(s): of those that are neither System Administrators nor named by this run, $answered hold Create, Write or Delete on $TableName by the platform's answer and $listed by the roles and their holders, so it is not proved $question$notMet" }
     $noGroupTeam = $false
     try {
-        $groups = Get-DvGroupTeamGrant $source.Giving
+        $teams = @(Get-DvGroupTeamGrant $source.Giving)
+        $groups = [pscustomobject]@{ Giving = @($teams | Where-Object { $_.GivesByOther }).Count; Untold = @($teams | Where-Object { -not $_.Told }).Count }
         if ($groups.Untold) { Report $state "$($groups.Untold) Entra group team(s) have roles that could not be read or told, so it is not proved $question$notMet" }
         if ($groups.Giving) { Report $state "$($groups.Giving) Entra group team(s) hold a role other than System Administrator that gives Create, Write or Delete on $TableName; none may$notMet" }
         $noGroupTeam = -not $groups.Untold -and -not $groups.Giving
@@ -1743,10 +1791,10 @@ if ($Verify -or $IsDryRun) {
 Write-Host "`nInformational: System Administrator role holders (full field access by platform rule)"
 $Step = 'reading the System Administrator role holders'
 # #2799 review 2 (R2-3): counts by default — a run's output is pasted into notes and tickets, and names would put people
-# there. -ListSystemAdministrators prints the names for an operator who needs them.
+# there. -ListSystemAdministrators prints the names for an operator who needs them. The role is known as Get-DvAdministratorRole knows it.
 $sysAdminUsers = [System.Collections.Generic.List[object]]::new()
 $sysAdminTeams = [System.Collections.Generic.List[object]]::new()
-foreach ($role in @(Get-DvRow "roles?`$select=roleid&`$filter=name eq 'System Administrator'")) {
+foreach ($role in @(Get-DvAdministratorRole)) {
     foreach ($u in @(Get-DvRow "roles($($role.roleid))/systemuserroles_association?`$select=fullname,applicationid,isdisabled" | Where-Object { -not $_.isdisabled })) { $sysAdminUsers.Add($u) }
     foreach ($tm in @(Get-DvRow "roles($($role.roleid))/teamroles_association?`$select=name")) { $sysAdminTeams.Add($tm) }
 }
@@ -1771,13 +1819,17 @@ if ($Apply) {
 
 if ($Verify -or $Apply) {
     $who = if ($IsMarkerTarget) { "only the internal business units' default teams and the BFF (and System Administrator) can write them; the '$ExternalBusinessUnitName' unit's default team holds neither profile (OQ-1 (a))" } elseif ($ontologyWriterUser -and $TargetSpec.NeedsOntologyWriter) { 'only the BFF and the Ontology writer (and System Administrator) can write them' } else { 'only the BFF (and System Administrator) can write them' }
-    if ($gaps.Count -eq 0 -and $unheldRoles.Count -gt 0) {
-        # IP targets, -Verify: no gap, and at least one IP role had nobody to ask.
-        Write-Host "`nNOT COMPLETE (exit code 3): part 1 passed. Not checked, because the role has no holder to ask: $($unheldRoles -join ', ')." -ForegroundColor Yellow
-        if ($unheldTeamRoles.Count -gt 0) { Write-Host "  Given to a team: $($unheldTeamRoles -join ', '). After an IP role has been given, a release run does not accept this result." -ForegroundColor Yellow }
-        Write-Host '  Part 1 is everything but the look as a holder of the two IP roles. Required next, for this target:' -ForegroundColor Yellow
-        Write-Host '    1. -Verify again, with no FAIL, before the first IP role is given in this environment;' -ForegroundColor Yellow
-        Write-Host '    2. assign the first holders of both IP roles together, then the full -Verify with exit code 0, before either of them works with the role. If it fails, both roles are taken back.' -ForegroundColor Yellow
+    if ($gaps.Count -eq 0 -and ($unheldRoles.Count -gt 0 -or $groupTeamRoles.Count -gt 0)) {
+        # IP targets, -Verify: no gap, and at least one IP role had nobody to ask, or is held by an Entra group team.
+        if ($unheldRoles.Count -gt 0) {
+            Write-Host "`nNOT COMPLETE (exit code 3): part 1 passed. Not checked, because the role has no holder to ask: $($unheldRoles -join ', ')." -ForegroundColor Yellow
+            if ($unheldTeamRoles.Count -gt 0) { Write-Host "  Given to a team: $($unheldTeamRoles -join ', '). After an IP role has been given, a release run does not accept this result." -ForegroundColor Yellow }
+            Write-Host '  Part 1 is everything but the look as a holder of the two IP roles. Required next, for this target:' -ForegroundColor Yellow
+            Write-Host '    1. -Verify again, with no FAIL, before the first IP role is given in this environment;' -ForegroundColor Yellow
+            Write-Host '    2. assign the first holders of both IP roles together, then the full -Verify with exit code 0, before either of them works with the role. If it fails, both roles are taken back.' -ForegroundColor Yellow
+        }
+        else { Write-Host "`nNOT COMPLETE (exit code 3): no FAIL, and both IP roles have a holder who was asked." -ForegroundColor Yellow }
+        if ($groupTeamRoles.Count -gt 0) { Write-Host "  Not fully checked, because an Entra group team has the role: $($groupTeamRoles -join ', '). Members of a group team who never signed in to this environment were not asked. Exit code 0 needs each IP role held directly or through an owner team only." -ForegroundColor Yellow }
         exit 3
     }
     if ($gaps.Count -eq 0) { Write-Host "`nPASS: $($Targets[$Target].What) are locked, every business unit's default team but the reserved units' reads them, and $who." -ForegroundColor Green; exit 0 }

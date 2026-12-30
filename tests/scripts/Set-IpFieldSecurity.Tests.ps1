@@ -34,6 +34,7 @@ BeforeAll {
     $script:OntologyProfileId = '7d0c1c52-6c0b-4b6e-9a53-4f16d93f6c7f'
     $script:OntologyProfile = 'Spaarke Ontology Writer IP Right Writers'
     $script:TypePrivilegeId = @{ Create = '99999999-0000-4000-8000-000000000001'; Read = '99999999-0000-4000-8000-000000000002'; Write = '99999999-0000-4000-8000-000000000003'; Delete = '99999999-0000-4000-8000-000000000004' }
+    $script:ReadRightId = '99999999-0000-4000-8000-000000000005'
     $script:OntologyPairs = @('sprk_ipright.sprk_closedreasonid', 'sprk_ipright.sprk_keychangebyid', 'sprk_ipright.sprk_lifecycle', 'sprk_ipright.sprk_stageid')
     # Every person, team, unit and identity of the mocked environment. None may appear in any output.
     $script:Identities = @('Olga Ontology', 'Team Reserved', 'Unit Reserved', 'Alice Admin', 'Uma User', 'Ada Administrator', 'Bea Backend', 'Ontology App', 'Mallory', 'Team Root', 'Team One', 'Unit Root', 'Unit One', 'Ops Team', 'Maker Name', $script:BffAppId, $script:OntologyAppId)
@@ -75,11 +76,14 @@ BeforeAll {
             HttpFail = @{}
             # Reads of IsSecured: Unreadable faults; Empty answers without a value; EmptyAfterWrite does so once the column was written.
             Unreadable = @(); Empty = @(); EmptyAfterWrite = @()
-            IpAdminTeams = @('ops'); IpUserTeams = @(); RolesMissing = @()
+            # TeamType: the type of a team that has an IP role, 0 (owner team) without an entry. Unlisted: roles that the list of all roles does not name.
+            IpAdminTeams = @('ops'); IpUserTeams = @(); RolesMissing = @(); TeamType = @{}; Unlisted = @()
+            # Enabled users with a role that only has the name System Administrator, or the copy of the real one; the teams that have the real one.
+            NamedAdmins = @(); CopyAdmins = @(); AdminTeams = @()
             # Reads (patterns of the path) that fault, and that answer without a list. Asked: whose rights the script asked the platform for.
             FailRead = $null; NoList = $null; Asked = [System.Collections.Generic.List[string]]::new()
             # The Read privilege as the table's metadata names it, and what the platform answers for a user who has it.
-            Privileges = @(@{ Name = 'prvCreatesprk_IPRight'; PrivilegeType = 'Create' }, @{ Name = 'prvReadsprk_IPRight'; PrivilegeType = 'Read' }); Held = @(@{ PrivilegeName = 'prvReadsprk_IPRight'; Depth = 'Basic' })
+            Privileges = @(@{ Name = 'prvCreatesprk_IPRight'; PrivilegeType = 'Create' }, @{ Name = 'prvReadsprk_IPRight'; PrivilegeType = 'Read'; PrivilegeId = $script:ReadRightId }); Held = @(@{ PrivilegeName = 'prvReadsprk_IPRight'; Depth = 'Basic' })
             ExternalUnit = $false
             # The right's lookups, with the table each one names; what the script sent for a column, whole; the filing types and the rights.
             Lookups = @{ 'sprk_ipright.sprk_filingtypeid' = 'sprk_ipfilingtype_ref'; 'sprk_ipright.sprk_parentrightid' = 'sprk_ipright' }; Bodies = @{}
@@ -94,16 +98,17 @@ BeforeAll {
             RoleAnswer = @{}; Calls = [System.Collections.Generic.List[string]]::new()
             # The account that runs the script; it is none of the users below.
             Operator = @{ Id = & $id 27; Roles = @('sysadmin'); TeamRoles = @() }
-            # The root roles by id, with what each gives on the filing types. A person's Roles and TeamRoles name them; 'copy:<id>' is the copy of a business unit.
+            # The root roles by id, with what each gives on the filing types, and Right for Read on a right. A person's Roles and TeamRoles name them; 'copy:<id>' is the copy of a business unit.
             RootRoles = @{
                 writer = @{ name = 'Service Writer'; ismanaged = $true; Gives = @('Create', 'Write') }; deleter = @{ name = 'Service Deleter'; ismanaged = $true; Gives = @('Delete') }
                 customizer = @{ name = 'System Customizer'; ismanaged = $true; _roletemplateid_value = '119f245c-3cc8-4b62-b31c-d1a046ced15d'; Gives = @('Create', 'Read', 'Write', 'Delete') }
                 plain = @{ name = 'Role Without'; ismanaged = $false; Gives = @('Read') }; other = @{ name = 'Role With'; ismanaged = $false; Gives = @('Write') }
                 # System Administrator by its template id under another name; an unmanaged role that only has the name.
-                sysadmin = @{ name = 'Systemadministrator'; ismanaged = $true; _roletemplateid_value = '627090ff-40a3-4053-8790-584edc5be201'; Gives = @('Create', 'Read', 'Write', 'Delete') }
+                sysadmin = @{ name = 'Systemadministrator'; ismanaged = $true; _roletemplateid_value = '627090ff-40a3-4053-8790-584edc5be201'; Gives = @('Create', 'Read', 'Write', 'Delete'); Right = $true }
+                reader = @{ name = 'Role Read'; ismanaged = $false; Gives = @(); Right = $true }
                 namedadmin = @{ name = 'System Administrator'; ismanaged = $false; Gives = @('Write') }
             }
-            # The Entra group teams: Id 'group-<n>', Type, Roles (ids as above) and the members that Dataverse lists.
+            # The Entra group teams: Id 'group-<n>', Type, Unit ('unit-one' without one), Roles (ids as above) and the members that Dataverse lists.
             GroupTeams = [System.Collections.Generic.List[object]]::new()
             # Expanded lists that the platform cuts: '<profile>|<list>' -> the rows behind the list's own next link.
             Cut = @{}
@@ -213,9 +218,13 @@ Describe 'Set-IpFieldSecurity.ps1 (mocked Dataverse)' {
             if ($w.NoList -and $path -match $w.NoList) { return 'a page that is no list' }
             $answerOf = { param($path)
                 $userName = { param($id) switch ($id) { $w.Bff { 'Bea Backend' } $w.Ontology { 'Ontology App' } default { 'Mallory' } } }
-                $rolesOf = { param($p) if ($p.ContainsKey('Roles') -or $p.TeamRoles) { $p.Roles | Where-Object { $_ } } elseif ($p.Types) { "own:$($p.Types -join '+')" } }
+                # The BFF's System Administrator role comes with BffAdmin, beside its other roles.
+                $bff = $w.People | Where-Object { $_.Id -eq $w.Bff }
+                if ($bff -and $w.BffAdmin -eq 'Team') { $bff.TeamRoles = @('sysadmin') }
+                $rolesOf = { param($p) if ($p.Id -eq $w.Bff -and $w.BffAdmin -eq 'Direct') { 'sysadmin' }; if ($p.ContainsKey('Roles') -or $p.TeamRoles) { $p.Roles | Where-Object { $_ } } elseif ($p.Types) { "own:$($p.Types -join '+')" } }
                 $rootOf = { param($id) if ($id -like 'own:*') { @{ name = 'Own role'; ismanaged = $false; Gives = $id.Substring(4) -split '\+' } } else { $w.RootRoles[$id] } }
                 $roleRow = { param($id) & $row @{ roleid = $id; _parentrootroleid_value = $(if ($id -ne 'rootless') { $id -replace '^copy:', '' }) } }
+                $templateOf = { param($id) if ($id -notlike 'copy:*' -and $id -ne 'rootless') { (& $rootOf $id)._roletemplateid_value } }
                 $allRoles = { @(@($w.RootRoles.Keys) + @($w.People | ForEach-Object { & $rolesOf $_; $_.TeamRoles }) + @($w.GroupTeams | ForEach-Object { $_.Roles }) | Where-Object { $_ } | Select-Object -Unique) }
                 switch -Regex ($path) {
                     '^organizations\?' { return @{ value = @(& $row @{ name = 'test' }) } }
@@ -238,9 +247,9 @@ Describe 'Set-IpFieldSecurity.ps1 (mocked Dataverse)' {
                         return @{ value = @($w.Reader, $w.Writer | Where-Object { $_ -notin $w.OutsideSolution } | ForEach-Object { & $row @{ objectid = $_; componenttype = 70; rootcomponentbehavior = $null } }) +
                             @('sprk_iprenewal', 'sprk_ipright', 'sprk_ipfamily' | Where-Object { $_ -notin $w.OutsideSolution } | ForEach-Object { & $row @{ objectid = "meta-$_"; componenttype = 1; rootcomponentbehavior = [int]$w.TableBehavior[$_] } }) }
                     }
-                    '^teams\?\$select=teamid&\$filter=(teamtype eq \d(?: or teamtype eq \d)*)$' {
+                    '^teams\?\$select=teamid,_businessunitid_value&\$filter=(teamtype eq \d(?: or teamtype eq \d)*)$' {
                         $kinds = @([regex]::Matches($Matches[1], '\d') | ForEach-Object { [int]$_.Value })
-                        return @{ value = @($w.GroupTeams | Where-Object { $_.Type -in $kinds } | ForEach-Object { & $row @{ teamid = $_.Id; name = 'Ops Team' } }) }
+                        return @{ value = @($w.GroupTeams | Where-Object { $_.Type -in $kinds } | ForEach-Object { & $row @{ teamid = $_.Id; name = 'Ops Team'; _businessunitid_value = $(if ($_.ContainsKey('Unit')) { $_.Unit } else { 'unit-one' }) } }) }
                     }
                     '^teams\((group-\d+)\)/teamroles_association\?\$select=roleid,_parentrootroleid_value$' {
                         $team = $Matches[1]
@@ -279,19 +288,23 @@ Describe 'Set-IpFieldSecurity.ps1 (mocked Dataverse)' {
                     }
                     "^EntityDefinitions\(LogicalName='sprk_ipfilingtype_ref'\)\?.*Privileges" { return & $row @{ LogicalName = 'sprk_ipfilingtype_ref'; Privileges = @($w.TypePrivileges | ForEach-Object { & $row $_ }) } }
                     "^EntityDefinitions\(LogicalName='sprk_ipright'\)\?.*Privileges" { return & $row @{ LogicalName = 'sprk_ipright'; Privileges = @($w.Privileges | ForEach-Object { & $row $_ }) } }
-                    "^roles\?.*name eq '([^']+)'" { return @{ value = @(if ($Matches[1] -notin $w.RolesMissing) { & $row @{ roleid = $Matches[1] } }) } }
-                    '^roles\(System Administrator\)/systemuserroles_association' {
+                    "^roles\?.*name eq '([^']+)'" { return @{ value = @(if ($Matches[1] -notin $w.RolesMissing) { & $row @{ roleid = $(if ($Matches[1] -eq 'System Administrator') { 'namedadmin' } else { $Matches[1] }) } }) } }
+                    '^roles\(sysadmin\)/systemuserroles_association\?\$select=.*isdisabled' {
                         return @{ value = @(& $row @{ systemuserid = $w.Admin; fullname = 'Alice Admin'; applicationid = $null; isdisabled = $false }
                                 if ($w.BffAdmin) { & $row @{ systemuserid = $w.Bff; fullname = 'Bea Backend'; applicationid = 'x'; isdisabled = $false } }) }
                     }
+                    '^roles\((namedadmin|copy:sysadmin)\)/systemuserroles_association\?\$select=.*isdisabled' {
+                        return @{ value = @($(if ($Matches[1] -eq 'namedadmin') { $w.NamedAdmins } else { $w.CopyAdmins }) | ForEach-Object { & $row @{ systemuserid = $_; fullname = 'Mallory'; applicationid = $null; isdisabled = $false } }) }
+                    }
+                    '^roles\(sysadmin\)/teamroles_association\?\$select=(teamid,teamtype|name)$' { return @{ value = @($w.AdminTeams | ForEach-Object { & $row @{ teamid = $_; teamtype = 2; name = 'Ops Team' } }) } }
                     '^WhoAmI$' { return & $row @{ UserId = $w.Operator.Id } }
                     '^roleprivilegescollection\?\$filter=privilegeid eq ([0-9a-f-]+)&\$select=roleid,privilegedepthmask$' {
                         $asked = $Matches[1]
-                        $kind = "$(($w.TypePrivileges | Where-Object { $_.PrivilegeId -eq $asked }).PrivilegeType)"
-                        $ids = if ($w.RoleAnswer.ContainsKey($kind)) { @($w.RoleAnswer[$kind]) } else { @(& $allRoles | Where-Object { (& $rootOf ($_ -replace '^copy:', '')).Gives -contains $kind }) }
+                        $kind = if ($asked -in $w.Privileges.PrivilegeId) { 'Right' } else { "$(($w.TypePrivileges | Where-Object { $_.PrivilegeId -eq $asked }).PrivilegeType)" }
+                        $ids = if ($w.RoleAnswer.ContainsKey($kind)) { @($w.RoleAnswer[$kind]) } elseif ($kind -eq 'Right') { @(& $allRoles | Where-Object { (& $rootOf ($_ -replace '^copy:', '')).Right }) } else { @(& $allRoles | Where-Object { (& $rootOf ($_ -replace '^copy:', '')).Gives -contains $kind }) }
                         return @{ value = @($ids | ForEach-Object { & $row @{ roleid = $_; privilegedepthmask = 8 } }) }
                     }
-                    '^systemusers\(([0-9a-f-]+)\)/systemuserroles_association\?\$select=roleid,_parentrootroleid_value$' {
+                    '^systemusers\(([0-9a-f-]+)\)/systemuserroles_association\?\$select=roleid(,_parentrootroleid_value)?$' {
                         $who = $Matches[1]
                         return @{ value = @(@($w.People) + $w.Operator | Where-Object { $_.Id -eq $who } | ForEach-Object { & $rolesOf $_ } | ForEach-Object { & $roleRow $_ }) }
                     }
@@ -299,29 +312,21 @@ Describe 'Set-IpFieldSecurity.ps1 (mocked Dataverse)' {
                         $who = $Matches[1]
                         return @{ value = @((@($w.People) + $w.Operator | Where-Object { $_.Id -eq $who }).TeamRoles | Where-Object { $_ } | ForEach-Object { & $row @{ teamid = "with-$_" } }) }
                     }
-                    '^teams\(with-([^)]+)\)/teamroles_association\?\$select=roleid,_parentrootroleid_value$' { return @{ value = @(& $row @{ roleid = $Matches[1]; _parentrootroleid_value = $Matches[1] -replace '^copy:', '' }) } }
+                    '^teams\(with-([^)]+)\)/teamroles_association\?\$select=roleid(?:,_parentrootroleid_value)?$' { return @{ value = @(& $row @{ roleid = $Matches[1]; _parentrootroleid_value = $Matches[1] -replace '^copy:', '' }) } }
                     '^roles\(([^)]+)\)\?\$select=roleid,name,ismanaged,_roletemplateid_value,_parentrootroleid_value$' {
                         $role = & $rootOf $Matches[1]
                         return & $row @{ roleid = $Matches[1]; name = $role.name; ismanaged = $role.ismanaged; _roletemplateid_value = $role._roletemplateid_value; _parentrootroleid_value = $(if ($role.ContainsKey('Root')) { $role.Root } else { $Matches[1] }) }
                     }
-                    '^systemusers\(([0-9a-f-]+)\)/systemuserroles_association' {
-                        $who = $Matches[1]
-                        $named = @($w.People | Where-Object { $_.Id -eq $who } | ForEach-Object { & $rolesOf $_ } | Where-Object { $_ -eq 'namedadmin' })
-                        return @{ value = @(& $row @{ name = 'Another role'; _roletemplateid_value = $null }
-                                $named | ForEach-Object { & $row @{ name = 'System Administrator'; _roletemplateid_value = $null } }
-                                if ($who -eq $w.Admin -or ($who -eq $w.Bff -and $w.BffAdmin -eq 'Direct')) { & $row @{ name = 'System Administrator'; _roletemplateid_value = '627090ff-40a3-4053-8790-584edc5be201' } }) }
-                    }
-                    '^systemusers\(([0-9a-f-]+)\)/teammembership_association' {
-                        $who = $Matches[1]
-                        if (@($w.People | Where-Object { $_.Id -eq $who }).TeamRoles) { return @{ value = @(& $row @{ teamid = 'cut'; teamroles_association = @(); 'teamroles_association@odata.nextLink' = 'https://example.crm.dynamics.com/api/data/v9.2/cut' }) } }
-                        return @{ value = @(if ($who -eq $w.Bff -and $w.BffAdmin -eq 'Team') { & $row @{ teamid = 'ops'; teamroles_association = @(& $row @{ name = 'System Administrator'; _roletemplateid_value = $null }) } }) }
-                    }
                     '^roles\(Spaarke IP User\)/systemuserroles_association' { return @{ value = @($w.IpUsers | ForEach-Object { & $row $_ }) } }
-                    '^roles\(Spaarke IP User\)/teamroles_association' { return @{ value = @($w.IpUserTeams | ForEach-Object { & $row @{ teamid = $_; name = 'Ops Team' } }) } }
+                    '^roles\(Spaarke IP User\)/teamroles_association' { return @{ value = @($w.IpUserTeams | ForEach-Object { & $row @{ teamid = $_; teamtype = $(if ($w.TeamType.ContainsKey($_)) { $w.TeamType[$_] } else { 0 }); name = 'Ops Team' } }) } }
                     '^roles\(Spaarke IP Administrator\)/systemuserroles_association' { return @{ value = @() } }
-                    '^roles\(Spaarke IP Administrator\)/teamroles_association' { return @{ value = @($w.IpAdminTeams | ForEach-Object { & $row @{ teamid = $_; name = 'Ops Team' } }) } }   # held through a team
+                    '^roles\(Spaarke IP Administrator\)/teamroles_association' { return @{ value = @($w.IpAdminTeams | ForEach-Object { & $row @{ teamid = $_; teamtype = $(if ($w.TeamType.ContainsKey($_)) { $w.TeamType[$_] } else { 0 }); name = 'Ops Team' } }) } }   # held through a team
                     '^roles\?\$select=roleid,_parentrootroleid_value$' {
-                        return @{ value = @(& $allRoles | ForEach-Object { & $roleRow $_ }) }
+                        return @{ value = @(& $allRoles | Where-Object { $_ -notin $w.Unlisted } | ForEach-Object { & $roleRow $_ }) }
+                    }
+                    # The template id is on the root role; a copy is answered without one.
+                    '^roles\?\$select=roleid,_parentrootroleid_value,_roletemplateid_value$' {
+                        return @{ value = @(& $allRoles | Where-Object { $_ -notin $w.Unlisted } | ForEach-Object { $role = & $roleRow $_; $role | Add-Member _roletemplateid_value (& $templateOf $_); $role }) }
                     }
                     '^roles\(([^)]+)\)/systemuserroles_association\?\$select=systemuserid$' {
                         $role = $Matches[1]
@@ -717,6 +722,76 @@ Describe 'Set-IpFieldSecurity.ps1 (mocked Dataverse)' {
             foreach ($role in 'Spaarke IP User', 'Spaarke IP Administrator') { $r.Output | Should -Match "OK\s+sprk_ipright\.sprk_stageid read by 1 of 1 $role holders" }
             $w.Asked.Contains($w.IpAdmin) | Should -BeTrue
         }
+        It 'an IP role that an Entra group team has is not fully checked and ends with 3: <Case> (must fire)' -ForEach @(
+            @{ Case = 'a security group'; Type = 2 }, @{ Case = 'an Office group'; Type = 3 }, @{ Case = 'a team whose type was not answered'; Type = $null }
+        ) {
+            $w = Reset-World 'IpRightStatus' 'Locked'; $w.TeamType = @{ ops = $Type }
+            $r = Invoke-Script 'IpRightStatus' @{ Verify = $true }
+            $r.Error | Should -BeNullOrEmpty
+            $r.ExitCode | Should -Be 3
+            $r.Output | Should -Match 'NOT FULLY CHECKED: 1 Entra group team\(s\) have Spaarke IP Administrator; members of a group team who never signed in to this environment were not asked'
+            $r.Output | Should -Match '(?m)^NOT COMPLETE \(exit code 3\): no FAIL, and both IP roles have a holder who was asked\.'
+            $r.Output | Should -Match 'Not fully checked, because an Entra group team has the role: Spaarke IP Administrator\. Members of a group team who never signed in to this environment were not asked\.'
+            $r.Output | Should -Match 'OK\s+sprk_ipright\.sprk_stageid read by 1 of 1 Spaarke IP Administrator holders' -Because 'the listed holders are asked'
+            $r.Output | Should -Not -MatchExactly 'PASS|NOT CHECKED'
+            $r.Output | Should -Not -Match '(?m)^\s+(FAIL|MISSING)\s'
+        }
+        It 'both IP roles are named when a group team has each of them' {
+            $w = Reset-World 'IpRightStatus' 'Locked'; $w.IpUserTeams = @('ops', 'empty'); $w.TeamType = @{ ops = 2; empty = 3 }
+            $r = Invoke-Script 'IpRightStatus' @{ Verify = $true }
+            $r.ExitCode | Should -Be 3
+            $r.Output | Should -Match 'NOT FULLY CHECKED: 2 Entra group team\(s\) have Spaarke IP User;'
+            $r.Output | Should -Match 'has the role: Spaarke IP User, Spaarke IP Administrator\.'
+        }
+        It 'a role with a group team and without a listed holder says both, and ends with 3' {
+            $w = Reset-World 'IpRightStatus' 'Locked'; $w.IpAdminTeams = @('empty'); $w.TeamType = @{ empty = 2 }
+            $r = Invoke-Script 'IpRightStatus' @{ Verify = $true }
+            $r.ExitCode | Should -Be 3
+            $r.Output | Should -Match 'NOT FULLY CHECKED: 1 Entra group team\(s\) have Spaarke IP Administrator;'
+            $r.Output | Should -Match 'NOT COMPLETE \(exit code 3\): part 1 passed\. Not checked, because the role has no holder to ask: Spaarke IP Administrator\.'
+            $r.Output | Should -Match 'Not fully checked, because an Entra group team has the role: Spaarke IP Administrator\.'
+        }
+        It 'an IP role held by a group team and a FAIL end with 1 (must fire)' {
+            $w = Reset-World 'IpRightStatus' 'Locked'; $w.TeamType = @{ ops = 2 }; $w.Masked = @{ $w.User = 'sprk_ipright.sprk_stageid' }
+            $r = Invoke-Script 'IpRightStatus' @{ Verify = $true }
+            $r.ExitCode | Should -Be 1
+            $r.Output | Should -Match 'NOT FULLY CHECKED: 1 Entra group team'
+            $r.Output | Should -Match 'FAIL \(1\):'
+            $r.Output | Should -Not -Match 'NOT COMPLETE'
+        }
+        It 'no Entra group team has an IP role: exit code 0 (must not fire): <Case>' -ForEach @(
+            @{ Case = 'an owner team has one'; Change = { param($w) $w.TeamType = @{ ops = 0 } } }
+            @{ Case = 'an access team has one'; Change = { param($w) $w.TeamType = @{ ops = 1 } } }
+            @{ Case = 'a group team has System Administrator'; Change = { param($w) $w.AdminTeams = @('empty') } }
+        ) {
+            $w = Reset-World 'IpRightStatus' 'Locked'; & $Change $w
+            $r = Invoke-Script 'IpRightStatus' @{ Verify = $true }
+            $r.ExitCode | Should -Be 0
+            $r.Output | Should -Match 'PASS: '
+            $r.Output | Should -Not -Match 'FULLY CHECKED|group team'
+        }
+        It 'a holder with a role that only has the name System Administrator is asked, and is not counted as one (must fire)' {
+            $w = Reset-World 'IpRightStatus' 'Locked'; $w.RootRoles.namedadmin._roletemplateid_value = '236750cd-45ae-4939-ab12-b24b920ced93'
+            $w.IpUsers += @{ systemuserid = $w.Stranger; fullname = 'Mallory'; isdisabled = $false }; $w.NamedAdmins = @($w.Stranger); $w.Masked = @{ $w.Stranger = 'sprk_ipright.sprk_stageid' }
+            $r = Invoke-Script 'IpRightStatus' @{ Verify = $true }
+            $r.ExitCode | Should -Be 1
+            $r.Output | Should -Match 'FAIL\s+sprk_ipright\.sprk_stageid read by 1 of 2 Spaarke IP User holders without System Administrator: no'
+            $r.Output | Should -Match 'INFO\s+1 enabled user\(s\) \(0 application user\(s\)\) and 0 team\(s\) hold System Administrator'
+        }
+        It 'a holder with the copy of System Administrator in a business unit is one, and is counted (must not fire)' {
+            $w = Reset-World 'IpRightStatus' 'Locked'; $w.People[2].Roles = @('copy:sysadmin'); $w.CopyAdmins = @($w.User)
+            $r = Invoke-Script 'IpRightStatus' @{ Verify = $true }
+            $r.ExitCode | Should -Be 3
+            $r.Output | Should -Match 'NOT CHECKED: no holder of Spaarke IP User is enabled in this environment but System Administrators'
+            $r.Output | Should -Match 'INFO\s+2 enabled user\(s\) \(0 application user\(s\)\) and 0 team\(s\) hold System Administrator'
+        }
+        It 'without the root role of System Administrator its copy is not one, and Read is not proved (must fire)' {
+            $w = Reset-World 'IpRightStatus' 'Locked'; $w.People[2].Roles = @('copy:sysadmin'); $w.CopyAdmins = @($w.User); $w.Unlisted = @('sysadmin')
+            $r = Invoke-Script 'IpRightStatus' @{ Verify = $true }
+            $r.ExitCode | Should -Be 1
+            $r.Output | Should -Match 'FAIL\s+System Administrator: the role is not in this environment, so Read is not proved'
+            $r.Output | Should -Match 'INFO\s+0 enabled user\(s\) \(0 application user\(s\)\) and 0 team\(s\) hold System Administrator'
+        }
         It 'a gap ends with 1, also while a role was not checked: <Case> (must fire)' -ForEach @(
             @{ Case = 'the holder of the other role cannot read'; Change = { param($w) $w.IpAdminTeams = @(); $w.Masked = @{ $w.User = 'sprk_ipright.sprk_stageid' } }; Pattern = 'FAIL\s+sprk_ipright\.sprk_stageid read by 0 of 1 Spaarke IP User holders without System Administrator: no'; Unheld = 'Spaarke IP Administrator' }
             @{ Case = 'a column is not secured'; Change = { param($w) $w.IpUsers = @(); $w.Secured['sprk_ipright.sprk_stageid'] = $false }; Pattern = 'MISSING\s+sprk_ipright\.sprk_stageid is NOT field-secured'; Unheld = 'Spaarke IP User' }
@@ -739,7 +814,7 @@ Describe 'Set-IpFieldSecurity.ps1 (mocked Dataverse)' {
             @{ Case = 'a team''s members'; Change = { param($w) $w.FailRead = '^teams\(ops\)/teammembership_association' }; Pattern = 'FAIL\s+Spaarke IP Administrator: its holders could not be counted' }
             @{ Case = 'the second page of the role''s users'; Change = { param($w) $w.IpUsers = @($w.IpUsers[1], $w.IpUsers[0]); $w.Paged = '^roles\(Spaarke IP User\)/systemuserroles_association'; $w.FailRead = '^roles\(Spaarke IP User\)/systemuserroles_association.*&page=2$' }; Pattern = 'FAIL\s+Spaarke IP User: its holders could not be counted' }
             @{ Case = 'an answer without a list'; Change = { param($w) $w.NoList = '^roles\(Spaarke IP User\)/systemuserroles_association' }; Pattern = 'FAIL\s+Spaarke IP User: its holders could not be counted' }
-            @{ Case = 'the System Administrators'; Change = { param($w) $w.FailRead = '^roles\(System Administrator\)/systemuserroles_association\?\$select=systemuserid' }; Pattern = 'FAIL\s+System Administrator: its holders could not be counted' }
+            @{ Case = 'the System Administrators'; Change = { param($w) $w.FailRead = '^roles\(sysadmin\)/systemuserroles_association\?\$select=systemuserid' }; Pattern = 'FAIL\s+System Administrator: its holders could not be counted' }
             @{ Case = 'the platform''s answer for a holder'; Change = { param($w) $w.FailRead = "^systemusers\($($w.User)\)/Microsoft" }; Pattern = 'FAIL\s+Spaarke IP User holders without System Administrator: the platform''s answer could not be read' }
             @{ Case = 'the platform''s answer for a writer'; Change = { param($w) $w.FailRead = "^systemusers\($($w.Bff)\)/Microsoft" }; Pattern = 'FAIL\s+writer application users: the platform''s answer could not be read' }
         ) {
@@ -920,6 +995,85 @@ Describe 'Set-IpFieldSecurity.ps1 (mocked Dataverse)' {
         It 'a System Administrator of a reserved unit counts for the second question, too (must fire)' {
             $w = Reset-World $T 'Locked'; $w.People[3].Unit = 'unit-reserved'
             Assert-Fails (Invoke-Verify) (& $script:ReservedLine 'FAIL' 1)
+        }
+        It 'an Entra group team of a reserved unit with a role that gives Read is a FAIL, listed members or not: <Case> (must fire)' -ForEach @(
+            foreach ($type in 2, 3) { @{ Case = "teamtype $type"; Type = $type; Roles = @('reader') } }
+            @{ Case = 'the copy of a business unit'; Type = 2; Roles = @('copy:reader') }
+            @{ Case = 'System Administrator'; Type = 2; Roles = @('sysadmin') }
+            @{ Case = 'the second page of its roles'; Type = 2; Roles = @('plain', 'reader'); Change = { param($w) $w.Paged = '^teams\(group-1\)/teamroles_association' } }
+            @{ Case = 'the unit''s id in capitals'; Type = 2; Roles = @('reader'); Unit = 'UNIT-RESERVED' }
+            @{ Case = 'the External Collaborators unit'; Type = 2; Roles = @('reader'); Unit = 'unit-external'; Change = { param($w) $w.ExternalUnit = $true }; Units = 2 }
+            @{ Case = 'a team whose unit was not answered'; Type = 2; Roles = @('reader'); Unit = '' }
+        ) {
+            $w = Reset-World $T 'Locked'; $w.GroupTeams.Add(@{ Id = 'group-1'; Type = $Type; Roles = $Roles; Unit = $(if ($null -ne $Unit) { $Unit } else { 'unit-reserved' }) })
+            if ($Change) { & $Change $w }
+            $r = Invoke-Verify
+            Assert-Fails $r "FAIL\s+1 Entra group team\(s\) of the $(if ($Units) { $Units } else { 1 }) reserved business unit\(s\) hold a role that gives Read on sprk_ipright; none may"
+            $r.Output | Should -Not -Match 'group-1|OK\s+0 Entra group team\(s\) of|other Entra group team'
+        }
+        It 'an Entra group team of a reserved unit whose roles cannot be read is a FAIL: <Case> (must fire)' -ForEach @(
+            @{ Case = 'a call that fails'; Change = { param($w) $w.FailRead = '^teams\(group-1\)/teamroles_association' } }
+            @{ Case = 'an answer without a list'; Change = { param($w) $w.NoList = '^teams\(group-1\)/teamroles_association' } }
+            @{ Case = 'a role without its root role'; Shared = 2; Change = { param($w) $w.GroupTeams[0].Roles = @('rootless') } }
+        ) {
+            $w = Reset-World $T 'Locked'; $w.GroupTeams.Add(@{ Id = 'group-1'; Type = 2; Roles = @('plain'); Unit = 'unit-reserved' })
+            (Invoke-Verify).ExitCode | Should -Be 0 -Because 'it passes before the change'
+            & $Change $w
+            $r = Invoke-Verify
+            # The question about the filing types fails on the same unread answer; on a role without its root role, its look for the holders, too.
+            Assert-Fails $r 'FAIL\s+1 Entra group team\(s\) of the 1 reserved business unit\(s\) have roles that could not be read, so it is not proved that no Entra group team of a reserved business unit gives Read on sprk_ipright' (1 + [int]$More * $(if ($Shared) { $Shared } else { 1 }))
+            $r.Output | Should -Not -Match 'OK\s+0 Entra group team\(s\) of'
+        }
+        It 'a team of a reserved unit is no FAIL: <Case> (must not fire)' -ForEach @(
+            @{ Case = 'a group team with a role that does not give Read on a right'; Type = 2; Roles = @('plain') }
+            @{ Case = 'a group team without a role'; Type = 3; Roles = @() }
+            @{ Case = 'an owner team, which is no group team'; Type = 0; Roles = @('reader') }
+        ) {
+            $w = Reset-World $T 'Locked'; $w.GroupTeams.Add(@{ Id = 'group-1'; Type = $Type; Roles = $Roles; Unit = 'unit-reserved' })
+            $r = Invoke-Verify
+            $r.ExitCode | Should -Be 0
+            $r.Output | Should -Match 'OK\s+0 Entra group team\(s\) of the 1 reserved business unit\(s\) hold a role that gives Read on sprk_ipright'
+            $r.Output | Should -Not -Match 'other Entra group team'
+        }
+        It 'the other Entra group teams with a role that gives Read are counted in one INFO line, and the exit code stays 0 (must not fire)' {
+            $w = Reset-World $T 'Locked'
+            $w.GroupTeams.Add(@{ Id = 'group-1'; Type = 2; Roles = @('reader') }); $w.GroupTeams.Add(@{ Id = 'group-2'; Type = 3; Roles = @('copy:reader') }); $w.GroupTeams.Add(@{ Id = 'group-3'; Type = 2; Roles = @('plain') })
+            $line = 'INFO\s+2 other Entra group team\(s\) hold a role that gives Read on sprk_ipright'
+            $r = Invoke-Verify
+            $r.ExitCode | Should -Be 0
+            $r.Output | Should -Match "$line\. Members of a group team who never signed in to this environment were not asked"
+            $r.Output | Should -Match 'OK\s+0 Entra group team\(s\) of the 1 reserved business unit\(s\) hold a role that gives Read on sprk_ipright'
+            @([regex]::Matches($r.Output, 'other Entra group team')).Count | Should -Be 1
+            $w.Paged = '^teams\?\$select=teamid,_businessunitid_value&'; $w.GroupTeams.RemoveAt(2)
+            (Invoke-Verify).Output | Should -Match $line -Because 'the second page of the teams is read'
+        }
+        It 'another group team whose roles cannot be read is named in the INFO line, not a FAIL of this question' {
+            $w = Reset-World $T 'Locked'; $w.GroupTeams.Add(@{ Id = 'group-1'; Type = 2; Roles = @('reader') }); $w.FailRead = '^teams\(group-1\)/teamroles_association'
+            $r = Invoke-Verify
+            $r.ExitCode | Should -Be ([int]$More)
+            $r.Output | Should -Match 'INFO\s+0 other Entra group team\(s\) hold a role that gives Read on sprk_ipright; the roles of 1 more could not be read\. Members of a group team'
+            $r.Output | Should -Match 'OK\s+0 Entra group team\(s\) of the 1 reserved'
+        }
+        It 'the group teams, or the roles that give Read, that cannot be read are a FAIL: <Case> (must fire)' -ForEach @(
+            # Shared: the question about the filing types reads the same answer.
+            @{ Case = 'the teams'; Shared = $true; Change = { param($w) $w.FailRead = '^teams\?\$select=teamid,_businessunitid_value&' } }
+            @{ Case = 'the teams without a list'; Shared = $true; Change = { param($w) $w.NoList = '^teams\?\$select=teamid,_businessunitid_value&' } }
+            @{ Case = 'the roles'; Shared = $true; Change = { param($w) $w.FailRead = '^roles\?\$select=roleid,_parentrootroleid_value$' } }
+            @{ Case = 'the roles that give Read'; Change = { param($w) $w.FailRead = "^roleprivilegescollection\?.*$($w.Privileges[1].PrivilegeId)" } }
+            @{ Case = 'the privilege''s id'; Change = { param($w) $w.Privileges[1].PrivilegeId = $null } }
+            @{ Case = 'a root role that gives Read'; Change = { param($w) $w.FailRead = '^roles\(reader\)\?' } }
+        ) {
+            $w = Reset-World $T 'Locked'; & $Change $w
+            $r = Invoke-Verify
+            Assert-Fails $r 'FAIL\s+the Entra group teams, or the roles that give Read on sprk_ipright, could not be read, so it is not proved that no Entra group team' (1 + $(if ($Shared) { [int]$More } else { 0 }))
+            $r.Output | Should -Not -Match 'OK\s+0 Entra group team\(s\) of'
+        }
+        It 'the answer about the group teams is taken only with its control: <Case> (must fire)' -ForEach @(
+            @{ Case = 'System Administrator is not named for Read'; Change = { param($w) $w.RoleAnswer.Right = @('reader') } }
+            @{ Case = 'the account that runs this does not hold System Administrator'; Shared = $true; Change = { param($w) $w.Operator.Roles = @('namedadmin') } }
+        ) {
+            $w = Reset-World $T 'Locked'; & $Change $w
+            Assert-Fails (Invoke-Verify) 'FAIL\s+the roles are judged only when the platform names the System Administrator role for Read on sprk_ipright and the account that runs this holds that role, own or through a team, so it is not proved that no Entra group team' (1 + $(if ($Shared) { [int]$More } else { 0 }))
         }
         It 'the Ontology writer is left out by its id: inside the reserved unit and outside it, whether or not it reads the columns' {
             foreach ($unit in 'unit-reserved', 'unit-one') {
@@ -1171,7 +1325,7 @@ Describe 'Set-IpFieldSecurity.ps1 (mocked Dataverse)' {
             $r.Output | Should -Match 'FAIL\s+profile ''Another Profile'' can also write sprk_ipright\.sprk_stageid'
         }
         It 'the System Administrators are counted over every page' {
-            $w = Reset-World 'IpRightStatus' 'Before'; $w.Paged = '^roles\(System Administrator\)/systemuserroles_association'
+            $w = Reset-World 'IpRightStatus' 'Before'; $w.Paged = '^roles\(sysadmin\)/systemuserroles_association'
             (Invoke-Script 'IpRightStatus').Output | Should -Match 'INFO\s+2 enabled user\(s\) \(1 application user\(s\)\) and 0 team\(s\) hold System Administrator'
         }
     }
@@ -1291,9 +1445,9 @@ Describe 'Set-IpFieldSecurity.ps1 (mocked Dataverse)' {
             $r.Output | Should -Not -Match 'platform''s own roles only|OK\s+0 enabled users hold Create, Write or Delete'
         }
         It 'an application user whose roles, or the origin of a right, cannot be read or told is a FAIL: <Case> (must fire)' -ForEach @(
-            @{ Case = 'its own roles'; Gaps = 2; Change = { param($w) $w.FailRead = "^systemusers\((?!$($w.Operator.Id))[0-9a-f-]+\)/systemuserroles_association\?\`$select=roleid" } }
-            @{ Case = 'its own roles without a list'; Gaps = 2; Change = { param($w) $w.NoList = "^systemusers\((?!$($w.Operator.Id))[0-9a-f-]+\)/systemuserroles_association\?\`$select=roleid" } }
-            @{ Case = 'its teams'; Gaps = 2; Change = { param($w) $w.FailRead = "^systemusers\((?!$($w.Operator.Id))[0-9a-f-]+\)/teammembership_association\?\`$select=teamid`$" } }
+            @{ Case = 'its own roles'; Gaps = 1; Change = { param($w) $w.FailRead = "^systemusers\($($w.Stranger)\)/systemuserroles_association\?\`$select=roleid" } }
+            @{ Case = 'its own roles without a list'; Gaps = 1; Change = { param($w) $w.NoList = "^systemusers\($($w.Stranger)\)/systemuserroles_association\?\`$select=roleid" } }
+            @{ Case = 'its teams'; Gaps = 1; Change = { param($w) $w.FailRead = "^systemusers\($($w.Stranger)\)/teammembership_association\?\`$select=teamid`$" } }
             @{ Case = 'the roles of a team'; Gaps = 1; Change = { param($w) $w.FailRead = '^teams\(with-plain\)/teamroles_association' } }
             @{ Case = 'the roles of a team without a list'; Gaps = 1; Change = { param($w) $w.NoList = '^teams\(with-plain\)/teamroles_association' } }
             @{ Case = 'a role without its root role'; Gaps = 2; Change = { param($w) $w.People[5].Roles += 'rootless' } }
@@ -1378,7 +1532,7 @@ Describe 'Set-IpFieldSecurity.ps1 (mocked Dataverse)' {
             $r.Output | Should -Match $script:TypeOk
         }
         It 'reads every page of <Case> (must fire)' -ForEach @(
-            @{ Case = 'the group teams'; Paged = '^teams\?\$select=teamid&'; Roles = @('other') }
+            @{ Case = 'the group teams'; Paged = '^teams\?\$select=teamid,_businessunitid_value&'; Roles = @('other') }
             @{ Case = 'a group team''s roles'; Paged = '^teams\(group-2\)/teamroles_association'; Roles = @('plain', 'other') }
         ) {
             $w = Reset-World 'IpRightTypeAndParent' 'Locked'
@@ -1386,9 +1540,9 @@ Describe 'Set-IpFieldSecurity.ps1 (mocked Dataverse)' {
             (Invoke-TypeRun).Output | Should -Match 'FAIL\s+1 Entra group team\(s\) hold a role'
         }
         It 'group teams that cannot be read are a FAIL: <Case> (must fire)' -ForEach @(
-            @{ Case = 'the teams'; Change = { param($w) $w.FailRead = '^teams\?\$select=teamid&' }; Pattern = 'the Entra group teams could not be read' }
-            @{ Case = 'the teams without a list'; Change = { param($w) $w.NoList = '^teams\?\$select=teamid&' }; Pattern = 'the Entra group teams could not be read' }
-            @{ Case = 'the second page of the teams'; Change = { param($w) $w.GroupTeams.Add(@{ Id = 'group-2'; Type = 2; Roles = @('plain') }); $w.Paged = '^teams\?\$select=teamid&'; $w.FailRead = '^teams\?.*&page=2$' }; Pattern = 'the Entra group teams could not be read' }
+            @{ Case = 'the teams'; Gaps = 2; Change = { param($w) $w.FailRead = '^teams\?\$select=teamid,_businessunitid_value&' }; Pattern = 'the Entra group teams could not be read' }
+            @{ Case = 'the teams without a list'; Gaps = 2; Change = { param($w) $w.NoList = '^teams\?\$select=teamid,_businessunitid_value&' }; Pattern = 'the Entra group teams could not be read' }
+            @{ Case = 'the second page of the teams'; Gaps = 2; Change = { param($w) $w.GroupTeams.Add(@{ Id = 'group-2'; Type = 2; Roles = @('plain') }); $w.Paged = '^teams\?\$select=teamid,_businessunitid_value&'; $w.FailRead = '^teams\?.*&page=2$' }; Pattern = 'the Entra group teams could not be read' }
             @{ Case = 'a team''s roles'; Change = { param($w) $w.FailRead = '^teams\(group-1\)/teamroles_association' }; Pattern = '1 Entra group team\(s\) have roles that could not be read or told' }
             @{ Case = 'a team''s roles without a list'; Change = { param($w) $w.NoList = '^teams\(group-1\)/teamroles_association' }; Pattern = '1 Entra group team\(s\) have roles that could not be read or told' }
             @{ Case = 'a team without its id'; Change = { param($w) $w.GroupTeams[0].Id = $null }; Pattern = '1 Entra group team\(s\) have roles that could not be read or told' }
@@ -1399,7 +1553,7 @@ Describe 'Set-IpFieldSecurity.ps1 (mocked Dataverse)' {
             $r = Invoke-TypeRun
             $r.ExitCode | Should -Be 1
             $r.Output | Should -Match "FAIL\s+$Pattern, so it is not proved who can create, change or delete a row of sprk_ipfilingtype_ref"
-            $r.Output | Should -Match 'FAIL \(1\):'
+            $r.Output | Should -Match "FAIL \($(if ($Gaps) { $Gaps } else { 1 })\):"   # more than one: the question about Read on a right fails on the same answer
             $r.Output | Should -Not -Match 'group-\d|OK\s+0 (enabled users|Entra group teams)'
         }
         It 'the dry run shows a group team as not yet met and goes on' {
@@ -1436,7 +1590,7 @@ Describe 'Set-IpFieldSecurity.ps1 (mocked Dataverse)' {
             @{ Case = 'only the roles: through a team'; Change = { param($w) $w.People[5].TeamRoles = @('other') }; Differ = 1; Answer = 0; ByRole = 1 }
             @{ Case = 'only the roles: a listed member of a group team'; Change = { param($w) $w.GroupTeams.Add(@{ Id = 'group-1'; Type = 2; Roles = @('other'); Members = @($w.Stranger) }) }; Differ = 1; Answer = 0; ByRole = 1; Gaps = 2 }
             @{ Case = 'only the roles: an application user'; Change = { param($w) $w.People[5].App = '00000000-0000-4000-8000-000000000051'; $w.People[5].Roles = @('writer') }; Differ = 1; Answer = 0; ByRole = 1 }
-            @{ Case = 'only the roles: the second page of the roles'; Change = { param($w) $w.People[5].Roles = @('own:Write+Create'); $w.Paged = '^roles\?\$select=roleid,_parentrootroleid_value' }; Differ = 1; Answer = 0; ByRole = 1 }
+            @{ Case = 'only the roles: the second page of the roles'; Change = { param($w) $w.People[5].Roles = @('own:Write+Create'); $w.Paged = '^roles\?\$select=roleid,_parentrootroleid_value(&|$)' }; Differ = 1; Answer = 0; ByRole = 1 }
             @{ Case = 'only the roles: the second page of a role''s users'; Change = { param($w) foreach ($i in 2, 5) { $w.People[$i].Roles = @('other') }; $w.Paged = '^roles\(other\)/systemuserroles_association' }; Differ = 2; Answer = 0; ByRole = 2 }
             @{ Case = 'only the roles: the second page of a role''s teams'; Change = { param($w) $w.People[5].TeamRoles = @('other'); $w.People[5].Roles = @(); $w.Paged = '^roles\(other\)/teamroles_association' }; Differ = 1; Answer = 0; ByRole = 1 }
             @{ Case = 'only the roles: the second page of a team''s members'; Change = { param($w) foreach ($i in 2, 5) { $w.People[$i].TeamRoles = @('other') }; $w.Paged = '^teams\(with-other\)/teammembership_association' }; Differ = 2; Answer = 0; ByRole = 2 }
@@ -1460,8 +1614,8 @@ Describe 'Set-IpFieldSecurity.ps1 (mocked Dataverse)' {
             $r.Output | Should -Match $script:TypeOk
         }
         It 'the roles or their holders that cannot be read are a FAIL: <Case> (must fire)' -ForEach @(
-            @{ Case = 'the roles'; Change = { param($w) $w.FailRead = '^roles\?\$select=roleid,_parentrootroleid_value' } }
-            @{ Case = 'the roles without a list'; Change = { param($w) $w.NoList = '^roles\?\$select=roleid,_parentrootroleid_value' } }
+            @{ Case = 'the roles'; Gaps = 2; Change = { param($w) $w.FailRead = '^roles\?\$select=roleid,_parentrootroleid_value(&|$)' } }
+            @{ Case = 'the roles without a list'; Gaps = 2; Change = { param($w) $w.NoList = '^roles\?\$select=roleid,_parentrootroleid_value(&|$)' } }
             @{ Case = 'a role''s users'; Change = { param($w) $w.FailRead = '^roles\(writer\)/systemuserroles_association' } }
             @{ Case = 'a role''s users without a list'; Change = { param($w) $w.NoList = '^roles\(writer\)/systemuserroles_association' } }
             @{ Case = 'a role''s teams'; Change = { param($w) $w.FailRead = '^roles\(writer\)/teamroles_association' } }
@@ -1473,7 +1627,7 @@ Describe 'Set-IpFieldSecurity.ps1 (mocked Dataverse)' {
             $r = Invoke-TypeRun
             $r.ExitCode | Should -Be 1
             $r.Output | Should -Match 'FAIL\s+the roles that give Create, Write or Delete on sprk_ipfilingtype_ref, or who holds them, could not be read, so it is not proved who can'
-            $r.Output | Should -Match 'FAIL \(1\):'
+            $r.Output | Should -Match "FAIL \($(if ($Gaps) { $Gaps } else { 1 })\):"   # more than one: the question about Read on a right fails on the same answer
             $r.Output | Should -Not -Match 'OK\s+0 enabled users'
         }
         It 'the roles that give the rights are asked per right: <Case> is a FAIL, and nobody is judged (must fire)' -ForEach @(
@@ -1488,10 +1642,10 @@ Describe 'Set-IpFieldSecurity.ps1 (mocked Dataverse)' {
             @{ Case = 'a root role that cannot be read'; Change = { param($w) $w.FailRead = '^roles\(writer\)\?' } }
             @{ Case = 'a root role without a name'; Change = { param($w) $w.RootRoles.writer.name = $null } }
             @{ Case = 'a root role that names another root role'; Change = { param($w) $w.RootRoles.writer.Root = 'other' } }
-            @{ Case = 'the account that runs this'; Change = { param($w) $w.FailRead = '^WhoAmI$' } }
-            @{ Case = 'the account that runs this, an answer without it'; Change = { param($w) $w.NoList = '^WhoAmI$' } }
-            @{ Case = 'the roles of that account'; Change = { param($w) $w.FailRead = "^systemusers\($($w.Operator.Id)\)/systemuserroles" } }
-            @{ Case = 'the teams of that account'; Change = { param($w) $w.FailRead = "^systemusers\($($w.Operator.Id)\)/teammembership" } }
+            @{ Case = 'the account that runs this'; Gaps = 2; Change = { param($w) $w.FailRead = '^WhoAmI$' } }
+            @{ Case = 'the account that runs this, an answer without it'; Gaps = 2; Change = { param($w) $w.NoList = '^WhoAmI$' } }
+            @{ Case = 'the roles of that account'; Gaps = 2; Change = { param($w) $w.FailRead = "^systemusers\($($w.Operator.Id)\)/systemuserroles" } }
+            @{ Case = 'the teams of that account'; Gaps = 2; Change = { param($w) $w.FailRead = "^systemusers\($($w.Operator.Id)\)/teammembership" } }
         ) {
             $w = Reset-World 'IpRightTypeAndParent' 'Locked'
             (Invoke-TypeRun).ExitCode | Should -Be 0 -Because 'it passes before the change'
@@ -1499,7 +1653,7 @@ Describe 'Set-IpFieldSecurity.ps1 (mocked Dataverse)' {
             $r = Invoke-TypeRun
             $r.ExitCode | Should -Be 1
             $r.Output | Should -Match 'FAIL\s+the roles that give Create, Write or Delete on sprk_ipfilingtype_ref, or who holds them, could not be read, so it is not proved who can'
-            $r.Output | Should -Match 'FAIL \(1\):'
+            $r.Output | Should -Match "FAIL \($(if ($Gaps) { $Gaps } else { 1 })\):"   # more than one: the question about Read on a right fails on the same answer
             $r.Output | Should -Not -Match 'OK\s+0 (enabled users|Entra group teams)'
         }
         It 'the answer is taken only with its control: <Case> (must fire)' -ForEach @(
@@ -1507,16 +1661,16 @@ Describe 'Set-IpFieldSecurity.ps1 (mocked Dataverse)' {
                 @{ Case = "an empty answer for $kind"; Kind = $kind; Change = { param($w, $kind) $w.RoleAnswer[$kind] = @() } }
                 @{ Case = "System Administrator is not named for $kind, so it gives two rights"; Kind = $kind; Change = { param($w, $kind) $w.RoleAnswer[$kind] = @('writer', 'other', 'customizer') } }
             }
-            @{ Case = 'no role has the template id of System Administrator'; Change = { param($w) $w.RootRoles.sysadmin._roletemplateid_value = $null; $w.RootRoles.sysadmin.name = 'System Administrator' } }
-            @{ Case = 'the account that runs this has no role'; Change = { param($w) $w.Operator.Roles = @() } }
-            @{ Case = 'the account that runs this has other roles only'; Change = { param($w) $w.Operator.Roles = @('customizer', 'writer') } }
-            @{ Case = 'the account that runs this has a role with the name alone'; Change = { param($w) $w.Operator.Roles = @('namedadmin') } }
+            @{ Case = 'no role has the template id of System Administrator'; Gaps = 3; Change = { param($w) $w.RootRoles.sysadmin._roletemplateid_value = $null; $w.RootRoles.sysadmin.name = 'System Administrator' } }
+            @{ Case = 'the account that runs this has no role'; Gaps = 2; Change = { param($w) $w.Operator.Roles = @() } }
+            @{ Case = 'the account that runs this has other roles only'; Gaps = 2; Change = { param($w) $w.Operator.Roles = @('customizer', 'writer') } }
+            @{ Case = 'the account that runs this has a role with the name alone'; Gaps = 2; Change = { param($w) $w.Operator.Roles = @('namedadmin') } }
         ) {
             $w = Reset-World 'IpRightTypeAndParent' 'Locked'; & $Change $w $Kind
             $r = Invoke-TypeRun
             $r.ExitCode | Should -Be 1
             $r.Output | Should -Match 'FAIL\s+the roles are judged only when the platform names the System Administrator role for Create, Write and Delete on sprk_ipfilingtype_ref and the account that runs this holds that role, own or through a team, so it is not proved who can'
-            $r.Output | Should -Match 'FAIL \(1\):'
+            $r.Output | Should -Match "FAIL \($(if ($Gaps) { $Gaps } else { 1 })\):"   # more than one: the question about Read on a right fails on the same answer
             $r.Output | Should -Not -Match 'OK\s+0 (enabled users|Entra group teams)'
         }
         It 'the account that runs this may hold System Administrator by <Case> (must not fire)' -ForEach @(
@@ -1543,7 +1697,7 @@ Describe 'Set-IpFieldSecurity.ps1 (mocked Dataverse)' {
             $r = Invoke-TypeRun
             $r.ExitCode | Should -Be 0
             $r.Output | Should -Match $script:TypeOk
-            @($w.Calls | Where-Object { $_ -match '^roleprivilegescollection\?.*&page=2$' }).Count | Should -Be 3
+            foreach ($kind in 'Create', 'Write', 'Delete') { @($w.Calls | Where-Object { $_ -match "^roleprivilegescollection\?.*$($script:TypePrivilegeId[$kind]).*&page=2$" }).Count | Should -Be 1 }
         }
         It 'reads every page of the roles of a right: the only other role on the second page (must fire): <_>' -ForEach 'Create', 'Write', 'Delete' {
             $w = Reset-World 'IpRightTypeAndParent' 'Locked'
@@ -1577,7 +1731,7 @@ Describe 'Set-IpFieldSecurity.ps1 (mocked Dataverse)' {
             @($w.Calls | Where-Object { $_ -match '^roles\((none\d+|plain)\)' }).Count | Should -Be 0
         }
         It 'no other target asks it' {
-            $w = Reset-World 'IpRightBaseDates' 'Locked'; $w.People[2].Types = @('Write'); $w.FailRead = 'ipfilingtype_ref|^WhoAmI|^roleprivilegescollection'
+            $w = Reset-World 'IpRightBaseDates' 'Locked'; $w.People[2].Types = @('Write'); $w.FailRead = "ipfilingtype_ref|$($script:TypePrivilegeId.Values -join '|')"
             $r = Invoke-Script 'IpRightBaseDates' @{ Verify = $true }
             $r.ExitCode | Should -Be 0
             $r.Output | Should -Not -Match 'sprk_ipfilingtype_ref'
@@ -1717,6 +1871,26 @@ Describe 'Set-IpFieldSecurity.ps1 (mocked Dataverse)' {
             $r.ExitCode | Should -Be 0
             $w = Reset-World $_ 'Before'; $w.BffAdmin = 'Team'
             $r = Invoke-Apply $_
+            $r.Output | Should -Match 'OK\s+\(p10\) 1 of 1 BFF application user\(s\) hold System Administrator'
+            $r.ExitCode | Should -Be 0
+        }
+        It '(p10) a BFF application user is no System Administrator by <Case> (must fire)' -ForEach @(
+            @{ Case = 'the name with another template id'; Change = { param($w) $w.RootRoles.namedadmin._roletemplateid_value = '236750cd-45ae-4939-ab12-b24b920ced93'; $w.People[0].Roles = @('namedadmin') } }
+            @{ Case = 'the name with another template id, through a team'; Change = { param($w) $w.RootRoles.namedadmin._roletemplateid_value = '236750cd-45ae-4939-ab12-b24b920ced93'; $w.People[0].TeamRoles = @('namedadmin') } }
+            @{ Case = 'the copy of a role whose root role is not in the answer'; Change = { param($w) $w.People[0].Roles = @('copy:sysadmin'); $w.Unlisted = @('sysadmin') } }
+            @{ Case = 'a role without its root role'; Change = { param($w) $w.People[0].Roles = @('rootless') } }
+        ) {
+            $w = Reset-World 'IpRightStatus' 'Before'; $w.BffAdmin = ''; & $Change $w
+            Assert-Refused (Invoke-Apply 'IpRightStatus') 'FAIL\s+\(p10\) 0 of 1 BFF application user\(s\) hold System Administrator'
+        }
+        It '(p10) while the root roles cannot be read, nobody holds System Administrator (must fire)' {
+            $w = Reset-World 'IpRightStatus' 'Before'; $w.FailRead = '^roles\?.*_roletemplateid_value$'
+            Assert-Refused (Invoke-Apply 'IpRightStatus') 'FAIL\s+\(p10\) 0 of 1 BFF application user\(s\) hold System Administrator'
+        }
+        It '(p10) a BFF application user is a System Administrator by the template id of the root role, whatever its name: <_> (must not fire)' -ForEach 'sysadmin', 'copy:sysadmin' {
+            $w = Reset-World 'IpRightStatus' 'Before'; $w.BffAdmin = ''; $w.People[0].Roles = @('plain', $_); $w.Paged = '^systemusers\([0-9a-f-]+\)/systemuserroles_association'
+            $w.RootRoles.sysadmin.name | Should -Not -Be 'System Administrator'
+            $r = Invoke-Apply 'IpRightStatus'
             $r.Output | Should -Match 'OK\s+\(p10\) 1 of 1 BFF application user\(s\) hold System Administrator'
             $r.ExitCode | Should -Be 0
         }
@@ -1982,7 +2156,7 @@ Describe 'Set-IpFieldSecurity.ps1 (mocked Dataverse)' {
                 Throws = 'reading the preconditions failed: HTTP 401' }
             @{ Case = 'a call that gets no answer'; State = 'Before'; Mode = 'DryRun'; Change = { param($w) $w.HttpFail['^Get teams\?'] = 0 }
                 Throws = 'reading the preconditions failed: no HTTP status' }
-            @{ Case = 'the read of the System Administrator holders'; State = 'Before'; Mode = 'DryRun'; Change = { param($w) $w.HttpFail["^Get roles\?.*'System Administrator'"] = 403 }
+            @{ Case = 'the read of the System Administrator holders'; State = 'Before'; Mode = 'DryRun'; Change = { param($w) $w.HttpFail['^Get roles\?.*_roletemplateid_value'] = 403 }
                 Throws = 'reading the System Administrator role holders failed: HTTP 403' }
         ) {
             $w = Reset-World 'IpRightStatus' $State; & $Change $w; $w.AllowWrites = $Mode -in 'Apply', 'Revert'
