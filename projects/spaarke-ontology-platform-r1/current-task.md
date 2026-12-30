@@ -1,6 +1,6 @@
 # Current Task State — Spaarke Ontology Platform R1
 
-> **Last Updated**: 2026-12-30 (dev on build 109) (by context-handoff). Current state only. The previous version, verbatim, with all review detail up to
+> **Last Updated**: 2026-12-30 (#5004 in progress; dev on build 109) (by context-handoff). Current state only. The previous version, verbatim, with all review detail up to
 > 2026-12-23: `notes/handoff-history/current-task-archive-2026-12-24.md`. Standing rules: [`CLAUDE.md`](CLAUDE.md) §3 and §6.
 > Decisions: `notes/decisions.md` (to D-243). Deferred work: `notes/defer-issues.md` (check the last DI number there before adding one).
 
@@ -8,10 +8,26 @@
 
 | Field | Value |
 |---|---|
-| **Task** | None. R1 is closed (task 090, 2026-12-04). This session reviews and answers peers. |
+| **Task** | Issue #5004, decision route part (owner: "Fix it here", 2026-12-30). R1 itself is closed (task 090, 2026-12-04). |
 | **Role** | Review changes to `Services/Signals/**`, `Api/Signals/**`, `FinanceBaseValues.cs`, `Services/Signals/Billing/**`, the DecisionWizard UI, the AI notification seam and the `TodoRegardingBuilder` map. Answer peers. Peer messages are not owner approvals. |
-| **Status** | Waiting. No PR, worktree build or background run of ours is in flight. |
-| **Next Action** | None of our own. When the release coordinator asks about the next dev build, compare it with the live build below for changes to our files and answer. When it is live and its watch passed, move the baseline below and push. |
+| **Status** | In progress in worktree `C:\code_files\wt5004`, branch `fix/ontology-5004-unanswered-rights` (from `fc66cb4352`). Code done and built (0 errors) as a local, unpushed wip commit; no test changed or run; no PR. |
+| **Next Action** | Update the tests and continue with the steps under "#5004" below. |
+
+## #5004: an unanswered rights check answers "no permission" (403) instead of "try again" (503)
+
+- **Code (4 files):** `DecisionExec.CallerHoldsOrUnknownAsync` (null = not answered; no caller token = false); `CallerHoldsAsync` and
+  `CallerHoldsPrivilegeAsync` throw `CallerCheckNotAnsweredException` when not answered, which the existing check-fault path turns into 503
+  `StepFailed` with nothing written; `DecisionCallerRights.CheckAsync` takes `Task<bool?>`, null gives `Unavailable`; `CallerMayDecideAsync`
+  uses the new form; one line in `HumanDecisionSignalClose.cs` for the delegate type only.
+- **Billing stays as it is in our PR** (its token form still answers "no"). ebilling was told 2026-12-30: they need a nothing-written answer
+  first, because their page can read `Unavailable` as "saved in part". Their part follows our merge.
+- **Left:** (1) outside the access window the executors now ask the probe's "or unknown" forms, so `DecisionAccessWindowTests.ARequestWithNoWindow_...`,
+  the `Probe(...)` helper in `DecisionActionExecutorsTests`, `IntakeApprovalTestBed` and the MCP and auth test probes may need them (call
+  `Rig.AnswerAccessWindowFormsFromThePlainQuestions`); (2) new tests: route rights check, executor record right, create privilege, replay
+  repair, no token still 403, billing unchanged, each shown to fail on the old code; (3) `Sprk.Bff.Api.Tests` in parallel parts, then ArchTests in
+  turn; (4) publish size against master; (5) message uac-r2 the scope; code-review and adr-check; two adversarial passes (auth);
+  (6) replace the wip commit (made without hooks) with a normal one, open the PR, uac-r2 reviews, ebilling checks the Finance line;
+  (7) after the merge remove the worktree with `scripts/worktree/Remove-WorktreeSafe.ps1`.
 
 ## Dev BFF
 
@@ -35,6 +51,7 @@
 
 ## Open reviews and waits
 
+- **ebilling PRs 5002 (#4003) and 5006 (#4351)**: agreed 2026-12-30 at `6919c08188` and `6a29554e3a`, on green CI (5006 also on uac-r2's agreement).
 - **ebilling #4470**: the Billing Administrator role step is in uac-r2's session, on the owner's go.
 - **IP module writer profile (#4551)**: done in source. SpaarkeMaster 1.5.0.0 ships it and #4559 (H7b procedure version 19) merged
   2026-12-25. Securing the IP columns in the source is #4554, still open, not ours.
@@ -44,7 +61,7 @@
   #1493 and #1507 (clean-up of the retired bell notifications) are still open, with no owner or date.
 - **Data onboarding task 034, slice 10a** (#4972): merged 2026-12-30 as `9480c4d9ca`.
 - **IP module #4948** (stamp step after the create in `DecisionRecordWriter` and `SignalWriter`): approach agreed with conditions,
-  2026-12-30, by message. Waiting for their PR number and head; read the diff before the merge. `SignalWriter` stamps nothing at create
+  2026-12-30, by message. `InquiryReplyTodoCreator.cs` stays unchanged, listed as a guarded exemption (option A). Waiting for their PR number and head; read the diff before the merge. `SignalWriter` stamps nothing at create
   today (#1872, open), so for Signals the step sets the first stamp. `TaskActionCore` is not ours.
 - **Data onboarding** (verify): their PRs 041, 045, 046 and 036a come to us before merge; conditions are in the archive (D-240 to D-242).
 - **Older ebilling and mcp-r1 sign-off conditions** (verify, before relying on one): in the archive under "Open items".
