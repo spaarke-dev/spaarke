@@ -98,6 +98,27 @@ public sealed class SearchIndexClientProvisionerTests
     }
 
     [Fact]
+    public void EmbeddedSchemas_AreTheRepositoryFiles_ByteForByte()
+    {
+        // A second copy of these files once fell behind: new customer indexes then lacked fields the BFF writes.
+        var root = new DirectoryInfo(AppContext.BaseDirectory);
+        while (root is not null && !Path.Exists(Path.Combine(root.FullName, ".git"))) root = root.Parent;
+        root.Should().NotBeNull("the test runs inside a checkout");
+
+        foreach (var file in IndexSchemaSet.SchemaResourceNames.Values)
+        {
+            using var stream = typeof(IndexSchemaSet).Assembly.GetManifestResourceStream(
+                "Sprk.Provisioning.ControlPlane.Handlers.AiSearchIndex.IndexSchemas." + file);
+            stream.Should().NotBeNull($"{file} must be embedded");
+            using var embedded = new MemoryStream();
+            stream!.CopyTo(embedded);
+            embedded.ToArray().Should().Equal(
+                File.ReadAllBytes(Path.Combine(root!.FullName, "infrastructure", "ai-search", file)),
+                $"{file} is linked from infrastructure/ai-search, never copied");
+        }
+    }
+
+    [Fact]
     public void LoadAndStripSchema_UnknownResource_Throws()
     {
         var act = () => IndexSchemaSet.LoadAndStripSchema("does-not-exist.json");
