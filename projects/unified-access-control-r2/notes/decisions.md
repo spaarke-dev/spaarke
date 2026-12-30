@@ -4056,3 +4056,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-30: consolidation-r1 PR 5030 landed 47ee65e4de (checked: plain merge of the agreed head). Intake PR 5032: AGREE at 91e89e42a0. A complete online ArchTests run (all three parts, none skipped) on the exact head counts in place of a local one.
 - 2026-12-30: ebilling PR 5022 (#4300, #984, one atomic job lock, renewed while a job runs): AGREE at baea687b26. Follow-up at ebilling: a final-failure write of an invoice submission is conditional on the version read. Old and new builds do not see each other's locks, also on a way back.
 - 2026-12-30: consolidation-r1 PR 5042 (#5036, search over all files of a chat): AGREE at 9feb3a4203. Dev order: server, then the tool row; back: row first. One look on dev after it.
+- 2026-12-30: PR 5042: AGREE moved to 073bf5684a (two comments and a clean master merge); long files in full_text are #5043.
