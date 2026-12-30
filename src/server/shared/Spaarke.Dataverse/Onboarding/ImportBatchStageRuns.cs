@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Xrm.Sdk;
@@ -71,6 +72,11 @@ public enum ImportBatchStageRunOutcome
 /// <param name="Code">The stable code (ADR-019) when it was not: <see cref="ImportBatchStageRuns.NotQueuedCode"/> or <see cref="ImportBatchStageRuns.NotRunningCode"/>.</param>
 /// <param name="Stage">The run's stage when it was moved; null otherwise.</param>
 public readonly record struct ImportBatchStageRunResult(bool Succeeded, string? Code, string? Stage);
+
+/// <summary>The pairs that a person may confirm now, as <see cref="ImportBatchStageRuns.ReadPairsFileAsync"/> read it.</summary>
+/// <param name="MapRunId">The batch's last map run, which is finished.</param>
+/// <param name="Sha256">The hash of the pairs file that the batch's last validation wrote.</param>
+public sealed record ImportBatchPairsFile(Guid MapRunId, string Sha256);
 
 /// <summary>
 /// The JOB's side of an onboarding batch's stage runs: one <c>sprk_processingjob</c> row of job type 8 per batch, stage and attempt
@@ -162,6 +168,16 @@ public partial class ImportBatchStageRuns
     /// </summary>
     public const string SignalClaimKeyPrefix = "onb-sig:";
 
+    /// <summary><c>sprk_result</c>: on a run of <see cref="ValidateStage"/>, the hash of the pairs file it wrote.</summary>
+    public const string ResultColumn = "sprk_result";
+
+    /// <summary>The stage that maps the rows.</summary>
+    public const string MapStage = "map";
+
+    /// <summary>The stage that validates the mapped rows.</summary>
+    public const string ValidateStage = "validate";
+
+    private const string PairsProperty = "pairs";
     private const string StartedColumn = "sprk_starteddate";
     private const string CompletedColumn = "sprk_completeddate";
     private const string ErrorCodeColumn = "sprk_errorcode";
@@ -446,6 +462,77 @@ public partial class ImportBatchStageRuns
         var stage = row.GetAttributeValue<string>(StageColumn);
         _logger.LogInformation("Stage run {RunId} of batch {BatchId}: stage {Stage} {Outcome}", runId, batchId, stage, outcome);
         return new ImportBatchStageRunResult(true, null, stage);
+    }
+
+    /// <summary>
+    /// Notes on the running validation the hash of the pairs file it wrote, conditioned on the row version it reads. The BFF takes the hash from
+    /// here, so that what a person is shown is what the batch's last validation wrote. Fails closed with <see cref="NotRunningCode"/>, as
+    /// <see cref="CompleteAsync"/> does.
+    /// </summary>
+    /// <exception cref="ArgumentException"><paramref name="sha256"/> is no hash.</exception>
+    public virtual async Task<ImportBatchStageRunResult> NotePairsFileAsync(Guid runId, Guid batchId, string sha256, CancellationToken ct)
+    {
+        if (!MatchPairs.IsHash(sha256))
+        {
+            throw new ArgumentException("A hash is 64 lower-case hex characters.", nameof(sha256));
+        }
+
+        var row = runId == Guid.Empty || batchId == Guid.Empty ? null : await ReadRunAsync(runId, ct).ConfigureAwait(false);
+        if (row is null
+            || row.GetAttributeValue<OptionSetValue>(JobTypeColumn)?.Value != JobType
+            || row.GetAttributeValue<EntityReference>(BatchColumn)?.Id != batchId
+            || !string.Equals(row.GetAttributeValue<string>(StageColumn), ValidateStage, StringComparison.Ordinal)
+            || row.GetAttributeValue<OptionSetValue>(StatusColumn)?.Value != StatusRunning
+            || RowVersionOf(row) is not { Length: > 0 } rowVersion)
+        {
+            _logger.LogWarning("Stage run {RunId} of batch {BatchId}: no such running validation; its pairs file was not noted", runId, batchId);
+            return new ImportBatchStageRunResult(false, NotRunningCode, null);
+        }
+
+        var write = new Dictionary<string, object>(StringComparer.Ordinal)
+        {
+            [ResultColumn] = JsonSerializer.Serialize(new Dictionary<string, string> { [PairsProperty] = sha256 }),
+        };
+        try
+        {
+            await _entities.UpdateIfRowVersionMatchesAsync(RunEntity, runId, rowVersion, write, ct).ConfigureAwait(false);
+        }
+        catch (System.Data.DBConcurrencyException)
+        {
+            _logger.LogWarning("Stage run {RunId} of batch {BatchId}: it changed since it was read; its pairs file was not noted", runId, batchId);
+            return new ImportBatchStageRunResult(false, NotRunningCode, null);
+        }
+
+        return new ImportBatchStageRunResult(true, null, ValidateStage);
+    }
+
+    /// <summary>
+    /// The pairs file of the batch's last validation, with the batch's last map run; or null: a run is unclear, the last map run is not
+    /// completed, the last validation has not ended, or it noted no file. That the file is about this map run is for the reader of the file to
+    /// compare. A read fault propagates.
+    /// </summary>
+    public virtual async Task<ImportBatchPairsFile?> ReadPairsFileAsync(Guid batchId, CancellationToken ct)
+    {
+        if (await ReadLatestAsync(batchId, MapStage, ct).ConfigureAwait(false) is not { Code: null, Run: { Status: StatusCompleted } map }
+            || await ReadLatestAsync(batchId, ValidateStage, ct).ConfigureAwait(false)
+                is not { Code: null, Run: { Status: StatusCompleted or StatusFailed } validation }
+            || await ReadRunAsync(validation.RunId, ct, [ResultColumn]).ConfigureAwait(false) is not { } row)
+        {
+            return null;
+        }
+
+        try
+        {
+            using var result = JsonDocument.Parse(row.GetAttributeValue<string>(ResultColumn) ?? "null");
+            return result.RootElement.ValueKind == JsonValueKind.Object
+                && result.RootElement.TryGetProperty(PairsProperty, out var pairs) && pairs.ValueKind == JsonValueKind.String
+                && MatchPairs.IsHash(pairs.GetString())
+                ? new ImportBatchPairsFile(map.RunId, pairs.GetString()!) : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
     }
 
     /// <summary>

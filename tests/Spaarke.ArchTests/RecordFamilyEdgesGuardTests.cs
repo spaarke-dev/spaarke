@@ -135,6 +135,11 @@ public class RecordFamilyEdgesGuardTests
         [Only("CoreAncestorResolver children", "sprk_ipdesignitem.sprk_regardingproject -> sprk_project")] = IpModelOnly,
         [Only("CoreAncestorResolver children", "sprk_ipdesignitem.sprk_regardingworkassignment -> sprk_workassignment")] = IpModelOnly,
         [Only("CoreAncestorResolver children", "sprk_ipdesignitem.sprk_regardingservicerequest -> sprk_servicerequest")] = IpModelOnly,
+        // A renewal period is stamped from its right the same way (the family stamp alone).
+        [Only("CoreAncestorResolver children", "sprk_iprenewal.sprk_regardingmatter -> sprk_matter")] = IpModelOnly,
+        [Only("CoreAncestorResolver children", "sprk_iprenewal.sprk_regardingproject -> sprk_project")] = IpModelOnly,
+        [Only("CoreAncestorResolver children", "sprk_iprenewal.sprk_regardingworkassignment -> sprk_workassignment")] = IpModelOnly,
+        [Only("CoreAncestorResolver children", "sprk_iprenewal.sprk_regardingservicerequest -> sprk_servicerequest")] = IpModelOnly,
 
         // CoreAncestorResolver's stamp sources are the intermediates a stamp is COPIED from, not every filing lookup.
         [Extra("CoreAncestorResolver.StampSourceColumns", "sprk_analysis.sprk_documentid -> sprk_document")] =

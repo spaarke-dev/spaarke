@@ -317,7 +317,7 @@ export interface WorkspaceTabManagerComponentProps {
   /** Called when a widget has loaded its content and knows the title of it (see `WorkspaceWidgetProps.onTitleChange`). */
   onTabTitleChange?: (tabId: string, title: string) => void;
   /** Called when a Compose editor in the tab, also one inside a layout, starts or stops to hold unsaved work. */
-  onTabUnsavedWorkChange?: (tabId: string, hasUnsavedWork: boolean, shownDraftId?: string) => void;
+  onTabUnsavedWorkChange?: (tabId: string, hasUnsavedWork: boolean, shownDraftId?: string, hasMoreText?: boolean) => void;
   /** Asks the server again for a tab it returned without content. */
   onTabTryAgain?: (tabId: string) => void;
   /** The tabs for which such a request is under way. */
@@ -370,7 +370,7 @@ interface ActiveWidgetContentProps {
   /** Task 025 (FR-09) — see WorkspaceTabManagerComponentProps.onTabDataChange. */
   onTabDataChange?: (tabId: string, patch: unknown) => void;
   onTabTitleChange?: (tabId: string, title: string) => void;
-  onTabUnsavedWorkChange?: (tabId: string, hasUnsavedWork: boolean, shownDraftId?: string) => void;
+  onTabUnsavedWorkChange?: (tabId: string, hasUnsavedWork: boolean, shownDraftId?: string, hasMoreText?: boolean) => void;
   onTabTryAgain?: (tabId: string) => void;
   isTrying?: boolean;
 }
@@ -395,7 +395,8 @@ function ActiveWidgetContent({
 }: ActiveWidgetContentProps): React.JSX.Element {
   const tabId = tab.id;
   const reportUnsavedWork = React.useCallback(
-    (hasUnsavedWork: boolean, shownDraftId?: string): void => onTabUnsavedWorkChange?.(tabId, hasUnsavedWork, shownDraftId),
+    (hasUnsavedWork: boolean, shownDraftId?: string, hasMoreText?: boolean): void =>
+      onTabUnsavedWorkChange?.(tabId, hasUnsavedWork, shownDraftId, hasMoreText),
     [tabId, onTabUnsavedWorkChange]
   );
 

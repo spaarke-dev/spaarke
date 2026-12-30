@@ -206,7 +206,7 @@ The right (and the family) is a regarding target: an event or communication is f
 
 **Not covered here.**
 - **Email.** The out-of-box `email` table has no typed regarding lookups; email regards through `sprk_communication` (ADR-045), so the two communication lookups serve email (spec assumption on email typed lookups).
-- **Other tables.** `sprk_signal` and `sprk_decisionrecord` (stamped outside the access taxonomy) get no IP lookups; the owner's list above does not include them.
+- **Other tables.** `sprk_iprenewal` is stamped outside the access taxonomy too, from its right's family. `sprk_signal` and `sprk_decisionrecord` (stamped outside the access taxonomy) get no IP lookups; the owner's list above does not include them.
 - **BFF wiring** for all of the above (`RegardingLookupMap` copies, `IncomingAssociationResolver`, `CoreAncestorResolver` entries, `DocumentLinkFields`, the client resolver): task 032.
 
 ## Behaviour owned elsewhere

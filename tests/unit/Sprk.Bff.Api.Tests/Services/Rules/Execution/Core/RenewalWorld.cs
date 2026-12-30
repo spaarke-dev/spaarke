@@ -227,7 +227,8 @@ internal sealed class RenewalWorld : IEngineEventCreator
         Microsoft.Extensions.Options.Options.Create(new IpRenewalsOptions { Enabled = switchedOn }), NullLogger<RaiseRenewalHandler>.Instance);
 
     public IpRenewalPeriodWriter Writer() => new(
-        Entities.Object, new RecordOwnershipResolverDouble(), Lease, Decisions(), ReinstatementReader(), NullLogger<IpRenewalPeriodWriter>.Instance);
+        Entities.Object, new RecordOwnershipResolverDouble(), Lease, Decisions(), ReinstatementReader(),
+        new Integration.DataMutation.CoreAncestorStamping.StampWorld().Restamper, NullLogger<IpRenewalPeriodWriter>.Instance);
 
     /// <summary>IP's writer of a period's decision, and its answer about how a period stands, over the same rows and lease.</summary>
     public IpRenewalDecisionWriter Decisions() => new(
@@ -285,6 +286,28 @@ internal sealed class RenewalWorld : IEngineEventCreator
     /// <summary>A plan and what it was made from.</summary>
     public sealed record MadePlan(OutcomePlan Plan, RenewalInputs? Inputs)
     {
+        /// <summary>The same plan, whose walk through the standing instruction ended at the parent's level from a later period, as the raise's trace says it.</summary>
+        public MadePlan WhoseWalkEnded() => this with
+        {
+            Plan = Plan with
+            {
+                Intents = Plan.Intents.Select(i => i is RaiseRenewalIntent raise
+                    ? raise with
+                    {
+                        Trace = raise.Trace with
+                        {
+                            Facts =
+                            [
+                                new TraceFact { Name = "asset.renewalInstruction.code", Value = "PAY_AUTO" },
+                                new TraceFact { Name = "asset.renewalInstruction.source", Value = "PARENT" },
+                                new TraceFact { Name = "asset.renewalInstruction.fromPeriod", Value = "9" },
+                            ],
+                        },
+                    }
+                    : i).ToList(),
+            },
+        };
+
         public MadePlan Only(params string[] members) => this with { Plan = Plan with { Intents = Plan.Intents.Where(i => members.Contains(i.MemberKey)).ToList() } };
     }
 

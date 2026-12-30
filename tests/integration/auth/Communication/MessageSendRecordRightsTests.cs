@@ -51,6 +51,7 @@ public sealed class MessageSendRecordRightsTests
     private readonly ScriptedCoreRecords _coreRecords = new();
     private readonly WarningLog _log = new();
     private bool _coreRecordResolverRegistered = true;
+    private HttpContext? _http;
 
     // ── A Message that names no thread: Read and AppendTo on every record it is filed under ──
 
@@ -103,6 +104,34 @@ public sealed class MessageSendRecordRightsTests
         ShouldBe(access, allowed: true);
         _probe.Calls.Should().BeEmpty();
         _coreRecords.Reads.Should().BeEmpty();
+    }
+
+    // ── The answers are kept for the send, which names the record only to a sender who may read it (#4898) ──
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TheRightsAnsweredOnEveryRecord_AreKeptForTheSend(bool message)
+    {
+        var (first, second) = (Held(MatterSet, ReadAndAppendTo), Held(MatterSet, ReadAndAppendTo | AccessRights.Write));
+        (string, Guid)[] records = [("sprk_matter", first), ("sprk_matter", second)];
+
+        ShouldBe(await SendAsync(message ? Message(records) : Email(records)), allowed: true);
+
+        CommunicationRecordAuthorizationFilter.RightsAnsweredFor(_http!, MatterSet, first).Should().Be(ReadAndAppendTo);
+        CommunicationRecordAuthorizationFilter.RightsAnsweredFor(_http!, MatterSet, second).Should().Be(ReadAndAppendTo | AccessRights.Write);
+        CommunicationRecordAuthorizationFilter.RightsAnsweredFor(_http!, MatterSet, Guid.NewGuid()).Should().BeNull("it was not asked");
+    }
+
+    [Fact]
+    public async Task AnEmail_WithFewerAnswersThanRecords_IsRefused_AndKeepsNone()
+    {
+        var (first, second) = (Held(MatterSet, AccessRights.AppendTo), Held(MatterSet, AccessRights.AppendTo));
+        _probe.LeaveOutTheLastAnswer = true;
+
+        ShouldBe(await SendAsync(Email(("sprk_matter", first), ("sprk_matter", second))), allowed: false);
+
+        CommunicationRecordAuthorizationFilter.RightsAnsweredFor(_http!, MatterSet, first).Should().BeNull();
     }
 
     // ── A right that was not answered is the 503, never a 403 and never allowed ──
@@ -426,6 +455,7 @@ public sealed class MessageSendRecordRightsTests
                 [new Claim("oid", Guid.NewGuid().ToString()), new Claim("scp", "user_impersonation")], "Test")),
         };
         http.Request.Headers.Authorization = "Bearer caller-token";
+        _http = http;
         return CommunicationRecordAuthorizationFilter.AuthorizeSendAsCallerAsync(http, request, CancellationToken.None);
     }
 
