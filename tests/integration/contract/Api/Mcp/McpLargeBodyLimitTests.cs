@@ -1,8 +1,9 @@
 // CONTRACT — how many large request bodies the MCP route holds at one time (spaarkeai-mcp-bff-api-r3, #4242; ADR-016). KEEP path: endpoint-contract.
 //
 // WHAT RUNS: the production AddMcpModule / MapMcpEndpoints on a real Kestrel listener (McpTestHost). A test occupies places through the
-// host's own McpLargeBodyGate and judges the limit only through the route: remove `.LimitLargeMcpBodies()` in McpEndpoints.cs and they fail.
-// The 15 s wait runs on a FakeTimeProvider.
+// host's own McpLargeBodyGate and judges the limit only through the route: remove `.LimitLargeMcpBodies()` in McpEndpoints.cs
+// and they fail, except the small-request and unauthenticated tests, which are the controls (they show who must NOT wait).
+// The 15 s limits run on a FakeTimeProvider.
 
 using System.Net;
 using System.Text;
@@ -100,8 +101,9 @@ public sealed class McpLargeBodyLimitTests
     }
 
     [Fact]
-    public async Task LargeRequest_WhenItsCallerHangsUpWhileWaiting_GivesUpItsTurn()
+    public async Task LargeRequest_WhenTheServerSeesItsCallerHangUp_GivesUpItsTurn()
     {
+        // 5 MiB leaves under 1 MiB unread, so Kestrel sees the hang-up. With more unread it does not: known limit (1) on McpLargeBodyFilter.
         await using var host = await McpTestHost.StartAsync(mcpEnabled: true, time: new FakeTimeProvider());
         await OccupyAllAsync(host);
         using var hangUp = new CancellationTokenSource();
@@ -112,6 +114,49 @@ public sealed class McpLargeBodyLimitTests
 
         await pending.Invoking(t => t).Should().ThrowAsync<OperationCanceledException>();
         await UntilAsync(host, s => s.Waiting == 0, "nobody is there to answer, so the turn goes to the next request");
+        host.Probe.EchoInvocations.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task LargeRequest_WhenItsToolFails_FreesItsPlace()
+    {
+        await using var host = await McpTestHost.StartAsync(mcpEnabled: true);
+        host.Probe.OnEcho = () => throw new InvalidOperationException("test");
+
+        using var response = await SendAsync(host, Large);
+
+        host.Probe.EchoInvocations.Should().Be(1);
+        await UntilAsync(host, s => s.Free == McpLargeBodyGate.MaxConcurrent, "a failed call must not keep its place");
+    }
+
+    [Fact]
+    public async Task ChunkedRequest_OverTheRouteLimit_Returns413_AndFreesItsPlace()
+    {
+        await using var host = await McpTestHost.StartAsync(mcpEnabled: true, productionPipeline: true);
+
+        using var response = await SendAsync(host, McpEndpoints.MaxRequestBodyBytes + 1, chunked: true);
+
+        response.StatusCode.Should().Be(HttpStatusCode.RequestEntityTooLarge);
+        await UntilAsync(host, s => s.Free == McpLargeBodyGate.MaxConcurrent, "a refused body must not keep its place");
+    }
+
+    [Fact]
+    public async Task LargeRequest_WhenTheRestOfItsBodyDoesNotArriveInTime_Returns408_AndFreesItsPlace()
+    {
+        var time = new FakeTimeProvider();
+        await using var host = await McpTestHost.StartAsync(mcpEnabled: true, productionPipeline: true, time: time);
+        using var stalled = new StalledContent(Large);
+
+        var pending = SendContentAsync(host, stalled);
+        await UntilAsync(host, s => s.Free == McpLargeBodyGate.MaxConcurrent - 1, "the request has a place and still sends");
+        time.Advance(McpLargeBodyGate.MaxBodyRead);
+        await UntilAsync(host, s => s.Free == McpLargeBodyGate.MaxConcurrent, "a stalled sender must not keep the place from everyone else");
+        stalled.End(); // HttpClient hands over a response only once the content has finished
+
+        using var response = await pending;
+        response.StatusCode.Should().Be(HttpStatusCode.RequestTimeout);
+        using var problem = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        problem.RootElement.GetProperty("errorCode").GetString().Should().Be(McpLargeBodyFilter.SlowErrorCode);
         host.Probe.EchoInvocations.Should().Be(0);
     }
 
@@ -159,17 +204,53 @@ public sealed class McpLargeBodyLimitTests
         reached(host.LargeBodies.Snapshot()).Should().BeTrue(because);
     }
 
+    /// <summary>Sends the given bytes of filler (inside a JSON string) and then nothing more until <see cref="End"/>.</summary>
+    private sealed class StalledContent(int bytes) : HttpContent
+    {
+        private readonly TaskCompletionSource _end = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public void End() => _end.TrySetResult();
+
+        protected override async Task SerializeToStreamAsync(Stream stream, TransportContext? context)
+        {
+            var body = new byte[bytes];
+            Array.Fill(body, (byte)'x');
+            body[0] = (byte)'"';
+            await stream.WriteAsync(body);
+            await stream.FlushAsync();
+            await _end.Task;
+        }
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = 0;
+            return false;
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            End();
+            base.Dispose(disposing);
+        }
+    }
+
     private static async Task<HttpResponseMessage> SendAsync(
         McpTestHost host, int bodyBytes, bool chunked = false, bool authenticated = true, CancellationToken cancellationToken = default)
     {
         const string Prefix = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"probe_echo\",\"arguments\":{\"message\":\"";
         const string Suffix = "\"}}}";
         var body = Encoding.ASCII.GetBytes(Prefix + new string('x', bodyBytes - Prefix.Length - Suffix.Length) + Suffix);
-        using var request = new HttpRequestMessage(HttpMethod.Post, McpEndpoints.LegalOperationsRoute) { Content = new ByteArrayContent(body) };
+        return await SendContentAsync(host, new ByteArrayContent(body), chunked, authenticated, cancellationToken);
+    }
+
+    private static async Task<HttpResponseMessage> SendContentAsync(
+        McpTestHost host, HttpContent content, bool chunked = true, bool authenticated = true, CancellationToken cancellationToken = default)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, McpEndpoints.LegalOperationsRoute) { Content = content };
         request.Content.Headers.ContentType = new("application/json");
         request.Headers.Accept.ParseAdd("application/json");
         request.Headers.Accept.ParseAdd("text/event-stream");
-        request.Headers.ExpectContinue = true; // a refusal before the body is read arrives as a clean response (see McpHostContractTests)
+        request.Headers.ExpectContinue = true; // a refusal before the body is read (401) arrives as a clean response
         request.Headers.TransferEncodingChunked = chunked;
         if (authenticated)
         {
