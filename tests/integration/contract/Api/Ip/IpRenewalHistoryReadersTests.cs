@@ -67,7 +67,7 @@ public sealed partial class IpRenewalHistoryReadersTests
     {
         var lease = new ProcessLocalScheduledJobLease();
         return new IpRenewalPeriodWriter(scenario.World.Entities.Object, new RecordOwnershipResolverDouble(), lease, Decisions(scenario, lease),
-            IpReinstatementSamples.Reader(scenario.World.Entities.Object), _w3Log);
+            IpReinstatementSamples.Reader(scenario.World.Entities.Object), new Tests.Integration.DataMutation.CoreAncestorStamping.StampWorld().Restamper, _w3Log);
     }
 
     private static IpRenewalDecisionWriter Decisions(IpFactsScenario scenario, IScheduledJobLease lease) =>
