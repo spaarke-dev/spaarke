@@ -16,7 +16,7 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping;
 /// <remarks>
 /// Over the in-memory Dataverse the restamper tests use (<see cref="StampWorld"/>, with the IP columns live in spaarkedev1 on
 /// 2026-12-08) and the real ownership resolver over <see cref="OwnershipDirectory"/>. A document regarding a right is task
-/// 032's (its link vocabulary, <c>DocumentLinkFields</c>); renewals are task 060's.
+/// 032's (its link vocabulary, <c>DocumentLinkFields</c>).
 /// </remarks>
 public class IpFamilyStampTests
 {
@@ -30,7 +30,7 @@ public class IpFamilyStampTests
     private static readonly Guid Row = Guid.Parse("a0300000-0000-4000-8000-000000000002");
     private static readonly Guid OtherRow = Guid.Parse("a0300000-0000-4000-8000-000000000003");
 
-    /// <summary>Every Phase 1 table a row can be filed under a right by, with the lookup it names the right through.</summary>
+    /// <summary>Every table a row can be filed under a right by, with the lookup it names the right through.</summary>
     public static TheoryData<string, string> RowsOnARight => new()
     {
         { "sprk_event", "sprk_regardingipright" },
@@ -43,6 +43,7 @@ public class IpFamilyStampTests
         { "sprk_ipownership", "sprk_rightid" },
         { "sprk_iptrademarkclass", "sprk_rightid" },
         { "sprk_ipdesignitem", "sprk_rightid" },
+        { "sprk_iprenewal", "sprk_rightid" },
     };
 
     /// <summary>A world whose tables have the IP columns (task 015's regarding lookups; task 012's IP tables).</summary>
@@ -52,7 +53,7 @@ public class IpFamilyStampTests
             .WithColumn(RightTable, "sprk_familyid").WithColumn(RightTable, Stamp).WithColumn(RightTable, "sprk_parentrightid")
             .WithColumn("sprk_iprightlink", "sprk_fromrightid").WithColumn("sprk_iprightlink", "sprk_torightid")
             .WithColumn("sprk_iprightlink", Stamp);
-        foreach (var table in new[] { "sprk_iptrademarkclass", "sprk_ipdesignitem" })
+        foreach (var table in new[] { "sprk_iptrademarkclass", "sprk_ipdesignitem", "sprk_iprenewal" })
             world.WithColumn(table, "sprk_rightid").WithColumn(table, Stamp);
         foreach (var table in new[] { "sprk_ipinventorlink", "sprk_ipownership" })
             world.WithColumn(table, "sprk_rightid").WithColumn(table, "sprk_familyid").WithColumn(table, Stamp);
@@ -132,7 +133,11 @@ public class IpFamilyStampTests
 
         report.Complete.Should().BeTrue();
         foreach (var (table, id) in rows)
+        {
             world.Lookup(table, id, Stamp).Should().Be(FamilyB, $"the {table} on the moved right follows its family (FR-09)");
+            world.PatchesTo(table, id).Should().ContainSingle().Which.Fields.Keys.Should().Equal([Stamp], "the cascade writes the stamp column and no other");
+        }
+
         world.Lookup("sprk_event", OtherRow, Stamp).Should().Be(FamilyA);
     }
 
@@ -232,8 +237,10 @@ public class IpFamilyStampTests
             "task 038a, I-6: a child of an ordinary IP family is owned by the IP owner team of that family's unit; the caller's unit would show it to the wrong users, and the unit's default team holds no IP privilege");
     }
 
-    [Fact]
-    public async Task ARowOnARightUnderASecureFamily_IsOwnedByTheSecureTeam()
+    [Theory]
+    [InlineData("sprk_ipinventorlink")]
+    [InlineData("sprk_iprenewal")]
+    public async Task ARowOnARightUnderASecureFamily_IsOwnedByTheSecureTeam(string table)
     {
         var directory = OwnershipDirectory.Standard()
             .WithRecord(FamilyTable, FamilyA, OwnershipDirectory.SecureBu, isSecure: true, owningTeam: OwnershipDirectory.SecureNamedTeam)
@@ -244,7 +251,7 @@ public class IpFamilyStampTests
             });
 
         var owner = await directory.Resolver().ResolveOwnerAsync(
-            RecordOwnershipContext.ForRow("sprk_ipinventorlink",
+            RecordOwnershipContext.ForRow(table,
                 // The right alone (no family stamp passed): the right must itself be an ownership parent (review pass 1, F3).
                 [KeyValuePair.Create("sprk_rightid", (RecordOwnershipParent?)new RecordOwnershipParent(RightTable, Right))],
                 callerObjectId: OwnershipDirectory.CallerOid, callerSystemUserId: OwnershipDirectory.CallerUserId),
@@ -253,8 +260,10 @@ public class IpFamilyStampTests
         owner.OwningTeamId.Should().Be(OwnershipDirectory.SecureNamedTeam);
     }
 
-    [Fact]
-    public async Task ARowOnARightUnderAnOrdinaryFamily_IsOwnedByTheIpOwnerTeamOfTheRightsUnit_ThroughTheRightAlone()
+    [Theory]
+    [InlineData("sprk_ipownership")]
+    [InlineData("sprk_iprenewal")]
+    public async Task ARowOnARightUnderAnOrdinaryFamily_IsOwnedByTheIpOwnerTeamOfTheRightsUnit_ThroughTheRightAlone(string table)
     {
         var directory = OwnershipDirectory.Standard().WithIpOwnerTeams()
             .WithRecord(FamilyTable, FamilyA, OwnershipDirectory.ChildBu, isSecure: false, owningTeam: OwnershipDirectory.IpOwnerTeam)
@@ -265,7 +274,7 @@ public class IpFamilyStampTests
             });
 
         var owner = await directory.Resolver().ResolveOwnerAsync(
-            RecordOwnershipContext.ForRow("sprk_ipownership",
+            RecordOwnershipContext.ForRow(table,
                 [KeyValuePair.Create("sprk_rightid", (RecordOwnershipParent?)new RecordOwnershipParent(RightTable, Right))],
                 callerObjectId: OwnershipDirectory.CallerOid, callerSystemUserId: OwnershipDirectory.CallerUserId),
             CancellationToken.None);

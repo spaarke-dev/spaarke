@@ -263,6 +263,41 @@ public class ChatHistoryManagerTests
         _fakeSessionManager.LastAwaitCosmosWrite.Should().BeFalse();
     }
 
+    [Fact]
+    public async Task AddMessageAsync_FirstMessageOfThePerson_AfterASystemMessage_GivesTheTitleAndIsConfirmed()
+    {
+        SetupRepoDefaults();
+        var marker = CreateTestMessage(SessionId, 0) with { Role = ChatMessageRole.System, Content = "Synthetic marker" };
+        var session = CreateTestSession(messageCount: 0) with { Messages = [marker], Title = null };
+        _fakeSessionManager.SetSession(session);
+
+        var first = await _sut.AddMessageAsync(session, CreateTestMessage(SessionId, 1) with { Content = "Lease renewal" });
+
+        first.Title.Should().Be("Lease renewal");
+        _fakeSessionManager.LastAwaitCosmosWrite.Should().BeTrue();
+
+        // Without a title, too, a later message of the person gives none.
+        var untitled = first with { Title = null };
+        _fakeSessionManager.SetSession(untitled);
+        var second = await _sut.AddMessageAsync(untitled, CreateTestMessage(SessionId, 2) with { Content = "Another question" });
+        second.Title.Should().BeNull();
+        _fakeSessionManager.LastAwaitCosmosWrite.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task AddMessageAsync_ASystemMessageFirst_GivesNoTitle()
+    {
+        SetupRepoDefaults();
+        var session = CreateTestSession(messageCount: 0) with { Title = null };
+        _fakeSessionManager.SetSession(session);
+
+        var updated = await _sut.AddMessageAsync(
+            session, CreateTestMessage(SessionId, 0) with { Role = ChatMessageRole.System, Content = "Synthetic marker" });
+
+        updated.Title.Should().BeNull();
+        _fakeSessionManager.LastAwaitCosmosWrite.Should().BeTrue();
+    }
+
     // =========================================================================
     // A session that changes while a message is recorded
     // =========================================================================

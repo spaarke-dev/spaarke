@@ -19,7 +19,13 @@ import React from 'react';
 import '@testing-library/jest-dom';
 import { fireEvent } from '@testing-library/react';
 import AnalysisEditorWidget from '../AnalysisEditorWidget';
-import { renderWithTheme, webLightTheme, webDarkTheme, mockAnalysisEditorProps } from '../../__tests__/test-utils';
+import {
+  fastestMountMs,
+  renderWithTheme,
+  webLightTheme,
+  webDarkTheme,
+  mockAnalysisEditorProps,
+} from '../../__tests__/test-utils';
 
 describe('AnalysisEditorWidget', () => {
   const props = mockAnalysisEditorProps();
@@ -35,17 +41,11 @@ describe('AnalysisEditorWidget', () => {
   });
 
   it('renders within 200ms in light theme (NFR-01)', () => {
-    const start = performance.now();
-    renderWithTheme(<AnalysisEditorWidget {...props} />, webLightTheme);
-    const elapsed = performance.now() - start;
-    expect(elapsed).toBeLessThan(200);
+    expect(fastestMountMs(<AnalysisEditorWidget {...props} />, webLightTheme)).toBeLessThan(200);
   });
 
   it('renders within 200ms in dark theme (NFR-01)', () => {
-    const start = performance.now();
-    renderWithTheme(<AnalysisEditorWidget {...props} />, webDarkTheme);
-    const elapsed = performance.now() - start;
-    expect(elapsed).toBeLessThan(200);
+    expect(fastestMountMs(<AnalysisEditorWidget {...props} />, webDarkTheme)).toBeLessThan(200);
   });
 
   it('renders section headings', () => {

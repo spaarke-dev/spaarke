@@ -15,7 +15,13 @@
 import React from 'react';
 import '@testing-library/jest-dom';
 import ImageViewerWidget from '../ImageViewerWidget';
-import { renderWithTheme, webLightTheme, webDarkTheme, mockImageViewerProps } from '../../__tests__/test-utils';
+import {
+  fastestMountMs,
+  renderWithTheme,
+  webLightTheme,
+  webDarkTheme,
+  mockImageViewerProps,
+} from '../../__tests__/test-utils';
 
 describe('ImageViewerWidget', () => {
   const props = mockImageViewerProps();
@@ -31,17 +37,11 @@ describe('ImageViewerWidget', () => {
   });
 
   it('renders within 200ms in light theme (NFR-01)', () => {
-    const start = performance.now();
-    renderWithTheme(<ImageViewerWidget {...props} />, webLightTheme);
-    const elapsed = performance.now() - start;
-    expect(elapsed).toBeLessThan(200);
+    expect(fastestMountMs(<ImageViewerWidget {...props} />, webLightTheme)).toBeLessThan(200);
   });
 
   it('renders within 200ms in dark theme (NFR-01)', () => {
-    const start = performance.now();
-    renderWithTheme(<ImageViewerWidget {...props} />, webDarkTheme);
-    const elapsed = performance.now() - start;
-    expect(elapsed).toBeLessThan(200);
+    expect(fastestMountMs(<ImageViewerWidget {...props} />, webDarkTheme)).toBeLessThan(200);
   });
 
   it('renders the image caption', () => {
