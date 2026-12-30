@@ -1,6 +1,6 @@
 # Current Task State - spaarke-ip-module-r1
 
-> **Last Updated**: 2026-12-30, 10:00Z (DEV build 113 live and free for our test; four slices in work).
+> **Last Updated**: 2026-12-30, 12:15Z (paused for a restart of the PC; no agent, run or live step of ours is open).
 > **Format**: CURRENT state only. Standing directives and gotchas are in the project `CLAUDE.md`; history is in git.
 
 ## Quick Recovery (READ THIS FIRST)
@@ -8,8 +8,8 @@
 | Field | Value |
 |-------|-------|
 | **Task** | Follow-ups after the merge to master (PR #4888, 973580ff5c); functional test on DEV |
-| **Step** | On master since: #4900 to #4937, #4946 (a99d53976f, stamps on the row version), #4954 (4590f9232d, renewal facts). No PR of ours is open |
-| **Next Action** | Read the runs and agents of the table below as they report. When the owner says the browser is signed in: run `ip-dev-check-build-112.md` (shared notes, last section: names "TEST IP 113", step 14 re-file) on build 113; message the Release coordinator right before the first right and at the end, results per step to it and provisioning-r1. Until then create nothing |
+| **Step** | On master since: #4900 to #4937, #4946, #4954, #4979 (c9cbcc2601, renewal rows follow the family, D2). Open: #4983 (lock script), waits for its checks and uac-r2 |
+| **Next Action** | After the restart (the System monitor or the owner says so): 1. look at #4983 and uac-r2's answer; merge pinned to the agreed head. 2. The two fix rounds below (family move, renewal routes), one agent each. 3. DEF-68. Helper scripts are in the shared notes, `ip-tools/`; copy them to `/tmp` first. When the owner says the browser is signed in: `ip-dev-check-build-112.md` on build 113 ("TEST IP 113", step 14 re-file); message the Release coordinator right before the first right and at the end, results to it and provisioning-r1. Until then create nothing |
 | **Work branch** | `work/spaarke-ip-module-r1`. **Never rebase or force-push** |
 | **Shared notes** | `C:\Users\ralph\AppData\Local\Claude-Data\claude_pzs8sxrjxfjjc\side-session-notes\local_b9a9f678-1823-4647-8d9b-2711c112dbc7`. PRIVATE; in each note the later sections win |
 | **Public repo rule** | Say what is REQUIRED, not what is missing. Detail goes in the shared notes |
@@ -19,16 +19,16 @@
 
 | Worktree | Branch | What | After the report |
 |---|---|---|---|
-| `C:\wt\ipmerge` | `ip-r1/renewal-row-stamp` (87b51545d7) | Renewal rows follow their right's family (D2) | Review done, no fix-now finding. Complete run started 09:31Z (logs `/tmp/d2-*.log`), ArchTests after it (`/tmp/d2-arch.log`; `IpRenewalPeriodWriterCallerGuardTests` had failed once and was corrected). Then size (`size41.ps1`, new SHAs and folder), PR, full SHA to uac-r2: name the change in `NotificationRecipientAccess.cs` (a notice naming a renewal stays refused, also through a parent or a second named record, test that fails without it) |
-| `C:\wt\iptype` | `ip-r1/family-by-application` (cd943e9b36, master merged in) | The application writes the family change (A1) | Last fix round being built (ask the row on every fault; base-date change without a change request; unreadable rights answers). Then a scoped check of that diff, complete run with ArchTests, size, PR, SHA to uac-r2. Then the follow-up job slice, the lock (A3), A4 |
-| `C:\wt\ipfacts` | `ip-r1/renewal-routes-rights` (from 4590f9232d) | Renewal routes follow the caller's rights (DEF-67, #4943) | One Opus pass, complete run, PR, SHA to uac-r2 |
-| `C:\wt\iptypes` | `ip-r1/filing-type-writers-check` (ed3e442f7a + fixes) | Lock script: who may write filing types; token lifetime | Being built: group teams, administrator by template id, two sources that must agree, cut lists, the same gaps in the other person checks. Then scoped check, PR, SHA to uac-r2 |
+| `C:\wt\ipmerge` | landed (#4979) | free; use for DEF-68 from master | |
+| `C:\wt\iptype` | `ip-r1/family-by-application` (737489ecb8, clean, local only) | The application writes the family change (A1) | Three small fixes: shared note `uac-r2-ip-family-and-loop-answer-2026-12-29.md`, section "A1, last scoped check". Then merge master, complete run (none finished yet on this code), ArchTests, size, PR, SHA to uac-r2. Then the follow-up job slice, the lock (A3), A4 |
+| `C:\wt\ipfacts` | `ip-r1/renewal-routes-rights` (4dccd9db17, clean, local only) | Renewal routes follow the caller's rights (DEF-67, #4943) | Review done, three fixes: end of `ip-change-renewal-decision-shape-2026-12-29.md`. Then complete run, size, PR, SHA to uac-r2 |
+| `C:\wt\iptypes` | `ip-r1/filing-type-writers-check` (678706b43c, PR #4983) | Lock script: who may write filing types; token lifetime | Sent to uac-r2; tell it the landed SHA |
 | `C:\wt\ipstamp` | landed | free | |
 
 `C:\wt\ipsrc` has an uncommitted edit of an old branch: look at it before removing. `C:\wt\ipzone` is an unusable partial checkout.
 
 ## Order of the next items
-0. Six direct writers run the step after the create (DEF-68, #4948), after D2; choose a family's first filing right (DEF-69, #4958, conditions at the end of `uac-r2-ip-family-and-loop-answer-2026-12-29.md`). Both, and the lock A3, before moving a right to another family is offered anywhere. DEF-70 (#4969): reconciliation job skips tables that are not installed and says "writes are off".
+0. Six direct writers run the step after the create (DEF-68, #4948): may start. Yes from rules-engine-r1 and messaging-r4 with conditions (end of `uac-r2-ip-family-and-loop-answer-2026-12-29.md`); ontology-r1 asked. Choose a family's first filing right (DEF-69, #4958). Both, and the lock A3, before moving a right to another family is offered anywhere. DEF-70 (#4969): reconciliation job skips tables that are not installed and says "writes are off". DEF-71 (#4980): the answer after a conflict on a sent write, stage change and filing type administration.
 1. DEF-66 (#4925), change the decision on a renewal period: agreed by uac-r2 and rules-engine-r1 (`ip-change-renewal-decision-shape-2026-12-29.md`). May start now; its routes use the question object of DEF-67. The payment condition of 064c-4 and the contract text to rules-engine-r1 come first.
 2. Forms, views and menus that exist on DEV only go into the SpaarkeMaster source, with the next IP change.
 3. Entering a deleted creating Action again: `ip-second-creating-action.md`, last sections. Before uac-r2's delete route.
