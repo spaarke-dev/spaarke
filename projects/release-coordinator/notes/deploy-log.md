@@ -7,6 +7,7 @@ Newest first. One section per deploy or rollback: date, surface, commit, who ask
 - **Commit:** `3f9acbfe92495fdf1c7ec1c2940af89bf7d6b8f3` (master), tag `external-spa-dev-3f9acbfe92`, run 52647991858, success. All checks on this commit green. Before: `bd39b306fe` (2026-12-28).
 - **Content:** record windows share one `/me` answer for up to a minute (#4817). Also from shared code since `bd39b306fe`: wizards move the focus to the new step after Next, Back or Skip (#4851). No server build needed.
 - **Read-back 00:45Z:** 200, last changed 00:43:31Z, the kept `/me` answer is in the served `app.js` (sha256 `18f324103ee505ae`…). Not checked: anything behind a sign-in; spa-r4 does that and counts the calls.
+- **spa-r4's signed-in check 00:48Z: PASS** (partner test user). `/me` on the same walk: 3 requests and 75 Dataverse calls before, 1 and 24 after. Whole walk 776 to 587, but 129 of that is the notification timer (the first walk took longer). 37 requests, all succeeded, no console errors. Invoice wizard: focus right, nothing submitted, Details step not seen. Not checked: a workforce account.
 - **Rollback:** `gh workflow run deploy-external-spa.yml --ref external-spa-dev-bd39b306fe -f environment=dev`.
 
 ## 2026-12-29 — Dev BFF build 111 `a8c6a2a4927c437d3b1103babf5d5d74808765b4` and Console `58a80c01f2`: LIVE, watch PASSED with one finding
