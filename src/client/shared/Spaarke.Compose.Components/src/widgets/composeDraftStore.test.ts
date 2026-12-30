@@ -14,6 +14,9 @@ import {
   getComposeDraft,
   hasComposeDraft,
   clearComposeDraft,
+  endSavedComposeDraft,
+  MAX_RETAINED_DRAFTS,
+  savedComposeDraft,
   type ComposeDraftEntry,
 } from './composeDraftStore';
 
@@ -40,6 +43,36 @@ describe('composeDraftStore', () => {
   it('returns null when the persisted slot belongs to a different logical id', () => {
     saveComposeDraft('lid-1', '<p>a</p>');
     expect(getComposeDraft('lid-2')).toBeNull();
+  });
+
+  it('marks a draft that was saved as a document, until a text is written under its id again', () => {
+    saveComposeDraft('lid-1', '<p>a</p>');
+    expect(savedComposeDraft('lid-1')).toBeNull();
+    endSavedComposeDraft('lid-1', { documentId: 'doc-1', fileName: 'Memo.docx' });
+    expect(hasComposeDraft('lid-1')).toBe(false);
+    expect(savedComposeDraft('lid-1')).toEqual({ documentId: 'doc-1', fileName: 'Memo.docx' });
+    expect(savedComposeDraft('lid-2')).toBeNull();
+    signInAs('{PERSON-2}');
+    expect(savedComposeDraft('lid-1')).toBeNull();
+    signInAs('{PERSON-1}');
+    saveComposeDraft('lid-1', '<p>b</p>');
+    expect(savedComposeDraft('lid-1')).toBeNull();
+  });
+
+  it('has no mark for a draft that was only cleared', () => {
+    saveComposeDraft('lid-1', '<p>a</p>');
+    clearComposeDraft('lid-1');
+    expect(savedComposeDraft('lid-1')).toBeNull();
+  });
+
+  it('keeps the newest marks only', () => {
+    let time = 1;
+    const now = jest.spyOn(Date, 'now').mockImplementation(() => time++);
+    for (let i = 0; i <= MAX_RETAINED_DRAFTS; i += 1) endSavedComposeDraft(`lid-${i}`, {});
+    now.mockRestore();
+    expect(savedComposeDraft('lid-0')).toBeNull();
+    expect(savedComposeDraft('lid-1')).toEqual({});
+    expect(savedComposeDraft(`lid-${MAX_RETAINED_DRAFTS}`)).toEqual({});
   });
 
   it('returns null when no draft has been saved', () => {
