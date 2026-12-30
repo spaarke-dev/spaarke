@@ -4062,3 +4062,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-30: word-add-in-r1 PR 5044 (#4857) AGREED at 0e175098b81b7d25307af3396ed63d1c2310ff02: an attachment document is complete from its one create; a retry queues the missing jobs of saved attachments. Landed SHA to come.
 - 2026-12-30: word-add-in-r1 PR 5044 (#4857) AGREED at the new head 52c4b0b49c0112e94e7135dadf7d7a5493aeeb05 (replaces 0e175098b8).
 - 2026-12-30: word-add-in-r1 PR 5044 (#4857) AGREED at the new head 8012f7dc04c3b0f075eff82e55f5ee703f5cf22a (replaces 52c4b0b49c).
+- 2026-12-30: dev build 118 = 8620de2d16eba529c5a7980023523e130fcf0b90 AGREED with terms: full tests clean, all queues at 0 active and the old process ended before the new one starts, not during IP steps, no script of PR 5038 run, no setting changed. Way back: server 117 alone, same restart rule.
