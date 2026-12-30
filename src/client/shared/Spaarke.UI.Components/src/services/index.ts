@@ -204,6 +204,7 @@ export {
   parseConsumerChips,
   buildDispatchUrl,
   DispatchPreconditionError,
+  DispatchFailedError,
 } from './dispatchConsumer';
 export type {
   ConsumerChip,

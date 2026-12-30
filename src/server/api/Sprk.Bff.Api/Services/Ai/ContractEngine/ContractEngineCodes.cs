@@ -82,7 +82,7 @@ public static class ContractEngineCodes
 
     /// <summary>
     /// No completion arrived within the hard timeout: the dispatch row is closed with this code. A redline summary whose model calls did not all finish within
-    /// <see cref="ContractRedlineContinuation.SummaryTimeout"/> ends its run with it too (mapped to the run's timed-out code by <see cref="RunFailureCode"/>), and nothing is stored.
+    /// <see cref="ContractRedlineContinuation.SummaryTimeout"/>, or a review whose plan call did not within <see cref="ContractReviewContinuation.PlanTimeout"/>, ends its run with it too (mapped to the run's timed-out code by <see cref="RunFailureCode"/>), and nothing is stored.
     /// </summary>
     public const string Timeout = "contract.engine_timeout";
 

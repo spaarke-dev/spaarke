@@ -78,6 +78,19 @@ internal sealed class PersonAnswersWorld
 
     public CapturingLog<PersonAnswersService> ServiceLog { get; } = new();
 
+    /// <summary>The answers about matches, which are <c>MatchConfirmationServiceTests</c>' subject: these pairs are confirmed.</summary>
+    public HashSet<Guid> ConfirmedPairs { get; } = [];
+
+    private sealed class FixedMatches(PersonAnswersWorld world)
+        : MatchConfirmationService(null!, null!, null!, null!, null!, null!, null!, null!, null!, NullLogger<MatchConfirmationService>.Instance)
+    {
+        internal override Task<IReadOnlyList<PersonAnswerItem>> AnswerAsync(
+            ImportBatchSnapshot batch, IReadOnlyList<PersonAnswersEntry> asked, CancellationToken ct) =>
+            !batch.Extra.ContainsKey(ImportBatchStore.CreatedByPersonColumn) ? throw new InvalidOperationException("the batch's creator was not read") :
+            Task.FromResult<IReadOnlyList<PersonAnswerItem>>([.. asked.Select(entry =>
+                new PersonAnswerItem(entry.Id, "resolved", MatchConfirmed: world.ConfirmedPairs.Contains(entry.Match!.PairId)))]);
+    }
+
     /// <summary>An enabled person of the customer's child unit, unless told otherwise.</summary>
     public Entity User(
         string upn, Guid? contact = null, bool? disabled = false, bool application = false, Guid? unit = null, Guid? oid = null,
@@ -257,6 +270,7 @@ internal sealed class PersonAnswersWorld
         builder.Services.AddSingleton(TimeProvider.System);
         builder.Services.AddTransient<ImportBatchStore>();
         builder.Services.AddScoped<PersonAnswersService>();
+        builder.Services.AddScoped<MatchConfirmationService>(_ => new FixedMatches(this));
         builder.Services.AddScoped(_ => Base.Answers());
         var app = builder.Build();
         app.UseAuthentication();
