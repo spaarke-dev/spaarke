@@ -1,20 +1,26 @@
-# Current task: spa-r4 (state at 2026-12-30 00:50Z)
+# Current task: spa-r4 (state at 2026-12-30 04:20Z)
 
 Session branch: `work/spa-r4-notes-1206` (notes only, no PR). Older narrative is in git history of this file.
 
-## Active: #4817 (portal makes too many Dataverse calls)
+## Active: #4236 (portal message threads match the internal panel; owner said yes 2026-12-30)
+- Branch `feat/4236-portal-threads` in worktree `C:\tmp\wt-4817bell` (reused, packages installed). Portal only, no server change.
+- Plan: every thread is a group with heading, count, open/close; threads newest first, messages inside oldest first; the newest thread starts open; the new-message notice moves above the list. Code: `groupMessagesByThread.ts`, `RecordMessages.tsx`; look: shared `CommunicationTimeline/subcomponents/ThreadGroup.tsx`.
+- Heading = subject of the thread's oldest message the reader gets, else "Conversation". `sprk_name` is NOT sent. Asked uac-r2 (2026-12-30); do not merge before its answer. Known difference to tell the owner: a renamed thread keeps its original subject in the portal.
+- Then: tests with must-fire and must-not-fire, full suite, PR, merge when green, dev deploy through the Release coordinator, browser check.
+
+## Notification bell: PR #4938 merged `cc4de21355`
+- Every 5 minutes. Deploy to dev asked from the Release coordinator; browser check after its LIVE message.
+
+## #4817 (portal makes too many Dataverse calls)
 - PR #4879 merged and on dev (server build 110, now 111). PR #4919 merged `3f9acbfe92`; portal live on dev since 2026-12-30 00:43:31Z.
 - Measured, licensed user, build 110: 1,172 -> 979 calls; `EXT_SCOPE_NOT_COMPOSED` 0; no `[WF-STANDING]` warnings. CIAM partner checked too. Both on the issue.
 - Partner walk on the new portal: 2026-12-30 00:47:58Z to 00:48:58Z, 37 requests, none failed, `/me` asked once (three times in the walk of 2026-12-29 22:07:17Z to 22:12:05Z).
 - Counted: 776 -> 587 calls; `/me` 75 -> 24. 129 of the difference is the notification timer (the first walk took longer), not this change.
 - Portal change checked on dev and reported (#4817 comment, Release coordinator); invoice wizard fine up to the File step. Not checked: workforce account on the new portal.
-- **Next action:** none until the owner answers a question below.
-- Finding for the owner: the notification bell reads every 60 s at about 43 Dataverse calls (`POLL_INTERVAL_MS`, useNotificationFeed.ts); no change agreed.
 - **Still open on #4817:** a workforce contact without a Spaarke licence is not measured. At the first such sign-in on dev, and at the latest before a customer gets this code: count the calls and check both log texts. Any hit goes to uac-r2 before a change. The issue stays open.
 - uac-r2 rules: no further narrowing of record types without it; if the portal's `/me` answer ever decides which records or fields are asked for, it goes there first; new writers of `sprk_standinggrant` or its level go there first.
 
 ## Open owner questions
-1. #4236 message threads: "Match the panel" (names, open/close, newest first; needs a server change and uac-r2) or "Today's is enough" (then close #4236). Checked on dev: grouping works, also in both directions (PRJ-000046). Why no threads were seen on 2026-12-13 is not known.
 2. Events dates cut off in the portal: narrow the Event and Description columns (recommended, configuration only) or leave as is.
 3. D-60 (#4185, PR #4214, head `205af8af27`): OK for the shared-grid change once refreshed from master and checked at 1280x720 and 1440x900. Worktree `C:\tmp\wt-d60`.
 
