@@ -1018,10 +1018,11 @@ public sealed class SubmissionOverrideService
         }
         catch (Exception ex) when (!IsCallerCancellation(ex, ct))
         {
-            // Not Unavailable (#4300): the page reads that code as "saved in part", and here nothing was written.
+            // Not Unavailable (#4300): the page reads that code as "saved in part", and here nothing was written. The stored
+            // decision is not read yet, so the text speaks of this attempt only: an earlier one may have saved a part (#5004).
             _logger.LogWarning(ex, "The decision lock for invoice {InvoiceId} could not be taken", invoiceId);
             return BlockedDecisionResult.Refuse(submissionId, StatusCodes.Status503ServiceUnavailable, BlockedSubmissionErrors.RecordUnavailable,
-                "The decision could not be recorded right now. Nothing was changed. Try again.", invoiceId);
+                "The decision could not be recorded right now. This attempt changed nothing. Try again.", invoiceId);
         }
 
         if (!acquired)

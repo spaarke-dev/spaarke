@@ -2532,6 +2532,26 @@ public partial class SubmissionOverrideServiceTests
         retried.Detail.Should().NotContainEquivalentOf("nothing was changed").And.Be(EarlierAttemptText);
     }
 
+    [Theory(DisplayName = "#5004: a recorded decision whose release failed, repeated while the lock cannot be asked for, never says nothing was changed")]
+    [InlineData("override")]
+    [InlineData("return")]
+    public async Task Retry_WhenTheLockCannotBeTaken_AfterAPartWasSaved_DoesNotSayNothingWasChanged(string verb)
+    {
+        var (w, _, _, _, _, _, _) = await SignalWorldAsync();
+        w.UpdateFault = new TimeoutException("dataverse"); // the record is written; the release or return did not happen
+        (await Decide(w, verb)).StatusCode.Should().Be(503);
+        w.UpdateFault = null;
+        w.LockFault = new ProcessingLockUnavailableException("Redis is not connected");
+
+        var retried = await Decide(w, verb);
+
+        retried.ErrorCode.Should().Be("ebilling.blocked.record_unavailable");
+        retried.Detail.Should().NotContainEquivalentOf("nothing was changed").And.Contain("This attempt changed nothing");
+        w.LockFault = null;
+        (await Decide(w, verb)).Kind.Should().Be(BlockedDecisionKind.Decided);
+        w.RecordCreates.Should().Be(1);
+    }
+
     [Fact]
     public async Task Decision_WithNoOpenSignal_AsksNoRecordRights_AndClosesNothing()
     {
