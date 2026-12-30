@@ -1,14 +1,17 @@
 # Current Task State — ebilling-r1
 
-> **Last Updated:** 2026-12-30 (#4482 closed after the check on dev build 112)
+> **Last Updated:** 2026-12-30 (started on the four defects)
 > Everything older, verbatim: `notes/handoff-history/current-task-2026-12-22a.md`. Standing rules: project `CLAUDE.md` sections 3, 5 and 6.
 
-## ACTIVE NOW (2026-12-30): nothing in progress; #4482 is done
+## ACTIVE NOW (2026-12-30): the four defects #4351, #4003, #3859, #4300
 
-- **#4482 (ISS-085) is CLOSED.** PR #4841 (5c23b8f816) is live on dev in build 112 since 2026-12-30T05:09Z. Checked 05:25Z to 05:29Z as Test User 1 on own records: change dates, publish a rate card, publish a version, retire a version, retire a Procedure each saved the person and the time. Result sent to uac-r2, provisioning-r1 and the coordinator; our hold on the ACME cut is lifted (not a go for ACME).
-- PR #4939 (771bf933dc, release order, CI step, closes #4913) is merged, not in build 112; nothing on dev needs it.
-- The Procedures page and the forms do not show the person yet. When shown, rows from before build 112 read "not recorded".
-- **NEXT:** the owner's choice under "Open owner questions" (four defects, or tidy the backlog).
+- **Owner, 2026-12-30: "Fix the four defects"** (chosen over tidying the backlog first).
+- **State:** issues and comments read; nobody else works on them (no open PR). **No worktree and no code yet.** Master when read: 827ab73a62. **Next action:** read the code below on fresh origin/master, make one short worktree per PR from it (`C:\wt4300` and so on), then fix with tests that fail before.
+- **#4300 job lock** (`Services/Jobs/IdempotencyService.cs`): (1) a cache fault gives the lock to every caller; (2) take is get-then-set, release is read-then-delete. Direction in the issue: atomic `SET NX PX`, compare-and-delete release (StackExchange.Redis LockTake / LockRelease through `IConnectionMultiplexer`), refuse on a fault. Keep the owner takeover rule (`OwnerTakeoverAge`, #1086) and check what every caller does with a refused lock (job retry, never a lost job). Shared job infrastructure: uac-r2 reviews before merge.
+- **#4003 re-filed invoice:** a generic change of an invoice's core lookup must recalculate the OLD and the NEW matter/project and re-index. Paths: `DataverseUpdateHandler` and the child-record PATCH (`OwnedChildWrite`). Producer: `InvoiceChangeJobs`; job: `InvoiceParentRollupJobHandler` (its payload needs the old parent). uac-r2 (job, access paths) and ontology-r1 review.
+- **#3859 months:** `FinanceRollupService` buckets by the UTC value of the User Local `sprk_invoicedate`. Changing the column to Date Only is one-way and needs the owner's explicit OK; check all writers first; prefer a code fix that buckets on the date as entered. ontology-r1 reviews.
+- **#4351, our part only:** `SubmissionOverrideService` and `EbillingOverridePrivilege`: a permission question Dataverse did not answer must be 403 `sdap.access.error.system_failure`, not a missing right (pattern: PR #4642). Also check that the Rule Review page no longer turns read-only on that code. The two filters and the log clean-up in the issue are uac-r2's. If `FinanceAuthorizationFilter` is touched, add the caller-cancellation test at step 0. uac-r2: two passes.
+- **#4482 (ISS-085) is CLOSED**: PR #4841 (5c23b8f816) live on dev in build 112, five actions checked 2026-12-30. PR #4939 merged (771bf933dc). The Procedures page and forms do not show the person yet; the owner has been told.
 - **#3763, damaged AI instructions:** our five dev rows were restored 2026-12-29 19:31Z on the owner's go and read back equal to the repo files. Not tested: a real action run since. Dev line codes, firm notices and drafted rules from November until then were made without constraints; the 054 evaluation stands. 161 S1/S2 and 162 can use dev again.
 - Upload in the Procedures page from the browser pane: the page is in a frame, so set the file on a temporary input in the top page and hand it to the frame's own file input.
 - Browser check 2026-12-28 (read only): the Billing tab on PRJ-000055 is right in light mode; dark mode not checked.
@@ -20,7 +23,7 @@
 | **Task** | Task 196 (Procedures page) is open for the ribbon only |
 | **Status** | PR #4642 merged and LIVE on dev (build 101, 2026-12-25). Browser check passed 2026-12-27: Procedures page, Invoice Review, Financials and Accruals sections on a matter (light mode) |
 | **Task 196** | #4570: both forms now show "Manage in Procedures page"; New, Deactivate and Delete are still offered on them. The coordinator knows. The owner said "later" about Regenerate ribbon metadata: do not ask again. Recheck forms, grid and subgrid with cleared site data on the coordinator's message; send uac-r2 the result; then close 196 (POML, TASK-INDEX, checklist, portfolio sync) |
-| **Next Action** | The NEXT line above |
+| **Next Action** | "Next action" in the section above |
 
 - **#4351 stays open.** Ours there: `SubmissionOverrideService` and `EbillingOverridePrivilege`. When `FinanceAuthorizationFilter` is next touched, add a test for the caller's cancellation at step 0 (uac-r2).
 - Test records on dev, ours: "TEST AT Guideline 2026-12-23", "TEST AT Rate card 2026-12-23" (Procedure Retired 2026-12-30; a new publish test needs a new marked Procedure).
@@ -45,7 +48,7 @@
 
 ## Open owner questions
 
-- Asked 2026-12-26, open: start #4351, #4003, #3859, #4300, or first tidy the backlog.
+- (Settled 2026-12-30) The owner chose the four defects; tidying the backlog (about 50 open issues) comes after.
 - (Settled 2026-12-23) Merging own finished PRs needs no owner go: root `CLAUDE.md` section 6 on master. Conditions: every check green, unit-test verdict pass, reviews done at the head commit. Tell the owner afterwards.
 - ISS-081 (#4433): who may open the Spaarke Administration app. Can wait.
 - Owner checks on dev: ISS-076 (#4301, Rule Review) and task 201 (Copilot matter finance alerts); close both once accepted.
