@@ -71,6 +71,25 @@ public sealed partial class RecordCreationServiceMappingSeamTests
         outcome.MappingWarnings.Should().ContainSingle(w => w.Code == RecordCreationWarning.MappingRuleSkippedCode && w.Detail.Contains(column));
     }
 
+    /// <summary>A right always has a family by then, so what shows the protection of the family is the warning: without it the rule is only passed over.</summary>
+    [Fact(DisplayName = "IP family: a create-time rule aimed at it gives the warning, and the family the caller names is kept")]
+    public async Task CreateAsync_ARuleAimedAtTheFamily_GivesTheWarning_AndTheCallersFamilyIsKept()
+    {
+        var (request, _) = ARightUnderItsFamily(
+            new() { ["sprk_source"] = new EntityReference(FamilyTable, MappedTarget), ["sprk_title"] = "From the family" },
+            [Rule("sprk_source", "sprk_familyid", Lookup), Rule("sprk_title", "sprk_title", Text)]);
+        _user.Columns["sprk_ipright"]["sprk_familyid"] = ("Lookup", true);
+
+        var outcome = await Service().CreateAsync(request, AsCaller(), CancellationToken.None);
+
+        outcome.Succeeded.Should().BeTrue(outcome.Refusal?.Detail);
+        var fields = _creates.Should().ContainSingle().Subject.Fields.ToDictionary(f => f.Key, f => (object?)f.Value);
+        StringOf(fields, "sprk_FamilyId@odata.bind").Should().Be($"/sprk_ipfamilies({RightsFamily:D})");
+        StringOf(fields, "sprk_title").Should().Be("From the family");
+        outcome.MappingWarnings.Should().ContainSingle(w => w.Code == RecordCreationWarning.MappingRuleSkippedCode && w.Detail.Contains("sprk_familyid"));
+        RecordTableRules.RefuseWriterOnlyColumns("sprk_ipright", ["sprk_familyid"]).Should().BeNull("a person or the wizard gives it on the create");
+    }
+
     [Theory(DisplayName = "IP filing type and parent: the one the caller names on the create is kept, beside a rule aimed at it")]
     [InlineData("sprk_filingtypeid", "sprk_ipfilingtype_ref", "sprk_FilingTypeId@odata.bind")]
     [InlineData("sprk_parentrightid", "sprk_ipright", "sprk_ParentRightId@odata.bind")]

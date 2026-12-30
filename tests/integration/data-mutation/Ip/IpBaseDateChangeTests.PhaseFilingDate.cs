@@ -461,6 +461,7 @@ public sealed partial class IpBaseDateChangeTests
 
         Problem(result, StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed)
             .ProblemDetails.Detail.Should().Be("A check could not be completed, so nothing was changed.");
+        _jobs.Reads.Should().BeEmpty("it was not sent");
         NothingStored();
     }
 
