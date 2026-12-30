@@ -1186,7 +1186,7 @@ Describe 'Set-IpPartySchema: a failed call is reported by its step, table or col
                 @{ Read = 'the business units'; Query = '^GET businessunits\?\$select=businessunitid,name,_parentbusinessunitid_value$'; What = 'the business units'
                    Ok = 'customer business unit top-1|is homed in'; First = @(@{ businessunitid = 'root-1'; _parentbusinessunitid_value = $null }, @{ businessunitid = 'secure-1'; _parentbusinessunitid_value = 'root-1' }); Second = @(@{ businessunitid = 'top-1'; _parentbusinessunitid_value = 'root-1' }); Shows = 'customer business unit top-1'; EmptyShows = 'Expected exactly one root business unit; found 0' }
                 @{ Read = 'the Secure Record unit'; Query = "^GET businessunits\?\`$select=businessunitid&\`$filter=name eq 'Secure Record'"; What = "the business units named 'Secure Record'"
-                   Ok = 'customer business unit top-1'; First = @(); Second = @(@{ businessunitid = 'secure-1' }); Shows = 'customer business unit top-1'; EmptyShows = 'ERROR: ' }
+                   Ok = 'customer business unit top-1'; First = @(); Second = @(@{ businessunitid = 'secure-1' }); Shows = 'customer business unit top-1'; EmptyShows = "FAIL .*no business unit is named 'Secure Record'" }
                 @{ Read = 'the roles of the member team'; Query = 'teams\(team-users\)/teamroles_association'; What = "the roles of the team 'Spaarke IP Users'"
                    Ok = 'and no other role'; First = @(@{ roleid = '<U>'; name = 'Spaarke IP User' }); Second = @(@{ roleid = 'other'; name = 'Other Role' }); Shows = "team holds \[Spaarke IP User, Other Role\]"; EmptyShows = 'team holds \[\]; expected' }
                 @{ Read = 'the members of the team (application and external users)'; Query = 'teammembership_association\?\$select=systemuserid,fullname,applicationid,sprk_isexternal'; What = "the members of the team 'Spaarke IP Users'"
@@ -1476,6 +1476,13 @@ Describe 'Set-IpPartySchema: a failed call is reported by its step, table or col
             $writes = Split-Write $r $query
             $writes.After | Should -BeNullOrEmpty
             $writes.Before.Count | Should -Be $Before
+        }
+
+        It '-ApplyRoles: with no Secure Record unit the run ends as an escalation that names the unit, before the team is written' {
+            $r = Invoke-ApplyRoles @(New-List "^GET businessunits\?\`$select=businessunitid&\`$filter=name eq 'Secure Record'" @())
+            $r.Output | Should -Match "no business unit is named 'Secure Record'"
+            $r.ExitCode | Should -Be 2
+            @(Get-Write $r | Where-Object { $_ -match 'POST (teams|fieldsecurityprofiles)' }) | Should -BeNullOrEmpty
         }
 
         It '-ApplyRoles: <Read>, the deciding row on the second page, is acted on' -ForEach $ApplyRolesReads {

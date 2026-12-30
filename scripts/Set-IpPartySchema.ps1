@@ -639,6 +639,8 @@ function Get-IpTeamPlacement {
         if ($named.Count -ne 1) { throw [EscalationException]::new("Expected exactly one business unit named '$CustomerBusinessUnitName'; found $($named.Count).") }
         $requested = $named[0]
     }
+    # Without the Secure Record unit nothing is placed: the callers report the missing unit (SecureId).
+    if (-not $secureId) { return [pscustomobject]@{ Units = $units; RootId = $rootId; SecureId = $null; Resolution = [pscustomobject]@{ Status = 'NoSecureUnit'; Reason = ''; Candidates = @(); BusinessUnitId = $null } } }
     $res = Resolve-IpTeamBusinessUnit -Units $units -RootId $rootId -SecureId $secureId -ReservedIds @($reserved) -RequestedId $requested
     return [pscustomobject]@{ Units = $units; RootId = $rootId; SecureId = $secureId; Resolution = $res }
 }
