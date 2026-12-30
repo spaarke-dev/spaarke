@@ -3979,3 +3979,5 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-30 IP PR 4979 (renewal rows follow their right's family): AGREE at 8cf7cf2bcadfed73da6e8e8b4e969a1085e9c606 by reading; merge when Router and the complete ArchTests are green. Landed SHA to come. Release step for environments other than dev stays: report first, then lift the hold, before the first renewal row.
 - 2026-12-30 rules: closing a renewal Task follows the caller's rights on the renewal rows. SHAPE AGREED with conditions (by message), own slice after 408b-2's closing door, before Rules:IpRenewals:Enabled; one Opus pass, full SHA.
 - 2026-12-30 IP PR 4979: landed c9cbcc2601a84da3b11c6210fb53b83ef7c00c65, tree equals a clean merge of the agreed head 8cf7cf2bca.
+- 2026-12-30 Rules preview: the preview's explanation follows the caller's rights on the status columns; own small PR (rre-408b) before 408b-2, one pass.
+- 2026-12-30 IP DEF-68 (#4948): the after-create stamp step also in TaskActionCore, agreed with conditions; one pass, full SHA.
