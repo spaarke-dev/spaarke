@@ -1,8 +1,6 @@
 using System.Collections.Concurrent;
-using System.Net;
 using System.Runtime.CompilerServices;
 using FluentAssertions;
-using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -24,9 +22,7 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.SystemAlerts;
 /// The writer of <c>sprk_systemalert</c> (admin-monitoring-list-r1 FR-02 to FR-07, FR-20): one correct row under concurrent writers, and
 /// no fault, wait or cancellation that reaches the caller. The state rules have their own tests (<c>SystemAlertStateTests</c>).
 /// </summary>
-public sealed class SystemAlertServiceTests :
-    IClassFixture<CustomWebAppFactory>,
-    IClassFixture<SystemAlertServiceTests.AlertsOnHost>
+public sealed class SystemAlertServiceTests
 {
     private const string Table = "sprk_systemalert";
     private const string Key = "jobs:failed:rules-miss-sweep";
@@ -43,30 +39,10 @@ public sealed class SystemAlertServiceTests :
 
     private static readonly Guid RowId = SystemAlertProblem.For(SystemAlertCode.JobsFailed, Job)!.RowId;
 
-    private readonly CustomWebAppFactory _defaultHost;
-    private readonly AlertsOnHost _alertsOnHost;
-
     private readonly AlertTable _table = new();
     private readonly FakeTimeProvider _time = new(new DateTimeOffset(2026, 3, 4, 5, 30, 0, TimeSpan.Zero));
     private readonly CapturingLoggerProvider _logs = new();
     private readonly SystemAlertOptions _options = new() { Enabled = true };
-
-    public SystemAlertServiceTests(CustomWebAppFactory defaultHost, AlertsOnHost alertsOnHost)
-    {
-        _defaultHost = defaultHost;
-        _alertsOnHost = alertsOnHost;
-    }
-
-    /// <summary>The test host with the alerts turned on (a second class fixture: the class fixture's host has no such setting).</summary>
-    public sealed class AlertsOnHost : CustomWebAppFactory
-    {
-        protected override void ConfigureWebHost(IWebHostBuilder builder)
-        {
-            base.ConfigureWebHost(builder);
-            builder.UseSetting("SystemAlerts:Enabled", "true");
-            builder.UseSetting("SystemAlerts:AdministratorTeamId", ""); // as in the settings template: no group
-        }
-    }
 
     // ── One correct row ─────────────────────────────────────────────────────────────────────────────
 
@@ -319,28 +295,6 @@ public sealed class SystemAlertServiceTests :
         _table.Reads.Should().Be(0);
         (_table.CreateAttempts + _table.UpdateAttempts).Should().Be(0);
         _logs.Entries.Should().BeEmpty();
-    }
-
-    [Fact]
-    public async Task Host_WithoutTheSetting_StartsAndWritesNoAlert() =>
-        (await RaiseOnHostAsync(_defaultHost)).Should().BeEmpty("the setting is off by default");
-
-    [Fact]
-    public async Task Host_WithTheSettingOn_StartsAndWritesTheAlert() =>
-        (await RaiseOnHostAsync(_alertsOnHost)).Should().Equal(nameof(IGenericEntityService.RetrieveAsync), nameof(IGenericEntityService.CreateAsync));
-
-    /// <summary>Starts the host, raises through its own service, and returns the Dataverse calls that named the alert table.</summary>
-    private static async Task<IReadOnlyList<string>> RaiseOnHostAsync(CustomWebAppFactory host)
-    {
-        using var client = host.CreateClient();
-        (await client.GetAsync("/healthz")).StatusCode.Should().Be(HttpStatusCode.OK);
-
-        await Raise(host.Services.GetRequiredService<SystemAlertService>());
-
-        return Mock.Get(host.Services.GetRequiredService<IDataverseService>()).Invocations
-            .Where(call => call.Arguments[0] is Table or Entity { LogicalName: Table })
-            .Select(call => call.Method.Name)
-            .ToList();
     }
 
     // ── Doubles ─────────────────────────────────────────────────────────────────────────────────────

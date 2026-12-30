@@ -69,9 +69,26 @@ public class Issue4398_SecureChildWalledIpFamilyTests
 
         var warning = _jobLog.Entries.Should().ContainSingle(e => e.Message.Contains(Job.RootNotDescribedCode)).Subject;
         warning.Level.Should().Be(LogLevel.Warning);
-        warning.Message.Should().Contain($"table={Family}").And.Contain("count=1");
+        warning.Message.Should().Contain($"table={Family}").And.Contain("count=1")
+            .And.EndWith("records of this table are flagged secure, but its Assign cascade is not described, so they are not reconciled.");
         _reconcilerLog.Entries.Should().NotContain(e => e.Message.Contains(SecureChildReconciler.PassFaultedCode),
             "the family never reaches the reconciler");
+    }
+
+    /// <summary>The IP family is the only such table today, so the grouping is asked directly, with two more tables.</summary>
+    [Fact(DisplayName = "#4398: records left out are grouped by table in ordinal order, each once, whichever route found them")]
+    public void NotDescribedRoots_JoinsTheListingAndTheChangedRecords()
+    {
+        var (listedOnly, inBoth, recentOnly, first, last) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+
+        var leftOut = Job.NotDescribedRoots(
+            new Dictionary<string, IReadOnlyCollection<Guid>> { [Family] = [listedOnly, inBoth] },
+            [("sprk_zz_new", last), (Family, inBoth), ("sprk_matter", _matter), (Family, recentOnly), ("sprk_aa_new", first)]);
+
+        leftOut.Select(t => t.Key).Should().Equal("sprk_aa_new", Family, "sprk_zz_new");
+        leftOut[0].Value.Should().Equal(first);
+        leftOut[1].Value.Should().BeEquivalentTo([listedOnly, inBoth, recentOnly]);
+        leftOut[2].Value.Should().Equal(last);
     }
 
     [Fact(DisplayName = "#4398 must not fire: an IP family that is not flagged gives no Warning, and the healthy roots reconcile as before")]
