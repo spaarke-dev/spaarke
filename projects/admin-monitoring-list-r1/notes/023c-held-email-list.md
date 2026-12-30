@@ -40,14 +40,15 @@ Nothing decides about an e-mail from a row: "send again" and "remove" read the q
 
 ## Order on an environment
 
-After the owner's yes, run by the release coordinator: `scripts/Set-SystemAlertSchema.ps1` (the format of the link), then `scripts/Deploy-SystemAlertUi.ps1` (the views and the form), then the build. Afterwards the solution source gets the export, as for tasks 001 and 003. Without the view the link opens the default view of the table. The view, the form and the link are checked on dev after that; nothing of it was run on an environment in this task.
+After the owner's yes, run by the release coordinator: `scripts/Set-SystemAlertSchema.ps1` (the format of the link), then `scripts/Deploy-SystemAlertUi.ps1` (the views and the form), then the build. Afterwards the solution source gets the export, as for tasks 001 and 003. Without the view the link opens the default view of the table.
+
+Done on dev on 2026-12-30 from `332ffb4224` by the release coordinator, with the owner's yes: both `-Verify` runs pass. The export of dev after that differs from the source in five files of this table and nothing else of it; they are in the source, and both package types pack with the new view. Not checked yet: the screen in the app, and a link in a real alert, which needs the next build on dev and the alerts switched on.
 
 ## Known limits
 
 - The row a sweep closes is read again just before the write. If the e-mail is held again in that moment, the next sweep opens the row again, without its note.
 - 100 rows whose writes always fail would use all places of a run. Rows that are right use none.
 - The schema script has no Pester tests. Its dry run on dev on 2026-12-29 planned one change, the format of the link.
-- Until the solution source gets the export, a package install has no view "Held e-mails" and shows these rows in the default view.
 
 ## Review
 
