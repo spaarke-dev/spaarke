@@ -11,7 +11,7 @@ import * as React from 'react';
 import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { FluentProvider, webLightTheme } from '@fluentui/react-components';
 import { PaneEventBus, PaneEventBusProvider } from '@spaarke/ai-widgets';
-import { clearComposeDraft, saveComposeDraft } from '@spaarke/compose-components/widgets/composeDraftStore';
+import { MAX_RETAINED_DRAFTS, clearComposeDraft, saveComposeDraft } from '@spaarke/compose-components/widgets/composeDraftStore';
 import { draftsOfTab } from '@spaarke/compose-components/widgets/composeIdentity';
 import { installBroadcastChannel } from '../../../__tests__/helpers/broadcastChannel';
 import { httpError } from '../../../__tests__/helpers/httpError';
@@ -421,7 +421,7 @@ describe.each(surfaces)('on %s', (_surface, entityContext) => {
     await held.view.findByText(UNAVAILABLE);
     fireEvent.click(held.view.getByRole('button', { name: /^close/i }));
     expect(await screen.findByRole('alertdialog')).toHaveTextContent('The content of this tab is not shown.');
-    fireEvent.click(screen.getByRole('button', { name: 'Keep tab' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Keep tab' }));
     expect(composeTabs(held)).toHaveLength(1);
   });
 
@@ -1365,6 +1365,33 @@ describe.each(surfaces)('with two windows of one browser, on %s', (surface, enti
     });
   });
 
+  it('a workspace that both windows stored opens once, and the next save leaves the other one out', async () => {
+    const stored = (n: number, widgetType: string, widgetData: object) => ({
+      id: `wstab-${1_700_000_000_000_000 + n}-${widgetType}`,
+      widgetType,
+      widgetData,
+      displayName: widgetType,
+    });
+    const text = (n: number): TabSaveBody['tabs'][number] => stored(n, 'compose', { compose: { draft: { html: EDITS } } });
+    const [kept, left] = [1, 2].map(n => stored(n, 'workspace', { layoutId: FILE }));
+    tabsOf.set(CHAT, [kept, left, text(3), text(4)]);
+    const page = await windowIn(CHAT);
+    await settle();
+    expect(page.view.getByTestId(`workspace-tab-${kept.id}`)).toBeInTheDocument();
+    expect(page.view.queryByTestId(`workspace-tab-${left.id}`)).toBeNull();
+    // Each of the pages with text stays, also with the same text.
+    expect(idsIn(page)).toEqual([text(3).id, text(4).id]);
+
+    mockFetch.mockClear();
+    await page.open({ widgetType: 'document-viewer', widgetData: { documentId: FILE }, displayName: 'Viewer' });
+    await wait(500);
+    const [, init] = mockFetch.mock.calls.find(([, request]) => request?.method === 'PATCH')!;
+    const body = JSON.parse(String(init!.body)) as TabSaveBody;
+    expect(body.tabs.map(tab => tab.id)).toEqual(expect.arrayContaining([kept.id, text(3).id, text(4).id]));
+    expect(body.tabs.map(tab => tab.id)).not.toContain(left.id);
+    expect(body.knownTabIds).toContain(left.id);
+  });
+
   it('a tab that one window opened is there after a save of the other and a reload', async () => {
     const first = await windowIn(CHAT);
     await settle();
@@ -1453,8 +1480,9 @@ describe.each(surfaces)('a page that is opened again when its chat is not return
   });
 
   it.each(['session.deleted', 'session.not-found-or-not-owned'])(
-    'on %s, nothing that the server returned for the chat comes with it',
+    'on %s, no tab opens for what the server returned for the chat, and no copy of the tabs has it',
     async code => {
+      // The text typed in the answer is still in the draft store of the editor, which `copies` leaves out. No tab leads to it.
       await leaveAndLose(async page => {
         await openBlankPage(page);
         await type(page, TYPED);
@@ -1489,6 +1517,112 @@ describe.each(surfaces)('a page that is opened again when its chat is not return
     expect(again.view.queryByLabelText('editor')).toBeNull();
     expect(copies()).not.toContain(CHAT);
     expect(copies()).not.toContain('Typed in the file');
+  });
+
+  it('text typed in a drafted answer of a chat that is still there opens with that answer', async () => {
+    const page = await openWindow();
+    await openAnswer(page);
+    await type(page, EDITS);
+    await page.goTo(null);
+    await page.goTo(OTHER_CHAT);
+    page.unmount();
+    deleted.add(OTHER_CHAT);
+    const again = await openAgain(THIRD_CHAT, false);
+    await waitFor(() => expect(again.view.getByLabelText('editor')).toHaveValue(EDITS));
+    expect(composeTabs(again)).toHaveLength(1);
+    expect(tabsOf.get(THIRD_CHAT)).toMatchObject([
+      { widgetData: { compose: { draft: { ledgerRef: 'loop@t1', sessionId: CHAT } } } },
+    ]);
+    expect(copies()).not.toContain(OTHER_CHAT);
+  });
+
+  /** A text that the Assistant drafted, in a page without a reference to a chat. */
+  const openDraftedText = async (page: Window): Promise<void> => {
+    await page.open({ widgetData: { compose: { draft: { html: ANSWER, fileName: 'Draft response' } } }, displayName: 'Compose' });
+    await waitFor(() => expect(page.view.getByLabelText('editor')).toHaveValue(ANSWER));
+  };
+
+  it('a drafted text without a reference opens only when the person typed in it', async () => {
+    await leaveAndLose(openDraftedText);
+    expect(copies()).toContain('Synthetic answer');
+    const untouched = await openAgain(OTHER_CHAT, false);
+    expect(composeTabs(untouched)).toHaveLength(0);
+    expect(copies()).not.toContain('Synthetic answer');
+    untouched.unmount();
+
+    deleted.clear();
+    mockSession.chatSessionId = CHAT;
+    await leaveAndLose(async page => {
+      await openDraftedText(page);
+      await type(page, EDITS);
+    });
+    const typed = await openAgain(OTHER_CHAT, false);
+    await waitFor(() => expect(typed.view.getByLabelText('editor')).toHaveValue(EDITS));
+    expect(composeTabs(typed)).toHaveLength(1);
+  });
+
+  it('a text without a mark stays when the draft store can have let it go', async () => {
+    await leaveAndLose(openDraftedText);
+    for (let n = 0; n < MAX_RETAINED_DRAFTS; n += 1) saveComposeDraft(`other-${n}`, '<p>Other</p>');
+    const again = await openAgain(OTHER_CHAT, false);
+    await waitFor(() => expect(again.view.getByLabelText('editor')).toHaveValue(ANSWER));
+  });
+
+  if (entityContext) {
+    it('text typed in a blank page after the server had confirmed a text of it opens with that text', async () => {
+      await leaveAndLose(async page => {
+        await openBlankPage(page);
+        await type(page, TYPED);
+      });
+      // The chat is still there: the page that is loaded again stores the text.
+      deleted.clear();
+      const loaded = await openWindow();
+      await waitFor(() => expect(loaded.view.getByLabelText('editor')).toHaveValue(TYPED));
+      await wait(500);
+      expect(JSON.stringify(tabsOf.get(CHAT))).toContain('Typed by the person');
+      expect(copies()).not.toContain('Typed by the person');
+      const more = `${TYPED}<p>And more</p>`;
+      await type(loaded, more);
+      loaded.unmount();
+      deleted.add(CHAT);
+
+      const again = await openAgain(OTHER_CHAT, false);
+      await waitFor(() => expect(again.view.getByLabelText('editor')).toHaveValue(more));
+      expect(composeTabs(again)).toHaveLength(1);
+      expect(copies()).not.toContain(CHAT);
+    });
+  }
+
+  it('"Try again" on a tab of it says so once, and leaves no copy with the chat', async () => {
+    const page = await openWindow();
+    await openBlankPage(page);
+    await type(page, TYPED);
+    tabsOf.set(CHAT, [
+      { id: 'wstab-1-document-viewer', widgetType: 'document-viewer', widgetData: null, displayName: 'Viewer', state: 'try-again' },
+    ]);
+    const held = await reload(page);
+    fireEvent.click(held.view.getByTestId('workspace-tab-wstab-1-document-viewer'));
+    const button = await held.view.findByRole('button', { name: TRY_AGAIN });
+    await wait(500);
+    deleted.add(CHAT);
+    mockFetch.mockClear();
+    fireEvent.click(button);
+    expect(await held.view.findByText('The conversation was deleted')).toBeInTheDocument();
+    expect(copies()).toContain('Typed by the person');
+    expect(copies()).not.toContain(CHAT);
+    expect(savesForTheChat()).toHaveLength(1);
+    await held.open({ widgetType: 'document-viewer', widgetData: { documentId: FILE }, displayName: 'Viewer' });
+    await wait(500);
+    expect(savesForTheChat()).toHaveLength(1);
+  });
+
+  it('a chat that is returned again gets the changes of its tabs', async () => {
+    deleted.add(CHAT);
+    const page = await openAgain(OTHER_CHAT, false);
+    deleted.clear();
+    await page.goTo(CHAT);
+    await page.open({ widgetType: 'document-viewer', widgetData: { documentId: FILE }, displayName: 'Viewer' });
+    await waitFor(() => expect(JSON.stringify(tabsOf.get(CHAT) ?? [])).toContain(FILE));
   });
 
   it('a chat that is not answered about does not hold the next one back', async () => {

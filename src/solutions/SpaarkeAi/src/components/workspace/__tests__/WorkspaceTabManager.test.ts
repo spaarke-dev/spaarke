@@ -1211,6 +1211,44 @@ describe("restoreFromPersistence with addToOpenTabs", () => {
     expect(mgr.getSnapshot().tabs[0]).toMatchObject({ state: undefined, widgetData: { kind: "Table" } });
   });
 
+  it.each([
+    ["lower than the clock", 5_000],
+    ["higher than the clock", 9e15],
+  ])("two windows that restore the same tab, with a number %s, give other ids to their next tabs", async (_name, n) => {
+    const random = jest.spyOn(Math, "random").mockReturnValueOnce(0.1).mockReturnValueOnce(0.2);
+    try {
+      const ids: string[] = [];
+      for (const firstSequence of [1_000, 2_000]) {
+        const mgr = new WorkspaceTabManager({ firstSequence });
+        await mgr.restoreFromPersistence({ tabs: [returned(`wstab-${n}-worklist`)], activeTabId: null }, makeResolveAll());
+        ids.push(mgr.addTab("worklist", {}, "Worklist")!);
+      }
+      expect(new Set([...ids, `wstab-${n}-worklist`]).size).toBe(3);
+    } finally {
+      random.mockRestore();
+    }
+  });
+
+  it("restores a tab once that was returned twice, and selects it, but leaves out none with unsaved work or other data", async () => {
+    const mgr = new WorkspaceTabManager({ holdsUnsavedWork: (tab) => tab.id === "c" });
+    await mgr.restoreFromPersistence(
+      {
+        tabs: [
+          returned("a"),
+          returned("b"),
+          returned("c"),
+          returned("d", { widgetType: "docketing" }),
+          returned("e", { widgetData: { kind: "Table" } }),
+        ],
+        activeTabId: "b",
+      },
+      makeResolveAll(),
+      { isSameTab: (open, tab) => open.widgetType === tab.widgetType },
+    );
+    expect(mgr.getSnapshot().tabs.map((t) => t.id)).toEqual(["a", "c", "d", "e"]);
+    expect(mgr.getSnapshot().activeTabId).toBe("a");
+  });
+
   it("numbers its tabs from firstSequence, so two windows do not use the same ids", () => {
     const mgr = new WorkspaceTabManager({ firstSequence: 1_000 });
     expect(mgr.addTab("compose", null, "Compose")).toBe("wstab-1001-compose");

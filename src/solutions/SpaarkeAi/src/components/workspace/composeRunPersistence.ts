@@ -57,6 +57,7 @@ import type { SerializableWorkspaceTab } from './WorkspaceTabManager';
 import { personalStorage } from '@spaarke/ui-components';
 import { MAX_RETAINED_DRAFTS } from '@spaarke/compose-components/widgets/composeDraftStore';
 import { distinctTabId } from './WorkspaceTabManager';
+import type { OwnTextOf } from './localTabCopy';
 import type { IsTextElsewhere } from './openTabClaims';
 import {
   generalTitleOf,
@@ -468,19 +469,23 @@ export function movePersistedComposeTab(
 }
 
 /**
- * The server does not return session `sessionId` to the person any more: of its entries, only a text of the person's own stays,
- * with nothing else than that text. What was opened from a drafted answer or an upload of the session goes, with what was typed
- * in it, and so does every other entry of the session.
+ * The server does not return session `sessionId` to the person any more: of its entries, only a text of the person's own
+ * (`ownTextOf`) stays, with nothing else than that text. What was opened from a drafted answer or an upload of the session goes,
+ * with what was typed in it, and so does every other entry of the session. An entry with a drafted answer or an upload of another
+ * session stays as it is: the server is asked for that one.
  */
 export function keepOwnTextOfLostSession(
   prev: ComposeRunPersistenceSnapshot | null,
-  sessionId: string
+  sessionId: string,
+  ownTextOf: OwnTextOf
 ): ComposeRunPersistenceSnapshot | null {
   const tabs = (prev?.tabs ?? []).flatMap((entry): PersistedComposeTab[] => {
     const isFromSession = isOpenedFrom(entry.widgetData, sessionId);
-    if (!isFromSession && entry.sessionId !== sessionId) return [entry];
-    const html = draftHtmlOfEntry(entry);
-    if (isFromSession || html === null || !isTabEntry(entry)) return [];
+    const isFromOther = !!ledgerSessionOf(entry.widgetData) || !!uploadSessionOf(entry.widgetData);
+    if (!isFromSession && (isFromOther || entry.sessionId !== sessionId)) return [entry];
+    if (isFromSession || !isTabEntry(entry)) return [];
+    const html = ownTextOf({ ...entry, id: tabIdOfDraftKey(entry.instanceKey) });
+    if (html === null) return [];
     const { tabId: _tabId, run: _run, ...own } = entry;
     return [{ ...own, widgetData: withDraftHtml(null, html), displayName: generalTitleOf('compose') ?? 'Compose' }];
   });

@@ -334,6 +334,27 @@ describe('when a session is no longer returned', () => {
     expect(localTabsOf(readLocalTabCopy(KEY), 'session-2').map((t) => t.id)).toEqual(['other']);
   });
 
+  it('takes the text of a blank page from the caller, for a page of the session or of none', () => {
+    const blank = (id: string) => ({ id, widgetType: 'compose', widgetData: null, displayName: 'Compose' });
+    writeLocalTabCopy(KEY, { tabs: [draft('confirmed')], activeTabId: null }, LOST, never);
+    dropStoredDrafts(KEY, () => true, LOST);
+    expect(raw()).not.toContain('Synthetic draft');
+    // A page of a session is opened in that one only.
+    expect(localTabsOf(readLocalTabCopy(KEY), 'session-2')).toEqual([]);
+    expect(localTabsOf(readLocalTabCopy(KEY), LOST)).toHaveLength(1);
+
+    const { tabs } = readLocalTabCopy(KEY)!;
+    const others = [blank('none'), blank('empty'), { ...blank('other'), sessionId: 'session-2' }];
+    localStorage.setItem(PERSON_KEY, JSON.stringify({ tabs: [...tabs, ...others], activeTabId: null }));
+    keepOwnTextOfLostSession(KEY, LOST, true, undefined, ({ id }) => (id === 'empty' ? null : HTML));
+
+    expect(readLocalTabCopy(KEY)?.tabs.map((t) => [t.id, t.widgetData !== null])).toEqual([
+      ['confirmed', true],
+      ['none', true],
+      ['other', false],
+    ]);
+  });
+
   it('leaves a copy that has no tab of it, unless its surface had the session open', () => {
     writeLocalTabCopy(KEY, { tabs: [viewer], activeTabId: null }, 'session-2', never);
     keepOwnTextOfLostSession(KEY, LOST, false);
