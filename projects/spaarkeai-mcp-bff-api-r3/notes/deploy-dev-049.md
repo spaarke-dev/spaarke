@@ -29,6 +29,18 @@ One create with 5 files, 30,931,570 bytes (PRJ-000059, build 110, 2026-12-29 12:
 - Private bytes: 715 MB before, 1,309 MB at the highest one-minute sample, 1,033 MB two minutes later. Working set: 564 MB to 1,087 MB.
 - Source: App Insights `performanceCounters` "Private Bytes" and the App Service `MemoryWorkingSet` metric, one sample a minute, so a short peak can be higher. The process had restarted at about 12:14Z, so some of the rise is warm-up. GC heap was not recorded.
 
-NOT done yet: 4 and 8 creates at the same time. The release coordinator allows it on DEV 2026-12-30 06:00-07:00Z, on these conditions: ask it just before the start; 4 first; 8 only if 4 peaked below 3 GB private memory with no 5xx and no restart; stop at the first restart; own marked test data only; report start, end, peak and restarts.
-Our own extra condition is the shared cache (#4586): about 0.5 GB, `AllKeysLRU`, peak use 47 MB in the 24 hours before. A 30 MB draft takes about 42 MB for up to 4 hours. So cancel the 4 drafts and see the memory fall before step 8, and run 8 only if the measured size per draft keeps the cache under 300 MB; otherwise run as many as fit and say so.
+Four at once, 2026-12-30 06:00-06:15Z, build 112, P1v3 (8 GB, one instance), on the release coordinator's OK:
+
+| | Before | Highest one-minute sample | Later |
+|---|---|---|---|
+| Private bytes | 815 MB | 3,057 MB (06:01:16Z) | 3,020 MB at 06:11Z, 2,886 MB at 06:15Z |
+| Working set | 634 MB | 2,500 MB | 2,499 MB at 06:15Z |
+| Redis used memory | 5 MB | 165 MB | 5 MB after the four cancels (06:07:30-06:08:18Z) |
+
+- No 5xx, restart or eviction; `/healthz` 0.4 s. `create_record` 2.9-3.7 s; pre-fill 36.5-39.3 s, all four with 4 fields.
+- About 560 MB per create, still held 10 minutes later. Not known: whether a second batch reuses that memory. GC heap was not recorded.
+- The larger step (6) was NOT run: a one-minute sample of 3,057 MB does not show a peak below 3 GB.
+- Four 429 replies at 06:01:41Z (60 calls a minute per caller, four windows under one account); polling did not resume: #4961.
+- Straight-line estimate: about 12 at once would fill 8 GB. Recommendation to the owner: a concurrency limit for large bodies on the MCP route before any environment beyond DEV (#4242). Open.
+
 Method: one Cowork tab per create, same 5 files, prompts prepared to the permission question, then approved one after another within seconds. Drafts are cancelled, not saved, so no records are made.

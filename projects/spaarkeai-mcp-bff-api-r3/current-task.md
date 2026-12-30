@@ -12,7 +12,7 @@
 |-------|-------|
 | **Task** | Close-out: 039, 090 (049, 080, 019 DONE). Build 112 (`5c23b8f816`) is LIVE on DEV since 2026-12-30 05:09:20Z; the coordinator's watch ends 05:40Z. Build 111 (`a8c6a2a492`, PR #4885) went live on DEV 2026-12-29 22:54Z. |
 | **Step** | Routing run 2 PASSED 2026-12-29: update 8/8, create 8/8, show 7/8, controls 0/12 (`notes/routing-eval-final.md`). Branch `task/mcp-r3-closeout-3` from fresh master, notes only. |
-| **Next Action** | (1) Memory test, on build 112, window 2026-12-30 06:00-07:00Z (01:00-02:00 local), only if the coordinator's 30-minute watch is over; one-time reminder in this session at 00:47 local; plan in `notes/deploy-dev-049.md`; start only on the release coordinator's OK. Then close 039. (2) 090, then one PR for this branch. |
+| **Next Action** | (1) Memory test DONE 2026-12-30 (4 at once, 3,057 MB peak sample; step 2 not run; numbers in `notes/deploy-dev-049.md` and #4242). Owner decision open: concurrency limit on large MCP bodies. Then write up and close 039 (criteria in its POML; `deploy-dev-039.md` and `routing-eval-1.md` stand-ins are `deploy-dev-019.md`/`deploy-dev-049.md`/`routing-eval-final.md`). New issue #4961 (polling stops after a 429). (2) 090, then one PR for this branch. |
 | **Build 110 checks 2026-12-29** | Wording after Save PASS. 30 MB create PASS on files (29.6 s hang-up, 5 of 5, one Finish, PRJ-000059). Copilot opened the decisions list twice unasked, once only (#4883). |
 | **Live results 2026-12-28 23:00 local** | 30 MB set (30,931,570 bytes, 5 files): draft open < 10 s, pre-fill 20.5 s, commit 33.3 s (about 5.5 s per file, one after another) against the host's ~30 s: NFR-01 MISSED; PRJ-000058 created with 4 of 5 files, second Finish replayed (no second project, warning shown). Pre-fill, 20 pages: 11.2 / 10.9 / 12.4 s, plus at most 2.4 s polling: goal 15 s MET. /healthz max 0.62 s. Usability: the progress line stays on "Filling the form" until Next is pressed. |
 | **High contrast 2026-12-28** | Checked on the built widgets in headless Edge with forced colours emulated (not in Copilot itself): create form (both steps) and confirm card readable, every control outlined, every tab stop has a visible focus mark, Next reached and pressed by keyboard. One gap: in the step list the current step differs from a later one only by bold text. |
@@ -56,6 +56,7 @@ Browser: set the viewport to 1280x900 first; at the pane's own size clicks insid
 - The bare Console page cannot get a BFF token on a first visit (silent sign-in times out, pop-up blocked); inside the app it works.
 
 ## Open owner questions
+- #4242: add a concurrency limit for large creates before any environment beyond DEV? Recommendation: yes. (asked 2026-12-30)
 - Keep DEV's cache (Redis) size for the large-file test? Issue #4586; recommendation: keep.
 
 ## Coordination
@@ -65,7 +66,7 @@ Browser: set the viewport to 1280x900 first; at the pane's own size clicks insid
 - One local ArchTests run at a time on this PC (system monitor).
 
 ## After the checks
-- #4242 memory at 4 and 8 creates at once; latency under load (mcp-r2 wants it).
+- Latency under load for mcp-r2: create_record 2.9-3.7 s and pre-fill 36.5-39.3 s with four 30 MB creates at once (commit under load not measured). Not sent yet.
 - Tell the communication owner: `AttachmentDocumentAssociationRung` also matches `sprk_documentname`, capped at 25 unordered rows (promised to mcp-r2).
 - 090 wrap-up (`/test-diet`; project CLAUDE.md section 2 names the old single `Mcp.Records.cs` ledger).
 - Open issues: #4242, #4250, #4251, #4258, #4270, #4273, #4274, #4275, #4586, #4624, #4633. gh `project` scope for Board #2.

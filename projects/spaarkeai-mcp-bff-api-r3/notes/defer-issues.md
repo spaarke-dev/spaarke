@@ -16,3 +16,4 @@ Each row has a GitHub issue (label `spaarkeai-mcp-bff-api-r3`).
 | 2026-12-13 | [#4274](https://github.com/spaarke-dev/spaarke/issues/4274) | CreateProjectWizard private hand-off fetch drops .eml | Shared-wizard owners |
 | 2026-12-13 | [#4275](https://github.com/spaarke-dev/spaarke/issues/4275) | No UIC prop to hide the Secure Project toggle; widget refuses secure at Create instead | Shared-wizard owners; small opt-in prop |
 | 2026-12-28 | [#4812](https://github.com/spaarke-dev/spaarke/issues/4812) | AI marks disappear after Back then Next in the create wizards (cosmetic; since PR 4797) | This project, small follow-up PR |
+| 2026-12-30 | [#4961](https://github.com/spaarke-dev/spaarke/issues/4961) | Copilot create form: polling stops after one 429 (per-caller limit), so AI values can be lost; cause not known | This project, follow-up fix |
