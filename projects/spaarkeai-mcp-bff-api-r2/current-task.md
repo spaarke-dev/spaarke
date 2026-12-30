@@ -9,7 +9,7 @@
 |---|---|
 | Task | none: all 38 tasks are done; 090 merged in #5015 (b6a9bf0e04) |
 | Status | none |
-| Next action | When the release coordinator says build 117 is live on dev, check that the email card opens with a draft (never press Send). Then `/devops-project-archive`, only after the owner confirms the close. |
+| Next action | Dev check of #5015 passed on build 117. `/devops-project-archive` once the owner confirms the close. |
 
 ## Open owner questions
 
