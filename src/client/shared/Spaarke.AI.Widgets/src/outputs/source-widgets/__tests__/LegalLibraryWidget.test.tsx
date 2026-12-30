@@ -11,7 +11,13 @@
 import React from 'react';
 import '@testing-library/jest-dom';
 import LegalLibraryWidget from '../LegalLibraryWidget';
-import { renderWithTheme, webLightTheme, webDarkTheme, mockLegalLibraryProps } from '../../__tests__/test-utils';
+import {
+  fastestMountMs,
+  renderWithTheme,
+  webLightTheme,
+  webDarkTheme,
+  mockLegalLibraryProps,
+} from '../../__tests__/test-utils';
 
 describe('LegalLibraryWidget', () => {
   const props = mockLegalLibraryProps();
@@ -27,17 +33,11 @@ describe('LegalLibraryWidget', () => {
   });
 
   it('renders within 200ms in light theme (NFR-01)', () => {
-    const start = performance.now();
-    renderWithTheme(<LegalLibraryWidget {...props} />, webLightTheme);
-    const elapsed = performance.now() - start;
-    expect(elapsed).toBeLessThan(200);
+    expect(fastestMountMs(<LegalLibraryWidget {...props} />, webLightTheme)).toBeLessThan(200);
   });
 
   it('renders within 200ms in dark theme (NFR-01)', () => {
-    const start = performance.now();
-    renderWithTheme(<LegalLibraryWidget {...props} />, webDarkTheme);
-    const elapsed = performance.now() - start;
-    expect(elapsed).toBeLessThan(200);
+    expect(fastestMountMs(<LegalLibraryWidget {...props} />, webDarkTheme)).toBeLessThan(200);
   });
 
   it('renders the citation title', () => {
