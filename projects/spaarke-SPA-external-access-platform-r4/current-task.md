@@ -1,11 +1,17 @@
-# Current task: spa-r4 (state at 2026-12-30 05:55Z)
+# Current task: spa-r4 (state at 2026-12-30 06:20Z)
 
 Session branch: `work/spa-r4-notes-1206` (notes only, no PR). Older narrative is in git history of this file.
+
+## Active: the portal shows a message without its filing reference (asked by uac-r2, 2026-12-30; no issue)
+- Worktree `C:\tmp\wt-msgtext`, branch `fix/portal-message-text` (from master `557da21adf`). Uncommitted at 06:20Z: `Services/Communication/Tracking/PortalMessageText.cs` (new) and its use in `ExternalMessageEndpoints.cs` (message list, answer to a post). These are the only two answers with message text; the notification feed has none and the generic reads do not cover messages.
+- Public wording at most: "the portal shows a message without its filing reference". Keep uac-r2's reasons out of git, PR and issues.
+- uac-r2's conditions: one function; recognised by shape, not by the footer's words; quoted copies too, plain text and HTML; the whole footer goes (the record's name in it does not follow the reader's rights); text that cannot be processed is never returned as it is; stored message, sent email, internal panel and filing of replies unchanged (test that a reply still files); other long strings and links stay. Files are out of scope: tell uac-r2 if a portal reader can open a stored .eml.
+- **Next action:** tests in `tests/unit/Sprk.Bff.Api.Tests/Services/Communication/PortalMessageTextTests.cs` (use the real signer with a fixed key, as TrackingTokenSignerTests); build; must-fire and must-not-fire; publish-size delta and CVE list (`.claude/rules/bff-hygiene.md`); one Opus adversarial review; PR; the full SHA to uac-r2; merge only after its agreement and green checks; then ask the Release coordinator for a dev server deploy.
 
 ## #4236 message threads: PR #4947 merged `c6fecc13f0`, issue closed
 - Heading = subject of the thread's oldest message the reader sees, else "Conversation"; newest thread first and open. `sprk_name` stays on the server (uac-r2; a name for outside readers would be a separate design, to it first).
 - Live on dev since 2026-12-30 05:47:16Z and checked (open/close, order, Refresh). Not checked: dark theme, sending, a workforce account.
-- **Next action:** none until the owner answers the Events question below, or uac-r2 answers my question of 2026-12-30 about the text of filed emails (details only in that message).
+- Not measured or checked further; nothing left here.
 - Leftover folder `C:\tmp\wt-4817bell` (no longer a worktree; Windows refused the delete): a person may delete it.
 
 ## Notification bell: PR #4938 merged `cc4de21355`, live and checked on dev (reads five minutes apart)
