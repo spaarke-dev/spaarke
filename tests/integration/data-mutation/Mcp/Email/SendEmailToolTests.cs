@@ -40,6 +40,14 @@ public sealed class SendEmailToolTests : IClassFixture<CommunicationRecordAuthor
     private static readonly Guid SecondMatterDocument = Guid.Parse("04004004-0400-4400-8400-0000000000e3");
     private static readonly Guid SentId = Guid.Parse("04004004-0400-4400-8400-0000000000e4");
 
+    /// <summary>
+    /// What a send through the real service answers here: this host has no SharePoint Embedded to archive to, so the service reports the
+    /// copy as not saved, and the tool must say so (task 090).
+    /// </summary>
+    private const string SentUnfiled = SendEmailTool.SentText + " " + SendEmailTool.FilingIncompleteText;
+
+    private const string ReplayedUnfiled = SendEmailTool.ReplayedText + " " + SendEmailTool.FilingIncompleteText;
+
     private readonly EmailToolsWorld _world;
 
     public SendEmailToolTests(CommunicationRecordAuthorizationHost host)
@@ -97,14 +105,14 @@ public sealed class SendEmailToolTests : IClassFixture<CommunicationRecordAuthor
         var second = await _world.SendAsync(_world.CallerContext(), arguments);
 
         first.IsError.Should().NotBe(true, Serialized(first));
-        TextOf(first).Should().Be(SendEmailTool.SentText);
+        TextOf(first).Should().Be(SentUnfiled);
         var communicationId = CommunicationIdOf(first);
         Guid.TryParse(communicationId, out var parsed).Should().BeTrue("the first send returns the communication id");
         parsed.Should().NotBeEmpty();
         _world.Host.EmailSender.Sent.Should().ContainSingle("the first call sent the email");
 
         second.IsError.Should().NotBe(true, Serialized(second));
-        TextOf(second).Should().Be(SendEmailTool.ReplayedText);
+        TextOf(second).Should().Be(ReplayedUnfiled);
         CommunicationIdOf(second).Should().Be(communicationId, "the replay returns the first result");
         _world.SendCalls.Should().Be(1, "the replay never reached the service");
         _world.Host.EmailSender.Sent.Should().ContainSingle("nothing was sent again");
@@ -195,7 +203,7 @@ public sealed class SendEmailToolTests : IClassFixture<CommunicationRecordAuthor
         _world.SendThrough = null;
         var retried = await _world.SendAsync(_world.CallerContext(), arguments);
 
-        TextOf(retried).Should().Be(SendEmailTool.SentText, "the same key sends: it was never blocked as 'may have been sent'");
+        TextOf(retried).Should().Be(SentUnfiled, "the same key sends: it was never blocked as 'may have been sent'");
         _world.SendCalls.Should().Be(2);
         _world.Host.EmailSender.Sent.Should().ContainSingle();
     }
@@ -211,7 +219,7 @@ public sealed class SendEmailToolTests : IClassFixture<CommunicationRecordAuthor
         ErrorOf(refused).Should().Be(("GRAPH_SEND_FAILED", StatusCodes.Status429TooManyRequests, "The email was not sent: the mail service refused it. Reference: c-1"));
         (await StoredAsync(KeyOf(arguments))).Should().BeNull();
         _world.SendThrough = null;
-        TextOf(await _world.SendAsync(_world.CallerContext(), arguments)).Should().Be(SendEmailTool.SentText);
+        TextOf(await _world.SendAsync(_world.CallerContext(), arguments)).Should().Be(SentUnfiled);
         _world.Host.EmailSender.Sent.Should().ContainSingle();
     }
 
@@ -235,7 +243,7 @@ public sealed class SendEmailToolTests : IClassFixture<CommunicationRecordAuthor
         var corrected = await _world.SendAsync(_world.CallerContext(), arguments);
 
         corrected.IsError.Should().NotBe(true, Serialized(corrected));
-        TextOf(corrected).Should().Be(SendEmailTool.SentText, "the same key is free after a refusal");
+        TextOf(corrected).Should().Be(SentUnfiled, "the same key is free after a refusal");
         _world.Host.EmailSender.Sent.Should().ContainSingle();
         (await StoredAsync(KeyOf(arguments)))!.OutcomeUnknown.Should().BeFalse();
     }
@@ -261,7 +269,7 @@ public sealed class SendEmailToolTests : IClassFixture<CommunicationRecordAuthor
         var retried = await _world.SendAsync(_world.CallerContext(), arguments);
 
         retried.IsError.Should().NotBe(true, Serialized(retried));
-        TextOf(retried).Should().Be(SendEmailTool.SentText);
+        TextOf(retried).Should().Be(SentUnfiled);
         _world.SendCalls.Should().Be(2);
         _world.Host.EmailSender.Sent.Should().ContainSingle();
     }
@@ -351,13 +359,13 @@ public sealed class SendEmailToolTests : IClassFixture<CommunicationRecordAuthor
         var resultA = await callA;
 
         resultA.IsError.Should().NotBe(true, Serialized(resultA));
-        TextOf(resultA).Should().Be(SendEmailTool.SentText);
+        TextOf(resultA).Should().Be(SentUnfiled);
         _world.SendCalls.Should().Be(1);
         _world.Host.EmailSender.Sent.Should().ContainSingle("A sent, once");
 
         // After A finished the key answers with A's result (and the lock is released).
         var later = await _world.SendAsync(_world.CallerContext(), arguments);
-        TextOf(later).Should().Be(SendEmailTool.ReplayedText);
+        TextOf(later).Should().Be(ReplayedUnfiled);
         CommunicationIdOf(later).Should().Be(CommunicationIdOf(resultA));
         _world.Host.EmailSender.Sent.Should().ContainSingle();
     }
@@ -460,7 +468,7 @@ public sealed class SendEmailToolTests : IClassFixture<CommunicationRecordAuthor
         var result = await _world.SendAsync(_world.CallerContext(), Arguments());
 
         result.IsError.Should().NotBe(true, Serialized(result));
-        TextOf(result).Should().Be(SendEmailTool.SentText);
+        TextOf(result).Should().Be(SentUnfiled);
         cache.ReadFaults.Should().Be(1, "only the early read faulted; RunOnceAsync's own reads succeeded");
         _world.Host.Probe.Calls.Should().NotBeEmpty("the call went on through the shared authorization");
         _world.SendCalls.Should().Be(1);
