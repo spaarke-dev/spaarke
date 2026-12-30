@@ -21,7 +21,13 @@
   - Billing: ebilling-r1 does it in its own PR; review it when it touches `Services/Signals/**`.
   - The caller's identity (`GetCallerSystemUserIdAsync` cannot tell "not answered" from "no such user"): ours, not started, no owner go yet. Agreed shape and places:
     https://github.com/spaarke-dev/spaarke/issues/5004#issuecomment-8230611457. uac-r2 reviews at a full SHA.
-- **ebilling PR 5017 (#3859, two dates to Date Only):** agreed for `Services/Signals` at `1f11d27caa`, on green CI. No change in our code.
+- **ebilling PR 5017 (#3859, two dates to Date Only):** agreed for `Services/Signals` at `79dc579977`. No change in our code.
+- **ebilling PR 5022 (#4300, job lock):** agreed for our four job files at `e78a9578a9` (the carried-rows fix is in), on green CI. uac-r2 reviews the lock and the
+  other callers.
+- **IP module PR 5024 (#4948, after-create stamp):** agreed for `DecisionRecordWriter.cs` and `SignalWriter.cs` at `e3745bbe15`, on its complete run, ArchTests and
+  green CI. They send the landed SHA; a conflict in either file comes back to us.
+- **Open owner question (asked, not answered):** delete what is left of `C:\code_files\wt5004`? The safe script stopped halfway (about 71,000 files, no links into other
+  folders, all work merged). Do not delete it without a yes; afterwards clear its git worktree entry. `C:\wt5004b` is ebilling's: leave it.
 
 ## Dev BFF
 
