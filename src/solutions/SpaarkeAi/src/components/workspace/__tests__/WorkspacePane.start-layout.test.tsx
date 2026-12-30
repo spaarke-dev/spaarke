@@ -5,10 +5,11 @@
 
 import '@testing-library/jest-dom';
 import * as React from 'react';
-import { act, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { FluentProvider, webLightTheme } from '@fluentui/react-components';
 
 import { PaneEventBus, PaneEventBusProvider } from '@spaarke/ai-widgets';
+import { ComposeUnsavedWorkContext } from '@spaarke/compose-components/context/composeDraftTab';
 
 // ---------------------------------------------------------------------------
 // Controllable fetch mock — GET /tabs resolves on a real macrotask delay
@@ -23,6 +24,8 @@ interface RecordedPatch {
 }
 
 const recordedPatches: RecordedPatch[] = [];
+/** How many reads of the stored tabs fail before one succeeds. */
+let failingReads = 0;
 
 let restoreSnapshot: {
   tabs: Array<{
@@ -39,6 +42,7 @@ const authenticatedFetchMock = jest.fn(
     const method = init?.method ?? 'GET';
     if (method === 'GET' && url.includes('/tabs')) {
       await new Promise(resolve => setTimeout(resolve, 25));
+      if (failingReads-- > 0) throw httpError(503);
       return {
         ok: true,
         status: 200,
@@ -65,7 +69,13 @@ jest.mock('@spaarke/ai-widgets', () => {
   // currently rendered (the compose keep-alive keeps the compose stub mounted).
   const makeStub = (widgetType: string): React.FC<{ data?: unknown }> => {
     return function StubWidget(): React.JSX.Element {
-      return <div data-testid={`active-widget-${widgetType}`}>{widgetType}</div>;
+      const reportUnsavedWork = React.useContext(ComposeUnsavedWorkContext);
+      return (
+        <div data-testid={`active-widget-${widgetType}`}>
+          {widgetType}
+          {widgetType === 'compose' && <button onClick={() => reportUnsavedWork?.(true, undefined)}>type</button>}
+        </div>
+      );
     };
   };
 
@@ -176,6 +186,8 @@ async function openPane(): Promise<RecordedPatch['tabs']> {
 
 beforeEach(() => {
   restoreSnapshot = { tabs: [], activeTabId: null };
+  failingReads = 0;
+  recordedPatches.length = 0;
   mockDefault = null;
   mockPins = [];
   localStorage.clear();
@@ -200,6 +212,55 @@ it.each([
   expect(await openPane()).toHaveLength(1);
   for (let reload = 0; reload < 3; reload++) expect(await openPane()).toHaveLength(1);
 }, 30000);
+
+describe('when the stored tabs come only at the second try', () => {
+  const emptyTab = { id: 'wstab-77-compose', widgetType: 'compose', widgetData: null, displayName: 'Stored page' };
+  const openTabs = (): string[] => screen.getAllByRole('tab').map(tab => tab.textContent ?? '');
+  const openWithFailure = async (): Promise<void> => {
+    failingReads = 1;
+    render(
+      <FluentProvider theme={webLightTheme}>
+        <PaneEventBusProvider bus={new PaneEventBus()}>
+          <WorkspacePane />
+        </PaneEventBusProvider>
+      </FluentProvider>
+    );
+    await screen.findByRole('button', { name: 'type' }, { timeout: 3000 });
+    expect(openTabs()).toHaveLength(1);
+  };
+
+  it.each([
+    ['its own id', emptyTab.id],
+    ['the id of the tab opened at the start', 'wstab-1-compose'],
+  ])('the stored empty Compose tab with %s takes the place of the empty one', async (_, id) => {
+    mockDefault = COMPOSE;
+    restoreSnapshot = { tabs: [{ ...emptyTab, id }], activeTabId: id };
+    await openWithFailure();
+    await waitFor(() => expect(openTabs()).toEqual([expect.stringContaining('Stored page')]), { timeout: 15000 });
+    expect(screen.getByRole('tab')).toHaveAttribute('aria-selected', 'true');
+  }, 30000);
+
+  it('the tab that was active before is active again', async () => {
+    mockDefault = COMPOSE;
+    restoreSnapshot = { tabs: [emptyTab, documentTab], activeTabId: documentTab.id };
+    await openWithFailure();
+    await waitFor(() => expect(openTabs()).toHaveLength(2), { timeout: 15000 });
+    expect(screen.getByRole('tab', { selected: true })).toHaveTextContent('Brief');
+  }, 30000);
+
+  it.each([
+    ['text was typed in it', [emptyTab], true],
+    ['no empty Compose tab was stored', [documentTab], false],
+  ])('the tab opened at the start stays when %s', async (_, tabs, isTyped) => {
+    mockDefault = COMPOSE;
+    restoreSnapshot = { tabs, activeTabId: tabs[0].id };
+    await openWithFailure();
+    if (isTyped) fireEvent.click(screen.getByRole('button', { name: 'type' }));
+    await waitFor(() => expect(openTabs()).toHaveLength(2), { timeout: 15000 });
+    await act(async () => void (await new Promise(resolve => setTimeout(resolve, 300))));
+    expect(openTabs()).toHaveLength(2);
+  }, 30000);
+});
 
 it('a Compose tab with a document stays as it is, beside one empty tab', async () => {
   mockDefault = COMPOSE;
