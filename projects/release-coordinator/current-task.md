@@ -24,13 +24,13 @@ Full entry with hashes, times and results: `notes/deploy-log.md`. Passed: side p
 - intake: RQST-0034 waits for the owner's approval since 07:12Z (tests #4895). No server restart in the minutes around the approval; while it still waits a restart is fine, tell intake first.
 - mcp-r3: memory reading about 07:15Z.
 - Owner: second person in the same browser profile (#4901; must pass before ACME's users get the version), six sign-in steps (code-reuse).
-- mcp-r2's #4917 failed on wording; new PR #4959.
+- mcp-r2's #4917 failed on wording; #4959 follows in 113.
 
 **Way back, until IP's first right:** only 111 (snapshot `C:/wtbffe-5c23b8f816/deploy/rollback/wwwroot-20261230T043056Z`), together with the Console `58a80c01f2` (`6d01420a3c3d`), IP's three pages, EventDetailSidePane and SmartTodo from the restore points; `bff_auth.js` only for a sign-in fault. First: uac-r2's agreement (dev down: at once, tell it after), rules-engine's and IP's counts still 0, queues empty, Compose text saved as documents and Console tabs closed, IP locks reverted if set. Nobody deletes test chats on 111. Going up again is a new question to uac-r2.
 
 ## Build 113: not started
 
-- **Server changes on master since 112:** #4939 `771bf933dc` (ebilling), #4946 `a99d53976f` (IP, record stamps), #4949 `557da21adf` (data-onboarding), #4944 `d006c5039d` (word-add-in, #4916: tell it the build number, and every save that ends Failed with OFFICE_012 "The document is saved, but"). Expected: mcp-r2 #4959, messaging #4952, IP #4954.
+- **Server changes on master since 112:** #4939 `771bf933dc` (ebilling), #4946 `a99d53976f` (IP, record stamps), #4949 `557da21adf` (data-onboarding), #4944 `d006c5039d` (word-add-in, #4916: tell it the build number, and every save that ends Failed with OFFICE_012 "The document is saved, but"). Also #4959 `a743357419` (mcp-r2, Copilot wording #4894: tell it build and SHA, it repeats its check). Expected: messaging #4952, IP #4954.
 - Not before tonight's checks on 112 have ended: a deploy restarts dev. Tell mcp-r3 the time of any restart.
 - Scripts of 112 as the model, in `C:/Users/ralph/AppData/Local/Temp/claude/s/842711544126/scratchpad`: `build112.ps1`, `pages112.ps1`, `go112.ps1`, `go112b.ps1`, `saveweb.py save|show`, `extra109.sh`, `hum3.py` (survey, since-time inside). Ask uac-r2, IP and rules-engine for AGREE on the exact SHA.
 
