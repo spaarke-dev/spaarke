@@ -21,7 +21,7 @@ Full entry with hashes, times and results: `notes/deploy-log.md`. Passed: side p
 **Running or open:**
 - IP: its checks from 06:30Z ("TEST IP 112"), result per step to me and provisioning. The first right closes the way back to 111: log it, tell uac-r2 and rules-engine.
 - specialist-legal-agents: ten reviews done 06:49Z, all completed; looks at one that took 595 s (job lock renewed for 10 minutes).
-- intake: one test NDA with e-mail updates; the owner approves.
+- intake: RQST-0034 waits for the owner's approval since 07:12Z (tests #4895). No server restart in the minutes around the approval; while it still waits a restart is fine, tell intake first.
 - mcp-r3: memory reading about 07:15Z.
 - Owner: second person in the same browser profile (#4901; must pass before ACME's users get the version), six sign-in steps (code-reuse).
 - mcp-r2's #4917 failed on wording; new PR #4959.
@@ -102,7 +102,7 @@ The owner answers in the session that asked. Test data on dev: allowed inside th
 25. admin monitoring `local_734d80f5-4971-40eb-881a-328cd02b2d29`: look at the empty "Held e-mails" view on dev. Its merge question (#4940) is covered by root CLAUDE.md section 6, and it is merged (`e33aa4b318`). messaging `local_200a8a1d-f1a7-42d0-8e6b-76cf53c42dca`: auto-merge for #4952 asked again after the rule was named (recommend yes; no second message from me), and its test Message on dev. rre-601: done, can be archived.
 30. ai-consolidation `local_f1dc2d00-b5fb-4521-a8b0-dc3eca6ef66f`: NEW: two checks that need the owner: a second person in the same browser profile (#4901), a source withdrawn and given back. One sitting. uac-r2: the first must pass on dev before ACME's users get the version, not before naming it; the second is no condition.
 33. code-reuse `local_3dd16224-8038-4d8d-a0bc-81c2570fc793`: NEW: six sign-in steps in an incognito window (about 5 minutes; needed before library 2.2.0 goes anywhere else, ACME included). Then: the sign-in screen for 18 older pages, and the go for 2.2.0.
-31. intake `local_2df7a54d-6642-484c-b142-188761c4df4e`: RQST-0032 and RQST-0033 stay at Awaiting approval as test records: nobody decides them.
+31. intake `local_2df7a54d-6642-484c-b142-188761c4df4e`: NEW: approve RQST-0034 (made-up NDA; last check of the status e-mails). Also `local_2df7a54d-6642-484c-b142-188761c4df4e`: RQST-0032 and RQST-0033 stay at Awaiting approval as test records: nobody decides them.
 32. specialist-legal-agents `local_4b9e6f54-af11-4f41-854e-60f66968649b`: treat three "Helios" files on master as false positives of its scan (its question; not checked by me).
 23. word-add-in (#4944 merged): run the live check of its first fix on dev (two test users, one marked e-mail, one test record; recommend yes, it stays inside the test data rule). Do not nudge.
 22. Worktree `C:\code_files\spaarke-wt-qa-4046` holds an uncommitted edit to `host-budget.json`: keep or drop is the owner's decision; nobody touches it.
