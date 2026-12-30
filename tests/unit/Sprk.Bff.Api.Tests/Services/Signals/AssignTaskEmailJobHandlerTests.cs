@@ -23,7 +23,7 @@ using Sprk.Bff.Api.Services.Signals;
 using Sprk.Bff.Api.Services.Signals.Actions;
 using Sprk.Bff.Api.Tests.AccessControl;
 using Sprk.Bff.Api.Tests.Services.Communication; // CapturingLogger<T> / LogEntry (internal, same assembly)
-using Sprk.Bff.Api.Tests.TestInfrastructure; // ReleaseFaultingCache
+using Sprk.Bff.Api.Tests.TestInfrastructure; // LockRedis
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Services.Signals;
@@ -55,7 +55,7 @@ public sealed class AssignTaskEmailJobHandlerTests
         /// <summary>Awaited inside the Graph send, so a test can hold a send open.</summary>
         public Func<Task>? DuringSend { get; set; }
 
-        public Rig(IDistributedCache? cache = null, TimeProvider? time = null)
+        public Rig(IProcessingLockStore? locks = null, TimeProvider? time = null)
         {
             var entities = new Mock<IGenericEntityService>();
             entities.Setup(e => e.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
@@ -101,7 +101,7 @@ public sealed class AssignTaskEmailJobHandlerTests
                 });
 
             Idempotency = new IdempotencyService(
-                cache ?? new MemoryDistributedCache(Options.Create(new MemoryDistributedCacheOptions())), NullLogger<IdempotencyService>.Instance, time);
+                new MemoryDistributedCache(Options.Create(new MemoryDistributedCacheOptions())), locks ?? new InProcessProcessingLockStore(time), NullLogger<IdempotencyService>.Instance, time);
             Handler = new AssignTaskEmailJobHandler(notifier.Object, Idempotency, Log);
         }
 
@@ -121,20 +121,21 @@ public sealed class AssignTaskEmailJobHandlerTests
     [Fact]
     public async Task ARedeliveryRefusedByItsOwnLeftoverLock_IsAFailure_SendsNothing_LogsAWarning_AndLeavesTheLockInPlace()
     {
-        // The silent-loss path: attempt 1 fails (the recipient could not be verified), its lock release hits a cache fault (swallowed), and
+        // The silent-loss path: attempt 1 fails (the recipient could not be verified), its lock release hits a store fault (swallowed), and
         // the broker redelivers the SAME job (same id = same lock owner) inside OwnerTakeoverAge. It used to be refused and completed.
-        var cache = new ReleaseFaultingCache(new MemoryDistributedCache(Options.Create(new MemoryDistributedCacheOptions())));
-        var rig = new Rig(cache, new FakeTimeProvider())
+        var clock = new FakeTimeProvider();
+        var redis = new LockRedis(clock);
+        var rig = new Rig(redis.NewStore(), clock)
         {
             Recipient = AssignTaskRecipient.Refused(AssignTaskRefusal.Unverified),
         };
         var job = Job();
-        cache.FailRemove = true;
+        redis.Refuse = LockRedis.Remove;
 
         var attempt1 = await rig.RunAsync(job);
         attempt1.Status.Should().Be(JobStatus.Failed);
         attempt1.ErrorMessage.Should().Be("recipient_unverified");
-        cache.FailRemove = false;
+        redis.Refuse = null;
         rig.Recipient = AssignTaskRecipient.ForInternal(Guid.NewGuid()); // the gate would now let the email through, were the job to run
         var before = rig.Log.Entries.Count;
         var gateAsked = rig.GateAsked;
@@ -151,6 +152,30 @@ public sealed class AssignTaskEmailJobHandlerTests
         warning.Message.Should().Contain(TaskId.ToString()).And.NotContain(Address);
         (await rig.Idempotency.TryAcquireProcessingLockAsync(AssignTaskEmailJobHandler.KeyFor(TaskId), "another-owner", TimeSpan.FromMinutes(1)))
             .Should().BeFalse("the refused job did not release a lock it does not hold");
+    }
+
+    [Theory]
+    [InlineData(1, LogLevel.Warning)]
+    [InlineData(JobContract.MaxDeliveryCount, LogLevel.Error)]
+    public async Task AJobWhoseLockCannotBeAskedFor_IsAFailure_SendsNothing_AndItsRedeliverySendsOnce(int deliveryCount, LogLevel level)
+    {
+        // #4300: the take lands, but its answer is lost; the redelivery comes within the minute.
+        var clock = new FakeTimeProvider();
+        var redis = new LockRedis(clock) { LoseAnswerOf = LockRedis.Take };
+        var rig = new Rig(redis.NewStore(), clock);
+        var job = Job(deliveryCount: deliveryCount);
+
+        var outcome = await rig.RunAsync(job);
+
+        outcome.Status.Should().Be(JobStatus.Failed, "never done or poisoned, and never an exception out of the handler");
+        outcome.ErrorMessage.Should().Be(ProcessingLockUnavailableException.JobError);
+        rig.Sends.Should().BeEmpty();
+        rig.GateAsked.Should().Be(0);
+        rig.Log.Entries.Should().ContainSingle(e => e.EventId == AssignTaskNotifierEvents.SystemEmailJob).Which.Level.Should().Be(level);
+
+        clock.Advance(TimeSpan.FromSeconds(5));
+        (await rig.RunAsync(job)).Status.Should().Be(JobStatus.Completed);
+        rig.Sends.Should().ContainSingle();
     }
 
     [Fact]

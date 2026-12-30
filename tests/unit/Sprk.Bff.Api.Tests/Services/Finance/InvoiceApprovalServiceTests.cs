@@ -4,6 +4,7 @@ using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Services.Finance;
 using Sprk.Bff.Api.Services.Finance.Models;
+using Sprk.Bff.Api.Services.Jobs;
 using Sprk.Bff.Api.Services.Signals;
 using Xunit;
 using static Sprk.Bff.Api.Tests.Services.Finance.ApprovalWorld;
@@ -834,8 +835,10 @@ public sealed partial class InvoiceApprovalServiceTests
         line.Locks.IsHeld(SubmissionOverrideService.LockKey(line.InvoiceId)).Should().BeFalse("the first lock is released when the second is refused");
 
         var faulted = new ApprovalWorld();
-        faulted.Locks.Fault = new InvalidOperationException("redis down");
-        (await faulted.ApproveAs(AliceUser)).Outcome.Should().Be(ApprovalOutcome.Unavailable);
+        faulted.Locks.Fault = new ProcessingLockUnavailableException("Redis is not connected");
+        var unavailable = await faulted.ApproveAs(AliceUser);
+        unavailable.Outcome.Should().Be(ApprovalOutcome.Unavailable);
+        unavailable.FailedStep.Should().BeNull("#4300: the page reads a 503 that names a step as \"saved in part\"");
 
         AssertNothingWritten(w);
         AssertNothingWritten(faulted);

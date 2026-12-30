@@ -1128,10 +1128,11 @@ public sealed class InvoiceRejectReturnService
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            // Fail closed: without the lock the one-at-a-time guarantee is gone.
+            // Fail closed: without the lock the one-at-a-time guarantee is gone. No FailedStep (#4300): the page reads a 503 that names a step
+            // as "saved in part", and here nothing was written.
             _logger.LogWarning("Invoice {InvoiceId}: the decision lock could not be taken ({ExceptionType}); nothing was changed.", invoiceId, ex.GetType().Name);
             return new InvoiceDecisionResult(InvoiceDecisionOutcome.Unavailable, InvoiceRejectReturnCodes.Unavailable,
-                "The decision could not be completed; nothing was changed. Try again.", FailedStep: "lock");
+                "The decision could not be completed; nothing was changed. Try again.");
         }
 
         return acquired

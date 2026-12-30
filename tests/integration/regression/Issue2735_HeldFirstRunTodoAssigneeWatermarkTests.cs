@@ -114,7 +114,7 @@ public class Issue2735_HeldFirstRunTodoAssigneeWatermarkTests
         services.AddScoped(_ => AssignedAccessTestDoubles.Representation(_links));
         services.AddScoped(_ => reconciler);
         services.AddSingleton<IIdempotencyService>(new IdempotencyService(
-            new MemoryDistributedCache(Options.Create(new MemoryDistributedCacheOptions())), NullLogger<IdempotencyService>.Instance));
+            new MemoryDistributedCache(Options.Create(new MemoryDistributedCacheOptions())), new InProcessProcessingLockStore(), NullLogger<IdempotencyService>.Instance));
         services.AddSingleton<IDistributedCache>(new MemoryDistributedCache(Options.Create(new MemoryDistributedCacheOptions())));
 
         return new Job(services.BuildServiceProvider().GetRequiredService<IServiceScopeFactory>(), cores, ownership, _clock,

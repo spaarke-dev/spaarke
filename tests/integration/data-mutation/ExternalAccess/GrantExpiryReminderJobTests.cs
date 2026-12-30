@@ -16,6 +16,7 @@ using Spaarke.Scheduling;
 using Sprk.Bff.Api.Services;
 using Sprk.Bff.Api.Services.ExternalAccess;
 using Sprk.Bff.Api.Services.Jobs;
+using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.DataMutation.ExternalAccess;
@@ -69,12 +70,14 @@ public class GrantExpiryReminderJobTests
     private readonly CapturingLogger _log = new();
     private readonly FakeTimeProvider _time = new(Now);
     private readonly IDistributedCache _cache;
+    private readonly LockRedis _locks;
     private readonly GrantExpiryReminderJob _job;
     private int _queries;
 
     public GrantExpiryReminderJobTests()
     {
         _cache = new FakeClockDistributedCache(_time);
+        _locks = new LockRedis(_time);
 
         _dataverse.Users[Granter] = new UserRow(IsDisabled: false, IsApplication: false);
         _dataverse.Users[RecordOwner] = new UserRow(IsDisabled: false, IsApplication: false);
@@ -97,7 +100,7 @@ public class GrantExpiryReminderJobTests
             });
         SetUpCreate();
 
-        _job = BuildJob(_ => new IdempotencyService(_cache, NullLogger<IdempotencyService>.Instance));
+        _job = BuildJob(_ => new IdempotencyService(_cache, _locks.NewStore(), NullLogger<IdempotencyService>.Instance));
     }
 
     // ── Which grants, and which reminder ────────────────────────────────────────────────────────
@@ -543,6 +546,44 @@ public class GrantExpiryReminderJobTests
         _notifications.Should().BeEmpty();
     }
 
+    [Fact(DisplayName = "#4300: the claims' store gives no answer on the grant's last day — nothing is sent, the reminder is failed, and the attempt throws so the scheduler retries")]
+    public async Task ExecuteAsync_LastDayClaimGetsNoAnswer_SendsNothing_AndThrowsSoTheSchedulerRetries()
+    {
+        Seed(0, grantedBy: Granter);
+        _locks.Down = true;
+
+        var act = () => RunAsync();
+
+        await act.Should().ThrowAsync<InvalidOperationException>();
+        _notifications.Should().BeEmpty();
+        Heartbeat()["Failed"].Should().Be(1);
+        Heartbeat()["LastDayFailed"].Should().Be(1);
+        Heartbeat()["ClaimHeld"].Should().Be(0, "no answer is not a held claim");
+
+        _locks.Down = false;
+        await RunAsync(attempt: 2);
+        _notifications.Should().ContainSingle("the retry finds the claim free");
+    }
+
+    [Fact(DisplayName = "#4300: the claims' store gives no answer on an earlier day — nothing is sent, the reminder is failed; tomorrow's run catches it up")]
+    public async Task ExecuteAsync_EarlierDayClaimGetsNoAnswer_SendsNothing_AndCountsAsFailed()
+    {
+        Seed(7, grantedBy: Granter);
+        _locks.Down = true;
+
+        await RunAsync();
+
+        _notifications.Should().BeEmpty();
+        Heartbeat()["Failed"].Should().Be(1);
+        Heartbeat()["LastDayFailed"].Should().Be(0);
+        Heartbeat()["ClaimHeld"].Should().Be(0);
+
+        _locks.Down = false;
+        _time.Advance(TimeSpan.FromDays(1));
+        await RunAsync();
+        _notifications.Should().ContainSingle();
+    }
+
     [Fact]
     public async Task ExecuteAsync_EarlierDayClaimStillHeld_IsReportedNotThrown()
     {
@@ -572,7 +613,7 @@ public class GrantExpiryReminderJobTests
     [Fact]
     public async Task ExecuteAsync_OneRowFailsUnexpectedly_TheOtherGrantsAreStillReminded()
     {
-        var job = BuildJob(_ => new FailsFirstCheckIdempotency(new IdempotencyService(_cache, NullLogger<IdempotencyService>.Instance)));
+        var job = BuildJob(_ => new FailsFirstCheckIdempotency(new IdempotencyService(_cache, _locks.NewStore(), NullLogger<IdempotencyService>.Instance)));
         Seed(7, grantedBy: Granter);
         Seed(7, grantedBy: Granter);
 
@@ -790,10 +831,10 @@ public class GrantExpiryReminderJobTests
         public Task MarkEventAsProcessedAsync(string eventId, TimeSpan? expiration = null, CancellationToken cancellationToken = default)
             => Task.CompletedTask;
 
-        public Task<bool> TryAcquireProcessingLockAsync(string eventId, TimeSpan? lockDuration = null, CancellationToken cancellationToken = default)
+        public Task<bool> TryAcquireProcessingLockAsync(string eventId, string ownerId, TimeSpan? lockDuration = null, CancellationToken cancellationToken = default)
             => Task.FromResult(true);
 
-        public Task ReleaseProcessingLockAsync(string eventId, CancellationToken cancellationToken = default)
+        public Task ReleaseProcessingLockAsync(string eventId, string ownerId, CancellationToken cancellationToken = default)
             => Task.CompletedTask;
     }
 
@@ -804,9 +845,9 @@ public class GrantExpiryReminderJobTests
 
         public Task MarkEventAsProcessedAsync(string eventId, TimeSpan? expiration = null, CancellationToken cancellationToken = default) => Task.CompletedTask;
 
-        public Task<bool> TryAcquireProcessingLockAsync(string eventId, TimeSpan? lockDuration = null, CancellationToken cancellationToken = default) => Task.FromResult(true);
+        public Task<bool> TryAcquireProcessingLockAsync(string eventId, string ownerId, TimeSpan? lockDuration = null, CancellationToken cancellationToken = default) => Task.FromResult(true);
 
-        public Task ReleaseProcessingLockAsync(string eventId, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task ReleaseProcessingLockAsync(string eventId, string ownerId, CancellationToken cancellationToken = default) => Task.CompletedTask;
     }
 
     /// <summary>A claim left behind by a release that failed: never sent, but the claim cannot be taken.</summary>
@@ -816,9 +857,9 @@ public class GrantExpiryReminderJobTests
 
         public Task MarkEventAsProcessedAsync(string eventId, TimeSpan? expiration = null, CancellationToken cancellationToken = default) => Task.CompletedTask;
 
-        public Task<bool> TryAcquireProcessingLockAsync(string eventId, TimeSpan? lockDuration = null, CancellationToken cancellationToken = default) => Task.FromResult(false);
+        public Task<bool> TryAcquireProcessingLockAsync(string eventId, string ownerId, TimeSpan? lockDuration = null, CancellationToken cancellationToken = default) => Task.FromResult(false);
 
-        public Task ReleaseProcessingLockAsync(string eventId, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task ReleaseProcessingLockAsync(string eventId, string ownerId, CancellationToken cancellationToken = default) => Task.CompletedTask;
     }
 
     /// <summary>Throws on the very first check, then delegates — one row failing for a reason nobody anticipated.</summary>
@@ -834,11 +875,11 @@ public class GrantExpiryReminderJobTests
         public Task MarkEventAsProcessedAsync(string eventId, TimeSpan? expiration = null, CancellationToken cancellationToken = default)
             => inner.MarkEventAsProcessedAsync(eventId, expiration, cancellationToken);
 
-        public Task<bool> TryAcquireProcessingLockAsync(string eventId, TimeSpan? lockDuration = null, CancellationToken cancellationToken = default)
-            => inner.TryAcquireProcessingLockAsync(eventId, lockDuration, cancellationToken);
+        public Task<bool> TryAcquireProcessingLockAsync(string eventId, string ownerId, TimeSpan? lockDuration = null, CancellationToken cancellationToken = default)
+            => inner.TryAcquireProcessingLockAsync(eventId, ownerId, lockDuration, cancellationToken);
 
-        public Task ReleaseProcessingLockAsync(string eventId, CancellationToken cancellationToken = default)
-            => inner.ReleaseProcessingLockAsync(eventId, cancellationToken);
+        public Task ReleaseProcessingLockAsync(string eventId, string ownerId, CancellationToken cancellationToken = default)
+            => inner.ReleaseProcessingLockAsync(eventId, ownerId, cancellationToken);
     }
 
     /// <summary>An <see cref="IDistributedCache"/> whose entries expire on the test's fake clock.</summary>
