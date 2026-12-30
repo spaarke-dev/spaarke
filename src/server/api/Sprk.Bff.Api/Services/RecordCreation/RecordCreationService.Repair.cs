@@ -65,6 +65,7 @@ internal sealed partial class RecordCreationService
     /// (<see cref="RecordTableRule.WriterOnlyColumns"/>). A Procedure Version is created, owned and changed by <c>ProcedureService</c>, so
     /// registering it must not make Repair read, map into or re-own it: it stays exactly what it was before the entry, a table this service
     /// does not create (<see cref="RecordRepairReason.TableUnsupported"/>, neutral wording; not "append-only", which it is not).
+    /// ebilling-r1 #4482: and <c>sprk_procedure</c> and <c>sprk_ratecard</c>, registered only for who retired or published the row and when.
     /// spaarke-ai-platform-consolidation-r1 task 062 (uac-r2 review): and <c>sprk_playbookrun</c>, registered only for its two writer-only person
     /// columns; a run row is created, owned and changed by <c>PlaybookRunRecordStore</c> alone.
     /// spaarke-rules-engine-r1 task 418 (uac-r2 pass 1 item 2): and <c>sprk_policy</c> / <c>sprk_policyversion</c>, registered only for the columns that
@@ -77,7 +78,7 @@ internal sealed partial class RecordCreationService
     /// <c>RecordOwnershipResolver</c> and the family stamp themselves.</para>
     /// </summary>
     internal static readonly IReadOnlySet<string> NotCreatedHereTables =
-        new HashSet<string>(["sprk_procedureversion", "sprk_playbookrun", "sprk_policy", "sprk_policyversion", "sprk_iprenewal", .. RecordTableRules.IpReferenceTables], StringComparer.OrdinalIgnoreCase);
+        new HashSet<string>(["sprk_procedure", "sprk_procedureversion", "sprk_ratecard", "sprk_playbookrun", "sprk_policy", "sprk_policyversion", "sprk_iprenewal", .. RecordTableRules.IpReferenceTables], StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
     /// Task 052b (owner 2026-11-08): the chat create's <c>task</c> and <c>account</c> are registered for the create only. Repair

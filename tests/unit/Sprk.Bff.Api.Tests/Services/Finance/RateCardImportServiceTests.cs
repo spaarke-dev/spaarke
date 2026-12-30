@@ -33,6 +33,9 @@ public sealed class RateCardImportServiceTests
     private static readonly Guid TeamId = Guid.NewGuid();
     internal static readonly Guid UsdId = Guid.NewGuid();
     private static readonly Guid CallerOid = Guid.NewGuid();
+
+    /// <summary>#4482: the systemuser a publish is asked by.</summary>
+    internal static readonly Guid Person = Guid.NewGuid();
     private static readonly StoredFileParent VersionParent = new(StoredFileParentKind.ProcedureVersion, VersionId);
 
     // ── Workbook helpers (rows are positional per RateCardWorkbook's column order) ──
@@ -197,8 +200,11 @@ public sealed class RateCardImportServiceTests
                 .Returns(Task.CompletedTask);
         }
 
+        public TimeProvider Clock = TimeProvider.System;
+
         public RateCardImportService Service() => new(
-            Entities.Object, Files.Service, Ownership.Object, Mock.Of<ILogger<RateCardImportService>>());
+            Entities.Object, Files.Service, Ownership.Object, Mock.Of<ILogger<RateCardImportService>>())
+        { Clock = Clock };
 
         /// <summary>A plain update faults and changes nothing.</summary>
         public bool UpdateIsLost;
@@ -1209,7 +1215,7 @@ public sealed class RateCardImportServiceTests
             StoredRate(cardId, "C", otherFirmPending, null, new DateTime(2026, 1, 1), null),
             StoredRate(cardId, "D", null, 100000004, new DateTime(2026, 1, 1), null));
 
-        var outcome = await h.Service().PublishAsync(cardId, VersionId, default);
+        var outcome = await h.Service().PublishAsync(cardId, VersionId, Person, default);
 
         outcome.Kind.Should().Be(RateCardOutcomeKind.Done);
         outcome.Value!.Status.Should().Be("Published");
@@ -1224,6 +1230,40 @@ public sealed class RateCardImportServiceTests
         ((OptionSetValue)update.Fields["statuscode"]).Value.Should().Be(RateCardImportService.CardPublished);
     }
 
+    [Fact(DisplayName = "#4482: publishing a rate card records who published it and when, in the write that makes it Published; publishing again changes nothing")]
+    public async Task Publish_RecordsWhoAndWhen_Once()
+    {
+        var instant = new DateTimeOffset(2027, 3, 1, 10, 15, 30, TimeSpan.Zero);
+        var h = new Harness { Clock = new Microsoft.Extensions.Time.Testing.FakeTimeProvider(instant) };
+        var cardId = Guid.NewGuid();
+        var published = Card(Guid.NewGuid());
+        published["statuscode"] = new OptionSetValue(RateCardImportService.CardPublished);
+        h.Seed(Card(cardId), StoredRate(cardId, "D", null, 100000004, new DateTime(2026, 1, 1), null), published);
+
+        (await h.Service().PublishAsync(cardId, VersionId, Person, default)).Kind.Should().Be(RateCardOutcomeKind.Done);
+        (await h.Service().PublishAsync(published.Id, VersionId, Guid.NewGuid(), default)).Kind.Should().Be(RateCardOutcomeKind.Refused);
+
+        var fields = h.Updated.Should().ContainSingle(u => u.Entity == "sprk_ratecard").Subject.Fields;
+        ((OptionSetValue)fields["statuscode"]).Value.Should().Be(RateCardImportService.CardPublished);
+        var by = (EntityReference)fields[RateCardImportService.CardPublishedByColumn];
+        (by.LogicalName, by.Id).Should().Be(("systemuser", Person));
+        fields[RateCardImportService.CardPublishedOnColumn].Should().Be(instant.UtcDateTime);
+    }
+
+    [Fact(DisplayName = "#4482: without a person a rate card is not published and nothing is written")]
+    public async Task Publish_WithoutAPerson_WritesNothing()
+    {
+        var h = new Harness();
+        var cardId = Guid.NewGuid();
+        h.Seed(Card(cardId), StoredRate(cardId, "D", null, 100000004, new DateTime(2026, 1, 1), null));
+
+        var act = () => h.Service().PublishAsync(cardId, VersionId, Guid.Empty, default);
+
+        await act.Should().ThrowAsync<ArgumentException>();
+        h.Updated.Should().BeEmpty();
+        h.BulkUpdated.Should().BeEmpty();
+    }
+
     [Fact]
     public async Task Publish_RefusesRangesOverlappingAfterAFormEdit_AndChangesNothing()
     {
@@ -1234,7 +1274,7 @@ public sealed class RateCardImportServiceTests
             StoredRate(cardId, "Jane H1", jane, null, new DateTime(2026, 1, 1), new DateTime(2026, 6, 30)),
             StoredRate(cardId, "Jane H2 (edited on the form)", jane, null, new DateTime(2026, 6, 1), new DateTime(2026, 12, 31)));
 
-        var outcome = await h.Service().PublishAsync(cardId, VersionId, default);
+        var outcome = await h.Service().PublishAsync(cardId, VersionId, Person, default);
 
         outcome.Kind.Should().Be(RateCardOutcomeKind.Invalid);
         outcome.Errors.Should().ContainSingle().Which.Message.Should().Contain("overlaps");
@@ -1252,7 +1292,7 @@ public sealed class RateCardImportServiceTests
             StoredRate(cardId, "Jane H1", jane, null, new DateTime(2026, 1, 1), null));
         h.TruncatedEntity = "sprk_ratecardrate";
 
-        var outcome = await h.Service().PublishAsync(cardId, VersionId, default);
+        var outcome = await h.Service().PublishAsync(cardId, VersionId, Person, default);
 
         outcome.Kind.Should().Be(RateCardOutcomeKind.Refused);
         outcome.ErrorCode.Should().Be(RateCardImportService.CodeResultTruncated);
@@ -1287,7 +1327,7 @@ public sealed class RateCardImportServiceTests
             StoredRate(cardId, "Nobody", null, null, new DateTime(2026, 1, 1), null),
             StoredRate(cardId, "Backwards", null, 100000006, new DateTime(2026, 5, 1), new DateTime(2026, 1, 1)));
 
-        var outcome = await h.Service().PublishAsync(cardId, VersionId, default);
+        var outcome = await h.Service().PublishAsync(cardId, VersionId, Person, default);
 
         outcome.Kind.Should().Be(RateCardOutcomeKind.Invalid);
         outcome.Errors.Select(e => e.Message).Should().Contain(m => m.Contains("P2") && m.Contains("overlaps"))
@@ -1304,8 +1344,8 @@ public sealed class RateCardImportServiceTests
         var published = Guid.NewGuid();
         h.Seed(Card(published, RateCardImportService.CardPublished));
 
-        var already = await h.Service().PublishAsync(published, VersionId, default);
-        var missing = await h.Service().PublishAsync(Guid.NewGuid(), VersionId, default);
+        var already = await h.Service().PublishAsync(published, VersionId, Person, default);
+        var missing = await h.Service().PublishAsync(Guid.NewGuid(), VersionId, Person, default);
 
         already.Kind.Should().Be(RateCardOutcomeKind.Refused);
         already.StatusCode.Should().Be(409);
@@ -1328,7 +1368,7 @@ public sealed class RateCardImportServiceTests
         h.Seed(card, Tkp(jane, RateCardImportService.TimekeeperPending),
             StoredRate(cardId, "Jane", jane, null, new DateTime(2026, 1, 1), null));
 
-        var outcome = await h.Service().PublishAsync(cardId, checkedVersion, default);
+        var outcome = await h.Service().PublishAsync(cardId, checkedVersion, Person, default);
 
         outcome.Kind.Should().Be(RateCardOutcomeKind.Refused);
         outcome.StatusCode.Should().Be(409);
@@ -1345,7 +1385,7 @@ public sealed class RateCardImportServiceTests
     {
         var (h, cardId) = CardOnAVersion(status);
 
-        var outcome = await h.Service().PublishAsync(cardId, VersionId, default);
+        var outcome = await h.Service().PublishAsync(cardId, VersionId, Person, default);
 
         outcome.Kind.Should().Be(RateCardOutcomeKind.Refused);
         outcome.StatusCode.Should().Be(409);
@@ -1362,7 +1402,7 @@ public sealed class RateCardImportServiceTests
     {
         var (h, cardId) = CardOnAVersion(status);
 
-        var outcome = await h.Service().PublishAsync(cardId, VersionId, default);
+        var outcome = await h.Service().PublishAsync(cardId, VersionId, Person, default);
 
         outcome.Kind.Should().Be(RateCardOutcomeKind.Done);
         h.Updated.Should().ContainSingle().Which.Id.Should().Be(cardId);
@@ -1375,7 +1415,7 @@ public sealed class RateCardImportServiceTests
         var (h, cardId) = CardOnAVersion(ProcedureEntity.VersionStatusDraft);
         h.BeforeConditionalUpdate = () => h.Rows["sprk_procedureversion"].Single().RowVersion = "2";
 
-        var outcome = await h.Service().PublishAsync(cardId, VersionId, default);
+        var outcome = await h.Service().PublishAsync(cardId, VersionId, Person, default);
 
         outcome.StatusCode.Should().Be(409);
         outcome.ErrorCode.Should().Be(RateCardImportService.CodeChanged);
@@ -1389,7 +1429,7 @@ public sealed class RateCardImportServiceTests
         h.Entities.Setup(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "sprk_ratecardrate" && q.LinkEntities.Count > 0), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new InvalidOperationException("simulated Dataverse 429"));
 
-        var outcome = await h.Service().PublishAsync(cardId, VersionId, default);
+        var outcome = await h.Service().PublishAsync(cardId, VersionId, Person, default);
 
         outcome.StatusCode.Should().Be(503);
         outcome.ErrorCode.Should().Be("ratecard.rates_unknown");
@@ -1403,7 +1443,7 @@ public sealed class RateCardImportServiceTests
         var (h, cardId) = CardOnAVersion(ProcedureEntity.VersionStatusDraft);
         h.BeforeConditionalUpdate = () => h.Rows["sprk_ratecard"].Single().RowVersion = "2";
 
-        var outcome = await h.Service().PublishAsync(cardId, VersionId, default);
+        var outcome = await h.Service().PublishAsync(cardId, VersionId, Person, default);
 
         outcome.Kind.Should().Be(RateCardOutcomeKind.Refused);
         outcome.StatusCode.Should().Be(409);
@@ -1417,7 +1457,7 @@ public sealed class RateCardImportServiceTests
         var (h, cardId) = CardOnAVersion(ProcedureEntity.VersionStatusDraft);
         h.Rows["sprk_ratecard"].Single().RowVersion = null;
 
-        var act = () => h.Service().PublishAsync(cardId, VersionId, default);
+        var act = () => h.Service().PublishAsync(cardId, VersionId, Person, default);
 
         await act.Should().ThrowAsync<InvalidOperationException>();
         h.Updated.Should().BeEmpty();
@@ -1448,7 +1488,7 @@ public sealed class RateCardImportServiceTests
         unversioned.Attributes.Remove("sprk_procedureversion");
         h.Seed(unversioned);
 
-        var outcome = await h.Service().PublishAsync(cardId, Guid.NewGuid(), default);
+        var outcome = await h.Service().PublishAsync(cardId, Guid.NewGuid(), Person, default);
 
         outcome.StatusCode.Should().Be(409);
         outcome.ErrorCode.Should().Be(RateCardImportService.CodeVersionChanged);
@@ -1469,7 +1509,7 @@ public sealed class RateCardImportServiceTests
         h.Seed(card, Tkp(jane, RateCardImportService.TimekeeperPending),
             StoredRate(cardId, "Jane", jane, null, new DateTime(2026, 1, 1), null));
 
-        var outcome = await h.Service().PublishAsync(cardId, checkedVersion, default);
+        var outcome = await h.Service().PublishAsync(cardId, checkedVersion, Person, default);
 
         outcome.Kind.Should().Be(RateCardOutcomeKind.Done);
         h.Updated.Should().ContainSingle().Which.Id.Should().Be(cardId);
@@ -1484,7 +1524,7 @@ public sealed class RateCardImportServiceTests
         h.Created.Where(e => e.LogicalName == "sprk_ratecard")
             .Should().OnlyContain(c => c.GetAttributeValue<OptionSetValue>("statuscode").Value == RateCardImportService.CardDraft);
 
-        var published = await h.Service().PublishAsync(imported.Value!.RateCardId, VersionId, default);
+        var published = await h.Service().PublishAsync(imported.Value!.RateCardId, VersionId, Person, default);
 
         published.Kind.Should().Be(RateCardOutcomeKind.Done);
         published.Value!.TimekeepersApproved.Should().Be(2);

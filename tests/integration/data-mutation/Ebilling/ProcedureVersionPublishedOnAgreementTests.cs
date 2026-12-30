@@ -7,8 +7,8 @@ using Xunit;
 namespace Sprk.Bff.Api.Tests.DataMutation.Ebilling;
 
 /// <summary>
-/// ebilling-r1 DEF-061 (owner decision 2026-11-09): <c>sprk_procedureversion.sprk_publishedon</c>, the server's publish stamp, is an optional,
-/// not-secured Date and Time column (user local: an instant). Three artifacts must agree:
+/// ebilling-r1 DEF-061 (owner decision 2026-11-09): <c>sprk_procedureversion.sprk_publishedon</c>, the server's publish stamp, is an optional
+/// Date and Time column (user local: an instant), field-secured from #4482. Three artifacts must agree:
 /// <c>scripts/ebilling/Deploy-EbillingProcedureVersionPublishedOn.ps1</c> (what an operator applies, and the deploy gate's <c>-Verify</c>), the
 /// SpaarkeMaster solution source (<c>Entities/sprk_procedureversion/Entity.xml</c>, what a new stamp gets) and the BFF's column name
 /// (<see cref="ProcedureEntity.VersionPublishedOnColumn"/>). Read as text (no PowerShell host, no network); the script parser is exercised on
@@ -30,8 +30,8 @@ public class ProcedureVersionPublishedOnAgreementTests
         Agrees(Analyse(ReadScript())).Should().BeTrue("the script must create sprk_procedureversion.sprk_publishedon");
     }
 
-    [Fact(DisplayName = "DEF-061: the solution source has sprk_publishedon as an optional, not-secured, user-local Date and Time column")]
-    public void TheSolution_CarriesAnOptionalUserLocalDateTime_NotSecured()
+    [Fact(DisplayName = "DEF-061: the solution source has sprk_publishedon as an optional, field-secured, user-local Date and Time column")]
+    public void TheSolution_CarriesAnOptionalUserLocalDateTime_Secured()
     {
         var attributes = XDocument.Load(EntityXml()).Descendants("attribute").ToArray();
         var stamp = attributes.Single(a => (string?)a.Element("LogicalName") == Column);
@@ -41,7 +41,7 @@ public class ProcedureVersionPublishedOnAgreementTests
         ((string?)stamp.Element("Format")).Should().Be("datetime", "Date and Time (the date-only form is 'date')");
         ((string?)stamp.Element("Behavior")).Should().Be("1", "user local: an instant, stored UTC (the time-zone-independent form, 3, would store a wall-clock literal)");
         ((string?)stamp.Element("RequiredLevel")).Should().Be("none", "empty on a Draft and on a version published before the column existed");
-        ((string?)stamp.Element("IsSecured")).Should().Be("0", "no field security is added by DEF-061 (the report says why it may be needed)");
+        ((string?)stamp.Element("IsSecured")).Should().Be("1", "only the BFF writes it (#4482)");
         ((string?)stamp.Element("IsAuditEnabled")).Should().Be("1", "the sibling columns of the table are audited, and the stamp is evidence");
         stamp.Element("DefaultValue").Should().BeNull("no default: an empty stamp is a fact");
     }
@@ -115,7 +115,9 @@ public class ProcedureVersionPublishedOnAgreementTests
             .Where(f => f.Text.Contains("VersionPublishedOnColumn") || f.Text.Contains(Column, StringComparison.OrdinalIgnoreCase))
             .ToArray();
 
-        mentions.Select(m => m.File).Should().BeEquivalentTo(["ProcedureService.cs", "ProcedureResolver.cs", "RecordTableRules.cs"]);
+        // RateCardImportService names the rate card's own column of the same name (#4482), never the version's.
+        mentions.Select(m => m.File).Should().BeEquivalentTo(["ProcedureService.cs", "ProcedureResolver.cs", "RecordTableRules.cs", "RateCardImportService.cs"]);
+        mentions.Single(m => m.File == "RateCardImportService.cs").Text.Should().NotContain("VersionPublishedOnColumn");
 
         var assigns = new Regex(@"\[\s*(ProcedureEntity\.)?VersionPublishedOnColumn\s*\]\s*=(?!=)");
         mentions.Where(m => assigns.IsMatch(m.Text)).Select(m => m.File).Should().Equal(["ProcedureService.cs"], "the publish write is the only assignment");
