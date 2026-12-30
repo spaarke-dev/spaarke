@@ -192,6 +192,18 @@ public sealed class InvoiceSubmissionProcessingFlowTests
                     Apply(fields);
                     return Task.CompletedTask;
                 });
+            Entities.Setup(e => e.UpdateIfRowVersionMatchesAsync(
+                    FinanceBaseValues.SubmissionEntity, SubmissionId, It.IsAny<string>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
+                .Returns((string _, Guid _, string version, Dictionary<string, object> fields, CancellationToken _) =>
+                {
+                    if (version != Version.ToString(System.Globalization.CultureInfo.InvariantCulture))
+                    {
+                        return Task.FromException(new System.Data.DBConcurrencyException("the submission changed since it was read"));
+                    }
+
+                    Apply(fields);
+                    return Task.CompletedTask;
+                });
             // Dataverse's conditional bulk update: every row must be at the expected version, else nothing is applied and the call throws
             // DBConcurrencyException (DataverseServiceClientImpl.MapConditionalBulkFailure).
             Entities.Setup(e => e.BulkUpdateIfRowVersionsMatchAsync(FinanceBaseValues.SubmissionEntity, It.IsAny<List<(Guid id, Dictionary<string, object> fields, long rowVersion)>>(), It.IsAny<CancellationToken>()))

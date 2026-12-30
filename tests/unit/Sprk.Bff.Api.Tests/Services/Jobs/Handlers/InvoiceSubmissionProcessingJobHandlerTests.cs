@@ -326,6 +326,13 @@ public sealed class InvoiceSubmissionProcessingJobHandlerTests
         public Exception? SinkFault { get; set; }
         public Exception? UpdateFault { get; set; }
 
+        /// <summary>#5041: the submission's row version, raised by every write.</summary>
+        public long Version { get; set; } = 1;
+
+        /// <summary>#5041: what another copy of the job does just before a write of the handler reaches Dataverse.</summary>
+        public Action? BeforeWrite { get; set; }
+        public int ConditionalUpdates { get; private set; }
+
         public bool DocumentMissing { get; set; }
         public bool DownloadReturnsNothing { get; set; }
         public string PointerContainer { get; set; } = "drive-1";
@@ -376,7 +383,7 @@ public sealed class InvoiceSubmissionProcessingJobHandlerTests
         {
             var entities = new Mock<IGenericEntityService>(MockBehavior.Strict);
             entities.Setup(e => e.RetrieveAsync(FinanceBaseValues.SubmissionEntity, SubmissionId, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
-                .Returns((string _, Guid _, string[] _, CancellationToken _) =>
+                .Returns((string _, Guid _, string[] columns, CancellationToken _) =>
                 {
                     Events.Add("retrieve");
                     if (RetrieveFault is { } fault)
@@ -390,27 +397,50 @@ public sealed class InvoiceSubmissionProcessingJobHandlerTests
                             new OrganizationServiceFault { ErrorCode = -2147220969 }, "Does Not Exist"));
                     }
 
-                    return Task.FromResult(Copy(Row));
+                    var read = Copy(Row);
+                    if (columns.Contains("versionnumber"))
+                    {
+                        read["versionnumber"] = Version;
+                    }
+
+                    return Task.FromResult(read);
                 });
             entities.Setup(e => e.UpdateAsync(FinanceBaseValues.SubmissionEntity, SubmissionId, It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
                 .Returns((string _, Guid _, Dictionary<string, object> fields, CancellationToken _) =>
                 {
-                    var status = fields.TryGetValue("sprk_processingstatus", out var s) ? ((OptionSetValue)s).Value : (int?)null;
-                    status.Should().NotBe(Accepted, "the handler never writes Accepted; the after-steps write the terminal status, last");
-                    if (UpdateFault is { } fault)
-                    {
-                        return Task.FromException(fault);
-                    }
-
-                    Events.Add($"update:{status}");
-                    Writes.Add(new Dictionary<string, object>(fields));
-                    foreach (var (k, v) in fields)
-                    {
-                        Row[k] = v;
-                    }
-
-                    return Task.CompletedTask;
+                    BeforeWrite?.Invoke();
+                    return Write(fields);
                 });
+            entities.Setup(e => e.UpdateIfRowVersionMatchesAsync(
+                    FinanceBaseValues.SubmissionEntity, SubmissionId, It.IsAny<string>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
+                .Returns((string _, Guid _, string version, Dictionary<string, object> fields, CancellationToken _) =>
+                {
+                    ConditionalUpdates++;
+                    BeforeWrite?.Invoke();
+                    return version == Version.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                        ? Write(fields)
+                        : Task.FromException(new System.Data.DBConcurrencyException("the submission changed since it was read"));
+                });
+
+            Task Write(Dictionary<string, object> fields)
+            {
+                var status = fields.TryGetValue("sprk_processingstatus", out var s) ? ((OptionSetValue)s).Value : (int?)null;
+                status.Should().NotBe(Accepted, "the handler never writes Accepted; the after-steps write the terminal status, last");
+                if (UpdateFault is { } fault)
+                {
+                    return Task.FromException(fault);
+                }
+
+                Events.Add($"update:{status}");
+                Writes.Add(new Dictionary<string, object>(fields));
+                foreach (var (k, v) in fields)
+                {
+                    Row[k] = v;
+                }
+
+                Version++;
+                return Task.CompletedTask;
+            }
 
             // Task 094 (9.1 step 2): the source document's row - pointer, version and names in ONE retrieve.
             entities.Setup(e => e.RetrieveAsync(InvoiceSubmissionPersister.DocumentEntity, DocumentId, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
@@ -661,6 +691,62 @@ public sealed class InvoiceSubmissionProcessingJobHandlerTests
 
         rig.NothingRan.Should().BeTrue();
         rig.StatusWrites.Should().ContainSingle().Which.Item1.Should().Be(Failed);
+    }
+
+    [Theory(DisplayName = "#5041: an earlier copy commits between the final delivery's read and its Failed write: the submission keeps the copy's state and nobody is told it failed")]
+    [InlineData(Processing)]
+    [InlineData(Accepted)]
+    public async Task LockUnavailable_OnTheFinalDelivery_NeverFailsASubmissionThatWasJustCommitted(int status)
+    {
+        var rig = new Rig().HappyPath();
+        rig.Locks.Unavailable = true;
+        rig.BeforeWrite = () =>
+        {
+            rig.Row["sprk_processingstatus"] = new OptionSetValue(status);
+            rig.Row[InvoiceSubmissionPersister.SubmissionInvoice] = new EntityReference("sprk_invoice", InvoiceId);
+            rig.Version++;
+        };
+
+        (await rig.Build().ProcessAsync(FinalJob(), CancellationToken.None)).Status.Should().Be(JobStatus.Poisoned);
+
+        rig.StatusWrites.Should().BeEmpty();
+        rig.Row.GetAttributeValue<OptionSetValue>("sprk_processingstatus").Value.Should().Be(status);
+        rig.Bell.Created.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "#5041: a submission that changed but still has no invoice is read again and then Failed, and the submitter is told once")]
+    public async Task FinalFailure_AfterAnotherChange_IsWrittenAtTheNewVersion()
+    {
+        var rig = new Rig().HappyPath();
+        rig.Locks.Unavailable = true;
+        rig.BeforeWrite = () =>
+        {
+            if (rig.ConditionalUpdates == 1)
+            {
+                rig.Version++;
+            }
+        };
+
+        await rig.Build().ProcessAsync(FinalJob(), CancellationToken.None);
+
+        rig.ConditionalUpdates.Should().Be(2);
+        rig.StatusWrites.Should().ContainSingle().Which.Status.Should().Be(Failed);
+        rig.Bell.Created.Should().ContainSingle();
+    }
+
+    [Fact(DisplayName = "#5041: a submission that keeps changing is not marked Failed; the final delivery ends Poisoned and tells nobody")]
+    public async Task FinalFailure_OfASubmissionThatKeepsChanging_StopsWithoutWriting()
+    {
+        var rig = new Rig().HappyPath();
+        rig.Locks.Unavailable = true;
+        rig.BeforeWrite = () => rig.Version++;
+
+        (await rig.Build().ProcessAsync(FinalJob(), CancellationToken.None)).Status.Should().Be(JobStatus.Poisoned);
+
+        rig.ConditionalUpdates.Should().Be(InvoiceSubmissionProcessingJobHandler.FinalFailureReads);
+        rig.StatusWrites.Should().BeEmpty();
+        rig.Bell.Created.Should().BeEmpty();
+        rig.Log.Entries.Should().Contain(e => e.Message.Contains("could not be recorded"));
     }
 
     // ── 0c: the re-read ──

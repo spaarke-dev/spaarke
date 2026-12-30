@@ -1,4 +1,6 @@
+using System.Data;
 using System.Diagnostics;
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.Extensions.Options;
@@ -92,7 +94,10 @@ public sealed class InvoiceSubmissionProcessingJobHandler : IJobHandler
     /// <summary>Task 095c-4: the code of a firm that changed again while the job re-evaluated. Transient.</summary>
     internal const string FirmChangedCode = SubmissionReasonCodes.FirmChanged;
 
-    private static readonly string[] StatusColumns = ["sprk_processingstatus", InvoiceSubmissionPersister.SubmissionInvoice];
+    private static readonly string[] StatusColumns = ["sprk_processingstatus", InvoiceSubmissionPersister.SubmissionInvoice, "versionnumber"];
+
+    /// <summary>#5041: how often the final delivery reads the submission again when it changed before Failed was written.</summary>
+    internal const int FinalFailureReads = 5;
 
     /// <summary>
     /// ebilling-r1 task 092 (review F1): the waits between reads of an upload whose malware scan has no verdict yet, within ONE delivery.
@@ -230,7 +235,8 @@ public sealed class InvoiceSubmissionProcessingJobHandler : IJobHandler
         }
         finally
         {
-            // Here, not with the try: the failure writes above still run under the lock.
+            // Here, not with the try: when the lock was taken, the failure writes above still run under it. When it was not (its store gave no
+            // answer), TransientAsync's version condition is what keeps this delivery off a copy that is still running (#5041).
             if (heartbeat is not null)
             {
                 await heartbeat.DisposeAsync().ConfigureAwait(false);
@@ -625,6 +631,9 @@ public sealed class InvoiceSubmissionProcessingJobHandler : IJobHandler
     /// A transient failure: Failure (the broker redelivers) until the final delivery. On the final delivery a submission that committed no
     /// invoice is marked Failed; one that links its invoice stays Processing so a replay of the dead-lettered message resumes it (and its
     /// <c>sprk_adminattention</c> says so, R3). Either way the job is Poisoned.
+    /// <para>#5041: this can run without the lock (its store gave no answer) while an earlier copy of the job still works, so Failed is written
+    /// only at the version just read. A submission that changed in between is read and judged again: one that copy linked or finished keeps its
+    /// state, and the submitter is not told that it failed.</para>
     /// </summary>
     private async Task<JobOutcome> TransientAsync(
         JobContract job, Guid submissionId, string reasonCode, Stopwatch stopwatch, CancellationToken ct)
@@ -636,31 +645,45 @@ public sealed class InvoiceSubmissionProcessingJobHandler : IJobHandler
 
         try
         {
-            var row = await ReadSubmissionAsync(submissionId, StatusColumns, ct).ConfigureAwait(false);
-            if (row is null)
+            for (var read = 1; ; read++)
             {
-                return JobOutcome.Poisoned(job.JobId, JobType, reasonCode, job.Attempt, stopwatch.Elapsed);
-            }
-
-            var status = row.GetAttributeValue<OptionSetValue>(InvoiceSubmissionPersister.SubmissionStatus)?.Value;
-            var linked = row.GetAttributeValue<EntityReference>(InvoiceSubmissionPersister.SubmissionInvoice) is { Id: var l } && l != Guid.Empty;
-            if (IsTerminal(status) || linked)
-            {
-                _logger.LogWarning(
-                    "Invoice submission job {JobId}: final delivery failed ({ReasonCode}); submission {SubmissionId} keeps its state (linked: {Linked})",
-                    job.JobId, reasonCode, submissionId, linked);
-                if (linked && !IsTerminal(status))
+                var row = await ReadSubmissionAsync(submissionId, StatusColumns, ct).ConfigureAwait(false);
+                if (row is null)
                 {
-                    // R3 (D-133): it stays Processing for good (the message is dead-lettered), so the administrator is told. Not a status write.
-                    await AdminAttentionText.NoteAsync(_entities, submissionId, null, AdminAttentionText.StoppedNote(reasonCode), _logger, ct)
-                        .ConfigureAwait(false);
+                    return JobOutcome.Poisoned(job.JobId, JobType, reasonCode, job.Attempt, stopwatch.Elapsed);
                 }
-            }
-            else
-            {
-                _logger.LogWarning("Invoice submission job {JobId}: final delivery failed; submission {SubmissionId} Failed ({ReasonCode})", job.JobId, submissionId, reasonCode);
-                await MarkFailedAsync(submissionId, reasonCode, ct).ConfigureAwait(false);
-                await NotifySubmitterAsync(submissionId, SubmissionOutcomeKind.Failed, invoiceId: null).ConfigureAwait(false);
+
+                var status = row.GetAttributeValue<OptionSetValue>(InvoiceSubmissionPersister.SubmissionStatus)?.Value;
+                var linked = row.GetAttributeValue<EntityReference>(InvoiceSubmissionPersister.SubmissionInvoice) is { Id: var l } && l != Guid.Empty;
+                if (IsTerminal(status) || linked)
+                {
+                    _logger.LogWarning(
+                        "Invoice submission job {JobId}: final delivery failed ({ReasonCode}); submission {SubmissionId} keeps its state (linked: {Linked})",
+                        job.JobId, reasonCode, submissionId, linked);
+                    if (linked && !IsTerminal(status))
+                    {
+                        // R3 (D-133): it stays Processing for good (the message is dead-lettered), so the administrator is told. Not a status write.
+                        await AdminAttentionText.NoteAsync(_entities, submissionId, null, AdminAttentionText.StoppedNote(reasonCode), _logger, ct)
+                            .ConfigureAwait(false);
+                    }
+                }
+                else
+                {
+                    try
+                    {
+                        await _entities.UpdateIfRowVersionMatchesAsync(
+                            FinanceBaseValues.SubmissionEntity, submissionId, VersionOf(row), FailedFields(reasonCode), ct).ConfigureAwait(false);
+                    }
+                    catch (DBConcurrencyException) when (read < FinalFailureReads)
+                    {
+                        continue;
+                    }
+
+                    _logger.LogWarning("Invoice submission job {JobId}: final delivery failed; submission {SubmissionId} Failed ({ReasonCode})", job.JobId, submissionId, reasonCode);
+                    await NotifySubmitterAsync(submissionId, SubmissionOutcomeKind.Failed, invoiceId: null).ConfigureAwait(false);
+                }
+
+                break;
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
@@ -675,14 +698,22 @@ public sealed class InvoiceSubmissionProcessingJobHandler : IJobHandler
 
     /// <summary>
     /// Invariant: only called before an invoice is linked (every caller checks, or runs before the persister). A linked submission is made
-    /// Failed only by the commit gate's undo (task 094). The write is unconditional - it carries no status or version condition.
+    /// Failed only by the commit gate's undo (task 094). The write is unconditional - it carries no status or version condition - so the caller
+    /// must hold the submission's lock; the final failure, which may not, writes at the version it read (<see cref="TransientAsync"/>).
     /// </summary>
     private Task MarkFailedAsync(Guid submissionId, string reasonCode, CancellationToken ct) =>
-        _entities.UpdateAsync(FinanceBaseValues.SubmissionEntity, submissionId, new Dictionary<string, object>
-        {
-            [InvoiceSubmissionPersister.SubmissionStatus] = new OptionSetValue((int)InvoiceSubmissionStatus.Failed),
-            [InvoiceSubmissionPersister.SubmissionReasonCode] = reasonCode,
-        }, ct);
+        _entities.UpdateAsync(FinanceBaseValues.SubmissionEntity, submissionId, FailedFields(reasonCode), ct);
+
+    private static Dictionary<string, object> FailedFields(string reasonCode) => new()
+    {
+        [InvoiceSubmissionPersister.SubmissionStatus] = new OptionSetValue((int)InvoiceSubmissionStatus.Failed),
+        [InvoiceSubmissionPersister.SubmissionReasonCode] = reasonCode,
+    };
+
+    private static string VersionOf(Entity row) =>
+        row.TryGetAttributeValue<long>("versionnumber", out var version) && version > 0
+            ? version.ToString(CultureInfo.InvariantCulture)
+            : throw new InvalidOperationException("The submission's versionnumber could not be read, so Failed cannot be written safely.");
 
     /// <summary>
     /// Task 095b (owner 2026-11-03): tells the person who submitted that the submission ended. Called only AFTER the final status is committed
