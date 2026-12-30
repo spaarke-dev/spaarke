@@ -8,8 +8,8 @@
 | Field | Value |
 |---|---|
 | **Active** | **Build 112 is LIVE on dev** since 05:09:20Z 2026-12-30 (server `5c23b8f816`, Console `79d4084b32`, six more files). Watch PASSED 05:41Z |
-| **Next action** | mcp-r3's memory test 06:00Z to 07:00Z (OK given 05:58Z, start 06:00Z); after its end message the word to specialist-legal-agents (ten reviews), intake (NDA) and then ai-consolidation (one chat delete) |
-| **Expect** | mcp-r3 asks before its memory test (#4242), window offered 06:00Z to 07:00Z 2026-12-30: allow it only if no ebilling publish test, intake or contract run or deploy is going on. |
+| **Next action** | ai-consolidation deletes its one marked test chat now (word given 06:13Z). From 06:30Z: IP's checks (its message before the first right closes the way back to 111), intake's NDA, specialist-legal-agents' ten reviews (two at a time). Collect the results; read dev's memory again (about 3 GB held after mcp-r3's test) |
+| **Expect** | mcp-r2's new wording PR (#4959) and messaging's #4952 for the next dev build |
 | **Not to do** | Nothing at ACME, no cut commit yet. No build with #4841 to an environment without its nine columns (dev has them). No antivirus change. No Console or IP page from `973580ff5c` or later before its server |
 | **Background** | Two-hourly session check (this session's CronList, `17 */2 * * *`). The PC is loaded, `az` is slow: run Azure commands in parallel with timeouts. Tell system-monitor if a program hangs at start |
 | **Uncommitted** | None |
