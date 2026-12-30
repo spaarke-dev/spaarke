@@ -63,6 +63,7 @@ public sealed class RulesDataLibraryBoundaryGuardTests
         [Services + "Ip/IpFactSource.cs: reader is null ? " + Always] = "a read as the background system: an engine run, or the engine's check of a held item that a person confirms, which hands on a code; with a reader the question is asked",
         [Services + "Ip/IpClosedByMistakeReader.cs: " + Always] = "takes the skip limit of each right, no record",
         [Services + "Ip/Renewals/IpRenewalDecisionWriter.cs: " + Always] = "W5's judgement of what may be written; hands on a code or the skip limit, no record",
+        // A caller of IpRenewalPeriodWriter.WouldCreateAsync (none today) makes this reason untrue: that change corrects it, and uac-r2 reviews it.
         [Services + "Ip/Renewals/IpRenewalPeriodWriter.cs: " + Always] = "W3, in the background evaluation only (a person's commit with a renewal part is refused): judges what may be written; hands on a code",
         [Services + "Rules/Execution/Outcomes/Ip/IpRenewalRowReader.cs: " + Always] = "the engine's judgement of what may be written, in a background run and for a person's action; hands on a code, the period's state or a comparison, no record",
     };
