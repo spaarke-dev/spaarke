@@ -9,7 +9,7 @@
 |---|---|
 | **Active** | **Build 112 is LIVE on dev** since 05:09:20Z 2026-12-30 (server `5c23b8f816`, Console `79d4084b32`, six more files). Watch PASSED 05:41Z |
 | **Next action** | Chat delete PASSED 06:17Z. From 06:30Z: IP's checks (its message before the first right closes the way back to 111), intake's NDA, specialist-legal-agents' ten reviews (two at a time). Collect the results; read dev's memory again (about 3 GB held after mcp-r3's test) |
-| **Expect** | mcp-r2's new wording PR (#4959) and messaging's #4952 for the next dev build |
+| **Expect** | For the next dev build (113, not started): on master #4939 (ebilling), #4949 `557da21adf` (data-onboarding), #4944 `d006c5039d` (word-add-in, #4916: tell it the build number, and every save that ends Failed with OFFICE_012 "The document is saved, but"); expected: mcp-r2's wording #4959, messaging's #4952 |
 | **Not to do** | Nothing at ACME, no cut commit yet. No build with #4841 to an environment without its nine columns (dev has them). No antivirus change. No Console or IP page from `973580ff5c` or later before its server |
 | **Background** | Two-hourly session check (this session's CronList, `17 */2 * * *`). The PC is loaded, `az` is slow: run Azure commands in parallel with timeouts. Tell system-monitor if a program hangs at start |
 | **Uncommitted** | None |
@@ -112,7 +112,7 @@ The owner answers in the session that asked. Test data on dev: allowed inside th
 33. code-reuse `local_3dd16224-8038-4d8d-a0bc-81c2570fc793`: NEW: six sign-in steps in an incognito window (about 5 minutes; needed before library 2.2.0 goes anywhere else, ACME included). Then: the sign-in screen for 18 older pages, and the go for 2.2.0.
 31. intake `local_2df7a54d-6642-484c-b142-188761c4df4e`: RQST-0032 and RQST-0033 stay at Awaiting approval as test records: nobody decides them.
 32. specialist-legal-agents `local_4b9e6f54-af11-4f41-854e-60f66968649b`: treat three "Helios" files on master as false positives of its scan (its question; not checked by me).
-23. word-add-in: NEW: run the live check of its first fix on dev (two test users, one marked e-mail, one test record; recommend yes, it stays inside the test data rule). Do not nudge.
+23. word-add-in (#4944 merged): run the live check of its first fix on dev (two test users, one marked e-mail, one test record; recommend yes, it stays inside the test data rule). Do not nudge.
 22. Worktree `C:\code_files\spaarke-wt-qa-4046` holds an uncommitted edit to `host-budget.json`: keep or drop is the owner's decision; nobody touches it.
 
 ## Pull request
