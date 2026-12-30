@@ -9,6 +9,7 @@ Newest first. One section per deploy or rollback: date, surface, commit, who ask
 - **Gates:** full tests SUCCESS (run 52830929796, no "Failed!"), CI green; AGREE of uac-r2, rules-engine, IP and ebilling; 247 setting names unchanged; rights, renewals and families 0; IP's team not there yet; queues 0 active.
 - **Way back:** ask uac-r2 first, unless dev is down. Server first: 116 `e81be54b7c` (snapshot `C:/wtbffe-1e85f4a259/deploy/rollback/wwwroot-20261230T201338Z`), then the Console file of hash `9b2eb65ef488` and the page files `93bb96a466dc` and `5df855e50244` (restore points). Nothing to count.
 - **mcp-r2 #5015 PASS** as far as it goes: portfolio and matter finance answer in Copilot Chat, the e-mail card opens with its draft and matter. Not seen live: the "filed" text after a real send (nobody sent; open until an ordinary test e-mail goes out from the card), the alert text and the "not fully saved" warning (tests cover them).
+- **ebilling:** Invoice Review opens without a sign-in loop, two invoices with matter, dates, PDF and decision button, no "saved in part" (PASS). Not looked at: a blocked submission (none on dev), the invoice card in the Console (tests only).
 - **Watch:** 21:03Z to 21:37Z, running.
 
 ## 2026-12-30: Dev build 116, `e81be54b7c3fcda87c69d4133defa3c693c4bff1`, server, Console and Record Decisions page
