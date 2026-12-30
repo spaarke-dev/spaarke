@@ -2373,7 +2373,8 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
                 privilege.PrivilegeId,
                 privilege.Depth,
                 privilege.RecordFilterId != Guid.Empty
-                    || privilege.Depth is < Microsoft.Crm.Sdk.Messages.PrivilegeDepth.Basic or > Microsoft.Crm.Sdk.Messages.PrivilegeDepth.Global))];
+                    || privilege.Depth is < Microsoft.Crm.Sdk.Messages.PrivilegeDepth.Basic or > Microsoft.Crm.Sdk.Messages.PrivilegeDepth.Global,
+                privilege.BusinessUnitId))];
 
     /// <inheritdoc />
     /// <remarks>One <c>RetrieveEntityRequest</c> (relationships, published metadata), projected by <see cref="AssignCascadesOf"/>.
@@ -4259,7 +4260,8 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
 
     /// <summary>
     /// Pure (no-I/O) builder for <see cref="CreateMultipleAsync"/>: one <c>CreateMultipleRequest</c> whose <c>Targets</c> are the
-    /// rows in input order. Validated by <see cref="ValidateBulkTargets"/>; sets no optional parameter (ADR-002: no bypass).
+    /// rows in input order. Validated by <see cref="ValidateBulkTargets"/>; its only optional parameter is the flow suppression,
+    /// when <paramref name="suppressFlows"/> asks for it (ADR-002: no bypass of plug-ins).
     /// </summary>
     internal static Microsoft.Xrm.Sdk.Messages.CreateMultipleRequest BuildCreateMultipleRequest(IReadOnlyList<Entity> targets, bool suppressFlows)
     {

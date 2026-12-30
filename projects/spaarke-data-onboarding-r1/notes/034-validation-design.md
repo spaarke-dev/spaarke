@@ -279,13 +279,13 @@ Paths: `JOB` = `src/server/services/Sprk.Onboarding.Job`, `SD` = `src/server/sha
 
 `environment.role` (`RoleCheck`)
 - The rules are one file, `config/onboarding-migration-role.json`, that the role scripts and the job both read. Both refuse on a missing or unknown field and both give the file's hash (`rulesHash`). A change of the file is uac-r2's decision; the values are pinned in the Pester tests and in `MigrationRolePlanTests`.
-- Roles are compared by their root role and their route. A team other than the default team of the identity's own unit is a gap by itself.
-- What the identity can do over all its roles is asked by name: Create, Write, Assign, Delete and Share on every table the job writes, Read of the whole table where the job needs it, and every bypass privilege.
+- Roles are compared by their root role, their route and their business unit, and what the identity can do must count from its own unit; `-VerifyRoles` compares the unit too. A team other than the default team of the identity's own unit is a gap by itself.
+- What the identity can do over all its roles is asked by name: Create, Write, Assign, Delete and Share on every table the job writes, Read of the whole table where the job needs it, and every bypass privilege. Dataverse leaves out what is not held, so the planned rights in the answer prove that it is whole.
 
 `environment.automations` (`AutomationCheck`)
-- Listed: active plug-in steps on Create, Update and their bulk messages for the batch's tables or for every table; active classic workflows that start by themselves; business rules that run on the server; process flows; every active cloud flow by name, with "which table starts it: not read".
+- Listed: active plug-in steps on Create, Update and their bulk messages for the batch's tables or for every table; active classic workflows that start by themselves; business rules that run on the server; process flows; every active cloud flow of a solution by name, with "which table starts it: not read" (other flows are not in the table that is read, and the section says so); an active process of an unknown category, as an item of its own. Items and flows stand by id, all of them.
 - A step is Microsoft's only when its assembly's name, public key and managed state all say so. Microsoft's are counted. Every other item needs a disposition in the mapping (`automations.items`, by id) for its present fingerprint: `harmless` with a reason, or `deferred` with a reason, what is done later and by which step. `suppressed` does not exist for an item.
-- `automations.cloudFlows: suppressed` covers all cloud flows together. It is accepted for a table only when every writer of the batch's rows suppresses them (`LoadWriters`). A new pass that writes loaded rows is a line of that list first (`LoadWriterCensusTests`).
+- `automations.cloudFlows: suppressed` covers all cloud flows together. Every writer of the batch's rows must suppress them (`LoadWriters`); a writer that does not is a gap for its tables, whatever the mapping says and also when no flow is listed. A new pass that writes loaded rows is a line of that list first (`LoadWriterCensusTests`).
 - Of `workflow` only a fixed list of descriptive columns is read. Per table the audit switch, the number of audited columns, the calculated and rollup columns and the published duplicate rules (or "not read") are facts without a disposition.
 
 ### Slice 10: a person confirms a match

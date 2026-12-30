@@ -10,7 +10,7 @@ namespace Sprk.Onboarding.Job.Stages.Validate.EnvironmentChecks;
 
 /// <summary>
 /// The section <c>environment.role</c>: whether the job's own identity holds exactly what <see cref="MigrationRolePlan"/> says. It compares
-/// the teams the identity is in, the roles by their root role and route, the privileges of the migration role and of the default team's
+/// the teams the identity is in, the roles by their root role, route and business unit, the privileges of the migration role and of the default team's
 /// roles, and what Dataverse says the identity can do over all of them.
 /// </summary>
 /// <remarks>
@@ -53,6 +53,9 @@ internal sealed class RoleCheck(IGenericEntityService dataverse, SdkColumnReadPe
     /// <summary>The identity does not see every row of a table it must see whole.</summary>
     public const string ReadDepth = "read_depth";
 
+    /// <summary>A role, or a right, counts from another business unit than the identity's own.</summary>
+    public const string OtherUnit = "other_unit";
+
     private const string RoleTable = "role";
     private const string RoleId = "roleid";
     private const string RootRole = "parentrootroleid";
@@ -74,7 +77,7 @@ internal sealed class RoleCheck(IGenericEntityService dataverse, SdkColumnReadPe
             await RolesAsync(me, known, findings, ct).ConfigureAwait(false);
             if (known.IsWhole(_plan)) // half a list of names would prove half of what the identity can do
             {
-                await EffectiveAsync(me.User, known, findings, ct).ConfigureAwait(false);
+                await EffectiveAsync(me, known, findings, ct).ConfigureAwait(false);
             }
         }
 
@@ -153,6 +156,12 @@ internal sealed class RoleCheck(IGenericEntityService dataverse, SdkColumnReadPe
                     findings.Gap(code, ("role", name), ("rootRole", root.ToString()), ("route", RouteOf(isDirect)));
                 }
 
+                var unit = role.GetAttributeValue<EntityReference>(BusinessUnitScopes.UnitColumn).Id;
+                if (unit != me.Unit)
+                {
+                    findings.Gap(OtherUnit, ("role", name), ("rootRole", root.ToString()), ("route", RouteOf(isDirect)), ("unit", unit.ToString()));
+                }
+
                 var holds = await findings.AskAsync($"the privileges of the role {name}", () => dataverse.GetRolePrivilegesAsync(role.Id, ct), ct).ConfigureAwait(false);
                 if (holds is not null && !isDirect)
                 {
@@ -222,6 +231,11 @@ internal sealed class RoleCheck(IGenericEntityService dataverse, SdkColumnReadPe
     /// <summary>What a role that comes through the default team adds on the tables the job writes.</summary>
     private void OfTeamRole(Guid root, string name, IReadOnlyList<HeldPrivilege> holds, KnownPrivileges known, EnvironmentFindings findings)
     {
+        foreach (var bypass in (known.ByName ?? new Dictionary<Guid, string>()).Where(privilege => IsBypass(privilege.Value) && holds.Any(line => line.Id == privilege.Key)))
+        {
+            findings.Gap(Bypass, ("privilege", bypass.Value));
+        }
+
         foreach (var table in _plan.Written.Where(known.Tables.ContainsKey))
         {
             foreach (var privilege in known.Tables[table].Where(privilege => _plan.TeamRefusedRights.Contains(privilege.Right)))
@@ -237,7 +251,7 @@ internal sealed class RoleCheck(IGenericEntityService dataverse, SdkColumnReadPe
     }
 
     /// <summary>What Dataverse itself says the identity can do, over its own roles and those of its teams.</summary>
-    private async Task EffectiveAsync(Guid user, KnownPrivileges known, EnvironmentFindings findings, CancellationToken ct)
+    private async Task EffectiveAsync(Identity me, KnownPrivileges known, EnvironmentFindings findings, CancellationToken ct)
     {
         List<(string Table, TablePrivilege Privilege)> written = [.. _plan.Written.SelectMany(table =>
             known.Tables[table].Where(privilege => WrittenRights.Contains(privilege.Right)).Select(privilege => (table, privilege)))];
@@ -246,6 +260,11 @@ internal sealed class RoleCheck(IGenericEntityService dataverse, SdkColumnReadPe
         if (await findings.AskAsync("what the identity can do", HeldAsync, ct).ConfigureAwait(false) is not { } held)
         {
             return;
+        }
+
+        foreach (var unit in held.SelectMany(lines => lines).Select(line => line.Unit).Where(unit => unit != me.Unit).Distinct())
+        {
+            findings.Gap(OtherUnit, ("unit", unit.ToString()));
         }
 
         foreach (var (table, privilege) in written.Where(line => held.Contains(line.Privilege.Id)))
@@ -275,12 +294,12 @@ internal sealed class RoleCheck(IGenericEntityService dataverse, SdkColumnReadPe
         async Task<ILookup<Guid, HeldPrivilege>> HeldAsync()
         {
             List<string> names = [.. written.Concat(whole).Select(line => line.Privilege.Name).Concat(bypass.Select(privilege => privilege.Value)).Distinct(StringComparer.Ordinal)];
-            var answer = (await dataverse.GetHeldPrivilegesAsync(user, names, ct).ConfigureAwait(false)).ToLookup(line => line.Id);
+            var answer = (await dataverse.GetHeldPrivilegesAsync(me.User, names, ct).ConfigureAwait(false)).ToLookup(line => line.Id);
 
             // Dataverse leaves out what is not held and says nothing. The planned rights, which must be held, prove that it answered.
-            return written.TrueForAll(line => !_plan.Rights[line.Table].ContainsKey(line.Privilege.Right) || answer.Contains(line.Privilege.Id))
+            return answer.SelectMany(lines => lines).All(line => line.Unit != Guid.Empty) && written.TrueForAll(line => !_plan.Rights[line.Table].ContainsKey(line.Privilege.Right) || answer.Contains(line.Privilege.Id))
                 ? answer
-                : throw new InvalidDataException("A planned right is not in the answer.");
+                : throw new InvalidDataException("A planned right is not in the answer, or a right has no unit.");
         }
     }
 
@@ -297,10 +316,12 @@ internal sealed class RoleCheck(IGenericEntityService dataverse, SdkColumnReadPe
             return [];
         }
 
-        var query = new QueryExpression(RoleTable) { ColumnSet = new ColumnSet(NameColumn, RootRole) };
+        var query = new QueryExpression(RoleTable) { ColumnSet = new ColumnSet(NameColumn, RootRole, BusinessUnitScopes.UnitColumn) };
         query.Criteria.AddCondition(RoleId, ConditionOperator.In, [.. ids.Cast<object>()]);
         var roles = await RowsAsync(query, ct).ConfigureAwait(false);
-        return roles.Select(role => role.Id).ToHashSet().SetEquals(ids) ? roles : throw new InvalidDataException("A role is not shown.");
+        return roles.Select(role => role.Id).ToHashSet().SetEquals(ids) && roles.TrueForAll(role => role.GetAttributeValue<EntityReference>(BusinessUnitScopes.UnitColumn) is not null)
+            ? roles
+            : throw new InvalidDataException("A role, or its unit, is not shown.");
     }
 
     private async Task<List<Guid>> LinkedAsync(string table, string column, Guid holder, string target, CancellationToken ct)

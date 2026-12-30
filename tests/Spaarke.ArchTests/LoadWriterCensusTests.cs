@@ -14,7 +14,7 @@ namespace Spaarke.ArchTests;
 /// bulk writer's. A type there that calls a write of a Dataverse client is a line of <see cref="LoadWriters.All"/> or of
 /// <see cref="Bookkeeping"/>; there is no third kind.</para>
 /// <para><b>Known limits.</b> A pass written in another namespace is not seen, nor is a write by reflection or by a client of its own. The
-/// passes that come later are named in their tasks (037, 061, 062), which add their line here.</para>
+/// tasks of such passes carry the rule instead (import-staging-plan D1; tasks 037, 061 and 062).</para>
 /// <para><b>Component justification (CLAUDE.md section 11).</b> Existing: <see cref="BulkMessageSenderCensusTests"/> lists who sends bulk
 /// messages. Extension: a second pass may write one row at a time, which that census does not count. Cost of doing nothing: a new pass starts
 /// a flow per row under a mapping that says none starts.</para>
@@ -42,8 +42,8 @@ public class LoadWriterCensusTests
         RegexOptions.CultureInvariant);
 
     private static bool IsAClient(IlCallScan.FileMemberRef target) =>
-        target.Type is "Spaarke.Dataverse.IGenericEntityService" or "Spaarke.Dataverse.DataverseServiceClientImpl"
-            or "Spaarke.Dataverse.IDataverseService" or "Microsoft.Xrm.Sdk.IOrganizationService"
+        target.Type is "Spaarke.Dataverse.IGenericEntityService" or "Spaarke.Dataverse.DataverseServiceClientImpl" or "Microsoft.Xrm.Sdk.IOrganizationService"
+        || Regex.IsMatch(target.Type, @"^Spaarke\.Dataverse\.I\w*DataverseService$", RegexOptions.CultureInvariant)
         || target.Type.StartsWith("Microsoft.PowerPlatform.Dataverse.Client.", StringComparison.Ordinal);
 
     private static bool IsOfAnImport(string assembly, string type) =>
@@ -91,6 +91,8 @@ public class LoadWriterCensusTests
 
     private static readonly Regex RowRequest = new(@"(?<before>[\w(]*)\bnew\s+(?:[\w:.]+\.)?(?:Create|Update|Upsert)Request\b", RegexOptions.CultureInvariant);
 
+    private static readonly Regex TargetTypedRequest = new(@"\b(?:Create|Update|Upsert)Request\s+\w+\s*=\s*new\s*\(", RegexOptions.CultureInvariant);
+
     private static readonly Regex BulkSend = new(@"\b(?<call>CreateMultipleAsync|UpsertMultipleAsync|UpdateMultipleAsync)\s*\((?<rest>[^;]*)", RegexOptions.CultureInvariant);
 
     private static readonly Regex OtherSend = new(
@@ -106,6 +108,7 @@ public class LoadWriterCensusTests
         List<string> problems =
         [
             .. RowRequest.Matches(code).Where(m => m.Groups["before"].Value != "WithoutFlows(").Select(m => $"a row request outside WithoutFlows( (line {SourceScan.LineOf(code, m.Index)})"),
+            .. TargetTypedRequest.Matches(code).Select(m => $"a row request outside WithoutFlows( (line {SourceScan.LineOf(code, m.Index)})"),
             .. BulkSend.Matches(code).Where(m => !Regex.IsMatch(m.Groups["rest"].Value, @"\bsuppressFlows\s*:\s*true\b"))
                 .Select(m => $"{m.Groups["call"].Value} without suppressFlows: true (line {SourceScan.LineOf(code, m.Index)})"),
             .. OtherSend.Matches(code).Select(m => $"{m.Groups["call"].Value} cannot carry the suppression (line {SourceScan.LineOf(code, m.Index)})"),
@@ -136,6 +139,7 @@ public class LoadWriterCensusTests
     [Theory(DisplayName = "Task 034 guard control (must fire): a send without the suppression")]
     [InlineData("WithoutFlows(new UpdateRequest { Target = r })", "new UpdateRequest { Target = r }")]
     [InlineData("WithoutFlows(new CreateRequest { Target = r })", "(OrganizationRequest)new CreateRequest { Target = r }")]
+    [InlineData("var found =", "UpdateRequest later = new() { Target = row }; var found =")]
     [InlineData("suppressFlows: true", "suppressFlows: false")]
     [InlineData("suppressFlows: true, ", "")]
     [InlineData("SuppressFlows] = true", "SuppressFlows] = false")]
@@ -149,6 +153,7 @@ public class LoadWriterCensusTests
     [Theory(DisplayName = "Task 034 guard control: a write is found in the job and in an onboarding namespace, a read and another namespace are not")]
     [InlineData("Sprk.Onboarding.Job", "Sprk.Onboarding.Job.Stages.Load.SecondPass+<RunAsync>d__1::MoveNext", "Spaarke.Dataverse.IGenericEntityService", "UpdateAsync", true)]
     [InlineData("Sprk.Bff.Api", "Sprk.Bff.Api.Services.Onboarding.LaterPass::Run", "Microsoft.PowerPlatform.Dataverse.Client.ServiceClient", "ExecuteAsync", true)]
+    [InlineData("Sprk.Onboarding.Job", "Sprk.Onboarding.Job.Stages.Load.SecondPass::Run", "Spaarke.Dataverse.IEventDataverseService", "UpdateEventStatusAsync", true)]
     [InlineData("Sprk.Onboarding.Job", "Sprk.Onboarding.Job.Stages.Load.SecondPass::Run", "Spaarke.Dataverse.IGenericEntityService", "RetrieveMultipleAsync", false)]
     [InlineData("Sprk.Bff.Api", "Sprk.Bff.Api.Services.Finance.Writer::Run", "Spaarke.Dataverse.IGenericEntityService", "UpdateAsync", false)]
     public void Control_TheScan_SeesWritesOfAnImport(string assembly, string method, string client, string member, bool isFound) =>

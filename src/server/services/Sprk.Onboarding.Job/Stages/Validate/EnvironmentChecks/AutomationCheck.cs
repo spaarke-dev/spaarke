@@ -14,12 +14,13 @@ namespace Sprk.Onboarding.Job.Stages.Validate.EnvironmentChecks;
 /// <summary>
 /// The section <c>environment.automations</c>: what is switched on in the environment and starts when the batch's rows are written, and what
 /// the mapping says of each. A plug-in step that is not Microsoft's, a classic workflow, a business rule and a process flow each need a
-/// disposition for exactly the item as it is now. All cloud flows together may be suppressed.
+/// disposition for exactly the item as it is now, and so does an active process of a category this check does not know. All cloud flows
+/// together may be suppressed.
 /// </summary>
 /// <remarks>
 /// <para>It holds no batch back: an automation can change after the approval, so the load asks again and refuses on anything but
 /// <see cref="EnvironmentFindings.Passed"/>.</para>
-/// <para>Of a step's secure configuration the fingerprint holds the id.</para>
+/// <para>Of a step's secure configuration and of its handler outside Dataverse the fingerprint holds the id.</para>
 /// <para>Component justification (CLAUDE.md section 11): Existing: none reads the environment's automations. Extension: none. Cost of doing
 /// nothing: an import sets off, once per row, something nobody looked at.</para>
 /// </remarks>
@@ -34,11 +35,15 @@ internal sealed class AutomationCheck(IGenericEntityService dataverse, SdkColumn
     /// <summary>There are cloud flows, and the mapping does not say that they are suppressed.</summary>
     public const string CloudFlowsOpen = "cloud_flows_open";
 
-    /// <summary>A writer of a table of the batch starts cloud flows, and the mapping says that they are suppressed.</summary>
+    /// <summary>A writer of a table of the batch starts cloud flows. It counts whatever the mapping says and with no flow listed, because the
+    /// list has <see cref="FlowsOfSolutions"/> only.</summary>
     public const string FlowsNotSuppressed = "flows_not_suppressed";
 
     /// <summary>What the section says of the table of a cloud flow: its trigger cannot be read.</summary>
     public const string TableNotRead = "which table starts it: not read";
+
+    /// <summary>What the section says of the flows it lists.</summary>
+    public const string FlowsOfSolutions = "flows of solutions; others are not in this table";
 
     /// <summary>What the section says of the duplicate rules when they cannot be read whole.</summary>
     public const string NotRead = "not read";
@@ -83,8 +88,9 @@ internal sealed class AutomationCheck(IGenericEntityService dataverse, SdkColumn
             facts[table] = FactsOf(columns?.Values ?? [], audit, duplicateRules?[table]);
         }
 
-        // Listing the items judges them, so it comes before the state is told.
-        var listed = Listed(items.OrderBy(item => item.Kind, StringComparer.Ordinal).ThenBy(item => item.Name, StringComparer.Ordinal).ThenBy(item => item.Id), Judged);
+        // Listing the items judges them, so it comes before the state is told. They stand by id and not in a list, which would stop at a number.
+        var listed = new JsonObject(items.OrderBy(item => item.Kind, StringComparer.Ordinal).ThenBy(item => item.Name, StringComparer.Ordinal).ThenBy(item => item.Id)
+            .Select(item => KeyValuePair.Create(item.Id.ToString(), (JsonNode?)Judged(item))));
         return new ValidationCheckResult(
             findings.ToJson(
                 ("items", listed),
@@ -105,7 +111,6 @@ internal sealed class AutomationCheck(IGenericEntityService dataverse, SdkColumn
             return new JsonObject
             {
                 ["kind"] = item.Kind,
-                ["id"] = item.Id.ToString(),
                 [NameColumn] = item.Name,
                 ["table"] = item.Table,
                 ["starts"] = item.Starts,
@@ -126,7 +131,7 @@ internal sealed class AutomationCheck(IGenericEntityService dataverse, SdkColumn
             findings.Gap(CloudFlowsOpen, ("flows", flows.Count.ToString(CultureInfo.InvariantCulture)));
         }
 
-        foreach (var (table, writer) in areSuppressed ? tables.SelectMany(table => LoadWriters.ThatStartFlows(Writers, table).Select(writer => (table, writer))) : [])
+        foreach (var (table, writer) in tables.SelectMany(table => LoadWriters.ThatStartFlows(Writers, table).Select(writer => (table, writer))))
         {
             findings.Gap(FlowsNotSuppressed, ("table", table), ("writer", writer.Writer));
         }
@@ -134,12 +139,10 @@ internal sealed class AutomationCheck(IGenericEntityService dataverse, SdkColumn
         return new JsonObject
         {
             ["disposition"] = areSuppressed ? "suppressed" : null,
-            ["flows"] = Listed(flows.OrderBy(NameOf, StringComparer.Ordinal).ThenBy(flow => flow.Id), flow => new JsonObject
-            {
-                ["id"] = flow.Id.ToString(),
-                [NameColumn] = NameOf(flow),
-                ["table"] = TableNotRead,
-            }),
+            ["listed"] = FlowsOfSolutions,
+            ["total"] = flows.Count,
+            ["flows"] = new JsonObject(flows.OrderBy(NameOf, StringComparer.Ordinal).ThenBy(flow => flow.Id)
+                .Select(flow => KeyValuePair.Create(flow.Id.ToString(), (JsonNode?)new JsonObject { [NameColumn] = NameOf(flow), ["table"] = TableNotRead }))),
         };
     }
 
@@ -253,9 +256,10 @@ internal sealed class AutomationCheck(IGenericEntityService dataverse, SdkColumn
         }
     }
 
-    /// <summary>Whether a process other than a cloud flow starts by itself when a row of one of <paramref name="tables"/> is written.</summary>
+    /// <summary>Whether a process other than a cloud flow starts by itself when a row of one of <paramref name="tables"/> is written. Of an
+    /// unknown category nothing is known, so it counts for every table.</summary>
     private static bool StartsFor(Entity workflow, string[] tables) =>
-        tables.Contains(TextOf(workflow, "primaryentity")) && KindOf(workflow) switch
+        KindOf(workflow) == Kind.Unknown || tables.Contains(TextOf(workflow, "primaryentity")) && KindOf(workflow) switch
         {
             Kind.Workflow => ValueOf(workflow, "triggeroncreate") is true || TextOf(workflow, "triggeronupdateattributelist").Length > 0,
             Kind.BusinessRule => TextOf(workflow, "processtriggerscope") != "1", // 1: on one form only
@@ -272,15 +276,15 @@ internal sealed class AutomationCheck(IGenericEntityService dataverse, SdkColumn
             TextOf(workflow, "triggeronupdateattributelist"), TextOf(workflow, "processtriggerscope"), TextOf(workflow, "modifiedon")));
     }
 
-    /// <summary>What a process is, or null for one that only a person or another process starts. A category that is not known counts as a cloud
-    /// flow, so it is never left out.</summary>
+    /// <summary>What a process is, or null for one that only a person or another process starts.</summary>
     private static string? KindOf(Entity workflow) => TextOf(workflow, "category") switch
     {
         "0" => Kind.Workflow,
         "2" => Kind.BusinessRule,
         "4" => Kind.ProcessFlow,
+        "5" => Kind.CloudFlow,
         "1" or "3" or "6" => null, // a dialog, an action, a desktop flow
-        _ => Kind.CloudFlow,
+        _ => Kind.Unknown,
     };
 
     /// <summary>What Dataverse does by itself with a table's rows: facts, which nobody has to answer for.</summary>
@@ -333,6 +337,7 @@ internal sealed class AutomationCheck(IGenericEntityService dataverse, SdkColumn
         public const string BusinessRule = "businessRule";
         public const string ProcessFlow = "processFlow";
         public const string CloudFlow = "cloudFlow";
+        public const string Unknown = "unknownProcess";
     }
 
     private sealed record Item(string Kind, Guid Id, string Name, string Table, string Starts, string Fingerprint);

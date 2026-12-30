@@ -16,7 +16,7 @@ public sealed record LoadWriter(string Writer, IReadOnlyCollection<string>? Tabl
 /// <para>Component justification (CLAUDE.md section 11): Existing: the census of bulk senders in the ArchTests. Extension: a test's list cannot
 /// be asked by the job. Cost of doing nothing: a mapping's word that no flow starts is taken for a pass that starts them.</para>
 /// <para>Enforced by: <c>LoadWriterCensusTests</c>. It reads the job, the bulk writer and the onboarding namespaces; a pass written anywhere
-/// else is not seen.</para>
+/// else is not seen, so the tasks of such passes carry the rule (import-staging-plan D1; tasks 037, 061 and 062).</para>
 /// </remarks>
 public static class LoadWriters
 {

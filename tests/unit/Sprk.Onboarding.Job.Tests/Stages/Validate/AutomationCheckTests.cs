@@ -35,7 +35,7 @@ public sealed class AutomationCheckTests
             Reads = Read,
             TablePrivileges = table => [new TablePrivilege(ReadWorkflows, "prvRead" + table, "Read")],
             TableAudit = _ => new TableAuditMetadata(1, true),
-            UserPrivileges = (user, _) => user == User ? [new HeldPrivilege(ReadWorkflows, PrivilegeDepth.Global, false)] : [],
+            UserPrivileges = (user, _) => user == User ? [new HeldPrivilege(ReadWorkflows, PrivilegeDepth.Global, false, User)] : [],
         };
         _dataverse.Column("sprk_matter", new ColumnMetadata("sprk_total", "Money", false, false, null, SourceType: ColumnMetadata.Rollup));
         _dataverse.Column("sprk_matter", new ColumnMetadata("sprk_age", "Integer", false, false, null, SourceType: ColumnMetadata.Calculated));
@@ -134,11 +134,12 @@ public sealed class AutomationCheckTests
 
     private static string State(JsonObject section) => section["state"]!.GetValue<string>();
 
-    private static List<JsonObject> Entries(JsonNode? list) => [.. list!["entries"]!.AsArray().Select(entry => entry!.AsObject())];
+    private static List<JsonObject> Entries(JsonNode? list, bool isById = false) =>
+        [.. (isById ? list!.AsObject().Select(member => member.Value) : list!["entries"]!.AsArray()).Select(entry => entry!.AsObject())];
 
     private static List<string> Codes(JsonObject section) => [.. Entries(section["gaps"]).Select(gap => gap["code"]!.GetValue<string>())];
 
-    private async Task<string> FingerprintAsync() => Entries((await CheckAsync())["items"]).Should().ContainSingle().Which["fingerprint"]!.GetValue<string>();
+    private async Task<string> FingerprintAsync() => Entries((await CheckAsync())["items"], isById: true).Should().ContainSingle().Which["fingerprint"]!.GetValue<string>();
 
     [Fact]
     public async Task OnlyMicrosoftsSteps_Passes_AndTellsTheFactsOfTheColumns()
@@ -154,7 +155,7 @@ public sealed class AutomationCheckTests
     [Fact]
     public async Task DuplicateRulesThatCannotBeReadWhole_AreSaidToBeNotRead_AndHoldNothingBack()
     {
-        _dataverse.UserPrivileges = (_, names) => names.Single() == "prvReadworkflow" ? [new HeldPrivilege(ReadWorkflows, PrivilegeDepth.Global, false)] : [];
+        _dataverse.UserPrivileges = (_, names) => names.Single() == "prvReadworkflow" ? [new HeldPrivilege(ReadWorkflows, PrivilegeDepth.Global, false, User)] : [];
 
         var section = await CheckAsync();
 
@@ -177,7 +178,7 @@ public sealed class AutomationCheckTests
 
         State(section).Should().Be("gaps");
         Codes(section).Should().Equal("no_disposition");
-        Entries(section["items"]).Should().ContainSingle().Which["name"]!.GetValue<string>().Should().Be("Other step");
+        Entries(section["items"], isById: true).Should().ContainSingle().Which["name"]!.GetValue<string>().Should().Be("Other step");
     }
 
     [Theory]
@@ -189,7 +190,7 @@ public sealed class AutomationCheckTests
     {
         _steps.Add(Step("Other step", table));
 
-        Entries((await CheckAsync())["items"]).Select(item => item["table"]!.GetValue<string>()).Should().Equal(shown is null ? [] : [shown]);
+        Entries((await CheckAsync())["items"], isById: true).Select(item => item["table"]!.GetValue<string>()).Should().Equal(shown is null ? [] : [shown]);
     }
 
     [Fact]
@@ -201,7 +202,7 @@ public sealed class AutomationCheckTests
         var section = await CheckAsync();
 
         State(section).Should().Be("passed");
-        var item = Entries(section["items"]).Single();
+        var item = Entries(section["items"], isById: true).Single();
         new[] { "disposition", "reason", "later", "step", "starts" }.Select(name => item[name]!.GetValue<string>())
             .Should().Equal("deferred", "It writes a log row.", "The log rows are written.", "post-load pass", "Create");
     }
@@ -273,18 +274,40 @@ public sealed class AutomationCheckTests
 
         var section = await CheckAsync();
 
-        Entries(section["items"]).Select(item => item["name"]!.GetValue<string>()).Should().BeEquivalentTo(
+        Entries(section["items"], isById: true).Select(item => item["name"]!.GetValue<string>()).Should().BeEquivalentTo(
             "Classic on create", "Classic on update", "Rule of the table", "Rule of unknown scope", "Process flow");
         Codes(section).Should().HaveCount(5).And.OnlyContain(code => code == "no_disposition");
-        section["cloudFlows"]!["flows"]!["total"]!.GetValue<long>().Should().Be(0);
+        section["cloudFlows"]!["total"]!.GetValue<int>().Should().Be(0);
     }
 
     [Theory]
-    [InlineData(5)]
-    [InlineData(99)] // a category that is not known is listed, never left out
-    public async Task CloudFlows_AreListedWithoutTheirTable_AndPassOnlyWhenSuppressed(int category)
+    [InlineData(7)]
+    [InlineData(99)]
+    public async Task AProcessOfAnUnknownCategory_NeedsItsOwnDisposition_AlsoWhenFlowsAreSuppressed(int category)
     {
-        _workflows.Add(Workflow("Flow", category, table: "none"));
+        _suppressed = true;
+        _workflows.Add(Workflow("New kind", category, table: "none", onCreate: false));
+
+        Codes(await CheckAsync()).Should().Equal("no_disposition");
+        _items[_workflows[0].Id] = new(await FingerprintAsync(), false, "Harmless.", null, null);
+        State(await CheckAsync()).Should().Be("passed");
+    }
+
+    [Fact]
+    public async Task EveryItemAndEveryFlowIsShown_AlsoInALongList()
+    {
+        _workflows.AddRange(Enumerable.Range(0, 250).SelectMany(number => new[] { Workflow($"Flow {number}", 5), Workflow($"Classic {number}", 0) }));
+
+        var section = ReportList.Bounded(await CheckAsync())!.AsObject();
+
+        section["items"]!.AsObject().Should().HaveCount(250);
+        section["cloudFlows"]!["flows"]!.AsObject().Should().HaveCount(250);
+    }
+
+    [Fact]
+    public async Task CloudFlows_AreListedWithoutTheirTable_AndPassOnlyWhenSuppressed()
+    {
+        _workflows.Add(Workflow("Flow", 5, table: "none"));
 
         var open = await CheckAsync();
         _suppressed = true;
@@ -293,16 +316,17 @@ public sealed class AutomationCheckTests
         Codes(open).Should().Equal("cloud_flows_open");
         State(suppressed).Should().Be("passed");
         suppressed["cloudFlows"]!["disposition"]!.GetValue<string>().Should().Be("suppressed");
-        Entries(suppressed["cloudFlows"]!["flows"]).Should().ContainSingle().Which["table"]!.GetValue<string>().Should().Be("which table starts it: not read");
+        Entries(suppressed["cloudFlows"]!["flows"], isById: true).Should().ContainSingle().Which["table"]!.GetValue<string>().Should().Be("which table starts it: not read");
     }
 
     [Theory]
-    [InlineData("sprk_matter", true)]
-    [InlineData(null, true)]
-    [InlineData("sprk_project", false)]
-    public async Task Suppressed_IsNotAccepted_ForATableWithAWriterThatStartsFlows(string? table, bool isGap)
+    [InlineData("sprk_matter", true, true)]
+    [InlineData(null, true, true)]
+    [InlineData("sprk_matter", false, true)] // no flow is listed, and one outside a solution would not be
+    [InlineData("sprk_project", true, false)]
+    public async Task AWriterThatStartsFlows_IsAGapForItsTables(string? table, bool isSuppressed, bool isGap)
     {
-        _suppressed = true;
+        _suppressed = isSuppressed;
         _writers = [.. LoadWriters.All, new LoadWriter(Writer, table is null ? null : [table], SuppressesFlows: false)];
 
         var section = await CheckAsync();
@@ -328,7 +352,7 @@ public sealed class AutomationCheckTests
     [InlineData(null, false)]
     public async Task WithoutTheRightToSeeEveryProcess_NothingIsSaidOfThem(PrivilegeDepth? depth, bool isFiltered)
     {
-        _dataverse.UserPrivileges = (_, _) => depth is { } held ? [new HeldPrivilege(ReadWorkflows, held, isFiltered)] : [];
+        _dataverse.UserPrivileges = (_, _) => depth is { } held ? [new HeldPrivilege(ReadWorkflows, held, isFiltered, User)] : [];
 
         var section = await CheckAsync();
 

@@ -649,8 +649,8 @@ function Get-OnboardingRoleCopy([Parameter(Mandatory)][string]$BusinessUnitId) {
 # The user's roles: roleid -> { Name, RootId } (RootId = the root role the copy belongs to).
 function Get-OnboardingUserRoles([Parameter(Mandatory)][string]$UserId) {
     $m = [ordered]@{}
-    foreach ($r in (Get-DvValues "systemusers($UserId)/systemuserroles_association?`$select=roleid,name,_parentrootroleid_value")) {
-        $m[(Get-RoleRowId $r)] = [pscustomobject]@{ Name = [string]$r.name; RootId = ConvertTo-Lower $r._parentrootroleid_value }
+    foreach ($r in (Get-DvValues "systemusers($UserId)/systemuserroles_association?`$select=roleid,name,_parentrootroleid_value,_businessunitid_value")) {
+        $m[(Get-RoleRowId $r)] = [pscustomobject]@{ Name = [string]$r.name; RootId = ConvertTo-Lower $r._parentrootroleid_value; UnitId = ConvertTo-Lower $r._businessunitid_value }
     }
     return $m
 }
@@ -800,18 +800,18 @@ function Test-OnboardingIdentityRoles {
         foreach ($t in $member) { $teams[(ConvertTo-Lower $t.teamid)] = $t }
     } catch { & $unreadable 'the teams the identity is in' $_ }
 
-    # Every role with its route: { Id; RootId; Name; Route; Via }.
+    # Every role with its route: { Id; RootId; UnitId; Name; Route; Via }.
     $held = [System.Collections.Generic.List[object]]::new()
     try {
         $direct = Get-OnboardingUserRoles $user.Id
-        foreach ($id in $direct.Keys) { $held.Add([pscustomobject]@{ Id = $id; RootId = $(if ($direct[$id].RootId) { $direct[$id].RootId } else { $id }); Name = $direct[$id].Name; Route = $script:RouteDirect; Via = 'held directly' }) }
+        foreach ($id in $direct.Keys) { $held.Add([pscustomobject]@{ Id = $id; RootId = $(if ($direct[$id].RootId) { $direct[$id].RootId } else { $id }); UnitId = $direct[$id].UnitId; Name = $direct[$id].Name; Route = $script:RouteDirect; Via = 'held directly' }) }
     } catch { & $unreadable 'the roles the identity holds itself' $_ }
     foreach ($tid in $teams.Keys) {
         $isDefault = $tid -eq $defaultId
         $via = if ($isDefault) { "through '$($teams[$tid].name)', the default team of its own business unit" } else { "through the team '$($teams[$tid].name)' ($tid)" }
         try {
-            foreach ($r in (Get-DvValues "teams($tid)/teamroles_association?`$select=roleid,name,_parentrootroleid_value")) {
-                $held.Add([pscustomobject]@{ Id = Get-RoleRowId $r; RootId = Get-RoleRowRootId $r; Name = [string]$r.name; Route = $(if ($isDefault) { $script:RouteDefaultTeam } else { $script:RouteOtherTeam }); Via = $via })
+            foreach ($r in (Get-DvValues "teams($tid)/teamroles_association?`$select=roleid,name,_parentrootroleid_value,_businessunitid_value")) {
+                $held.Add([pscustomobject]@{ Id = Get-RoleRowId $r; RootId = Get-RoleRowRootId $r; UnitId = ConvertTo-Lower $r._businessunitid_value; Name = [string]$r.name; Route = $(if ($isDefault) { $script:RouteDefaultTeam } else { $script:RouteOtherTeam }); Via = $via })
             }
         } catch { & $unreadable "the roles of the team '$($teams[$tid].name)' ($tid)" $_ }
     }
@@ -827,6 +827,10 @@ function Test-OnboardingIdentityRoles {
             $gaps.Add("onboarding.roles.other_route: '$($h.Name)' (root role $($h.RootId)) comes $($h.Via); it is planned by the route '$($plan[0].Route)' only. Refused: $toUac")
         }
         else { $lines.Add("role check: '$($h.Name)' $($h.Via): planned") }
+        if (-not $h.UnitId) { $gaps.Add("onboarding.roles.unreadable: the business unit of the role '$($h.Name)', $($h.Via), is not in the answer: refused") }
+        elseif ($h.UnitId -ne (ConvertTo-Lower $user.BusinessUnitId)) {
+            $gaps.Add("onboarding.roles.other_unit: '$($h.Name)' (root role $($h.RootId)), $($h.Via), is the copy of another business unit ($($h.UnitId)) than the identity's own. Refused: $toUac")
+        }
     }
     foreach ($p in $script:PlannedRoles) {
         if (@($held | Where-Object { $_.RootId -eq $p.RootId -and $_.Route -eq $p.Route }).Count -eq 0) {

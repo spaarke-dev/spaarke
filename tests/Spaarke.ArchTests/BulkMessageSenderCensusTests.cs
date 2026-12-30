@@ -311,7 +311,7 @@ internal static class BulkSenderFixture
         async Task Send() => await entities.ExecuteMultipleContinueOnErrorAsync(requests);
     }
 
-    internal static Func<IReadOnlyList<Entity>, CancellationToken, Task<BulkMessageResult>> AsAMethodGroup(DataverseServiceClientImpl client) =>
+    internal static Func<IReadOnlyList<Entity>, bool, CancellationToken, Task<BulkMessageResult>> AsAMethodGroup(DataverseServiceClientImpl client) =>
         client.CreateMultipleAsync;
 
     internal static OrganizationRequest BuildsTheSdkRequest(EntityCollection rows) => new UpdateMultipleRequest { Targets = rows };

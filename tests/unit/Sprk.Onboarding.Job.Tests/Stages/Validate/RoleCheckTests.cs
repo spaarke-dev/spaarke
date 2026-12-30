@@ -80,6 +80,56 @@ public sealed class RoleCheckTests
     }
 
     [Fact]
+    public Task ACopyOfAPlannedRoleFromAnotherUnit_IsAGap()
+    {
+        var (copy, unit) = (Guid.NewGuid(), new Guid("00000000-0000-0000-0000-0000000000b2"));
+        _world.Roles.Add((copy, RoleWorld.MigrationRoot, "Spaarke Onboarding Migration"));
+        _world.Holds[copy] = _world.Holds[RoleWorld.MigrationCopy];
+        _world.Units[copy] = unit;
+        _world.OwnRoles.Add(copy);
+        return GapsAsync($"other_unit Spaarke Onboarding Migration {RoleWorld.MigrationRoot} direct {unit}", $"other_unit {unit}");
+    }
+
+    [Fact]
+    public Task ARightThatCountsFromAnotherUnit_IsAGap_WhateverTheRoleSays()
+    {
+        _world.Anchors[RoleWorld.BasicCopy] = new Guid("00000000-0000-0000-0000-0000000000b2");
+        return GapsAsync("other_unit 00000000-0000-0000-0000-0000000000b2");
+    }
+
+    [Fact]
+    public Task ARightWithoutAUnit_IsNotChecked()
+    {
+        _world.Anchors[RoleWorld.BasicCopy] = Guid.Empty;
+        return NotCheckedAsync("what the identity can do InvalidDataException");
+    }
+
+    [Fact]
+    public Task ARoleWithoutAUnit_IsNotChecked()
+    {
+        (_world.Units[RoleWorld.BasicCopy], _world.Anchors[RoleWorld.BasicCopy]) = (Guid.Empty, RoleWorld.Unit);
+        return NotCheckedAsync("the roles of the default team InvalidDataException");
+    }
+
+    [Fact]
+    public Task ABypassPrivilegeThatTheEffectiveAnswerLeavesOut_IsFoundInTheRole()
+    {
+        _world.Holds[RoleWorld.BasicCopy].Add(_world.Held("prvBypassCustomPlugins"));
+        _world.LeftOut.Add("prvBypassCustomPlugins");
+        return GapsAsync("bypass prvBypassCustomPlugins");
+    }
+
+    [Fact]
+    public async Task TheOrderOfDataversesAnswers_DoesNotChangeTheSection()
+    {
+        _world.Teams.AddRange([Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid()]);
+        var (_, first, _, _) = await CheckAsync();
+        _world.Teams.Reverse();
+
+        (await CheckAsync()).Gaps.Should().HaveCount(3).And.Equal(first);
+    }
+
+    [Fact]
     public Task APlannedRoleThatIsNotThereIsAGap()
     {
         _world.TeamRoles.Clear();

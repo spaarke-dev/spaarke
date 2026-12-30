@@ -404,7 +404,7 @@ function New-FakeDv {
         if ($Method -eq 'POST' -and $Path -match '^systemusers\(([^)]+)\)/systemuserroles_association/\$ref') {
             $id = $Matches[1]; if (-not $f.UserRoles.ContainsKey($id)) { $f.UserRoles[$id] = [System.Collections.Generic.List[object]]::new() }
             $rid = [string]($Body.'@odata.id' -replace '^.*roles\((.+)\)$', '$1')
-            $f.UserRoles[$id].Add([pscustomobject]@{ roleid = $rid; name = $f.K.RoleName; _parentrootroleid_value = $f.K.RoleId }); return $null
+            $f.UserRoles[$id].Add([pscustomobject]@{ roleid = $rid; name = $f.K.RoleName; _parentrootroleid_value = $f.K.RoleId; _businessunitid_value = $script:Bu }); return $null
         }
         if ($Method -eq 'DELETE' -and $Path -match '^systemusers\(([^)]+)\)/systemuserroles_association\(([^)]+)\)/\$ref') {
             $id = $Matches[1]; $rid = $Matches[2]
@@ -418,7 +418,7 @@ function New-FakeDv {
 function New-User([string]$Bu = $script:Bu, [string]$ObjectId = $script:Object, [bool]$Disabled = $false) {
     [pscustomobject]@{ systemuserid = $script:UserId; fullname = 'onboarding job'; applicationid = $script:Client; azureactivedirectoryobjectid = $ObjectId; _businessunitid_value = $Bu; isdisabled = $Disabled }
 }
-function New-RoleRow([string]$Id, [string]$Name, [string]$RootId, $Inherits = 1) { [pscustomobject]@{ roleid = $Id; name = $Name; _parentrootroleid_value = $RootId; isinherited = $Inherits } }
+function New-RoleRow([string]$Id, [string]$Name, [string]$RootId, $Inherits = 1, [string]$Unit = $script:Bu) { [pscustomobject]@{ roleid = $Id; name = $Name; _parentrootroleid_value = $RootId; isinherited = $Inherits; _businessunitid_value = $Unit } }
 function Get-Writes { @($global:FakeDv.Calls | Where-Object { $_ -notlike 'GET *' }) }
 function Invoke-User([string]$Mode, [string]$Unit = 'Spaarke Business Unit 1') { Invoke-OnboardingMigrationUser -Mode $Mode -ClientId $script:Client -ObjectId $script:Object -BusinessUnitName $Unit -ApproverTeamId $script:ApproverTeam }
 function Get-Code([scriptblock]$Block) { try { $null = & $Block; return '(no refusal)' } catch { $c = Get-OnboardingRefusalCode $_; if ($c) { return $c } else { return "(uncoded: $($_.Exception.Message))" } } }
@@ -800,6 +800,20 @@ Describe 'The identity''s roles, its own and its teams'' (uac-r2 2026-12-25): Te
     ) {
         param($Case, $A, $Why)
         ((Invoke-Check $A).Gaps -join "`n") | Should Match "onboarding\.roles\.other_route: $Why"
+    }
+    It 'refuses a planned role''s copy of another business unit: <Case>' -TestCases @(
+        @{ Case = 'held directly'; A = @{ UserRoles = @{ $script:UserId = @($mine, (New-RoleRow $script:OtherCopy $script:K.RoleName $script:K.RoleId 1 $script:Other)) } } }
+        @{ Case = 'through the default team'; A = @{ TeamRoles = @{ $script:DefaultTeam = @($basic, (New-RoleRow $script:OtherCopy 'Spaarke Basic User' $script:BasicRoot 1 $script:Other)) } } }
+    ) {
+        param($Case, $A)
+        $r = Invoke-Check $A
+        Get-GapCodes $r | Should Be 'other_unit'
+        $r.Gaps[0] | Should Match "the copy of another business unit \($($script:Other)\)"
+    }
+    It 'refuses a role whose business unit is not in the answer' {
+        $r = Invoke-Check @{ UserRoles = @{ $script:UserId = @((New-RoleRow $script:Copy $script:K.RoleName $script:K.RoleId 1 '')) } }
+        Get-GapCodes $r | Should Be 'unreadable'
+        $r.Gaps[0] | Should Match 'the business unit of the role'
     }
     It 'reports a planned role that is missing by its route' {
         Get-GapCodes (Invoke-Check @{ TeamRoles = @{ $script:DefaultTeam = @() } }) | Should Be 'planned_role_missing'

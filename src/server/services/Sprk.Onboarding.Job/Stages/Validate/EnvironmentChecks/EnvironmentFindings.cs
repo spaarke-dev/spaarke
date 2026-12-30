@@ -19,23 +19,20 @@ internal sealed class EnvironmentFindings
     /// <summary>A question got no whole answer.</summary>
     public const string NotChecked = "could not be checked";
 
-    private readonly ReportList _gaps = new();
-    private readonly ReportList _unread = new();
-    private bool _hasGap;
-    private bool _hasUnread;
+    // Sorted, because Dataverse answers in any order and the report's bytes are hashed. A thing found twice is one entry.
+    private readonly SortedSet<string> _gaps = new(StringComparer.Ordinal);
+    private readonly SortedSet<string> _unread = new(StringComparer.Ordinal);
 
-    public string State => _hasUnread ? NotChecked : _hasGap ? Gaps : Passed;
+    public string State => _unread.Count > 0 ? NotChecked : _gaps.Count > 0 ? Gaps : Passed;
 
     /// <summary>Adds a gap under a stable code; a fact without a value is left out.</summary>
     public void Gap(string code, params (string Member, string? Value)[] facts)
     {
-        _hasGap = true;
         _gaps.Add(Entry("code", code, facts));
     }
 
     public void Unread(string what, string why)
     {
-        _hasUnread = true;
         _unread.Add(Entry("what", what, [("why", why)]));
     }
 
@@ -56,7 +53,7 @@ internal sealed class EnvironmentFindings
     /// <summary>The state, the gaps and the open questions, then <paramref name="content"/>.</summary>
     public JsonObject ToJson(params (string Member, JsonNode? Value)[] content)
     {
-        var section = new JsonObject { ["state"] = State, ["gaps"] = _gaps.ToJson(), ["unread"] = _unread.ToJson() };
+        var section = new JsonObject { ["state"] = State, ["gaps"] = Listed(_gaps), ["unread"] = Listed(_unread) };
         foreach (var (member, value) in content)
         {
             section[member] = value;
@@ -65,7 +62,18 @@ internal sealed class EnvironmentFindings
         return section;
     }
 
-    private static JsonObject Entry(string member, string value, (string Member, string? Value)[] facts)
+    private static JsonObject Listed(SortedSet<string> entries)
+    {
+        var list = new ReportList();
+        foreach (var entry in entries)
+        {
+            list.Add(JsonNode.Parse(entry));
+        }
+
+        return list.ToJson();
+    }
+
+    private static string Entry(string member, string value, (string Member, string? Value)[] facts)
     {
         var entry = new JsonObject { [member] = value };
         foreach (var fact in facts.Where(fact => fact.Value is not null))
@@ -73,6 +81,6 @@ internal sealed class EnvironmentFindings
             entry[fact.Member] = fact.Value;
         }
 
-        return entry;
+        return entry.ToJsonString();
     }
 }

@@ -29,7 +29,7 @@ internal sealed class RoleWorld
     {
         var plan = MigrationRolePlan.Embedded();
         Holds[MigrationCopy] = [.. plan.Rights.SelectMany(table => table.Value.Select(right => Held(table.Key, right.Key, right.Value))),
-            .. plan.PlatformDefaults.Select(name => new HeldPrivilege(Id(name), PrivilegeDepth.Global, false))];
+            .. plan.PlatformDefaults.Select(name => new HeldPrivilege(Id(name), PrivilegeDepth.Global, false, Unit))];
         Holds[BasicCopy] = [.. new[] { "Create", "Write", "Assign", "Delete", "Share", "Read" }.Select(right => Held("contact", right, PrivilegeDepth.Basic)),
             Held("account", "Delete", PrivilegeDepth.Global)];
         Named = [.. plan.PlatformDefaults, "prvBypassCustomPlugins", "prvBypassCustomBusinessLogic"];
@@ -54,6 +54,12 @@ internal sealed class RoleWorld
     public List<(Guid Copy, Guid Root, string Name)> Roles { get; } =
         [(MigrationCopy, MigrationRoot, "Spaarke Onboarding Migration"), (BasicCopy, BasicRoot, "Spaarke Basic User")];
 
+    /// <summary>The unit of a role copy that is not <see cref="Unit"/>; empty when the environment names none.</summary>
+    public Dictionary<Guid, Guid> Units { get; } = [];
+
+    /// <summary>The unit Dataverse names for what a role gives, when it is another than the copy's.</summary>
+    public Dictionary<Guid, Guid> Anchors { get; } = [];
+
     public List<Guid> OwnRoles { get; } = [MigrationCopy];
 
     public List<Guid> TeamRoles { get; } = [BasicCopy];
@@ -74,9 +80,9 @@ internal sealed class RoleWorld
     /// <summary>Privileges Dataverse leaves out of its answer about the user.</summary>
     public HashSet<string> LeftOut { get; } = [];
 
-    public HeldPrivilege Held(string table, string right, PrivilegeDepth depth, bool isFiltered = false) => new(Id(NameOf(table, right)), depth, isFiltered);
+    public HeldPrivilege Held(string table, string right, PrivilegeDepth depth, bool isFiltered = false) => new(Id(NameOf(table, right)), depth, isFiltered, Unit);
 
-    public HeldPrivilege Held(string name) => new(Id(name), PrivilegeDepth.Global, false);
+    public HeldPrivilege Held(string name) => new(Id(name), PrivilegeDepth.Global, false, Unit);
 
     private static string NameOf(string table, string right) => $"prv{right}{table}";
 
@@ -98,7 +104,7 @@ internal sealed class RoleWorld
         }
 
         var asked = names.Except(LeftOut).Select(Id).ToHashSet();
-        return [.. OwnRoles.Concat(TeamRoles).SelectMany(role => Holds[role]).Where(line => asked.Contains(line.Id))];
+        return [.. OwnRoles.Concat(TeamRoles).SelectMany(role => Holds[role].Select(line => line with { Unit = Anchors.GetValueOrDefault(role, Units.GetValueOrDefault(role, Unit)) })).Where(line => asked.Contains(line.Id))];
     }
 
     private EntityCollection Read(QueryExpression query)
@@ -121,6 +127,7 @@ internal sealed class RoleWorld
             {
                 ["name"] = role.Name,
                 ["parentrootroleid"] = new EntityReference("role", role.Root),
+                ["businessunitid"] = Units.GetValueOrDefault(role.Copy, Unit) is var unit && unit == Guid.Empty ? null : new EntityReference("businessunit", unit),
             }),
             _ => throw new NotSupportedException(query.EntityName),
         }]);

@@ -10,6 +10,7 @@ namespace Sprk.Bff.Api.Tests.Domain.Dataverse;
 public class PrivilegeProjectionTests
 {
     private static readonly Guid Id = new("00000000-0000-0000-0000-000000000001");
+    private static readonly Guid Unit = new("00000000-0000-0000-0000-0000000000b1");
 
     [Fact]
     public void ATablesPrivileges_AreNamedByTheirRight()
@@ -32,9 +33,9 @@ public class PrivilegeProjectionTests
     [InlineData(PrivilegeDepth.RecordFilter, false, true)]
     public void AHeldPrivilege_ThatARecordFilterNarrows_IsMarked(PrivilegeDepth depth, bool hasFilter, bool isFiltered)
     {
-        var held = new RolePrivilege { PrivilegeId = Id, Depth = depth, RecordFilterId = hasFilter ? Guid.NewGuid() : Guid.Empty };
+        var held = new RolePrivilege { PrivilegeId = Id, Depth = depth, RecordFilterId = hasFilter ? Guid.NewGuid() : Guid.Empty, BusinessUnitId = Unit };
 
-        DataverseServiceClientImpl.HeldPrivilegesOf([held]).Should().Equal(new HeldPrivilege(Id, depth, isFiltered));
+        DataverseServiceClientImpl.HeldPrivilegesOf([held]).Should().Equal(new HeldPrivilege(Id, depth, isFiltered, Unit));
     }
 
     [Fact]

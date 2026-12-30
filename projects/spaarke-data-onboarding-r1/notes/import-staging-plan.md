@@ -55,6 +55,7 @@ An `.eml` or `.msg` file with none of B8's marks loads as an ordinary document, 
 - **Principal:** a new `RecordCreationPrincipal.ForImport(batchId, approverSystemUserId)`, not `ForSystem()`. It applies the FULL caller-path refusals: server-owned, autonumber, creator, and `RefuseAppOnlyWrite`'s access, owner and creator sets. It closes #4107 for this principal; cite #4107 in the PR.
 - **Ownership and re-files:** ownership through `RecordOwnershipResolver`; re-files through `OwnedChildWrite.RefileAsync` unchanged, so secure-root inheritance, the floor and the intersection rules all run.
 - **Idempotency and audit:** each write is idempotent by (batch, source system, source id) and audited with the batch id.
+- **Cloud flows:** a pass that writes loaded rows sends `WriteRequestParameters.SuppressFlows` on every write and is a line of `LoadWriters.All` in the same change. `LoadWriterCensusTests` does not see a pass outside an onboarding namespace, so it is extended to that pass too.
 
 **D2. Unfiled legacy communications (B3).** Ownership is team ownership (D-11), never user ownership.
 - `sprk_createdbyperson` = the mapped legacy creator.
