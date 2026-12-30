@@ -49,7 +49,7 @@ public sealed record ImportBatchTransitionResult(ImportBatchTransitionOutcome Ou
     };
 
     /// <summary>The <c>sprk_statuschangedon</c> this move wrote, UTC, in the whole seconds the row keeps: set by an applied
-    /// <see cref="ImportBatchStore.StageForRunAsync"/> only. A later read of the batch that gives another value saw another move.</summary>
+    /// <see cref="ImportBatchStore.StageForRunAsync"/> or <see cref="ImportBatchStore.StageForStartAsync"/> only. A later read of the batch that gives another value saw another move.</summary>
     public DateTime? StatusChangedOn { get; init; }
 }
 
@@ -778,7 +778,8 @@ public class ImportBatchStore
     /// <param name="starter">The authorized caller.</param>
     /// <param name="voidApproval">The person said that the approval may be lost.</param>
     /// <param name="ct">Cancellation.</param>
-    /// <returns>What <see cref="ImportBatchStageStarts.Check"/> refuses is <see cref="ImportBatchTransitionOutcome.WrongState"/>; a lost race is
+    /// <returns>What <see cref="ImportBatchStageStarts.Check"/> refuses is <see cref="ImportBatchTransitionOutcome.WrongState"/>, whatever the
+    /// reason: a caller that answers each reason differently asks that check first. A lost race is
     /// <see cref="ImportBatchTransitionOutcome.Changed"/>, which can also follow a write of this call that did land and was sent again: it does
     /// not say that the batch is unchanged.</returns>
     /// <exception cref="ArgumentException">The starter names nobody; refused before any I/O.</exception>

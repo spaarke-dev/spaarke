@@ -11,7 +11,8 @@ Status 2026-12-30: plan agreed by uac-r2, with the conditions worked in below. T
 3. **Batch.** Read once, with its row version. Its status must allow the stage (section 2).
 4. **Runs.** Read after the batch. An open run of any stage of the batch is settled first (section 3), or refuses the start.
 5. **Run.** `OnboardingStageRunCreator` creates the next attempt: Queued, with the caller as its person. On an Approved batch the run also names the voided approval: its Decision Record id, the two hashes and the mapping version.
-6. **Batch write.** One write on the row version of step 3: the stager, and what the move clears (section 2). When it is lost, the run of step 5 is closed as Failed with a code of its own that says the batch was not changed by it, nothing is started, and the answer is 409 `ONBOARDING_BATCH_CHANGED`, which tells the caller to read the batch again and does not say that it is unchanged. The same holds for a version conflict or a duplicate run id that follows a write of our own.
+6. **Batch write.** One write on the row version of step 3: the stager, and what the move clears (section 2). When it is lost, the run of step 5 is closed as Failed with a code of its own that says the batch was not changed by it, nothing is started, and the answer is 409 `ONBOARDING_BATCH_CHANGED`, which tells the caller to read the batch again and does not say that it is unchanged. The same holds for a version conflict that follows a write of our own.
+   A request that finds the run of step 5 already there (the same person twice at once, or a create that was sent again) owns nothing: it writes nothing, closes nothing, starts nothing, and answers 409 `ONBOARDING_STAGE_ALREADY_RUNNING`. The 15-minute rule clears a run that nobody starts.
 7. **Start.** The job's template is read, then one start is sent (section 4).
 8. **Answer.** 202 with the run id, and the execution name when it is known.
 
@@ -48,7 +49,11 @@ An execution belongs to a run when its arguments name that run's id. One whose a
 
 The open runs come from one read over all stages of the batch, also those with a stage name or status that is not known; signal claims are left out by their own filter. A read that fails or is cut refuses the start. These rules hold for the four stages of section 2; load, correct and rollback bring their own.
 
-A newest extract, map or validate run that was closed as Failed is never passed over by approve, a match confirmation or the load: each refuses. Attempts run from 1 without a gap; a history that is not clear is 409 `ONBOARDING_STAGE_RUNS_UNCLEAR`. At the limit of runs that the approval can judge, a start is refused.
+A newest extract, map or validate run that was closed as Failed is never passed over by approve, a match confirmation or the load: each refuses. Attempts run from 1 without a gap; a history that is not clear is 409 `ONBOARDING_STAGE_RUNS_UNCLEAR`. At the limit of runs that the approval can judge, a start is refused (`ImportBatchRuns.MayAddRun`).
+
+This holds also for a run that was closed because its batch write was lost: the stage is started again, on an Approved batch with `voidApproval`. Slice 3 adds the check to approve and to the match confirmation; the load's comes with 037. A run is closed on every way a start can fail after step 5, also after a fault, and not on the request's own cancellation.
+
+Once the route is live, `StageForRunAsync` (the extract's own move) no longer needs to accept a Validated batch: slice 3 narrows it to Staged.
 
 ## 4. The call to Azure
 

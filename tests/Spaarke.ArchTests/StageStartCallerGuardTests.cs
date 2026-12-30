@@ -14,8 +14,9 @@ namespace Spaarke.ArchTests;
 /// <see cref="StageForRunCallerGuardTests"/> these are the two ways into Staged: <c>TransitionAsync</c> refuses that target.
 /// </summary>
 /// <remarks>
-/// The scan reads the compiled code (<see cref="IlCallScan"/>) of every production assembly that can see the store. <b>Known limits.</b> A call
-/// by reflection is not seen. Enforced by: this guard (ArchTests in CI and the Stop hook), with must-fire and must-not-fire controls.
+/// The scan of callers reads the compiled code (<see cref="IlCallScan"/>) of every production assembly that can see the store. So that no code
+/// writes the status past the store, the source files that name its column are listed too. <b>Known limits.</b> A call by reflection and a
+/// column name built at run time are not seen. Enforced by: this guard (ArchTests in CI and the Stop hook), with must-fire and must-not-fire controls.
 /// </remarks>
 public class StageStartCallerGuardTests
 {
@@ -30,6 +31,24 @@ public class StageStartCallerGuardTests
         (typeof(ImportBatchStageRuns), nameof(ImportBatchStageRuns.CloseOpenAsync)),
         (typeof(ImportBatchStageRuns), nameof(ImportBatchStageRuns.CloseUnstartedAsync)),
     ];
+
+    /// <summary>The server files that name the batch's status column. Two write it: the store, and the create service (Draft). The others
+    /// declare, list or read it.</summary>
+    private static readonly string[] StatusColumnFiles =
+    [
+        "src/server/api/Sprk.Bff.Api/Services/Onboarding/OnboardingBatchCreateService.cs",
+        "src/server/shared/Spaarke.Dataverse/Bulk/BulkRecordWriter.cs",
+        "src/server/shared/Spaarke.Dataverse/Bulk/BulkWriteResult.cs",
+        "src/server/shared/Spaarke.Dataverse/Onboarding/ImportBatchSecuredColumns.cs",
+        "src/server/shared/Spaarke.Dataverse/Onboarding/ImportBatchStatus.cs",
+        "src/server/shared/Spaarke.Dataverse/Onboarding/ImportBatchStore.cs",
+        "src/server/shared/Spaarke.Dataverse/Onboarding/MigrationGuard.cs",
+    ];
+
+    /// <summary>The detector: whether a source names the column, by its name or through the store's constant.</summary>
+    private static bool NamesTheStatusColumn(string source) =>
+        source.Contains(ImportBatchStore.StatusColumn, StringComparison.OrdinalIgnoreCase)
+        || source.Contains(nameof(ImportBatchStore) + "." + nameof(ImportBatchStore.StatusColumn), StringComparison.Ordinal);
 
     private static IReadOnlyList<Type> Production { get; } =
         [.. EventWriterOnlyColumnsRefusalOnlyGuardTests.ProductionAssemblies.SelectMany(a => a.GetTypes())];
@@ -60,6 +79,20 @@ public class StageStartCallerGuardTests
         Assert.Contains(typeof(ExtractStage), Production); // the scan reads the job
         Assert.DoesNotContain(job.Select(t => t.FullName!), name => AllowedCallers.Contains(name) || AllowedStarters.Contains(name));
     }
+
+    [Fact(DisplayName = "Task 042: only the listed files name the batch's status column, so no other code moves a batch to Staged")]
+    public void OnlyTheListedFiles_NameTheStatusColumn() =>
+        Assert.Equal(StatusColumnFiles, SourceScan.ServerSourceFiles()
+            .Where(file => NamesTheStatusColumn(File.ReadAllText(file)))
+            .Select(file => SourceScan.Relative(file).Replace('\\', '/'))
+            .Order(StringComparer.Ordinal));
+
+    [Theory(DisplayName = "Task 042 guard control: a file that names the column is found; one that names another status column is not")]
+    [InlineData("""fields["sprk_batchstatus"] = new OptionSetValue(100000001);""", true)]
+    [InlineData("""{ "SPRK_BatchStatus": 100000001 }""", true)]
+    [InlineData("fields[ImportBatchStore.StatusColumn] = value;", true)]
+    [InlineData("fields[ImportBatchStageRuns.StatusColumn] = value;", false)]
+    public void Control_TheStatusColumn(string source, bool isFound) => Assert.Equal(isFound, NamesTheStatusColumn(source));
 
     [Fact(DisplayName = "Task 042 guard control (must fire): each method called directly, in a lambda and through a derived type, and a starter")]
     public void Control_AnotherCaller_IsFound()

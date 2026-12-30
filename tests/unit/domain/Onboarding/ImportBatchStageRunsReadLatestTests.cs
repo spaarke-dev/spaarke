@@ -184,6 +184,7 @@ public class ImportBatchStageRunsReadLatestTests
         read.Code.Should().Be("ONBOARDING_STAGE_RUNS_UNCLEAR");
         read.Open.Should().BeEmpty();
         read.Latest.Should().BeEmpty();
+        read.MayAddRun.Should().BeFalse();
     }
 
     [Fact(DisplayName = "042: one read gives the last run of each stage and every open run of the batch")]
@@ -252,7 +253,7 @@ public class ImportBatchStageRunsReadLatestTests
     public async Task ReadBatchRuns_WhatCannotBeTold_IsUnclear()
     {
         AddRunOf("extract", 1, ImportBatchStageRuns.StatusCompleted);
-        (await ReadAllAsync()).Code.Should().BeNull();
+        (await ReadAllAsync()).MayAddRun.Should().BeTrue();
 
         _pageIsCut = true;
         AreUnclear(await ReadAllAsync());
@@ -263,7 +264,7 @@ public class ImportBatchStageRunsReadLatestTests
 
         _table.Clear();
         foreach (var attempt in Enumerable.Range(1, 500)) AddRunOf("map", attempt, ImportBatchStageRuns.StatusCompleted);
-        (await ReadAllAsync()).Count.Should().Be(500);
+        (await ReadAllAsync()).Should().Match<ImportBatchRuns>(read => read.Code == null && read.Count == 500 && !read.MayAddRun);
         AddRunOf("extract", 1, ImportBatchStageRuns.StatusRunning);
         AreUnclear(await ReadAllAsync());
     }

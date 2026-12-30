@@ -68,7 +68,12 @@ public sealed record ImportBatchOpenRun(
 /// <param name="Open">Each run that is not Completed or Failed, also one whose stage or status is not known.</param>
 /// <param name="Latest">The last run of each stage of <see cref="ImportBatchStageStarts.Stages"/> that has one.</param>
 public sealed record ImportBatchRuns(
-    string? Code, int Count, IReadOnlyList<ImportBatchOpenRun> Open, IReadOnlyDictionary<string, ImportBatchLastStageRun> Latest);
+    string? Code, int Count, IReadOnlyList<ImportBatchOpenRun> Open, IReadOnlyDictionary<string, ImportBatchLastStageRun> Latest)
+{
+    /// <summary>Whether the batch may get one more run: with more runs than <see cref="ImportBatchStageRuns.MaxRunsPerStage"/> no read of them is
+    /// clear any more, and nothing could change that.</summary>
+    public bool MayAddRun => Code is null && Count < ImportBatchStageRuns.MaxRunsPerStage;
+}
 
 /// <summary>What closing a run whose start failed came to (<see cref="ImportBatchStageRuns.CloseUnstartedAsync"/>).</summary>
 public enum ImportBatchRunClose
@@ -146,7 +151,8 @@ public partial class ImportBatchStageRuns
     /// <summary>The stable code of a stage whose last run cannot be told from its run rows (ADR-019).</summary>
     public const string RunsUnclearCode = "ONBOARDING_STAGE_RUNS_UNCLEAR";
 
-    /// <summary>The most runs of one stage of one batch that <see cref="ReadLatestAsync"/> reads.</summary>
+    /// <summary>The most runs that one read takes: of one stage (<see cref="ReadLatestAsync"/>), or of the whole batch
+    /// (<see cref="ReadBatchRunsAsync"/>).</summary>
     public const int MaxRunsPerStage = 500;
 
     /// <summary><c>sprk_status</c> Pending (0): a Queued run.</summary>
@@ -197,7 +203,8 @@ public partial class ImportBatchStageRuns
     /// <summary><c>sprk_result</c>: on a run of <see cref="ValidateStage"/>, the hash of the pairs file it wrote.</summary>
     public const string ResultColumn = "sprk_result";
 
-    /// <summary>The code of a run whose batch write was lost: this run changed nothing on the batch.</summary>
+    /// <summary>The code of a run whose write to the batch was answered as lost, so nothing was started. The answer can follow a write that
+    /// did land, so no reader takes the code as proof of what the batch holds.</summary>
     public const string BatchNotChangedCode = "ONBOARDING_STAGE_RUN_BATCH_NOT_CHANGED";
 
     /// <summary>The code of a run whose execution could not be started.</summary>
@@ -476,7 +483,8 @@ public partial class ImportBatchStageRuns
     /// Closes a run that was created for a start that did not happen, unless an execution has adopted it meanwhile. It reads the row, and reads
     /// it once more when the write is lost: a run found Failed without a start is closed, whoever closed it. A fault propagates.
     /// </summary>
-    /// <remarks>The onboarding job never calls it. Enforced by: <c>StageStartCallerGuardTests</c>.</remarks>
+    /// <remarks>Only the request that created the run may call it: a request that was given a run that was there already owns nothing to close,
+    /// because another request may be starting it. The onboarding job never calls it. Enforced by: <c>StageStartCallerGuardTests</c>.</remarks>
     public virtual async Task<ImportBatchRunClose> CloseUnstartedAsync(Guid runId, Guid batchId, string failureCode, CancellationToken ct)
     {
         ValidateFailureCode(failureCode);
