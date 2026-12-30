@@ -32,7 +32,7 @@ public class DirectCreateRestampGuardTests
 
     private const string NoCreateRecognised = "(no create is recognised in this file)";
     private const string SharedClient = "the shared Dataverse client: the step after the create is its caller's";
-    private const string IncomingEmail = "own change, tracked in the messaging project (ISSUE-TBD)";
+    private const string IncomingEmail = "own change, tracked in the messaging project (#5023)";
     private const string Analysis = "an analysis filed directly under a core record, or that names only a document it analyses, which is not a stamp "
         + "source for it: it has no stamp to copy";
     private const string InquiryReplyFile = "InquiryReplyTodoCreator.cs";
