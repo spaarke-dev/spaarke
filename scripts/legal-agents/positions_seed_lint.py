@@ -149,6 +149,15 @@ def positions_from_playbook(path, catalogue):
     return {"layer": LAYER_SOURCE, "positions": positions}, []
 
 
+def fallbacks_from_playbook(path, catalogue):
+    """{topic id: its Fallback line} of a playbook baseline, for the topics that have one ('n/a' is none). A position is still its
+    Preferred line alone here, so the JOINED check keeps judging one thing; build_firm_layer.py adds the fallback to the text."""
+    with open(path, encoding="utf-8-sig") as f:
+        text = f.read()
+    parsed = playbook_parse.parse(text, _catalogue_for_parse(text, catalogue))
+    return {t["id"]: t["fallback"] for t in parsed["topics"] if t["fallback"]}
+
+
 def positions_from_profile(path, catalogue, side):
     """(document, findings) for a profile's '## House positions' section, all held for `side`."""
     with open(path, encoding="utf-8-sig") as f:
