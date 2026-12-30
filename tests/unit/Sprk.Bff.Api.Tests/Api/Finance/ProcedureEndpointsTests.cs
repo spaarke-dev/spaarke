@@ -2073,6 +2073,22 @@ public sealed class ProcedureEndpointsTests
         host.Jobs.VerifyNoOtherCalls();
     }
 
+    [Fact(DisplayName = "#4300 must-fire: a pending key that landed without its answer, and could not be taken back, blocks drafting for minutes, not hours")]
+    public async Task Draft_WhosePendingKeyLandedUnanswered_BlocksForMinutesOnly()
+    {
+        await using var host = await Host.StartAsync();
+        host.RuleSets.Setup(r => r.GetDraftSourceAsync(ProcedureId, VersionId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(RuleSetOutcome<DraftSource>.Done(Source()));
+        host.LockRedis.LoseAnswerOf = LockRedis.Take;
+        host.LockRedis.Refuse = LockRedis.Remove;
+
+        var response = await host.Client.SendAsync(Req("POST", DraftUrl, content: BodyFor("POST")));
+
+        response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        host.Jobs.VerifyNoOtherCalls();
+        host.LockRedis.TimeLeftOf(PendingKey).Should().NotBeNull("the take landed").And.BeLessThanOrEqualTo(ProcedureEndpoints.RedraftLockDuration);
+    }
+
     // ═══════════════════════════════════════════════════════════════════════════
     // Task 196 (B1): a version's source file on GET /procedures/{id}
     // ═══════════════════════════════════════════════════════════════════════════

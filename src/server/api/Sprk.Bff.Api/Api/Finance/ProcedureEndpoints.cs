@@ -580,7 +580,9 @@ public static class ProcedureEndpoints
         bool pendingTaken;
         try
         {
-            pendingTaken = await locks.TryAcquireProcessingLockAsync(pendingKey, pendingOwner, BillingRuleDraftJobHandler.PendingKeyDuration, ct);
+            // Taken for minutes and renewed below to its full length: a take that landed without its answer has no job behind it, and nobody
+            // else could release it.
+            pendingTaken = await locks.TryAcquireProcessingLockAsync(pendingKey, pendingOwner, RedraftLockDuration, ct);
         }
         catch (ProcessingLockUnavailableException ex)
         {

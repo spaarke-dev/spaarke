@@ -158,7 +158,7 @@ public static class BlockedSubmissionErrors
     /// <summary>503: the invoice's lock could not be asked for, or the Decision Record could not be written, right now; nothing was changed. Retry.</summary>
     public const string RecordUnavailable = "ebilling.blocked.record_unavailable";
 
-    /// <summary>503: a read or the lock could not be done right now. Retry.</summary>
+    /// <summary>503: a read could not be done right now. Retry.</summary>
     public const string Unavailable = "ebilling.blocked.unavailable";
 
     /// <summary>409 (task 095d-0, EB-D-185; Override only): the invoice has no firm, is held for one, or its post-Set-firm re-run is pending, so no

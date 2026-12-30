@@ -90,6 +90,15 @@ internal sealed class LockRedis
         }
     }
 
+    /// <summary>How long an event's lock still lasts; null when none is held.</summary>
+    public TimeSpan? TimeLeftOf(string eventId)
+    {
+        lock (_gate)
+        {
+            return Live(WireKey(eventId)) is null ? null : _strings[WireKey(eventId)].ExpiresAt - _time.GetUtcNow();
+        }
+    }
+
     /// <summary>The key of an event's lock on the wire.</summary>
     public static string WireKey(string eventId) => $"{InstanceName}idempotency:processing-lock:{eventId}";
 

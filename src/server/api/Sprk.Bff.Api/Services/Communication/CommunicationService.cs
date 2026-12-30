@@ -373,7 +373,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         }
 
         // ISS-010 part E (Q3): one .eml archive of a communication at a time (the CommunicationPostSend job and this on-demand route).
-        // A held lock is a 409 archive_in_progress (the job retries it); the lock fails open (#984), and the re-check before the
+        // A held lock is a 409 archive_in_progress (the job retries it); without an answer from the lock's store the archive goes on, and the re-check before the
         // create below is the backstop. Once held, ask again: another archive may have finished between the check above and the lock.
         await using var archiveLock = await AcquireArchiveLockAsync(_scopeFactory, _logger, communicationId, archiveLockOwner, ct);
         if (archiveLock.Held && await FindExistingArchiveDocumentAsync(communicationId, ct) is { } archivedMeanwhile)
@@ -4843,7 +4843,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         StageEmbeddedAttachmentNarrowing(document, embeddedNarrowing); // review F1b + uac-r2: in this same create
 
         // ISS-010 part E (Q3, field-mapping-r1): the on-demand archive asks again, after the PUT and before the create, whether another
-        // archive of this communication created its Document meanwhile (the lock fails open, #984). No second row is created, and the
+        // archive of this communication created its Document meanwhile (it may have gone on without the lock). No second row is created, and the
         // detected race is an Error. Between two on-demand archives (route and job) the PUT went to the same path, so the existing
         // Document still names the file. Known limit (field-mapping-r1 review of #3260): the send's own inline archive names its file
         // from the send time, not sprk_sentat, and takes no comm-archive lock, so if it races an on-demand archive the on-demand .eml is
