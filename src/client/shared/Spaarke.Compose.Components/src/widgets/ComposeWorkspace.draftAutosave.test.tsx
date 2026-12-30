@@ -57,6 +57,7 @@ jest.mock('./ComposeToolbar', () => ({
   ComposeToolbar: () => <div data-testid="compose-toolbar-stub" />,
 }));
 jest.mock('./ComposeSaveNameDialog', () => ({
+  ...jest.requireActual('./ComposeSaveNameDialog'),
   ComposeSaveNameDialog: ({ open, onSubmit }: { open: boolean; onSubmit: (name: string) => void }) =>
     open ? <button onClick={() => onSubmit('Synthetic.docx')}>confirm name</button> : null,
 }));

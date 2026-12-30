@@ -210,6 +210,7 @@ jest.mock('./ComposeEditor', () => {
 // eslint-disable-next-line import/first
 import { ComposeWorkspace } from './ComposeWorkspace';
 import { httpError } from '../__tests__/helpers/httpError';
+import { ComposeActionBridgeProvider, useRegisterComposeSaveCompletedHandler } from '../context/composeActionBridge';
 
 function renderWorkspace(props: Partial<React.ComponentProps<typeof ComposeWorkspace>> = {}) {
   return render(
@@ -307,5 +308,41 @@ describe('ComposeWorkspace — born-in-editor 2nd save re-authors via contentMod
     await clickSave();
     await waitFor(() => expect(saveRequests).toHaveLength(2));
     expect(onDraftSaved).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['a name', 'Synthetic memo', 'Synthetic memo.docx'],
+    ['a name with the extension', 'Synthetic memo.docx', 'Synthetic memo.docx'],
+  ])('uses %s from the dialog everywhere right after the save', async (_, entered, fileName) => {
+    const onDraftSaved = jest.fn();
+    const onSaveCompleted = jest.fn();
+    const Host = (): null => {
+      useRegisterComposeSaveCompletedHandler(onSaveCompleted);
+      return null;
+    };
+    render(
+      <FluentProvider theme={webLightTheme}>
+        <ComposeActionBridgeProvider>
+          <Host />
+          <ComposeWorkspace
+            initialDraftRef={{ html: '<p>x</p>', fileName: 'Untitled document.docx' }}
+            bffBaseUrl="https://bff.example.test"
+            driveId=""
+            tenantId="tenant-1"
+            onDraftSaved={onDraftSaved}
+          />
+        </ComposeActionBridgeProvider>
+      </FluentProvider>
+    );
+    await waitFor(() => expect(editorProps.current.canSave).toBe(true));
+    await clickSave();
+    fireEvent.change(await screen.findByTestId('compose-save-name-input'), { target: { value: entered } });
+    await confirmSaveName();
+    await waitFor(() => expect(onDraftSaved).toHaveBeenCalledWith(expect.objectContaining({ fileName })));
+    expect(onSaveCompleted).toHaveBeenCalledWith({ documentRecordId: 'sprk-doc-born-1', fileName });
+
+    await clickSave();
+    await waitFor(() => expect(saveRequests).toHaveLength(2));
+    expect(saveRequests[1].body.displayName).toBe(fileName);
   });
 });

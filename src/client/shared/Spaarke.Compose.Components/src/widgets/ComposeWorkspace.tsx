@@ -174,7 +174,7 @@ import { ComposeEmptyState } from './ComposeEmptyState';
 import { ComposeConflictDialog } from './ComposeConflictDialog';
 // FR-05 (task 032, spaarkeai-compose-r6): "Apply firm template" dialog — 030 part-merge wiring.
 import { ComposeApplyTemplateDialog } from './ComposeApplyTemplateDialog';
-import { ComposeSaveNameDialog } from './ComposeSaveNameDialog';
+import { ComposeSaveNameDialog, deriveComposeFileName } from './ComposeSaveNameDialog';
 // Return-from-Word re-anchor UX (task 054 — BUILT; mounted here by task 103, gap 3.5).
 import { ComposeReanchorBanner } from './ComposeReanchorBanner';
 import { ComposeExternalChangeBanner } from './ComposeExternalChangeBanner';
@@ -2406,6 +2406,7 @@ function ComposeDocumentView(props: ComposeDocumentViewProps): React.JSX.Element
         //     mapper / mapper returned null) → the TRANSITIONAL op-log shape, completely unchanged:
         //     { content/baselineVersionId, operationLog?, comments, paraIdMap }.
         let requestBody: Record<string, unknown>;
+        let savedFileName = state.documentRef.fileName;
         // FR-S03 (r8 task 012): did THIS save capture a born-in-editor content model? That capture
         // now watermarks the editor instead of clearing its dirty flag, so the post-success
         // `commitSaved()` must fire for it — see the commit gate below. Kept as a plain flag set at
@@ -2417,6 +2418,16 @@ function ComposeDocumentView(props: ComposeDocumentViewProps): React.JSX.Element
           // (no retained bytes) renders from the authored content model; an imported transient (has bytes)
           // takes the model shape (task 012) or the transitional op-log shape.
           const bornInEditorRender = !state.docxBytes;
+          const createName =
+            forkDisplayName ??
+            nameOverride ??
+            (pdfSourced
+              ? (state.documentRef.fileName ?? 'document.pdf').replace(/\.pdf$/i, '') + '.docx'
+              : isUntitledDraftName(state.documentRef.fileName)
+                ? autoNameForUnnamedDraft()
+                : (state.documentRef.fileName ?? null));
+          // The tab, the message in the chat and the next save go on under the name the document gets now.
+          if (createName) savedFileName = deriveComposeFileName(createName) || createName;
           // G7 (task 022): `transientKey` = the transient dedup key (repeated create-on-save → ONE record);
           // `forkNew` = the Save-New fork flag (skips dedup → a deliberately new record).
           const createCommon = {
@@ -2437,14 +2448,7 @@ function ComposeDocumentView(props: ComposeDocumentViewProps): React.JSX.Element
             //  4. the current file name IF it is a real user name (imported .docx keeps its name);
             //  5. an auto-name fallback — NEVER the literal 'Untitled document.docx' placeholder, so
             //     no path (incl. a modal-bypassing background flush) lands an "Untitled" record.
-            displayName:
-              forkDisplayName ??
-              nameOverride ??
-              (pdfSourced
-                ? (state.documentRef.fileName ?? 'document.pdf').replace(/\.pdf$/i, '') + '.docx'
-                : isUntitledDraftName(state.documentRef.fileName)
-                  ? autoNameForUnnamedDraft()
-                  : (state.documentRef.fileName ?? null)),
+            displayName: createName,
             transientKey: effectiveTransientKey,
             forkNew,
             // Task 041 B-MED-3 (operator resolution 2026-08-07, option C): on a PDF-sourced create,
@@ -2687,7 +2691,7 @@ function ComposeDocumentView(props: ComposeDocumentViewProps): React.JSX.Element
           // in chat; the banner's success signal is unaffected.
           notifyComposeSaveCompletedRef.current?.({
             documentRecordId: savedDocumentId,
-            fileName: state.documentRef.fileName,
+            fileName: savedFileName,
           });
         }
 
@@ -2711,10 +2715,10 @@ function ComposeDocumentView(props: ComposeDocumentViewProps): React.JSX.Element
           // (never regress to null on success). Omitted on op-log / born-in-editor saves → the reducer
           // keeps whatever base it had.
           contentModel: usedModelPath && importedBuilt ? (payload.contentModel ?? importedBuilt.model) : undefined,
-          // FR-07(a) (task 012): on a Save-New fork, adopt the uniquified fork name + the fresh
-          // task-010 logical id so the forked documentRef reflects the NEW document's identity (a real
-          // fork), not the original's. Undefined on every non-fork save (the reducer keeps existing).
-          fileName: forkDisplayName ?? undefined,
+          // A save that created a document adopts the name it was created with. A Save-New fork also adopts the
+          // fresh task-010 logical id (FR-07(a), task 012), so the documentRef is the NEW document's, not the
+          // original's. Undefined on every save of an existing document (the reducer keeps existing).
+          fileName: isTransientCreate ? savedFileName : undefined,
           composeLogicalId: forkLogicalId,
         });
         // 026-F5 (task 012, r6): save-time degradation warnings are their OWN warning family — the old
@@ -2857,7 +2861,7 @@ function ComposeDocumentView(props: ComposeDocumentViewProps): React.JSX.Element
             sprkDocumentId: payload.documentRecordId,
             speDriveItemId: payload.documentSpeId,
             speDriveId: savedDriveId,
-            fileName: forkDisplayName ?? state.documentRef.fileName,
+            fileName: savedFileName,
           });
         }
 
@@ -2888,7 +2892,7 @@ function ComposeDocumentView(props: ComposeDocumentViewProps): React.JSX.Element
             await onReviewedDocumentCreatedRef.current?.(
               payload.documentRecordId,
               state.sessionId,
-              forkDisplayName ?? state.documentRef?.fileName ?? 'Document'
+              savedFileName ?? 'Document'
             );
           } catch (analysisErr) {
             // eslint-disable-next-line no-console
