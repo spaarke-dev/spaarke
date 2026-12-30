@@ -147,11 +147,7 @@ public sealed class SessionFileTextSource : ISessionFileTextSource
         var allowedChunkIds = new HashSet<string>(StringComparer.Ordinal);
         foreach (var file in files)
         {
-            foreach (var chunkId in (file.SearchDocumentIdsCsv ?? string.Empty)
-                .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-            {
-                allowedChunkIds.Add(chunkId);
-            }
+            allowedChunkIds.UnionWith(ChunkIds(file));
         }
 
         if (allowedChunkIds.Count == 0)
@@ -219,6 +215,26 @@ public sealed class SessionFileTextSource : ISessionFileTextSource
                 "SessionFileTextSource: session-scoped search returned {ResultCount} chunks but none matched the allowed chunk id set (TenantId={TenantId} SessionId={SessionId}).",
                 response.Results.Count, tenantId, sessionId);
             return new SessionFileText { DisplayName = files[0].FileName };
+        }
+
+        // Some of the files came back and others did not: a rebuild or a new upload puts back one file of an evicted session (#470).
+        // The others are recovered from the durable copy; a file that cannot be is named, never left out in silence.
+        var known = files
+            .Select(f => string.IsNullOrWhiteSpace(f.ExtractedText)
+                ? f with { ExtractedText = string.Join("\n\n", chunks.Where(c => ChunkIds(f).Contains(c.Id)).Select(c => c.Content)) }
+                : f)
+            .ToList();
+        if (known.Any(f => string.IsNullOrWhiteSpace(f.ExtractedText)))
+        {
+            return await TryRehydrateTextAsync(tenantId, sessionId, known, cancellationToken).ConfigureAwait(false)
+                ?? new SessionFileText
+                {
+                    ExtractedText = BuildMultiFileInlineText(known
+                        .Select(f => string.IsNullOrWhiteSpace(f.ExtractedText) ? f with { ExtractedText = UnreadableFileText } : f)
+                        .ToList()),
+                    DisplayName = "session-files-combined",
+                    ChunkCount = chunks.Count,
+                };
         }
 
         // Concatenate. For multi-file, prefix each file's block with a header so
@@ -337,6 +353,11 @@ public sealed class SessionFileTextSource : ISessionFileTextSource
             ChunkCount = 0,
         };
     }
+
+    private const string UnreadableFileText = "[The text of this file could not be read.]";
+
+    private static string[] ChunkIds(ChatSessionFile file)
+        => (file.SearchDocumentIdsCsv ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
     private static string BuildMultiFileInlineText(IReadOnlyList<ChatSessionFile> files)
     {

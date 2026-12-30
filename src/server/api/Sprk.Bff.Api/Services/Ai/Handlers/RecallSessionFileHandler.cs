@@ -157,6 +157,9 @@ public sealed class RecallSessionFileHandler : IToolHandler
     /// <summary>truncation_reason: more than one file of the session has the given name (#470). The agent asks which one, or uses an id.</summary>
     internal const string TruncationReasonSharedName = "several_files_have_this_name";
 
+    /// <summary>truncation_reason: no passage has the words of the quote query as a phrase; the content is the file's closest passages (#470).</summary>
+    internal const string TruncationReasonNoExactMatch = "no_exact_match";
+
     /// <summary>truncation_reason: full_text scope produced >8K tokens; truncated to summary + first 2K chars (§9.2).</summary>
     internal const string TruncationReasonExceeded8K = "exceeded_8K";
 
@@ -680,16 +683,18 @@ public sealed class RecallSessionFileHandler : IToolHandler
         }
 
         var fileScopedResults = search.Results.ToList();
+        var noExactMatch = false;
 
         // Per-purpose post-processing (FR-31 — minimal first-cut semantics; rich NLP deferred)
         if (string.Equals(args.Purpose, PurposeQuote, StringComparison.Ordinal))
         {
             // quote purpose: when passages contain the query as a phrase, only those. Otherwise the file's closest passages stay (#470):
-            // the query often describes what to quote, and a passage is the file's own text either way.
+            // the query often describes what to quote. The answer then says no_exact_match, so the words of the query are not taken for the file's.
             var exact = fileScopedResults
                 .Where(r => r.Content?.IndexOf(args.Query, StringComparison.OrdinalIgnoreCase) >= 0)
                 .ToList();
-            if (exact.Count > 0)
+            noExactMatch = exact.Count == 0 && fileScopedResults.Count > 0;
+            if (!noExactMatch)
             {
                 fileScopedResults = exact;
             }
@@ -734,7 +739,7 @@ public sealed class RecallSessionFileHandler : IToolHandler
             Content = content,
             Citations = citations,
             ScopeTruncated = false,
-            TruncationReason = null
+            TruncationReason = noExactMatch ? TruncationReasonNoExactMatch : null
         }, OutcomeOk);
     }
 
@@ -897,9 +902,9 @@ public sealed class RecallSessionFileHandler : IToolHandler
     /// <b>Why "empty result" is not by itself the trigger.</b> A zero-result recall usually means the
     /// query matched nothing, and rehydrating on that would fire a Document Intelligence re-extraction
     /// on every unlucky question — a real cost regression dressed up as a fix. The eviction state is
-    /// distinguished by a cheap filter-only EXISTENCE probe: <c>SessionFilesCleanupJob</c> evicts per
-    /// <c>(tenantId, sessionId)</c>, all-or-nothing, so "this session has ZERO chunks in the index" is
-    /// the signal, and it costs one TopK=1 filter query taken only in the already-empty branch.
+    /// distinguished by a cheap filter-only EXISTENCE probe for THIS file: <c>SessionFilesCleanupJob</c> evicts
+    /// a whole session, but a rebuild or a new upload puts back one file, so the other files of the session
+    /// say nothing about this one (#470). It costs one TopK=1 filter query taken only in the already-empty branch.
     /// </para>
     /// <para>
     /// <b>Known limitation, deliberately not hidden.</b> Azure AI Search does not make a write
@@ -938,15 +943,15 @@ public sealed class RecallSessionFileHandler : IToolHandler
             return SessionFileSearch.Ok(scoped);
         }
 
-        if (await SessionHasIndexedChunksAsync(tenantId, sessionId, file.FileId, cancellationToken)
+        if (await FileHasIndexedChunksAsync(tenantId, sessionId, file.FileId, cancellationToken)
             .ConfigureAwait(false))
         {
-            // The index still holds this session — the query simply matched nothing. Not an eviction.
+            // The index still holds this file — the query simply matched nothing. Not an eviction.
             return SessionFileSearch.Ok(scoped);
         }
 
         _logger.LogInformation(
-            "RecallSessionFileHandler: session-files index holds no chunks for this session but the " +
+            "RecallSessionFileHandler: session-files index holds no chunks for this file but the " +
             "manifest names {ManifestChunkCount} — rebuilding from the durable copy (FR-B02). " +
             "TenantId={TenantId}, SessionId={SessionId}, FileId={FileId}",
             allowedSearchIds.Count, tenantId, sessionId, file.FileId);
@@ -990,11 +995,11 @@ public sealed class RecallSessionFileHandler : IToolHandler
     }
 
     /// <summary>
-    /// Filter-only, TopK=1 probe answering "does the session-files index still hold ANY chunk for this
-    /// session?". Vector + semantic + keyword are all off so <c>RagService</c> issues a match-all query
-    /// whose only discriminator is the tenant + session filter it always applies.
+    /// Filter-only, TopK=1 probe answering "does the session-files index still hold ANY chunk of this
+    /// file?". Vector + semantic + keyword are all off so <c>RagService</c> issues a match-all query
+    /// whose only discriminator is the tenant + session + file filter.
     /// </summary>
-    private async Task<bool> SessionHasIndexedChunksAsync(
+    private async Task<bool> FileHasIndexedChunksAsync(
         string tenantId,
         string sessionId,
         string fileId,
@@ -1004,6 +1009,7 @@ public sealed class RecallSessionFileHandler : IToolHandler
         {
             TenantId = tenantId,
             SessionId = sessionId,
+            SessionFileIds = [fileId],
             TopK = 1,
             MinScore = 0f,
             UseSemanticRanking = false,
@@ -1245,7 +1251,7 @@ public sealed class RecallSessionFileHandler : IToolHandler
         [JsonPropertyName("scope_truncated")]
         public required bool ScopeTruncated { get; init; }
 
-        /// <summary>Truncation discriminator: "not_found" | "several_files_have_this_name" | "exceeded_8K" | "search_unavailable" | null when none.</summary>
+        /// <summary>Truncation discriminator: "not_found" | "several_files_have_this_name" | "no_exact_match" | "exceeded_8K" | "search_unavailable" | null when none.</summary>
         [JsonPropertyName("truncation_reason")]
         public string? TruncationReason { get; init; }
     }

@@ -488,14 +488,16 @@ public sealed class RecallSessionFileHandlerTests
     }
 
     [Theory]
-    [InlineData("rent is", "The rent is 5.")]
-    [InlineData("the amount of rent", "The rent is 5.|Notice is 30 days.")]
-    public async Task ExecuteChatAsync_Quote_PrefersTheExactPhraseAndElseKeepsTheClosestPassages(string query, string expected)
+    [InlineData("rent is", "The rent is 5.", null)]
+    [InlineData("the amount of rent", "The rent is 5.|Notice is 30 days.", RecallSessionFileHandler.TruncationReasonNoExactMatch)]
+    public async Task ExecuteChatAsync_Quote_PrefersTheExactPhraseAndElseSaysSoAndKeepsTheClosestPassages(string query, string expected, string? reason)
     {
         var result = await RecallAsync("id-0", ["Lease.pdf"], RecallSessionFileHandler.PurposeQuote, query, ["The rent is 5.", "Notice is 30 days."]);
 
         result.Success.Should().BeTrue();
-        result.GetData<RecallSessionFileHandler.RecallSessionFilePayload>()!.Citations.Select(c => c.Text).Should().Equal(expected.Split('|'));
+        var payload = result.GetData<RecallSessionFileHandler.RecallSessionFilePayload>()!;
+        payload.Citations.Select(c => c.Text).Should().Equal(expected.Split('|'));
+        payload.TruncationReason.Should().Be(reason);
     }
 
     // ════════════════════════════════════════════════════════════════════════
