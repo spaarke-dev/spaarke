@@ -65,6 +65,7 @@ public sealed class AutomationCheckTests
             ["name"] = name,
             ["mode"] = new OptionSetValue(0),
             ["stage"] = new OptionSetValue(40),
+            ["rank"] = 1,
             ["statecode"] = new OptionSetValue(0),
             ["filteringattributes"] = "sprk_name",
             ["configuration"] = "<planted-setting/>",
@@ -211,6 +212,7 @@ public sealed class AutomationCheckTests
     {
         { "mode", new OptionSetValue(1) },
         { "stage", new OptionSetValue(20) },
+        { "rank", 2 },
         { "filteringattributes", "sprk_other" },
         { "configuration", "other" },
         { "impersonatinguserid", new EntityReference("systemuser", Guid.NewGuid()) },

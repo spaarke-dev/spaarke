@@ -153,7 +153,7 @@ internal sealed class AutomationCheck(IGenericEntityService dataverse, SdkColumn
         var query = new QueryExpression(StepTable)
         {
             ColumnSet = new ColumnSet(
-                NameColumn, "mode", "stage", StateColumn, "filteringattributes", "configuration", "impersonatinguserid", "sdkmessageprocessingstepsecureconfigid", "eventhandler"),
+                NameColumn, "mode", "stage", "rank", StateColumn, "filteringattributes", "configuration", "impersonatinguserid", "sdkmessageprocessingstepsecureconfigid", "eventhandler"),
         };
         query.Criteria.AddCondition(StateColumn, ConditionOperator.Equal, 0);
         var message = query.AddLink("sdkmessage", "sdkmessageid", "sdkmessageid");
@@ -184,8 +184,8 @@ internal sealed class AutomationCheck(IGenericEntityService dataverse, SdkColumn
             }
 
             items.Add(new Item(Kind.Step, step.Id, NameOf(step), table, TextOf(step, "m.name"), Fingerprint(
-                Kind.Step, TextOf(step, "m.name"), table, TextOf(step, "mode"), TextOf(step, "stage"), TextOf(step, StateColumn), TextOf(step, "filteringattributes"),
-                TextOf(step, "configuration"), TextOf(step, "impersonatinguserid"), TextOf(step, "sdkmessageprocessingstepsecureconfigid"),
+                Kind.Step, TextOf(step, "m.name"), table, TextOf(step, "mode"), TextOf(step, "stage"), TextOf(step, "rank"), TextOf(step, StateColumn),
+                TextOf(step, "filteringattributes"), TextOf(step, "configuration"), TextOf(step, "impersonatinguserid"), TextOf(step, "sdkmessageprocessingstepsecureconfigid"),
                 TextOf(step, "eventhandler"), TextOf(step, "p.typename"), TextOf(step, "p.assemblyname"), TextOf(step, "p.version"))));
         }
 
