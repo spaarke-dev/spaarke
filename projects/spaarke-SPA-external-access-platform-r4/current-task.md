@@ -12,13 +12,12 @@ Session branch: `work/spa-r4-notes-1206` (notes only, no PR). Older narrative is
 
 ## ACTIVE: the portal gives an archived email without its blind-copy line (PR #5008, merged)
 - Landed `28bf259069` on 2026-12-30 17:49:53Z (checked head `2d5d7ded23`, uac-r2 agreed, all checks green). An email's versions are listed without a size. Worktree removed. Function `PortalEmailFile`, guard in `ExternalFileStoreRouteCensusTests.DocumentFiles.cs`.
-- Dev server deploy requested from the Release coordinator (it sends the build number).
-- **Next action:** when live, check on dev with an own marked test email with a blind copy: download in the portal (no blind-copy line, To and Cc there, opens normally), versions list without a size. Sending that email and downloading the file wait for the owner's yes. Result to uac-r2 (the portal goes to customers' outside users only after this look), the Release coordinator and the owner.
+- Queued for dev server build 116 (the Release coordinator sends word when it is live).
+- **Next action:** when live, check on dev with an own marked test email with a blind copy: download in the portal (no blind-copy line, To and Cc there, opens normally), versions list without a size. Owner said yes on 2026-12-30: one marked test email with a blind copy, test addresses only, and its download in the portal. Do not send before build 116 is live. Result to uac-r2 (the portal goes to customers' outside users only after this look), the Release coordinator and the owner.
 - Known limits: `.msg` files; an email inside an email; a file of several messages (first one only); a flagged document whose file is not an email text answers 404 "Document content is not available."
 - Git wording only neutral, no reasons.
 
 ## Open owner questions (asked 2026-12-30)
-- After the deploy, send one marked test email with a blind copy on dev (test addresses only) and download it in the portal?
 - Run the read-only dev command that lists ids and dates of messages stored with a filing reference?
 - Narrow the Event and Description columns of the portal's Events list on dev (one settings record)?
 
