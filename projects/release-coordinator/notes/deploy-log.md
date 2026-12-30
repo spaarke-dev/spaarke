@@ -9,6 +9,7 @@ Newest first. One section per deploy or rollback: date, surface, commit, who ask
 - **Gates:** full unit tests SUCCESS (run 52791029111, no "Failed!"), CI green; AGREE of uac-r2, rules-engine and IP; 246 setting names unchanged, no must-be-off name; rights, renewals and families 0; queues 0 active.
 - **Way back:** uac-r2's agreement first; server 114 `cd08965c20` (snapshot `C:/wtbffe-0a3b89d1bf/deploy/rollback/wwwroot-20261230T162753Z`) with its Console `18556e093d33`, together.
 - Doesn't touch inbound mail (by reading), so provisioning's e-mail test on 114 stands.
+- **messaging #4997 PASS (about 17:54Z):** two ordinary archived e-mails render with formatting (`eml-render` 200). An overly complex e-mail was not tried live. No e-mail screen reaches that route by itself today, because the lookup of the archived file fails (#3487, #2555, both known): the tester corrected the lookup in its own browser tab.
 - **Watch:** 17:43Z to 18:17Z, running.
 
 ## 2026-12-30: Dev build 114, `cd08965c20ef690e28a22b07ab30aaaf20402f0c`, server and Console
