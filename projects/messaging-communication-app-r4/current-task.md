@@ -1,6 +1,6 @@
 # Current Task State — messaging-communication-app-r4
 
-> **Last Updated**: 2026-12-29 (build 111 live on dev; #4898 fixed on the branch)
+> **Last Updated**: 2026-12-29 (#4898 merged; #4934 filed)
 > **Recovery**: self-contained; read this, then project `CLAUDE.md` and `notes/defer-issues.md`.
 
 ## Quick Recovery
@@ -8,8 +8,8 @@
 | Field | Value |
 |---|---|
 | **Active task** | **090 project wrap-up**, reopened by the owner 2026-12-24: "we need to complete all of these items" |
-| **Current step** | #4898 (D34), owner "Fix it here" 2026-12-29: fe4c422ed2 on work/messaging-communication-app-r4-closeout. Every send passes `ResolveOutboundOwnerAsync`, which now ends with `FillRegardingDisplayAsync`; the reads are shared with incoming email in `RegardingDisplayReader` |
-| **Next action** | PR #4927: uac-r2 AGREE at the exact head and green checks, then merge pinned (`--match-head-commit`), ask the coordinator for a build, tell the owner. Name and number follow the sender's Read on the record (uac-r2 review); the gate keeps its answers in the request |
+| **Current step** | #4898 (D34) merged as 8405fe0615 (PR #4927), not on dev yet; build requested from the coordinator. #4934 (D35) filed, not started |
+| **Next action** | #4934: in `ThreadResolver.MessageRegardingAnchorOf`, a new thread's name follows the sender's own rights on the record. Reuse `SenderMayReadAsync` and `CommunicationRecordAuthorizationFilter.RightsAnsweredFor`; test cases in the issue; own PR; uac-r2 reviews at the exact head |
 
 ## Open
 - #4898: rows sent before the fix keep an empty box. Filling them is a data change and needs its own go from the owner.
