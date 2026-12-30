@@ -64,7 +64,7 @@ Imported 00:38Z, stored definitions right; NOT live in the app. The server's app
 | Other web resources | No single commit; full read-back of 301 on 2026-12-23 ~19:00Z | Restore points, `drift-20261223T1900Z` |
 | PCF | 24 controls, own versions; newest from `e25dd1a715` (2026-12-26): CommunicationActions 1.3.36, CommunicationConversationPanel 1.18.21, CommunicationMessageActions 1.0.15, SemanticSearchControl 1.1.103; CommunicationTimeline 1.0.17 from `aee6f64718`; FormWizardHost 1.0.2 from `4b9813e656` (2026-12-28 11:52Z) | Previous solution version; live files `pcf\*-build102-round` |
 
-## Open for the owner (survey of the sessions, 2026-12-30 00:23Z; next check compares with it)
+## Open for the owner (survey of the sessions, 2026-12-30 01:47Z; next check compares with it)
 
 The owner answers in the session that asked. Test data on dev: allowed inside the limits of root `CLAUDE.md` §6. Security details stay in the session that asked: this file is public.
 
@@ -84,11 +84,12 @@ The owner answers in the session that asked. Test data on dev: allowed inside th
 19. spa-r4: Events column widths (recommend: only the portal's configuration) and D-60's shared grid change (after its browser check). accelerator-r1 `local_733112e7-19ce-4e32-bf88-fa257400f6a8`: install the rebuilt RC1 zips. (field-mapping's guide change: done.)
 20. mcp-r3 `local_9eb81da0-c2c0-47c5-875c-c97aeb3c234f`: add the ticked proposals to #4624 (recommend yes).
 21. spa-r4 `local_4f22de38-eff7-4c25-942f-5c42fcb0ec97`: #4817 answered "Build it" (04:44Z), being built. Here: One ordinary email with an attachment to the dev mailbox.
-28. spa-r4 `local_4f22de38-eff7-4c25-942f-5c42fcb0ec97`: message threads #4236: match the internal panel or keep today's grouping (recommend: keep for now). (#4919 merged and live on the dev portal 00:43Z; its check passed; a workforce account not checked.)
-29. system-monitor `local_c77256be-5437-4c17-a693-ba947ce9cd45`: NEW: ask all sessions to save and pause for a PC restart (recommend yes, before 06:00Z because of mcp-r3's test). My two-hourly check is session-only: after a restart look at CronList.
+28. spa-r4 `local_4f22de38-eff7-4c25-942f-5c42fcb0ec97`: NEW: notification bell every 5 minutes instead of every minute (recommend yes). Message threads #4236: match the internal panel or keep today's grouping (recommend: keep for now). (#4919 live on the dev portal, its check passed.)
+29. system-monitor `local_c77256be-5437-4c17-a693-ba947ce9cd45`: PC restart: the hang has eased, it now suggests waiting; nothing to decide. My two-hourly check is session-only: after a restart look at CronList.
 
-25. rre-601 `local_7d2852eb-5f91-41c6-84e3-bcedd43448c8`: done; the owner can archive it.
-30. code-reuse `local_3dd16224-8038-4d8d-a0bc-81c2570fc793`: auto-merge for #4926; clean at 00:24Z, told, may settle itself. (messaging #4898: being built as #4927.)
+25. admin monitoring `local_734d80f5-4971-40eb-881a-328cd02b2d29`: NEW: may I run its two scripts on dev after #4929 is merged (the alert's link; then the "Held e-mails" view and the form) (recommend yes). rre-601: done, can be archived.
+30. ai-consolidation `local_f1dc2d00-b5fb-4521-a8b0-dc3eca6ef66f`: NEW, **build 112 waits for it**: merge #4928 now as a one-time exception to ADR-052 and move the job to the shared scheduler later (recommend yes).
+33. code-reuse `local_3dd16224-8038-4d8d-a0bc-81c2570fc793`: #4926 merged. Page updates before the dev checks: told 01:50Z that §6 covers starting, nothing on master before.
 31. intake `local_2df7a54d-6642-484c-b142-188761c4df4e`: RQST-0032 and RQST-0033 stay at Awaiting approval as test records: nobody decides them.
 32. specialist-legal-agents `local_4b9e6f54-af11-4f41-854e-60f66968649b`: treat three "Helios" files on master as false positives of its scan (its question; not checked by me).
 23. word-add-in `local_d857e298-8a0c-4815-ae17-ca7e087eafa3`: "Fix both" (22:06Z), being built (#4924 and a second PR). NEW: fix #4916 too, profile and search jobs that a retry skips (recommend yes). Do not nudge.
