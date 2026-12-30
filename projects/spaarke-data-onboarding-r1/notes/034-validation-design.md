@@ -101,7 +101,7 @@ Paths: `JOB` = `src/server/services/Sprk.Onboarding.Job`, `SD` = `src/server/sha
 - Within the source: flag, keep the first, or keep the last. The mapping has whole-row survivorship only; there is no merge by field.
 - Against Dataverse: the same source key is an update and no duplicate. A dedupe-key match without a source key follows the rule: flag or skip.
 - **`againstDataverse: update` on a key match blocks for now.** `BulkWriteRow` carries a source id and no record id, so the writer cannot update that record. Task 037 adds it (D-ON-28; section 9, O2).
-- A match that ties a contact or an organization to an existing record blocks the rows whose access-giving column names it, until slice 10 (C38).
+- A match that ties a contact or an organization to an existing record blocks the rows whose access-giving column names it until a person confirms the match (slice 10); for a contact, `people` blocks besides (C38).
 
 **Tests, must fire:** in-source duplicate contact; duplicate against an existing organization; a child of a dropped row names the survivor; two existing records match one row.
 **Must not fire:** the same source key; a blank dedupe key matches nothing.
@@ -154,7 +154,7 @@ Paths: `JOB` = `src/server/services/Sprk.Onboarding.Job`, `SD` = `src/server/sha
 - Judged are the columns of `ConferringColumns` that the table's rows fill. For each: rows that name a user's contact (an id that the users map gave), rows that name another contact (a key, also one that `user_ref` gave), rows that name a record of another table.
 - Each contact is asked about by the question that names it: a users-map entry as the map stage asked it, a parent key by source key (that of the row that stands for a dropped one). A users-map answer that names another person than the staged value blocks: `ONBOARDING_PERSON_CHANGED`, map again.
 - A contact that is found neither by the route nor in the batch, though `referential` found a record, is undecided.
-- A contact row of the batch that a dedupe key ties to a record is not "created by this batch"; it has a line of its own, and `dedupe` holds the batch.
+- A contact row of the batch that a dedupe key ties to a record is not "created by this batch"; it has a line of its own and is undecided (cause `tied-by-key`), also when the match is confirmed.
 - `matchOn` on an access-giving column blocks, whatever list the column is on: `ONBOARDING_ACCESS_COLUMN_MATCHED`. So does a value in an access-giving column that no descriptor makes a lookup: `ONBOARDING_ACCESS_COLUMN_UNREADABLE`.
 - `contact-linked` and `contact-inactive` reject the row: `ONBOARDING_PERSON_REFUSED`, the route's code in the reason, for the first with the hint to name the user in the users map. Undecided blocks with its causes: `ONBOARDING_PERSON_UNDECIDED`.
 - A table whose access-giving columns are not known reads "not known"; `ownerAnswers` blocks for it.
@@ -309,7 +309,11 @@ Paths: `JOB` = `src/server/services/Sprk.Onboarding.Job`, `SD` = `src/server/sha
 
 **The report.** Confirmed pairs are listed in `sections.dedupe`. A member `forTheApprover` has, per table and each on its own line, `otherContacts`, `otherTables`, `externalAccessNotKnown`, `decidedAtLoad`, `underBatchParent`, `severalParents`, `filedInSecondPass` and the number of confirmed pairs; no total replaces them.
 
-**As built in 10b.** `DedupeCheck` goes over the rows twice: first to find the pairs, then to report. `MatchSides` reads the facts and values of both sides; every fact is exact or "not known". `MatchConfirmations` makes the pairs, asks the BFF about those that can be confirmed, and gives the file. `ValidateStage` stores the file and notes its hash on the run; a run that cannot note it ends without a report. A lookup is shown by the parent's source id or the record's id only. `forTheApprover` has one more line, `rulesDecidedAtLoad`, from the record rules. The file takes 1,000 pairs and keeps those still to confirm first.
+**As built in 10b.** `DedupeCheck` goes over the rows twice: first to find the pairs, then to report. `MatchSides` reads the facts and values of both sides; every fact is exact or "not known". `MatchConfirmations` makes the pairs, asks the BFF about those that can be confirmed, and gives the file. `ValidateStage` stores the file and notes its hash on the run; a run that cannot note it ends without a report. A lookup is shown by the parent's source id or the record's id only. `forTheApprover` has one more line, `rulesDecidedAtLoad`, from the record rules. The file takes 1,000 pairs and keeps those still to confirm first. At most 10,000 pairs of a run are judged.
+
+**What stands above a side** is every row that has the key it names, also a dropped or skipped one. A side with a record of its own by its source id, or more than 100 steps under the top, is not known.
+
+**Open:** the `match` answer does not say whether a matched contact is linked, inactive or without external access. Until it does, `people` holds back a batch that gives such a contact access; uac-r2 is asked before that changes.
 
 ### 1.1 What belongs to another task
 

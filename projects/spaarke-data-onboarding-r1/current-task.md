@@ -9,7 +9,7 @@
 |-------|-------|
 | **Branch** | `work/spaarke-data-onboarding-r1`; last merge to master: PR #4972 (9480c4d9ca, slice 10a of 034; uac-r2 agreed at 17b9f9f074, has the landed SHA; Release coordinator told) |
 | **Active** | Task 034 (validation stage and report), FULL, slice 10 of 10 (a person confirms a match), part 10b (job half). Code written and tested, not reviewed. Design: `notes/034-validation-design.md`, "Slice 10"; the binding text is in the shared notes folder, `uac-r2-onboarding-034-slice10-2026-12-30.md` (never in git). |
-| **Next action** | Step 7 of the list below: merge master in; ONE Opus review pass; complete run; PR; full SHA to uac-r2. |
+| **Next action** | Slice 10b is reviewed (one Opus pass) and its findings are fixed. Left: complete run at the final head, PR, full SHA to uac-r2 with the guard line, `rulesDecidedAtLoad`, and the question about the contact state in the `match` answer (until then `people` blocks a contact tied by a key). |
 | **Uncommitted** | Nothing after the commit that holds this checkpoint. Not pushed. |
 | **Owed** | PR #4720 (origin rules in `BulkRecordWriter`): agreed and merged (cb4f72af90). The organization's import policy and registry entry (uac-r2 reviews). A MigrationGuard verdict for `EvaluateActionJobHandler` with rules-engine-r1. Tell ip-module-r1 when 070 is about to be scheduled, when 4f starts, before any rename of the batch lookup. |
 | **Open owner questions** | Before the first load: the import identity's extra Read, its field security profile (now with the two IP dates, task 070), and CREATE only on the communication's access record. |

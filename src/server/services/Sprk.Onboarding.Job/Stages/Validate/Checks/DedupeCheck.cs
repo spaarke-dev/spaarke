@@ -24,7 +24,7 @@ namespace Sprk.Onboarding.Job.Stages.Validate.Checks;
 /// lookup of a loaded row, <see cref="IsSame"/> the one for the two rows of a pair.</para>
 /// <para><b>A confirmed pair</b> (<see cref="MatchConfirmations"/>) is no longer to be confirmed. Only then is it left out of what holds the
 /// batch back, for that reason and no other; it is listed as confirmed.</para>
-/// <para>One pass over a table with something to say, and one before it over a table with a dropped row and a guarded lookup: what the dropped
+/// <para>Two passes over a table with something to say, the first to find the pairs, and one before them over a table with a dropped row and a guarded lookup: what the dropped
 /// rows and those that stand for them state in the guarded lookups is held until the pairs are compared. The reasons and lists hold rules,
 /// columns, positions and record ids, never a value.</para>
 /// <para>Component justification (CLAUDE.md section 11): Existing: <see cref="DedupeDecisions"/>. Extension: it is asked before any check
@@ -442,7 +442,7 @@ internal sealed class DedupeCheck(
 
                 _pairs[row] = [kind];
                 var entry = EntryOf(row);
-                if (!isThis && judged is not null && NameOf(judged.Bars[row]) is { } bar)
+                if (!isThis && judged is not null && (judged.Bars.TryGetValue(row, out var held) ? NameOf(held) : "tooManyPairs") is { } bar)
                 {
                     entry["cannotBeConfirmed"] = bar;
                 }

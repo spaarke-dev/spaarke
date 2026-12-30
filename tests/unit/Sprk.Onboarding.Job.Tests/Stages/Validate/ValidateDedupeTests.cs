@@ -406,14 +406,14 @@ public class ValidateDedupeTests
     }
 
     [Fact]
-    public async Task Validate_AnAccessGivingColumnThatNamesASkippedPerson_BlocksUnderDedupe()
+    public async Task Validate_AnAccessGivingColumnThatNamesASkippedPerson_BlocksUnderDedupeAndPeople()
     {
         using var sample = await MappedAsync(cases: Cases.Replace("SHUT,22", "SHUT,24", StringComparison.Ordinal));
         AddRecord(sample, null, "Gnu-Name", batch: null);
 
         (await sample.ValidateAsync()).Should().Be("ONBOARDING_VALIDATION_BLOCKED");
 
-        Blocking(sample).Should().Equal("dedupe");
+        Blocking(sample).Should().Equal("dedupe", "people");
         JsonNode section = sample.Report()!.Value.Json["sections"]!["dedupe"]!;
         SectionCodes(sample).Should().Equal("ONBOARDING_MATCH_UNCONFIRMED");
         section["unconfirmedKinds"]!["record"]!.GetValue<int>().Should().Be(1);

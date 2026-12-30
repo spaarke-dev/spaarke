@@ -2201,11 +2201,14 @@ validated again, and the confirmed matches count.
 - Each confirmation is one Decision Record under the batch (action `onboarding.match.confirm`). It holds ids and hashes, no value of the
   rows. To withdraw a wrong confirmation, a system administrator deactivates that record, and the batch is validated again.
 - The validation report has the same pairs in `sections.dedupe`: `toConfirm`, with `cannotBeConfirmed` where nobody can confirm one
-  (`secureOrNotDecided`, `moreRestricted`, `accessNotKnown`, `valuesNotKnown`), and `confirmed`. The routes list the first 1,000 pairs; those
+  (`secureOrNotDecided`, `moreRestricted`, `accessNotKnown`, `valuesNotKnown`: not known or too long to show, `tooManyPairs`: confirm
+  others first or correct the source), and `confirmed`. The routes list the first 1,000 pairs; those
   still to confirm come first, so confirm them, validate again, and look for the rest.
 - `forTheApprover` in the report has the numbers to look at before an approval, per table and never added up: `otherContacts`, `otherTables`,
   `externalAccessNotKnown` (per column that gives access), `decidedAtLoad`, `rulesDecidedAtLoad`, `underBatchParent`, `severalParents`,
   `filedInSecondPass` and `confirmedMatches`. Null means not known or not asked, not zero.
+- A match of a contact that a loaded row names in a column that gives access holds the batch back under `people` too (cause `tied-by-key`),
+  also when it is confirmed: until that contact can be asked about, give its record the source id, or take the rule out of the mapping.
 - Deploy a BFF with these routes before an import job that asks about matches; an older BFF confirms none. Until a validation of such a
   job has run, both routes answer 409 `ONBOARDING_MATCH_PAIRS_CHANGED`.
 

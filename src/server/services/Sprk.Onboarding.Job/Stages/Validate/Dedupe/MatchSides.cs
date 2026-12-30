@@ -30,8 +30,11 @@ internal sealed record ReadRecord(int? AccessRank, IReadOnlyDictionary<string, s
 /// </summary>
 /// <remarks>
 /// <para><b>Exact or not known.</b> A fact is told only when every record and row above the side is known. A row that does not bind, a filing
-/// lookup without exactly one parent, a parent that this batch updates, a circle, and an owner answer that is neither "owned" nor "Secure"
-/// each make it not known, and a pair with such a side cannot be confirmed.</para>
+/// lookup without exactly one parent, a row or a parent that has a record this batch updates, a circle, more than <see cref="MaxSteps"/>
+/// steps up, and an owner answer that is neither "owned" nor "Secure" each make it not known, and a pair with such a side cannot be
+/// confirmed.</para>
+/// <para><b>Every row with the named key counts</b> as standing above the side, also one that is dropped or skipped: what stands for it is the
+/// parent only if a person confirms that.</para>
 /// <para><b>The level</b> of a filed row is what the records above it give (<see cref="InheritedAccessPermissionCheck"/>). It is told for rows
 /// under rows of the batch and under the tables of <see cref="RecordColumnSets.R1SecureRootTables"/>, whose own column holds it. Another record
 /// takes its level from above, and what is above it is not read here.</para>
@@ -44,6 +47,9 @@ internal sealed class MatchSides(
     ParentRecords records, MappedRowReader rows, TableDescriptorRegistry descriptors, IGenericEntityService dataverse,
     SdkColumnReadPermissionSource permissions, OwnerAnswers owners, IOptions<ValidationOptions> options, ILogger<MatchSides> logger)
 {
+    /// <summary>The most steps up that are followed.</summary>
+    internal const int MaxSteps = 100;
+
     private const string Level = RecordColumnSets.AccessPermissionColumn;
 
     /// <summary>The rows of <paramref name="wanted"/>, each with its values in the columns named there.</summary>
@@ -55,10 +61,10 @@ internal sealed class MatchSides(
         var nodes = new Dictionary<int, Node>();
         var sides = new Dictionary<int, (string? Name, Dictionary<string, string?> Values)>();
         var sourceIds = new Dictionary<int, string?>();
-        var named = new List<(int Row, string Column, int Parent)>(); // a parent shown by its source id, which its own row holds
+        var shown = new List<(int Row, string Column, int Parent)>(); // a parent shown by its source id, which its own row holds
         HashSet<int> open = [.. wanted.Keys];
         HashSet<int> judged = [.. wanted.Keys];
-        while (open.Count > 0)
+        for (var step = 0; open.Count > 0 && step <= MaxSteps; step++)
         {
             var above = new HashSet<int>();
             foreach (var table in context.Tables)
@@ -89,23 +95,23 @@ internal sealed class MatchSides(
                     var bound = RowBinder.Bind(
                         staged.Values, columns, descriptors.Find(table)!.ParentLookups.ToDictionary(lookup => lookup.Column, StringComparer.Ordinal),
                         parents.ToDictionary(parent => parent.Lookup.Column, parent => records.TargetOf(index, decided, parent), StringComparer.Ordinal));
-                    var node = nodes[number] = NodeOf(index, decided, table, staged.Values, parents, bound);
+                    var node = nodes[number] = NodeOf(index, decided, number, table, staged.Values, parents, bound);
                     above.UnionWith(node.Above);
                     if (wanted.TryGetValue(number, out var asked))
                     {
                         sides[number] = (NameOf(table, staged.Values), asked.ToDictionary(
                             column => column, column => ValueOf(column, staged.Values, parents, bound, columns), StringComparer.Ordinal));
-                        named.AddRange(parents.Where(parent => !parent.Column.IsSourceId && asked.Contains(parent.Lookup.Column))
-                            .Select(parent => (number, parent.Lookup.Column, records.RowOf(index, decided, parent))).Where(parent => parent.Item3 >= 0));
+                        shown.AddRange(parents.Where(parent => !parent.Column.IsSourceId && asked.Contains(parent.Lookup.Column))
+                            .Select(parent => (number, parent.Lookup.Column, RowWithKey(index, decided, parent))).Where(parent => parent.Item3 >= 0));
                     }
                 }
             }
 
             judged = [.. above.Except(nodes.Keys)];
-            open = [.. judged.Concat(named.Select(parent => parent.Parent).Where(parent => !sourceIds.ContainsKey(parent)))];
+            open = [.. judged.Concat(shown.Select(parent => parent.Parent).Where(parent => !sourceIds.ContainsKey(parent)))];
         }
 
-        foreach (var (row, column, parent) in named)
+        foreach (var (row, column, parent) in shown)
         {
             sides[row].Values[column] = sourceIds[parent];
         }
@@ -215,7 +221,7 @@ internal sealed class MatchSides(
     }
 
     /// <summary>The value of one column. A lookup is the parent's source id or its record's id, never another value that names the parent: that
-    /// may be its name. Null for a parent that is a row of the batch and is named by another column; its source id is put there afterwards.</summary>
+    /// may be its name. A row of the batch that has the key by which another column names the parent is put there afterwards.</summary>
     private static string? ValueOf(
         string column, IReadOnlyDictionary<string, object?> row, List<NamedParent> parents, BoundRow bound, IReadOnlyDictionary<string, ColumnMetadata> columns)
     {
@@ -226,7 +232,9 @@ internal sealed class MatchSides(
 
         if (parents.Find(parent => parent.Lookup.Column == column) is { Lookup: not null } named)
         {
-            return named.Column.IsSourceId ? named.Key : (bound.Columns.GetValueOrDefault(column) as EntityReference)?.Id.ToString("D");
+            return named.Column.IsSourceId ? named.Key
+                : ((bound.Columns.GetValueOrDefault(column) as EntityReference)?.Id ?? bound.Deferred.FirstOrDefault(parent => parent.Column == column).Parent.Record)
+                    ?.ToString("D");
         }
 
         try
@@ -240,8 +248,15 @@ internal sealed class MatchSides(
         }
     }
 
+    /// <summary>The row that has the key itself, the dropped one first: two sides that name different rows then never read the same. -1: only a
+    /// record has it.</summary>
+    private int RowWithKey(KeyIndex index, DedupeResult decided, NamedParent parent) =>
+        records.DroppedOf(index, decided, parent) is >= 0 and var dropped ? dropped
+        : index.RowsWith(parent.Column, parent.Key) is { Count: > 0 } having ? having[0]
+        : -1;
+
     private Node NodeOf(
-        KeyIndex index, DedupeResult decided, string table, IReadOnlyDictionary<string, object?> row, List<NamedParent> parents, BoundRow bound)
+        KeyIndex index, DedupeResult decided, int number, string table, IReadOnlyDictionary<string, object?> row, List<NamedParent> parents, BoundRow bound)
     {
         List<string> secureBy = [.. (OwnershipLookups.ByTable.GetValueOrDefault(table) ?? []).Select(lookup => lookup.Column)];
         List<string> levelBy = [.. (RecordFilingLookups.ByTable.GetValueOrDefault(table) ?? []).Select(lookup => lookup.Column)];
@@ -255,49 +270,62 @@ internal sealed class MatchSides(
         bool IsUpdated(NamedParent parent) => (secureBy.Contains(parent.Lookup.Column) || levelBy.Contains(parent.Lookup.Column))
             && records.RowOf(index, decided, parent) is >= 0 and var held && decided.Records.TryGetValue(held, out var record) && record.Tie is not RecordTie.Skip;
 
-        var isKnown = bound.Refusals.Count == 0 && !parents.Exists(IsUpdated)
+        var hasOwnRecord = (decided.Records.TryGetValue(number, out var own) && !own.IsByKey)
+            || (decided.Survivors.TryGetValue(number, out var survivor) && survivor.Record is not null);
+        var isKnown = bound.Refusals.Count == 0 && !hasOwnRecord && !parents.Exists(IsUpdated)
             && secureBy.Union(levelBy, StringComparer.Ordinal).All(column => TransformValues.Trimmed(row.GetValueOrDefault(column)) is null || named.ContainsKey(column));
         if (!isKnown)
         {
             return Node.NotKnown;
         }
 
+        // Also the rows that a drop or a skip takes out: only a confirmation puts another parent in their place.
+        IEnumerable<int> RowsAbove(List<string> columns) => parents.Where(parent => columns.Contains(parent.Lookup.Column))
+            .SelectMany(parent => index.RowsWith(parent.Column, parent.Key))
+            .Concat(columns.Where(named.ContainsKey).Select(column => named[column].Parent.Row?.Row).OfType<int>()).Distinct();
+        bool IsHeld(string column) => bound.Columns.ContainsKey(column);
         List<BoundParent> levelParents = [.. levelBy.Where(named.ContainsKey).Select(column => named[column])];
         return new Node(
             IsKnown: true,
             IsOwnSecure: bound.Columns.TryGetValue(RecordColumnSets.SecureFlagColumn, out var flag) && flag is not false,
+            // The owner question carries no thread, and none is asked for half a regarding pair.
+            IsSecureKnown: IsHeld(RecordColumnSets.RegardingPairIdColumn) == IsHeld(RecordColumnSets.RegardingPairTypeColumn)
+                && !(RecordFilingLookups.ByTable.GetValueOrDefault(table) ?? []).Any(lookup =>
+                    lookup.Target == RecordFilingLookups.ThreadTable && TransformValues.Trimmed(row.GetValueOrDefault(lookup.Column)) is not null),
             Named: InvariantCheck.RecordsNamed(table, bound),
-            SecureRows: [.. secureBy.Where(named.ContainsKey).Select(column => named[column].Parent.Row?.Row).OfType<int>()],
-            StatesLevel: bound.Columns.ContainsKey(Level),
+            SecureRows: [.. RowsAbove(secureBy)],
+            StatesLevel: IsHeld(Level),
             OwnRank: bound.Columns.GetValueOrDefault(Level) switch
             {
                 null => AccessPermissionLevels.RankOf(null),
                 OptionSetValue stated => KnownRank(stated.Value),
                 _ => null,
             },
-            LevelRows: [.. levelParents.Select(parent => parent.Parent.Row?.Row).OfType<int>()],
+            LevelRows: [.. RowsAbove(levelBy)],
             LevelRecords: [.. levelParents.Where(parent => parent.Parent.Record is not null && RecordColumnSets.R1SecureRootTables.Contains(parent.Table))
                 .Select(parent => (parent.Table, parent.Parent.Record!.Value))],
-            IsLevelKnown: !bound.Columns.ContainsKey(RecordColumnSets.RegardingPairIdColumn) && !bound.Columns.ContainsKey(RecordColumnSets.RegardingPairTypeColumn)
+            IsLevelKnown: !IsHeld(RecordColumnSets.RegardingPairIdColumn) && !IsHeld(RecordColumnSets.RegardingPairTypeColumn)
                 && levelParents.TrueForAll(parent => parent.Parent.Record is null || RecordColumnSets.R1SecureRootTables.Contains(parent.Table)));
     }
 
     /// <summary>What one row says of itself and names above itself.</summary>
     private sealed record Node(
-        bool IsKnown, bool IsOwnSecure, OwnerQuestion? Named, IReadOnlyList<int> SecureRows, bool StatesLevel, int? OwnRank, IReadOnlyList<int> LevelRows,
+        bool IsKnown, bool IsOwnSecure, bool IsSecureKnown, OwnerQuestion? Named, IReadOnlyList<int> SecureRows, bool StatesLevel, int? OwnRank, IReadOnlyList<int> LevelRows,
         IReadOnlyList<(string Table, Guid Id)> LevelRecords, bool IsLevelKnown)
     {
-        public static Node NotKnown { get; } = new(false, false, null, [], false, null, [], [], false);
+        public static Node NotKnown { get; } = new(false, false, false, null, [], false, null, [], [], false);
 
         public IEnumerable<int> Above => SecureRows.Concat(LevelRows);
     }
 
-    /// <summary>The facts of the rows, followed upwards. A row met again on the way up stands on a circle and is not known.</summary>
+    /// <summary>The facts of the rows, followed upwards. A row met again on the way up stands on a circle and is not known, and neither is one
+    /// that is more than <see cref="MaxSteps"/> steps away.</summary>
     private sealed class Facts(
         Dictionary<int, Node> nodes, IReadOnlyDictionary<OwnerQuestion, OwnerAnswer> answers, Dictionary<(string Table, Guid Id), int?> levels)
     {
         private readonly Dictionary<int, bool?> _secure = [];
         private readonly Dictionary<int, int?> _ranks = [];
+        private int _steps;
 
         public bool? IsSecure(int row)
         {
@@ -307,7 +335,15 @@ internal sealed class MatchSides(
             }
 
             _secure[row] = null;
-            return _secure[row] = Judge(nodes[row]);
+            if (_steps == MaxSteps || !nodes.TryGetValue(row, out var at))
+            {
+                return null;
+            }
+
+            _steps++;
+            var judged = _secure[row] = Judge(at);
+            _steps--;
+            return judged;
 
             bool? Judge(Node node)
             {
@@ -316,7 +352,7 @@ internal sealed class MatchSides(
                     return null;
                 }
 
-                List<bool?> found = [node.IsOwnSecure, node.Named is null ? false : answers[node.Named].State switch
+                List<bool?> found = [node.IsOwnSecure, node.IsSecureKnown ? false : null, node.Named is null ? false : answers[node.Named].State switch
                 {
                     OwnerAnswerState.Secure => true,
                     OwnerAnswerState.Owned => false,
@@ -334,7 +370,15 @@ internal sealed class MatchSides(
             }
 
             _ranks[row] = null;
-            return _ranks[row] = Judge(nodes[row]);
+            if (_steps == MaxSteps || !nodes.TryGetValue(row, out var at))
+            {
+                return null;
+            }
+
+            _steps++;
+            var judged = _ranks[row] = Judge(at);
+            _steps--;
+            return judged;
 
             int? Judge(Node node)
             {

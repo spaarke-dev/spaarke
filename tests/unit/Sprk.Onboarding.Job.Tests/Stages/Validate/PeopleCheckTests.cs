@@ -211,11 +211,12 @@ public class PeopleCheckTests
     }
 
     [Fact]
-    public async Task AContactRowThatADedupeKeyTiesToARecord_IsNotCreatedByTheBatch()
+    public async Task AContactThatOnlyADedupeKeyTiesToARecord_HoldsTheBatch_AlsoWhenThePairIsConfirmed()
     {
         using var routes = Routes();
         var records = ParentScene.WithOneStore();
         records.Routes = routes;
+        records.Pairs.People.Confirmed = _ => true;
         records.Conferring[Matters] = [Attorney];
         records.Records.Add(People, null, columns: ("emailaddress1", "gnu@example.test"));
 
@@ -224,7 +225,9 @@ public class PeopleCheckTests
             .With(Matters, Matter("1", (Attorney, "31")))
             .CheckAsync();
 
-        (Count(records, Attorney, "tiedByKey"), Count(records, Attorney, "createdByBatch")).Should().Be(("1", "0"));
+        (Count(records, Attorney, "tiedByKey"), Count(records, Attorney, "createdByBatch"), Count(records, Attorney, "undecided")).Should().Be(("1", "0", "1"));
+        Codes(records).Should().Be("""["ONBOARDING_PERSON_UNDECIDED"]""", "nothing says whether the matched contact is linked, inactive or without access");
+        Section(records)["causes"]!.ToJsonString().Should().Be("""{"tied-by-key":1}""");
     }
 
     [Fact]

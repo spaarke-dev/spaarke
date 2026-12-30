@@ -19,7 +19,8 @@ internal sealed record PairToConfirm(int Row, IReadOnlyList<string> Kinds, IRead
 
 /// <summary>What is known about the pairs of a run.</summary>
 /// <param name="Confirmed">The rows of the pairs that a person confirmed as they are now.</param>
-/// <param name="Bars">For each pair why nobody can confirm it, or <see cref="MatchPairBar.None"/>.</param>
+/// <param name="Bars">For each judged pair why nobody can confirm it, or <see cref="MatchPairBar.None"/>. A pair that is not here is one too
+/// many.</param>
 /// <param name="File">The bytes of the pairs file.</param>
 internal sealed record JudgedPairs(IReadOnlySet<int> Confirmed, IReadOnlyDictionary<int, MatchPairBar> Bars, BinaryData File);
 
@@ -32,7 +33,7 @@ internal sealed record JudgedPairs(IReadOnlySet<int> Confirmed, IReadOnlyDiction
 /// <see cref="MatchPairs.BarOf"/> lets anybody confirm. A pair with a bar is not asked about, and an answer that is not known is no
 /// confirmation.</para>
 /// <para><b>The file</b> holds the pairs that are not confirmed first, up to <see cref="MatchPairs.MaxPairs"/> and
-/// <see cref="MatchPairs.MaxFileBytes"/>. It is made also without a pair, so that an older file of the batch is never the last one.</para>
+/// <see cref="MatchPairs.MaxFileBytes"/>. One that does not fit is left out for the next, and one that never fits cannot be confirmed. It is made also without a pair, so that an older file of the batch is never the last one.</para>
 /// <para><b>Logs</b> carry counts, never a value.</para>
 /// <para>Component justification (CLAUDE.md section 11): Existing: <see cref="DedupeCheck"/>. Extension: it says which pairs there are, and
 /// holds no value. Cost of doing nothing: a confirmation would change nothing, and nobody could see what to confirm.</para>
@@ -40,10 +41,18 @@ internal sealed record JudgedPairs(IReadOnlySet<int> Confirmed, IReadOnlyDiction
 internal sealed class MatchConfirmations(
     MatchSides sides, IGenericEntityService dataverse, PersonAnswersClient people, IOptions<ValidationOptions> options, ILogger<MatchConfirmations> logger)
 {
+    /// <summary>The most pairs of a run that are judged: their values are held. Nobody confirms as many one by one.</summary>
+    private const int MaxJudged = 10_000;
+
+    /// <summary>What the file holds besides its pairs, at most.</summary>
+    private const int Envelope = 1024;
+
     /// <exception cref="StageRefusedException">A read gave no whole answer.</exception>
     public async Task<JudgedPairs> JudgeAsync(
-        ValidationContext context, KeyIndex index, DedupeResult decided, ParentKeys keys, IReadOnlyCollection<PairToConfirm> pairs, CancellationToken ct)
+        ValidationContext context, KeyIndex index, DedupeResult decided, ParentKeys keys, IReadOnlyCollection<PairToConfirm> found, CancellationToken ct)
     {
+        List<PairToConfirm> pairs = [.. found.OrderBy(pair => pair.Row)
+            .Take((int)Math.Min(MaxJudged, (long)options.Value.MaxAnswerCalls * PersonAnswersContract.MaxEntries))];
         var file = new MatchPairsFile
         {
             BatchId = context.BatchId,
@@ -73,8 +82,8 @@ internal sealed class MatchConfirmations(
         }
 
         var read = await sides.RowsAsync(context, index, decided, keys, wanted, ct).ConfigureAwait(false);
-        var made = new List<(int Row, MatchPair Pair, MatchPairBar Bar, MatchQuestion? Question)>();
-        foreach (var table in pairs.OrderBy(pair => pair.Row).GroupBy(pair => index.TableOf(pair.Row), StringComparer.Ordinal))
+        var made = new List<(int Row, MatchPair Pair, MatchPairBar Bar, MatchQuestion? Question, int Bytes)>();
+        foreach (var table in pairs.GroupBy(pair => index.TableOf(pair.Row), StringComparer.Ordinal))
         {
             var metadata = await dataverse.GetColumnMetadataAsync(table.Key, ct).ConfigureAwait(false);
             var tied = table.Where(pair => !decided.Survivors.ContainsKey(pair.Row)).ToList();
@@ -104,17 +113,19 @@ internal sealed class MatchConfirmations(
                         Standing = standing is null || standing.Side.IsWithheld ? null : standing.Values[column],
                     })],
                 };
-                var isWhole = MatchPairs.InvalidMember(match) is null && (recordId is null || record?.Values is not null);
+                var bytesOf = JsonSerializer.SerializeToUtf8Bytes(match).Length + 1; // and a comma
+                var isWhole = MatchPairs.InvalidMember(match) is null && bytesOf <= MatchPairs.MaxFileBytes - Envelope
+                    && (recordId is null || record?.Values is not null);
                 var bar = isWhole ? MatchPairs.BarOf(match, record is null ? null : new MatchRecordAccess(record.AccessRank)) : MatchPairBar.NotJudged;
-                made.Add((pair.Row, match, bar, bar is MatchPairBar.None ? MatchQuestion.Of(file, match, record?.Values) : null));
+                made.Add((pair.Row, match, bar, bar is MatchPairBar.None ? MatchQuestion.Of(file, match, record?.Values) : null, bytesOf));
             }
         }
 
         var confirmed = await ConfirmedAsync(context, made, ct).ConfigureAwait(false);
         var bytes = FileOf(file, made.Where(pair => MatchPairs.InvalidMember(pair.Pair) is null)
-            .OrderBy(pair => confirmed.Contains(pair.Row)).ThenBy(pair => pair.Bar is not MatchPairBar.None).ThenBy(pair => pair.Row).Select(pair => pair.Pair), out var listed);
-        logger.LogInformation("Pairs judged. BatchId={BatchId} MapRunId={MapRunId} Pairs={Pairs} Barred={Barred} Confirmed={Confirmed} Listed={Listed}",
-            context.BatchId, context.MapRunId, made.Count, made.Count(pair => pair.Bar is not MatchPairBar.None), confirmed.Count, listed);
+            .OrderBy(pair => confirmed.Contains(pair.Row)).ThenBy(pair => pair.Bar is not MatchPairBar.None).ThenBy(pair => pair.Row).Select(pair => (pair.Pair, pair.Bytes)), out var listed);
+        logger.LogInformation("Pairs judged. BatchId={BatchId} MapRunId={MapRunId} Found={Found} Judged={Judged} Barred={Barred} Confirmed={Confirmed} Listed={Listed}",
+            context.BatchId, context.MapRunId, found.Count, made.Count, made.Count(pair => pair.Bar is not MatchPairBar.None), confirmed.Count, listed);
         return new JudgedPairs(confirmed, made.ToDictionary(pair => pair.Row, pair => pair.Bar), bytes);
     }
 
@@ -128,12 +139,11 @@ internal sealed class MatchConfirmations(
             .Where(key => key.Name == rule).SelectMany(key => key.Columns)
             .Concat(differsIn).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)];
 
-    /// <summary>The rows of the pairs that were confirmed. No more are asked about than the calls allow; the others are not confirmed.</summary>
+    /// <summary>The rows of the pairs that were confirmed.</summary>
     private async Task<HashSet<int>> ConfirmedAsync(
-        ValidationContext context, List<(int Row, MatchPair Pair, MatchPairBar Bar, MatchQuestion? Question)> made, CancellationToken ct)
+        ValidationContext context, List<(int Row, MatchPair Pair, MatchPairBar Bar, MatchQuestion? Question, int Bytes)> made, CancellationToken ct)
     {
-        var most = Math.Min((long)options.Value.MaxAnswerCalls * PersonAnswersContract.MaxEntries, int.MaxValue);
-        var asked = made.Where(pair => pair.Question is not null).Take((int)most).ToDictionary(pair => PersonQuestion.Match(pair.Question!), pair => pair.Row);
+        var asked = made.Where(pair => pair.Question is not null).ToDictionary(pair => PersonQuestion.Match(pair.Question!), pair => pair.Row);
         if (asked.Count == 0)
         {
             return [];
@@ -144,19 +154,22 @@ internal sealed class MatchConfirmations(
     }
 
     /// <summary>The file with as many of <paramref name="pairs"/>, from the first on, as it takes.</summary>
-    private static BinaryData FileOf(MatchPairsFile file, IEnumerable<MatchPair> pairs, out int listed)
+    private static BinaryData FileOf(MatchPairsFile file, IEnumerable<(MatchPair Pair, int Bytes)> pairs, out int listed)
     {
-        long bytes = JsonSerializer.SerializeToUtf8Bytes(file).Length;
+        long left = MatchPairs.MaxFileBytes - Envelope;
         var taken = new List<MatchPair>();
-        foreach (var pair in pairs.Take(MatchPairs.MaxPairs))
+        foreach (var (pair, bytes) in pairs)
         {
-            bytes += JsonSerializer.SerializeToUtf8Bytes(pair).Length + 1;
-            if (bytes > MatchPairs.MaxFileBytes)
+            if (taken.Count == MatchPairs.MaxPairs)
             {
                 break;
             }
 
-            taken.Add(pair);
+            if (bytes <= left)
+            {
+                taken.Add(pair);
+                left -= bytes;
+            }
         }
 
         listed = taken.Count;

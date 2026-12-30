@@ -465,7 +465,6 @@ internal sealed class InvariantCheck(
         return named.Count > 0 || pair is not null ? new OwnerQuestion(table, named, pair?.Type, pair?.Record) : null;
     }
 
-    /// <summary>What a parent key names: a record, a row of the batch without one, or neither when it does not name one parent.</summary>
     /// <summary>Runs a read that the rules depend on. One that fails ends the run: it never reads as "nothing found".</summary>
     private async Task<T> FactsAsync<T>(ValidationContext context, Func<Task<T>> read, CancellationToken ct)
     {
