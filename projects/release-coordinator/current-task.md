@@ -10,6 +10,7 @@
 | **Active** | **Build 114 is LIVE on dev** (server `cd08965c20` since 14:05:14Z 2026-12-30, Console same commit 14:07:56Z). Watch PASSED 14:39Z, almost no traffic |
 | **PC restart** | DONE 13:03Z (system-monitor); dev healthy, scratch scripts and the two-hourly check (`8f2ae8da`) survived |
 | **Next action** | IP tests on 114 after the owner's sign-in in its Browser pane; no dev restart while it runs. mcp-r2 repeats its Copilot check. Way back from 114 and conditions: deploy log. Snapshot of 113 is in `C:/wtbffe-cd08965c20` |
+| **IP's test** | RUNNING since 15:28Z on 114 (records "TEST IP 114"). NO dev restart or deploy until IP reports the end. Way back to 111 closed; 113 or 112 only after telling uac-r2 if a renewal row exists |
 | **Order now** | IP's test on 114, then uac-r2 sets the two IP locks (targets IpRightBaseDates and IpRightTypeAndParent; it reports the owner's yes of 2026-12-30 in its session; about an hour, it tells me start and end; NO dev deploy in that window), then 115. Once set, going to a build without #4888 needs `-Revert` of both first (112, 113, 114 have it). A build before that: tell uac-r2 and IP first |
 | **Queue for 115** | After the locks. ai-consolidation #4985 `9d5353467c` (#4891): server AND Console in one window, no setting; #4987 `c2e0d84cf3` and #4989 `4ff4771d4a` (Console only; the last SHA contains all three). Not waited for: #4991, #4992 (Console), #4993 (server). Tell it the build |
 | **Expect** | IP's message right before its first right; results of mcp-r2 (Copilot), spa-r4 (portal text), ai-consolidation (two windows); intake's "ended" after the approval of RQST-0034; uac-r2 before it sets the two IP locks (only on the owner's yes) |
@@ -29,7 +30,7 @@ Full entry with hashes, times and results: `notes/deploy-log.md`. Passed: side p
 - Owner: second person in the same browser profile (#4901; must pass before ACME's users get the version), six sign-in steps (code-reuse).
 - mcp-r2's #4917 failed on wording; #4959 follows in 113.
 
-**Way back, until IP's first right:** only 111 (snapshot `C:/wtbffe-5c23b8f816/deploy/rollback/wwwroot-20261230T043056Z`), together with the Console `58a80c01f2` (`6d01420a3c3d`), IP's three pages, EventDetailSidePane and SmartTodo from the restore points; `bff_auth.js` only for a sign-in fault. First: uac-r2's agreement (dev down: at once, tell it after), rules-engine's and IP's counts still 0, queues empty, Compose text saved as documents and Console tabs closed, IP locks reverted if set. Nobody deletes test chats on 111. Going up again is a new question to uac-r2.
+**Way back to 111: CLOSED since IP's test on 2026-12-30. Kept for reference:** 111 (snapshot `C:/wtbffe-5c23b8f816/deploy/rollback/wwwroot-20261230T043056Z`), together with the Console `58a80c01f2` (`6d01420a3c3d`), IP's three pages, EventDetailSidePane and SmartTodo from the restore points; `bff_auth.js` only for a sign-in fault. First: uac-r2's agreement (dev down: at once, tell it after), rules-engine's and IP's counts still 0, queues empty, Compose text saved as documents and Console tabs closed, IP locks reverted if set. Nobody deletes test chats on 111. Going up again is a new question to uac-r2.
 
 ## Build 113: LIVE, `2e60f20634`, server only
 
@@ -87,8 +88,8 @@ The owner answers in the session that asked. Test data on dev: allowed inside th
 2. ebilling `local_30cf05b5-ae55-4588-9fbb-b39b1093d5f6`: publish test passed 03:41Z, #4841 merged (`5c23b8f816`); nothing open.
 5. provisioning `local_c07833dc-a83d-4b31-af51-ec9ad3fd594f`, for the ACME cut: one ordinary e-mail with an attachment to the dev shared mailbox; the look at Invoice Review, Procedures and Financials on dev. Also here, optional: the name of an ordinary ACME user for the save test. Later: the control plane deploy with #4945.
 6. uac-r2 `local_94feedd9-4df1-43b0-b64b-8f530ca3626a`: the two IP locks: answered, after IP's test (uac-r2, 2026-12-30). Later, data-onboarding's three batch columns.
-36. FOUR SIGN-INS, all lost or expired with the PC restart, each in that session's Browser pane: IP (item 34, first); mcp-r2 `local_78d748ef-bf3a-4c12-8666-8435eaf67108` (Copilot); spa-r4 `local_4f22de38-eff7-4c25-942f-5c42fcb0ec97` (portal, partner test user); ai-consolidation `local_f1dc2d00-b5fb-4521-a8b0-dc3eca6ef66f` (dev).
-34. IP `local_81160a7a-39e8-4363-82bb-3c1491cfb17d`: sign in to dev in ITS Browser pane, but only AFTER 114 is live; its test run and the ACME cut wait for it.
+36. SIGN-INS, all lost or expired with the PC restart, each in that session's Browser pane: mcp-r2 `local_78d748ef-bf3a-4c12-8666-8435eaf67108` (Copilot); spa-r4 `local_4f22de38-eff7-4c25-942f-5c42fcb0ec97` (portal, partner test user); ai-consolidation `local_f1dc2d00-b5fb-4521-a8b0-dc3eca6ef66f` (dev).
+34. IP: signed in, test running.
 7. ci-self-hosting `local_2bd1e4d1-f78e-4e18-93de-aeb33d98fc82`: NEW: add the ten alert resources to ACME now (its recommendation: yes, about 25 dollars a month; ACME changes only on the owner's own go there). Also: customers in their own Azure tenant sending alerts to Spaarke (recommend: not for now). Production window test: when convenient.
 9. `local_66265b0f-2d0e-43be-8529-dc63cfd08a91`: move the daily run until after the nightly checks (recommend yes). (CommunicationTimelineRegarding: deleted from dev 16:43Z on the owner's yes, see the deploy log.)
 10. accelerator-claude-r2 `local_a9fa34df-9cec-42c2-879e-e8a1ab01c174`: run L1 in Claude.
