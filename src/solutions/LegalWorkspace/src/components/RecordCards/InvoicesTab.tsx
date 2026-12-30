@@ -7,6 +7,7 @@
 
 import * as React from "react";
 import { ReceiptRegular } from "@fluentui/react-icons";
+import { parseDueDate } from "@spaarke/ui-components";
 import { DataverseService } from "../../services/DataverseService";
 import { useInvoicesList } from "../../hooks/useInvoicesList";
 import { RecordCard } from "./RecordCard";
@@ -58,9 +59,9 @@ export const InvoicesTab: React.FC<IInvoicesTabProps> = ({
       ariaLabel="Invoices list"
     >
       {invoices.map((invoice) => {
-        const dateStr = invoice.sprk_invoicedate
-          ? new Date(invoice.sprk_invoicedate).toLocaleDateString()
-          : undefined;
+        // A calendar day: only its yyyy-MM-dd part counts, also while the column still answers a midnight UTC
+        // timestamp (#3859, docs/data-model/sprk_invoice-date-columns.md). No time zone may move it.
+        const dateStr = parseDueDate(invoice.sprk_invoicedate?.slice(0, 10))?.toLocaleDateString();
 
         return (
           <RecordCard

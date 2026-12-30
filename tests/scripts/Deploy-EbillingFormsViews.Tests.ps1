@@ -233,6 +233,25 @@ Describe 'Section mode keeps the cells the spec does not own (ISS-046)' {
         (Get-FieldIds $sec) | Should -Be $idsBefore
     }
 
+    It 'locks the matter, project and work assignment of an invoice, in place (EB-D-231, #4003: an invoice is never moved)' {
+        $lookups = 'sprk_matter', 'sprk_project', 'sprk_regardingworkassignment'
+        $meta = New-FakeInvoiceMeta
+        $xml = New-InvoiceFormXml $meta -WithQuickView -Mutate {
+            param($d)
+            foreach ($col in $lookups) { $d.SelectSingleNode("//control[@id='$col']").RemoveAttribute('disabled') }
+        }
+        $idsBefore = Get-FieldIds (Get-EbillingSection $xml)
+
+        Invoke-InvoiceSectionRun $meta $xml
+
+        $script:FakePatches.Count | Should -Be 1
+        $sec = Get-EbillingSection $script:FakeForm.formxml
+        foreach ($col in $lookups) { $sec.SelectSingleNode("rows/row/cell/control[@id='$col']").GetAttribute('disabled') | Should -Be 'true' -Because $col }
+        # MUST NOT FIRE: a field of the section that people do enter stays open.
+        $sec.SelectSingleNode("rows/row/cell/control[@id='sprk_billingperiodstart']").GetAttribute('disabled') | Should -Not -Be 'true'
+        (Get-FieldIds $sec) | Should -Be $idsBefore
+    }
+
     It 'does not duplicate a spec field that is already in the section, across two runs, quick view bound to the same column or not' {
         $meta = New-FakeInvoiceMeta
         $xml = New-InvoiceFormXml $meta -WithQuickView -Mutate { param($d) $d.SelectSingleNode("//control[@id='sprk_feestotal']").SetAttribute('disabled', 'false') }

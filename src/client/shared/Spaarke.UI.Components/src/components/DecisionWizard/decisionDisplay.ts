@@ -7,6 +7,7 @@
 
 import { canRecordWithoutSending, detailsNotShown } from './decisionRecording';
 import { splitEmailParameters } from './emailActionParameters';
+import type { WorklistCore } from '../Worklist/types';
 import type {
   DecisionAction,
   DecisionCommitFailure,
@@ -22,6 +23,32 @@ export interface ValueRow {
   code: string;
   label: string;
   text: string;
+}
+
+/** The core record's number (for example "RQST-0034"), or null when it has none or its name already contains it. */
+export function coreNumberToShow(core: WorklistCore | null | undefined): string | null {
+  const number = core?.number?.trim() || null;
+  if (!number) return null;
+  // Whole number only: "100" is not in "1000 Oaks".
+  const escaped = number.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const inName = new RegExp(`(^|[^\\p{L}\\p{N}])${escaped}($|[^\\p{L}\\p{N}])`, 'iu').test(core?.name ?? '');
+  return inName ? null : number;
+}
+
+/** True when the headline is the core record's name, also when the host was given that name cut short ("Long na…"). */
+function isCoreName(headline: string, core: WorklistCore | null | undefined): boolean {
+  const name = core?.name?.trim() ?? '';
+  if (!name) return false;
+  return headline === name || (name.length > 1 && name.endsWith('…') && headline.startsWith(name.slice(0, -1)));
+}
+
+/**
+ * The wizard's title: the item's headline, led by the record's number when the item is about the core record itself (two
+ * requests can carry the same name). An item about something else on that record (an invoice on a matter) keeps its headline.
+ */
+export function wizardTitle(headline: string, core: WorklistCore | null | undefined): string {
+  const number = coreNumberToShow(core);
+  return number && isCoreName(headline, core) ? `${number} · ${headline}` : headline;
 }
 
 /** The text a stored or typed value shows as. Lookup / Person ids show the picked name when it is known. */
@@ -148,6 +175,7 @@ export function failureHeading(failure: DecisionCommitFailure): string {
 
 const SIGNAL_NOT_OPEN = 'ontology.decision.signal_not_open';
 const REVIEW_UNFINISHED = 'ontology.decision.review_unfinished';
+const ACCESS_NOT_CHECKED = 'ontology.decision.access_not_checked';
 
 /**
  * Task 191 fix round 1 (F2): what a step says while the review is pinned by `pinning`, the failure that pinned it. It names the way
@@ -186,6 +214,9 @@ export function failureMessage(failure: DecisionCommitFailure): string {
     // Task 175 (D-207): a billing item reached the commit route; it is decided only in Invoice Review.
     case INVOICE_REVIEW_REASON:
       return 'Invoice items are decided in Invoice Review. Nothing was recorded.';
+    // #5004: Dataverse did not answer a check of the person's access. An earlier attempt may have written something, so it says nothing of that.
+    case ACCESS_NOT_CHECKED:
+      return 'Your access could not be checked right now. Try again in a moment.';
     case SIGNAL_NOT_OPEN:
       return 'This item was closed in the meantime, so the decision was not recorded on it. Anything listed as already carried out stands.';
     case REVIEW_UNFINISHED:

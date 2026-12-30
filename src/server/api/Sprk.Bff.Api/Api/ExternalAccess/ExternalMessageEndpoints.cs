@@ -471,9 +471,16 @@ public static class ExternalMessageEndpoints
                         readInvoiceAncestors), ct)
                 .ConfigureAwait(false);
 
+            var messages = read.Messages.Select(m => ToExternalDto(m, principal)).ToList();
+            foreach (var message in messages.Where(m =>
+                         m.SprkBody == PortalMessageText.Unavailable || m.SprkSubject == PortalMessageText.Unavailable))
+            {
+                logger.LogWarning("[EXT-MESSAGES] The text of message {MessageId} could not be shown in the portal.", message.SprkCommunicationid);
+            }
+
             return Results.Ok(new ExternalCollectionResponse<ExternalMessageDto>
             {
-                Value = read.Messages.Select(m => ToExternalDto(m, principal)).ToList(),
+                Value = messages,
                 Truncated = read.Truncated || invoiceFault.Value,
                 CanCreate = await CanPostAsync(
                         messageRoot, id, principal, gate, privileges, readCallerRights, readCallerPrivilege, logger, ct)
