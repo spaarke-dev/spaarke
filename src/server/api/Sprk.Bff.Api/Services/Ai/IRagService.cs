@@ -283,6 +283,12 @@ public record RagSearchOptions
     public float MinScore { get; init; } = 0.7f;
 
     /// <summary>
+    /// Whether each result is reported as retrieved knowledge (one context event per result). False for a caller that reads
+    /// all passages of a file and picks from them itself.
+    /// </summary>
+    public bool ReportEachResult { get; init; } = true;
+
+    /// <summary>
     /// Optional filter by knowledge source ID.
     /// Limits search to specific knowledge base.
     /// </summary>
