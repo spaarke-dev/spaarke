@@ -4068,3 +4068,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-30: ebilling PR 5045 (#5004, billing part) AGREED at 2cd5e395eb42aec1b6752c0a87f8ae1eb3f0ee1a: a rights check that got no answer is 503 "try again" and writes nothing; a call without a sign-in token stays a no. Landed SHA to come.
 - 2026-12-30: landed as agreed: PR 5045 = 003c176341a2c6395591da59d580e5d1ac43663c; PR 5034 = 0eb7de9e21e122f4bb566d020da862b2be903228.
 - 2026-12-30: PR 5032 landed as agreed: b1cff8de6ef0791b46978352b78533051b4fad07. The Copilot door stays off; on dev it needs the owner's go once the build is live.
+- 2026-12-30: rules PR 5048 (414c c1) AGREED at 6a84a2a13ae97a7874398d82ebaff50b4560052c: pure move to `Spaarke.Rules.Data`, no change of behaviour. New lines in the lists of its guards come to uac-r2. Landed SHA to come.
