@@ -2,6 +2,14 @@
 
 Newest first. One section per deploy or rollback: date, surface, commit, who asked, checks, read-back, watch result, rollback target.
 
+## 2026-12-30: Dev build 117, `1e85f4a259104b1c35aee0ea4e3ee0cf6f7b41fe`, server, Console, Record Decisions and Invoice Review pages
+
+- **Times:** server started 21:03:15Z, read back 21:05:28Z (exact commit, healthz and healthz/dataverse 200, api/me anonymous 401, 4 critical files match). Console 21:05:42Z, live file hash `ecece69571ee` = the CI bundle of run 52828192023, source commit `b6a9bf0e04` (no client change after it). `sprk_recorddecisions` 21:06:00Z, `4c063f6f5027`; `sprk_invoicereviewpage` 21:06:16Z, `4597199b0e6e` (now with sign-in library 2.2.0, dev only); both = the build from this commit. No setting, package or schema.
+- **New since 116:** #5006 (ebilling, override check fault), #5016 (ontology, unanswered rights checks answer 503), #5017 (ebilling, Console invoice dates; its script was NOT run by this), #5015 (mcp-r2, e-mail card), #5020 (ai-consolidation, earlier chat files, #470).
+- **Gates:** full tests SUCCESS (run 52830929796, no "Failed!"), CI green; AGREE of uac-r2, rules-engine, IP and ebilling; 247 setting names unchanged; rights, renewals and families 0; IP's team not there yet; queues 0 active.
+- **Way back:** ask uac-r2 first, unless dev is down. Server first: 116 `e81be54b7c` (snapshot `C:/wtbffe-1e85f4a259/deploy/rollback/wwwroot-20261230T201338Z`), then the Console file of hash `9b2eb65ef488` and the page files `93bb96a466dc` and `5df855e50244` (restore points). Nothing to count.
+- **Watch:** 21:03Z to 21:37Z, running.
+
 ## 2026-12-30: Dev build 116, `e81be54b7c3fcda87c69d4133defa3c693c4bff1`, server, Console and Record Decisions page
 
 - **Times:** server started 19:28:12Z, read back 19:30:34Z (exact commit, healthz and healthz/dataverse 200, api/me anonymous 401, 4 critical files match). Console 19:31:00Z, live file hash `9b2eb65ef488` = the CI bundle of run 52796498975, source commit `a1854a0937` (no client change after it). `sprk_recorddecisions` 19:31:16Z, live file hash `93bb96a466dc` = the build from this commit. No setting, package or schema.
