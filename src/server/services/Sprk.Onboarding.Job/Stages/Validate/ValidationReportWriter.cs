@@ -62,6 +62,7 @@ public sealed class ValidationReportWriter(IStagingStore staging, IOptions<Valid
         ["fallbackTeam"] = report.FallbackTeam?.ToString("D"),
         ["fallbackTeamPeople"] = report.FallbackTeamPeople,
         ["tables"] = new JsonObject(report.Tables.Select(table => KeyValuePair.Create(table.Key, (JsonNode?)Table(report.MapRunId, table.Key, table.Value)))),
+        ["forTheApprover"] = ApproverLines.Of(report.Sections, report.Tables.Keys),
         ["sections"] = Members(report.Sections, ReportList.Bounded),
         ["profile"] = Members(report.Profile, ProfileSection),
         ["checkedAtVerify"] = Names(report.CheckedAtVerify),

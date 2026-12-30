@@ -3,6 +3,7 @@
   "entitySet": "sprk_events",
   "primaryKey": "sprk_eventid",
   "alternateKeyName": "sprk_event_sourcekey",
+  "nameColumns": ["sprk_eventname"],
   "columns": [
     "sprk_eventname",
     "sprk_eventnumber",

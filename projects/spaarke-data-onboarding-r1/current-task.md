@@ -7,30 +7,26 @@
 
 | Field | Value |
 |-------|-------|
-| **Branch** | `work/spaarke-data-onboarding-r1`; last merge to master: PR #4949 (557da21adf, slice 9 of 034; uac-r2 agreed at 7e8fa6e7e5) |
-| **Active** | Task 034 (validation stage and report), FULL, slice 10 of 10 (a person confirms a match), part 10a (BFF and shared contract). Design: `notes/034-validation-design.md`, "Slice 10"; it wins over section 6 and U2. uac-r2 agreed it on 2026-12-30; the binding text is in the shared notes folder, `uac-r2-onboarding-034-slice10-2026-12-30.md` (never in git). |
-| **Next action** | 10a: both reviews done and their findings fixed (batch without a mapping version, a table without Read, the level read by the application, the row's value beside an unreadable one, order of refusals). Next: complete run, PR (name the change of the shared billing test harness), send its number and head to ontology-r1 and the full SHA with the changes against the agreed text to uac-r2, merge after its AGREE. For 10b: match entries in a person-answers call of their own, file at most `MatchPairs.MaxFileBytes`, bars judged again. |
-| **Uncommitted** | See `git status`. Local, not pushed: everything since PR #4949. |
+| **Branch** | `work/spaarke-data-onboarding-r1`; last merge to master: PR #4972 (9480c4d9ca, slice 10a of 034; uac-r2 agreed at 17b9f9f074, has the landed SHA; Release coordinator told) |
+| **Active** | Task 034 (validation stage and report), FULL, slice 10 of 10 (a person confirms a match), part 10b (job half). Code written and tested, not reviewed. Design: `notes/034-validation-design.md`, "Slice 10"; the binding text is in the shared notes folder, `uac-r2-onboarding-034-slice10-2026-12-30.md` (never in git). |
+| **Next action** | Step 7 of the list below: merge master in; ONE Opus review pass; complete run; PR; full SHA to uac-r2. |
+| **Uncommitted** | Nothing after the commit that holds this checkpoint. Not pushed. |
 | **Owed** | PR #4720 (origin rules in `BulkRecordWriter`): agreed and merged (cb4f72af90). The organization's import policy and registry entry (uac-r2 reviews). A MigrationGuard verdict for `EvaluateActionJobHandler` with rules-engine-r1. Tell ip-module-r1 when 070 is about to be scheduled, when 4f starts, before any rename of the batch lookup. |
 | **Open owner questions** | Before the first load: the import identity's extra Read, its field security profile (now with the two IP dates, task 070), and CREATE only on the communication's access record. |
 
-## Slice 10, steps in order
+## Slice 10b, steps in order
 
-10a (live before a job with 10b runs anywhere):
-1. DONE: shared `MatchPairs.cs` (file, pair, hash, bars, `MatchValue`, `MatchQuestion`), `ImportBatchStageRuns.NotePairsFileAsync` and `ReadPairsFileAsync` (the validate run's own row, `sprk_result`, names the pairs file; the batch holds no mapping hash, and no mapping version before it is Validated), the `match` entry and `matchConfirmed` in `PersonAnswersContract`.
-2. DONE: `OnboardingStagedReportReader.ReadPairsAsync`, `StagingPaths.PairsFile`, ArchTest with exactly two reads; `ImportBatchPeople` (moved out of the approval service, `StagedByAsync` is new).
-3. DONE: code `onboarding.match.confirm`, `DecisionRecordWriter.WriteMatchConfirmationAsync` and `ReadMatchConfirmationsAsync` (active, authorized, written by the application, whole facts).
-4. DONE: `MatchConfirmationService` (list, confirm, answer to the job), routes `match-pairs` and `match-confirmations` in `OnboardingAdminEndpoints`, `match` entries in `PersonAnswersEndpoints`, DI, route ledger lines.
-5. Tests written: writer and read, run row (`ImportBatchPairsFileTests`), contract, service, routes, person-answers. TO DO: a test that the batch store refuses a confirmation as approval link; the guide (approver's section: the two routes, and that whoever starts the next validation loses their own confirmations); ArchTests.
-6. Tell the ontology session about the new code before the merge. Two Opus passes, complete run, PR, full SHA to uac-r2, merge after its AGREE.
-
-10b: the job writes the file, asks, uses the answer, and writes `forTheApprover`. One Opus pass, full SHA to uac-r2.
+1. DONE: `MatchSides` (facts of both sides, exact or null), `MatchConfirmations` (pairs, question, file), `DedupeCheck` (a pass that finds the pairs, then the report), `TableDescriptor.NameColumns`, `ParentRecords.TargetOf` and `InvariantCheck.RecordsNamed` (shared).
+2. DONE: `PutPairsFileAsync`, `ValidationCheckResult.PairsFile`, `ValidateStage` stores the file and notes its hash; a hash that cannot be noted ends the run.
+3. DONE: `PersonQuestion.Match`; `ApproverLines` (`forTheApprover`; `rulesDecidedAtLoad` is a ninth line beside the eight of the note: tell uac-r2); golden report rewritten.
+4 to 6. DONE: tests, guard line for `MatchConfirmations` (goes to uac-r2 with the PR), guide, design note.
+7. Merge master in, one Opus pass, complete run (`run-034i.ps1`, `size-034i.ps1`), PR, full SHA to uac-r2.
 
 After slice 10: 042 with 043, 4f, 037. For 037 (uac-r2): a loader for the intermediate row, the complete level walk, the regarding pair judged against the real record, own entries in OwnerRoute and the owner census, the environment checks asked again directly before the first write, the suppression in its second pass, and an optional lookup left out of an update is never written empty. New job settings for 022: `Onboarding__ReservedUnits__SecureRecord` and `Onboarding__ReservedUnits__DirectMessages`, the same values as the BFF's. Before the job is deployed anywhere, a BFF build with 0a8d645cbe is live there. The three fallback-team columns wait for 042 and go with 049's live step (fresh dry run to uac-r2, which asks the owner). A BFF build with #4695 goes to a stamp only after SpaarkeMaster 1.6.0.0 is imported there.
 
 ## State
 
-- **Last complete run, at b473739362 (slice 9):** ArchTests 5333, BFF 94490 (one failure, fixed in 1d5b942b7d), job 2531 (75 skipped), Spe 431, BFF integration 428, control plane 5655. CI green at 7e8fa6e7e5.
+- **Last complete run, at 162a748d8e (slice 10a):** ArchTests 5334 (one failure, fixed in 17b9f9f074), BFF 95038 (two time-outs or chance failures, pass alone), job 2532 (75 skipped), Spe 431, BFF integration 428, control plane 5656.
 - **Migration role on DEV:** the plan has one privilege more than the role (dry run 2026-12-29). The step needs the owner's yes through uac-r2, asked when needed, with a fresh dry run and the hash of `config/onboarding-migration-role.json`.
 - **For 037 (uac-r2, 2026-12-30):** both environment checks again just before the first write, refused on anything but "passed"; the limits of the automations' fingerprint go back to uac-r2 with the slice that does the first write; each later pass (037, 061, 062) is a line in `LoadWriters` with a proof of its sends.
 - **Owner decisions of 2026-12-28:** D-ON-28 (an import may update a record matched by name or email; rules in the 034 note, section 9, O2) and D-ON-29 (IP rights carry their renewal values; conditions in POML 070). Both agreed with uac-r2.

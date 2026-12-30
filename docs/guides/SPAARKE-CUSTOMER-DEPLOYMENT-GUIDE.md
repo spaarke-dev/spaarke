@@ -2200,8 +2200,14 @@ validated again, and the confirmed matches count.
   `not-recorded`: it could not be written; try again.
 - Each confirmation is one Decision Record under the batch (action `onboarding.match.confirm`). It holds ids and hashes, no value of the
   rows. To withdraw a wrong confirmation, a system administrator deactivates that record, and the batch is validated again.
-- Deploy a BFF with these routes before an import job that asks about matches; an older BFF confirms none. The job that writes
-  the matches is not built yet (task 034), so until then both routes answer 409 `ONBOARDING_MATCH_PAIRS_CHANGED`.
+- The validation report has the same pairs in `sections.dedupe`: `toConfirm`, with `cannotBeConfirmed` where nobody can confirm one
+  (`secureOrNotDecided`, `moreRestricted`, `accessNotKnown`, `valuesNotKnown`), and `confirmed`. The routes list the first 1,000 pairs; those
+  still to confirm come first, so confirm them, validate again, and look for the rest.
+- `forTheApprover` in the report has the numbers to look at before an approval, per table and never added up: `otherContacts`, `otherTables`,
+  `externalAccessNotKnown` (per column that gives access), `decidedAtLoad`, `rulesDecidedAtLoad`, `underBatchParent`, `severalParents`,
+  `filedInSecondPass` and `confirmedMatches`. Null means not known or not asked, not zero.
+- Deploy a BFF with these routes before an import job that asks about matches; an older BFF confirms none. Until a validation of such a
+  job has run, both routes answer 409 `ONBOARDING_MATCH_PAIRS_CHANGED`.
 
 **Release order for a BFF that contains spaarke-data-onboarding-r1 task 015 slice 4e-2 (owner answers for an import).**
 `POST /api/onboarding/batches/{batchId}/owner-answers` tells the import job which team owns each row it is about to write. It answers

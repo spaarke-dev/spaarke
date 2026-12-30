@@ -11,6 +11,8 @@ namespace Sprk.Onboarding.Job.Tests.Stages.Validate;
 /// </summary>
 internal sealed class StoredParents
 {
+    private static readonly Guid Me = Guid.Parse("03400000-0000-4000-8000-0000000000e1");
+
     private readonly List<Entity> _records = [];
     private int _running;
 
@@ -49,9 +51,12 @@ internal sealed class StoredParents
         return record;
     }
 
+    /// <summary>Lets this store answer for records of another one too.</summary>
+    public void Answers(params Entity[] records) => _records.AddRange(records);
+
     public EntityCollection Answer(QueryExpression query)
     {
-        string[] keys = [.. query.Criteria.Conditions.SingleOrDefault(condition => condition.Operator == ConditionOperator.In)?.Values.Cast<string>() ?? []];
+        string[] keys = [.. query.Criteria.Conditions.SingleOrDefault(condition => condition.Operator == ConditionOperator.In)?.Values.Select(value => value.ToString()!) ?? []];
         lock (_records)
         {
             Queries.Add((query.EntityName, string.Join(", ", query.Criteria.Conditions.Select(condition => $"{condition.AttributeName} {condition.Operator}")),
@@ -71,6 +76,11 @@ internal sealed class StoredParents
             return Fault()!;
         }
 
+        if (query.EntityName == "systemuser") // who the connection is; no field security profile grants that user a Read
+        {
+            return new EntityCollection([new Entity("systemuser", Me)]);
+        }
+
         if (query.Criteria.Filters.Count > 0)
         {
             throw new NotSupportedException("Only conditions on the query itself.");
@@ -78,6 +88,7 @@ internal sealed class StoredParents
 
         var found = _records.Where(record => record.LogicalName == query.EntityName && query.Criteria.Conditions.All(condition => condition.Operator is ConditionOperator.NotNull
             ? record.GetAttributeValue<object>(condition.AttributeName) is not null
+            : condition.Values.All(value => value is Guid) ? condition.Values.Contains(record.Id)
             : condition.Values.Cast<string>().Contains(record.GetAttributeValue<string>(condition.AttributeName), StringComparer.OrdinalIgnoreCase))).ToList();
         var page = query.PageInfo.PagingCookie is { } cookie ? int.Parse(cookie.Split(' ')[^1], CultureInfo.InvariantCulture) + 1 : 1;
         if (page != query.PageInfo.PageNumber)

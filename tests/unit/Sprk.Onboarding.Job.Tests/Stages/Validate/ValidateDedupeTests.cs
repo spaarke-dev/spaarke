@@ -3,6 +3,7 @@ using FluentAssertions;
 using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse;
 using Spaarke.Dataverse.Onboarding;
+using Sprk.Onboarding.Job.Stages;
 using Sprk.Onboarding.Job.Stages.Validate;
 using Sprk.Onboarding.Job.Stages.Validate.Dedupe;
 using Xunit;
@@ -160,6 +161,45 @@ public class ValidateDedupeTests
         var rows = await new AcceptedRows(new(sample.Job.Staging.Inner), new(sample.Job.Staging.Inner))
             .ReadAsync(StageFixture.BatchId, (await sample.MappingAsync())!, list, default).ToListAsync();
         rows.Select(row => row.Values.ContainsKey("sprk_primarycontact1")).Should().Equal(true, false, false, true);
+    }
+
+    [Fact]
+    public async Task Validate_TheRunNamesThePairsFileItStored_AlsoWhenItBlocks_AndAConfirmationLetsTheNextRunPass() // slice 10b
+    {
+        using var sample = await MappedAsync();
+        sample.Schema.Column(People, new ColumnMetadata("lastname", "String", true, false, 100, IsValidForCreate: true));
+
+        (await sample.ValidateAsync()).Should().Be(StageCodes.ValidationBlocked);
+
+        SectionCodes(sample).Should().Contain("ONBOARDING_MATCH_UNCONFIRMED");
+        var blocked = sample.PairsFile();
+        blocked.Pairs.Should().NotBeEmpty();
+        sample.Job.SetStatus(ImportBatchStatus.Staged);
+        sample.Routes.People.Confirmed = _ => true;
+
+        await sample.ValidateAsync();
+
+        SectionCodes(sample).Should().NotContain("ONBOARDING_MATCH_UNCONFIRMED");
+        sample.Report()!.Value.Json["forTheApprover"]![People]!["confirmedMatches"]!.GetValue<int>().Should().Be(blocked.Pairs.Count);
+        sample.PairsFile().Should().BeEquivalentTo(blocked, "a confirmation changes nothing about the pairs");
+    }
+
+    [Fact]
+    public async Task Validate_WhenTheRunCannotNameItsPairsFile_EndsWithoutAReport()
+    {
+        using var sample = await MappedAsync();
+        sample.Schema.Column(People, new ColumnMetadata("lastname", "String", true, false, 100, IsValidForCreate: true));
+        sample.Routes.People.Confirmed = _ =>
+        {
+            sample.Job.Tables.Change(OnboardingTables.Runs, sample.ValidateRun, ("sprk_status", new OptionSetValue(0)));
+            return true;
+        };
+
+        await FluentActions.Awaiting(() => sample.ValidateAsync()).Should().ThrowAsync<Exception>("the run is no longer this job's to end, and the sample says so");
+
+        sample.Job.Staging.Writes.Should().Contain("pairs file");
+        sample.Report().Should().BeNull();
+        sample.Job.Status.Should().Be(ImportBatchStatus.Staged);
     }
 
     [Fact]

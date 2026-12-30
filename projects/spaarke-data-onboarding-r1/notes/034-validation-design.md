@@ -309,6 +309,8 @@ Paths: `JOB` = `src/server/services/Sprk.Onboarding.Job`, `SD` = `src/server/sha
 
 **The report.** Confirmed pairs are listed in `sections.dedupe`. A member `forTheApprover` has, per table and each on its own line, `otherContacts`, `otherTables`, `externalAccessNotKnown`, `decidedAtLoad`, `underBatchParent`, `severalParents`, `filedInSecondPass` and the number of confirmed pairs; no total replaces them.
 
+**As built in 10b.** `DedupeCheck` goes over the rows twice: first to find the pairs, then to report. `MatchSides` reads the facts and values of both sides; every fact is exact or "not known". `MatchConfirmations` makes the pairs, asks the BFF about those that can be confirmed, and gives the file. `ValidateStage` stores the file and notes its hash on the run; a run that cannot note it ends without a report. A lookup is shown by the parent's source id or the record's id only. `forTheApprover` has one more line, `rulesDecidedAtLoad`, from the record rules. The file takes 1,000 pairs and keeps those still to confirm first.
+
 ### 1.1 What belongs to another task
 
 | Subject | Task | What the report carries, and why |

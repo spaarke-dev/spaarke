@@ -3,6 +3,7 @@
   "entitySet": "sprk_documents",
   "primaryKey": "sprk_documentid",
   "alternateKeyName": "sprk_document_sourcekey",
+  "nameColumns": ["sprk_documentname"],
   "columns": [
     "sprk_documentname",
     "sprk_document_number",

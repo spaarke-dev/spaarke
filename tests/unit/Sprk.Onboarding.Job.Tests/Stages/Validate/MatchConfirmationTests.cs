@@ -1,0 +1,420 @@
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using FluentAssertions;
+using Microsoft.Xrm.Sdk;
+using Spaarke.Dataverse;
+using Spaarke.Dataverse.Invariants;
+using Spaarke.Dataverse.Onboarding;
+using Sprk.Onboarding.Job.Mapping;
+using Sprk.Onboarding.Job.Stages.Validate;
+using Xunit;
+using static Sprk.Onboarding.Job.Tests.Stages.Validate.ParentScene;
+
+namespace Sprk.Onboarding.Job.Tests.Stages.Validate;
+
+/// <summary>Task 034 slice 10b: the pairs a person confirms, their file, and what a confirmation changes. All data is synthetic.</summary>
+public class MatchConfirmationTests
+{
+    private const string Mail = "emailaddress1";
+    private const string FirmName = "sprk_organizationname";
+    private const string Firm = "sprk_assignedlawfirm1";
+    private const string MatterName = "sprk_mattername";
+    private const string EventName = "sprk_eventname";
+    private const string Matter = "sprk_regardingmatter";
+    private const string Level = "sprk_accesspermission";
+    private const string Flag = "sprk_issecure";
+    private const string Unconfirmed = "ONBOARDING_MATCH_UNCONFIRMED";
+    private const int Standard = AccessPermissionLevels.Standard;
+    private const int Limited = AccessPermissionLevels.Limited;
+    private const int Restricted = AccessPermissionLevels.Restricted;
+
+    private static JsonObject Section(ParentScene scene) => scene.Findings.Sections["dedupe"];
+
+    private static string[] Codes(ParentScene scene) => [.. Section(scene)["codes"]!.AsArray().Select(code => (string)code!)];
+
+    private static MatchPairsFile FileOf(ParentScene scene) => scene.PairsFile!.ToObjectFromJson<MatchPairsFile>()!;
+
+    /// <summary>Why nobody can confirm the only pair, or null.</summary>
+    private static string? BarOf(ParentScene scene) => (string?)Section(scene)["toConfirm"]!["entries"]!.AsArray().Should().ContainSingle().Which!["cannotBeConfirmed"];
+
+    private static ColumnMetadata Choice(string name, bool isSecured = false) =>
+        new(name, "Picklist", true, isSecured, null, OptionValues: [Standard, Limited, Restricted], IsValidForCreate: true);
+
+    private static ColumnMetadata Lookup(string name, string target) => new(name, "Lookup", true, false, null, Targets: [target], IsValidForCreate: true);
+
+    private static ColumnMetadata Flagged => new(Flag, "Boolean", true, false, null, IsValidForCreate: true);
+
+    /// <summary>Two firms of one name with a record of it, and two matters that name them in the lookup that gives access.</summary>
+    private static ParentScene Firms(bool hasRecord = true)
+    {
+        var scene = new ParentScene().Rule("clients", "by_name", SourceDuplicate.KeepFirst, ExistingDuplicate.Skip, FirmName)
+            .With(Clients, Row("clients", "c1", (FirmName, "Lynx")), Row("clients", "c2", (FirmName, "Lynx")))
+            .With(Matters, Row("matters", "m1", (Firm, "c1")), Row("matters", "m2", (Firm, "c2")));
+        scene.Conferring[Matters] = [Firm];
+        if (hasRecord)
+        {
+            scene.Existing.Add(Clients, null, columns: [(FirmName, "LYNX")]);
+        }
+
+        return scene;
+    }
+
+    /// <summary>Two matters of one name that differ in their level.</summary>
+    private static ParentScene Levels(object? standing, object? dropped, object? isSecure = null)
+    {
+        var scene = new ParentScene().Rule("matters", "by_name", SourceDuplicate.KeepFirst, ExistingDuplicate.Flag, MatterName)
+            .With(Matters, Row("matters", "m1", (MatterName, "Lynx"), (Level, standing)), Row("matters", "m2", (MatterName, "lynx"), (Level, dropped), (Flag, isSecure)));
+        scene.Schema.Column(Matters, Choice(Level));
+        scene.Schema.Column(Matters, Flagged);
+        return scene;
+    }
+
+    /// <summary>Two events of one name under two matters, which are records unless the batch has a row for them.</summary>
+    private static ParentScene Filed(params Dictionary<string, object?>[] matters)
+    {
+        var scene = new ParentScene().Rule("events", "by_name", SourceDuplicate.KeepFirst, ExistingDuplicate.Flag, EventName);
+        if (matters.Length > 0)
+        {
+            scene.With(Matters, matters);
+        }
+
+        scene.With(Events, Row("events", "e1", (EventName, "Lynx"), (Matter, "m1")), Row("events", "e2", (EventName, "Lynx"), (Matter, "m2")));
+        scene.Schema.Column(Events, Lookup(Matter, Matters));
+        scene.Schema.Column(Events, Choice(Level));
+        scene.Schema.Column(Matters, Choice(Level));
+        scene.Schema.Column(Matters, Flagged);
+        scene.Schema.Column(Matters, new ColumnMetadata(MatterName, "String", true, false, null, IsValidForCreate: true));
+        scene.Pairs.Answer = question => new OwnerAnswerItem(question.Id, OwnerAnswersContract.OwnedState, AnswersRoutes.OwnTeam, null, []);
+        return scene;
+    }
+
+    // ---- what a confirmation changes ----
+
+    [Fact]
+    public async Task ConfirmedPairs_NoLongerHoldTheBatchBack_AndAreListedAsConfirmed()
+    {
+        var scene = Firms();
+        scene.Pairs.People.Confirmed = _ => true;
+
+        await scene.CheckAsync();
+
+        Codes(scene).Should().BeEmpty();
+        scene.Lines.Should().NotContain(line => line.Contains(Unconfirmed, StringComparison.Ordinal));
+        (Section(scene)["toConfirm"]!["total"]!.GetValue<long>(), Section(scene)["unconfirmed"]!["total"]!.GetValue<long>()).Should().Be((0, 0));
+        Section(scene)["confirmed"]!["entries"]!.AsArray().Select(pair => (string)pair!["action"]!).Should().Equal("skip", "drop");
+        Section(scene)["confirmedByTable"]!.ToJsonString().Should().Be("""{"sprk_organization":2}""");
+        scene.Repointed.Should().Equal(["sprk_matter:sprk_assignedlawfirm1:c2:c1"], "a confirmation changes no decision about the rows");
+    }
+
+    [Theory]
+    [InlineData(MatchPairs.KindRecord, 1)]
+    [InlineData(MatchPairs.KindMoved, 2)]
+    public async Task OnePairConfirmed_LeavesTheOtherToConfirm(string confirmed, int stillUnconfirmed)
+    {
+        var scene = Firms();
+        scene.Pairs.People.Confirmed = pair => pair.Kinds.Contains(confirmed);
+
+        await scene.CheckAsync();
+
+        Codes(scene).Should().Equal(Unconfirmed);
+        Section(scene)["unconfirmed"]!["total"]!.GetValue<long>().Should().Be(stillUnconfirmed, "the second matter takes both steps");
+        (Section(scene)["toConfirm"]!["total"]!.GetValue<long>(), Section(scene)["confirmed"]!["total"]!.GetValue<long>()).Should().Be((1, 1));
+    }
+
+    [Fact]
+    public async Task AnAnswerThatIsNotKnown_IsNoConfirmation()
+    {
+        var undecided = Firms();
+        undecided.Pairs.People.Confirmed = _ => null;
+        await undecided.CheckAsync();
+        var older = Firms();
+        older.Pairs.People.Failures.Enqueue(System.Net.HttpStatusCode.BadRequest); // a BFF that does not know the question refuses the call
+        older.Pairs.People.Confirmed = _ => true;
+        await older.CheckAsync();
+
+        foreach (var scene in new[] { undecided, older })
+        {
+            Codes(scene).Should().Equal(Unconfirmed);
+            Section(scene)["toConfirm"]!["total"]!.GetValue<long>().Should().Be(2);
+        }
+    }
+
+    [Fact]
+    public async Task AConfirmation_LeavesEveryOtherReasonStanding()
+    {
+        var scene = new ParentScene().Rule("clients", "by_name", SourceDuplicate.KeepFirst, ExistingDuplicate.Update, FirmName)
+            .With(Clients, Row("clients", "c1", (FirmName, "Lynx"))).With(Matters, Row("matters", "m1", (Firm, "c1")));
+        scene.Conferring[Matters] = [Firm];
+        scene.Existing.Add(Clients, null, columns: [(FirmName, "Lynx")]);
+        scene.Pairs.People.Confirmed = _ => true;
+
+        await scene.CheckAsync();
+
+        Codes(scene).Should().Equal(["ONBOARDING_RECORD_MATCHED"], "the load cannot write such an update yet");
+    }
+
+    // ---- the question and the file ----
+
+    [Fact]
+    public async Task TheQuestion_IsTheOneTheBffMakesOfTheFile_AndTheFileHoldsTheValuesOfTheRowsOnly()
+    {
+        var scene = await Firms().CheckAsync();
+
+        var file = FileOf(scene);
+        (file.BatchId, file.MapRunId, file.MappingVersion, file.MappingHash).Should().Be((MappedRowsFixture.Batch, MappedRowsFixture.MapRun, 3, MappedRowsFixture.Hash));
+        file.Pairs.Should().HaveCount(2).And.OnlyContain(pair => MatchPairs.InvalidMember(pair) == null);
+        var record = file.Pairs.Single(pair => pair.RecordId is not null);
+        record.Columns.Should().ContainSingle().Which.Should().BeEquivalentTo(new { Column = FirmName, Type = "String", Row = "Lynx", Standing = (string?)null });
+        (record.Row.SourceId, record.Row.Name, record.Row.IsSecure, record.Row.AccessRank).Should().Be(("c1", "Lynx", false, 0));
+        var asked = scene.Pairs.People.Pairs.ToList();
+        asked.Should().HaveCount(2);
+        foreach (var pair in file.Pairs)
+        {
+            var values = pair.RecordId is null ? null : new Dictionary<string, string?> { [FirmName] = "LYNX" };
+            asked.Should().ContainSingle(question => question.IsSameAs(MatchQuestion.Of(file, pair, values)));
+        }
+
+        scene.PairsFile!.ToString().Should().NotContain("LYNX", "the record's values are read as the person who looks");
+        scene.Logs.Should().NotContain(line => line.Contains("lynx", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task WithoutAPair_TheFileIsMadeWithoutOne_AndNobodyIsAsked()
+    {
+        var scene = await new ParentScene().With(Clients, Row("clients", "c1", (FirmName, "Lynx"))).CheckAsync();
+
+        FileOf(scene).Pairs.Should().BeEmpty();
+        scene.Pairs.People.Calls.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task MorePairsThanTheFileTakes_AreAllAskedAbout_AndTheConfirmedOnesStandLast()
+    {
+        var rows = Enumerable.Range(0, MatchPairs.MaxPairs + 5).ToList();
+        var scene = new ParentScene { RowsPerPart = 5000 }.Rule("people", "by_mail", SourceDuplicate.KeepFirst, ExistingDuplicate.Flag, Mail)
+            .With(People, [.. rows.SelectMany(row => new[] { Row("people", $"a{row}", (Mail, $"{row}@example.test")), Row("people", $"b{row}", (Mail, $"{row}@example.test")) })])
+            .With(Matters, [.. rows.Select(row => Row("matters", $"m{row}", ("sprk_assignedattorney1", $"b{row}")))]);
+        scene.Conferring[Matters] = ["sprk_assignedattorney1"];
+        var asked = 0;
+        scene.Pairs.People.Confirmed = _ => asked++ < 3;
+
+        await scene.CheckAsync();
+
+        scene.Pairs.People.Calls.Should().OnlyContain(call => call.Request.Entries.Count <= PersonAnswersContract.MaxEntries && call.Request.Entries.All(entry => entry.Match != null));
+        scene.Pairs.People.Pairs.Should().HaveCount(rows.Count);
+        Section(scene)["confirmed"]!["total"]!.GetValue<long>().Should().Be(3);
+        var file = FileOf(scene);
+        file.Pairs.Should().HaveCount(MatchPairs.MaxPairs);
+        scene.PairsFile!.ToMemory().Length.Should().BeLessThanOrEqualTo(MatchPairs.MaxFileBytes);
+        var listed = Section(scene)["confirmed"]!["entries"]!.AsArray().Select(pair => $"b{(pair!["row"]!.GetValue<long>() / 2) - 1}");
+        file.Pairs.Select(pair => pair.Row.SourceId).Should().NotIntersectWith(listed, "what is still to confirm comes first");
+    }
+
+    [Fact]
+    public async Task LongValues_KeepTheFileUnderItsLimit()
+    {
+        var text = new string('x', 200_000);
+        var scene = new ParentScene { RowsPerPart = 5000 }.Rule("matters", "by_name", SourceDuplicate.KeepFirst, ExistingDuplicate.Flag, MatterName)
+            .With(Matters, [.. Enumerable.Range(0, 30).SelectMany(row => new[] { (Id: $"a{row}", Level: (long)Standard), (Id: $"b{row}", Level: Limited) }
+                .Select(side => Row("matters", side.Id, (MatterName, $"{row} {text}"), (Level, side.Level))))]);
+        scene.Schema.Column(Matters, Choice(Level));
+        scene.Pairs.People.Confirmed = _ => false;
+
+        await scene.CheckAsync();
+
+        scene.PairsFile!.ToMemory().Length.Should().BeLessThanOrEqualTo(MatchPairs.MaxFileBytes);
+        FileOf(scene).Pairs.Count.Should().BeInRange(1, 29);
+    }
+
+    [Fact]
+    public async Task AGuardedLookup_IsShownByTheKeyOfItsParent_NeverByTheParentsName()
+    {
+        var scene = Filed(Row("matters", "m1", (MatterName, "Zebra")), Row("matters", "m2", (MatterName, "Walrus")));
+
+        await scene.CheckAsync();
+
+        var pair = FileOf(scene).Pairs.Should().ContainSingle().Which;
+        pair.Columns.Single(column => column.Column == Matter).Should().BeEquivalentTo(new { Type = "Lookup", Row = "m2", Standing = "m1" });
+        scene.PairsFile!.ToString().Should().NotContain("Zebra").And.NotContain("Walrus");
+    }
+
+    [Fact]
+    public async Task ALookupThatNamesItsParentByItsName_IsShownByTheIdOnly()
+    {
+        var scene = new ParentScene().Rule("hearings", "by_name", SourceDuplicate.KeepFirst, ExistingDuplicate.Flag, EventName)
+            .With(Matters, Row("matters", "m1", (MatterName, "Zebra")))
+            .With(Events, Row("hearings", "h1", (EventName, "Lynx"), (Matter, "Zebra")), Row("hearings", "h2", (EventName, "Lynx"), (Matter, "Walrus")));
+        scene.Schema.Column(Events, Lookup(Matter, Matters));
+        scene.Schema.Column(Matters, new ColumnMetadata(MatterName, "String", true, false, null, IsValidForCreate: true));
+        scene.Pairs.Answer = question => new OwnerAnswerItem(question.Id, OwnerAnswersContract.OwnedState, AnswersRoutes.OwnTeam, null, []);
+        var record = scene.Records.Add(Matters, null, columns: [(MatterName, "Walrus")]);
+        scene.Existing.Answers(record);
+
+        await scene.CheckAsync();
+
+        FileOf(scene).Pairs.Should().ContainSingle().Which.Columns.Single(column => column.Column == Matter)
+            .Should().BeEquivalentTo(new { Row = record.Id.ToString("D"), Standing = "m1" });
+        scene.PairsFile!.ToString().Should().NotContain("Zebra").And.NotContain("Walrus");
+    }
+
+    // ---- who may confirm at all ----
+
+    [Theory]
+    [InlineData(null, (long)Limited, "moreRestricted")]
+    [InlineData((long)Limited, (long)Restricted, "moreRestricted")]
+    [InlineData((long)Restricted, (long)Limited, null)]
+    [InlineData((long)Limited, null, null)]
+    public async Task ARowThatIsMoreRestrictedThanTheOneThatStands_CannotBeConfirmed(object? standing, object? dropped, string? bar)
+    {
+        var scene = Levels(standing, dropped);
+        scene.Pairs.People.Confirmed = _ => true;
+
+        await scene.CheckAsync();
+
+        scene.Pairs.People.Pairs.Count().Should().Be(bar is null ? 1 : 0, "about a pair that nobody can confirm no question is asked");
+        Codes(scene).Should().Equal(bar is null ? [] : [Unconfirmed]);
+        if (bar is not null)
+        {
+            BarOf(scene).Should().Be(bar);
+        }
+
+        FileOf(scene).Pairs.Should().ContainSingle("a pair that cannot be confirmed is shown too");
+    }
+
+    [Fact]
+    public async Task ASecureRow_CannotBeConfirmed_AndItsValuesStandNowhere()
+    {
+        var scene = Levels((long)Restricted, (long)Limited, isSecure: true);
+        scene.Pairs.People.Confirmed = _ => true;
+
+        await scene.CheckAsync();
+
+        (BarOf(scene), scene.Pairs.People.Calls.Count).Should().Be(("secureOrNotDecided", 0));
+        var pair = FileOf(scene).Pairs.Single();
+        (pair.Row.IsSecure, pair.Row.Name, pair.StandingRow!.Name).Should().Be((true, null, "Lynx"));
+        pair.Columns.Should().OnlyContain(column => column.Row == null).And.Contain(column => column.Standing == "Lynx");
+        scene.PairsFile!.ToString().Should().NotContain("lynx");
+    }
+
+    [Theory]
+    [InlineData(OwnerAnswersContract.SecureState, "secureOrNotDecided")]
+    [InlineData(OwnerAnswersContract.RefusedState, "secureOrNotDecided")]
+    [InlineData(OwnerAnswersContract.OwnedState, null)]
+    public async Task ARowUnderARecord_IsSecureUnlessTheRouteGivesItAnOwner(string state, string? bar)
+    {
+        var scene = Filed();
+        var (one, other) = (scene.Records.Add(Matters, "m1"), scene.Records.Add(Matters, "m2"));
+        scene.Existing.Answers(one, other);
+        scene.Pairs.Answer = question => new OwnerAnswerItem(
+            question.Id, question.Parents.Any(parent => parent.Id == other.Id) ? state : OwnerAnswersContract.OwnedState,
+            state == OwnerAnswersContract.OwnedState || question.Parents.All(parent => parent.Id != other.Id) ? AnswersRoutes.OwnTeam : null,
+            state == OwnerAnswersContract.RefusedState ? "sample.no_owner" : null, []);
+
+        await scene.CheckAsync();
+
+        BarOf(scene).Should().Be(bar);
+        FileOf(scene).Pairs.Single().Columns.Should().OnlyContain(column => bar == null || column.Row == null);
+    }
+
+    [Fact]
+    public async Task ARowUnderASecureRowOfTheBatch_CannotBeConfirmed()
+    {
+        var scene = Filed(Row("matters", "m1"), Row("matters", "m2", (Flag, true)));
+
+        await scene.CheckAsync();
+
+        BarOf(scene).Should().Be("secureOrNotDecided");
+    }
+
+    [Theory]
+    [InlineData((long)Limited, (long)Restricted, null, "moreRestricted")]
+    [InlineData((long)Restricted, (long)Limited, null, null)]
+    [InlineData((long)Restricted, (long)Limited, (long)Limited, null)]
+    [InlineData((long)Restricted, (long)Limited, (long)Standard, "accessNotKnown")]
+    public async Task TheLevelOfAFiledRow_IsThatOfTheRowAboveIt(object? standing, object? dropped, object? own, string? bar)
+    {
+        var scene = new ParentScene().Rule("events", "by_name", SourceDuplicate.KeepFirst, ExistingDuplicate.Flag, EventName)
+            .With(Matters, Row("matters", "m1", (Level, standing)), Row("matters", "m2", (Level, dropped)))
+            .With(Events, Row("events", "e1", (EventName, "Lynx"), (Matter, "m1")), Row("events", "e2", (EventName, "Lynx"), (Matter, "m2"), (Level, own)));
+        scene.Schema.Column(Events, Lookup(Matter, Matters));
+        scene.Schema.Column(Events, Choice(Level));
+        scene.Schema.Column(Matters, Choice(Level));
+
+        await scene.CheckAsync();
+
+        BarOf(scene).Should().Be(bar);
+    }
+
+    [Theory]
+    [InlineData(Limited, Restricted, false, "moreRestricted")]
+    [InlineData(Restricted, Limited, false, null)]
+    [InlineData(Restricted, null, false, null)]
+    [InlineData(Restricted, null, true, "accessNotKnown")]
+    public async Task TheLevelOfAFiledRow_IsThatOfTheRecordAboveIt_AndABlankInAColumnThatIsNotProvenReadableIsNotKnown(
+        int standing, int? dropped, bool isSecured, string? bar)
+    {
+        var scene = Filed();
+        scene.Schema.Column(Matters, Choice(Level, isSecured));
+        var one = scene.Records.Add(Matters, "m1", columns: [(Level, new OptionSetValue(standing))]);
+        var other = dropped is { } level ? scene.Records.Add(Matters, "m2", columns: [(Level, new OptionSetValue(level))]) : scene.Records.Add(Matters, "m2");
+        scene.Existing.Answers(one, other);
+
+        await scene.CheckAsync();
+
+        BarOf(scene).Should().Be(bar);
+    }
+
+    [Fact]
+    public async Task ARecordWithAnotherLevel_IsTheOneThatStands()
+    {
+        async Task<string?> BarAsync(int row, int record)
+        {
+            var scene = new ParentScene().Rule("matters", "by_name", SourceDuplicate.Flag, ExistingDuplicate.Skip, MatterName)
+                .With(Matters, Row("matters", "m1", (MatterName, "Lynx"), (Level, (long)row)))
+                .With(Events, Row("events", "e1", (Matter, "m1")));
+            scene.Schema.Column(Matters, Choice(Level));
+            scene.Existing.Add(Matters, null, columns: [(MatterName, "Lynx"), (Level, new OptionSetValue(record))]);
+            await scene.CheckAsync();
+            return BarOf(scene);
+        }
+
+        (await BarAsync(Restricted, Limited)).Should().Be("moreRestricted");
+        (await BarAsync(Limited, Restricted)).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task ARowWhoseParentTheBatchUpdates_CannotBeConfirmed()
+    {
+        var scene = Filed(Row("matters", "m1"), Row("matters", "m2"));
+        var held = scene.Existing.Add(Matters, "m2", columns: [("sprk_importbatch", new EntityReference("sprk_importbatch", MappedRowsFixture.Batch))]);
+        scene.Records.Answers(held);
+
+        await scene.CheckAsync();
+
+        BarOf(scene).Should().Be("secureOrNotDecided", "neither the record nor the row says what stands there after the load");
+    }
+
+    [Fact]
+    public async Task ARowUnderRowsThatStandUnderEachOther_CannotBeConfirmed()
+    {
+        var scene = new ParentScene().Rule("events", "by_name", SourceDuplicate.KeepFirst, ExistingDuplicate.Flag, EventName)
+            .With(Events, Row("events", "e1", (EventName, "Lynx")), Row("events", "e2", (EventName, "Lynx"), ("sprk_regardingevent", "e3")),
+                Row("events", "e3", (EventName, "Vole"), ("sprk_regardingevent", "e4")), Row("events", "e4", (EventName, "Ibis"), ("sprk_regardingevent", "e3")));
+        scene.Schema.Column(Events, Lookup("sprk_regardingevent", Events));
+
+        await scene.CheckAsync();
+
+        Section(scene)["toConfirm"]!["entries"]!.AsArray().Should().NotBeEmpty().And.OnlyContain(pair => (string?)pair!["cannotBeConfirmed"] != null);
+    }
+
+    [Fact]
+    public async Task ARowWhoseParentNobodyKnows_CannotBeConfirmed()
+    {
+        var scene = Filed(Row("matters", "m1"));
+
+        await scene.CheckAsync();
+
+        BarOf(scene).Should().Be("secureOrNotDecided", "the matter of the dropped row is missing");
+    }
+}

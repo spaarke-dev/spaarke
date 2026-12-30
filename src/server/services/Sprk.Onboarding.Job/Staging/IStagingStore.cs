@@ -65,6 +65,13 @@ public interface IStagingStore
     Task<string> PutValidationReportAsync(Guid batchId, BinaryData content, CancellationToken ct = default);
 
     /// <summary>
+    /// Stores the file with the pairs a person may confirm under the hash of its bytes (<see cref="StagingPaths.PairsFile"/>). Create-only,
+    /// like <see cref="PutValidationReportAsync"/>.
+    /// </summary>
+    /// <returns>The SHA-256 of the stored bytes, in lower-case hex.</returns>
+    Task<string> PutPairsFileAsync(Guid batchId, BinaryData content, CancellationToken ct = default);
+
+    /// <summary>
     /// Stores the text file that lists a validation's rows under the hash of its bytes (<see cref="StagingPaths.RowsFile"/>), without
     /// holding it in memory. Create-only, like <see cref="PutValidationReportAsync"/>. Nothing is visible until the whole file is written.
     /// </summary>

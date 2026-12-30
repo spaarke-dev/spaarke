@@ -3,6 +3,7 @@
   "entitySet": "sprk_organizations",
   "primaryKey": "sprk_organizationid",
   "alternateKeyName": "sprk_organization_sourcekey",
+  "nameColumns": ["sprk_organizationname"],
   "columns": ["sprk_organizationname", "sprk_organization_number", "sprk_domain", "statuscode"],
   "parentLookups": [
     {

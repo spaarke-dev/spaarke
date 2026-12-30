@@ -50,7 +50,7 @@ public class PeopleCheckTests
 
     private static IEnumerable<string> PeopleLines(ParentScene scene) => scene.Lines.Where(line => line.Contains(" people ", StringComparison.Ordinal));
 
-    private static string?[] AskedKeys(AnswersRoutes routes) => [.. routes.People.Calls.SelectMany(call => call.Request.Entries).Select(entry => entry.Upn ?? entry.SourceKey)];
+    private static string?[] AskedKeys(AnswersRoutes routes) => [.. routes.People.Calls.SelectMany(call => call.Request.Entries).Where(entry => entry.Match is null).Select(entry => entry.Upn ?? entry.SourceKey)];
 
     private static AnswersRoutes Routes() => new() { Answer = question => new OwnerAnswerItem(question.Id, OwnerAnswersContract.OwnedState, Guid.NewGuid(), null, []) };
 
