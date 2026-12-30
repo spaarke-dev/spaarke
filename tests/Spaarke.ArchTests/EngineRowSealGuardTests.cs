@@ -440,6 +440,12 @@ public sealed class EngineRowSealGuardTests
         });
     }
 
+    [Fact(DisplayName = "414c control: the library Spaarke.Rules.Data does not name the table the shared columns are sealed on")]
+    public void TheLibrary_DoesNotNameTheEventTable() =>
+        Assert.False(RulesDataLibrarySurfaceGuardTests.Tables.Contains("sprk_event"),
+            "Spaarke.Rules.Data now names sprk_event. The shared columns (SharedColumns) are then looked for in the library as well (IsOtherFeature), " +
+            "and the change needs a review by uac-r2.");
+
     /// <summary>The column as a name of its own: alone, as a bind, or inside a query's text; in any case.</summary>
     private static bool HoldsColumn(string text, string column) =>
         text.Contains(column, StringComparison.OrdinalIgnoreCase)
