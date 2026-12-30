@@ -397,9 +397,11 @@ public class MatchConfirmationTests
         var pair = FileOf(scene).Pairs.Single(pair => pair.Row.SourceId == sourceId);
         return (pair.Row.IsSecure is not false ? "secureOrNotDecided" : MatchPairs.BarOf(pair, null) switch
         {
+            MatchPairBar.Secure => "secureOrNotDecided",
             MatchPairBar.MoreRestricted => "moreRestricted",
             MatchPairBar.AccessNotKnown => "accessNotKnown",
-            _ => null,
+            MatchPairBar.None => null,
+            var other => other.ToString(),
         }, pair);
     }
 
