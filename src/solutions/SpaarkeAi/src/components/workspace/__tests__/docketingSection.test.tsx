@@ -51,7 +51,7 @@ it("shows the notices, and reads them again when a rules notice arrives", async 
     handlers[kind as string] = callback as (event: unknown) => void;
     return () => {};
   });
-  await initNotificationsClient();
+  await initNotificationsClient(Promise.resolve());
 
   let waiting = 0;
   const session = {
