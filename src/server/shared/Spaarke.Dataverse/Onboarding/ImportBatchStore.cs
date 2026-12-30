@@ -106,7 +106,7 @@ public sealed record ImportBatchSnapshot
     /// <summary><c>sprk_triggerpolicy</c>: the canonical expanded trigger policy the job wrote at validate (D-ON-23).</summary>
     public string? TriggerPolicy { get; internal init; }
 
-    /// <summary><c>sprk_triggerpolicyhash</c>: the hash of the policy the approval covered; set at approval, cleared by a re-map.</summary>
+    /// <summary><c>sprk_triggerpolicyhash</c>: the hash of the policy the approval covered; set at approval, cleared when a stage starts.</summary>
     public string? TriggerPolicyHash { get; internal init; }
 
     /// <summary><c>sprk_baselinepasscompletedon</c>, UTC: when the baseline pass finished; null until it has.</summary>
@@ -185,9 +185,8 @@ public sealed record ImportBatchSnapshot
 /// <see cref="ImportBatchTransitionOutcome.Changed"/> (<see cref="ChangedCode"/>); the store never retries a lost race, because the
 /// caller's decision was made on the version it read.</para>
 /// <para><b>Failure code.</b> A move to Failed requires a stable code (<c>sprk_failurecode</c>: a code, never a message). Leaving
-/// Failed clears it. <b>Voiding.</b> Approved to Staged (a re-map) clears the approved mapping version, the approved report hash, the
-/// approved trigger policy hash, the approved fallback team and the approval link in the same write, so a stale approval cannot outlive the report it covered; the Decision Record itself is
-/// append-only and untouched.</para>
+/// Failed clears it. <b>Voiding.</b> A stage start (<see cref="StageForStartAsync"/>) clears what the last validation wrote and every
+/// approval column in the same write as the status; the Decision Record itself is append-only and untouched.</para>
 /// <para><b>Release (D-ON-23).</b> Baselining to Released needs the baseline pass to have completed and the caller to supply, in
 /// <c>fields</c>, the counts it confirmed (<see cref="BaselinedCountColumn"/> N and <see cref="WillRaiseCountColumn"/> M); both must
 /// equal the stored counts, else the move is refused as a wrong state and nothing is written. Verified to Baselining (a new pass,
@@ -210,13 +209,14 @@ public sealed record ImportBatchSnapshot
 /// (<see cref="ApprovalActionCode"/>, outcome Authorized), so an approval recorded for another batch, or any other decision about this
 /// batch (a rejection), never approves or loads it.</para>
 /// <para><b>Persons.</b> <c>sprk_stagedby</c>, <c>sprk_releasedby</c> and <c>sprk_rolledbackby</c> are written only from the typed acting
-/// person of the move that owns them (the <c>actingPersonId</c> overloads, the id the BFF resolved from the authenticated caller); never
-/// from <c>fields</c>. A move into Staged, Released or Rolled back REQUIRES the acting person: without one it is refused before any I/O,
-/// and every such move that writes also writes the person (a re-map's Approved to Staged replaces the earlier stager). A repeat of a
+/// person of the move that owns them (the <c>actingPersonId</c> overloads and <see cref="StageForStartAsync"/>, the id the BFF resolved from
+/// the authenticated caller); never from <c>fields</c>. A move into Released or Rolled back REQUIRES the acting person: without one it is
+/// refused before any I/O, and every such move that writes also writes the person. A repeat of a
 /// completed Released or Rolled back move is a no-op only for the person already recorded; another person's repeat is a wrong state and
 /// writes nothing, so the recorded person is never replaced by a retry. <c>sprk_createdbyperson</c> is not written by any status move.</para>
-/// <para><b>The job's move into Staged.</b> <see cref="StageForRunAsync"/> is the one move into Staged that takes no acting person and writes
-/// none: the person already stands on the row, and must be the one the adopted run records.</para>
+/// <para><b>Into Staged.</b> Two methods, and <c>TransitionAsync</c> refuses that target. <see cref="StageForStartAsync"/> is the BFF's: it writes
+/// the person and clears the validation and the approval. <see cref="StageForRunAsync"/> is the job's: it takes no person and writes none; the
+/// person already stands on the row, and must be the one the adopted run records.</para>
 /// </remarks>
 public class ImportBatchStore
 {
@@ -365,7 +365,7 @@ public class ImportBatchStore
     /// <summary><c>sprk_fallbackteamby</c> (task 035): who chose or last cleared the team. Four-eyes bars this person.</summary>
     public const string FallbackTeamByColumn = "sprk_fallbackteamby";
 
-    /// <summary><c>sprk_approvedfallbackteam</c> (task 035): the team as approved; written by the approval, cleared by a re-map.</summary>
+    /// <summary><c>sprk_approvedfallbackteam</c> (task 035): the team as approved; written by the approval, cleared when a stage starts.</summary>
     public const string ApprovedFallbackTeamColumn = "sprk_approvedfallbackteam";
 
     /// <summary>The table a person column points at.</summary>
@@ -395,11 +395,16 @@ public class ImportBatchStore
     /// <summary>The longest request <see cref="TriggerPolicyRequestColumn"/> holds.</summary>
     public const int MaxTriggerPolicyRequestLength = 100_000;
 
-    /// <summary>The columns a re-map clears (Approved to Staged) and an approval writes: the approved fields, the approval link, the
+    /// <summary>The columns an approval writes and every start of a stage clears: the approved fields, the approval link, the
     /// approved policy hash and the approved fallback team. Named here, not taken from <see cref="ImportBatchSecuredColumns.Approval"/>: that list says who may write a
     /// column and also holds the policy request, which outlives an approval and is never supplied to a status move.</summary>
     public static readonly IReadOnlyList<string> ApprovalColumns =
         [ApprovalColumn, ApprovedMappingVersionColumn, ApprovedReportHashColumn, TriggerPolicyHashColumn, ApprovedFallbackTeamColumn];
+
+    /// <summary>The columns that name a person who acted on the batch. The onboarding routes write them, each from its resolved caller; no
+    /// other writer does. Who loaded the batch and who chose its fallback team are in <see cref="ImportBatchSecuredColumns"/>.</summary>
+    public static readonly IReadOnlyList<string> PersonColumns =
+        [CreatedByPersonColumn, StagedByColumn, TriggerPolicyRequestedByColumn, ReleasedByColumn, RolledBackByColumn];
 
     /// <summary>The columns the job writes at validate: accepted only on a move into Validated (from Staged or Validated).</summary>
     private static readonly string[] ValidateColumns = [MappingVersionColumn, ReportHashColumn, TriggerPolicyColumn];
@@ -437,12 +442,12 @@ public class ImportBatchStore
         : NoColumns;
 
     /// <summary>
-    /// The person column a move into <paramref name="target"/> writes from its acting person: Staged (<see cref="StagedByColumn"/>),
-    /// Released (<see cref="ReleasedByColumn"/>), Rolled back (<see cref="RolledBackByColumn"/>); null for every other target.
+    /// The person column a move into <paramref name="target"/> writes from its acting person: Released (<see cref="ReleasedByColumn"/>),
+    /// Rolled back (<see cref="RolledBackByColumn"/>); null for every other target. The move into Staged writes its own
+    /// (<see cref="StageForStartAsync"/>).
     /// </summary>
     public static string? PersonColumnFor(ImportBatchStatus target) => target switch
     {
-        ImportBatchStatus.Staged => StagedByColumn,
         ImportBatchStatus.Released => ReleasedByColumn,
         ImportBatchStatus.RolledBack => RolledBackByColumn,
         _ => null,
@@ -561,8 +566,8 @@ public class ImportBatchStore
     /// <param name="fields">Further columns written in the same update, each only on the move it belongs to (see the class remarks);
     /// never the status, its time, the failure code, the owner or the policy request.</param>
     /// <param name="ct">Cancellation.</param>
-    /// <exception cref="ArgumentException">The move is into Staged, Released or Rolled back: those record the acting person and go through
-    /// the <c>actingPersonId</c> overload; refused before any I/O.</exception>
+    /// <exception cref="ArgumentException">The move is into Staged (<see cref="StageForStartAsync"/>), or into Released or Rolled back: those
+    /// record the acting person and go through the <c>actingPersonId</c> overload. Refused before any I/O.</exception>
     public virtual Task<ImportBatchTransitionResult> TransitionAsync(
         Guid batchId, ImportBatchStatus target, string? failureCode, IReadOnlyDictionary<string, object>? fields, CancellationToken ct) =>
         TransitionAsync(batchId, target, failureCode, fields, actingPersonId: null, ct);
@@ -570,9 +575,9 @@ public class ImportBatchStore
     /// <summary>
     /// <see cref="TransitionAsync(Guid, ImportBatchStatus, string?, IReadOnlyDictionary{string, object}?, CancellationToken)"/> with the
     /// acting person: the <c>systemuserid</c> the BFF resolved from the authenticated caller. It is written to the person column of the
-    /// move (<see cref="PersonColumnFor"/>) in the same update as the status, and is the only way a person column is written.
+    /// move (<see cref="PersonColumnFor"/>) in the same update as the status.
     /// </summary>
-    /// <param name="actingPersonId">The resolved caller. Required (refused before any I/O when null) for a move into Staged, Released or
+    /// <param name="actingPersonId">The resolved caller. Required (refused before any I/O when null) for a move into Released or
     /// Rolled back; refused when it is empty, or when the move writes no person column.</param>
     public virtual async Task<ImportBatchTransitionResult> TransitionAsync(
         Guid batchId, ImportBatchStatus target, string? failureCode, IReadOnlyDictionary<string, object>? fields, Guid? actingPersonId,
@@ -742,12 +747,7 @@ public class ImportBatchStore
             return new ImportBatchTransitionResult(ImportBatchTransitionOutcome.WrongState, snapshot.Status, ImportBatchStatus.Staged);
         }
 
-        var now = WholeSeconds(_time.GetUtcNow().UtcDateTime)!.Value;
-        if (WholeSeconds(snapshot.StatusChangedOn) is { } before && now <= before)
-        {
-            now = before.AddSeconds(1);
-        }
-
+        var now = TimeOfMoveAfter(snapshot);
         var write = new Dictionary<string, object>(StringComparer.Ordinal)
         {
             [StatusColumn] = new OptionSetValue((int)ImportBatchStatus.Staged),
@@ -765,6 +765,84 @@ public class ImportBatchStore
 
         _logger.LogInformation("Import batch {BatchId}: {From} to Staged for run {RunId}", snapshot.Id, snapshot.Status, run.RunId);
         return new ImportBatchTransitionResult(ImportBatchTransitionOutcome.Applied, snapshot.Status, ImportBatchStatus.Staged) { StatusChangedOn = now };
+    }
+
+    /// <summary>
+    /// A stage start's move into Staged (task 042, agreed with uac-r2 2026-12-30), only while the row version is still
+    /// <paramref name="snapshot"/>'s. One write, the same on every start, Staged to Staged included: the status, its time, the person, and
+    /// cleared: what the last validation wrote (the report hash, the mapping version, the expanded policy) and every column of
+    /// <see cref="ApprovalColumns"/>. The policy request and the chosen fallback team stay.
+    /// </summary>
+    /// <param name="snapshot">The batch the caller's decision was made on.</param>
+    /// <param name="stage">The stage to start.</param>
+    /// <param name="starter">The authorized caller.</param>
+    /// <param name="voidApproval">The person said that the approval may be lost.</param>
+    /// <param name="ct">Cancellation.</param>
+    /// <returns>What <see cref="ImportBatchStageStarts.Check"/> refuses is <see cref="ImportBatchTransitionOutcome.WrongState"/>; a lost race is
+    /// <see cref="ImportBatchTransitionOutcome.Changed"/>, which can also follow a write of this call that did land and was sent again: it does
+    /// not say that the batch is unchanged.</returns>
+    /// <exception cref="ArgumentException">The starter names nobody; refused before any I/O.</exception>
+    /// <exception cref="InvalidOperationException">The snapshot carries no row version: nothing is written unconditionally.</exception>
+    /// <remarks>
+    /// <para>The onboarding job never calls it. Enforced by: <c>StageStartCallerGuardTests</c>.</para>
+    /// <para>Component justification (CLAUDE.md §11): Existing: the <c>actingPersonId</c> overloads. Extension: they know no stage and clear by the
+    /// status a batch leaves. Cost of doing nothing: a validation could outlive the rows it judged.</para>
+    /// </remarks>
+    public virtual async Task<ImportBatchTransitionResult> StageForStartAsync(
+        ImportBatchSnapshot snapshot, string stage, IImportBatchStageStarter starter, bool voidApproval, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        ArgumentNullException.ThrowIfNull(starter);
+        var person = starter.SystemUserId;
+        if (person == Guid.Empty)
+        {
+            throw new ArgumentException("A stage start records who started it.", nameof(starter));
+        }
+
+        var check = ImportBatchStageStarts.Check(stage, snapshot.Status, voidApproval);
+        if (check != ImportBatchStageStartCheck.Allowed)
+        {
+            _logger.LogInformation("Import batch {BatchId}: a stage start on {From} refused ({Check})", snapshot.Id, snapshot.Status, check);
+            return new ImportBatchTransitionResult(ImportBatchTransitionOutcome.WrongState, snapshot.Status, ImportBatchStatus.Staged);
+        }
+
+        if (string.IsNullOrWhiteSpace(snapshot.RowVersion))
+        {
+            throw new InvalidOperationException(
+                $"Import batch {snapshot.Id}: no row version was read; the status is never written unconditionally.");
+        }
+
+        var now = TimeOfMoveAfter(snapshot);
+        var write = new Dictionary<string, object>(StringComparer.Ordinal)
+        {
+            [StatusColumn] = new OptionSetValue((int)ImportBatchStatus.Staged),
+            [StatusChangedOnColumn] = now,
+            [StagedByColumn] = new EntityReference(PersonTable, person),
+        };
+        foreach (var column in ValidateColumns.Concat(ApprovalColumns))
+        {
+            write[column] = DBNull.Value;
+        }
+
+        try
+        {
+            await _entities.UpdateIfRowVersionMatchesAsync(EntityName, snapshot.Id, snapshot.RowVersion, write, ct).ConfigureAwait(false);
+        }
+        catch (System.Data.DBConcurrencyException)
+        {
+            _logger.LogInformation("Import batch {BatchId}: changed since it was read; not staged for a start of {Stage}", snapshot.Id, stage);
+            return new ImportBatchTransitionResult(ImportBatchTransitionOutcome.Changed, snapshot.Status, ImportBatchStatus.Staged);
+        }
+
+        _logger.LogInformation("Import batch {BatchId}: {From} to Staged for a start of {Stage}", snapshot.Id, snapshot.Status, stage);
+        return new ImportBatchTransitionResult(ImportBatchTransitionOutcome.Applied, snapshot.Status, ImportBatchStatus.Staged) { StatusChangedOn = now };
+    }
+
+    /// <summary>Now in whole seconds, as Dataverse keeps it, and later than the time the batch had: it tells this move from every other one.</summary>
+    private DateTime TimeOfMoveAfter(ImportBatchSnapshot snapshot)
+    {
+        var now = WholeSeconds(_time.GetUtcNow().UtcDateTime)!.Value;
+        return WholeSeconds(snapshot.StatusChangedOn) is { } before && now <= before ? before.AddSeconds(1) : now;
     }
 
     /// <summary><paramref name="value"/> as UTC in whole seconds, which is what Dataverse keeps of a date and time. A value without a kind
@@ -797,15 +875,6 @@ public class ImportBatchStore
         else if (from == ImportBatchStatus.Failed)
         {
             write[FailureCodeColumn] = DBNull.Value;
-        }
-
-        if (from == ImportBatchStatus.Approved && target == ImportBatchStatus.Staged)
-        {
-            // A re-map voids the approval (ValidateColumnsForMove refused its columns in fields).
-            foreach (var column in ApprovalColumns)
-            {
-                write[column] = DBNull.Value;
-            }
         }
 
         if (from == ImportBatchStatus.Verified && target == ImportBatchStatus.Baselining)
@@ -1065,7 +1134,6 @@ public class ImportBatchStore
     /// <summary>The person the row records for the move into <paramref name="target"/> (<see cref="PersonColumnFor"/>); null when none.</summary>
     private static Guid? StoredPersonFor(ImportBatchSnapshot snapshot, ImportBatchStatus target) => target switch
     {
-        ImportBatchStatus.Staged => snapshot.StagedById,
         ImportBatchStatus.Released => snapshot.ReleasedById,
         ImportBatchStatus.RolledBack => snapshot.RolledBackById,
         _ => null,
@@ -1130,6 +1198,11 @@ public class ImportBatchStore
             throw new ArgumentOutOfRangeException(nameof(target), "Not an onboarding batch status.");
         }
 
+        if (target == ImportBatchStatus.Staged)
+        {
+            throw new ArgumentException($"A batch is moved to Staged by {nameof(StageForStartAsync)} or {nameof(StageForRunAsync)} only.", nameof(target));
+        }
+
         if (target == ImportBatchStatus.Failed)
         {
             if (string.IsNullOrWhiteSpace(failureCode) || failureCode.Length > MaxFailureCodeLength)
@@ -1161,7 +1234,7 @@ public class ImportBatchStore
 
         if (actingPersonId is null && PersonColumnFor(target) is not null)
         {
-            // Staged, Released and Rolled back record who made the move; without the person the earlier one would stay on the row.
+            // Released and Rolled back record who made the move; without the person the earlier one would stay on the row.
             throw new ArgumentException($"A move to {target} records the acting person; it is required.", nameof(actingPersonId));
         }
 

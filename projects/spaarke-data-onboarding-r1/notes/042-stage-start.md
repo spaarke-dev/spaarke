@@ -1,6 +1,6 @@
 # Task 042: start an import stage
 
-Status 2026-12-30: plan, sent to uac-r2. No code yet. The rules in the task file stay binding; this note says how they are met and lists the points where the plan differs (section 5).
+Status 2026-12-30: plan agreed by uac-r2, with the conditions worked in below. The rules in the task file stay binding; this note says how they are met and lists the points where the plan differs (section 5).
 
 ## 1. What a start does
 
@@ -11,7 +11,7 @@ Status 2026-12-30: plan, sent to uac-r2. No code yet. The rules in the task file
 3. **Batch.** Read once, with its row version. Its status must allow the stage (section 2).
 4. **Runs.** Read after the batch. An open run of any stage of the batch is settled first (section 3), or refuses the start.
 5. **Run.** `OnboardingStageRunCreator` creates the next attempt: Queued, with the caller as its person. On an Approved batch the run also names the voided approval: its Decision Record id, the two hashes and the mapping version.
-6. **Batch write.** One write on the row version of step 3: the stager, and what the move clears (section 2). When it is lost, the run of step 5 is closed as Failed and the answer is 409 `ONBOARDING_BATCH_CHANGED`.
+6. **Batch write.** One write on the row version of step 3: the stager, and what the move clears (section 2). When it is lost, the run of step 5 is closed as Failed with a code of its own that says the batch was not changed by it, nothing is started, and the answer is 409 `ONBOARDING_BATCH_CHANGED`, which tells the caller to read the batch again and does not say that it is unchanged. The same holds for a version conflict or a duplicate run id that follows a write of our own.
 7. **Start.** The job's template is read, then one start is sent (section 4).
 8. **Answer.** 202 with the run id, and the execution name when it is known.
 
@@ -27,9 +27,9 @@ Only the stages the job has can be started: `extract`, `profile`, `map`, `valida
 | Approved | to Staged, validation and approval cleared; only with `voidApproval` | 409 | 409 | 409 |
 | Every other status | 409 | 409 | 409 | 409 |
 
-- "Validation cleared": the report hash, the mapping version and the expanded policy. "Approval cleared": every column of `ImportBatchStore.ApprovalColumns`. The policy request and the chosen fallback team stay.
+- One method clears the same columns on every start, also from Staged: the report hash, the mapping version, the expanded policy and its hash, and every column of `ImportBatchStore.ApprovalColumns`. The policy request and the chosen fallback team stay.
 - Every start writes the stager, the status and its time in one write, also when the batch stays Staged.
-- An Approved batch without `voidApproval` is 409 `ONBOARDING_APPROVAL_WOULD_BE_VOIDED`.
+- An Approved batch without `voidApproval` is 409 `ONBOARDING_APPROVAL_WOULD_BE_VOIDED`. On any other batch `voidApproval` changes nothing and is no error.
 - `sprk_triggerpolicyrequestedby` is never written.
 - The move is a method of its own on the store. It takes a value that only the BFF can make; an ArchTest shows that no job code reaches it, and that nothing else moves a batch into Staged.
 
@@ -38,13 +38,17 @@ Only the stages the job has can be started: `extract`, `profile`, `map`, `valida
 | Run | What the start does |
 |---|---|
 | Queued, younger than 15 minutes | 409 `ONBOARDING_STAGE_ALREADY_RUNNING` |
-| Queued, older | Closes it as Failed, on its row version. The job adopts a run only while it is Queued, so a closed run never starts work. |
+| Queued, older (by the row's created-on) | Closes it as Failed, on the version of a read that showed Queued and no start date. The job adopts a run only while it is Queued, so a closed run never starts work. |
 | Running, its execution found and ended (Succeeded, Failed or Stopped) | Closes it as Failed |
 | Running, its execution found and not ended | 409 `ONBOARDING_STAGE_ALREADY_RUNNING` |
-| Running, no execution found, and started longer ago than the job's own replica time-out plus one hour | Closes it as Failed |
+| Running, the list read to its end without its execution, and started longer ago than the larger of the job's replica time-out and 24 hours, plus one hour | Closes it as Failed, with a code of its own |
 | Running, anything else, or Azure cannot be read | 409 `ONBOARDING_STAGE_ALREADY_RUNNING` |
 
-An execution belongs to a run when its arguments name that run's id. Nothing is started again by itself. Attempts run from 1 without a gap; a history that is not clear is 409 `ONBOARDING_STAGE_RUNS_UNCLEAR`. At the limit of runs that the approval can judge, a start is refused.
+An execution belongs to a run when its arguments name that run's id. One whose arguments or state cannot be read, a refused page or a bound that is reached count as still running. Nothing is started again by itself.
+
+The open runs come from one read over all stages of the batch, also those with a stage name or status that is not known; signal claims are left out by their own filter. A read that fails or is cut refuses the start. These rules hold for the four stages of section 2; load, correct and rollback bring their own.
+
+A newest extract, map or validate run that was closed as Failed is never passed over by approve, a match confirmation or the load: each refuses. Attempts run from 1 without a gap; a history that is not clear is 409 `ONBOARDING_STAGE_RUNS_UNCLEAR`. At the limit of runs that the approval can judge, a start is refused.
 
 ## 4. The call to Azure
 
@@ -54,10 +58,10 @@ An execution belongs to a run when its arguments name that run's id. Nothing is 
 - Nothing starts when the job has another number of containers than one, an init container, or a container member that the start body cannot carry.
 - Arguments: `--stage`, the stage, `--batch`, the batch id, `--correlation-id`, the run id: six separate values.
 - 200 or 202: started. After a 202 the execution is looked up by run id; not found gives 202 with `startConfirmed: false`.
-- Refused, failed or timed out: the run is closed as Failed with `ONBOARDING_STAGE_START_FAILED`, and the answer is 502. When it cannot be closed because the job has already adopted it, the start did work and the answer is 202. There is no second start call.
+- Refused, failed or timed out: the run is closed as Failed with `ONBOARDING_STAGE_START_FAILED`, and the answer is 502. When it cannot be closed because the job has already adopted it, the start did work and the answer is 202. When it cannot be closed for another reason, the answer is 202 with `startConfirmed: false`, and the 15 minutes apply. There is no second start call. The answer to a failed start says that the batch is Staged and its validation is gone.
 - Templates, start bodies and Azure's error texts are neither logged nor returned.
 
-## 5. Differences from the task file, for uac-r2 to judge
+## 5. Differences from the task file, agreed by uac-r2 on 2026-12-30
 
 1. **The run is created before the batch is written** (task file: after). Both are committed before the start, as before.
 2. **An open run of any stage blocks a start** (task file: of the same stage).
@@ -65,7 +69,7 @@ An execution belongs to a run when its arguments name that run's id. Nothing is 
 4. **Map and validate may also start on a Validated batch**, with the same clearing as extract. Only extract may start on an Approved one.
 5. **Only the four built stages are in the list.** The criteria on `load` move to 037, those on `rollback` to 062.
 6. **The start sends a template** (point 6 of 2026-12-25 allows a start without a body): the arguments are how an execution is matched to its run.
-7. **The rollback role is looked for by name**, both as the user's own role and through the user's teams.
+7. **The rollback role is looked for by name**, both as the user's own role and through each of the user's teams, all pages, by the root role's name in any case. The BFF and the job use one function. When 062 makes the role, its root role id is fixed in the definition file and the check becomes id or name. There is no setting for it.
 
 ## 6. Slices, one pull request each
 
@@ -76,7 +80,7 @@ An execution belongs to a run when its arguments name that run's id. Nothing is 
 | 3 | The service and the route, the rollback role check, census and ledger entries, contract and auth tests, guide | 503 until the job is configured |
 | 4 | The `extract-refusal` report: written by the job, read through the validation report's route | None until a job runs |
 
-Slices 1 to 3 are one change for the review of the start; the two full adversarial passes come after slice 3, together with task 047's role. Slice 4 adds a third staging read by the BFF and goes to uac-r2 on its own.
+Slices 1 and 2 merge on their own after one review pass each and uac-r2's agreement at the full SHA. Slice 3 merges only after two full adversarial passes over slices 1 to 3 together with task 047's role, and a complete run. Slice 4 adds a third staging read by the BFF and goes to uac-r2 on its own. Setting `JobResourceId`, deploying the role of task 047 and the first start on dev are live steps: each with a what-if or dry run, and on the owner's go.
 
 ## 7. Placement and component justification
 
