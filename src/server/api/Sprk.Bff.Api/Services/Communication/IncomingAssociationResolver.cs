@@ -113,6 +113,7 @@ public sealed class IncomingAssociationResolver
         _ownership = ownership ?? throw new ArgumentNullException(nameof(ownership));
         _logger = logger;
         _threadResolver = threadResolver;
+        _regardingDisplay = new RegardingDisplayReader(communicationService, genericEntityService, logger);
 
         // Rungs are DI-registered (CommunicationModule). Partition into deterministic (0–3) and AI (4–5),
         // each ordered by Order. Deterministic rungs always run (reinforcement + always-run detectors);
@@ -1203,14 +1204,8 @@ public sealed class IncomingAssociationResolver
     // Polymorphic Resolver (ADR-024)
     // ═════════════════════════════════════════════════════════════════════════════
 
-    /// <summary>
-    /// In-memory cache for sprk_recordtype_ref lookups (entity logical name → GUID + display name).
-    /// Populated lazily, lives for the lifetime of the singleton service. Concurrent because the
-    /// resolver is a singleton and inbound/outbound messages resolve on parallel threads (task 018 —
-    /// a plain Dictionary here was a data race). Read-then-write is not atomic, but the value is
-    /// deterministic per key, so a rare double-query just writes the same entry twice — no corruption.
-    /// </summary>
-    private readonly ConcurrentDictionary<string, (Guid Id, string DisplayName, string? NumberField)?> _recordTypeRefCache = new();
+    /// <summary>The record type, name and number of the primary record, read the same way the send reads them (#4898).</summary>
+    private readonly RegardingDisplayReader _regardingDisplay;
 
     /// <summary>
     /// Populates the 4 denormalized resolver fields based on the highest-priority
@@ -1283,54 +1278,30 @@ public sealed class IncomingAssociationResolver
             // number field left null — inbound emails then showed "Regarding Name: LITG-119896" with no
             // number (UAT R5 / task 132). Mirror the outbound denormalization exactly: name = name,
             // number = number.
-            var nameField = GetPrimaryNameField(primaryEntityLogicalName);
-
-            // Task 097 round 9: the number column comes from the type's sprk_recordtype_ref row (cached), the same
-            // source every regarding writer uses — no hard-coded per-entity map. Round 10: the catalog read has its OWN
-            // guard — a fault (timeout, throttle) costs only the number (and the record-type lookup below); the name and
-            // URL are still written, exactly as before the catalog was consulted here.
-            (Guid Id, string DisplayName, string? NumberField)? recordTypeRef = null;
-            try
-            {
-                recordTypeRef = await ResolveRecordTypeRefAsync(primaryEntityLogicalName, ct);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
-            {
-                _logger.LogWarning(ex,
-                    "sprk_recordtype_ref read failed for {Entity}; the regarding number and record type are left unset.",
-                    primaryEntityLogicalName);
-            }
-
-            var (retrievedName, retrievedNumber) = await ReadNameAndNumberAsync(
-                primaryEntityLogicalName, primaryRef.Id, nameField, recordTypeRef?.NumberField, ct);
+            // Task 097 rounds 9 and 10 (the number column from the catalog, and what each failed read costs): RegardingDisplayReader.
+            var display = await _regardingDisplay.ReadAsync(primaryEntityLogicalName, primaryRef.Id, nameAndNumber: true, ct);
 
             // Name: the record's actual primary name wins; fall back to the reference Name only when the
             // retrieve yielded nothing (never leave the field holding the record NUMBER).
-            var recordName = !string.IsNullOrWhiteSpace(retrievedName) ? retrievedName : primaryRef.Name;
+            var recordName = display.Name ?? primaryRef.Name;
             fields["sprk_regardingrecordname"] = recordName ?? "";
 
             // Number: the record's reference number, when the entity has one and it is populated.
-            if (!string.IsNullOrWhiteSpace(retrievedNumber))
-                fields["sprk_regardingrecordnumber"] = retrievedNumber;
+            if (display.Number is { } number)
+                fields["sprk_regardingrecordnumber"] = number;
 
             // Set sprk_regardingrecordurl
             fields["sprk_regardingrecordurl"] = BuildRecordUrl(primaryEntityLogicalName, cleanId);
 
             // Set sprk_regardingrecordtype (Lookup to sprk_recordtype_ref) — the row read above.
-            if (recordTypeRef.HasValue)
-            {
-                fields["sprk_regardingrecordtype"] = new EntityReference(
-                    "sprk_recordtype_ref", recordTypeRef.Value.Id)
-                {
-                    Name = recordTypeRef.Value.DisplayName
-                };
-            }
+            if (display.RecordType is { } recordType)
+                fields["sprk_regardingrecordtype"] = recordType;
 
             // ADR-015: no record name in a log (for an IP right it is the invention's title); the entity and the id say which record.
             _logger.LogDebug(
                 "Populated resolver fields: Entity={Entity}, RecordId={RecordId}, RecordType={RecordType}",
                 primaryEntityLogicalName, cleanId,
-                recordTypeRef?.DisplayName ?? "(not found)");
+                display.RecordType?.Name ?? "(not found)");
         }
         catch (Exception ex)
         {
@@ -1370,74 +1341,6 @@ public sealed class IncomingAssociationResolver
     }
 
     /// <summary>
-    /// Resolve the sprk_recordtype_ref GUID for an entity logical name. Cached.
-    /// </summary>
-    private async Task<(Guid Id, string DisplayName, string? NumberField)?> ResolveRecordTypeRefAsync(
-        string entityLogicalName, CancellationToken ct)
-    {
-        if (_recordTypeRefCache.TryGetValue(entityLogicalName, out var cached))
-            return cached;
-
-        var record = await _communicationService.QueryRecordTypeRefAsync(entityLogicalName, ct);
-        if (record is not null)
-        {
-            var entry = (
-                Id: record.Id,
-                DisplayName: record.GetAttributeValue<string>("sprk_recorddisplayname") ?? entityLogicalName,
-                NumberField: RegardingRecordType.RecordNumberFieldOf(record)
-            );
-            _recordTypeRefCache[entityLogicalName] = entry;
-            return entry;
-        }
-
-        // Round 10: a MISSING row is not cached — this resolver is a singleton with no TTL, so a cached miss would hide a
-        // row added later for the life of the process. Found rows are cached as before.
-        return null;
-    }
-
-    /// <summary>
-    /// The target's primary name and reference number. Task 097 round 10: when the combined read FAULTS and a number
-    /// column was asked for (a catalog can name a column this environment does not have — the whole read then fails), the
-    /// name is read again on its own, so a bad number column never costs the name.
-    /// </summary>
-    private async Task<(string? Name, string? Number)> ReadNameAndNumberAsync(
-        string entityLogicalName, Guid recordId, string? nameField, string? numberField, CancellationToken ct)
-    {
-        if (nameField is null && numberField is null)
-            return (null, null);
-
-        try
-        {
-            var columns = new[] { nameField, numberField }.OfType<string>().ToArray();
-            var record = await _genericEntityService.RetrieveAsync(entityLogicalName, recordId, columns, ct);
-            return (nameField is null ? null : record.GetAttributeValue<string>(nameField),
-                numberField is null ? null : record.GetAttributeValue<string>(numberField));
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
-        {
-            if (numberField is null || nameField is null)
-            {
-                _logger.LogDebug(ex, "Could not retrieve name/number for {Entity} {Id}", entityLogicalName, recordId);
-                return (null, null);
-            }
-
-            _logger.LogWarning(ex,
-                "Name+number read failed for {Entity} {Id} (number column '{NumberField}'); retrying the name alone.",
-                entityLogicalName, recordId, numberField);
-            try
-            {
-                var record = await _genericEntityService.RetrieveAsync(entityLogicalName, recordId, new[] { nameField }, ct);
-                return (record.GetAttributeValue<string>(nameField), null);
-            }
-            catch (Exception retry) when (retry is not OperationCanceledException || !ct.IsCancellationRequested)
-            {
-                _logger.LogDebug(retry, "Could not retrieve the name for {Entity} {Id}", entityLogicalName, recordId);
-                return (null, null);
-            }
-        }
-    }
-
-    /// <summary>
     /// Build a Dataverse record URL for the resolver.
     /// Uses the Dataverse environment base URL from the service client connection.
     /// </summary>
@@ -1447,11 +1350,4 @@ public sealed class IncomingAssociationResolver
         // from the service client. Use a relative URL that works in model-driven apps.
         return $"/main.aspx?pagetype=entityrecord&etn={entityLogicalName}&id={recordId}";
     }
-
-    /// <summary>
-    /// Map entity logical name to its primary name attribute. Delegates to the shared
-    /// <see cref="RegardingNameFields"/> (single source of truth — task 042 reuse).
-    /// </summary>
-    private static string? GetPrimaryNameField(string entityLogicalName) =>
-        RegardingNameFields.PrimaryNameField(entityLogicalName);
 }

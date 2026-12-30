@@ -69,7 +69,7 @@ describe('stored tabs that are out of view', () => {
     saver.tabClosed(SESSION, 'v');
     saver.save(SESSION, tabs());
     await pass();
-    expect(sent[1].body).toEqual({ tabs: unseen.tabs, activeTabId: null, closedTabIds: ['v'] });
+    expect(sent[1].body).toEqual({ tabs: unseen.tabs, activeTabId: null, closedTabIds: ['v'], knownTabIds: ['u', 'v'] });
   });
 
   it('are the open tab from the moment the same thing is open, also after it is closed', async () => {
@@ -127,7 +127,7 @@ describe('when tabs are saved', () => {
     saver.save(SESSION, tabs('a'));
     saver.save(SESSION, tabs('a', 'b'));
     await pass();
-    expect(sent.map((s) => s.body)).toEqual([tabs('a', 'b')]);
+    expect(sent.map((s) => s.body)).toEqual([{ ...tabs('a', 'b'), knownTabIds: [] }]);
   });
 
   it('sends a newer list only after the save under way has ended', async () => {
@@ -151,6 +151,31 @@ describe('when tabs are saved', () => {
     saver.flush(SESSION);
     await pass(0);
     expect(sent.map((s) => s.sessionId)).toEqual([SESSION]);
+  });
+});
+
+describe('the stored tabs a window says it knows', () => {
+  const known = (): string[] => sent[sent.length - 1].body.knownTabIds;
+
+  it('are those it received, shown or not, and those it has saved', async () => {
+    const [a] = tabs('a').tabs;
+    const [b] = tabs('b').tabs;
+    saver.received(SESSION, { tabs: [a, { ...b, state: 'unavailable' }], activeTabId: null }, tabs());
+    saver.save(SESSION, draftTab('v', '<p>new</p>'));
+    await pass();
+    expect(known()).toEqual(['a', 'b']);
+
+    saver.save(SESSION, tabs());
+    await pass();
+    expect(known()).toEqual(['a', 'b', 'v']);
+  });
+
+  it('are those of the stored tabs received last', async () => {
+    saver.received(SESSION, tabs('a'));
+    saver.received(SESSION, tabs('b'));
+    saver.save(SESSION, tabs());
+    await pass();
+    expect(known()).toEqual(['b']);
   });
 });
 
@@ -214,7 +239,9 @@ describe('a failed save', () => {
     await pass();
     expect(sent).toHaveLength(1);
     await pass(2_000);
-    expect(sent.map((s) => s.body)).toEqual([tabs('a'), tabs('a')]);
+    // Nothing of a failed save is known to be stored.
+    const body = { ...tabs('a'), knownTabIds: [] };
+    expect(sent.map((s) => s.body)).toEqual([body, body]);
     expect(failures).toBe(1);
   });
 
