@@ -11,8 +11,8 @@ import * as React from 'react';
 import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { FluentProvider, webLightTheme } from '@fluentui/react-components';
 import { PaneEventBus, PaneEventBusProvider } from '@spaarke/ai-widgets';
-import { clearComposeDraft, saveComposeDraft } from '@spaarke/compose-components/widgets/composeDraftStore';
-import { draftsOfTab } from '@spaarke/compose-components/widgets/composeIdentity';
+import { MAX_RETAINED_DRAFTS, clearComposeDraft, saveComposeDraft } from '@spaarke/compose-components/widgets/composeDraftStore';
+import { composeSeedKey, draftsOfTab, persistActiveComposeLogicalId } from '@spaarke/compose-components/widgets/composeIdentity';
 import { installBroadcastChannel } from '../../../__tests__/helpers/broadcastChannel';
 import { httpError } from '../../../__tests__/helpers/httpError';
 import { installWebLocks } from '../../../__tests__/helpers/webLocks';
@@ -28,7 +28,9 @@ const CHAT = '11111111-1111-4111-8111-111111111111';
 const OTHER_CHAT = '22222222-2222-4222-8222-222222222222';
 const THIRD_CHAT = '33333333-3333-4333-8333-333333333333';
 const FILE = '44444444-4444-4444-8444-444444444444';
+const ITEM = '01ABCDEFGHIJKLMNOPQRSTUVWX';
 const RECORD = { entityType: 'sprk_matter', entityId: '55555555-5555-4555-8555-555555555555' };
+const OTHER_RECORD = { entityType: 'sprk_matter', entityId: '66666666-6666-4666-8666-666666666666' };
 const ANSWER = '<p>Synthetic answer</p>';
 const EDITS = '<p>Synthetic answer with edits</p>';
 const UNAVAILABLE = 'This content is no longer available to you';
@@ -47,6 +49,9 @@ interface Row {
 
 let tabsOf: Map<string, TabSaveBody['tabs']>;
 let deleted: Set<string>;
+/** How the server answers for a deleted chat, and until when it takes. */
+let goneCode: string | undefined;
+let holdGone: Promise<void> | null;
 let rowState: 'unavailable' | 'try-again' | null;
 let rowFault: Error | null;
 let holdRows: Promise<void> | null;
@@ -67,14 +72,20 @@ const rowsOf = (): Row[] =>
 
 const mockFetch = jest.fn(async (url: string, init?: RequestInit): Promise<Response> => {
   const [, chat, route] = /\/sessions\/([^/]+)\/([^/?]+)/.exec(url) ?? [];
-  if (chat && deleted.has(chat)) throw httpError(404, { title: 'x', errorCode: 'session.deleted' });
+  if (chat && deleted.has(chat)) {
+    if (holdGone) await holdGone;
+    throw httpError(404, { title: 'x', errorCode: goneCode });
+  }
   if (route === 'tabs' && init?.method === 'PATCH') {
     if (holdSave) await holdSave;
     if (saveFault) throw saveFault;
-    const { tabs, closedTabIds = [], discardedDraftTabIds = [] } = JSON.parse(String(init.body)) as TabSaveBody;
+    // The server's merge: a stored tab that is left out stays when it holds a draft, or the window does not know it.
+    const { tabs, closedTabIds = [], discardedDraftTabIds = [], knownTabIds } = JSON.parse(String(init.body)) as TabSaveBody;
     const left = [...tabs.map(tab => tab.id), ...closedTabIds, ...discardedDraftTabIds];
     const kept = (tabsOf.get(chat) ?? []).filter(
-      tab => !left.includes(tab.id) && unsavedDraftHtmlOf(tab.widgetType, tab.widgetData) !== null
+      tab =>
+        !left.includes(tab.id) &&
+        (unsavedDraftHtmlOf(tab.widgetType, tab.widgetData) !== null || knownTabIds?.includes(tab.id) === false)
     );
     tabsOf.set(chat, [...tabs, ...kept]);
     return answer({});
@@ -85,6 +96,7 @@ const mockFetch = jest.fn(async (url: string, init?: RequestInit): Promise<Respo
     if (rowFault) throw rowFault;
     return answer(rowsOf());
   }
+  if (url.includes(`/compose/documents/${ITEM}`)) return answer({ content: '', fileName: 'Synthetic.docx', size: 0 });
   if (url.endsWith('/compose/upload')) return answer({ content: '', fileName: 'Synthetic.docx' });
   throw httpError(404);
 });
@@ -249,6 +261,16 @@ const type = async (page: Window, html: string): Promise<void> => {
   fireEvent.change(page.view.getByLabelText('editor'), { target: { value: html } });
   await act(async () => void window.dispatchEvent(new Event('beforeunload', { cancelable: true })));
 };
+/** The window comes to the front: it looks for newer text. */
+const come = (): void => act(() => void window.dispatchEvent(new Event('focus')));
+/** Close the tab `id`, which asks about the text that is not shown. */
+const askToClose = async (page: Window, id: string): Promise<void> => {
+  fireEvent.click(page.view.getByTestId(`workspace-tab-close-${id}`));
+  expect(await screen.findByRole('alertdialog')).toHaveTextContent(
+    'This tab has more unsaved text than the one shown. You may not be able to open it again after you close the tab.'
+  );
+};
+const textsOf = (id: string): string[] => draftsOfTab(id).map(({ html }) => html).sort();
 const reload = async (page: Window): Promise<Window> => {
   await wait(300);
   page.unmount();
@@ -265,7 +287,7 @@ const copies = (): string =>
 const expectNoHint = (page: Window): void => {
   expect(page.view.queryByLabelText('editor')).toBeNull();
   expect(page.view.queryByTestId('compose-tab-draft-notice')).toBeNull();
-  expect(page.view.queryByText(/draft is kept|drafts is kept|unsaved text|earlier text/i)).toBeNull();
+  expect(page.view.queryByText(/draft is kept|drafts is kept|unsaved text|another text/i)).toBeNull();
   expect(document.body.innerHTML).not.toMatch(/with edits|Synthetic title/);
 };
 
@@ -274,6 +296,8 @@ beforeEach(() => {
   sessionStorage.clear();
   tabsOf = new Map();
   deleted = new Set();
+  goneCode = 'session.deleted';
+  holdGone = null;
   rowState = null;
   rowFault = null;
   holdRows = null;
@@ -409,14 +433,131 @@ describe.each(surfaces)('on %s', (_surface, entityContext) => {
     await held.view.findByText(UNAVAILABLE);
     fireEvent.click(held.view.getByRole('button', { name: /^close/i }));
     expect(await screen.findByRole('alertdialog')).toHaveTextContent('The content of this tab is not shown.');
-    fireEvent.click(screen.getByRole('button', { name: 'Keep tab' }));
-    expect(composeTabs(held)).toHaveLength(1);
+    fireEvent.click(await screen.findByRole('button', { name: 'Keep tab' }));
+    // The tabs are hidden from roles until the dialog has closed.
+    await waitFor(() => expect(composeTabs(held)).toHaveLength(1));
   });
 
   it('a drafted answer that is shown is closed without a question', async () => {
     const page = await openWindow();
     await openAnswer(page);
     fireEvent.click(page.view.getByRole('button', { name: /^close/i }));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(composeTabs(page)).toHaveLength(0);
+  });
+
+  it.each<[string, (page: Window) => Promise<void>, string[]]>([
+    [
+      'a second draft',
+      async page => {
+        await openAnswer(page);
+        await type(page, EDITS);
+        await openAnswer(page, CHAT, 2);
+        await type(page, '<p>Second answer with edits</p>');
+      },
+      ['<p>Second answer with edits</p>', EDITS],
+    ],
+    [
+      'a newer text of the draft that is shown',
+      async page => {
+        await openBlankPage(page);
+        await type(page, EDITS);
+        saveComposeDraft(draftsOfTab(tabId(page))[0].logicalId, '<p>Newer</p>');
+        come();
+        expect(page.view.getByLabelText('editor')).toHaveValue(EDITS);
+      },
+      ['<p>Newer</p>'],
+    ],
+    [
+      'a stored document and an unsaved text',
+      async page => {
+        const document = { sprkDocumentId: FILE, speDriveItemId: ITEM, speDriveId: 'b!drive' };
+        await page.open({ widgetData: { compose: document }, displayName: 'Letter' });
+        await page.view.findByLabelText('editor');
+        persistActiveComposeLogicalId('text-of-the-tab', tabId(page));
+        saveComposeDraft('text-of-the-tab', EDITS);
+        come();
+      },
+      [EDITS],
+    ],
+  ])('a tab with %s is closed only after a question, and every text stays in the browser', async (_name, openTab, texts) => {
+    const page = await openWindow();
+    await openTab(page);
+    const id = tabId(page);
+    const openTabs = (): HTMLElement[] => page.view.queryAllByTestId('workspace-compose-keepalive');
+    expect(await page.view.findByRole('button', { name: 'Open it' })).toBeInTheDocument();
+    const shown = page.view.getByLabelText('editor');
+    const shownText = (shown as HTMLTextAreaElement).value;
+    await askToClose(page, id);
+    fireEvent.click(await screen.findByRole('button', { name: 'Keep tab' }));
+    await wait(50);
+    expect(openTabs()).toHaveLength(1);
+    expect(page.view.getByLabelText('editor')).toBe(shown);
+    expect(shown).toHaveValue(shownText);
+    expect(textsOf(id)).toEqual(texts);
+
+    await askToClose(page, id);
+    fireEvent.click(await screen.findByRole('button', { name: 'Close tab' }));
+    await wait(50);
+    expect(openTabs()).toHaveLength(0);
+    expect(textsOf(id)).toEqual(texts);
+  });
+
+  it('a tab that shows another of its texts is closed only after a question about its own one', async () => {
+    const page = await openWindow();
+    await openAnswer(page);
+    await type(page, EDITS);
+    await openAnswer(page, CHAT, 2);
+    await type(page, '<p>Second answer with edits</p>');
+    fireEvent.click(await page.view.findByRole('button', { name: 'Open it' }));
+    expect(await page.view.findByRole('button', { name: 'Go back' })).toBeInTheDocument();
+    expect(page.view.queryByRole('button', { name: 'Open it' })).toBeNull();
+    const id = tabId(page);
+    await askToClose(page, id);
+    fireEvent.click(await screen.findByRole('button', { name: 'Close tab' }));
+    await wait(50);
+    expect(textsOf(id)).toEqual(['<p>Second answer with edits</p>', EDITS]);
+  });
+
+  it('a tab with a text that the notice does not mention is closed without a question', async () => {
+    deleted.add(OTHER_CHAT);
+    const page = await openWindow();
+    await openBlankPage(page);
+    await type(page, EDITS);
+    const id = tabId(page);
+    const seed = composeSeedKey({ draft: { ledgerRef: 'loop@t1', sessionId: OTHER_CHAT } });
+    persistActiveComposeLogicalId('text-of-the-answer', id, seed);
+    saveComposeDraft('text-of-the-answer', '<p>Not available</p>');
+    come();
+    await wait(50);
+    expect(textsOf(id)).toHaveLength(2);
+    expect(page.view.queryByTestId('compose-tab-draft-notice')).toBeNull();
+    fireEvent.click(page.view.getByTestId(`workspace-tab-close-${id}`));
+    await wait(50);
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(page.view.queryAllByTestId('workspace-compose-keepalive')).toHaveLength(0);
+  });
+
+  it.each<[string, (page: Window) => Promise<void>]>([
+    ['a blank page', openBlankPage],
+    ['a drafted answer', page => openAnswer(page)],
+    [
+      'an upload',
+      async page => {
+        await page.open({
+          widgetData: { compose: { upload: { sessionId: CHAT, sessionFileId: FILE } } },
+          displayName: 'Letter',
+        });
+        await page.view.findByLabelText('editor');
+      },
+    ],
+  ])('%s that shows the only unsaved text of its tab is closed without a question', async (_name, openTab) => {
+    const page = await openWindow();
+    await openTab(page);
+    await type(page, EDITS);
+    expect(draftsOfTab(tabId(page))).toHaveLength(1);
+    fireEvent.click(page.view.getByRole('button', { name: /^close/i }));
+    await wait(50);
     expect(screen.queryByRole('alertdialog')).toBeNull();
     expect(composeTabs(page)).toHaveLength(0);
   });
@@ -541,6 +682,38 @@ describe.each(surfaces)('on %s', (_surface, entityContext) => {
       expect(copies()).not.toContain('with edits');
       const again = await reload(held);
       expectNoHint(again);
+    });
+
+    it('the text that the copies of the other surfaces keep for it opens there in another chat', async () => {
+      saveFault = httpError(400, { title: 'x', errorCode: 'session.tab-reference-invalid' });
+      const others = [null, RECORD, OTHER_RECORD].filter(other => other !== entityContext);
+      const textOn = (index: number): string => `<p>Text of surface ${index}</p>`;
+      /** Each surface has its own text in the chat, and its window is closed. */
+      for (const [index, other] of others.entries()) {
+        mockSession.entityContext = other;
+        const page = await openWindow();
+        await openBlankPage(page);
+        await type(page, textOn(index));
+        await wait(300);
+        page.unmount();
+      }
+      mockSession.entityContext = entityContext;
+      const current = await openWindow();
+      await openBlankPage(current);
+      await type(current, EDITS);
+      await removeChat(current);
+      expect(current.view.getByText('The conversation was deleted')).toBeInTheDocument();
+      current.unmount();
+
+      mockSession.chatSessionId = OTHER_CHAT;
+      for (const [index, other] of [...others, entityContext].entries()) {
+        mockSession.entityContext = other;
+        const page = await openWindow();
+        await waitFor(() =>
+          expect(page.view.getByLabelText('editor')).toHaveValue(index < others.length ? textOn(index) : EDITS)
+        );
+        page.unmount();
+      }
     });
 
     it('from another chat, text that is open in a drafted answer of it stays', async () => {
@@ -711,8 +884,7 @@ describe.each(surfaces)('on %s', (_surface, entityContext) => {
       page.unmount();
       saveFault = null;
       await openWindow();
-      await wait(300);
-      expect(JSON.stringify(tabsOf.get(OTHER_CHAT))).toContain('with edits');
+      await waitFor(() => expect(JSON.stringify(tabsOf.get(OTHER_CHAT))).toContain('with edits'));
     });
 
     it.each([
@@ -1319,6 +1491,83 @@ describe.each(surfaces)('with two windows of one browser, on %s', (surface, enti
       untouched.unmount();
       expect(await textOf(await loadAgain(), id)).toBe('<p>Typed last</p>');
     });
+
+    it('texts typed in both are there after a reload: the one written last opens, and the other one is offered', async () => {
+      const { editing, untouched, id } = await showInBoth();
+      await type(editing, OTHER_TEXT);
+      await type(untouched, '<p>Typed last</p>');
+      editing.unmount();
+      untouched.unmount();
+      const again = await loadAgain();
+      expect(await textOf(again, id)).toBe('<p>Typed last</p>');
+      fireEvent.click(again.view.getByRole('button', { name: 'Open it' }));
+      await settle();
+      expect(await textOf(again, id)).toBe(OTHER_TEXT);
+    });
+
+    it.each([
+      ['opened the tab first', 'editing'],
+      ['opened the tab last', 'untouched'],
+    ] as const)('the window that %s closes it after a question, and both texts stay', async (_which, name) => {
+      const windows = await showInBoth();
+      const { editing, untouched, id } = windows;
+      await type(editing, OTHER_TEXT);
+      await type(untouched, '<p>Typed last</p>');
+      come();
+      const texts = [OTHER_TEXT, '<p>Typed last</p>'].sort();
+      expect(textsOf(id)).toEqual(texts);
+      fireEvent.click(windows[name].view.getByTestId(`workspace-tab-${id}`));
+      await askToClose(windows[name], id);
+      fireEvent.click(await screen.findByRole('button', { name: 'Close tab' }));
+      await wait(300);
+      expect(idsIn(windows[name])).not.toContain(id);
+      expect(textsOf(id)).toEqual(texts);
+    });
+  });
+
+  it('a workspace that both windows stored opens once, and the next save leaves the other one out', async () => {
+    const stored = (n: number, widgetType: string, widgetData: object) => ({
+      id: `wstab-${1_700_000_000_000_000 + n}-${widgetType}`,
+      widgetType,
+      widgetData,
+      displayName: widgetType,
+    });
+    const text = (n: number): TabSaveBody['tabs'][number] => stored(n, 'compose', { compose: { draft: { html: EDITS } } });
+    const [kept, left] = [1, 2].map(n => stored(n, 'workspace', { layoutId: FILE }));
+    tabsOf.set(CHAT, [kept, left, text(3), text(4)]);
+    const page = await windowIn(CHAT);
+    await settle();
+    expect(page.view.getByTestId(`workspace-tab-${kept.id}`)).toBeInTheDocument();
+    expect(page.view.queryByTestId(`workspace-tab-${left.id}`)).toBeNull();
+    // Each of the pages with text stays, also with the same text.
+    expect(idsIn(page)).toEqual([text(3).id, text(4).id]);
+
+    mockFetch.mockClear();
+    await page.open({ widgetType: 'document-viewer', widgetData: { documentId: FILE }, displayName: 'Viewer' });
+    await wait(500);
+    const [, init] = mockFetch.mock.calls.find(([, request]) => request?.method === 'PATCH')!;
+    const body = JSON.parse(String(init!.body)) as TabSaveBody;
+    expect(body.tabs.map(tab => tab.id)).toEqual(expect.arrayContaining([kept.id, text(3).id, text(4).id]));
+    expect(body.tabs.map(tab => tab.id)).not.toContain(left.id);
+    expect(body.knownTabIds).toContain(left.id);
+  });
+
+  it('a tab that one window opened is there after a save of the other and a reload', async () => {
+    const first = await windowIn(CHAT);
+    await settle();
+    const second = await windowIn(CHAT);
+    await settle();
+    await second.open({ widgetType: 'document-viewer', widgetData: { documentId: FILE }, displayName: 'Viewer' });
+    await wait(500);
+    const { id } = tabsOf.get(CHAT)!.find(tab => tab.widgetType === 'document-viewer')!;
+
+    await first.open({ widgetType: 'worklist', widgetData: {}, displayName: 'Worklist' });
+    await wait(500);
+    expect(tabsOf.get(CHAT)!.map(tab => tab.widgetType)).toEqual(expect.arrayContaining(['worklist', 'document-viewer']));
+
+    second.unmount();
+    const again = await reloadIn(first, CHAT);
+    expect(again.view.getByTestId(`workspace-tab-${id}`)).toBeInTheDocument();
   });
 
   if (isHome) {
@@ -1336,4 +1585,226 @@ describe.each(surfaces)('with two windows of one browser, on %s', (surface, enti
       expect(await textOf(again, id)).toBe(EDITS);
     });
   }
+});
+
+describe.each(surfaces)('a page that is opened again when its chat is not returned, on %s', (_surface, entityContext) => {
+  const TYPED = '<p>Typed by the person</p>';
+  beforeEach(() => {
+    mockSession.entityContext = entityContext;
+  });
+
+  /** A page that is closed before a save of its tabs was answered. Then its chat is deleted, or no longer the person's. */
+  const leaveAndLose = async (fill: (page: Window) => Promise<void>): Promise<void> => {
+    holdSave = new Promise(() => undefined);
+    const page = await openWindow();
+    await fill(page);
+    await wait(300);
+    page.unmount();
+    holdSave = null;
+    deleted.add(CHAT);
+    mockFetch.mockClear();
+  };
+  /** The chat pane goes to another chat, before the answer about the tabs is there or after it. */
+  const openAgain = async (chat: string | null, isSlow: boolean): Promise<Window> => {
+    let answerNow = (): void => undefined;
+    if (isSlow) holdGone = new Promise<void>(resolve => (answerNow = resolve));
+    const page = await openWindow();
+    await page.goTo(chat);
+    await act(async () => answerNow());
+    await wait(1_000);
+    return page;
+  };
+  const savesForTheChat = (): unknown[] =>
+    mockFetch.mock.calls.filter(([url, init]) => url.includes(CHAT) && init?.method === 'PATCH');
+  const typeInto = async (editor: HTMLElement, html: string): Promise<void> => {
+    fireEvent.change(editor, { target: { value: html } });
+    await act(async () => void window.dispatchEvent(new Event('beforeunload', { cancelable: true })));
+  };
+
+  it.each([
+    ['session.deleted', 'another chat', OTHER_CHAT, false],
+    ['session.deleted', 'a new chat', null, true],
+    ['session.not-found-or-not-owned', 'another chat', OTHER_CHAT, true],
+    ['session.not-found-or-not-owned', 'a new chat', null, false],
+  ])('on %s, the typed text of a blank page opens in %s', async (code, _name, chat, isSlow) => {
+    await leaveAndLose(async page => {
+      await openBlankPage(page);
+      await type(page, TYPED);
+    });
+    goneCode = code;
+    const again = await openAgain(chat, isSlow);
+    await waitFor(() => expect(again.view.getByLabelText('editor')).toHaveValue(TYPED));
+    expect(again.view.queryByText('No active tab')).toBeNull();
+    expect(JSON.stringify({ ...localStorage })).not.toContain(CHAT);
+    expect(savesForTheChat()).toEqual([]);
+  });
+
+  it.each(['session.deleted', 'session.not-found-or-not-owned'])(
+    'on %s, no tab opens for what the server returned for the chat, and no copy of the tabs has it',
+    async code => {
+      // The text typed in the answer is still in the draft store of the editor, which `copies` leaves out. No tab leads to it.
+      await leaveAndLose(async page => {
+        await openBlankPage(page);
+        await type(page, TYPED);
+        await page.open({ widgetType: 'document-viewer', widgetData: { documentId: FILE }, displayName: 'Viewer' });
+        await page.open({
+          widgetData: { compose: { draft: { ledgerRef: 'loop@t1', sessionId: CHAT } } },
+          displayName: 'Drafted',
+        });
+        await typeInto(await page.view.findByDisplayValue(ANSWER), EDITS);
+      });
+      goneCode = code;
+      const again = await openAgain(OTHER_CHAT, false);
+      await waitFor(() => expect(again.view.getByLabelText('editor')).toHaveValue(TYPED));
+      expect(composeTabs(again)).toHaveLength(1);
+      expect(again.view.queryByText(NO_LONGER_THERE)).toBeNull();
+      expect(copies()).not.toContain(CHAT);
+      expect(copies()).not.toContain(FILE);
+      expect(savesForTheChat()).toEqual([]);
+      expect(JSON.stringify(tabsOf.get(OTHER_CHAT) ?? [])).not.toMatch(new RegExp(`${CHAT}|${FILE}|with edits`));
+    }
+  );
+
+  it('what was typed into an upload of the chat does not open', async () => {
+    await leaveAndLose(async page => {
+      await page.open({
+        widgetData: { compose: { upload: { sessionId: CHAT, sessionFileId: FILE } } },
+        displayName: 'Letter',
+      });
+      await typeInto(await page.view.findByLabelText('editor'), '<p>Typed in the file</p>');
+    });
+    const again = await openAgain(OTHER_CHAT, false);
+    expect(again.view.queryByLabelText('editor')).toBeNull();
+    expect(copies()).not.toContain(CHAT);
+    expect(copies()).not.toContain('Typed in the file');
+  });
+
+  it('text typed in a drafted answer of a chat that is still there opens with that answer', async () => {
+    const page = await openWindow();
+    await openAnswer(page);
+    await type(page, EDITS);
+    await page.goTo(null);
+    await page.goTo(OTHER_CHAT);
+    page.unmount();
+    deleted.add(OTHER_CHAT);
+    const again = await openAgain(THIRD_CHAT, false);
+    await waitFor(() => expect(again.view.getByLabelText('editor')).toHaveValue(EDITS));
+    expect(composeTabs(again)).toHaveLength(1);
+    expect(tabsOf.get(THIRD_CHAT)).toMatchObject([
+      { widgetData: { compose: { draft: { ledgerRef: 'loop@t1', sessionId: CHAT } } } },
+    ]);
+    expect(copies()).not.toContain(OTHER_CHAT);
+  });
+
+  /** A text that the Assistant drafted, in a page without a reference to a chat. */
+  const openDraftedText = async (page: Window): Promise<void> => {
+    await page.open({ widgetData: { compose: { draft: { html: ANSWER, fileName: 'Draft response' } } }, displayName: 'Compose' });
+    await waitFor(() => expect(page.view.getByLabelText('editor')).toHaveValue(ANSWER));
+  };
+
+  it('a drafted text without a reference opens only when the person typed in it', async () => {
+    await leaveAndLose(openDraftedText);
+    expect(copies()).toContain('Synthetic answer');
+    const untouched = await openAgain(OTHER_CHAT, false);
+    expect(composeTabs(untouched)).toHaveLength(0);
+    expect(copies()).not.toContain('Synthetic answer');
+    untouched.unmount();
+
+    deleted.clear();
+    mockSession.chatSessionId = CHAT;
+    await leaveAndLose(async page => {
+      await openDraftedText(page);
+      await type(page, EDITS);
+    });
+    const typed = await openAgain(OTHER_CHAT, false);
+    await waitFor(() => expect(typed.view.getByLabelText('editor')).toHaveValue(EDITS));
+    expect(composeTabs(typed)).toHaveLength(1);
+  });
+
+  it('a text without a mark stays when the draft store can have let it go', async () => {
+    await leaveAndLose(openDraftedText);
+    for (let n = 0; n < MAX_RETAINED_DRAFTS; n += 1) saveComposeDraft(`other-${n}`, '<p>Other</p>');
+    const again = await openAgain(OTHER_CHAT, false);
+    await waitFor(() => expect(again.view.getByLabelText('editor')).toHaveValue(ANSWER));
+  });
+
+  if (entityContext) {
+    it('text typed in a blank page after the server had confirmed a text of it opens with that text', async () => {
+      await leaveAndLose(async page => {
+        await openBlankPage(page);
+        await type(page, TYPED);
+      });
+      // The chat is still there: the page that is loaded again stores the text.
+      deleted.clear();
+      const loaded = await openWindow();
+      await waitFor(() => expect(loaded.view.getByLabelText('editor')).toHaveValue(TYPED));
+      await wait(500);
+      expect(JSON.stringify(tabsOf.get(CHAT))).toContain('Typed by the person');
+      expect(copies()).not.toContain('Typed by the person');
+      const more = `${TYPED}<p>And more</p>`;
+      await type(loaded, more);
+      loaded.unmount();
+      deleted.add(CHAT);
+
+      const again = await openAgain(OTHER_CHAT, false);
+      await waitFor(() => expect(again.view.getByLabelText('editor')).toHaveValue(more));
+      expect(composeTabs(again)).toHaveLength(1);
+      expect(copies()).not.toContain(CHAT);
+    });
+  }
+
+  it('"Try again" on a tab of it says so once, and leaves no copy with the chat', async () => {
+    const page = await openWindow();
+    await openBlankPage(page);
+    await type(page, TYPED);
+    tabsOf.set(CHAT, [
+      { id: 'wstab-1-document-viewer', widgetType: 'document-viewer', widgetData: null, displayName: 'Viewer', state: 'try-again' },
+    ]);
+    const held = await reload(page);
+    fireEvent.click(held.view.getByTestId('workspace-tab-wstab-1-document-viewer'));
+    const button = await held.view.findByRole('button', { name: TRY_AGAIN });
+    await wait(500);
+    deleted.add(CHAT);
+    mockFetch.mockClear();
+    fireEvent.click(button);
+    expect(await held.view.findByText('The conversation was deleted')).toBeInTheDocument();
+    expect(copies()).toContain('Typed by the person');
+    expect(copies()).not.toContain(CHAT);
+    expect(savesForTheChat()).toHaveLength(1);
+    await held.open({ widgetType: 'document-viewer', widgetData: { documentId: FILE }, displayName: 'Viewer' });
+    await wait(500);
+    expect(savesForTheChat()).toHaveLength(1);
+  });
+
+  it('a chat that is returned again gets the changes of its tabs', async () => {
+    deleted.add(CHAT);
+    const page = await openAgain(OTHER_CHAT, false);
+    deleted.clear();
+    await page.goTo(CHAT);
+    await page.open({ widgetType: 'document-viewer', widgetData: { documentId: FILE }, displayName: 'Viewer' });
+    await waitFor(() => expect(JSON.stringify(tabsOf.get(CHAT) ?? [])).toContain(FILE));
+  });
+
+  it('a chat that is not answered about does not hold the next one back', async () => {
+    await leaveAndLose(async page => {
+      await openBlankPage(page);
+      await type(page, TYPED);
+    });
+    holdGone = new Promise<void>(() => undefined);
+    const page = await openWindow();
+    await page.goTo(OTHER_CHAT);
+    await page.open({ widgetType: 'document-viewer', widgetData: { documentId: FILE }, displayName: 'Viewer' });
+    await waitFor(() => expect(JSON.stringify(tabsOf.get(OTHER_CHAT) ?? [])).toContain(FILE), { timeout: 10_000 });
+  });
+
+  it('a 404 that does not say that the chat is gone leaves the text with its chat', async () => {
+    await leaveAndLose(async page => {
+      await openBlankPage(page);
+      await type(page, TYPED);
+    });
+    goneCode = undefined;
+    const again = await openAgain(OTHER_CHAT, false);
+    expect(again.view.queryByLabelText('editor')).toBeNull();
+    expect(copies()).toContain(CHAT);
+  });
 });

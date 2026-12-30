@@ -33,7 +33,9 @@ public sealed class EngineEventWriterIntakeRouteTests
             ["ReplaceHeldChangesAsync/3"] = (EngineEventWriter.ReplaceRouteCode,
                 (w, id) => w.ReplaceHeldChangesAsync(Intake, new EngineEventHeldReplacement(Stamp, MissWorld.SourceAction, id, EngineEventColumns.BaseDate), CancellationToken.None)),
             ["PlanHeldItemAgainAsync/3"] = (EngineEventWriter.HeldPlanRouteCode,
-                (w, id) => w.PlanHeldItemAgainAsync(Intake, new EngineEventHeldPlan(id, Stamp, MissWorld.SourceAction, Guid.NewGuid(), "period:3/due", "1", null, []), CancellationToken.None)),
+                (w, id) => w.PlanHeldItemAgainAsync(Intake, new EngineEventHeldPlan(id, Stamp, MissWorld.SourceAction, Guid.NewGuid(), "period:3/due", "1", null, [], NotApplied: false), CancellationToken.None)),
+            ["SetNotAppliedTextAsync/3"] = (EngineEventWriter.HeldPlanRouteCode,
+                (w, id) => w.SetNotAppliedTextAsync(Intake, new EngineEventNotAppliedText(id, Stamp.RuleKey, MissWorld.SourceAction, Guid.NewGuid(), "period:3/due", "1", Applies: true), CancellationToken.None)),
             ["ConfirmAsync/3"] = (EngineEventWriter.ConfirmRouteCode,
                 (w, id) => w.ConfirmAsync(Intake, new EngineEventConfirm(id, Stamp, MissWorld.SourceAction, null!, MissWorld.Person) { ExpectedRightId = Guid.NewGuid() }, CancellationToken.None)),
         };

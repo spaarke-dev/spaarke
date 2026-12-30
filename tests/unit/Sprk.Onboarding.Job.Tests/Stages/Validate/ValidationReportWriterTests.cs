@@ -78,6 +78,8 @@ public class ValidationReportWriterTests
         Encoding.UTF8.GetString(Stored(hash)).Should().Be(
             "{\"batchId\":\"03400000-0000-4000-8000-0000000000b1\",\"blocked\":false,\"blockingChecks\":[],\"checkedAtVerify\":[\"rule-a\",\"rule-b\"],"
             + "\"extractRunId\":\"03400000-0000-4000-8000-0000000000c2\",\"fallbackTeam\":\"03400000-0000-4000-8000-0000000000a1\",\"fallbackTeamPeople\":2,"
+            + "\"forTheApprover\":{\"sprk_matter\":{\"confirmedMatches\":null,\"decidedAtLoad\":null,\"externalAccessNotKnown\":null,\"filedInSecondPass\":null,"
+            + "\"otherContacts\":null,\"otherTables\":null,\"rulesDecidedAtLoad\":null,\"severalParents\":null,\"underBatchParent\":null}},"
             + $"\"mapRunId\":\"03400000-0000-4000-8000-0000000000c1\",\"mappingHash\":\"{Hash}\",\"mappingVersion\":3,"
             + "\"notBuilt\":[\"environment.automations\",\"environment.role\"],\"notRun\":{},\"profile\":{\"generic\":{\"sets\":[1,2]}},"
             + $"\"rowsCsv\":{{\"name\":\"rows-{Hash}.csv\",\"rows\":8,\"sha256\":\"{Hash}\"}},\"schemaVersion\":1,"

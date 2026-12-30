@@ -1,6 +1,6 @@
 # Monitoring and Alerting Setup Guide
 
-> **Last Updated**: 2026-12-29 (alert e-mails of customer environments; commands for held inbound e-mails). 2026-12-28 (names now those of a customer environment). 2026-12-27 (System Alerts List added)
+> **Last Updated**: 2026-12-30 (new alert addresses must be confirmed with a code). 2026-12-29 (alert e-mails of customer environments; commands and list for held inbound e-mails). 2026-12-28 (names now those of a customer environment). 2026-12-27 (System Alerts List added)
 >
 > **Scope**: Spaarke production environment monitoring via Azure Application Insights, Log Analytics, and Azure Monitor alerts.
 >
@@ -190,6 +190,8 @@ A Model 2 environment (in the customer's own tenant) gets no alerts by default. 
 
 - A second e-mail reports the end of a problem, except for the two `azure-` alerts: Azure never reports those as resolved.
 - **New environment**: `api-unreachable`, `api-unhealthy` and `ontology-evaluator-stalled` fire until the API is deployed and the first nightly job has run. They resolve by themselves. An update that keeps the API down for more than about 8 minutes also fires.
+- **Existing environment that gets the alerts for the first time**: `messages-failed` fires at once for every queue that already holds dead-letter messages, and sends nothing more for that queue until it is empty.
+- **New address**: it gets no alert e-mail until it is confirmed; see [Configuring the Action Group](#configuring-the-action-group).
 - **Cost**: about 25 USD a month per environment, of which about 22 for the availability test.
 - **Test the e-mails** without a fault: Azure portal > the environment's resource group > action group `sprk-{customerId}-{environment}-alerts` > Test.
 
@@ -263,6 +265,17 @@ The alerts in the rest of this section are not deployed to customer environments
 
 Customer environments: change the default of `alertEmailAddresses` in `infrastructure/bicep/customer.bicep`. A change made on the action group itself is overwritten by the next upgrade run.
 
+**Confirm every new address.** Azure sends a new address a code that is valid for 30 minutes. Until the code is entered the address gets no alert or test e-mails ([Microsoft Learn](https://learn.microsoft.com/azure/azure-monitor/alerts/action-groups#notification-types)). One confirmation counts for all action groups in the same Azure tenant.
+
+- **Check it**: `verificationStatus` must be `Verified`. Only the newest API version shows it; `status` says `Enabled` for an unconfirmed address too.
+
+  ```powershell
+  az rest --method get --url "https://management.azure.com/subscriptions/{subscription}/resourceGroups/{resource group}/providers/Microsoft.Insights/actionGroups/{action group}?api-version=2026-03-01-preview" --query "properties.emailReceivers[].[emailAddress,verificationStatus]" -o tsv
+  ```
+
+- **Code expired**: use Resend on the action group in the Azure portal. If that sends nothing, remove the address from the action group, save, add it again and save. Saving without a change sent no code (seen 2026-12-30).
+- **Afterwards** use Test on the action group. An alert that fired before the confirmation is not mailed again.
+
 Elsewhere, for an action group deployed by hand (`{resource group}` and `{action group}` are its own names):
 
 ```bash
@@ -335,7 +348,8 @@ One row per problem, not one per occurrence. A repeat raises "Times Seen" on the
 
 | View | Shows |
 |---|---|
-| Active system alerts (default) | Open and acknowledged alerts, most severe first, then last seen |
+| Active system alerts (default) | Open and acknowledged alerts, most severe first, then last seen. Single held e-mails are left out |
+| Held e-mails | One row for each inbound e-mail that is held now, oldest first |
 | All system alerts | Every alert, newest last seen first |
 
 Each row says what to do in one or two sentences. "Correlation Id" finds the matching entry in the application log. An administrator can change three fields: Alert Status, Handled By and Note. Don't enter client or matter names in the note.
@@ -347,12 +361,20 @@ Alerts in the code today:
 | `jobs:failed` | Warning | A run of a scheduled job fails after its retries, or a scheduled run could not start | The next run of the job succeeds, scheduled or by hand |
 | `queues:failed` | Warning | The job `system-alert-sweep` (every 15 minutes) finds failed messages in the main jobs queue or in one of the two intake engine queues. The communication queue has its own code, below; the queues for Office uploads are not checked. "Affected" is their number, counted up to 100 | The same job finds none. A queue it cannot read keeps its row as it is, and the run of the job fails |
 | `communications:held` | Critical | The same job finds inbound e-mails held in the dead-letter queue of the communication queue (`ServiceBus:CommunicationQueueName`). "Affected" is the number of different e-mails, counted up to 100. An e-mail that had left the mailbox before its first delivery (reason `LeftMailbox`) does not count | The same job reads that queue to its end and finds none. When it cannot, because a read fails or because the first 1,000 messages are all of the kind that does not count, the row stays as it is and the run of the job fails |
+| `communications:held-email` | Information | The same job finds a held e-mail without an open row: one row per e-mail, in the view "Held e-mails" | The same job reads the queue to its end and the e-mail is no longer in it |
 | `rules:run-failed` | Warning | A run of the rules job `rules.evaluate` ended without success and is not tried again: after its last delivery, or at once when a retry cannot help. One row per reason code; "Reason Code" shows it | A person closes it |
 | `rules:run-stopped-other` | Warning | The same, for every reason code that is not on the list in `SystemAlertReason`. One row for all of them; the code is in the application log only | A person closes it |
 
 The code `jobs:failed` covers every job on the scheduler, without code in the job. A skipped or cancelled run changes nothing. A run that is stopped because it took longer than `MaxRunDuration` (2 hours) counts as failed. If two servers finish runs of one job at almost the same moment, the row can show the older result until the job's next run.
 
 #### Held inbound e-mails
+
+The link of `communications:held` opens the view "Held e-mails". Each row says why the e-mail is held ("Reason Code", table below), since when it is on the queue ("First Seen") and how many messages are about it ("Affected"). "Correlation Id" holds the number for the commands below and, when the e-mail is filed, its communication id: `message:1234|communication:{id}`.
+
+- The list is a copy, up to 15 minutes old; the commands read the queue itself. Closing a row settles nothing: the next run opens it again.
+- One run opens at most 100 rows and reads at most the first 1,000 messages. With more, the next run goes on, and no row closes until the queue can be read to its end.
+- Closed rows stay, one for each different e-mail that was ever held. Look at their number about twice a year: in "All system alerts", filter "Key" on "begins with `communications:held-email:`". Above 10,000 rows, decide with the owner about removing old ones.
+- An open `communications:held` row from before the list was deployed gets its link when it next opens.
 
 Three commands show and settle the messages behind `communications:held`. They need the `SystemAdmin` role in the BFF, as `/api/admin/jobs` does.
 

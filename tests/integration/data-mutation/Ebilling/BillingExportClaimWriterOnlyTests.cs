@@ -132,7 +132,7 @@ public class BillingExportClaimWriterOnlyTests
         // sprk_communication: #4311, its access record. spaarke-ip-module-r1 tasks 021/030: an IP family's and right's reference number
         // (and a right's lifecycle) are writer-only too. The policy pair: rules-engine task 418.
         RecordTableRules.All.Where(r => r.WriterOnlyColumns.Count > 0).Select(r => r.Table)
-            .Should().Equal("sprk_event", Invoice, "sprk_procedureversion", "sprk_playbookrun", "sprk_communication", "sprk_ipfamily", "sprk_ipright",
+            .Should().Equal("sprk_event", Invoice, "sprk_procedureversion", "sprk_procedure", "sprk_ratecard", "sprk_playbookrun", "sprk_communication", "sprk_ipfamily", "sprk_ipright",
                 // spaarke-ip-module-r1 task 029d: onboarding's landing columns are writer-only on every IP record table.
                 "sprk_iprightlink", "sprk_ipinventor", "sprk_ipinventorlink", "sprk_ipownership",
                 // spaarke-ip-module-r1 task 051: the class rows and design items (landing columns; a design item's normalised number).

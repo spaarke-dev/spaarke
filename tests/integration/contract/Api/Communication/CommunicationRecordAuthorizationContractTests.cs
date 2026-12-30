@@ -2242,6 +2242,36 @@ public class CommunicationRecordAuthorizationContractTests : IClassFixture<Commu
         AssertNothingSent();
     }
 
+    /// <summary>#4898: on every row of a bulk send, the related record's name and number follow the sender's own rights on it.</summary>
+    [Theory]
+    [InlineData(AccessRights.AppendTo, false)]
+    [InlineData(AccessRights.Read | AccessRights.AppendTo, true)]
+    public async Task SendBulk_TheRelatedRecordsNameAndNumber_FollowTheSendersRightsOnIt(AccessRights held, bool named)
+    {
+        var matter = Guid.NewGuid();
+        _host.Probe.Grant(MatterSet, matter, held);
+        _host.CommunicationData.Setup(c => c.QueryRecordTypeRefAsync("sprk_matter", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new DataverseEntity("sprk_recordtype_ref", Guid.NewGuid())
+            {
+                ["sprk_recorddisplayname"] = "Matter",
+                [Spaarke.Dataverse.RegardingRecordType.RecordNumberFieldColumn] = "sprk_matternumber",
+            });
+        _host.Entities.Setup(e => e.RetrieveAsync("sprk_matter", matter, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new DataverseEntity("sprk_matter", matter) { ["sprk_mattername"] = "Acme Corp", ["sprk_matternumber"] = "MAT-1" });
+        var rows = new List<DataverseEntity>();
+        _host.Entities.Setup(e => e.CreateAsync(It.Is<DataverseEntity>(x => x.LogicalName == "sprk_communication"), It.IsAny<CancellationToken>()))
+            .Callback<DataverseEntity, CancellationToken>((row, _) => rows.Add(row))
+            .ReturnsAsync(() => Guid.NewGuid());
+
+        var response = await _host.SendAsync(Request(HttpMethod.Post, "/api/communications/send-bulk",
+            BulkBody(association: ("sprk_matter", matter))));
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+        rows.Should().HaveCount(2).And.OnlyContain(row => row.Contains("sprk_regardingrecordtype"));
+        rows.Select(row => row.GetAttributeValue<string>("sprk_regardingrecordname") ?? "").Should().OnlyContain(n => n == (named ? "Acme Corp" : ""));
+        rows.Select(row => row.GetAttributeValue<string>("sprk_regardingrecordnumber") ?? "").Should().OnlyContain(n => n == (named ? "MAT-1" : ""));
+    }
+
     [Fact]
     public async Task SendBulk_AnAuthorizedCaller_SendsToEveryRecipientAsToday()
     {

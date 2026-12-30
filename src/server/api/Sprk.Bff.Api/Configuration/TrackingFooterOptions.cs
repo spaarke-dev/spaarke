@@ -36,6 +36,10 @@ public class TrackingFooterOptions
     /// placeholders the send-path injection (task 012) fills. Editable per firm / DLP policy without a
     /// redeploy.
     /// </summary>
+    /// <remarks>
+    /// The portal shows a message without its filing reference (<c>PortalMessageText</c>). Before a deployment uses its own wording, add
+    /// that wording as a test case to <c>PortalMessageTextTests</c> first: wrapped over lines, in HTML, and quoted in a reply.
+    /// </remarks>
     public string MessageTemplate { get; set; } =
         "This message is filed with Spaarke regarding {record-ref}. Ref: {signed-token}";
 

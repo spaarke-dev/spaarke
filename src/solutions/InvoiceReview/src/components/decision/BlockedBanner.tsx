@@ -273,7 +273,7 @@ export function BlockedBanner({ review, reload }: BlockedBannerProps) {
           )}
           {blocked && !blocked.canOverride && (
             <Caption1 className={s.muted} data-testid="no-override">
-              Overriding a block needs the eBilling Override privilege, which you do not hold.
+              You cannot override this block: it needs the eBilling Override privilege.
             </Caption1>
           )}
         </MessageBarBody>

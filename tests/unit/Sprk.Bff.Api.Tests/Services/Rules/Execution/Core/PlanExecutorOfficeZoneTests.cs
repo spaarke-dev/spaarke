@@ -167,7 +167,7 @@ public sealed class PlanExecutorOfficeZoneTests
     // ── Helpers ──────────────────────────────────────────────────────────────────────────────────────────────
 
     private static EngineEventCreate Claim(PlanExecutionRequest request, CreateTaskIntent intent, ContentGate gate, OutcomeApplyMode? mode) =>
-        PlanExecutor.ClaimOf(request, intent, gate, mode, new Dictionary<string, object?>(), GateSettings.None);
+        PlanExecutor.ClaimOf(request, intent, gate, mode, new Dictionary<string, object?>(), GateSettings.None, decidedOn: null);
 
     private static PlanExecutionRequest Request(OutcomePlan plan, IReadOnlyDictionary<string, string>? zones) =>
         new(Run, Action, Guid.Parse("41100000-0000-4000-8000-000000000002"), null, "2027.Q1-full-draft", "settings-1", "corr-411p", plan,

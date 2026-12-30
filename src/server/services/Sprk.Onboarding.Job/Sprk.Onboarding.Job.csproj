@@ -68,6 +68,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Task 034: the plan of the migration role, ONE file for scripts/onboarding and Stages/Validate/EnvironmentChecks/MigrationRolePlan.cs. -->
+    <EmbeddedResource Include="..\..\..\..\config\onboarding-migration-role.json" LogicalName="onboarding-migration-role.json" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- Task 032: the schema of the mapping definition, and the source templates read beside the job (none in R1, D-ON-04). -->
     <EmbeddedResource Include="Mapping\Schema\*.json" />
     <Content Include="SourceTemplates\**" CopyToOutputDirectory="PreserveNewest" />

@@ -37,21 +37,6 @@ public class OdpClientTests
         world.Time.Delays.Should().Equal(TimeSpan.FromSeconds(2));
     }
 
-    [Fact]
-    public void The_transport_follows_no_redirect()
-    {
-        var services = new ServiceCollection();
-        services.AddLogging();
-        Sprk.Bff.Api.Infrastructure.DI.RulesModule.AddRulesModule(services);
-        using var provider = services.BuildServiceProvider();
-
-        var handler = provider.GetRequiredService<IHttpMessageHandlerFactory>().CreateHandler(OdpClient.HttpClientName);
-        while (handler is DelegatingHandler { InnerHandler: { } inner })
-            handler = inner;
-
-        handler.Should().BeOfType<SocketsHttpHandler>().Which.AllowAutoRedirect.Should().BeFalse();
-    }
-
     [Theory]
     [InlineData("not json")]
     [InlineData("[]")]

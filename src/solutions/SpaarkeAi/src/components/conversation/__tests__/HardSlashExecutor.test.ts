@@ -8,8 +8,7 @@
  *      mock instrumentation).
  *   4. ADR-015 telemetry audit: command name + outcome + timestamp ONLY.
  *      User raw text never appears in any telemetry payload.
- *   5. Validation paths (`/save-to-matter` without matter id, `/pin` without
- *      focused tab, `/export` with empty history) degrade gracefully.
+ *   5. Validation paths (`/save-to-matter` without matter id, `/export` with empty history) degrade gracefully.
  *   6. Pure helpers (`parseFirstArg`, `buildExportFilename`,
  *      `serializeConversationMarkdown`, `serializeConversationCompact`).
  *
@@ -57,7 +56,6 @@ interface MakeCtxOptions {
   sessionId?: string | null;
   activeMatterId?: string | null;
   history?: ConversationMessage[];
-  focusedTabId?: string | null;
   /** Optional fetch override for failure-mode tests. */
   fetchImpl?: (url: string, init?: RequestInit) => Promise<Response>;
   /** Optional createNewSession override (default returns 'session-new-1'). */
@@ -77,7 +75,6 @@ function makeCtx(opts: MakeCtxOptions = {}): TestCtxBundle {
   const sessionId = opts.sessionId === undefined ? 'session-1' : opts.sessionId;
   const activeMatterId = opts.activeMatterId === undefined ? null : opts.activeMatterId;
   const history = opts.history ?? [];
-  const focusedTabId = opts.focusedTabId === undefined ? null : opts.focusedTabId;
 
   // Lightweight Response shim — jsdom doesn't expose global `Response`. We
   // only need `ok` + `status` + `text()` for the executor's assertions, so a
@@ -123,7 +120,6 @@ function makeCtx(opts: MakeCtxOptions = {}): TestCtxBundle {
     },
     createNewSession: opts.createNewSession ?? (async () => 'session-new-1'),
     getConversationHistory: () => history,
-    getFocusedTabId: () => focusedTabId,
     activeMatterId,
     downloadBlob: (blob, filename) => {
       downloads.push({ blob, filename });
@@ -466,100 +462,6 @@ describe('/save-to-matter', () => {
 });
 
 // ---------------------------------------------------------------------------
-// /pin
-// ---------------------------------------------------------------------------
-
-describe('/pin', () => {
-  it('PATCHes /api/ai/chat/sessions/{sessionId}/tabs with isPinned=true', async () => {
-    const bundle = makeCtx({ sessionId: 'sess-1', focusedTabId: 'tab-7' });
-
-    const { result, elapsed } = await timeIt(() =>
-      executeHardSlash(parse('/pin'), bundle.ctx),
-    );
-
-    expect(result.outcome).toBe('executed');
-    expect(elapsed).toBeLessThan(100);
-    expect(bundle.fetchCalls).toHaveLength(1);
-    expect(bundle.fetchCalls[0]?.url).toContain(
-      '/api/ai/chat/sessions/sess-1/tabs',
-    );
-    expect(bundle.fetchCalls[0]?.init?.method).toBe('PATCH');
-    const body = JSON.parse(String(bundle.fetchCalls[0]?.init?.body));
-    expect(body.tabs).toEqual([{ tabId: 'tab-7', isPinned: true }]);
-  });
-
-  it('dispatches workspace.tab_edited with field NAMES only (ADR-015)', async () => {
-    const bundle = makeCtx({ sessionId: 'sess-1', focusedTabId: 'tab-7' });
-    await executeHardSlash(parse('/pin'), bundle.ctx);
-
-    expect(bundle.dispatchedEvents).toHaveLength(1);
-    const ev = bundle.dispatchedEvents[0]?.event as {
-      type: string;
-      tabId: string;
-      sessionId: string;
-      editedFields: string[];
-      timestamp: string;
-    };
-    expect(ev.type).toBe('tab_edited');
-    expect(ev.tabId).toBe('tab-7');
-    expect(ev.editedFields).toEqual(['isPinned']);
-    expect(ev.timestamp).toMatch(/^\d{4}-\d{2}-\d{2}T/);
-  });
-
-  it('fails validation when no session', async () => {
-    const bundle = makeCtx({ sessionId: null, focusedTabId: 'tab-1' });
-    const result = await executeHardSlash(parse('/pin'), bundle.ctx);
-    expect(result.outcome).toBe('failed-validation');
-    expect(result.errorCode).toBe('no-session');
-    expect(bundle.fetchCalls).toHaveLength(0);
-  });
-
-  it('fails validation when no focused tab', async () => {
-    const bundle = makeCtx({ sessionId: 'sess-1', focusedTabId: null });
-    const result = await executeHardSlash(parse('/pin'), bundle.ctx);
-    expect(result.outcome).toBe('failed-validation');
-    expect(result.errorCode).toBe('no-focused-tab');
-    expect(bundle.fetchCalls).toHaveLength(0);
-  });
-
-  it('reports a thrown ApiError(404) as "(HTTP 404)" / http-404, not a network error', async () => {
-    const bundle = makeCtx({
-      sessionId: 'sess-1',
-      focusedTabId: 'tab-7',
-      fetchImpl: async () => {
-        throw new ApiError('Session not found', 404, { title: 'Not Found', status: 404 });
-      },
-    });
-    const result = await executeHardSlash(parse('/pin'), bundle.ctx);
-    expect(result.outcome).toBe('failed-network');
-    expect(result.errorCode).toBe('http-404');
-    expect(result.message).toBe('Could not pin the tab (HTTP 404).');
-    expect(bundle.dispatchedEvents).toHaveLength(0);
-  });
-
-  it('still reports a genuine network failure as network', async () => {
-    const bundle = makeCtx({
-      sessionId: 'sess-1',
-      focusedTabId: 'tab-7',
-      fetchImpl: async () => {
-        throw new TypeError('Failed to fetch');
-      },
-    });
-    const result = await executeHardSlash(parse('/pin'), bundle.ctx);
-    expect(result.errorCode).toBe('network');
-  });
-
-  it('makes ZERO chat-completion requests', async () => {
-    const bundle = makeCtx({ sessionId: 'sess-1', focusedTabId: 'tab-7' });
-    await executeHardSlash(parse('/pin'), bundle.ctx);
-    const chatHits = bundle.fetchCalls.filter((c) =>
-      /openai|chat\/completions/i.test(c.url),
-    );
-    expect(chatHits).toHaveLength(0);
-  });
-});
-
-// ---------------------------------------------------------------------------
 // ADR-015 — telemetry audit
 // ---------------------------------------------------------------------------
 
@@ -599,26 +501,26 @@ describe('ADR-015 telemetry audit', () => {
   });
 
   it('failed events carry stable errorCode (no message text)', async () => {
-    const bundle = makeCtx({ sessionId: null, focusedTabId: null });
-    await executeHardSlash(parse('/pin'), bundle.ctx);
+    const bundle = makeCtx({ activeMatterId: null });
+    await executeHardSlash(parse('/save-to-matter'), bundle.ctx);
 
     const failed = bundle.telemetryEvents.find(
       (e) => e.name === TELEMETRY_HARD_SLASH_FAILED,
     );
     expect(failed).toBeDefined();
-    expect(failed!.properties.errorCode).toBe('no-session');
-    expect(failed!.properties.command).toBe('/pin');
+    expect(failed!.properties.errorCode).toBe('missing-matter-id');
+    expect(failed!.properties.command).toBe('/save-to-matter');
   });
 });
 
 // ---------------------------------------------------------------------------
-// Latency aggregate — all 7 commands under <100ms p99 in the test runner
+// Latency aggregate — all 6 commands under <100ms p99 in the test runner
 // (R7 task 094 added /playbooks; pure-frontend like /help so trivially under
 // 100ms — the runner is the only meaningful upper bound here.)
 // ---------------------------------------------------------------------------
 
 describe('Phase D exit criterion 2 — latency', () => {
-  it('all 7 hard slashes execute in <100ms under mocked BFF', async () => {
+  it('all 6 hard slashes execute in <100ms under mocked BFF', async () => {
     const samples: Array<{ command: string; elapsed: number }> = [];
 
     // /clear
@@ -671,15 +573,6 @@ describe('Phase D exit criterion 2 — latency', () => {
       samples.push({ command: '/save-to-matter', elapsed });
     }
 
-    // /pin
-    {
-      const bundle = makeCtx({ focusedTabId: 'tab-7' });
-      const { elapsed } = await timeIt(() =>
-        executeHardSlash(parse('/pin'), bundle.ctx),
-      );
-      samples.push({ command: '/pin', elapsed });
-    }
-
     // /playbooks (R7 task 094 / FR-18)
     {
       const bundle = makeCtx();
@@ -712,7 +605,7 @@ describe('parseFirstArg', () => {
   });
 
   it('returns null when prefix does not match', () => {
-    expect(parseFirstArg('/pin', '/save-to-matter')).toBeNull();
+    expect(parseFirstArg('/export', '/save-to-matter')).toBeNull();
   });
 
   it('is case-insensitive for the prefix', () => {

@@ -11,7 +11,7 @@
  *
  * Per Q6 + spec FR-49/FR-50/FR-51 the vocabulary is CLOSED at:
  *   - 6 hard slashes (deterministic, bypass LLM):
- *       `/clear`, `/new-session`, `/help`, `/export`, `/save-to-matter`, `/pin`
+ *       `/clear`, `/new-session`, `/help`, `/export`, `/save-to-matter`, `/playbooks`
  *   - 4 soft slashes (intent shortcuts via agent):
  *       `/summarize`, `/draft`, `/extract-entities`, `/analyze`
  *   - 3 reference types (data identifiers):
@@ -53,7 +53,6 @@ export type HardSlashCommand =
   | '/help'
   | '/export'
   | '/save-to-matter'
-  | '/pin'
   | '/playbooks';
 
 /**
@@ -140,7 +139,6 @@ const HARD_SLASHES: readonly HardSlashCommand[] = [
   '/help',
   '/export',
   '/save-to-matter',
-  '/pin',
   '/playbooks',
 ] as const;
 

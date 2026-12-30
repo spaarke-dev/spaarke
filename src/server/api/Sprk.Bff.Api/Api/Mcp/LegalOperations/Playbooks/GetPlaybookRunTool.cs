@@ -57,6 +57,15 @@ internal sealed class GetPlaybookRunTool : McpToolDefinition
     internal static McpToolError GetFailed { get; } =
         new(GetFailedReasonCode, "The JPS playbook run could not be read right now. Try again shortly.", StatusCodes.Status503ServiceUnavailable);
 
+    /// <summary>
+    /// Said with a completed run (#4894): the card reads the results through the app-only results tool (NFR-07), so without this the model
+    /// says they are missing. It states a fact and gives no instructions: the instruction-style text of #4959 ("your whole reply is…", "Do not
+    /// say…") made Copilot refuse to answer on dev build 113.
+    /// "Any results": the status does not know whether the run saved some.
+    /// </summary>
+    internal const string RunCardNote =
+        "Where the host shows Spaarke cards, any results this run saved are displayed to the user in the card directly above this reply.";
+
     internal const string Description =
         "Use for: the status, progress and result summary of a Spaarke JPS playbook (AI analysis recipe) run that the signed-in user "
         + "started with spaarke_run_playbook. Needs the runId that spaarke_run_playbook returned. A run that is still running says so: "
@@ -184,14 +193,12 @@ internal sealed class GetPlaybookRunTool : McpToolDefinition
         var sentence = outcome switch
         {
             "running" => run.Progress is { } p ? $"The run is running ({p}% done)." : "The run is running.",
-            // #4894: the card reads the results through the app-only results tool (NFR-07). Without this the model says they are missing.
-            // "Any": the status does not know whether the run saved results.
-            "completed" => "The run completed. Any results it saved are shown to the user in the run card, not in this reply.",
+            "completed" => "The run completed.",
             "timed_out" => "The run did not finish in time and was marked timed out (category: transient); start it again if it is still needed.",
             "cancelled" => "The run was stopped before it finished; start it again if it is still needed.",
             _ => FailedSentence(failureCategory),
         };
-        var summary = SearchToolSupport.Clip($"{sentence} {counts}", SummaryMaxChars)!;
+        var summary = SearchToolSupport.Clip(outcome == "completed" ? $"{sentence} {counts} {RunCardNote}" : $"{sentence} {counts}", SummaryMaxChars)!;
 
         var body = new RunResult(
             run.PlaybookId.ToString("D"),

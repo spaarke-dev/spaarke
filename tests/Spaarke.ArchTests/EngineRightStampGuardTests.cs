@@ -597,9 +597,14 @@ public class EngineRightStampGuardTests
             "ActionDeletion asks the check or reads a row's right in other methods than the listed ones. Found:\n" + string.Join("\n", found));
     }
 
-    private static readonly string[] PeriodLookUps = [PeriodTaskLookUp.ToString(), PeriodHeldItemLookUp.ToString()];
+    /// <summary>Task 405ap: the right's open renewal Tasks, whose description may have to say that an instruction was not applied. The write checks the right again.</summary>
+    private static readonly IpCloseWriterCallSiteGuardTests.MemberSig OpenTasksLookUp = IpCloseWriterCallSiteGuardTests.Sig(
+        "Sprk.Bff.Api.Services.Rules.Execution.Core.RenewalPeriodTaskGuard", "FindOpenAsync",
+        "Sprk.Bff.Api.Services.Rules.Evaluation.PlanExecutionRequest", "System.Threading.CancellationToken");
 
-    [Fact(DisplayName = "405n (uac-r2 2026-12-22), 405h: the period's two look-ups, for its Task and for its held items, each ask the shared check, and the first alone reads the right, pinned by full signature")]
+    private static readonly string[] PeriodLookUps = [PeriodTaskLookUp.ToString(), PeriodHeldItemLookUp.ToString(), OpenTasksLookUp.ToString()];
+
+    [Fact(DisplayName = "405n (uac-r2 2026-12-22), 405h: the period's look-ups, for its Task, for its held items and for the open Tasks (405ap), each ask the shared check, and the first alone reads the right, pinned by full signature")]
     public void ThePeriodLookUps_AskTheCheck()
     {
         using var module = Mono.Cecil.ModuleDefinition.ReadModule(typeof(Program).Assembly.Location);
@@ -820,7 +825,7 @@ internal static class ClosedCreateControlWith
 /// <summary>MUST FIRE: builds the closed part, whoever sets it.</summary>
 internal static class ClosedCreateControlConstructor
 {
-    internal static EngineEventClosed Build() => new(ContentCompletionOutcome.Abandoned, new DateOnly(2026, 12, 22));
+    internal static EngineEventClosed Build() => new(ContentCompletionOutcome.Abandoned, new DateTime(2026, 12, 22, 0, 0, 0, DateTimeKind.Utc));
 }
 
 /// <summary>MUST FIRE: a <c>with</c> on the closed part itself.</summary>

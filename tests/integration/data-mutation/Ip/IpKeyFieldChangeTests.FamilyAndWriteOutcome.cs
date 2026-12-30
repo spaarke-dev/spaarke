@@ -13,7 +13,8 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Ip;
 
 /// <summary>
 /// spaarke-ip-module-r1 DEF-40 (c) (uac-r2, 2026-12-22): a right's family is changed on its own; a family move asks Write and the stored status first, as
-/// every key-field change; and a write whose outcome is not known says so (the base-date change's words), on the plain write and the family move alike.
+/// every key-field change; and a write whose outcome is not known says so (the base-date change's words), on the person's own write and the family move alike.
+/// The move itself is in <c>IpKeyFieldChangeTests.FamilyMove</c>.
 /// </summary>
 public partial class IpKeyFieldChangeTests
 {
@@ -38,7 +39,7 @@ public partial class IpKeyFieldChangeTests
             .ProblemDetails.Detail.Should().Be("Nothing was changed: The family is changed on its own. Send the family change by itself, then the other changes.");
 
         _caller.Reads.Should().BeEmpty();
-        _caller.Patches.Should().BeEmpty();
+        NothingSaved();
         reparents.Should().BeEmpty();
     }
 
@@ -60,7 +61,7 @@ public partial class IpKeyFieldChangeTests
 
         Problem(await ChangeWith(new { sprk_familyid = OtherFamily.ToString("D") }, move), StatusCodes.Status403Forbidden, RecordCreationRefusal.DeniedCode);
 
-        _caller.Patches.Should().BeEmpty();
+        NothingSaved();
         reparents.Should().BeEmpty();
         _caller.Reads.Should().NotContain(ApplicationRead);
     }
@@ -75,7 +76,7 @@ public partial class IpKeyFieldChangeTests
         Problem(await ChangeWith(new { sprk_familyid = OtherFamily.ToString("D") }, move), StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed)
             .ProblemDetails.Detail.Should().Be("The record could not be checked, so nothing was changed. Ask your administrator to check the record.");
 
-        _caller.Patches.Should().BeEmpty();
+        NothingSaved();
         reparents.Should().BeEmpty();
     }
 
@@ -119,16 +120,23 @@ public partial class IpKeyFieldChangeTests
     [InlineData(429, 429, "Dataverse is busy, so nothing was changed. Try again in a moment.")]
     public async Task ApplyAsync_AWriteDataverseRefused_KeepsItsOwnWords(int answered, int status, string words)
     {
-        foreach (var familyMove in new[] { false, true })
-        {
-            _caller.PatchAnswer = DataverseUserResponse.Fail(answered, DataverseUserClientErrorCodes.BadRequest, "Scripted.");
+        _caller.PatchAnswer = DataverseUserResponse.Fail(answered, DataverseUserClientErrorCodes.BadRequest, "Scripted.");
 
-            var problem = (await SendTheWrite(familyMove)).Should().BeOfType<ProblemHttpResult>().Subject;
+        var problem = (await SendTheWrite(familyMove: false)).Should().BeOfType<ProblemHttpResult>().Subject;
 
-            problem.StatusCode.Should().Be(status);
-            problem.ProblemDetails.Detail.Should().Be(words);
-        }
+        problem.StatusCode.Should().Be(status);
+        problem.ProblemDetails.Detail.Should().Be(words);
+    }
 
+    [Fact]
+    public async Task ApplyAsync_AFamilyMoveDataverseRefused_IsCheckFailed_AndRestampsNothing()
+    {
+        _caller.PatchAnswer = DataverseUserResponse.Fail(403, DataverseUserClientErrorCodes.BadRequest, "Scripted.");
+
+        Problem(await SendTheWrite(familyMove: true), StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed)
+            .ProblemDetails.Detail.Should().Be("A check could not be completed, so nothing was changed.");
+
+        NothingSaved();
         EventRestamps().Should().BeEmpty("a refused write moved nothing");
     }
 
@@ -138,17 +146,10 @@ public partial class IpKeyFieldChangeTests
         const string unreachable = "Dataverse could not be reached, so nothing was changed. Try again in a few minutes.";
         var unavailable = DataverseUserResponse.Fail(503, DataverseUserClientErrorCodes.ServiceError, "Scripted.");
 
-        // The family move's own read (who the caller is, asked again after the checks) comes before its write.
-        var asked = 0;
-        _caller.OnGet = path => path == "WhoAmI()" && ++asked == 2 ? unavailable : null;
-        Problem(await SendTheWrite(familyMove: true), StatusCodes.Status503ServiceUnavailable, DataverseUserClientErrorCodes.ServiceError)
-            .ProblemDetails.Detail.Should().Be(unreachable);
-        asked.Should().Be(2);
-
         _caller.OnGet = path => path.StartsWith("sprk_iprights(", StringComparison.Ordinal) ? unavailable : null;
         Problem(await SendTheWrite(familyMove: false), StatusCodes.Status503ServiceUnavailable, DataverseUserClientErrorCodes.ServiceError)
             .ProblemDetails.Detail.Should().Be(unreachable);
-        _caller.Patches.Should().BeEmpty();
+        NothingSaved();
     }
 
     // ── A cancellation at the family move's own calls ───────────────────────────────────────────────────────────
@@ -156,7 +157,7 @@ public partial class IpKeyFieldChangeTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task ApplyAsync_ACancelledAppendToQuestionOnTheNewFamily_IsCheckFailed_OrRethrownWhenTheCallerCausedIt(bool byTheCaller)
+    public async Task ApplyAsync_ACancelledAppendToQuestionOnTheNewFamily_HasNoAnswer_OrIsRethrownWhenTheCallerCausedIt(bool byTheCaller)
     {
         using var request = new CancellationTokenSource();
         var (move, reparents) = FamilyMove(RecordOwnerResolution.Owned(OtherFamilyTeam));
@@ -173,11 +174,10 @@ public partial class IpKeyFieldChangeTests
         if (byTheCaller)
             await act.Should().ThrowAsync<OperationCanceledException>();
         else
-            Problem(await act(), StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed)
-                .ProblemDetails.Detail.Should().Be("Nothing was changed: the permission check on the family could not be completed.");
+            Problem(await act(), StatusCodes.Status503ServiceUnavailable, RecordCreationRefusal.UpstreamCode);
 
         reparents.Should().BeEmpty();
-        _caller.Patches.Should().BeEmpty();
+        NothingSaved();
     }
 
     [Fact]
@@ -190,7 +190,7 @@ public partial class IpKeyFieldChangeTests
         (await ChangeWith(new { sprk_familyid = OtherFamily.ToString("D") }, move, request.Token)).Should().BeOfType<NoContent>();
 
         request.IsCancellationRequested.Should().BeTrue();
-        _caller.Patches.Should().ContainSingle();
+        WrittenByTheApplication();
         _ownersSettled.Should().Be(1);
         EventRestamps().Should().Equal([OtherFamily]);
         AfterRefileIds().Should().Contain(RightId);
@@ -213,7 +213,7 @@ public partial class IpKeyFieldChangeTests
 
         await act.Should().ThrowAsync<OperationCanceledException>();
         request.IsCancellationRequested.Should().BeTrue();
-        _caller.Patches.Should().BeEmpty();
+        NothingSaved();
         reparents.Should().BeEmpty();
         EventRestamps().Should().BeEmpty();
     }
@@ -288,21 +288,6 @@ public partial class IpKeyFieldChangeTests
         return () => ChangeWith(new { sprk_familyid = OtherFamily.ToString("D") }, move);
     }
 
-    /// <summary>The answer is the one each ending has.</summary>
-    private static async Task AnswersAsBefore(Func<Task<IResult>> send, string ending)
-    {
-        if (ending == "fault")
-        {
-            await send.Should().ThrowAsync<TimeoutException>();
-            return;
-        }
-
-        var problem = (await send()).Should().BeOfType<ProblemHttpResult>().Subject;
-        problem.ProblemDetails.Extensions["reasonCode"].Should().Be(ending == "refused" ? "secure_owner_team_unavailable" : RecordOwnerUnsettledException.ReasonCode);
-        if (ending == "unsettled")
-            problem.StatusCode.Should().Be(StatusCodes.Status409Conflict);
-    }
-
     [Theory]
     [InlineData("unsettled", "the new family")]
     [InlineData("unsettled", "a third family")]
@@ -311,16 +296,16 @@ public partial class IpKeyFieldChangeTests
     [InlineData("fault", "not readable")]
     [InlineData("refused", "the new family")]
     [InlineData("refused", "not readable")]
-    public async Task ApplyAsync_AFamilyMoveWhoseOwnerIsNotSettled_RunsTheStepAfterARefileOnce_AndKeepsItsAnswer(string ending, string now)
+    public async Task ApplyAsync_AFamilyMoveWhoseOwnerIsNotSettled_RunsTheStepAfterARefileOnce_AndHasOneAnswer(string ending, string now)
     {
         // What one run of the step asks.
         (await SendTheWrite(familyMove: true)).Should().BeOfType<NoContent>();
         var once = _afterRefileQueries.Count;
         once.Should().BePositive();
         _afterRefileQueries.Clear();
+        ForgetWrites();
 
-        await AnswersAsBefore(
-            FamilyMoveUnsettled(ending, now switch { "the new family" => OtherFamily, "a third family" => Guid.Parse("a0210000-0000-4000-8000-0000000000da"), _ => null }), ending);
+        Unsettled(await FamilyMoveUnsettled(ending, now switch { "the new family" => OtherFamily, "a third family" => Guid.Parse("a0210000-0000-4000-8000-0000000000da"), _ => null })());
 
         AfterRefileIds().Should().Contain(RightId);
         _afterRefileQueries.Should().HaveCount(once, "the step runs once");
@@ -332,16 +317,16 @@ public partial class IpKeyFieldChangeTests
     [InlineData("refused")]
     public async Task ApplyAsync_AFamilyMoveWhoseOwnerIsNotSettled_OfARightThatIsBackInItsFamily_RunsNoStepAfterARefile(string ending)
     {
-        await AnswersAsBefore(FamilyMoveUnsettled(ending, Family), ending);
+        Unsettled(await FamilyMoveUnsettled(ending, Family)());
 
-        _caller.Patches.Should().ContainSingle();
+        WrittenByTheApplication();
         _afterRefileQueries.Should().BeEmpty();
     }
 
     [Fact]
     public async Task ApplyAsync_AFamilyMoveWhoseOwnerIsNotSettled_ReStampsTheRowsUnderTheRight_BeforeTheStepAfterARefile()
     {
-        await AnswersAsBefore(FamilyMoveUnsettled("unsettled", OtherFamily), "unsettled");
+        Unsettled(await FamilyMoveUnsettled("unsettled", OtherFamily)());
 
         _afterRefileQueries.Should().NotBeEmpty();
         _restampedBeforeTheStep.Should().Equal([OtherFamily]);
@@ -364,7 +349,7 @@ public partial class IpKeyFieldChangeTests
     [Fact]
     public async Task ApplyAsync_TheSameFamilyMoveSentAgain_AfterAnUnsettledOwner_RunsNoSecondStep()
     {
-        await AnswersAsBefore(FamilyMoveUnsettled("unsettled", OtherFamily), "unsettled");
+        Unsettled(await FamilyMoveUnsettled("unsettled", OtherFamily)());
         AfterRefileIds().Should().Contain(RightId);
         _afterRefileQueries.Clear();
         var (move, reparents) = FamilyMove(RecordOwnerResolution.Owned(OtherFamilyTeam));

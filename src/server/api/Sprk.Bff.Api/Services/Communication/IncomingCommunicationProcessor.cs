@@ -2489,7 +2489,7 @@ public sealed class IncomingCommunicationProcessor
     ///
     /// <para><c>container_ancestor_stale</c> (task 156) is TRANSIENT and deliberately absent: the row's copy of the
     /// root of the record it is filed under is out of date, the resolver has enqueued its re-stamp, and a retry
-    /// succeeds once that lands (the reconciliation job repairs it within one cycle otherwise).</para>
+    /// succeeds once that lands (otherwise the reconciliation job repairs it, unless its table is held back there).</para>
     ///
     /// <para><c>container_ancestor_unverifiable</c> that carries a failed read (task 172) is TRANSIENT too: nothing was decided.</para>
     /// </remarks>

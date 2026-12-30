@@ -423,6 +423,27 @@ public sealed class CommunicationRecordAuthorizationFilter : IEndpointFilter
     private static string? Detail(IResult result) =>
         (result as Microsoft.AspNetCore.Http.HttpResults.ProblemHttpResult)?.ProblemDetails.Detail;
 
+    private static readonly object CallerRightsKey = new();
+
+    /// <summary>
+    /// The caller's rights on a record as this request's gate was answered (#4898), so a later step of the same request does not ask
+    /// again; <c>null</c> when the gate did not ask or was not answered. Written by the gate alone, never from the request's content.
+    /// </summary>
+    internal static AccessRights? RightsAnsweredFor(HttpContext http, string entitySet, Guid recordId) =>
+        http.Items.TryGetValue(CallerRightsKey, out var kept)
+        && kept is Dictionary<(string EntitySet, Guid RecordId), AccessRights> answers
+        && answers.TryGetValue((entitySet, recordId), out var rights)
+            ? rights
+            : null;
+
+    private static void KeepRights(HttpContext http, (string EntitySet, Guid RecordId) target, AccessRights rights)
+    {
+        if (http.Items.TryGetValue(CallerRightsKey, out var kept) && kept is Dictionary<(string EntitySet, Guid RecordId), AccessRights> answers)
+            answers[target] = rights;
+        else
+            http.Items[CallerRightsKey] = new Dictionary<(string EntitySet, Guid RecordId), AccessRights> { [target] = rights };
+    }
+
     // =============================================================================================
     // Deny answers
     // =============================================================================================
@@ -1035,8 +1056,13 @@ public sealed class CommunicationRecordAuthorizationFilter : IEndpointFilter
                 });
 
                 if (!answered)
+                {
                     unanswered = true;
-                else if ((rights!.Value & needed) != needed)
+                    continue;
+                }
+
+                KeepRights(_http, (entitySet, recordId), rights!.Value);
+                if ((rights.Value & needed) != needed)
                     return Forbidden(reasonCode);
             }
 
@@ -1136,8 +1162,11 @@ public sealed class CommunicationRecordAuthorizationFilter : IEndpointFilter
                 if (distinct.Count == 0)
                     return true;
                 var rights = await Required<CallerRecordAccessProbe>().GetCallerRightsForRecordsAsync(_token, distinct, Ct);
-                return rights.Count == distinct.Count
-                    && rights.Zip(distinct, (held, target) =>
+                if (rights.Count != distinct.Count)
+                    return false;
+                for (var i = 0; i < distinct.Count; i++)
+                    KeepRights(_http, distinct[i], rights[i]);
+                return rights.Zip(distinct, (held, target) =>
                     {
                         var needed = alsoRead.Contains(target) ? required | AccessRights.Read : required;
                         return (held & needed) == needed;

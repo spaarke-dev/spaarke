@@ -89,7 +89,8 @@ public class IpRenewalWriterConstructionGuardTests
         var references = References(module).Where(r => r.Outer == Fixtures).ToList();
         var allowed = references.First(r => r.TargetType == W3 && r.TargetName == ".ctor").Source;
         var allowedSig = Sig(Fixtures, nameof(IpRenewalWriterConstructionFixtures.SecondW3),
-            "Spaarke.Dataverse.IGenericEntityService", "Sprk.Bff.Api.Services.Dataverse.IRecordOwnershipResolver", "Spaarke.Scheduling.IScheduledJobLease", W5, ReinstatementReader);
+            "Spaarke.Dataverse.IGenericEntityService", "Sprk.Bff.Api.Services.Dataverse.IRecordOwnershipResolver", "Spaarke.Scheduling.IScheduledJobLease", W5, ReinstatementReader,
+            "Sprk.Bff.Api.Services.Dataverse.CoreAncestorRestamper");
 
         Assert.Equal(allowedSig.ToString(), allowed);
         Assert.Empty(ConstructionProblems(references, W3, allowedSig, requireAllowed: true));
@@ -118,8 +119,8 @@ internal static class IpRenewalWriterConstructionFixtures
     internal static IpRenewalPeriodWriter SecondW3(
         Spaarke.Dataverse.IGenericEntityService entities, Sprk.Bff.Api.Services.Dataverse.IRecordOwnershipResolver ownership,
         Spaarke.Scheduling.IScheduledJobLease lease, IpRenewalDecisionWriter decisions,
-        Sprk.Bff.Api.Services.Ip.IpReinstatementReader reinstatements) =>
-        new(entities, ownership, lease, decisions, reinstatements, Microsoft.Extensions.Logging.Abstractions.NullLogger<IpRenewalPeriodWriter>.Instance);
+        Sprk.Bff.Api.Services.Ip.IpReinstatementReader reinstatements, Sprk.Bff.Api.Services.Dataverse.CoreAncestorRestamper restamper) =>
+        new(entities, ownership, lease, decisions, reinstatements, restamper, Microsoft.Extensions.Logging.Abstractions.NullLogger<IpRenewalPeriodWriter>.Instance);
 
     internal static Sprk.Bff.Api.Services.Ip.IpReinstatementReader ForgedReinstatementReader(Spaarke.Dataverse.IGenericEntityService entities) =>
         new(entities, _ => Task.FromResult(Forged), new HashSet<Guid>(),

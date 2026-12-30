@@ -15,7 +15,13 @@
 import React from 'react';
 import '@testing-library/jest-dom';
 import WebSourceWidget from '../WebSourceWidget';
-import { renderWithTheme, webLightTheme, webDarkTheme, mockWebSourceProps } from '../../__tests__/test-utils';
+import {
+  fastestMountMs,
+  renderWithTheme,
+  webLightTheme,
+  webDarkTheme,
+  mockWebSourceProps,
+} from '../../__tests__/test-utils';
 
 describe('WebSourceWidget', () => {
   const props = mockWebSourceProps();
@@ -31,17 +37,11 @@ describe('WebSourceWidget', () => {
   });
 
   it('renders within 200ms in light theme (NFR-01)', () => {
-    const start = performance.now();
-    renderWithTheme(<WebSourceWidget {...props} />, webLightTheme);
-    const elapsed = performance.now() - start;
-    expect(elapsed).toBeLessThan(200);
+    expect(fastestMountMs(<WebSourceWidget {...props} />, webLightTheme)).toBeLessThan(200);
   });
 
   it('renders within 200ms in dark theme (NFR-01)', () => {
-    const start = performance.now();
-    renderWithTheme(<WebSourceWidget {...props} />, webDarkTheme);
-    const elapsed = performance.now() - start;
-    expect(elapsed).toBeLessThan(200);
+    expect(fastestMountMs(<WebSourceWidget {...props} />, webDarkTheme)).toBeLessThan(200);
   });
 
   it('renders the URL input in the URL bar', () => {

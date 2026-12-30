@@ -25,8 +25,8 @@
 //   CanonicalIndexCatalog.cs's documented two-place-edit forcing function.
 //
 //   Instead, this provisioner sends the SAME JSON bytes the retired script
-//   PUT (embedded verbatim from infrastructure/ai-search/*.json — see
-//   IndexSchemas/ below), over <see cref="SearchIndexClient.Pipeline"/> — the
+//   PUT (linked from infrastructure/ai-search/*.json — see
+//   EMBEDDED SCHEMA FILES below), over <see cref="SearchIndexClient.Pipeline"/> — the
 //   SDK's own PUBLIC extensibility seam (confirmed via reflection:
 //   SearchIndexClient exposes a public `HttpPipeline Pipeline { get; }`
 //   property). This is a genuine SDK call: auth-header injection (Bearer
@@ -37,13 +37,10 @@
 //   Azure SDK guidance documents Pipeline as the sanctioned low-level escape
 //   hatch for exactly this scenario.
 //
-// EMBEDDED SCHEMA FILES: Handlers/AiSearchIndex/IndexSchemas/*.json are
-// byte-identical copies of infrastructure/ai-search/spaarke-*.json (verified
-// via checksum at copy time), embedded as .csproj <EmbeddedResource> entries
-// with explicit <LogicalName> so the L2 App Service publish output is
-// self-contained (no repo-checkout dependency at runtime — the retired
-// script read the same files via a local path, which does not survive an
-// Azure App Service zip-deploy). Comment keys (`"// ...": "..."` /
+// EMBEDDED SCHEMA FILES: infrastructure/ai-search/spaarke-*.json, linked into
+// this assembly by the .csproj (never copied), so the publish output is
+// self-contained (no repo-checkout dependency at runtime) and always holds
+// the current definitions. Comment keys (`"// ...": "..."` /
 // `"_comment_": "..."`) are stripped before PUT — Azure AI Search REST
 // rejects unknown index properties. Ports Remove-JsonCommentKeys from the
 // retired script verbatim (same two regex patterns, same semantics).
@@ -52,7 +49,7 @@
 //   SchemaResourceNames below maps canonical index name -> embedded resource
 //   file name. A PR that adds/renames a file under infrastructure/ai-search/
 //   MUST update BOTH the .csproj embedded-resource glob target (automatic —
-//   the glob covers the whole IndexSchemas/ folder) AND this map (manual —
+//   the glob covers infrastructure/ai-search/spaarke-*.json) AND this map (manual —
 //   ResolveSchemaResourceName throws a domain Failure, not a silent skip, on
 //   a canonical name with no registered resource).
 // -----------------------------------------------------------------------------

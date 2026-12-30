@@ -113,6 +113,10 @@ internal sealed record ParentTops(ParentTopsStatus Status, IReadOnlyList<ParentT
     /// <see cref="ParentLineageWalk.TopsAsync"/> with <see cref="ParentTopsStatus.Found"/>.</summary>
     internal IReadOnlyList<ParentTop> OnTheWay { get; init; } = [];
 
+    /// <summary>A read faulted, so the filing was not seen. False for a filing that was read and names no top (a missing record, a loop, too many levels).
+    /// Set only by <see cref="ParentLineageWalk.TopsAsync"/> with <see cref="ParentTopsStatus.Undetermined"/>.</summary>
+    internal bool Faulted { get; init; }
+
     internal static readonly ParentTops NoParent = new(ParentTopsStatus.NoParent, [], null);
 
     internal static ParentTops Undetermined(string reason) => new(ParentTopsStatus.Undetermined, [], reason);
@@ -301,7 +305,7 @@ internal sealed class ParentLineageWalk
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            return ParentTops.Undetermined($"a record on its filing could not be read ({ex.GetType().Name}: {ex.Message})");
+            return ParentTops.Undetermined($"a record on its filing could not be read ({ex.GetType().Name}: {ex.Message})") with { Faulted = true };
         }
     }
 
@@ -614,6 +618,11 @@ internal static class InheritedAccessPermission
         /// give. Empty when the tops decided it.</summary>
         internal IReadOnlyList<ParentTop> DecidedOnTheWay { get; init; } = [];
 
+        /// <summary>The question itself could not be asked: a read faulted, or the row's table has no such column in this environment. It is
+        /// <see cref="Unknown"/> too. False when everything was read and gives no level (a missing record, a loop, too many levels, a value that is no known
+        /// level).</summary>
+        internal bool Faulted { get; init; }
+
         /// <summary>Task 022b: the row has no parent, or every parent was read and what they give is a KNOWN level other than
         /// Restricted (Standard or Limited).</summary>
         internal bool NoRestrictedAncestor =>
@@ -656,7 +665,7 @@ internal static class InheritedAccessPermission
 
         var tops = await walk.TopsAsync(parents, ct, self).ConfigureAwait(false);
         if (tops.Status != ParentTopsStatus.Found)
-            return new Answer(tops.Status, null, tops.Tops, tops.Reason);
+            return new Answer(tops.Status, null, tops.Tops, tops.Reason) { Faulted = tops.Faulted };
 
         var ofTheTops = tops.Tops.Select(t => LiftedHoldOn(t, holdsBeingLifted) is { } lifted ? lifted.FloorPermission : StoredOn(t)).ToList();
         var topThreads = tops.Tops.Where(t => IsThread(t.Table)).Select(t => t.Id).ToHashSet();
@@ -1385,6 +1394,8 @@ internal static class InheritedAccessPermission
     /// the app-only access-column refusal set. Their writers are typed: <see cref="Sprk.Bff.Api.Services.Finance.RuleSetService"/>,
     /// <c>ProcedureService</c> and <c>ProcedureAssignmentService</c>, which write through <see cref="IGenericEntityService"/> and do
     /// not ask this refusal. A rule set's record lookups file it (<c>SecureChildLineage</c>); its other columns are ordinary data.</item>
+    /// <item>Data-onboarding task 042. <c>sprk_importbatch</c>: the columns that name a person of the batch
+    /// (<see cref="Spaarke.Dataverse.Onboarding.ImportBatchStore.PersonColumns"/>). Their writers are typed: the onboarding routes.</item>
     /// </list>
     /// Data, not branching: a table with no entry has no such column.
     /// </summary>
@@ -1497,6 +1508,10 @@ internal static class InheritedAccessPermission
                 Sprk.Bff.Api.Services.Finance.Procedures.RecordRuleSet.ScopeColumn,
                 "sprk_firm",
             },
+            // Data-onboarding task 042: the persons of an import batch. Their writers are the onboarding routes, through ImportBatchStore and
+            // OnboardingBatchCreateService.
+            [Spaarke.Dataverse.Onboarding.ImportBatchStore.EntityName] = new HashSet<string>(
+                Spaarke.Dataverse.Onboarding.ImportBatchStore.PersonColumns, StringComparer.OrdinalIgnoreCase),
         };
 
     /// <summary>

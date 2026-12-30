@@ -406,15 +406,8 @@ internal sealed class InvariantCheck(
             return read;
         }
 
-        var parents = run.Keys.Of(table.Name, row.Values).ToDictionary(parent => parent.Lookup.Column, parent => TargetOf(run, parent), StringComparer.Ordinal);
-        var values = row.Values;
-        List<string> without = [.. parents.Where(parent => parent.Value == default && table.Lookups[parent.Key].Optional).Select(parent => parent.Key)];
-        if (without.Count > 0) // the row is loaded without them
-        {
-            values = values.Where(member => !without.Contains(member.Key)).ToDictionary(StringComparer.Ordinal);
-        }
-
-        var bound = read.Bound = RowBinder.Bind(values, table.Columns, table.Lookups, parents);
+        var parents = run.Keys.Of(table.Name, row.Values).ToDictionary(parent => parent.Lookup.Column, parent => records.TargetOf(run.Index, run.Decided, parent), StringComparer.Ordinal);
+        var bound = read.Bound = RowBinder.Bind(row.Values, table.Columns, table.Lookups, parents);
         if (bound.Refusals.Count > 0)
         {
             read.State = RowState.NotBound;
@@ -452,7 +445,16 @@ internal sealed class InvariantCheck(
     {
         var bound = read.Bound!;
         var later = bound.Deferred.Where(parent => parent.Parent.Record is not null).ToDictionary(parent => parent.Column, parent => parent.Parent.Record!.Value);
-        List<OwnerQuestionParent> named = [.. OwnershipLookups.ByTable[table.Name]
+        var named = RecordsNamed(table.Name, bound);
+        var isAsked = named?.Parents.Any(parent => later.ContainsKey(parent.Column)) == true || (read.IsUnderBatchParent && named is not null);
+        return isAsked ? named : null;
+    }
+
+    /// <summary>The question about every record that a row's owner or its being Secure is taken from; null when it names none.</summary>
+    internal static OwnerQuestion? RecordsNamed(string table, BoundRow bound)
+    {
+        var later = bound.Deferred.Where(parent => parent.Parent.Record is not null).ToDictionary(parent => parent.Column, parent => parent.Parent.Record!.Value);
+        List<OwnerQuestionParent> named = [.. (OwnershipLookups.ByTable.GetValueOrDefault(table) ?? [])
             .Select(lookup => (lookup.Column, lookup.Target, Id: later.TryGetValue(lookup.Column, out var id) ? id
                 : (bound.Columns.GetValueOrDefault(lookup.Column) as EntityReference)?.Id))
             .Where(parent => parent.Id is not null).Select(parent => new OwnerQuestionParent(parent.Column, parent.Target, parent.Id!.Value))];
@@ -460,24 +462,7 @@ internal sealed class InvariantCheck(
             && Guid.TryParse(bound.Columns.GetValueOrDefault(RecordColumnSets.RegardingPairIdColumn) as string, out var record) && record != Guid.Empty
                 ? (type.Id, record)
                 : null; // half a pair is the rules' to refuse
-        var isAsked = named.Exists(parent => later.ContainsKey(parent.Column)) || (read.IsUnderBatchParent && (named.Count > 0 || pair is not null));
-        return isAsked ? new OwnerQuestion(table.Name, named, pair?.Type, pair?.Record) : null;
-    }
-
-    /// <summary>What a parent key names: a record, a row of the batch without one, or neither when it does not name one parent.</summary>
-    private ParentTarget TargetOf(Run run, NamedParent parent)
-    {
-        if (parent.Column.IsSourceId && run.Index.Find(parent.Column, parent.Key).Count > 1)
-        {
-            return default;
-        }
-
-        if (records.RowOf(run.Index, run.Decided, parent) is >= 0 and var row)
-        {
-            return run.Decided.Records.TryGetValue(row, out var record) ? new ParentTarget(record.Id, null) : new ParentTarget(null, new BatchParentId(row));
-        }
-
-        return records.Find(parent.Column, parent.Key) is { Count: 1 } found && found.Record != Guid.Empty ? new ParentTarget(found.Record, null) : default;
+        return named.Count > 0 || pair is not null ? new OwnerQuestion(table, named, pair?.Type, pair?.Record) : null;
     }
 
     /// <summary>Runs a read that the rules depend on. One that fails ends the run: it never reads as "nothing found".</summary>

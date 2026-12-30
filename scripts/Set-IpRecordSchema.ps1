@@ -306,6 +306,7 @@ function Report([string]$Kind, [string]$What) {
 
 # ── Apply helpers ────────────────────────────────────────────────────────────────────────────────────────────────
 function Add-GlobalChoice($g) {
+    $script:Step = "global choice $($g.Name)"
     $have = Get-DvOrNull "GlobalOptionSetDefinitions(Name='$($g.Name)')/Microsoft.Dynamics.CRM.OptionSetMetadata?`$select=Name,Options" -Retries 2
     if ($have) {
         $labels = @($have.Options | ForEach-Object { $_.Label.UserLocalizedLabel.Label })
@@ -338,8 +339,8 @@ function Set-TableAudit([string]$Table) {
         Invoke-WhilePropagating { Invoke-Dv -Path $path -Method PUT -Body $e -ExtraHeaders @{ 'MSCRM.MergeLabels' = 'true' } | Out-Null }
         $State.Changed.Add("$Table audit"); Write-Host "  CHANGED  audit enabled on $Table" -ForegroundColor Green
     } catch {
-        $State.Deferred.Add("$Table audit (could not enable: $($_.Exception.Message))")
-        Write-Host "  WARNING: could not enable audit on $Table ($($_.Exception.Message)); reported as deferred" -ForegroundColor DarkYellow
+        $State.Deferred.Add("$Table audit (could not enable: $(Get-DvFailure $_))")
+        Write-Host "  WARNING: could not enable audit on $Table ($(Get-DvFailure $_)); reported as deferred" -ForegroundColor DarkYellow
     }
 }
 
@@ -418,10 +419,12 @@ $AttrType = @{ Str = 'String'; Memo = 'Memo'; Date = 'DateTime'; DateTime = 'Dat
 function Read-TableChecks($t) {
     $table = $t.Name
     Write-Host "  -- $table" -ForegroundColor White
+    $script:Step = "checking table $table"
     $ent = Get-DvOrNull "EntityDefinitions(LogicalName='$table')?`$select=MetadataId,LogicalName,OwnershipType,PrimaryNameAttribute,IsAuditEnabled" -Retries 2
     if (-not $ent) { Report 'MISSING' "table $table"; return $null }
     if ($ent.OwnershipType -ne 'UserOwned') { Report 'FAIL' "$table is $($ent.OwnershipType), expected UserOwned" } else { Report 'OK' "table $table (UserOwned, primary name $($ent.PrimaryNameAttribute))" }
     foreach ($c in $t.Columns) {
+        $script:Step = "checking $table.$($c.N)"
         $a = Get-Attr $table $c.N 'LogicalName,AttributeType,MetadataId,RequiredLevel'
         if (-not $a) { Report 'MISSING' "$table.$($c.N) ($($c.K))"; continue }
         if ("$($a.AttributeType)" -ne $AttrType[$c.K]) { Report 'FAIL' "$table.$($c.N) is $($a.AttributeType), expected $($AttrType[$c.K])"; continue }
@@ -450,6 +453,7 @@ function Read-TableChecks($t) {
 # counts as working after the live check (two changes by one person, then an automatic one), not from this list.
 function Read-AuditSettings {
     Write-Host '  -- audit settings (reported, never changed)' -ForegroundColor White
+    $script:Step = 'reading the audit settings'
     $org = @((Get-DvOrNull 'organizations?$select=isauditenabled').value)[0]
     $table = Get-DvOrNull "EntityDefinitions(LogicalName='$Right')?`$select=LogicalName,IsAuditEnabled" -Retries 2
     Report 'INFO' "audit: organisation $(if ($null -eq $org.isauditenabled) { 'not read' } elseif ($org.isauditenabled) { 'on' } else { 'off' })"
@@ -464,6 +468,7 @@ function Read-Checks {
     $script:Gaps.Clear()
     # New global choices exist with the expected labels.
     foreach ($g in $NewGlobals) {
+        $script:Step = "global choice $($g.Name)"
         $have = Get-DvOrNull "GlobalOptionSetDefinitions(Name='$($g.Name)')/Microsoft.Dynamics.CRM.OptionSetMetadata?`$select=Name,Options" -Retries 2
         if (-not $have) { Report 'MISSING' "global choice $($g.Name)"; continue }
         $labels = @($have.Options | ForEach-Object { $_.Label.UserLocalizedLabel.Label })
@@ -481,8 +486,9 @@ function Read-Checks {
     Write-Host '  -- relationships' -ForegroundColor White
     # Exactly one hierarchical self-relationship on the right (and none on the family).
     foreach ($t in $Tables) {
-        $h = Get-DvOrNull "EntityDefinitions(LogicalName='$($t.Name)')/OneToManyRelationships?`$filter=IsHierarchical eq true&`$select=SchemaName,ReferencingAttribute,ReferencedEntity,ReferencingEntity"
-        $list = @($h.value)
+        $h = Get-IpList "EntityDefinitions(LogicalName='$($t.Name)')/OneToManyRelationships?`$filter=IsHierarchical eq true&`$select=SchemaName,ReferencingAttribute,ReferencedEntity,ReferencingEntity" "the hierarchical relationships of $($t.Name)"
+        if (-not $h) { continue }
+        $list = @($h.Rows)
         if ($t.Name -eq $Right) {
             if ($list.Count -ne 1) { Report 'FAIL' "$Right has $($list.Count) hierarchical relationships, expected exactly 1" }
             elseif ($list[0].ReferencingAttribute -ne 'sprk_parentrightid' -or $list[0].ReferencedEntity -ne $Right -or $list[0].ReferencingEntity -ne $Right) { Report 'FAIL' "$Right hierarchical relationship is $($list[0].SchemaName) on $($list[0].ReferencingAttribute), expected a self lookup on sprk_parentrightid" }
@@ -491,21 +497,24 @@ function Read-Checks {
         elseif ($list.Count -ne 0) { Report 'FAIL' "$($t.Name) has a hierarchical relationship; expected none" }
     }
     # Required family lookup (SystemRequired is enforced on every write).
+    $script:Step = "checking $Right.sprk_familyid"
     $fam = Get-Attr $Right 'sprk_familyid' 'LogicalName,RequiredLevel'
     if ($fam -and $fam.RequiredLevel.Value -eq 'SystemRequired') { Report 'OK' "$Right.sprk_familyid is required (SystemRequired)" }
     else { Report 'FAIL' "$Right.sprk_familyid is not SystemRequired (is '$($fam.RequiredLevel.Value)')" }
+    $gapsBefore = $script:Gaps.Count
     foreach ($t in $Tables) {
         foreach ($c in @($t.Columns | Where-Object { $_.K -eq 'Lookup' })) {
-            $rels = Get-DvOrNull "EntityDefinitions(LogicalName='$($t.Name)')/ManyToOneRelationships?`$filter=ReferencingAttribute eq '$($c.N)'&`$select=SchemaName,CascadeConfiguration" -Retries 1
-            $r = @($rels.value) | Select-Object -First 1
-            if (-not $r) { continue }
-            if ($c.Delete -and $r.CascadeConfiguration.Delete -ne $c.Delete) { Report 'FAIL' "$($t.Name).$($c.N) delete behaviour is $($r.CascadeConfiguration.Delete), expected $($c.Delete)" }
+            if (-not $c.Delete) { continue }
+            $script:Step = "checking the delete behaviour of $($t.Name).$($c.N)"
+            $gap = Get-LookupDeleteGap $t.Name $c.N $c.Delete
+            if ($gap) { Report 'FAIL' $gap }
         }
     }
-    Report 'INFO' 'relationship delete behaviours match the specification (Restrict on family, parent, office, filing type, stage, closed reason, receiving office, ISA, stamp; RemoveLink on the other specification lookups)'
+    if ($script:Gaps.Count -eq $gapsBefore) { Report 'INFO' 'relationship delete behaviours match the specification (Restrict on family, parent, office, filing type, stage, closed reason, receiving office, ISA, stamp; RemoveLink on the other specification lookups)' }
 
     Write-Host '  -- alternate keys' -ForegroundColor White
     foreach ($t in $Tables) {
+        $script:Step = "checking the alternate keys of $($t.Name)"
         $keys = Get-Keys $t.Name
         foreach ($want in $t.Keys) {
             $k = $keys | Where-Object { $_.SchemaName -eq $want.Schema } | Select-Object -First 1
@@ -524,14 +533,18 @@ function Read-Checks {
     Write-Host '  -- negative checks (no renewal rule column, no plugin)' -ForegroundColor White
     foreach ($t in $Tables) {
         # AttributeOf is set on the platform's virtual companions (<choice>name, <lookup>name, <lookup>yominame): they follow their column.
-        $labelled = @((Get-DvOrNull "EntityDefinitions(LogicalName='$($t.Name)')/Attributes?`$select=LogicalName,DisplayName,AttributeOf" -Retries 2).value | Where-Object { $_.LogicalName -like 'sprk_*' -and -not $_.AttributeOf })
-        $hits = @($labelled | Where-Object { "$($_.LogicalName) $($_.DisplayName.UserLocalizedLabel.Label)" -match 'renew|annuit' -and $_.LogicalName -notin $RenewalAllowed -and $_.LogicalName -notlike '*_base' })
-        if ($hits.Count -gt 0) { Report 'FAIL' "$($t.Name) has renewal- or annuity-named column(s) outside the allowed list: $(($hits | ForEach-Object { $_.LogicalName }) -join ', ') (FR-21)" }
-        else { Report 'OK' "$($t.Name): no renewal or annuity rule column (only the allowed standing-instruction, scope and next-renewal-date columns)" }
+        $columns = Get-IpList "EntityDefinitions(LogicalName='$($t.Name)')/Attributes?`$select=LogicalName,DisplayName,AttributeOf" "the columns of $($t.Name)"
+        if ($columns) {
+            $labelled = @($columns.Rows | Where-Object { $_.LogicalName -like 'sprk_*' -and -not $_.AttributeOf })
+            $hits = @($labelled | Where-Object { "$($_.LogicalName) $($_.DisplayName.UserLocalizedLabel.Label)" -match 'renew|annuit' -and $_.LogicalName -notin $RenewalAllowed -and $_.LogicalName -notlike '*_base' })
+            if ($hits.Count -gt 0) { Report 'FAIL' "$($t.Name) has renewal- or annuity-named column(s) outside the allowed list: $(($hits | ForEach-Object { $_.LogicalName }) -join ', ') (FR-21)" }
+            else { Report 'OK' "$($t.Name): no renewal or annuity rule column (only the allowed standing-instruction, scope and next-renewal-date columns)" }
+        }
         Test-IpPluginSteps $t.Name
     }
 
     Write-Host '  -- onboarding lookup' -ForegroundColor White
+    $script:Step = "checking table $ImportBatchTable"
     $ib = Get-DvOrNull "EntityDefinitions(LogicalName='$ImportBatchTable')?`$select=LogicalName" -Retries 1
     if (-not $ib) { Report 'DEFERRED' "$ImportBatchTable does not exist in this environment: sprk_importbatchid not added (record in notes/defer-issues.md; later column-only change)" }
     else {
@@ -545,6 +558,7 @@ function Read-Checks {
     Read-AuditSettings
 
     Write-Host '  -- solution membership' -ForegroundColor White
+    $script:Step = 'checking the solution membership'
     . (Join-Path $PSScriptRoot 'common/DataverseSolutionMembership.ps1')
     $api = "$EnvironmentUrl/api/data/v9.2"
     $headers = @{ Authorization = "Bearer $(Get-DataverseToken)"; Accept = 'application/json'; 'OData-MaxVersion' = '4.0'; 'OData-Version' = '4.0'; Consistency = 'Strong' }
@@ -569,14 +583,17 @@ function Read-Checks {
 
 # ── Probe (proves the keys with real rows, then deletes them) ────────────────────────────────────────────────────
 function Invoke-Probe {
+    $script:Step = '-Probe: reading the tables'
     $famSet = (Get-DvOrNull "EntityDefinitions(LogicalName='$Family')?`$select=EntitySetName" -Retries 2).EntitySetName
     $rightSet = (Get-DvOrNull "EntityDefinitions(LogicalName='$Right')?`$select=EntitySetName" -Retries 2).EntitySetName
     $officeSet = (Get-DvOrNull "EntityDefinitions(LogicalName='sprk_countryregion_ref')?`$select=EntitySetName" -Retries 2).EntitySetName
     if (-not $famSet -or -not $rightSet) { throw "The IP tables do not exist yet; run -Apply first." }
     foreach ($s in @($famSet, $rightSet)) {
         $n = (Invoke-Dv "${s}?`$select=createdon&`$top=1&`$count=true")
+        if ($null -eq $n.'@odata.count') { throw "the number of rows of $s was not returned; -Probe only runs on a table that is shown to be empty." }
         if ($n.'@odata.count' -gt 0) { throw "$s already holds rows; -Probe only runs on an empty table so it can delete what it wrote." }
     }
+    $script:Step = '-Probe: reading the office and the option sets'
     $office = @((Invoke-Dv "${officeSet}?`$select=sprk_countryregion_refid&`$filter=sprk_st3code eq 'US'").value)[0]
     if (-not $office) { throw 'The office US (task 011 seed) is not in sprk_countryregion_ref.' }
     $patent = (Get-DvOrNull "GlobalOptionSetDefinitions(Name='sprk_iptype')/Microsoft.Dynamics.CRM.OptionSetMetadata?`$select=Options").Options |
@@ -585,9 +602,12 @@ function Invoke-Probe {
     $results = [System.Collections.Generic.List[string]]::new()
     $failed = $false
     function Add-ProbeRow([string]$Set, $Body, [string]$Label) {
+        $script:Step = "-Probe: writing a test row in $Set"
         $r = Invoke-Dv -Path $Set -Method POST -Body $Body -ExtraHeaders @{ Prefer = 'return=representation' } -NoRetry
         $idCol = if ($Set -eq $famSet) { "${Family}id" } else { "${Right}id" }
-        $created.Add("$Set($($r.$idCol))"); return $r.$idCol
+        $created.Add("$Set($($r.$idCol))")
+        if (-not $r.$idCol) { throw "the write of a test row in $Set returned no id" }
+        return $r.$idCol
     }
     # Returns the failed write's own text, which the checks read and never print; $script:RefusalStatus is its HTTP status.
     function Test-Refused([scriptblock]$Action) {
@@ -619,23 +639,30 @@ function Invoke-Probe {
         )
         $got = $null; $usedForm = $null; $errs = @()
         foreach ($form in $forms) {
-            try { $got = Invoke-Dv -Path "$rightSet($form)?`$select=sprk_applicationnumber,sprk_identitydiscriminator" -NoRetry; $usedForm = $form; break } catch { $errs += "[$form] $($_.Exception.Message)" }
+            try { $got = Invoke-Dv -Path "$rightSet($form)?`$select=sprk_applicationnumber,sprk_identitydiscriminator" -NoRetry; $usedForm = $form; break } catch { $errs += "[$($form -replace $oid, '<office id>')] $(Get-IpStatusText $_.Exception.Data['Status'])" }
         }
         if ($got -and $got.sprk_applicationnumber -eq 'US 17/123,456') { $results.Add("PASS  retrieve by the identity key returned the right printed 'US 17/123,456' (key form: $($usedForm -replace $oid, '<office id>'))") }
         else { $failed = $true; $results.Add("FAIL  retrieve by the identity key did not work. Tried: $($errs -join ' | ')") }
-        $got2 = $null
-        try { $got2 = Invoke-Dv -Path "$rightSet(sprk_applicationnumber='US 17/123,456')?`$select=sprk_name" -NoRetry } catch { }
-        if (-not $got2) { $results.Add('INFO  a retrieve by the PRINTED number as a key is not possible (no key exists on it), as designed') }
+        # Dataverse refuses a retrieve by a column that is no key with HTTP 400 or 404; a failure of any other kind shows nothing about the keys.
+        $byPrinted = Test-Refused { Invoke-Dv -Path "$rightSet(sprk_applicationnumber='US 17/123,456')?`$select=sprk_name" -NoRetry }
+        if ($byPrinted -and $script:RefusalStatus -in 400, 404) { $results.Add('INFO  a retrieve by the PRINTED number as a key is not possible (no key exists on it), as designed') }
+        elseif ($byPrinted) { $failed = $true; $results.Add("FAIL  a retrieve by the PRINTED number as a key was not shown to be refused (message: $(Get-IpStatusText $script:RefusalStatus))") }
+        else { $failed = $true; $results.Add('FAIL  a retrieve by the PRINTED number as a key was answered; no key may exist on it') }
     }
-    catch { $failed = $true; $results.Add("FAIL  probe stopped: $($_.Exception.Message)") }
+    catch { $failed = $true; $results.Add("FAIL  probe stopped: $(Get-DvFailure $_ $script:Step)") }
     finally {
         # Rights first (Restrict), then the family.
         foreach ($ref in @($created | Sort-Object { if ($_ -like "$famSet*") { 1 } else { 0 } })) {
-            try { Invoke-Dv -Path $ref -Method DELETE -NoRetry | Out-Null } catch { $failed = $true; $results.Add("FAIL  could not delete test row $ref : $($_.Exception.Message)") }
+            try { Invoke-Dv -Path $ref -Method DELETE -NoRetry | Out-Null } catch { $failed = $true; $results.Add("FAIL  could not delete test row $ref : $(Get-DvFailure $_)") }
         }
+        $notGone = @($created | Where-Object { -not (Test-IpRowGone $_) }).Count
+        if ($notGone -eq 0) { $results.Add("PASS  every test row this probe wrote ($($created.Count)) was deleted and reads as gone") }
+        else { $failed = $true; $results.Add("FAIL  $notGone test row(s) are not shown to be gone after cleanup") }
         foreach ($s in @($famSet, $rightSet)) {
+            $script:Step = "-Probe: counting the rows left in $s"
             $left = (Invoke-Dv "${s}?`$select=createdon&`$top=1&`$count=true").'@odata.count'
-            if ($left -ne 0) { $failed = $true; $results.Add("FAIL  $s still holds $left row(s) after cleanup") } else { $results.Add("PASS  $s is empty again (every test row deleted)") }
+            if ($null -eq $left) { $failed = $true; $results.Add("FAIL  the number of rows left in $s was not returned") }
+            elseif ($left -ne 0) { $failed = $true; $results.Add("FAIL  $s still holds $left row(s) after cleanup") } else { $results.Add("PASS  $s is empty again") }
         }
     }
     Write-Host ''
@@ -646,6 +673,8 @@ function Invoke-Probe {
 }
 
 # ── Main ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+# Where the run is, for the message of a failed call.
+$Step = 'reading Dataverse'
 try {
     if ($Probe) { Invoke-Probe; exit 0 }
 
@@ -654,6 +683,7 @@ try {
         Write-Host '1. Global choices' -ForegroundColor Cyan
         foreach ($g in $NewGlobals) { Add-GlobalChoice $g }
         foreach ($n in $BoundGlobals) {
+            $Step = "global choice $n"
             if (Get-GlobalChoiceId $n) { Write-Host "  bound    global choice $n exists" -ForegroundColor Yellow }
             else { throw "Global choice $n does not exist in $EnvironmentUrl; it is created by task 010 or the platform and is never created here." }
         }
@@ -661,6 +691,7 @@ try {
         Write-Host ''
         Write-Host '2. Tables' -ForegroundColor Cyan
         foreach ($t in $Tables) {
+            $Step = "table $($t.Name)"
             Add-Table -Table $t.Name -Display $t.Display -Plural $t.Plural -Description $t.Desc -PrimaryColumn 'sprk_name' -PrimaryDisplay 'Name' `
                 -PrimaryDescription $t.Primary -PrimaryLength 400 -Ownership UserOwned -PrimarySchema 'sprk_name'
             Set-PrimaryNameLength -Table $t.Name -Column 'sprk_name' -Wanted 400
@@ -676,14 +707,17 @@ try {
             Set-EbEntity $t.Name
             # The hierarchical parent lookup is created below by Add-HierarchicalSelfLookup (a plain Add-Lookup would make it non-hierarchical,
             # and a relationship cannot be made hierarchical afterwards: first -Apply on 2026-12-08 hit this; fixed here).
-            foreach ($c in $t.Columns) { if (-not $c.Hier) { Add-SpecColumn $t.Name $c } }
+            foreach ($c in $t.Columns) { if (-not $c.Hier) { $Step = "column $($t.Name).$($c.N)"; Add-SpecColumn $t.Name $c } }
             if ($t.Name -eq $Right) {
+                $Step = "column $Right.sprk_parentrightid"
                 Add-HierarchicalSelfLookup -Table $Right -Column 'sprk_parentrightid' -SchemaName 'sprk_ParentRightId' -RelSchema 'sprk_ipright_parentright' `
                     -Display 'Parent Right' -Description 'The procedural parent: the one hierarchical self-relationship (PCT to national phase, EP to validation). Every other relation goes in sprk_iprightlink.'
+                $Step = "column $Right.sprk_familyid"
                 Set-LookupRequiredLevel -Table $Right -Column 'sprk_familyid' -Level 'SystemRequired'
-                foreach ($c in $AuditedRightColumns) { Set-LookupAudit $Right $c }
+                foreach ($c in $AuditedRightColumns) { $Step = "audit on $Right.$c"; Set-LookupAudit $Right $c }
             }
             if ($t.Name -eq $Family -or $t.Name -eq $Right) {
+                $Step = "column $($t.Name).sprk_importbatchid"
                 if (Test-TableKnown $ImportBatchTable) {
                     Add-Lookup -Column 'sprk_importbatchid' -SchemaName 'sprk_ImportBatchId' -RelSchema "sprk_importbatch_$($t.Name)_importbatchid" -Target $ImportBatchTable `
                         -Display 'Import Batch' -Description 'Landing contract: the onboarding import batch that created the record.' -MenuBehavior DoNotDisplay -DeleteBehavior 'Restrict' -EnforceDelete
@@ -696,7 +730,7 @@ try {
         Write-Host '4. Alternate keys' -ForegroundColor Cyan
         foreach ($t in $Tables) {
             Write-Host "  -- $($t.Name)" -ForegroundColor White
-            foreach ($k in $t.Keys) { Add-AlternateKey -Table $t.Name -Schema $k.Schema -Display $k.Display -Attributes $k.Attrs }
+            foreach ($k in $t.Keys) { $Step = "alternate key $($k.Schema) of $($t.Name)"; Add-AlternateKey -Table $t.Name -Schema $k.Schema -Display $k.Display -Attributes $k.Attrs }
         }
 
         Write-Host ''
@@ -704,6 +738,7 @@ try {
         if ($DryRun) { Write-Host '  dry run: publish skipped' -ForegroundColor Cyan }
         elseif (($State.Created.Count + $State.Changed.Count) -eq 0) { Write-Host '  nothing changed - no publish' -ForegroundColor Yellow }
         else {
+            $Step = "publishing $(($Tables | ForEach-Object { $_.Name }) -join ', ')"
             $entities = ($Tables | ForEach-Object { "<entity>$($_.Name)</entity>" }) -join ''
             Invoke-Dv -Path 'PublishXml' -Method POST -Body @{ ParameterXml = "<importexportxml><entities>$entities</entities></importexportxml>" } | Out-Null
             Write-Host '  customizations published' -ForegroundColor Green
@@ -726,12 +761,12 @@ try {
 }
 catch [EscalationException] {
     Write-Host ''
-    Write-Host "ESCALATION - STOPPED, nothing further was changed: $($_.Exception.Message)" -ForegroundColor Red
+    Write-Host "ESCALATION - STOPPED, nothing further was changed: $(Get-DvFailure $_)" -ForegroundColor Red
     exit 2
 }
 catch {
     Write-Host ''
-    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
+    Write-Host "ERROR: $(Get-DvFailure $_ $Step)" -ForegroundColor Red
     if ($Apply) {
         # A key Dataverse refuses is an escalation (the key design is not changed by script), not a retryable error.
         if ($_.Exception.Message -match '(?i)alternate key|EntityKey|/Keys|hierarch') { Write-Host 'ESCALATION: Dataverse refused or failed a key; do not change the key design. Report to the owner.' -ForegroundColor Red; exit 2 }

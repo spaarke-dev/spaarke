@@ -5,8 +5,6 @@
  *
  * Subscribes to the `workspace` PaneEventBus channel:
  *   - `selection_changed` — shows/clears the chip (null/empty text clears).
- *   - `tab_change`        — forwarded to the command-routing controller so
- *     the `/pin` hard slash knows the focused tab (render-free).
  *
  * Clicking the chip injects the selection as a refinement predefined prompt;
  * refinement prompts clear when a session is established.
@@ -29,11 +27,6 @@ export interface RefinementPrompt {
   prompt: string;
 }
 
-export interface SelectionChipDeps {
-  /** Focused-tab tracking sink (useCommandRouting.noteTabFocus). */
-  noteTabFocus: (tabId: string | null) => void;
-}
-
 export interface SelectionChipController {
   selectionChip: SelectionChipState | null;
   refinementPrompts: RefinementPrompt[];
@@ -43,18 +36,11 @@ export interface SelectionChipController {
   clearRefinementPrompts: () => void;
 }
 
-export function useSelectionChip(deps: SelectionChipDeps): SelectionChipController {
-  const { noteTabFocus } = deps;
-
+export function useSelectionChip(): SelectionChipController {
   const [selectionChip, setSelectionChip] = React.useState<SelectionChipState | null>(null);
   const [refinementPrompts, setRefinementPrompts] = React.useState<RefinementPrompt[]>([]);
 
   usePaneEvent("workspace", (event: WorkspacePaneEvent): void => {
-    if (event.type === "tab_change") {
-      noteTabFocus(event.tabId ?? null);
-      return;
-    }
-
     if (event.type !== "selection_changed") return;
 
     if (event.selectedText == null || event.selectedText.length === 0) {

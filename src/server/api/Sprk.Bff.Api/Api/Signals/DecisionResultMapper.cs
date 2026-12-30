@@ -490,6 +490,8 @@ public static partial class DecisionResultMapper
             "This decision is already being recorded. Wait a moment, then read the item again before sending anything.",
         [DecisionCommitReasons.IdempotencyUnavailable] =
             "The decision could not be recorded right now; nothing was done. Try again shortly with the same review id.",
+        [DecisionCommitReasons.AccessNotChecked] =
+            "The user's access could not be checked right now. This is not a missing permission. Try again shortly with the same review id.",
         [DecisionCommitReasons.ReviewChanged] =
             "This review id was already used for a different decision. Send a new decision with a new review id.",
         [DecisionCommitReasons.SendChoiceRequired] =

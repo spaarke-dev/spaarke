@@ -9,17 +9,18 @@ namespace Sprk.Bff.Api.Services.Finance;
 /// </summary>
 /// <remarks>
 /// <para><b>Mechanism (D-76).</b> A Dataverse TABLE privilege the CALLER holds, asked of Dataverse as the caller
-/// (<see cref="CallerRecordAccessProbe.CallerHoldsPrivilegeAsync"/>: on-behalf-of, uncached, fail closed). No security-role name and no
+/// (<see cref="CallerRecordAccessProbe.CallerPrivilegeAnswerAsync"/>: on-behalf-of, uncached, fail closed). No security-role name and no
 /// Entra app role. Dataverse has no custom privilege type, so the privilege has a carrier: <c>sprk_ebillingoverride</c>, a small dedicated
 /// organization-owned table (created by <c>scripts/ebilling/Deploy-EbillingOverridePrivilegeSchema.ps1</c>) that holds no rows. The
 /// administrator grants <b>Write</b> on it to the people allowed to override, in a security role (the script creates the role
 /// "eBilling Override"). The marker is Write, as the billing admin's is on <c>sprk_ruleset</c> (<c>BillingAdminAuthorization</c>).</para>
 /// <para><b>Depth.</b> Any depth counts, as for the billing admin (D-108): the check asks whether the caller holds the privilege. An
 /// organization-owned table offers only Global depth, so the question does not arise here.</para>
-/// <para><b>Fail closed.</b> No token, no OBO, a failed exchange, an unresolved caller, a non-success answer, an unreadable answer and any
-/// exception all answer <c>false</c> (the probe), and so does an exception thrown by the probe itself (here). Only a cancellation by the
-/// caller propagates.</para>
-/// <para><b>Component justification (CLAUDE.md section 11).</b> Existing: <see cref="CallerRecordAccessProbe.CallerHoldsPrivilegeAsync"/>
+/// <para><b>Fail closed, and a fault is not a "no" (#4351).</b> No OBO, a failed exchange, an unresolved caller, a non-success answer, an
+/// unreadable answer and any exception answer <see cref="CallerPrivilegeAnswer.Faulted"/>: the caller of <see cref="AnswerAsync"/> refuses, but
+/// says the check could not be made, never that the right is missing. No token is <see cref="CallerPrivilegeAnswer.NotHeld"/>. Only a
+/// cancellation by the caller propagates.</para>
+/// <para><b>Component justification (CLAUDE.md section 11).</b> Existing: <see cref="CallerRecordAccessProbe.CallerPrivilegeAnswerAsync"/>
 /// and <c>BillingAdminAuthorization</c> (the same mechanism for the rule-set admin). Extension: <c>BillingAdminAuthorization</c> builds
 /// route-filter checks whose denial is the generic <c>sdap.access.deny.insufficient_privilege</c>; the override must answer
 /// <c>ebilling.override.not_permitted</c> and must also be asked from a read route to report <c>canOverride</c>, which a filter cannot do,
@@ -43,22 +44,31 @@ public static class EbillingOverridePrivilege
     public const string RoleName = "eBilling Override";
 
     /// <summary>
-    /// Whether the CALLER holds the override privilege. False for a missing token, an unresolvable caller, a probe fault and
-    /// every other failure (the answer is "no", never "unknown"). Only the caller's own cancellation propagates.
+    /// Whether the CALLER holds the override privilege, for a read that only shows it (<c>canOverride</c>): false for a missing token, a "no"
+    /// and every fault. A write asks <see cref="AnswerAsync"/>, which keeps the two apart. Only the caller's own cancellation propagates.
     /// </summary>
     public static async Task<bool> HoldsAsync(
-        CallerRecordAccessProbe probe, string? callerBearerToken, ILogger? logger = null, CancellationToken ct = default)
+        CallerRecordAccessProbe probe, string? callerBearerToken, ILogger? logger = null, CancellationToken ct = default) =>
+        await AnswerAsync(probe, callerBearerToken, PrivilegeName, logger, ct).ConfigureAwait(false) == CallerPrivilegeAnswer.Held;
+
+    /// <summary>
+    /// Whether the CALLER holds the table privilege <paramref name="privilege"/> (the override privilege, or the billing-admin marker of the
+    /// operator finish): held, not held (Dataverse said no, or there is no caller token), or faulted (no answer). An exception thrown by the
+    /// probe is <see cref="CallerPrivilegeAnswer.Faulted"/>; only the caller's own cancellation propagates.
+    /// </summary>
+    internal static async Task<CallerPrivilegeAnswer> AnswerAsync(
+        CallerRecordAccessProbe probe, string? callerBearerToken, string privilege, ILogger? logger, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(probe);
 
         if (string.IsNullOrWhiteSpace(callerBearerToken))
         {
-            return false;
+            return CallerPrivilegeAnswer.NotHeld;
         }
 
         try
         {
-            return await probe.CallerHoldsPrivilegeAsync(callerBearerToken, PrivilegeName, ct).ConfigureAwait(false);
+            return await probe.CallerPrivilegeAnswerAsync(callerBearerToken, privilege, ct).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -67,8 +77,8 @@ public static class EbillingOverridePrivilege
         catch (Exception ex)
         {
             logger?.LogWarning(
-                "The eBilling Override privilege check faulted ({ExceptionType}); answering not held (fail closed).", ex.GetType().Name);
-            return false;
+                "The check of privilege {Privilege} faulted ({ExceptionType}); refusing (fail closed).", privilege, ex.GetType().Name);
+            return CallerPrivilegeAnswer.Faulted;
         }
     }
 }

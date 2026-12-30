@@ -191,7 +191,10 @@ public partial class RouteAuthorizationGuardTests
             + "/api/admin/onboarding/batches (create; membership of the same team, every refusal 403) and PUT "
             + "/api/admin/onboarding/batches/{batchId}/trigger-policy (membership AND the batch owned by that team; a non-member, an unknown "
             + "batch and a foreign one are the same 404), behind the same filter with OnboardingCapability.OperateBatch. Task 035 adds PUT "
-            + "/api/admin/onboarding/batches/{batchId}/fallback-team, authorized as the trigger-policy route is."),
+            + "/api/admin/onboarding/batches/{batchId}/fallback-team, authorized as the trigger-policy route is. Task 034 adds "
+            + "GET /api/admin/onboarding/batches/{batchId}/match-pairs and POST /api/admin/onboarding/batches/{batchId}/match-confirmations, "
+            + "authorized as the approve route is; inside, a caller flagged external and one without their own Read on the batch get the same 404, "
+            + "a record is read as the caller, and whoever created or staged the batch cannot confirm."),
         new GovernedFile("Api/Admin/IntakeRunsAdminEndpoints.cs", Scope.RouteLevelGate,
             "/api/admin/intake/* — intake run list and detail, intake dead-letter lists and re-drive, SystemAdmin on the group (spaarke-intake-pipeline-r1 task 023)."),
         new GovernedFile("Api/Admin/HeldEmailAdminEndpoints.cs", Scope.RouteLevelGate,
@@ -586,7 +589,7 @@ public partial class RouteAuthorizationGuardTests
             + "named in the path (Read for the read, uniform 404; Read and Write for the two decisions, ebilling.submission.decide); the eBilling kill "
             + "switch runs after it. The override additionally needs the caller's own Dataverse table privilege on sprk_ebillingoverride, asked of "
             + "Dataverse as the caller on EVERY call inside SubmissionOverrideService (EbillingOverridePrivilege, fail closed: 403 "
-            + "ebilling.override.not_permitted); Return needs no privilege (D-73). The decider, the invoice, the findings and the decision id are "
+            + "ebilling.override.not_permitted, or 503 when Dataverse gave no answer); Return needs no privilege (D-73). The decider, the invoice, the findings and the decision id are "
             + "derived server-side, never taken from the request. ISS-034 (iss034a, EB-D-244) adds POST /{submissionId}/finish-stranded: the same "
             + "Finance filter as the two decisions (Read and Write on the submission, ebilling.submission.decide) and the kill switch after it; "
             + "inside the service, as the caller and fail closed, the billing-admin marker (BillingAdminAuthorization.Admin()'s check) before the "
@@ -722,7 +725,7 @@ public partial class RouteAuthorizationGuardTests
             + "PATCH /api/ip/{table}/{id:guid}/key-fields -- the typed change of an IP right's or family's key fields. The decision is in "
             + "the handler, AS THE CALLER (IDataverseUserClient): the row is read as the caller (unreadable and missing: one 404), the "
             + "records the change names are read as the caller, and the one write is the caller's own version-conditional PATCH, so "
-            + "Dataverse applies their Write, Append and AppendTo. IP records are created through the child-records route. "
+            + "Dataverse applies their Write, Append and AppendTo; or, for a right's key facts, the application's, after the same rights are asked as the caller (see its HandlerDecision). IP records are created through the child-records route. "
             + "Task 025: DELETE /api/ip/iprightlinks/{id:guid} -- the one BFF delete of an IP link (every generic delete refuses the table); "
             + "the link, its right and the right's links are read AS THE CALLER, the required-link rule runs, and the delete is the caller's own. "
             + "Task 023 adds PATCH /api/ip/rights/{id:guid}/stage (the typed stage change) to the same group, decided the same way (see its HandlerDecision). "
@@ -1537,6 +1540,7 @@ public partial class RouteAuthorizationGuardTests
     // 163 unchanged (2026-12-09, spaarke-data-onboarding-r1 task 048): two routes added to Api/Admin/OnboardingAdminEndpoints.cs
     // (POST /batches, PUT /batches/{batchId:guid}/trigger-policy), no file added. AdminOnlyRoutes and the mechanism text updated.
     // Unchanged again (2026-12-27, the same project, task 035): PUT /batches/{batchId:guid}/fallback-team added to that file.
+    // Unchanged again (2026-12-30, the same project, task 034): GET match-pairs and POST match-confirmations added to that file.
     // 162 -> 163 (2026-12-09, spaarke-rules-engine-r1 task 210, FR-13). Net +1: Api/Rules/RulesStoreEndpoints.cs ADDED --
     // POST /api/rules/releases and GET /api/rules/releases/current under the /api/rules group (GroupGated: the /api/rules group of RulesEndpoints.cs, a pinned aggregator; each route carries
     // RequireAuthorization("SystemAdmin")). Classified by GovernedFiles and credited by AdminOnlyRoutes below. The other 29 Rules*Endpoints.cs
@@ -2267,6 +2271,8 @@ public partial class RouteAuthorizationGuardTests
                 "POST /api/admin/onboarding/batches",
                 "PUT /api/admin/onboarding/batches/{batchId:guid}/trigger-policy",
                 "PUT /api/admin/onboarding/batches/{batchId:guid}/fallback-team",
+                "GET /api/admin/onboarding/batches/{batchId:guid}/match-pairs",
+                "POST /api/admin/onboarding/batches/{batchId:guid}/match-confirmations",
             }),
         new AdminOnlyGroup("Api/Admin/IntakeRunsAdminEndpoints.cs", SystemAdminPolicy,
             "Intake run inspection and recovery: the run list and detail, the intake dead-letter lists and the re-drive of a dead-lettered "
@@ -3187,28 +3193,27 @@ public partial class RouteAuthorizationGuardTests
             + "fields per table); the stored row is read AS THE CALLER through IDataverseUserClient (:207; a 403 or 404 is the one 404); for a right, "
             + "before any rule, Write (and Append when a lookup is pointed at another record) is asked AS THE CALLER (:218 CallerWriteAsync, WhoAmI and RetrievePrincipalAccess "
             + "under their token; a right that is missing is 403, a question that gets no answer 503), then the stored stage, lifecycle and closed reason are compared with the application's read of them "
-            + "(DEF-40 (c), :220 StoredStatusRefusalAsync, app-only read by primary key; its status, filing type and parent reach no rule and no answer, its two base dates are what the rules, the comparisons and the change request go by; a "
-            + "different status, filing type or parent, or a base date only the caller's read has, is 500, a moved version 409, nothing written); the IP "
-            + "checks read the records the change names as the caller (:238, OwnedChildWrite.CallerDisplayRecords); the one write of a change without another parent, filing type or filing date is the "
+            + "(DEF-40 (c), :220 StoredStatusRefusalAsync, app-only read by primary key; its status, filing type, parent and family reach no rule and no answer, its two base dates are what the rules, the comparisons and the change request go by; a "
+            + "different status, filing type, parent or family, or a base date only the caller's read has, is 500, a moved version 409, nothing written); the IP "
+            + "checks read the records the change names as the caller (:238, OwnedChildWrite.CallerDisplayRecords); the one write of a change without another family, parent, filing type or filing date is the "
             + "caller's own PATCH through IDataverseUserClient (:390), conditional on the version read, so Dataverse decides Write, Append "
-            + "and AppendTo on the row and on every record it binds. A change that gives a right another parent, filing type or filing date is written by the application instead: directly before it, "
-            + "Read, Write and Append on the right, and Read and AppendTo on every record a lookup newly names, and Read on a parent that is replaced or cleared, are asked AS THE CALLER, and that no other column of the write is "
+            + "and AppendTo on the row and on every record it binds. A change that gives a right another family, parent, filing type or filing date is written by the application instead: directly before it, "
+            + "Read, Write and Append on the right, and Read and AppendTo on every record a lookup newly names, and Read on a parent that is replaced or cleared and on the family that is replaced, are asked AS THE CALLER, and that no other column of the write is "
             + "field-secured (CallerMayMakeChangeAsync; 403 record_creation.denied, or 503 when a question gets no answer, nothing written); the write is one ExecuteTransaction on the version read first, of a closed set of "
             + "columns (ApplicationColumns, IpKeyFieldApplicationWriteGuardTests) with sprk_keychangebyid, the change request row and, for a validation whose parent alone changes, its creating Action's "
-            + "sprk_basedate (ActionToTakeAlongAsync, the shared decision and trust check). A change with another parent runs that transaction inside the ONE reparent (MoveParentAsync, IRecordOwnershipResolver.ReparentAsync, after the caller's "
-            + "Read and AppendTo on the new parent), which settles the owner app-only; its refusal is one fixed text (403, or 500 when it could not be decided), nothing written; an owner that was not settled after the write is 409 record_owner_unsettled, "
-            + "(before that reparent and after the caller's rights the parents above the new parent are read app-only, ParentChainRefusalAsync: a parent that is the right itself or is filed below it is 400 ip_parent_not_possible, one fixed text without an id; parents not followed to the top are 500 ip_check_failed) "
-            + "after which the Action's date is set by the right as it is then and a second change request is recorded (OwnerUnsettledAsync). A transaction Dataverse refused is 500 ip_check_failed, nothing changed; a fault without a known outcome is 503 ip_save_not_confirmed. The stored base dates are the application's read, "
+            + "sprk_basedate (ActionToTakeAlongAsync, the shared decision and trust check). A change with another parent or family (sent alone, with its stamp) runs that transaction inside the ONE reparent (MoveParentAsync, IRecordOwnershipResolver.ReparentAsync, after the caller's "
+            + "Read and AppendTo on the new one), which settles the owner app-only; its refusal is one fixed text (403, or 500 when it could not be decided), nothing written; an owner that was not settled after the write is 409 record_owner_unsettled, "
+            + "(before that reparent and after the caller's rights the parents above the new parent are read app-only, ParentChainRefusalAsync: a parent that is the right itself or is filed below it is 400 ip_parent_not_possible, one fixed text without an id; parents not followed to the top are 500 ip_check_failed; at the same place the first filing right of the family that is replaced is read app-only, FirstFilingRefusalAsync: when it is the right itself, 409 ip_first_filing_of_family, a family that is not read 500 ip_check_failed) "
+            + "after which the Action's date is set by the right as it is then and a second change request is recorded (OwnerUnsettledAsync). A transaction Dataverse refused is 500 ip_check_failed, nothing changed; a fault without a known outcome is 503 ip_save_not_confirmed; after every fault of a sent transaction the change request it carried is read app-only by its own id (IpProcessingJobStore.EnsureLandedAsync): when it is there the change is saved and goes on as such, when it can't be read a refusal is 503 ip_save_not_confirmed, and nothing of the row is answered. The stored base dates are the application's read, "
             + "after the caller's own read of the right. A parent the filing date comes from is read AS THE CALLER; when they opened it and it shows no filing date, whether one is stored is read app-only by primary key "
             + "(IpInternationalFilingDateRule.ParentAsync), and one that is stored is the refusal of a parent they can't open, which names no date; the parent's filing type goes the same way (StoredTypeReads). The rights filed under the right are listed app-only with their "
-            + "filing types (IpRightsBelow); one the caller can't open refuses the change with one fixed text, without an id or a count. Task 030: a right's FAMILY MOVE first asks AppendTo on the new "
-            + "family AS THE CALLER (MoveFamilyAsync, CallerWriteAuthorization.CheckCallerMayAppendToAsync; a denial is the one 404) "
-            + "before the ONE reparent (IRecordOwnershipResolver.ReparentAsync) decides the owner app-only and runs that same PATCH. B4: a new filing type on "
+            + "filing types (IpRightsBelow); one the caller can't open refuses the change with one fixed text, without an id or a count. "
+            + "B4: a new filing type on "
             + "a right in an active stage reads the new type's creating-action code AS THE CALLER and needs the base date it names (BaseDateRefusalAsync; "
             + "400 ip_base_date_required, nothing written). Before the write of another filing type or filing date, after the caller's Write is confirmed, the right's creating Action is read app-only by primary key at its four "
             + "ids (CreatingActionAsync, IpCreatingActionWriter.ReadActionsOfAsync; a fault is 500, nothing written). An Action of the earlier filing type is told in the 200 answer as fixed sentences without an id, a name, a date "
-            + "or a number. After the commit an active right with no creating Action raises CONFIRMED (IpCreatingActionRaiser.AfterStageMoveHookAsync, which asks AppendTo AS THE CALLER); after a change with another parent a raise refused for them is told in the 200 answer as one fixed sentence, else it never changes the answer. The change request row of another parent, filing type or filing date "
-            + "(IpBaseDateChange.ChangeRowAsync: ids, codes and the replaced date, owned by the Secure Record owner team, never read back to the caller) is in that transaction; without it nothing is written (503 or 500). Another filing date of a right that is a PCT application or a European patent before or after the change "
+            + "or a number. After the commit an active right with no creating Action raises CONFIRMED (IpCreatingActionRaiser.AfterStageMoveHookAsync, which asks AppendTo AS THE CALLER); after a change with another parent a raise refused for them is told in the 200 answer as one fixed sentence, else it never changes the answer. The change request row of another family, parent, filing type or filing date "
+            + "(IpBaseDateChange.ChangeRowAsync: the right's id, codes and the replaced date, no family and no parent, owned by the Secure Record owner team, never read back to the caller) is in that transaction; without it nothing is written (503 or 500). Another filing date of a right that is a PCT application or a European patent before or after the change "
             + "(SourceFilingDateAsync, the filing types' codes read AS THE CALLER) is 503 while the setting Ip:PctFilingDateCorrection:Enabled is off, except the first date of a right that holds none; on, the 200 answer has two fixed sentences and no other right is read or written."),
         new HandlerDecision("DELETE /api/ip/iprightlinks/{id:guid}", "DeleteLinkAsync", "IDataverseUserClient",
             new[] { "IpLinkChange.DeleteAsync" },
@@ -3281,7 +3286,8 @@ public partial class RouteAuthorizationGuardTests
             + "request, so a stage change committed in between is a 409 with nothing written. The dates are not field-secured (IpBaseDateChangeFieldSecurityGuardTests); the "
             + "Action update's callers are pinned (IpCreatingActionWriterGuardTests). Known limits: rights checked before the write can change in between. "
             + "Another filing date or entry date, or another base date of the Action while both dates stay, adds the create of one change request row to that transaction (ChangeRowAsync, IpProcessingJobStore.RowForTransaction: ids and the replaced date, owned by the Secure Record owner "
-            + "team, never read back to the caller); without an owner team nothing is written (503). Another filing date of a PCT application or a European patent (DateCorrectionAsync, the filing type's code read AS THE CALLER) is 503 "
+            + "team, never read back to the caller); without an owner team nothing is written (503). After every fault of a sent transaction that row is read app-only by its own id (IpProcessingJobStore.EnsureLandedAsync): when it is there the change is saved. A write without such a row (nothing changes) that was refused is followed by one app-only read of the columns it names and of its Actions (EnsureHeldAsync): when they hold what it gives, it is saved; when they can't be read, 500 ip_save_not_confirmed. "
+            + "Another filing date of a PCT application or a European patent (DateCorrectionAsync, the filing type's code read AS THE CALLER) is 503 "
             + "ip_pct_filing_date_not_available for every one of them while the setting Ip:PctFilingDateCorrection:Enabled is off, except the first date of one that holds none (204, no other right read or written). On, the rights directly below that take their date from it (the phase rights of a PCT application, the validations and the unitary patent of a European patent) are listed AS THE CALLER before the write "
             + "(IpPctFilingDateCorrection.ReadableRightsBelowAsync); after it, each is read again AS THE CALLER and the application writes its filing date and the caller's name only, conditional on the version read, "
             + "when it still holds the replaced date or none (CopyAsync; Read on that right is what the caller needs, not Write). A validation's creating Action, read app-only at its ids (ActionToMoveAsync, the same trust check), gets the same "

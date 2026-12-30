@@ -38,7 +38,7 @@ function global:Invoke-RestMethod {
     if (-not ([string]$Uri).StartsWith($w.Base)) { throw "FAKE: unexpected address $Uri" }
     $p = ([string]$Uri).Substring($w.Base.Length)
     $page = { param($rows) [pscustomobject]@{ value = @($rows) } }
-    $role = { param($id, $name, $root) [pscustomobject]@{ roleid = $id; name = $name; _parentrootroleid_value = $root; isinherited = 1 } }
+    $role = { param($id, $name, $root) [pscustomobject]@{ roleid = $id; name = $name; _parentrootroleid_value = $root; isinherited = 1; _businessunitid_value = $global:W.Unit } }
     $team = [pscustomobject]@{ teamid = $w.Team; name = 'Main unit'; isdefault = $true; teamtype = 0; _businessunitid_value = $w.Unit }
     if ($p -match '^systemusers\?') { return & $page ([pscustomobject]@{ systemuserid = 'u-1'; fullname = 'onboarding job'; _businessunitid_value = $w.Unit; azureactivedirectoryobjectid = 'o-1'; isdisabled = $false }) }
     if ($p -match '/systemuserroles_association') { return & $page (& $role 'mig-copy' 'Spaarke Onboarding Migration' $w.Migration) }

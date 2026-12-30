@@ -18,7 +18,8 @@ namespace Sprk.Onboarding.Job.Stages.Validate.Checks;
 /// A linked or an inactive contact rejects its row. Dropped and skipped rows are not asked about and not counted.
 /// </summary>
 /// <remarks>
-/// <para><b>What blocks:</b> an answer that was not given; a users-map entry that now gives another person than the map stage staged; a
+/// <para><b>What blocks:</b> an answer that was not given, also about a contact that only a dedupe key ties to a record, whether or not a
+/// person confirmed the match; a users-map entry that now gives another person than the map stage staged; a
 /// <c>matchOn</c> rule on such a column; a value there that no descriptor makes a lookup. The columns are those the owner-answers route
 /// names; a table without them reads "not known", and the section of that route blocks.</para>
 /// <para>Two passes over a table, after one over all of them for the questions. Held are the distinct questions and their answers.</para>
@@ -29,6 +30,9 @@ internal sealed class PeopleCheck(
     KeyIndexes indexes, DedupeDecisions decisions, ParentRecords records, MappedRowReader rows, TableDescriptorRegistry descriptors,
     PersonAnswersClient people, IOptions<ValidationOptions> options, ILogger<PeopleCheck> logger) : IValidationCheck
 {
+    /// <summary>The cause of a contact that only a dedupe key ties to a record: nothing answers yet for that record.</summary>
+    internal const string CauseTiedByKey = "tied-by-key";
+
     public string SectionName => RequiredChecks.People;
 
     /// <exception cref="StageRefusedException">There are more questions than calls allowed, or the mapped rows are not those of the summary.</exception>
@@ -282,8 +286,15 @@ internal sealed class PeopleCheck(
         else if (named.BatchRow >= 0)
         {
             var isTiedByKey = decided.Records.TryGetValue(named.BatchRow, out var record) && record.IsByKey;
-            tally.TiedByKey += isTiedByKey ? 1 : 0;
-            tally.CreatedByBatch += isTiedByKey ? 0 : 1;
+            if (isTiedByKey)
+            {
+                tally.TiedByKey++;
+                Undecided(CauseTiedByKey); // the question names a contact by its source key, which this record does not have
+            }
+            else
+            {
+                tally.CreatedByBatch++;
+            }
         }
         else if (named.HasNoRecord)
         {

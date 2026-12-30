@@ -89,6 +89,8 @@
 
 .NOTES
     OPERATOR-RUN. Auth: the operator's own `az login` (System Administrator in the environment). No secrets.
+    Every list is read to its last page and must be returned: one that is not stops -Apply, -ApplyRoles and -MaskCheck (exit 1) and is
+    a FAIL in the checks (-Verify, and the checks after -Apply).
     Exit codes: 0 = done / nothing to do / dry run / VERIFY PASS / PROBE PASS; 1 = VERIFY FAIL, PROBE FAIL or an error;
     2 = escalation (a conflicting existing item; nothing further changed).
 #>
@@ -305,20 +307,6 @@ function Report([string]$Kind, [string]$What) {
     if ($Kind -eq 'PENDING') { $script:Pending.Add($What) }
 }
 
-# What is printed of a failed call: the step, its table or column, and the HTTP status code; nothing else of the error. A text that this
-# script throws itself is kept whole. A failed Invoke-Dv call carries its status in Data.
-function Get-DvFailure($Failure, [string]$Step) {
-    $x = $Failure.Exception
-    $fromInvokeDv = $x.Data.Contains('Status')
-    if (-not $fromInvokeDv -and ($x -is [EscalationException] -or $x.WasThrownFromThrowStatement)) {
-        # Two texts of the shared module quote another error; the quotation is left out.
-        return $x.Message -replace '(?s)^(Could not get a Dataverse token from Azure CLI) \(.*\)(\. Run ''az login''\.)$', '$1$2' `
-            -replace '(?s)^(\S+ create was refused as a duplicate) \(.*\)( but the column is not readable after 60 s\.)$', '$1$2'
-    }
-    $code = if ($fromInvokeDv) { $x.Data['Status'] } else { $x.Response.StatusCode }
-    "$(if ($Step) { "$Step failed: " })$(if ($code) { "HTTP $([int]$code)" } else { 'no HTTP status' })"
-}
-
 # ── Apply helpers ────────────────────────────────────────────────────────────────────────────────────────────────
 function Set-TableAudit([string]$Table) {
     $path = "EntityDefinitions(LogicalName='$Table')"
@@ -356,7 +344,7 @@ function Add-SpecColumn([string]$Table, $c) {
 
 # ── Column security and the profile ──────────────────────────────────────────────────────────────────────────────
 function Get-FieldPermission([string]$Profile, [string]$Table, [string]$Column) {
-    @((Invoke-Dv "fieldpermissions?`$select=fieldpermissionid,canread,cancreate,canupdate&`$filter=_fieldsecurityprofileid_value eq $Profile and entityname eq '$Table' and attributelogicalname eq '$Column'").value) | Select-Object -First 1
+    @(Get-IpListOrStop "fieldpermissions?`$select=fieldpermissionid,canread,cancreate,canupdate&`$filter=_fieldsecurityprofileid_value eq $Profile and entityname eq '$Table' and attributelogicalname eq '$Column'" "the permission of '$ProfileName' on $Table.$Column") | Select-Object -First 1
 }
 
 function Set-ColumnSecured([string]$Table, [string]$Column, [bool]$Value) {
@@ -376,8 +364,7 @@ function Test-ColumnSecured([string]$Table, [string]$Column) {
 function Add-FieldSecurity {
     Write-Host '  -- profile' -ForegroundColor White
     $script:Step = "the profile '$ProfileName'"
-    $prof = Get-DvOrNull "fieldsecurityprofiles?`$select=fieldsecurityprofileid,name&`$filter=name eq '$ProfileName'" -Retries 2
-    $found = @($prof.value)
+    $found = @(Get-IpListOrStop "fieldsecurityprofiles?`$select=fieldsecurityprofileid,name&`$filter=name eq '$ProfileName'" "the field security profiles named '$ProfileName'")
     if ($found.Count -gt 1) { throw [EscalationException]::new("$($found.Count) field security profiles are named '$ProfileName'; exactly one is allowed. Owner decision needed.") }
     if ($found.Count -eq 1 -and "$($found[0].fieldsecurityprofileid)".ToLower() -ne $ProfileId) { throw [EscalationException]::new("Profile '$ProfileName' exists with id $($found[0].fieldsecurityprofileid), not the fixed id $ProfileId. Owner decision needed.") }
     if ($found.Count -eq 1) { $State.Skipped.Add("profile $ProfileName"); Write-Host "  skipped  profile '$ProfileName' (exists)" -ForegroundColor Yellow }
@@ -425,8 +412,8 @@ function Add-FieldSecurity {
     if (-not $DryRun) {
         $api = "$EnvironmentUrl/api/data/v9.2"
         $headers = @{ Authorization = "Bearer $(Get-DataverseToken)"; Accept = 'application/json'; 'OData-MaxVersion' = '4.0'; 'OData-Version' = '4.0'; Consistency = 'Strong' }
-        $sol = Invoke-RestMethod -Uri "$api/solutions?`$select=solutionid&`$filter=uniquename eq '$SolutionUniqueName'" -Headers $headers
-        $membership = Get-DvSolutionMembership -Api $api -Headers $headers -SolutionId $sol.value[0].solutionid
+        $sol = @(Get-IpListOrStop "solutions?`$select=solutionid&`$filter=uniquename eq '$SolutionUniqueName'" "the solution $SolutionUniqueName")
+        $membership = Get-DvSolutionMembership -Api $api -Headers $headers -SolutionId $sol[0].solutionid
         if (Test-DvInSolution -Membership $membership -ComponentId $ProfileId) { Write-Host "  skipped  profile is in $SolutionUniqueName" -ForegroundColor Yellow }
         else {
             Invoke-Dv -Path 'AddSolutionComponent' -Method POST -Body @{ ComponentId = $ProfileId; ComponentType = 70; SolutionUniqueName = $SolutionUniqueName; AddRequiredComponents = $false } | Out-Null
@@ -437,19 +424,18 @@ function Add-FieldSecurity {
 
 # ── Roles ────────────────────────────────────────────────────────────────────────────────────────────────────────
 function Get-RootBusinessUnitId {
-    $r = @((Invoke-Dv 'businessunits?$select=businessunitid&$filter=_parentbusinessunitid_value eq null').value)
+    $r = @(Get-IpListOrStop 'businessunits?$select=businessunitid&$filter=_parentbusinessunitid_value eq null' 'the root business unit')
     if ($r.Count -ne 1) { throw "Expected one root business unit, found $($r.Count)." }
     return ([string]$r[0].businessunitid).ToLower()
 }
 function Get-RootRoleByName([string]$Name) {
     $n = $Name -replace "'", "''"
-    $r = Invoke-Dv "roles?`$select=roleid,name,_businessunitid_value,_parentrootroleid_value&`$filter=name eq '$n'"
-    @($r.value | Where-Object { $_._parentrootroleid_value -eq $_.roleid })
+    Get-IpListOrStop "roles?`$select=roleid,name,_businessunitid_value,_parentrootroleid_value&`$filter=name eq '$n'" "the roles named '$Name'" |
+        Where-Object { $_._parentrootroleid_value -eq $_.roleid }
 }
 function Get-RolePrivilegeMap([string]$Id) {
-    $r = Invoke-Dv "RetrieveRolePrivilegesRole(RoleId=$Id)"
     $m = @{}
-    foreach ($p in @($r.RolePrivileges)) { $m[([string]$p.PrivilegeId).ToLower()] = [pscustomobject]@{ Name = [string]$p.PrivilegeName; Depth = [string]$p.Depth } }
+    foreach ($p in @(Get-IpListOrStop "RetrieveRolePrivilegesRole(RoleId=$Id)" "the privileges of the role $Id" 'RolePrivileges')) { $m[([string]$p.PrivilegeId).ToLower()] = [pscustomobject]@{ Name = [string]$p.PrivilegeName; Depth = [string]$p.Depth } }
     return $m
 }
 function Wait-Settled([scriptblock]$Read, [scriptblock]$Test, [int]$Tries = 8, [int]$Seconds = 3) {
@@ -461,10 +447,10 @@ function Wait-Settled([scriptblock]$Read, [scriptblock]$Test, [int]$Tries = 8, [
 function Get-TablePrivileges([string]$Table) {
     $e = Get-DvOrNull "EntityDefinitions(LogicalName='$Table')?`$select=SchemaName,OwnershipType" -Retries 0
     if (-not $e) { return $null }
-    $r = Invoke-Dv "privileges?`$select=name,privilegeid,canbebasic,canbedeep,canbeglobal&`$filter=endswith(name,'$($e.SchemaName)')"
+    $rows = @(Get-IpListOrStop "privileges?`$select=name,privilegeid,canbebasic,canbedeep,canbeglobal&`$filter=endswith(name,'$($e.SchemaName)')" "the privileges of $Table")
     $map = [ordered]@{}
     foreach ($v in $AllVerbs) {
-        $p = @($r.value | Where-Object { $_.name -ceq "prv$v$($e.SchemaName)" })
+        $p = @($rows | Where-Object { $_.name -ceq "prv$v$($e.SchemaName)" })
         if ($p.Count -eq 1) { $map[$v] = [pscustomobject]@{ Verb = $v; Name = [string]$p[0].name; Id = ([string]$p[0].privilegeid).ToLower(); Deep = [bool]$p[0].canbedeep; Global = [bool]$p[0].canbeglobal } }
     }
     return [pscustomobject]@{ Table = $Table; Ownership = [string]$e.OwnershipType; Privs = $map }
@@ -512,7 +498,7 @@ function Get-RoleExcess($Have, $Set, [string[]]$Unsecured = @()) {
 }
 
 function Test-RoleCopies([string]$RoleId, $Wanted, [string]$RoleLabel, [string[]]$AllowedTeams = @(), $Set, [string[]]$Unsecured = @()) {
-    $copies = @((Invoke-Dv "roles?`$select=roleid,_businessunitid_value&`$filter=_parentrootroleid_value eq $RoleId and roleid ne $RoleId").value)
+    $copies = @(Get-IpListOrStop "roles?`$select=roleid,_businessunitid_value&`$filter=_parentrootroleid_value eq $RoleId and roleid ne $RoleId" "the business-unit copies of the role $RoleLabel")
     $bad = @()
     $earlyCopies = @()
     $deeperCopies = @()
@@ -540,7 +526,7 @@ function Test-RoleCopies([string]$RoleId, $Wanted, [string]$RoleLabel, [string[]
     # uac-r2 K-1: a role goes to users directly, never to a business unit's default team. The one exception the owner decided
     # (2026-12-08, DEF-3) is the owner team $IpTeamName holding the IP User role; any other team holding either role is a gap.
     $teams = @()
-    foreach ($rid in @($RoleId) + @($copies | ForEach-Object { ([string]$_.roleid).ToLower() })) { $teams += @((Invoke-Dv "roles($rid)/teamroles_association?`$select=name,isdefault").value) }
+    foreach ($rid in @($RoleId) + @($copies | ForEach-Object { ([string]$_.roleid).ToLower() })) { $teams += @(Get-IpListOrStop "roles($rid)/teamroles_association?`$select=name,isdefault" "the teams holding the role $rid") }
     $bad = @($teams | Where-Object { $_.name -notin $AllowedTeams -or $_.isdefault })
     if ($bad.Count) { Report 'FAIL' "$RoleLabel is held by team(s) $(($bad | ForEach-Object { $_.name }) -join ', '): only the owner team(s) [$($AllowedTeams -join ', ')] may hold it, never a default team (uac-r2 K-1; owner decision DEF-3)" }
     elseif ($teams.Count) { Report 'OK' "$RoleLabel is held by the owner team '$(($teams | Select-Object -First 1).name)' only (no default team)" }
@@ -609,11 +595,11 @@ function Sync-Role([string]$RoleId, [string]$RoleName, [bool]$IsAdmin, [string]$
 }
 
 # ── Team and profile membership (owner decision 2026-12-08, DEF-3) ──────────────────────────────────────────────
-function Get-IpTeams { @((Invoke-Dv "teams?`$select=teamid,name,teamtype,isdefault,_businessunitid_value&`$filter=name eq '$($IpTeamName -replace "'", "''")'").value) }
+function Get-IpTeams { @(Get-IpListOrStop "teams?`$select=teamid,name,teamtype,isdefault,_businessunitid_value&`$filter=name eq '$($IpTeamName -replace "'", "''")'" "the teams named '$IpTeamName'") }
 function Get-BffUsers {
     $out = @()
     foreach ($id in $BffApplicationIds) {
-        $u = @((Invoke-Dv "systemusers?`$select=systemuserid,fullname,applicationid&`$filter=applicationid eq $id").value) | Select-Object -First 1
+        $u = @(Get-IpListOrStop "systemusers?`$select=systemuserid,fullname,applicationid&`$filter=applicationid eq $id" "the application user of appId $id") | Select-Object -First 1
         $out += [pscustomobject]@{ AppId = $id; User = $u }
     }
     return $out
@@ -627,13 +613,9 @@ function Add-Association([string]$Path, [string]$TargetPath) {
 # The units are found as Set-CustomerOwnerTeams.ps1 finds them: the root is the unit with no parent, the Secure Record unit is read by
 # Dataverse's own name filter, the reserved units (ontology writer, External Collaborators, Direct messages) by the shared helper, and the
 # customer unit is a direct child of the root that is none of those.
-function Get-AllBusinessUnits {
-    $out = @(); $next = 'businessunits?$select=businessunitid,name,_parentbusinessunitid_value'
-    while ($next) { $page = Invoke-Dv $next; $out += @($page.value); $next = $page.'@odata.nextLink' }
-    return $out
-}
+function Get-AllBusinessUnits { @(Get-IpListOrStop 'businessunits?$select=businessunitid,name,_parentbusinessunitid_value' 'the business units') }
 function Get-NamedBusinessUnitIds([string]$Name) {
-    @((Invoke-Dv "businessunits?`$select=businessunitid&`$filter=name eq '$($Name -replace "'", "''")'").value | ForEach-Object { ([string]$_.businessunitid).ToLower() })
+    @(Get-IpListOrStop "businessunits?`$select=businessunitid&`$filter=name eq '$($Name -replace "'", "''")'" "the business units named '$Name'" | ForEach-Object { ([string]$_.businessunitid).ToLower() })
 }
 function Get-IpTeamPlacement {
     $api = "$EnvironmentUrl/api/data/v9.2"
@@ -657,6 +639,8 @@ function Get-IpTeamPlacement {
         if ($named.Count -ne 1) { throw [EscalationException]::new("Expected exactly one business unit named '$CustomerBusinessUnitName'; found $($named.Count).") }
         $requested = $named[0]
     }
+    # Without the Secure Record unit nothing is placed: the callers report the missing unit (SecureId).
+    if (-not $secureId) { return [pscustomobject]@{ Units = $units; RootId = $rootId; SecureId = $null; Resolution = [pscustomobject]@{ Status = 'NoSecureUnit'; Reason = ''; Candidates = @(); BusinessUnitId = $null } } }
     $res = Resolve-IpTeamBusinessUnit -Units $units -RootId $rootId -SecureId $secureId -ReservedIds @($reserved) -RequestedId $requested
     return [pscustomobject]@{ Units = $units; RootId = $rootId; SecureId = $secureId; Resolution = $res }
 }
@@ -707,12 +691,12 @@ function Sync-IpTeam([bool]$Write) {
     if (-not $teamId) { return }
     # Team role: exactly the IP User role, and only on a team that passed the placement assertion above.
     if (-not $grantRole) {
-        $heldNow = @((Invoke-Dv "teams($teamId)/teamroles_association?`$select=roleid,name").value)
+        $heldNow = @(Get-IpListOrStop "teams($teamId)/teamroles_association?`$select=roleid,name" "the roles of the team '$IpTeamName'")
         if ($heldNow.Count) { Report 'FAIL' "team '$IpTeamName' sits in the root business unit and holds role(s) [$(($heldNow | ForEach-Object { $_.name }) -join ', ')]; remove them (no customer business unit exists)" }
     }
     else {
         $userRole = Get-DvOrNull "roles($IpUserRoleId)?`$select=roleid,name" -Retries 0
-        $held = @((Invoke-Dv "teams($teamId)/teamroles_association?`$select=roleid,name").value)
+        $held = @(Get-IpListOrStop "teams($teamId)/teamroles_association?`$select=roleid,name" "the roles of the team '$IpTeamName'")
         if ($held.Count -gt 0 -and (@($held | Where-Object { ([string]$_.roleid).ToLower() -eq $IpUserRoleId }).Count -eq 0 -or $held.Count -gt 1)) {
             Report 'FAIL' "team '$IpTeamName' holds role(s) [$(($held | ForEach-Object { $_.name }) -join ', ')]; it must hold '$IpUserRoleName' only"
         }
@@ -727,11 +711,11 @@ function Sync-IpTeam([bool]$Write) {
     # Profile members: the team, and the BFF application users directly.
     $prof = Get-DvOrNull "fieldsecurityprofiles($ProfileId)?`$select=name" -Retries 0
     if (-not $prof) { Report 'MISSING' "profile '$ProfileName' (run -Apply first)"; return }
-    $pTeams = @((Invoke-Dv "fieldsecurityprofiles($ProfileId)/teamprofiles_association?`$select=teamid,name,isdefault").value)
+    $pTeams = @(Get-IpListOrStop "fieldsecurityprofiles($ProfileId)/teamprofiles_association?`$select=teamid,name,isdefault" "the team members of '$ProfileName'")
     if (@($pTeams | Where-Object { ([string]$_.teamid).ToLower() -eq $teamId }).Count -gt 0) { Report 'OK' "team '$IpTeamName' is a member of '$ProfileName'"; $State.Skipped.Add("profile team") }
     elseif (-not $Write) { Report 'MISSING' "team '$IpTeamName' is not a member of '$ProfileName'" }
     else { Add-Association "fieldsecurityprofiles($ProfileId)/teamprofiles_association" "teams($teamId)"; $State.Changed.Add("profile team"); Report 'OK' "CHANGED team '$IpTeamName' added to '$ProfileName'" }
-    $pUsers = @((Invoke-Dv "fieldsecurityprofiles($ProfileId)/systemuserprofiles_association?`$select=systemuserid,fullname,applicationid").value)
+    $pUsers = @(Get-IpListOrStop "fieldsecurityprofiles($ProfileId)/systemuserprofiles_association?`$select=systemuserid,fullname,applicationid" "the user members of '$ProfileName'")
     foreach ($b in (Get-BffUsers)) {
         if (-not $b.User) { Report 'FAIL' "no application user for appId $($b.AppId) in this environment"; continue }
         $uid = ([string]$b.User.systemuserid).ToLower()
@@ -742,7 +726,7 @@ function Sync-IpTeam([bool]$Write) {
     # Dev only: the signed-in operator joins the team so the read check can run.
     if ($AddSignedInUserToTeam -and $Write) {
         $me = ([string](Invoke-Dv 'WhoAmI').UserId).ToLower()
-        $mem = @((Invoke-Dv "teams($teamId)/teammembership_association?`$select=systemuserid,fullname").value)
+        $mem = @(Get-IpListOrStop "teams($teamId)/teammembership_association?`$select=systemuserid,fullname" "the members of the team '$IpTeamName'")
         if (@($mem | Where-Object { ([string]$_.systemuserid).ToLower() -eq $me }).Count -gt 0) { Report 'OK' "signed-in user is already a member of '$IpTeamName'"; $State.Skipped.Add("team member operator") }
         else { Add-Association "teams($teamId)/teammembership_association" "systemusers($me)"; $State.Changed.Add("team member operator"); Report 'OK' "CHANGED signed-in user ($me) added to '$IpTeamName' (dev only)" }
     }
@@ -751,49 +735,69 @@ function Sync-IpTeam([bool]$Write) {
 # Read-only checks of the team and profile state (also run by -Verify).
 function Test-IpTeamAndProfile {
     Write-Host '  -- team and profile membership (owner decision DEF-3)' -ForegroundColor White
-    $found = @(Get-IpTeams)
+    $read = Invoke-IpCheck { @{ Teams = @(Get-IpTeams) } }
+    if (-not $read) { return }
+    $found = @($read.Teams)
     if ($found.Count -ne 1) { Report 'MISSING' "team '$IpTeamName' ($($found.Count) found)"; return }
     $teamId = ([string]$found[0].teamid).ToLower()
-    $placement = Get-IpTeamPlacement
-    $res = $placement.Resolution
-    $teamBu = ([string]$found[0]._businessunitid_value).ToLower()
-    if ($found[0].teamtype -ne 0 -or $found[0].isdefault) { Report 'FAIL' "team '$IpTeamName' is not a non-default owner team" }
-    elseif ($res.Status -eq 'Refused') { Report 'FAIL' "IP owner team business-unit placement: $($res.Reason)" }
-    elseif ($res.Status -eq 'RootOnly') { Report 'FAIL' "IP owner team business-unit placement: $($res.Reason); the team must hold no role until a customer business unit exists" }
-    elseif (-not $placement.SecureId) { Report 'FAIL' "IP owner team business-unit placement: no business unit is named '$SecureBusinessUnitName' (pass -SecureBusinessUnitName)" }
-    elseif ($teamBu -notin @($res.Candidates)) { Report 'FAIL' "IP owner team business-unit placement: team '$IpTeamName' is in business unit $teamBu, not the customer business unit ($(@($res.Candidates) -join ', '))" }
-    elseif (-not (Test-IpOwnerTeamPlacement -Units $placement.Units -TeamBusinessUnitId $teamBu -SecureBusinessUnitId $placement.SecureId)) { Report 'FAIL' "IP owner team business-unit placement refused: team '$IpTeamName' is in an unacceptable business unit ($teamBu)" }
-    else { Report 'OK' "team '$IpTeamName': owner team, customer business unit $teamBu, not a default team" }
-    $held = @((Invoke-Dv "teams($teamId)/teamroles_association?`$select=roleid,name").value)
-    if ($held.Count -eq 1 -and ([string]$held[0].roleid).ToLower() -eq $IpUserRoleId) { Report 'OK' "team holds '$IpUserRoleName' and no other role" }
-    else { Report 'FAIL' "team holds [$(($held | ForEach-Object { $_.name }) -join ', ')]; expected '$IpUserRoleName' only" }
-    # The team: no BFF application user, no flagged-external user.
-    $mem = @((Invoke-Dv "teams($teamId)/teammembership_association?`$select=systemuserid,fullname,applicationid,sprk_isexternal").value)
-    $app = @($mem | Where-Object { $_.applicationid })
-    $ext = @($mem | Where-Object { $_.sprk_isexternal -eq $true })
-    if ($app.Count) { Report 'FAIL' "application user(s) in the team: $(($app | ForEach-Object { $_.fullname }) -join ', '); the BFF users are direct profile members, never team members" } else { Report 'OK' 'no application user is a member of the team' }
-    if ($ext.Count) { Report 'FAIL' "flagged-external user(s) in the team: $(($ext | ForEach-Object { $_.fullname }) -join ', ')" } else { Report 'OK' 'no flagged-external user is a member of the team' }
-    Report 'INFO' "team members: $($mem.Count) ($(($mem | ForEach-Object { $_.fullname }) -join ', '))"
-    # The profile: members are exactly the team and the BFF users; never a default team.
-    $pTeams = @((Invoke-Dv "fieldsecurityprofiles($ProfileId)/teamprofiles_association?`$select=teamid,name,isdefault").value)
-    $pUsers = @((Invoke-Dv "fieldsecurityprofiles($ProfileId)/systemuserprofiles_association?`$select=systemuserid,fullname,applicationid").value)
-    if (@($pTeams | Where-Object { ([string]$_.teamid).ToLower() -eq $teamId }).Count -eq 1) { Report 'OK' "team '$IpTeamName' is a member of '$ProfileName'" } else { Report 'FAIL' "team '$IpTeamName' is not a member of '$ProfileName'" }
-    $otherTeams = @($pTeams | Where-Object { ([string]$_.teamid).ToLower() -ne $teamId })
-    if ($otherTeams.Count) { Report 'FAIL' "'$ProfileName' has other team member(s): $(($otherTeams | ForEach-Object { $_.name }) -join ', ')" }
-    $defaultOnProfile = @($pTeams | Where-Object { $_.isdefault })
-    if ($defaultOnProfile.Count) { Report 'FAIL' "'$ProfileName' is on a business unit's default team: $(($defaultOnProfile | ForEach-Object { $_.name }) -join ', ') (it would unmask the six columns for every user)" }
-    else { Report 'OK' "'$ProfileName' is on no business unit's default team" }
-    $wantIds = @(Get-BffUsers | ForEach-Object { if ($_.User) { ([string]$_.User.systemuserid).ToLower() } })
-    foreach ($b in (Get-BffUsers)) {
-        if (-not $b.User) { Report 'FAIL' "no application user for appId $($b.AppId)"; continue }
-        if ($pUsers | Where-Object { ([string]$_.systemuserid).ToLower() -eq ([string]$b.User.systemuserid).ToLower() }) { Report 'OK' "BFF application user '$($b.User.fullname)' ($($b.AppId)) is a direct member of '$ProfileName'" } else { Report 'FAIL' "BFF application user '$($b.User.fullname)' ($($b.AppId)) is not a member of '$ProfileName'" }
+    $placement = Invoke-IpCheck { Get-IpTeamPlacement }
+    if ($placement) {
+        $res = $placement.Resolution
+        $teamBu = ([string]$found[0]._businessunitid_value).ToLower()
+        if ($found[0].teamtype -ne 0 -or $found[0].isdefault) { Report 'FAIL' "team '$IpTeamName' is not a non-default owner team" }
+        elseif ($res.Status -eq 'Refused') { Report 'FAIL' "IP owner team business-unit placement: $($res.Reason)" }
+        elseif ($res.Status -eq 'RootOnly') { Report 'FAIL' "IP owner team business-unit placement: $($res.Reason); the team must hold no role until a customer business unit exists" }
+        elseif (-not $placement.SecureId) { Report 'FAIL' "IP owner team business-unit placement: no business unit is named '$SecureBusinessUnitName' (pass -SecureBusinessUnitName)" }
+        elseif ($teamBu -notin @($res.Candidates)) { Report 'FAIL' "IP owner team business-unit placement: team '$IpTeamName' is in business unit $teamBu, not the customer business unit ($(@($res.Candidates) -join ', '))" }
+        elseif (-not (Test-IpOwnerTeamPlacement -Units $placement.Units -TeamBusinessUnitId $teamBu -SecureBusinessUnitId $placement.SecureId)) { Report 'FAIL' "IP owner team business-unit placement refused: team '$IpTeamName' is in an unacceptable business unit ($teamBu)" }
+        else { Report 'OK' "team '$IpTeamName': owner team, customer business unit $teamBu, not a default team" }
     }
-    $strangers = @($pUsers | Where-Object { ([string]$_.systemuserid).ToLower() -notin $wantIds })
-    foreach ($s in $strangers) { Report 'FAIL' "'$ProfileName' has user member '$($s.fullname)' who is not one of the BFF application users; people join through the team" }
+    $roleList = Get-IpList "teams($teamId)/teamroles_association?`$select=roleid,name" "the roles of the team '$IpTeamName'"
+    if ($roleList) {
+        $held = @($roleList.Rows)
+        if ($held.Count -eq 1 -and ([string]$held[0].roleid).ToLower() -eq $IpUserRoleId) { Report 'OK' "team holds '$IpUserRoleName' and no other role" }
+        else { Report 'FAIL' "team holds [$(($held | ForEach-Object { $_.name }) -join ', ')]; expected '$IpUserRoleName' only" }
+    }
+    # The team: no BFF application user, no flagged-external user.
+    $memberList = Get-IpList "teams($teamId)/teammembership_association?`$select=systemuserid,fullname,applicationid,sprk_isexternal" "the members of the team '$IpTeamName'"
+    if ($memberList) {
+        $mem = @($memberList.Rows)
+        $app = @($mem | Where-Object { $_.applicationid })
+        $ext = @($mem | Where-Object { $_.sprk_isexternal -eq $true })
+        if ($app.Count) { Report 'FAIL' "application user(s) in the team: $(($app | ForEach-Object { $_.fullname }) -join ', '); the BFF users are direct profile members, never team members" } else { Report 'OK' 'no application user is a member of the team' }
+        if ($ext.Count) { Report 'FAIL' "flagged-external user(s) in the team: $(($ext | ForEach-Object { $_.fullname }) -join ', ')" } else { Report 'OK' 'no flagged-external user is a member of the team' }
+        Report 'INFO' "team members: $($mem.Count) ($(($mem | ForEach-Object { $_.fullname }) -join ', '))"
+    }
+    # The profile: members are exactly the team and the BFF users; never a default team.
+    $teamList = Get-IpList "fieldsecurityprofiles($ProfileId)/teamprofiles_association?`$select=teamid,name,isdefault" "the team members of '$ProfileName'"
+    $userList = Get-IpList "fieldsecurityprofiles($ProfileId)/systemuserprofiles_association?`$select=systemuserid,fullname,applicationid" "the user members of '$ProfileName'"
+    if ($teamList) {
+        $pTeams = @($teamList.Rows)
+        if (@($pTeams | Where-Object { ([string]$_.teamid).ToLower() -eq $teamId }).Count -eq 1) { Report 'OK' "team '$IpTeamName' is a member of '$ProfileName'" } else { Report 'FAIL' "team '$IpTeamName' is not a member of '$ProfileName'" }
+        $otherTeams = @($pTeams | Where-Object { ([string]$_.teamid).ToLower() -ne $teamId })
+        if ($otherTeams.Count) { Report 'FAIL' "'$ProfileName' has other team member(s): $(($otherTeams | ForEach-Object { $_.name }) -join ', ')" }
+        $defaultOnProfile = @($pTeams | Where-Object { $_.isdefault })
+        if ($defaultOnProfile.Count) { Report 'FAIL' "'$ProfileName' is on a business unit's default team: $(($defaultOnProfile | ForEach-Object { $_.name }) -join ', ') (it would unmask the six columns for every user)" }
+        else { Report 'OK' "'$ProfileName' is on no business unit's default team" }
+    }
+    $bff = Invoke-IpCheck { @{ Users = @(Get-BffUsers) } }
+    if (-not $bff) { return }
+    foreach ($b in $bff.Users) {
+        if (-not $b.User) { Report 'FAIL' "no application user for appId $($b.AppId)"; continue }
+        if (-not $userList) { continue }
+        if (@($userList.Rows) | Where-Object { ([string]$_.systemuserid).ToLower() -eq ([string]$b.User.systemuserid).ToLower() }) { Report 'OK' "BFF application user '$($b.User.fullname)' ($($b.AppId)) is a direct member of '$ProfileName'" } else { Report 'FAIL' "BFF application user '$($b.User.fullname)' ($($b.AppId)) is not a member of '$ProfileName'" }
+    }
+    if ($userList) {
+        $wantIds = @($bff.Users | ForEach-Object { if ($_.User) { ([string]$_.User.systemuserid).ToLower() } })
+        $strangers = @(@($userList.Rows) | Where-Object { ([string]$_.systemuserid).ToLower() -notin $wantIds })
+        foreach ($s in $strangers) { Report 'FAIL' "'$ProfileName' has user member '$($s.fullname)' who is not one of the BFF application users; people join through the team" }
+    }
     # No BFF application user holds the IP roles directly.
-    foreach ($b in (Get-BffUsers)) {
+    foreach ($b in $bff.Users) {
         if (-not $b.User) { continue }
-        $roles = @((Invoke-Dv "systemusers($($b.User.systemuserid))/systemuserroles_association?`$select=roleid,name").value | Where-Object { ([string]$_.roleid).ToLower() -in @($IpUserRoleId, $IpAdminRoleId) })
+        $ownRoles = Get-IpList "systemusers($($b.User.systemuserid))/systemuserroles_association?`$select=roleid,name" "the roles of the application user of appId $($b.AppId)"
+        if (-not $ownRoles) { continue }
+        $roles = @($ownRoles.Rows | Where-Object { ([string]$_.roleid).ToLower() -in @($IpUserRoleId, $IpAdminRoleId) })
         if ($roles.Count) { Report 'FAIL' "BFF application user '$($b.User.fullname)' holds the IP role(s) $(($roles | ForEach-Object { $_.name }) -join ', ')" } else { Report 'OK' "BFF application user '$($b.User.fullname)' holds no IP role" }
     }
 }
@@ -802,16 +806,10 @@ function Test-IpTeamAndProfile {
 # Every check below is a FAIL line except a member homed below the IP top unit (WARN: they read every IP row, but in R1 their family
 # and inventor creates refuse, design Q6). Tested in tests/scripts/Set-IpPartySchema.Tests.ps1 over mocked reads.
 
-# Every page of a collection (the roles' holders, a team's members and the IP row census can pass one page).
-function Get-DvCollection([string]$Path) {
-    $out = @(); $next = $Path
-    while ($next) { $page = Invoke-Dv $next; $out += @($page.value); $next = $page.'@odata.nextLink' }
-    return $out
-}
 # A role and every business unit's copy of it: the roles whose parent root is the role, plus the root itself. Dataverse copies a root
 # role into every unit, so a check over the root alone misses every holder of a unit's copy (design §3; the read Test-RoleCopies makes).
 function Get-IpRoleCopy([string]$RootRoleId) {
-    $copies = @(Get-DvCollection "roles?`$select=roleid,isinherited,_businessunitid_value&`$filter=_parentrootroleid_value eq $RootRoleId")
+    $copies = @(Get-IpListOrStop "roles?`$select=roleid,isinherited,_businessunitid_value&`$filter=_parentrootroleid_value eq $RootRoleId" "the business-unit copies of the role $RootRoleId")
     if (-not @($copies | Where-Object { ([string]$_.roleid).ToLower() -eq $RootRoleId })) {
         $root = Get-DvOrNull "roles($RootRoleId)?`$select=roleid,isinherited,_businessunitid_value"
         if ($root) { $copies = @($root) + $copies }
@@ -821,7 +819,8 @@ function Get-IpRoleCopy([string]$RootRoleId) {
 # The users holding any copy of the role directly (a team holding it is Test-RoleCopies' check).
 function Get-IpRoleUserHolder([string]$RootRoleId) {
     @(foreach ($c in @(Get-IpRoleCopy $RootRoleId)) {
-            foreach ($u in @(Get-DvCollection "roles($(([string]$c.roleid).ToLower()))/systemuserroles_association?`$select=systemuserid,fullname,_businessunitid_value")) {
+            $copyId = ([string]$c.roleid).ToLower()
+            foreach ($u in @(Get-IpListOrStop "roles($copyId)/systemuserroles_association?`$select=systemuserid,fullname,_businessunitid_value" "the holders of the role $copyId")) {
                 [pscustomobject]@{ Id = ([string]$u.systemuserid).ToLower(); Name = [string]$u.fullname; CopyUnit = ([string]$c._businessunitid_value).ToLower() }
             }
         })
@@ -830,7 +829,9 @@ function Get-IpRoleUserHolder([string]$RootRoleId) {
 # F1-1: the IP owner team exists in the IP top unit (the unit holding the members' team) and in no other unit.
 function Test-IpOwnerTeamUnit([string]$TopUnitId) {
     # Owner teams only (uac-r2 pass 1): an access team or a default team of the same name is not the IP owner team, as the resolver reads it.
-    $teams = @((Invoke-Dv "teams?`$select=teamid,name,teamtype,isdefault,_businessunitid_value&`$filter=name eq '$($IpOwnerTeamName -replace "'", "''")' and teamtype eq 0 and isdefault eq false").value)
+    $list = Get-IpList "teams?`$select=teamid,name,teamtype,isdefault,_businessunitid_value&`$filter=name eq '$($IpOwnerTeamName -replace "'", "''")' and teamtype eq 0 and isdefault eq false" "the owner teams named '$IpOwnerTeamName'"
+    if (-not $list) { return }
+    $teams = @($list.Rows)
     $here = @($teams | Where-Object { ([string]$_._businessunitid_value).ToLower() -eq $TopUnitId })
     foreach ($t in @($teams | Where-Object { ([string]$_._businessunitid_value).ToLower() -ne $TopUnitId })) {
         Report 'FAIL' "IP owner team '$IpOwnerTeamName' ($(([string]$t.teamid).ToLower())) is in business unit $(([string]$t._businessunitid_value).ToLower()), not the IP top unit $TopUnitId that holds '$IpTeamName'; R1 provisions it there only (design §2, F1-1)"
@@ -843,7 +844,7 @@ function Test-IpOwnerTeamUnit([string]$TopUnitId) {
 # F1-1: every member of the members' team is homed in the IP top unit's subtree. Below the top unit is a warning; outside it (another
 # top unit, the root, Secure Record, a unit that cannot be walked) fails. Returns the member ids for the administrator check.
 function Test-IpMemberHome([string]$TeamId, [string]$TopUnitId, [object[]]$Units) {
-    $members = @(Get-DvCollection "teams($TeamId)/teammembership_association?`$select=systemuserid,fullname,_businessunitid_value")
+    $members = @(Get-IpListOrStop "teams($TeamId)/teammembership_association?`$select=systemuserid,fullname,_businessunitid_value" "the members of the team '$IpTeamName'")
     $outside = 0
     foreach ($m in $members) {
         $homeUnit = ([string]$m._businessunitid_value).ToLower()
@@ -888,39 +889,49 @@ function Test-IpUserInheritance {
 # §5: the IP row census. Rows of the IP tables owned by anything other than an IP owner team or the Secure Record Owners team. A count
 # above zero is an escalation: it goes to uac-r2 before 047, and the BFF is not deployed until it is resolved (K2 for user-owned rows).
 function Test-IpRowOwnerCensus {
-    $allowed = @(foreach ($n in $IpOwnerTeamName, $SecureOwnerTeamName) {
-            # Owner teams only (uac-r2 pass 1): a same-named access or default team never makes its rows "allowed".
-            @((Invoke-Dv "teams?`$select=teamid&`$filter=name eq '$($n -replace "'", "''")' and teamtype eq 0 and isdefault eq false").value) | ForEach-Object { ([string]$_.teamid).ToLower() }
-        })
+    $allowed = @()
+    foreach ($n in $IpOwnerTeamName, $SecureOwnerTeamName) {
+        # Owner teams only (uac-r2 pass 1): a same-named access or default team never makes its rows "allowed".
+        $list = Get-IpList "teams?`$select=teamid&`$filter=name eq '$($n -replace "'", "''")' and teamtype eq 0 and isdefault eq false" "the owner teams named '$n'"
+        if (-not $list) { return }
+        $allowed += @($list.Rows | ForEach-Object { ([string]$_.teamid).ToLower() })
+    }
     $filter = if ($allowed.Count) { '&$filter=' + (($allowed | ForEach-Object { "_ownerid_value ne $_" }) -join ' and ') } else { '' }
-    $total = 0
+    $total = 0; $unread = 0
     foreach ($t in $IpOwnerTables) {
         $script:Step = "reading the row owners of $t"
         $e = Get-DvOrNull "EntityDefinitions(LogicalName='$t')?`$select=EntitySetName,PrimaryIdAttribute"
         if (-not $e) { Report 'NOT YET' "IP row census: $t does not exist in this environment"; continue }
-        $rows = @(Get-DvCollection "$($e.EntitySetName)?`$select=$($e.PrimaryIdAttribute),_ownerid_value$filter")
+        $list = Get-IpList "$($e.EntitySetName)?`$select=$($e.PrimaryIdAttribute),_ownerid_value$filter" "the row owners of $t"
+        if (-not $list) { $unread++; continue }
+        $rows = @($list.Rows)
         if ($rows.Count) {
             $total += $rows.Count
             $owners = @($rows | ForEach-Object { ([string]$_._ownerid_value).ToLower() } | Sort-Object -Unique)
             Report 'FAIL' "ESCALATION (design §5; to uac-r2 before 047, no BFF deploy until resolved): $($rows.Count) $t row(s) owned by something other than '$IpOwnerTeamName' or '$SecureOwnerTeamName' (owner(s): $($owners -join ', '))"
         }
     }
-    if ($total -eq 0) { Report 'OK' "IP row census: no row of the $($IpOwnerTables.Count) IP tables is owned by anything other than '$IpOwnerTeamName' or '$SecureOwnerTeamName'" }
+    if ($total -eq 0 -and $unread -eq 0) { Report 'OK' "IP row census: no row of the $($IpOwnerTables.Count) IP tables is owned by anything other than '$IpOwnerTeamName' or '$SecureOwnerTeamName'" }
 }
 
 function Test-IpOwnerAccess {
     Write-Host '  -- IP owner team, members and role holders (task 038)' -ForegroundColor White
     $script:Step = 'checking the IP owner team, members and role holders'
-    $found = @(Get-IpTeams)
-    if ($found.Count -ne 1) { Report 'FAIL' "IP owner team placement, member homes and administrator membership cannot be checked: $($found.Count) team(s) named '$IpTeamName' (exactly one decides the IP top unit)" }
-    else {
-        $topUnitId = ([string]$found[0]._businessunitid_value).ToLower()
-        $teamId = ([string]$found[0].teamid).ToLower()
-        Test-IpOwnerTeamUnit $topUnitId
-        $memberIds = @(Test-IpMemberHome -TeamId $teamId -TopUnitId $topUnitId -Units @(Get-AllBusinessUnits))
-        Test-IpRoleHolder $memberIds
+    $read = Invoke-IpCheck { @{ Teams = @(Get-IpTeams) } }
+    if ($read) {
+        $found = @($read.Teams)
+        if ($found.Count -ne 1) { Report 'FAIL' "IP owner team placement, member homes and administrator membership cannot be checked: $($found.Count) team(s) named '$IpTeamName' (exactly one decides the IP top unit)" }
+        else {
+            $topUnitId = ([string]$found[0]._businessunitid_value).ToLower()
+            $teamId = ([string]$found[0].teamid).ToLower()
+            Test-IpOwnerTeamUnit $topUnitId
+            Invoke-IpCheck {
+                $memberIds = @(Test-IpMemberHome -TeamId $teamId -TopUnitId $topUnitId -Units @(Get-AllBusinessUnits))
+                Test-IpRoleHolder $memberIds
+            }
+        }
     }
-    Test-IpUserInheritance
+    Invoke-IpCheck { Test-IpUserInheritance }
     Test-IpRowOwnerCensus
 }
 
@@ -964,15 +975,15 @@ function Read-Checks {
     if ($script:Gaps | Where-Object { $_ -like 'table *' }) { return }
 
     Write-Host '  -- relationships' -ForegroundColor White
+    $gapsBefore = $script:Gaps.Count
     foreach ($t in $Tables) {
         foreach ($c in @($t.Columns | Where-Object { $_.K -eq 'Lookup' -and $_.Delete -eq 'Restrict' })) {
             $script:Step = "checking the delete behaviour of $($t.Name).$($c.N)"
-            $rels = Get-DvOrNull "EntityDefinitions(LogicalName='$($t.Name)')/ManyToOneRelationships?`$filter=ReferencingAttribute eq '$($c.N)'&`$select=SchemaName,CascadeConfiguration" -Retries 1
-            $r = @($rels.value) | Select-Object -First 1
-            if ($r -and $r.CascadeConfiguration.Delete -ne 'Restrict') { Report 'FAIL' "$($t.Name).$($c.N) delete behaviour is $($r.CascadeConfiguration.Delete), expected Restrict" }
+            $gap = Get-LookupDeleteGap $t.Name $c.N 'Restrict'
+            if ($gap) { Report 'FAIL' $gap }
         }
     }
-    Report 'INFO' 'relationship delete behaviours match the specification (Restrict on inventor, family, right and the stamp; RemoveLink on employer, contact and organisation)'
+    if ($script:Gaps.Count -eq $gapsBefore) { Report 'INFO' 'relationship delete behaviours match the specification (Restrict on inventor, family, right and the stamp)' }
 
     Write-Host '  -- alternate keys' -ForegroundColor White
     foreach ($t in $Tables) {
@@ -1012,26 +1023,33 @@ function Read-Checks {
     foreach ($s in $SecuredColumns) {
         $script:Step = "checking the column security of $($s.Table).$($s.Column)"
         $a = Test-ColumnSecured $s.Table $s.Column
-        if (-not $a) { continue }
+        if (-not $a) { Report 'FAIL' "the column security of $($s.Table).$($s.Column) could not be read"; continue }
         if ($a.IsSecured -ne $true) { Report 'FAIL' "$($s.Table).$($s.Column) is NOT column-secured" ; continue }
         if ($prof) {
-            $p = Get-FieldPermission $ProfileId $s.Table $s.Column
-            if (-not $p) { Report 'MISSING' "permission of '$ProfileName' on $($s.Table).$($s.Column)" }
-            elseif ($p.canread -eq 4 -and $p.cancreate -eq 4 -and $p.canupdate -eq 4) { Report 'OK' "$($s.Table).$($s.Column) is secured; '$ProfileName' has read, create and update" }
-            else { Report 'FAIL' "'$ProfileName' on $($s.Table).$($s.Column) is read=$($p.canread) create=$($p.cancreate) update=$($p.canupdate), expected 4/4/4" }
+            Invoke-IpCheck {
+                $p = Get-FieldPermission $ProfileId $s.Table $s.Column
+                if (-not $p) { Report 'MISSING' "permission of '$ProfileName' on $($s.Table).$($s.Column)" }
+                elseif ($p.canread -eq 4 -and $p.cancreate -eq 4 -and $p.canupdate -eq 4) { Report 'OK' "$($s.Table).$($s.Column) is secured; '$ProfileName' has read, create and update" }
+                else { Report 'FAIL' "'$ProfileName' on $($s.Table).$($s.Column) is read=$($p.canread) create=$($p.cancreate) update=$($p.canupdate), expected 4/4/4" }
+            }
         }
         # Every OTHER profile that can read or write the column (the platform System Administrator profile is excused).
-        $others = @((Invoke-Dv "fieldpermissions?`$select=canread,cancreate,canupdate&`$expand=fieldsecurityprofileid(`$select=fieldsecurityprofileid,name)&`$filter=entityname eq '$($s.Table)' and attributelogicalname eq '$($s.Column)'").value |
+        $grants = Get-IpList "fieldpermissions?`$select=canread,cancreate,canupdate&`$expand=fieldsecurityprofileid(`$select=fieldsecurityprofileid,name)&`$filter=entityname eq '$($s.Table)' and attributelogicalname eq '$($s.Column)'" "the profiles that grant $($s.Table).$($s.Column)"
+        if (-not $grants) { continue }
+        $others = @($grants.Rows |
             Where-Object { $_.fieldsecurityprofileid.fieldsecurityprofileid.ToString().ToLowerInvariant() -notin @($SystemAdminProfileId, $ProfileId) })
         foreach ($o in $others) { Report 'FAIL' "profile '$($o.fieldsecurityprofileid.name)' also grants $($s.Table).$($s.Column); only '$ProfileName' (and System Administrator) may" }
     }
     if ($prof) {
         $script:Step = "checking the members of the profile '$ProfileName'"
-        $stray = @((Invoke-Dv "fieldpermissions?`$select=entityname,attributelogicalname&`$filter=_fieldsecurityprofileid_value eq $ProfileId").value | Where-Object { "$($_.entityname).$($_.attributelogicalname)" -notin $wantSecured })
-        foreach ($r in $stray) { Report 'FAIL' "'$ProfileName' also grants $($r.entityname).$($r.attributelogicalname); it may hold the six inventor columns only" }
-        $users = @((Invoke-Dv "fieldsecurityprofiles($ProfileId)/systemuserprofiles_association?`$select=fullname,applicationid").value)
-        $teams = @((Invoke-Dv "fieldsecurityprofiles($ProfileId)/teamprofiles_association?`$select=name").value)
-        Report 'INFO' "'$ProfileName' members: $($users.Count) user(s), $($teams.Count) team(s)"
+        $grants = Get-IpList "fieldpermissions?`$select=entityname,attributelogicalname&`$filter=_fieldsecurityprofileid_value eq $ProfileId" "the permissions of '$ProfileName'"
+        if ($grants) {
+            $stray = @($grants.Rows | Where-Object { "$($_.entityname).$($_.attributelogicalname)" -notin $wantSecured })
+            foreach ($r in $stray) { Report 'FAIL' "'$ProfileName' also grants $($r.entityname).$($r.attributelogicalname); it may hold the six inventor columns only" }
+        }
+        $users = Get-IpList "fieldsecurityprofiles($ProfileId)/systemuserprofiles_association?`$select=fullname,applicationid" "the user members of '$ProfileName'"
+        $teams = Get-IpList "fieldsecurityprofiles($ProfileId)/teamprofiles_association?`$select=name" "the team members of '$ProfileName'"
+        if ($users -and $teams) { Report 'INFO' "'$ProfileName' members: $(@($users.Rows).Count) user(s), $(@($teams.Rows).Count) team(s)" }
     }
     $script:Step = "checking the team '$IpTeamName' and the profile members"
     Test-IpTeamAndProfile
@@ -1059,9 +1077,9 @@ function Read-Checks {
     }
     else {
         $script:Step = "checking the role '$IpUserRoleName'"
-        Sync-Role $IpUserRoleId $IpUserRoleName $false '' $false
+        Invoke-IpCheck { Sync-Role $IpUserRoleId $IpUserRoleName $false '' $false }
         $script:Step = "checking the role '$IpAdministratorRoleName'"
-        Sync-Role $IpAdminRoleId $IpAdministratorRoleName $true '' $false
+        Invoke-IpCheck { Sync-Role $IpAdminRoleId $IpAdministratorRoleName $true '' $false }
     }
 
     Write-Host '  -- solution membership' -ForegroundColor White
@@ -1069,9 +1087,10 @@ function Read-Checks {
     . (Join-Path $PSScriptRoot 'common/DataverseSolutionMembership.ps1')
     $api = "$EnvironmentUrl/api/data/v9.2"
     $headers = @{ Authorization = "Bearer $(Get-DataverseToken)"; Accept = 'application/json'; 'OData-MaxVersion' = '4.0'; 'OData-Version' = '4.0'; Consistency = 'Strong' }
-    $sol = Invoke-RestMethod -Uri "$api/solutions?`$select=solutionid,ismanaged&`$filter=uniquename eq '$SolutionUniqueName'" -Headers $headers
-    if (@($sol.value).Count -eq 0) { Report 'FAIL' "solution $SolutionUniqueName not found"; return }
-    $membership = Get-DvSolutionMembership -Api $api -Headers $headers -SolutionId $sol.value[0].solutionid
+    $sol = Get-IpList "solutions?`$select=solutionid,ismanaged&`$filter=uniquename eq '$SolutionUniqueName'" "the solution $SolutionUniqueName"
+    if (-not $sol) { return }
+    if (@($sol.Rows).Count -eq 0) { Report 'FAIL' "solution $SolutionUniqueName not found"; return }
+    $membership = Get-DvSolutionMembership -Api $api -Headers $headers -SolutionId $sol.Rows[0].solutionid
     foreach ($t in $Tables) {
         $script:Step = "checking the solution membership of $($t.Name)"
         $e = $ents[$t.Name]
@@ -1085,7 +1104,10 @@ function Read-Checks {
     }
     if ($prof) { if (Test-DvInSolution -Membership $membership -ComponentId $ProfileId) { Report 'OK' "profile '$ProfileName' ships in $SolutionUniqueName" } else { Report 'FAIL' "profile '$ProfileName' is not in $SolutionUniqueName" } }
     foreach ($rid in @(@{ Id = $IpUserRoleId; N = $IpUserRoleName }, @{ Id = $IpAdminRoleId; N = $IpAdministratorRoleName })) {
-        if ($rid.N -and (Get-DvOrNull "roles($($rid.Id))?`$select=roleid" -Retries 0)) {
+        if (-not $rid.N) { continue } # no name was given: PENDING above
+        $script:Step = "checking the solution membership of the role '$($rid.N)'"
+        if (-not (Get-DvOrNull "roles($($rid.Id))?`$select=roleid" -Retries 0)) { Report 'FAIL' "role '$($rid.N)' could not be read; its solution membership is not shown" }
+        else {
             if (Test-DvInSolution -Membership $membership -ComponentId $rid.Id) { Report 'OK' "role '$($rid.N)' ships in $SolutionUniqueName" } else { Report 'FAIL' "role '$($rid.N)' is not in $SolutionUniqueName" }
         }
     }
@@ -1099,7 +1121,9 @@ function Invoke-Probe {
         $e = Get-DvOrNull "EntityDefinitions(LogicalName='$t')?`$select=EntitySetName" -Retries 2
         if (-not $e) { throw "$t does not exist yet; run -Apply first." }
         $sets[$t] = $e.EntitySetName
-        if ((Invoke-Dv "$($e.EntitySetName)?`$select=createdon&`$top=1&`$count=true").'@odata.count' -gt 0) { throw "$($e.EntitySetName) already holds rows; -Probe only runs on an empty table so it can delete what it wrote." }
+        $n = (Invoke-Dv "$($e.EntitySetName)?`$select=createdon&`$top=1&`$count=true").'@odata.count'
+        if ($null -eq $n) { throw "the number of rows of $($e.EntitySetName) was not returned; -Probe only runs on a table that is shown to be empty." }
+        if ($n -gt 0) { throw "$($e.EntitySetName) already holds rows; -Probe only runs on an empty table so it can delete what it wrote." }
     }
     $script:Step = '-Probe: reading the option set sprk_iptype'
     $patent = (Get-DvOrNull "GlobalOptionSetDefinitions(Name='sprk_iptype')/Microsoft.Dynamics.CRM.OptionSetMetadata?`$select=Options").Options | Where-Object { $_.Label.UserLocalizedLabel.Label -eq 'Patent' } | Select-Object -First 1
@@ -1109,7 +1133,9 @@ function Invoke-Probe {
     function Add-Row([string]$Table, $Body) {
         $script:Step = "-Probe: writing a test row in $Table"
         $r = Invoke-Dv -Path $sets[$Table] -Method POST -Body $Body -ExtraHeaders @{ Prefer = 'return=representation' } -NoRetry
-        $id = $r."${Table}id"; $created.Add("$Table|$($sets[$Table])($id)"); return $id
+        $id = $r."${Table}id"; $created.Add("$Table|$($sets[$Table])($id)")
+        if (-not $id) { throw "the write of a test row in $Table returned no id" }
+        return $id
     }
     # Returns the refusal's own message, which the checks read; $script:Refusal is what is printed of it, $script:RefusalStatus its HTTP status.
     function Test-Refused([scriptblock]$Action) { try { & $Action | Out-Null; return $null } catch { $script:Refusal = Get-DvFailure $_; $script:RefusalStatus = $_.Exception.Data['Status']; return $_.Exception.Message } }
@@ -1143,10 +1169,14 @@ function Invoke-Probe {
         foreach ($ref in @($created | Sort-Object { $order[($_ -split '\|')[0]] })) {
             try { Invoke-Dv -Path (($ref -split '\|')[1]) -Method DELETE -NoRetry | Out-Null } catch { $failed = $true; $results.Add("FAIL  could not delete test row $ref : $(Get-DvFailure $_)") }
         }
+        $notGone = @($created | Where-Object { -not (Test-IpRowGone (($_ -split '\|')[1])) }).Count
+        if ($notGone -eq 0) { $results.Add("PASS  every test row this probe wrote ($($created.Count)) was deleted and reads as gone") }
+        else { $failed = $true; $results.Add("FAIL  $notGone test row(s) are not shown to be gone after cleanup") }
         foreach ($t in @($Family, $Inventor, $Link, $Ownership)) {
             $script:Step = "-Probe: counting the rows left in $t"
             $left = (Invoke-Dv "$($sets[$t])?`$select=createdon&`$top=1&`$count=true").'@odata.count'
-            if ($left -ne 0) { $failed = $true; $results.Add("FAIL  $($sets[$t]) still holds $left row(s) after cleanup") } else { $results.Add("PASS  $($sets[$t]) is empty again (every test row deleted)") }
+            if ($null -eq $left) { $failed = $true; $results.Add("FAIL  the number of rows left in $($sets[$t]) was not returned") }
+            elseif ($left -ne 0) { $failed = $true; $results.Add("FAIL  $($sets[$t]) still holds $left row(s) after cleanup") } else { $results.Add("PASS  $($sets[$t]) is empty again") }
         }
     }
     Write-Host ''; Write-Host 'Probe results' -ForegroundColor Cyan
@@ -1160,19 +1190,22 @@ function Invoke-MaskCheck {
     $script:Step = "-MaskCheck: reading $Inventor"
     $set = (Get-DvOrNull "EntityDefinitions(LogicalName='$Inventor')?`$select=EntitySetName" -Retries 2).EntitySetName
     if (-not $set) { throw "$Inventor does not exist yet; run -Apply first." }
-    if ((Invoke-Dv "${set}?`$select=createdon&`$top=1&`$count=true").'@odata.count' -gt 0) { throw "$set already holds rows; -MaskCheck only runs on an empty table so it can delete what it wrote." }
+    $n = (Invoke-Dv "${set}?`$select=createdon&`$top=1&`$count=true").'@odata.count'
+    if ($null -eq $n) { throw "the number of rows of $set was not returned; -MaskCheck only runs on a table that is shown to be empty." }
+    if ($n -gt 0) { throw "$set already holds rows; -MaskCheck only runs on an empty table so it can delete what it wrote." }
     $script:Step = "-MaskCheck: reading the team '$IpTeamName' and the users"
     $teams = @(Get-IpTeams)
     if ($teams.Count -ne 1) { throw "Team '$IpTeamName' not found; run -ApplyRoles first." }
     $me = ([string](Invoke-Dv 'WhoAmI').UserId).ToLower()
-    $meRoles = @((Invoke-Dv "systemusers($me)/systemuserroles_association?`$select=name").value | ForEach-Object { $_.name })
-    $meInTeam = @((Invoke-Dv "teams($($teams[0].teamid))/teammembership_association?`$select=systemuserid").value | Where-Object { ([string]$_.systemuserid).ToLower() -eq $me }).Count -gt 0
-    $non = @((Invoke-Dv "systemusers?`$select=systemuserid,fullname&`$filter=internalemailaddress eq '$NonMemberUserEmail' and isdisabled eq false").value) | Select-Object -First 1
+    $meRoles = @(Get-IpListOrStop "systemusers($me)/systemuserroles_association?`$select=name" "the signed-in user's roles" | ForEach-Object { $_.name })
+    $meInTeam = @(Get-IpListOrStop "teams($($teams[0].teamid))/teammembership_association?`$select=systemuserid" "the members of the team '$IpTeamName'" | Where-Object { ([string]$_.systemuserid).ToLower() -eq $me }).Count -gt 0
+    $non = @(Get-IpListOrStop "systemusers?`$select=systemuserid,fullname&`$filter=internalemailaddress eq '$NonMemberUserEmail' and isdisabled eq false" "the non-member user") | Select-Object -First 1
     $results = [System.Collections.Generic.List[string]]::new(); $failed = $false; $id = $null
     try {
         $script:Step = "-MaskCheck: writing the test row in $Inventor"
         $r = Invoke-Dv -Path $set -Method POST -Body @{ sprk_name = 'IP014 MASK CHECK'; sprk_nationality = 'ZZ'; sprk_residence = 'ZZ'; sprk_mailingaddress = 'mask check'; sprk_employeeid = 'MASK-1' } -ExtraHeaders @{ Prefer = 'return=representation' } -NoRetry
         $id = $r.sprk_ipinventorid
+        if (-not $id) { throw "the write of the test row in $Inventor returned no id" }
         # 1. A team member (the signed-in operator).
         $script:Step = "-MaskCheck: reading the test row of $Inventor"
         $m = Invoke-Dv "$set($id)?`$select=sprk_name,sprk_nationality,sprk_residence,sprk_mailingaddress,sprk_employeeid"
@@ -1184,8 +1217,8 @@ function Invoke-MaskCheck {
         if (-not $non) { $failed = $true; $results.Add("FAIL  no enabled user $NonMemberUserEmail in this environment: the non-member read was not run; name another with -NonMemberUserEmail") }
         else {
             $script:Step = "-MaskCheck: reading the non-member's roles and team membership"
-            $nonRoles = @((Invoke-Dv "systemusers($($non.systemuserid))/systemuserroles_association?`$select=name").value | ForEach-Object { $_.name })
-            $nonInTeam = @((Invoke-Dv "teams($($teams[0].teamid))/teammembership_association?`$select=systemuserid").value | Where-Object { $_.systemuserid -eq $non.systemuserid }).Count -gt 0
+            $nonRoles = @(Get-IpListOrStop "systemusers($($non.systemuserid))/systemuserroles_association?`$select=name" "the non-member's roles" | ForEach-Object { $_.name })
+            $nonInTeam = @(Get-IpListOrStop "teams($($teams[0].teamid))/teammembership_association?`$select=systemuserid" "the members of the team '$IpTeamName'" | Where-Object { $_.systemuserid -eq $non.systemuserid }).Count -gt 0
             if ($nonInTeam -or $nonRoles -contains 'System Administrator') { throw "$NonMemberUserEmail is a team member or a System Administrator; pick another non-member with -NonMemberUserEmail." }
             # A refused or an empty read counts only when the same header is shown to act as the non-member.
             $script:Step = '-MaskCheck: the control read (WhoAmI) as the non-member'
@@ -1205,10 +1238,14 @@ function Invoke-MaskCheck {
     }
     catch { $failed = $true; $results.Add("FAIL  mask check stopped: $(Get-DvFailure $_ $script:Step)") }
     finally {
-        if ($id) { try { Invoke-Dv -Path "$set($id)" -Method DELETE -NoRetry | Out-Null } catch { $failed = $true; $results.Add("FAIL  could not delete the test row of ${Inventor}: $(Get-DvFailure $_)") } }
+        if ($id) {
+            try { Invoke-Dv -Path "$set($id)" -Method DELETE -NoRetry | Out-Null } catch { $failed = $true; $results.Add("FAIL  could not delete the test row of ${Inventor}: $(Get-DvFailure $_)") }
+            if (Test-IpRowGone "$set($id)") { $results.Add('PASS  the test row was deleted and reads as gone') } else { $failed = $true; $results.Add('FAIL  the test row is not shown to be gone after cleanup') }
+        }
         $script:Step = "-MaskCheck: counting the rows left in $Inventor"
         $left = (Invoke-Dv "${set}?`$select=createdon&`$top=1&`$count=true").'@odata.count'
-        if ($left -ne 0) { $failed = $true; $results.Add("FAIL  $set still holds $left row(s)") } else { $results.Add("PASS  $set is empty again (test row deleted)") }
+        if ($null -eq $left) { $failed = $true; $results.Add("FAIL  the number of rows left in $set was not returned") }
+        elseif ($left -ne 0) { $failed = $true; $results.Add("FAIL  $set still holds $left row(s)") } else { $results.Add("PASS  $set is empty again") }
     }
     Write-Host ''; Write-Host 'Mask check results' -ForegroundColor Cyan
     $results | ForEach-Object { Write-Host "  $_" -ForegroundColor $(if ($_ -like 'FAIL*') { 'Red' } elseif ($_ -like 'NOTE*') { 'Gray' } else { 'Green' }) }
@@ -1237,8 +1274,8 @@ try {
         . (Join-Path $PSScriptRoot 'common/DataverseSolutionMembership.ps1')
         $api = "$EnvironmentUrl/api/data/v9.2"
         $headers = @{ Authorization = "Bearer $(Get-DataverseToken)"; Accept = 'application/json'; 'OData-MaxVersion' = '4.0'; 'OData-Version' = '4.0'; Consistency = 'Strong' }
-        $sol = Invoke-RestMethod -Uri "$api/solutions?`$select=solutionid&`$filter=uniquename eq '$SolutionUniqueName'" -Headers $headers
-        $membership = Get-DvSolutionMembership -Api $api -Headers $headers -SolutionId $sol.value[0].solutionid
+        $sol = @(Get-IpListOrStop "solutions?`$select=solutionid&`$filter=uniquename eq '$SolutionUniqueName'" "the solution $SolutionUniqueName")
+        $membership = Get-DvSolutionMembership -Api $api -Headers $headers -SolutionId $sol[0].solutionid
         foreach ($rid in $IpUserRoleId, $IpAdminRoleId) {
             if (Test-DvInSolution -Membership $membership -ComponentId $rid) { continue }
             Invoke-Dv -Path 'AddSolutionComponent' -Method POST -Body @{ ComponentId = $rid; ComponentType = 20; SolutionUniqueName = $SolutionUniqueName; AddRequiredComponents = $false } | Out-Null

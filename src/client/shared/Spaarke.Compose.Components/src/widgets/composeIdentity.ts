@@ -30,6 +30,7 @@ import { personalStorage, type PersonalStorage } from '@spaarke/ui-components';
 import { NO_DRAFT_TAB } from '../context/composeDraftTab';
 import {
   MAX_RETAINED_DRAFTS,
+  composeDraftKey,
   getComposeDraft,
   hasComposeDraft,
   isDraftOfThisWindow,
@@ -39,6 +40,10 @@ import {
 
 /** Storage key of the list of drafts started in each tab. */
 export const COMPOSE_ACTIVE_DRAFT_ID_KEY = 'spaarke.compose.activeDraftId';
+
+/** The browser's storage key `key` belongs to an unsaved draft: to its text, or to the list of drafts. */
+export const isDraftStorageKey = (key: string): boolean =>
+  key.startsWith(composeDraftKey('')) || key.startsWith(COMPOSE_ACTIVE_DRAFT_ID_KEY);
 
 /** The name of the one editor of a host without tabs, in the browser tab's own storage. */
 const PAGE = 'page';
@@ -200,6 +205,13 @@ export function persistActiveComposeLogicalId(id: string, tabId: string | null, 
     ...notes.filter(note => note[1] !== id && (note[0] !== tab || getComposeDraft(note[1]) !== null)),
     [tab, id, seed],
   ]);
+}
+
+/** What the draft `id` of `tabId` was started from: as its note says, else as this window knows it. Undefined when neither does. */
+export function seedOfDraft(id: string, tabId: string | null): string | undefined {
+  const place = placeOf(tabId);
+  const note = place && readNotes(place.store).find(([tab, noted]) => tab === place.tab && noted === id);
+  return note ? note[2] : seedsOfThisWindow.get(id);
 }
 
 /**

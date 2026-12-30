@@ -66,6 +66,14 @@ public class TableDescriptorRegistryTests
             .Should().Equal("sprk_organization.json sprk_primarycontact1", "sprk_organization.json sprk_primarycontact2");
 
     [Fact]
+    public void Embedded_EveryTableHasColumnsThatNameItsRecords() // task 034 slice 10b: a person who confirms a match sees one of them
+    {
+        var registry = Load();
+
+        registry.Tables.Should().OnlyContain(table => registry.Find(table)!.NameColumns.Count > 0);
+    }
+
+    [Fact]
     public void Embedded_FilesAreNamedAfterTheirTable() // a refusal takes the table of a file it cannot read from the file's name
     {
         Embedded.Select(file => Path.GetFileNameWithoutExtension(file.Name)).Should().BeEquivalentTo(Load().Tables);
@@ -83,6 +91,7 @@ public class TableDescriptorRegistryTests
         {
             LookupOf(json, column).Remove("deferred");
             LookupOf(json, column).Remove("optional"); // it needs the second pass
+            LookupOf(json, column).Remove("withoutIt");
         }) : file);
 
         var act = () => new TableDescriptorRegistry(files, RecordInvariants.Entries);
@@ -97,13 +106,45 @@ public class TableDescriptorRegistryTests
     [InlineData("sprk_regardingcommunication")]
     public void Embedded_WithAFilingThatIsOptional_Refuses(string column)
     {
-        var files = Embedded.Select(file => file.Name == "sprk_event.json" ? Changed(file, json => LookupOf(json, column)["optional"] = true) : file);
+        var files = Embedded.Select(file => file.Name == "sprk_event.json" ? Changed(file, json => MakeOptional(LookupOf(json, column))) : file);
 
         var act = () => new TableDescriptorRegistry(files, RecordInvariants.Entries);
 
         act.Should().Throw<TableDescriptorException>().Which.Failures.Should()
-            .Equal($"sprk_event.json: the lookup '{column}' is optional and files the row; a row is not loaded without its filing.");
+            .Contain($"sprk_event.json: the lookup '{column}' is optional and files the row; a row is not loaded without its filing.");
     }
+
+    [Fact]
+    public void Embedded_WithAnOptionalLookupOnATableWithRecordRules_Refuses() // uac-r2, 2026-12-29
+    {
+        const string Column = "sprk_assignedattorney1";
+        var files = Embedded.Select(file => file.Name == "sprk_matter.json" ? Changed(file, json =>
+        {
+            LookupOf(json, Column)["deferred"] = true;
+            MakeOptional(LookupOf(json, Column));
+        }) : file);
+
+        var act = () => new TableDescriptorRegistry(files, RecordInvariants.Entries);
+
+        act.Should().Throw<TableDescriptorException>().Which.Failures.Should().Equal(
+            $"sprk_matter.json: the lookup '{Column}' is optional and the table has record rules; they would judge a row with a parent it is loaded without.");
+    }
+
+    [Theory]
+    [InlineData("sprk_primarycontact1", null)]
+    [InlineData("sprk_primarycontact1", " ")]
+    [InlineData("sprk_billingcontact", "Invoices go nowhere.")]
+    public void Embedded_WhereOptionalAndWhatFollowsDoNotGoTogether_Refuses(string column, string? withoutIt)
+    {
+        var files = Embedded.Select(file => file.Name == "sprk_organization.json" ? Changed(file, json => LookupOf(json, column)["withoutIt"] = withoutIt) : file);
+
+        var act = () => new TableDescriptorRegistry(files, RecordInvariants.Entries);
+
+        act.Should().Throw<TableDescriptorException>().Which.Failures.Should()
+            .Equal($"sprk_organization.json: the lookup '{column}' needs 'withoutIt' when it is optional, and only then.");
+    }
+
+    private static void MakeOptional(JsonObject lookup) => (lookup["optional"], lookup["withoutIt"]) = (true, "Nothing.");
 
     private static TableDescriptorFile Changed(TableDescriptorFile file, Action<JsonObject> change)
     {
@@ -191,6 +232,7 @@ public class TableDescriptorRegistryTests
                 """{ "column": "sprk_parent", "navigationProperty": "sprk_Parent", "targetTable": "sprk_testtable", "targetEntitySet": "sprk_testtables" }"""))
         },
         { "lists no columns", json => { json["columns"] = new JsonArray(); json.Remove("triggerPolicy"); } },
+        { "'sprk_namex'", json => json["nameColumns"] = new JsonArray("sprk_namex") },
         { "'sprk_name' is listed more than once", json => json["columns"]!.AsArray().Add("sprk_name") },
         { "'sprk_matter' is listed more than once", json => json["columns"]!.AsArray().Add("sprk_matter") },
         { "'sprk_sourceid' is set by the bulk writer", json => json["columns"]!.AsArray().Add("sprk_sourceid") },

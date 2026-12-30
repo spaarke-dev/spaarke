@@ -201,7 +201,7 @@ public partial class ChildRecordContainerResolutionTests
         decision.ContainerId.Should().Be(RootContainer);
     }
 
-    [Fact(DisplayName = "Task 144: the StampFreshness theory leaves out only the pinned exemption (Signal, Decision Record), which the storage resolver has no links for")]
+    [Fact(DisplayName = "Task 144: the StampFreshness theory leaves out only the pinned exemption (Signal, Decision Record, IP renewal period), which the storage resolver has no links for")]
     public void StampFreshness_ExemptionIsPinned()
     {
         StampedOutsideAccessTaxonomyPin.AssertPinned();

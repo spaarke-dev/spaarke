@@ -128,6 +128,28 @@ describe('useConsumerChips surface_launch branch', () => {
   });
 });
 
+describe('useConsumerChips when an action could not run', () => {
+  const GENERAL = "Sorry — I couldn't run that action. Please try again.";
+  const NEEDS_FILE = 'This action needs a file. Add a file to this conversation, then try again.';
+  it.each([
+    ['attachments-required', NEEDS_FILE],
+    ['dispatch.files-required', NEEDS_FILE],
+    ['dispatch.files-without-text', 'I found no text in the file. If you just added it, wait a few seconds and try again.'],
+    ['dispatch.binding-not-found', "Sorry — that action isn't available."],
+    ['dispatch.internal-error', GENERAL],
+    [undefined, GENERAL],
+  ])('says what the person can do for %s', async (code, text) => {
+    dispatchConsumerMock.mockRejectedValue(Object.assign(new Error('raw text of the server'), { code }));
+    const inject = jest.fn<void, [IChatMessage]>();
+    const { result } = renderHook(() => useConsumerChips(makeDeps({ inject })));
+    await act(async () => {
+      result.current.dispatchBinding('binding-1');
+    });
+    await flush();
+    expect(inject.mock.calls.map(([message]) => message.content)).toEqual([text]);
+  });
+});
+
 describe('useConsumerChips local-action chips (UAT R4-6 / R4-11)', () => {
   it('appends "Ask about these files" after a chat-summarize dispatch, alongside server chips', async () => {
     dispatchConsumerMock.mockResolvedValue({

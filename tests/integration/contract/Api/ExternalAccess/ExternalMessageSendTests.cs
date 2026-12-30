@@ -336,6 +336,8 @@ public class ExternalMessageSendTests
     {
         _emailSender.Calls.Should().Be(0, "no email is sent (FR-11)");
         _messageSender.Calls.Should().Be(0, "no chat/ACS send either");
+        // #4898: the row names its record's type, read once from the catalog. Nothing else is asked of this service.
+        _communicationDataverse.Verify(s => s.QueryRecordTypeRefAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.AtMostOnce());
         _communicationDataverse.VerifyNoOtherCalls();
     }
 
@@ -438,6 +440,45 @@ public class ExternalMessageSendTests
 
     private static IReadOnlyList<ExternalMessageDto> Messages(IResult result) =>
         result.Should().BeOfType<Ok<ExternalCollectionResponse<ExternalMessageDto>>>().Subject.Value!.Value;
+
+    /// <summary>The portal shows a message without its filing reference: the answer to a post too. The stored row keeps the text.</summary>
+    [Fact]
+    public async Task APostedText_IsStoredAsItIs_AndAnsweredWithoutItsFilingReference()
+    {
+        var project = Guid.NewGuid();
+        var payload = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(
+            $"{{\"RecordType\":\"sprk_project\",\"RecordId\":\"{project}\"}}")).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+        var text = $"Thanks.\n\n> ---\n> This message is filed with Spaarke regarding Acme. Ref: {payload}.{new string('s', 43)}";
+
+        var dto = Created(await Post("projects", project, Ciam(project), text));
+
+        dto.SprkBody.Should().Be("Thanks.");
+        TheRow()["sprk_body"].Should().Be(text);
+    }
+
+    /// <summary>#4898: a posted message names its record's type, name, number and address, as every other sent message does.</summary>
+    [Fact]
+    public async Task AContactPost_NamesItsRelatedRecord()
+    {
+        var matter = Guid.NewGuid();
+        var type = new Entity("sprk_recordtype_ref", Guid.NewGuid())
+        {
+            ["sprk_recorddisplayname"] = "Matter",
+            [Spaarke.Dataverse.RegardingRecordType.RecordNumberFieldColumn] = "sprk_matternumber",
+        };
+        _communicationDataverse.Setup(s => s.QueryRecordTypeRefAsync("sprk_matter", It.IsAny<CancellationToken>())).ReturnsAsync(type);
+        _entities
+            .Setup(s => s.RetrieveAsync("sprk_matter", matter, It.Is<string[]>(c => c.Contains("sprk_matternumber")), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Entity("sprk_matter", matter) { ["sprk_mattername"] = "Acme v Widgets", ["sprk_matternumber"] = "MAT-1007" });
+
+        Created(await Post("matters", matter, Ciam(matter: matter), "Can you confirm the filing date?"));
+
+        var row = TheRow();
+        row.GetAttributeValue<EntityReference>("sprk_regardingrecordtype").Id.Should().Be(type.Id);
+        row.GetAttributeValue<string>("sprk_regardingrecordname").Should().Be("Acme v Widgets");
+        row.GetAttributeValue<string>("sprk_regardingrecordnumber").Should().Be("MAT-1007");
+        row.GetAttributeValue<string>("sprk_regardingrecordurl").Should().Contain(matter.ToString("D"));
+    }
 
     // ── AC 1: accessible record → 201, one row on the record's thread, visible through the task-033 read ──────────
 

@@ -284,6 +284,19 @@ public sealed class BlobStagingStore : IStagingStore
         return sha256;
     }
 
+    public async Task<string> PutPairsFileAsync(Guid batchId, BinaryData content, CancellationToken ct = default)
+    {
+        StagingPaths.ValidateBatch(batchId);
+        ArgumentNullException.ThrowIfNull(content);
+
+        var sha256 = Convert.ToHexStringLower(SHA256.HashData(content.ToMemory().Span));
+        var created = await CreateOnlyAsync(StagingPaths.PairsFile(batchId, sha256), content, StagingErrorCodes.ReportExists,
+            $"a pairs file with different content is already stored. BatchId={batchId:D} Sha256={sha256}", ct).ConfigureAwait(false);
+        _logger.LogInformation("Staging pairs file put. BatchId={BatchId} Sha256={Sha256} Created={Created} Bytes={Bytes}",
+            batchId, sha256, created, content.ToMemory().Length);
+        return sha256;
+    }
+
     public async Task<StagedTextFile> PutTextFileAsync(Guid batchId, Func<Stream, CancellationToken, Task> write, CancellationToken ct = default)
     {
         StagingPaths.ValidateBatch(batchId);

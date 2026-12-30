@@ -958,7 +958,7 @@ public static class ChildRecordEndpoints
                     {
                         logger.LogWarning(
                             "[CHILD-RECORD] filed {Entity} {Id}, but the core-ancestor re-stamp did not finish (failures={Failures}); " +
-                            "the stamp job completes it within one cycle", entity, id, restamp.Failures.Count);
+                            "the reconciliation job repairs it, unless the table is held back there", entity, id, restamp.Failures.Count);
                     }
                 })
             .ConfigureAwait(false);

@@ -984,6 +984,44 @@ public partial class CommunicationPostSendTests
         handler.Arrived.Should().Be(0, "the fallback emitted arrived");
     }
 
+    /// <summary>
+    /// #4934: a new thread's name follows the sender's own rights on the record. The job creates this send's thread and has no caller to
+    /// ask as, so the send asks and the payload carries the one record the thread may be named after (empty: none).
+    /// </summary>
+    [Theory]
+    [InlineData(AccessRights.Read | AccessRights.AppendTo, true)]
+    [InlineData(AccessRights.AppendTo, false)]
+    [InlineData(null, false)]
+    public async Task DeferredSend_TheJobMayNameTheThreadOnlyAfterTheRecordItsSenderMayRead(AccessRights? held, bool named)
+    {
+        var h = Build();
+        var rights = new Sprk.Bff.Api.Tests.Api.Communication.RecordingProbe();
+        if (held is { } r) rights.Grant("sprk_matters", MatterId, r); else rights.DoNotAnswer(MatterId);
+        var context = UserContext();
+        context.Request.Headers.Authorization = "Bearer caller-token";
+        context.RequestServices = new ServiceCollection().AddSingleton<CallerRecordAccessProbe>(rights).BuildServiceProvider();
+
+        await h.Sut.SendAsync(AssignTaskShape(defer: true), context);
+        h.ThreadCalls.Should().BeEmpty("the precondition: the job creates the thread");
+        await h.Handler().ProcessAsync(h.PostSendJobs.Single(), CancellationToken.None);
+
+        var mayName = h.ThreadCalls.Should().ContainSingle().Subject.SenderMayNameRecord;
+        mayName.Should().NotBeNull("a person sent it");
+        (await mayName!("sprk_matter", MatterId, CancellationToken.None)).Should().Be(named);
+        (await mayName("sprk_matter", Guid.NewGuid(), CancellationToken.None)).Should().BeFalse("the row was filed elsewhere since");
+    }
+
+    [Fact]
+    public async Task DeferredSend_ByTheServerForNoPerson_TheJobNamesTheThreadAsBefore()
+    {
+        var h = Build();
+
+        await h.Sut.SendAsync(AssignTaskShape(defer: true) with { SendMode = SendMode.SharedMailbox }, null);
+        await h.Handler().ProcessAsync(h.PostSendJobs.Single(), CancellationToken.None);
+
+        h.ThreadCalls.Should().ContainSingle().Which.SenderMayNameRecord.Should().BeNull();
+    }
+
     // ── bff-performance-r1 task 020: the job produces what the inline tail produces (the sends task 021 will defer) ──────────
     //
     // Each test runs one send twice: inline (the reference), and with the request doing everything but the archive (row,

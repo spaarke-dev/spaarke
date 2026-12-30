@@ -1,11 +1,14 @@
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
 using Spaarke.Scheduling;
 using Sprk.Bff.Api.Services.Intake;
 
 namespace Sprk.Bff.Api.Services.SystemAlerts;
 
 /// <summary>
-/// What an alert is about (admin-monitoring-list-r1 FR-06): a scheduled job, a configured queue or a reason code, and never a business
-/// record. The factory methods are the only way to make one. Each returns null for a value that is not on its list; the caller then writes
+/// What an alert is about (admin-monitoring-list-r1 FR-06): a scheduled job, a configured queue, a reason code or a held e-mail, and never a
+/// business record. The factory methods are the only way to make one. Each returns null for a value that is not on its list; the caller then writes
 /// no row and logs the alert code only.
 /// </summary>
 public sealed class AlertSubject
@@ -26,10 +29,10 @@ public sealed class AlertSubject
     /// <summary>The last part of the key, in lower case.</summary>
     public string Id { get; }
 
-    /// <summary>The name for the title: the job's display name or the queue's name. Null for a reason, whose title has no open place.</summary>
+    /// <summary>The name for the title: the job's display name, the queue's name or the fixed text of a held e-mail's reason. Null for a reason.</summary>
     public string? DisplayName { get; }
 
-    /// <summary>The job's schedule, which decides when its bell rings. Null for a queue and a reason.</summary>
+    /// <summary>The job's schedule, which decides when its bell rings. Null for every other kind.</summary>
     public string? CronSchedule { get; }
 
     /// <summary>A scheduled job, from the definition the scheduler keeps. Null when there is none, or when it has no id or display name.</summary>
@@ -51,6 +54,37 @@ public sealed class AlertSubject
     /// <summary>A reason code on the closed list (<see cref="SystemAlertReason.All"/>).</summary>
     public static AlertSubject? Reason(string? reasonCode) =>
         SystemAlertReason.Find(reasonCode) is { } reason ? new(AlertSubjectKind.Reason, reason.Code, displayName: null) : null;
+
+    /// <summary>
+    /// A held e-mail (FR-27). Its id is a hash of <paramref name="mailboxMessageId"/>, the technical id of the e-mail in its mailbox, so the
+    /// same e-mail has the same row when it is held again and the id itself is not stored. A message that names no e-mail has the number of
+    /// the message on the queue.
+    /// </summary>
+    /// <param name="reason">A reason from <see cref="SystemAlertReason.HeldEmail"/>; its text fills the title.</param>
+    public static AlertSubject HeldEmail(string? mailboxMessageId, long sequenceNumber, SystemAlertReason reason) => new(
+        AlertSubjectKind.HeldEmail,
+        mailboxMessageId is null
+            ? string.Create(CultureInfo.InvariantCulture, $"message-{sequenceNumber}")
+            : Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(mailboxMessageId))),
+        reason.Text);
+
+    /// <summary>
+    /// The subject of the held e-mail row <paramref name="rowId"/> with <paramref name="key"/>. Null unless the id is the one calculated from
+    /// the key: with another key it is not known which e-mail the row is about.
+    /// </summary>
+    internal static AlertSubject? HeldEmailOfRow(Guid rowId, string? key)
+    {
+        if (key is null || !key.StartsWith(HeldEmailKeyStart, StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        var subject = new AlertSubject(AlertSubjectKind.HeldEmail, key[HeldEmailKeyStart.Length..], displayName: null);
+        return SystemAlertProblem.For(SystemAlertCode.CommunicationsHeldEmail, subject)!.RowId == rowId ? subject : null;
+    }
+
+    /// <summary>How the key of every held e-mail row starts.</summary>
+    internal static string HeldEmailKeyStart { get; } = SystemAlertCode.CommunicationsHeldEmail.Name + ":";
 
     private static string? ToId(string? value)
     {

@@ -16,7 +16,8 @@
 
     Additive and idempotent: every item is check-then-create; a second -Apply writes nothing. An existing item that conflicts
     (ownership, primary name, type, length, date format, choice values, lookup target or cascade) stops the run with exit 2
-    before anything is written. An audit flag that differs from the list above is set, not treated as a conflict.
+    before anything is written. An audit flag that differs from the list above is set, not treated as a conflict,
+    and so is the format of the link column: URL, so that the form shows a link (task 023c). Its data does not change.
     Solution (ADR-027): everything is created under -SolutionUniqueName (default SpaarkeMaster).
 
 .PARAMETER EnvironmentUrl
@@ -30,7 +31,7 @@
     Create what is missing, publish, then run the checks.
 
 .PARAMETER Verify
-    Read-only check of ownership, every column, every choice value and label, every audit flag and solution membership.
+    Read-only check of ownership, every column, every choice value and label, every audit flag, the format of the link and solution membership.
 
 .EXAMPLE
     pwsh scripts/Set-SystemAlertSchema.ps1               # dry run
@@ -70,7 +71,7 @@ $SeverityLabels = @('Critical', 'Warning', 'Information')
 $StatusLabels = @('Open', 'Acknowledged', 'Closed')
 
 # ── Column specification (the one list the dry run, apply and verify read) ─────────────────────────────────────────
-# K: Str | Memo | DateTime | Int | Local | Lookup. Audit: the column's audit flag (NFR-05).
+# K: Str | Memo | DateTime | Int | Local | Lookup. Audit: the column's audit flag (NFR-05). Url: a text column shown as a link.
 function S([string]$N, [string]$S, [string]$D, [int]$Max, [bool]$Audit, [string]$Desc) { @{ K = 'Str'; N = $N; S = $S; D = $D; Max = $Max; Audit = $Audit; Desc = $Desc } }
 function Mm([string]$N, [string]$S, [string]$D, [int]$Max, [bool]$Audit, [string]$Desc) { @{ K = 'Memo'; N = $N; S = $S; D = $D; Max = $Max; Audit = $Audit; Desc = $Desc } }
 function Dtm([string]$N, [string]$S, [string]$D, [bool]$Audit, [string]$Desc) { @{ K = 'DateTime'; N = $N; S = $S; D = $D; Audit = $Audit; Desc = $Desc } }
@@ -91,7 +92,7 @@ $Columns = @(
     S 'sprk_reasoncode' 'sprk_ReasonCode' 'Reason Code' 100 $false 'A reason code from a closed list, never free text. Written by the BFF.'
     S 'sprk_correlationid' 'sprk_CorrelationId' 'Correlation Id' 100 $false 'The id to find the log entry or run. Written by the BFF.'
     S 'sprk_whattodo' 'sprk_WhatToDo' 'What To Do' 1000 $true 'Fixed text of the alert code. Written by the BFF.'
-    S 'sprk_link' 'sprk_Link' 'Link' 400 $true 'A path from a closed list, or empty. Never a link to a business record. Written by the BFF.'
+    (S 'sprk_link' 'sprk_Link' 'Link' 400 $true 'The address of a list or view in the app, from a closed list, or empty. Never a link to a business record. Written by the BFF.') + @{ Url = $true }
     L 'sprk_handledby' 'sprk_HandledBy' 'Handled By' 'systemuser' 'sprk_systemuser_sprk_systemalert_handledby' $true 'Who is handling the problem. Filled in by an administrator; the BFF only clears it on a new opening.'
     Mm 'sprk_note' 'sprk_Note' 'Note' 2000 $true 'Administrator''s note. Don''t enter client or matter names. The BFF only clears it on a new opening.'
 )
@@ -104,7 +105,7 @@ function Get-ExpectedOptions([string[]]$Labels) { $v = 100000000; foreach ($labe
 function Format-OnOff($Flag) { if ($Flag) { 'on' } else { 'off' } }
 function Format-Column($c) {
     $type = switch ($c.K) {
-        'Str' { "text $($c.Max)" }
+        'Str' { "text $($c.Max)$(if ($c.Url) { ', shown as a link' })" }
         'Memo' { "multi-line $($c.Max)" }
         'DateTime' { 'date and time' }
         'Int' { 'whole number' }
@@ -135,28 +136,36 @@ function Set-TableFlags {
     $State.Changed.Add("$Table audit and change tracking"); Write-Host "  CHANGED  audit and change tracking enabled on $Table" -ForegroundColor Green
 }
 
-# Brings the audit flag of an existing column to the specification: read, PUT, read back. Writes nothing when it is equal.
-function Set-ColumnAudit($c) {
+# What is not a conflict and is set: the audit flag and the link format. One line each; nothing when equal.
+function Get-SettingDifference($c, $a) {
+    if ($a.IsAuditEnabled.Value -ne $c.Audit) { "audit $(Format-OnOff $c.Audit)" }
+    if ($c.Url -and $a.FormatName.Value -ne 'Url') { 'format Url' }
+}
+
+# Brings the settings of an existing column to the specification: read, PUT, read back. Writes nothing when they are equal.
+function Set-ColumnSettings($c) {
     $path = "EntityDefinitions(LogicalName='$Table')/Attributes(LogicalName='$($c.N)')/Microsoft.Dynamics.CRM.$($Cast[$c.K])"
     $a = Get-DvOrNull $path -Retries 4
     if (-not $a) { throw "$Table.$($c.N) was not found." }
-    if ($a.IsAuditEnabled.Value -eq $c.Audit) { return }
-    if ($DryRun) { $State.Changed.Add("$Table.$($c.N) audit"); Write-Host "  WOULD SET audit $(Format-OnOff $c.Audit) on $($c.N)" -ForegroundColor Cyan; return }
+    $what = @(Get-SettingDifference $c $a) -join ' and '
+    if (-not $what) { return }
+    if ($DryRun) { $State.Changed.Add("$Table.$($c.N) $what"); Write-Host "  WOULD SET $what on $($c.N)" -ForegroundColor Cyan; return }
     # The PUT sends the whole attribute back: never send a length read before this run shortened it.
     if ($c.K -in 'Str', 'Memo') {
         for ($i = 0; $i -lt 12 -and [int]$a.MaxLength -ne $c.Max; $i++) { Start-Sleep -Seconds 5; $a = Get-DvOrNull $path -Retries 4 }
-        if ([int]$a.MaxLength -ne $c.Max) { throw "$Table.$($c.N) max length reads $($a.MaxLength), expected $($c.Max); audit flag not sent." }
+        if ([int]$a.MaxLength -ne $c.Max) { throw "$Table.$($c.N) max length reads $($a.MaxLength), expected $($c.Max); $what not sent." }
     }
     $a.IsAuditEnabled.Value = $c.Audit
+    if ($c.Url) { $a.FormatName = @{ Value = 'Url' }; $a.Format = 'Url' } # Format is the older name of the same setting
     Invoke-WhilePropagating { Invoke-Dv -Path $path -Method PUT -Body $a -ExtraHeaders @{ 'MSCRM.MergeLabels' = 'true' } | Out-Null }
     $now = $null
     for ($i = 0; $i -lt 12; $i++) {
         $now = Get-DvOrNull $path
-        if ($now -and $now.IsAuditEnabled.Value -eq $c.Audit) { break }
+        if ($now -and @(Get-SettingDifference $c $now).Count -eq 0) { break }
         Start-Sleep -Seconds 5
     }
-    if (-not $now -or $now.IsAuditEnabled.Value -ne $c.Audit) { throw "$Table.$($c.N) audit is still not $(Format-OnOff $c.Audit) after the update." }
-    $State.Changed.Add("$Table.$($c.N) audit"); Write-Host "  CHANGED  audit $(Format-OnOff $c.Audit) on $($c.N)" -ForegroundColor Green
+    if (-not $now -or @(Get-SettingDifference $c $now).Count -gt 0) { throw "$Table.$($c.N) is still not set after the update: $what." }
+    $State.Changed.Add("$Table.$($c.N) $what"); Write-Host "  CHANGED  $what on $($c.N)" -ForegroundColor Green
 }
 
 function Add-SpecColumn($c) {
@@ -167,7 +176,7 @@ function Add-SpecColumn($c) {
         }
         default {
             $definition = switch ($c.K) {
-                'Str' { New-StringDef $c.S $c.D $c.Desc $c.Max }
+                'Str' { New-StringDef $c.S $c.D $c.Desc $c.Max $(if ($c.Url) { 'Url' } else { 'Text' }) }
                 'Memo' { New-MemoDef $c.S $c.D $c.Desc $c.Max }
                 'DateTime' { New-DateTimeDef $c.S $c.D $c.Desc }
                 'Int' { New-IntDef $c.S $c.D $c.Desc }
@@ -264,6 +273,10 @@ function Read-Checks($ent) {
         # Only a boolean counts: an answer without the flag is neither on nor off.
         if ($a.IsAuditEnabled.Value -isnot [bool]) { $differences += "$Table.$($c.N) audit flag could not be read" }
         elseif ($a.IsAuditEnabled.Value -ne $c.Audit) { $differences += "$Table.$($c.N) audit is $(Format-OnOff $a.IsAuditEnabled.Value), expected $(Format-OnOff $c.Audit)" }
+        if ($c.Url) {
+            $format = (Get-DvOrNull "EntityDefinitions(LogicalName='$Table')/Attributes(LogicalName='$($c.N)')/Microsoft.Dynamics.CRM.$($Cast[$c.K])?`$select=FormatName" -Retries 2).FormatName.Value
+            if ($format -ne 'Url') { $differences += "$Table.$($c.N) format is '$format', expected Url" }
+        }
         foreach ($d in $differences) { Report 'FAIL' $d }
         if ($differences.Count -eq 0) { Report 'OK' "$Table.$(Format-Column $c)" }
     }
@@ -368,7 +381,7 @@ try {
         foreach ($c in $Columns) {
             if ($c.N -ne $PrimaryColumn) { Add-SpecColumn $c }
             # A column a dry run only announced has no flag to read yet.
-            if (-not $DryRun -or (Get-Attr $Table $c.N)) { Set-ColumnAudit $c }
+            if (-not $DryRun -or (Get-Attr $Table $c.N)) { Set-ColumnSettings $c }
         }
 
         if (-not $DryRun) {

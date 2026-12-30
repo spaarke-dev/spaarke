@@ -340,7 +340,7 @@ public class IpOwnerRuleCensusTests
     [
         new("RecordCreationService.cs", "RecordCreationService (Create, the one-member pair, Repair; the 037 member writer)",
             "ForRow(table, ...)", "ResolveOwnerAsync("),
-        new("IpKeyFieldChange.cs", "IpKeyFieldChange (a right's family move, a re-file)", "ReparentAsync(table, ...)", "ReparentAsync("),
+        new("IpKeyFieldChange.ParentMove.cs", "IpKeyFieldChange (a right's change of its family or parent, a re-file)", "ReparentAsync(table, ...)", "ReparentAsync("),
     ];
 
     [Fact(DisplayName = "Task 038: every scanned create of an IP owner table is censused, and every IP writer asks the resolver")]
