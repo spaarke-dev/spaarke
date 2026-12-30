@@ -53,13 +53,13 @@ describe('UnfinishedPanel', () => {
     expect(saysOf(entry({ kind: 'A_NEW_KIND' }))).toBe('Something is not finished.');
   });
 
-  it('a follow-up that only waits for the setting says that the setting is off, and that nothing is wrong with the right', async () => {
+  it('a follow-up that only waits for the setting says that the setting was off when it last came to the right, and that nothing is wrong there', async () => {
     renderList({ entries: [entry({ code: 'ip_date_copy.setting_off' })] });
     const cells = within(await screen.findByTestId('unfinished-list')).getAllByRole('cell');
     expect(cells[1].textContent).toBe(
-      'The filing date of this right was changed, and the follow-up waits because the setting that gives the date to other rights ' +
-        '(Ip:PctFilingDateCorrection:Enabled) is off. Once it is switched on, the follow-up goes on by itself within about a day. ' +
-        'This is no fault, and there is nothing to correct on this right.ip_date_copy.setting_off'
+      'The filing date of this right was changed. When the follow-up last came to this right, the setting that gives the date to other ' +
+        'rights (Ip:PctFilingDateCorrection:Enabled) was off. Once it is on, the follow-up goes on by itself within about a day. ' +
+        'This is no fault, and nothing has to be corrected on this right.ip_date_copy.setting_off'
     );
   });
 

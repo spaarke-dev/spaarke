@@ -66,8 +66,9 @@ public sealed record IpFactsPlace(
 /// (<see cref="IpFactsChangedJob.RareAfter"/>), only the setting of the copy holds it back (<see cref="WaitsForSetting"/>), or the engine did not answer for every
 /// right (<see cref="IpFactsChangedJob.UnansweredInterval"/>). Null for any other row, while a pass is under way, and once the row is closed.</param>
 /// <param name="NotCopied">The rights that the last kept copy found and that could not get the date, with the reason's code, at most
-/// <see cref="MaxNotCopied"/>; the log has all of them. The code <see cref="IpPctFilingDateCorrection.SettingOffCode"/> is there for all of them or for none: only while
-/// nothing but the setting holds the copy back. Null when there are none, once the row is closed, and in a row that was stored before this member existed.</param>
+/// <see cref="MaxNotCopied"/>. The log has each right that was tried and did not get the date; for those that wait for the setting it has their count and the first 20
+/// ids. The code <see cref="IpPctFilingDateCorrection.SettingOffCode"/> is there for all of them or for none: only while nothing but the setting holds the copy back.
+/// Null when there are none, once the row is closed, and in a row that was stored before this member existed.</param>
 public sealed record IpFactsChange(
     [property: JsonRequired] Guid RightId,
     [property: JsonRequired] IReadOnlyList<IpFactsChangeKind> Kinds,

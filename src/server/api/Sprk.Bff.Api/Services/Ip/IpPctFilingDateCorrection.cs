@@ -107,8 +107,9 @@ internal static class IpPctFilingDateCorrection
     /// <summary>The creating Action runs from another date than the right holds.</summary>
     internal const string ActionOtherDateCode = "ip_date_copy.action_other_date";
 
-    /// <summary>The setting is off, and nothing else keeps the date from the right: the follow-up goes on when it is on. No fault, and nothing to correct on a
-    /// right. The administrators' list has it too (<see cref="IpUnfinishedList"/>).</summary>
+    /// <summary>The setting is off, and the look-up saw nothing else that keeps the date from the right (a reason that only the try to copy finds shows up after
+    /// the setting is on): the follow-up goes on then. No fault, and nothing to correct on a right. The administrators' list has it too
+    /// (<see cref="IpUnfinishedList"/>).</summary>
     internal const string SettingOffCode = "ip_date_copy.setting_off";
 
     private const string VersionColumn = "versionnumber";
