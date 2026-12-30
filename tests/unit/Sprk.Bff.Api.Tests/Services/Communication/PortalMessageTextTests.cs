@@ -152,7 +152,7 @@ public sealed class PortalMessageTextTests
     {
         var result = Html($"<p title=\"{Reference}\">Hello</p><!-- {Reference} --><a href=\"https://example.com/?r={Reference}\">site</a><template>{Reference}</template>");
 
-        result.Should().Be("<p title=\"\">Hello</p><!--  --><a href=\"\">site</a>");
+        result.Should().Be("<p title=\"\">Hello</p><a href=\"\">site</a>");
     }
 
     // ── a footer in more than one piece, and another wording ──
@@ -338,6 +338,8 @@ public sealed class PortalMessageTextTests
     [InlineData("<a x='", "{0}")]
     [InlineData("<style>", "{0}")]
     [InlineData("&", "{0}")]
+    [InlineData("x>-", "<!--{0}")]
+    [InlineData("{0},", "<p title='")]
     public void AHostileBody_TenTimesTheLargestSize_IsDoneInTime(string unit, string end)
     {
         unit = unit.Replace("{0}", Reference);
@@ -349,6 +351,24 @@ public sealed class PortalMessageTextTests
 
         watch.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(10), "a slow machine takes a second; a quadratic walk takes minutes");
     }
+
+    [Fact]
+    public void MoreReferencesThanAMessageCanHold_AreNeverReturnedAsTheyAre()
+    {
+        var many = string.Concat(Enumerable.Repeat(PortalMessageText.ReferenceStart + ", ", PortalMessageText.MaxReferences + 1));
+
+        Text(many).Should().Be(PortalMessageText.Unavailable);
+        Html($"<p>{many}</p>").Should().Be(PortalMessageText.Unavailable);
+        Html($"<p title=\"{many}\">Hello</p>").Should().Be(PortalMessageText.Unavailable);
+    }
+
+    [Theory]
+    [InlineData("<p>A</p><!--{0} <img src=x> --><p>B</p>", "<p>A</p><p>B</p>")]
+    [InlineData("<!-- {0}--><p>B</p>", "<p>B</p>")]
+    [InlineData("<!--><p>{1}</p><!-- x --><p>B</p>", "<!--><!-- x --><p>B</p>")]
+    [InlineData("<!--- x --!><p>{1}</p><p>B</p>", "<!--- x --!><p>B</p>")]
+    public void Html_Comments_HideNothing_AndGoWhole(string html, string expected) =>
+        Html(html.Replace("{0}", Reference).Replace("{1}", Footer + Reference)).Should().Be(expected);
 
     // ── must not fire ──
 

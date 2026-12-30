@@ -33,6 +33,9 @@ internal static class PortalMessageText
     /// <summary>The most text beside a reference that still counts as its footer.</summary>
     internal const int MaxFooterText = 600;
 
+    /// <summary>More references than this are not processed: the largest body holds fewer real ones, and each costs a look at its line.</summary>
+    internal const int MaxReferences = 400;
+
     // The standard sentence and the label before its reference, as they look without white space.
     private const string StandardSentence = "ThismessageisfiledwithSpaarkeregarding";
     private const string StandardLabel = "Ref:";
@@ -157,6 +160,7 @@ internal static class PortalMessageText
         // +1 where a part that goes starts, -1 where it ends: overlapping parts cost nothing.
         var marks = new int[html.Length + 1];
         var changed = false;
+        var references = 0;
 
         void Remove(int start, int end)
         {
@@ -274,9 +278,18 @@ internal static class PortalMessageText
             }
 
             var joined = new Joined([text]);
+            if (token.Name![0] is '!' or '?')
+            {
+                // A comment goes whole: what is left of one could show, or hide what follows.
+                if (joined.IndexOfReference(0) >= 0)
+                    Remove(token.Start, token.End);
+                return;
+            }
+
             var end = 0;
             for (var at = joined.IndexOfReference(0); at >= 0; at = joined.IndexOfReference(end))
             {
+                RefuseTooMany(++references);
                 end = EndOfReference(joined, at);
                 var from = joined.Place(at).At;
                 var to = joined.Place(end - 1).At + 1;
@@ -308,8 +321,7 @@ internal static class PortalMessageText
 
             if (string.CompareOrdinal(html, open, "<!--", 0, 4) == 0)
             {
-                var close = html.IndexOf("-->", open + 4, StringComparison.Ordinal);
-                at = close < 0 ? html.Length : close + 3;
+                at = EndOfComment(html, open);
                 tokens.Add(new Token(open, at, "!"));
                 continue;
             }
@@ -336,6 +348,19 @@ internal static class PortalMessageText
         }
 
         return tokens;
+    }
+
+    /// <summary>As a browser ends a comment: at <c>--></c> or <c>--!></c>; <c>&lt;!--></c> and <c>&lt;!---></c> are empty ones.</summary>
+    private static int EndOfComment(string html, int open)
+    {
+        for (var close = html.IndexOf('>', open + 4); close >= 0; close = html.IndexOf('>', close + 1))
+        {
+            var content = html.AsSpan(open + 4, close - open - 4);
+            if (content is "" or "-" || content.EndsWith("--") || content.EndsWith("--!"))
+                return close + 1;
+        }
+
+        return html.Length;
     }
 
     private static bool StartsTag(string html, int at) =>
@@ -509,6 +534,12 @@ internal static class PortalMessageText
     private static bool HasReference(string value) =>
         new Joined([value]).IndexOfReference(0) >= 0;
 
+    private static void RefuseTooMany(int references)
+    {
+        if (references > MaxReferences)
+            throw new InvalidOperationException("The text holds more references than a message can.");
+    }
+
     /// <summary>Where the reference that starts at <paramref name="start"/> ends.</summary>
     private static int EndOfReference(Joined joined, int start)
     {
@@ -562,8 +593,10 @@ internal static class PortalMessageText
         var joined = new Joined(lines);
         bool[]?[]? cuts = null;
         var previousEnd = 0;
+        var references = 0;
         for (var start = joined.IndexOfReference(0); start >= 0; start = joined.IndexOfReference(previousEnd))
         {
+            RefuseTooMany(++references);
             cuts ??= new bool[]?[lines.Count];
             var end = EndOfReference(joined, start);
             var first = joined.Place(start);
