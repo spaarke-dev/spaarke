@@ -949,8 +949,16 @@ public static class ExternalProjectDataEndpoints
             var stream = await fileStore.DownloadFileAsync(driveId, itemId, ct);
             if (stream is null)
             {
-                return Results.Problem(statusCode: 404, title: "Not Found",
-                    detail: "Document content is not available.");
+                return DocumentContentNotAvailable();
+            }
+
+            // An email file goes out without its blind-copy line; one whose header cannot be read does not go out.
+            stream = await PortalEmailFile.OpenAsync(document, stream, ct);
+            if (stream is null)
+            {
+                logger.LogWarning(
+                    "[EXT-DOWNLOAD] Document {DocumentId} is an email file whose header could not be read; not served", documentId);
+                return DocumentContentNotAvailable();
             }
 
             logger.LogInformation(
@@ -970,6 +978,9 @@ public static class ExternalProjectDataEndpoints
                 extensions: new Dictionary<string, object?> { ["code"] = ex.Code });
         }
     }
+
+    private static IResult DocumentContentNotAvailable() =>
+        Results.Problem(statusCode: 404, title: "Not Found", detail: "Document content is not available.");
 
     // -------------------------------------------------------------------------------------------
     // To-do list + create, shared across all three accessible roots (task 029 / FR-08).
