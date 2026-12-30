@@ -4058,3 +4058,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-30: consolidation-r1 PR 5042 (#5036, search over all files of a chat): AGREE at 9feb3a4203. Dev order: server, then the tool row; back: row first. One look on dev after it.
 - 2026-12-30: PR 5042: AGREE moved to 073bf5684a (two comments and a clean master merge); long files in full_text are #5043.
 - 2026-12-30: ebilling PR 5022 landed 4bd3dc2e1f (checked: plain merge of the agreed head); follow-up is #5041.
+- 2026-12-30: consolidation-r1 task 063h (a run under documents): design agreed with changes before code. Rules: a run asks for the rights of its starter on every document at the start, before every step and at the hand-over; a check without an answer is a retry, never a yes; the run row holds ids and codes only.
