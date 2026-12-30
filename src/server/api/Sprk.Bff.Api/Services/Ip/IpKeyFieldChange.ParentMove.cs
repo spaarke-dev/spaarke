@@ -38,7 +38,7 @@ internal static partial class IpKeyFieldChange
 
     /// <summary>The answer of a right that is the first filing right of the family it would leave: the whole text.</summary>
     internal const string FirstFilingOfFamilyDetail =
-        "This IP right is the first filing right of the family it is in, so nothing was changed. Change that family's first filing right first. If you can't, ask your administrator.";
+        "This IP right is the first filing right of the family it is in, so nothing was changed. Another first filing right has to be chosen for that family first. Ask your administrator.";
 
     /// <summary>The answer of a change of the parent or the family whose owner was not settled: the whole text, before what is left to look at.</summary>
     internal const string OwnerUnsettledDetail =

@@ -23,7 +23,7 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Ip;
 public partial class IpKeyFieldChangeTests
 {
     private const string FirstFilingText =
-        "This IP right is the first filing right of the family it is in, so nothing was changed. Change that family's first filing right first. If you can't, ask your administrator.";
+        "This IP right is the first filing right of the family it is in, so nothing was changed. Another first filing right has to be chosen for that family first. Ask your administrator.";
 
     private static readonly Guid ThirdFamily = Guid.Parse("a0210000-0000-4000-8000-0000000000da");
 
