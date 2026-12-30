@@ -4,6 +4,7 @@ using FluentAssertions;
 using Sprk.Bff.Api.Models;
 using Sprk.Bff.Api.Models.Office;
 using Sprk.Bff.Api.Tests.Shared.Office;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Api.Office;
@@ -14,7 +15,8 @@ namespace Sprk.Bff.Api.Tests.Api.Office;
 /// </summary>
 /// <remarks>As in <see cref="OfficeJobStatusIntakeRunContractTests"/>: the row is a copy of one the real save wrote, so only its job type can keep it out,
 /// and the copy with the Office job type is the control.</remarks>
-public class OfficeJobStatusIpFactsChangedContractTests
+public class OfficeJobStatusIpFactsChangedContractTests(OfficeVersionSaveSharedHost fixture)
+    : SharedHostTest<OfficeVersionSaveSharedHost>(fixture), IClassFixture<OfficeVersionSaveSharedHost>
 {
     private static readonly byte[] Docx = MinimalDocx.Create("ip change request isolation");
 
@@ -23,9 +25,8 @@ public class OfficeJobStatusIpFactsChangedContractTests
     [InlineData("/stream")]
     public async Task TheStatusAndItsStream_OfAnIpChangeRequest_AreNotFound(string route)
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseNewWorld();
+        var client = Fixture.CreateClient();
         var saved = await client.PostAsJsonAsync("/api/office/save", OfficeVersionSaveWorld.NewDocumentSave("Brief.docx", Docx));
         var jobId = (await saved.Content.ReadFromJsonAsync<SaveResponse>())!.JobId!.Value;
         var office = world.CloneJobRowAsAnotherProcessWouldSeeIt(jobId);
@@ -39,22 +40,28 @@ public class OfficeJobStatusIpFactsChangedContractTests
     [Fact]
     public async Task ARepeatedSave_IsNoDuplicateOfAnIpChangeRequest_WithTheSameKey()
     {
-        var world = new OfficeVersionSaveWorld();
+        var world = Fixture.UseNewWorld();
         var request = OfficeVersionSaveWorld.NewDocumentSave("Brief.docx", Docx);
-        using (var first = new OfficeVersionSaveTestWebAppFactory(world))
-            (await first.CreateClient().PostAsJsonAsync("/api/office/save", request)).StatusCode.Should().Be(HttpStatusCode.Accepted);
+        (await SaveAsync(request, "first")).StatusCode.Should().Be(HttpStatusCode.Accepted);
         var (rowId, row) = world.JobRows.Should().ContainSingle().Subject;
 
-        using (var control = new OfficeVersionSaveTestWebAppFactory(world))
-            (await control.CreateClient().PostAsJsonAsync("/api/office/save", request)).StatusCode.Should().Be(HttpStatusCode.OK, "the control: a duplicate of the Office job");
+        (await SaveAsync(request, "control")).StatusCode.Should().Be(HttpStatusCode.OK, "the control: a duplicate of the Office job");
 
         row["JobType"] = (int)ProcessingJobType.IpFactsChanged;
-        using var repeat = new OfficeVersionSaveTestWebAppFactory(world);
-        var answer = await repeat.CreateClient().PostAsJsonAsync("/api/office/save", request);
+        var answer = await SaveAsync(request, "repeat");
 
         // The save goes on as a new one, to the check of the file's name, which the first save has taken.
         answer.StatusCode.Should().Be(HttpStatusCode.Conflict);
         (await answer.Content.ReadAsStringAsync()).Should().Contain("OFFICE_020").And.NotContain(rowId.ToString("D"));
         world.JobRows.Should().HaveCount(2, "it has a job of its own");
+    }
+
+    /// <summary>The header names the stored response only (the job's key comes from the body), so with a key of its own a repeated request is
+    /// not answered from that store: the job row decides.</summary>
+    private async Task<HttpResponseMessage> SaveAsync(SaveRequest request, string responseKey)
+    {
+        var client = Fixture.CreateClient();
+        client.DefaultRequestHeaders.Add("X-Idempotency-Key", responseKey);
+        return await client.PostAsJsonAsync("/api/office/save", request);
     }
 }
