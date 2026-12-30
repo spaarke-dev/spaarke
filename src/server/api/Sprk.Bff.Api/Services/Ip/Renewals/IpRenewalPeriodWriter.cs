@@ -164,6 +164,9 @@ internal abstract record IpRenewalWouldCreate
 /// paid by another channel, the outcome (the only W5 column W3 writes, at create only). Update writes <see cref="EngineColumns"/> only. Never
 /// written: the basis facts (<c>sprk_entitysizeapplied</c>, <c>sprk_claimscount</c>, <c>sprk_classordesigncount</c>), decision, payer,
 /// money, pipeline, agent confirmation, invoice and landing columns.</para>
+/// <para><b>Family stamp.</b> The row is created with the stamp of the right as judged. After the commit, outside the lease and before the standing
+/// hand-off, <see cref="RestampAfterCreateAsync"/> runs the restamper's after-write step for the new row (the step every BFF create path runs), so a
+/// right re-filed during the create leaves the row on its current family. It writes the stamp column only, and never changes the result.</para>
 /// <para><b>Office zone (task 064h).</b> <c>sprk_officetimezone</c> is an engine-only column: the zone the rules engine resolved from trusted release
 /// data, written on create and on an update of an OPEN row, as <see cref="IpRenewalPeriodRules.OfficeZoneAfter"/> judges it: none sent keeps the
 /// stored one; an undecided row takes another; a decided row takes one only where it has no confirmed zone. An open row that matches in
@@ -268,19 +271,22 @@ internal sealed class IpRenewalPeriodWriter
     private readonly IScheduledJobLease _lease;
     private readonly IpRenewalDecisionWriter _decisions;
     private readonly IpReinstatementReader _reinstatements;
+    private readonly CoreAncestorRestamper _restamper;
     private readonly ILogger<IpRenewalPeriodWriter> _logger;
 
     /// <param name="decisions">W5, for the post-commit standing hand-off (<see cref="HandOffStandingAsync"/>).</param>
     /// <param name="reinstatements">The right's lasting reinstatement, the same reader as the fact document's.</param>
+    /// <param name="restamper">The one core-ancestor restamper, for the step after a create (<see cref="RestampAfterCreateAsync"/>).</param>
     public IpRenewalPeriodWriter(
         IGenericEntityService entities, IRecordOwnershipResolver ownership, IScheduledJobLease lease, IpRenewalDecisionWriter decisions,
-        IpReinstatementReader reinstatements, ILogger<IpRenewalPeriodWriter> logger)
+        IpReinstatementReader reinstatements, CoreAncestorRestamper restamper, ILogger<IpRenewalPeriodWriter> logger)
     {
         _entities = entities ?? throw new ArgumentNullException(nameof(entities));
         _ownership = ownership ?? throw new ArgumentNullException(nameof(ownership));
         _lease = lease ?? throw new ArgumentNullException(nameof(lease));
         _decisions = decisions ?? throw new ArgumentNullException(nameof(decisions));
         _reinstatements = reinstatements ?? throw new ArgumentNullException(nameof(reinstatements));
+        _restamper = restamper ?? throw new ArgumentNullException(nameof(restamper));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
@@ -329,6 +335,11 @@ internal sealed class IpRenewalPeriodWriter
     internal async Task<IpRenewalWriteResult> WriteAsync(IpRenewalPeriod period, IpRenewalExpectedRow expected, CancellationToken ct)
     {
         var (result, owesUpdate) = await WritePeriodAsync(period, expected, ct).ConfigureAwait(false);
+
+        // The row was created now: committed, and the lease released. Before the hand-off, so that W5 reads the row as the step leaves it.
+        if (result.Outcome == IpRenewalWriteOutcome.Written)
+            await RestampAfterCreateAsync(result.RenewalId).ConfigureAwait(false);
+
         // A period W3 itself answers as settled (it lapsed before a reinstatement) is not handed off: no standing instruction is applied to it.
         // A refusal is, only for an abandoned row that the hand-off may open again (PeriodWrite.OwesUpdateOnceOpen).
         return (result.Outcome is IpRenewalWriteOutcome.Written or IpRenewalWriteOutcome.Updated or IpRenewalWriteOutcome.AlreadyWritten
@@ -336,6 +347,29 @@ internal sealed class IpRenewalPeriodWriter
                || owesUpdate
             ? await HandOffStandingAsync(period, result, owesUpdate, ct).ConfigureAwait(false)
             : result;
+    }
+
+    /// <summary>
+    /// After a committed create: the after-write step of <see cref="CoreAncestorRestamper"/>, for the columns the create filed the row by. The right
+    /// may have moved to another family between W3's read of it and the commit, when the row was not there to be re-stamped. It takes no token and never
+    /// throws: the row is created, so W3's result stands and nothing is created again. An unfinished step is the reconciliation job's.
+    /// </summary>
+    private async Task RestampAfterCreateAsync(Guid renewalId)
+    {
+        try
+        {
+            var restamp = await _restamper.AfterWriteAsync(Table, renewalId, [RightColumn, FamilyStampColumn], CancellationToken.None).ConfigureAwait(false);
+            if (!restamp.Complete)
+            {
+                _logger.LogWarning("[IP-RENEWAL] created {RenewalId}, but its core-ancestor stamp did not finish (failures={Failures}); the " +
+                    "reconciliation job repairs it, unless the table is held back there", renewalId, restamp.Failures.Count);
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError("[IP-RENEWAL] created {RenewalId}, but its core-ancestor stamp faulted ({ExceptionType}); the reconciliation " +
+                "job repairs it, unless the table is held back there", renewalId, ex.GetType().Name);
+        }
     }
 
     /// <summary>

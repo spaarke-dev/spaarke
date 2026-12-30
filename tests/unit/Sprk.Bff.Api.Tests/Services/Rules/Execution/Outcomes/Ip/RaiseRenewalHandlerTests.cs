@@ -1675,7 +1675,7 @@ public sealed class RaiseRenewalHandlerTests
             Entities.Object, new RecordOwnershipResolverDouble(), Lease,
             new IpRenewalDecisionWriter(Entities.Object, Lease, new NoEngineRenewalTaskConfirmation(), _ => Task.FromResult(RecordWriter),
                 Standing.WriteAsync, TimeProvider.System, Shared.Ip.IpReinstatementSamples.NoneReader(), Shared.Ip.IpPeriodCloseSamples.NoStatements(), NullLogger<IpRenewalDecisionWriter>.Instance),
-            Shared.Ip.IpReinstatementSamples.NoneReader(), Log);
+            Shared.Ip.IpReinstatementSamples.NoneReader(), new Integration.DataMutation.CoreAncestorStamping.StampWorld().Restamper, Log);
 
         private EntityCollection Query(QueryExpression q)
         {

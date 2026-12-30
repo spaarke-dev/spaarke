@@ -1058,7 +1058,8 @@ public sealed partial class DoNotRenewExecutionTests
             Entities.Object, new RecordOwnershipResolverDouble(), _lease,
             new IpRenewalDecisionWriter(Entities.Object, _lease, new NoEngineRenewalTaskConfirmation(), _ => Task.FromResult(RecordWriterIs),
                 Standing.WriteAsync, Clock, Shared.Ip.IpReinstatementSamples.NoneReader(), Shared.Ip.IpPeriodCloseSamples.NoStatements(), NullLogger<IpRenewalDecisionWriter>.Instance),
-            Shared.Ip.IpReinstatementSamples.NoneReader(), NullLogger<IpRenewalPeriodWriter>.Instance);
+            Shared.Ip.IpReinstatementSamples.NoneReader(), new Integration.DataMutation.CoreAncestorStamping.StampWorld().Restamper,
+            NullLogger<IpRenewalPeriodWriter>.Instance);
 
         public Task<EngineEventCreateResult> CreateAsync(EngineRunRoute route, EngineEventCreate create, string? correlationId, CancellationToken ct)
         {

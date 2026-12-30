@@ -146,7 +146,7 @@ A trusted statement "closed by mistake" is in force while the row it is about (t
 | Display name | Logical name | Type | Notes |
 |---|---|---|---|
 | Created By (Person) | `sprk_createdbyperson` | Lookup to `systemuser` | The PERSON a renewal row was created for (task 063; the standard creator-person column, task 146 c1-r1). Stamped by the BFF only and field-secured by `scripts/Set-ChildRecordCreatorPersonSchema.ps1`; empty for a period the rules engine wrote (nobody asked). Provenance only: never read for access. RemoveLink, hidden |
-| Regarding IP Family | `sprk_regardingipfamily` | Lookup to `sprk_ipfamily` | The family core-ancestor stamp (ADR-034). Written by the BFF. Restrict |
+| Regarding IP Family | `sprk_regardingipfamily` | Lookup to `sprk_ipfamily` | The family core-ancestor stamp (ADR-034), equal to the family of the row's right. Written by the BFF: W3 at create, then `CoreAncestorRestamper` (after the create and when the right is re-filed) and `CoreAncestorStampReconciliationJob` (`CoreAncestorTaxonomy.StampSourceColumns`). Restrict |
 | Source System | `sprk_sourcesystem` | Text (50) | Landing contract. Null for records created in Spaarke |
 | Source Id | `sprk_sourceid` | Text (100) | Landing contract, URL-safe |
 | Source ETag | `sprk_sourceetag` | Text (100) | Landing contract |

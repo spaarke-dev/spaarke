@@ -198,6 +198,7 @@ public class IpRenewalPeriodWriterCallerGuardTests
         ["Spaarke.Dataverse/Invariants/OwnershipParents.cs"] = "record relations: the invoice a period names is a citation",
         ["Services/Access/SecureChildLineage.cs"] = "record access",
         ["Services/Signals/Actions/DecisionActionCatalog.cs"] = "a lookup parameter's table",
+        ["Spaarke.Dataverse/CoreAncestorTaxonomy.cs"] = "table registry: a stamped table and the right its stamp comes from",
         ["Spaarke.Dataverse/Ip/IpLanding.cs"] = "table registry",
         ["Spaarke.Dataverse/Ip/IpRenewalRowIdCheck.cs"] = "the computed row id",
         ["Spaarke.Dataverse/Ip/IpInvariants.cs"] = "the registry of that check",

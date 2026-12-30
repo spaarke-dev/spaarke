@@ -2027,8 +2027,11 @@ public class ExternalDocumentNarrowingGuardTests
                 ["sprk_ipdesignitem", "sprk_ipinventorlink", "sprk_ipownership", "sprk_ipright", "sprk_iprightlink", "sprk_iptrademarkclass"],
                 "The columns on each intermediate that name its root, which a child's stamp is derived from; not an external-visibility map."),
             ["Spaarke.Dataverse.CoreAncestorTaxonomy::StampSourceColumns"] = new(
-                ["sprk_ipdesignitem", "sprk_ipinventorlink", "sprk_ipownership", "sprk_ipright", "sprk_iprightlink", "sprk_iptrademarkclass"],
+                ["sprk_ipdesignitem", "sprk_ipinventorlink", "sprk_ipownership", "sprk_iprenewal", "sprk_ipright", "sprk_iprightlink", "sprk_iptrademarkclass"],
                 "The lookups on each stamped table that name the record its stamp is copied from; a stamp source, not an external-visibility map."),
+            ["Spaarke.Dataverse.CoreAncestorTaxonomy::StampedOutsideAccessTaxonomy"] = new(
+                ["sprk_iprenewal"],
+                "The stamped tables outside the access taxonomy; a stamp list, not an external-visibility map."),
             ["Spaarke.Dataverse.CoreAncestorTaxonomy::RootRequiredIntermediates"] = new(
                 ["sprk_ipright"],
                 "The intermediates that always name a root (a right always has its family), so a create under one without it is refused; a stamp rule, not an external-visibility map."),
