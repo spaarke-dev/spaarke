@@ -21,6 +21,8 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// request's shape and the caller's access to the right, and before anything else (<see cref="NotAvailableRefusal"/>): until it is true they answer 409
 /// <see cref="IpErrorCodes.ReinstatementNotAvailable"/>, for a repeat of a recorded reinstatement too, no renewal and no Decision Record is read and nothing is
 /// written. Not wired, or no answer, is a no. Enforced by: <c>IpReinstatementAvailabilityGuardTests</c>.</para>
+/// <para><b>The renewal rows follow the caller's rights</b> (<see cref="RenewalsRefusalAsync"/>), here and on the stage route: asked before anything of them is
+/// used, and a no is the answer for a right that is not found.</para>
 /// <para><b>Checked as the caller, exactly as the stage change.</b> The right is read as the caller, their Write and Append on it are confirmed before
 /// any rule, the classification, status and base-date rules run on the right as it will be, and their AppendTo on the stage is confirmed. Then the
 /// right's renewal history is read as the application. Then the writer identity writes the right and its Decision Record in ONE transaction,
@@ -203,6 +205,8 @@ internal static partial class IpStageChange
         stored = onRight!.Stored;
         if (NotAvailableRefusal(id, resolveGateway, logger, traceId) is { } notAvailable)
             return notAvailable;
+        if (await RenewalsRefusalAsync(onRight, access, IpRenewalDecisionWriter.PersonCloseRowColumns, entities, logger, traceId, ct).ConfigureAwait(false) is { } notReadable)
+            return notReadable;
         if (await NotLapsedRefusalAsync(id, stored!, user, entities, logger, traceId, ct).ConfigureAwait(false) is { } notLapsed)
             return notLapsed;
         if (await BeforeTheRightRefusalAsync(id, stored!, on, user, logger, traceId, ct).ConfigureAwait(false) is { } beforeTheRight)
@@ -221,7 +225,7 @@ internal static partial class IpStageChange
     // =====================================================================================
 
     /// <summary>
-    /// Reinstates lapsed right <paramref name="id"/>: shape, the caller's read, their Write and Append, whether a right can be reinstated here, a repeat of a reinstatement already recorded,
+    /// Reinstates lapsed right <paramref name="id"/>: shape, the caller's read, their Write and Append, whether a right can be reinstated here, their rights on the renewal rows, a repeat of a reinstatement already recorded,
     /// the version they saw, the lapse, the move's own rules, their AppendTo on the stage, the renewal history, the lapsed period they were shown, then
     /// the one transaction, then the two raises. The HTTP result (204, or ProblemDetails with a code). Anything not wired fails closed.
     /// </summary>
@@ -249,6 +253,8 @@ internal static partial class IpStageChange
             return notHeld;
         if (NotAvailableRefusal(id, resolveGateway, logger, traceId) is { } notAvailable)
             return notAvailable;
+        if (await RenewalsRefusalAsync(onRight!, access, IpRenewalDecisionWriter.PersonCloseRowColumns, entities, logger, traceId, ct).ConfigureAwait(false) is { } notReadable)
+            return notReadable;
 
         if (records is null)
         {
@@ -447,16 +453,17 @@ internal static partial class IpStageChange
     /// <summary>
     /// The stage route, for a right that is Closed as LAPSED: a move to a stage that does not close is always refused (the reinstatement records it),
     /// and another closed reason is refused when the right's renewals show a lapse (<see cref="IpReinstatementRules.ShowsALapse"/>), because the right
-    /// did lapse. Another reason is a correction, and allowed, when they show none. The same reason again is no change. A history that cannot be read
+    /// did lapse. Another reason is a correction, and allowed, when they show none; the caller's rights on the renewal rows are asked first. The same reason again is no change. A history that cannot be read
     /// refuses, retryable. No refusal: allowed, or the right is not one of those; <c>CorrectsLapsed</c> says that the move is that correction. Asked
     /// after the caller's Write and before any write. The refusal says whether the right can be reinstated here.
     /// </summary>
     private static async Task<(bool CorrectsLapsed, IResult? Refusal)> ReinstatementRequiredAsync(
-        Guid id, IpKeyFieldChange.StoredRow stored, IpStatusRules.Derived moved, IpStatusRules.IpClosedReason? reason, IDataverseUserClient user,
+        CallerOnRight onRight, IpBaseDateChange.WriteAccess? access, IpStatusRules.Derived moved, IpStatusRules.IpClosedReason? reason, IDataverseUserClient user,
         IGenericEntityService entities, Func<Engine.IIpRulesEngineGateway?>? resolveGateway, ILogger logger, string traceId, DateTimeOffset now,
         CancellationToken ct)
     {
-        var (closedAs, failure) = await StoredClosedReasonAsync(id, stored, user, entities, logger, traceId, ct).ConfigureAwait(false);
+        var id = onRight.RightId;
+        var (closedAs, failure) = await StoredClosedReasonAsync(id, onRight.Stored, user, entities, logger, traceId, ct).ConfigureAwait(false);
         if (failure is not null)
             return (false, failure);
         if (closedAs != IpRenewalDecisionWriter.LapsedClosedReasonCode)
@@ -466,6 +473,8 @@ internal static partial class IpStageChange
         {
             if (reason?.Code == closedAs)
                 return (false, null);
+            if (await RenewalsRefusalAsync(onRight, access, HistoryColumns, entities, logger, traceId, ct).ConfigureAwait(false) is { } notReadable)
+                return (false, notReadable);
             var (history, unreadable) = await RenewalHistoryAsync(id, entities, logger, traceId, ct).ConfigureAwait(false);
             if (unreadable is not null)
                 return (false, unreadable);
@@ -580,6 +589,34 @@ internal static partial class IpStageChange
         }
 
         return (null, CheckFailed("A check could not be completed, so nothing was changed.", traceId));
+    }
+
+    /// <summary>
+    /// The refusal of a caller without the rights on the right's renewal rows (<see cref="IpRenewalReadRights"/>), asked before anything of a row is used; null
+    /// when they hold them. It is the answer for a right that is not found. Rows that cannot be read are the retryable refusal of the history.
+    /// </summary>
+    /// <param name="columns">Every renewal column that the route uses.</param>
+    private static async Task<IResult?> RenewalsRefusalAsync(
+        CallerOnRight onRight, IpBaseDateChange.WriteAccess? access, IReadOnlyCollection<string> columns, IGenericEntityService entities, ILogger logger,
+        string traceId, CancellationToken ct)
+    {
+        try
+        {
+            if (access is not null
+                && await new IpRenewalReadRights(onRight.ActingUser, access.Probe, entities, columns, logger, ReinstateTag)
+                    .HeldAsync(onRight.RightId, changes: null, ct).ConfigureAwait(false))
+            {
+                return null;
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            logger.LogError("{Tag} {Id}: the renewal rows were not read ({ExceptionType}) (traceId={TraceId})", ReinstateTag, onRight.RightId, ex.GetType().Name, traceId);
+            return HistoryNotRead(onRight.RightId, logger, traceId);
+        }
+
+        logger.LogWarning("{Tag} {Id} refused: {Code} (traceId={TraceId})", ReinstateTag, onRight.RightId, IpErrorCodes.RecordNotFound, traceId);
+        return IpKeyFieldChange.NotFound(traceId);
     }
 
     /// <summary>The right's renewal history, read as the application and judged as W3 and the fact document judge it, or the retryable refusal.</summary>

@@ -127,6 +127,8 @@ internal sealed partial class IpRenewalByHand
             return (null, notHeld);
         if (!await _availability.IsAvailableAsync(IpRenewalCloseRoute.TrueOutcome, null, ct).ConfigureAwait(false))
             return (null, NotAvailable());
+        if (await RenewalsRefusalAsync(caller, changesRow: true, ct).ConfigureAwait(false) is { } notReadable)
+            return (null, notReadable);
 
         var look = await _decisions.LookAsync(renewalId, caller.RightId, ct).ConfigureAwait(false);
         if (look is not { Problem: null, Row: { RowVersion: { } version } row })
@@ -180,6 +182,8 @@ internal sealed partial class IpRenewalByHand
             return (null, notHeld);
         if (!await _availability.IsAvailableAsync(IpRenewalCloseRoute.StateMistake, null, ct).ConfigureAwait(false))
             return (null, NotAvailable());
+        if (await RenewalsRefusalAsync(caller, changesRow: false, ct).ConfigureAwait(false) is { } notReadable)
+            return (null, notReadable);
 
         var look = await _decisions.LookAsync(renewalId, caller.RightId, ct).ConfigureAwait(false);
         if (look is not { Problem: null, Row: { CreatedOn: not null } row })
@@ -271,6 +275,8 @@ internal sealed partial class IpRenewalByHand
     {
         if (!await _availability.IsAvailableAsync(IpRenewalCloseRoute.TrueOutcome, request.Outcome, ct).ConfigureAwait(false))
             return (null, NotAvailable());
+        if (await RenewalsRefusalAsync(caller, changesRow: true, ct).ConfigureAwait(false) is { } notReadable)
+            return (null, notReadable);
 
         var look = await _decisions.LookAsync(caller.RenewalId, caller.RightId, ct).ConfigureAwait(false);
         if (look is not { Problem: null, Row: { CreatedOn: not null } row })
@@ -321,13 +327,14 @@ internal sealed partial class IpRenewalByHand
     private async Task<(IResult? Result, Refusal? Refusal)> TrueOutcomeRecordedAsync(
         Caller caller, TrueOutcomeRequest request, IpTrueOutcomeFacts facts, IpRenewalLook look, bool repeat)
     {
+        Task<bool> MayWrite(CancellationToken token) => RenewalRightsOf(caller.Person).MayWriteAsync(facts.RenewalId, token);
         var written = facts.StatementNotTrustedCode is null
             ? await _decisions.RecordCorrectedOutcomeAsync(
                 IpRenewalDecisionInput.ForCorrection(facts.RenewalId, facts.TrueOutcome, facts.StatementId, facts.RecordId, request.Reason, request.RowVersion),
-                CancellationToken.None).ConfigureAwait(false)
+                MayWrite, CancellationToken.None).ConfigureAwait(false)
             : await _decisions.RecordOutcomeOfUntrustedStatementAsync(
                 IpRenewalDecisionInput.ForUntrustedStatement(facts.RenewalId, facts.TrueOutcome, facts.StatementId, facts.RecordId, request.Reason, request.RowVersion),
-                CancellationToken.None).ConfigureAwait(false);
+                MayWrite, CancellationToken.None).ConfigureAwait(false);
         if (written.Outcome is not (IpRenewalWriteOutcome.Written or IpRenewalWriteOutcome.AlreadyWritten))
         {
             return (null, repeat && SaysNothingOfARepeat(written.Code) ? NotConfirmed
@@ -403,7 +410,7 @@ internal sealed partial class IpRenewalByHand
     private async Task<Refusal> AfterARefusalAsync(string code, IpTrueOutcomeFacts facts, IpRenewalDecisionRow before, Caller caller)
     {
         var refusal = code == IpRenewalDecisionRules.RecordOfEarlierRowCode ? StatementOfEarlierRow : RefusalOf(code, facts);
-        if (code == IpRenewalDecisionRules.UnavailableCode)
+        if (code is IpRenewalDecisionRules.UnavailableCode or IpRenewalDecisionRules.WriteNotHeldCode)
             return refusal;
         try
         {

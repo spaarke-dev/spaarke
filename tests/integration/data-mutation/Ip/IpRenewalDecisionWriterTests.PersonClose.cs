@@ -41,7 +41,7 @@ public sealed partial class IpRenewalDecisionWriterTests
     }
 
     private Task<IpRenewalWriteResult> SendClose(IpPeriodCloseFacts facts, string? seen = null) => Writer().RecordPersonCloseAsync(
-        IpRenewalDecisionInput.ForPersonClose(Renewal, facts.Outcome, facts.RecordId, seen ?? Row.RowVersion), CancellationToken.None);
+        IpRenewalDecisionInput.ForPersonClose(Renewal, facts.Outcome, facts.RecordId, seen ?? Row.RowVersion), MayWrite, CancellationToken.None);
 
     private Task<IpRenewalWriteResult> ClosePeriod(string outcome = OtherChannel, Guid? by = null)
     {
@@ -232,7 +232,7 @@ public sealed partial class IpRenewalDecisionWriterTests
         }
 
         await IsRefused(
-            () => Writer().RecordPersonCloseAsync(IpRenewalDecisionInput.ForPersonClose(Renewal, OtherChannel, stored.RecordId, Row.RowVersion), CancellationToken.None),
+            () => Writer().RecordPersonCloseAsync(IpRenewalDecisionInput.ForPersonClose(Renewal, OtherChannel, stored.RecordId, Row.RowVersion), MayWrite, CancellationToken.None),
             IpRenewalDecisionRules.DecisionRecordInvalidCode);
     }
 
@@ -401,8 +401,8 @@ public sealed partial class IpRenewalDecisionWriterTests
         var close = IpRenewalDecisionInput.ForPersonClose(Renewal, OtherChannel, Guid.NewGuid(), "1");
         var correction = IpRenewalDecisionInput.ForCorrection(Renewal, OtherChannel, Guid.NewGuid(), Guid.NewGuid(), Why, "1");
 
-        await IsRefused(() => Writer().RecordPersonCloseAsync(correction, CancellationToken.None), IpRenewalDecisionRules.PayloadInvalidCode);
-        await IsRefused(() => Writer().RecordCorrectedOutcomeAsync(close, CancellationToken.None), IpRenewalDecisionRules.PayloadInvalidCode);
+        await IsRefused(() => Writer().RecordPersonCloseAsync(correction, MayWrite, CancellationToken.None), IpRenewalDecisionRules.PayloadInvalidCode);
+        await IsRefused(() => Writer().RecordCorrectedOutcomeAsync(close, MayWrite, CancellationToken.None), IpRenewalDecisionRules.PayloadInvalidCode);
         foreach (var input in new[] { close, correction })
         {
             await IsRefused(() => Writer().RecordOutcomeAsync(input, CancellationToken.None), IpRenewalDecisionRules.PayloadInvalidCode);

@@ -57,6 +57,7 @@ public sealed partial class IpRenewalDecisionWriterTests
     {
         if (_recordWriter is null)
         {
+            _caller.OnRenewals.On(_entities);
             (_recordStore, _recordWriter) = DecisionRecordWriterIpPeriodCloseTests.World(right: Right, clock: _time);
             _entities.Setup(e => e.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync((QueryExpression q, CancellationToken _) =>
@@ -68,6 +69,8 @@ public sealed partial class IpRenewalDecisionWriterTests
                     TakeWhatWasRecorded();
                     if (q.EntityName == "systemuser" && q.Criteria.Conditions.Any(c => c.AttributeName == "systemuserid"))
                         return new EntityCollection([new Entity("systemuser", Ben) { ["fullname"] = "Ben Clark" }]);
+                    if (q.EntityName is "role" or "fieldpermission" && _caller.OnRenewals.Secured.Count > 0)
+                        return new EntityCollection();
                     return QueriedColumns.Of(q, Query(q));
                 });
         }
@@ -432,10 +435,10 @@ public sealed partial class IpRenewalDecisionWriterTests
     public async Task TheSameRequestAgain_WhenTheStatementsAreNotRead_RaisesNothing_AndSaysThatTheRestIsNotConfirmed()
     {
         await SendPeriodClose(seen: "1");
-        // Only the reader of statements asks for all the rows of a right here.
+        // Only the reader of statements reads all the rows of a right here.
         _beforeRead = q =>
         {
-            if (q.EntityName == IpRenewalPeriodWriter.Table && q.Criteria.Filters.Count > 0)
+            if (q.EntityName == IpRenewalPeriodWriter.Table && q.Criteria.Filters.Count > 0 && !RenewalRowRights.IsWhichRows(q))
                 throw new TimeoutException("scripted");
         };
 
@@ -913,6 +916,16 @@ public sealed partial class IpRenewalDecisionWriterTests
         public AccessRights? Rights { get; set; } = AccessRights.Read | AccessRights.Write;
 
         public AccessRights? OnTasks { get; set; } = AccessRights.Read;
+
+        /// <summary>Their rights on the renewal rows.</summary>
+        public RenewalRowRights OnRenewals { get; } = new();
+
+        public override Task<bool?> PrincipalHoldsPrivilegeAppOnlyOrUnknownAsync(Guid principalSystemUserId, string privilegeName, CancellationToken ct = default) =>
+            OnRenewals.HoldsAsync(principalSystemUserId, privilegeName);
+
+        public override Task<AccessRights?> GetPrincipalRightsAppOnlyOrUnknownAsync(
+            Guid principalSystemUserId, string entitySet, Guid recordId, CancellationToken ct = default) =>
+            OnRenewals.OnRowAsync(principalSystemUserId, entitySet, recordId);
 
         public override Task<Guid?> GetCallerSystemUserIdAsync(string? callerBearerToken, CancellationToken ct = default)
         {

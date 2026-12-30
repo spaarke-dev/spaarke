@@ -19,7 +19,7 @@ namespace Sprk.Bff.Api.Api.Ip;
 /// <c>GET</c> and <c>PUT /api/ip/admin/numbering</c> (the family pattern and scope); <c>POST /api/ip/admin/families/{id}/renumber</c> and
 /// <c>POST /api/ip/admin/rights/{id}/renumber</c> (an audited renumber that keeps the old number as an alias);
 /// <c>POST /api/ip/admin/renewals/{id}/true-outcome</c> (the true outcome of a period whose statement "closed by mistake" has a record that is not trusted;
-/// <see cref="IpRenewalByHand"/>). That one also asks the administrator's own Read and Write on the renewal's right;
+/// <see cref="IpRenewalByHand"/>). That one also asks the administrator's own rights on the renewal's right and its renewals;
 /// <c>GET /api/ip/admin/unfinished</c> (what stays unfinished on IP rights, <see cref="IpUnfinishedList"/>: rights by name only when the administrator can read
 /// them, one general mark for all others).</para>
 /// <para><b>Component justification (CLAUDE.md §11).</b> Existing: <c>IpEndpoints</c> (the IP group; its routes are typed record changes by
@@ -103,7 +103,7 @@ public static class IpAdminEndpoints
             .WithName("RecordIpRenewalTrueOutcomeAsAdministrator")
             .WithSummary("Record the true outcome when the record of the mistake cannot be used")
             .WithDescription("For a period stated as closed by mistake whose Decision Record is not trusted (ip_renewal_mistake_not_trusted on the ordinary route), and for no " +
-                "other (409 ip_renewal_mistake_trusted). The IP Administrator role, and the administrator's own Read and Write on the renewal's right (404 " +
+                "other (409 ip_renewal_mistake_trusted). The IP Administrator role, and the administrator's own rights on the renewal's right and its renewals (404 " +
                 "ip_record_not_found otherwise). The body, the checks and the other answers are those of POST /api/ip/renewals/{id}/true-outcome. The new Decision Record " +
                 "says that the statement was not trusted, and why; the statement's own record stays as it is.")
             .Produces<IpRenewalByHand.TrueOutcomeRecorded>(StatusCodes.Status200OK)
