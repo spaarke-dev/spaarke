@@ -60,6 +60,8 @@ public sealed class ProcedureDryRunPlanningContractTests
         nameof(IGenericEntityService.GetLookupNavigationAsync), nameof(IGenericEntityService.GetColumnMetadataAsync),
         nameof(IGenericEntityService.GetCollectionNavigationAsync), nameof(IGenericEntityService.GetCurrentIdentityIdAsync),
         nameof(IGenericEntityService.GetAssignCascadesAsync), nameof(IGenericEntityService.GetTableAuditMetadataAsync),
+        nameof(IGenericEntityService.GetTablePrivilegesAsync), nameof(IGenericEntityService.GetRolePrivilegesAsync),
+        nameof(IGenericEntityService.GetHeldPrivilegesAsync),
     };
 
     [Fact(DisplayName = "084d-1 F1: every member of IGenericEntityService is classified as a read or a write")]
