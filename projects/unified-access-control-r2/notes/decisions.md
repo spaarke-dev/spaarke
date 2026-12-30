@@ -4048,3 +4048,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-30: consolidation-r1 PR 5030 (task 063e): AGREE at 4033cee0c8 on clean ArchTests and green checks; a new creator of durable runs or a new accepted parent column comes to uac-r2.
 - 2026-12-30: IP lock scripts outside dev: before the first IP role, -Verify ends with 0, or with 3 for "no holder" only; directly after giving the first role it must end with 0 before the holders work.
 - 2026-12-30: intake PR 5032 (task 044, submit from Copilot): AGREE at d68608cba8 on clean runs; the door stays off. Before it is switched on: each attempt stores its file under its own name; then the owner decides about dev.
+- 2026-12-30: IP PR 5019 landed 5fc1b3e6f5 (checked: plain merge of the agreed head). IP PR 5024: AGREE at 0f433a2ac4 on clean complete runs.
