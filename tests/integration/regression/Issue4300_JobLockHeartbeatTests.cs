@@ -2,7 +2,7 @@
 //   - Category: `regression`
 //   - Issue:    #4300. A refused job is retried after a minute, and a minute is also the age at which a job may take over its own lock: the
 //               second delivery of a job took the lock of the first copy while that one still worked, and both ran at once.
-//   - Doubles:  the Redis connection (LockRedis), the clock, and each handler's own work (the AI call or the indexing). The handlers,
+//   - Doubles:  the Redis connection (LockRedis), the clock, and each handler's own work (the AI call, the indexing, the invoice's evaluation or re-run). The handlers,
 //               IdempotencyService and RedisProcessingLockStore run unchanged. No Mock<HttpMessageHandler>, no DI assertion.
 
 using System.Text.Json;
@@ -12,13 +12,17 @@ using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
+using Microsoft.Xrm.Sdk;
 using Moq;
 using Spaarke.Dataverse;
+using Sprk.Bff.Api.Configuration;
 using Sprk.Bff.Api.Models.Ai;
 using Sprk.Bff.Api.Models.Ai.PublicContracts;
 using Sprk.Bff.Api.Services.Ai;
 using Sprk.Bff.Api.Services.Ai.Jobs;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
+using Sprk.Bff.Api.Services.Finance;
+using Sprk.Bff.Api.Services.Finance.Submission;
 using Sprk.Bff.Api.Services.Jobs;
 using Sprk.Bff.Api.Services.Jobs.Handlers;
 using Sprk.Bff.Api.Services.Jobs.Insights;
@@ -28,6 +32,7 @@ using Sprk.Bff.Api.Telemetry;
 using Sprk.Bff.Api.Tests.Shared.Records;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
+using SubmissionTests = Sprk.Bff.Api.Tests.Services.Jobs.Handlers.InvoiceSubmissionProcessingJobHandlerTests;
 
 namespace Sprk.Bff.Api.Tests.Regression;
 
@@ -37,7 +42,7 @@ public class Issue4300_JobLockHeartbeatTests
     private static readonly TimeSpan Beat = ProcessingLockHeartbeat.JobRenewInterval;
     private static readonly TimeSpan Ten = TimeSpan.FromMinutes(10);
 
-    public static TheoryData<string> Handlers => new() { "RagIndexing", "InsightsIngest", "DocumentAnalysis", "RecordPrefill" };
+    public static TheoryData<string> Handlers => new() { "RagIndexing", "InsightsIngest", "DocumentAnalysis", "RecordPrefill", "InvoiceSubmission", "InvoiceRerun" };
 
     // ── The handlers ──────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -225,6 +230,42 @@ public class Issue4300_JobLockHeartbeatTests
             object payload;
             switch (handler)
             {
+                case "InvoiceSubmission":
+                    var submission = new SubmissionTests.Rig().HappyPath();
+                    var evaluate = submission.Processor.Script!;
+                    submission.Processor.Script = async (row, load) => await rig.WorkAsync(await evaluate(row, load));
+                    submission.After.Run = _ =>
+                    {
+                        submission.Row["sprk_processingstatus"] = new OptionSetValue((int)InvoiceSubmissionStatus.Accepted); // what the after-steps write last
+                        return Task.FromResult(SubmissionTests.AfterResult(SubmissionAfterStepsStatus.Completed));
+                    };
+                    rig.NewHandler = () => submission.Build(rig.Locks(processed), time);
+                    rig.Job = SubmissionTests.Job();
+                    rig.Key = InvoiceSubmissionProcessingJobHandler.LockKeyPrefix + SubmissionTests.SubmissionId.ToString("N");
+                    return rig;
+
+                case "InvoiceRerun":
+                    var submissionId = Guid.NewGuid();
+                    var state = "pending"; // the re-run's own stored state: a finished one is not run again
+                    var totals = new Mock<IInvoiceTotalsService>();
+                    totals.Setup(t => t.RecalculateAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+                        .ReturnsAsync(new InvoiceTotalsCalculation(0m, 0m, 0m, 0m, 0m, new Dictionary<Guid, decimal>(), null));
+                    rig.NewHandler = () => new InvoiceSubmissionRerunJobHandler(
+                        async (id, _, _, _) => state == InvoiceSubmissionRerun.StateDone
+                            ? new InvoiceSubmissionRerunResult(InvoiceSubmissionRerunStatus.AlreadyCompleted, "done", false, id, RerunState: state)
+                            : await rig.WorkAsync(new InvoiceSubmissionRerunResult(InvoiceSubmissionRerunStatus.Completed, "completed", false, id)),
+                        (_, _) =>
+                        {
+                            state = InvoiceSubmissionRerun.StateDone;
+                            return Task.FromResult(new InvoiceSubmissionRerunSignalsResult(InvoiceSubmissionRerunSignalsStatus.Done, "done"));
+                        },
+                        totals.Object, rig.Locks(processed),
+                        Mock.Of<IOptionsMonitor<EbillingOptions>>(m => m.CurrentValue == new EbillingOptions { Enabled = true }),
+                        new FinanceTelemetry(), NullLogger<InvoiceSubmissionRerunJobHandler>.Instance, time);
+                    rig.Job = InvoiceSubmissionRerunJobHandler.BuildJob(submissionId, Guid.NewGuid(), "corr");
+                    rig.Key = InvoiceSubmissionProcessingJobHandler.LockKeyPrefix + submissionId.ToString("N");
+                    return rig;
+
                 case "RagIndexing":
                     var indexing = new Mock<IFileIndexingService>();
                     indexing.Setup(i => i.IndexFileAppOnlyAsync(It.IsAny<FileIndexRequest>(), It.IsAny<CancellationToken>()))
