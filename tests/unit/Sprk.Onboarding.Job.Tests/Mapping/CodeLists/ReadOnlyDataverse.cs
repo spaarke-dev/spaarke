@@ -36,6 +36,12 @@ internal sealed class ReadOnlyDataverse : IGenericEntityService
 
     public Func<Guid, IReadOnlyCollection<string>, IReadOnlyList<HeldPrivilege>>? UserPrivileges { get; set; }
 
+    /// <summary>Answers the question for a table's audit setting; without it the question fails.</summary>
+    public Func<string, TableAuditMetadata>? TableAudit { get; set; }
+
+    public Task<TableAuditMetadata> GetTableAuditMetadataAsync(string entityLogicalName, CancellationToken ct = default) =>
+        TableAudit is null ? throw new NotSupportedException() : Task.FromResult(TableAudit(entityLogicalName));
+
     public Task<IReadOnlyList<TablePrivilege>> GetTablePrivilegesAsync(string entityLogicalName, CancellationToken ct = default) =>
         TablePrivileges is null ? throw new NotSupportedException() : Task.FromResult(TablePrivileges(entityLogicalName));
 

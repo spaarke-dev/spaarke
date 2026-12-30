@@ -40,6 +40,9 @@ internal sealed class AutomationCheck(IGenericEntityService dataverse, SdkColumn
     /// <summary>What the section says of the table of a cloud flow: its trigger cannot be read.</summary>
     public const string TableNotRead = "which table starts it: not read";
 
+    /// <summary>What the section says of the duplicate rules when they cannot be read whole.</summary>
+    public const string NotRead = "not read";
+
     /// <summary>What the section says of the table of a step that runs for every table.</summary>
     public const string EveryTable = "every table";
 
@@ -71,13 +74,13 @@ internal sealed class AutomationCheck(IGenericEntityService dataverse, SdkColumn
         List<Item> items = [.. steps?.Items ?? [], .. workflows?.Where(workflow => StartsFor(workflow, tables)).Select(ItemOf) ?? []];
         var said = context.Definition.Automations.Items;
         var flows = CloudFlows(workflows ?? [], context.Definition.Automations.SuppressesCloudFlows, tables, findings);
-        var columns = new JsonObject();
+        var duplicateRules = await DuplicateRulesAsync(tables, ct).ConfigureAwait(false);
+        var facts = new JsonObject();
         foreach (var table in tables)
         {
-            if (await findings.AskAsync($"the columns of {table}", () => dataverse.GetColumnMetadataAsync(table, ct), ct).ConfigureAwait(false) is { } metadata)
-            {
-                columns[table] = ColumnsOf(metadata.Values);
-            }
+            var columns = await findings.AskAsync($"the columns of {table}", () => dataverse.GetColumnMetadataAsync(table, ct), ct).ConfigureAwait(false);
+            var audit = await findings.AskAsync($"the audit setting of {table}", () => dataverse.GetTableAuditMetadataAsync(table, ct), ct).ConfigureAwait(false);
+            facts[table] = FactsOf(columns?.Values ?? [], audit, duplicateRules?[table]);
         }
 
         // Listing the items judges them, so it comes before the state is told.
@@ -88,7 +91,7 @@ internal sealed class AutomationCheck(IGenericEntityService dataverse, SdkColumn
                 ("cloudFlows", flows),
                 ("microsoftSteps", steps?.Microsoft),
                 ("notFound", Listed(said.Keys.Except(items.Select(item => item.Id)).Order(), id => id.ToString())),
-                ("columns", columns)),
+                ("tables", facts)),
             findings.State != EnvironmentFindings.Passed);
 
         JsonNode Judged(Item item)
@@ -196,10 +199,7 @@ internal sealed class AutomationCheck(IGenericEntityService dataverse, SdkColumn
     /// <summary>Every active process. A user sees only part of the table without an error, so the right to see it whole is proven first.</summary>
     private async Task<List<Entity>> WorkflowsAsync(CancellationToken ct)
     {
-        var me = await identity.ReadOwnUserIdAsync(ct).ConfigureAwait(false) ?? throw new InvalidDataException("No user.");
-        var read = (await dataverse.GetTablePrivilegesAsync(WorkflowTable, ct).ConfigureAwait(false)).First(privilege => privilege.Right == "Read");
-        var held = await dataverse.GetHeldPrivilegesAsync(me, [read.Name], ct).ConfigureAwait(false);
-        if (!RoleCheck.SeesAll(held.Where(line => line.Id == read.Id)))
+        if (!await SeesWholeAsync(WorkflowTable, ct).ConfigureAwait(false))
         {
             throw new UnauthorizedAccessException("The identity does not see every process.");
         }
@@ -214,6 +214,43 @@ internal sealed class AutomationCheck(IGenericEntityService dataverse, SdkColumn
         }
 
         return found;
+    }
+
+    private async Task<bool> SeesWholeAsync(string table, CancellationToken ct)
+    {
+        var me = await identity.ReadOwnUserIdAsync(ct).ConfigureAwait(false) ?? throw new InvalidDataException("No user.");
+        var read = (await dataverse.GetTablePrivilegesAsync(table, ct).ConfigureAwait(false)).First(privilege => privilege.Right == "Read");
+        var held = await dataverse.GetHeldPrivilegesAsync(me, [read.Name], ct).ConfigureAwait(false);
+        return RoleCheck.SeesAll(held.Where(line => line.Id == read.Id));
+    }
+
+    /// <summary>The published duplicate rules by table, or null when they cannot be read whole. They are a fact without a disposition, and the
+    /// planned role has no right to read them, so the section then says "not read" and is no less checked.</summary>
+    private async Task<ILookup<string, string>?> DuplicateRulesAsync(string[] tables, CancellationToken ct)
+    {
+        const string Rules = "duplicaterule";
+        const string BaseTable = "baseentityname";
+        try
+        {
+            if (!await SeesWholeAsync(Rules, ct).ConfigureAwait(false))
+            {
+                return null;
+            }
+
+            var query = new QueryExpression(Rules) { ColumnSet = new ColumnSet(NameColumn, BaseTable) };
+            query.Criteria.AddCondition(StateColumn, ConditionOperator.Equal, 1);
+            var found = new List<Entity>();
+            await foreach (var rule in WholeAnswer.ReadAsync(dataverse, query, ct).ConfigureAwait(false))
+            {
+                found.Add(rule);
+            }
+
+            return found.Where(rule => tables.Contains(TextOf(rule, BaseTable))).ToLookup(rule => TextOf(rule, BaseTable), NameOf, StringComparer.Ordinal);
+        }
+        catch (Exception ex) when (!(ex is OperationCanceledException && ct.IsCancellationRequested))
+        {
+            return null;
+        }
     }
 
     /// <summary>Whether a process other than a cloud flow starts by itself when a row of one of <paramref name="tables"/> is written.</summary>
@@ -246,15 +283,17 @@ internal sealed class AutomationCheck(IGenericEntityService dataverse, SdkColumn
         _ => Kind.CloudFlow,
     };
 
-    /// <summary>What Dataverse does by itself with a table's columns: facts, which nobody has to answer for.</summary>
-    private static JsonObject ColumnsOf(IEnumerable<ColumnMetadata> columns)
+    /// <summary>What Dataverse does by itself with a table's rows: facts, which nobody has to answer for.</summary>
+    private static JsonObject FactsOf(IEnumerable<ColumnMetadata> columns, TableAuditMetadata? audit, IEnumerable<string>? duplicateRules)
     {
         var all = columns.OrderBy(column => column.LogicalName, StringComparer.Ordinal).ToList();
         return new JsonObject
         {
-            ["audited"] = all.Count(column => column.IsAuditEnabled is true),
+            ["audit"] = audit?.IsAuditEnabled,
+            ["auditedColumns"] = all.Count(column => column.IsAuditEnabled is true),
             ["calculated"] = Listed(all.Where(column => column.SourceType == ColumnMetadata.Calculated), column => column.LogicalName),
             ["rollup"] = Listed(all.Where(column => column.SourceType == ColumnMetadata.Rollup), column => column.LogicalName),
+            ["duplicateRules"] = duplicateRules is null ? NotRead : Listed(duplicateRules.Order(StringComparer.Ordinal), name => name),
         };
     }
 

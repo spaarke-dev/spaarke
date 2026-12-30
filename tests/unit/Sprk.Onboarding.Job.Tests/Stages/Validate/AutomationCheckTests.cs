@@ -33,7 +33,8 @@ public sealed class AutomationCheckTests
         _dataverse = new ReadOnlyDataverse
         {
             Reads = Read,
-            TablePrivileges = _ => [new TablePrivilege(ReadWorkflows, "prvReadWorkflow", "Read")],
+            TablePrivileges = table => [new TablePrivilege(ReadWorkflows, "prvRead" + table, "Read")],
+            TableAudit = _ => new TableAuditMetadata(1, true),
             UserPrivileges = (user, _) => user == User ? [new HeldPrivilege(ReadWorkflows, PrivilegeDepth.Global, false)] : [],
         };
         _dataverse.Column("sprk_matter", new ColumnMetadata("sprk_total", "Money", false, false, null, SourceType: ColumnMetadata.Rollup));
@@ -49,9 +50,12 @@ public sealed class AutomationCheckTests
             "systemuser" => [new Entity("systemuser", User)],
             "sdkmessageprocessingstep" => _steps,
             "workflow" => _workflows,
+            "duplicaterule" => [Rule("Same name", "sprk_matter"), Rule("Another table", "account")],
             _ => throw new NotSupportedException(query.EntityName),
         });
     }
+
+    private static Entity Rule(string name, string table) => new("duplicaterule", Guid.NewGuid()) { ["name"] = name, ["baseentityname"] = table };
 
     private static Entity Step(
         string name, string? table, string? assembly = "Sample.Plugins", string? token = "0000000000000000", bool isManaged = false, string message = "Create")
@@ -143,8 +147,20 @@ public sealed class AutomationCheckTests
 
         State(section).Should().Be("passed");
         section["microsoftSteps"]!.GetValue<int>().Should().Be(1);
-        section["columns"]!["sprk_matter"]!.ToJsonString().Should().Be(
-            """{"audited":1,"calculated":{"total":1,"entries":["sprk_age"]},"rollup":{"total":1,"entries":["sprk_total"]}}""");
+        section["tables"]!["sprk_matter"]!.ToJsonString().Should().Be(
+            """{"audit":true,"auditedColumns":1,"calculated":{"total":1,"entries":["sprk_age"]},"rollup":{"total":1,"entries":["sprk_total"]},"duplicateRules":{"total":1,"entries":["Same name"]}}""");
+    }
+
+    [Fact]
+    public async Task DuplicateRulesThatCannotBeReadWhole_AreSaidToBeNotRead_AndHoldNothingBack()
+    {
+        _dataverse.UserPrivileges = (_, names) => names.Single() == "prvReadworkflow" ? [new HeldPrivilege(ReadWorkflows, PrivilegeDepth.Global, false)] : [];
+
+        var section = await CheckAsync();
+
+        State(section).Should().Be("passed");
+        section["tables"]!["sprk_matter"]!["duplicateRules"]!.GetValue<string>().Should().Be("not read");
+        _asked.Should().NotContain(query => query.EntityName == "duplicaterule");
     }
 
     [Theory]

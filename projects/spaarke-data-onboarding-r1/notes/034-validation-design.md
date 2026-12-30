@@ -286,7 +286,7 @@ Paths: `JOB` = `src/server/services/Sprk.Onboarding.Job`, `SD` = `src/server/sha
 - Listed: active plug-in steps on Create, Update and their bulk messages for the batch's tables or for every table; active classic workflows that start by themselves; business rules that run on the server; process flows; every active cloud flow by name, with "which table starts it: not read".
 - A step is Microsoft's only when its assembly's name, public key and managed state all say so. Microsoft's are counted. Every other item needs a disposition in the mapping (`automations.items`, by id) for its present fingerprint: `harmless` with a reason, or `deferred` with a reason, what is done later and by which step. `suppressed` does not exist for an item.
 - `automations.cloudFlows: suppressed` covers all cloud flows together. It is accepted for a table only when every writer of the batch's rows suppresses them (`LoadWriters`). A new pass that writes loaded rows is a line of that list first (`LoadWriterCensusTests`).
-- Of `workflow` only a fixed list of descriptive columns is read. The number of audited columns and the names of calculated and rollup columns are facts without a disposition.
+- Of `workflow` only a fixed list of descriptive columns is read. Per table the audit switch, the number of audited columns, the calculated and rollup columns and the published duplicate rules (or "not read") are facts without a disposition.
 
 ### Slice 10: a person confirms a match
 **Delivers:** section 6. **Needs:** uac-r2's judgment of the shape, and slice 5.
