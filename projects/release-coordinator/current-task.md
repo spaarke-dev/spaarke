@@ -22,9 +22,9 @@ Scratch folder: `C:/Users/ralph/AppData/Local/Temp/claude/s/842711544126/scratch
 
 **AGREE on this SHA (dev only), conditions still to be met right before the deploy:**
 - rules-engine: CI of this SHA finished with a real pass; `Deploy-RulesEventSchema.ps1 -Verify` parts 1 and 2 PASS (part 3 not applied is right), read now by uac-r2; held renewal items of planner 2 and 3 = 0, read now by IP. No fresh answer for either: hold the build. Count above 0: to rules-engine first.
-- uac-r2: IP's count for row 119 = 0 right before, number to it too; switches off by name; no lock, role or schema step in the window. Asked, not answered: the writer identity and the writer profile still in place.
-- IP: ready to count on my message; nobody creates or changes a right between Console and server.
-- Open question to uac-r2: does the Console go back to `58a80c01f2` together with the server in a step back to 111 (IP and rules-engine: yes; uac-r2 wrote: Console stays). Open question to ebilling: does 111 cope with rows that 112 published.
+- uac-r2: IP's count for row 119 = 0 right before, number to it too; switches off by name; no lock, role or schema step in the window. The writer identity and profiles: fine for 112 (04:28Z).
+- IP: all counts 0 at 04:22Z, held items included; it repeats them on my message a few minutes before the Console; nobody creates or changes a right between Console and server.
+- Open question to uac-r2: does the Console go back to `58a80c01f2` together with the server in a step back to 111 (IP and rules-engine: yes; uac-r2 wrote: Console stays). ebilling: a step back is possible (read from the code); if 111 then stays long, tell it which versions were re-dated.
 
 **Console:** red on master since #4897; fix is code-reuse's #4941 (one test line), it sends the merge SHA. Take the bundle of that push run of `deploy-spaarke-ai.yml`; check that nothing but tests and unrelated files differ from `5c23b8f816` in the Console's sources.
 
