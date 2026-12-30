@@ -81,7 +81,7 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
     /// <summary>
     /// #4848: the key of a second <see cref="ProcessedMarkResource"/> mark, for a first save that ended without all its attachments: the
     /// email itself is done, its artifact included. The save's own mark stays unset, so the message can be sent again. It names the
-    /// document: two people's saves of one email to one record have the same message key, and each has its own <c>.eml</c>.
+    /// document too: messages queued before #4858 carry a key that two people's saves of one email to one record share.
     /// </summary>
     internal static string EmailItselfDoneKey(string messageKey, Guid emlDocumentId) =>
         $"{messageKey}:email-itself:{emlDocumentId:N}";
@@ -361,7 +361,7 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
                         message.UserId,
                         message.JobId,
                         cancellationToken,
-                        isRetry: message.Attempt > 1);
+                        isRetry: message.MayHaveRunBefore);
                 }
                 catch (AttachmentsNotSavedException ex) when (message.Attempt >= message.MaxAttempts)
                 {
@@ -629,6 +629,12 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
         return message.Length <= MaxLength ? message : message[..(MaxLength - 1)] + "…";
     }
 
+    /// <summary>#4868: the job in a received message, with the broker's own count of its deliveries.</summary>
+    internal static OfficeJobMessage? ReadMessage(ServiceBusReceivedMessage received) =>
+        JsonSerializer.Deserialize<OfficeJobMessage>(received.Body.ToString(), JsonOptions) is { } message
+            ? message with { DeliveryCount = received.DeliveryCount }
+            : null;
+
     private async Task ProcessMessageAsync(ProcessMessageEventArgs args)
     {
         _logger.LogWarning(
@@ -636,12 +642,11 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
             args.Message.MessageId,
             args.Message.DeliveryCount);
 
-        var messageBody = args.Message.Body.ToString();
         OfficeJobMessage? message = null;
 
         try
         {
-            message = JsonSerializer.Deserialize<OfficeJobMessage>(messageBody, JsonOptions);
+            message = ReadMessage(args.Message);
             if (message == null)
             {
                 _logger.LogError("Failed to deserialize message, dead-lettering");
@@ -1440,14 +1445,19 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
             var storedNames = await StoredNamesAsync(
                 saveable, filteredAttachments, existingChildren, parentDocumentId, driveId, speFileStore, cancellationToken);
 
-            // Tasks 171, 172: the save's container decision is asked again right before the write of every add. A record that
-            // became secure since then must not get a child in a shared container (SPE permissions are additive-only). #4848: and of
-            // every retry of a first save.
-            if ((payload.AttachmentsOnly || retriesFirstSave)
-                && !await scope.ServiceProvider.GetRequiredService<Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver>()
+            // Tasks 171, 172, #4868: the save's container decision is asked again right before the write, of an add and of every first
+            // save. A record that became secure since then must not get a child in a shared container (SPE permissions are additive-only).
+            // A first save filed like its communication names that filing's records, not the pick: its children go to them. (A retry's
+            // association is already the .eml row's.)
+            var filedTo = emailFiling is { Outcome: EmailFilingDecisionOutcome.Filed, Targets.Count: > 0 }
+                && (relatedCommunicationId ?? Guid.Empty) != Guid.Empty
+                    ? emailFiling.Targets.Select(t => new Microsoft.Xrm.Sdk.EntityReference(t.LogicalName, t.Id)).ToList()
+                    : null;
+            if (!await scope.ServiceProvider.GetRequiredService<Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver>()
                     .MayStillStoreBesideEmlAsync(
-                        parentDocumentId, driveId, payload.BesideArchivedEml, associationType, associationId,
-                        cancellationToken))
+                        parentDocumentId, driveId, payload.BesideArchivedEml,
+                        filedTo is null ? associationType : null, filedTo is null ? associationId : null,
+                        filedTo, cancellationToken))
             {
                 _logger.LogWarning(
                     "Attachments finalization for document {DocumentId}: its files no longer belong in the container the "
@@ -1457,7 +1467,7 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
                     att.Content?.Dispose(); // nothing below will consume them
                 }
 
-                if (retriesFirstSave)
+                if (!payload.AttachmentsOnly)
                 {
                     throw NotSaved(notSavedOnFirstSave.Concat(filteredAttachments.Select(a => a.FileName)));
                 }

@@ -805,7 +805,8 @@ public sealed partial class RecordContainerResolver
 
     /// <summary>
     /// Tasks 171 and 172 (word-add-in-r1; uac-r2's conditions 2026-12-26/27): whether attachments may still be stored beside
-    /// <paramref name="emlDocumentId"/> in <paramref name="driveId"/>, asked right before the write of every attachments-only add.
+    /// <paramref name="emlDocumentId"/> in <paramref name="driveId"/>, asked right before the write of every attachments-only add and
+    /// of every first save's attachments (#4868).
     /// The <c>.eml</c>'s records are read now, its communication and what that is filed under included.
     /// <list type="bullet">
     /// <item>One of them is secure: only that secure record's own container.</item>
@@ -823,10 +824,12 @@ public sealed partial class RecordContainerResolver
     /// </list>
     /// The children are filed to the picked record (<paramref name="pickEntity"/> / <paramref name="pickId"/>, as the save named it),
     /// which the <c>.eml</c> may no longer be filed to: it is resolved last, live, and when it is secure only its own container is
-    /// allowed. An add with no picked record passes none.
+    /// allowed. An add with no picked record passes none. A first save filed like its communication passes that
+    /// filing's records instead (<paramref name="filedTo"/>): each one the <c>.eml</c> no longer names is resolved the same way.
     /// </summary>
     internal async Task<bool> MayStillStoreBesideEmlAsync(
-        Guid emlDocumentId, string driveId, bool besideArchivedEml, string? pickEntity, Guid? pickId, CancellationToken ct = default)
+        Guid emlDocumentId, string driveId, bool besideArchivedEml, string? pickEntity, Guid? pickId,
+        IReadOnlyCollection<EntityReference>? filedTo = null, CancellationToken ct = default)
     {
         if (emlDocumentId == Guid.Empty)
         {
@@ -836,7 +839,8 @@ public sealed partial class RecordContainerResolver
         try
         {
             return await EmlsRecordsAllowAsync(emlDocumentId, driveId, besideArchivedEml, ct).ConfigureAwait(false)
-                && await PickAllowsAsync(pickEntity, pickId, driveId, ct).ConfigureAwait(false);
+                && await PickAllowsAsync(pickEntity, pickId, driveId, ct).ConfigureAwait(false)
+                && await CarriedFilingAllowsAsync(emlDocumentId, filedTo, driveId, ct).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -914,6 +918,37 @@ public sealed partial class RecordContainerResolver
             ContainerDecisionOutcome.ResolvedFallback or ContainerDecisionOutcome.Unresolved => true,
             _ => false,
         };
+    }
+
+    /// <summary>
+    /// #4868: the records a first save files its children to, as the save decided them. The <c>.eml</c> may have been re-filed since,
+    /// so a record its row no longer names was not read by <see cref="EmlsRecordsAllowAsync"/>. A party owns no content. Faults propagate.
+    /// </summary>
+    private async Task<bool> CarriedFilingAllowsAsync(
+        Guid emlDocumentId, IReadOnlyCollection<EntityReference>? filedTo, string driveId, CancellationToken ct)
+    {
+        if (filedTo is not { Count: > 0 })
+        {
+            return true;
+        }
+
+        var row = await _entityService.RetrieveAsync(
+            "sprk_document", emlDocumentId, DocumentLinkFields.LogicalNames.ToArray(), ct).ConfigureAwait(false);
+        foreach (var record in filedTo)
+        {
+            if (ChildAncestorLinks.KindOf(record.LogicalName) is not (ChildAncestorLinks.RecordKind.Root or ChildAncestorLinks.RecordKind.Intermediate)
+                || DocumentLinkFields.LogicalNames.Any(column => row?.GetAttributeValue<EntityReference>(column)?.Id == record.Id))
+            {
+                continue;
+            }
+
+            if (!await PickAllowsAsync(record.LogicalName, record.Id, driveId, ct).ConfigureAwait(false))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /// <summary>
