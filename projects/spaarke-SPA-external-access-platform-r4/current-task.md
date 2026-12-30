@@ -1,4 +1,4 @@
-# Current task: spa-r4 (state at 2026-12-30 19:45Z)
+# Current task: spa-r4 (state at 2026-12-30 21:45Z)
 
 Session branch: `work/spa-r4-notes-1206` (notes only, no PR). Older narrative is in git history of this file.
 
@@ -18,8 +18,8 @@ Session branch: `work/spa-r4-notes-1206` (notes only, no PR). Older narrative is
 - Git wording only neutral, no reasons.
 
 ## Open owner questions (asked 2026-12-30)
-- Run the read-only dev command that lists ids and dates of messages stored with a filing reference?
-- Narrow the Event and Description columns of the portal's Events list on dev (one settings record)?
+- Events list dates (settings record `2783b41c-d54c-43e2-82f4-52d2d18ca5fa`, definition `config/external-record-events.gridconfiguration.json`): the owner said yes to narrowing Event and Description, but measured on PRJ-000046 that changes nothing at 1280x720 and 1440x900 (all columns sit at heading-based minimums). Not written. Measured in the page only: configured widths Due 300 and Added 420 show both dates in full (105 and 147 px) at both sizes, no sideways scroll; wider screens not measured. Needs the owner's yes; then file + `EventsCalendar.sharedGrid.test.tsx` width assertion in a PR, apply script on dev, look at a wide screen too. Alternative: D-60 (#4214).
+- Answered 2026-12-30: the read-only list ran; nine messages on dev are stored with a filing reference (created 2026-10-06 to 2026-12-03). Nothing changed.
 
 ## #4236 message threads: PR #4947 merged `c6fecc13f0`, issue closed
 - Heading = subject of the thread's oldest message the reader sees, else "Conversation"; newest thread first and open. `sprk_name` stays on the server (uac-r2; a name for outside readers would be a separate design, to it first).
@@ -39,7 +39,6 @@ Session branch: `work/spa-r4-notes-1206` (notes only, no PR). Older narrative is
 - uac-r2 rules: no further narrowing of record types without it; if the portal's `/me` answer ever decides which records or fields are asked for, it goes there first; new writers of `sprk_standinggrant` or its level go there first.
 
 ## Open owner questions
-2. Events dates cut off in the portal: narrow the Event and Description columns (recommended, configuration only) or leave as is.
 3. D-60 (#4185, PR #4214, head `205af8af27`): OK for the shared-grid change once refreshed from master and checked at 1280x720 and 1440x900. Worktree `C:\tmp\wt-d60`.
 
 ## Done since the last version
