@@ -129,7 +129,7 @@ import { WorkspacePaneMenu } from './WorkspacePaneMenu';
 // spaarkeai-compose-r2 UNIFY — the DIRECT 'compose' widget's seed shape. Used to
 // build the ribbon composeMode=editor launch seed (stored-doc pointer) that the
 // workspace handler's 'compose' branch consumes.
-import type { ComposeWidgetSeed } from './composeWidgetData';
+import type { ComposeWidgetData, ComposeWidgetSeed } from './composeWidgetData';
 // spaarkeai-assistant-enhancements-r2 Phase 0 Fix 2 — derive a Compose tab's
 // short display label + full-filename tooltip from the loaded document, so
 // multiple open Compose tabs are distinguishable in the tab strip instead of
@@ -3398,6 +3398,11 @@ export function WorkspacePane({
       }
 
       manager.updateTab(tabId, nextData);
+      const savedName = (nextData as ComposeWidgetData).compose?.fileName;
+      if (current.widgetType === 'compose' && savedName && nextKey?.startsWith('stored:') && nextKey !== composeTabInstanceKey(current)) {
+        const label = deriveComposeTabLabel(savedName);
+        manager.setTabTitle(tabId, label.displayName, label.tooltip);
+      }
       syncState();
     },
     [publishActiveItem, syncState, saver, changeHomeTabs]
