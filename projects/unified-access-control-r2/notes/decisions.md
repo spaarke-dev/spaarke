@@ -4042,3 +4042,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-30 task 038b on dev: uac-r2 and provisioning-r1 agree to the one-file plan from c57f3221a1; the owner is asked in this session.
 - 2026-12-30: IP PR 5024 (#4948), head e3745bbe15: first read without finding; verdict after its complete run and ArchTests. Ruling: the shared after-create step also runs for Signals and Decision Records; the report-only setting is for the reconciliation job only.
 - 2026-12-30: mcp-r3 PR 5025 (#4242, limit on large request bodies on the Copilot route): AGREE at 35c4728d8c on green checks; authorization calls and their order unchanged.
+- 2026-12-30: dev build 117 = 1e85f4a259104b1c35aee0ea4e3ee0cf6f7b41fe: AGREE for dev on a green full test run; way back = 116 with its Console and both saved pages, after asking uac-r2. Build 116 passed its watch (ended 20:02Z). PR 5020 landed 1e85f4a259.
