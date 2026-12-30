@@ -1,12 +1,16 @@
 using System.Text;
 using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Graph.Models;
 using MimeKit;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
+using Sprk.Bff.Api.Models.Office;
 using Sprk.Bff.Api.Services.Communication;
 using Sprk.Bff.Api.Services.Communication.Models;
+using Sprk.Bff.Api.Services.Office;
 using Xunit;
 using DocumentScopeRead = Sprk.Bff.Api.Infrastructure.ExternalAccess.ExternalDataService.DocumentScopeRead;
+using OfficeRecipient = Sprk.Bff.Api.Models.Office.Recipient;
 
 namespace Sprk.Bff.Api.Tests.Infrastructure.ExternalAccess;
 
@@ -35,8 +39,8 @@ public sealed class PortalEmailFileTests
     {
         var request = new SendCommunicationRequest
         {
-            To = ["to@example.com"],
-            Cc = ["cc@example.com"],
+            To = ["to1@example.com"],
+            Cc = ["cc1@example.com"],
             Bcc = Enumerable.Range(1, 12).Select(i => $"hidden{i}@example.com").ToArray(), // long enough to be folded
             Subject = "Résumé of the matter",
             Body = "<p>Bcc: stays in the body</p>",
@@ -60,20 +64,72 @@ public sealed class PortalEmailFileTests
         Encoding.Latin1.GetString(given!).Should().NotContain("hidden").And.Contain("Bcc: stays in the body");
         var message = MimeMessage.Load(new MemoryStream(given!));
         message.Bcc.Count.Should().Be(0);
-        message.To.ToString().Should().Contain("to@example.com");
-        message.Cc.ToString().Should().Contain("cc@example.com");
+        message.To.ToString().Should().Contain("to1@example.com");
+        message.Cc.ToString().Should().Contain("cc1@example.com");
         message.Subject.Should().Be("Résumé of the matter");
         message.Attachments.Should().ContainSingle();
 
-        // Byte for byte: the stored file with the blind-copy field cut out.
+        ShouldBeTheStoredFileWithoutItsBlindCopyField(given, stored);
+    }
+
+    [Fact]
+    public async Task AnArchiveFromOutlook_LosesOnlyItsBlindCopyLine()
+    {
+        using var built = new MemoryStream();
+        await using (var eml = OfficeEmailEnricher.BuildEmlFromMetadata(new EmailMetadata
+        {
+            Subject = "RE: Discovery schedule",
+            SenderEmail = "from@example.com",
+            Recipients = Recipients(RecipientType.To, "to").Concat(Recipients(RecipientType.Cc, "cc"))
+                .Concat(Recipients(RecipientType.Bcc, "hidden")).ToList(),
+            Body = "<p>Bcc: stays in the body</p>",
+            IsBodyHtml = true,
+        }))
+        {
+            await eml.CopyToAsync(built);
+        }
+
+        ShouldBeTheStoredFileWithoutItsBlindCopyField(await Give(built.ToArray()), built.ToArray());
+
+        static IEnumerable<OfficeRecipient> Recipients(RecipientType type, string name) => Enumerable.Range(1, 6)
+            .Select(i => new OfficeRecipient { Type = type, Name = $"Person {i}", Email = $"{name}{i}@example.com" });
+    }
+
+    [Fact]
+    public async Task AReceivedMessagesArchive_LosesOnlyItsBlindCopyLine()
+    {
+        var stored = new Sprk.Bff.Api.Infrastructure.Graph.GraphMessageToEmlConverter().ConvertToEml(new Message
+        {
+            Id = "m",
+            Subject = "A subject",
+            From = Person("from@example.com"),
+            ToRecipients = [Person("to1@example.com")],
+            CcRecipients = [Person("cc1@example.com")],
+            BccRecipients = Enumerable.Range(1, 6).Select(i => Person($"hidden{i}@example.com")).ToList(),
+            Body = new ItemBody { ContentType = BodyType.Html, Content = "<p>Bcc: stays in the body</p>" },
+            InternetMessageId = "<m@example.com>",
+        }).Content;
+
+        ShouldBeTheStoredFileWithoutItsBlindCopyField(await Give(stored), stored);
+
+        static Microsoft.Graph.Models.Recipient Person(string address) => new() { EmailAddress = new EmailAddress { Name = address, Address = address } };
+    }
+
+    /// <summary>Byte for byte: the stored file with its (folded) blind-copy field cut out.</summary>
+    private static void ShouldBeTheStoredFileWithoutItsBlindCopyField(byte[]? given, byte[] stored)
+    {
         var text = Encoding.Latin1.GetString(stored);
-        var start = text.IndexOf("Bcc:", StringComparison.Ordinal);
+        var start = text.IndexOf("\nBcc:", StringComparison.Ordinal) + 1;
+        start.Should().BePositive("the stored archive has the field");
         var end = start;
         do
             end = text.IndexOf('\n', end) + 1;
         while (text[end] is ' ' or '\t');
         text[start..end].Split('\n').Length.Should().BeGreaterThan(2, "the field is folded");
-        Encoding.Latin1.GetString(given!).Should().Be(text.Remove(start, end - start));
+
+        var result = Encoding.Latin1.GetString(given!);
+        result.Should().Be(text.Remove(start, end - start));
+        result.Should().NotContain("hidden").And.Contain("to1@example.com").And.Contain("cc1@example.com").And.Contain("Bcc: stays in the body");
     }
 
     public static TheoryData<string, string> Mails => new()
