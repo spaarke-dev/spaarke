@@ -416,6 +416,41 @@ public sealed record ImportBatchDecisionRecordRequest(
     Guid? FallbackTeamBy = null);
 
 /// <summary>
+/// spaarke-data-onboarding-r1 task 034: the ONE idempotency key of a confirmed import match's Decision Record: the batch, the pair, the hash of
+/// what was confirmed, and who confirmed it. Its prefix (<c>onboarding-match-dr-</c>) differs from every other key's.
+/// </summary>
+public static class MatchConfirmationKey
+{
+    /// <summary>The key as the log carries it: <c>onboarding-match-dr-{batchId}-{pairId}-{hash}-{person}</c>.</summary>
+    public static string Of(Guid batchId, Guid pairId, string hash, Guid confirmedBy)
+    {
+        ArgumentNullException.ThrowIfNull(hash);
+        return $"onboarding-match-dr-{batchId:D}-{pairId:D}-{hash}-{confirmedBy:D}";
+    }
+
+    /// <summary>The key as a <see cref="Guid"/>, the form <c>sprk_steps</c> keeps a review id in.</summary>
+    public static Guid IdOf(Guid batchId, Guid pairId, string hash, Guid confirmedBy) =>
+        new(SHA256.HashData(Encoding.UTF8.GetBytes(Of(batchId, pairId, hash, confirmedBy))).AsSpan(0, 16));
+}
+
+/// <summary>spaarke-data-onboarding-r1 task 034: ONE confirmed pair, for <see cref="DecisionRecordWriter.WriteMatchConfirmationAsync"/>.</summary>
+/// <param name="BatchId">The batch, under which the record is filed.</param>
+/// <param name="ConfirmedByUserId">The confirming person, resolved by the BFF from the authenticated caller.</param>
+/// <param name="Match">What is confirmed: ids, kinds and hashes, never a value of the pair.</param>
+/// <param name="CreatedBy">The batch's creator; stated in the facts.</param>
+/// <param name="StagedBy">The batch's stager; stated in the facts.</param>
+/// <param name="StageRunPersons">The person of every stage run; stated in the facts.</param>
+/// <param name="DecidedOn">When decided; the writer's clock when null.</param>
+public sealed record MatchConfirmationRecordRequest(
+    Guid BatchId,
+    Guid ConfirmedByUserId,
+    Spaarke.Dataverse.Onboarding.MatchQuestion Match,
+    Guid CreatedBy,
+    Guid StagedBy,
+    IReadOnlyList<Guid> StageRunPersons,
+    DateTimeOffset? DecidedOn = null);
+
+/// <summary>
 /// spaarke-ip-module-r1 task 023 criterion 4: the ONE idempotency key of a non-routine IP close's Decision Record, deterministic from the right
 /// and the row version the close was decided on (read by the server in the same request, never a client value). Its prefix
 /// (<c>ip-close-dr-</c>) differs from every other key's. The record's primary id is <c>DecisionRecordWriter.DecisionRecordIdOf</c> of it.
@@ -1022,6 +1057,7 @@ public sealed class DecisionRecordWriter
         Billing,
         RecordProcedure,
         ImportBatch,
+        MatchConfirmation,
     }
 
     /// <summary>
@@ -1036,6 +1072,8 @@ public sealed class DecisionRecordWriter
         KeyedEntry.RecordProcedure,
         // spaarke-data-onboarding-r1 task 036c: a batch approval is one record per (batch, report, version, policy), whoever retries.
         KeyedEntry.ImportBatch,
+        // spaarke-data-onboarding-r1 task 034: a confirmed pair is one record per (batch, pair, hash, person).
+        KeyedEntry.MatchConfirmation,
     }.ToFrozenSet();
 
     /// <summary>Task 084h-5: the entry points this writer creates with a derived record id; <see cref="DerivedRecordIdEntriesByDefault"/> in
@@ -2898,8 +2936,205 @@ public sealed class DecisionRecordWriter
             ImportBatchLookupCodes,
             static code => DecisionActionCatalog.TryGetOnboarding(code, out _),
             DecisionRecordRefusalReason.ImportBatchLookupFailed,
-            "Whether the batch approval's Decision Record already exists could not be checked, so nothing was written.",
+            "Whether the onboarding decision's Decision Record (batch approval or match confirmation) already exists could not be checked, so nothing was written.",
             ct);
+
+    // ── spaarke-data-onboarding-r1 task 034, slice 10: a person confirms a match ────────────────────────────────────────────────────
+
+    private const string MatchFact = "match";
+
+    /// <summary>
+    /// Writes the ONE Decision Record of a confirmed pair, filed under the batch and owned as its approval is, keyed by
+    /// <see cref="MatchConfirmationKey"/> with a derived record id: a repeat by the same person finds the first record and writes nothing. An
+    /// additive entry point beside <see cref="WriteImportBatchDecisionAsync"/>, over the same content, filing, owner and create.
+    /// </summary>
+    /// <remarks>Class Judgement, outcome Authorized, code <c>onboarding.match.confirm</c>. The facts hold ids, kinds and hashes, no value of the
+    /// pair. That the person may confirm is the caller's judgment; here a person who staged or created the batch is refused once more.</remarks>
+    /// <exception cref="DecisionRecordRefusedException">The only exception type (besides cancellation), as for the approval.</exception>
+    public async Task<DecisionRecordWriteResult> WriteMatchConfirmationAsync(MatchConfirmationRecordRequest request, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        try
+        {
+            var plan = ValidateMatchConfirmation(request);
+            var subject = new DecisionRecordRef(ImportBatchSubjectEntity, request.BatchId);
+            var key = MatchConfirmationKey.IdOf(request.BatchId, request.Match.PairId, request.Match.Hash, request.ConfirmedByUserId);
+            var (existing, hash) = await RecordedAsync().ConfigureAwait(false);
+            if (existing.Id != Guid.Empty)
+            {
+                return AlreadyRecorded(existing);
+            }
+
+            try
+            {
+                var written = await CreateAsync(
+                        MatchConfirmationReview(request, plan, key) with { ReviewHash = hash },
+                        plan with { RecordId = RecordIdFor(KeyedEntry.MatchConfirmation, key) }, resolvedOwner: null, ct).ConfigureAwait(false);
+                return written with { ConfirmedByUserId = request.ConfirmedByUserId };
+            }
+            catch (DerivedRecordIdTakenException taken)
+            {
+                var (found, _) = await RecordedAsync().ConfigureAwait(false);
+                if (found.Id == Guid.Empty)
+                {
+                    throw DerivedRecordIdNotAnswered(DecisionRecordRefusalReason.ImportBatchLookupFailed, taken);
+                }
+
+                await ShareIfThisCallsRecordAsync(taken, found.Id).ConfigureAwait(false);
+                return AlreadyRecorded(found);
+            }
+
+            async Task<((Guid Id, Guid? ConfirmedBy, string Code, string? Hash) Existing, string Hash)> RecordedAsync() => AlreadyRecordedOrRefuse(
+                await FindImportBatchRecordsAsync(subject, key, ct).ConfigureAwait(false),
+                Spaarke.Dataverse.Onboarding.MatchPairs.ConfirmActionCode, () => MatchConfirmationHash(request),
+                "This confirmation's key is already recorded with another onboarding decision; nothing was written.",
+                "This confirmation is already recorded with other content; nothing was written.",
+                "This confirmation is already recorded, but the recorded content cannot be read; nothing was written.");
+
+            DecisionRecordWriteResult AlreadyRecorded((Guid Id, Guid? ConfirmedBy, string Code, string? Hash) record) =>
+                new(record.Id, plan.Class, []) { AlreadyRecorded = true, ConfirmedByUserId = record.ConfirmedBy };
+        }
+        catch (DecisionRecordRefusedException ex)
+        {
+            LogRefusal(request.BatchId, ex);
+            throw;
+        }
+    }
+
+    /// <summary>What a confirmation IS. The stagers are in the facts only: a later stage run does not make another confirmation of it.</summary>
+    internal static string MatchConfirmationHash(MatchConfirmationRecordRequest r) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new
+        {
+            code = Spaarke.Dataverse.Onboarding.MatchPairs.ConfirmActionCode,
+            batch = r.BatchId,
+            person = r.ConfirmedByUserId,
+            match = r.Match,
+        }))));
+
+    private static DecisionRecordRequest MatchConfirmationReview(MatchConfirmationRecordRequest r, Plan plan, Guid key) => new(
+        ReviewId: key,
+        PolicyVersionId: Guid.Empty,
+        Core: null,
+        ItemSubject: new DecisionRecordRef(ImportBatchSubjectEntity, r.BatchId),
+        ConfirmedByUserId: r.ConfirmedByUserId,
+        DecidedOn: r.DecidedOn,
+        Steps: plan.Steps.Select(s => s.Step).ToList(),
+        FollowOns: [],
+        GateTier: Ai.PublicContracts.DecisionGateTier.ToText(Ai.PublicContracts.DecisionGateTier.Resolve(plan.Steps[0].Def.Gate!)),
+        ResolvedSignalIds: [],
+        FactValues: new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["batchId"] = r.BatchId,
+            ["confirmedBy"] = r.ConfirmedByUserId,
+            [MatchFact] = r.Match,
+            ["createdBy"] = r.CreatedBy,
+            ["stagedBy"] = r.StagedBy,
+            ["stageRunPersons"] = r.StageRunPersons.ToArray(),
+        },
+        DeciderRole: ImportBatchDeciderRole,
+        Because: null,
+        Reason: null);
+
+    private static Plan ValidateMatchConfirmation(MatchConfirmationRecordRequest r)
+    {
+        static DecisionRecordRefusedException Invalid(string message) => new(DecisionRecordRefusalReason.ReviewInvalid, message);
+
+        if (!DecisionActionCatalog.TryGetOnboarding(Spaarke.Dataverse.Onboarding.MatchPairs.ConfirmActionCode, out var definition) || definition.Gate is null)
+        {
+            throw new DecisionRecordRefusedException(
+                DecisionRecordRefusalReason.RecordClassUnderivable,
+                "The match confirmation is not an onboarding action in the catalog, so the record class cannot be derived.");
+        }
+
+        if (r.BatchId == Guid.Empty) throw Invalid("BatchId is required.");
+        if (r.ConfirmedByUserId == Guid.Empty) throw Invalid("ConfirmedByUserId is required: a confirmation is always a person's.");
+        if (r.Match?.IsValid() != true) throw Invalid("Match is required and must be a whole question about one pair.");
+        if (r.CreatedBy == Guid.Empty || r.StagedBy == Guid.Empty || r.StageRunPersons is not { Count: > 0 } || r.StageRunPersons.Contains(Guid.Empty))
+            throw Invalid("The creator, the stager and every stage run's person are known.");
+        if (r.ConfirmedByUserId == r.CreatedBy || r.ConfirmedByUserId == r.StagedBy || r.StageRunPersons.Contains(r.ConfirmedByUserId))
+            throw Invalid("A person who created or staged the batch cannot confirm its matches.");
+
+        var values = new Dictionary<string, object?>(StringComparer.Ordinal) { ["pairId"] = r.Match.PairId, ["hash"] = r.Match.Hash };
+        var step = new DecisionRecordStep(
+            definition.Code, Taken: true, values, "Confirmed", r.Match.RecordId is { } record ? [new DecisionRecordRef(r.Match.Table, record)] : null);
+        var steps = new List<(DecisionRecordStep Step, DecisionActionDefinition Def)> { (step, definition) };
+        return new Plan(RecordedDecisionClass.Judgement, AuthorizedOutcome, steps, steps, Name: "Confirmation: import match");
+    }
+
+    /// <summary>How many records one page of <see cref="ReadMatchConfirmationsAsync"/> holds, and how many pages it reads.</summary>
+    internal const int MatchPageSize = 500, MatchMaxPages = 20;
+
+    /// <summary>
+    /// The confirmations of one map run of a batch that still stand as records: written by this application, active, authorized, with the
+    /// confirmation's code, about the batch, and with a person and whole facts that name the batch and that person. A record that lacks one of
+    /// these is left out. Whether the person may still confirm is the caller's judgment.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">There are more records than are read. A fault of a read propagates too.</exception>
+    public async Task<IReadOnlyList<(Guid ConfirmedBy, Spaarke.Dataverse.Onboarding.MatchQuestion Match)>> ReadMatchConfirmationsAsync(
+        Guid batchId, Guid mapRunId, CancellationToken ct)
+    {
+        var query = new QueryExpression(Table)
+        {
+            ColumnSet = new ColumnSet("sprk_confirmedby", "sprk_factsnapshot"),
+            PageInfo = new PagingInfo { Count = MatchPageSize, PageNumber = 1 },
+        };
+        query.Criteria.AddCondition(SubjectLookupByEntity[ImportBatchSubjectEntity], ConditionOperator.Equal, batchId);
+        query.Criteria.AddCondition("sprk_actioncode", ConditionOperator.Equal, Spaarke.Dataverse.Onboarding.MatchPairs.ConfirmActionCode);
+        query.Criteria.AddCondition("sprk_decisionoutcome", ConditionOperator.Equal, AuthorizedOutcome);
+        query.Criteria.AddCondition("statecode", ConditionOperator.Equal, 0);
+        query.Criteria.AddCondition("sprk_factsnapshot", ConditionOperator.Like, $"%\"mapRunId\":\"{mapRunId:D}\"%");
+        WriterCreatedRecord.AddConditions(query.Criteria, await WriterUserIdAsync(ct).ConfigureAwait(false));
+        query.AddOrder($"{Table}id", OrderType.Ascending);
+
+        var found = new List<(Guid, Spaarke.Dataverse.Onboarding.MatchQuestion)>();
+        while (true)
+        {
+            var page = await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)
+                ?? throw new InvalidOperationException("The batch's match confirmations could not be read.");
+            foreach (var row in page.Entities)
+            {
+                if (row.GetAttributeValue<EntityReference>("sprk_confirmedby") is { LogicalName: "systemuser" } person && person.Id != Guid.Empty
+                    && MatchOf(row.GetAttributeValue<string>("sprk_factsnapshot"), batchId, person.Id) is { } match && match.MapRunId == mapRunId)
+                {
+                    found.Add((person.Id, match));
+                }
+            }
+
+            if (!page.MoreRecords)
+            {
+                return found;
+            }
+
+            if (query.PageInfo.PageNumber >= MatchMaxPages)
+            {
+                throw new InvalidOperationException("The batch has more match confirmations than are read.");
+            }
+
+            query.PageInfo.PageNumber++;
+            query.PageInfo.PagingCookie = page.PagingCookie;
+        }
+    }
+
+    private static Spaarke.Dataverse.Onboarding.MatchQuestion? MatchOf(string? snapshot, Guid batchId, Guid person)
+    {
+        try
+        {
+            using var json = JsonDocument.Parse(snapshot ?? "{}");
+            return json.RootElement.ValueKind == JsonValueKind.Object
+                && json.RootElement.TryGetProperty("facts", out var facts) && facts.ValueKind == JsonValueKind.Object
+                && Is(facts, "batchId", batchId) && Is(facts, "confirmedBy", person)
+                && facts.TryGetProperty(MatchFact, out var match)
+                && match.Deserialize<Spaarke.Dataverse.Onboarding.MatchQuestion>() is { } question && question.IsValid()
+                ? question : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+
+        static bool Is(JsonElement facts, string name, Guid id) =>
+            facts.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String && value.TryGetGuid(out var stated) && stated == id;
+    }
 
     // ── spaarke-ip-module-r1 task 023 criterion 4 (FR-14; owner option a, 2026-12-09): the non-routine close of an IP right ──────────
 
