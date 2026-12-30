@@ -1,10 +1,12 @@
-# Current task: spa-r4 (state at 2026-12-30 05:40Z)
+# Current task: spa-r4 (state at 2026-12-30 05:55Z)
 
 Session branch: `work/spa-r4-notes-1206` (notes only, no PR). Older narrative is in git history of this file.
 
 ## #4236 message threads: PR #4947 merged `c6fecc13f0`, issue closed
 - Heading = subject of the thread's oldest message the reader sees, else "Conversation"; newest thread first and open. `sprk_name` stays on the server (uac-r2; a name for outside readers would be a separate design, to it first).
-- **Next action:** dev deploy asked from the Release coordinator; after its LIVE message check in the browser: PRJ-000046 has a thread of three without subject and three with subjects. Do not send a message without the owner's yes.
+- Live on dev since 2026-12-30 05:47:16Z and checked (open/close, order, Refresh). Not checked: dark theme, sending, a workforce account.
+- **Next action:** none until the owner answers the Events question below, or uac-r2 answers my question of 2026-12-30 about the text of filed emails (details only in that message).
+- Leftover folder `C:\tmp\wt-4817bell` (no longer a worktree; Windows refused the delete): a person may delete it.
 
 ## Notification bell: PR #4938 merged `cc4de21355`, live and checked on dev (reads five minutes apart)
 
