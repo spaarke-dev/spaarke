@@ -72,6 +72,8 @@
         group team (security or Office group) may hold a role that gives one of the rights, the System Administrator role excepted. The platform's
         answer per user and the roles with their holders, directly and through a team of any type, must agree for every user that is neither a
         System Administrator nor named by the run. The dry run shows the same counts as not yet met.
+        The third question needs the account that runs the script to hold the System Administrator role (by its template id), own or through a
+        team, and the platform's list of the roles that give Create, Write or Delete to name that role for all three; otherwise it is a FAIL.
       Part 2, per role: the platform answers that every enabled holder, directly or through a team, who is not a System Administrator can
         read each column. A role without such a holder is reported as "NOT CHECKED: no holder", and Read is not asked for it.
     EXIT CODES of -Verify:
