@@ -300,7 +300,7 @@ public class BulkMessageSenderCensusTests
 /// <summary>Compiled must-fire fixtures for <see cref="BulkMessageSenderCensusTests"/>: one way to send a bulk message each. Never called.</summary>
 internal static class BulkSenderFixture
 {
-    internal static Task ThroughTheWrapper(IGenericEntityService entities) => entities.CreateMultipleAsync([new Entity("sprk_matter")]);
+    internal static Task ThroughTheWrapper(IGenericEntityService entities) => entities.CreateMultipleAsync([new Entity("sprk_matter")], suppressFlows: false);
 
     internal static Func<Task> InAnAsyncLambda(IGenericEntityService entities, List<Entity> rows) =>
         async () => await entities.UpsertMultipleAsync(rows);

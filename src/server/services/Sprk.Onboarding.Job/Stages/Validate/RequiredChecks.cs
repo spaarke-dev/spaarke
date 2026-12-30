@@ -45,6 +45,12 @@ internal static class RequiredChecks
     /// them.</summary>
     public const string FieldMapping = "fieldMapping";
 
+    /// <summary>The section of the rights the job's own identity holds.</summary>
+    public const string EnvironmentRole = "environment.role";
+
+    /// <summary>The section of the automations that a load would start.</summary>
+    public const string EnvironmentAutomations = "environment.automations";
+
     /// <summary>What the report says of a section of <see cref="NotBlocking"/> that no check gives.</summary>
     public const string NotChecked = "not checked: the load refuses until this is asked again";
 
@@ -64,10 +70,10 @@ internal static class RequiredChecks
         People,
         Invariants,
         FieldMapping,
-        "environment.role",
-        "environment.automations",
+        EnvironmentRole,
+        EnvironmentAutomations,
     ];
 
     /// <summary>The sections that hold no batch back: the load asks for them itself.</summary>
-    public static readonly IReadOnlySet<string> NotBlocking = new HashSet<string>(StringComparer.Ordinal) { "environment.role", "environment.automations" };
+    public static readonly IReadOnlySet<string> NotBlocking = new HashSet<string>(StringComparer.Ordinal) { EnvironmentRole, EnvironmentAutomations };
 }

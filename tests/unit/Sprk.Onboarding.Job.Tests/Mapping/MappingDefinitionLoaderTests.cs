@@ -404,6 +404,60 @@ public sealed class MappingDefinitionLoaderTests : IDisposable
         ErrorsOf(bad).Should().ContainSingle().Which.Line.Should().Be(MappingFixture.LineOf(bad, "const: US"));
     }
 
+    private const string Automated = "00000000-0000-0000-0000-0000000000a1";
+
+    private static string WithAutomations(string section) => MappingFixture.With("  qualityRules:\n", $"  automations: {section}\n\n  qualityRules:\n");
+
+    private static string OneAutomation(string rest, string id = Automated, string? fingerprint = null) =>
+        WithAutomations($"{{ items: {{ {id}: {{ fingerprint: {fingerprint ?? new string('a', 64)}, {rest} }} }} }}");
+
+    [Fact]
+    public void Load_Automations_AreReadByTheirIds_AndAbsentMeansNothingIsSaid()
+    {
+        const string Later = "00000000-0000-0000-0000-0000000000a2";
+        var hash = new string('a', 64);
+
+        var result = _fixture.Loader.Load(WithAutomations(
+            $"{{ cloudFlows: suppressed, items: {{ {Automated}: {{ fingerprint: {hash}, disposition: harmless, reason: It fills a free text. }}, "
+            + $"{Later}: {{ fingerprint: {hash}, disposition: deferred, reason: It sends a notice., later: One notice for the batch., step: post-load pass }} }} }}"));
+
+        result.Errors.Should().BeEmpty();
+        result.Definition!.Automations.SuppressesCloudFlows.Should().BeTrue();
+        result.Definition.Automations.Items.Should().BeEquivalentTo(new Dictionary<Guid, AutomationDisposition>
+        {
+            [new Guid(Automated)] = new(hash, false, "It fills a free text.", null, null),
+            [new Guid(Later)] = new(hash, true, "It sends a notice.", "One notice for the batch.", "post-load pass"),
+        });
+        _fixture.Loader.Load(MappingFixture.Definition).Definition!.Automations.Should().BeSameAs(AutomationDispositions.None);
+    }
+
+    [Theory]
+    [InlineData("{ cloudFlows: harmless }")]
+    [InlineData("{ cloudFlows: true }")]
+    [InlineData("{ all: harmless }")]
+    [InlineData("{}")]
+    public void Load_AutomationsInAnotherShape_AreRefused(string section) => ErrorsOf(WithAutomations(section)).Should().NotBeEmpty();
+
+    [Theory]
+    [InlineData("disposition: suppressed, reason: x")]
+    [InlineData("disposition: harmless")]
+    [InlineData("disposition: harmless, reason: ' '")]
+    [InlineData("disposition: harmless, reason: x, later: y")]
+    [InlineData("disposition: harmless, reason: x, step: y")]
+    [InlineData("disposition: deferred, reason: x")]
+    [InlineData("disposition: deferred, reason: x, later: y")]
+    [InlineData("disposition: deferred, reason: x, step: y")]
+    [InlineData("disposition: deferred, reason: x, later: ' ', step: y")]
+    [InlineData("reason: x")]
+    public void Load_AnAutomationWithoutAWholeAnswer_IsRefused(string answer) => ErrorsOf(OneAutomation(answer)).Should().NotBeEmpty();
+
+    [Theory]
+    [InlineData("'*'", null)]
+    [InlineData("00000000-0000-0000-0000-0000000000A1", null)]
+    [InlineData(Automated, "abc")]
+    public void Load_AnAutomationWithoutAnIdOrAFingerprint_IsRefused(string id, string? fingerprint) =>
+        ErrorsOf(OneAutomation("disposition: harmless, reason: x", id, fingerprint)).Should().NotBeEmpty();
+
     // The file comes from a customer: whatever it holds, the outcome is a line and a reason.
     [Theory]
     [InlineData("mapping: !!python/object:os.system x", 1, "A type tag (!) is not allowed.")]

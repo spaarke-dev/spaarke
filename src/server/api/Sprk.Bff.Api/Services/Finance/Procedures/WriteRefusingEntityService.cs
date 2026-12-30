@@ -104,7 +104,7 @@ internal class WriteRefusingEntityService : IGenericEntityService
     Task IGenericEntityService.ExecuteTransactionAsync(IReadOnlyList<OrganizationRequest> requests, CancellationToken ct) =>
         throw Refused(nameof(IGenericEntityService.ExecuteTransactionAsync));
 
-    Task<BulkMessageResult> IGenericEntityService.CreateMultipleAsync(IReadOnlyList<Entity> targets, CancellationToken ct) =>
+    Task<BulkMessageResult> IGenericEntityService.CreateMultipleAsync(IReadOnlyList<Entity> targets, bool suppressFlows, CancellationToken ct) =>
         throw Refused(nameof(IGenericEntityService.CreateMultipleAsync));
 
     Task<BulkMessageResult> IGenericEntityService.UpsertMultipleAsync(IReadOnlyList<Entity> targets, CancellationToken ct) =>

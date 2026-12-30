@@ -105,7 +105,7 @@ public sealed class ProcedureDryRunPlanningContractTests
                 () => service.BulkUpdateIfRowVersionsMatchAsync(row.LogicalName, new() { (row.Id, fields, 1L) }, Ct),
             nameof(IGenericEntityService.ExecuteTransactionAsync) =>
                 () => service.ExecuteTransactionAsync(new OrganizationRequest[] { new Microsoft.Xrm.Sdk.Messages.CreateRequest { Target = row } }, Ct),
-            nameof(IGenericEntityService.CreateMultipleAsync) => () => service.CreateMultipleAsync(new[] { row }, Ct),
+            nameof(IGenericEntityService.CreateMultipleAsync) => () => service.CreateMultipleAsync(new[] { row }, suppressFlows: false, Ct),
             nameof(IGenericEntityService.UpsertMultipleAsync) => () => service.UpsertMultipleAsync(new[] { row }, Ct),
             nameof(IGenericEntityService.ExecuteMultipleContinueOnErrorAsync) =>
                 () => service.ExecuteMultipleContinueOnErrorAsync(new OrganizationRequest[] { new Microsoft.Xrm.Sdk.Messages.CreateRequest { Target = row } }, Ct),

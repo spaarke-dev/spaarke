@@ -275,6 +275,19 @@ Paths: `JOB` = `src/server/services/Sprk.Onboarding.Job`, `SD` = `src/server/sha
 **Delivers:** the role check and the list of automations (sections 1.1 and 3.4).
 **Needs:** task 021's one derivation of the needed privileges.
 
+**As built (2026-12-29, agreed with uac-r2).** Both sections give `state`: `passed`, `gaps` or `could not be checked`. A question without a whole answer is never "nothing found". They hold no batch back; 037 asks again directly before the first write and refuses on any other state than `passed`.
+
+`environment.role` (`RoleCheck`)
+- The rules are one file, `config/onboarding-migration-role.json`, that the role scripts and the job both read. Both refuse on a missing or unknown field and both give the file's hash (`rulesHash`). A change of the file is uac-r2's decision; the values are pinned in the Pester tests and in `MigrationRolePlanTests`.
+- Roles are compared by their root role and their route. A team other than the default team of the identity's own unit is a gap by itself.
+- What the identity can do over all its roles is asked by name: Create, Write, Assign, Delete and Share on every table the job writes, Read of the whole table where the job needs it, and every bypass privilege.
+
+`environment.automations` (`AutomationCheck`)
+- Listed: active plug-in steps on Create, Update and their bulk messages for the batch's tables or for every table; active classic workflows that start by themselves; business rules that run on the server; process flows; every active cloud flow by name, with "which table starts it: not read".
+- A step is Microsoft's only when its assembly's name, public key and managed state all say so. Microsoft's are counted. Every other item needs a disposition in the mapping (`automations.items`, by id) for its present fingerprint: `harmless` with a reason, or `deferred` with a reason, what is done later and by which step. `suppressed` does not exist for an item.
+- `automations.cloudFlows: suppressed` covers all cloud flows together. It is accepted for a table only when every writer of the batch's rows suppresses them (`LoadWriters`). A new pass that writes loaded rows is a line of that list first (`LoadWriterCensusTests`).
+- Of `workflow` only a fixed list of descriptive columns is read. The number of audited columns and the names of calculated and rollup columns are facts without a disposition.
+
 ### Slice 10: a person confirms a match
 **Delivers:** section 6. **Needs:** uac-r2's judgment of the shape, and slice 5.
 **Pairs of two source rows (uac-r2, 2026-12-29):** a confirmation names both source ids, is given by a named person, counts for that map run only, and is void when the mapping or either row changes. No "confirm all" that hides the pairs.
@@ -291,7 +304,7 @@ Paths: `JOB` = `src/server/services/Sprk.Onboarding.Job`, `SD` = `src/server/sha
 | Opening the tables to loads | 015, slice 4f | The blocking line per table. |
 | Moving a Validated batch back to Staged | 042 | Nothing (section 2.6). |
 
-Until slice 9 is built, `environment.role` and `environment.automations` say `not checked` and do not hold back Validated; 037 must refuse a load without a fresh answer. They are the only two required sections that do not block, and the report says so in words.
+`environment.role` and `environment.automations` do not hold back Validated, whatever they say; 037 must refuse a load without a fresh answer. They are the only two required sections that do not block, and the report says so in words.
 
 ## 2. Decisions left open
 
