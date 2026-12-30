@@ -17,7 +17,7 @@
     "@spaarke/ui-components": "file:../../client/shared/Spaarke.UI.Components"
   },
   "devDependencies": {
-    "@azure/msal-browser": "^4.30.0",
+    "@azure/msal-browser": "5.31.1",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
     "@types/xrm": "^9.0.0",

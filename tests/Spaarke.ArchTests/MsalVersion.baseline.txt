@@ -4,7 +4,6 @@
 infrastructure/dataverse/ribbon/DocumentRibbons/WebResources/sprk_DocumentOperations.js | 2.38.0 | W6: legacy ribbon script, MSAL from a CDN
 infrastructure/dataverse/ribbon/EmailRibbons/WebResources/sprk_emailactions.js | 2.38.0 | W6: legacy ribbon script, MSAL from a CDN
 src/client/code-pages/DocumentRelationshipViewer/package-lock.json | 3.30.0 | W4: page; ships the library's copy
-src/client/code-pages/PlaybookBuilder/package-lock.json | 4.29.0 | W3: page; ships its own copy
 src/client/code-pages/SemanticSearch/package-lock.json | 3.30.0 | W4: page; ships the library's copy
 src/client/external-spa/package-lock.json | 5.5.0 | W8: external site and Teams
 src/client/external-spa/public/auth-callback.html | 5.5.0 | W8: external site and Teams
@@ -95,22 +94,5 @@ src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_spaarkeai | 4.30.0 | W3:
 src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_speadmin | 3.30.0 | W3: page; ships its own copy
 src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_summarizefileswizard | 4.30.0 | W3: page; ships its own copy
 src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_workspacelayoutwizard | 3.30.0 | W4: page; ships the library's copy
-src/solutions/CreateEventWizard/package-lock.json | 4.30.0 | W3: page; ships its own copy
-src/solutions/CreateInvoiceWizard/package-lock.json | 4.30.0 | W3: page; ships its own copy
-src/solutions/CreateIpRightWizard/package-lock.json | 4.30.0 | W3: page; ships its own copy
-src/solutions/CreateMatterWizard/package-lock.json | 4.30.0 | W3: page; ships its own copy
-src/solutions/CreateProjectWizard/package-lock.json | 4.30.0 | W3: page; ships its own copy
-src/solutions/CreateReportCardWizard/package-lock.json | 4.30.0 | W3: page; ships its own copy
-src/solutions/CreateTodoWizard/package-lock.json | 4.30.0 | W3: page; ships its own copy
-src/solutions/CreateWorkAssignmentWizard/package-lock.json | 4.30.0 | W3: page; ships its own copy
-src/solutions/DocumentUploadWizard/package-lock.json | 4.30.0 | W3: page; ships its own copy
-src/solutions/IpRightActions/package-lock.json | 4.30.0 | W3: page; ships its own copy
-src/solutions/LegalWorkspace/package-lock.json | 4.28.2 | W3: page; ships its own copy
-src/solutions/PlaybookLibrary/package-lock.json | 4.30.0 | W3: page; ships its own copy
-src/solutions/RecordDecisions/package-lock.json | 4.30.0 | W3: page; ships its own copy
-src/solutions/RecordFamily/package-lock.json | 4.30.0 | W3: page; ships its own copy
-src/solutions/Reporting/package-lock.json | 4.30.0 | W3: page; ships its own copy
-src/solutions/SpeAdminApp/package-lock.json | 3.30.0 | W3: page; ships its own copy
-src/solutions/SummarizeFilesWizard/package-lock.json | 4.30.0 | W3: page; ships its own copy
 src/solutions/sprk_communicationconversationpage/package-lock.json | 5.17.1 | W4: page; its own install is not what it ships, the built page carries the library's copy (3.30.0)
 src/solutions/webresources/sprk_bff_auth.js | 3.30.0 | W4: built from the library's copy
