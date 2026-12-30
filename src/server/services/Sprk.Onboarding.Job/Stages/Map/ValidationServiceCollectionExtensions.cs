@@ -39,6 +39,8 @@ public static class ValidationServiceCollectionExtensions
         services.AddSingleton<DedupeDecisions>();
         services.AddSingleton<ParentRecords>();
         services.AddSingleton<ParentCascade>();
+        services.AddSingleton<MatchSides>();
+        services.AddSingleton<MatchConfirmations>();
         services.AddSingleton<OwnerAnswers>();
         services.AddSingleton<IValidateOptions<ReservedUnitOptions>, ReservedUnitOptionsValidator>();
         services.AddOptions<ReservedUnitOptions>().Bind(configuration.GetSection(ReservedUnitOptions.SectionName)); // checked on first use: the other stages need no unit

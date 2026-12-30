@@ -66,6 +66,14 @@ public class TableDescriptorRegistryTests
             .Should().Equal("sprk_organization.json sprk_primarycontact1", "sprk_organization.json sprk_primarycontact2");
 
     [Fact]
+    public void Embedded_EveryTableHasColumnsThatNameItsRecords() // task 034 slice 10b: a person who confirms a match sees one of them
+    {
+        var registry = Load();
+
+        registry.Tables.Should().OnlyContain(table => registry.Find(table)!.NameColumns.Count > 0);
+    }
+
+    [Fact]
     public void Embedded_FilesAreNamedAfterTheirTable() // a refusal takes the table of a file it cannot read from the file's name
     {
         Embedded.Select(file => Path.GetFileNameWithoutExtension(file.Name)).Should().BeEquivalentTo(Load().Tables);
@@ -224,6 +232,7 @@ public class TableDescriptorRegistryTests
                 """{ "column": "sprk_parent", "navigationProperty": "sprk_Parent", "targetTable": "sprk_testtable", "targetEntitySet": "sprk_testtables" }"""))
         },
         { "lists no columns", json => { json["columns"] = new JsonArray(); json.Remove("triggerPolicy"); } },
+        { "'sprk_namex'", json => json["nameColumns"] = new JsonArray("sprk_namex") },
         { "'sprk_name' is listed more than once", json => json["columns"]!.AsArray().Add("sprk_name") },
         { "'sprk_matter' is listed more than once", json => json["columns"]!.AsArray().Add("sprk_matter") },
         { "'sprk_sourceid' is set by the bulk writer", json => json["columns"]!.AsArray().Add("sprk_sourceid") },

@@ -404,7 +404,8 @@ $Targets = @{
     }
     # ReadersOf = -Verify asks two more questions, about every enabled user who has Read on that table by any role.
     # ReadBeforeApply = -Apply needs the proof, per column, that the BFF's application reads it (p12), and the Ontology writer's id.
-    # OnlyAppWrites = the reference table whose rows only System Administrators and the named application users may create, change or delete.
+    # OnlyAppWrites = the reference table whose rows only System Administrators, the named application users and application users with the platform's own
+    # roles (below) may create, change or delete.
     # CountOtherDates = the dry run and -Verify count the rights whose filing date is not the one of the parent that it comes from.
     IpRightBaseDates = @{
         Pairs = @(Get-IpPair 'IpRightBaseDates'); What = 'the right''s filing date and national phase entry date'; ReadersOf = 'sprk_ipright'
@@ -479,6 +480,24 @@ if ($IsIpTarget) { . (Join-Path $PSScriptRoot 'common/Find-IpColumnWriter.ps1') 
 
 $token = az account get-access-token --resource $EnvironmentUrl --query accessToken -o tsv 2>$null
 if (-not $token) { throw "No Dataverse token for $EnvironmentUrl. Run 'az login' and retry." }
+# The minutes that the token still has, from its own exp claim; nothing when that cannot be read. Nothing of the token is printed.
+function Get-DvTokenMinutesLeft([string]$AccessToken) {
+    try {
+        $part = $AccessToken.Split('.')[1].Replace('-', '+').Replace('_', '/')
+        $claims = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($part + '=' * ((4 - $part.Length % 4) % 4))) | ConvertFrom-Json
+        if ($claims.exp -is [long] -or $claims.exp -is [int]) { ([DateTimeOffset]::FromUnixTimeSeconds($claims.exp) - [DateTimeOffset]::UtcNow).TotalMinutes }
+    } catch { }
+}
+$MinimumTokenMinutes = 30
+if ($IsIpTarget -and $Apply -and -not $Revert) {
+    $minutesLeft = Get-DvTokenMinutesLeft $token
+    if ($null -eq $minutesLeft -or $minutesLeft -lt $MinimumTokenMinutes) {
+        $why = if ($null -eq $minutesLeft) { 'when the access token expires could not be read' } else { "the access token has less than $MinimumTokenMinutes minutes left" }
+        Write-Host "`nREFUSED: $why; -Apply needs a token with at least $MinimumTokenMinutes minutes left. Nothing was written." -ForegroundColor Red
+        Write-Host "  Wait until the token has expired, then run this command again: az fetches a fresh one by itself. To go on at once: 'az logout', then 'az login'; that signs out everything on this computer that uses az." -ForegroundColor Red
+        exit 1
+    }
+}
 $headers = @{
     Authorization      = "Bearer $token"
     Accept             = 'application/json'
@@ -503,6 +522,15 @@ function Get-DvAll([string]$Path, [int]$PageSize = 250, [switch]$ListRequired) {
         @($page.value)
     }
 }
+# IP targets: an expanded list that the platform cut carries its own next link; the rest is read before anyone is counted.
+function Complete-DvExpandedList($Row, [string]$Name) {
+    $link = $Row.PSObject.Properties["$Name@odata.nextLink"]
+    if ($link -and $link.Value) { $Row.$Name = @($Row.$Name) + @(Get-DvAll "$($link.Value)" -ListRequired) }
+}
+# IP targets: every page of the collection. The other targets: its first page.
+function Get-DvRow([string]$Path) {
+    if ($IsIpTarget) { Get-DvAll $Path -ListRequired } else { (Invoke-DvGet $Path).value }
+}
 # The list that a function's answer holds under $Name. No such list, or only its first part, is a failed read, not an empty one.
 function Get-DvAnswerList($Answer, [string]$Name) {
     $list = if ($null -ne $Answer) { $Answer.PSObject.Properties[$Name] }
@@ -510,21 +538,125 @@ function Get-DvAnswerList($Answer, [string]$Name) {
     $list.Value
 }
 # What the questions about every enabled user read. An answer that cannot be read throws; the caller says so, without its text: it can hold an id.
-# The table's privilege of each kind. The names come from its metadata: a name that does not exist would answer "nobody".
-function Get-DvPrivilegeName([string]$TableName, [string[]]$Kinds) {
+# The table's privilege of each kind. They come from its metadata: a name that does not exist would answer "nobody".
+function Get-DvPrivilege([string]$TableName, [string[]]$Kinds) {
     $numbers = @{ Create = '1'; Read = '2'; Write = '3'; Delete = '4' }
     $all = @(Get-DvAnswerList (Invoke-DvGet "EntityDefinitions(LogicalName='$TableName')?`$select=LogicalName,Privileges") 'Privileges')
     foreach ($kind in $Kinds) {
-        $named = @($all | Where-Object { "$($_.PrivilegeType)" -in $kind, $numbers[$kind] } | ForEach-Object { "$($_.Name)" })
-        if ($named.Count -ne 1 -or -not $named[0]) { throw "the table names no $kind privilege" }
+        $named = @($all | Where-Object { "$($_.PrivilegeType)" -in $kind, $numbers[$kind] })
+        if ($named.Count -ne 1 -or -not "$($named[0].Name)") { throw "the table names no $kind privilege" }
         $named[0]
     }
 }
+function Get-DvPrivilegeName([string]$TableName, [string[]]$Kinds) { Get-DvPrivilege $TableName $Kinds | ForEach-Object { "$($_.Name)" } }
 function Get-DvEnabledUser {
-    $people = @(Get-DvAll "systemusers?`$select=systemuserid,applicationid,_businessunitid_value&`$filter=isdisabled eq false" -ListRequired)
+    $people = @(Get-DvAll "systemusers?`$select=systemuserid,applicationid,accessmode,_businessunitid_value&`$filter=isdisabled eq false" -ListRequired)
     if ($people.Count -eq 0) { throw 'no enabled user was read' }
     if (@($people | Where-Object { -not $_.systemuserid -or -not $_._businessunitid_value }).Count -gt 0) { throw 'a user was read without an id or a business unit' }
     $people
+}
+# Person, Application, or Unknown for everything that is not known to be one of the two. As InternalShareEndpoints.IsPerson: a person has no
+# application id and the access mode Read-Write, Administrative or Read.
+function Get-DvAccountKind($Account) {
+    $application = $Account.PSObject.Properties['applicationid']
+    if ($null -eq $application) { return 'Unknown' }
+    if ($application.Value) { $id = [Guid]::Empty; return $(if ([Guid]::TryParse("$($application.Value)", [ref]$id) -and $id -ne [Guid]::Empty) { 'Application' } else { 'Unknown' }) }
+    if ($Account.accessmode -in 0, 1, 2) { 'Person' } else { 'Unknown' }
+}
+# Which of the platform's own roles a ROOT role is; nothing for any other role. System Customizer by its role template id, the same in every
+# environment (learn.microsoft.com/power-apps/developer/data-platform/security-roles). That list has no id for the other two: they are known by the
+# exact name and by being managed.
+$SystemCustomizerTemplateId = '119f245c-3cc8-4b62-b31c-d1a046ced15d'
+function Get-DvPlatformRoleName($Role) {
+    if ("$($Role._roletemplateid_value)" -eq $SystemCustomizerTemplateId) { return 'System Customizer' }
+    if ($Role.name -cin 'Service Writer', 'Service Deleter' -and $Role.ismanaged -is [bool] -and $Role.ismanaged) { "$($Role.name)" }
+}
+# The System Administrator role by its role template id, the same in every environment; a role's name proves nothing about it.
+$SystemAdministratorTemplateId = '627090ff-40a3-4053-8790-584edc5be201'
+# Which root roles give one of the privileges, asked per privilege and not per role: each with its platform name, if it has one, whether it is
+# System Administrator, and the privileges it gives. A role that the answer names may be a root or the copy of a business unit; the copy has the rights of
+# its root. Name, managed state and template id are read for the roots found only. Also the list of all roles. An answer that cannot be read throws.
+function Get-DvGivingRole([object[]]$Privileges) {
+    $roles = @(Get-DvAll 'roles?$select=roleid,_parentrootroleid_value' -ListRequired)
+    if ($roles.Count -eq 0) { throw 'no role was read' }
+    $rootOf = @{}
+    foreach ($role in $roles) { $rootOf["$($role.roleid)"] = "$($role._parentrootroleid_value)" }
+    $given = @{}
+    foreach ($privilege in $Privileges) {
+        $privilegeId = [Guid]::Empty
+        if (-not [Guid]::TryParse("$($privilege.PrivilegeId)", [ref]$privilegeId)) { throw 'a privilege was read without its id' }
+        foreach ($row in @(Get-DvAll "roleprivilegescollection?`$filter=privilegeid eq $privilegeId&`$select=roleid,privilegedepthmask" -ListRequired)) {
+            $rootId = if ($row.roleid) { $rootOf["$($row.roleid)"] }
+            if (-not $rootId) { throw 'the root role of a role with a privilege is not known' }
+            if (-not $given.ContainsKey($rootId)) { $given[$rootId] = @{} }
+            $given[$rootId]["$($privilege.Name)"] = $true
+        }
+    }
+    $giving = @{}
+    foreach ($rootId in @($given.Keys)) {
+        $root = Invoke-DvGet "roles($rootId)?`$select=roleid,name,ismanaged,_roletemplateid_value,_parentrootroleid_value"
+        # A role that was read without its root role ends here, too.
+        if (-not $root.name -or "$($root._parentrootroleid_value)" -ne $rootId) { throw 'a root role could not be read' }
+        $giving[$rootId] = [pscustomobject]@{ Platform = Get-DvPlatformRoleName $root; Administrator = "$($root._roletemplateid_value)" -eq $SystemAdministratorTemplateId; Gives = @($given[$rootId].Keys) }
+    }
+    [pscustomobject]@{ Roles = $roles; Giving = $giving }
+}
+# The root roles of the listed roles. A root that is not among the giving ones gives none of the privileges, and is no System Administrator, which gives
+# every one (Test-DvGivingRoleControl). A role without its root role throws.
+function Get-DvRootRole([object[]]$Roles, [hashtable]$Giving) {
+    foreach ($rootId in @($Roles | ForEach-Object { "$($_._parentrootroleid_value)" } | Select-Object -Unique)) {
+        if (-not $rootId) { throw 'a role was read without its root role' }
+        if ($Giving.ContainsKey($rootId)) { $Giving[$rootId] } else { [pscustomobject]@{ Platform = $null; Administrator = $false; Gives = @() } }
+    }
+}
+# The control of that answer: Dataverse cuts a list to what the caller may read, without an error. So the answer is taken only when it names the
+# System Administrator role, by its template id, for every one of the privileges, and the account that runs this holds that role, own or through a team.
+function Test-DvGivingRoleControl([hashtable]$Giving, [string[]]$Names) {
+    $administrator = @($Giving.Values | Where-Object { $_.Administrator })
+    if (@($Names | Where-Object { $_ -notin $administrator.Gives }).Count -gt 0) { return $false }
+    $operator = [Guid]::Empty
+    if (-not [Guid]::TryParse("$((Invoke-DvGet 'WhoAmI').UserId)", [ref]$operator)) { throw 'the account that runs this could not be read' }
+    @(Get-DvRoleGrant "$operator" $Giving | Where-Object { $_.Administrator }).Count -gt 0
+}
+# The roles the user holds, own and through its teams, as their root roles.
+function Get-DvRoleGrant([string]$UserId, [hashtable]$Giving) {
+    $select = '?$select=roleid,_parentrootroleid_value'
+    $roles = @(Get-DvAll "systemusers($UserId)/systemuserroles_association$select" -ListRequired)
+    foreach ($team in @(Get-DvAll "systemusers($UserId)/teammembership_association?`$select=teamid" -ListRequired)) { $roles += @(Get-DvAll "teams($($team.teamid))/teamroles_association$select" -ListRequired) }
+    Get-DvRootRole $roles $Giving
+}
+# The Entra group teams (teamtype 2 security group, 3 Office group), judged by their roles whoever is listed: Dataverse lists only the members who
+# have signed in (assertion U1 of Remove-AppOnlyAiTableEndUserPrivileges.ps1). Giving: how many hold a role other than System Administrator with
+# one of the named privileges. Untold: how many have roles that could not be read. A list of teams that cannot be read throws.
+function Get-DvGroupTeamGrant([hashtable]$Giving) {
+    $count = 0; $untold = 0
+    foreach ($team in @(Get-DvAll 'teams?$select=teamid&$filter=teamtype eq 2 or teamtype eq 3' -ListRequired)) {
+        try {
+            if (-not $team.teamid) { throw 'a team was read without its id' }
+            $roles = @(Get-DvAll "teams($($team.teamid))/teamroles_association?`$select=roleid,_parentrootroleid_value" -ListRequired)
+            if (@(Get-DvRootRole $roles $Giving | Where-Object { $_.Gives.Count -gt 0 -and -not $_.Administrator }).Count -gt 0) { $count++ }
+        } catch { $untold++ }
+    }
+    [pscustomobject]@{ Giving = $count; Untold = $untold }
+}
+# Who holds a role that gives one of the privileges (Get-DvGivingRole): the holders of each such root and of every copy of it, directly and through
+# a team of any type. A list that cannot be read, or a role without its id or its root role, throws.
+function Get-DvRoleHolder($Source) {
+    $holders = @{}
+    foreach ($role in $Source.Roles) {
+        if (-not $role.roleid) { throw 'a role was read without its id' }
+        if (@(Get-DvRootRole @($role) $Source.Giving | Where-Object { $_.Gives.Count -gt 0 }).Count -eq 0) { continue }
+        $users = @(Get-DvAll "roles($($role.roleid))/systemuserroles_association?`$select=systemuserid" -ListRequired)
+        foreach ($team in @(Get-DvAll "roles($($role.roleid))/teamroles_association?`$select=teamid" -ListRequired)) {
+            if (-not $team.teamid) { throw 'a team was read without its id' }
+            $users += @(Get-DvAll "teams($($team.teamid))/teammembership_association?`$select=systemuserid" -ListRequired)
+        }
+        foreach ($user in $users) {
+            if (-not $user.systemuserid) { throw 'a user was read without its id' }
+            $holders["$($user.systemuserid)"] = $true
+        }
+    }
+    $holders
 }
 # Which of the named privileges the user holds by any role, own or through a team, at any depth.
 function Get-DvHeldPrivilege([string]$UserId, [string[]]$Names) {
@@ -643,14 +775,16 @@ Write-Host "`nPreconditions"
 $Step = 'reading the preconditions'
 function Get-OtherWriter([string]$TableName, [string]$ColumnName) {
     # Every permission row, of a profile other than the writer and System Administrator, that grants create or update.
-    @((Invoke-DvGet "fieldpermissions?`$select=canupdate,cancreate&`$expand=fieldsecurityprofileid(`$select=name)&`$filter=entityname eq '$TableName' and attributelogicalname eq '$ColumnName' and (canupdate eq 4 or cancreate eq 4)").value |
+    @(Get-DvRow "fieldpermissions?`$select=canupdate,cancreate&`$expand=fieldsecurityprofileid(`$select=name)&`$filter=entityname eq '$TableName' and attributelogicalname eq '$ColumnName' and (canupdate eq 4 or cancreate eq 4)" |
         Where-Object { $_.fieldsecurityprofileid.name -notin $WriterProfileName, 'System Administrator' } |
         # The one other writer that is accepted; (p1) has checked its id and that no second profile has its name.
         Where-Object { $_.fieldsecurityprofileid.name -ne $OntologyProfileName -or -not (Test-OntologyWriterPair $TableName $ColumnName) })
 }
 function Get-Profile([string]$Name) {
-    @((Invoke-DvGet ("fieldsecurityprofiles?`$select=fieldsecurityprofileid,name&`$filter=name eq '$Name'" +
+    $profiles = @((Invoke-DvGet ("fieldsecurityprofiles?`$select=fieldsecurityprofileid,name&`$filter=name eq '$Name'" +
         '&$expand=teamprofiles_association($select=teamid,name,isdefault),systemuserprofiles_association($select=systemuserid,fullname,applicationid)')).value)
+    if ($IsIpTarget) { foreach ($row in $profiles) { foreach ($members in 'teamprofiles_association', 'systemuserprofiles_association') { Complete-DvExpandedList $row $members } } }
+    $profiles
 }
 $readers = Get-Profile $ReaderProfileName
 $writers = Get-Profile $WriterProfileName
@@ -697,7 +831,7 @@ else {
     }
 }
 
-$allDefaultTeams = @((Invoke-DvGet 'teams?$select=teamid,name,_businessunitid_value&$filter=isdefault eq true&$expand=businessunitid($select=name)').value)
+$allDefaultTeams = @(Get-DvRow 'teams?$select=teamid,name,_businessunitid_value&$filter=isdefault eq true&$expand=businessunitid($select=name)')
 if ($allDefaultTeams.Count -eq 0) { Report 'FAIL' '(p2) no business-unit default team was read — the query is wrong' }
 # Task 267 (#2618) + OQ-1 (a) 2026-12-06: every default team but the reserved units' (the ontology writer unit's, H7b S24; the
 # External Collaborators unit's) belongs on the reader profile; those must be in NO field-security profile, so finding one there is a FAIL.
@@ -1502,33 +1636,77 @@ if ($IsIpTarget -and $Verify) {
 }
 
 # Who can create, change or delete a row of a table that only the application changes: every enabled user is asked, by any role, own or through a
-# team. Left out: the application users that this run names (the BFF's and the Ontology writer). Counts only. -Verify requires the answer 0; the dry
-# run says how far it is.
+# team. Left out: the application users that this run names (the BFF's and the Ontology writer). An application user passes when all of these rights
+# come from the platform's own roles (Get-DvPlatformRoleName): one other role that gives one of them, and it does not. A System Administrator is
+# known by the role template id of a root role. No Entra group team may hold a role that gives one of the rights, a platform role included, System
+# Administrator excepted (Get-DvGroupTeamGrant). Two sources, which must agree for every user that is neither left out nor a System Administrator:
+# the platform's answer per user, and the roles with their holders (Get-DvRoleHolder). Which roles give a right is asked per right
+# (Get-DvGivingRole), and nothing is concluded from an answer that fails its control (Test-DvGivingRoleControl). Counts only. -Verify requires the
+# answer 0; the dry run says how far it is.
 function Test-DvOnlyAppWrites([string]$TableName) {
     $state = if ($Verify) { 'FAIL' } else { 'INFO' }
     $notMet = if ($Verify) { '' } else { ' (not yet met: -Verify requires it)' }
     $question = "who can create, change or delete a row of $TableName"
     try {
-        $names = @(Get-DvPrivilegeName $TableName 'Create', 'Write', 'Delete')
+        $privileges = @(Get-DvPrivilege $TableName 'Create', 'Write', 'Delete')
+        $names = @($privileges | ForEach-Object { "$($_.Name)" })
         $people = @(Get-DvEnabledUser)
     } catch { Report $state "the enabled users, or the privileges of $TableName, could not be read, so it is not proved $question$notMet"; return }
+    $unreadRoles = "the roles that give Create, Write or Delete on $TableName, or who holds them, could not be read, so it is not proved $question$notMet"
+    # Without this answer no role is told from a System Administrator, so nobody is asked.
+    try {
+        $source = Get-DvGivingRole $privileges
+        $controlled = Test-DvGivingRoleControl $source.Giving $names
+    } catch { Report $state $unreadRoles; return }
+    if (-not $controlled) { Report $state "the roles are judged only when the platform names the System Administrator role for Create, Write and Delete on $TableName and the account that runs this holds that role, own or through a team, so it is not proved $question$notMet"; return }
+    $byRole = $null
+    try { $byRole = Get-DvRoleHolder $source } catch { Report $state $unreadRoles }
     $named = @(@($bffUsers) + @($ontologyWriterUser) | Where-Object { $_ } | ForEach-Object { "$($_.systemuserid)" })
-    $admins = 0; $others = 0; $applications = 0; $unread = 0
+    $admins = 0; $others = 0; $applications = 0; $unknown = 0; $unread = 0; $untold = 0; $byPlatform = 0; $answered = 0; $listed = 0; $differ = 0
+    $platformCount = [ordered]@{ 'Service Writer' = 0; 'Service Deleter' = 0; 'System Customizer' = 0 }
     foreach ($person in $people) {
         $id = "$($person.systemuserid)"
         if ($id -in $named) { continue }
-        try {
-            if (@(Get-DvHeldPrivilege $id $names).Count -eq 0) { continue }
-            if (Test-DvSystemAdministrator $id) { $admins++; continue }
-            $others++
-            if ($person.applicationid) { $applications++ }
-        } catch { $unread++ }
+        try { $held = @(Get-DvHeldPrivilege $id $names) } catch { $unread++; continue }
+        $inRoles = $null -ne $byRole -and $byRole.ContainsKey($id)
+        if ($held.Count -eq 0 -and -not $inRoles) { continue }
+        $kind = Get-DvAccountKind $person
+        $grants = @(); $told = $true
+        try { $grants = @(Get-DvRoleGrant $id $source.Giving) } catch { $told = $false }
+        if (@($grants | Where-Object { $_.Administrator }).Count -gt 0) { if ($held.Count -gt 0) { $admins++ }; continue }
+        # A person whose roles cannot be read is not told apart from a System Administrator.
+        if (-not $told -and $kind -ne 'Application') { $unread++; continue }
+        if ($null -ne $byRole) {
+            if ($held.Count -gt 0) { $answered++ }
+            if ($inRoles) { $listed++ }
+            if (($held.Count -gt 0) -ne $inRoles) { $differ++ }
+        }
+        if ($held.Count -eq 0) { continue }
+        if ($kind -ne 'Application') { $others++; if ($kind -eq 'Unknown') { $unknown++ }; continue }
+        if (-not $told) { $untold++; continue }
+        $giving = @($grants | Where-Object { $_.Gives.Count -gt 0 })
+        if (@($giving | Where-Object { -not $_.Platform }).Count -gt 0) { $others++; $applications++; continue }
+        # A right that none of the roles gives has an origin that was not read.
+        if (@($held | Where-Object { $_ -notin $giving.Gives }).Count -gt 0) { $untold++; continue }
+        $byPlatform++
+        foreach ($role in @($giving.Platform | Select-Object -Unique)) { $platformCount[$role]++ }
     }
+    if ($differ) { Report $state "the platform's answer and the roles differ for $differ enabled user(s): of those that are neither System Administrators nor named by this run, $answered hold Create, Write or Delete on $TableName by the platform's answer and $listed by the roles and their holders, so it is not proved $question$notMet" }
+    $noGroupTeam = $false
+    try {
+        $groups = Get-DvGroupTeamGrant $source.Giving
+        if ($groups.Untold) { Report $state "$($groups.Untold) Entra group team(s) have roles that could not be read or told, so it is not proved $question$notMet" }
+        if ($groups.Giving) { Report $state "$($groups.Giving) Entra group team(s) hold a role other than System Administrator that gives Create, Write or Delete on $TableName; none may$notMet" }
+        $noGroupTeam = -not $groups.Untold -and -not $groups.Giving
+    } catch { Report $state "the Entra group teams could not be read, so it is not proved $question$notMet" }
+    if ($noGroupTeam) { Report 'OK' "0 Entra group teams hold a role other than System Administrator that gives Create, Write or Delete on $TableName" }
+    if ($byPlatform) { Report 'INFO' "$byPlatform application user(s) hold Create, Write or Delete on $TableName by the platform's own roles only: $(@($platformCount.Keys | ForEach-Object { "$_ $($platformCount[$_])" }) -join ', '). One that has two of them counts under both" }
     if ($unread) { Report $state "$unread of $($people.Count) enabled user(s) gave no answer that could be read, so it is not proved $question$notMet" }
+    if ($untold) { Report $state "$untold application user(s) hold Create, Write or Delete on $TableName by roles that could not be read or told, so it is not proved $question$notMet" }
     # Every System Administrator holds them, so "nobody" is a wrong answer, not a good one.
-    if (-not $unread -and -not $others -and -not $admins) { Report $state "not even a System Administrator was answered to hold Create, Write or Delete on $TableName, so it is not proved $question$notMet" }
-    elseif ($others) { Report $state "$others enabled user(s), $applications of them application user(s), hold Create, Write or Delete on $TableName; only System Administrators and the application users that this run names may$notMet" }
-    elseif (-not $unread) { Report 'OK' "0 enabled users hold Create, Write or Delete on $TableName, except System Administrators and the application users that this run names" }
+    if (-not $unread -and -not $untold -and -not $others -and -not $admins) { Report $state "not even a System Administrator was answered to hold Create, Write or Delete on $TableName, so it is not proved $question$notMet" }
+    elseif ($others) { Report $state "$others enabled user(s), $applications of them application user(s)$(if ($unknown) { " and $unknown not known to be a person or an application user" }), hold Create, Write or Delete on $TableName; only System Administrators, the application users that this run names, and an application user by Service Writer, Service Deleter or System Customizer alone may$notMet" }
+    elseif (-not $unread -and -not $untold -and $noGroupTeam -and $null -ne $byRole -and -not $differ) { Report 'OK' "0 enabled users hold Create, Write or Delete on $TableName, except System Administrators, the application users that this run names$(if ($byPlatform) { ', and those that hold them by the platform''s own roles only' })" }
 }
 
 # Rights whose filing date is not the one of the parent that it comes from, as the administrators' list compares them (IpUnfinishedList.OtherDatesAsync):
@@ -1568,9 +1746,9 @@ $Step = 'reading the System Administrator role holders'
 # there. -ListSystemAdministrators prints the names for an operator who needs them.
 $sysAdminUsers = [System.Collections.Generic.List[object]]::new()
 $sysAdminTeams = [System.Collections.Generic.List[object]]::new()
-foreach ($role in @((Invoke-DvGet "roles?`$select=roleid&`$filter=name eq 'System Administrator'").value)) {
-    foreach ($u in @((Invoke-DvGet "roles($($role.roleid))/systemuserroles_association?`$select=fullname,applicationid,isdisabled").value | Where-Object { -not $_.isdisabled })) { $sysAdminUsers.Add($u) }
-    foreach ($tm in @((Invoke-DvGet "roles($($role.roleid))/teamroles_association?`$select=name").value)) { $sysAdminTeams.Add($tm) }
+foreach ($role in @(Get-DvRow "roles?`$select=roleid&`$filter=name eq 'System Administrator'")) {
+    foreach ($u in @(Get-DvRow "roles($($role.roleid))/systemuserroles_association?`$select=fullname,applicationid,isdisabled" | Where-Object { -not $_.isdisabled })) { $sysAdminUsers.Add($u) }
+    foreach ($tm in @(Get-DvRow "roles($($role.roleid))/teamroles_association?`$select=name")) { $sysAdminTeams.Add($tm) }
 }
 $sysAdminApps = @($sysAdminUsers | Where-Object { $_.applicationid }).Count
 Report 'INFO' ("{0} enabled user(s) ({1} application user(s)) and {2} team(s) hold System Administrator{3}" -f `

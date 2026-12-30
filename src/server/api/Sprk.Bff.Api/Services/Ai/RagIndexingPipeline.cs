@@ -363,6 +363,7 @@ public sealed partial class RagIndexingPipeline
                 DocumentId = documentId,
                 KnowledgeChunksIndexed = indexed,
                 DiscoveryChunksIndexed = 0,
+                SessionChunksRefused = sessionDocs.Count - indexed,
                 DurationMs = stopwatch.ElapsedMilliseconds
             };
         }
@@ -533,14 +534,24 @@ public sealed partial class RagIndexingPipeline
     /// <summary>
     /// Removes the session-files-index chunks of one file of a session and returns how many deletes the index accepted.
     /// </summary>
-    internal Task<int> DeleteSessionFileChunksAsync(
+    /// <param name="justWrittenChunkCount">
+    /// The number of chunks the caller sent a moment ago, which a search does not find yet: they are deleted by their ids.
+    /// </param>
+    internal async Task DeleteSessionFileChunksAsync(
         string documentId,
         string tenantId,
         string sessionId,
-        CancellationToken cancellationToken) =>
-        DeleteSessionFileChunksAsync(
-            _searchIndexClient.GetSearchClient(_aiSearchOptions.SessionFilesIndexName),
-            documentId, tenantId, sessionId, cancellationToken);
+        CancellationToken cancellationToken,
+        int justWrittenChunkCount = 0)
+    {
+        var client = _searchIndexClient.GetSearchClient(_aiSearchOptions.SessionFilesIndexName);
+        foreach (var ids in Enumerable.Range(0, justWrittenChunkCount).Select(i => $"{documentId}_s_{i}").Chunk(1000))
+        {
+            await client.DeleteDocumentsAsync("id", ids, cancellationToken: cancellationToken);
+        }
+
+        await DeleteSessionFileChunksAsync(client, documentId, tenantId, sessionId, cancellationToken);
+    }
 
     /// <summary>
     /// R5 (spec §4.2 / FR-09 / ADR-014): deletes the session-files-index chunks

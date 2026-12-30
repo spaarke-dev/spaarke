@@ -92,6 +92,7 @@ public sealed partial class TableDescriptorRegistry
         foreach (var (file, descriptor) in read)
         {
             failures.AddRange(ColumnFailures(descriptor)
+                .Concat(descriptor.NameColumns.Except(descriptor.Columns, StringComparer.Ordinal).Select(name => $"the name column '{name}' is not one of the columns."))
                 .Concat(ParentFailures(descriptor, unread, registered.Contains(descriptor.Table)))
                 .Concat(descriptor.Invariants
                     .Where(name => !registered[descriptor.Table].Contains(name, StringComparer.Ordinal))
@@ -147,6 +148,7 @@ public sealed partial class TableDescriptorRegistry
     private static IEnumerable<string?> NamesOf(TableDescriptor descriptor) =>
         new string?[] { descriptor.Table, descriptor.EntitySet, descriptor.PrimaryKey, descriptor.AlternateKeyName }
             .Concat(descriptor.Columns)
+            .Concat(descriptor.NameColumns)
             .Concat(descriptor.ParentLookups.SelectMany(l =>
                 l is null ? [null] : new string?[] { l.Column, l.TargetTable, l.TargetEntitySet, l.NavigationProperty.ToLowerInvariant() }));
 

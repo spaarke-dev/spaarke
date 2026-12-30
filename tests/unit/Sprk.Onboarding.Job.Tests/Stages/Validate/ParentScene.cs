@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using FluentAssertions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Spaarke.Dataverse;
 using Spaarke.Dataverse.Invariants;
 using Sprk.Onboarding.Job.Mapping;
 using Sprk.Onboarding.Job.Mapping.Users;
@@ -83,6 +84,12 @@ internal sealed class ParentScene
     /// <summary>The answer routes of the BFF. When set, the checks of the owners and the people run too, after the others.</summary>
     public AnswersRoutes? Routes { get; set; }
 
+    /// <summary>The answer routes for the pairs to confirm, when <see cref="Routes"/> is not set.</summary>
+    public AnswersRoutes Pairs { get; } = new();
+
+    /// <summary>The pairs file that the check of the duplicates made.</summary>
+    public BinaryData? PairsFile { get; private set; }
+
     /// <summary>What the record rules read of Dataverse. When set, with <see cref="Routes"/>, the checks of the record rules and of the
     /// field mapping run too, last.</summary>
     public RuleWorld? Rules { get; set; }
@@ -110,7 +117,8 @@ internal sealed class ParentScene
         Dedupe[entity] = [.. Dedupe.GetValueOrDefault(entity) ?? [], new DedupeKey(name, columns, within, against)];
         foreach (var column in columns)
         {
-            Schema.Column(Mapping.Entities.Single(known => known.Name == entity).Table, column);
+            Schema.Column(
+                Mapping.Entities.Single(known => known.Name == entity).Table, new ColumnMetadata(column, "String", true, false, null, IsValidForCreate: true));
         }
 
         return this;
@@ -206,22 +214,27 @@ internal sealed class ParentScene
             Schema, indexes, reader, Microsoft.Extensions.Options.Options.Create(Options), _logs.For<DedupeDecisions>());
         await using var csv = new RowsCsv(Staging, MappedRowsFixture.Batch);
         Findings = new ValidationFindings(csv, context.Tables, AllOrNothing);
+        var routes = Routes ?? Pairs;
+        var bff = Microsoft.Extensions.Options.Options.Create(
+            new OnboardingBffOptions { BaseUrl = "https://bff.example.test", Scope = "api://sample/.default" });
+        var limits = Microsoft.Extensions.Options.Options.Create(Options);
+        var owners = new OwnerAnswers(
+            new OwnerAnswersClient(routes, new FakeCredential(), bff, TimeProvider.System, _logs.For<OwnerAnswersClient>()), limits, _logs.For<OwnerAnswers>());
+        var people = new PersonAnswersClient(routes, new FakeCredential(), bff, TimeProvider.System, _logs.For<PersonAnswersClient>());
+        var confirmations = new MatchConfirmations(
+            new MatchSides(records, reader, Tables, Schema, new SdkColumnReadPermissionSource(Schema), owners, limits, _logs.For<MatchSides>()),
+            Schema, people, limits, _logs.For<MatchConfirmations>());
         List<IValidationCheck> checks =
         [
             new ReferentialCheck(indexes, decisions, records, reader, Tables), new SourceKeyCheck(indexes, decisions, reader),
-            new DedupeCheck(indexes, decisions, records, reader, Tables),
+            new DedupeCheck(indexes, decisions, records, reader, Tables, confirmations),
         ];
         if (Routes is not null)
         {
-            var bff = Microsoft.Extensions.Options.Options.Create(
-                new OnboardingBffOptions { BaseUrl = "https://bff.example.test", Scope = "api://sample/.default" });
-            var limits = Microsoft.Extensions.Options.Options.Create(Options);
-            var owners = new OwnerAnswers(
-                new OwnerAnswersClient(Routes, new FakeCredential(), bff, TimeProvider.System, _logs.For<OwnerAnswersClient>()), limits, _logs.For<OwnerAnswers>());
             checks.Add(new OwnerPreviewCheck(indexes, decisions, records, reader, Tables, owners));
             checks.Add(new PeopleCheck(
                 indexes, decisions, records, reader, Tables,
-                new PersonAnswersClient(Routes, new FakeCredential(), bff, TimeProvider.System, _logs.For<PersonAnswersClient>()),
+                people,
                 limits, _logs.For<PeopleCheck>()));
             if (Rules is not null)
             {
@@ -249,6 +262,7 @@ internal sealed class ParentScene
             }
 
             Findings.Sections[check.SectionName] = result.Content;
+            PairsFile = result.PairsFile ?? PairsFile;
         }
 
         foreach (var finding in Later)
