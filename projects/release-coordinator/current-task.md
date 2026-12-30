@@ -7,16 +7,16 @@
 
 | Field | Value |
 |---|---|
-| **Active** | Nothing running. Build 111 `a8c6a2a492` and Console `58a80c01f2` LIVE on dev since 2026-12-29 22:54Z, watch PASSED; dev only, not promoted. mcp-r3's routing check PASSED |
-| **Next action** | **Prepare server build 112, on dev by 2027-01-05** (code-reuse needs it: 27 pages on 01-09, all before 01-31; tell it as soon as 01-05 looks likely to slip). ai-consolidation: the cleanup job fix #4928 is merged (`38c840e049`); now only the SHA of #4935 (blank page text, client and server) is missing, coming next. After the build it deletes one marked test chat: tell it when live and that nobody is in the middle of something. Steps below |
-| **Expect** | mcp-r3 asks before its memory test (#4242), window offered 06:00Z to 07:00Z 2026-12-30: allow it only if no ebilling publish test, intake or contract run or deploy is going on. ebilling says when its publish test for #4841 starts and ends: no dev restart in between |
+| **Active** | **Build 112 being prepared: server `5c23b8f816a6f68bf5a329bcf06571a756d86d80`** (master; has #4888, #4928, #4935, #4841). Worktree `C:/wtbffe-5c23b8f816`, build running since 03:52Z (scratch `build112.ps1`). Full unit tests: run 52674176060. LIVE on dev is still 111 |
+| **Next action** | Wait for: (1) the tests, status on the exact commit; (2) the build; (3) AGREE from uac-r2, rules-engine and IP on the SHA (asked 03:52Z; IP also: page list, order, rollback conditions); (4) code-reuse's fix of the Console build (red on master since #4897: one test calls `initNotificationsClient` without its argument), then the Console from that push run. Then: BEFORE notices, IP's count (0), idle checks, snapshot of 111, saved live pages, Console, server, pages. Not between 06:00Z and 07:00Z if mcp-r3's memory test runs. Target 2027-01-05 stands (code-reuse) |
+| **Expect** | mcp-r3 asks before its memory test (#4242), window offered 06:00Z to 07:00Z 2026-12-30: allow it only if no ebilling publish test, intake or contract run or deploy is going on. |
 | **Not to do** | Nothing at ACME, no cut commit yet. No build with #4841 to an environment without its nine columns (dev has them). No antivirus change. No Console or IP page from `973580ff5c` or later before its server |
 | **Background** | Two-hourly session check (this session's CronList, `17 */2 * * *`). The PC is loaded, `az` is slow: run Azure commands in parallel with timeouts. Tell system-monitor if a program hangs at start |
 | **Uncommitted** | None |
 
 ## Build 112, one window
 
-1. Both fixes merged: pick the master SHA (contains #4888; from `346bb9f7e7` or later: #4924 with #4932), start the full unit tests on it, build in `C:\wtbffe-<sha10>`, snapshot 111.
+1. Done 04:09Z: SHA picked; both schema verifies PASS, job type 10 PASS, 50 of 50 filing types PASS; 246 settings, no must-be-off name present.
 2. Name SHA and time to IP and uac-r2 (to uac-r2 also #4931's change in the ancestor code, conditions.md; AGREE on the exact SHA; ask both for their rollback conditions); rules-engine checks the SHA again (its conditions: conditions.md, IP section item 8); the other owners agree.
 3. Right before: IP counts the creating Actions with an old id (must be 0); must-be-off names; import batches 0; engine idle (ask intake, specialist-legal-agents, ebilling).
 4. Same window, same SHA: server, Console, both `bff_auth.js`, EventDetailSidePane, SmartTodo or DailyBriefing, IP's pages (IP sends the list). Save every live file first. Order: ask IP and ai-consolidation.
@@ -69,7 +69,7 @@ Imported 00:38Z, stored definitions right; NOT live in the app. The server's app
 The owner answers in the session that asked. Test data on dev: allowed inside the limits of root `CLAUDE.md` §6. Security details stay in the session that asked: this file is public.
 
 1. intake `local_2df7a54d-6642-484c-b142-188761c4df4e`: a one-time sign-in as Test User 1 with the command in its last message (12:2xZ). Also: a sign-in with the own account in ITS browser pane, for the look at the reconciliation page. Submitting a document from Copilot: (A) a small card where the person presses Submit (its and my recommendation), or (B) only the status question for now.
-2. ebilling `local_30cf05b5-ae55-4588-9fbb-b39b1093d5f6`: **sign in as Test User 1 in its browser pane** for the publish test; #4841 is green and agreed, its merge, the next build with it and the ACME release wait for it.
+2. ebilling `local_30cf05b5-ae55-4588-9fbb-b39b1093d5f6`: publish test passed 03:41Z, #4841 merged (`5c23b8f816`); nothing open.
 5. provisioning: answered "One update" (03:23Z). Here: the name of an ordinary ACME user for the save test.
 6. uac-r2 `local_94feedd9-4df1-43b0-b64b-8f530ca3626a`: later, data-onboarding's three batch columns.
 7. ci-self-hosting `local_2bd1e4d1-f78e-4e18-93de-aeb33d98fc82`: NEW: should customers who run in their own Azure tenant send the alerts to Spaarke too (recommend: not for now). Later: may ACME get the alerts (it asks itself). Production window test: when convenient.
