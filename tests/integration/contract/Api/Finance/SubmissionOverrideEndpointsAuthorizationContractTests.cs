@@ -213,7 +213,7 @@ public sealed class SubmissionOverrideEndpointsAuthorizationContractTests
     }
 
     [Fact]
-    public async Task Override_WhenThePrivilegeCheckFaults_Is403NotPermitted()
+    public async Task Override_WhenThePrivilegeCheckFaults_Is503TryAgain_NotAMissingRight()
     {
         await using var host = await Host.StartAsync();
         host.GrantRights();
@@ -221,8 +221,8 @@ public sealed class SubmissionOverrideEndpointsAuthorizationContractTests
 
         var response = await host.SendAsync(Request("POST", Url("override"), ReasonBody()));
 
-        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
-        (await ErrorCodeAsync(response)).Should().Be("ebilling.override.not_permitted");
+        response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        (await ErrorCodeAsync(response)).Should().Be("ebilling.blocked.unavailable");
         host.World.AssertNothingChanged();
     }
 
