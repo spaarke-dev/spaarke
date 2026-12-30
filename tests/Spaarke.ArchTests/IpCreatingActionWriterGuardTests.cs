@@ -38,7 +38,7 @@ namespace Spaarke.ArchTests;
 /// key-field change's <c>CreatingActionAsync</c>, which writes none, and for many rights (<c>ReadActionsOfManyAsync</c>) only by the administrators' list
 /// (<c>IpUnfinishedList.ActionsAsync</c>), which writes nothing, and by the follow-up, which looks for a late move that is still open, so no other code addresses an IP creating Action by id; and the base-date change references only
 /// <c>UpdateIfRowVersionMatchesAsync</c>, <c>ExecuteTransactionAsync</c> and <c>GetCurrentIdentityIdAsync</c> of <c>IGenericEntityService</c> (its read of
-/// the Action is the writer's <c>ReadActionsOfAsync</c>; its <c>EnsureHeldAsync</c> also reads the one right it wrote, <c>RetrieveAsync</c>), and so does that copy, whose <c>CopyAsync</c> also reads the one right it copies to (<c>RetrieveAsync</c>).</item>
+/// the Action is the writer's <c>ReadActionsOfAsync</c>; its <c>EnsureHeldAsync</c> also reads the one right it wrote, <c>RetrieveAsync</c>, the only member it uses), and so does that copy, whose <c>CopyAsync</c> also reads the one right it copies to (<c>RetrieveAsync</c>).</item>
 /// </list>
 /// Enforced by: this guard (<c>Spaarke.ArchTests</c>, Stop hook and CI). Not covered: reflection and <c>dynamic</c> (code review).
 /// </summary>
@@ -156,7 +156,7 @@ public class IpCreatingActionWriterGuardTests
         "System.Collections.Generic.IReadOnlyDictionary`2<System.String,System.Object>", UserClient, Entities, Logger, "System.String", Ct);
 
     /// <summary>The base-date change's look, after a write without a change request ended in a refusal, whether the right and its Actions hold what the write gives them.
-    /// It writes nothing.</summary>
+    /// It writes nothing: the only member of the application's client it uses is <c>RetrieveAsync</c> (<see cref="BeyondReadingOneRow"/>).</summary>
     internal static readonly MemberSig BaseDateChangeHeld = Sig(BaseDateChange, "EnsureHeldAsync",
         "System.Exception", "System.Guid", Values,
         "System.Collections.Generic.IReadOnlyList`1<System.ValueTuple`4<System.Guid,System.DateTime,System.String,System.Boolean>>",
@@ -385,6 +385,9 @@ public class IpCreatingActionWriterGuardTests
             problems.Add($"{BaseDateChange} never references {Entities}.ExecuteTransactionAsync (the scan no longer sees the base-date change? update the guard)");
         problems.AddRange(ReadsOutside(references, DateCorrection, "CopyAsync"));
         problems.AddRange(ReadsOutside(references, BaseDateChange, "EnsureHeldAsync"));
+        problems.AddRange(BeyondReadingOneRow(references, BaseDateChangeHeld));
+        if (!references.Any(r => r.Source == BaseDateChangeHeld.ToString() && r.TargetType == Entities && r.TargetName == "RetrieveAsync"))
+            problems.Add($"{BaseDateChangeHeld} never references {Entities}.RetrieveAsync (the scan no longer sees it? update the guard)");
         problems.AddRange(WritesOf(references, LateActionThere));
         problems.AddRange(WritesOf(references, ActionOnAnotherDate));
 
@@ -399,6 +402,30 @@ public class IpCreatingActionWriterGuardTests
     /// <summary>What <paramref name="reader"/>, which writes nothing, itself asks of the application's client.</summary>
     private static IEnumerable<string> WritesOf(IEnumerable<Reference> references, MemberSig reader) =>
         references.Where(r => r.Source == reader.ToString() && r.TargetType == Entities).Select(r => $"{r.Source} uses {r.TargetName}; it hands the client to its two reads only");
+
+    /// <summary>What <paramref name="reader"/>, which only reads one row, uses of the application's client beside <c>RetrieveAsync</c>.</summary>
+    private static IEnumerable<string> BeyondReadingOneRow(IEnumerable<Reference> references, MemberSig reader) =>
+        references.Where(r => r.Source == reader.ToString() && r.TargetType == Entities && r.TargetName != "RetrieveAsync")
+            .Select(r => $"{r.Source} uses {r.TargetName}; its only member of the client is RetrieveAsync");
+
+    [Fact(DisplayName = "IP creating Action guard control (must fire): a method that only reads one row uses another member of the client")]
+    public void FiresOnAnotherMemberInAMethodThatOnlyReadsOneRow()
+    {
+        using var module = Controls();
+
+        Assert.Single(BeyondReadingOneRow(References(module), Sig(Fixtures, nameof(IpCreatingActionWriterGuardControlFixtures.Update), Entities)));
+    }
+
+    [Fact(DisplayName = "IP creating Action guard control (must not fire): a method whose only member of the client is RetrieveAsync passes")]
+    public void AMethodThatOnlyReadsOneRowPasses()
+    {
+        using var module = Controls();
+        var references = References(module);
+        var reader = Sig(Fixtures, nameof(IpCreatingActionWriterGuardControlFixtures.ForeignRowRead), Entities, "System.Guid");
+
+        Assert.Contains(references, r => r.Source == reader.ToString() && r.TargetType == Entities && r.TargetName == "RetrieveAsync");
+        Assert.Empty(BeyondReadingOneRow(references, reader));
+    }
 
     [Fact(DisplayName = "IP creating Action guard controls (must fire): a read of one row outside the method that may, and a use of the client in the look for a late Action")]
     public void FiresOnAReadOutsideTheCopy_AndOnAUseOfTheClientInTheLook()
