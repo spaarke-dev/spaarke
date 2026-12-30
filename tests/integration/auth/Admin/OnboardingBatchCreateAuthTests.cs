@@ -12,9 +12,12 @@
 
 using System.ServiceModel;
 using FluentAssertions;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.HttpResults;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
@@ -220,7 +223,7 @@ public sealed class OnboardingBatchCreateAuthTests
     private static async Task<(object? Result, bool RouteRan, HttpContext Http)> RunFilterAsync(
         Mock<OnboardingCapabilityAuthority> authority, string? routeValue)
     {
-        var http = new DefaultHttpContext();
+        var http = new DefaultHttpContext { TraceIdentifier = TraceId };
         http.Request.Headers.Authorization = $"Bearer {Token}";
         if (routeValue is not null)
         {
@@ -236,10 +239,13 @@ public sealed class OnboardingBatchCreateAuthTests
     private static ProblemDetailsLike Problem(object? result)
     {
         var details = result.Should().BeOfType<ProblemHttpResult>().Which.ProblemDetails;
-        return new ProblemDetailsLike(details.Status, details.Title, details.Detail, details.Extensions["errorCode"] as string);
+        return new ProblemDetailsLike(details.Status, details.Title, details.Detail, details.Extensions["errorCode"] as string,
+            details.Extensions["correlationId"] as string);
     }
 
-    private sealed record ProblemDetailsLike(int? Status, string? Title, string? Detail, string? Code);
+    private const string TraceId = "trace-048";
+
+    private sealed record ProblemDetailsLike(int? Status, string? Title, string? Detail, string? Code, string? CorrelationId);
 
     [Fact(DisplayName = "048 must-fire: a non-member and an unknown or foreign batch get the SAME 404 body; the route never runs")]
     public async Task TheFilter_NonMemberAndUnknownBatch_AreOne404()
@@ -254,6 +260,8 @@ public sealed class OnboardingBatchCreateAuthTests
         var a = Problem(notMember);
         a.Status.Should().Be(StatusCodes.Status404NotFound);
         a.Code.Should().Be(ImportBatchStore.NotFoundCode);
+        a.Title.Should().Be("Not Found");
+        a.CorrelationId.Should().Be(TraceId);
         Problem(notOwned).Should().Be(a, "nobody can tell a batch they may not operate from one that does not exist");
     }
 
@@ -270,6 +278,8 @@ public sealed class OnboardingBatchCreateAuthTests
         var problem = Problem(result);
         problem.Status.Should().Be(StatusCodes.Status403Forbidden);
         problem.Code.Should().Be(ImportBatchAuthorizationFilter.CapabilityRequiredCode);
+        problem.Title.Should().Be("Forbidden");
+        problem.CorrelationId.Should().Be(TraceId);
         ImportBatchAuthorizationFilter.DecisionOf(http).Should().BeNull();
     }
 
@@ -299,5 +309,54 @@ public sealed class OnboardingBatchCreateAuthTests
         result.Should().Be("ran");
         ImportBatchAuthorizationFilter.DecisionOf(http)!.SystemUserId.Should().Be(Member);
         authority.Verify(a => a.DecideForBatchAsync(Token, OnboardingCapability.OperateBatch, OwnedBatch, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    // ── The filter as a route gets it ───────────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>Runs a route that <paramref name="addFilter"/> guards, as the caller; no host is started.</summary>
+    private async Task<(int Status, bool RouteRan)> RunRouteAsync(Action<RouteHandlerBuilder> addFilter, Guid caller, Guid batch)
+    {
+        var ran = false;
+        await using var app = WebApplication.CreateSlimBuilder().Build();
+        addFilter(app.MapGet("/batches/{batchId}", () => { ran = true; }));
+        var route = ((IEndpointRouteBuilder)app).DataSources.SelectMany(s => s.Endpoints).Should().ContainSingle().Subject;
+
+        await using var services = new ServiceCollection().AddLogging().AddSingleton(Authority(caller)).BuildServiceProvider();
+        var http = new DefaultHttpContext { RequestServices = services };
+        http.Request.Headers.Authorization = $"Bearer {Token}";
+        http.Request.RouteValues["batchId"] = batch.ToString();
+        await route.RequestDelegate!(http);
+        return (http.Response.StatusCode, ran);
+    }
+
+    [Fact(DisplayName = "048: a route that names no batch runs for a member and is the 403 for anyone else")]
+    public async Task ARouteWithTheCapabilityFilter_RunsOnlyForAMember()
+    {
+        static void Filter(RouteHandlerBuilder route) => route.AddImportBatchAuthorizationFilter(OnboardingCapability.OperateBatch);
+
+        (await RunRouteAsync(Filter, Member, ForeignBatch)).Should().Be((StatusCodes.Status200OK, true));
+        (await RunRouteAsync(Filter, NonMember, ForeignBatch)).Should().Be((StatusCodes.Status403Forbidden, false));
+        _batchReads.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "048: a route on one batch runs for a member on a batch of the team, and is the 404 on any other")]
+    public async Task ARouteWithTheBatchFilter_RunsOnlyOnABatchOfTheTeam()
+    {
+        static void Filter(RouteHandlerBuilder route) => route.AddImportBatchAuthorizationFilter(OnboardingCapability.OperateBatch, "batchId");
+
+        (await RunRouteAsync(Filter, Member, OwnedBatch)).Should().Be((StatusCodes.Status200OK, true));
+        (await RunRouteAsync(Filter, Member, ForeignBatch)).Should().Be((StatusCodes.Status404NotFound, false));
+    }
+
+    [Theory(DisplayName = "048: a batch route without the name of its batch value does not start")]
+    [InlineData("")]
+    [InlineData(" ")]
+    public async Task ABatchFilterWithoutARouteValue_Throws(string routeValue)
+    {
+        await using var app = WebApplication.CreateSlimBuilder().Build();
+
+        var act = () => app.MapGet("/batches", () => { }).AddImportBatchAuthorizationFilter(OnboardingCapability.OperateBatch, routeValue);
+
+        act.Should().Throw<ArgumentException>().WithParameterName("batchRouteValue");
     }
 }
