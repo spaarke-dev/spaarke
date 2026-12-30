@@ -58,6 +58,7 @@
 import { acquireActiveBffToken, type BffTokenAcquireOptions } from './msal-auth';
 import { bffRequestUrl, getActiveBackend } from './backend-selection';
 import { INVITE_CODE_HEADER, clearInviteCode, inviteCodeFor } from './invite-code';
+import { forgetCallerContext, forgetWhenRefused } from './recentCallerContext';
 import { ApiError } from '../types';
 import { getMockResponse } from '../mocks/mock-service';
 import { isDevMockEnabled } from '../dev-mock';
@@ -222,6 +223,14 @@ export interface MeActionFlags {
 // Core fetch wrapper
 // ---------------------------------------------------------------------------
 
+/** The module data read is a POST only because it carries FetchXML; every record window sends one. */
+const READ_BY_POST = '/api/v1/external/api/dataverse/fetch';
+
+function isWrite(path: string, options: RequestInit): boolean {
+  const method = (options.method ?? 'GET').toUpperCase();
+  return method !== 'GET' && path !== READ_BY_POST;
+}
+
 /**
  * Make an authenticated call to the BFF API.
  *
@@ -246,7 +255,12 @@ export async function bffApiCall<T>(
     return getMockResponse<T>(path, options);
   }
 
-  return parseResponse<T>(await authorizedFetch(path, options, auth));
+  try {
+    return await parseResponse<T>(await authorizedFetch(path, options, auth));
+  } finally {
+    // #4817: a write can change what the caller may do, also when its answer was lost.
+    if (isWrite(path, options)) forgetCallerContext();
+  }
 }
 
 /**
@@ -411,10 +425,7 @@ async function executeFetch(
     delete headers['Content-Type'];
   }
 
-  return fetch(url, {
-    ...options,
-    headers,
-  });
+  return forgetWhenRefused(await fetch(url, { ...options, headers }));
 }
 
 /**

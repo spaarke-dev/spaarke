@@ -26,6 +26,7 @@
  */
 
 import { MSAL_TENANT_ID, getWorkforceEnvConfig, isTenantId, readOptionalEnv } from '../config';
+import { forgetCallerContext } from './recentCallerContext';
 import type { Realm } from './realm';
 
 // ---------------------------------------------------------------------------
@@ -602,6 +603,7 @@ let activeBackend: ActiveBackend | null = null;
  */
 export function activateBackend(plane: BackendPlane, backend: Backend): ActiveBackend {
   const valid = validateBackend(backend);
+  forgetCallerContext(); // #4817: the kept /me answer belongs to one backend
   activeBackend = {
     plane,
     customerKey: valid.customerKey,
@@ -623,6 +625,7 @@ export function chooseBackend(plane: BackendPlane, options: readonly Backend[], 
 
 /** Forget the active backend (e.g. "choose a different sign-in"). The remembered keys stay. */
 export function clearActiveBackend(): void {
+  forgetCallerContext();
   activeBackend = null;
   clearStoredActiveKey();
 }
