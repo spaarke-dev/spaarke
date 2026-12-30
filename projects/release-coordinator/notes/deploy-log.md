@@ -2,6 +2,15 @@
 
 Newest first. One section per deploy or rollback: date, surface, commit, who asked, checks, read-back, watch result, rollback target.
 
+## 2026-12-30 — System alerts table, views and form (#4929, admin monitoring): LIVE on dev
+
+- **Owner:** "Yes, run both" in admin monitoring's session, 03:27Z (dev only; `SystemAlerts` stays off).
+- **Commit:** scripts from `332ffb4224185b0069be0c7fa760b587f2d6f74e` (master), detached worktree. Both dry runs planned exactly what was asked.
+- **03:34Z to 03:38Z:** `Set-SystemAlertSchema.ps1`: format of `sprk_link` is Url; VERIFY PASS, exit 0. `Deploy-SystemAlertUi.ps1`: filter of "Active system alerts", new view "Held e-mails", link control on the form; VERIFY PASS, exit 0. Published: the table `sprk_systemalert` only.
+- **Order:** done before the server build that contains `332ffb4224`, as required.
+- **Not checked:** the screen in the app (no alert rows on dev; admin monitoring looks after the next server build).
+- **Copies from before:** `C:/code_files/spaarke-restore-points/dev/systemalert-ui-20261229-223702` (site map, form, views, script output).
+
 ## 2026-12-30 — External portal at `3f9acbfe92` (#4919, spa-r4): LIVE on dev
 
 - **Commit:** `3f9acbfe92495fdf1c7ec1c2940af89bf7d6b8f3` (master), tag `external-spa-dev-3f9acbfe92`, run 52647991858, success. All checks on this commit green. Before: `bd39b306fe` (2026-12-28).

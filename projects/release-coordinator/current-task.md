@@ -20,7 +20,7 @@
 2. Name SHA and time to IP and uac-r2 (to uac-r2 also #4931's change in the ancestor code, conditions.md; AGREE on the exact SHA; ask both for their rollback conditions); rules-engine checks the SHA again (its conditions: conditions.md, IP section item 8); the other owners agree.
 3. Right before: IP counts the creating Actions with an old id (must be 0); must-be-off names; import batches 0; engine idle (ask intake, specialist-legal-agents, ebilling).
 4. Same window, same SHA: server, Console, both `bff_auth.js`, EventDetailSidePane, SmartTodo or DailyBriefing, IP's pages (IP sends the list). Save every live file first. Order: ask IP and ai-consolidation.
-5. After: ai-consolidation (rest of its #4884 checks, deploy log), code-reuse (SHA, time, pages), intake (#4895, and #4923 `beb8ede422` NDA spacing, step back to 111 safe: one last made-up NDA with email updates on; it says so before it starts, the owner approves), specialist-legal-agents (#4899: ten contract reviews), admin monitoring (#4889), messaging, mcp-r2 (#4917), word-add-in (#4924 and #4932: build number).
+5. After: ai-consolidation (rest of its #4884 checks, deploy log), code-reuse (SHA, time, pages), intake (#4895, and #4923 `beb8ede422` NDA spacing, step back to 111 safe: one last made-up NDA with email updates on; it says so before it starts, the owner approves), specialist-legal-agents (#4899: ten contract reviews), admin monitoring (#4889, #4929 `332ffb4224`), messaging, mcp-r2 (#4917), word-add-in (#4924 and #4932: build number).
 
 ## Other queue
 
@@ -87,7 +87,7 @@ The owner answers in the session that asked. Test data on dev: allowed inside th
 28. spa-r4 `local_4f22de38-eff7-4c25-942f-5c42fcb0ec97`: NEW: notification bell every 5 minutes instead of every minute (recommend yes). Message threads #4236: match the internal panel or keep today's grouping (recommend: keep for now). (#4919 live on the dev portal, its check passed.)
 29. system-monitor `local_c77256be-5437-4c17-a693-ba947ce9cd45`: PC restart: the hang has eased, it now suggests waiting; nothing to decide. My two-hourly check is session-only: after a restart look at CronList.
 
-25. admin monitoring `local_734d80f5-4971-40eb-881a-328cd02b2d29`: NEW: may I run its two scripts on dev after #4929 is merged (the alert's link; then the "Held e-mails" view and the form) (recommend yes). rre-601: done, can be archived.
+25. admin monitoring `local_734d80f5-4971-40eb-881a-328cd02b2d29`: both scripts run on dev 03:38Z on the owner's yes; nothing open. rre-601: done, can be archived.
 30. ai-consolidation `local_f1dc2d00-b5fb-4521-a8b0-dc3eca6ef66f`: NEW, **build 112 waits for it**: merge #4928 now as a one-time exception to ADR-052 and move the job to the shared scheduler later (recommend yes).
 33. code-reuse `local_3dd16224-8038-4d8d-a0bc-81c2570fc793`: #4926 merged. Page updates before the dev checks: told 01:50Z that §6 covers starting, nothing on master before.
 31. intake `local_2df7a54d-6642-484c-b142-188761c4df4e`: RQST-0032 and RQST-0033 stay at Awaiting approval as test records: nobody decides them.
