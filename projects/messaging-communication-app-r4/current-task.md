@@ -1,6 +1,6 @@
 # Current Task State — messaging-communication-app-r4
 
-> **Last Updated**: 2026-12-30 (#4934 merged; waits for dev build 113)
+> **Last Updated**: 2026-12-30 (build 113 live on dev with #4934)
 > **Recovery**: self-contained; read this, then project `CLAUDE.md` and `notes/defer-issues.md`.
 
 ## Quick Recovery
@@ -8,8 +8,8 @@
 | Field | Value |
 |---|---|
 | **Active task** | **090 project wrap-up**, reopened by the owner 2026-12-24: "we need to complete all of these items" |
-| **Current step** | #4934 (D35) merged as 2e60f20634 (PR #4952), asked for dev build 113. #4898 merged as 8405fe0615 (PR #4927), live on dev in build 112, not tried live |
-| **Next action** | Wait for the coordinator's LIVE notice for build 113 and record it. One test Message on dev for #4898 only on the owner's yes. #4953 (D36) is open, not started |
+| **Current step** | #4934 (D35) merged as 2e60f20634 (PR #4952), live on dev in build 113 since 2026-12-30 08:33Z, not tried live. #4898 merged as 8405fe0615 (PR #4927), live on dev in build 112, not tried live |
+| **Next action** | One test Message on dev for #4898 only on the owner's yes. #4953 (D36) is open, not started |
 
 ## Open
 - #4898: rows sent before the fix keep an empty box. Filling them is a data change and needs its own go from the owner.
@@ -20,7 +20,7 @@
 - Do not archive the project until the owner says so again (#3887 stays open).
 
 ## Live on dev
-- BFF build 112 (5c23b8f816, 2026-12-30 05:09Z; #4898, not tried live), after build 111 (#4824, #4825, #4834, not tried live). Since build 106, conversation page, Console, the five controls of #4643, CommunicationTimeline 1.0.17 (#4687, #4734), CommunicationMessageActions 1.0.16 (#4767).
+- BFF build 113 (2e60f20634, 2026-12-30 08:33Z; #4934, not tried live), after build 112 (#4898, not tried live), after build 111 (#4824, #4825, #4834, not tried live). Since build 106, conversation page, Console, the five controls of #4643, CommunicationTimeline 1.0.17 (#4687, #4734), CommunicationMessageActions 1.0.16 (#4767).
 - The external test post 3ba88367-e302-f211-b017-00224829aef9 (approved 2026-12-28) stays in place.
 - Two approved test messages passed and stay in place: d5c71f45-4701-f211-b017-002248359bb2, d9e04f0d-4a01-f211-b017-002248359bb2. No further sends are approved.
 - Not checked live: a send from the timeline's reply box, sending files from the form reply boxes (#3930, #3931), the wording of #4318 and #4505, CommunicationActions 1.3.36 (no form hosts it).
