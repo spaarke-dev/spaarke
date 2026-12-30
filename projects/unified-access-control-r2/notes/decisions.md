@@ -4014,3 +4014,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-30 rules PR 4995 landed 0b04f1f01fe0d02aab84fe2a4bf68e640d7d63bf: tree equal to a clean merge of the agreed head, on master.
 - 2026-12-30 spa-r4 PR 5008: AGREE at 2d5d7ded2326ca3203b9242dfbc0355bf36a092a on green required checks incl. all ArchTests shards. After the deploy a look on dev with an own marked test email, before the portal goes to customers' outside users.
 - 2026-12-30 rules 408b-2, texts of the selection screen: answered by message with conditions (no code read). The design of the later read route comes to uac-r2 first.
+- 2026-12-30 intake task 044 (submit from Copilot), design v1: YES with eight conditions, answered by message. Everything is asked again when the person presses Submit; a copy takes over the Access Permission of its source. One Opus pass, complete run, full SHA to uac-r2. The switch stays off; dev needs the owner's go.
