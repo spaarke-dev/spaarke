@@ -27,7 +27,7 @@ Is `SpaarkeMaster` installed **managed** there (every customer environment)? Fol
 
 ### 3.1 Unmanaged environment (dev)
 
-1. **The code is live first**: the BFF and the Spaarke Console bundle (it contains LegalWorkspace), both built from a master that contains #3859. That code works before and after the change.
+1. **The Spaarke Console bundle is live first** (it contains LegalWorkspace), built from a master that contains #3859; it works before and after the change. The BFF needs no new build: #3859 changed no server code, and no server version in this repository filters on either column by date or writes a time of day.
 2. **Dry run.** It only reads Dataverse. It saves every value and its class to the file you name; keep that file outside the repository.
    ```
    pwsh scripts/ebilling/Deploy-EbillingDateOnlyColumns.ps1 -EnvironmentUrl <url> -ValuesFile <file.json>
