@@ -39,12 +39,12 @@
 - **IP module writer profile (#4551)**: done in source. SpaarkeMaster 1.5.0.0 ships it and #4559 (H7b procedure version 19) merged
   2026-12-25. Securing the IP columns in the source is #4554, still open, not ours.
 - **ebilling #4841** (#4482, who published or retired): merged as `5c23b8f816`. The follow-up **#4939** (release order where D-185 applies,
-  comment in `ProcedureResolver.ReadVersionsAsync`, a CI step for three Pester suites): AGREE sent at `70c70e8328`, 2026-12-29, if its last
-  checks finish green; ebilling merges it.
+  comment in `ProcedureResolver.ReadVersionsAsync`, a CI step for three Pester suites): merged as `771bf933dc`.
 - **ACME update**: answered provisioning-r1 on 2026-12-27 (nothing of ours to wait for; do not run `Deploy-NotificationPlaybooks.ps1`).
   #1493 and #1507 (clean-up of the retired bell notifications) are still open, with no owner or date.
-- **Data onboarding task 034, slice 10a** (`onboarding.match.confirm`, new writer entry `WriteMatchConfirmationAsync`): checked for clashes
-  on their uncommitted diff, 2026-12-30: none. Asked for the PR number and head, to read the final diff of our two files before the merge.
+- **Data onboarding task 034, slice 10a** (`onboarding.match.confirm`, new writer entry `WriteMatchConfirmationAsync`): **#4972**, AGREE sent
+  for our files at `17b9f9f074`, 2026-12-30. The rest of the PR was not reviewed; CI had not finished. They merge once CI is green and
+  uac-r2 agrees. A new head that touches our files needs a new look.
 - **Data onboarding** (verify): their PRs 041, 045, 046 and 036a come to us before merge; conditions are in the archive (D-240 to D-242).
 - **Older ebilling and mcp-r1 sign-off conditions** (verify, before relying on one): in the archive under "Open items".
 
