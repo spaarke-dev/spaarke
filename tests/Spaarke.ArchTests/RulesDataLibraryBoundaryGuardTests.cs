@@ -60,11 +60,11 @@ public sealed class RulesDataLibraryBoundaryGuardTests
     /// passes the answer to what that person may read instead.</summary>
     private static readonly IReadOnlyDictionary<string, string> EveryRecordCallers = new Dictionary<string, string>(StringComparer.Ordinal)
     {
-        [Services + "Ip/IpFactSource.cs: reader is null ? " + Always] = "the document of a background run, which has no person to ask for; with a reader the question is asked",
+        [Services + "Ip/IpFactSource.cs: reader is null ? " + Always] = "a read as the background system: an engine run, or the engine's check of a held item that a person confirms, which hands on a code; with a reader the question is asked",
         [Services + "Ip/IpClosedByMistakeReader.cs: " + Always] = "takes the skip limit of each right, no record",
         [Services + "Ip/Renewals/IpRenewalDecisionWriter.cs: " + Always] = "W5's judgement of what may be written; hands on a code or the skip limit, no record",
-        [Services + "Ip/Renewals/IpRenewalPeriodWriter.cs: " + Always] = "W3, background: judges the application's own rows",
-        [Services + "Rules/Execution/Outcomes/Ip/IpRenewalRowReader.cs: " + Always] = "the engine's background run",
+        [Services + "Ip/Renewals/IpRenewalPeriodWriter.cs: " + Always] = "W3, in the background evaluation only (a person's commit with a renewal part is refused): judges what may be written; hands on a code",
+        [Services + "Rules/Execution/Outcomes/Ip/IpRenewalRowReader.cs: " + Always] = "the engine's judgement of what may be written, in a background run and for a person's action; hands on a code, the period's state or a comparison, no record",
     };
 
     /// <summary>"file: argument" of every use of the choice in <paramref name="code"/> (path → comment-free code): the text from the comma before it, spaces made one.</summary>
