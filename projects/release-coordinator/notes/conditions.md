@@ -142,7 +142,7 @@ Applies to every later master SHA too, whatever project asks for the build. The 
 
 ## ACME cut: one more commit it must contain (uac-r2, through provisioning, 2026-12-30)
 
-- **uac-r2, 2026-12-30:** the second-person check of #4901 (same browser profile) must PASS on dev before ACME's users get the version; it does not hold up naming it. If it fails, the version is not released. The source withdrawn and given back is no condition. Still needed: #4928 in the build and the result of the marked chat delete on dev.
+- **uac-r2, 2026-12-30:** the second-person check of #4901 (same browser profile) must PASS on dev before ACME's users get the version; it does not hold up naming it. If it fails, the version is not released. The source withdrawn and given back is no condition. Still needed: #4928 in the build. The marked chat delete on dev PASSED 2026-12-30 06:17Z.
 
 ai-consolidation's "fix(chat): the session files cleanup job keeps one wait per timer and signal". Name no cut commit before it is on master; on master since 2026-12-30 as `38c840e04947832806f7b38fee070068b137a648` (#4928), condition met for any cut from there on. The other open items are unchanged.
 
