@@ -28,7 +28,7 @@ namespace Sprk.Bff.Api.Services.Signals;
 /// each caller still runs its own rule over the answer it is handed.</para>
 /// <list type="bullet">
 /// <item>(c) record access: the probe's <c>RetrievePrincipalAccess</c> mask per (caller object id, entity set, record), a 2xx
-/// mask or a 403 (<see cref="AccessRights.None"/>, Dataverse's own denial); an unknown (null) answer is never kept. And the route
+/// mask, or a 403 or a 404 (<see cref="AccessRights.None"/>, Dataverse's own answer); an unknown (null) answer is never kept. And the route
 /// core's <c>RetrievePrincipalAccess</c> GETs per (caller systemuserid, path), success only. Both are CLEARED after every
 /// executor step (<see cref="EndStep"/>), whatever its outcome, and on any write through <see cref="CallerClient"/>.</item>
 /// <item>(a) privileges: the probe's answer per (caller object id, privilege), Held or NotHeld (never Faulted), and the route
@@ -332,9 +332,8 @@ internal sealed class DecisionAccessWindow : IDisposable
     // ── The probe's questions (DecisionExec) ──────────────────────────────────────────────────────────────────────────
 
     /// <summary>
-    /// The caller's rights on one record: a kept answer, or the probe's (<see cref="CallerRecordAccessProbe.GetCallerRightsForRecordsOrUnknownAsync"/>,
-    /// the same OBO, <c>WhoAmI</c> and <c>RetrievePrincipalAccess</c> path, with "unknown" kept apart from a 403). Null when unknown;
-    /// only a non-null answer is kept.
+    /// The caller's rights on one record: a kept answer, or the probe's (<see cref="CallerRecordAccessProbe.GetCallerRightsForAuthorizationGateOrUnknownAsync"/>:
+    /// a denied record and one that does not exist are both None, #5004). Null when not answered; only a non-null answer is kept.
     /// </summary>
     internal async Task<AccessRights?> CallerRightsAsync(
         CallerRecordAccessProbe probe, HttpContext http, string entitySet, Guid recordId, CancellationToken ct)
@@ -344,9 +343,8 @@ internal sealed class DecisionAccessWindow : IDisposable
             return Hit(Store.RecordAccess, known);
 
         Count(Store.RecordAccess, hit: false);
-        var answers = await probe.GetCallerRightsForRecordsOrUnknownAsync(
-            TokenHelper.ExtractBearerTokenOrNull(http), [(entitySet, recordId)], ct).ConfigureAwait(false);
-        var answer = answers is { Count: 1 } ? answers[0] : null;
+        var answer = await probe.GetCallerRightsForAuthorizationGateOrUnknownAsync(
+            TokenHelper.ExtractBearerTokenOrNull(http), entitySet, recordId, ct).ConfigureAwait(false);
         if (answer is { } rights && caller is { } asker && IsServing)
             _probeRights[(asker, entitySet, recordId)] = rights;
         return answer;

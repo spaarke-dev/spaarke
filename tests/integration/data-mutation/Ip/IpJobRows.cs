@@ -42,8 +42,11 @@ internal sealed class IpJobRows
                 return Task.FromResult(row.Id);
             });
         app.Setup(a => a.RetrieveAsync(Table, It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
-            .Returns((string _, Guid id, string[] _, CancellationToken _) =>
+            .Returns((string _, Guid id, string[] _, CancellationToken token) =>
             {
+                Reads.Add((id, token));
+                if (ReadAnswer is { } scripted)
+                    return scripted();
                 lock (_gate)
                 {
                     return Stored.TryGetValue(id, out var row)
@@ -95,6 +98,12 @@ internal sealed class IpJobRows
 
     /// <summary>Every update that was stored, in order.</summary>
     public List<(Guid Id, Dictionary<string, object> Fields)> Updates { get; } = [];
+
+    /// <summary>Every read of one row by its id, with the token it was given.</summary>
+    public System.Collections.Concurrent.ConcurrentBag<(Guid Id, CancellationToken Token)> Reads { get; } = [];
+
+    /// <summary>The answer of every read of one row, in place of the stored one.</summary>
+    public Func<Task<Entity>>? ReadAnswer { get; set; }
 
     /// <summary>Thrown by the list of the rows.</summary>
     public Exception? ListFault { get; set; }

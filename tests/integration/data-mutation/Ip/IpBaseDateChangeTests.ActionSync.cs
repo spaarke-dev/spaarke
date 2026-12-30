@@ -38,6 +38,9 @@ public sealed partial class IpBaseDateChangeTests
     private readonly ListLogger _log = new();
     private Exception? _rightTransactionFault;
     private Action? _beforeTransaction;
+
+    /// <summary>Thrown to the sender once the transaction is stored.</summary>
+    private Exception? _faultAfterTheCommit;
     private const long ActionVersion = 3;
 
     private static Guid ActionId(IpCreatingTrigger trigger, string code = FilingCode) => IpCreatingActionWriter.ActionIdOf(RightId, trigger, code);
@@ -94,7 +97,7 @@ public sealed partial class IpBaseDateChangeTests
             _committed.Add(requests);
         else
             _writes.AddRange(right.Select(r => (r.Target.RowVersion, r.Target.Attributes.ToDictionary(a => a.Key, a => a.Value ?? DBNull.Value))));
-        return Task.CompletedTask;
+        return _faultAfterTheCommit is { } lost ? Task.FromException(lost) : Task.CompletedTask;
     }
 
     private Task<IResult> ChangeLogged(string json) =>

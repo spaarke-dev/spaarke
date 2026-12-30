@@ -48,7 +48,7 @@ internal static class HumanDecisionSignalClose
         DecisionCallerRights.CheckAsync(
             entities,
             logger,
-            (set, id, operation, token) => DecisionCallerRights.CallerHoldsAsync(probe, callerBearerToken, set, id, operation, token),
+            async (set, id, operation, token) => await DecisionCallerRights.CallerHoldsAsync(probe, callerBearerToken, set, id, operation, token).ConfigureAwait(false),
             core,
             subjects.Select(s => SubjectAskedOf(s, invoiceId)),
             ct);
