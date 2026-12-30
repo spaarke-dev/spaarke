@@ -1326,6 +1326,24 @@ public sealed class ExternalRecordDocumentRoutesTests : IClassFixture<ExternalRe
     }
 
     [Theory]
+    [MemberData(nameof(AllParents))]
+    public async Task AnEmailsVersions_AreListedWithoutASize_AndAnotherFilesWithIt(string segment)
+    {
+        using var client = _fixture.CreateAuthenticatedClient();
+        foreach (var (name, archive, size) in new (string, bool, long?)[] { ("Archived: s", true, null), ("s.EML", false, null), ("notes.txt", false, 1234L) })
+        {
+            var id = SeedMail(segment, name, StoredMail, archive);
+            var listed = await client.GetFromJsonAsync<ExternalDocumentVersionsResponse>($"/api/v1/external/{segment}/{RecordA}/documents/{id}/versions");
+
+            var version = listed!.Versions.Should().ContainSingle().Subject;
+            version.FileSizeBytes.Should().Be(size, name);
+            version.VersionId.Should().Be("1.0");
+            version.VersionLabel.Should().Be("1.0");
+            version.CreatedAt.Should().Be(DateTimeOffset.UnixEpoch.ToString("o"));
+        }
+    }
+
+    [Theory]
     [InlineData("Archived: s", "email-1.pdf", true, true)]
     [InlineData("brief", "brief.eml", false, true)] // the stored file's name
     [InlineData("brief.eml", null, null, true)] // the display name
@@ -1335,7 +1353,9 @@ public sealed class ExternalRecordDocumentRoutesTests : IClassFixture<ExternalRe
     {
         var row = new Dictionary<string, object?>
         {
-            ["sprk_documentname"] = name, ["sprk_filename"] = fileName, ["sprk_isemailarchive"] = archive,
+            ["sprk_documentname"] = name,
+            ["sprk_filename"] = fileName,
+            ["sprk_isemailarchive"] = archive,
         };
         (await NewService(new DataverseRowHandler(row)).GetDocumentParentAndNameAsync(ExternalDataService.DocumentParentKind.Matter, Guid.NewGuid()))
             .IsEmailFile.Should().Be(expected);
@@ -2629,6 +2649,8 @@ public sealed class ExternalRecordDocumentRoutesTests : IClassFixture<ExternalRe
                         Downloads.Enqueue((drive, item));
                         return Task.FromResult<Stream?>(_spe.TryGetValue(item, out var stored) ? new MemoryStream(stored) : new MemoryStream());
                     });
+                files.Setup(f => f.ListFileVersionsAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                    .ReturnsAsync(new List<VersionInfoDto> { new("1.0", null, DateTimeOffset.UnixEpoch, 1234) });
                 services.RemoveAll<ISpeFileOperations>();
                 services.AddSingleton(files.Object);
 

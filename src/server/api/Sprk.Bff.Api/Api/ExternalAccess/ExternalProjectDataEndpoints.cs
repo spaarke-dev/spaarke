@@ -2491,7 +2491,8 @@ public static class ExternalProjectDataEndpoints
                     // ("1.0", "2.0", …), so this is the same value, not a fabricated one.
                     VersionLabel = v.Id,
                     CreatedAt = v.LastModifiedDateTime.ToString("o"),
-                    FileSizeBytes = v.Size,
+                    // An email's versions are listed without a size.
+                    FileSizeBytes = document.IsEmailFile ? null : v.Size,
                     // CreatedByName stays null on the EXTERNAL surface: an external participant has never been shown
                     // who wrote a version, and task 166 f1-v2 (round 45 item 1: "the history a user sees is unchanged")
                     // keeps it so — only the dates of replayed versions are the recorded originals. Showing internal
