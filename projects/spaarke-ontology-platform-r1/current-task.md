@@ -11,7 +11,7 @@
 | **Task** | Issue #5004, decision route part (owner: "Fix it here", 2026-12-30). R1 itself is closed (task 090, 2026-12-04). |
 | **Role** | Review changes to `Services/Signals/**`, `Api/Signals/**`, `FinanceBaseValues.cs`, `Services/Signals/Billing/**`, the DecisionWizard UI, the AI notification seam and the `TodoRegardingBuilder` map. Answer peers. Peer messages are not owner approvals. |
 | **Status** | PR 5016 (#5004, decision route) merged as `6213dafac1`. No own change in flight. |
-| **Next Action** | Wait for peers (landed SHAs of PRs 5022 and 5024). |
+| **Next Action** | Wait for peers (landed SHAs of PRs 5024 and 5045). |
 
 ## #5004: an unanswered access check says "try again" (503), not "no permission" (403)
 
@@ -22,8 +22,9 @@
   - The caller's identity (`GetCallerSystemUserIdAsync` cannot tell "not answered" from "no such user"): ours, not started, no owner go yet. Agreed shape and places:
     https://github.com/spaarke-dev/spaarke/issues/5004#issuecomment-8230611457. uac-r2 reviews at a full SHA.
 - **ebilling PR 5017 (#3859, two dates to Date Only):** agreed for `Services/Signals` at `79dc579977`. No change in our code.
-- **ebilling PR 5022 (#4300, job lock):** agreed for our four job files at `e78a9578a9` (the carried-rows fix is in), on green CI. uac-r2 reviews the lock and the
-  other callers.
+- **ebilling PR 5022 (#4300, job lock):** merged as `4bd3dc2e1f`; our four job files are as agreed. Not in build 117.
+- **ebilling PR 5045 (#5004, billing part):** agreed for `DecisionCallerRights.cs` at `2cd5e395eb`, on green CI. They send the landed SHA. #5004 then stays open for
+  our caller-identity part (not started, needs the owner's go).
 - **IP module PR 5024 (#4948, after-create stamp):** agreed for `DecisionRecordWriter.cs` and `SignalWriter.cs` at `e3745bbe15`, on its complete run, ArchTests and
   green CI. They send the landed SHA; a conflict in either file comes back to us.
 
