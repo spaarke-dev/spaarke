@@ -210,7 +210,7 @@ internal static partial class IpStageChange
 
         // ── Task 064: a right closed as lapsed goes back to an active stage through the reinstatement only, which records the decision ──────
         var (correctsLapsed, reinstatementRequired) = await ReinstatementRequiredAsync(
-            id, stored!, derived, status.ClosedReason, user, entities, resolveGateway, logger, traceId, now, ct).ConfigureAwait(false);
+            onRight, access, derived, status.ClosedReason, user, entities, resolveGateway, logger, traceId, now, ct).ConfigureAwait(false);
         if (reinstatementRequired is not null)
             return reinstatementRequired;
 

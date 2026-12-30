@@ -17,6 +17,7 @@ using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.Ip.Renewals;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
 using Sprk.Bff.Api.Tests.Integration.DataMutation.Ip;
+using Sprk.Bff.Api.Tests.Services.Signals;
 using Sprk.Bff.Api.Tests.Shared.Ip;
 using Xunit;
 
@@ -160,6 +161,46 @@ public partial class IpEndpointsContractTests
             (IpUnfinishedList.OtherFilingDate, IpUnfinishedList.OtherDateCode, JsonValueKind.Null));
         entry.GetProperty("right").EnumerateObject().Select(p => (p.Name, p.Value.GetString())).Should().BeEquivalentTo(
             new[] { ("id", (string?)shown.ToString("D")), ("name", "A widget") });
+    }
+
+    /// <summary>The same list through the host: a mistake about a renewal follows the rights on the renewal rows of the administrator who asks.</summary>
+    [Fact]
+    public async Task TheUnfinishedFollowUps_ShowAMistake_OnlyWithTheAdministratorsOwnRightsOnTheRenewalRows()
+    {
+        var world = new InMemoryEntityWorld();
+        var mistake = IpPeriodCloseSamples.Mistake();
+        world.Add("sprk_ipright", mistake.RightId, ("sprk_name", "A widget"));
+        world.Add(IpRenewalPeriodWriter.Table, mistake.RenewalId, ("createdon", mistake.RowCreatedOn), ("sprk_rightid", new EntityReference("sprk_ipright", mistake.RightId)),
+            ("sprk_periodnumber", mistake.PeriodNumber), ("sprk_outcome", new OptionSetValue((int)IpFactCodes.OutcomePaidOtherChannel)), ("sprk_decidedon", IpPeriodCloseSamples.ClosedAt));
+        var record = IpPeriodCloseSamples.Record(mistake, writer: DecisionRecordWriterTests.WriterUser);
+        record["modifiedonbehalfby"] = new EntityReference("systemuser", Guid.NewGuid());
+        IpReinstatementSamples.Store(world, record);
+        var user = new Mock<Sprk.Bff.Api.Infrastructure.Dataverse.IDataverseUserClient>(MockBehavior.Strict);
+        user.Setup(u => u.GetAsync(It.Is<string>(path => path.StartsWith("sprk_iprights?", StringComparison.Ordinal)), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Sprk.Bff.Api.Infrastructure.Dataverse.DataverseUserResponse.Ok(200,
+                JsonSerializer.SerializeToElement(new { value = new[] { new { sprk_iprightid = mistake.RightId, sprk_name = "A widget" } } })));
+        var administrator = Guid.NewGuid();
+        var caller = new IpRenewalDecisionWriterTests.CallerDouble { Token = "test-token", Person = administrator };
+        caller.OnRenewals.On(world.Entities);
+        _factory.AppSlot.Set(world.Entities.Object);
+        _factory.CallerSlot.Set(user.Object);
+        _factory.ProbeSlot.Set(caller);
+        _factory.RecordsSlot.Set(IpReinstatementTests.WriterOver(new DecisionRecordWriterTests.Harness()));
+        _factory.MetadataSlot.Set(AnAdministrator());
+        async Task<IReadOnlyList<string?>> MistakesShown()
+        {
+            var response = await SendAsync(("GET", "/api/ip/admin/unfinished", null));
+            response.StatusCode.Should().Be(HttpStatusCode.OK);
+            using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            body.RootElement.GetProperty("notRead").EnumerateArray().Select(k => k.GetString()).Should().NotContain(IpUnfinishedList.MistakeNotTrusted);
+            return [.. body.RootElement.GetProperty("entries").EnumerateArray().Select(e => e.GetProperty("kind").GetString())];
+        }
+
+        (await MistakesShown()).Should().Equal(IpUnfinishedList.MistakeNotTrusted);
+        caller.OnRenewals.Asked.Should().Equal((administrator, RenewalRowRights.Privilege), (administrator, mistake.RenewalId.ToString("D")));
+
+        caller.OnRenewals.Rows[mistake.RenewalId] = AccessRights.None;
+        (await MistakesShown()).Should().BeEmpty();
     }
 
     /// <summary>On the same host, a caller without access gets the answer for a renewal that does not exist, and is told nothing of the availability.</summary>

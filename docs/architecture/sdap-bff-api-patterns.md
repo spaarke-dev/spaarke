@@ -40,7 +40,6 @@ All service registration is modular. `Program.cs` calls extension methods, each 
 | `ReportingModule` | `Infrastructure/DI/ReportingModule.cs` | Power BI Embedded (ReportingEmbedService, ReportingProfileManager) |
 | `RegistrationModule` | `Infrastructure/DI/RegistrationModule.cs` | Self-service demo access provisioning |
 | `SpeAdminModule` | `Infrastructure/DI/SpeAdminModule.cs` | SPE environments, container configs, Graph service, audit logging, dashboard sync |
-| `AgentModule` | `Infrastructure/DI/AgentModule.cs` | M365 Copilot Agent gateway, auth, cards, conversation, playbook invocation |
 | `CorsModule` | `Infrastructure/DI/CorsModule.cs` | CORS configuration (fail-closed) |
 | `RateLimitingModule` | `Infrastructure/DI/RateLimitingModule.cs` | Per-user/per-IP rate limiting |
 | `TelemetryModule` | `Infrastructure/DI/TelemetryModule.cs` | OpenTelemetry, health checks, circuit breaker |

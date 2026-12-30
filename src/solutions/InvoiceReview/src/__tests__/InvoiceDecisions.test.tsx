@@ -1057,6 +1057,27 @@ describe('the blocked-submission view', () => {
     await waitFor(() => expect(decision.overrideBlocked).toHaveBeenCalledTimes(2));
     expect(decision.overrideBlocked.mock.calls[1]).toEqual(decision.overrideBlocked.mock.calls[0]);
   });
+
+  it('on 503 ebilling.blocked.check_unavailable (refused before anything was written, #4351) says so and locks nothing', async () => {
+    const decision = mockDecisionApi(held());
+    decision.overrideBlocked.mockResolvedValueOnce(
+      failed(problem(503, 'ebilling.blocked.check_unavailable', { detail: 'Your permission could not be checked. Nothing was changed. Try again.' }))
+    );
+    renderDecisions(heldReview(), decision);
+    fireEvent.click(await screen.findByTestId('override-block'));
+    const dialog = await screen.findByRole('dialog', { name: 'Override the block', hidden: true });
+    fireEvent.change(within(dialog).getByLabelText('Reason'), { target: { value: 'Known resubmission' } });
+    press(dialog, 'Override');
+
+    const error = await within(dialog).findByTestId('blocked-error');
+    expect(error).toHaveTextContent('Nothing was changed. Try again.');
+    expect(error).not.toHaveTextContent('saved in part');
+    // The form stays open for a changed reason: this was not a decision whose text the server may have kept.
+    expect(within(dialog).getByLabelText('Reason')).not.toHaveAttribute('readonly');
+    fireEvent.change(within(dialog).getByLabelText('Reason'), { target: { value: 'Another reason' } });
+    press(dialog, 'Override');
+    await waitFor(() => expect(decision.overrideBlocked).toHaveBeenCalledTimes(2));
+  });
 });
 
 // ─────────────────────────────────────────────────────────────────────────────

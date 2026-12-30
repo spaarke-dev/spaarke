@@ -39,7 +39,7 @@ public sealed partial class IpRenewalPeriodWriterTests
             CreatePeriod5().IsCompletedSuccessfully.Should().BeTrue();
         };
 
-        var result = await Decisions().RecordCorrectedOutcomeAsync(input, CancellationToken.None);
+        var result = await Decisions().RecordCorrectedOutcomeAsync(input, MayWrite, CancellationToken.None);
 
         (result.Outcome, result.Code).Should().Be((IpRenewalWriteOutcome.Refused, IpRenewalDecisionRules.LaterPeriodExistsCode));
         _renewals.Should().ContainKey(IdOf(5));
@@ -57,7 +57,7 @@ public sealed partial class IpRenewalPeriodWriterTests
             during = CreatePeriod5();
         };
 
-        (await Decisions().RecordCorrectedOutcomeAsync(input, CancellationToken.None)).Outcome.Should().Be(IpRenewalWriteOutcome.Written);
+        (await Decisions().RecordCorrectedOutcomeAsync(input, MayWrite, CancellationToken.None)).Outcome.Should().Be(IpRenewalWriteOutcome.Written);
 
         (await during!).Code.Should().Be(IpRenewalPeriodRules.BusyCode);
         (await CreatePeriod5()).Code.Should().Be(IpRenewalPeriodRules.AfterAbandonCode);

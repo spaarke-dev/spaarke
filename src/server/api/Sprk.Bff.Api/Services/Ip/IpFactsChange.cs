@@ -25,6 +25,10 @@ public enum IpFactsChangeKind
     /// <summary>The base date of the right's creating Action, while neither date of the right changed.</summary>
     [JsonStringEnumMemberName("ACTION_DATE")]
     ActionDate,
+
+    /// <summary>The family (<c>sprk_familyid</c>). The request says that it changed, never from which family or to which.</summary>
+    [JsonStringEnumMemberName("FAMILY")]
+    Family,
 }
 
 /// <summary>A right the engine refused, or that could not get the corrected date: its id and the code. No text.</summary>
@@ -81,7 +85,7 @@ public sealed record IpFactsChange(
     public const int MaxNotCopied = 100;
 
     /// <summary>Whether the engine is told about every right that descends from the changed one too: with another filing date, parent or filing type. With another
-    /// entry date or Action date only, it is told about the changed right alone.</summary>
+    /// entry date, Action date or family only, it is told about the changed right alone: the rights filed under it keep the family they have.</summary>
     [JsonIgnore]
     public bool ReachesDescendants =>
         Kinds.Any(k => k is IpFactsChangeKind.FilingDate or IpFactsChangeKind.Parent or IpFactsChangeKind.FilingType);
