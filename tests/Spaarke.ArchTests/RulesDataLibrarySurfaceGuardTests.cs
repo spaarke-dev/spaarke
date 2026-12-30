@@ -12,8 +12,8 @@ namespace Spaarke.ArchTests;
 
 /// <summary>
 /// spaarke-rules-engine-r1 task 414c: everything the library <c>Spaarke.Rules.Data</c> uses from outside itself is on a list here. The library reads two tables and
-/// the users that wrote their rows, and judges what it read: it writes nothing, calls out to nothing and keeps nothing between
-/// two calls.
+/// the users that wrote their rows, and judges what it read: it writes nothing, calls out to nothing and keeps nothing in a
+/// static field.
 /// </summary>
 /// <remarks>
 /// <para>Read from the compiled code: every body of every type, so an async method, a lambda, a constructor and a property's setter count like any other.</para>
@@ -504,15 +504,29 @@ public sealed class RulesDataLibrarySurfaceGuardTests
 
         foreach (var caller in ColumnCallers)
         {
-            // The list is declared where the entry says, or the method itself is handed one by its own file. One written at the call is the entry itself.
+            // The list is declared where the entry says, or the method itself is handed one by its own file. Names written at the call are the entry itself.
             var list = caller.Argument.Split('.')[^1];
-            if (!caller.Argument.StartsWith('['))
+            if (!NamesAtTheCall.IsMatch(caller.Argument) || caller.File != caller.DeclaredIn)
                 Assert.Matches(new Regex($@"\b(?:string\[\]|IReadOnlyList<string>)\s+{list}\b", RegexOptions.CultureInvariant), code[caller.DeclaredIn]);
             // A name in that list, and one written at the call, is a name the column guard reads.
             foreach (var file in new[] { caller.File, caller.DeclaredIn })
                 Assert.Contains("sprk_decisionreason", IpRenewalW5ColumnGuardTests.ColumnsSeen(file, code[file] + "\nvar planted = \"sprk_decisionreason\";"));
         }
     }
+
+    /// <summary>A list written at the call that holds only names: texts, or the <c>...Column</c> constant of a type. Not a spread, a variable or a call.</summary>
+    private static readonly Regex NamesAtTheCall = new(
+        @"^\[(?:""\w+""|\w+\.\w+Column)(?:, (?:""\w+""|\w+\.\w+Column))*\]$", RegexOptions.CultureInvariant);
+
+    [Theory(DisplayName = "414c controls, a list at the call: names only are the entry itself; a spread, a variable, a call and a list of columns are not")]
+    [InlineData("[IpRenewalPeriodWriter.RightColumn]", true)]
+    [InlineData("[\"sprk_periodnumber\", IpRenewalPeriodWriter.RightColumn]", true)]
+    [InlineData("[.. Shared.Columns]", false)]
+    [InlineData("[column]", false)]
+    [InlineData("[Other(1, 2)]", false)]
+    [InlineData("[IpRenewalPeriodWriter.RightColumn, .. Shared.Columns]", false)]
+    [InlineData("RowColumns", false)]
+    public void NamesAtTheCall_Controls(string argument, bool names) => Assert.Equal(names, NamesAtTheCall.IsMatch(argument));
 
     [Fact(DisplayName = "414c controls, the callers: another file, a list of its own at the call and a read kept as a delegate are found with what they pass")]
     public void ColumnCalls_Controls()
