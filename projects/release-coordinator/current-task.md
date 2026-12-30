@@ -64,22 +64,21 @@ Imported 00:38Z, stored definitions right; NOT live in the app. The server's app
 | Other web resources | No single commit; full read-back of 301 on 2026-12-23 ~19:00Z | Restore points, `drift-20261223T1900Z` |
 | PCF | 24 controls, own versions; newest from `e25dd1a715` (2026-12-26): CommunicationActions 1.3.36, CommunicationConversationPanel 1.18.21, CommunicationMessageActions 1.0.15, SemanticSearchControl 1.1.103; CommunicationTimeline 1.0.17 from `aee6f64718`; FormWizardHost 1.0.2 from `4b9813e656` (2026-12-28 11:52Z) | Previous solution version; live files `pcf\*-build102-round` |
 
-## Open for the owner (survey of the sessions, 2026-12-30 19:55Z; next check compares with it)
+## Open for the owner (survey of the sessions, 2026-12-30 21:50Z; next check compares with it)
 
 The owner answers in the session that asked. Test data on dev: allowed inside the limits of root `CLAUDE.md` section 6. Security details stay in the session that asked: this file is public.
 
 **Asked and waiting, newest first**
 
-1. word-add-in `local_d857e298-8a0c-4815-ae17-ca7e087eafa3`: NEW: fix #4857, attachments stored but never finished (recommend yes). Its live check of the first fix passed (uac-r2 accepted). Older there: the signed-in, read-only count of stored attachment copies (yes); delete its leftover folder `C:\wt172d` (yes if it holds nothing unsaved). Do not nudge.
-2. (answered 21:29Z: specialist-legal-agents, "Yes to all"; running.)
-3. admin monitoring `local_734d80f5-4971-40eb-881a-328cd02b2d29`: NEW: fix two faults of the alert form by a PR (recommend yes; the form update on dev is a separate yes). Next there: name the administrator group, give people the role.
-4. IP team and role on dev (038b, #5018): NEW, asked in uac-r2 `local_94feedd9-4df1-43b0-b64b-8f530ca3626a` and IP `local_81160a7a-39e8-4363-82bb-3c1491cfb17d` (recommend yes; dev only; after the first ordinary IP right the team has to stay). IP waits for this answer AND the end of the watch of 116.
-5. spa-r4 `local_4f22de38-eff7-4c25-942f-5c42fcb0ec97`: read-only look on dev for messages stored with a filing reference (yes); narrower Event and Description columns in the portal (yes).
+1. IP `local_81160a7a-39e8-4363-82bb-3c1491cfb17d`: create the IP team and role on dev (038b). The owner said yes in uac-r2's session (about 21:25Z, "Yes create team"), but IP asks for the yes in ITS OWN session and waits. Holds up IP's test and the ACME cut (recommend yes).
+3. admin monitoring `local_734d80f5-4971-40eb-881a-328cd02b2d29`: NEW: run its two setup scripts on dev after #5038 merges (column format of What To Do, then the form; I would run them; recommend yes). Next there: name the administrator group, give people the role.
+4. rre-408b `local_864c1c8b-d082-4476-ab70-226d6b6a85c0`: NEW: OK the texts of the screen for closing a Task (asked about 19:23Z; only the owner can judge them).
+5. spa-r4 `local_4f22de38-eff7-4c25-942f-5c42fcb0ec97`: NEW: widen the Due and Added columns in the portal's Events list, one settings record on dev and a small PR (recommend yes). The two earlier questions are answered (21:30Z).
 6. provisioning `local_c07833dc-a83d-4b31-af51-ec9ad3fd594f`, for the ACME cut: the look at Invoice Review, Procedures and Financials on dev. Also there: is the matter suggested for the test e-mail the right one? Optional: the name of an ordinary ACME user for the save test. Later: the control plane deploy with #4945.
 7. code-reuse `local_3dd16224-8038-4d8d-a0bc-81c2570fc793`: six sign-in steps in an incognito window (needed before library 2.2.0 goes anywhere else, ACME included), then the go for 2.2.0. The sign-in screen for the older pages: answered ("Add the screen"), being built.
-8. system-monitor `local_c77256be-5437-4c17-a693-ba947ce9cd45`: NEW: ask two sessions to stop their newest local test runs and repeat them later, to free memory (recommend let them run). ontology `local_b4304758-3423-4111-9df5-9f6286f31743`: NEW: delete the leftover folder `C:\code_files\wt5004` (recommend yes, all merged).
+8. mcp-r2 `local_78d748ef-bf3a-4c12-8666-8435eaf67108`: NEW: close the project (recommend yes, after one test e-mail from the Copilot card to a test user: does it say "filed"?).
 9. field-mapping `local_ea19e2cc-fbe1-4041-ac63-449ed8cccf6b`: #4343, leave copied fields empty when a new record does not get its access from the Restricted record they come from, with a message (recommend yes).
-10. rre-414 `local_40bb426b-9bac-41c2-a50a-b7093d6ec210`: where a larger set of test notices comes from (its proposal: B for the documents, A for the emails, D from first use; `projects/spaarke-rules-engine-r1/notes/task-509-interpreter-calibration.md` in #4707); a second paid measurement (#4774); the interpreter's Action row on dev.
+10. rre-414 `local_40bb426b-9bac-41c2-a50a-b7093d6ec210`: where a larger set of test notices comes from (NEW there: stop leftover `bash.exe` 11076; recommend yes if the owner did not start it.) (its proposal: B for the documents, A for the emails, D from first use; `projects/spaarke-rules-engine-r1/notes/task-509-interpreter-calibration.md` in #4707); a second paid measurement (#4774); the interpreter's Action row on dev.
 11. intake `local_2df7a54d-6642-484c-b142-188761c4df4e`: NEW: approve RQST-0035 (synthetic NDA on build 116; closes look (a) of 116). Also a one-time sign-in as Test User 1. The reconciliation page look is done. RQST-0032 and RQST-0033 stay undecided.
 12. quality triage `local_66265b0f-2d0e-43be-8529-dc63cfd08a91`: move the daily run until after the nightly checks (recommend yes).
 13. mcp-r3 `local_9eb81da0-c2c0-47c5-875c-c97aeb3c234f`: add the ticked proposals to #4624 (recommend yes).
@@ -90,9 +89,9 @@ The owner answers in the session that asked. Test data on dev: allowed inside th
 
 **Expected later:** ci-self-hosting `local_2bd1e4d1-f78e-4e18-93de-aeb33d98fc82`: runs the approved test alert on ACME on 2026-12-31 after 12:05 PM Eastern; app and session must be open. uac-r2: data-onboarding's three batch columns. rules-engine: gitleaks (a yes there, install not seen).
 
-**Answered 18:01Z:** alerts on for dev; messaging's second PR public (being tested); rre-408b's sentence; spa-r4's test e-mail (done). Working: IP, rules-engine, rre-408b, messaging, ebilling, mcp-r3 (PR to come). Waiting for tests, memory or IP: ai-consolidation, code-reuse, rre-414.
+**Answered 21:24Z to 21:30Z, sessions working:** word-add-in (#4857, "Yes fix"), specialist-legal-agents (ten reviews running), admin monitoring (both form faults), spa-r4 (two questions), ontology (both leftovers deleted, done), ai-consolidation ("Merge when ready"). Waiting for tests or memory: data-onboarding (#5034), messaging, code-reuse, rre-414, ebilling (#5022). ai-consolidation's #5021 and intake wait for RQST-0035.
 
-**Messages sent this check (19:56Z):** mcp-r2 (#5015 green; merged since), data-onboarding (#5007 green, look at its own runs). If either stops for the same reason again: owner's list.
+**Message sent this check (21:50Z):** mcp-r3 (#5029 green, its merge step).
 
 ## Pull request
 
