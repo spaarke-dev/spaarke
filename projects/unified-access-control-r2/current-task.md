@@ -2,7 +2,7 @@
 
 > **Format:** CURRENT state only; rewrite at each checkpoint, keep ≤ 10 KB. Standing rules: project `CLAUDE.md`. Every ruling: `notes/decisions.md`.
 
-> **Last Updated**: 2026-12-29. **LIVE on dev: build 111 = a8c6a2a4927c437d3b1103babf5d5d74808765b4 since 2026-12-29T22:54Z**; Console from 58a80c01f2 (way back: server only, 110 = 314d0cb4033b2c3bdbbc6a0a051af965693a23b7, with my agreement; sealing started 2026-12-27T01:58:50Z; NO rollback to 102 or older). Deploys are with the Release coordinator.
+> **Last Updated**: 2026-12-30. **LIVE on dev: build 112 = 5c23b8f816a6f68bf5a329bcf06571a756d86d80 since 2026-12-30T05:09:20Z**; Console from 79d4084b32. Way back only with my agreement: server to 111 = a8c6a2a4927c437d3b1103babf5d5d74808765b4 AND Console to 58a80c01f2 with SmartTodo, EventDetailSidePane and IP's three pages; nothing older than 111. Sealing started 2026-12-27T01:58:50Z. Deploys are with the Release coordinator.
 >
 > **Environment:** az device-code sign-in, subscription 484bc857 (dev). Prepend `C:\nvm\v22.18.0` to PATH for every commit (husky). Never `--no-verify`. Scratchpad S = `C:/Users/ralph/AppData/Local/Temp/claude/s/848510169873/scratchpad`.
 
@@ -14,7 +14,7 @@
 | **Owner questions** | None open. |
 | **Due from peers** | landed SHA of 4944, 4946, 4949 and #4236; landed SHA of the thread name PR (#4934); rules: 405ap S3, 408b-2 |
 | **Dev steps of "Yes, all three"** | Owner 2026-12-28, dev only: ALL DONE and verified. ebilling's marked publish test on 108 or 109 as Test User 1 (owner signs in): PASSED 2026-12-30; PR 4841 landed 5c23b8f816. Next: marked actions showing the person after the first build with it. |
-| **NEXT ACTION** | Release coordinator asked for AGREE on dev build 112 = 5c23b8f816a6f68bf5a329bcf06571a756d86d80 (planned 04:50Z 2026-12-30; way back 111 only): AGREED; full test run on that SHA must be green, IP's row 119 count 0 first. No owner question open. After it: IP's two locks on dev (dry run, then ask the owner here); marked looks by consolidation-r1 (4928, 4935), word-add-in (4924 + 4932, two test users), ebilling (4841). 408b-2 answers: N/uac-r2-408b-2-task-choice-2026-12-29.md (storing order, closure record, timeline, reason column); two passes, full SHA to come. IP to come, full SHA each: renewal facts; row 162 (N/uac-r2-row-162-answer-2026-12-29.md); first -MaskCheck on dev; restamper on the row version; renewal rows follow the family; family change A1; job switch (N/uac-r2-ip-family-and-loop-answer-2026-12-29.md). consolidation-r1: #4877 part 2. Mine next: N/uac-r2-unknown-outcome-followup.md (before the first IP role outside DEV). |
+| **NEXT ACTION** | Build 112 is live; the Release coordinator watches until 05:40Z and reports. After a clean watch: IP's two locks on dev (IpRightBaseDates, IpRightTypeAndParent): dry runs and -Verify first (every BFF application user must read sprk_parentrightid), then ask the owner here, then -Apply. Peers' marked looks on 112: consolidation-r1 (4928, 4935, 4901, 4915), word-add-in (4924, 4932), ebilling (4841). Own next item: the owner step in ReparentAsync. |
 
 ## Awaited
 1. **Onboarding** (local_88c89de6): 034 design AGREED; slice 8 answered (N/uac-r2-onboarding-034-slice8-2026-12-29.md), 8c landed a1dd845f91; 033, 037, 042 (second pass, with 047's role), 062, 063; live steps on DEV need the owner's go here.
