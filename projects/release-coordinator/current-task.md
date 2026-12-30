@@ -8,7 +8,7 @@
 | Field | Value |
 |---|---|
 | **Active** | Nothing running. Build 111 `a8c6a2a492` and Console `58a80c01f2` LIVE on dev since 2026-12-29 22:54Z, watch PASSED; dev only, not promoted. mcp-r3's routing check PASSED |
-| **Next action** | **Prepare server build 112, on dev by 2027-01-05** (code-reuse needs it: 27 pages on 01-09, all before 01-31; tell it as soon as 01-05 looks likely to slip). Waits for ai-consolidation's two merged SHAs: branch `fix/session-files-cleanup-loop` (uac-r2 first) and the blank page text (with #4877 part 1). Steps below |
+| **Next action** | **Prepare server build 112, on dev by 2027-01-05** (code-reuse needs it: 27 pages on 01-09, all before 01-31; tell it as soon as 01-05 looks likely to slip). Waits for ai-consolidation's two merged SHAs: "fix(chat): the session files cleanup job keeps one wait per timer and signal" (uac-r2 first) and the blank page text (with #4877 part 1). Steps below |
 | **Expect** | mcp-r3 asks before its memory test (#4242), window offered 06:00Z to 07:00Z 2026-12-30: allow it only if no ebilling publish test, intake or contract run or deploy is going on. ebilling says when its publish test for #4841 starts and ends: no dev restart in between |
 | **Not to do** | Nothing at ACME, no cut commit yet. No build with #4841 to an environment without its nine columns (dev has them). No antivirus change. No Console or IP page from `973580ff5c` or later before its server |
 | **Background** | Two-hourly session check (this session's CronList, `17 */2 * * *`). The PC is loaded, `az` is slow: run Azure commands in parallel with timeouts. Tell system-monitor if a program hangs at start |
@@ -28,7 +28,7 @@
 - Docketing: the look with real notices and suggestions before `Rules:DocketCandidates:Enabled` anywhere (deploy log).
 - The next real inbound email with an attachment (intake, field-mapping #4715/#4721, an ACME condition); the owner is asked. One Outlook save with an attachment.
 - Keep `C:/wtbffe-a8c6a2a492` (111, snapshot of 110) and `C:/wtbffe-314d0cb403` (snapshot of 109). `C:/wtbffe-edbca08cb3` (snapshot of 108) can go with the safe script once 112 is live.
-- provisioning asked uac-r2 whether two short lines in this branch's pushed history need more than their removal from the current text; no history rewrite without the owner.
+- No merge of this branch to master and no PR from it until build 112 is live on dev.
 
 ## IP buttons on dev
 
