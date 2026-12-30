@@ -23,8 +23,8 @@ namespace Sprk.Bff.Api.Services.Signals;
 /// Dataverse, a timeout), a refused processing lock and one that could not be asked for (#4300) are <c>Failure</c>: redelivered, then dead-lettered by <c>ServiceBusJobProcessor</c>.
 /// A refused lock is never a <c>Success</c>: it does not prove an email was sent (it may be this job's own leftover lock, after an attempt
 /// failed and its release hit a cache fault, still younger than the takeover age), and completing would drop the email silently. The
-/// processor abandons without a delay, so the redeliveries of a refused job all land inside that one-minute age and it is dead-lettered
-/// (visible); a replay after a minute takes the lock over, or finds the email already sent (the check before the lock stays <c>Success</c>).
+/// processor redelivers after a growing delay (<see cref="JobContract.RetryDelay"/>), so a later delivery takes a leftover lock over, or
+/// finds the email already sent (the check before the lock stays <c>Success</c>); a job refused on every delivery is dead-lettered (visible).
 /// Faults are logged by exception type and error code, never the exception (its message can name an address).</para>
 /// <para>The payload and every log line hold ids only. Placement (ADR-004, ADR-052): a queue consumer on the existing main-queue seam,
 /// the <see cref="GateDecisionRecordJobHandler"/> shape. §11: see <see cref="AssignTaskNotifier"/>.</para>
@@ -87,10 +87,10 @@ public sealed class AssignTaskEmailJobHandler : IJobHandler
         catch (ProcessingLockUnavailableException ex)
         {
             // #4300: the lock's store gave no answer. A Failure like a held lock, so the job keeps all its deliveries; no email was sent.
-            _logger.Log(job.IsFinalDelivery ? LogLevel.Error : LogLevel.Warning, AssignTaskNotifierEvents.SystemEmailJob, ex,
-                "[ASSIGN-TASK-NOTIFY] job {JobId} not run: the processing lock for task {TaskId} could not be asked for; it will be " +
+            _logger.Log(job.IsFinalDelivery ? LogLevel.Error : LogLevel.Warning, AssignTaskNotifierEvents.SystemEmailJob,
+                "[ASSIGN-TASK-NOTIFY] job {JobId} not run: the processing lock for task {TaskId} could not be asked for ({ExceptionType}); it will be " +
                 "redelivered (attempt {Attempt}, delivery {Delivery}), and dead-lettered after the last delivery.",
-                job.JobId, payload.TaskId, job.Attempt, job.DeliveryCount);
+                job.JobId, payload.TaskId, (ex.InnerException ?? ex).GetType().Name, job.Attempt, job.DeliveryCount);
             return JobOutcome.Failure(job.JobId, JobType, ProcessingLockUnavailableException.JobError, job.Attempt, stopwatch.Elapsed);
         }
 

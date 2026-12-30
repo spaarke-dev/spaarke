@@ -351,10 +351,11 @@ public sealed class RecordProcedureDecisionJobHandler : IJobHandler
         {
             // #4300: the lock's store gave no answer. A Failure like a held lock, never an exception that leaves the handler: that is
             // dead-lettered after fewer deliveries, and the message is the only copy of the decision.
-            _logger.Log(job.IsFinalDelivery ? LogLevel.Error : LogLevel.Warning, RecordProcedureDecisionJobEvents.HandlerRetrying, ex,
+            _logger.Log(job.IsFinalDelivery ? LogLevel.Error : LogLevel.Warning, RecordProcedureDecisionJobEvents.HandlerRetrying,
                 "Decision Record repair job {JobId} not run: the processing lock of decision {DecisionId} ({ActionCode}) on {CoreTable} {RecordId} " +
-                "could not be asked for; it is redelivered (attempt {Attempt}, delivery {Delivery}) and dead-lettered after the last delivery.",
-                job.JobId, decision.DecisionId, decision.ActionCode, decision.CoreTable, decision.RecordId, job.Attempt, job.DeliveryCount);
+                "could not be asked for ({ExceptionType}); it is redelivered (attempt {Attempt}, delivery {Delivery}) and dead-lettered after the last delivery.",
+                job.JobId, decision.DecisionId, decision.ActionCode, decision.CoreTable, decision.RecordId,
+                (ex.InnerException ?? ex).GetType().Name, job.Attempt, job.DeliveryCount);
             return JobOutcome.Failure(job.JobId, JobType, ProcessingLockUnavailableException.JobError, job.Attempt, stopwatch.Elapsed);
         }
 
