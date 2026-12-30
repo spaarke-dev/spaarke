@@ -62,7 +62,7 @@ Imported 00:38Z, stored definitions right; NOT live in the app. The server's app
 | Other web resources | No single commit; full read-back of 301 on 2026-12-23 ~19:00Z | Restore points, `drift-20261223T1900Z` |
 | PCF | 24 controls, own versions; newest from `e25dd1a715` (2026-12-26): CommunicationActions 1.3.36, CommunicationConversationPanel 1.18.21, CommunicationMessageActions 1.0.15, SemanticSearchControl 1.1.103; CommunicationTimeline 1.0.17 from `aee6f64718`; FormWizardHost 1.0.2 from `4b9813e656` (2026-12-28 11:52Z) | Previous solution version; live files `pcf\*-build102-round` |
 
-## Open for the owner (survey of the sessions, 2026-12-30 17:50Z; next check compares with it)
+## Open for the owner (survey of the sessions, 2026-12-30 19:55Z; next check compares with it)
 
 The owner answers in the session that asked. Test data on dev: allowed inside the limits of root `CLAUDE.md` section 6. Security details stay in the session that asked: this file is public.
 
@@ -70,12 +70,12 @@ The owner answers in the session that asked. Test data on dev: allowed inside th
 
 1. word-add-in `local_d857e298-8a0c-4815-ae17-ca7e087eafa3`: NEW: fix #4857, attachments stored but never finished (recommend yes). Its live check of the first fix passed (uac-r2 accepted). Older there: the signed-in, read-only count of stored attachment copies (yes); delete its leftover folder `C:\wt172d` (yes if it holds nothing unsaved). Do not nudge.
 2. specialist-legal-agents `local_4b9e6f54-af11-4f41-854e-60f66968649b`: NEW: write two prompt rows and a new firm profile version to dev, then rerun ten test reviews (recommend yes; it asks me right before it starts, no restart during the round). "Helios" files: answered.
-3. admin monitoring `local_734d80f5-4971-40eb-881a-328cd02b2d29`: alerts on for dev: answered "Yes, dev only". Next there: name the administrator group, give people the role.
-4. messaging `local_200a8a1d-f1a7-42d0-8e6b-76cf53c42dca`: publish its second change as a public PR with neutral wording once its architecture tests pass (recommend yes, uac-r2 reviews before the merge).
-5. spa-r4 `local_4f22de38-eff7-4c25-942f-5c42fcb0ec97`: read-only look on dev for messages stored with a filing reference (yes); narrower Event and Description columns in the portal (yes); one marked Bcc test e-mail to test users after the deploy of #5008 (inside the test data rule: point it there if it stops for this).
+3. admin monitoring `local_734d80f5-4971-40eb-881a-328cd02b2d29`: NEW: fix two faults of the alert form by a PR (recommend yes; the form update on dev is a separate yes). Next there: name the administrator group, give people the role.
+4. IP team and role on dev (038b, #5018): NEW, asked in uac-r2 `local_94feedd9-4df1-43b0-b64b-8f530ca3626a` and IP `local_81160a7a-39e8-4363-82bb-3c1491cfb17d` (recommend yes; dev only; after the first ordinary IP right the team has to stay). IP waits for this answer AND the end of the watch of 116.
+5. spa-r4 `local_4f22de38-eff7-4c25-942f-5c42fcb0ec97`: read-only look on dev for messages stored with a filing reference (yes); narrower Event and Description columns in the portal (yes).
 6. provisioning `local_c07833dc-a83d-4b31-af51-ec9ad3fd594f`, for the ACME cut: the look at Invoice Review, Procedures and Financials on dev. Also there: is the matter suggested for the test e-mail the right one? Optional: the name of an ordinary ACME user for the save test. Later: the control plane deploy with #4945.
 7. code-reuse `local_3dd16224-8038-4d8d-a0bc-81c2570fc793`: six sign-in steps in an incognito window (needed before library 2.2.0 goes anywhere else, ACME included), then the go for 2.2.0. The sign-in screen for the older pages: answered ("Add the screen"), being built.
-8. ci-self-hosting `local_2bd1e4d1-f78e-4e18-93de-aeb33d98fc82`: a permission request is open in its window since 17:28Z; only the owner can answer it. Test alert on ACME: owner said yes there for 2026-12-31 after 12:05 PM Eastern; the owner writes to it then.
+8. system-monitor `local_c77256be-5437-4c17-a693-ba947ce9cd45`: NEW: ask two sessions to stop their newest local test runs and repeat them later, to free memory (recommend let them run). ontology `local_b4304758-3423-4111-9df5-9f6286f31743`: NEW: delete the leftover folder `C:\code_files\wt5004` (recommend yes, all merged).
 9. field-mapping `local_ea19e2cc-fbe1-4041-ac63-449ed8cccf6b`: #4343, leave copied fields empty when a new record does not get its access from the Restricted record they come from, with a message (recommend yes).
 10. rre-414 `local_40bb426b-9bac-41c2-a50a-b7093d6ec210`: where a larger set of test notices comes from (its proposal: B for the documents, A for the emails, D from first use; `projects/spaarke-rules-engine-r1/notes/task-509-interpreter-calibration.md` in #4707); a second paid measurement (#4774); the interpreter's Action row on dev.
 11. intake `local_2df7a54d-6642-484c-b142-188761c4df4e`: NEW: approve RQST-0035 (synthetic NDA on build 116; closes look (a) of 116). Also a one-time sign-in as Test User 1. The reconciliation page look is done. RQST-0032 and RQST-0033 stay undecided.
@@ -86,11 +86,11 @@ The owner answers in the session that asked. Test data on dev: allowed inside th
 
 **Put off by the owner (do not ask):** Regenerate ribbon metadata ("later"); ai-consolidation's two-person check (#4901, "Later", 17:20Z; must pass on dev before ACME's users get the version).
 
-**Expected later:** IP `local_81160a7a-39e8-4363-82bb-3c1491cfb17d`: the go for its team and role (038b). uac-r2: data-onboarding's three batch columns. rules-engine: gitleaks (a yes there, install not seen).
+**Expected later:** ci-self-hosting `local_2bd1e4d1-f78e-4e18-93de-aeb33d98fc82`: runs the approved test alert on ACME on 2026-12-31 after 12:05 PM Eastern; app and session must be open. uac-r2: data-onboarding's three batch columns. rules-engine: gitleaks (a yes there, install not seen).
 
-**Answered since 15:47Z, sessions working:** intake (Copilot card with Submit), ebilling (change both date columns: code live on dev FIRST, then I convert the columns on its request; other environments each need the owner's go), mcp-r2 (wrap-up), mcp-r3 (limit on large requests), rre-408b (screen texts), ontology ("Fix it here"), data-onboarding (moving, #5007).
+**Answered 18:01Z:** alerts on for dev; messaging's second PR public (being tested); rre-408b's sentence; spa-r4's test e-mail (done). Working: IP, rules-engine, rre-408b, messaging, ebilling, mcp-r3 (PR to come). Waiting for tests, memory or IP: ai-consolidation, code-reuse, rre-414.
 
-**Message sent this check:** spa-r4, 17:49Z: CI of #5008 is green. Look again: mcp-r3 (last words 17:27Z, checks running).
+**Messages sent this check (19:56Z):** mcp-r2 (#5015 green, its merge step), data-onboarding (#5007 green, look at its own runs). If either stops for the same reason again: owner's list.
 
 ## Pull request
 
