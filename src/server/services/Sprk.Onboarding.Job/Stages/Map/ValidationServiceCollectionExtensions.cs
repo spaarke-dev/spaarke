@@ -8,6 +8,7 @@ using Sprk.Onboarding.Job.Stages.Rows.Facts;
 using Sprk.Onboarding.Job.Stages.Validate;
 using Sprk.Onboarding.Job.Stages.Validate.Checks;
 using Sprk.Onboarding.Job.Stages.Validate.Dedupe;
+using Sprk.Onboarding.Job.Stages.Validate.EnvironmentChecks;
 
 namespace Sprk.Onboarding.Job.Stages.Map;
 
@@ -53,6 +54,8 @@ public static class ValidationServiceCollectionExtensions
         services.AddSingleton<IValidationCheck, PeopleCheck>();
         services.AddSingleton<IValidationCheck, InvariantCheck>();
         services.AddSingleton<IValidationCheck, FieldMappingCheck>();
+        services.AddSingleton<IValidationCheck, RoleCheck>();
+        services.AddSingleton<IValidationCheck, AutomationCheck>();
         services.AddSingleton<IQualityRule, RequiredRule>();
         services.AddSingleton<IQualityRule, RangeRule>();
         services.AddSingleton<IQualityRule, OneOfRule>();

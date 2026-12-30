@@ -113,6 +113,10 @@ public sealed class MembershipResolverService : IMembershipResolverService
     /// be served for up to <see cref="CacheTtl"/> with touch-history rows under <c>createdBy</c>/<c>modifiedBy</c> roles.
     /// </para>
     /// <para>
+    /// <b>Bumped 9 → 10 by GitHub #4482</b>, for the same reason: three more mandatory exclusions (who published, re-dated or retired a
+    /// Procedure or a rate card).
+    /// </para>
+    /// <para>
     /// ⚠️ <b>When a bump IS required, and when it is not</b> (stated 2026-09-17, task 043, because the
     /// question came up and the answer was non-obvious). This constant and
     /// <see cref="HashOptions"/> defend against two DIFFERENT failure modes, and only one of them needs
@@ -135,7 +139,7 @@ public sealed class MembershipResolverService : IMembershipResolverService
     /// authorization decision.
     /// </para>
     /// </summary>
-    internal const int CacheVersion = 9;
+    internal const int CacheVersion = 10;
 
     /// <summary>
     /// Per-user cache TTL: 2 minutes (was 5) — task 132, owner rounds 3 R3/R4 (access changes take effect in

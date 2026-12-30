@@ -546,7 +546,13 @@ public static class RateCardImportEndpoints
             return ProblemDetailsHelper.Forbidden(FinanceAuthorizationFilter.SystemFailureReasonCode, traceId: http.TraceIdentifier);
         }
 
-        var outcome = await service.PublishAsync(rateCardId, checkedVersion, ct);
+        var (person, refusal) = await ProcedureEndpoints.CallerPersonAsync(http, ct);
+        if (refusal is not null)
+        {
+            return refusal;
+        }
+
+        var outcome = await service.PublishAsync(rateCardId, checkedVersion, person, ct);
         return outcome.Kind switch
         {
             RateCardOutcomeKind.Done => Results.Ok(outcome.Value),

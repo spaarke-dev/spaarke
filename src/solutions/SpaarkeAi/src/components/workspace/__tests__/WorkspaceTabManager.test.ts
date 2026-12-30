@@ -786,6 +786,27 @@ describe("WorkspaceTabManager — restoreFromPersistence (NFR-09)", () => {
     expect(new Set(ids).size).toBe(ids.length); // all ids unique
   });
 
+  it.each([
+    ["a tab that is not restored", "gone"],
+    ["no tab", null],
+  ])("selects the restored tab with unsaved work when the snapshot names %s", async (_name, activeTabId) => {
+    const mgr = new WorkspaceTabManager({ holdsUnsavedWork: (tab) => tab.id === "t1" });
+    const tab = (id: string) => ({ id, widgetType: "widget-a", widgetData: null, displayName: id });
+
+    await mgr.restoreFromPersistence({ tabs: [tab("t1"), tab("t2")], activeTabId }, makeResolveAll());
+
+    expect(mgr.getSnapshot().activeTabId).toBe("t1");
+  });
+
+  it("restoreFromPersistence_selectsTheLastRestoredTab_whenTheNamedOneIsMissing_andNoneHasUnsavedWork", async () => {
+    const mgr = makeManager();
+    const tab = (id: string) => ({ id, widgetType: "widget-a", widgetData: null, displayName: id });
+
+    await mgr.restoreFromPersistence({ tabs: [tab("t1"), tab("t2")], activeTabId: "gone" }, makeResolveAll());
+
+    expect(mgr.getSnapshot().activeTabId).toBe("t2");
+  });
+
   it("restoreFromPersistence_managerWithExistingNonHomeTabs_noOps", async () => {
     const mgr = makeManager();
     const existingId = mgr.addTab("existing-widget", { v: 1 }, "Existing")!;
@@ -845,21 +866,6 @@ describe("WorkspaceTabManager — restoreFromPersistence (NFR-09)", () => {
     await mgr.restoreFromPersistence(snap, makeResolveAll());
 
     expect(mgr.getSnapshot().activeTabId).toBe("t2");
-  });
-
-  it("restoreFromPersistence_ignoresActiveTabId_ifNotInRestoredSet", async () => {
-    const mgr = makeManager();
-    const snap: WorkspaceTabPersistenceSnapshot = {
-      tabs: [
-        { id: "t1", widgetType: "widget-a", widgetData: null, displayName: "A" },
-      ],
-      activeTabId: "non-existent-id",
-    };
-
-    await mgr.restoreFromPersistence(snap, makeResolveAll());
-
-    // activeTabId in snapshot does not match a restored tab → no change.
-    expect(mgr.getSnapshot().activeTabId).toBeNull();
   });
 
   it("restoreFromPersistence_invalidWidgetType_gracefullySkips", async () => {
@@ -1203,6 +1209,44 @@ describe("restoreFromPersistence with addToOpenTabs", () => {
 
     mgr.replaceStateTab(returned("w", { widgetData: { kind: "Table" } }), FakeComponent);
     expect(mgr.getSnapshot().tabs[0]).toMatchObject({ state: undefined, widgetData: { kind: "Table" } });
+  });
+
+  it.each([
+    ["lower than the clock", 5_000],
+    ["higher than the clock", 9e15],
+  ])("two windows that restore the same tab, with a number %s, give other ids to their next tabs", async (_name, n) => {
+    const random = jest.spyOn(Math, "random").mockReturnValueOnce(0.1).mockReturnValueOnce(0.2);
+    try {
+      const ids: string[] = [];
+      for (const firstSequence of [1_000, 2_000]) {
+        const mgr = new WorkspaceTabManager({ firstSequence });
+        await mgr.restoreFromPersistence({ tabs: [returned(`wstab-${n}-worklist`)], activeTabId: null }, makeResolveAll());
+        ids.push(mgr.addTab("worklist", {}, "Worklist")!);
+      }
+      expect(new Set([...ids, `wstab-${n}-worklist`]).size).toBe(3);
+    } finally {
+      random.mockRestore();
+    }
+  });
+
+  it("restores a tab once that was returned twice, and selects it, but leaves out none with unsaved work or other data", async () => {
+    const mgr = new WorkspaceTabManager({ holdsUnsavedWork: (tab) => tab.id === "c" });
+    await mgr.restoreFromPersistence(
+      {
+        tabs: [
+          returned("a"),
+          returned("b"),
+          returned("c"),
+          returned("d", { widgetType: "docketing" }),
+          returned("e", { widgetData: { kind: "Table" } }),
+        ],
+        activeTabId: "b",
+      },
+      makeResolveAll(),
+      { isSameTab: (open, tab) => open.widgetType === tab.widgetType },
+    );
+    expect(mgr.getSnapshot().tabs.map((t) => t.id)).toEqual(["a", "c", "d", "e"]);
+    expect(mgr.getSnapshot().activeTabId).toBe("a");
   });
 
   it("numbers its tabs from firstSequence, so two windows do not use the same ids", () => {

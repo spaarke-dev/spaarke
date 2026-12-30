@@ -154,7 +154,7 @@ public class ValidateDedupeTests
         Counts(sample, Matters).Should().Equal(3, 0, 0, 0, 3, 3, 0);
         var report = sample.Report()!.Value.Json;
         report["tables"]![Clients]!["warned"]!.GetValue<int>().Should().Be(2);
-        report["sections"]!["referential"]!["loadedWithout"]!.ToJsonString().Should().Be("""{"tables":{"sprk_organization":{"sprk_primarycontact1":2}}}""");
+        report["sections"]!["referential"]!["loadedWithout"]!.ToJsonString().Should().Be("""{"tables":{"sprk_organization":{"sprk_primarycontact1":{"rows":2,"withoutIt":"E-mails to the organization go to main contact 2. Without both, reminders have no address to fall back on."}}}}""");
         report["sections"]!["dedupe"]!["decided"]![Clients]!["repointed"]!.GetValue<int>().Should().Be(0);
         var list = new StagedDecisionList(Clients, (string)report["tables"]![Clients]!["decisionsSha256"]!);
         var rows = await new AcceptedRows(new(sample.Job.Staging.Inner), new(sample.Job.Staging.Inner))

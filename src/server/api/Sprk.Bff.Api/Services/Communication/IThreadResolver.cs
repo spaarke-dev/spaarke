@@ -452,4 +452,12 @@ public sealed record ThreadResolutionRequest
     /// other create Open. Server-set only: this request is built in code and never bound from an HTTP body.
     /// </summary>
     public bool CreatePrivate { get; init; }
+
+    /// <summary>
+    /// #4934: a new thread's name follows the sender's own rights on the record. Set for a send a person makes: whether they hold Read
+    /// on the record (table, id) the new thread is anchored to. Asked only when a thread is created and the message has no stored name
+    /// for that record; a no gives the thread the neutral name. <see langword="null"/> (incoming email, a send by the server, an
+    /// external post): the record's name, as before.
+    /// </summary>
+    public Func<string, Guid, CancellationToken, Task<bool>>? SenderMayNameRecord { get; init; }
 }

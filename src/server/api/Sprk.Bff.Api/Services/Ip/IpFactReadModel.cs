@@ -41,7 +41,9 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// there is none; a right with one has a <c>renewal</c> object even when no row counts. One that is not trusted is left out and named in
 /// <c>unavailableFacts</c> (<see cref="ReinstatementPath"/>), and the rest of <c>renewal</c> stays. One that cannot be read now gives
 /// no document: <see cref="IpFactSource"/> fails the read.</para>
-/// <para><b><c>unavailableFacts</c></b> lists both sets, and is absent when it would be empty.</para>
+/// <para><b>Next renewal date.</b> For a person, <c>dates.nextRenewal</c> follows the right's renewal facts (<see cref="IpFactWorld.NextRenewalUnavailable"/>): it is then
+/// null and named in <c>unavailableFacts</c>, whether or not the right has a date, beside <c>renewal</c> when that is named.</para>
+/// <para><b><c>unavailableFacts</c></b> lists all of these, and is absent when it would be empty.</para>
 /// <para><b>Component justification (CLAUDE.md §11).</b> (1) Existing: <see cref="IpPartyRules"/> (effective owners, reused) and the engine's
 /// <c>IpFactDocument</c> (the one reader, not changed); no producer of the document exists. (2) Extension: neither can build the document
 /// from the IP tables. (3) Cost of doing nothing: the rules engine has no facts to evaluate (contract 1.4.0, FR-21).</para>
@@ -122,7 +124,7 @@ internal static class IpFactReadModel
                 ["registration"] = Date(right.RegistrationDate),
                 ["designation"] = Date(right.DesignationDate),
                 ["expiry"] = Date(right.ExpiryDate),
-                ["nextRenewal"] = Date(right.NextRenewalDate),
+                ["nextRenewal"] = Date(world.NextRenewalUnavailable ? null : right.NextRenewalDate),
             },
             ["entitySize"] = IpFactCodes.EntitySize(right.EntitySize),
             ["markForm"] = IpFactCodes.MarkForm(right.MarkForm),
@@ -204,6 +206,8 @@ internal static class IpFactReadModel
             doc["renewal"] = Renewal(history, reinstatement as IpLastingReinstatement.Found);
         else
             unavailable.Add("renewal");
+        if (world.NextRenewalUnavailable)
+            unavailable.Add("dates.nextRenewal");
         if (reinstatement is IpLastingReinstatement.NotTrusted)
             unavailable.Add(ReinstatementPath);
         if (parent is not null && world.ReadableHistoryOf(parent.Id) is null)
@@ -709,6 +713,9 @@ internal sealed class IpFactWorld
 
     /// <summary>The judged renewal history (<see cref="IpRenewalHistory.Judge{T}"/>) of the subject and of its procedural parent, by right.</summary>
     public required IReadOnlyDictionary<Guid, IpRenewalJudgedHistory<IpFactRenewal>> RenewalHistories { get; init; }
+
+    /// <summary>Whether the subject's next renewal date cannot be given to this reader. Never for a background run.</summary>
+    public bool NextRenewalUnavailable { get; init; }
 
     /// <summary>The lasting reinstatement (<see cref="IpReinstatementReader"/>) of the same rights.</summary>
     public required IReadOnlyDictionary<Guid, IpLastingReinstatement> Reinstatements { get; init; }

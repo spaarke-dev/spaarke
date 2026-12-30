@@ -58,6 +58,11 @@ public class ScriptSecuredColumnsSourceGuardTests
                 pairs.Add($"{narrowing.Groups[1].Value}.{column.Groups[1].Value}");
         }
 
+        // ebilling-r1 #4482: the same script's list of who published, re-dated or retired, and when.
+        var people = Regex.Match(documentPointerScript, @"^\s*ProcedurePeople\s*=\s*@\{\s*Pairs\s*=\s*@\(([^)]*)\)", RegexOptions.Multiline);
+        foreach (Match pair in Regex.Matches(people.Groups[1].Value, @"'([^']+)'"))
+            pairs.Add(pair.Groups[1].Value);
+
         var table = Regex.Match(serviceRequestScript, @"^\$Table\s*=\s*'([^']+)'", RegexOptions.Multiline);
         var stage = Regex.Match(serviceRequestScript, @"^\$StageColumn\s*=\s*'([^']+)'", RegexOptions.Multiline);
         if (table.Success && stage.Success)
@@ -153,6 +158,9 @@ public class ScriptSecuredColumnsSourceGuardTests
                 "sprk_ipwizardrun.sprk_createdbyperson", "sprk_iprightlink.sprk_createdbyperson", "sprk_iprenewal.sprk_createdbyperson",
                 "sprk_project.sprk_issecure", "sprk_matter.sprk_issecure", "sprk_workassignment.sprk_issecure", "sprk_invoice.sprk_issecure",
                 "sprk_ipfamily.sprk_issecure", "sprk_ipright.sprk_issecure",
+                "sprk_procedureversion.sprk_publishedby", "sprk_procedureversion.sprk_publishedon", "sprk_procedureversion.sprk_dateschangedby",
+                "sprk_procedureversion.sprk_dateschangedon", "sprk_procedureversion.sprk_retiredby", "sprk_procedureversion.sprk_retiredon",
+                "sprk_procedure.sprk_retiredby", "sprk_procedure.sprk_retiredon", "sprk_ratecard.sprk_publishedby", "sprk_ratecard.sprk_publishedon",
                 .. ImportBatchPersonColumns.Select(c => $"sprk_importbatch.{c}")]),
             "the scripts' lists parsed to " + string.Join(", ", pairs.Order(StringComparer.Ordinal)) + " — a list changed or its format did");
 
@@ -190,6 +198,11 @@ public class ScriptSecuredColumnsSourceGuardTests
         RowsOn(withoutBatchReader, InvoiceFamilyFieldLockSourceGuardTests.ReaderProfileName, "sprk_importbatch", "sprk_releasedby").Single().Remove();
         Assert.Equal(["sprk_importbatch.sprk_releasedby: 'Spaarke BFF-Managed Field Readers' has 0 permissions, expected 1"],
             SourceProblems(pairs, source with { Profiles = withoutBatchReader }));
+
+        var version = new XDocument(source.Entities["sprk_procedureversion"]);
+        version.Descendants("attribute").Single(a => (string?)a.Element("LogicalName") == "sprk_publishedby").Element("IsSecured")!.Value = "0";
+        Assert.Equal(["sprk_procedureversion.sprk_publishedby is IsSecured=0 in Entity.xml, expected 1"],
+            SourceProblems(pairs, source with { Entities = new Dictionary<string, XDocument>(source.Entities, StringComparer.Ordinal) { ["sprk_procedureversion"] = version } }));
     }
 
     [Fact(DisplayName = "Rules simulation control: the real source with sprk_createdbyperson unsecured, or without either profile row, fails (must fire)")]

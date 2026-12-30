@@ -2,13 +2,15 @@
  * useNotificationFeed - polls the in-portal notification feed and marks it seen
  * (spaarke-SPA-external-access-platform-r3 task 055, FR-08).
  *
- * POLLING (project rule: at most every 60 s while the tab is visible, none in the background).
- *   - One request at a time, scheduled with a timer after the previous request, never `setInterval`: the gap between two
- *     requests of ANY kind (a poll or an open-refresh) is at least {@link POLL_INTERVAL_MS}, so the shared 50/min
- *     `dataverse-query` limit (thread reads and intake draw on it too) is never approached by the bell.
+ * POLLING (every 5 minutes while the tab is visible, none in the background; owner decision, #4817: one read costs the
+ * server about 43 Dataverse calls).
+ *   - One request at a time, scheduled with a timer after the previous request, never `setInterval`: a poll follows the
+ *     last read of ANY kind (a poll or an open-refresh) by at least {@link POLL_INTERVAL_MS}. Opening the bell reads at once,
+ *     so what the user opens is current.
  *   - A hidden tab makes no request: the timer parks, and `visibilitychange` re-arms it for whatever is left of the
- *     minute. (The codebase had no visibility pattern before this one.)
- *   - Failures back off: the delay doubles per consecutive failure (429, 503, 500, a network error) up to
+ *     interval. (The codebase had no visibility pattern before this one.)
+ *   - Failures back off from {@link RETRY_BASE_MS}, not from the poll interval, so one failed read is retried after 2
+ *     minutes: the delay doubles per consecutive failure (429, 503, 500, a network error) up to
  *     {@link MAX_BACKOFF_MS}, and a success resets it. 401/403 stop polling altogether (sign in again / this caller cannot
  *     read a feed); an explicit open tries again.
  *   - A poll never starts a sign-in: it reads with `background: true`, so a token that cannot be had silently ends in the
@@ -34,14 +36,17 @@ import {
   type NotificationFeed,
 } from '../api/notifications-client';
 
-/** Minimum gap between two feed reads, and the poll period. */
-export const POLL_INTERVAL_MS = 60_000;
+/** The poll period: a poll follows the last successful read by this much. */
+export const POLL_INTERVAL_MS = 5 * 60_000;
+/** What the back-off doubles from: the first retry comes after twice this. */
+export const RETRY_BASE_MS = 60_000;
 /** Backoff ceiling. */
 export const MAX_BACKOFF_MS = 10 * 60_000;
 
 /** The delay before the next poll after `consecutiveFailures` failures in a row (0 = the last read succeeded). */
 export function nextPollDelay(consecutiveFailures: number): number {
-  return Math.min(POLL_INTERVAL_MS * 2 ** consecutiveFailures, MAX_BACKOFF_MS);
+  if (consecutiveFailures === 0) return POLL_INTERVAL_MS;
+  return Math.min(RETRY_BASE_MS * 2 ** consecutiveFailures, MAX_BACKOFF_MS);
 }
 
 function tabHidden(): boolean {

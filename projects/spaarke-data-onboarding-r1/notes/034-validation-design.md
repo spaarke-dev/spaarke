@@ -88,12 +88,12 @@ Paths: `JOB` = `src/server/services/Sprk.Onboarding.Job`, `SD` = `src/server/sha
 **For slice 5:** the writer refuses a row whose record another batch landed (`RowOwnedByOtherBatch`). Such rows have to be reported before the approval, or a delta is approved with rows the load refuses; decide it together with 037's update by record id.
 **Decided by the owner (2026-12-29, D-ON-30):** an organization whose main contact is refused or missing loads without that contact, and the report lists it as a warning.
 
-**D-ON-30 as built.** A lookup of a descriptor can be `optional`: `sprk_primarycontact1` and `sprk_primarycontact2` of the organization are, and no other.
-- *The job refuses to start* when an optional lookup is not of the second pass, or files the row.
+**D-ON-30 as built** (on master, PR #4910)**.** A lookup of a descriptor can be `optional`: `sprk_primarycontact1` and `sprk_primarycontact2` of the organization are, and no other.
+- *The job refuses to start* when an optional lookup is not of the second pass, files the row, or stands on a table with record rules (uac-r2, 2026-12-29: the rules judge a row before it is known which parents are rejected). A new optional lookup on any table goes to uac-r2 first.
 - *Which rows.* The parent is missing, more than one, or rejected by any check, the cascade included. A row that is loaded has a warning with the code that would reject it otherwise; its reason ends with "The row is loaded without it."
 - *Decision list:* a line `without` with `column` and `from`. The accepted row has no such member, so the hash covers it, and an update leaves what the record has. Only a loaded row has such a line. A lookup that names a dropped contact moves to the row that stands for it, and is left out when that one is rejected.
-- *Section `referential`:* `loadedWithout` counts the lines per table and column.
-- *Record rules.* A row is judged without an optional lookup that has no parent.
+- *Section `referential`:* `loadedWithout` has per table and column the number of `rows` and, in `withoutIt`, what follows for such a record. The words stand in the descriptor; every optional lookup has them.
+- *Record rules.* They meet no optional lookup, because the job refuses that combination.
 - *Known limits:* a main contact whose value does not fit the column, or whose mapping rule failed, still rejects the organization in the schema check. One filled by `user_ref` with a source user who cannot be taken does so too; that never goes unseen, because `unresolvedUsers` holds the whole batch until the users map is put right. A `required` rule on a main contact asks for a value in the source only, so such a row can still load without the contact. The load (037) reads the lines through `AcceptedRows` only and does not look for the parent again.
 
 ### Slice 5: dedupe
@@ -275,6 +275,19 @@ Paths: `JOB` = `src/server/services/Sprk.Onboarding.Job`, `SD` = `src/server/sha
 **Delivers:** the role check and the list of automations (sections 1.1 and 3.4).
 **Needs:** task 021's one derivation of the needed privileges.
 
+**As built (2026-12-29, agreed with uac-r2).** Both sections give `state`: `passed`, `gaps` or `could not be checked`. A question without a whole answer is never "nothing found". They hold no batch back; 037 asks again directly before the first write and refuses on any other state than `passed`.
+
+`environment.role` (`RoleCheck`)
+- The rules are one file, `config/onboarding-migration-role.json`, that the role scripts and the job both read. Both refuse on a missing or unknown field and both give the file's hash (`rulesHash`). A change of the file is uac-r2's decision; the values are pinned in the Pester tests and in `MigrationRolePlanTests`.
+- Roles are compared by their root role, their route and their business unit, and what the identity can do must count from its own unit; `-VerifyRoles` compares the unit too. A team other than the default team of the identity's own unit is a gap by itself.
+- What the identity can do over all its roles is asked by name: Create, Write, Assign, Delete and Share on every table the job writes, Read of the whole table where the job needs it, and every bypass privilege. Dataverse leaves out what is not held, so the planned rights in the answer prove that it is whole.
+
+`environment.automations` (`AutomationCheck`)
+- Listed: active plug-in steps on Create, Update and their bulk messages for the batch's tables or for every table; active classic workflows that start by themselves; business rules that run on the server; process flows; every active cloud flow of a solution by name, with "which table starts it: not read" (other flows are not in the table that is read, and the section says so); an active process of an unknown category, as an item of its own. Items and flows stand by id, all of them.
+- A step is Microsoft's only when its assembly's name, public key and managed state all say so. Microsoft's are counted. Every other item needs a disposition in the mapping (`automations.items`, by id) for its present fingerprint: `harmless` with a reason, or `deferred` with a reason, what is done later and by which step. `suppressed` does not exist for an item.
+- `automations.cloudFlows: suppressed` covers all cloud flows together. Every writer of the batch's rows must suppress them (`LoadWriters`); a writer that does not is a gap for its tables, whatever the mapping says and also when no flow is listed. A new pass that writes loaded rows is a line of that list first (`LoadWriterCensusTests`).
+- Of `workflow` only a fixed list of descriptive columns is read. Per table the audit switch, the number of audited columns, the calculated and rollup columns and the published duplicate rules (or "not read") are facts without a disposition.
+
 ### Slice 10: a person confirms a match
 **Delivers:** section 6. **Needs:** uac-r2's judgment of the shape, and slice 5.
 **Pairs of two source rows (uac-r2, 2026-12-29):** a confirmation names both source ids, is given by a named person, counts for that map run only, and is void when the mapping or either row changes. No "confirm all" that hides the pairs.
@@ -291,7 +304,7 @@ Paths: `JOB` = `src/server/services/Sprk.Onboarding.Job`, `SD` = `src/server/sha
 | Opening the tables to loads | 015, slice 4f | The blocking line per table. |
 | Moving a Validated batch back to Staged | 042 | Nothing (section 2.6). |
 
-Until slice 9 is built, `environment.role` and `environment.automations` say `not checked` and do not hold back Validated; 037 must refuse a load without a fresh answer. They are the only two required sections that do not block, and the report says so in words.
+`environment.role` and `environment.automations` do not hold back Validated, whatever they say; 037 must refuse a load without a fresh answer. They are the only two required sections that do not block, and the report says so in words.
 
 ## 2. Decisions left open
 

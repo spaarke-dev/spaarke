@@ -56,7 +56,7 @@
                         <labels>
                           <label description="Link" languagecode="1033" />
                         </labels>
-                        <control id="sprk_link" classid="{4273EDBD-AC1D-40D3-9FB2-095C621B552D}" datafieldname="sprk_link" disabled="true" />
+                        <control id="sprk_link" classid="{71716B6C-711E-476C-8AB8-5D11542BFB47}" datafieldname="sprk_link" disabled="true" />
                       </cell>
                     </row>
                   </rows>
