@@ -1523,6 +1523,30 @@ export function WorkspacePane({
       setTabRestoreSettled(true);
     };
 
+    /**
+     * After a failed read the start opens an empty Compose tab. When the stored tabs come later and have an empty one too, that one
+     * stays, because its text can be in another browser. Of the tabs `ids`, the empty ones without typed text are closed.
+     */
+    const closeEmptyComposeOf = (ids: ReadonlySet<string>, storedActiveId: string | null): void => {
+      const { tabs, activeTabId } = manager.getSnapshot();
+      const isEmptyCompose = (tab: WorkspaceTab): boolean =>
+        tab.widgetType === 'compose' && isLayoutOpen([tab], { id: '', name: COMPOSE_LAYOUT_NAME });
+      const storedEmpty = tabs.find(tab => !ids.has(tab.id) && isEmptyCompose(tab));
+      if (!storedEmpty) return;
+      const extra = tabs.filter(
+        tab =>
+          ids.has(tab.id) &&
+          isEmptyCompose(tab) &&
+          !unsavedTabsRef.current.has(tab.id) &&
+          !keepsUnsavedWork(tab, chatSessionId ?? null)
+      );
+      if (extra.some(tab => tab.id === activeTabId)) {
+        const isStoredActiveOpen = tabs.some(tab => tab.id === storedActiveId && !ids.has(tab.id));
+        manager.setActiveTab(isStoredActiveOpen && storedActiveId ? storedActiveId : storedEmpty.id);
+      }
+      for (const tab of extra) manager.closeTab(tab.id);
+    };
+
     const load = async (failures: number): Promise<void> => {
       const openBefore = manager.getSnapshot().tabs;
       let stored: WorkspaceTabPersistenceSnapshot | null = null;
@@ -1586,6 +1610,7 @@ export function WorkspacePane({
         );
         if (cancelled) return;
         if (stored && !opening.isDocumentOnly) {
+          const openedMeanwhile = new Set(manager.getSnapshot().tabs.map(({ id }) => id));
           await addTabs({
             ...stored,
             tabs: stored.tabs.map(tab => {
@@ -1593,6 +1618,7 @@ export function WorkspacePane({
               return newer ? withNewestText(newer, chatSessionId, isSessionDeleted) : tab;
             }),
           });
+          if (!isCancelled() && failures > 0) closeEmptyComposeOf(openedMeanwhile, stored.activeTabId);
         }
         if (cancelled) return;
         if (freeIds.size > 0) holdOpenTabs(chatSessionId);
