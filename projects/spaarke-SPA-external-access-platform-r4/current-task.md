@@ -1,14 +1,17 @@
-# Current task: spa-r4 (state at 2026-12-30 08:20Z)
+# Current task: spa-r4 (state at 2026-12-30 08:25Z)
 
 Session branch: `work/spa-r4-notes-1206` (notes only, no PR). Older narrative is in git history of this file.
 
-## Active: the portal shows a message without its filing reference (asked by uac-r2, 2026-12-30; PR #4963)
-- Final version `c9a1ad1e1b71061fb755684bab247c1f37ecba09`, worktree `C:\tmp\wt-msgtext`, branch `fix/portal-message-text`. One function, `PortalMessageText.WithoutReference`, for the message list and the answer to a post.
-- uac-r2 AGREES at that SHA (a clean master merge keeps it; any other change goes back). Publish size +0.01 MB, no vulnerable packages, 680 related tests, all deliberate breaks caught. CI at 08:20Z: all green but one unit-test shard still running.
-- **Next action:** all checks green on that SHA → `gh pr merge 4963 --merge --match-head-commit c9a1ad1e1b71061fb755684bab247c1f37ecba09`; landed SHA to uac-r2 and the Release coordinator (ask it for a dev server deploy); browser check on dev (PRJ-000046, message text without footer); tell the owner; remove the worktree with the safe script.
+## The portal shows a message without its filing reference (PR #4963, merged)
+- Landed `2eb49265ba` (checked head `c9a1ad1e1b`, uac-r2 agreed) on 2026-12-30 08:23Z. Worktree removed. Server deploy to dev requested from the Release coordinator.
+- **Next action:** when it says live: browser check on dev (PRJ-000046, partner test user, read only: message text without footer, other text unchanged), result to uac-r2 and the owner.
 - Public wording at most: "the portal shows a message without its filing reference". uac-r2's reasons stay out of git, PR and issues.
 - With the next change here (uac-r2): a line at the `MessageTemplate` setting or in the deployment guide that an own footer wording gets its own test case first (wrapped, HTML, quoted); a warning with the message id only when the replacement sentence is used.
 - The page keeps its order: the server's text first, `sanitizeEmailHtml` last.
+
+## Open owner questions (asked 2026-12-30)
+- Build the next small change to the portal's file download, as uac-r2 ruled by message (the conditions are in its message of 2026-12-30, not here)? On a no or another wish: the owner's exact words to uac-r2.
+- Narrow the Event and Description columns of the portal's Events list on dev (one settings record)?
 
 ## #4236 message threads: PR #4947 merged `c6fecc13f0`, issue closed
 - Heading = subject of the thread's oldest message the reader sees, else "Conversation"; newest thread first and open. `sprk_name` stays on the server (uac-r2; a name for outside readers would be a separate design, to it first).
