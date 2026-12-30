@@ -4073,3 +4073,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-30: PR 5042 (#5036) landed as agreed: b4a193ea841d644e9deb6e13b8a8f17ac80ca4d9. On dev: server first, then the tool row; one look to come.
 - 2026-12-30: PR 5044 (#4857) landed: cdba2330b9f7c8ac8d707f752418248c93747c22 = agreed 8012f7dc04 plus one tests-only commit (stricter checks), read by uac-r2.
 - 2026-12-30: PR 5047 (#5041) read at 7cfdd76d47: conditional Failed write and its guard entry fine; before AGREE: the persister commits only a submission that is still Processing, same after a version conflict, with tests; the Processing write at the version read, or a stated limit.
+- 2026-12-30: PR 5048 (414c c1, pure move) landed: 68a9c293905f3f44ad98c0bc3ec680107613f1b2 = agreed 6a84a2a13a, checked by uac-r2.
