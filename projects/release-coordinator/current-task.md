@@ -17,7 +17,7 @@
 ## Build 112, one window
 
 1. Both fixes merged: pick the master SHA (contains #4888), start the full unit tests on it, build in `C:\wtbffe-<sha10>`, snapshot 111.
-2. Name SHA and time to IP and uac-r2 (AGREE on the exact SHA; ask both for their rollback conditions); rules-engine checks the SHA again (its conditions: conditions.md, IP section item 8); the other owners agree.
+2. Name SHA and time to IP and uac-r2 (to uac-r2 also #4931's change in the ancestor code, conditions.md; AGREE on the exact SHA; ask both for their rollback conditions); rules-engine checks the SHA again (its conditions: conditions.md, IP section item 8); the other owners agree.
 3. Right before: IP counts the creating Actions with an old id (must be 0); must-be-off names; import batches 0; engine idle (ask intake, specialist-legal-agents, ebilling).
 4. Same window, same SHA: server, Console, both `bff_auth.js`, EventDetailSidePane, SmartTodo or DailyBriefing, IP's pages (IP sends the list). Save every live file first. Order: ask IP and ai-consolidation.
 5. After: ai-consolidation (rest of its #4884 checks, deploy log), code-reuse (SHA, time, pages), intake (#4895, and #4923 `beb8ede422` NDA spacing, step back to 111 safe: one last made-up NDA with email updates on; it says so before it starts, the owner approves), specialist-legal-agents (#4899: ten contract reviews), admin monitoring (#4889), messaging, mcp-r2 if #4894 is in.

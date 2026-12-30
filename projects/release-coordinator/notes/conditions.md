@@ -147,3 +147,10 @@ ai-consolidation's "fix(chat): the session files cleanup job keeps one wait per 
 ## Customer alert e-mails (#4920, `6192bfeb0d3cddb33c3c344eade1bf4c0beaad11`, ci-self-hosting, 2026-12-30)
 
 From this commit on, an H2a run for a customer creates the alerts and starts mailing Spaarke. NOT approved by the owner for ACME; ci-self-hosting asks separately. So no H2a run for ACME from a commit that contains it before that yes. A deployment of the BFF alone is not affected.
+
+## USPTO pollers (#4931, `1208b74b72b7bbb740208ac712094028a8db057c`, rules-engine, 2026-12-30)
+
+- On master, so it is in build 112 with both pollers off (names checked at every gate, jobs disabled).
+- **Order rule, every environment:** the docket review queue widget (Console) from this commit or later is live BEFORE `Rules:Connectors:Odp:Enabled` or `Rules:Connectors:Tsdr:Enabled` is switched on; an older widget cannot read the new kind of case. Switching one on is its own go of the owner, after rules-engine's private conditions list (IP task 031 is on it).
+- It also changes shared server code that runs with the pollers off (`CoreAncestorResolver`, `CoreAncestorRestamper`, `ParentLineage`): name it to uac-r2 when build 112's SHA is named.
+- Follow-up #4933 is open, with uac-r2. Questions: rre-408b.
