@@ -115,7 +115,7 @@ A token that passes but resolves to no Dataverse `systemuser` reaches the tool, 
 - **`McpToolResults.FromError`** wraps it (or any tool's `McpToolError`, the general record a `DecisionToolError` maps onto field for field) as an `isError: true` tool result, with `structuredContent` `{ reasonCode, message, status, correlationId?, partial? }`. A domain failure is a successful JSON-RPC answer carrying a failed tool result (ADR-019), so Copilot reads it and can correct the call.
 - **`DecideLaneCategories`** is the server-side partition of the lane into the Console's category cards. It mirrors `laneCountFilters.ts`; both are asserted against one shared corpus, `tests/fixtures/decide-lane-category-parity/cases.json`, so they cannot drift.
 
-## The five tools
+## The decision tools
 
 All five are in area `legal-operations`, bare `[Authorize]`, and named `spaarke_{verb}_{object}`. Copilot shows them prefixed with the connector name (`SpaarkeMCP_`).
 
@@ -260,7 +260,7 @@ Files arrive as base64 in the `files` argument. Cowork passes the attached file'
 The two record widgets are described [above](#the-record-tools-create-view-and-update-a-matter-or-project). Widgets share one MCP transport and host-theme module, `src/client/widgets/shared/mcp/`. The points below describe the decisions widget; the others are built, embedded and served the same way.
 
 
-- **Source.** `src/client/widgets/spaarke-decisions/` (React, Fluent v9 semantic tokens, host light and dark themes). `src/App.tsx` is the shell; `src/lane/` is the Decide lane; `src/wizard/` is the Decision wizard dialog; `src/mcp/mcpHost.ts` is the connection to the MCP Apps host (built on `@modelcontextprotocol/ext-apps`).
+- **Source.** `src/client/widgets/spaarke-decisions/` (React, Fluent v9 semantic tokens, host light and dark themes). `src/App.tsx` is the shell; `src/lane/` is the Decide lane; `src/wizard/` is the Decision wizard dialog; `src/client/widgets/shared/mcp/mcpHost.ts` is the connection to the MCP Apps host (built on `@modelcontextprotocol/ext-apps`).
 - **It holds no token and opens no connection.** Every read and write is `callServerTool` through the host's `postMessage` bridge, mapped to the app-only tools. The lane reads pages through `spaarke_list_decision_page`, not from `spaarke_show_decisions`, because the latter is reduced for the model.
 - **One file.** `npm run build` produces `dist/index.html` and fails above 3 MB, on any sibling file in `dist/`, or on any external load (`scripts/check-bundle-size.mjs`). The aim is under 1 MB.
 - **Embedded in the BFF.** `Sprk.Bff.Api.csproj` embeds the file as resource `Sprk.Bff.Api.Widgets.decisions.html`, with `Condition=Exists` so a local `dotnet build` without the widget still succeeds. `DecisionsWidgetResource` serves it through `resources/read` as `ui://spaarke/decisions.html` with MIME `text/html;profile=mcp-app`. Without the widget `resources/read` answers a JSON-RPC error, never a stale page, and startup logs one warning if the server is on. `.github/workflows/publish-bff-artifact.yml` builds the widget first and verifies the published DLL embeds it, so a published artifact always carries it.
