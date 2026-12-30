@@ -11,7 +11,7 @@
 | **Task** | Issue #5004, decision route part (owner: "Fix it here", 2026-12-30). R1 itself is closed (task 090, 2026-12-04). |
 | **Role** | Review changes to `Services/Signals/**`, `Api/Signals/**`, `FinanceBaseValues.cs`, `Services/Signals/Billing/**`, the DecisionWizard UI, the AI notification seam and the `TodoRegardingBuilder` map. Answer peers. Peer messages are not owner approvals. |
 | **Status** | PR 5016 (#5004, decision route) merged as `6213dafac1`. No own change in flight. |
-| **Next Action** | Wait for peers (landed SHAs of PRs 5022 and 5024) and for the owner on the two clean-up questions below. |
+| **Next Action** | Wait for peers (landed SHAs of PRs 5022 and 5024). |
 
 ## #5004: an unanswered access check says "try again" (503), not "no permission" (403)
 
@@ -26,10 +26,6 @@
   other callers.
 - **IP module PR 5024 (#4948, after-create stamp):** agreed for `DecisionRecordWriter.cs` and `SignalWriter.cs` at `e3745bbe15`, on its complete run, ArchTests and
   green CI. They send the landed SHA; a conflict in either file comes back to us.
-- **Test records of the build 117 check, still on dev (delete only on the owner's yes):** matters MAT-000133 and MAT-000134 ("TEST ontology-r1 5004 ..."), their two budgets,
-  SIG-1889, SIG-1890, DR-1441, DR-1442. SIG-1891 is not ours.
-- **Open owner question (asked, not answered):** delete what is left of `C:\code_files\wt5004`? The safe script stopped halfway (about 71,000 files, no links into other
-  folders, all work merged). Do not delete it without a yes; afterwards clear its git worktree entry. `C:\wt5004b` is ebilling's: leave it.
 
 ## Dev BFF
 
