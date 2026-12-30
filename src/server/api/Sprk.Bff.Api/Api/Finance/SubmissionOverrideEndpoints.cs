@@ -17,7 +17,7 @@ namespace Sprk.Bff.Api.Api.Finance;
 /// Dataverse table privilege <see cref="EbillingOverridePrivilege.PrivilegeName"/>, which the SERVICE asks on every call
 /// (<see cref="SubmissionOverrideService.OverrideAsync"/>): a filter's denial is the generic
 /// <c>sdap.access.deny.insufficient_privilege</c>, and the acceptance criterion is a stable <c>ebilling.override.not_permitted</c>.
-/// A privilege check Dataverse did not answer is 503 <c>ebilling.blocked.unavailable</c>, never a missing right (#4351).
+/// A privilege check Dataverse did not answer is 503 <c>ebilling.blocked.check_unavailable</c>, never a missing right (#4351).
 /// Return needs only the rights on the submission (D-73). Both decisions resolve the open Signals on
 /// the invoice and its lines (D-122), closed by the app-identity writer, so when there are any the service also asks, as the caller, for
 /// AppendTo on the invoice's core record and Write on each Signal's subject: 403 <c>ebilling.blocked.not_authorized</c> without them, nothing
