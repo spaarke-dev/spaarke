@@ -1572,7 +1572,7 @@ The job still ends as Completed when no owner team is found or every attachment 
 
 | Field | Value |
 |---|---|
-| **Status** | Open |
+| **Status** | Fixed 2026-12-30 (PR 5044, cdba2330b9) |
 | **Urgency** | later |
 | **Filed** | 2026-12-28 |
 | **Source** | #4848, own reading and its review; not reproduced |
@@ -1598,7 +1598,7 @@ The save key names the record and the email, not the person or the document. The
 
 | Field | Value |
 |---|---|
-| **Status** | Open |
+| **Status** | Fixed (PR 4932, 346bb9f7e7) |
 | **Urgency** | next |
 | **Filed** | 2026-12-28 |
 | **Source** | Review of #4848; read from code, not reproduced |

@@ -6,16 +6,13 @@
 
 | Field | Value |
 |-------|-------|
-| **Task** | #4857 (attachments stored but never finished). Owner go 2026-12-30 "Yes fix". Worktree `C:\wt4857`, branch `work/word-add-in-4857-attachment-finish`, head 8012f7dc04 plus a tests-only fix, PR https://github.com/spaarke-dev/spaarke/pull/5044 |
-| **Step** | uac-r2 AGREED at 8012f7dc04 (a clean master merge keeps it; any src change goes back to it; wants the landed SHA). Local first half on that head: only 3 failures, `OfficeDocumentCreateAssociationTests.Worker_AttachmentChildren_*`, which expected the removed second write (same cause as the red Router); being changed to "no update". Second half and size still running (scratchpad `d57/`); local ArchTests not run (another session's run, 5 GB free): run `run-arch57.sh` again |
-| **Next Action** | Push the test fix; when the second half, ArchTests (all three parts in CI) and the Router are clean: merge (--merge), send uac-r2 (local_94feedd9-4df1-43b0-b64b-8f530ca3626a) the landed SHA, ask the Release coordinator to deploy dev, mark ISS-059 fixed, remove `C:\wt4857` with the safe script |
+| **Task** | None is being built. #4857 merged 2026-12-30 as cdba2330b9 (PR https://github.com/spaarke-dev/spaarke/pull/5044) |
+| **Step** | Dev deploy of cdba2330b9 asked of the Release coordinator, which answers with the build number. #4857 is covered by automated tests only; no live check was made |
+| **Next Action** | Wait for the build number and the owner's next pick (open questions below) |
 
-### Design of #4857
-- The attachment's create writes every detail and `sprk_sourcetype` (`CreateDocumentRequest.AttachmentDetails`); no update follows. A MIME type over 100 characters is left out.
-- First save: a refused profile or index job fails the job; the retry queues the jobs of every saved child of the `.eml` again (same keys).
-- An add records its remainder in the cache (`{key}:add-remainder`); any later run does only that. Without a remainder it runs as before.
-- A ticked attachment the stored `.eml` lacks, or the request could not identify (`SelectedWithoutContent`): row Failed with the name, message done, no retry.
-- Not repaired: documents already left half filled by older builds.
+### #4857 in short
+- Attachment details are in the one create. A refused AI job is retried; an add finishes only what its record (`{key}:add-remainder` in the cache) says is left. A ticked attachment that is not in the stored email is named as not added.
+- Documents left half filled by older builds are not repaired.
 
 ### Live check of #4858
 Passed 2026-12-30 on dev build 114, accepted by uac-r2. Leftovers kept unless the owner says delete: matter MAT-000132 (4981ca3c-7604-f211-b017-00224829aef9), communication a43aa741-7604-f211-b017-002248359bb2, its 6 documents, job rows b53aa741-... and b85abc47-....
