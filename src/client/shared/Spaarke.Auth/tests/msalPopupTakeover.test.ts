@@ -404,6 +404,63 @@ describe(`sign-in popups on the real msal-browser ${version}`, () => {
     expect(await provider.getAccessToken()).toBe(accessTokenFor(USER));
   });
 
+  /** The user clicked Sign in and then went on without it; the click's window (number 1) is still open. */
+  async function abandonedClick() {
+    const { provider } = await signedOutProvider();
+    const release = provider.holdAutomaticPopups(); // as the sign-in screen does on "Continue"
+    const first = provider.signInInteractive();
+    await until(() => !!popups[0]?.url, 'the first popup');
+    provider.stopWaitingForPopup();
+    expect(await first).toEqual({ ok: false, failure: 'failed' });
+    return { provider, release };
+  }
+
+  onV3V4(
+    'after stopWaitingForPopup(), a click while that window is open is "busy", and the window still signs in',
+    async () => {
+      const { provider } = await abandonedClick();
+
+      expect(await provider.signInInteractive()).toEqual({ ok: false, failure: 'busy' });
+      expect(popups).toHaveLength(1);
+
+      completeSignIn(popups[0], USER);
+      await until(() => provider.popupInProgress() === null, 'the popup to end');
+      expect(await tokenUser(provider)).toBe(USER);
+      expect(popups).toHaveLength(1);
+    }
+  );
+
+  onV3V4(
+    'a click that is waiting for a silent run when stopWaitingForPopup() is called signs in as usual',
+    async () => {
+      const { provider } = await signedOutProvider();
+      void provider.getAccessToken();
+      const click = provider.signInInteractive();
+      provider.stopWaitingForPopup(); // no popup is open yet, so this changes nothing
+      await until(() => !!popups[0]?.url, "the click's popup");
+      completeSignIn(popups[0], USER);
+      expect(await click).toEqual({ ok: true });
+    }
+  );
+
+  onV5(
+    'after stopWaitingForPopup(), a click opens its own window, and the late end of the first changes nothing',
+    async () => {
+      const { provider } = await abandonedClick();
+
+      const second = provider.signInInteractive();
+      await until(() => !!popups[1]?.url, 'the second popup');
+      completeSignIn(popups[1], USER);
+      expect(await second).toEqual({ ok: true });
+
+      popups[0].close();
+      if (bridgeOf(popups[0])) completeSignIn(popups[0], OTHER);
+      await new Promise(resolve => setTimeout(resolve, 50));
+      expect(await tokenUser(provider)).toBe(USER);
+      expect(popups).toHaveLength(2);
+    }
+  );
+
   it('stopWaitingForPopup() leaves a silent run alone when no popup is open', async () => {
     const { provider } = await signedOutProvider();
     const release = provider.holdAutomaticPopups();

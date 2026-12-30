@@ -132,7 +132,8 @@ export class InMemoryCache implements AuthStrategy {
     if (this.popupInProgress() === null) return;
     // Resolves the newest run; the runs it replaced were handed over to it, so they are answered too.
     this._handOver?.(Promise.resolve({ accessToken: '', expiresOn: 0 }));
-    this._drop();
+    this._inFlight = null; // not `_drop()`: a token that is still valid stays
+    this._generation++;
   }
 
   private async _acquireInteractive(
@@ -150,6 +151,9 @@ export class InMemoryCache implements AuthStrategy {
       return { accessToken: '', expiresOn: 0, failure: 'busy' };
     }
     if (this._cached && this._isFresh(this._cached)) return this._cached;
+    // Nothing is in flight, yet a popup is open that MSAL lets no other replace (msal-browser 3/4, after
+    // `stopWaitingForPopup`). Asking anyway would only make its sign-in count as superseded.
+    if (this._inner.popupInProgress?.() === 'blocking') return { accessToken: '', expiresOn: 0, failure: 'busy' };
 
     const generation = this._generation;
     const handOver = this._inFlight ? this._handOver : null;
