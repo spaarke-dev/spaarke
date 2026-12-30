@@ -955,9 +955,11 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// </summary>
     /// <param name="ownerLookups">bff-performance-r1 task 010 (FR-06): the post-send job run's configuration cache; <see langword="null"/>
     /// takes the send request's (<see cref="SendCommunicationRequest.OwnerConfigurationReads"/>, itself null off the send route).</param>
+    /// <param name="senderMayNameRecord">#4934: <see cref="ThreadResolutionRequest.SenderMayNameRecord"/>.</param>
     internal async Task ResolveOutboundThreadAsync(
         Guid communicationId, SendCommunicationRequest request, string correlationId, CancellationToken ct,
-        Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache? ownerLookups = null)
+        Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache? ownerLookups = null,
+        Func<string, Guid, CancellationToken, Task<bool>>? senderMayNameRecord = null)
     {
         // (1) FR-19 explicit target: mirror the Message path — stamp the supplied thread directly and skip
         // find-or-create. AssignExplicitThreadAsync is self-contained best-effort / non-fatal (NFR-02): a stamp
@@ -993,6 +995,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                     CreatePrivate = request.CreateThreadPrivate,
                     // Task 010 (FR-06): a new record thread's owner reads the send's or the job run's configuration cache.
                     OwnerLookups = ownerLookups ?? request.OwnerConfigurationReads,
+                    SenderMayNameRecord = senderMayNameRecord,
                 },
                 ct);
         }
@@ -1151,7 +1154,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             // That send FAILS: what it stored is undone and the sender gets the 503 (#4318: the 409 when the thread refused it), before any enrichment, participant index, owner
             // step or notification. #4212: the same holds when the thread it names, or its pair's thread, could not be stamped.
             var sent = await ResolveSentMessageThreadAsync(
-                communicationId, request, preparedRecord, senderParticipant.RecordId, correlationId, afterSendCt);
+                communicationId, request, preparedRecord, senderParticipant.RecordId, httpContext, correlationId, afterSendCt);
             if (sent.NotFiled)
             {
                 throw await UndoUnreadableMessageAsync(
@@ -2229,7 +2232,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// </summary>
     private async Task<SentMessageThread> ResolveSentMessageThreadAsync(
         Guid communicationId, SendCommunicationRequest request, DataverseEntity preparedRecord, Guid senderSystemUserId,
-        string correlationId, CancellationToken ct)
+        HttpContext sentBy, string correlationId, CancellationToken ct)
     {
         var deferOwner = new List<Access.DirectOwnerJoin>(1);
         var stampFaults = new List<Exception>(1); // #4318: why a named thread was not stamped
@@ -2276,7 +2279,8 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         var joined = new List<ThreadAssignment>();
         var threadId = await ResolveOutboundMessageThreadAsync(
             communicationId, request, correlationId, ct, deferOwner: deferOwner, createWhenNoChannelKey: outboundDirect,
-            directThreadOwner: outboundDirect ? senderSystemUserId : null, joined: joined, faults: stampFaults);
+            directThreadOwner: outboundDirect ? senderSystemUserId : null, joined: joined, faults: stampFaults,
+            senderMayNameRecord: SenderMayRead(sentBy));
         // #4114 / #4212: filed under no record and into no thread (a create that faulted, or a named ThreadId whose stamp faulted).
         var notFiled = threadId is null && IsUnfiledMessageSend(request, preparedRecord);
         // #4211 (reviews): a named thread the reply joined that is not anchored to a record: a Direct thread, or a join that grants
@@ -2533,7 +2537,8 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         Guid communicationId, SendCommunicationRequest request, string correlationId, CancellationToken ct,
         CommunicationDirection direction = CommunicationDirection.Outgoing, bool requireOpenDefaultThread = false,
         List<Access.DirectOwnerJoin>? deferOwner = null, bool createWhenNoChannelKey = false, Guid? directThreadOwner = null,
-        List<ThreadAssignment>? joined = null, List<Exception>? faults = null)
+        List<ThreadAssignment>? joined = null, List<Exception>? faults = null,
+        Func<string, Guid, CancellationToken, Task<bool>>? senderMayNameRecord = null)
     {
         if (request.ThreadId.HasValue)
         {
@@ -2562,6 +2567,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                     RequireOpenDefaultThread = requireOpenDefaultThread,
                     CreateWhenNoChannelKey = createWhenNoChannelKey,
                     DirectThreadOwnerSystemUserId = directThreadOwner,
+                    SenderMayNameRecord = senderMayNameRecord,
                 },
                 ct);
 
@@ -3173,7 +3179,8 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             // send (bff-performance-r1 task 021): the message is on its record's timeline when the response returns.
             if (communicationId.HasValue && (!request.DeferPostSend || request.ResolveThreadInline))
             {
-                await TimeSendStage("thread", () => ResolveOutboundThreadAsync(communicationId.Value, request, correlationId, afterSendCt));
+                await TimeSendStage("thread", () => ResolveOutboundThreadAsync(
+                    communicationId.Value, request, correlationId, afterSendCt, senderMayNameRecord: SenderMayRead(httpContext)));
             }
 
             // Step 7 (best-effort), at its place below for an inline tail; for a deferred tail BEFORE the job is queued (task 021, FR-01).
@@ -3255,12 +3262,13 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             var enrichedInline = false;
             if (request.DeferPostSend && communicationId.HasValue)
             {
+                var threadNameRecordId = await ThreadNameRecordIdAsync(request, preparedRecord, httpContext, afterSendCt);
                 // Review fix (task 021, #d021): an attachment whose version was not recorded keeps the tail inline (see AttachmentVersionsPinned).
                 deferred = AttachmentVersionsPinned(attachmentSources, communicationId.Value, correlationId)
                     && await TimeSendStage("enqueue-post-send", () => TryEnqueuePostSendAsync(
                         communicationId.Value, archive && archiveOutgoingOptIn, request,
                         CallerResolution.ResolveObjectId(httpContext?.User), preparedRecord?.GetAttributeValue<EntityReference>("sprk_sentby")?.Id,
-                        correlationId, attachmentSources));
+                        correlationId, attachmentSources, threadNameRecordId));
                 if (!deferred)
                 {
                     // The fallback takes the job's lock and leaves the markers of the steps it completed, so a job whose submit
@@ -3269,7 +3277,8 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                     deferred = inlinePostSendOwner is null;
                     if (!deferred && !request.ResolveThreadInline)
                     {
-                        await TimeSendStage("thread", () => ResolveOutboundThreadAsync(communicationId.Value, request, correlationId, afterSendCt));
+                        await TimeSendStage("thread", () => ResolveOutboundThreadAsync(
+                            communicationId.Value, request, correlationId, afterSendCt, senderMayNameRecord: SenderMayRead(httpContext)));
                     }
                 }
             }
@@ -3579,7 +3588,8 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             // send (bff-performance-r1 task 021): the message is on its record's timeline when the response returns.
             if (communicationId.HasValue && (!request.DeferPostSend || request.ResolveThreadInline))
             {
-                await TimeSendStage("thread", () => ResolveOutboundThreadAsync(communicationId.Value, request, correlationId, afterSendCt));
+                await TimeSendStage("thread", () => ResolveOutboundThreadAsync(
+                    communicationId.Value, request, correlationId, afterSendCt, senderMayNameRecord: SenderMayRead(httpContext)));
             }
 
             // Step 7 (best-effort), at its place below for an inline tail; for a deferred tail BEFORE the job is queued (task 021, FR-01).
@@ -3666,11 +3676,12 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             var enrichedInline = false;
             if (request.DeferPostSend && communicationId.HasValue)
             {
+                var threadNameRecordId = await ThreadNameRecordIdAsync(request, preparedRecord, httpContext, afterSendCt);
                 // Review fix (task 021, #d021): an attachment whose version was not recorded keeps the tail inline (see AttachmentVersionsPinned).
                 deferred = AttachmentVersionsPinned(attachmentSources, communicationId.Value, correlationId)
                     && await TimeSendStage("enqueue-post-send", () => TryEnqueuePostSendAsync(
                         communicationId.Value, archive && archiveOutgoingOptIn, request, userObjectId, senderSystemUserId, correlationId,
-                        attachmentSources));
+                        attachmentSources, threadNameRecordId));
                 if (!deferred)
                 {
                     // The fallback takes the job's lock and leaves the markers of the steps it completed, so a job whose submit
@@ -3679,7 +3690,8 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                     deferred = inlinePostSendOwner is null;
                     if (!deferred && !request.ResolveThreadInline)
                     {
-                        await TimeSendStage("thread", () => ResolveOutboundThreadAsync(communicationId.Value, request, correlationId, afterSendCt));
+                        await TimeSendStage("thread", () => ResolveOutboundThreadAsync(
+                            communicationId.Value, request, correlationId, afterSendCt, senderMayNameRecord: SenderMayRead(httpContext)));
                     }
                 }
             }
@@ -4118,6 +4130,27 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             _logger.LogWarning(ex, "The sender's rights on the related {Entity} could not be checked; its name and number are left as they were.", table);
             return false;
         }
+    }
+
+    /// <summary>#4934: the sender's Read as a new thread's name asks it; <c>null</c> when no signed-in person sends.</summary>
+    private Func<string, Guid, CancellationToken, Task<bool>>? SenderMayRead(HttpContext? sentBy) =>
+        sentBy is null ? null : (table, recordId, ct) => SenderMayReadAsync(sentBy, table, recordId, ct);
+
+    /// <summary>
+    /// #4934: what the post-send job may name a new thread after (<see cref="CommunicationPostSendPayload.ThreadNameRecordId"/>), asked
+    /// here because the job has no caller to ask as. A send that resolves its thread in the request has asked there, so its job names none.
+    /// </summary>
+    private async Task<Guid?> ThreadNameRecordIdAsync(
+        SendCommunicationRequest request, DataverseEntity? row, HttpContext? sentBy, CancellationToken ct)
+    {
+        if (sentBy is null)
+            return null;
+
+        return !request.ResolveThreadInline && request.ThreadId is null && row is not null
+            && ThreadResolver.RecordToNameOf(row) is { } record
+            && await SenderMayReadAsync(sentBy, record.Table, record.RecordId, ct)
+                ? record.RecordId
+                : Guid.Empty;
     }
 
     /// <summary>
@@ -5614,13 +5647,16 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// <param name="senderSystemUserId">The sending systemuser resolved at send time (the row's <c>sprk_sentby</c>); the job bells it
     /// when the row names no sender (ontology-r1 condition b).</param>
     /// <param name="attachmentSources">The documents the send attached and the version of each it read (task 020 review fix).</param>
+    /// <param name="threadNameRecordId">#4934: <see cref="CommunicationPostSendPayload.ThreadNameRecordId"/>.</param>
     private Task<bool> TryEnqueuePostSendAsync(
         Guid communicationId, bool archive, SendCommunicationRequest request, string? requestedByObjectId, Guid? senderSystemUserId,
-        string correlationId, IReadOnlyList<OutboundAttachmentSource>? attachmentSources) =>
+        string correlationId, IReadOnlyList<OutboundAttachmentSource>? attachmentSources, Guid? threadNameRecordId) =>
         TryEnqueuePostSendAsync(
             PostSendPayloadFor(
                 communicationId, archive, request, requestedByObjectId, senderSystemUserId,
-                attachmentSources?.Select(s => new CommunicationPostSendAttachment(s.DocumentId, s.VersionId, s.ItemId)).ToArray()),
+                attachmentSources?.Select(s => new CommunicationPostSendAttachment(s.DocumentId, s.VersionId, s.ItemId)).ToArray())
+                with
+            { ThreadNameRecordId = threadNameRecordId },
             correlationId);
 
     /// <summary>Queues <paramref name="payload"/>, for an email (the overload above) or a Message (#4504), under the same bound.</summary>
