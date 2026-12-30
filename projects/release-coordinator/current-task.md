@@ -64,39 +64,35 @@ Imported 00:38Z, stored definitions right; NOT live in the app. The server's app
 | Other web resources | No single commit; full read-back of 301 on 2026-12-23 ~19:00Z | Restore points, `drift-20261223T1900Z` |
 | PCF | 24 controls, own versions; newest from `e25dd1a715` (2026-12-26): CommunicationActions 1.3.36, CommunicationConversationPanel 1.18.21, CommunicationMessageActions 1.0.15, SemanticSearchControl 1.1.103; CommunicationTimeline 1.0.17 from `aee6f64718`; FormWizardHost 1.0.2 from `4b9813e656` (2026-12-28 11:52Z) | Previous solution version; live files `pcf\*-build102-round` |
 
-## Open for the owner (survey of the sessions, 2026-12-30 15:47Z; next check compares with it)
+## Open for the owner (survey of the sessions, 2026-12-30 17:50Z; next check compares with it)
 
-The owner answers in the session that asked. Test data on dev: allowed inside the limits of root `CLAUDE.md` §6. Security details stay in the session that asked: this file is public.
+The owner answers in the session that asked. Test data on dev: allowed inside the limits of root `CLAUDE.md` section 6. Security details stay in the session that asked: this file is public.
 
-1. intake `local_2df7a54d-6642-484c-b142-188761c4df4e`: a one-time sign-in as Test User 1 with the command in its last message (12:2xZ). Also: a sign-in with the own account in ITS browser pane, for the look at the reconciliation page. Submitting a document from Copilot: (A) a small card where the person presses Submit (its and my recommendation), or (B) only the status question for now.
-2. ebilling `local_30cf05b5-ae55-4588-9fbb-b39b1093d5f6`: publish test passed 03:41Z, #4841 merged (`5c23b8f816`); nothing open.
-5. provisioning `local_c07833dc-a83d-4b31-af51-ec9ad3fd594f`, for the ACME cut: the test e-mail is done; still open: the look at Invoice Review, Procedures and Financials on dev. Also here, optional: the name of an ordinary ACME user for the save test. Later: the control plane deploy with #4945.
-6. uac-r2 `local_94feedd9-4df1-43b0-b64b-8f530ca3626a`: the two IP locks: answered, after IP's test (uac-r2, 2026-12-30). Later, data-onboarding's three batch columns.
-34. IP `local_81160a7a-39e8-4363-82bb-3c1491cfb17d`: signed in; its test needs the IP owner team and role on dev first (task 038b): expect a question for the owner's go there.
-7. ci-self-hosting `local_2bd1e4d1-f78e-4e18-93de-aeb33d98fc82`: NEW: add the ten alert resources to ACME now (its recommendation: yes, about 25 dollars a month; ACME changes only on the owner's own go there). Also: customers in their own Azure tenant sending alerts to Spaarke (recommend: not for now). Production window test: when convenient.
-9. `local_66265b0f-2d0e-43be-8529-dc63cfd08a91`: move the daily run until after the nightly checks (recommend yes). (CommunicationTimelineRegarding: deleted from dev 16:43Z on the owner's yes, see the deploy log.)
-10. accelerator-claude-r2 `local_a9fa34df-9cec-42c2-879e-e8a1ab01c174`: run L1 in Claude.
-11. mcp-r2 `local_78d748ef-bf3a-4c12-8666-8435eaf67108`: Copilot wording accepted (15:48Z). It will ask for the go on its project wrap-up (090).
-12. Here: two small add-in checks (`.md` file; remove a file during upload); Regenerate ribbon metadata ("later", do not ask). Optional: the two redirect URIs on the BFF's app registration.
-13. field-mapping `local_ea19e2cc-fbe1-4041-ac63-449ed8cccf6b`: #4343, leave copied fields empty when a new record does not get its access from the Restricted record they come from, with a message (recommend yes).
-15. rre-414 `local_40bb426b-9bac-41c2-a50a-b7093d6ec210`: where a larger set of test notices comes from (its proposal: B for the documents, A for the emails, D from first use; options in `projects/spaarke-rules-engine-r1/notes/task-509-interpreter-calibration.md` in #4707). Also: a second paid measurement (#4774), and updating the interpreter's Action row on dev.
-37. data-onboarding `local_88c89de6-2882-460f-aa55-f624cc20a6fd`: asked "Start task 042?"; I pointed it to root CLAUDE.md section 6 at 15:50Z (plan first, uac-r2 before code). If it stops again for this, it is the owner's.
-35. rre-408b `local_864c1c8b-d082-4476-ab70-226d6b6a85c0`: NEW: approve the screen texts for leaving out Tasks (the owner reads them there; the screen is built after that).
-16. rules-engine `local_4d54f7e0-1205-4439-b10a-98168ef2752f`: gitleaks (00:24Z a yes there, install not seen).
-18. ebilling `local_30cf05b5-ae55-4588-9fbb-b39b1093d5f6` #4482: answered, "Fix it first". ai-consolidation: "Open both" (13:48Z), working (#4815, #4816). word-add-in `local_d857e298-8a0c-4815-ae17-ca7e087eafa3`: a signed-in, read-only count on dev of stored attachment copies more open than their source (recommend yes). Also there: may it delete its leftover folder `C:\wt172d` (recommend yes if it holds nothing unsaved).
-19. spa-r4 `local_4f22de38-eff7-4c25-942f-5c42fcb0ec97`: leave the Bcc line out of e-mails downloaded in the portal (recommend yes). NEW: may it run one read-only look on dev for messages stored with a filing reference (recommend yes). Also: Events column widths (recommend: only the portal's configuration) and D-60's shared grid change (after its browser check). accelerator-r1 `local_733112e7-19ce-4e32-bf88-fa257400f6a8`: install the rebuilt RC1 zips. (field-mapping's guide change: done.)
-20. mcp-r3 `local_9eb81da0-c2c0-47c5-875c-c97aeb3c234f`: NEW: a limit on large Copilot creates at the same time (#4242; four at once took the server to about 3 GB). Also: add the ticked proposals to #4624 (recommend yes).
-21. spa-r4 #4817: built and live. Nothing open.
-28. spa-r4: bell every 5 minutes (#4938) and message threads (#4947) answered, both live on the dev portal; its check of #4947 is running.
-29. system-monitor `local_c77256be-5437-4c17-a693-ba947ce9cd45`: PC restart: the hang has eased, it now suggests waiting; nothing to decide. My two-hourly check is session-only: after a restart look at CronList.
+**Asked and waiting, newest first**
 
-25. admin monitoring `local_734d80f5-4971-40eb-881a-328cd02b2d29`: look at the empty "Held e-mails" view on dev. Its merge question (#4940) is covered by root CLAUDE.md section 6, and it is merged (`e33aa4b318`). messaging `local_200a8a1d-f1a7-42d0-8e6b-76cf53c42dca`: both earlier questions answered "Yes, both" (13:16Z), working. NEW: one yes/no question on a second small PR, now five places (recommend yes; what it is about stays in its session). rre-601: done, can be archived.
-30. ai-consolidation `local_f1dc2d00-b5fb-4521-a8b0-dc3eca6ef66f`: NEW: two checks that need the owner: a second person in the same browser profile (#4901), a source withdrawn and given back. One sitting. uac-r2: the first must pass on dev before ACME's users get the version, not before naming it; the second is no condition.
-33. code-reuse `local_3dd16224-8038-4d8d-a0bc-81c2570fc793`: NEW: six sign-in steps in an incognito window (about 5 minutes; needed before library 2.2.0 goes anywhere else, ACME included). Then: the sign-in screen for 18 older pages, and the go for 2.2.0.
-31. intake `local_2df7a54d-6642-484c-b142-188761c4df4e`: RQST-0034 approved by the owner (15:39Z); it now builds the RQST number into the Decision wizard on the owner's words. RQST-0032 and RQST-0033 stay at Awaiting approval as test records: nobody decides them.
-32. specialist-legal-agents `local_4b9e6f54-af11-4f41-854e-60f66968649b`: NEW: show the AI each playbook's acceptable fallback too (it recommends yes: 22 of 49 wrong topics trace back to it; it asks again before writing to dev). Also: treat three "Helios" files on master as false positives of its scan (its question; not checked by me).
-23. word-add-in (#4944 merged): run the live check of its first fix on dev (two test users, one marked e-mail, one test record; recommend yes, it stays inside the test data rule). Do not nudge.
-22. Worktree `C:\code_files\spaarke-wt-qa-4046` holds an uncommitted edit to `host-budget.json`: keep or drop is the owner's decision; nobody touches it.
+1. word-add-in `local_d857e298-8a0c-4815-ae17-ca7e087eafa3`: NEW: fix #4857, attachments stored but never finished (recommend yes). Its live check of the first fix passed (uac-r2 accepted). Older there: the signed-in, read-only count of stored attachment copies (yes); delete its leftover folder `C:\wt172d` (yes if it holds nothing unsaved). Do not nudge.
+2. specialist-legal-agents `local_4b9e6f54-af11-4f41-854e-60f66968649b`: NEW: write two prompt rows and a new firm profile version to dev, then rerun ten test reviews (recommend yes; it asks me right before it starts, no restart during the round). "Helios" files: answered.
+3. admin monitoring `local_734d80f5-4971-40eb-881a-328cd02b2d29`: NEW: switch system alerts on for dev only (recommend yes, but after IP's test and the locks: it is a setting change with a restart, and I do it only on the owner's yes, dev only). The "Held e-mails" view is checked. After that: name the administrator group, give people the role.
+4. messaging `local_200a8a1d-f1a7-42d0-8e6b-76cf53c42dca`: publish its second change as a public PR with neutral wording once its architecture tests pass (recommend yes, uac-r2 reviews before the merge).
+5. spa-r4 `local_4f22de38-eff7-4c25-942f-5c42fcb0ec97`: read-only look on dev for messages stored with a filing reference (yes); narrower Event and Description columns in the portal (yes); one marked Bcc test e-mail to test users after the deploy of #5008 (inside the test data rule: point it there if it stops for this).
+6. provisioning `local_c07833dc-a83d-4b31-af51-ec9ad3fd594f`, for the ACME cut: the look at Invoice Review, Procedures and Financials on dev. Also there: is the matter suggested for the test e-mail the right one? Optional: the name of an ordinary ACME user for the save test. Later: the control plane deploy with #4945.
+7. code-reuse `local_3dd16224-8038-4d8d-a0bc-81c2570fc793`: six sign-in steps in an incognito window (needed before library 2.2.0 goes anywhere else, ACME included), then the go for 2.2.0. The sign-in screen for the older pages: answered ("Add the screen"), being built.
+8. ci-self-hosting `local_2bd1e4d1-f78e-4e18-93de-aeb33d98fc82`: a permission request is open in its window since 17:28Z; only the owner can answer it. Test alert on ACME: owner said yes there for 2026-12-31 after 12:05 PM Eastern; the owner writes to it then.
+9. field-mapping `local_ea19e2cc-fbe1-4041-ac63-449ed8cccf6b`: #4343, leave copied fields empty when a new record does not get its access from the Restricted record they come from, with a message (recommend yes).
+10. rre-414 `local_40bb426b-9bac-41c2-a50a-b7093d6ec210`: where a larger set of test notices comes from (its proposal: B for the documents, A for the emails, D from first use; `projects/spaarke-rules-engine-r1/notes/task-509-interpreter-calibration.md` in #4707); a second paid measurement (#4774); the interpreter's Action row on dev.
+11. intake `local_2df7a54d-6642-484c-b142-188761c4df4e`: a one-time sign-in as Test User 1; a sign-in with the own account in ITS browser pane for the reconciliation page. RQST-0032 and RQST-0033 stay undecided.
+12. quality triage `local_66265b0f-2d0e-43be-8529-dc63cfd08a91`: move the daily run until after the nightly checks (recommend yes).
+13. mcp-r3 `local_9eb81da0-c2c0-47c5-875c-c97aeb3c234f`: add the ticked proposals to #4624 (recommend yes).
+14. accelerator-claude-r2 `local_a9fa34df-9cec-42c2-879e-e8a1ab01c174`: run L1 in Claude. accelerator-r1 `local_733112e7-19ce-4e32-bf88-fa257400f6a8`: install the rebuilt RC1 zips.
+15. Here: two small add-in checks (`.md` file; remove a file during upload). Optional: the two redirect URIs on the BFF's app registration. Worktree `C:\code_files\spaarke-wt-qa-4046` holds an uncommitted edit to `host-budget.json`: keep or drop; nobody touches it.
+
+**Put off by the owner (do not ask):** Regenerate ribbon metadata ("later"); ai-consolidation's two-person check (#4901, "Later", 17:20Z; must pass on dev before ACME's users get the version).
+
+**Expected later:** IP `local_81160a7a-39e8-4363-82bb-3c1491cfb17d`: the go for its team and role (038b). uac-r2: data-onboarding's three batch columns. rules-engine: gitleaks (a yes there, install not seen).
+
+**Answered since 15:47Z, sessions working:** intake (Copilot card with Submit), ebilling (change both date columns: code live on dev FIRST, then I convert the columns on its request; other environments each need the owner's go), mcp-r2 (wrap-up), mcp-r3 (limit on large requests), rre-408b (screen texts), ontology ("Fix it here"), data-onboarding (moving, #5007).
+
+**Message sent this check:** spa-r4, 17:49Z: CI of #5008 is green. Look again: mcp-r3 (last words 17:27Z, checks running).
 
 ## Pull request
 
