@@ -12,7 +12,13 @@
  * given, and the text it wrote last.
  */
 
-import { getComposeDraft, hasComposeDraft, saveComposeDraft } from './composeDraftStore';
+import {
+  getComposeDraft,
+  hasComposeDraft,
+  saveComposeDraft,
+  savedComposeDraft,
+  type SavedComposeDraft,
+} from './composeDraftStore';
 
 /** What this module asks of an editor. An editor that does not say what it loaded has every text written. */
 export interface DraftEditor {
@@ -46,6 +52,11 @@ export class ComposeOwnDraft {
     const stored = getComposeDraft(id)?.html;
     const known = this._storedOf(id);
     return stored !== undefined && known !== null && stored !== known;
+  }
+
+  /** The document that another window saved draft `id` as, when nothing was typed here since. */
+  savedAs(id: string | undefined): SavedComposeDraft | null {
+    return id && this.isUnchanged(id) && !hasComposeDraft(id) ? savedComposeDraft(id) : null;
   }
 
   /** Show the newer text of draft `id` from another window, unless the text was changed here. */
