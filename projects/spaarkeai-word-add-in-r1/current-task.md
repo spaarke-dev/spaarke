@@ -6,9 +6,9 @@
 
 | Field | Value |
 |-------|-------|
-| **Task** | #4857 (attachments stored but never finished). Owner go 2026-12-30 "Yes fix". Worktree `C:\wt4857`, branch `work/word-add-in-4857-attachment-finish`, head 0e175098b8, PR https://github.com/spaarke-dev/spaarke/pull/5044 |
-| **Step** | Built; one review done, its six findings fixed (da7a6060d3) with tests, every rule checked by removal. Running since 2026-12-30 evening: full tests (scratchpad `d57/`), a scoped re-check of da7a6060d3; uac-r2 (local_94feedd9-4df1-43b0-b64b-8f530ca3626a) asked to agree at the head |
-| **Next Action** | When all are clean and CI is green: merge (--merge), ask the Release coordinator to deploy dev, mark ISS-059 fixed, remove `C:\wt4857` with the safe script |
+| **Task** | #4857 (attachments stored but never finished). Owner go 2026-12-30 "Yes fix". Worktree `C:\wt4857`, branch `work/word-add-in-4857-attachment-finish`, head 8012f7dc04 plus a tests-only fix, PR https://github.com/spaarke-dev/spaarke/pull/5044 |
+| **Step** | uac-r2 AGREED at 8012f7dc04 (a clean master merge keeps it; any src change goes back to it; wants the landed SHA). Local first half on that head: only 3 failures, `OfficeDocumentCreateAssociationTests.Worker_AttachmentChildren_*`, which expected the removed second write (same cause as the red Router); being changed to "no update". Second half and size still running (scratchpad `d57/`); local ArchTests not run (another session's run, 5 GB free): run `run-arch57.sh` again |
+| **Next Action** | Push the test fix; when the second half, ArchTests (all three parts in CI) and the Router are clean: merge (--merge), send uac-r2 (local_94feedd9-4df1-43b0-b64b-8f530ca3626a) the landed SHA, ask the Release coordinator to deploy dev, mark ISS-059 fixed, remove `C:\wt4857` with the safe script |
 
 ### Design of #4857
 - The attachment's create writes every detail and `sprk_sourcetype` (`CreateDocumentRequest.AttachmentDetails`); no update follows. A MIME type over 100 characters is left out.
