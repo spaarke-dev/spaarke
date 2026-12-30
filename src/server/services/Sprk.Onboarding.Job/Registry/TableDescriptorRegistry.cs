@@ -92,7 +92,8 @@ public sealed partial class TableDescriptorRegistry
         foreach (var (file, descriptor) in read)
         {
             failures.AddRange(ColumnFailures(descriptor)
-                .Concat(ParentFailures(descriptor, unread))
+                .Concat(descriptor.NameColumns.Except(descriptor.Columns, StringComparer.Ordinal).Select(name => $"the name column '{name}' is not one of the columns."))
+                .Concat(ParentFailures(descriptor, unread, registered.Contains(descriptor.Table)))
                 .Concat(descriptor.Invariants
                     .Where(name => !registered[descriptor.Table].Contains(name, StringComparer.Ordinal))
                     .Select(name => $"no invariant '{name}' is registered for the table."))
@@ -147,6 +148,7 @@ public sealed partial class TableDescriptorRegistry
     private static IEnumerable<string?> NamesOf(TableDescriptor descriptor) =>
         new string?[] { descriptor.Table, descriptor.EntitySet, descriptor.PrimaryKey, descriptor.AlternateKeyName }
             .Concat(descriptor.Columns)
+            .Concat(descriptor.NameColumns)
             .Concat(descriptor.ParentLookups.SelectMany(l =>
                 l is null ? [null] : new string?[] { l.Column, l.TargetTable, l.TargetEntitySet, l.NavigationProperty.ToLowerInvariant() }));
 
@@ -169,7 +171,7 @@ public sealed partial class TableDescriptorRegistry
         }
     }
 
-    private IEnumerable<string> ParentFailures(TableDescriptor descriptor, HashSet<string> unread)
+    private IEnumerable<string> ParentFailures(TableDescriptor descriptor, HashSet<string> unread, bool hasRecordRules)
     {
         foreach (var lookup in descriptor.ParentLookups)
         {
@@ -187,6 +189,16 @@ public sealed partial class TableDescriptorRegistry
             if (lookup.Optional && FilingColumnsOf(descriptor.Table).Contains(lookup.Column, StringComparer.Ordinal))
             {
                 yield return $"the lookup '{lookup.Column}' is optional and files the row; a row is not loaded without its filing.";
+            }
+
+            if (lookup.Optional && hasRecordRules)
+            {
+                yield return $"the lookup '{lookup.Column}' is optional and the table has record rules; they would judge a row with a parent it is loaded without.";
+            }
+
+            if (lookup.Optional == string.IsNullOrWhiteSpace(lookup.WithoutIt))
+            {
+                yield return $"the lookup '{lookup.Column}' needs 'withoutIt' when it is optional, and only then.";
             }
 
             if (lookup.Reference && target is not null)

@@ -2179,6 +2179,40 @@ names nothing, is 503 `ONBOARDING_FALLBACK_TEAM_UNAVAILABLE` on this route and `
 import; the BFF log has the team's id and the reason. The answer states how many enabled people are in the team (service accounts and
 application users are not people), or null when that could not be read.
 
+**Confirming matches.** Some rows of an import count as the same as a record or as another row only when a person says so (task 034). While
+the batch is Staged, a member of the batch approver team who can read the batch looks at them with
+`GET /api/admin/onboarding/batches/{batchId}/match-pairs` (50 at a time, `?skip=50` for the next) and confirms them with
+`POST /api/admin/onboarding/batches/{batchId}/match-confirmations`, body
+`{ "file": "<file of the answer>", "pairs": [{ "pairId": "<pairId>", "shownHash": "<shownHash>" }] }`, 1 to 50 pairs. Then the batch is
+validated again, and the confirmed matches count.
+
+- The pairs are those of the batch's last validation. After another map run every match is confirmed anew.
+- Whoever created or staged the batch, or started one of its stages, cannot confirm, whatever `OnboardingAdmin__RequireFourEyes` says. This is
+  judged again when the confirmation is used: **whoever starts the next validation loses their own confirmations.** So one person confirms,
+  and another one starts the validation. A person who has left the approver team keeps the confirmations they gave while in it.
+- A record is shown as the person can read it. A value they cannot read is marked so (`standingIsReadable` is false), the source's value
+  beside it is left out as well, and they cannot confirm that pair; someone who can read it all can. A pair without `shownHash` cannot be
+  confirmed by the caller, and `code` says why: `record-not-available` (the record is missing or inactive, or they cannot read all of it) or
+  `not-confirmable` (nobody can: a source row of the pair is Secure or stands under a Secure record or row, or the source row is more
+  restricted than what it would become part of, or one of these is not known; correct the mapping or the source).
+- Each pair is answered on its own: confirmed, or a code. `changed`: the record changed since it was shown, so look again. `withdrawn`: the
+  person's own confirmation was deactivated, and another person confirms. `pair-unknown`: the last validation has no such pair.
+  `not-recorded`: it could not be written; try again.
+- Each confirmation is one Decision Record under the batch (action `onboarding.match.confirm`). It holds ids and hashes, no value of the
+  rows. To withdraw a wrong confirmation, a system administrator deactivates that record, and the batch is validated again.
+- The validation report has the same pairs in `sections.dedupe`: `toConfirm`, with `cannotBeConfirmed` where nobody can confirm one
+  (`secureOrNotDecided`, `moreRestricted`, `accessNotKnown`, `valuesNotKnown`: not known or too long to show, `tooManyPairs`: correct
+  the source or split the batch), and `confirmed`. The routes list the first 1,000 pairs; those
+  still to confirm come first, so confirm them, validate again, and look for the rest.
+- `forTheApprover` in the report has the numbers to look at before an approval, per table and never added up: `otherContacts`, `otherTables`,
+  `externalAccessNotKnown` (per column that gives access), `decidedAtLoad`, `rulesDecidedAtLoad`, `underBatchParent`, `severalParents`,
+  `filedInSecondPass` and `confirmedMatches`. Null means not known or not asked, not zero.
+- A match of a contact that a loaded row names in a column that gives access holds the batch back under `people` too (cause `tied-by-key`),
+  also when it is confirmed: until that contact can be asked about, take the rule out of the mapping (the import then
+  creates a second contact), or take the contact out of that column or its row out of the source.
+- Deploy a BFF with these routes before an import job that asks about matches; an older BFF confirms none. Until a validation of such a
+  job has run, both routes answer 409 `ONBOARDING_MATCH_PAIRS_CHANGED`.
+
 **Release order for a BFF that contains spaarke-data-onboarding-r1 task 015 slice 4e-2 (owner answers for an import).**
 `POST /api/onboarding/batches/{batchId}/owner-answers` tells the import job which team owns each row it is about to write. It answers
 nothing until both of these exist, so that BFF may be deployed before them. A later BFF, with the fallback team, may not: see the release

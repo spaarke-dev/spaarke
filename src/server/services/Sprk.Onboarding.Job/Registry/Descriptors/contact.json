@@ -3,6 +3,7 @@
   "entitySet": "contacts",
   "primaryKey": "contactid",
   "alternateKeyName": "sprk_contact_sourcekey",
+  "nameColumns": ["firstname", "lastname"],
   "columns": [
     "firstname",
     "lastname",

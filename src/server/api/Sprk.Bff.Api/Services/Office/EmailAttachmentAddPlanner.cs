@@ -549,7 +549,7 @@ public class EmailAttachmentAddPlanner
             ct: cancellationToken);
         if (string.IsNullOrEmpty(mark))
         {
-            // #4848: a first save that ended without all its attachments has finished too, and a re-save may add them at once.
+            // #4848: the email itself is done and no attachment is being saved any more, so a re-save may add what is missing at once.
             mark = await _cache.GetAsync<string>(
                 UploadFinalizationWorker.TenantIdForCache(_configuration),
                 resource: UploadFinalizationWorker.ProcessedMarkResource,

@@ -1176,6 +1176,7 @@ public class ImportBatchStateMachineTests
     [InlineData("onboarding.batch.approve", 100000002)] // the same action, Dismissed
     [InlineData("onboarding.batch.approve", null)]      // no outcome at all
     [InlineData("onboarding.batch.reject", 100000000)]  // another decision about the batch
+    [InlineData("onboarding.match.confirm", 100000000)] // a person's confirmation of one of its matches (task 034)
     [InlineData(null, 100000000)]                       // no action code
     public async Task Store_ValidatedToApproved_WithADecisionRecordThatIsNotAnApproval_IsRefused_AndNothingIsWritten(string? code, int? outcome)
     {

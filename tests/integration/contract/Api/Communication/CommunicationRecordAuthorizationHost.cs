@@ -535,11 +535,15 @@ public sealed class RecordingProbe : CallerRecordAccessProbe
 
     public Exception? ThrowOnEveryCall { get; set; }
 
+    /// <summary>The question on several records at once comes back one answer short.</summary>
+    public bool LeaveOutTheLastAnswer { get; set; }
+
     public void Reset()
     {
         _rights.Clear();
         _privileges.Clear();
         _unanswered.Clear();
+        LeaveOutTheLastAnswer = false;
         Calls.Clear();
         ThrowOnEveryCall = null;
     }
@@ -582,7 +586,7 @@ public sealed class RecordingProbe : CallerRecordAccessProbe
         return ThrowOnEveryCall is not null
             ? Task.FromException<IReadOnlyList<AccessRights>>(ThrowOnEveryCall)
             : Task.FromResult<IReadOnlyList<AccessRights>>(
-                targets.Select(t => Answer(callerBearerToken, t.EntitySet, t.RecordId)).ToArray());
+                targets.SkipLast(LeaveOutTheLastAnswer ? 1 : 0).Select(t => Answer(callerBearerToken, t.EntitySet, t.RecordId)).ToArray());
     }
 
     public override Task<bool> CallerHoldsPrivilegeAsync(

@@ -6,7 +6,7 @@
 .DESCRIPTION
     Three parts:
 
-    1. The PURE plan builder (no network): New-OnboardingMigrationRolePlan returns every privilege the role holds, with its depth and
+    1. The PURE plan builder (no network), over the rules of config/onboarding-migration-role.json: New-OnboardingMigrationRolePlan returns every privilege the role holds, with its depth and
        reason, and Assert-OnboardingMigrationRolePlan refuses (fail closed, named error) any plan that holds a bypass privilege, Delete,
        Share, a table outside the lists, a privilege or depth outside the rules, or prvOverrideCreatedOnCreatedBy without a reason. The
        table is the uac-r2 ruling of 2026-12-08 (projects/spaarke-data-onboarding-r1/notes/migration-role-privileges.md lists each row).
@@ -35,116 +35,6 @@ Set-StrictMode -Version 3.0
 $ErrorActionPreference = 'Stop'
 
 # ---------------------------------------------------------------------------------------------------------------
-# Constants (the role id is fixed: Set-OnboardingMigrationUser.ps1 finds the role's business-unit copy through it)
-# ---------------------------------------------------------------------------------------------------------------
-
-$script:RoleId = '743346f6-f4ef-4fcc-b6b0-b7185a301e82'
-$script:RoleName = 'Spaarke Onboarding Migration'
-$script:DevUrl = 'https://spaarkedev1.crm.dynamics.com'
-
-# Task 012's seven loaded tables (Setup-OnboardingLandingSchema.ps1 $SourceKeyTargets, design section 6.2 order). A Pester test keeps them
-# equal. sprk_externalidentifier is not one of them (owner decision Q-O5, 2026-12-10).
-$script:R1Tables = @('sprk_organization', 'contact', 'sprk_matter', 'sprk_project', 'sprk_event', 'sprk_communication', 'sprk_document')
-# Task 011's batch bookkeeping. sprk_importbatch rows are the job's own (no Assign). sprk_processingjob stage runs are owned by the batch
-# approver team (uac-r2 round 2, 2026-12-08), so that table alone also holds Assign at Deep.
-$script:BatchTables = @('sprk_importbatch', 'sprk_processingjob')
-$script:ProcessingJobTable = 'sprk_processingjob'
-# The reference tables R1 rows bind (Q-021-1, uac-r2 ruling).
-$script:ReferenceTables = @('sprk_mattertype_ref', 'sprk_practicearea_ref', 'sprk_eventtype_ref', 'sprk_organizationtype_ref', 'sprk_contacttype_ref', 'sprk_projecttype_ref')
-# The tables the field mappings are read from (uac-r2 2026-12-24): Read at Global and nothing else. At a narrower depth Dataverse leaves
-# rows out and says nothing, so Test-OnboardingIdentityRoles also proves the depth the identity really has.
-$script:MappingReadTables = @('sprk_recordtype_ref', 'sprk_fieldmappingprofile', 'sprk_fieldmappingrule')
-# No systemuser (uac-r2 2026-12-27): the job reads no user row, and Dataverse offers no own-row depth for it (Local is the lowest).
-$script:IdentityTables = @('team', 'businessunit')
-$script:OverridePrivilege = 'prvOverrideCreatedOnCreatedBy'
-
-# The reserved business units (NFR-05): the migration user is never placed in one, nor a member of any of their teams. Never an operator
-# parameter. Read by Get-OnboardingReservedUnits from the SAME sources provisioning and the BFF use (review round 2, uac-r2):
-#   - Secure Record: config/secure-record-owner-role.json businessUnitName (provisioning's SecureRecordOwnerRoleSet.Embedded; the BFF's
-#     SecureRecord:BusinessUnitName defaults to the same name and no stamp template sets it);
-#   - External Collaborators: config/external-collaborator-role.json businessUnit.name (= the BFF's ExternalCollaboratorPlacement constant);
-#   - Direct Messages: provisioning's CustomerOwnerTeamsProcedure.DefaultDirectMessageBusinessUnitName (the BFF's DirectMessageOwnerTeam has
-#     NO fallback: unset DirectMessage:BusinessUnitName means "not configured"); no config file carries the name;
-#   - Spaarke Ontology Writer: provisioning's SecureRecordSetupProcedure.OntologyWriterBusinessUnitName (CustomerBusinessUnitIntake also
-#     reserves it). Not required: provisioning creates it only where task 267 runs, and DEV has none.
-# Pester pins the two constants to their C# sources. A renamed reserved unit must be renamed in config too, or the script refuses.
-$script:DirectMessageBusinessUnitName = 'Spaarke Direct Messages'
-$script:OntologyWriterBusinessUnitName = 'Spaarke Ontology Writer'
-# Rows read per reserved-name lookup (provisioning's DataverseWebApiAppUserCreator.ReservedLookupCap); reaching it refuses.
-$script:ReservedLookupCap = 50
-$script:ConfigRoot = Join-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) 'config'
-
-# Privileges Dataverse puts on every new role (the same list scripts/ebilling/Deploy-EbillingBillingAdminRole.ps1 tolerates). The plan
-# never asks for them; a role holding them is not out of plan.
-$script:PlatformDefaults = @('prvReadPluginAssembly', 'prvReadPluginType', 'prvReadSdkMessage', 'prvReadSdkMessageProcessingStep',
-    'prvReadSdkMessageProcessingStepImage', 'prvCreateSharePointData', 'prvReadSharePointData', 'prvWriteSharePointData', 'prvReadSharePointDocument')
-
-# ---- The identity's planned roles (uac-r2 2026-12-25). Compared by ROOT role id: every business unit has its own copy of a role. -------
-
-$script:RouteDirect = 'direct'            # held by the application user itself
-$script:RouteDefaultTeam = 'default team' # through the default Owner team of the business unit the user is in now
-$script:RouteOtherTeam = 'other team'     # through any other team: never planned
-# "Spaarke Basic User" as SpaarkeMaster ships it (a Pester test keeps the id equal to the solution's role file).
-$script:BasicUserRoleId = '11f93c04-ddf6-f011-8406-7c1e520aa4df'
-# The ONLY roles the identity may hold, each by its ONE route. A change here is uac-r2's decision.
-$script:PlannedRoles = @(
-    [pscustomobject]@{ RootId = $script:RoleId; Name = $script:RoleName; Route = $script:RouteDirect }
-    [pscustomobject]@{ RootId = $script:BasicUserRoleId; Name = 'Spaarke Basic User'; Route = $script:RouteDefaultTeam }
-)
-
-# On the tables the job writes (R1 and batch), a role held through a team may add none of these rights, except the closed list below.
-$script:TeamRefusedRights = @('Create', 'Write', 'Delete', 'Share', 'Assign')
-# One line per right. MaxDepth: the reason holds up to this depth only, so a deeper right is refused. A change here is uac-r2's decision.
-$script:TeamRightExceptions = @(
-    [pscustomobject]@{ RoleRootId = $script:BasicUserRoleId; Table = 'contact'; Right = 'Create'; Route = $script:RouteDefaultTeam; MaxDepth = 'Basic'; Reason = 'the migration role holds it at a greater depth' }
-    [pscustomobject]@{ RoleRootId = $script:BasicUserRoleId; Table = 'contact'; Right = 'Write'; Route = $script:RouteDefaultTeam; MaxDepth = 'Basic'; Reason = 'the migration role holds it at a greater depth' }
-    [pscustomobject]@{ RoleRootId = $script:BasicUserRoleId; Table = 'contact'; Right = 'Assign'; Route = $script:RouteDefaultTeam; MaxDepth = 'Basic'; Reason = 'the migration role holds it at a greater depth' }
-    [pscustomobject]@{ RoleRootId = $script:BasicUserRoleId; Table = 'contact'; Right = 'Delete'; Route = $script:RouteDefaultTeam; MaxDepth = 'Basic'; Reason = 'owner decision 2026-12-25: the packaged role stays as it is' }
-    [pscustomobject]@{ RoleRootId = $script:BasicUserRoleId; Table = 'contact'; Right = 'Share'; Route = $script:RouteDefaultTeam; MaxDepth = 'Basic'; Reason = 'owner decision 2026-12-25: the packaged role stays as it is' }
-)
-
-$script:DepthRank = @{ Basic = 0; Local = 1; Deep = 2; Global = 3 }
-$script:OutputNotice = 'Which roles an identity or a team holds, and the results of this check, stay out of git: do not commit this output.'
-
-# The rules: table -> verb -> depth. The ONLY privileges a plan may hold (plus the override, with a reason).
-function Get-OnboardingMigrationRoleRules {
-    $rules = [ordered]@{}
-    foreach ($t in $script:R1Tables) {
-        $rules[$t] = [ordered]@{ Create = 'Deep'; Read = 'Deep'; Write = 'Deep'; Append = 'Deep'; AppendTo = 'Deep'; Assign = 'Deep' }
-    }
-    foreach ($t in $script:BatchTables) {
-        $rules[$t] = [ordered]@{ Create = 'Deep'; Read = 'Deep'; Write = 'Deep'; Append = 'Deep'; AppendTo = 'Deep' }
-    }
-    $rules[$script:ProcessingJobTable]['Assign'] = 'Deep'
-    foreach ($t in $script:ReferenceTables) { $rules[$t] = [ordered]@{ Read = 'Global'; AppendTo = 'Global' } }
-    foreach ($t in $script:MappingReadTables) { $rules[$t] = [ordered]@{ Read = 'Global' } }
-    $rules['team'] = [ordered]@{ Read = 'Global' }
-    $rules['businessunit'] = [ordered]@{ Read = 'Global' }
-    return $rules
-}
-
-function Get-OnboardingMigrationRoleConstants {
-    return [pscustomobject]@{
-        RoleId           = $script:RoleId
-        RoleName         = $script:RoleName
-        DevUrl           = $script:DevUrl
-        R1Tables         = $script:R1Tables
-        BatchTables      = $script:BatchTables
-        ReferenceTables  = $script:ReferenceTables
-        MappingReadTables = $script:MappingReadTables
-        PlannedRoles     = $script:PlannedRoles
-        TeamRefusedRights = $script:TeamRefusedRights
-        TeamRightExceptions = $script:TeamRightExceptions
-        OutputNotice     = $script:OutputNotice
-        IdentityTables   = $script:IdentityTables
-        PlatformDefaults = $script:PlatformDefaults
-        DirectMessageBusinessUnitName = $script:DirectMessageBusinessUnitName
-        OntologyWriterBusinessUnitName = $script:OntologyWriterBusinessUnitName
-        ReservedLookupCap = $script:ReservedLookupCap
-    }
-}
-
-# ---------------------------------------------------------------------------------------------------------------
 # Refusals
 # ---------------------------------------------------------------------------------------------------------------
 
@@ -161,6 +51,164 @@ function Get-OnboardingRefusalCode($ErrorRecordOrException) {
         $ex = $ex.InnerException
     }
     return $null
+}
+
+# ---------------------------------------------------------------------------------------------------------------
+# The plan file: config/onboarding-migration-role.json. The onboarding job embeds the same file and checks itself against it.
+# A change of the file is uac-r2's decision. A Pester test pins every value.
+# ---------------------------------------------------------------------------------------------------------------
+
+$script:ConfigRoot = Join-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) 'config'
+$script:DepthRank = @{ Basic = 0; Local = 1; Deep = 2; Global = 3 }
+$script:RouteDirect = 'direct'            # held by the application user itself
+$script:RouteDefaultTeam = 'default team' # through the default Owner team of the business unit the user is in now
+$script:RouteOtherTeam = 'other team'     # through any other team: never planned
+$script:TableGroups = @('loaded', 'batch', 'stageRun', 'reference', 'mapping', 'automation', 'identity')
+
+<#
+    Reads and checks the plan file. A missing or unknown field, a blank value, a depth, route or group that is not known refuses
+    (onboarding.role.plan_file). Hash: SHA-256 of the text with LF line ends, the same value the job reports.
+#>
+function Read-OnboardingRolePlanFile {
+    param([string]$Path = (Join-Path $script:ConfigRoot 'onboarding-migration-role.json'))
+    $refuse = { param($why) throw (New-OnboardingRefusal 'onboarding.role.plan_file' "${Path}: $why. Nothing was read from or written to an environment.") }
+    try {
+        $text = [System.IO.File]::ReadAllText($Path).Replace("`r`n", "`n")
+        $file = ConvertFrom-Json -InputObject $text -ErrorAction Stop
+    } catch { & $refuse "the file cannot be read ($($_.Exception.Message))" }
+    $fields = {
+        param($node, [string[]]$names, $where)
+        if ($node -isnot [System.Management.Automation.PSCustomObject]) { & $refuse "$where is not an object" }
+        $has = @($node.PSObject.Properties | ForEach-Object { $_.Name })
+        foreach ($n in $names) { if ($has -cnotcontains $n) { & $refuse "$where has no field '$n'" } }
+        foreach ($n in $has) { if ($names -cnotcontains $n) { & $refuse "$where has the unknown field '$n'" } }
+    }
+    $texts = { param($list, $where) if ($list -isnot [array] -or $list.Count -eq 0 -or @($list | Where-Object { $_ -isnot [string] -or -not $_.Trim() }).Count) { & $refuse "$where is not a list of texts" } }
+    $filled = { param($node, $where) foreach ($p in $node.PSObject.Properties) { if ($p.Value -isnot [string] -or -not $p.Value.Trim()) { & $refuse "$where.$($p.Name) is not a text" } } }
+
+    & $fields $file @('changesAreDecidedBy', 'role', 'tables', 'platformDefaults', 'plannedRoles', 'teamRefusedRights', 'teamRightExceptions') 'the file'
+    if (@($file.PSObject.Properties)[0].Name -cne 'changesAreDecidedBy' -or -not ([string]$file.changesAreDecidedBy).Trim()) { & $refuse "its first field does not say who decides a change" }
+    & $fields $file.role @('id', 'name') 'role'; & $filled $file.role 'role'
+    $groups = @($file.tables | ForEach-Object { & $fields $_ @('group', 'names', 'rights') 'tables'; $_.group })
+    if (($groups -join ',') -cne ($script:TableGroups -join ',')) { & $refuse "the groups of 'tables' are not $($script:TableGroups -join ', ')" }
+    $seen = @()
+    foreach ($g in $file.tables) {
+        & $texts $g.names "tables.$($g.group).names"
+        $seen += $g.names
+        $rights = @($g.rights.PSObject.Properties)
+        if ($rights.Count -eq 0) { & $refuse "tables.$($g.group).rights is empty" }
+        foreach ($r in $rights) { if ($script:DepthRank.Keys -cnotcontains [string]$r.Value) { & $refuse "tables.$($g.group).rights.$($r.Name) has no known depth" } }
+    }
+    if (@($seen | Select-Object -Unique).Count -ne $seen.Count) { & $refuse 'a table stands in two places' }
+    & $texts $file.platformDefaults 'platformDefaults'
+    & $texts $file.teamRefusedRights 'teamRefusedRights'
+    $routes = @($script:RouteDirect, $script:RouteDefaultTeam)
+    foreach ($p in $file.plannedRoles) { & $fields $p @('rootId', 'name', 'route') 'plannedRoles'; & $filled $p 'plannedRoles'; if ($routes -cnotcontains $p.route) { & $refuse "plannedRoles has the unknown route '$($p.route)'" } }
+    foreach ($x in $file.teamRightExceptions) {
+        & $fields $x @('roleRootId', 'table', 'right', 'route', 'maxDepth', 'reason') 'teamRightExceptions'; & $filled $x 'teamRightExceptions'
+        if ($routes -cnotcontains $x.route -or $script:DepthRank.Keys -cnotcontains $x.maxDepth) { & $refuse 'teamRightExceptions has an unknown route or depth' }
+    }
+    if (@($file.plannedRoles | Where-Object { $_.rootId -eq $file.role.id -and $_.route -eq $script:RouteDirect }).Count -ne 1) { & $refuse 'plannedRoles does not hold the role itself, held directly' }
+    $hash = [Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData([System.Text.UTF8Encoding]::new($false).GetBytes($text))).ToLowerInvariant()
+    return [pscustomobject]@{ Content = $file; Hash = $hash }
+}
+
+function Get-PlanTables([string]$Group) { @(($script:PlanFile.Content.tables | Where-Object { $_.group -ceq $Group }).names) }
+
+# ---------------------------------------------------------------------------------------------------------------
+# Constants (the role id is fixed: Set-OnboardingMigrationUser.ps1 finds the role's business-unit copy through it)
+# ---------------------------------------------------------------------------------------------------------------
+
+$script:PlanFile = Read-OnboardingRolePlanFile
+$script:RoleId = $script:PlanFile.Content.role.id
+$script:RoleName = $script:PlanFile.Content.role.name
+$script:DevUrl = 'https://spaarkedev1.crm.dynamics.com'
+
+# Task 012's seven loaded tables (Setup-OnboardingLandingSchema.ps1 $SourceKeyTargets, design section 6.2 order). A Pester test keeps them
+# equal. sprk_externalidentifier is not one of them (owner decision Q-O5, 2026-12-10).
+$script:R1Tables = @(Get-PlanTables 'loaded')
+# Task 011's batch bookkeeping. sprk_importbatch rows are the job's own (no Assign). sprk_processingjob stage runs are owned by the batch
+# approver team (uac-r2 round 2, 2026-12-08), so that table alone also holds Assign at Deep.
+$script:ProcessingJobTable = [string]@(Get-PlanTables 'stageRun')[0]
+$script:BatchTables = @(Get-PlanTables 'batch') + @(Get-PlanTables 'stageRun')
+# The reference tables R1 rows bind (Q-021-1, uac-r2 ruling).
+$script:ReferenceTables = @(Get-PlanTables 'reference')
+# The tables the field mappings are read from (uac-r2 2026-12-24): Read at Global and nothing else. At a narrower depth Dataverse leaves
+# rows out and says nothing, so Test-OnboardingIdentityRoles also proves the depth the identity really has.
+$script:MappingReadTables = @(Get-PlanTables 'mapping')
+# The table of classic workflows, business rules and cloud flows (uac-r2 2026-12-29): Read at Global and nothing else, for the same reason.
+$script:AutomationReadTables = @(Get-PlanTables 'automation')
+# No systemuser (uac-r2 2026-12-27): the job reads no user row, and Dataverse offers no own-row depth for it (Local is the lowest).
+$script:IdentityTables = @(Get-PlanTables 'identity')
+$script:OverridePrivilege = 'prvOverrideCreatedOnCreatedBy'
+
+# The reserved business units (NFR-05): the migration user is never placed in one, nor a member of any of their teams. Never an operator
+# parameter. Read by Get-OnboardingReservedUnits from the SAME sources provisioning and the BFF use (review round 2, uac-r2):
+#   - Secure Record: config/secure-record-owner-role.json businessUnitName (provisioning's SecureRecordOwnerRoleSet.Embedded; the BFF's
+#     SecureRecord:BusinessUnitName defaults to the same name and no stamp template sets it);
+#   - External Collaborators: config/external-collaborator-role.json businessUnit.name (= the BFF's ExternalCollaboratorPlacement constant);
+#   - Direct Messages: provisioning's CustomerOwnerTeamsProcedure.DefaultDirectMessageBusinessUnitName (the BFF's DirectMessageOwnerTeam has
+#     NO fallback: unset DirectMessage:BusinessUnitName means "not configured"); no config file carries the name;
+#   - Spaarke Ontology Writer: provisioning's SecureRecordSetupProcedure.OntologyWriterBusinessUnitName (CustomerBusinessUnitIntake also
+#     reserves it). Not required: provisioning creates it only where task 267 runs, and DEV has none.
+# Pester pins the two constants to their C# sources. A renamed reserved unit must be renamed in config too, or the script refuses.
+$script:DirectMessageBusinessUnitName = 'Spaarke Direct Messages'
+$script:OntologyWriterBusinessUnitName = 'Spaarke Ontology Writer'
+# Rows read per reserved-name lookup (provisioning's DataverseWebApiAppUserCreator.ReservedLookupCap); reaching it refuses.
+$script:ReservedLookupCap = 50
+
+# Privileges Dataverse puts on every new role (the same list scripts/ebilling/Deploy-EbillingBillingAdminRole.ps1 tolerates). The plan
+# never asks for them; a role holding them is not out of plan.
+$script:PlatformDefaults = @($script:PlanFile.Content.platformDefaults)
+
+# ---- The identity's planned roles (uac-r2 2026-12-25). Compared by ROOT role id: every business unit has its own copy of a role. -------
+
+# The ONLY roles the identity may hold, each by its ONE route. A change here is uac-r2's decision. "Spaarke Basic User" has the id that
+# SpaarkeMaster ships (a Pester test keeps them equal).
+$script:PlannedRoles = @($script:PlanFile.Content.plannedRoles | ForEach-Object { [pscustomobject]@{ RootId = $_.rootId; Name = $_.name; Route = $_.route } })
+
+# On the tables the job writes (R1 and batch), a role held through a team may add none of these rights, except the closed list below.
+$script:TeamRefusedRights = @($script:PlanFile.Content.teamRefusedRights)
+# One line per right. MaxDepth: the reason holds up to this depth only, so a deeper right is refused. A change here is uac-r2's decision.
+$script:TeamRightExceptions = @($script:PlanFile.Content.teamRightExceptions | ForEach-Object {
+        [pscustomobject]@{ RoleRootId = $_.roleRootId; Table = $_.table; Right = $_.right; Route = $_.route; MaxDepth = $_.maxDepth; Reason = $_.reason }
+    })
+
+$script:OutputNotice = 'Which roles an identity or a team holds, and the results of this check, stay out of git: do not commit this output.'
+
+# The rules: table -> verb -> depth. The ONLY privileges a plan may hold (plus the override, with a reason).
+function Get-OnboardingMigrationRoleRules {
+    $rules = [ordered]@{}
+    foreach ($g in $script:PlanFile.Content.tables) {
+        foreach ($t in $g.names) {
+            $rules[$t] = [ordered]@{}
+            foreach ($r in $g.rights.PSObject.Properties) { $rules[$t][$r.Name] = $r.Value }
+        }
+    }
+    return $rules
+}
+
+function Get-OnboardingMigrationRoleConstants {
+    return [pscustomobject]@{
+        RoleId           = $script:RoleId
+        RoleName         = $script:RoleName
+        DevUrl           = $script:DevUrl
+        R1Tables         = $script:R1Tables
+        BatchTables      = $script:BatchTables
+        ReferenceTables  = $script:ReferenceTables
+        MappingReadTables = $script:MappingReadTables
+        AutomationReadTables = $script:AutomationReadTables
+        PlanFileHash     = $script:PlanFile.Hash
+        PlannedRoles     = $script:PlannedRoles
+        TeamRefusedRights = $script:TeamRefusedRights
+        TeamRightExceptions = $script:TeamRightExceptions
+        OutputNotice     = $script:OutputNotice
+        IdentityTables   = $script:IdentityTables
+        PlatformDefaults = $script:PlatformDefaults
+        DirectMessageBusinessUnitName = $script:DirectMessageBusinessUnitName
+        OntologyWriterBusinessUnitName = $script:OntologyWriterBusinessUnitName
+        ReservedLookupCap = $script:ReservedLookupCap
+    }
 }
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -223,6 +271,7 @@ function Get-PrivilegeReason([string]$Table, [string]$Verb) {
         return 'an R1 row may point at the reference row (no change to the reference row)'
     }
     if ($script:MappingReadTables -contains $Table) { return 'the load reads the field mappings; below Global, rows would be missing without an error' }
+    if ($script:AutomationReadTables -contains $Table) { return 'the job lists the active workflows, business rules and flows; below Global, some would be missing without an error' }
     switch ($Table) {
         'team' { return 'recognise the business unit default teams and the reserved teams by id' }
         'businessunit' { return 'recognise the customer unit and the reserved units by id' }
@@ -287,7 +336,7 @@ function Assert-OnboardingMigrationRolePlan {
         }
         if (-not $p.Table) {
             if ($name -ne $script:OverridePrivilege) {
-                throw (New-OnboardingRefusal 'onboarding.role.privilege_out_of_list' "$label is not on any R1, batch, reference, mapping or identity table, and is not the created-on override.")
+                throw (New-OnboardingRefusal 'onboarding.role.privilege_out_of_list' "$label is not on any R1, batch, reference, mapping, automation or identity table, and is not the created-on override.")
             }
             if (-not $AllowCreatedOnOverride) {
                 throw (New-OnboardingRefusal 'onboarding.role.override_not_requested' "$name is in the plan without -IncludeCreatedOnOverride and -Reason.")
@@ -298,7 +347,7 @@ function Assert-OnboardingMigrationRolePlan {
             continue
         }
         if (-not $rules.Contains([string]$p.Table)) {
-            throw (New-OnboardingRefusal 'onboarding.role.table_out_of_list' "'$($p.Table)' is outside the R1, batch, reference, mapping and identity lists ($label).")
+            throw (New-OnboardingRefusal 'onboarding.role.table_out_of_list' "'$($p.Table)' is outside the R1, batch, reference, mapping, automation and identity lists ($label).")
         }
         # AppendTo before Append: the alternation takes the first branch that matches.
         if ($name -and $name -match '^(?i)prv(Create|Read|Write|AppendTo|Append|Assign)' -and $Matches[1] -ne $p.Verb) {
@@ -600,8 +649,8 @@ function Get-OnboardingRoleCopy([Parameter(Mandatory)][string]$BusinessUnitId) {
 # The user's roles: roleid -> { Name, RootId } (RootId = the root role the copy belongs to).
 function Get-OnboardingUserRoles([Parameter(Mandatory)][string]$UserId) {
     $m = [ordered]@{}
-    foreach ($r in (Get-DvValues "systemusers($UserId)/systemuserroles_association?`$select=roleid,name,_parentrootroleid_value")) {
-        $m[(Get-RoleRowId $r)] = [pscustomobject]@{ Name = [string]$r.name; RootId = ConvertTo-Lower $r._parentrootroleid_value }
+    foreach ($r in (Get-DvValues "systemusers($UserId)/systemuserroles_association?`$select=roleid,name,_parentrootroleid_value,_businessunitid_value")) {
+        $m[(Get-RoleRowId $r)] = [pscustomobject]@{ Name = [string]$r.name; RootId = ConvertTo-Lower $r._parentrootroleid_value; UnitId = ConvertTo-Lower $r._businessunitid_value }
     }
     return $m
 }
@@ -714,6 +763,7 @@ function Get-ReadFailure($ErrorRecord) { return ([string]$ErrorRecord.Exception.
                              root role AND on the unit's copy; only $script:TeamRightExceptions is accepted
       mapping_read_depth     the identity's effective Read on a mapping table, over all its roles, is not Global (the platform's own answer,
                              RetrieveUserSetOfPrivilegesByNames, which counts the roles of its teams)
+      automation_read_depth  the same for the table of workflows and flows
       unreadable             anything that could not be read, or not in full: never taken as "none"
     Sends GET only; never assigns or removes a role. Returns { Lines; Gaps }: no gap = passed.
 #>
@@ -725,6 +775,7 @@ function Test-OnboardingIdentityRoles {
     $done = { [pscustomobject]@{ Lines = $lines; Gaps = $gaps } }
     $unreadable = { param($what, $err) $gaps.Add("onboarding.roles.unreadable: $what could not be read ($(Get-ReadFailure $err)): refused, never taken as none") }
     $toUac = 'it goes to uac-r2; nothing was assigned or removed'
+    $lines.Add("role check: against config/onboarding-migration-role.json, sha256 $($script:PlanFile.Hash)")
 
     try { $user = Get-OnboardingAppUser $clientId } catch { & $unreadable 'the application user' $_; return & $done }
     if (-not $user) { $gaps.Add("onboarding.roles.user_missing: no application user carries applicationid ${clientId}: there is nothing to check"); return & $done }
@@ -749,18 +800,18 @@ function Test-OnboardingIdentityRoles {
         foreach ($t in $member) { $teams[(ConvertTo-Lower $t.teamid)] = $t }
     } catch { & $unreadable 'the teams the identity is in' $_ }
 
-    # Every role with its route: { Id; RootId; Name; Route; Via }.
+    # Every role with its route: { Id; RootId; UnitId; Name; Route; Via }.
     $held = [System.Collections.Generic.List[object]]::new()
     try {
         $direct = Get-OnboardingUserRoles $user.Id
-        foreach ($id in $direct.Keys) { $held.Add([pscustomobject]@{ Id = $id; RootId = $(if ($direct[$id].RootId) { $direct[$id].RootId } else { $id }); Name = $direct[$id].Name; Route = $script:RouteDirect; Via = 'held directly' }) }
+        foreach ($id in $direct.Keys) { $held.Add([pscustomobject]@{ Id = $id; RootId = $(if ($direct[$id].RootId) { $direct[$id].RootId } else { $id }); UnitId = $direct[$id].UnitId; Name = $direct[$id].Name; Route = $script:RouteDirect; Via = 'held directly' }) }
     } catch { & $unreadable 'the roles the identity holds itself' $_ }
     foreach ($tid in $teams.Keys) {
         $isDefault = $tid -eq $defaultId
         $via = if ($isDefault) { "through '$($teams[$tid].name)', the default team of its own business unit" } else { "through the team '$($teams[$tid].name)' ($tid)" }
         try {
-            foreach ($r in (Get-DvValues "teams($tid)/teamroles_association?`$select=roleid,name,_parentrootroleid_value")) {
-                $held.Add([pscustomobject]@{ Id = Get-RoleRowId $r; RootId = Get-RoleRowRootId $r; Name = [string]$r.name; Route = $(if ($isDefault) { $script:RouteDefaultTeam } else { $script:RouteOtherTeam }); Via = $via })
+            foreach ($r in (Get-DvValues "teams($tid)/teamroles_association?`$select=roleid,name,_parentrootroleid_value,_businessunitid_value")) {
+                $held.Add([pscustomobject]@{ Id = Get-RoleRowId $r; RootId = Get-RoleRowRootId $r; UnitId = ConvertTo-Lower $r._businessunitid_value; Name = [string]$r.name; Route = $(if ($isDefault) { $script:RouteDefaultTeam } else { $script:RouteOtherTeam }); Via = $via })
             }
         } catch { & $unreadable "the roles of the team '$($teams[$tid].name)' ($tid)" $_ }
     }
@@ -776,6 +827,10 @@ function Test-OnboardingIdentityRoles {
             $gaps.Add("onboarding.roles.other_route: '$($h.Name)' (root role $($h.RootId)) comes $($h.Via); it is planned by the route '$($plan[0].Route)' only. Refused: $toUac")
         }
         else { $lines.Add("role check: '$($h.Name)' $($h.Via): planned") }
+        if (-not $h.UnitId) { $gaps.Add("onboarding.roles.unreadable: the business unit of the role '$($h.Name)', $($h.Via), is not in the answer: refused") }
+        elseif ($h.UnitId -ne (ConvertTo-Lower $user.BusinessUnitId)) {
+            $gaps.Add("onboarding.roles.other_unit: '$($h.Name)' (root role $($h.RootId)), $($h.Via), is the copy of another business unit ($($h.UnitId)) than the identity's own. Refused: $toUac")
+        }
     }
     foreach ($p in $script:PlannedRoles) {
         if (@($held | Where-Object { $_.RootId -eq $p.RootId -and $_.Route -eq $p.Route }).Count -eq 0) {
@@ -808,8 +863,8 @@ function Test-OnboardingIdentityRoles {
         }
     }
 
-    # 3. The effective Read on the mapping tables, over all the identity's roles.
-    foreach ($t in $script:MappingReadTables) {
+    # 3. The effective Read on the mapping and automation tables, over all the identity's roles.
+    foreach ($t in @($script:MappingReadTables) + @($script:AutomationReadTables)) {
         try {
             $sfx = Get-OnboardingTableSuffix $t
             if (-not $sfx) { throw 'the table is not in the environment' }
@@ -818,7 +873,8 @@ function Test-OnboardingIdentityRoles {
         } catch { & $unreadable "the identity's effective Read on $t" $_; continue }
         if (@($grants | Where-Object { $_.Depth -eq 'Global' }).Count) { $lines.Add("role check: effective Read on $t is Global"); continue }
         $has = if ($grants.Count) { @($grants | ForEach-Object { $_.Depth } | Select-Object -Unique) -join ', ' } else { 'none' }
-        $gaps.Add("onboarding.roles.mapping_read_depth: the identity's effective Read on $t is $has, not Global: Dataverse would leave mapping rows out without an error")
+        $code, $rows = if ($script:AutomationReadTables -contains $t) { 'automation_read_depth', 'automations' } else { 'mapping_read_depth', 'mapping rows' }
+        $gaps.Add("onboarding.roles.${code}: the identity's effective Read on $t is $has, not Global: Dataverse would leave $rows out without an error")
     }
     return & $done
 }
@@ -986,6 +1042,7 @@ function Invoke-OnboardingMigrationUser {
 }
 
 Export-ModuleMember -Function @(
+    'Read-OnboardingRolePlanFile',
     'Get-OnboardingMigrationRoleRules', 'Get-OnboardingMigrationRoleConstants', 'New-OnboardingRefusal', 'Get-OnboardingRefusalCode',
     'Assert-OnboardingEnvironmentGuard', 'New-OnboardingMigrationRolePlan', 'Assert-OnboardingMigrationRolePlan', 'Get-PrivilegeSuffix',
     'Compare-OnboardingRolePrivileges', 'Get-DefaultTeamReadGaps', 'Get-DefaultTeamInheritedRights', 'Get-OnboardingRoleHolderGaps',

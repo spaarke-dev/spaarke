@@ -3,6 +3,7 @@ using FluentAssertions;
 using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse;
 using Spaarke.Dataverse.Onboarding;
+using Sprk.Onboarding.Job.Stages;
 using Sprk.Onboarding.Job.Stages.Validate;
 using Sprk.Onboarding.Job.Stages.Validate.Dedupe;
 using Xunit;
@@ -154,12 +155,51 @@ public class ValidateDedupeTests
         Counts(sample, Matters).Should().Equal(3, 0, 0, 0, 3, 3, 0);
         var report = sample.Report()!.Value.Json;
         report["tables"]![Clients]!["warned"]!.GetValue<int>().Should().Be(2);
-        report["sections"]!["referential"]!["loadedWithout"]!.ToJsonString().Should().Be("""{"tables":{"sprk_organization":{"sprk_primarycontact1":2}}}""");
+        report["sections"]!["referential"]!["loadedWithout"]!.ToJsonString().Should().Be("""{"tables":{"sprk_organization":{"sprk_primarycontact1":{"rows":2,"withoutIt":"E-mails to the organization go to main contact 2. Without both, reminders have no address to fall back on."}}}}""");
         report["sections"]!["dedupe"]!["decided"]![Clients]!["repointed"]!.GetValue<int>().Should().Be(0);
         var list = new StagedDecisionList(Clients, (string)report["tables"]![Clients]!["decisionsSha256"]!);
         var rows = await new AcceptedRows(new(sample.Job.Staging.Inner), new(sample.Job.Staging.Inner))
             .ReadAsync(StageFixture.BatchId, (await sample.MappingAsync())!, list, default).ToListAsync();
         rows.Select(row => row.Values.ContainsKey("sprk_primarycontact1")).Should().Equal(true, false, false, true);
+    }
+
+    [Fact]
+    public async Task Validate_TheRunNamesThePairsFileItStored_AlsoWhenItBlocks_AndAConfirmationLetsTheNextRunPass() // slice 10b
+    {
+        using var sample = await MappedAsync();
+        sample.Schema.Column(People, new ColumnMetadata("lastname", "String", true, false, 100, IsValidForCreate: true));
+
+        (await sample.ValidateAsync()).Should().Be(StageCodes.ValidationBlocked);
+
+        SectionCodes(sample).Should().Contain("ONBOARDING_MATCH_UNCONFIRMED");
+        var blocked = sample.PairsFile();
+        blocked.Pairs.Should().NotBeEmpty();
+        sample.Job.SetStatus(ImportBatchStatus.Staged);
+        sample.Routes.People.Confirmed = _ => true;
+
+        await sample.ValidateAsync();
+
+        SectionCodes(sample).Should().NotContain("ONBOARDING_MATCH_UNCONFIRMED");
+        sample.Report()!.Value.Json["forTheApprover"]![People]!["confirmedMatches"]!.GetValue<int>().Should().Be(blocked.Pairs.Count);
+        sample.PairsFile().Should().BeEquivalentTo(blocked, "a confirmation changes nothing about the pairs");
+    }
+
+    [Fact]
+    public async Task Validate_WhenTheRunCannotNameItsPairsFile_EndsWithoutAReport()
+    {
+        using var sample = await MappedAsync();
+        sample.Schema.Column(People, new ColumnMetadata("lastname", "String", true, false, 100, IsValidForCreate: true));
+        sample.Routes.People.Confirmed = _ =>
+        {
+            sample.Job.Tables.Change(OnboardingTables.Runs, sample.ValidateRun, ("sprk_status", new OptionSetValue(0)));
+            return true;
+        };
+
+        await FluentActions.Awaiting(() => sample.ValidateAsync()).Should().ThrowAsync<Exception>("the run is no longer this job's to end, and the sample says so");
+
+        sample.Job.Staging.Writes.Should().Contain("pairs file");
+        sample.Report().Should().BeNull();
+        sample.Job.Status.Should().Be(ImportBatchStatus.Staged);
     }
 
     [Fact]
@@ -366,14 +406,14 @@ public class ValidateDedupeTests
     }
 
     [Fact]
-    public async Task Validate_AnAccessGivingColumnThatNamesASkippedPerson_BlocksUnderDedupe()
+    public async Task Validate_AnAccessGivingColumnThatNamesASkippedPerson_BlocksUnderDedupeAndPeople()
     {
         using var sample = await MappedAsync(cases: Cases.Replace("SHUT,22", "SHUT,24", StringComparison.Ordinal));
         AddRecord(sample, null, "Gnu-Name", batch: null);
 
         (await sample.ValidateAsync()).Should().Be("ONBOARDING_VALIDATION_BLOCKED");
 
-        Blocking(sample).Should().Equal("dedupe");
+        Blocking(sample).Should().Equal("dedupe", "people");
         JsonNode section = sample.Report()!.Value.Json["sections"]!["dedupe"]!;
         SectionCodes(sample).Should().Equal("ONBOARDING_MATCH_UNCONFIRMED");
         section["unconfirmedKinds"]!["record"]!.GetValue<int>().Should().Be(1);

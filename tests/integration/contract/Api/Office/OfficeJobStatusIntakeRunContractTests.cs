@@ -4,6 +4,7 @@ using FluentAssertions;
 using Sprk.Bff.Api.Models;
 using Sprk.Bff.Api.Models.Office;
 using Sprk.Bff.Api.Tests.Shared.Office;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Api.Office;
@@ -18,16 +19,16 @@ namespace Sprk.Bff.Api.Tests.Api.Office;
 /// and would pass <c>JobOwnershipFilter</c>. The only difference is <c>sprk_jobtype</c>. The Office clone is the control:
 /// it proves the arrangement would serve the row, so the 404 for the intake clone is the job-type rule and nothing else.
 /// </remarks>
-public class OfficeJobStatusIntakeRunContractTests
+public class OfficeJobStatusIntakeRunContractTests(OfficeVersionSaveSharedHost fixture)
+    : SharedHostTest<OfficeVersionSaveSharedHost>(fixture), IClassFixture<OfficeVersionSaveSharedHost>
 {
     private static readonly byte[] Docx = MinimalDocx.Create("intake run isolation");
 
     [Fact]
     public async Task JobStatus_ForAnIntakeRunTheCallerCreated_ReturnsNotFound_WhileTheSameCallersOfficeJobIsServed()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseNewWorld();
+        var client = Fixture.CreateClient();
 
         var saved = await client.PostAsJsonAsync("/api/office/save", OfficeVersionSaveWorld.NewDocumentSave("Brief.docx", Docx));
         saved.StatusCode.Should().Be(HttpStatusCode.Accepted, await saved.Content.ReadAsStringAsync());
@@ -48,9 +49,8 @@ public class OfficeJobStatusIntakeRunContractTests
     [Fact(DisplayName = "405an (uac-r2 2026-12-26): the job status and its stream never show a mark of the rules engine, not even to the person it names")]
     public async Task JobStatus_ForADeletionMark_IsRefused()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseNewWorld();
+        var client = Fixture.CreateClient();
         var saved = await client.PostAsJsonAsync("/api/office/save", OfficeVersionSaveWorld.NewDocumentSave("Brief.docx", Docx));
         var saveResponse = (await saved.Content.ReadFromJsonAsync<SaveResponse>())!;
         var mark = Sprk.Bff.Api.Services.Rules.Evaluation.RunRecorder.DeletionMarkRequest(

@@ -691,6 +691,30 @@ public class ChatSessionManager
     }
 
     /// <summary>
+    /// Removes what one refused file stored, its durable copy and its <c>doc-upload-*</c> entries, and nothing else of the
+    /// session. Only for a file the session does not list. Not tied to the request, and never throws.
+    /// </summary>
+    internal async Task EraseRefusedUploadAsync(string tenantId, string sessionId, string fileId)
+    {
+        try
+        {
+            await SessionFileEraser.EvictUploadCachesAsync(
+                _cache, tenantId, sessionId, [fileId], _logger, CancellationToken.None);
+
+            if (_durableFileStore is not null)
+            {
+                await _durableFileStore.DeleteAsync(tenantId, sessionId, fileId, CancellationToken.None);
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(
+                "Stored copies of refused file {FileId} of session {SessionId} not removed (tenant={TenantId}, fault={Fault})",
+                fileId, sessionId, tenantId, ex.GetType().Name);
+        }
+    }
+
+    /// <summary>
     /// Best-effort read of the session's uploaded-file ids, used only to evict those files' 4-hour
     /// <c>doc-upload-*</c> cache entries (FR-B06). Never throws: a session that cannot be loaded must
     /// not block its own deletion, and the durable erasure — the compliance-bearing half — does not

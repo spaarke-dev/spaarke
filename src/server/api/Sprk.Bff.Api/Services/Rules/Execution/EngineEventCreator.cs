@@ -114,8 +114,19 @@ internal sealed record EngineEventCreate(
 /// cannot name one), so no person is ever recorded as having closed it.
 /// </summary>
 /// <param name="Outcome">The completion outcome recorded (never Completed: that belongs to a Task somebody did, and needs a completed date).</param>
-/// <param name="ClosedOn">The date of the close: the plan's as-of date.</param>
-internal sealed record EngineEventClosed(ContentCompletionOutcome Outcome, DateOnly ClosedOn);
+/// <param name="DecidedOn">
+/// Task 405ap: the moment of the decision that the row records, in UTC. It is kept with the close, to the second, so that a later decision about the same period can be told from it.
+/// </param>
+internal sealed record EngineEventClosed(ContentCompletionOutcome Outcome, DateTime DecidedOn)
+{
+    /// <summary>The moment, in UTC. A moment of another kind is refused: its day would be the one of the host's time zone.</summary>
+    public DateTime DecidedOn { get; } = DecidedOn.Kind == DateTimeKind.Utc
+        ? DecidedOn
+        : throw new ArgumentException("The moment of the decision is given in UTC.", nameof(DecidedOn));
+
+    /// <summary>The date of the close: the UTC calendar day of the decision.</summary>
+    public DateOnly ClosedOn => DateOnly.FromDateTime(DecidedOn);
+}
 
 /// <summary>
 /// The executor's seam to the engine create and its claim (task 402): <see cref="EngineEventCreator"/> in production, an in-memory
@@ -393,6 +404,7 @@ internal sealed class EngineEventCreator : IEngineEventCreator
               {
                   ClosedBy = closer.ToString("D"),
                   ClosedOn = closed.ClosedOn.ToString(EngineEventWriter.ClosedOnFormat, System.Globalization.CultureInfo.InvariantCulture),
+                  DecidedOn = FieldProvenance.MomentText(closed.DecidedOn),
               })]);
     }
 

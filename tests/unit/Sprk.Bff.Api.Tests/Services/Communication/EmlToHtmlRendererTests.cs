@@ -211,4 +211,212 @@ public class EmlToHtmlRendererTests
         result.Should().Contain("https://example.com/x");
         result.Should().Contain("mailto:x@example.com");
     }
+
+    // HTML past the limits of EmailHtmlDocument, with some text in front.
+    private static string TooComplexHtml(string text) =>
+        text + string.Concat(Enumerable.Range(0, 1_600).Select(i => $"<p><b i={i}>"));
+
+    [Fact]
+    public async Task RenderSanitizedHtmlAsync_WithHtmlTooComplexToShow_ShowsTheTextPart()
+    {
+        var message = BuildHtmlOnlyMessage(string.Empty);
+        message.Body = new MultipartAlternative
+        {
+            new TextPart("plain") { Text = "First line\r\n<b>second</b> line" },
+            new TextPart("html") { Text = TooComplexHtml("<p>From the HTML</p>") },
+        };
+        using var stream = ToEmlStream(message);
+
+        var result = await _sut.RenderSanitizedHtmlAsync(stream);
+
+        result.Should().Be("<div>First line<br>&lt;b&gt;second&lt;/b&gt; line</div>");
+    }
+
+    [Fact]
+    public async Task RenderSanitizedHtmlAsync_WithHtmlOnlyEmailTooComplexToShow_ShowsTheTextOfTheHtml()
+    {
+        const string html =
+            "<style>p { color: red }</style><!-- a > note --><p>Dear  Bob,</p>\r\n<p>5 &lt; 6 &amp; a < b<br>Regards</p>" +
+            "<script>alert(1)</script><div onclick=\"alert(2)\">&lt;img src=x onerror=alert(3)&gt;</div>";
+        using var stream = ToEmlStream(BuildHtmlOnlyMessage(TooComplexHtml(html)));
+
+        var result = await _sut.RenderSanitizedHtmlAsync(stream);
+
+        result.Should().Be(
+            "<div>Dear Bob,<br>5 &lt; 6 &amp; a &lt; b<br>Regards<br>&lt;img src=x onerror=alert(3)&gt;</div>");
+    }
+
+    [Fact]
+    public async Task RenderSanitizedHtmlAsync_WithLongReplyThreadAndLargeTable_KeepsTheHtml()
+    {
+        // Must-not-fire: 60 nested replies as Outlook writes them, then a 5,000-row table.
+        var html =
+            string.Concat(Enumerable.Range(0, 60).Select(i =>
+                $"<div><blockquote style=\"margin:0\"><p class=MsoNormal><b><span style=\"font-size:11pt\">Reply {i}</span></b></p>")) +
+            string.Concat(Enumerable.Repeat("</blockquote></div>", 60)) +
+            "<table>" + string.Concat(Enumerable.Range(0, 5_000).Select(i =>
+                $"<tr><td><font face=Arial><a href=\"https://example.com/{i}\">Row {i}</a></font></td><td>x</td></tr>")) + "</table>";
+        using var stream = ToEmlStream(BuildHtmlOnlyMessage(html));
+
+        var result = await _sut.RenderSanitizedHtmlAsync(stream);
+
+        result.Should().Contain("Reply 59</span></b>").And.Contain("https://example.com/4999\">Row 4999</a>");
+    }
+
+    [Fact]
+    public async Task RenderSanitizedHtmlAsync_WithOneInlineImageUsedVeryOften_ShowsItUntilTheLimit()
+    {
+        var image = new byte[1_500_000];
+        PngBytes.CopyTo(image, 0);
+        var html = string.Concat(Enumerable.Repeat("<img src=\"cid:logo@x\">", 40));
+        using var stream = ToEmlStream(BuildRelatedMessage(html, "logo@x", image));
+
+        var result = await _sut.RenderSanitizedHtmlAsync(stream);
+
+        // 2,000,022 characters each: the first use plus the 9 repeats that fit in the limit.
+        result.Split("data:image/png").Length.Should().Be(11);
+        result.Split("<img").Length.Should().Be(41);
+        result.Should().NotContain("cid:");
+    }
+
+    [Fact]
+    public async Task RenderSanitizedHtmlAsync_WithDifferentInlineImages_ShowsEachOneAtLeastOnce()
+    {
+        var related = new Multipart("related")
+        {
+            new TextPart("html") { Text = string.Concat(Enumerable.Range(0, 12).Select(i => $"<img src=\"cid:image{i}\">")) },
+        };
+        for (var i = 0; i < 12; i++)
+        {
+            related.Add(new MimePart("image/png")
+            {
+                Content = new MimeContent(new MemoryStream(new byte[1_500_000])),
+                ContentTransferEncoding = ContentEncoding.Base64,
+                ContentId = $"image{i}",
+            });
+        }
+
+        var message = BuildHtmlOnlyMessage(string.Empty);
+        message.Body = related;
+        using var stream = ToEmlStream(message);
+
+        var result = await _sut.RenderSanitizedHtmlAsync(stream);
+
+        result.Split("data:image/png").Length.Should().Be(13);
+    }
+
+    public static TheoryData<string, string> TooComplex => new()
+    {
+        { "parsed size", TooComplexHtml(string.Empty) },
+        { "depth", string.Concat(Enumerable.Repeat("<div>", 1_200)) },
+        { "preformatted blocks", string.Concat(Enumerable.Repeat("<pre>", 100)) },
+        { "children", string.Concat(Enumerable.Repeat("x<br>", 15_000)) },
+        { "style", $"<p style=\"width:{new string('(', 400)}\">x" },
+        { "template", "<template>x</template>" },
+        { "elements", string.Concat(Enumerable.Repeat("<div>" + string.Concat(Enumerable.Repeat("<i>x</i>", 200)) + "</div>", 600)) },
+        { "attributes", "<p " + string.Concat(Enumerable.Range(0, 600).Select(i => $"a{i} ")) + ">x" },
+        { "attributes of the body", string.Concat(Enumerable.Range(0, 60).Select(i => "<body " + string.Concat(Enumerable.Range(0, 10).Select(j => $"a{i}x{j} ")) + ">")) },
+        { "text", string.Concat(Enumerable.Repeat("x</x>", 150_000)) },
+        { "attribute size", $"<p><b title={new string('q', 200_000)}>" + string.Concat(Enumerable.Repeat("<p>x", 1_000)) },
+    };
+
+    [Theory]
+    [MemberData(nameof(TooComplex))]
+    public void Parse_WithHtmlPastOneLimit_ReturnsNothing(string limit, string html)
+        => EmailHtmlDocument.Parse(html).Should().BeNull(limit);
+
+    [Fact]
+    public void Parse_WhenTheRequestIsCancelled_Stops()
+    {
+        var act = () => EmailHtmlDocument.Parse("<p>x</p>", new CancellationToken(canceled: true));
+
+        act.Should().Throw<OperationCanceledException>();
+    }
+
+    [Fact]
+    public async Task RenderSanitizedHtmlAsync_WithPreformattedTextTooComplexToShow_KeepsItsLines()
+    {
+        using var stream = ToEmlStream(BuildHtmlOnlyMessage(TooComplexHtml("<p>Log:</p><pre>a  < b\r\n\r\n  c</pre>End")));
+
+        var result = await _sut.RenderSanitizedHtmlAsync(stream);
+
+        result.Should().Be("<div>Log:<br>a  &lt; b<br><br>  c<br>End</div>");
+    }
+
+    [Fact]
+    public async Task RenderSanitizedHtmlAsync_WithALongPreformattedLog_KeepsTheHtml()
+    {
+        var html = "<pre>" + string.Concat(Enumerable.Range(0, 5_000).Select(i => $"line {i}: value a < b, checked and written\n")) + "</pre>";
+        using var stream = ToEmlStream(BuildHtmlOnlyMessage(html));
+
+        var result = await _sut.RenderSanitizedHtmlAsync(stream);
+
+        result.Should().StartWith("<pre>line 0: value a &lt; b");
+    }
+
+    [Fact]
+    public async Task RenderSanitizedHtmlAsync_WithTableTooComplexToShow_KeepsItsCellsApart()
+    {
+        var html = "<TABLE><TR><TD>Invoice 0</TD><TD>12,500</TD><TD>300.00</TD></TR></TABLE><p><img alt=\"A > B\" src=x>End</p>";
+        using var stream = ToEmlStream(BuildHtmlOnlyMessage(TooComplexHtml(html)));
+
+        var result = await _sut.RenderSanitizedHtmlAsync(stream);
+
+        result.Should().Be("<div>Invoice 0\t12,500\t300.00\t<br>End</div>");
+    }
+
+    [Theory]
+    [InlineData("<table><tr><th>Item<th>Amount<tr><td>Invoice 0<td>12,500<td>300.00</table>End", "Item\tAmount<br>Invoice 0\t12,500\t300.00<br>End")]
+    [InlineData("<table><tr><td>a</td> <td></td> <td>b</td></tr></table>End", "a\t\tb\t<br>End")]
+    public async Task RenderSanitizedHtmlAsync_WithTableTooComplexToShow_SeparatesCellsWithOrWithoutEndTags(string html, string expected)
+    {
+        using var stream = ToEmlStream(BuildHtmlOnlyMessage(TooComplexHtml(html)));
+
+        var result = await _sut.RenderSanitizedHtmlAsync(stream);
+
+        result.Should().Be($"<div>{expected}</div>");
+    }
+
+    [Fact]
+    public async Task RenderSanitizedHtmlAsync_WithACidTokenOutsideAnAttributeValue_LeavesTheStructureAsParsed()
+    {
+        const string html = "<!--cid:x--><p title=\"--><h1>\">cid:x</p><p cid:x-->y</p>";
+        using var stream = ToEmlStream(BuildRelatedMessage(html, "x--", PngBytes));
+
+        var result = await _sut.RenderSanitizedHtmlAsync(stream);
+
+        result.Should().Be("<p title=\"--&gt;&lt;h1&gt;\">cid:x</p><p>y</p>");
+    }
+
+    [Fact]
+    public async Task RenderSanitizedHtmlAsync_WithDeeplyNestedParts_AnswersWithoutThem()
+    {
+        var eml = new StringBuilder("Subject: x\r\nMIME-Version: 1.0\r\n");
+        for (var i = 0; i < 200; i++)
+        {
+            eml.Append($"Content-Type: multipart/mixed; boundary=\"b{i}\"\r\n\r\n--b{i}\r\n");
+        }
+
+        eml.Append("Content-Type: text/html\r\n\r\n<p>x</p>\r\n");
+        using var stream = new MemoryStream(Encoding.ASCII.GetBytes(eml.ToString()));
+
+        var result = await _sut.RenderSanitizedHtmlAsync(stream);
+
+        result.Should().Be("<div></div>");
+    }
+
+    [Theory]
+    [InlineData("<style media=print>p{color:red}</style><p class=a style=\"color:red;background:url('http://a/b')\">x</p>")]
+    [InlineData("<noscript><p title=\"</noscript><img src=x onerror=alert(1)>\"></noscript>y")]
+    [InlineData("<table>x<tr><td><b><p>y</b>z</table><!--[if mso]><p>m</p><![endif]--><svg><title><a href=javascript:alert(1)>")]
+    [InlineData("<form action=x><input><textarea><script>alert(1)</script></textarea></form><math><mtext><table><mglyph><style><img onerror=alert(1)>")]
+    public async Task RenderSanitizedHtmlAsync_GivesWhatTheSanitizerGivesForTheSameHtml(string html)
+    {
+        using var stream = ToEmlStream(BuildHtmlOnlyMessage(html));
+        var sanitizer = EmlToHtmlRenderer.BuildSanitizer();
+
+        var result = await _sut.RenderSanitizedHtmlAsync(stream);
+
+        result.Should().Be(sanitizer.Sanitize(MimeMessage.Load(ToEmlStream(BuildHtmlOnlyMessage(html))).HtmlBody!));
+    }
 }

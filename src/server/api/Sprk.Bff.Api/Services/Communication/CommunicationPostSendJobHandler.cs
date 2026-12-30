@@ -39,10 +39,13 @@ namespace Sprk.Bff.Api.Services.Communication;
 /// alone, as Incoming, after adding the AI labels the save left out (task 167). False (a send, and every payload queued before this member existed) runs the whole post-send work.</param>
 /// <param name="Message">#4504: the communication is a sent Message; the job runs its enrichment, its Direct grant after it and
 /// communication-arrived, and nothing else. Null (an email, and every payload queued before this member existed).</param>
+/// <param name="ThreadNameRecordId">#4934: whose name a thread this job creates may take. Null: any (no person sent the email, or the
+/// payload was queued before this member existed). Otherwise only this record's, which the sender may read; empty: none.</param>
 public sealed record CommunicationPostSendPayload(
     Guid CommunicationId, Guid? RequestedByObjectId, bool Archive, bool Enrich, bool CreateThreadPrivate, Guid? SenderSystemUserId = null,
     bool ArchiveAttachments = false, Guid? ThreadId = null, IReadOnlyList<CommunicationPostSendAttachment>? SentAttachments = null,
-    bool CapturedIncoming = false, CommunicationPostSendMessage? Message = null);
+    bool CapturedIncoming = false, CommunicationPostSendMessage? Message = null,
+    Guid? ThreadNameRecordId = null);
 
 /// <summary>What the request decided about a sent Message and its row does not say (#4504). Ids and flags only (ADR-004).</summary>
 /// <param name="Announce">False for a message only its sender can read: it notifies nobody.</param>
@@ -404,7 +407,8 @@ public class CommunicationPostSendJobHandler : IJobHandler
                 InReplyToMessageId = row.GetAttributeValue<string>("sprk_inreplyto"),
                 CreateThreadPrivate = payload.CreateThreadPrivate,
                 ThreadId = payload.ThreadId,
-            }, job.CorrelationId, CancellationToken.None, ownerLookups)).ConfigureAwait(false);
+            }, job.CorrelationId, CancellationToken.None, ownerLookups,
+            payload.ThreadNameRecordId is { } readable ? (_, recordId, _) => Task.FromResult(recordId == readable) : null)).ConfigureAwait(false);
             threadStep = "resolved";
         }
 

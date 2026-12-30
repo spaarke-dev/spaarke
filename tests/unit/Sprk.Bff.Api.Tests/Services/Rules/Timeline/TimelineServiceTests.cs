@@ -1287,6 +1287,7 @@ public class TimelineServiceTests(Xunit.Abstractions.ITestOutputHelper output)
     // ── a national part of a European patent, read by IP's own fact source (task 405am) ──────────────────────────
 
     private static readonly Guid NationalPart = Guid.Parse("5b1c2d3e-0000-4000-8000-000000000a01");
+    private static readonly Guid NationalPartFamily = Guid.Parse("5b1c2d3e-0000-4000-8000-000000000a10");
     private static readonly Guid EuropeanParent = Guid.Parse("5b1c2d3e-0000-4000-8000-000000000a02");
 
     [Fact(DisplayName = "405am: a national part shows renewal dates with a parent the reader can read; with a parent the reader cannot read, and with none, the answer is the same")]
@@ -1314,6 +1315,50 @@ public class TimelineServiceTests(Xunit.Abstractions.ITestOutputHelper output)
         said.GetProperty("missingFacts").EnumerateArray().Select(f => f.GetString()).Should().Contain("asset.parent.filingTypeCode");
     }
 
+    [Fact(DisplayName = "A caller without Read on the renewal table has the same timeline with and without renewal rows; one with it has the dates that follow from them")]
+    public async Task Timeline_WithoutReadOnTheRenewalTable_IsTheSame_WithAndWithoutRows()
+    {
+        var release = RulesReleaseFiles.Of(NationalPartReleaseFiles());
+        async Task<RightTimelineResponse> TimelineAsync(bool paid, bool mayReadTheTable) =>
+            (await NationalPartTimelineAsync(release, hasParent: true, parentReadable: true, paid, mayReadTheTable)).Timeline;
+
+        var (withRow, withoutRow) = (await TimelineAsync(paid: true, mayReadTheTable: false), await TimelineAsync(paid: false, mayReadTheTable: false));
+
+        JsonSerializer.Serialize(withRow).Should().Be(JsonSerializer.Serialize(withoutRow));
+        withRow.Entries.Should().NotContain(e => e.Kind == "RenewalPeriod", "no date is planned from a history the caller may not read");
+        var (allowedPaid, allowedNone) = (await TimelineAsync(paid: true, mayReadTheTable: true), await TimelineAsync(paid: false, mayReadTheTable: true));
+        allowedPaid.Entries.Should().Contain(e => e.Kind == "RenewalPeriod", "the control");
+        JsonSerializer.Serialize(allowedPaid).Should().NotBe(JsonSerializer.Serialize(allowedNone), "the control: the row changes what a caller who may read it sees");
+    }
+
+    [Theory(DisplayName = "The family timeline is given to a caller without Read on a reinstatement's Decision Record that cannot be checked now, and fails for one with it")]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    public async Task FamilyTimeline_ARecordTheCallerMayNotRead_IsNotChecked(bool lookupFault, bool ofTheParent)
+    {
+        var release = RulesReleaseFiles.Of(NationalPartReleaseFiles());
+        async Task<TimelineResult<FamilyTimelineResponse>> FamilyAsync(bool mayReadTheRecord)
+        {
+            Guid record = default;
+            var (h, probe) = await NationalPartHarnessAsync(release, hasParent: true, parentReadable: true, paid: true, mayReadRenewals: true,
+                scenario => record = IpReinstatementSamples.StoreUndecidable(
+                    scenario.World, IpReinstatementSamples.Facts(ofTheParent ? EuropeanParent : NationalPart, 3), lookupFault).Id,
+                IpReinstatementSamples.BffIds(lookupFault));
+            probe.AnswerAppOnly(IpFactsScenario.CallerSystemUser, "sprk_decisionrecords", record, mayReadTheRecord ? AccessRights.Read : AccessRights.None);
+            h.Families = new FamilySourceFake(FamilyMembersResult.Found([NationalPart]));
+            return await h.Service().GetFamilyAsync(NationalPartFamily, includeProjected: true, IpFactHarness.UserPrincipal(), CancellationToken.None);
+        }
+
+        var result = await FamilyAsync(mayReadTheRecord: false);
+
+        result.Refusal.Should().BeNull();
+        result.Value!.Members.Should().ContainSingle();
+        var allowed = () => FamilyAsync(mayReadTheRecord: true);
+        await allowed.Should().ThrowAsync<InvalidOperationException>("a failed read for a caller who may read the record");
+    }
+
     /// <summary>The newest release's catalogs, calendars and parameters, with the authored German yearly fee rules.</summary>
     private static List<ReleaseFile> NationalPartReleaseFiles()
     {
@@ -1332,12 +1377,25 @@ public class TimelineServiceTests(Xunit.Abstractions.ITestOutputHelper output)
     /// and the rights whose access the source asked about.
     /// </summary>
     private static async Task<(RightTimelineResponse Timeline, IReadOnlyList<Guid> Asked)> NationalPartTimelineAsync(
-        (byte[] Bundle, byte[] Manifest) release, bool hasParent, bool parentReadable)
+        (byte[] Bundle, byte[] Manifest) release, bool hasParent, bool parentReadable, bool paid = false, bool mayReadRenewals = true)
+    {
+        var (h, probe) = await NationalPartHarnessAsync(release, hasParent, parentReadable, paid, mayReadRenewals);
+
+        var result = await h.Service().GetRightAsync(NationalPart, includeProjected: true, IpFactHarness.UserPrincipal(), CancellationToken.None);
+
+        result.Refusal.Should().BeNull();
+        return (result.Value!, probe.AppOnlyCalls.Where(c => c.EntitySet == "sprk_iprights").Select(c => c.RecordId).ToList());
+    }
+
+    /// <summary>The harness of <see cref="NationalPartTimelineAsync"/>, with what <paramref name="alsoStore"/> adds, and the access double.</summary>
+    private static async Task<(TimelineHarness Harness, CallerRecordAccessProbeDouble Probe)> NationalPartHarnessAsync(
+        (byte[] Bundle, byte[] Manifest) release, bool hasParent, bool parentReadable, bool paid, bool mayReadRenewals,
+        Action<IpFactsScenario>? alsoStore = null, IReadOnlySet<Guid>? bffApplicationIds = null)
     {
         var scenario = new IpFactsScenario();
         var rows = scenario.World;
         var (family, german, european, validation, application, granted) =
-            (Guid.Parse("5b1c2d3e-0000-4000-8000-000000000a10"), Guid.Parse("5b1c2d3e-0000-4000-8000-000000000a11"), Guid.Parse("5b1c2d3e-0000-4000-8000-000000000a12"),
+            (NationalPartFamily, Guid.Parse("5b1c2d3e-0000-4000-8000-000000000a11"), Guid.Parse("5b1c2d3e-0000-4000-8000-000000000a12"),
                 Guid.Parse("5b1c2d3e-0000-4000-8000-000000000a13"), Guid.Parse("5b1c2d3e-0000-4000-8000-000000000a14"), Guid.Parse("5b1c2d3e-0000-4000-8000-000000000a15"));
         rows.Add("sprk_countryregion_ref", german, ("sprk_st3code", "DE"), ("sprk_officekind", InMemoryEntityWorld.Opt(100000000)));
         rows.Add("sprk_countryregion_ref", european, ("sprk_st3code", "EP"), ("sprk_officekind", InMemoryEntityWorld.Opt(100000001)));
@@ -1358,8 +1416,15 @@ public class TimelineServiceTests(Xunit.Abstractions.ITestOutputHelper output)
         AddGranted(NationalPart, validation, german, hasParent ? EuropeanParent : null);
         if (hasParent)
             AddGranted(EuropeanParent, application, european, null);
+        if (paid)
+        {
+            var row = IpRenewalHistoryCases.Row(NationalPart, 8, IpFactCodes.OutcomePaid);
+            rows.Add(row.LogicalName, row.Id, row.Attributes.Select(a => (a.Key, (object?)a.Value)).ToArray());
+            rows.Row("sprk_ipright", NationalPart)["sprk_nextrenewaldate"] = InMemoryEntityWorld.Day("2028-03-31");
+        }
 
-        var probe = new CallerRecordAccessProbeDouble()
+        alsoStore?.Invoke(scenario);
+        var probe = (mayReadRenewals ? scenario.WithRenewals(new CallerRecordAccessProbeDouble()) : new CallerRecordAccessProbeDouble())
             .AnswerAppOnly(IpFactsScenario.CallerSystemUser, "sprk_ipfamilies", family, AccessRights.Read)
             .AnswerAppOnly(IpFactsScenario.CallerSystemUser, "sprk_iprights", NationalPart, AccessRights.Read)
             .AnswerAppOnly(IpFactsScenario.CallerSystemUser, "sprk_iprights", EuropeanParent, parentReadable ? AccessRights.Read : AccessRights.None);
@@ -1369,15 +1434,10 @@ public class TimelineServiceTests(Xunit.Abstractions.ITestOutputHelper output)
         var h = await TimelineHarness.CreateAsync(importRelease: false);
         (await h.Rig.Store.ImportAsync(release.Bundle, release.Manifest)).Outcome.Should().Be(ReleaseImportOutcome.Applied);
         h.Inner = new IpFactResolver(
-            new IpFactSource(entities, probe, runs, IpReinstatementSamples.Reader(entities), NullLogger<IpFactSource>.Instance),
+            new IpFactSource(entities, probe, runs, IpReinstatementSamples.Reader(entities, bffApplicationIds: bffApplicationIds), NullLogger<IpFactSource>.Instance),
             NullLogger<IpFactResolver>.Instance);
         h.User.OnGet = _ => UserClientFake.Page([TimelineHarness.Action(NationalPart, GrantAction, "ASSET.GRANT.RECORDED", "2024-05-15")]);
-        var caller = new ClaimsPrincipal(new ClaimsIdentity([new Claim("oid", IpFactsScenario.CallerOid.ToString())], "test"));
-
-        var result = await h.Service().GetRightAsync(NationalPart, includeProjected: true, caller, CancellationToken.None);
-
-        result.Refusal.Should().BeNull();
-        return (result.Value!, probe.AppOnlyCalls.Where(c => c.EntitySet == "sprk_iprights").Select(c => c.RecordId).ToList());
+        return (h, probe);
     }
 }
 

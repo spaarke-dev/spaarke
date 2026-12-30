@@ -326,6 +326,8 @@ public sealed class MappingVersionStoreTests : IDisposable
 
         public Task<string> PutValidationReportAsync(Guid batchId, BinaryData content, CancellationToken ct = default) => inner.PutValidationReportAsync(batchId, content, ct);
 
+        public Task<string> PutPairsFileAsync(Guid batchId, BinaryData content, CancellationToken ct = default) => inner.PutPairsFileAsync(batchId, content, ct);
+
         public Task<StagedTextFile> PutTextFileAsync(Guid batchId, Func<Stream, CancellationToken, Task> write, CancellationToken ct = default) =>
             inner.PutTextFileAsync(batchId, write, ct);
     }

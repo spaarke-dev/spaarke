@@ -88,12 +88,12 @@ Paths: `JOB` = `src/server/services/Sprk.Onboarding.Job`, `SD` = `src/server/sha
 **For slice 5:** the writer refuses a row whose record another batch landed (`RowOwnedByOtherBatch`). Such rows have to be reported before the approval, or a delta is approved with rows the load refuses; decide it together with 037's update by record id.
 **Decided by the owner (2026-12-29, D-ON-30):** an organization whose main contact is refused or missing loads without that contact, and the report lists it as a warning.
 
-**D-ON-30 as built.** A lookup of a descriptor can be `optional`: `sprk_primarycontact1` and `sprk_primarycontact2` of the organization are, and no other.
-- *The job refuses to start* when an optional lookup is not of the second pass, or files the row.
+**D-ON-30 as built** (on master, PR #4910)**.** A lookup of a descriptor can be `optional`: `sprk_primarycontact1` and `sprk_primarycontact2` of the organization are, and no other.
+- *The job refuses to start* when an optional lookup is not of the second pass, files the row, or stands on a table with record rules (uac-r2, 2026-12-29: the rules judge a row before it is known which parents are rejected). A new optional lookup on any table goes to uac-r2 first.
 - *Which rows.* The parent is missing, more than one, or rejected by any check, the cascade included. A row that is loaded has a warning with the code that would reject it otherwise; its reason ends with "The row is loaded without it."
 - *Decision list:* a line `without` with `column` and `from`. The accepted row has no such member, so the hash covers it, and an update leaves what the record has. Only a loaded row has such a line. A lookup that names a dropped contact moves to the row that stands for it, and is left out when that one is rejected.
-- *Section `referential`:* `loadedWithout` counts the lines per table and column.
-- *Record rules.* A row is judged without an optional lookup that has no parent.
+- *Section `referential`:* `loadedWithout` has per table and column the number of `rows` and, in `withoutIt`, what follows for such a record. The words stand in the descriptor; every optional lookup has them.
+- *Record rules.* They meet no optional lookup, because the job refuses that combination.
 - *Known limits:* a main contact whose value does not fit the column, or whose mapping rule failed, still rejects the organization in the schema check. One filled by `user_ref` with a source user who cannot be taken does so too; that never goes unseen, because `unresolvedUsers` holds the whole batch until the users map is put right. A `required` rule on a main contact asks for a value in the source only, so such a row can still load without the contact. The load (037) reads the lines through `AcceptedRows` only and does not look for the parent again.
 
 ### Slice 5: dedupe
@@ -101,7 +101,7 @@ Paths: `JOB` = `src/server/services/Sprk.Onboarding.Job`, `SD` = `src/server/sha
 - Within the source: flag, keep the first, or keep the last. The mapping has whole-row survivorship only; there is no merge by field.
 - Against Dataverse: the same source key is an update and no duplicate. A dedupe-key match without a source key follows the rule: flag or skip.
 - **`againstDataverse: update` on a key match blocks for now.** `BulkWriteRow` carries a source id and no record id, so the writer cannot update that record. Task 037 adds it (D-ON-28; section 9, O2).
-- A match that ties a contact or an organization to an existing record blocks the rows whose access-giving column names it, until slice 10 (C38).
+- A match that ties a contact or an organization to an existing record blocks the rows whose access-giving column names it until a person confirms the match (slice 10); for a contact, `people` blocks besides (C38).
 
 **Tests, must fire:** in-source duplicate contact; duplicate against an existing organization; a child of a dropped row names the survivor; two existing records match one row.
 **Must not fire:** the same source key; a blank dedupe key matches nothing.
@@ -154,7 +154,7 @@ Paths: `JOB` = `src/server/services/Sprk.Onboarding.Job`, `SD` = `src/server/sha
 - Judged are the columns of `ConferringColumns` that the table's rows fill. For each: rows that name a user's contact (an id that the users map gave), rows that name another contact (a key, also one that `user_ref` gave), rows that name a record of another table.
 - Each contact is asked about by the question that names it: a users-map entry as the map stage asked it, a parent key by source key (that of the row that stands for a dropped one). A users-map answer that names another person than the staged value blocks: `ONBOARDING_PERSON_CHANGED`, map again.
 - A contact that is found neither by the route nor in the batch, though `referential` found a record, is undecided.
-- A contact row of the batch that a dedupe key ties to a record is not "created by this batch"; it has a line of its own, and `dedupe` holds the batch.
+- A contact row of the batch that a dedupe key ties to a record is not "created by this batch"; it has a line of its own and is undecided (cause `tied-by-key`), also when the match is confirmed.
 - `matchOn` on an access-giving column blocks, whatever list the column is on: `ONBOARDING_ACCESS_COLUMN_MATCHED`. So does a value in an access-giving column that no descriptor makes a lookup: `ONBOARDING_ACCESS_COLUMN_UNREADABLE`.
 - `contact-linked` and `contact-inactive` reject the row: `ONBOARDING_PERSON_REFUSED`, the route's code in the reason, for the first with the hint to name the user in the users map. Undecided blocks with its causes: `ONBOARDING_PERSON_UNDECIDED`.
 - A table whose access-giving columns are not known reads "not known"; `ownerAnswers` blocks for it.
@@ -275,10 +275,45 @@ Paths: `JOB` = `src/server/services/Sprk.Onboarding.Job`, `SD` = `src/server/sha
 **Delivers:** the role check and the list of automations (sections 1.1 and 3.4).
 **Needs:** task 021's one derivation of the needed privileges.
 
+**As built (2026-12-29, agreed with uac-r2).** Both sections give `state`: `passed`, `gaps` or `could not be checked`. A question without a whole answer is never "nothing found". They hold no batch back; 037 asks again directly before the first write and refuses on any other state than `passed`.
+
+`environment.role` (`RoleCheck`)
+- The rules are one file, `config/onboarding-migration-role.json`, that the role scripts and the job both read. Both refuse on a missing or unknown field and both give the file's hash (`rulesHash`). A change of the file is uac-r2's decision; the values are pinned in the Pester tests and in `MigrationRolePlanTests`.
+- Roles are compared by their root role, their route and their business unit, and what the identity can do must count from its own unit; `-VerifyRoles` compares the unit too. A team other than the default team of the identity's own unit is a gap by itself.
+- What the identity can do over all its roles is asked by name: Create, Write, Assign, Delete and Share on every table the job writes, Read of the whole table where the job needs it, and every bypass privilege. Dataverse leaves out what is not held, so the planned rights in the answer prove that it is whole.
+
+`environment.automations` (`AutomationCheck`)
+- Listed: active plug-in steps on Create, Update and their bulk messages for the batch's tables or for every table; active classic workflows that start by themselves; business rules that run on the server; process flows; every active cloud flow of a solution by name, with "which table starts it: not read" (other flows are not in the table that is read, and the section says so); an active process of an unknown category, as an item of its own. Items and flows stand by id, all of them.
+- A step is Microsoft's only when its assembly's name, public key and managed state all say so. Microsoft's are counted. Every other item needs a disposition in the mapping (`automations.items`, by id) for its present fingerprint: `harmless` with a reason, or `deferred` with a reason, what is done later and by which step. `suppressed` does not exist for an item.
+- `automations.cloudFlows: suppressed` covers all cloud flows together. Every writer of the batch's rows must suppress them (`LoadWriters`); a writer that does not is a gap for its tables, whatever the mapping says and also when no flow is listed. A new pass that writes loaded rows is a line of that list first (`LoadWriterCensusTests`).
+- Of `workflow` only a fixed list of descriptive columns is read. Per table the audit switch, the number of audited columns, the calculated and rollup columns and the published duplicate rules (or "not read") are facts without a disposition.
+
 ### Slice 10: a person confirms a match
-**Delivers:** section 6. **Needs:** uac-r2's judgment of the shape, and slice 5.
-**Pairs of two source rows (uac-r2, 2026-12-29):** a confirmation names both source ids, is given by a named person, counts for that map run only, and is void when the mapping or either row changes. No "confirm all" that hides the pairs.
-- The approver sees, per table and each on its own line, `otherContacts`, `otherTables`, `externalAccessNotKnown`, `decidedAtLoad`, `underBatchParent`, `severalParents` and `filedInSecondPass`; no total replaces them (uac-r2, 2026-12-29).
+**Design agreed with uac-r2 on 2026-12-30.** These rules win over section 6 and U2 where they differ. Two pull requests: 10a (shared contract, routes, Decision Record, person-answers form), 10b (the job). 10a is live before a job with 10b runs anywhere.
+
+**Kinds.** `record`: a source row and an existing record that only a dedupe key ties. `moved`: a dropped row and the row that stands for it. `differs`: the same two rows, when they differ in Access Permission, Secure or a guarded lookup. One pair can be `moved` and `differs`; the kinds are part of what is confirmed, so a pair that gets another kind needs a new confirmation.
+
+**The pairs file.** Validate writes `{batchId}/reports/pairs-{sha256}.json`: batch, map run, mapping version and mapping hash, and per pair the kinds, the table, both ids, the rule, the compared columns with both rows' values, and one display name. It replaces the values in the body of U2.1. The BFF reads it through the class that reads the report, as a second named read with the same checks; no other read of staging exists. Its hash is taken from the validate run's own row (`sprk_result`), and the batch and map run in it are compared with the batch and its last finished map run. The mapping version is not compared there: a batch gets one only when it becomes Validated. The job's question states mapping version and hash, and both must equal the confirmed ones. The file has at most 4 MB (`MatchPairs.MaxFileBytes`); 10b writes no larger one. It stays in staging, goes with the batch's staged rows, and no value of it is logged or put in an error.
+
+**What can be confirmed.**
+- The values of a row that is Secure or stands under a Secure record or row are not written, and its pair cannot be confirmed. Not decided counts as Secure.
+- A pair whose left-out row is Secure or more restricted than the row or record that would stand for it cannot be confirmed; the mapping or the source is corrected. Not known on either side: not confirmable. The other way round it can be.
+- Two records for one row, or two rows on one record: nothing to confirm.
+- This is judged when a person confirms, when the job uses the answer, and again at the load.
+
+**Who.** The approval's filter, and the caller's own Read on the batch. Never the creator, the stager or the person of a stage run, whatever the four-eyes setting; an unknown one refuses. A caller flagged external gets nothing from either route. The person sees both sides; the record is read as the person. A column they cannot read is "not readable", never blank, and the pair cannot be confirmed by them; the source row's value beside it and the row's name are not shown either. A record that is missing, inactive or not readable is one answer with one code, without the row's values and the record's id. The record's level for the comparison above is read by the application; blank counts as Standard only when that read is proven. A guarded lookup shows a source key or an id, not a name.
+
+**The confirmation.** At most 50 named pairs a call, only while Staged; there is no "confirm all". Each pair is decided and answered on its own. The caller sends the hash of what was shown; the server makes it anew and refuses a pair that differs. The pair hash covers batch, map run, mapping, kinds, table, both ids and each compared column of both sides, in one text form per column type; a difference in form can only refuse. One Decision Record per pair (`onboarding.match.confirm`), owned and visible as the approval's, without a value.
+
+**It counts** for that map run only, and is void when the mapping or either side changes. Person-answers gets the form `match`. It answers true only for a record that the application wrote, that is not reversed, whose facts equal the question, and whose person is no stager at that moment. Whoever starts a later stage loses their own confirmations; the guide says so. An answer that is left out counts as false. An older BFF refuses a call that has a `match` entry, so the job asks about matches in calls of their own, and judges the bars again when it uses a true answer.
+
+**The report.** Confirmed pairs are listed in `sections.dedupe`. A member `forTheApprover` has, per table and each on its own line, `otherContacts`, `otherTables`, `externalAccessNotKnown`, `decidedAtLoad`, `underBatchParent`, `severalParents`, `filedInSecondPass` and the number of confirmed pairs; no total replaces them.
+
+**As built in 10b.** `DedupeCheck` goes over the rows twice: first to find the pairs, then to report. `MatchSides` reads the facts and values of both sides; every fact is exact or "not known". `MatchConfirmations` makes the pairs, asks the BFF about those that can be confirmed, and gives the file. `ValidateStage` stores the file and notes its hash on the run; a run that cannot note it ends without a report. A lookup is shown by the parent's source id or the record's id only. `forTheApprover` has one more line, `rulesDecidedAtLoad`, from the record rules. The file takes 1,000 pairs and keeps those still to confirm first. At most 10,000 pairs of a run are judged.
+
+**What stands above a side** is every row that has the key it names, also a dropped or skipped one. The level is that of the parent alone; when another row with the key is stricter, or its level is not known, the side's level is not known. The parent is shown by the loaded row with the key, else by the row that was left out for it, else by the record. A pair with a column that states something no value can be shown for cannot be confirmed (`valuesNotKnown`) and is not in the file. Rows that share a source id are in no pair. A side with a record of its own by its source id, or more than 100 steps under the top, is not known.
+
+**Open:** the `match` answer does not say whether a matched contact is linked, inactive or without external access. Until it does, `people` holds back a batch that gives such a contact access; uac-r2 is asked before that changes.
 
 ### 1.1 What belongs to another task
 
@@ -291,7 +326,7 @@ Paths: `JOB` = `src/server/services/Sprk.Onboarding.Job`, `SD` = `src/server/sha
 | Opening the tables to loads | 015, slice 4f | The blocking line per table. |
 | Moving a Validated batch back to Staged | 042 | Nothing (section 2.6). |
 
-Until slice 9 is built, `environment.role` and `environment.automations` say `not checked` and do not hold back Validated; 037 must refuse a load without a fresh answer. They are the only two required sections that do not block, and the report says so in words.
+`environment.role` and `environment.automations` do not hold back Validated, whatever they say; 037 must refuse a load without a fresh answer. They are the only two required sections that do not block, and the report says so in words.
 
 ## 2. Decisions left open
 

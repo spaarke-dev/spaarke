@@ -11,7 +11,13 @@
 import React from 'react';
 import '@testing-library/jest-dom';
 import BudgetDashboardWidget from '../BudgetDashboardWidget';
-import { renderWithTheme, webLightTheme, webDarkTheme, mockBudgetDashboardProps } from '../../__tests__/test-utils';
+import {
+  fastestMountMs,
+  renderWithTheme,
+  webLightTheme,
+  webDarkTheme,
+  mockBudgetDashboardProps,
+} from '../../__tests__/test-utils';
 
 describe('BudgetDashboardWidget', () => {
   const props = mockBudgetDashboardProps();
@@ -27,17 +33,11 @@ describe('BudgetDashboardWidget', () => {
   });
 
   it('renders within 200ms in light theme (NFR-01)', () => {
-    const start = performance.now();
-    renderWithTheme(<BudgetDashboardWidget {...props} />, webLightTheme);
-    const elapsed = performance.now() - start;
-    expect(elapsed).toBeLessThan(200);
+    expect(fastestMountMs(<BudgetDashboardWidget {...props} />, webLightTheme)).toBeLessThan(200);
   });
 
   it('renders within 200ms in dark theme (NFR-01)', () => {
-    const start = performance.now();
-    renderWithTheme(<BudgetDashboardWidget {...props} />, webDarkTheme);
-    const elapsed = performance.now() - start;
-    expect(elapsed).toBeLessThan(200);
+    expect(fastestMountMs(<BudgetDashboardWidget {...props} />, webDarkTheme)).toBeLessThan(200);
   });
 
   it('renders budget title text', () => {

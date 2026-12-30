@@ -47,6 +47,16 @@ internal sealed record FieldProvenanceEntry
     public string? ClosedOn { get; init; }
 
     /// <summary>
+    /// Task 405ap: the moment (UTC, to the second) of the decision that a Task created closed records, on the <c>sprk_completionoutcome</c> entry of a do-not-pay record. It tells which
+    /// decision about the period the record is of (<see cref="FieldProvenance.DecidedOnOf"/>). Written once, in the record's create.
+    /// </summary>
+    /// <remarks>
+    /// Component justification (CLAUDE.md section 11). (1) Existing: <see cref="ClosedOn"/>, the day alone. (2) Extension: two decisions of one day have the same day, and a repeat close reads the
+    /// day, so it cannot hold a moment too. (3) Cost of doing nothing: the record of an earlier decision would be taken for the record of a later one.
+    /// </remarks>
+    public string? DecidedOn { get; init; }
+
+    /// <summary>
     /// Task 409b: the person (system user id) who confirmed a held item, on the <c>sprk_confirmationstate</c> entry. There is no confirmed-by
     /// column; this is where the confirmer is recorded.
     /// </summary>
@@ -235,6 +245,21 @@ internal static class FieldProvenance
             return null; // not JSON, or a text that is no text (a lone surrogate)
         }
     }
+
+    private const string MomentFormat = "yyyy-MM-dd'T'HH:mm:ss'Z'";
+
+    /// <summary>A moment in UTC, to the second, as <see cref="FieldProvenanceEntry.DecidedOn"/> holds it.</summary>
+    internal static string MomentText(DateTime utc) => utc.ToString(MomentFormat, CultureInfo.InvariantCulture);
+
+    /// <summary>
+    /// The moment of the decision that a do-not-pay record is of (task 405ap), in UTC, from its stored text; null when the text holds none, or none that can be read. A record that was
+    /// made before the moment was stored, or that somebody closed again, holds none.
+    /// </summary>
+    internal static DateTime? DecidedOnOf(string? stored) =>
+        Read(stored)?.GetValueOrDefault(EngineEventColumns.CompletionOutcome)?.DecidedOn is { } text
+        && DateTime.TryParseExact(text, MomentFormat, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var moment)
+            ? moment
+            : null;
 
     /// <summary>The value of <paramref name="name"/> when it occurs exactly once, in this very spelling; else null.</summary>
     private static JsonElement? Only(JsonElement element, string name)

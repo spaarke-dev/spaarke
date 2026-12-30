@@ -311,6 +311,22 @@ public abstract class StagingStoreContractTests
     }
 
     [SkippableFact]
+    public async Task PairsFile_StandsUnderTheHashOfItsBytes_AndOtherBytesUnderItsNameFail()
+    {
+        var pairs = Json("{\"pairs\":[]}");
+
+        var hash = await Store.PutPairsFileAsync(BatchA, pairs);
+
+        hash.Should().Be(HashOf(pairs.ToArray()));
+        (await Store.PutPairsFileAsync(BatchA, pairs)).Should().Be(hash, "the same bytes again are a no-op");
+        (await StoredAsync(StagingPaths.PairsFile(BatchA, hash))).Should().Equal(pairs.ToArray());
+        var other = Json("{\"pairs\":[1]}");
+        await PlantAsync(StagingPaths.PairsFile(BatchA, HashOf(other.ToArray())), [1, 2, 3]);
+        (await FluentActions.Awaiting(() => Store.PutPairsFileAsync(BatchA, other)).Should().ThrowAsync<StagingException>())
+            .Which.Code.Should().Be(StagingErrorCodes.ReportExists);
+    }
+
+    [SkippableFact]
     public async Task ValidationReport_TheSameBytesAgain_AreANoOp()
     {
         var first = await Store.PutValidationReportAsync(BatchA, Json("{\"v\":1}"));

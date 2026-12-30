@@ -894,7 +894,7 @@ jobs:
             src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/CustomerOwnerTeams/CustomerOwnerTeamsProcedure.cs
             src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/SecureRecordSetup/SecureRecordSetupProcedure.cs
             src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/DataverseAppUserGraphParity/DataverseWebApiAppUserCreator.cs
-            config/secure-record-owner-role.json config/external-collaborator-role.json
+            config/secure-record-owner-role.json config/external-collaborator-role.json config/onboarding-migration-role.json
             .github/workflows/ci-standalone-checks.yml
           )
           if [ -n "$base" ] && git diff --quiet "$base" HEAD -- "${paths[@]}"; then
@@ -1023,6 +1023,9 @@ jobs:
           sparse-checkout: |
             src/accelerators
             scripts/quality
+            scripts/legal-agents
+            scripts/specialist-legal-agents
+            infra/dataverse/actions
             tests/fixtures/check-quote-parity
 
       - name: Did a file these tests read change?
@@ -1035,6 +1038,9 @@ jobs:
             .gitattributes                              # line endings and LFS of the checked-out files
             src/accelerators                            # the suites, engines, build scripts and corpus
             scripts/quality                             # check-copilot-packages.py, run by the build gates
+            scripts/legal-agents                        # the positions lint
+            scripts/specialist-legal-agents             # the firm layer builder
+            infra/dataverse/actions                     # the prompts that read the builder's fallback label
             tests/fixtures/check-quote-parity           # quote-check cases shared with the BFF
           )
           changed=true
@@ -1081,6 +1087,12 @@ jobs:
         if: steps.changes.outputs.changed != 'false'
         working-directory: src/accelerators/core/engines
         run: python -B -m unittest discover -s tests -v
+
+      - name: Positions lint and firm layer tests
+        if: steps.changes.outputs.changed != 'false'
+        run: |
+          python -B -m unittest discover -s scripts/legal-agents/tests -v
+          python -B -m unittest discover -s scripts/specialist-legal-agents/tests -v
 
   # --------------------------------------------------------------------------
   # trivy-fs: the per-change repository-filesystem scan from sdap-ci.yml's Security Scan job

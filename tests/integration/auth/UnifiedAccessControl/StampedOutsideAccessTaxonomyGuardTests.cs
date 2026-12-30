@@ -17,7 +17,7 @@ namespace Sprk.Bff.Api.Tests.AccessControl;
 internal static class StampedOutsideAccessTaxonomyPin
 {
     /// <summary>The exemption, written out once more on purpose: widening it must change this line too.</summary>
-    internal static readonly string[] Expected = ["sprk_signal", "sprk_decisionrecord"];
+    internal static readonly string[] Expected = ["sprk_signal", "sprk_decisionrecord", "sprk_iprenewal"];
 
     /// <summary>
     /// The exemption is exactly <see cref="Expected"/>; every member is a stamped table (a stale exemption fails); and no
@@ -26,7 +26,7 @@ internal static class StampedOutsideAccessTaxonomyPin
     internal static void AssertPinned()
     {
         CoreAncestorResolver.StampedOutsideAccessTaxonomy.Should().BeEquivalentTo(Expected,
-            "the exemption names exactly the ontology Signal and Decision Record tables (task 144, uac-r2 option A)");
+            "the exemption names exactly the ontology Signal and Decision Record tables (task 144, uac-r2 option A) and the IP renewal period");
         CoreAncestorResolver.StampedOutsideAccessTaxonomyReason.Should().NotBeNullOrWhiteSpace();
 
         foreach (var member in CoreAncestorResolver.StampedOutsideAccessTaxonomy)
@@ -38,14 +38,20 @@ internal static class StampedOutsideAccessTaxonomyPin
                 $"{member} is outside the access taxonomy: {CoreAncestorResolver.StampedOutsideAccessTaxonomyReason}");
             CoreAncestorResolver.IntermediateRootColumns.Should().NotContainKey(member,
                 $"{member} is a stamped child, never an intermediate (nothing is filed under it)");
+            CoreAncestorResolver.CoreRecordEntities.Should().NotContain(member, $"{member} is no core record");
         }
 
         TypeScriptChildRecordEntities().Should().NotIntersectWith(CoreAncestorResolver.StampedOutsideAccessTaxonomy,
             "the TypeScript CHILD_RECORD_ENTITIES is the browser's copy of the access taxonomy");
+        TypeScriptEntities("CORE_RECORD_ENTITIES").Should().NotBeEmpty()
+            .And.NotIntersectWith(CoreAncestorResolver.StampedOutsideAccessTaxonomy, "the browser's copy of the core records names no stamped child");
     }
 
     /// <summary>The TypeScript <c>CHILD_RECORD_ENTITIES</c> literals.</summary>
-    internal static IReadOnlyList<string> TypeScriptChildRecordEntities()
+    internal static IReadOnlyList<string> TypeScriptChildRecordEntities() => TypeScriptEntities("CHILD_RECORD_ENTITIES");
+
+    /// <summary>The literals of one exported table list of the TypeScript resolver.</summary>
+    private static IReadOnlyList<string> TypeScriptEntities(string list)
     {
         const string relative = "src/client/shared/Spaarke.UI.Components/src/services/PolymorphicResolverService.ts";
         string? path = null;
@@ -57,15 +63,15 @@ internal static class StampedOutsideAccessTaxonomyPin
 
         path.Should().NotBeNull("the TypeScript resolver is the parity source; if it moved, update this pin, never drop it");
         var match = Regex.Match(File.ReadAllText(path!),
-            @"export\s+const\s+CHILD_RECORD_ENTITIES\s*:[^=]*=\s*\[(?<body>[^\]]*)\]", RegexOptions.Singleline);
-        match.Success.Should().BeTrue("CHILD_RECORD_ENTITIES must exist in the TypeScript resolver");
+            @"export\s+const\s+" + list + @"\s*:[^=]*=\s*\[(?<body>[^\]]*)\]", RegexOptions.Singleline);
+        match.Success.Should().BeTrue($"{list} must exist in the TypeScript resolver");
         return Regex.Matches(match.Groups["body"].Value, @"'([^']+)'").Select(m => m.Groups[1].Value).ToList();
     }
 }
 
 /// <summary>
 /// Ontology task 144 (unified-access-control-r2's option A, condition 3): the exemption's SAFETY claim — "nothing is filed
-/// under a Signal or a Decision Record, so the storage resolver never reads one and no child inherits through one" — is a
+/// under a Signal, a Decision Record or an IP renewal period, so the storage resolver never reads one and no child inherits through one" — is a
 /// guard, not prose. It fails the build when any stamp source, any storage-resolver link, or any lineage lookup of ANY
 /// <see cref="SecureChildLineage"/> table TARGETS a member of <see cref="CoreAncestorResolver.StampedOutsideAccessTaxonomy"/> —
 /// except the one allowlisted edge (<see cref="AllowedLineageEdges"/>), which only narrows.
@@ -129,7 +135,7 @@ public class StampedOutsideAccessTaxonomyGuardTests
     internal static IReadOnlyList<Link> LinksTargeting(IEnumerable<Link> links, IReadOnlyCollection<string> members) =>
         links.Where(l => members.Contains(l.Target, StringComparer.OrdinalIgnoreCase) && !IsAllowed(l)).ToList();
 
-    [Fact(DisplayName = "Task 144 (uac-r2 condition 2): the exemption is exactly Signal and Decision Record, each one stamped, neither in the C# or TypeScript CHILD taxonomy")]
+    [Fact(DisplayName = "Task 144 (uac-r2 condition 2): the exemption is exactly Signal, Decision Record and IP renewal period, each one stamped, neither in the C# or TypeScript CHILD taxonomy")]
     public void Exemption_IsPinnedBothWays() => StampedOutsideAccessTaxonomyPin.AssertPinned();
 
     [Fact(DisplayName = "Task 144 (uac-r2 condition 3): every allowlisted lineage edge still exists (a stale allowlist fails)")]
@@ -144,14 +150,14 @@ public class StampedOutsideAccessTaxonomyGuardTests
         }
     }
 
-    [Fact(DisplayName = "Task 144 (uac-r2 condition 3): no stamp source, storage-resolver link or lineage lookup of any table targets a Signal or a Decision Record (Signal -> DR excepted)")]
+    [Fact(DisplayName = "Task 144 (uac-r2 condition 3): no stamp source, storage-resolver link or lineage lookup of any table targets a Signal, a Decision Record or an IP renewal period (Signal -> DR excepted)")]
     public void NothingIsFiledUnderAnExemptedTable()
     {
         var topology = RealTopology();
         topology.Should().NotBeEmpty("the guard must read the real topology, or it proves nothing");
 
         LinksTargeting(topology, CoreAncestorResolver.StampedOutsideAccessTaxonomy).Should().BeEmpty(
-            "a table filed under a Signal or a Decision Record would make the storage resolver read one, and a child could "
+            "a table filed under a member (a Signal, a Decision Record, an IP renewal period) would make the storage resolver read one, and a child could "
             + "inherit through its stamp — the exemption's safety claim: " + CoreAncestorResolver.StampedOutsideAccessTaxonomyReason);
 
         foreach (var member in CoreAncestorResolver.StampedOutsideAccessTaxonomy)
@@ -173,10 +179,15 @@ public class StampedOutsideAccessTaxonomyGuardTests
         var newLineageEdge = new Link("sprk_spendsignal", "sprk_signal", "sprk_signal", LineageTopology);
         var sameColumnOtherTable = new Link("sprk_todo", "sprk_decisionrecord", "sprk_decisionrecord", LineageTopology);
 
+        // A later lookup to an IP renewal period, in the stamp topology and in the lineage.
+        var injectedRenewal = new Link("sprk_event", "sprk_regardingiprenewal", "sprk_iprenewal", "injected");
+        var renewalLineageEdge = new Link("sprk_invoice", "sprk_iprenewal", "sprk_iprenewal", LineageTopology);
+
         LinksTargeting(
-                RealTopology().Append(injected).Append(injectedDr).Append(newLineageEdge).Append(sameColumnOtherTable),
+                RealTopology().Append(injected).Append(injectedDr).Append(newLineageEdge).Append(sameColumnOtherTable)
+                    .Append(injectedRenewal).Append(renewalLineageEdge),
                 CoreAncestorResolver.StampedOutsideAccessTaxonomy)
-            .Should().BeEquivalentTo([injected, injectedDr, newLineageEdge, sameColumnOtherTable]);
+            .Should().BeEquivalentTo([injected, injectedDr, newLineageEdge, sameColumnOtherTable, injectedRenewal, renewalLineageEdge]);
     }
 
     [Fact(DisplayName = "Task 144 (uac-r2 condition 3, must not fire): links between ordinary tables, and a link FROM a Signal, are not caught")]
@@ -187,9 +198,10 @@ public class StampedOutsideAccessTaxonomyGuardTests
             new Link("sprk_todo", "sprk_regardingcommunication", "sprk_communication", "synthetic"),
             new Link("sprk_signal", "sprk_regardingcommunication", "sprk_communication", "synthetic"),
             new Link("sprk_decisionrecord", "sprk_regardingmatter", "sprk_matter", "synthetic"),
+            new Link("sprk_iprenewal", "sprk_rightid", "sprk_ipright", "synthetic"),
         };
 
         LinksTargeting(clean, CoreAncestorResolver.StampedOutsideAccessTaxonomy).Should().BeEmpty(
-            "a Signal or a Decision Record naming its own subject is the stamp's input, not something filed under it");
+            "a member naming its own subject or right is the stamp's input, not something filed under it");
     }
 }

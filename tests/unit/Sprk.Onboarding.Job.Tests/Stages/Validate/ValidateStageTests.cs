@@ -48,7 +48,7 @@ public class ValidateStageTests
         sample.Job.Tables.Updates.Should().ContainSingle(update => update.Table == OnboardingTables.Batches).Which.Fields.Keys.Should()
             .Contain(["sprk_batchstatus", "sprk_mappingversion", "sprk_reporthash", "sprk_triggerpolicy"]);
         sample.Job.Staging.Writes.TakeLast(3).Should().Equal("text file", "validation report", "report ValidationLatest");
-        sample.Job.Staging.Writes.SkipLast(3).Should().BeEmpty("no row was rejected, and an empty list has no part");
+        sample.Job.Staging.Writes.SkipLast(3).Should().Equal(["pairs file"], "no row was rejected, and an empty list has no part");
 
         ((bool)report["blocked"]!, Names(report["blockingChecks"]).Count).Should().Be((false, 0));
         Names(report["notBuilt"]).Should().Equal("environment.automations", "environment.role");
@@ -403,6 +403,23 @@ public class ValidateStageTests
         var report = await BlocksAsync(sample, name);
 
         report["sections"]!["triggerPolicy"]!["preset"]!.GetValue<string>().Should().Be("initial-import", "the section stays the stage's own");
+    }
+
+    [Fact]
+    public async Task Validate_AnEnvironmentThatCannotBeRead_IsSaidInTheReport_AndHoldsNoBatch()
+    {
+        using var sample = await MappedAsync();
+        sample.HasEnvironmentChecks = true;
+
+        (await sample.ValidateAsync()).Should().BeNull();
+
+        var report = sample.Report()!.Value.Json;
+        Names(report["notBuilt"]).Should().BeEmpty();
+        report["blocked"]!.GetValue<bool>().Should().BeFalse();
+        foreach (var name in new[] { "environment.role", "environment.automations" })
+        {
+            report["sections"]![name]!["state"]!.GetValue<string>().Should().Be("could not be checked");
+        }
     }
 
     [Theory]

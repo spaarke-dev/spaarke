@@ -79,12 +79,18 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
     internal const string ProcessedMarkResource = "office-upload-processed";
 
     /// <summary>
-    /// #4848: the key of a second <see cref="ProcessedMarkResource"/> mark, for a first save that ended without all its attachments: the
-    /// email itself is done, its artifact included. The save's own mark stays unset, so the message can be sent again. It names the
-    /// document too: messages queued before #4858 carry a key that two people's saves of one email to one record share.
+    /// #4848: the key of a second <see cref="ProcessedMarkResource"/> mark, for a save whose own mark is not set (yet): the document
+    /// itself is done, its artifact included, but not all its attachments were saved, or its AI jobs are not queued (#4916). The
+    /// message can then run again without making the artifact twice. It names the document too: messages queued before #4858 carry a key that two people's saves of one email to one record share.
     /// </summary>
     internal static string EmailItselfDoneKey(string messageKey, Guid emlDocumentId) =>
         $"{messageKey}:email-itself:{emlDocumentId:N}";
+
+    /// <summary>
+    /// #4916: the delivery at which a message whose retry cannot be sent is given up: below the queue's own limit
+    /// (<c>maxDeliveryCount</c> 10, service-bus.bicep), past which the broker dead-letters it and the job's row would never end.
+    /// </summary>
+    internal const int LastDeliveryWithoutRetry = 8;
 
     /// <summary>The schema version of the <see cref="ProcessedMarkResource"/> mark.</summary>
     internal const int ProcessedMarkVersion = 1;
@@ -390,10 +396,8 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
                     cancellationToken);
             }
 
-            // Step 8: Mark as processed (idempotency). Not without its attachments: a dead-lettered message sent again must run.
-            await MarkAsProcessedAsync(
-                attachmentsNotSaved is null ? message.IdempotencyKey : EmailItselfDoneKey(message.IdempotencyKey, documentId),
-                documentId, cancellationToken);
+            // Step 8: the document itself is done. The save's own mark follows step 10, so a retry still queues what was not (#4916).
+            await MarkAsProcessedAsync(EmailItselfDoneKey(message.IdempotencyKey, documentId), documentId, cancellationToken);
 
             // Step 9: Update job status to uploaded
             await UpdateJobStatusAsync(
@@ -407,10 +411,23 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
             // Step 10: Queue next stage (profile or indexing)
             if (payload.TriggerAiProcessing)
             {
-                await QueueNextStageAsync(message, documentId, payload, driveId, itemId, cancellationToken);
+                try
+                {
+                    await QueueNextStageAsync(message, documentId, payload, driveId, itemId, cancellationToken);
+                }
+                catch (Exception ex) when (attachmentsNotSaved is not null)
+                {
+                    // The last attempt, and the job ends Failed below with the attachments' names, which matter more.
+                    _logger.LogError(ex, "Job {JobId}: the AI jobs of document {DocumentId} were not queued", message.JobId, documentId);
+                }
             }
 
-            if (attachmentsNotSaved is not null)
+            // Not without its attachments: a dead-lettered message sent again must run.
+            if (attachmentsNotSaved is null)
+            {
+                await MarkAsProcessedAsync(message.IdempotencyKey, documentId, cancellationToken);
+            }
+            else
             {
                 await UpdateJobStatusAsync(
                     message.JobId,
@@ -635,7 +652,8 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
             ? message with { DeliveryCount = received.DeliveryCount }
             : null;
 
-    private async Task ProcessMessageAsync(ProcessMessageEventArgs args)
+    /// <summary>One delivery: runs the job, then completes, retries or dead-letters its message.</summary>
+    internal async Task ProcessMessageAsync(ProcessMessageEventArgs args)
     {
         _logger.LogWarning(
             "📨 UploadFinalizationWorker: Received message {MessageId}, Delivery Count: {DeliveryCount}",
@@ -756,7 +774,30 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
             }
         };
 
-        await sender.SendMessageAsync(sbMessage);
+        try
+        {
+            await sender.SendMessageAsync(sbMessage);
+        }
+        catch (Exception ex)
+        {
+            // #4916: the queue that refused a job may refuse the retry too. The broker then delivers this message again, and the
+            // delivery count makes that a retry. After the same wait, so a short outage does not use up every delivery.
+            _logger.LogError(
+                ex, "The retry of job {JobId} could not be sent (delivery {DeliveryCount})", message.JobId, message.DeliveryCount);
+            if (message.DeliveryCount >= LastDeliveryWithoutRetry)
+            {
+                await UpdateJobStatusAsync(
+                    message.JobId, JobStatus.Failed, "Failed", 0, args.CancellationToken,
+                    errorCode: outcome.ErrorCode, errorMessage: outcome.ErrorMessage);
+                await args.DeadLetterMessageAsync(
+                    args.Message, deadLetterReason: outcome.ErrorCode ?? "ProcessingFailed", deadLetterErrorDescription: outcome.ErrorMessage);
+                return;
+            }
+
+            await Task.Delay(delay, args.CancellationToken).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            await args.AbandonMessageAsync(args.Message);
+            return;
+        }
 
         // Complete the original message since we've scheduled a retry
         await args.CompleteMessageAsync(args.Message);
@@ -1123,6 +1164,10 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
         }
     }
 
+    /// <summary>
+    /// Queues the document's profile job and, when asked for, its index and insights jobs. #4916: throws when the profile or the index
+    /// job was not queued, so the save is retried. Each job carries its own key, so its handler skips one that was queued twice.
+    /// </summary>
     private async Task QueueNextStageAsync(
         OfficeJobMessage originalMessage,
         Guid documentId,
@@ -1174,7 +1219,15 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
 
         // Use JobSubmissionService - the SAME proven service that EmailToDocumentJobHandler uses
         // This handles camelCase serialization, Service Bus message formatting, and all edge cases
-        await _jobSubmissionService.SubmitJobAsync(analysisJob, cancellationToken);
+        try
+        {
+            await _jobSubmissionService.SubmitJobAsync(analysisJob, cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            throw new InvalidOperationException(
+                $"The document is saved, but its AI profile job could not be queued ({ex.GetType().Name}).", ex);
+        }
 
         _logger.LogWarning(
             "✅ Queued AI analysis job {AnalysisJobId} for document {DocumentId} to sdap-jobs (AppOnlyDocumentAnalysis) via JobSubmissionService",
@@ -1182,9 +1235,10 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
             documentId);
 
         // Also queue RAG indexing if requested (same pattern as EmailToDocumentJobHandler)
+        string? indexNotQueued = null;
         if (aiOptions.RagIndex)
         {
-            await EnqueueRagIndexingAsync(driveId, itemId, documentId, payload.FileName, versionSaveJobId, cancellationToken);
+            indexNotQueued = await EnqueueRagIndexingAsync(driveId, itemId, documentId, payload.FileName, versionSaveJobId, cancellationToken);
         }
 
         // Insights Engine Phase 1 — D-P8 SPE-upload consumer (task 050).
@@ -1194,6 +1248,12 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
         if (aiOptions.InsightsIngest)
         {
             await EnqueueInsightsIngestAsync(documentId, payload, cancellationToken);
+        }
+
+        if (indexNotQueued is not null)
+        {
+            throw new InvalidOperationException(
+                $"The document is saved, but its search indexing job could not be queued ({indexNotQueued}).");
         }
     }
 
@@ -2124,7 +2184,8 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
     /// job to replace the file's previous chunks. Null keeps both exactly as above.
     /// </para>
     /// </remarks>
-    private async Task EnqueueRagIndexingAsync(
+    /// <returns>Why the queue refused the job (an exception type name); null when it was queued, or skipped for a reason of its own.</returns>
+    private async Task<string?> EnqueueRagIndexingAsync(
         string driveId,
         string itemId,
         Guid documentId,
@@ -2153,7 +2214,8 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
         // IPostUploadIndexingEnqueuer is Scoped — resolve it per-operation from a scope (R1).
         using var scope = _scopeFactory.CreateScope();
         var postUploadIndexingEnqueuer = scope.ServiceProvider.GetRequiredService<IPostUploadIndexingEnqueuer>();
-        await postUploadIndexingEnqueuer.EnqueueAppOnlyIfApplicableAsync(request, cancellationToken);
+        var result = await postUploadIndexingEnqueuer.EnqueueAppOnlyIfApplicableAsync(request, cancellationToken);
+        return result?.FailureReason;
     }
 
     /// <summary>

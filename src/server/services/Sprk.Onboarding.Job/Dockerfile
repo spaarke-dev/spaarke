@@ -46,6 +46,7 @@ COPY src/server/services/Sprk.Onboarding.Job/Sprk.Onboarding.Job.csproj src/serv
 RUN dotnet restore src/server/services/Sprk.Onboarding.Job/Sprk.Onboarding.Job.csproj -r linux-x64
 
 COPY src/server/shared/Contracts/ImportBatchSignalContract.cs src/server/shared/Contracts/
+COPY config/onboarding-migration-role.json config/
 COPY src/server/shared/Spaarke.Dataverse/ src/server/shared/Spaarke.Dataverse/
 COPY src/server/services/Sprk.Onboarding.Job/ src/server/services/Sprk.Onboarding.Job/
 RUN dotnet publish src/server/services/Sprk.Onboarding.Job/Sprk.Onboarding.Job.csproj \

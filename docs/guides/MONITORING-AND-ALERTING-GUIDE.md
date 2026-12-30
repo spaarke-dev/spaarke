@@ -1,6 +1,6 @@
 # Monitoring and Alerting Setup Guide
 
-> **Last Updated**: 2026-12-29 (alert e-mails of customer environments; commands and list for held inbound e-mails). 2026-12-28 (names now those of a customer environment). 2026-12-27 (System Alerts List added)
+> **Last Updated**: 2026-12-30 (new alert addresses must be confirmed with a code). 2026-12-29 (alert e-mails of customer environments; commands and list for held inbound e-mails). 2026-12-28 (names now those of a customer environment). 2026-12-27 (System Alerts List added)
 >
 > **Scope**: Spaarke production environment monitoring via Azure Application Insights, Log Analytics, and Azure Monitor alerts.
 >
@@ -190,6 +190,8 @@ A Model 2 environment (in the customer's own tenant) gets no alerts by default. 
 
 - A second e-mail reports the end of a problem, except for the two `azure-` alerts: Azure never reports those as resolved.
 - **New environment**: `api-unreachable`, `api-unhealthy` and `ontology-evaluator-stalled` fire until the API is deployed and the first nightly job has run. They resolve by themselves. An update that keeps the API down for more than about 8 minutes also fires.
+- **Existing environment that gets the alerts for the first time**: `messages-failed` fires at once for every queue that already holds dead-letter messages, and sends nothing more for that queue until it is empty.
+- **New address**: it gets no alert e-mail until it is confirmed; see [Configuring the Action Group](#configuring-the-action-group).
 - **Cost**: about 25 USD a month per environment, of which about 22 for the availability test.
 - **Test the e-mails** without a fault: Azure portal > the environment's resource group > action group `sprk-{customerId}-{environment}-alerts` > Test.
 
@@ -262,6 +264,17 @@ The alerts in the rest of this section are not deployed to customer environments
 ### Configuring the Action Group
 
 Customer environments: change the default of `alertEmailAddresses` in `infrastructure/bicep/customer.bicep`. A change made on the action group itself is overwritten by the next upgrade run.
+
+**Confirm every new address.** Azure sends a new address a code that is valid for 30 minutes. Until the code is entered the address gets no alert or test e-mails ([Microsoft Learn](https://learn.microsoft.com/azure/azure-monitor/alerts/action-groups#notification-types)). One confirmation counts for all action groups in the same Azure tenant.
+
+- **Check it**: `verificationStatus` must be `Verified`. Only the newest API version shows it; `status` says `Enabled` for an unconfirmed address too.
+
+  ```powershell
+  az rest --method get --url "https://management.azure.com/subscriptions/{subscription}/resourceGroups/{resource group}/providers/Microsoft.Insights/actionGroups/{action group}?api-version=2026-03-01-preview" --query "properties.emailReceivers[].[emailAddress,verificationStatus]" -o tsv
+  ```
+
+- **Code expired**: use Resend on the action group in the Azure portal. If that sends nothing, remove the address from the action group, save, add it again and save. Saving without a change sent no code (seen 2026-12-30).
+- **Afterwards** use Test on the action group. An alert that fired before the confirmation is not mailed again.
 
 Elsewhere, for an action group deployed by hand (`{resource group}` and `{action group}` are its own names):
 

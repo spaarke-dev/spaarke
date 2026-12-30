@@ -37,6 +37,8 @@ using Sprk.Bff.Api.Api.ExternalAccess.Dtos;
 using Sprk.Bff.Api.Infrastructure.Errors;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Communication;
+using Sprk.Bff.Api.Services.Communication.Models;
+using Sprk.Bff.Api.Services.Communication.Tracking;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Dataverse.Privileges;
 
@@ -324,8 +326,8 @@ public static class ExternalMessageEndpoints
                 new ExternalMessageDto
                 {
                     SprkCommunicationid = posted.CommunicationId.ToString("D"),
-                    SprkSubject = posted.Subject,
-                    SprkBody = posted.Body,
+                    SprkSubject = PortalMessageText.WithoutReference(posted.Subject, html: false),
+                    SprkBody = PortalMessageText.WithoutReference(posted.Body, posted.BodyFormat == BodyFormat.HTML),
                     SprkBodyformat = (int)posted.BodyFormat,
                     SprkDirection = (int)posted.Direction,
                     // The display name is Dataverse's (the stamped lookup's name); the thread read returns it.
@@ -469,9 +471,16 @@ public static class ExternalMessageEndpoints
                         readInvoiceAncestors), ct)
                 .ConfigureAwait(false);
 
+            var messages = read.Messages.Select(m => ToExternalDto(m, principal)).ToList();
+            foreach (var message in messages.Where(m =>
+                         m.SprkBody == PortalMessageText.Unavailable || m.SprkSubject == PortalMessageText.Unavailable))
+            {
+                logger.LogWarning("[EXT-MESSAGES] The text of message {MessageId} could not be shown in the portal.", message.SprkCommunicationid);
+            }
+
             return Results.Ok(new ExternalCollectionResponse<ExternalMessageDto>
             {
-                Value = read.Messages.Select(m => ToExternalDto(m, principal)).ToList(),
+                Value = messages,
                 Truncated = read.Truncated || invoiceFault.Value,
                 CanCreate = await CanPostAsync(
                         messageRoot, id, principal, gate, privileges, readCallerRights, readCallerPrivilege, logger, ct)
@@ -1066,11 +1075,12 @@ public static class ExternalMessageEndpoints
             ? systemUserId != Guid.Empty && message.SentBy == systemUserId
             : principal.ContactId is { } contactId && contactId != Guid.Empty && message.CreatedByContactId == contactId;
 
-    private static ExternalMessageDto ToExternalDto(ThreadMessageDto message, CallerPrincipal principal) => new()
+    internal static ExternalMessageDto ToExternalDto(ThreadMessageDto message, CallerPrincipal principal) => new()
     {
         SprkCommunicationid = message.MessageId.ToString("D"),
-        SprkSubject = message.Subject,
-        SprkBody = message.Body,
+        // The portal shows a message without its filing reference.
+        SprkSubject = PortalMessageText.WithoutReference(message.Subject, html: false),
+        SprkBody = PortalMessageText.WithoutReference(message.Body, message.BodyFormat == (int)BodyFormat.HTML),
         SprkBodyformat = message.BodyFormat,
         SprkDirection = message.Direction,
         SenderName = message.SentByName,
