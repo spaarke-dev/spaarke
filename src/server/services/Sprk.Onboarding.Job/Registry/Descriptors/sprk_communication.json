@@ -3,6 +3,7 @@
   "entitySet": "sprk_communications",
   "primaryKey": "sprk_communicationid",
   "alternateKeyName": "sprk_communication_sourcekey",
+  "nameColumns": ["sprk_name"],
   "columns": [
     "sprk_name",
     "sprk_subject",

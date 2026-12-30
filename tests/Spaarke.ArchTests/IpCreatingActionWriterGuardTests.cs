@@ -32,13 +32,13 @@ namespace Spaarke.ArchTests;
 /// <see cref="ActionToMoveCallers"/>), which each send it in the right's transaction or, after the right was saved, in one of its own, and by the writer's <c>FollowBaseDateAsync</c>, which sends it alone, on the Action's version, for the Action of the raise that is
 /// under way: the right's date may change between the raiser's read and the create, by a change that finds no Action yet. Its one caller is the raiser, after
 /// the create and before the engine is told. The Action's deterministic ids (<c>ActionIdOf</c>, <c>ActionIdsOf</c>) are computed only inside the writer, and the rows at
-/// them are read (<c>ReadActionsOfAsync</c>) only by the writer, the base-date change's <c>ActionsToSyncAsync</c>, that decision, the late move, the look for a
+/// them are read (<c>ReadActionsOfAsync</c>) only by the writer, the base-date change's <c>ActionsToSyncAsync</c> and <c>EnsureHeldAsync</c> (which writes nothing), that decision, the late move, the look for a
 /// late Action where none may move (<c>LateActionThereAsync</c>, which writes nothing), the last look after a parent change whose owner was not settled
 /// (<c>ActionOnAnotherDateAsync</c>, which writes nothing) and the
 /// key-field change's <c>CreatingActionAsync</c>, which writes none, and for many rights (<c>ReadActionsOfManyAsync</c>) only by the administrators' list
 /// (<c>IpUnfinishedList.ActionsAsync</c>), which writes nothing, and by the follow-up, which looks for a late move that is still open, so no other code addresses an IP creating Action by id; and the base-date change references only
 /// <c>UpdateIfRowVersionMatchesAsync</c>, <c>ExecuteTransactionAsync</c> and <c>GetCurrentIdentityIdAsync</c> of <c>IGenericEntityService</c> (its read of
-/// the Action is the writer's <c>ReadActionsOfAsync</c>), and so does that copy, whose <c>CopyAsync</c> also reads the one right it copies to (<c>RetrieveAsync</c>).</item>
+/// the Action is the writer's <c>ReadActionsOfAsync</c>; its <c>EnsureHeldAsync</c> also reads the one right it wrote, <c>RetrieveAsync</c>, the only member it uses), and so does that copy, whose <c>CopyAsync</c> also reads the one right it copies to (<c>RetrieveAsync</c>).</item>
 /// </list>
 /// Enforced by: this guard (<c>Spaarke.ArchTests</c>, Stop hook and CI). Not covered: reflection and <c>dynamic</c> (code review).
 /// </summary>
@@ -155,6 +155,13 @@ public class IpCreatingActionWriterGuardTests
         "System.Guid", "Sprk.Bff.Api.Services.Ip.IpKeyFieldChange/StoredRow", BaseDateChange + "/Change",
         "System.Collections.Generic.IReadOnlyDictionary`2<System.String,System.Object>", UserClient, Entities, Logger, "System.String", Ct);
 
+    /// <summary>The base-date change's look, after a write without a change request ended in a refusal, whether the right and its Actions hold what the write gives them.
+    /// It writes nothing: the only member of the application's client it uses is <c>RetrieveAsync</c> (<see cref="BeyondReadingOneRow"/>).</summary>
+    internal static readonly MemberSig BaseDateChangeHeld = Sig(BaseDateChange, "EnsureHeldAsync",
+        "System.Exception", "System.Guid", Values,
+        "System.Collections.Generic.IReadOnlyList`1<System.ValueTuple`4<System.Guid,System.DateTime,System.String,System.Boolean>>",
+        Entities, "System.TimeProvider", Logger, "System.String");
+
     /// <summary>The key-field change's question which creating Action the right has. It refuses the change, words its answer, or takes the Action along
     /// (<see cref="ActionToMoveCallers"/>).</summary>
     internal static readonly MemberSig KeyFieldChangeAsksActions = Sig(KeyFieldChange, "CreatingActionAsync",
@@ -253,14 +260,14 @@ public class IpCreatingActionWriterGuardTests
     private static readonly MemberSig ReportSecondAction = Sig(Writer, "ReportSecondActionAsync", "System.Guid", "System.Guid", "System.Guid", Ct);
 
     /// <summary>
-    /// The callers of the ids and of the reads at them, each in the writer but eight: the base-date change's lookup, the one decision about a move, the late move, the
+    /// The callers of the ids and of the reads at them, each in the writer but nine: the base-date change's lookup and its look after a refusal, the one decision about a move, the late move, the
     /// two looks that write nothing, the key-field change's question, the administrators' list and the follow-up.
     /// </summary>
     internal static readonly IReadOnlyList<(MemberSig Target, IReadOnlySet<MemberSig> Callers)> ActionIdCallers =
     [
         (ActionIdOf, new HashSet<MemberSig> { WriteAsync, ActionIdsOf, DeletedEarlier }),
         (ActionIdsOf, new HashSet<MemberSig> { IsActionOfRight, IsIdFor, Judge, ReadActionsOf, ReadActionsOfMany }),
-        (ReadActionsOf, new HashSet<MemberSig> { WriteAsync, ReportSecondAction, FollowBaseDate, BaseDateChangeFindActions, DateCorrectionMovesAction, MoveLateAction, LateActionThere, ActionOnAnotherDate, KeyFieldChangeAsksActions }),
+        (ReadActionsOf, new HashSet<MemberSig> { WriteAsync, ReportSecondAction, FollowBaseDate, BaseDateChangeFindActions, BaseDateChangeHeld, DateCorrectionMovesAction, MoveLateAction, LateActionThere, ActionOnAnotherDate, KeyFieldChangeAsksActions }),
         (ReadActionsOfMany, new HashSet<MemberSig> { UnfinishedListActions, FollowUpTakers }),
         (DateCorrectionMovesAction, ActionToMoveCallers.Select(c => c.Caller).ToHashSet()),
     ];
@@ -277,7 +284,8 @@ public class IpCreatingActionWriterGuardTests
         // ExecuteTransactionAsync: only FollowBaseDateAsync, with BaseDateUpdate alone, so the Action just created runs from the date the right has.
         [Writer] = new HashSet<string>(StringComparer.Ordinal) { "RetrieveMultipleAsync", "CreateAsync", "GetCurrentIdentityIdAsync", "ExecuteTransactionAsync" },
         [Raiser] = new HashSet<string>(StringComparer.Ordinal) { "RetrieveMultipleAsync" },
-        [BaseDateChange] = new HashSet<string>(StringComparer.Ordinal) { "UpdateIfRowVersionMatchesAsync", "ExecuteTransactionAsync", "GetCurrentIdentityIdAsync" },
+        // RetrieveAsync: only EnsureHeldAsync, the right it wrote, to answer whether the write is stored.
+        [BaseDateChange] = new HashSet<string>(StringComparer.Ordinal) { "UpdateIfRowVersionMatchesAsync", "ExecuteTransactionAsync", "GetCurrentIdentityIdAsync", "RetrieveAsync" },
         // RetrieveAsync: only CopyAsync, the right it copies to, whose version must be the one the person opened.
         [DateCorrection] = new HashSet<string>(StringComparer.Ordinal) { "UpdateIfRowVersionMatchesAsync", "ExecuteTransactionAsync", "GetCurrentIdentityIdAsync", "RetrieveAsync" },
     };
@@ -375,32 +383,61 @@ public class IpCreatingActionWriterGuardTests
             problems.Add($"{Raiser} never references {Entities}.RetrieveMultipleAsync (the scan no longer sees the raiser? update the guard)");
         if (!references.Any(r => r.Outer == BaseDateChange && r.TargetType == Entities && r.TargetName == "ExecuteTransactionAsync"))
             problems.Add($"{BaseDateChange} never references {Entities}.ExecuteTransactionAsync (the scan no longer sees the base-date change? update the guard)");
-        problems.AddRange(ReadsOutsideTheCopy(references, DateCorrection));
+        problems.AddRange(ReadsOutside(references, DateCorrection, "CopyAsync"));
+        problems.AddRange(ReadsOutside(references, BaseDateChange, "EnsureHeldAsync"));
+        problems.AddRange(BeyondReadingOneRow(references, BaseDateChangeHeld));
+        if (!references.Any(r => r.Source == BaseDateChangeHeld.ToString() && r.TargetType == Entities && r.TargetName == "RetrieveAsync"))
+            problems.Add($"{BaseDateChangeHeld} never references {Entities}.RetrieveAsync (the scan no longer sees it? update the guard)");
         problems.AddRange(WritesOf(references, LateActionThere));
         problems.AddRange(WritesOf(references, ActionOnAnotherDate));
 
         Assert.True(problems.Count == 0, "uac-r2 ruling Q1: the creating-Action writer is fixed-body:\n  " + string.Join("\n  ", problems));
     }
 
-    /// <summary>A read of one row in <paramref name="type"/> outside its <c>CopyAsync</c>.</summary>
-    private static IEnumerable<string> ReadsOutsideTheCopy(IEnumerable<Reference> references, string type) =>
-        references.Where(r => r.Outer == type && r.TargetType == Entities && r.TargetName == "RetrieveAsync" && !r.Source.Contains("::CopyAsync(", StringComparison.Ordinal))
-            .Select(r => $"{r.Source} reads a row; only CopyAsync of {type} may");
+    /// <summary>A read of one row in <paramref name="type"/> outside its method <paramref name="reader"/>.</summary>
+    private static IEnumerable<string> ReadsOutside(IEnumerable<Reference> references, string type, string reader) =>
+        references.Where(r => r.Outer == type && r.TargetType == Entities && r.TargetName == "RetrieveAsync" && !r.Source.Contains($"::{reader}(", StringComparison.Ordinal))
+            .Select(r => $"{r.Source} reads a row; only {reader} of {type} may");
 
     /// <summary>What <paramref name="reader"/>, which writes nothing, itself asks of the application's client.</summary>
     private static IEnumerable<string> WritesOf(IEnumerable<Reference> references, MemberSig reader) =>
         references.Where(r => r.Source == reader.ToString() && r.TargetType == Entities).Select(r => $"{r.Source} uses {r.TargetName}; it hands the client to its two reads only");
 
-    [Fact(DisplayName = "IP creating Action guard controls (must fire): a read of the date copy outside CopyAsync, and a use of the client in the look for a late Action")]
+    /// <summary>What <paramref name="reader"/>, which only reads one row, uses of the application's client beside <c>RetrieveAsync</c>.</summary>
+    private static IEnumerable<string> BeyondReadingOneRow(IEnumerable<Reference> references, MemberSig reader) =>
+        references.Where(r => r.Source == reader.ToString() && r.TargetType == Entities && r.TargetName != "RetrieveAsync")
+            .Select(r => $"{r.Source} uses {r.TargetName}; its only member of the client is RetrieveAsync");
+
+    [Fact(DisplayName = "IP creating Action guard control (must fire): a method that only reads one row uses another member of the client")]
+    public void FiresOnAnotherMemberInAMethodThatOnlyReadsOneRow()
+    {
+        using var module = Controls();
+
+        Assert.Single(BeyondReadingOneRow(References(module), Sig(Fixtures, nameof(IpCreatingActionWriterGuardControlFixtures.Update), Entities)));
+    }
+
+    [Fact(DisplayName = "IP creating Action guard control (must not fire): a method whose only member of the client is RetrieveAsync passes")]
+    public void AMethodThatOnlyReadsOneRowPasses()
+    {
+        using var module = Controls();
+        var references = References(module);
+        var reader = Sig(Fixtures, nameof(IpCreatingActionWriterGuardControlFixtures.ForeignRowRead), Entities, "System.Guid");
+
+        Assert.Contains(references, r => r.Source == reader.ToString() && r.TargetType == Entities && r.TargetName == "RetrieveAsync");
+        Assert.Empty(BeyondReadingOneRow(references, reader));
+    }
+
+    [Fact(DisplayName = "IP creating Action guard controls (must fire): a read of one row outside the method that may, and a use of the client in the look for a late Action")]
     public void FiresOnAReadOutsideTheCopy_AndOnAUseOfTheClientInTheLook()
     {
         using var module = Controls();
         var references = References(module).Where(r => r.Outer == Fixtures).ToList();
         var foreign = Sig(Fixtures, nameof(IpCreatingActionWriterGuardControlFixtures.ForeignRowRead), Entities, "System.Guid");
 
-        Assert.Single(ReadsOutsideTheCopy(references, Fixtures));
+        Assert.Single(ReadsOutside(references, Fixtures, "CopyAsync"));
+        Assert.Empty(ReadsOutside(references, Fixtures, nameof(IpCreatingActionWriterGuardControlFixtures.ForeignRowRead)));
         Assert.Single(WritesOf(references, foreign));
-        Assert.Empty(ReadsOutsideTheCopy(references, DateCorrection));
+        Assert.Empty(ReadsOutside(references, DateCorrection, "CopyAsync"));
     }
 
     [Fact(DisplayName = "IP creating Action: an existing Action's base date is updated only by the typed base-date change, the copy of a corrected date and the raise that just created it, and only the pinned callers address the Action's ids")]

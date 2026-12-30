@@ -826,7 +826,7 @@ jobs:
         shell: pwsh
         run: |
           Import-Module Pester -RequiredVersion 5.7.1
-          $r = Invoke-Pester -Path tests/scripts/Set-EbillingFinancialsSection.Tests.ps1, tests/scripts/Deploy-EbillingFormsViews.Tests.ps1, tests/scripts/Deploy-EbillingProcedurePersonColumns.Tests.ps1 -Output Detailed -PassThru
+          $r = Invoke-Pester -Path tests/scripts/Set-EbillingFinancialsSection.Tests.ps1, tests/scripts/Deploy-EbillingFormsViews.Tests.ps1, tests/scripts/Deploy-EbillingProcedurePersonColumns.Tests.ps1, tests/scripts/Deploy-EbillingDateOnlyColumns.Tests.ps1 -Output Detailed -PassThru
           if ($r.FailedCount -gt 0 -or $r.FailedContainersCount -gt 0 -or $r.TotalCount -eq 0) { exit 1 }
 
       # ebilling-r1: the procedure schema, stored file schema and file store role scripts (#4913). Pester 4.10.1: it reads the suites'
@@ -1023,6 +1023,9 @@ jobs:
           sparse-checkout: |
             src/accelerators
             scripts/quality
+            scripts/legal-agents
+            scripts/specialist-legal-agents
+            infra/dataverse/actions
             tests/fixtures/check-quote-parity
 
       - name: Did a file these tests read change?
@@ -1035,6 +1038,9 @@ jobs:
             .gitattributes                              # line endings and LFS of the checked-out files
             src/accelerators                            # the suites, engines, build scripts and corpus
             scripts/quality                             # check-copilot-packages.py, run by the build gates
+            scripts/legal-agents                        # the positions lint
+            scripts/specialist-legal-agents             # the firm layer builder
+            infra/dataverse/actions                     # the prompts that read the builder's fallback label
             tests/fixtures/check-quote-parity           # quote-check cases shared with the BFF
           )
           changed=true
@@ -1081,6 +1087,12 @@ jobs:
         if: steps.changes.outputs.changed != 'false'
         working-directory: src/accelerators/core/engines
         run: python -B -m unittest discover -s tests -v
+
+      - name: Positions lint and firm layer tests
+        if: steps.changes.outputs.changed != 'false'
+        run: |
+          python -B -m unittest discover -s scripts/legal-agents/tests -v
+          python -B -m unittest discover -s scripts/specialist-legal-agents/tests -v
 
   # --------------------------------------------------------------------------
   # trivy-fs: the per-change repository-filesystem scan from sdap-ci.yml's Security Scan job

@@ -23,6 +23,7 @@ module.exports = {
     '^@spaarke/auth$': '<rootDir>/../../client/shared/Spaarke.Auth/src/index.ts',
     '^@spaarke/ui-components$': '<rootDir>/src/__tests__/uiComponentsTestSeam.ts',
     '^@fluentui/react-components$': '<rootDir>/node_modules/@fluentui/react-components',
+    '^@fluentui/react-tabster$': '<rootDir>/node_modules/@fluentui/react-tabster',
     '^@fluentui/react-icons$': '<rootDir>/node_modules/@fluentui/react-icons',
     '^react$': '<rootDir>/node_modules/react',
     '^react-dom$': '<rootDir>/node_modules/react-dom',

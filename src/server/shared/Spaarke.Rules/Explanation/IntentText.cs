@@ -13,21 +13,21 @@ namespace Spaarke.Rules.Explanation;
 /// </summary>
 internal static class IntentText
 {
-    internal static string Render(PlanIntent intent, ContentAssurance? assurance, string? release)
+    internal static string Render(PlanIntent intent, ContentAssurance? assurance, string? release, IReadOnlySet<string>? notShown = null)
     {
         ArgumentNullException.ThrowIfNull(intent);
 
         // Read the block first: it refuses an intent whose tier is unknown before any line of it is written.
-        var block = TraceText.Block(intent.Trace, assurance, release);
+        var block = TraceText.Block(intent.Trace, assurance, release, notShown);
 
         var lines = new ExplanationLines();
-        lines.AddAll(Effect(intent));
+        lines.AddAll(Effect(intent, notShown));
         lines.Add("Gate: " + ExplanationFormat.Gate(intent.Gate));
         lines.AddAll(block);
         return lines.Join();
     }
 
-    private static IReadOnlyList<string> Effect(PlanIntent intent)
+    private static IReadOnlyList<string> Effect(PlanIntent intent, IReadOnlySet<string>? notShown)
     {
         var lines = new ExplanationLines();
         switch (intent)
@@ -47,7 +47,7 @@ internal static class IntentText
                 break;
 
             case UpdateFieldIntent update:
-                lines.Add("Set " + update.Field + " to " + UpdateValue(update));
+                lines.Add("Set " + update.Field + " to " + (notShown?.Contains(update.Field) == true ? RuleExplainer.ValueNotShown : UpdateValue(update)));
                 break;
 
             case CreateRecordIntent record:
@@ -80,9 +80,10 @@ internal static class IntentText
                 break;
 
             case HoldChangeIntent hold:
+                var holdNotShown = notShown?.Contains(hold.Field) == true;
                 lines.Add("Hold a recalculated change to " + hold.Field + " for acceptance: "
-                    + (hold.OldValue is null ? "no value is on the record now" : "now " + ExplanationFormat.Text(hold.OldValue))
-                    + ", recalculated as " + ExplanationFormat.Text(hold.NewValue)
+                    + (holdNotShown ? "now " + RuleExplainer.ValueNotShown : hold.OldValue is null ? "no value is on the record now" : "now " + ExplanationFormat.Text(hold.OldValue))
+                    + ", recalculated as " + (holdNotShown ? RuleExplainer.ValueNotShown : ExplanationFormat.Text(hold.NewValue))
                     + (hold.SourceRelease is null ? string.Empty : " (from the release " + ExplanationFormat.Text(hold.SourceRelease) + ")"));
                 lines.Add("The value on the record is kept until a person accepts the change; it is never overwritten.", 1);
                 break;

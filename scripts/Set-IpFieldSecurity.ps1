@@ -62,17 +62,40 @@
         IpRightBaseDates and IpRightTypeAndParent ask two more, about every enabled user in the environment. Both leave out the Ontology writer, by its
         application user's id and not by its business unit, and an answer that cannot be read is a FAIL:
           1. everyone who has Read on sprk_ipright by any role, own or through a team, can read both columns of the target;
-          2. nobody of a reserved business unit has Read on sprk_ipright.
+          2. nobody of a reserved business unit has Read on sprk_ipright. That includes the Entra group teams (security or Office group) of
+             such a unit, whoever is listed as a member: one with a role that gives Read, System Administrator included, or with roles that
+             cannot be read, is a FAIL. The other group teams with such a role are counted in one INFO line: their members who never signed in to
+             the environment were not asked. Where the roles of one of these teams cannot be read, that line says so; it is no FAIL.
         IpRightTypeAndParent asks a third: nobody holds Create, Write or Delete on sprk_ipfilingtype_ref, by any role, own or through a team,
-        except System Administrators and the application users that the run names. The dry run shows the same count as not yet met.
+        except System Administrators, the application users that the run names, and an application user whose every such right comes from
+        the platform's own roles Service Writer, Service Deleter or System Customizer. These are counted per role in one INFO line. One other
+        role that gives one of the rights is a FAIL, and so are an account that is not known to be a person or an application user, and roles
+        that cannot be read. System Customizer is known by its role template id, the other two by their exact name and by being managed; the copy
+        of a role in a business unit counts as its root role. A System Administrator is known by the role template id, not by the name. No Entra
+        group team (security or Office group) may hold a role that gives one of the rights, the System Administrator role excepted. The platform's
+        answer per user and the roles with their holders, directly and through a team of any type, must agree for every user that is neither a
+        System Administrator nor named by the run. The dry run shows the same counts as not yet met.
+        The third question, and the second one for the group teams, need the account that runs the script to hold the System Administrator role
+        (by its template id), own or through a team, and the platform's list of the roles that give the right to name that role: for Create,
+        Write and Delete, and for Read. Otherwise it is a FAIL.
       Part 2, per role: the platform answers that every enabled holder, directly or through a team, who is not a System Administrator can
-        read each column. A role without such a holder is reported as "NOT CHECKED: no holder", and Read is not asked for it.
+        read each column. A role without such a holder is reported as "NOT CHECKED: no holder", and Read is not asked for it. A role that an
+        Entra group team has is reported as "NOT FULLY CHECKED", also when its listed holders were asked: Dataverse lists a member of a group
+        team from the first sign-in on.
+    A SYSTEM ADMINISTRATOR is known by the role template id of the root role, in every mode and every part. A role that only has the name, or
+    whose root role cannot be read, is not that role.
     EXIT CODES of -Verify:
-      0  both parts passed, for both roles.
+      0  both parts passed, for both roles, and no Entra group team has one of them.
       1  at least one FAIL or MISSING, a read that failed included; also when a role was not checked.
-      3  no FAIL, but at least one role was not checked. Required next: -Verify again, with no FAIL, before the first IP role is given in
-         the environment; then assign the first holders of both IP roles together, and run the full -Verify with exit code 0 before
-         either of them works with the role. If it fails, both roles are taken back.
+      3  no FAIL, but at least one role was not checked, or not fully. The output says which.
+         Not checked, no holder: required next is -Verify again, with no FAIL, before the first IP role is given in the environment; then
+         assign the first holders of both IP roles together, and run the full -Verify with exit code 0 before either of them works with the
+         role. If it fails, both roles are taken back.
+         Not fully checked, an Entra group team has the role: its members who never signed in to the environment were not asked. Exit code 0
+         needs each IP role held directly or through an owner team only.
+
+    THE ACCESS TOKEN: -Apply refuses, with exit code 1 and before it reads or writes anything, while the token has less than 30 minutes left or
+    when its expiry cannot be read. Start again when the token has expired; 'az logout' and 'az login' renew it at once, for everything on the computer that uses az. -Verify, the dry run and -Revert do not ask it.
 
     ORDER, per target: deploy the build the target needs -> dry run, every precondition OK -> the owner's go -> -Apply with the
     confirmation switch -> -Verify. IpRenewalRow comes after the key removal. While a column is being secured, only a System Administrator
@@ -138,11 +161,11 @@
     States that the BFF is stopped while -Apply runs. -Apply needs it unless every BFF application user holds System Administrator.
 
 .PARAMETER Apply
-    Write mode. Without it the script never writes.
+    Write mode. Without it the script never writes. Needs an access token with at least 30 minutes left.
 
 .PARAMETER Verify
-    Read-only check: exit code 0, 1 (names each gap) or 3 (no gap, but an IP role has no holder to ask); see EXIT CODES above. Cannot be
-    combined with -Apply or -Revert.
+    Read-only check: exit code 0, 1 (names each gap) or 3 (no gap, but an IP role has no holder to ask, or an Entra group team has it); see
+    EXIT CODES above. Cannot be combined with -Apply or -Revert.
 
 .PARAMETER Revert
     Makes this target's columns, and no others, not field-secured again, and publishes. A dry run unless -Apply is also passed. The
