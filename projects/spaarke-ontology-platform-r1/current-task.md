@@ -10,22 +10,18 @@
 |---|---|
 | **Task** | Issue #5004, decision route part (owner: "Fix it here", 2026-12-30). R1 itself is closed (task 090, 2026-12-04). |
 | **Role** | Review changes to `Services/Signals/**`, `Api/Signals/**`, `FinanceBaseValues.cs`, `Services/Signals/Billing/**`, the DecisionWizard UI, the AI notification seam and the `TodoRegardingBuilder` map. Answer peers. Peer messages are not owner approvals. |
-| **Status** | PR 5016 open, head `b9280f6087`, worktree `C:\code_files\wt5004`. Not merged. Auto-fix is on for it. |
-| **Next Action** | Work the "Left before the merge" list under "#5004" below. |
+| **Status** | PR 5016 (#5004, decision route) merged as `6213dafac1`. No own change in flight. |
+| **Next Action** | When the release coordinator names the live dev build and commit: check everything since build 109 in our files, then move the baseline under "Dev BFF". |
 
-## #5004: an unanswered access check answers "no permission" (403) instead of "try again" (503)
+## #5004: an unanswered access check says "try again" (503), not "no permission" (403)
 
-- **PR 5016** (https://github.com/spaarke-dev/spaarke/pull/5016), decision route only; the issue stays open. New code `ontology.decision.access_not_checked`
-  (503), own text in the card and the MCP tool. The PR text names every caller and the known limits.
-- **Evidence:** one adversarial pass, findings fixed (fixes not re-reviewed); 15,713 affected tests passed before master was merged in; with the old
-  behaviour put back 21 fail. The full local suite never finished cleanly (the PC was overloaded; time-outs re-run and passed): CI is the full run.
-- **Reviews:** ebilling AGREE for the billing side at `d7f160ce22`, on green CI. uac-r2 asked at the same head; their read is the second auth pass. The commit
-  after it is layout only (one line). Open question to uac-r2: after any 503 the card locks the choices (existing behaviour, their condition 5).
-- **Left before the merge:** (1) uac-r2's answer; (2) green CI; (3) size: background run publishes `C:\s5b` (branch) and `C:\s5m` (master), result goes into the PR
-  text with the five fields of `azure-deployment.md`, then remove both with the safe script; (4) local ArchTests when no other session runs them;
-  (5) a clean run of the whole DecisionWizard jest folder (35 failed under load, those looked at were 5 s time-outs; the two nearest files pass).
-- **After the merge:** send ebilling the landed SHA (they start the billing part); remove `C:\code_files\wt5004` with the safe script.
-- **Also on #5004, not fixed:** `GetCallerSystemUserIdAsync` cannot tell "not answered" from "no such user" (still 403); needs a probe change agreed with uac-r2.
+- **Decision route: done.** PR 5016 (https://github.com/spaarke-dev/spaarke/pull/5016) merged as `6213dafac1c73328b70c4d460c59f3a17562b16d`, all checks green;
+  uac-r2 and ebilling agreed. Not in dev build 116; it comes with the next one, BFF and Console.
+- **The issue stays open for two parts:**
+  - Billing: ebilling-r1 does it in its own PR; review it when it touches `Services/Signals/**`.
+  - The caller's identity (`GetCallerSystemUserIdAsync` cannot tell "not answered" from "no such user"): ours, not started, no owner go yet. Agreed shape and places:
+    https://github.com/spaarke-dev/spaarke/issues/5004#issuecomment-8230611457. uac-r2 reviews at a full SHA.
+- **ebilling PR 5017 (#3859, two dates to Date Only):** agreed for `Services/Signals` at `1f11d27caa`, on green CI. No change in our code.
 
 ## Dev BFF
 
