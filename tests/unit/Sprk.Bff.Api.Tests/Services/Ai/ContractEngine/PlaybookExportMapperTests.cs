@@ -69,6 +69,31 @@ public sealed class PlaybookExportMapperTests
         Text(mapped.CatalogueJson).Should().Be("{\"topics\":" + catalogueTopics + "}");
     }
 
+    [Theory]
+    [InlineData("Prices fixed. Acceptable fallback: Increases capped at 5%.", "Prices fixed.", "Increases capped at 5%.")]
+    [InlineData("Prices fixed.", "Prices fixed.", null)]
+    [InlineData("Prices fixed. Acceptable fallback:", "Prices fixed. Acceptable fallback:", null)] // nothing after the label: the text stays whole
+    [InlineData("Acceptable fallback: Increases capped at 5%.", "Acceptable fallback: Increases capped at 5%.", null)] // no position before it
+    public void APositionsFallback_GoesToTheCompromiseColumn_NotTheInstructions(string text, string preferred, string? fallback)
+    {
+        var layer = new ProfileLayer
+        {
+            Kind = ProfileLayerKind.Firm,
+            GateFloor = GateRiskTier.Tier2a,
+            AllowedTools = ["spaarke_export_playbook"],
+            AllowedModelTiers = [AiModelTier.Standard],
+            DefaultModelTier = AiModelTier.Standard,
+            Positions = [Position("msa.price-changes", "customer", text, "firm")],
+        };
+
+        var mapped = PlaybookExportMapper.Map(new AgentProfileCompiler().Compile([layer]).Profile!, "msa", "customer");
+
+        mapped.IsMapped.Should().BeTrue();
+        var topic = JsonNode.Parse(mapped.PlaybookJson!)!["topics"]!.AsArray().Should().ContainSingle().Subject!;
+        topic["preferred"]!.GetValue<string>().Should().Be(preferred);
+        topic["fallback"]?.GetValue<string>().Should().Be(fallback);
+    }
+
     private static string VersionIn(PlaybookExportMapped mapped) =>
         JsonNode.Parse(mapped.PlaybookJson!)!["meta"]!["version"]!.GetValue<string>();
 
