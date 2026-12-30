@@ -884,8 +884,7 @@ describe.each(surfaces)('on %s', (_surface, entityContext) => {
       page.unmount();
       saveFault = null;
       await openWindow();
-      await wait(300);
-      expect(JSON.stringify(tabsOf.get(OTHER_CHAT))).toContain('with edits');
+      await waitFor(() => expect(JSON.stringify(tabsOf.get(OTHER_CHAT))).toContain('with edits'));
     });
 
     it.each([
