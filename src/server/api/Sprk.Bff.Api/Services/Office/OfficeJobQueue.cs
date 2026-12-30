@@ -40,8 +40,8 @@ public class OfficeJobQueue
 
     /// <summary>
     /// #4858: the message key of save job <paramref name="jobId"/>, and of no other save. The worker skips every message whose key it
-    /// finished in the last 7 days, so a key shared by two saves (the save's own idempotency key names neither the person nor the
-    /// document) loses the second one's work. A retry or a second delivery is the same job, so it keeps the key.
+    /// finished in the last 7 days, so a key shared by two saves (the save's own idempotency key names neither the person nor
+    /// the single save) loses the second one's work. A retry or a second delivery is the same job, so it keeps the key.
     /// </summary>
     internal static string MessageKey(Guid jobId) => $"office-save|{jobId:N}";
 
