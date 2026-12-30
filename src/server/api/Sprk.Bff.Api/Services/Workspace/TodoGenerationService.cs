@@ -238,6 +238,9 @@ public sealed class TodoGenerationService : IScheduledJob
     // Secure team when that record is secure. Never app-owned: with no record at all, the to-do is not created.
     private Sprk.Bff.Api.Services.Dataverse.IRecordOwnershipResolver? _ownership;
 
+    // #4948: the shared step after a direct create (CreateTodoAsync). Resolved on first use, like the dependencies above.
+    private CoreAncestorAfterWriteRestamp? _restamp;
+
     // Data onboarding task 016 (FR-19): every rule asks the guard about its row before anything else, so a migrated row of
     // an unreleased batch, and a migrated history event at any time, never produces a to-do. Lazily resolved alongside
     // _dataverse (it reads batch status through the same Dataverse service).
@@ -1384,7 +1387,36 @@ public sealed class TodoGenerationService : IScheduledJob
             _logger,
             ct).ConfigureAwait(false);
 
-        return await _dataverse!.CreateAsync(entity, ct);
+        var todoId = await _dataverse!.CreateAsync(entity, ct);
+        await RestampAfterCreateAsync(todoId, entity.Attributes.Keys.ToArray()).ConfigureAwait(false);
+        return todoId;
+    }
+
+    /// <summary>
+    /// #4948: a row created directly runs the same after-create step as the record-creation service's
+    /// (<see cref="CoreAncestorAfterWriteRestamp.AfterWriteAsync"/>: the stamp columns only). It takes no caller token, has its own
+    /// time limit and never throws: the to-do is committed, so the step's outcome never changes the rule's result.
+    /// </summary>
+    private async Task RestampAfterCreateAsync(Guid todoId, IReadOnlyCollection<string> writtenColumns)
+    {
+        try
+        {
+            _restamp ??= _serviceProvider.GetRequiredService<CoreAncestorAfterWriteRestamp>();
+            var report = await _restamp.AfterWriteAsync(EntityTodo, todoId, writtenColumns)
+                .WaitAsync(CoreAncestorAfterWriteRestamp.AfterCreateTimeLimit, CancellationToken.None).ConfigureAwait(false);
+            if (!report.Complete)
+            {
+                _logger.LogWarning(
+                    "To-do {TodoId} was created; its core-ancestor stamp did not finish (failures={Failures}).",
+                    todoId, report.Failures.Count);
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(
+                "To-do {TodoId} was created; the step for its core-ancestor stamp failed ({ExceptionType}).",
+                todoId, ex.GetType().Name);
+        }
     }
 
     // ──────────────────────────────────────────────────────────────────────────
