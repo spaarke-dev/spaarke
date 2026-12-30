@@ -148,7 +148,7 @@ and add to "Extension point": "`userContext` is the engine's `PlaybookRunRequest
 
 No new component: two thin MCP adapters over row 34 (`IEventsCapability`). Proposed edit to row 34, "Extension point", append: "MCP write tools: `Api/Mcp/LegalOperations/Tasks/CreateTaskTool.cs` (`spaarke_create_task`) and `CompleteTaskTool.cs` (`spaarke_complete_task`) call `CreateAsync` / `CompleteAsync` with the request's own `HttpContext`, under `McpIdempotency.RunOnceAsync`; a completed task completed again is success after a `GetAsync` read-back (the capability's `InvalidTransition` is the only status looked into). A create under a regarding record needs the caller's Read and AppendTo on it (`event.attach_regarding`, #3181). Tests to copy: `tests/integration/data-mutation/Mcp/Tasks/TaskWriteToolsTests.cs`, `tests/integration/auth/Mcp/Tasks/TaskWriteToolsAuthTests.cs`. Notes: `projects/spaarkeai-mcp-bff-api-r2/notes/036-decisions.md`."
 
-## Task 040 — email compose and send in Copilot; atomic retry keys (status: pending)
+## Task 040 — email compose and send in Copilot; atomic retry keys (status: APPLIED as rows 82 to 84, 2026-12-30)
 
 **New rows:**
 

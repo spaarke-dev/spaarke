@@ -252,10 +252,8 @@ public class SprkChatAgentFactoryTests
             because: "the original system prompt must be preserved (suffix is additive)");
         agent.Context.SystemPrompt.Should().Contain("Session Files:",
             because: "the manifest suffix is keyed by 'Session Files:' so the LLM can recognize it");
-        agent.Context.SystemPrompt.Should().Contain("contract.pdf");
-        agent.Context.SystemPrompt.Should().Contain("schedule.docx");
-        agent.Context.SystemPrompt.Should().Contain("file-001");
-        agent.Context.SystemPrompt.Should().Contain("file-002");
+        agent.Context.SystemPrompt.Should().Contain("contract.pdf [fileId file-001]", because: "a name stands with its own id (#470)");
+        agent.Context.SystemPrompt.Should().Contain("schedule.docx [fileId file-002]");
         agent.Context.SystemPrompt.Should().Contain("fileIds argument",
             because: "post-task-044 the suffix is tool-agnostic — it tells the LLM to pass the session file IDs via the capability tool's fileIds argument");
         agent.Context.SystemPrompt.Should().Contain("2 uploaded file",

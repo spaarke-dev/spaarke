@@ -42,6 +42,9 @@ public sealed partial class IpRenewalDecisionWriterTests
     private readonly Microsoft.Extensions.Time.Testing.FakeTimeProvider _time = new(new DateTimeOffset(2026, 5, 3, 8, 0, 0, TimeSpan.Zero));
     private readonly List<IReadOnlyList<OrganizationRequest>> _transactions = [];
     private readonly Mock<IGenericEntityService> _entities = new(MockBehavior.Strict);
+
+    /// <summary>The person holds Write on the row at each write.</summary>
+    private static Task<bool> MayWrite(CancellationToken ct) => Task.FromResult(true);
     private readonly LosableLease _lease = new();
     private static readonly Guid BffApplication = Guid.Parse("06400000-0000-4000-8000-0000000000ac");
     private Exception? _identityFault;

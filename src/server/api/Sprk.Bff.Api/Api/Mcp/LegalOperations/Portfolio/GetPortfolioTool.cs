@@ -140,8 +140,10 @@ internal sealed class GetPortfolioTool : McpToolDefinition
         }
         catch (Exception ex)
         {
-            // The same fault the REST route answers with a 500 (it logs the exception and returns fixed text). Nothing of the exception reaches the model.
-            logger.LogError(ex, "Portfolio aggregation failed for the MCP tool. CorrelationId={CorrelationId}", correlationId);
+            // The same fault the REST route answers with a 500. Nothing of the exception reaches the model, and only its type reaches the log
+            // (NFR-05, ADR-015: its message can carry record or query text).
+            logger.LogError(
+                "Portfolio aggregation failed for the MCP tool ({ExceptionType}). CorrelationId={CorrelationId}", ex.GetType().Name, correlationId);
             return McpToolResults.FromError(
                 new McpToolError(UnavailableReason, "The portfolio could not be read. Try again shortly.", StatusCodes.Status500InternalServerError),
                 correlationId);

@@ -379,6 +379,12 @@ public record RagSearchOptions
     public string? SessionId { get; init; }
 
     /// <summary>
+    /// The files of the session to search in (<c>ChatSessionFile.FileId</c>, the chunk's <c>documentId</c>); null searches all of
+    /// them, an empty list none. Part of the query, so <see cref="TopK"/> counts chunks of these files only (#470). Only with <see cref="SessionId"/>.
+    /// </summary>
+    public IReadOnlyList<string>? SessionFileIds { get; init; }
+
+    /// <summary>
     /// Whether to use semantic ranking.
     /// Default: true (recommended for best relevance)
     /// </summary>

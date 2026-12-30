@@ -62,19 +62,24 @@ internal sealed class McpTestHost : IAsyncDisposable
 
     public BufferingRecorder.State Buffering { get; }
 
+    /// <summary>The host's own places for large request bodies, so a test can occupy one and see what a request does with them.</summary>
+    public McpLargeBodyGate LargeBodies => _app.Services.GetRequiredService<McpLargeBodyGate>();
+
     /// <summary>
     /// Starts the host. <paramref name="extraConfig"/> is layered over the base configuration; <paramref name="logs"/>, when given, receives
     /// every log entry at Information and above (no provider otherwise); <paramref name="mapExtra"/> maps further routes after the MCP routes.
     /// <paramref name="productionPipeline"/> true runs the production <c>UseSpaarkeMiddleware()</c> (CORS, security headers, the global exception
     /// handler, authentication, authorization, audit enrichment, rate limiter) instead of the bare three-middleware stack, for a test whose answer
     /// depends on what production does with an exception that escapes the route (an over-limit body's <c>BadHttpRequestException</c>).
+    /// <paramref name="time"/> replaces the system clock.
     /// </summary>
     public static async Task<McpTestHost> StartAsync(
         bool mcpEnabled,
         IReadOnlyDictionary<string, string?>? extraConfig = null,
         ILoggerProvider? logs = null,
         Action<WebApplication>? mapExtra = null,
-        bool productionPipeline = false)
+        bool productionPipeline = false,
+        TimeProvider? time = null)
     {
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseKestrel(kestrel => kestrel.Listen(IPAddress.Loopback, 0));
@@ -120,6 +125,11 @@ internal sealed class McpTestHost : IAsyncDisposable
         if (productionPipeline)
         {
             builder.Services.AddCors(); // UseSpaarkeMiddleware calls UseCors(); the production policy set (CorsModule) is not under test here
+        }
+
+        if (time is not null)
+        {
+            builder.Services.AddSingleton(time);
         }
 
         builder.Services.AddMcpModule(builder.Configuration, McpProbeTools.Served);
@@ -292,7 +302,14 @@ internal sealed class McpProbeState
     /// <summary>How many times <c>probe_echo</c> actually ran. Stays 0 when the server is switched off.</summary>
     public int EchoInvocations => Volatile.Read(ref _echoInvocations);
 
-    public void CountEcho() => Interlocked.Increment(ref _echoInvocations);
+    public void CountEcho()
+    {
+        Interlocked.Increment(ref _echoInvocations);
+        OnEcho?.Invoke();
+    }
+
+    /// <summary>Runs inside each <c>probe_echo</c> call.</summary>
+    public Action? OnEcho { get; set; }
 
     /// <summary>The <c>HttpContext</c> the request middleware saw (the last request).</summary>
     public HttpContext? MiddlewareContext { get; set; }
