@@ -68,7 +68,7 @@ namespace Spaarke.ArchTests;
 /// <c>ClosureControl*</c> fixtures.</para>
 /// </summary>
 [Collection(BootedBffCollection.Name)]
-public sealed class ExternalFileStoreRouteCensusTests
+public sealed partial class ExternalFileStoreRouteCensusTests
 {
     private readonly BootedBff _booted;
 

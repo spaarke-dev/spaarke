@@ -1188,6 +1188,67 @@ public sealed partial class IpFactsChangedJobTests
         StatusOf().Should().Be(ProcessingJobStatus.Completed);
     }
 
+    /// <summary>Another family is told for the moved right alone, and copies no date: also where the right is a PCT application whose phase rights have another date.</summary>
+    [Fact]
+    public async Task AnotherFamily_IsToldForTheMovedRightOnly_CopiesNothing_AndIsClosedByTheLatePass()
+    {
+        Right(Pct, null, PctType, New);
+        Right(N(1), Pct, NationalType, Old);
+        Changed(kinds: IpFactsChangeKind.Family);
+
+        await Run();
+        Told().Should().Equal(Pct);
+        StatusOf().Should().Be(ProcessingJobStatus.Pending);
+
+        await RunLate();
+        Told().Should().Equal(Pct, Pct);
+        StatusOf().Should().Be(ProcessingJobStatus.Completed);
+        _writes.Should().BeEmpty();
+        DateOf(N(1)).Should().Be(Old);
+    }
+
+    [Fact]
+    public async Task AnotherFamily_TheEngineHasNoAnswerFor_StaysOpen_UntilItIsTold()
+    {
+        Changed(kinds: IpFactsChangeKind.Family);
+        NoAnswerFor(Pct);
+
+        await RunLate();
+        StatusOf().Should().Be(ProcessingJobStatus.Pending);
+
+        _engine.FactsAnswer = _ => IpFactsChangedOutcome.Accepted;
+        _time.Advance(TimeSpan.FromHours(1));
+        await Run();
+        StatusOf().Should().Be(ProcessingJobStatus.Completed);
+    }
+
+    /// <summary>An older kind and the new one, in one row and in two: each does its own part.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnotherFamily_BesideACorrectedDate_LeavesTheDatesCopyAndItsWalkAsTheyAre(bool inOneRow)
+    {
+        Right(Pct, null, PctType, New);
+        Right(N(1), Pct, NationalType, Old);
+        if (inOneRow)
+            Changed(kinds: [IpFactsChangeKind.Family, IpFactsChangeKind.FilingDate]);
+        else
+        {
+            Changed();
+            Changed(SecondChangeId, kinds: IpFactsChangeKind.Family);
+        }
+
+        await RunLate();
+
+        DateOf(N(1)).Should().Be(New);
+        Told().Should().Equal(Pct, N(1));
+        StatusOf().Should().Be(ProcessingJobStatus.Completed);
+        if (inOneRow)
+            return;
+        Told(SecondChangeId).Should().Equal(Pct);
+        StatusOf(SecondChangeId).Should().Be(ProcessingJobStatus.Completed);
+    }
+
     [Fact]
     public async Task ALargeTree_IsWalkedOverSeveralRuns()
     {

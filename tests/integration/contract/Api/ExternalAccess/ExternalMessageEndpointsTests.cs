@@ -15,6 +15,7 @@ using Sprk.Bff.Api.Infrastructure.DI;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Ai.Context;
 using Sprk.Bff.Api.Services.Communication;
+using Sprk.Bff.Api.Services.Communication.Tracking;
 using Sprk.Bff.Api.Services.Communication.Access;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Dataverse.Privileges;
@@ -180,12 +181,12 @@ public class ExternalMessageEndpointsTests
 
     // Task 187 fix round 1 (R2): the live-parent reader is passed as the route passes it (GetMessagesAsync), the REAL walk over
     // _roots' filing world, so a message row's parent lookups are parsed, walked and decided as in production.
-    private Task<IResult> Get(string root, Guid id, CallerPrincipal caller, ExternalModuleRegistry? registry = null)
+    private Task<IResult> Get(string root, Guid id, CallerPrincipal caller, ExternalModuleRegistry? registry = null, ILogger? logger = null)
     {
         var data = _roots.NewService();
         return ExternalMessageEndpoints.GetMessagesCoreAsync(
             root, id, caller, registry ?? ProductionRegistry(), ReadRecord, ReadService(),
-            data.GetNonSecureRootsAsync, NullLogger.Instance, CancellationToken.None, data.GetLiveParentRootsAsync,
+            data.GetNonSecureRootsAsync, logger ?? NullLogger.Instance, CancellationToken.None, data.GetLiveParentRootsAsync,
             _invoiceHiding.Seam,
             // F3b fix round 1: the filing-chain reader the route passes, the real walk over _roots.
             data.ReadAncestorLinksOfRowsAsync);
@@ -1821,6 +1822,27 @@ public class ExternalMessageEndpointsTests
             .And.NotContain("someone@spaarke.test");
         using var doc = JsonDocument.Parse(json);
         doc.RootElement.GetProperty("value")[0].EnumerateObject().Select(p => p.Name).Should().BeEquivalentTo(AllowListedMessageFields);
+    }
+
+    [Fact]
+    public async Task AMessageWhoseTextCannotBeShown_IsWarnedAboutByItsIdOnly_AndAnOrdinaryOneIsNot()
+    {
+        var project = Guid.NewGuid();
+        var (ordinary, unshown) = (Guid.NewGuid(), Guid.NewGuid());
+        var row = MessageRow(unshown, "sprk_regardingproject", project, internalOnly: false, "2026-10-01T09:00:00Z");
+        row["sprk_body"] = El(string.Concat(Enumerable.Repeat(
+            PortalMessageText.ReferenceStart + ", ", PortalMessageText.MaxReferences + 1)));
+        SetupMessages(row, MessageRow(ordinary, "sprk_regardingproject", project, internalOnly: false, "2026-10-01T10:00:00Z"));
+        var logger = new Mock<ILogger>();
+
+        var result = await Get("projects", project, Ciam(project: project), logger: logger.Object);
+
+        ((Ok<ExternalCollectionResponse<ExternalMessageDto>>)result).Value!.Value
+            .Single(m => m.SprkCommunicationid == unshown.ToString("D")).SprkBody.Should().Be(PortalMessageText.Unavailable);
+        var warnings = logger.Invocations
+            .Where(i => i.Method.Name == nameof(ILogger.Log) && i.Arguments[0] is LogLevel.Warning).Select(i => i.Arguments[2].ToString()).ToList();
+        warnings.Should().ContainSingle().Which.Should().Contain(unshown.ToString("D"))
+            .And.NotContain(ordinary.ToString("D")).And.NotContain(PortalMessageText.ReferenceStart);
     }
 
     // ── threads: the opaque grouping key (task 035, FR-22; UAC-r2 approved 2026-11-24) ───────────────────────────
