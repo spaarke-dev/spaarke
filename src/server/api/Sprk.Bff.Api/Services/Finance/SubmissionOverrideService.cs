@@ -164,8 +164,9 @@ public static class BlockedSubmissionErrors
     public const string Unavailable = "ebilling.blocked.unavailable";
 
     /// <summary>503 (#4351): Dataverse did not answer who the caller is, whether they hold the privilege, or their rights to close the invoice's
-    /// Signals (#5004), so the request was refused before anything was written. Retry. Never <see cref="Unavailable"/>, which can follow a decision that stood: the Invoice Review page reads that
-    /// code as "saved in part" and locks the form.</summary>
+    /// Signals (#5004), so this request was refused before it wrote anything. Retry. Never <see cref="Unavailable"/>, which can follow a decision that
+    /// stood: the Invoice Review page reads that code as "saved in part" and locks the form. On this code the page sets no lock and keeps one it
+    /// already has, so it is also the answer when an earlier attempt saved a part; only the detail differs.</summary>
     public const string CheckUnavailable = "ebilling.blocked.check_unavailable";
 
     /// <summary>409 (task 095d-0, EB-D-185; Override only): the invoice has no firm, is held for one, or its post-Set-firm re-run is pending, so no
@@ -2540,8 +2541,8 @@ public sealed class SubmissionOverrideService
     /// line's Write is asked on its parent invoice (ontology-r1 2026-10-20, D-90; <see cref="HumanDecisionSignalClose.AuthorizeAsync"/>).
     /// <paramref name="subjects"/> are row-derived and proven to be the invoice or its lines (<see cref="StoredSignalSetCheck"/>, or the open
     /// read by the invoice's lines). Null when allowed or there is nothing to close. A check that got no answer is never a missing right (#5004):
-    /// 503 <see cref="BlockedSubmissionErrors.CheckUnavailable"/>, or <see cref="BlockedSubmissionErrors.Unavailable"/> (which the page reads as
-    /// saved in part, so it keeps its lock) when <paramref name="earlierSaved"/>: an earlier attempt of this decision saved a part.
+    /// 503 <see cref="BlockedSubmissionErrors.CheckUnavailable"/>; when <paramref name="earlierSaved"/> (an earlier attempt of this decision saved
+    /// a part) its detail does not say nothing was changed.
     /// </summary>
     private async Task<BlockedDecisionResult?> AuthorizeCloseAsync(
         Guid submissionId, Guid invoiceId, Entity invoice, InvoiceSubmissionAfterSteps.ResolvedSignalSet set,
@@ -2565,7 +2566,9 @@ public sealed class SubmissionOverrideService
             case DecisionCallerRefusal.None:
                 return null;
             case DecisionCallerRefusal.Unavailable:
-                return earlierSaved ? Unavailable(submissionId, invoiceId) : CheckUnavailable(submissionId);
+                return earlierSaved
+                    ? CheckUnavailable(submissionId, invoiceId)
+                    : CheckUnavailable(submissionId, detail: HumanDecisionSignalClose.CheckUnavailableText);
             default:
                 _logger.LogWarning("Submission {SubmissionId}: the caller may not close the invoice's Signals ({Refusal}); nothing was changed", submissionId, refusal);
                 return BlockedDecisionResult.Refuse(submissionId, StatusCodes.Status403Forbidden, BlockedSubmissionErrors.NotAuthorized,
@@ -2729,9 +2732,11 @@ public sealed class SubmissionOverrideService
         BlockedDecisionResult.Refuse(submissionId, StatusCodes.Status503ServiceUnavailable, BlockedSubmissionErrors.Unavailable,
             "The decision could not be completed right now. Try again.", invoiceId);
 
-    private static BlockedDecisionResult CheckUnavailable(Guid submissionId) =>
-        BlockedDecisionResult.Refuse(submissionId, StatusCodes.Status503ServiceUnavailable, BlockedSubmissionErrors.CheckUnavailable,
-            HumanDecisionSignalClose.CheckUnavailableText);
+    /// <summary>The default detail holds whether or not an earlier attempt saved a part, which the caller questions cannot know (they are asked
+    /// before the stored decision is read). Pass <see cref="HumanDecisionSignalClose.CheckUnavailableText"/> only where nothing is saved.</summary>
+    private static BlockedDecisionResult CheckUnavailable(
+        Guid submissionId, Guid? invoiceId = null, string detail = HumanDecisionSignalClose.CheckUnavailableEarlierAttemptText) =>
+        BlockedDecisionResult.Refuse(submissionId, StatusCodes.Status503ServiceUnavailable, BlockedSubmissionErrors.CheckUnavailable, detail, invoiceId);
 
     private static long? RowVersionOf(Entity row) =>
         row.GetAttributeValue<long?>(RowVersionColumn)

@@ -2479,10 +2479,10 @@ public partial class SubmissionOverrideServiceTests
         IsHeld(w.Submission).Should().BeTrue();
     }
 
-    [Theory(DisplayName = "#5004: when an earlier attempt already saved a part, unanswered rights are 503 unavailable (the page keeps its lock), never 'nothing was changed'; the next repeat finishes it")]
+    [Theory(DisplayName = "#5004: when an earlier attempt already saved a part, unanswered rights are 503 check_unavailable (this attempt wrote nothing, so no new lock), never 'nothing was changed'; the next repeat finishes it")]
     [InlineData("override")]
     [InlineData("return")]
-    public async Task Retry_WhenTheRightsAreNotAnswered_AfterAPartWasSaved_IsUnavailable(string verb)
+    public async Task Retry_WhenTheRightsAreNotAnswered_AfterAPartWasSaved_IsCheckUnavailable_SayingSo(string verb)
     {
         var (w, _, _, _, _, _, _) = await SignalWorldAsync();
         w.UpdateFault = new TimeoutException("dataverse"); // the set, the record and the closes are saved; the submission is still held
@@ -2492,12 +2492,44 @@ public partial class SubmissionOverrideServiceTests
 
         var retried = await Decide(w, verb);
 
-        ShouldBeUnavailable(retried);
-        retried.Detail.Should().NotContainEquivalentOf("nothing was changed");
+        retried.Kind.Should().Be(BlockedDecisionKind.Refused);
+        retried.StatusCode.Should().Be(503);
+        retried.ErrorCode.Should().Be("ebilling.blocked.check_unavailable");
+        retried.Detail.Should().Be(EarlierAttemptText);
 
         w.Probe.Rights = ScriptedProbe.RealReviewerRights;
         (await Decide(w, verb)).Kind.Should().Be(BlockedDecisionKind.Decided);
         w.RecordCreates.Should().Be(1);
+    }
+
+    private const string EarlierAttemptText =
+        "Your permission to do this could not be checked right now. This attempt changed nothing, and anything an earlier attempt saved is kept. Try again.";
+
+    [Theory(DisplayName = "#5004: a recorded decision whose release failed, repeated with a caller question unanswered, is 503 check_unavailable and never says nothing was changed")]
+    [InlineData("override", "privilege")]
+    [InlineData("override", "identity")]
+    [InlineData("return", "identity")]
+    public async Task Retry_WhenACallerQuestionIsNotAnswered_AfterAPartWasSaved_DoesNotSayNothingWasChanged(string verb, string question)
+    {
+        var (w, _, _, _, _, _, _) = await SignalWorldAsync();
+        w.UpdateFault = new TimeoutException("dataverse"); // the record is written; the release or return did not happen
+        (await Decide(w, verb)).StatusCode.Should().Be(503);
+        w.RecordCreates.Should().Be(1);
+        w.UpdateFault = null;
+        if (question == "privilege")
+        {
+            w.Probe.PrivilegeFault = new HttpRequestException("dataverse down");
+        }
+        else
+        {
+            w.Probe.IdentityFault = new HttpRequestException("dataverse down");
+        }
+
+        var retried = await Decide(w, verb);
+
+        retried.StatusCode.Should().Be(503);
+        retried.ErrorCode.Should().Be("ebilling.blocked.check_unavailable");
+        retried.Detail.Should().NotContainEquivalentOf("nothing was changed").And.Be(EarlierAttemptText);
     }
 
     [Fact]
