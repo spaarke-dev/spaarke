@@ -2,6 +2,11 @@
 
 Newest first. One section per deploy or rollback: date, surface, commit, who asked, checks, read-back, watch result, rollback target.
 
+## 2026-12-30: Invoice main form on dev (ebilling #5002, #4003)
+
+- **18:20Z:** `Deploy-EbillingFormsViews.ps1 -FormsOnly -Tables sprk_invoice` from master `28bf259069`. Exactly three controls became read-only: matter, project, work assignment. Form xml `c67268ad5da2` to `2b3f7b46427a`, as the dry run predicted; published `sprk_invoice` only; a second run reports no change.
+- **Way back:** PATCH the saved form xml (`spaarke-restore-points/dev/forms`) and publish `sprk_invoice`. The script has no `-Apply`: without `-WhatIf` it writes; `-Tables` alone also goes through views and sitemaps.
+
 ## 2026-12-30: Dev build 115, `0a3b89d1bf5031ef7aacad7a36a2a808ffb2e87b`, server and Console
 
 - **Times:** server started 17:43:15Z, read back 17:45:40Z (exact commit, healthz and healthz/dataverse 200, api/me anonymous 401, 4 critical files match). Console 17:45:59Z, live hash `1ae3030f93c1` = the CI bundle of run 52786454848, built at `6d2c0372f2` (client sources identical to the server commit). No setting, schema, role or other page. The onboarding job is not deployed.
@@ -11,7 +16,7 @@ Newest first. One section per deploy or rollback: date, surface, commit, who ask
 - Doesn't touch inbound mail (by reading), so provisioning's e-mail test on 114 stands.
 - **messaging #4997 PASS (about 17:54Z):** two ordinary archived e-mails render with formatting (`eml-render` 200). An overly complex e-mail was not tried live. No e-mail screen reaches that route by itself today, because the lookup of the archived file fails (#3487, #2555, both known): the tester corrected the lookup in its own browser tab.
 - **ai-consolidation's looks: no reason to go back.** History PASS; upload: files are added, one over the session limit is refused with its name; Compose undo PASS. Found, not new with 115: the Assistant often cannot read a file uploaded earlier in the same chat (#470, cause known, small PR follows).
-- **Watch:** 17:43Z to 18:17Z, running.
+- **Watch 17:43Z to 18:17Z PASSED:** 471 requests, 0 5xx, no job failure, queues 0 active (dead letters unchanged), 0 "OpenAI call retried". 15 Redis timeouts are ONE 5.7 s stall at 17:45:05Z, 35 s after the start (scheduler leases); the jobs ran from 17:45:10Z. Five 429 and one 400 on chat documents (17:55Z, 17:57Z): ai-consolidation's upload test. Known lines as before.
 
 ## 2026-12-30: Dev build 114, `cd08965c20ef690e28a22b07ab30aaaf20402f0c`, server and Console
 
