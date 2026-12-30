@@ -16,11 +16,11 @@
 
 ## Build 112, one window
 
-1. Both fixes merged: pick the master SHA (contains #4888; #4924 and #4932 both or neither, conditions.md), start the full unit tests on it, build in `C:\wtbffe-<sha10>`, snapshot 111.
+1. Both fixes merged: pick the master SHA (contains #4888; from `346bb9f7e7` or later: #4924 with #4932), start the full unit tests on it, build in `C:\wtbffe-<sha10>`, snapshot 111.
 2. Name SHA and time to IP and uac-r2 (to uac-r2 also #4931's change in the ancestor code, conditions.md; AGREE on the exact SHA; ask both for their rollback conditions); rules-engine checks the SHA again (its conditions: conditions.md, IP section item 8); the other owners agree.
 3. Right before: IP counts the creating Actions with an old id (must be 0); must-be-off names; import batches 0; engine idle (ask intake, specialist-legal-agents, ebilling).
 4. Same window, same SHA: server, Console, both `bff_auth.js`, EventDetailSidePane, SmartTodo or DailyBriefing, IP's pages (IP sends the list). Save every live file first. Order: ask IP and ai-consolidation.
-5. After: ai-consolidation (rest of its #4884 checks, deploy log), code-reuse (SHA, time, pages), intake (#4895, and #4923 `beb8ede422` NDA spacing, step back to 111 safe: one last made-up NDA with email updates on; it says so before it starts, the owner approves), specialist-legal-agents (#4899: ten contract reviews), admin monitoring (#4889), messaging, mcp-r2 if #4894 is in.
+5. After: ai-consolidation (rest of its #4884 checks, deploy log), code-reuse (SHA, time, pages), intake (#4895, and #4923 `beb8ede422` NDA spacing, step back to 111 safe: one last made-up NDA with email updates on; it says so before it starts, the owner approves), specialist-legal-agents (#4899: ten contract reviews), admin monitoring (#4889), messaging, mcp-r2 (#4917), word-add-in (#4924 and #4932: build number).
 
 ## Other queue
 
@@ -92,7 +92,7 @@ The owner answers in the session that asked. Test data on dev: allowed inside th
 33. code-reuse `local_3dd16224-8038-4d8d-a0bc-81c2570fc793`: #4926 merged. Page updates before the dev checks: told 01:50Z that §6 covers starting, nothing on master before.
 31. intake `local_2df7a54d-6642-484c-b142-188761c4df4e`: RQST-0032 and RQST-0033 stay at Awaiting approval as test records: nobody decides them.
 32. specialist-legal-agents `local_4b9e6f54-af11-4f41-854e-60f66968649b`: treat three "Helios" files on master as false positives of its scan (its question; not checked by me).
-23. word-add-in `local_d857e298-8a0c-4815-ae17-ca7e087eafa3`: "Fix both" (22:06Z), being built (#4924 and a second PR). NEW: fix #4916 too, profile and search jobs that a retry skips (recommend yes). Do not nudge.
+23. word-add-in `local_d857e298-8a0c-4815-ae17-ca7e087eafa3`: both save fixes merged. Open: fix #4916 too, profile and search jobs that a retry skips (recommend yes). Do not nudge.
 22. Worktree `C:\code_files\spaarke-wt-qa-4046` holds an uncommitted edit to `host-budget.json`: keep or drop is the owner's decision; nobody touches it.
 
 ## Pull request
