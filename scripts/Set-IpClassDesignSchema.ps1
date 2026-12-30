@@ -82,6 +82,7 @@ $ErrorActionPreference = 'Stop'
 if (@($Apply, $Verify, $Probe | Where-Object { $_ }).Count -gt 1) { throw '-Apply, -Verify and -Probe are separate modes; pass at most one.' }
 $EnvironmentUrl = $EnvironmentUrl.TrimEnd('/')
 $DryRun = -not $Apply
+. (Join-Path $PSScriptRoot 'common/IpSchemaChecks.ps1')
 $Class = 'sprk_iptrademarkclass'
 $Item = 'sprk_ipdesignitem'
 $Right = 'sprk_ipright'
@@ -296,11 +297,7 @@ function Read-Checks {
         $hits = @($labelled | Where-Object { "$($_.LogicalName) $($_.DisplayName.UserLocalizedLabel.Label)" -match 'renew|annuit|fee|rule|deadline' -and $_.LogicalName -notin $RenewalAllowed -and $_.LogicalName -notlike '*_base' })
         if ($hits.Count -gt 0) { Report 'FAIL' "$($t.Name) has renewal-, fee- or rule-named column(s): $(($hits | ForEach-Object { $_.LogicalName }) -join ', ') (FR-21)" }
         else { Report 'OK' "$($t.Name): no renewal, fee or rule column" }
-        try {
-            $steps = Get-DvOrNull "sdkmessageprocessingsteps?`$select=name&`$expand=plugintypeid(`$select=assemblyname)&`$filter=sdkmessagefilterid/primaryobjecttypecode eq '$($t.Name)'" -Retries 1
-            $custom = @($steps.value | Where-Object { "$($_.plugintypeid.assemblyname)" -notlike 'Microsoft.*' })
-            if ($custom.Count -gt 0) { Report 'FAIL' "$($t.Name) has $($custom.Count) non-platform plugin step(s) registered (ADR-002)" } else { Report 'OK' "$($t.Name): no plugin step registered (only the $(@($steps.value).Count) platform steps)" }
-        } catch { Report 'INFO' "$($t.Name): plugin-step query not available ($($_.Exception.Message))" }
+        Test-IpPluginSteps $t.Name
     }
 
     Write-Host '  -- onboarding lookup' -ForegroundColor White
@@ -353,7 +350,8 @@ function Invoke-Probe {
         $id = $r."${Table}id"
         $created.Add("$($set[$Table])($id)"); return $id
     }
-    function Test-Refused([scriptblock]$Action) { try { & $Action | Out-Null; return $null } catch { return $_.Exception.Message } }
+    # Returns the failed write's own text, which the checks read and never print; $script:RefusalStatus is its HTTP status.
+    function Test-Refused([scriptblock]$Action) { try { & $Action | Out-Null; return $null } catch { $script:RefusalStatus = $_.Exception.Data['Status']; return $_.Exception.Message } }
     try {
         $famT = Add-ProbeRow $Family @{ sprk_name = 'IP050 PROBE trademark family'; sprk_iptype = $tm.Value }
         $rT = Add-ProbeRow $Right @{ sprk_name = 'IP050 PROBE trademark right'; 'sprk_FamilyId@odata.bind' = "/$($set[$Family])($famT)"; sprk_iptype = $tm.Value }
@@ -374,18 +372,25 @@ function Invoke-Probe {
 
         # B: the same right and class number twice is refused by the key; the same class number on another right is fine.
         $dup = Test-Refused { Add-ProbeRow $Class @{ sprk_name = 'IP050 PROBE class 9 again'; sprk_niceclass = 9; 'sprk_RightId@odata.bind' = "/$($set[$Right])($rT)" } }
-        if ($dup -and $dup -match '0x80060892|412|duplicate') { $results.Add('PASS  a second class row with the same right and class number was refused (alternate key)') }
-        else { $failed = $true; $results.Add("FAIL  a duplicate right + class number was not refused (message: $dup)") }
+        if (Test-IpKeyRefusal $script:RefusalStatus $dup) { $results.Add('PASS  a second class row with the same right and class number was refused (alternate key)') }
+        else { $failed = $true; $results.Add("FAIL  a duplicate right + class number was not refused (message: $(if ($dup) { Get-IpStatusText $script:RefusalStatus }))") }
         $other = Test-Refused { Add-ProbeRow $Class @{ sprk_name = 'IP050 PROBE class 9 on another right'; sprk_niceclass = 9; 'sprk_RightId@odata.bind' = "/$($set[$Right])($rT2)" } }
         if (-not $other) { $results.Add('PASS  the same class number on another right was written') } else { $failed = $true; $results.Add("FAIL  class 9 on another right was refused: $other") }
 
         # C: a class without a right or without a class number is refused (SystemRequired).
+        # The platform refuses a missing required value with HTTP 400; a failure of any other kind shows nothing about the column.
         $noRight = Test-Refused { Add-ProbeRow $Class @{ sprk_name = 'IP050 PROBE no right'; sprk_niceclass = 5 } }
-        if ($noRight) { $results.Add('PASS  a class row with no right was refused') } else { $failed = $true; $results.Add('FAIL  a class row with no right was accepted') }
+        if ($noRight -and $script:RefusalStatus -eq 400) { $results.Add('PASS  a class row with no right was refused') }
+        elseif ($noRight) { $failed = $true; $results.Add("FAIL  a class row with no right was not shown to be refused (message: $(Get-IpStatusText $script:RefusalStatus))") }
+        else { $failed = $true; $results.Add('FAIL  a class row with no right was accepted') }
         $noClass = Test-Refused { Add-ProbeRow $Class @{ sprk_name = 'IP050 PROBE no class'; 'sprk_RightId@odata.bind' = "/$($set[$Right])($rT)" } }
-        if ($noClass) { $results.Add('PASS  a class row with no class number was refused') } else { $failed = $true; $results.Add('FAIL  a class row with no class number was accepted') }
+        if ($noClass -and $script:RefusalStatus -eq 400) { $results.Add('PASS  a class row with no class number was refused') }
+        elseif ($noClass) { $failed = $true; $results.Add("FAIL  a class row with no class number was not shown to be refused (message: $(Get-IpStatusText $script:RefusalStatus))") }
+        else { $failed = $true; $results.Add('FAIL  a class row with no class number was accepted') }
         $badClass = Test-Refused { Add-ProbeRow $Class @{ sprk_name = 'IP050 PROBE class 46'; sprk_niceclass = 46; 'sprk_RightId@odata.bind' = "/$($set[$Right])($rT)" } }
-        if ($badClass) { $results.Add('PASS  class number 46 (outside 1-45) was refused') } else { $failed = $true; $results.Add('FAIL  class number 46 was accepted') }
+        if ($badClass -and $script:RefusalStatus -eq 400) { $results.Add('PASS  class number 46 (outside 1-45) was refused') }
+        elseif ($badClass) { $failed = $true; $results.Add("FAIL  class number 46 was not shown to be refused (message: $(Get-IpStatusText $script:RefusalStatus))") }
+        else { $failed = $true; $results.Add('FAIL  class number 46 was accepted') }
 
         # D: retrieve by the right + class key.
         $byKey = Test-Refused { Invoke-Dv -Path "$($set[$Class])(_sprk_rightid_value=$rT,sprk_niceclass=42)?`$select=sprk_name" -NoRetry }
@@ -400,10 +405,12 @@ function Invoke-Probe {
         if ($n -eq 2 -and $read1.sprk_itemnumber -eq 1 -and $read1.sprk_locarnoclass -eq '14-03' -and $read1._sprk_regardingipfamily_value -eq $famD) { $results.Add('PASS  two design items on one right saved with their own number, Locarno class and family stamp') }
         else { $failed = $true; $results.Add("FAIL  design items did not read back as written ($n rows)") }
         $dupI = Test-Refused { Add-ProbeRow $Item @{ sprk_name = 'IP050 PROBE design 1 again'; sprk_itemnumber = 1; 'sprk_RightId@odata.bind' = "/$($set[$Right])($rD)" } }
-        if ($dupI -and $dupI -match '0x80060892|412|duplicate') { $results.Add('PASS  a second design item with the same right and item number was refused (alternate key)') }
-        else { $failed = $true; $results.Add("FAIL  a duplicate right + item number was not refused (message: $dupI)") }
+        if (Test-IpKeyRefusal $script:RefusalStatus $dupI) { $results.Add('PASS  a second design item with the same right and item number was refused (alternate key)') }
+        else { $failed = $true; $results.Add("FAIL  a duplicate right + item number was not refused (message: $(if ($dupI) { Get-IpStatusText $script:RefusalStatus }))") }
         $noRightI = Test-Refused { Add-ProbeRow $Item @{ sprk_name = 'IP050 PROBE no right'; sprk_itemnumber = 9 } }
-        if ($noRightI) { $results.Add('PASS  a design item with no right was refused') } else { $failed = $true; $results.Add('FAIL  a design item with no right was accepted') }
+        if ($noRightI -and $script:RefusalStatus -eq 400) { $results.Add('PASS  a design item with no right was refused') }
+        elseif ($noRightI) { $failed = $true; $results.Add("FAIL  a design item with no right was not shown to be refused (message: $(Get-IpStatusText $script:RefusalStatus))") }
+        else { $failed = $true; $results.Add('FAIL  a design item with no right was accepted') }
         $byKeyI = Test-Refused { Invoke-Dv -Path "$($set[$Item])(_sprk_rightid_value=$rD,sprk_itemnumber=2)?`$select=sprk_name" -NoRetry }
         if (-not $byKeyI) { $results.Add('PASS  retrieve by the right + item number key works') } else { $failed = $true; $results.Add("FAIL  retrieve by the right + item key failed: $byKeyI") }
 
@@ -415,8 +422,8 @@ function Invoke-Probe {
             $b2[$spec.Col] = $spec.V2
             Add-ProbeRow $spec.T $b1 | Out-Null
             $dupS = Test-Refused { Add-ProbeRow $spec.T $b2 }
-            if ($dupS -and $dupS -match '0x80060892|412|duplicate') { $results.Add("PASS  $($spec.T): a second row with the same source system and id was refused (alternate key)") }
-            else { $failed = $true; $results.Add("FAIL  $($spec.T): a duplicate source key was not refused (message: $dupS)") }
+            if (Test-IpKeyRefusal $script:RefusalStatus $dupS) { $results.Add("PASS  $($spec.T): a second row with the same source system and id was refused (alternate key)") }
+            else { $failed = $true; $results.Add("FAIL  $($spec.T): a duplicate source key was not refused (message: $(if ($dupS) { Get-IpStatusText $script:RefusalStatus }))") }
             $bySrc = Test-Refused { Invoke-Dv -Path "$($set[$spec.T])(sprk_sourcesystem='IP050PROBE',sprk_sourceid='S1')?`$select=sprk_name" -NoRetry }
             if (-not $bySrc) { $results.Add("PASS  $($spec.T): retrieve by the source key works") } else { $failed = $true; $results.Add("FAIL  $($spec.T): retrieve by the source key failed: $bySrc") }
         }
@@ -430,12 +437,10 @@ function Invoke-Probe {
         }
         $left = 0
         foreach ($ref in $created) {
-            $gone = $false
-            try { Invoke-Dv -Path "$ref`?`$select=createdon" -NoRetry | Out-Null } catch { $gone = $true }
-            if (-not $gone) { $left++ }
+            if (-not (Test-IpRowGone $ref)) { $left++ }
         }
         if ($left -eq 0) { $results.Add("PASS  every test row this probe wrote ($($created.Count)) was deleted and reads as gone") }
-        else { $failed = $true; $results.Add("FAIL  $left test row(s) still exist after cleanup") }
+        else { $failed = $true; $results.Add("FAIL  $left test row(s) are not shown to be gone after cleanup") }
     }
     Write-Host ''
     Write-Host 'Probe results' -ForegroundColor Cyan

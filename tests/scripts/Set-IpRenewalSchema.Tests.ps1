@@ -284,6 +284,7 @@ Describe 'The retired period key: never created, removed only on request, -Verif
         $script:OrgFile = Join-Path $TestDrive 'org.json'
         $script:LogFile = Join-Path $TestDrive 'calls.log'
 
+        Copy-Item (Join-Path (Split-Path $script:Schema) 'common' 'IpSchemaChecks.ps1') (Join-Path $root 'common')
         Set-Content (Join-Path $root 'common' 'DataverseSolutionMembership.ps1') -Value @'
 function Get-DvSolutionMembership { 'membership' }
 function Test-DvInSolution { 'Direct' }
@@ -302,6 +303,10 @@ function Initialize-EbillingSchema {
 function Invoke-Dv {
     param([string]$Path, [string]$Method = 'GET', $Body, [hashtable]$ExtraHeaders, [switch]$NoRetry)
     Add-Call "$Method $Path"
+    if ($Path -like 'sdkmessageprocessingsteps*') {
+        if ($env:IPR_FAKE_STEPS_STATUS) { $failure = [System.Exception]::new("API error (GET $Path): account some.person@contoso.example"); $failure.Data['Status'] = [int]$env:IPR_FAKE_STEPS_STATUS; throw $failure }
+        return [pscustomobject]@{ value = @() }
+    }
     if ($Path -like 'http*page2') { return [pscustomobject]@{ value = @($script:Org.rows | Select-Object -Skip 1 | ForEach-Object { [pscustomobject]$_ }) } }
     if ($Path -like 'sprk_iprenewals*') {
         if ($null -eq $script:Org.rows) { return $null }
@@ -390,6 +395,15 @@ Export-ModuleMember -Function *
         $r = Invoke-Schema @('-Verify') @()
         $r.Exit | Should -Be 1 -Because $r.Out
         $r.Out | Should -Match 'MISSING\s+key sprk_iprenewal_source'
+    }
+    It '-Verify fails, with the status only, when the plug-in steps cannot be read (must-fire)' {
+        $env:IPR_FAKE_STEPS_STATUS = '403'
+        try { $r = Invoke-Schema @('-Verify') @($script:SourceKey) } finally { Remove-Item Env:IPR_FAKE_STEPS_STATUS }
+        $r.Exit | Should -Be 1 -Because $r.Out
+        $r.Out | Should -Match 'FAIL \(1\):'
+        $r.Out | Should -Match 'FAIL\s+checking the plugin steps of sprk_iprenewal failed: HTTP 403'
+        $r.Out | Should -Not -Match 'no plugin step registered|some\.person'
+        $r.Writes | Should -BeNullOrEmpty
     }
     It '-Verify reports whether the three columns are field-secured as information, never as a failure' {
         $r = Invoke-Schema @('-Verify') @($script:SourceKey) @('sprk_rightid')

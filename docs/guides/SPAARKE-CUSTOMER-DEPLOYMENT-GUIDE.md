@@ -242,7 +242,8 @@ pass anyway.**
 
 **Cost (T229)**: one envelope per stamp in both models — Model 1 paid by Spaarke, Model 2 by the customer. An empty
 stamp's fixed cost at 2026-10-06 list prices (westus2, 730 h): App Service S1 Linux $58.40 + AI Search Standard S1 $245.28 +
-Managed Redis Balanced_B0 with high availability $23.36 + Service Bus Standard $10.00 = **$337.04/month**; Cosmos DB
+Managed Redis Balanced_B0 with high availability $23.36 + Service Bus Standard $10.00 = **$337.04/month**, plus about
+$25 for the alert e-mails (2026-12-29; Model 1 only) = **about $362/month**; Cosmos DB
 (serverless), Storage, Key Vault, Log Analytics / App Insights, Azure OpenAI, Document Intelligence and Content Safety are
 consumption-billed. H13 compares the subscription's cost with **$400/month** (`H13AcceptanceOptions.DedicatedStampEnvelopeUsd`,
 > 20 % drift flagged). Re-derive both numbers when `customer.bicep`'s SKUs change.
@@ -793,6 +794,11 @@ or rollback setting. Never use them for a new environment.
 | Content Safety | `Microsoft.CognitiveServices/accounts (ContentSafety)` | `always` |
 | Log Analytics workspace | `Microsoft.OperationalInsights/workspaces` | `always` |
 | Application Insights | `Microsoft.Insights/components` | `always` |
+| Alert e-mails: who gets them (Model 1 only, like the four rows below) | `Microsoft.Insights/actionGroups` | `always` |
+| Alert e-mails: the test of the API from outside | `Microsoft.Insights/webtests` | `always` |
+| Alert e-mails: rules on metrics | `Microsoft.Insights/metricAlerts` | `always` |
+| Alert e-mails: rules on logs | `Microsoft.Insights/scheduledQueryRules` | `always` |
+| Alert e-mails: faults of Azure itself | `Microsoft.Insights/activityLogAlerts` | `always` |
 | SignalR | `Microsoft.SignalRService/signalR` | `signalrEnabled` |
 | eBilling file store (a second storage account) | `Microsoft.Storage/storageAccounts` | `deployEbilling` |
 | eBilling malware scanning (production stamps only) | `Microsoft.Security/defenderForStorageSettings` | `deployEbilling` |

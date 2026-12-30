@@ -184,7 +184,9 @@ internal sealed class GetPlaybookRunTool : McpToolDefinition
         var sentence = outcome switch
         {
             "running" => run.Progress is { } p ? $"The run is running ({p}% done)." : "The run is running.",
-            "completed" => "The run completed.",
+            // #4894: the card reads the results through the app-only results tool (NFR-07). Without this the model says they are missing.
+            // "Any": the status does not know whether the run saved results.
+            "completed" => "The run completed. Any results it saved are shown to the user in the run card, not in this reply.",
             "timed_out" => "The run did not finish in time and was marked timed out (category: transient); start it again if it is still needed.",
             "cancelled" => "The run was stopped before it finished; start it again if it is still needed.",
             _ => FailedSentence(failureCategory),
