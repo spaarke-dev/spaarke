@@ -21,29 +21,63 @@ A Web API read gives `yyyy-MM-dd`; a Web API write of anything else is HTTP 400;
 
 ## 3. Per-environment procedure
 
-As **System Administrator**, with `az login` to the target's tenant.
+Who runs it: a user who holds the **System Administrator** role directly (not through a team), with `az login` to the target's tenant and pwsh 7.6 (.NET 10). Run everything from the repository root. The change cannot be undone, so `-Apply` needs the owner's OK for that environment.
 
-1. **Deploy the code first**: the BFF and the bundle with LegalWorkspace (Spaarke Console). It works before and after the change.
-2. **Do not import a `SpaarkeMaster` package that carries this change before step 3.** The import may change the behaviour by itself, and then the time of day of the old values can no longer be read. Run steps 3 to 6 first.
-3. **Dry run.** Only reads. Saves every value and its class to the file you name (keep it outside the repository).
+Is `SpaarkeMaster` installed **managed** there (every customer environment)? Follow [§3.2](#32-managed-environment) instead of §3.1.
+
+### 3.1 Unmanaged environment (dev)
+
+1. **The code is live first**: the BFF and the Spaarke Console bundle (it contains LegalWorkspace), both built from a master that contains #3859. That code works before and after the change.
+2. **Dry run.** It only reads Dataverse. It saves every value and its class to the file you name; keep that file outside the repository.
    ```
    pwsh scripts/ebilling/Deploy-EbillingDateOnlyColumns.ps1 -EnvironmentUrl <url> -ValuesFile <file.json>
    ```
-   Exit 2 means a decision is needed: a value nobody can place, a date typed on a form east of UTC, someone's unpublished form or view, or a caller who cannot read every row. For a value, put the right day in a CSV (`table,id,date`) and add `-CorrectionsFile <file.csv>`. A `WARNING` names a mapping row that writes one of the columns: check that it copies a date, not a timestamp.
-4. **Make the client library folder** (the conversion is not in the Web API):
+   A `WARNING` names a mapping row that writes one of the columns: check that it copies a date, not a timestamp.
+3. **Exit 2: decide each point it lists, then run step 2 again** until it exits 0.
+
+   | It says | Do |
+   |---|---|
+   | A value "fits no known way of writing it", or "was picked as … but the change would keep …" | Find the right day (the invoice itself) and put it in a CSV with the header `table,id,date` (`yyyy-MM-dd`). Add `-CorrectionsFile <file.csv>` to this and every later run |
+   | An unpublished form, view or chart would go live too | Ask its owner to publish or discard it, or, when the owner agrees, add `-AllowPendingCollateral` |
+   | It cannot confirm that every row can be read | Run as System Administrator |
+   | A column is already Date Only and the file has no values of it | Name the values file of the earlier dry run. Without one, compare the dates with the invoices by hand |
+4. **Build the client folder** (the conversion is not in the Web API). Use the whole output, not single DLLs.
    ```
-   dotnet publish src/server/shared/Spaarke.Dataverse -c Release -o <folder>
+   dotnet publish src/server/shared/Spaarke.Dataverse -c Release -o <folder outside the repository>
    ```
-   It needs pwsh 7.6 (.NET 10).
-5. **Apply**, with the owner's OK for that environment and no solution import running:
+5. **Apply**, with the owner's OK, while no solution import runs and preferably while nobody edits invoices:
    ```
    pwsh scripts/ebilling/Deploy-EbillingDateOnlyColumns.ps1 -EnvironmentUrl <url> -ValuesFile <file.json> -DataverseClientFolder <folder> -Apply
    ```
-   Per table: the column, a publish of that table only, the conversion job, the corrections, and a comparison of every value. If it stops half way, run the same command again **with the same values file**.
-6. **Verify** (read only, exit 0 or 1): the same command with `-Verify` in place of `-Apply`.
-7. Keep the values file with the environment's deployment record and fill in §5.
+   Before the first write it calls Dataverse through the client library and checks the role. Then per table: a second read with the same stops, the column, a publish of that table only, the conversion job, the corrections, and a comparison of every value.
+   - Exit 2: nothing was changed. Decide the points (step 3) and run it again.
+   - Exit 1: it may have stopped half way. Read the message, then run the same command again **with the same values file**.
+   - `LOOK AT …` lists rows that got a date after the last read. Compare each with its invoice and correct a wrong date in the app.
+6. **Verify** (read only, exit 0 or 1):
+   ```
+   pwsh scripts/ebilling/Deploy-EbillingDateOnlyColumns.ps1 -EnvironmentUrl <url> -ValuesFile <file.json> -Verify
+   ```
+   Keep `-ValuesFile`: without it only the behaviour is checked, and the script says so.
+7. **For each invoice whose date was corrected by hand** (a line in the corrections file, or a direct update in Dataverse): a direct update starts neither the month totals nor the search index.
+   - Recalculate its matter or project: `POST /api/finance/matters/{id}/recalculate` or `POST /api/finance/projects/{id}/recalculate` on the BFF, signed in as an internal user who can read the record.
+   - Reindex the invoice. This queues every invoice changed since that UTC day, the corrected ones included; without `-Apply` it only counts them. Outside dev, also give `-ServiceBusNamespace` and `-QueueName`.
+     ```
+     pwsh scripts/ebilling/Invoke-EbillingInvoiceReindexSweep.ps1 -DataverseUrl <url> -Since <yyyy-MM-dd of the correction> -Change date-only-3859 -Apply
+     ```
+8. **Record**: keep the values file (and the corrections file) with the environment's deployment record and fill in §5.
 
-If the client library cannot be used, the alternative is a Web API `PATCH` of `{"<column>":"yyyy-MM-dd"}` for each row whose time was not 00:00Z. Unlike the conversion job it changes Modified On. The script does not do this by itself.
+### 3.2 Managed environment
+
+There the package import changes the columns, and after it the time of day of the old values can no longer be read. The script refuses to change a column where `SpaarkeMaster` is installed managed (ADR-027). The order is:
+
+1. §3.1 step 1 (code live), then steps 2 and 3 (**dry run**, decide). **Keep the values file.** Do this shortly before the import: a row edited or added in between is not in the file.
+2. **Import** the `SpaarkeMaster` package that carries this change.
+3. §3.1 steps 4 to 8, with the **same values file**. `-Apply` finds the columns already Date Only, skips that change, and converts, corrects and compares the values. If it says that a column is still User Local, that package did not carry the change; nothing was changed.
+
+### 3.3 Limits
+
+- The publish of a table also takes other unpublished changes of that table and its columns live, such as a label. The script detects pending forms, views and charts, not these. Ask who is customizing the two tables before step 5.
+- If the client library cannot be used, the alternative is a Web API `PATCH` of `{"<column>":"yyyy-MM-dd"}` for each row whose time was not 00:00Z. Unlike the conversion job it changes Modified On. The script does not do this by itself.
 
 ## 4. Readers and writers
 
@@ -63,7 +97,7 @@ Inventoried 2026-12-30.
 | `FinanceRollupService` (month buckets), `FinanceSummaryService` | read | Take the date part, no zone. Buckets pinned by `Issue3859_InvoiceMonthBucketTests` |
 | AP export, invoice review, correction, assign firm, adjustments, findings, procedure banner, related work (`Services/Finance/**`) | read | Date part, or `DateOnly` |
 | `BillingFactLoader`, `PredicateCompiler`, `SignalEvaluator` | read | Date part; date literals `yyyy-MM-dd` |
-| Invoice search index (`InvoiceIndexDocument`) | read | Same instant as before; no reindex |
+| Invoice search index (`InvoiceIndexDocument`) | read | Same instant as before; no reindex, except for a corrected date (§3.1 step 7) |
 | External app (`RecordDetailFields`, invoice grid), record header, shared DataGrid | read | `parseDueDate` or the metadata-driven date renderer; they show the right day once the column is Date Only |
 | AP export page (`ApExport/…/invoices.ts`) | read | Dataverse's formatted value |
 | Invoice review page | read | The BFF's `DateOnly` |
