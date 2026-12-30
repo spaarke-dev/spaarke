@@ -23,8 +23,8 @@
     https://github.com/spaarke-dev/spaarke/issues/5004#issuecomment-8230611457. uac-r2 reviews at a full SHA.
 - **ebilling PR 5017 (#3859, two dates to Date Only):** agreed for `Services/Signals` at `79dc579977`. No change in our code.
 - **ebilling PR 5022 (#4300, job lock):** merged as `4bd3dc2e1f`; our four job files are as agreed. Not in build 117.
-- **ebilling PR 5045 (#5004, billing part):** agreed for `DecisionCallerRights.cs` at `2cd5e395eb`, on green CI. They send the landed SHA. #5004 then stays open for
-  our caller-identity part (not started, needs the owner's go).
+- **ebilling PR 5045 (#5004, billing part):** agreed for `DecisionCallerRights.cs` at `2cd5e395eb`, on green CI. They send the landed SHA. It closes #5004; the
+  caller-identity part (ours and the billing routes) is now #5028: our part is not started and needs the owner's go; agree with ebilling who builds the shared probe method.
 - **IP module PR 5024 (#4948, after-create stamp):** agreed for `DecisionRecordWriter.cs` and `SignalWriter.cs` at `e3745bbe15`, on its complete run, ArchTests and
   green CI. They send the landed SHA; a conflict in either file comes back to us.
 
