@@ -243,6 +243,36 @@ public sealed class GetPortfolioToolTests : SharedHostTest<PortfolioProgramHostF
     }
 
     [Fact]
+    public async Task GetPortfolio_AServiceFault_LogsTheExceptionTypeOnly_NeverTheExceptionOrItsText()
+    {
+        _factory.Cache.Set(new PortfolioProgramHostFactory.ThrowingCache());
+        using var scope = _factory.Services.CreateScope();
+        var portfolio = scope.ServiceProvider.GetRequiredService<PortfolioService>();
+        var http = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity([new Claim("oid", OidA.ToString())], "test")) };
+        var logger = new RecordingLogger();
+
+        var result = await GetPortfolioTool.RunAsync(null, http, portfolio, logger, CancellationToken.None);
+
+        result.IsError.Should().BeTrue();
+        var fault = logger.Entries.Should().ContainSingle(e => e.Level == LogLevel.Error).Subject;
+        fault.Exception.Should().BeNull("NFR-05 and ADR-015: an exception's message can carry record or query text");
+        fault.Message.Should().Contain("Exception").And.NotContain(PortfolioProgramHostFactory.CacheFaultText);
+    }
+
+    private sealed class RecordingLogger : ILogger
+    {
+        public List<(LogLevel Level, string Message, Exception? Exception)> Entries { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+            Entries.Add((logLevel, formatter(state, exception), exception));
+    }
+
+    [Fact]
     public async Task GetPortfolio_WritesOneTelemetryLine_WithToolOutcomeAndCorrelation_AndNoIdentity()
     {
         var logs = _factory.Logs;

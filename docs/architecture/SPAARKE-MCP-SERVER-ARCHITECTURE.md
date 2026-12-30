@@ -1,6 +1,7 @@
 # Spaarke MCP Server Architecture
 
-> **Last Updated**: 2026-12-25 (record tools, `spaarkeai-mcp-bff-api-r3`)
+> **Last Reviewed**: 2026-12-30
+> **Last Updated**: 2026-12-30 (Ask tools, widgets and durable runs, `spaarkeai-mcp-bff-api-r2`)
 > **Purpose**: How the BFF hosts Spaarke's MCP server (`/mcp/{area}`), who may call it, and how the Decide lane and Decision wizard reach Microsoft 365 Copilot Chat and Cowork through it.
 
 ---
@@ -28,7 +29,8 @@ The server accepts only ADR-028 Amendment A10 tokens: a delegated `user_imperson
 | Decision capability | `src/server/api/Sprk.Bff.Api/Services/Signals/IDecisionCapability.cs`, `DecisionCapability.cs`, `DecisionCapability.Commit.cs` | List the lane, page it, read a plan and suppression, commit a decision, all as the caller |
 | Lookup search | `src/server/api/Sprk.Bff.Api/Services/Signals/IDecisionLookupSearch.cs`, `DecisionLookupSearch.cs` | The wizard's person, budget and firm search |
 | Tools | `src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/Decisions/` | `ShowDecisionsTool.cs`, `ListDecisionPageTool.cs`, `GetDecisionPlanTool.cs`, `SearchDecisionLookupTool.cs`, `CompleteDecisionTool.cs` |
-| Tool helpers | same folder | `DecisionToolCall.cs` (closed-argument check, telemetry line), `PlanAndLookupToolSupport.cs` (row bounds), `DecideLaneCategories.cs`, `DecisionsTextSummary.cs` |
+| Ask tools | `src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/{Search,Documents,Playbooks,Analysis,Tasks,Portfolio,Briefing,MatterSummary,Finance,Email}/` | [The Ask tools](#the-ask-tools-search-documents-playbooks-analysis-tasks-portfolio-briefing-matters-email) |
+| Tool helpers | the `Decisions` folder | `DecisionToolCall.cs` (closed-argument check, telemetry line), `PlanAndLookupToolSupport.cs` (row bounds), `DecideLaneCategories.cs`, `DecisionsTextSummary.cs` |
 | Record tools | `src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/Records/` | Create, view and update a matter or project ([The record tools](#the-record-tools-create-view-and-update-a-matter-or-project)); staged state in `Services/Records/` |
 | Widget resource | `src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/DecisionsWidgetResource.cs` | Serves `ui://spaarke/decisions.html` through `resources/read` |
 | Widget source | `src/client/widgets/spaarke-decisions/` | The single-file React widget (lane and wizard) |
@@ -114,7 +116,7 @@ A token that passes but resolves to no Dataverse `systemuser` reaches the tool, 
 - **`McpToolResults.FromError`** wraps it (or any tool's `McpToolError`, the general record a `DecisionToolError` maps onto field for field) as an `isError: true` tool result, with `structuredContent` `{ reasonCode, message, status, correlationId?, partial? }`. A domain failure is a successful JSON-RPC answer carrying a failed tool result (ADR-019), so Copilot reads it and can correct the call.
 - **`DecideLaneCategories`** is the server-side partition of the lane into the Console's category cards. It mirrors `laneCountFilters.ts`; both are asserted against one shared corpus, `tests/fixtures/decide-lane-category-parity/cases.json`, so they cannot drift.
 
-## The five tools
+## The decision tools
 
 All five are in area `legal-operations`, bare `[Authorize]`, and named `spaarke_{verb}_{object}`. Copilot shows them prefixed with the connector name (`SpaarkeMCP_`).
 
@@ -132,6 +134,52 @@ Conventions common to the tools:
 - **Model-visible output is reduced.** `spaarke_show_decisions` returns counts and slim rows. A privileged Work Item is only counted ("N privileged items — open to review"), via `DecisionsTextSummary`. Detail reaches the widget only through the app-only tools, as the caller.
 - **Writes are enforced on the server.** `CompleteDecisionTool` calls `CommitAsync`. `DecisionCommitService` stays the single owner of Confirm, idempotency, the invoice-review refusal and the caller's rights. The tool is app-only and not idempotent (a retry that carries a send choice can send an inquiry email again). No behaviour depends on a host consent prompt: the host shows none for widget-initiated writes (Phase 0 T3).
 - **Descriptions** are "use for / not for", at most 1,024 characters. The server's own MCP `instructions` field is not relied on: Copilot ignored it in testing (Phase 0 T7).
+
+## The Ask tools (search, documents, playbooks, analysis, tasks, portfolio, briefing, matters, email)
+
+Added by `spaarkeai-mcp-bff-api-r2`. All 20 are in area `legal-operations` with bare `[Authorize]`, in the folder under `Api/Mcp/LegalOperations/` that the table names. Each calls the service or shared method its REST route uses, as the caller, so it answers and refuses what the route does.
+
+| Tool | Folder | Visibility | `readOnlyHint` | `destructiveHint` | `idempotentHint` | `openWorldHint` | Purpose |
+|---|---|---|---|---|---|---|---|
+| `spaarke_search_documents` | `Search` | model and app; search results widget | true | false | true | false | Semantic document search |
+| `spaarke_find_records` | `Search` | model and app; search results widget | true | false | true | false | Finds matters, projects and invoices |
+| `spaarke_list_documents` | `Documents` | model | true | false | true | false | Lists a matter's documents |
+| `spaarke_get_document` | `Documents` | model | true | false | true | false | One document's details and open links |
+| `spaarke_list_playbooks` | `Playbooks` | model | true | false | true | false | The caller's own and the public JPS playbooks |
+| `spaarke_run_playbook` | `Playbooks` | model and app; playbook run widget | false (`ModelCallableWrites`) | false | true | false | Starts a playbook run on 1 to 20 documents |
+| `spaarke_get_playbook_run` | `Playbooks` | model and app; playbook run widget | true | false | true | false | The run's state, node counts and failure category, in fixed text |
+| `spaarke_get_playbook_run_results` | `Playbooks` | **app only** (`AppOnlyTools`) | true | false | true | false | The run's results, for the widget |
+| `spaarke_start_analysis` | `Analysis` | model | false (`ModelCallableWrites`) | false | true | false | Creates an analysis record; the user runs it in the Analysis Workspace |
+| `spaarke_get_analysis` | `Analysis` | model | true | false | true | false | One analysis, its short summary and its link |
+| `spaarke_list_tasks` | `Tasks` | model | true | false | true | false | The caller's tasks and to-dos, filtered and paged |
+| `spaarke_get_task` | `Tasks` | model | true | false | true | false | One task |
+| `spaarke_create_task` | `Tasks` | model | false (`ModelCallableWrites`) | false | true | false | Creates a task, to-do or reminder |
+| `spaarke_complete_task` | `Tasks` | model | false (`ModelCallableWrites`) | false | true | false | Completes a task |
+| `spaarke_get_portfolio` | `Portfolio` | model | true | false | true | false | Portfolio totals: spend, budget, at-risk matters, overdue tasks |
+| `spaarke_get_briefing` | `Briefing` | model and app; briefing widget | true | false | true | false | The AI Daily Briefing |
+| `spaarke_get_matter_summary` | `MatterSummary` | model | false (`ModelCallableWrites`) | false | true | false | The matter's AI summary; may start a run when it is missing or stale |
+| `spaarke_get_matter_finance` | `Finance` | model | true | false | true | false | One matter's spend, budget, velocity and alerts |
+| `spaarke_compose_email` | `Email` | model and app; email compose widget | true | false | true | false | Drafts an email about a matter; sends nothing |
+| `spaarke_send_email` | `Email` | **app only** | false | **true** | true | **true** | Sends the email after the user presses Send, and archives it to the matter |
+
+"Model" means the tool opens no widget. "App only" means the tool sets `_meta.ui.visibility` to `["app"]`, so the model never sees it.
+
+**Playbook results reach only the card.** `spaarke_get_playbook_run` gives the model the state, counts and fixed sentences. The output goes to the widget through `spaarke_get_playbook_run_results` (ADR-015). A completed run's text also states, as a fact, that results are displayed in the card. Keep that sentence factual: when it was written as an instruction, Copilot refused to answer ([#4894](https://github.com/spaarke-dev/spaarke/issues/4894)).
+
+**Writes.** Every write takes a required `idempotencyKey` and runs through `McpIdempotency.RunOnceAsync`, whose lock is atomic (`ITenantCache.TrySetIfAbsentAsync`). `spaarke_send_email` fails closed when the key store does not answer. Its checks are the send route's own (`CommunicationRecordAuthorizationFilter.AuthorizeSendAsCallerAsync`).
+
+### Work longer than 30 seconds
+
+A tool answers within 30 seconds (`McpLongRunning.Budget`). Longer work starts, answers at once with `{ runId, status, consoleLink }`, and is followed with a status tool. `McpLongRunning` only builds the two result shapes; the run belongs to the service.
+
+- **`spaarke_run_playbook`** and **`spaarke_get_matter_summary`** start a detached run as the caller through the public contract `IPlaybookRunAi` (ADR-052, amendment of 2026-11-26). `spaarke_get_playbook_run` follows either.
+- **Limits** (`PlaybookRunLimits`): the engine must accept the run within 5 seconds; a run ends after 50 minutes; a caller has at most 3 runs at once per BFF instance.
+- **`spaarke_get_briefing`** does not start a run. It has a 27-second budget (`GetBriefingTool.GenerationBudget`).
+- **`spaarke_send_email`** is the one exception to the rule: a send with many attachments may take up to 5 minutes (owner decision D-040-3).
+
+### Durable playbook runs
+
+Run state is stored in Dataverse, so it survives a BFF restart. `PlaybookRunRecordStore` (`Services/Ai/PlaybookRuns/`) writes one `sprk_playbookrun` row per run and one `sprk_playbooknoderun` row per step, on the run's own execution path, with no background worker. A failed write is logged and never fails the run. Reads follow one rule: the results go to the user who started the run, the person it acts on behalf of, and administrators; the state of a run that no person started is also shown to a user who can open the document or record it worked on. Anyone else gets the same not-found answer as for an unknown run. A run that a restart cut off never writes its end state; a read reports a run still marked Running with no update for 60 minutes as failed, timed out (`StaleRunningAfter`).
 
 ## The record tools (create, view and update a matter or project)
 
@@ -200,9 +248,20 @@ Files arrive as base64 in the `files` argument. Cowork passes the attached file'
 
 **Kill switch.** `Mcp:Enabled=false` turns off the route, so all eight tools and both widgets go with it.
 
-## The widget and its embedding
+## The widgets and their embedding
 
-- **Source.** `src/client/widgets/spaarke-decisions/` (React, Fluent v9 semantic tokens, host light and dark themes). `src/App.tsx` is the shell; `src/lane/` is the Decide lane; `src/wizard/` is the Decision wizard dialog; `src/mcp/mcpHost.ts` is the connection to the MCP Apps host (built on `@modelcontextprotocol/ext-apps`).
+| Widget | Source (`src/client/widgets/`) | Resource class (`Api/Mcp/LegalOperations/`) | Shared component |
+|---|---|---|---|
+| `ui://spaarke/decisions.html` | `spaarke-decisions/` | `DecisionsWidgetResource.cs` | Worklist, Decision wizard |
+| `ui://spaarke/briefing.html` | `spaarke-briefing/` | `Briefing/BriefingWidgetResource.cs` | `DailyBriefingApp` |
+| `ui://spaarke/search-results.html` | `spaarke-search-results/` | `Search/SearchResultsWidgetResource.cs` | `SearchResultsWidget` |
+| `ui://spaarke/playbook-run.html` | `spaarke-playbook-run/` | `Playbooks/PlaybookRunWidgetResource.cs` | none (the run card) |
+| `ui://spaarke/email-compose.html` | `spaarke-email-compose/` | `Email/EmailComposeWidgetResource.cs` | `EmailComposer` |
+
+The two record widgets are described [above](#the-record-tools-create-view-and-update-a-matter-or-project). Widgets share one MCP transport and host-theme module, `src/client/widgets/shared/mcp/`. The points below describe the decisions widget; the others are built, embedded and served the same way.
+
+
+- **Source.** `src/client/widgets/spaarke-decisions/` (React, Fluent v9 semantic tokens, host light and dark themes). `src/App.tsx` is the shell; `src/lane/` is the Decide lane; `src/wizard/` is the Decision wizard dialog; `src/client/widgets/shared/mcp/mcpHost.ts` is the connection to the MCP Apps host (built on `@modelcontextprotocol/ext-apps`).
 - **It holds no token and opens no connection.** Every read and write is `callServerTool` through the host's `postMessage` bridge, mapped to the app-only tools. The lane reads pages through `spaarke_list_decision_page`, not from `spaarke_show_decisions`, because the latter is reduced for the model.
 - **One file.** `npm run build` produces `dist/index.html` and fails above 3 MB, on any sibling file in `dist/`, or on any external load (`scripts/check-bundle-size.mjs`). The aim is under 1 MB.
 - **Embedded in the BFF.** `Sprk.Bff.Api.csproj` embeds the file as resource `Sprk.Bff.Api.Widgets.decisions.html`, with `Condition=Exists` so a local `dotnet build` without the widget still succeeds. `DecisionsWidgetResource` serves it through `resources/read` as `ui://spaarke/decisions.html` with MIME `text/html;profile=mcp-app`. Without the widget `resources/read` answers a JSON-RPC error, never a stale page, and startup logs one warning if the server is on. `.github/workflows/publish-bff-artifact.yml` builds the widget first and verifies the published DLL embeds it, so a published artifact always carries it.
@@ -279,6 +338,7 @@ The kill switch follows ADR-032: the SDK services and the route are registered a
 - [`.claude/adr/ADR-016-ai-rate-limits.md`](../../.claude/adr/ADR-016-ai-rate-limits.md) and [`.claude/adr/ADR-019-problemdetails.md`](../../.claude/adr/ADR-019-problemdetails.md): rate limits and error shape.
 - [`HOW-TO-ADD-AN-MCP-TOOL.md`](../guides/HOW-TO-ADD-AN-MCP-TOOL.md): add a tool or an area.
 - [`SPAARKE-COPILOT-RECORDS-USER-GUIDE.md`](../guides/SPAARKE-COPILOT-RECORDS-USER-GUIDE.md): what users can do with matters and projects.
+- [`SPAARKE-COPILOT-ASK-USER-GUIDE.md`](../guides/SPAARKE-COPILOT-ASK-USER-GUIDE.md): what users can ask for, and the limits.
 - [`SPAARKE-COPILOT-CONNECTOR-RUNBOOK.md`](../guides/SPAARKE-COPILOT-CONNECTOR-RUNBOOK.md): register, verify, rotate, roll back.
 - [`.claude/skills/mcp-tool-handler/SKILL.md`](../../.claude/skills/mcp-tool-handler/SKILL.md): the agent-facing rules.
 - Project record: `projects/spaarkeai-mcp-bff-api-r1/` (`spec.md`, `notes/decisions.md`, `notes/phase0-results.md`).
