@@ -96,9 +96,6 @@ src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_spaarkeai | 4.30.0 | W3:
 src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_speadmin | 3.30.0 | W3: page; ships its own copy
 src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_summarizefileswizard | 4.30.0 | W3: page; ships its own copy
 src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_workspacelayoutwizard | 3.30.0 | W4: page; ships the library's copy
-src/solutions/ApExport/package-lock.json | 5.25.1 | W3: page; ships its own copy
-src/solutions/AuthRedirectBridge/package-lock.json | 5.31.0 | W3: sign-in redirect page for MSAL 5
-src/solutions/CommunicationReconciliation/package-lock.json | 5.18.0 | W3: page; ships its own copy
 src/solutions/CreateEventWizard/package-lock.json | 4.30.0 | W3: page; ships its own copy
 src/solutions/CreateInvoiceWizard/package-lock.json | 4.30.0 | W3: page; ships its own copy
 src/solutions/CreateIpRightWizard/package-lock.json | 4.30.0 | W3: page; ships its own copy
@@ -107,23 +104,13 @@ src/solutions/CreateProjectWizard/package-lock.json | 4.30.0 | W3: page; ships i
 src/solutions/CreateReportCardWizard/package-lock.json | 4.30.0 | W3: page; ships its own copy
 src/solutions/CreateTodoWizard/package-lock.json | 4.30.0 | W3: page; ships its own copy
 src/solutions/CreateWorkAssignmentWizard/package-lock.json | 4.30.0 | W3: page; ships its own copy
-src/solutions/DailyBriefing/package-lock.json | 5.6.2 | W3: page; ships its own copy
 src/solutions/DocumentUploadWizard/package-lock.json | 4.30.0 | W3: page; ships its own copy
-src/solutions/EmailPage/package-lock.json | 5.17.1 | W3: page; ships its own copy
-src/solutions/InvoiceFiles/package-lock.json | 5.27.0 | W3: page; ships its own copy
-src/solutions/InvoiceReview/package-lock.json | 5.27.0 | W3: page; ships its own copy
-src/solutions/IpAdministration/package-lock.json | 5.27.0 | W3: page; ships its own copy
 src/solutions/IpRightActions/package-lock.json | 4.30.0 | W3: page; ships its own copy
 src/solutions/LegalWorkspace/package-lock.json | 4.28.2 | W3: page; ships its own copy
 src/solutions/PlaybookLibrary/package-lock.json | 4.30.0 | W3: page; ships its own copy
-src/solutions/ProceduresPage/package-lock.json | 5.25.1 | W3: page; ships its own copy
 src/solutions/RecordDecisions/package-lock.json | 4.30.0 | W3: page; ships its own copy
 src/solutions/RecordFamily/package-lock.json | 4.30.0 | W3: page; ships its own copy
-src/solutions/RecordProcedures/package-lock.json | 5.27.0 | W3: page; ships its own copy
 src/solutions/Reporting/package-lock.json | 4.30.0 | W3: page; ships its own copy
-src/solutions/RuleReview/package-lock.json | 5.25.1 | W3: page; ships its own copy
-src/solutions/RulesBrowser/package-lock.json | 5.27.0 | W3: page; ships its own copy
-src/solutions/SmartTodo/package-lock.json | 5.12.0 | W3: page; ships its own copy
 src/solutions/SpaarkeAi/package-lock.json | 4.30.0 | W3: page; ships its own copy
 src/solutions/SpeAdminApp/package-lock.json | 3.30.0 | W3: page; ships its own copy
 src/solutions/SummarizeFilesWizard/package-lock.json | 4.30.0 | W3: page; ships its own copy
