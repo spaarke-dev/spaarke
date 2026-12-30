@@ -3952,3 +3952,5 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-30: PR 4949 (onboarding 034 slice 9) landed as 557da21adf, same tree as the agreed head merged.
 - 2026-12-30: portal messages: the portal shows a message without its filing reference; built by spa-r4 on the server, one Opus pass, full SHA to uac-r2.
 - 2026-12-30: ACME: the look with a second person in one browser profile (PR 4901) passes on dev before ACME's users get the version; it does not hold up naming the version.
+- 2026-12-30: dev looks on build 112 passed: PR 4928 and PR 4935 (home and record). PR 4901's look with a second person needs the owner, asked by consolidation-r1.
+- 2026-12-30: IP locks IpRightBaseDates and IpRightTypeAndParent on dev: trial runs done, nothing written, preconditions met; the owner is asked for both.
