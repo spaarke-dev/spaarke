@@ -412,6 +412,123 @@ public sealed partial class InvoiceApprovalServiceTests
         w.SignalStatus(signal).Should().Be(SignalWriter.SignalStatusOpen);
     }
 
+    /// <summary>#5004: Dataverse did not answer the rights question: the probe answers "unknown" (a throttle, a 5xx), or it throws.</summary>
+    private static void RightsUnanswered(ApprovalWorld w, bool throws) =>
+        w.Rights = (_, _) => throws ? throw new HttpRequestException("dataverse down") : null;
+
+    private const string NothingChangedText = "Your permission to do this could not be checked right now. Nothing was changed. Try again.";
+
+    private static void ShouldBeCheckUnavailable(ApprovalResult result)
+    {
+        result.Outcome.Should().Be(ApprovalOutcome.Unavailable, "an unanswered rights question is not a missing right");
+        result.Code.Should().Be("ebilling.approval.check_unavailable");
+        (result.FailedStep, result.CommittedLineIds).Should().Be((null, null), "either one makes the page read 'saved in part'");
+    }
+
+    [Theory(DisplayName = "#5004: a rights question Dataverse did not answer is 503 check_unavailable, never a missing right, and nothing is written - for the invoice's Signals and for the bulk accept's")]
+    [InlineData("invoice", true)]
+    [InlineData("invoice", false)]
+    [InlineData("line", true)]
+    [InlineData("line", false)]
+    public async Task UnansweredRights_AreCheckUnavailable_AndWriteNothing(string signalOn, bool throws)
+    {
+        var w = new ApprovalWorld();
+        var line = w.AddLine(InvoiceLineStatus.Clean, extraction: Extraction);
+        var signal = signalOn == "invoice" ? w.AddInvoiceSignal() : w.AddLineSignal(line.Id);
+        RightsUnanswered(w, throws);
+
+        var result = await w.ApproveAs(AliceUser);
+
+        ShouldBeCheckUnavailable(result);
+        result.Detail.Should().Be(NothingChangedText);
+        AssertNothingWritten(w);
+        w.Corrections.Should().BeEmpty();
+        w.Closes.Should().BeEmpty();
+        w.SignalStatus(signal).Should().Be(SignalWriter.SignalStatusOpen);
+    }
+
+    [Theory(DisplayName = "#5004: when an earlier approve saved its bulk accept or its claim, the same code never says 'nothing was changed'; the next approve finishes")]
+    [InlineData("identity", "accept-clean")]
+    [InlineData("transition", "transition")]
+    public async Task UnansweredRights_AfterAnEarlierAttemptSavedAPart_DoNotSayNothingWasChanged(string fault, string stoppedAt)
+    {
+        var w = new ApprovalWorld();
+        w.AddLine(InvoiceLineStatus.Clean, extraction: Extraction);
+        w.AddInvoiceSignal();
+        w.FaultsOnce[fault] = new InvalidOperationException("dataverse down");
+        (await w.ApproveAs(AliceUser)).FailedStep.Should().Be(stoppedAt);
+        w.InvoiceStatus.Should().Be(InvoiceStatusCodes.InReview);
+        var writes = w.Writes;
+        var healthy = w.Rights;
+        RightsUnanswered(w, throws: false);
+
+        var repeat = await w.ApproveAs(AliceUser);
+
+        ShouldBeCheckUnavailable(repeat);
+        repeat.Detail.Should().NotContainEquivalentOf("nothing was changed").And.Contain("earlier attempt");
+        w.Writes.Should().Be(writes);
+
+        w.Rights = healthy;
+        (await w.ApproveAs(AliceUser)).Outcome.Should().Be(ApprovalOutcome.Approved);
+    }
+
+    [Fact(DisplayName = "#5004: when THIS approve already wrote (it completed an earlier bulk accept) and the next bulk accept's rights are not answered, the 503 says a part was saved")]
+    public async Task UnansweredRights_AfterThisApproveWrote_SaysAPartWasSaved()
+    {
+        var w = new ApprovalWorld();
+        var earlier = w.AddLine(InvoiceLineStatus.Accepted, approved: 100m);
+        earlier["sprk_reviewedby"] = new EntityReference("systemuser", AliceUser); // an earlier bulk accept wrote it and stopped before its record
+        w.AddLineSignal(w.AddLine(InvoiceLineStatus.Clean, extraction: Extraction).Id);
+        RightsUnanswered(w, throws: false);
+
+        var result = await w.ApproveAs(AliceUser);
+
+        w.RecordsOf("accept-line").Should().ContainSingle("this approve recorded the earlier line first");
+        result.Outcome.Should().Be(ApprovalOutcome.Unavailable);
+        result.Code.Should().Be(InvoiceApprovalCodes.Unavailable);
+        result.Detail.Should().Be(InvoiceApprovalService.ApproveNotFinishedText);
+    }
+
+    [Theory(DisplayName = "#5004: once the invoice is Approved, unanswered rights on the claimant's repeat are 503 incomplete (the page keeps its lock); a missing right is still 403; the next repeat finishes the closes")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task UnansweredRights_OnceApproved_AreIncomplete(bool throws)
+    {
+        var w = new ApprovalWorld();
+        w.AddLine(InvoiceLineStatus.Accepted, approved: 100m);
+        var signal = w.AddInvoiceSignal();
+        w.CloseFailsOnce[signal] = SignalAutomatedCloseOutcome.ChangedSinceRead;
+        (await w.ApproveAs(AliceUser)).FailedStep.Should().Be("signals");
+        var healthy = w.Rights;
+        RightsUnanswered(w, throws);
+
+        var repeat = await w.ApproveAs(AliceUser);
+
+        (repeat.Outcome, repeat.Code, repeat.FailedStep).Should().Be((ApprovalOutcome.Incomplete, InvoiceApprovalCodes.Incomplete, "signal-rights"));
+        repeat.Detail.Should().NotContainEquivalentOf("nothing was changed");
+        w.SignalStatus(signal).Should().Be(SignalWriter.SignalStatusOpen);
+
+        w.Rights = (_, _) => AccessRights.Read;
+        (await w.ApproveAs(AliceUser)).Outcome.Should().Be(ApprovalOutcome.Forbidden);
+
+        w.Rights = healthy;
+        (await w.ApproveAs(AliceUser)).Outcome.Should().Be(ApprovalOutcome.Approved);
+        w.SignalStatus(signal).Should().Be(SignalWriter.SignalStatusResolved);
+    }
+
+    [Fact(DisplayName = "#5004: a call without the caller's token is still refused (403), not 'try again', and writes nothing")]
+    public async Task NoCallerToken_IsStillRefused()
+    {
+        var w = new ApprovalWorld();
+        w.AddLine(InvoiceLineStatus.Accepted, approved: 100m);
+        w.AddInvoiceSignal();
+
+        var result = await w.Service().ApproveAsync(w.InvoiceId, AliceUser, null, null, CancellationToken.None);
+
+        result.Outcome.Should().Be(ApprovalOutcome.Forbidden);
+        AssertNothingWritten(w);
+    }
+
     [Theory(DisplayName = "103 EB-D-172 (#1911 F2): a close that fails (a timeout or a change since the read) is Incomplete at 'signals', never Approved; the repeat finishes the closes with NO second record")]
     [InlineData(true)]
     [InlineData(false)]

@@ -240,6 +240,8 @@ internal static class McpSizeMeasurement
             string.Empty);
         add("spaarke_complete_task", "already completed, replayed", CompleteTaskTool.ResultOf(Guid.NewGuid(), baseUrl, alreadyCompleted: true, replayed: true), string.Empty);
         add("spaarke_get_request_status", "50 held runs of 50 outputs each, both caps applied", GetRequestStatusTool.ResultOf(McpResultSizeTests.RequestStatusBeyondBothCaps(), "RQST-0031", baseUrl), string.Empty);
+        add("spaarke_submit_request", "file name at 5,000 escape-heavy characters", SubmitRequestTool.ResultOf(Guid.NewGuid(), Heavy(5000), SubmitRequestTool.NdaType, Guid.NewGuid()), string.Empty);
+        add("spaarke_commit_request_submit", "submitted, with number and link", CommitRequestSubmitTool.ResultOf(Guid.NewGuid(), "RQST-0031", baseUrl), string.Empty);
     }
 
     private static string Count(CallToolResult result)

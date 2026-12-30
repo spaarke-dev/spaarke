@@ -649,6 +649,98 @@ public sealed class InvoiceRejectReturnServiceTests
         w.SignalStatus(signal).Should().Be(SignalWriter.SignalStatusOpen);
     }
 
+    /// <summary>#5004: Dataverse did not answer the rights question: the probe answers "unknown" (a throttle, a 5xx), or it throws.</summary>
+    private static void RightsUnanswered(ApprovalWorld w, bool throws) =>
+        w.Rights = (_, _) => throws ? throw new HttpRequestException("dataverse down") : null;
+
+    private static void ShouldBeCheckUnavailable(InvoiceDecisionResult result)
+    {
+        result.Outcome.Should().Be(InvoiceDecisionOutcome.Unavailable, "an unanswered rights question is not a missing right");
+        result.Code.Should().Be("ebilling.invoice.decision_check_unavailable");
+        result.FailedStep.Should().BeNull("a named step makes the page read 'saved in part'");
+    }
+
+    [Theory(DisplayName = "#5004: a rights question Dataverse did not answer is 503 decision_check_unavailable, never a missing right, and nothing is written")]
+    [InlineData(InvoiceDecisionKind.Reject, true)]
+    [InlineData(InvoiceDecisionKind.Reject, false)]
+    [InlineData(InvoiceDecisionKind.Return, true)]
+    [InlineData(InvoiceDecisionKind.Return, false)]
+    public async Task UnansweredRights_AreCheckUnavailable_AndWriteNothing(InvoiceDecisionKind kind, bool throws)
+    {
+        var w = new ApprovalWorld();
+        var signal = w.AddInvoiceSignal();
+        RightsUnanswered(w, throws);
+
+        var result = await Decide(w, kind, AliceUser);
+
+        ShouldBeCheckUnavailable(result);
+        result.Detail.Should().Be("Your permission to do this could not be checked right now. Nothing was changed. Try again.");
+        AssertNothingWritten(w);
+        w.Closes.Should().BeEmpty();
+        w.SignalStatus(signal).Should().Be(SignalWriter.SignalStatusOpen);
+    }
+
+    [Theory(DisplayName = "#5004: when an earlier attempt already claimed the approval, the same code never says 'nothing was changed'; the next repeat decides")]
+    [MemberData(nameof(Kinds))]
+    public async Task UnansweredRights_AfterAnEarlierClaim_DoNotSayNothingWasChanged(InvoiceDecisionKind kind)
+    {
+        var w = new ApprovalWorld();
+        w.AddInvoiceSignal();
+        w.FaultsOnce["transition"] = new InvalidOperationException("dataverse down");
+        (await Decide(w, kind, AliceUser)).FailedStep.Should().Be("transition");
+        w.InvoiceStatus.Should().Be(InvoiceStatusCodes.InReview);
+        w.Portion.Contains("sprk_decidedby").Should().BeTrue("the claim is saved");
+        var healthy = w.Rights;
+        RightsUnanswered(w, throws: false);
+
+        var repeat = await Decide(w, kind, AliceUser);
+
+        ShouldBeCheckUnavailable(repeat);
+        repeat.Detail.Should().NotContainEquivalentOf("nothing was changed").And.Contain("earlier attempt");
+
+        w.Rights = healthy;
+        (await Decide(w, kind, AliceUser)).Outcome.Should().Be(InvoiceDecisionOutcome.Decided);
+    }
+
+    [Theory(DisplayName = "#5004: once the invoice's status moved, unanswered rights on the claimant's repeat are 503 incomplete (the page keeps its lock); a missing right is still 403; the next repeat finishes the closes")]
+    [MemberData(nameof(Kinds))]
+    public async Task UnansweredRights_OnceDecided_AreIncomplete(InvoiceDecisionKind kind)
+    {
+        var w = new ApprovalWorld();
+        var signal = w.AddInvoiceSignal();
+        w.CloseFailsOnce[signal] = SignalAutomatedCloseOutcome.ChangedSinceRead;
+        (await Decide(w, kind, AliceUser)).FailedStep.Should().Be("signals");
+        var healthy = w.Rights;
+        RightsUnanswered(w, throws: false);
+
+        var repeat = await Decide(w, kind, AliceUser);
+
+        (repeat.Outcome, repeat.Code, repeat.FailedStep).Should().Be((InvoiceDecisionOutcome.Incomplete, InvoiceRejectReturnCodes.Incomplete, "signal-rights"));
+        w.SignalStatus(signal).Should().Be(SignalWriter.SignalStatusOpen);
+
+        w.Rights = (_, _) => AccessRights.Read;
+        (await Decide(w, kind, AliceUser)).Outcome.Should().Be(InvoiceDecisionOutcome.Forbidden);
+
+        w.Rights = healthy;
+        (await Decide(w, kind, AliceUser)).Outcome.Should().Be(InvoiceDecisionOutcome.Decided);
+        w.SignalStatus(signal).Should().Be(SignalWriter.SignalStatusResolved);
+    }
+
+    [Theory(DisplayName = "#5004: a call without the caller's token is still refused (403), not 'try again', and writes nothing")]
+    [MemberData(nameof(Kinds))]
+    public async Task NoCallerToken_IsStillRefused(InvoiceDecisionKind kind)
+    {
+        var w = new ApprovalWorld();
+        w.AddInvoiceSignal();
+
+        var result = kind == InvoiceDecisionKind.Reject
+            ? await w.RejectReturnService().RejectAsync(w.InvoiceId, AliceUser, "Rate card not followed", null, null, CancellationToken.None)
+            : await w.RejectReturnService().ReturnAsync(w.InvoiceId, AliceUser, "Rate card not followed", null, null, CancellationToken.None);
+
+        result.Outcome.Should().Be(InvoiceDecisionOutcome.Forbidden);
+        AssertNothingWritten(w);
+    }
+
     [Theory(DisplayName = "104 D-122 SEEDED (#1911 F2): a close that fails (a timeout or a change since the read) is Incomplete at 'signals', never Decided; the repeat finishes the closes with NO second record")]
     [InlineData(InvoiceDecisionKind.Reject, true)]
     [InlineData(InvoiceDecisionKind.Reject, false)]

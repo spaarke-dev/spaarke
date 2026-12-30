@@ -171,6 +171,10 @@ public static class InvoiceApprovalCodes
     public const string TotalsRefused = LineDecisionCodes.TotalsRefused;
     public const string Busy = LineDecisionCodes.Busy;
     public const string Unavailable = "ebilling.approval.unavailable";
+
+    /// <summary>503 (#5004): the caller's rights to close the invoice's Signals could not be asked; this attempt wrote nothing. The Invoice Review
+    /// page reads it as an ordinary refusal: its form stays open, and it is never "saved in part".</summary>
+    public const string CheckUnavailable = "ebilling.approval.check_unavailable";
     public const string Incomplete = "ebilling.approval.incomplete";
     public const string CoreUnresolved = "ebilling.approval.core_unresolved";
     public const string DecisionInvalid = LineDecisionCodes.DecisionInvalid;
@@ -776,7 +780,12 @@ public sealed class InvoiceApprovalService
             return signalFailure;
         }
 
-        if (await AuthorizeCloseAsync(invoiceId, core, signals.Set, callerBearerToken, ct).ConfigureAwait(false) is { } denied)
+        // #5004: this attempt has written nothing, but an earlier one may have: its claim, the lines it accepted in bulk, or the Unreviewed rows
+        // of decided lines (the last two leave decided lines, which a reviewer's own decisions do too, so this is "may").
+        var earlierMayHaveSaved = portion.GetAttributeValue<EntityReference>(PortionDecidedBy) is { } claim && claim.Id != Guid.Empty
+            || lineRows.Any(l => l.GetAttributeValue<OptionSetValue>(InvoiceTotalsService.LineStatus)?.Value
+                is (int)InvoiceLineStatus.Accepted or (int)InvoiceLineStatus.Reduced or (int)InvoiceLineStatus.Disallowed);
+        if (await AuthorizeCloseAsync(invoiceId, core, signals.Set, callerBearerToken, earlierMayHaveSaved, ct).ConfigureAwait(false) is { } denied)
         {
             return denied;
         }
@@ -804,7 +813,7 @@ public sealed class InvoiceApprovalService
             var accepted = await _lines.AcceptCleanHeldAsync(invoiceId, lineDecisionId, caller, callerBearerToken, lockOwner, LockDuration, ct).ConfigureAwait(false);
             if (!accepted.IsApplied)
             {
-                return FromLineResult(accepted, invoiceId, "accept-clean", lineDecisionId, approveWrote);
+                return FromLineResult(accepted, invoiceId, "accept-clean", lineDecisionId, approveWrote, earlierMayHaveSaved);
             }
 
             approveWrote = true;
@@ -1024,9 +1033,12 @@ public sealed class InvoiceApprovalService
             return signalFailure;
         }
 
-        if (await AuthorizeCloseAsync(invoiceId, core, signals.Set, callerBearerToken, ct).ConfigureAwait(false) is { } denied)
+        if (await AuthorizeCloseAsync(invoiceId, core, signals.Set, callerBearerToken, earlierMayHaveSaved: true, ct).ConfigureAwait(false) is { } denied)
         {
-            return denied;
+            // #5004: the invoice is already Approved, so an unanswered check is an unfinished approval (the claimant repeats it), not "nothing was changed".
+            return denied.Code == InvoiceApprovalCodes.CheckUnavailable
+                ? Incomplete(invoiceId, decisionId, "signal-rights", "not answered")
+                : denied;
         }
 
         var amount = portion.GetAttributeValue<Money>(PortionAmount)?.Value ?? 0m;
@@ -1264,9 +1276,11 @@ public sealed class InvoiceApprovalService
         return await ReadInvoiceSignalsAsync(invoiceId, decidedOnUtc, ct).ConfigureAwait(false);
     }
 
-    /// <summary>FR-51 when the approval closes at least one Signal: AppendTo on the core record and Write on the invoice, asked as the caller.</summary>
+    /// <summary>FR-51 when the approval closes at least one Signal: AppendTo on the core record and Write on the invoice, asked as the caller. A check
+    /// that got no answer is <see cref="InvoiceApprovalCodes.CheckUnavailable"/>, never a missing right (#5004).</summary>
+    /// <param name="earlierMayHaveSaved">An earlier attempt may have saved a part, so the text does not say that nothing was changed.</param>
     private async Task<ApprovalResult?> AuthorizeCloseAsync(
-        Guid invoiceId, (string Entity, Guid Id) core, InvoiceSubmissionAfterSteps.ResolvedSignalSet set, string? callerBearerToken, CancellationToken ct)
+        Guid invoiceId, (string Entity, Guid Id) core, InvoiceSubmissionAfterSteps.ResolvedSignalSet set, string? callerBearerToken, bool earlierMayHaveSaved, CancellationToken ct)
     {
         if (set.Signals.Count == 0)
         {
@@ -1282,7 +1296,8 @@ public sealed class InvoiceApprovalService
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            return Unavailable(invoiceId, "signal-rights", ex);
+            _logger.LogWarning("Approve of invoice {InvoiceId}: the caller's rights to close its Signals could not be asked ({ExceptionType}).", invoiceId, ex.GetType().Name);
+            refusal = DecisionCallerRefusal.Unavailable;
         }
 
         switch (refusal)
@@ -1290,8 +1305,9 @@ public sealed class InvoiceApprovalService
             case DecisionCallerRefusal.None:
                 return null;
             case DecisionCallerRefusal.Unavailable:
-                return new ApprovalResult(ApprovalOutcome.Unavailable, InvoiceApprovalCodes.Unavailable,
-                    "The approval could not be checked; nothing was changed. Try again.", FailedStep: "signal-rights");
+                // No FailedStep: the page reads a 503 that names a step as "saved in part".
+                return new ApprovalResult(ApprovalOutcome.Unavailable, InvoiceApprovalCodes.CheckUnavailable,
+                    earlierMayHaveSaved ? HumanDecisionSignalClose.CheckUnavailableEarlierAttemptText : HumanDecisionSignalClose.CheckUnavailableText);
             default:
                 _logger.LogWarning("Approve of invoice {InvoiceId}: the caller may not close its {Count} Signals ({Refusal}); nothing changed.",
                     invoiceId, set.Signals.Count, refusal);
@@ -1731,7 +1747,7 @@ public sealed class InvoiceApprovalService
             var result = await _lines.CompleteBulkAcceptHeldAsync(invoiceId, lineDecisionId, chunk, caller, callerBearerToken, lockOwner, LockDuration, ct).ConfigureAwait(false);
             if (!result.IsApplied)
             {
-                return (FromLineResult(result, invoiceId, "accept-clean", lineDecisionId, approveWrote: offset > 0), offset > 0);
+                return (FromLineResult(result, invoiceId, "accept-clean", lineDecisionId, approveWrote: offset > 0, earlierMayHaveSaved: true), offset > 0);
             }
         }
 
@@ -1921,8 +1937,17 @@ public sealed class InvoiceApprovalService
     /// <param name="approveWrote">ISS-050 fix round 1: this approve already wrote (an earlier chunk, the completion of an earlier bulk accept, or
     /// the bulk accept itself). Every answer but Incomplete (whose text already says the lines were updated) and not-found then gets
     /// <see cref="ApproveNotFinishedText"/>, never the line service's "nothing was changed".</param>
-    private static ApprovalResult FromLineResult(LineDecisionResult result, Guid invoiceId, string step, Guid? lineDecisionId, bool approveWrote = false)
+    /// <param name="earlierMayHaveSaved">#5004: an earlier approve may have saved a part, which the line service cannot see.</param>
+    private static ApprovalResult FromLineResult(
+        LineDecisionResult result, Guid invoiceId, string step, Guid? lineDecisionId, bool approveWrote = false, bool earlierMayHaveSaved = false)
     {
+        // #5004: the line service's own rights check got no answer and this approve has written nothing: the approve's own answer for that.
+        if (result.Code == LineDecisionCodes.CheckUnavailable && !approveWrote)
+        {
+            return new ApprovalResult(ApprovalOutcome.Unavailable, InvoiceApprovalCodes.CheckUnavailable,
+                earlierMayHaveSaved ? HumanDecisionSignalClose.CheckUnavailableEarlierAttemptText : result.Detail);
+        }
+
         var mapped = MapLineResult(result, step, lineDecisionId);
         return approveWrote && mapped.Outcome is not (ApprovalOutcome.Incomplete or ApprovalOutcome.InvoiceNotFound) ? mapped with { Detail = ApproveNotFinishedText } : mapped;
     }

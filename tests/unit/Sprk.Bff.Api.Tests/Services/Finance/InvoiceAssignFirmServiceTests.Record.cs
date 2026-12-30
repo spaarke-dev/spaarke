@@ -148,7 +148,7 @@ public sealed partial class InvoiceAssignFirmServiceTests
 
     [Theory(DisplayName = "095d-1c (seed proof 3): a repeat that records asks the core-record rights AGAIN as this caller first - refused, nothing recorded (must fire); granted, rights then filing then record (must not fire)")]
     [InlineData((int)DecisionCallerRefusal.CoreAppendToMissing, 403, AssignFirmCodes.NotAuthorized)]
-    [InlineData((int)DecisionCallerRefusal.Unavailable, 503, AssignFirmCodes.Unavailable)]
+    [InlineData((int)DecisionCallerRefusal.Unavailable, 503, AssignFirmCodes.CheckUnavailable)]
     [InlineData((int)DecisionCallerRefusal.None, 200, "ok")]
     public async Task Repeat_ReasksTheRights_AsThisCaller_BeforeRecording(int refusal, int status, string code)
     {
