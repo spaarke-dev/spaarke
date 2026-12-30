@@ -675,6 +675,42 @@ public sealed class IntakeDocumentSubmitTests
         (await world.SubmitDocumentAsync(Document, Card)).Should().Be(first with { Created = false });
     }
 
+    [Fact]
+    public async Task Submit_ADocumentWithAVeryLongName_IsStoredUnderAShorterOne_AndKeepsItsOwnName()
+    {
+        var world = NewWorld();
+        var longName = new string('n', 240) + ".docx";
+        world.SeedDocument(Document, longName);
+
+        (await world.SubmitDocumentAsync(Document, Card)).Outcome.Should().Be(IntakeDocumentSubmitOutcome.Submitted);
+
+        var stored = world.Intake.Uploads.Should().ContainSingle().Subject.Path;
+        stored.Should().EndWith("n.docx").And.Match("intake-*_*_n*").And.HaveLength("intake-".Length + 32 + 1 + 32 + 1 + 120);
+        world.Intake.DocumentCreates.Should().ContainSingle().Which.Name.Should().Be(longName);
+    }
+
+    [Theory]
+    [InlineData("short.docx", 10)]
+    [InlineData("exact", 120)]
+    [InlineData("no extension", 120)]
+    [InlineData("two places", 119)]
+    public void ShortFileName_KeepsTheExtension_AndNeverCutsACharacterInTwo(string name, int length)
+    {
+        var given = name switch
+        {
+            "exact" => new string('a', 115) + ".docx",
+            "no extension" => new string('a', 200),
+            "two places" => new string('a', 114) + "\U0001F4C4" + new string('b', 50) + ".docx",
+            _ => name,
+        };
+
+        var shortened = IntakeRequestSubmitService.ShortFileName(given);
+
+        shortened.Should().HaveLength(length);
+        Path.GetExtension(shortened).Should().Be(Path.GetExtension(given));
+        shortened.EnumerateRunes().Should().NotContain(System.Text.Rune.ReplacementChar);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

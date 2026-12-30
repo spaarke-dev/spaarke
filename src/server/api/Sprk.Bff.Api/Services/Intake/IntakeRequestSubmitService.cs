@@ -204,6 +204,7 @@ public class IntakeRequestSubmitService
     private const string DocumentSource = "ConsoleUpload";
     private const string MailDocumentSource = "IntakeEmail";
     private const string StoredDocumentSource = "IntakeStoredDocument";
+    internal const int MaxNameInStoredName = 120;
     private static readonly TimeSpan OwnUploadCleanupBudget = TimeSpan.FromSeconds(30);
     private const string MailboxEntity = "sprk_communicationaccount";
     private const string CommunicationEntity = "sprk_communication";
@@ -384,7 +385,7 @@ public class IntakeRequestSubmitService
             // For a stored document each attempt stores its file under its own name.
             var storedName = source is null
                 ? $"intake-{requestId:N}_{submission.File.FileName}"
-                : $"intake-{requestId:N}_{Guid.NewGuid():N}_{submission.File.FileName}";
+                : $"intake-{requestId:N}_{Guid.NewGuid():N}_{ShortFileName(submission.File.FileName)}";
             var documentRefusal = await EnsureDocumentAsync(
                 requestId, documentId, decision.ContainerId!, submission.File, storedName, submission.Caller.ObjectId,
                 source is null ? DocumentSource : StoredDocumentSource, correlationId, ct, level).ConfigureAwait(false);
@@ -1072,6 +1073,25 @@ public class IntakeRequestSubmitService
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// The file name as part of a stored name: at most <see cref="MaxNameInStoredName"/> characters, the extension kept. SharePoint takes 400
+    /// characters for the whole path. The document's own name is not shortened.
+    /// </summary>
+    internal static string ShortFileName(string fileName)
+    {
+        if (fileName.Length <= MaxNameInStoredName)
+        {
+            return fileName;
+        }
+
+        var extension = Path.GetExtension(fileName);
+        extension = extension.Length <= 20 ? extension : string.Empty;
+        var length = MaxNameInStoredName - extension.Length;
+        // Never half of a character that takes two places.
+        length = char.IsHighSurrogate(fileName[length - 1]) ? length - 1 : length;
+        return fileName[..length].TrimEnd() + extension;
     }
 
     /// <summary>
