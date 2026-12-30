@@ -1,5 +1,6 @@
 # Spaarke MCP Server Architecture
 
+> **Last Reviewed**: 2026-12-30
 > **Last Updated**: 2026-12-30 (Ask tools, widgets and durable runs, `spaarkeai-mcp-bff-api-r2`)
 > **Purpose**: How the BFF hosts Spaarke's MCP server (`/mcp/{area}`), who may call it, and how the Decide lane and Decision wizard reach Microsoft 365 Copilot Chat and Cowork through it.
 
