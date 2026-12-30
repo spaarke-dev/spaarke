@@ -305,7 +305,7 @@ internal sealed class HeldRenewalItem : IAsyncDisposable
         RenewalPass pass;
         try
         {
-            pass = await _guard.PassAsync(_ruleKey, _period, rows, ct).ConfigureAwait(false);
+            pass = await _guard.PassAsync(_ruleKey, _period, rows, raises: false, ct).ConfigureAwait(false);
         }
         catch (RenewalGuardUnavailableException ex)
         {

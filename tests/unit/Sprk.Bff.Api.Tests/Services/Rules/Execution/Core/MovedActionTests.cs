@@ -660,9 +660,9 @@ public sealed class MovedActionTests
         await using var session = recalculation ? _world.Guard().BeginRecalculation(request, underRelease: null) : _world.Guard().BeginHeldItem(request, throughPeriod: 4);
         var rule = made.Plan.Intents.Single().Rule.RuleKey;
 
-        (await session.PassAsync(rule, 4, [], CancellationToken.None)).Should().Match<RenewalPass>(p => p.Proof != null && p.Now.ActionCode == null);
+        (await session.PassAsync(rule, 4, [], raises: false, CancellationToken.None)).Should().Match<RenewalPass>(p => p.Proof != null && p.Now.ActionCode == null);
         await session.DisposeAsync();
-        (await plans.PassAsync(rule, 4, [], CancellationToken.None)).Should().Match<RenewalPass>(p => p.Proof == null && p.Now.ActionCode == Mismatch, "the plan's own write is asked");
+        (await plans.PassAsync(rule, 4, [], raises: false, CancellationToken.None)).Should().Match<RenewalPass>(p => p.Proof == null && p.Now.ActionCode == Mismatch, "the plan's own write is asked");
     }
 
     [Fact(DisplayName = "405ag: an Action that is gone just before a write is left to the create, which has the answers it had")]

@@ -154,10 +154,10 @@ internal sealed class RenewalRightGuard
         /// <param name="ruleKey">The rule whose plan holds the period.</param>
         /// <param name="period">The period.</param>
         /// <param name="tasks">The existing Tasks the write will change; none for a create or the period's row.</param>
+        /// <param name="raises">Whether the write raises the period from the plan: never from one of too old a planner (task 405ap). Every caller says it.</param>
         /// <param name="ct">The caller's cancellation.</param>
-        /// <param name="raises">The write raises the period from the plan: never from one of too old a planner (task 405ap).</param>
         /// <exception cref="RenewalGuardUnavailableException">The lease, or a read, is not available now.</exception>
-        public async Task<RenewalPass> PassAsync(string ruleKey, int period, IReadOnlyCollection<Guid> tasks, CancellationToken ct, bool raises = false)
+        public async Task<RenewalPass> PassAsync(string ruleKey, int period, IReadOnlyCollection<Guid> tasks, bool raises, CancellationToken ct)
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(ruleKey);
             ArgumentNullException.ThrowIfNull(tasks);

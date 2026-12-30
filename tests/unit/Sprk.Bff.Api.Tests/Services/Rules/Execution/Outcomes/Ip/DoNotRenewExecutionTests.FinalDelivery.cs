@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
+using NodaTime;
 using Spaarke.Dataverse;
 using Spaarke.Rules.Evaluation;
 using Spaarke.Rules.Model;
@@ -224,6 +225,7 @@ public sealed partial class DoNotRenewExecutionTests
     private sealed class JobPath : IPlanExecutor
     {
         private readonly EvaluationRig _rig;
+        private readonly World _world;
         private readonly PlanExecutor _executor;
         private readonly StubFactResolver _facts;
         private readonly RenewalInputsReader _inputs;
@@ -232,6 +234,7 @@ public sealed partial class DoNotRenewExecutionTests
         private JobPath(EvaluationRig rig, World world, StubFactResolver facts, bool realInputs, bool switchedOn, Sprk.Bff.Api.Services.Rules.Facts.IFactResolver? source)
         {
             _rig = rig;
+            _world = world;
             _facts = facts;
             rig.Facts = source ?? facts;
             _inputs = realInputs ? RealInputs(rig, world, switchedOn) : new RenewalInputsDouble(world.Entities.Object, switchedOn);
@@ -365,6 +368,57 @@ public sealed partial class DoNotRenewExecutionTests
             job.DeliveryCount = deliveryCount;
             return (await _rig.Handler(services).ProcessAsync(job, CancellationToken.None), job.IsFinalDelivery);
         }
+
+        /// <summary>
+        /// One check pass for the first period, in the steps its start (task 405o) will take: the facts read now, the pass's facts of them, the evaluator over the release in force and the
+        /// right's open blocks, the inputs recorded with the facts as they were read, and the executor. No plan and no result: it could not be told what the period would get.
+        /// </summary>
+        public async Task<(OutcomePlan? Plan, PlanExecutionResult? Result)> CheckAsync(Guid run, Action? beforeExecution = null)
+        {
+            _rig.Rows.LinkRight(EvaluationRig.ActionId, Right);
+            var caller = Sprk.Bff.Api.Services.Rules.Facts.FactCaller.ForBackgroundRun();
+            var snapshot = await FactsNowAsync();
+            if (await _inputs.CheckPassFactsAsync(snapshot, Right, 1, CancellationToken.None) is not { } facts)
+                return (null, null);
+            var index = (await _rig.Store.Store.LoadCurrentAsync(EvaluateActionJobHandler.TenantKey, EvaluateActionJobHandler.UnversionedSettings, CancellationToken.None)).Index!;
+            var content = index.Content;
+            var blocks = await new EngineOpenBlockReader(_world.Entities.Object, NullLogger<EngineOpenBlockReader>.Instance)
+                .ReadAsync([Right], EvaluationRig.ActionId, createdBefore: null, CancellationToken.None);
+            const string Trigger = "US.PAT.GRANTED";
+            var plan = Evaluator.Evaluate(new EvaluationContext
+            {
+                Action = new EvaluationAction { ActionId = EvaluationRig.ActionId.ToString("D"), TypeCode = Trigger, BaseDate = Grant },
+                Facts = facts,
+                Rules = index.RulesForAction(Trigger, blocks.Blocks),
+                Calendars = content.Calendars,
+                Parameters = content.Parameters,
+                Catalog = content.Catalog,
+                Settings = new EvaluationSettings { EngineVersion = "test", Release = content.ReleaseId },
+                AsOf = LocalDate.FromDateTime(_rig.Time.GetUtcNow().UtcDateTime),
+                CalendarKnownAt = Instant.FromDateTimeOffset(_rig.Time.GetUtcNow()),
+                OpenBlocks = blocks.Blocks,
+            });
+            var inputs = await _inputs.RecordAsync(plan, content, index.Key.ContentHash, snapshot, Trigger, Grant, Right, CancellationToken.None);
+            beforeExecution?.Invoke();
+            var result = await _executor.ExecuteAsync(new PlanExecutionRequest(run, EvaluationRig.ActionId, Right, Family, plan.Release!, "settings-1", "corr-405ap", plan,
+                OfficeZones: PlanExecutionRequest.OfficeZonesOf(content.Calendars), RenewalInputs: inputs, Caller: caller)
+            { CheckPeriod = First }, CancellationToken.None);
+            return (plan, result);
+        }
+
+        /// <summary>The right's facts as a background run reads them now.</summary>
+        public async Task<Sprk.Bff.Api.Services.Rules.Facts.FactSnapshot> FactsNowAsync() =>
+            (await _rig.Facts.ResolveAsync(new Sprk.Bff.Api.Services.Rules.Facts.FactRequest
+            {
+                RightId = Right,
+                AsOf = Instant.FromDateTimeOffset(_rig.Time.GetUtcNow()),
+                Caller = Sprk.Bff.Api.Services.Rules.Facts.FactCaller.ForBackgroundRun(),
+                ActionId = EvaluationRig.ActionId.ToString("D"),
+            })).Snapshot!;
+
+        /// <summary>What a check pass of <paramref name="period"/> is planned from.</summary>
+        public Task<FactSnapshot?> CheckPassFactsAsync(Sprk.Bff.Api.Services.Rules.Facts.FactSnapshot facts, int period = 1) =>
+            _inputs.CheckPassFactsAsync(facts, Right, period, CancellationToken.None);
 
         /// <summary>The real executor over the run's plan with another rule's intents around it: a notice before the period, a Task and a notice after.</summary>
         public Task<PlanExecutionResult> ExecuteAsync(PlanExecutionRequest request, CancellationToken ct)
