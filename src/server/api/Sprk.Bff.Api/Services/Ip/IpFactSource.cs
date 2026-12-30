@@ -273,11 +273,11 @@ internal sealed class IpFactSource : IIpFactSource
     }
 
     private PersonRights RightsOf(Guid person) => new(person,
-        new OneAnswer(IpRenewalHistorySource.EntitySet, ct => _probe.PrincipalHoldsPrivilegeAppOnlyOrUnknownAsync(person, IpRenewalHistorySource.ReadPrivilege, ct)),
-        new OneAnswer(IpRenewalHistorySource.EntitySet, ct =>
-            OrNoAnswerAsync(IpRenewalHistorySource.EntitySet, IpRenewalHistorySource.MayReadColumnsAsync(_entities, person, RenewalColumns, ct), ct)),
+        new OneAnswer(IpRenewalReadRights.EntitySet, ct => _probe.PrincipalHoldsPrivilegeAppOnlyOrUnknownAsync(person, IpRenewalReadRights.ReadPrivilege, ct)),
+        new OneAnswer(IpRenewalReadRights.EntitySet, ct =>
+            OrNoAnswerAsync(IpRenewalReadRights.EntitySet, IpRenewalReadRights.MayReadColumnsAsync(_entities, person, RenewalColumns, ct), ct)),
         new OneAnswer(RightEntitySet, ct =>
-            OrNoAnswerAsync(RightEntitySet, IpRenewalHistorySource.MayReadColumnsAsync(_entities, person, RightTable, [IpRenewalPeriodWriter.NextRenewalDateColumn], ct), ct)));
+            OrNoAnswerAsync(RightEntitySet, IpRenewalReadRights.MayReadColumnsAsync(_entities, person, RightTable, [IpRenewalPeriodWriter.NextRenewalDateColumn], ct), ct)));
 
     /// <summary>The <paramref name="answer"/> about columns of <paramref name="entitySet"/>, null for no answer.</summary>
     private async Task<bool?> OrNoAnswerAsync(string entitySet, Task<bool> answer, CancellationToken ct)
@@ -479,7 +479,7 @@ internal sealed class IpFactSource : IIpFactSource
         {
             // Then every row and every column. The rows of a history that is not judged go no further: nothing of them can fail or change the document.
             var rowsOf = judged.ToDictionary(r => r, r => (IReadOnlyList<Guid>)IpRenewalHistory.RowsOf(renewals, r).Select(row => row.Id).ToList());
-            judged = await WithReadOnAllAsync(reader.Id, IpRenewalHistorySource.EntitySet, judged, rowsOf, ct).ConfigureAwait(false);
+            judged = await WithReadOnAllAsync(reader.Id, IpRenewalReadRights.EntitySet, judged, rowsOf, ct).ConfigureAwait(false);
             if (judged.Count > 0 && !await reader.RenewalColumns.GetAsync(ct).ConfigureAwait(false))
                 judged = [];
             var kept = judged.SelectMany(r => rowsOf[r]).ToHashSet();

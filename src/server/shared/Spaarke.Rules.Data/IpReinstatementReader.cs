@@ -4,7 +4,7 @@ using Spaarke.Dataverse;
 using Sprk.Bff.Api.Services.Ip.Renewals;
 using Sprk.Bff.Api.Services.Signals;
 
-namespace Sprk.Bff.Api.Services.Ip;
+namespace Spaarke.Rules.Data;
 
 /// <summary>What <see cref="IpReinstatementReader"/> says of a right's lasting reinstatement.</summary>
 internal abstract record IpLastingReinstatement

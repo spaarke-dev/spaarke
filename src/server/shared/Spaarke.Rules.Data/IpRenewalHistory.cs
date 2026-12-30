@@ -1,6 +1,6 @@
 using Spaarke.Dataverse.Ip;
 
-namespace Sprk.Bff.Api.Services.Ip.Renewals;
+namespace Spaarke.Rules.Data;
 
 /// <summary>The stored values of a <c>sprk_iprenewal</c> row that decide whether it counts as renewal history, and what it says.</summary>
 internal interface IIpRenewalHistoryRow

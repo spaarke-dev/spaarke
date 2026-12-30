@@ -14,7 +14,7 @@ using System.Globalization;
 using System.Xml.Linq;
 using Microsoft.Xrm.Sdk.Query;
 
-namespace Sprk.Bff.Api.Services.Signals;
+namespace Spaarke.Rules.Data;
 
 /// <summary>
 /// The one rule for "a row the BFF writer identity created": <c>createdby</c> is in the writer allow-list AND <c>createdonbehalfby</c> is empty.

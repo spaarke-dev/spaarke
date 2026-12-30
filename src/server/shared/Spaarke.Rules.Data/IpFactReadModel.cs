@@ -6,7 +6,7 @@ using Spaarke.Dataverse.Ip;
 using Spaarke.Rules.Evaluation.Cycles;
 using Sprk.Bff.Api.Services.Ip.Renewals;
 
-namespace Sprk.Bff.Api.Services.Ip;
+namespace Spaarke.Rules.Data;
 
 /// <summary>
 /// spaarke-ip-module-r1 task 061 (FR-21, FR-23; contract <c>notes/ip-fact-contract-v1.md</c> 1.13.0): the IP fact read model. Builds the

@@ -3,7 +3,7 @@ using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 
-namespace Sprk.Bff.Api.Services.Signals;
+namespace Spaarke.Rules.Data;
 
 /// <summary>What <see cref="ApplicationDecisionRecord.CheckAsync"/> says of a record.</summary>
 internal enum ApplicationDecisionRecordAnswer

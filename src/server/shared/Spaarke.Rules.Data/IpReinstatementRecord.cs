@@ -7,7 +7,7 @@ using Sprk.Bff.Api.Services.Ip.Renewals;
 using Sprk.Bff.Api.Services.Signals;
 using Sprk.Bff.Api.Services.Signals.Actions;
 
-namespace Sprk.Bff.Api.Services.Ip;
+namespace Spaarke.Rules.Data;
 
 /// <summary>What the person states when a right is reinstated: the request's answers, and what a repeat is compared with.</summary>
 /// <param name="StageId">The active stage the right goes to.</param>

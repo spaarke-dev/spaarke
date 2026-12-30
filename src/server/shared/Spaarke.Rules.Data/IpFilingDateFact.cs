@@ -1,6 +1,6 @@
 using Spaarke.Dataverse.Ip;
 
-namespace Sprk.Bff.Api.Services.Ip;
+namespace Spaarke.Rules.Data;
 
 /// <summary>A right's filing date as the fact document gives it, and its <c>dates.filingBasis</c>: null when there is none.</summary>
 internal readonly record struct IpFilingDate(DateOnly? Date, string? Basis);

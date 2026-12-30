@@ -240,6 +240,8 @@
     <ProjectReference Include="..\..\shared\Spaarke.Scheduling\Spaarke.Scheduling.csproj" />
     <!-- spaarke-rules-engine-r1 task 400 (FR-03): the pure rules core (evaluator inputs, fact snapshot). Its only package is NodaTime. -->
     <ProjectReference Include="..\..\shared\Spaarke.Rules\Spaarke.Rules.csproj" />
+    <!-- spaarke-rules-engine-r1 task 414c: what the engine judges a right by, read as the application. No package of its own. -->
+    <ProjectReference Include="..\..\shared\Spaarke.Rules.Data\Spaarke.Rules.Data.csproj" />
   </ItemGroup>
 
   <!-- Insights Engine playbook node configs (.json) — loaded at runtime by the
