@@ -229,6 +229,33 @@ public class CreateDocumentRequest
     /// </remarks>
     [JsonIgnore]
     public bool? IsEmailArchive { get; set; }
+
+    /// <summary>
+    /// What an email attachment's document says about its file and its email, written IN the create (#4857). Written in a follow-up
+    /// update, a failed update left the document without file name, size and type, and nothing completed it. Null writes nothing.
+    /// 🔒 Never bound from a request body, as <see cref="OwningTeamId"/>.
+    /// </summary>
+    [JsonIgnore]
+    public EmailAttachmentDetails? AttachmentDetails { get; set; }
+}
+
+/// <summary>The file and parent-email columns of an email attachment's document (<see cref="CreateDocumentRequest.AttachmentDetails"/>, #4857).</summary>
+public sealed record EmailAttachmentDetails
+{
+    public required string FileName { get; init; }
+    public required long FileSize { get; init; }
+    public string? MimeType { get; init; }
+
+    /// <summary>The file's extension, without the dot.</summary>
+    public string? FileType { get; init; }
+    public required int DocumentType { get; init; }
+    public required int RelationshipType { get; init; }
+    public string? ParentFileName { get; init; }
+    public string? ParentGraphItemId { get; init; }
+    public string? ConversationIndex { get; init; }
+
+    /// <summary>The parent email's internet message id (<c>sprk_emailparentid</c>).</summary>
+    public string? ParentMessageId { get; init; }
 }
 
 /// <summary>

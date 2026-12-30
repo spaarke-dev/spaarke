@@ -7,3 +7,6 @@
 // old name (ToolHandlerRegistryTests, AiAnalysisNodeExecutorTests, AnalysisOrchestrationServiceTests)
 // to continue to compile unchanged.
 global using IAnalysisToolHandler = Sprk.Bff.Api.Services.Ai.IToolHandler;
+
+// spaarke-rules-engine-r1 task 414c: the types that moved from the BFF to this library keep their short names in the tests.
+global using Spaarke.Rules.Data;

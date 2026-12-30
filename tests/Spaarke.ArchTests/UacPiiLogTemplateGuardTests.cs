@@ -95,7 +95,9 @@ public sealed class UacPiiLogTemplateGuardTests
             .Select(folder => Path.Combine(BffRoot, folder.Replace('/', Path.DirectorySeparatorChar)))
             .SelectMany(dir => Directory.EnumerateFiles(dir, "*.cs", SearchOption.AllDirectories))
             .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.Ordinal)
-                        && !f.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}", StringComparison.Ordinal));
+                        && !f.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}", StringComparison.Ordinal))
+            // The library that reads IP rows and Decision Records as the application logs by id as well.
+            .Concat(RulesDataLibrary.SourceFiles());
 
     // ── Real tree ─────────────────────────────────────────────────────────────────────────────
 
@@ -133,6 +135,7 @@ public sealed class UacPiiLogTemplateGuardTests
         Assert.Contains("[ID-LINK-RECON]", text, StringComparison.Ordinal);
         Assert.Contains("[SECURE-CENSUS]", text, StringComparison.Ordinal);
         Assert.Contains("class SpeContainerMembershipService", text, StringComparison.Ordinal);
+        Assert.Contains("class IpRenewalHistorySource", text, StringComparison.Ordinal);
     }
 
     // ── Controls ──────────────────────────────────────────────────────────────────────────────

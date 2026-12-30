@@ -267,7 +267,7 @@ public sealed class IntakeRequestSubmitServiceTests
         var second = await world.Service().SubmitAsync(
             new IntakeSubmission(IntakeSubmitEndpoints.ConsolePass, IntakeChannels.Console,
                 new IntakeSubmitCaller("7a1c0000-0000-4000-8000-000000000002", TenantOid), Key, SourceKey, null,
-                new IntakeSubmitFile(FileName, [1, 2, 3], null)),
+                new IntakeSubmitFile(FileName, [1, 2, 3], null), new IntakeFileOrigin.OwnUpload()),
             null, CancellationToken.None);
 
         second.Outcome.Should().Be(IntakeSubmitOutcome.Accepted);
@@ -422,6 +422,54 @@ public sealed class IntakeRequestSubmitServiceTests
 
         var logged = string.Join("\n", world.Bed.Logs.Entries.Select(e => e.Message));
         logged.Should().NotContain(SecretText).And.NotContain("Acme NDA", "a file's name and bytes are never logged (ADR-015)");
+    }
+
+    [Fact]
+    public async Task Submit_AnOwnUpload_IsNamedAfterItsFile_AndTheConsolesCreateNamesNoChannel()
+    {
+        var world = new IntakeSubmitTestWorld();
+
+        await world.Submit();
+
+        var create = world.Writes.First(w => w.Entity == IntakeRunStore.RequestEntity && w.Id == RequestId);
+        create.Fields["sprk_name"].Should().Be("Acme NDA");
+        create.Fields.Should().NotContainKey(IntakeRunStore.RequestChannel, "the Console's channel is written when the request is opened");
+        world.DocumentCreates.Should().ContainSingle().Which.AccessPermission.Should().BeNull();
+    }
+
+    [Fact]
+    public void ASubmission_SaysWhereItsFileComesFrom_AndACopyBringsItsQuestion()
+    {
+        var withoutOrigin = () => new IntakeSubmission(IntakeSubmitEndpoints.ConsolePass, IntakeChannels.Console, Caller, Key, SourceKey, null,
+            new IntakeSubmitFile(FileName, [1], null), null!);
+        var withoutQuestion = () => new IntakeFileOrigin.StoredDocument(Guid.NewGuid(), null!);
+        var withoutDocument = () => new IntakeFileOrigin.StoredDocument(Guid.Empty, _ => Task.FromResult<IntakeFilingAnswer>(new IntakeFilingAnswer.NotTold()));
+
+        withoutOrigin.Should().Throw<ArgumentNullException>();
+        withoutQuestion.Should().Throw<ArgumentNullException>();
+        withoutDocument.Should().Throw<ArgumentException>();
+    }
+
+    [Theory]
+    [InlineData(100000002, 1)]
+    [InlineData(100000002, 2)]
+    [InlineData(7, 2)]
+    public async Task Submit_ACopyWhoseQuestionAnswersRestrictedOrAnUnknownLevel_IsNotCopied(int level, int atQuestion)
+    {
+        // The filing question never answers yes with such a level; the submit does not rely on that.
+        var world = new IntakeSubmitTestWorld();
+        var asked = 0;
+
+        var result = await world.Service().SubmitAsync(
+            new IntakeSubmission(IntakeDocumentSubmit.Pass, IntakeChannels.Copilot, Caller, Key, SourceKey, null, new IntakeSubmitFile(FileName, [1], null),
+                new IntakeFileOrigin.StoredDocument(Guid.NewGuid(), _ => Task.FromResult<IntakeFilingAnswer>(
+                    new IntakeFilingAnswer.Yes(++asked == atQuestion ? level : Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.Standard)))),
+            null, CancellationToken.None);
+
+        result.Outcome.Should().Be(IntakeSubmitOutcome.SourceRefused);
+        asked.Should().Be(atQuestion);
+        world.Uploads.Should().BeEmpty();
+        world.RunJobsSent.Should().Be(0);
     }
 
     [Fact]

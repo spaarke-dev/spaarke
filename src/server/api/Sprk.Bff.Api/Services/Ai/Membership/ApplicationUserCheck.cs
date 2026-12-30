@@ -19,7 +19,7 @@ namespace Sprk.Bff.Api.Services.Ai.Membership;
 internal static class ApplicationUserCheck
 {
     /// <summary>The systemuser column that distinguishes an application user from a human.</summary>
-    internal const string ApplicationIdAttribute = "applicationid";
+    internal const string ApplicationIdAttribute = ApplicationUserRow.ApplicationIdAttribute;
 
     /// <summary>
     /// <see langword="true"/> = application user; <see langword="false"/> = human; <see langword="null"/> = the row
@@ -68,21 +68,7 @@ internal static class ApplicationUserCheck
     /// The same answer from a <c>systemuser</c> row already read with <see cref="ApplicationIdAttribute"/>, for a caller that has to tell a user
     /// that is not there from a read that failed.
     /// </summary>
-    internal static bool IsApplicationUser(Entity row)
-    {
-        ArgumentNullException.ThrowIfNull(row);
-        if (!row.Contains(ApplicationIdAttribute) || row[ApplicationIdAttribute] is null)
-        {
-            return false;
-        }
-
-        return row[ApplicationIdAttribute] switch
-        {
-            Guid g => g != Guid.Empty,
-            string s => Guid.TryParse(s, out var parsed) && parsed != Guid.Empty,
-            _ => true,
-        };
-    }
+    internal static bool IsApplicationUser(Entity row) => ApplicationUserRow.IsApplicationUser(row);
 
     /// <summary>
     /// Maps a lookup's target logical name to the closed membership identity type. The polymorphic Owner column is

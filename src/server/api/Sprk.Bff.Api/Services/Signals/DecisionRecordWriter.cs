@@ -523,26 +523,6 @@ public sealed class IpCloseDecisionRecord
         new(recordId, create, recordClass, secureOwnerTeamId);
 }
 
-/// <summary>
-/// spaarke-ip-module-r1 task 064 slice R1a: the ONE key of a reinstatement's Decision Record, deterministic from the right and the row version the
-/// caller saw. That version is the right's own when the first request runs (a different one is refused before anything is written), so a repeat of
-/// the same request finds the record from the version it sends, although the first request moved the right's version. A later reinstatement of the
-/// same right reads another version, so it has a record of its own. The prefix (<c>ip-reinstate-dr-</c>) differs from every other key's.
-/// </summary>
-internal static class IpReinstateDecisionKey
-{
-    /// <summary>The key as text: <c>ip-reinstate-dr-sprk_ipright-{rightId}-{rowVersion}</c>.</summary>
-    public static string Of(Guid rightId, string rowVersion) =>
-        $"ip-reinstate-dr-sprk_ipright-{rightId.ToString("D", CultureInfo.InvariantCulture)}-{rowVersion}";
-
-    /// <summary>The key as a <see cref="Guid"/> (the first 16 bytes of its SHA-256), the form <c>sprk_steps</c> keeps a review id in.</summary>
-    public static Guid IdOf(Guid rightId, string rowVersion) =>
-        new(SHA256.HashData(Encoding.UTF8.GetBytes(Of(rightId, rowVersion))).AsSpan(0, 16));
-
-    /// <summary>The Decision Record's primary id: THE one derivation, for the write, the repeat and the trust check.</summary>
-    public static Guid RecordIdOf(Guid rightId, string rowVersion) => DecisionRecordWriter.DecisionRecordIdOf(IdOf(rightId, rowVersion));
-}
-
 /// <summary>A reinstatement's Decision Record as built (not created). As <see cref="IpCloseDecisionRecord"/>: a private constructor and one factory,
 /// called only by <see cref="DecisionRecordWriter.BuildIpReinstateDecisionAsync"/> (IL-pinned). A type of its own, so a close's record can never be
 /// committed as a reinstatement, nor the reverse.</summary>
@@ -1093,8 +1073,7 @@ public sealed class DecisionRecordWriter
     /// stays first and a refused create re-runs it), so a changed derivation leaves existing rows found as before. Known limit: derivable
     /// record id, see uac-r2 thread.
     /// </summary>
-    internal static Guid DecisionRecordIdOf(Guid key) =>
-        new(SHA256.HashData(Encoding.UTF8.GetBytes("decision-record-id:" + key.ToString("D", CultureInfo.InvariantCulture))).AsSpan(0, 16));
+    internal static Guid DecisionRecordIdOf(Guid key) => DecisionRecordRow.DecisionRecordIdOf(key);
 
     /// <summary>Task 084h-5: the primary id <paramref name="entry"/> creates its record with for <paramref name="key"/>, or null (a random id,
     /// chosen by Dataverse) when the entry is not in <see cref="DerivedRecordIdEntries"/>.</summary>
@@ -1318,7 +1297,7 @@ public sealed class DecisionRecordWriter
     private const string GateSubjectEntity = "sprk_communication";
 
     /// <summary>Task 153 (adversarial pass 2 F1): the column Dataverse stamps with the identity that created a row.</summary>
-    internal const string CreatedByColumn = "createdby";
+    internal const string CreatedByColumn = DecisionRecordRow.CreatedByColumn;
 
     /// <summary>
     /// Task 153 (adversarial pass 2 F1): the ontology writer's own <c>systemuserid</c> (WhoAmI on its dedicated connection, cached by
@@ -3426,7 +3405,7 @@ public sealed class DecisionRecordWriter
     /// <exception cref="DecisionRecordRefusedException">The only exception type (besides cancellation): the request is invalid, the right cannot be
     /// filed under exactly one family, or the owner was refused. Nothing was written.</exception>
     internal async Task<IpReinstateDecisionRecord> BuildIpReinstateDecisionAsync(
-        Ip.IpReinstatementFacts facts, Guid confirmedByUserId, DateTimeOffset decidedOn, CancellationToken ct)
+        IpReinstatementFacts facts, Guid confirmedByUserId, DateTimeOffset decidedOn, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(facts);
         var reviewId = facts.RightId;
@@ -3555,7 +3534,7 @@ public sealed class DecisionRecordWriter
     }
 
     /// <summary>The reinstatement's checks, with no I/O, and the plan its record is built from (one taken step, Judgement, Authorized).</summary>
-    private static Plan ValidateIpReinstate(Ip.IpReinstatementFacts facts, Guid confirmedByUserId)
+    private static Plan ValidateIpReinstate(IpReinstatementFacts facts, Guid confirmedByUserId)
     {
         if (confirmedByUserId == Guid.Empty || !facts.IsComplete())
         {
@@ -3574,7 +3553,7 @@ public sealed class DecisionRecordWriter
         var values = new Dictionary<string, object?>(StringComparer.Ordinal)
         {
             ["stage"] = facts.Answers.StageId,
-            ["reinstatedOn"] = Ip.IpReinstatementFacts.Text(facts.Answers.ReinstatedOn),
+            ["reinstatedOn"] = IpReinstatementFacts.Text(facts.Answers.ReinstatedOn),
             ["fee"] = facts.Answers.Fee,
         };
         var step = new DecisionRecordStep(definition.Code, Taken: true, values, "Reinstated", [new DecisionRecordRef(IpRightTable, facts.RightId)]);

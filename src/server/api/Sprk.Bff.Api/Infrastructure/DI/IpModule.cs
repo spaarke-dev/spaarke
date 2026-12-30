@@ -55,11 +55,11 @@ public static class IpModule
         // Task 064 slice R1b: THE reader of a right's lasting reinstatement, for the fact source and W3 alike. A factory, because the identities its trust
         // check compares with come from the server: the Decision Record writer's own, and the BFF's configured application ids (as W5's below).
         // Justification (CLAUDE.md section 11) in its remarks.
-        services.AddScoped(sp => new Sprk.Bff.Api.Services.Ip.IpReinstatementReader(
+        services.AddScoped(sp => new IpReinstatementReader(
             sp.GetRequiredService<Spaarke.Dataverse.IGenericEntityService>(),
             sp.GetRequiredService<Sprk.Bff.Api.Services.Signals.DecisionRecordWriter>().WriterUserIdAsync,
             Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver.BffApplicationIdsFrom(sp.GetRequiredService<IConfiguration>()),
-            sp.GetRequiredService<ILogger<Sprk.Bff.Api.Services.Ip.IpReinstatementReader>>()));
+            sp.GetRequiredService<ILogger<IpReinstatementReader>>()));
         // Close a renewal period by hand, slice S2: THE reader of the statements "closed by mistake" that are in force. It takes the identities of its trust
         // check from the reader above. Justification (CLAUDE.md section 11) in its remarks.
         services.AddScoped<Sprk.Bff.Api.Services.Ip.IpClosedByMistakeReader>();
@@ -105,7 +105,7 @@ public static class IpModule
             sp.GetRequiredService<Sprk.Bff.Api.Services.Dataverse.IRecordOwnershipResolver>(),
             sp.GetRequiredService<Spaarke.Scheduling.IScheduledJobLease>(),
             sp.GetRequiredService<Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalDecisionWriter>(),
-            sp.GetRequiredService<Sprk.Bff.Api.Services.Ip.IpReinstatementReader>(),
+            sp.GetRequiredService<IpReinstatementReader>(),
             sp.GetRequiredService<Sprk.Bff.Api.Services.Dataverse.CoreAncestorRestamper>(),
             sp.GetRequiredService<ILogger<Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalPeriodWriter>>()));
 
@@ -136,7 +136,7 @@ public static class IpModule
                 records.WriterUserIdAsync,
                 (request, ct) => records.WriteIpRenewalDecisionAsync(request, ct),
                 sp.GetService<TimeProvider>() ?? TimeProvider.System,
-                sp.GetRequiredService<Sprk.Bff.Api.Services.Ip.IpReinstatementReader>(),
+                sp.GetRequiredService<IpReinstatementReader>(),
                 sp.GetRequiredService<Sprk.Bff.Api.Services.Ip.IpClosedByMistakeReader>(),
                 sp.GetRequiredService<ILogger<Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalDecisionWriter>>(),
                 Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver.BffApplicationIdsFrom(sp.GetRequiredService<IConfiguration>()));
