@@ -86,6 +86,12 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
     internal static string EmailItselfDoneKey(string messageKey, Guid emlDocumentId) =>
         $"{messageKey}:email-itself:{emlDocumentId:N}";
 
+    /// <summary>
+    /// #4916: the delivery at which a message whose retry cannot be sent is given up: below the queue's own limit
+    /// (<c>maxDeliveryCount</c> 10, service-bus.bicep), past which the broker dead-letters it and the job's row would never end.
+    /// </summary>
+    internal const int LastDeliveryWithoutRetry = 8;
+
     /// <summary>The schema version of the <see cref="ProcessedMarkResource"/> mark.</summary>
     internal const int ProcessedMarkVersion = 1;
     private static readonly JsonSerializerOptions JsonOptions = new()
@@ -774,9 +780,20 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
         }
         catch (Exception ex)
         {
-            // #4916: the queue that refused a job may refuse the retry too. The broker then delivers this message again, up to its own
-            // limit, and the delivery count makes that a retry. After the same wait, so a short outage does not use up every delivery.
-            _logger.LogError(ex, "The retry of job {JobId} could not be sent; its message goes back to the queue", message.JobId);
+            // #4916: the queue that refused a job may refuse the retry too. The broker then delivers this message again, and the
+            // delivery count makes that a retry. After the same wait, so a short outage does not use up every delivery.
+            _logger.LogError(
+                ex, "The retry of job {JobId} could not be sent (delivery {DeliveryCount})", message.JobId, message.DeliveryCount);
+            if (message.DeliveryCount >= LastDeliveryWithoutRetry)
+            {
+                await UpdateJobStatusAsync(
+                    message.JobId, JobStatus.Failed, "Failed", 0, args.CancellationToken,
+                    errorCode: outcome.ErrorCode, errorMessage: outcome.ErrorMessage);
+                await args.DeadLetterMessageAsync(
+                    args.Message, deadLetterReason: outcome.ErrorCode ?? "ProcessingFailed", deadLetterErrorDescription: outcome.ErrorMessage);
+                return;
+            }
+
             await Task.Delay(delay, args.CancellationToken).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
             await args.AbandonMessageAsync(args.Message);
             return;

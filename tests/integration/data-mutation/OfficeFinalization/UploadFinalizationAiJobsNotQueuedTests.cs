@@ -128,6 +128,27 @@ public class UploadFinalizationAiJobsNotQueuedTests
         }
     }
 
+    [Fact(DisplayName = "#4916: when neither the jobs nor the retry can ever be sent, the job ends Failed before the broker gives up")]
+    public async Task TheRetryItself_CanNeverBeSent_EndsFailed()
+    {
+        var (world, message) = Save();
+        Refuse(world, "profile", times: int.MaxValue);
+        var sender = new Mock<ServiceBusSender>();
+        sender.Setup(s => s.SendMessageAsync(It.IsAny<ServiceBusMessage>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new ServiceBusException("Test: down.", ServiceBusFailureReason.ServiceBusy));
+        world.ServiceBus.Setup(c => c.CreateSender(It.IsAny<string>())).Returns(sender.Object);
+
+        for (var delivery = 1; delivery < 8; delivery++)
+        {
+            (await DeliverAsync(world, message with { Attempt = -9 }, delivery)).Should().Equal("AbandonMessageAsync");
+        }
+
+        world.JobUpdates.Should().NotContain(u => u.Status == Failed);
+        (await DeliverAsync(world, message with { Attempt = -9 }, deliveryCount: 8)).Should().Equal("DeadLetterMessageAsync");
+        world.JobUpdates[^1].Status.Should().Be(Failed);
+        world.JobUpdates[^1].ErrorMessage.Should().Contain("The document is saved");
+    }
+
     /// <summary>What the worker did with one delivery of <paramref name="message"/>.</summary>
     private static async Task<List<string>> DeliverAsync(S.World world, OfficeJobMessage message, int deliveryCount)
     {
