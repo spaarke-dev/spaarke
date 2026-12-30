@@ -16,22 +16,30 @@
     keeps the UTC date. Such a row needs a line in -CorrectionsFile with the day that is meant. It also stops when the caller cannot be shown
     to read every row, and on a pending (unpublished) form or view of the two tables that would go live with the publish (D-83).
 
-    -Apply does the same read and the same stops for BOTH tables before it writes anything. Then per table:
-      1. PUT of the column with DateTimeBehavior DateOnly, and a re-read,
-      2. PublishXml for that table only,
-      3. conversion of the stored values (ConvertDateAndTimeBehavior, SpecificTimeZone, UTC) when at least one has a time of day,
-      4. the corrections, one PATCH each,
-      5. a re-read of every value, compared with the day it should be.
+    -Apply does the same read and the same stops for BOTH tables before it writes anything, calls Dataverse once through the client library
+    and checks that the caller holds the System Administrator role. Then per table:
+      1. a second read, classified and saved, with the same stops: a row may have been added or edited since the first one,
+      2. PUT of the column with DateTimeBehavior DateOnly, and a re-read,
+      3. PublishXml for that table only,
+      4. conversion of the stored values (ConvertDateAndTimeBehavior, SpecificTimeZone, UTC) when at least one has a time of day,
+      5. the corrections, one PATCH each,
+      6. a re-read of every value, compared with the day it should be. Rows added after the second read are listed: look at their dates.
     ConvertDateAndTimeBehavior is an Organization Service message; the Web API does not have it. This script calls it through Microsoft's
-    client library (-DataverseClientFolder), which it loads before the first write.
+    client library (-DataverseClientFolder).
 
     A second run changes nothing. A run that stopped half way is continued by the same command with the SAME -ValuesFile.
 
+    MANAGED ENVIRONMENT (SpaarkeMaster installed managed): -Apply never changes the column there (ADR-027); the package import does. Dry run,
+    import, then -Apply with the same -ValuesFile: it finds the column already Date Only and converts and compares the values.
+
     -Verify is read-only: both columns are Date Only and every stored value answers yyyy-MM-dd. With -ValuesFile it also compares every value
-    with the day in that file (a row that somebody edited afterwards is reported as different).
+    with the day in that file (a row that somebody edited afterwards is reported as different); a file that is missing or lacks a table is a gap.
+
+    LIMIT: the publish also takes unpublished changes to the names, descriptions or columns of the two tables live. Only pending forms, views
+    and charts are detected.
 
 .PARAMETER EnvironmentUrl
-    Dataverse environment URL. Defaults to $env:DATAVERSE_URL, else the dev environment. -Apply requires it to be named.
+    Dataverse environment URL. Required, no default.
 .PARAMETER ValuesFile
     JSON file for the values read (row ids, user ids, dates; no names). Required except with -Verify. Keep it outside the repository, and keep
     it with the environment's deployment record.
@@ -40,9 +48,9 @@
 .PARAMETER DataverseClientFolder
     Folder with Microsoft.PowerPlatform.Dataverse.Client.dll and what it needs. To make one:
       dotnet publish src/server/shared/Spaarke.Dataverse -c Release -o <folder outside the repository>
-    Needed with -Apply when a stored value has a time of day. The pwsh in use must run on the .NET version of that build (pwsh 7.6 = .NET 10).
+    Needed with -Apply. The pwsh in use must run on the .NET version of that build (pwsh 7.6 = .NET 10).
 .PARAMETER Apply
-    Make the change. System Administrator (the conversion requires it). Only with the owner's OK for that environment.
+    Make the change. The caller must hold the System Administrator role directly (the conversion requires it). Only with the owner's OK for that environment.
 .PARAMETER Verify
     Read-only check. Exit 0 when all is as it should be, 1 when not.
 .PARAMETER AllowPendingCollateral
@@ -56,13 +64,14 @@
 .NOTES
     Project: ebilling-r1, #3859. Exit codes: 0 = done / nothing to do / dry run without a stop, 1 = error or -Verify found a gap,
     2 = stopped before any write; a decision is needed.
+    A stop at the second table, after the first was changed, is 1.
 #>
 
 using module .\EbillingSchema.psm1
 
 [CmdletBinding()]
 param(
-    [string]$EnvironmentUrl = $(if ($env:DATAVERSE_URL) { $env:DATAVERSE_URL } else { 'https://spaarkedev1.crm.dynamics.com' }),
+    [Parameter(Mandatory)][string]$EnvironmentUrl,
     [string]$ValuesFile,
     [string]$CorrectionsFile,
     [string]$DataverseClientFolder,
@@ -80,6 +89,7 @@ $Targets = @(
 )
 $UtcTimeZoneCode = 92   # confirmed in the target before the first write
 $IsoDate = '^\d{4}-\d{2}-\d{2}$'
+$SystemAdministratorRoleTemplateId = '627090ff-40a3-4053-8790-584edc5be201'   # the same in every environment and language
 
 # ---------------------------------------------------------------------------------------------------------------
 # Reading and classifying
@@ -89,6 +99,13 @@ $IsoDate = '^\d{4}-\d{2}-\d{2}$'
 function ConvertTo-DateText($Value) {
     if ($Value -is [datetime]) { return $Value.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ', [cultureinfo]::InvariantCulture) }
     return [string]$Value
+}
+
+# One page of a list. An answer without a value list is an error: read as "no rows" it would hide every row.
+function Read-DvPage([string]$Path) {
+    $page = Invoke-Dv $Path
+    if ($null -eq $page -or $page.PSObject.Properties.Name -notcontains 'value' -or $null -eq $page.value) { throw "Dataverse answered without a value list: $Path" }
+    return $page
 }
 
 function Get-DateColumn($Target) {
@@ -104,7 +121,7 @@ function Read-DateRows($Target) {
     if ($gap) { throw [EscalationException]::new($gap) }
     $next = "$($Target.EntitySet)?`$select=$($Target.Id),$($Target.Column),_createdby_value,_modifiedby_value,_ownerid_value&`$filter=$($Target.Column) ne null"
     while ($next) {
-        $page = Invoke-Dv $next
+        $page = Read-DvPage $next
         foreach ($r in @($page.value)) {
             if ($null -eq $r) { continue }
             [pscustomobject]@{ Id = ([string]$r.($Target.Id)).ToLowerInvariant(); Raw = (ConvertTo-DateText $r.($Target.Column)); CreatedBy = [string]$r._createdby_value; ModifiedBy = [string]$r._modifiedby_value; Owner = [string]$r._ownerid_value }
@@ -121,7 +138,7 @@ function Get-UserZone([string]$UserId) {
         $zone = $null
         $code = (Get-DvOrNull "usersettingscollection($UserId)?`$select=timezonecode").timezonecode
         if ($null -ne $code) {
-            $name = [string]@((Invoke-Dv "timezonedefinitions?`$select=standardname&`$filter=timezonecode eq $code").value)[0].standardname
+            $name = [string]@((Read-DvPage "timezonedefinitions?`$select=standardname&`$filter=timezonecode eq $code").value)[0].standardname
             if ($name -eq 'Coordinated Universal Time') { $name = 'UTC' }
             $found = $null
             if ($name -and [TimeZoneInfo]::TryFindSystemTimeZoneById($name, [ref]$found)) { $zone = $found }
@@ -153,6 +170,12 @@ function Get-ClassifiedRows($Target) {
             $c = Get-DateClass $r.Raw @(@($r.CreatedBy, $r.ModifiedBy, $r.Owner) | Select-Object -Unique | ForEach-Object { Get-UserZone $_ })
             [ordered]@{ id = $r.Id; raw = $r.Raw; population = $c.Population; zone = $c.Zone; utcDate = $c.UtcDate; picked = $c.Picked; createdBy = $r.CreatedBy; modifiedBy = $r.ModifiedBy; owner = $r.Owner }
         })
+}
+
+# Reads and classifies one table into the before-state.
+function Read-BeforeState($Target, $Values) {
+    $rows = @(Get-ClassifiedRows $Target)
+    $Values.tables[$Target.Table] = @{ state = 'read'; readOn = [datetime]::UtcNow.ToString('yyyy-MM-dd HH:mm') + ' UTC'; jobId = $null; rows = $rows }
 }
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -208,10 +231,10 @@ function Get-StopReasons([string]$Table, $Rows, [hashtable]$Corrections) {
 # Writing
 # ---------------------------------------------------------------------------------------------------------------
 
-# Loads Microsoft's client library. Called before the first write, so a missing or unusable library stops the run with nothing changed.
+# Loads Microsoft's client library.
 function Import-DataverseClient([string]$Folder) {
     $how = 'Make the folder with "dotnet publish src/server/shared/Spaarke.Dataverse -c Release -o <folder>" and pass it as -DataverseClientFolder. Nothing was changed.'
-    if (-not $Folder) { throw [EscalationException]::new("A stored value has a time of day, so the conversion (ConvertDateAndTimeBehavior) is needed, and the Web API does not have it. $how") }
+    if (-not $Folder) { throw [EscalationException]::new("-Apply needs the Dataverse client library: the Web API does not have the conversion (ConvertDateAndTimeBehavior). $how") }
     try {
         foreach ($dll in 'Microsoft.Xrm.Sdk.dll', 'Microsoft.PowerPlatform.Dataverse.Client.dll') { Add-Type -Path (Join-Path (Resolve-Path -LiteralPath $Folder).Path $dll) }
         # The client asks for its token on a thread without a PowerShell runspace, so a script block cannot answer.
@@ -236,21 +259,35 @@ function New-ConvertRequest([string]$Table, [string]$Column) {
     return $request
 }
 
-# Starts the conversion job and returns its id. The one call that does not go through the Web API.
-function Start-DateConversion([string]$Environment, [string]$Table, [string]$Column) {
+# Calls Dataverse once through the client library. Its IsReady is true even without a connection, so only a real call proves anything.
+function Invoke-ClientRequest([string]$Environment, $Request) {
     $token = ('EbillingFixedToken' -as [type])::For((Get-DataverseToken))
     $service = New-Object 'Microsoft.PowerPlatform.Dataverse.Client.ServiceClient' -ArgumentList ([uri]$Environment), $token, $true, $null
-    try {
-        if (-not $service.IsReady) { throw "The Dataverse client is not ready: $($service.LastError)" }
-        return [string]$service.Execute((New-ConvertRequest $Table $Column)).JobId
-    }
+    try { return $service.Execute($Request) }
     finally { $service.Dispose() }
+}
+
+# Before the first write: the conversion will be able to run. A folder without all its files fails only when the client is created.
+function Assert-CanConvert([string]$Environment) {
+    try { $userId = [string](Invoke-ClientRequest $Environment (New-Object 'Microsoft.Xrm.Sdk.OrganizationRequest' -ArgumentList 'WhoAmI')).Results['UserId'] }
+    catch { throw [EscalationException]::new("The Dataverse client library cannot call ${Environment}: $($_.Exception.GetBaseException().Message) If a file is missing, make the folder again (see -DataverseClientFolder).") }
+    if (-not $userId) { throw [EscalationException]::new('WhoAmI through the Dataverse client library returned no user id.') }
+    $roles = @((Read-DvPage "systemusers($userId)/systemuserroles_association?`$select=name,_roletemplateid_value").value)
+    if (@($roles | Where-Object { $_._roletemplateid_value -eq $SystemAdministratorRoleTemplateId }).Count -eq 0) {
+        throw [EscalationException]::new("User $userId does not hold the System Administrator role directly, and the conversion requires it.")
+    }
+}
+
+# Starts the conversion job and returns its id.
+function Start-DateConversion([string]$Environment, [string]$Table, [string]$Column) {
+    return [string](Invoke-ClientRequest $Environment (New-ConvertRequest $Table $Column)).JobId
 }
 
 # Waits for the job. Its own message counts the rows it could not convert.
 function Wait-DateConversion([string]$JobId, [int]$MaxPolls = 180) {
     for ($i = 0; $i -lt $MaxPolls; $i++) {
-        $job = Invoke-Dv "asyncoperations($JobId)?`$select=statecode,statuscode,message"
+        $job = Get-DvOrNull "asyncoperations($JobId)?`$select=statecode,statuscode,message" -Retries 4
+        if (-not $job) { throw "Conversion job $JobId no longer exists, so how it ended is unknown. The next run starts a new one." }
         if ($job.statecode -eq 3) {
             if ($job.statuscode -ne 30 -or $job.message -match '(?i)not converted\D*[1-9]') { throw "Conversion job $JobId ended with status $($job.statuscode): $($job.message)" }
             Write-Host "  converted (job $JobId)" -ForegroundColor Green
@@ -303,6 +340,17 @@ function Get-DayDifferences([string]$Table, $Rows, [hashtable]$Corrections, [has
 
 # One table, from the PUT to the compared values. Every step can be repeated, so an interrupted run starts here again.
 function Complete-Table($Target, $Values, [string]$Path, [string]$Environment, [hashtable]$Corrections) {
+    if ((Get-DateColumn $Target).DateTimeBehavior.Value -eq 'UserLocal') {
+        # The first read can be old by now (the other table goes first), and after the PUT the time of day is gone.
+        $first = @{}
+        foreach ($r in $Values.tables[$Target.Table].rows) { $first[$r.id] = $r.raw }
+        Read-BeforeState $Target $Values
+        Save-ValuesFile $Path $Values
+        $rows = $Values.tables[$Target.Table].rows
+        $stops = @(Get-StopReasons $Target.Table $rows $Corrections) +
+            @($rows | Where-Object { $Corrections.ContainsKey("$($Target.Table)|$($_.id)") -and $_.raw -ne $first[$_.id] } | ForEach-Object { "$($Target.Table) $($_.id): changed to $($_.raw) while this ran; check its correction" })
+        if ($stops.Count -gt 0) { throw [EscalationException]::new("$($Target.Table) was not changed; new since the first read:`n  - $($stops -join "`n  - ")") }
+    }
     $t = $Values.tables[$Target.Table]
     $t.state = 'applying'
     $script:Writing = $true
@@ -319,7 +367,7 @@ function Complete-Table($Target, $Values, [string]$Path, [string]$Environment, [
         }
         try { Wait-DateConversion $t.jobId }
         catch {
-            if ($_.Exception.Message -match 'ended with status') { $t.jobId = $null; Save-ValuesFile $Path $Values }   # the next run starts a new job
+            if ($_.Exception.Message -match 'ended with status|no longer exists') { $t.jobId = $null; Save-ValuesFile $Path $Values }   # the next run starts a new job
             throw
         }
     }
@@ -335,8 +383,9 @@ function Complete-Table($Target, $Values, [string]$Path, [string]$Environment, [
     $t.state = 'done'
     Save-ValuesFile $Path $Values
     $gone = @($t.rows | Where-Object { -not $days.ContainsKey($_.id) }).Count
-    $new = $days.Count - ($t.rows.Count - $gone)
-    Write-Host "  all $($t.rows.Count - $gone) value(s) are the day they should be$(if ($gone) { "; $gone row(s) deleted or cleared since the read" })$(if ($new) { "; $new row(s) added since the read" })" -ForegroundColor Green
+    Write-Host "  all $($t.rows.Count - $gone) value(s) are the day they should be$(if ($gone) { "; $gone row(s) deleted or cleared since the read" })" -ForegroundColor Green
+    $new = @($days.Keys | Where-Object { @($t.rows | ForEach-Object { $_.id }) -notcontains $_ } | Sort-Object)
+    if ($new.Count -gt 0) { Write-Host "  LOOK AT $($new.Count) row(s) that got a date after the last read; they were not compared: $($new -join ', ')" -ForegroundColor Yellow }
 }
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -348,19 +397,21 @@ function Get-ConfiguredWriters($Target) {
     foreach ($s in @(@{ Table = 'sprk_fieldmappingrule'; Column = 'sprk_targetfield' }, @{ Table = 'sprk_aitopicregistry'; Column = 'sprk_targetfield' }, @{ Table = 'sprk_emailupdatefield'; Column = 'sprk_targetfieldlogicalname' })) {
         $set = (Get-DvOrNull "EntityDefinitions(LogicalName='$($s.Table)')?`$select=EntitySetName").EntitySetName
         if (-not $set) { continue }
-        foreach ($r in @((Invoke-Dv "${set}?`$select=$($s.Table)id&`$filter=$($s.Column) eq '$($Target.Column)'").value)) { if ($r) { "$($s.Table) $($r."$($s.Table)id")" } }
+        foreach ($r in @((Read-DvPage "${set}?`$select=$($s.Table)id&`$filter=$($s.Column) eq '$($Target.Column)'").value)) { if ($r) { "$($s.Table) $($r."$($s.Table)id")" } }
     }
 }
 
-function Test-DateOnlyColumns($Values) {
+function Test-DateOnlyColumns([string]$Path, [string]$Environment) {
+    $values = Read-ValuesFile $Path $Environment
     $gaps = @(foreach ($target in $Targets) {
             $name = "$($target.Table).$($target.Column)"
             $a = Get-DateColumn $target
             if ($a.Format -ne 'DateOnly' -or $a.DateTimeBehavior.Value -ne 'DateOnly') { "$name is $($a.DateTimeBehavior.Value), format $($a.Format)"; continue }
             $rows = @(Read-DateRows $target)
             foreach ($r in @($rows | Where-Object { $_.Raw -notmatch $IsoDate })) { "$name of $($r.Id) answers $($r.Raw)" }
-            $t = $Values.tables[$target.Table]
-            if ($t) {
+            $t = $values.tables[$target.Table]
+            if (-not $t) { if ($Path) { "$Path $(if (Test-Path -LiteralPath $Path) { "has no values of $($target.Table)" } else { 'does not exist' }), so its values were not compared" } }
+            else {
                 if ($t.state -ne 'done') { "$($target.Table): the values file says the change is not finished (state $($t.state))" }
                 $days = @{}; foreach ($r in $rows) { $days[$r.Id] = $r.Raw }
                 foreach ($r in $t.rows) {
@@ -370,7 +421,11 @@ function Test-DateOnlyColumns($Values) {
             }
             Write-Host "  $name`: $($rows.Count) value(s) read"
         })
-    if ($gaps.Count -eq 0) { Write-Host 'VERIFY OK: both columns are Date Only.' -ForegroundColor Green; return 0 }
+    if ($gaps.Count -eq 0) {
+        if ($Path) { Write-Host 'VERIFY OK: both columns are Date Only and every value in the values file is the day it should be.' -ForegroundColor Green }
+        else { Write-Host 'VERIFY OK: behaviour only, values not compared (no -ValuesFile). Both columns are Date Only.' -ForegroundColor Yellow }
+        return 0
+    }
     foreach ($g in $gaps) { Write-Host "  GAP  $g" -ForegroundColor Red }
     return 1
 }
@@ -381,6 +436,8 @@ function Invoke-DateOnlyChange([string]$Path, [string]$Corrections, [string]$Cli
     $fixes = Read-Corrections $Corrections
 
     # 1. Read and classify both tables, and save, before anything is decided.
+    $stops = [System.Collections.Generic.List[string]]::new()
+    $local = [System.Collections.Generic.List[string]]::new()   # the tables that still have the old behaviour
     $open = @(foreach ($target in $Targets) {
             $name = "$($target.Table).$($target.Column)"
             $a = Get-DateColumn $target
@@ -388,27 +445,26 @@ function Invoke-DateOnlyChange([string]$Path, [string]$Corrections, [string]$Cli
             switch ($a.DateTimeBehavior.Value) {
                 'UserLocal' {
                     if ($a.CanChangeDateTimeBehavior.Value -eq $false) { throw [EscalationException]::new("$name may not change its behaviour (CanChangeDateTimeBehavior is false).") }
-                    $rows = @(Get-ClassifiedRows $target)
-                    $values.tables[$target.Table] = @{ state = 'read'; readOn = [datetime]::UtcNow.ToString('yyyy-MM-dd HH:mm') + ' UTC'; jobId = $null; rows = $rows }
+                    $local.Add($target.Table)
+                    Read-BeforeState $target $values
+                    $rows = $values.tables[$target.Table].rows
                     Write-Host "$name is User Local; $($rows.Count) value(s)" -ForegroundColor Cyan
                     foreach ($g in @($rows | Group-Object { "$($_.population) $($_.raw.Substring(11)) $($_.zone)" } | Sort-Object Name)) { Write-Host ("  {0,5}  {1}" -f $g.Count, $g.Name) }
                     $target
                 }
                 'DateOnly' {
                     $t = $values.tables[$target.Table]
-                    if (-not $t) { Write-Host "$name is already Date Only. The values file has no values of it, so whether the old ones were converted cannot be checked here." -ForegroundColor Yellow }
+                    if (-not $t) { $stops.Add("$name is already Date Only, but $Path has no values of it, so they can be neither converted nor compared. Name the values file of the earlier dry run. Without one, compare the dates with the invoices by hand.") }
                     elseif ($t.state -eq 'done') { Write-Host "$name is already Date Only and its values were checked." -ForegroundColor Yellow }
                     else { Write-Host "$name is Date Only, but its values are not finished: continuing from the values file." -ForegroundColor Cyan; $target }
                 }
                 default { throw [EscalationException]::new("$name has behaviour $($a.DateTimeBehavior.Value), expected UserLocal or DateOnly.") }
             }
         })
-    if ($open.Count -eq 0) { Write-Host 'Nothing to do.' -ForegroundColor Yellow; return 0 }
-    Save-ValuesFile $Path $values
-    Write-Host "Values saved to $Path"
+    if ($open.Count -eq 0 -and $stops.Count -eq 0) { Write-Host 'Nothing to do.' -ForegroundColor Yellow; return 0 }
+    if ($open.Count -gt 0) { Save-ValuesFile $Path $values; Write-Host "Values saved to $Path" }
 
     # 2. Everything that must be decided first, for both tables together.
-    $stops = [System.Collections.Generic.List[string]]::new()
     foreach ($target in $open) {
         foreach ($s in @(Get-StopReasons $target.Table $values.tables[$target.Table].rows $fixes)) { if ($s) { $stops.Add($s) } }
         foreach ($w in @(Get-ConfiguredWriters $target)) { if ($w) { Write-Host "  WARNING: $w writes $($target.Column); a timestamp it copies is refused after the change" -ForegroundColor DarkYellow } }
@@ -423,18 +479,21 @@ function Invoke-DateOnlyChange([string]$Path, [string]$Corrections, [string]$Cli
         if (@($values.tables[$table].rows | Where-Object { $_.id -eq $id }).Count -eq 0) { $stops.Add("Corrections file: $table $id has no stored value.") }
     }
     if ($stops.Count -gt 0) { throw [EscalationException]::new("$($stops.Count) point(s) to decide first:`n  - $($stops -join "`n  - ")") }
-    $convert = @($open | Where-Object { @($values.tables[$_.Table].rows | Where-Object { $_.population -ne 'UtcMidnight' }).Count -gt 0 }).Count -gt 0
-    if ($convert) {
-        $utcZone = @((Invoke-Dv "timezonedefinitions?`$select=standardname,userinterfacename&`$filter=timezonecode eq $UtcTimeZoneCode").value)[0]
-        if ("$($utcZone.standardname) $($utcZone.userinterfacename)" -notmatch '\bUTC\b|Coordinated Universal Time') { throw [EscalationException]::new("Time zone code $UtcTimeZoneCode is '$($utcZone.standardname)' here, not UTC.") }
-    }
+    $utcZone = @((Read-DvPage "timezonedefinitions?`$select=standardname,userinterfacename&`$filter=timezonecode eq $UtcTimeZoneCode").value)[0]
+    if ("$($utcZone.standardname) $($utcZone.userinterfacename)" -notmatch '\bUTC\b|Coordinated Universal Time') { throw [EscalationException]::new("Time zone code $UtcTimeZoneCode is '$($utcZone.standardname)' here, not UTC.") }
+    # ADR-027: where SpaarkeMaster is installed managed, its import changes the column, never this script.
+    $managed = $local.Count -gt 0 -and @((Read-DvPage "solutions?`$select=uniquename&`$filter=uniquename eq 'SpaarkeMaster' and ismanaged eq true").value).Count -gt 0
+    $import = "SpaarkeMaster is installed managed here. Keep $Path, import the SpaarkeMaster package that carries this change, then run -Apply with the same -ValuesFile."
 
     if (-not $Write) {
-        foreach ($target in $open) { Write-Host "  WOULD change $($target.Table).$($target.Column) to Date Only, publish $($target.Table), convert and compare its values" -ForegroundColor Cyan }
-        Write-Host "DRY RUN: Dataverse was not changed. $(if ($convert) { '-Apply needs -DataverseClientFolder.' })" -ForegroundColor Cyan
+        if ($managed) { Write-Host "  NEXT: $import" -ForegroundColor Yellow }
+        else { foreach ($target in $open) { Write-Host "  WOULD change $($target.Table).$($target.Column) to Date Only, publish $($target.Table), convert and compare its values" -ForegroundColor Cyan } }
+        Write-Host 'DRY RUN: Dataverse was not changed. -Apply needs -DataverseClientFolder.' -ForegroundColor Cyan
         return 0
     }
-    if ($convert) { Import-DataverseClient $ClientFolder }
+    if ($managed) { throw [EscalationException]::new("$($local -join ' and ') must not be changed by this script (ADR-027). $import") }
+    Import-DataverseClient $ClientFolder
+    Assert-CanConvert $Environment
 
     # 3. One table at a time.
     foreach ($target in $open) {
@@ -445,12 +504,11 @@ function Invoke-DateOnlyChange([string]$Path, [string]$Corrections, [string]$Cli
 }
 
 function Invoke-DateOnlyScript {
-    param([string]$Environment, [bool]$EnvironmentNamed, [string]$Path, [string]$Corrections, [string]$ClientFolder, [bool]$Write, [bool]$Check, [bool]$AllowPending)
+    param([string]$Environment, [string]$Path, [string]$Corrections, [string]$ClientFolder, [bool]$Write, [bool]$Check, [bool]$AllowPending)
     $script:Writing = $false
     try {
         if ($Write -and $Check) { throw [EscalationException]::new('Give -Apply or -Verify, not both.') }
-        if ($Write -and -not $EnvironmentNamed) { throw [EscalationException]::new('-Apply is one-way: name the environment with -EnvironmentUrl.') }
-        if ($Check) { return Test-DateOnlyColumns (Read-ValuesFile $Path $Environment) }
+        if ($Check) { return Test-DateOnlyColumns $Path $Environment }
         return Invoke-DateOnlyChange $Path $Corrections $ClientFolder $Environment $Write $AllowPending
     }
     catch {
@@ -464,11 +522,11 @@ function Invoke-DateOnlyScript {
     }
 }
 
-if ($MyInvocation.InvocationName -eq '.') { return }   # dot-sourced by the tests: functions only
+if ($MyInvocation.InvocationName -eq '.') { return }   # dot-sourced: functions only
 
 $EnvironmentUrl = $EnvironmentUrl.TrimEnd('/')
 Initialize-EbillingSchema -EnvironmentUrl $EnvironmentUrl -SolutionUniqueName 'SpaarkeMaster' -DryRun:(-not $Apply) | Out-Null
 Write-Host "eBilling #3859 - invoice date and billing event date to Date Only" -ForegroundColor Cyan
 Write-Host "Environment: $EnvironmentUrl   Mode: $(if ($Verify) { 'VERIFY (read only)' } elseif ($Apply) { 'APPLY' } else { 'DRY RUN (Dataverse is only read)' })"
-exit (Invoke-DateOnlyScript -Environment $EnvironmentUrl -EnvironmentNamed $PSBoundParameters.ContainsKey('EnvironmentUrl') -Path $ValuesFile -Corrections $CorrectionsFile `
+exit (Invoke-DateOnlyScript -Environment $EnvironmentUrl -Path $ValuesFile -Corrections $CorrectionsFile `
         -ClientFolder $DataverseClientFolder -Write ([bool]$Apply) -Check ([bool]$Verify) -AllowPending ([bool]$AllowPendingCollateral))
