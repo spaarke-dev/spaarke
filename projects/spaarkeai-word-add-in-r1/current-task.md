@@ -7,7 +7,7 @@
 | Field | Value |
 |-------|-------|
 | **Task** | #4858, #4868, #4916 all DONE and merged (05d57c9fa2, 346bb9f7e7, d006c5039d). Nothing is being built |
-| **Step** | Dev build 113 (2e60f20634) is live since 2026-12-30 08:33Z with all three. Live check of #4858 PASSED 2026-12-30 17:27Z on owner go: two people saved one marked email to one new test matter, both saves Completed, each has an own .eml with both attachments, all 6 documents profiled and indexed. Result sent to uac-r2. #4868 and #4916 are covered by automated tests only |
+| **Step** | Dev build 113 (2e60f20634) is live since 2026-12-30 08:33Z with all three. Live check of #4858 PASSED 2026-12-30 17:27Z on build 114 (cd08965c20, live since 14:05Z per uac-r2) on owner go, accepted by uac-r2: two people saved one marked email to one new test matter, both saves Completed, each has an own .eml with both attachments, all 6 documents profiled and indexed. Result sent to uac-r2. #4868 and #4916 are covered by automated tests only |
 | **Next Action** | 1) Test leftovers on dev, kept unless the owner says delete: matter MAT-000132 (4981ca3c-7604-f211-b017-00224829aef9), communication a43aa741-7604-f211-b017-002248359bb2, its 6 documents, job rows b53aa741-... and b85abc47-.... 2) On the owner's pick: #4857 (attachments' own details, profile and index jobs) |
 
 ### Decided for #4848
