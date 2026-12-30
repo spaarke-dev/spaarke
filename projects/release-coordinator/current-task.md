@@ -8,7 +8,7 @@
 | Field | Value |
 |---|---|
 | **Active** | **Build 113 is LIVE on dev** since 08:33:34Z 2026-12-30 (server `2e60f20634`; Console and pages still those of 112). Watch PASSED 09:05Z |
-| **Next action** | Wait for IP's test on 113 (needs the owner's sign-in in IP's Browser pane; no restart while it runs) and mcp-r2's fix. Then 114: mcp-r2's fix of #4959 (#4971, not merged yet; tell mcp-r2 before 114 starts without it; if its check fails on 114 the note is removed), spa-r4 #4963 `2eb49265ba`, intake #4966 `c3f588f40f` (redline full stop; tell it before the restart) and what is merged by then |
+| **Next action** | Wait for IP's test on 113 (needs the owner's sign-in in IP's Browser pane; no restart while it runs) and mcp-r2's fix. Then 114: mcp-r2's fix of #4959 (#4971, not merged yet; tell mcp-r2 before 114 starts without it; if its check fails on 114 the note is removed), spa-r4 #4963 `2eb49265ba`, intake #4966 `c3f588f40f` (redline full stop; tell it before the restart) rules-engine #4968 (do-not-pay decisions, switches stay off) and what is merged by then |
 | **Expect** | IP's message right before its first right; mcp-r2's fix SHA; intake's "ended" after the approval of RQST-0034; uac-r2 before it sets the two IP locks (only on the owner's yes) |
 | **Not to do** | Nothing at ACME, no cut commit yet. No build with #4841 to an environment without its nine columns (dev has them). No antivirus change. No Console or IP page from `973580ff5c` or later before its server |
 | **Background** | Two-hourly session check (this session's CronList, `17 */2 * * *`). The PC is loaded, `az` is slow: run Azure commands in parallel with timeouts. Tell system-monitor if a program hangs at start |
@@ -76,7 +76,7 @@ Imported 00:38Z, stored definitions right; NOT live in the app. The server's app
 | Other web resources | No single commit; full read-back of 301 on 2026-12-23 ~19:00Z | Restore points, `drift-20261223T1900Z` |
 | PCF | 24 controls, own versions; newest from `e25dd1a715` (2026-12-26): CommunicationActions 1.3.36, CommunicationConversationPanel 1.18.21, CommunicationMessageActions 1.0.15, SemanticSearchControl 1.1.103; CommunicationTimeline 1.0.17 from `aee6f64718`; FormWizardHost 1.0.2 from `4b9813e656` (2026-12-28 11:52Z) | Previous solution version; live files `pcf\*-build102-round` |
 
-## Open for the owner (survey of the sessions, 2026-12-30 07:51Z; next check compares with it)
+## Open for the owner (survey of the sessions, 2026-12-30 09:48Z; next check compares with it)
 
 The owner answers in the session that asked. Test data on dev: allowed inside the limits of root `CLAUDE.md` §6. Security details stay in the session that asked: this file is public.
 
@@ -94,13 +94,13 @@ The owner answers in the session that asked. Test data on dev: allowed inside th
 15. rre-414 `local_40bb426b-9bac-41c2-a50a-b7093d6ec210`: where a larger set of test notices comes from (its proposal: B for the documents, A for the emails, D from first use; options in `projects/spaarke-rules-engine-r1/notes/task-509-interpreter-calibration.md` in #4707). Also: a second paid measurement (#4774), and updating the interpreter's Action row on dev.
 16. rules-engine `local_4d54f7e0-1205-4439-b10a-98168ef2752f`: gitleaks (00:24Z a yes there, install not seen).
 18. ebilling `local_30cf05b5-ae55-4588-9fbb-b39b1093d5f6` #4482: answered, "Fix it first". ai-consolidation: "Open both" (13:48Z), working (#4815, #4816). word-add-in `local_d857e298-8a0c-4815-ae17-ca7e087eafa3`: a signed-in, read-only count on dev of stored attachment copies more open than their source (recommend yes). Also there: may it delete its leftover folder `C:\wt172d` (recommend yes if it holds nothing unsaved).
-19. spa-r4: Events column widths (recommend: only the portal's configuration) and D-60's shared grid change (after its browser check). accelerator-r1 `local_733112e7-19ce-4e32-bf88-fa257400f6a8`: install the rebuilt RC1 zips. (field-mapping's guide change: done.)
+19. spa-r4 `local_4f22de38-eff7-4c25-942f-5c42fcb0ec97`: NEW: leave the Bcc line out of e-mails downloaded in the portal (recommend yes). Also: Events column widths (recommend: only the portal's configuration) and D-60's shared grid change (after its browser check). accelerator-r1 `local_733112e7-19ce-4e32-bf88-fa257400f6a8`: install the rebuilt RC1 zips. (field-mapping's guide change: done.)
 20. mcp-r3 `local_9eb81da0-c2c0-47c5-875c-c97aeb3c234f`: NEW: a limit on large Copilot creates at the same time (#4242; four at once took the server to about 3 GB). Also: add the ticked proposals to #4624 (recommend yes).
 21. spa-r4 #4817: built and live. Nothing open.
 28. spa-r4: bell every 5 minutes (#4938) and message threads (#4947) answered, both live on the dev portal; its check of #4947 is running.
 29. system-monitor `local_c77256be-5437-4c17-a693-ba947ce9cd45`: PC restart: the hang has eased, it now suggests waiting; nothing to decide. My two-hourly check is session-only: after a restart look at CronList.
 
-25. admin monitoring `local_734d80f5-4971-40eb-881a-328cd02b2d29`: look at the empty "Held e-mails" view on dev. Its merge question (#4940) is covered by root CLAUDE.md section 6, and it is merged (`e33aa4b318`). messaging `local_200a8a1d-f1a7-42d0-8e6b-76cf53c42dca`: its test Message on dev (#4952 is green, it merges itself). rre-601: done, can be archived.
+25. admin monitoring `local_734d80f5-4971-40eb-881a-328cd02b2d29`: look at the empty "Held e-mails" view on dev. Its merge question (#4940) is covered by root CLAUDE.md section 6, and it is merged (`e33aa4b318`). messaging `local_200a8a1d-f1a7-42d0-8e6b-76cf53c42dca`: (1) its test Message on dev, (2) NEW: show specially built, overly complex e-mails as plain text (recommend yes, own PR, uac-r2 reviews). rre-601: done, can be archived.
 30. ai-consolidation `local_f1dc2d00-b5fb-4521-a8b0-dc3eca6ef66f`: NEW: two checks that need the owner: a second person in the same browser profile (#4901), a source withdrawn and given back. One sitting. uac-r2: the first must pass on dev before ACME's users get the version, not before naming it; the second is no condition.
 33. code-reuse `local_3dd16224-8038-4d8d-a0bc-81c2570fc793`: NEW: six sign-in steps in an incognito window (about 5 minutes; needed before library 2.2.0 goes anywhere else, ACME included). Then: the sign-in screen for 18 older pages, and the go for 2.2.0.
 31. intake `local_2df7a54d-6642-484c-b142-188761c4df4e`: approve RQST-0034 (made-up NDA; last check of the status e-mails), signed in to the Console as Test User 1: the owner's own account is not in the approving team. Also `local_2df7a54d-6642-484c-b142-188761c4df4e`: RQST-0032 and RQST-0033 stay at Awaiting approval as test records: nobody decides them.
