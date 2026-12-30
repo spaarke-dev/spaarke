@@ -8,6 +8,7 @@ using Spaarke.Rules.Evaluation;
 using Spaarke.Rules.Explanation;
 using Spaarke.Rules.Plans;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
+using Sprk.Bff.Api.Services.Ai.Context;
 using Sprk.Bff.Api.Services.Rules.Admin;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution;
@@ -76,6 +77,8 @@ internal sealed record InteractiveResult<T>(T? Value, InteractiveRefusal? Refusa
 /// service is reached (the route filter: Write on the Action) and the facts are read as the caller (<see cref="FactCaller.ForUser"/>: an
 /// unreadable right is not found). The rows are written by the executor as the system principal on the engine route (uac-r2 C3: the
 /// engine's stamps and atomic claim exist only on that route), exactly as the background path writes them.</para>
+/// <para><b>Status facts.</b> The preview's explanation follows the caller's rights on the status columns (<see cref="RightStatusFacts"/>). The plan, its
+/// hash and the commit are the same for every caller.</para>
 /// <para><b>Renewal parts (task 405n).</b> A commit reads its facts as the signed-in person, and a renewal part is applied only from facts a background
 /// run read (uac-r2 ruling 2b). So a plan with a renewal part is refused whole (<see cref="InteractiveCodes.RenewalNotCommitted"/>), before anything is
 /// recorded and whichever way the renewal switch stands; the preview still shows it, and the background evaluation applies it.</para>
@@ -119,6 +122,7 @@ internal sealed class InteractiveRulesService
     private readonly ILogger<InteractiveRulesService> _logger;
     private readonly DocketingRunSettingsLoader? _settings;
     private readonly UpdateFieldHandler? _fields;
+    private readonly ICallerSystemUserResolver? _callers;
 
     public InteractiveRulesService(
         IGenericEntityService entities,
@@ -129,7 +133,8 @@ internal sealed class InteractiveRulesService
         TimeProvider time,
         ILogger<InteractiveRulesService> logger,
         DocketingRunSettingsLoader? settings = null,
-        UpdateFieldHandler? fields = null)
+        UpdateFieldHandler? fields = null,
+        ICallerSystemUserResolver? callers = null)
     {
         _entities = entities ?? throw new ArgumentNullException(nameof(entities));
         _facts = facts ?? throw new ArgumentNullException(nameof(facts));
@@ -140,6 +145,7 @@ internal sealed class InteractiveRulesService
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _settings = settings;
         _fields = fields;
+        _callers = callers;
     }
 
     /// <summary>Evaluates the Action and explains every intent. Writes nothing.</summary>
@@ -151,6 +157,7 @@ internal sealed class InteractiveRulesService
             return InteractiveResult<InteractivePreviewResponse>.Refused(refusal);
 
         var plan = evaluated.Value!.Plan;
+        var notShown = await MayReadStatusAsync(request!.RightId, user, ct).ConfigureAwait(false) ? null : RightStatusFacts.Names;
         var views = new List<InteractiveIntentView>(plan.Intents.Count);
         try
         {
@@ -164,7 +171,7 @@ internal sealed class InteractiveRulesService
                     intent.Rule.Version,
                     (intent as CreateTaskIntent)?.TypeCode,
                     string.IsNullOrEmpty(intent.MemberKey) ? null : intent.MemberKey,
-                    RuleExplainer.ExplainIntent(intent, intent.Rule.Assurance, plan.Release),
+                    RuleExplainer.ExplainIntent(intent, intent.Rule.Assurance, plan.Release, notShown),
                     IsoDate(DueDateOf(intent)),
                     IsoDate((intent as CreateTaskIntent)?.FinalDueDate),
                     (intent as CreateTaskIntent)?.Alternative?.ToString()));
@@ -184,6 +191,27 @@ internal sealed class InteractiveRulesService
 
         return InteractiveResult<InteractivePreviewResponse>.Ok(new InteractivePreviewResponse(
             evaluated.Value.Hash, evaluated.Value.AsOfText, plan.Release, plan.EngineVersion, views, diagnostics));
+    }
+
+    /// <summary>
+    /// Whether <paramref name="user"/> may read the status columns of a right: the preview's explanation follows the caller's rights on them. Asked once
+    /// for a preview, whatever the plan holds. False too when it cannot be told who they are or what they may read.
+    /// </summary>
+    private async Task<bool> MayReadStatusAsync(Guid rightId, ClaimsPrincipal user, CancellationToken ct)
+    {
+        try
+        {
+            var caller = _callers is null ? null : await _callers.ResolveAsync(user, ct).ConfigureAwait(false);
+            if (caller is { IsResolved: true } && Guid.TryParse(caller.SystemUserId, out var person))
+                return await RightStatusFacts.MayReadAsync(_entities, person, rightId, _logger, ct).ConfigureAwait(false) == true;
+            _logger.LogWarning("[RULES-INTERACTIVE] right {RightId}: the caller of the preview is not known ({Reason}).", rightId, caller?.UnresolvedReason ?? "no_resolver");
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning("[RULES-INTERACTIVE] right {RightId}: the caller of the preview could not be looked up ({ExceptionType}).", rightId, ex.GetType().Name);
+        }
+
+        return false;
     }
 
     /// <summary>Executes the plan the user previewed (the same hash), or refuses it as stale.</summary>

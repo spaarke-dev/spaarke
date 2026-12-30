@@ -36,6 +36,7 @@ using Sprk.Bff.Api.Services.Rules.Interactive;
 using Sprk.Bff.Api.Services.Rules.Provenance;
 using Sprk.Bff.Api.Tests.Api.Events;
 using Sprk.Bff.Api.Tests.Services.Rules.Evaluation;
+using Sprk.Bff.Api.Tests.Services.Rules.Interactive;
 using Sprk.Bff.Api.Tests.Services.Rules.Provenance;
 using Sprk.Bff.Api.Tests.Shared.RulesFacts;
 using Xunit;
@@ -66,6 +67,9 @@ public sealed class RulesToolsAuthTests : IAsyncLifetime
     private string Caller { get; set; } = "internal";
 
     private int CallerLookups { get; set; }
+
+    /// <summary>The world whose service answers instead of the default one.</summary>
+    private StatusPreviewWorld? Status { get; set; }
 
     public async Task InitializeAsync()
     {
@@ -106,7 +110,7 @@ public sealed class RulesToolsAuthTests : IAsyncLifetime
             .AddSingleton(identities.Object)
             .AddScoped(_ => ServiceBuildFails
                 ? throw new InvalidOperationException("the fact source is not configured")
-                : new InteractiveRulesService(
+                : Status?.Service() ?? new InteractiveRulesService(
                     _rig.Rows.Service, new CountingFacts(this), _rig.Store.Store, _rig.Executor, _rig.Recorder, _rig.Time,
                     NullLogger<InteractiveRulesService>.Instance))
             .BuildServiceProvider();
@@ -225,6 +229,28 @@ public sealed class RulesToolsAuthTests : IAsyncLifetime
         intents.Select(i => i.TryGetProperty("dueDate", out var d) ? d.GetString() : null).Should().Equal(preview.Value.Intents.Select(i => i.DueDate));
         preview.Value.Intents.Should().Contain(i => i.DueDate != null, "the preview view carries the due date in ISO form (task 604 addition)");
         intents.Select(i => i.GetProperty("ruleKey").GetString()).Should().Equal(preview.Value.Intents.Select(i => i.RuleKey));
+    }
+
+    [Theory(DisplayName = "408: compute's explanation follows the caller's rights on the status columns, and neither tool carries a value without them")]
+    [InlineData(StatusRights.MayRead, true)]
+    [InlineData(StatusRights.MayNotRead, false)]
+    [InlineData(StatusRights.NoGrants, false)]
+    public async Task TheTools_FollowTheRightsOnTheStatusColumns(StatusRights rights, bool shown)
+    {
+        Status = await StatusPreviewWorld.CreateAsync();
+        Status.Rights = rights;
+        Probe.Grant(Set, ActionId, AccessRights.Read | AccessRights.Write);
+
+        var compute = await ComputeAsync(ActionArgs(right: Status.RightId));
+        Status.Asked.Should().Be(1);
+        var list = await ListAsync(ActionArgs(right: Status.RightId));
+
+        compute.IsError.Should().NotBe(true);
+        list.IsError.Should().NotBe(true);
+        var computed = JsonSerializer.Serialize(compute);
+        computed.Contains("ZZ_", StringComparison.Ordinal).Should().Be(shown);
+        computed.Contains("(value not shown)", StringComparison.Ordinal).Should().Be(!shown);
+        JsonSerializer.Serialize(list).Should().NotContain("ZZ_");
     }
 
     [Fact(DisplayName = "604 AC1: list answers the rules the preview's items came from, each with its version and item count, and the caveat")]
