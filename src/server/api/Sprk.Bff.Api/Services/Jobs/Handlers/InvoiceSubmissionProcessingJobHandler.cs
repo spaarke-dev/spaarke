@@ -671,8 +671,7 @@ public sealed class InvoiceSubmissionProcessingJobHandler : IJobHandler
                 {
                     try
                     {
-                        await _entities.UpdateIfRowVersionMatchesAsync(
-                            FinanceBaseValues.SubmissionEntity, submissionId, VersionOf(row), FailedFields(reasonCode), ct).ConfigureAwait(false);
+                        await MarkFailedIfUnchangedAsync(row, submissionId, reasonCode, ct).ConfigureAwait(false);
                     }
                     catch (DBConcurrencyException) when (read < FinalFailureReads)
                     {
@@ -699,10 +698,14 @@ public sealed class InvoiceSubmissionProcessingJobHandler : IJobHandler
     /// <summary>
     /// Invariant: only called before an invoice is linked (every caller checks, or runs before the persister). A linked submission is made
     /// Failed only by the commit gate's undo (task 094). The write is unconditional - it carries no status or version condition - so the caller
-    /// must hold the submission's lock; the final failure, which may not, writes at the version it read (<see cref="TransientAsync"/>).
+    /// must hold the submission's lock; the final failure, which may not, uses <see cref="MarkFailedIfUnchangedAsync"/>.
     /// </summary>
     private Task MarkFailedAsync(Guid submissionId, string reasonCode, CancellationToken ct) =>
         _entities.UpdateAsync(FinanceBaseValues.SubmissionEntity, submissionId, FailedFields(reasonCode), ct);
+
+    /// <summary>#5041: <see cref="MarkFailedAsync"/> at the version of <paramref name="row"/>; <see cref="DBConcurrencyException"/> when it changed since.</summary>
+    private Task MarkFailedIfUnchangedAsync(Entity row, Guid submissionId, string reasonCode, CancellationToken ct) =>
+        _entities.UpdateIfRowVersionMatchesAsync(FinanceBaseValues.SubmissionEntity, submissionId, VersionOf(row), FailedFields(reasonCode), ct);
 
     private static Dictionary<string, object> FailedFields(string reasonCode) => new()
     {
