@@ -3954,3 +3954,6 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-30: ACME: the look with a second person in one browser profile (PR 4901) passes on dev before ACME's users get the version; it does not hold up naming the version.
 - 2026-12-30: dev looks on build 112 passed: PR 4928 and PR 4935 (home and record). PR 4901's look with a second person needs the owner, asked by consolidation-r1.
 - 2026-12-30: IP locks IpRightBaseDates and IpRightTypeAndParent on dev: trial runs done, nothing written, preconditions met; the owner is asked for both.
+- 2026-12-30: PR 4944 (#4916) landed as d006c5039d; checked against the agreed head b8c6b7bbd1.
+- 2026-12-30: PR 4954 landed as 4590f9232d; checked against the agreed head 5ec7d1658c.
+- 2026-12-30: rules 408b-2: design of the closing part agreed with conditions, given by message; two Opus passes, full SHA to uac-r2.
