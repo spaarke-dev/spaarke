@@ -40,8 +40,8 @@ namespace Sprk.Bff.Api.Services.Dataverse;
 /// <b>Keeping the copy fresh (task 156, owner round 4 item 5 option b).</b> Because the stamp is a copy, it goes
 /// stale when the intermediate it was copied from is re-filed. <see cref="CoreAncestorRestamper"/> re-stamps the
 /// children in the same operation on every BFF re-file path, <c>CoreAncestorStampReconciliationJob</c> repairs
-/// copies left stale by writes outside the BFF within one 5-minute cycle, and <c>RecordContainerResolver</c>
-/// compares a child's copy with its intermediate's LIVE root before trusting it (refusing
+/// copies left stale by writes outside the BFF within one 5-minute cycle, unless the table is held back there, and
+/// <c>RecordContainerResolver</c> compares a child's copy with its intermediate's LIVE root before trusting it (refusing
 /// <c>container_ancestor_stale</c> on a mismatch). All three classify a row with <see cref="ClassifyStampSource"/>
 /// over <see cref="StampSourceColumns"/> and <see cref="IntermediateRootColumns"/>.
 /// </para>
@@ -1187,7 +1187,7 @@ public sealed class CoreAncestorResolver
         public const string LooserWhereFiled = "release_output_looser_where_filed";
     }
 
-    private const string VersionNumberColumn = "versionnumber";
+    internal const string VersionNumberColumn = "versionnumber";
 
     /// <summary>
     /// Task 021b (uac-r2's release shape, points 1–3): the Return release decision for <paramref name="documentIds"/> (the run's
@@ -1485,7 +1485,8 @@ public sealed class CoreAncestorResolver
         return new ReturnReleasePlan { Held = code };
     }
 
-    private static string? RowVersionOf(Entity row) =>
+    /// <summary>The version <paramref name="row"/> was read at; null when the read carried none.</summary>
+    internal static string? RowVersionOf(Entity row) =>
         row.GetAttributeValue<long?>(VersionNumberColumn) is { } number
             ? number.ToString(System.Globalization.CultureInfo.InvariantCulture)
             : string.IsNullOrWhiteSpace(row.RowVersion) ? null : row.RowVersion;

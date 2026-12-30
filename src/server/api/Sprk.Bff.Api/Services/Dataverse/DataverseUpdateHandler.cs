@@ -394,7 +394,7 @@ public class DataverseUpdateHandler : IDataverseUpdateHandler
         // analysis is filed under, or the matter / project of a record others are filed under — so the affected copies
         // are re-stamped in the same operation, after whichever path wrote it (the plain write, or the re-file once its
         // owner is settled; batch 4 integration). A write that cannot move a stamp reads nothing. Never thrown: a child
-        // that fails is logged and the reconciliation job repairs it; this record's own update stands.
+        // that fails is logged and the reconciliation job repairs it, unless its table is held back there; this record's own update stands.
         await _restamper.AfterWriteAsync(entityLogicalName, recordId, fields.Keys, CancellationToken.None)
             .ConfigureAwait(false);
         // Task 158: a work assignment or project this write filed under a secure record is secured now (never thrown; an

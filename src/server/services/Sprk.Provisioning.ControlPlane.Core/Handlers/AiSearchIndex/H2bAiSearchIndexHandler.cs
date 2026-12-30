@@ -248,7 +248,7 @@ public sealed class H2bAiSearchIndexHandler : IProvisioningHandler
         if (unknownIndex is not null)
         {
             var diagnostic =
-                $"Requested index '{unknownIndex}' has no embedded schema (Handlers/AiSearchIndex/IndexSchemas/). " +
+                $"Requested index '{unknownIndex}' has no embedded schema (infrastructure/ai-search/spaarke-*.json). " +
                 $"Valid names: {string.Join(", ", _catalog.CanonicalIndexNames)}. Fix the run's requestedIndexes " +
                 "intake value; nothing has been applied.";
             return await FailAsync(run, etag, FailureClass.Resumable,
