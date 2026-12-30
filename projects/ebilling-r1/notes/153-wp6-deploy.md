@@ -59,3 +59,5 @@
 ## Operator notes: legacy invoices (EB-D-231)
 
 - A legacy invoice with no core record, or with two, cannot be filed through the BFF. An operator must correct its core record directly in Dataverse, and the BFF then refuses any further change of its core record.
+  Since #4003 the Invoice main form shows the matter, project and work assignment read-only, so this one-time correction is an administrator's
+  Web API update, not a form edit. Press Refresh on the Financials of both records afterwards: nothing recalculates them for a direct edit.

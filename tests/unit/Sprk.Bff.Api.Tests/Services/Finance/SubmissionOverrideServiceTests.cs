@@ -721,7 +721,7 @@ public partial class SubmissionOverrideServiceTests
     /// <summary>
     /// The caller-rights probe at its virtual seams: which privileges the caller holds, who the caller is, and a fault for the privilege
     /// question ALONE (<see cref="PrivilegeFault"/>) or for every question (<see cref="IdentityFault"/>), so each fail-closed path is
-    /// reached on its own. Like the real probe, a missing token answers "not held" and "unknown caller".
+    /// reached on its own. Like the real probe, a missing token answers "faulted" and "unknown caller".
     /// </summary>
     internal sealed class ScriptedProbe : Sprk.Bff.Api.Infrastructure.ExternalAccess.CallerRecordAccessProbe
     {
@@ -760,12 +760,20 @@ public partial class SubmissionOverrideServiceTests
 
         public void Release(string privilege) => _held.Remove(privilege);
 
-        public override Task<bool> CallerHoldsPrivilegeAsync(string? callerBearerToken, string privilegeName, CancellationToken ct = default)
+        /// <summary>Privileges whose question gets no answer from Dataverse (the real probe's answer to a failed read; it does not throw).</summary>
+        public HashSet<string> Unanswered { get; } = new(StringComparer.Ordinal);
+
+        public override Task<Sprk.Bff.Api.Infrastructure.ExternalAccess.CallerPrivilegeAnswer> CallerPrivilegeAnswerAsync(
+            string? callerBearerToken, string privilegeName, CancellationToken ct = default)
         {
             Calls.Add(new FinanceEndpointsAuthorizationContractTests.PrivilegeCall(privilegeName, !string.IsNullOrEmpty(callerBearerToken)));
             return (PrivilegeFault ?? PrivilegeFaultFor(privilegeName)) is { } fault
-                ? Task.FromException<bool>(fault)
-                : Task.FromResult(!string.IsNullOrEmpty(callerBearerToken) && _held.Contains(privilegeName));
+                ? Task.FromException<Sprk.Bff.Api.Infrastructure.ExternalAccess.CallerPrivilegeAnswer>(fault)
+                : Task.FromResult(string.IsNullOrEmpty(callerBearerToken) || Unanswered.Contains(privilegeName)
+                    ? Sprk.Bff.Api.Infrastructure.ExternalAccess.CallerPrivilegeAnswer.Faulted
+                    : _held.Contains(privilegeName)
+                        ? Sprk.Bff.Api.Infrastructure.ExternalAccess.CallerPrivilegeAnswer.Held
+                        : Sprk.Bff.Api.Infrastructure.ExternalAccess.CallerPrivilegeAnswer.NotHeld);
         }
 
         public override Task<Guid?> GetCallerSystemUserIdAsync(string? callerBearerToken, CancellationToken ct = default) =>
@@ -947,17 +955,28 @@ public partial class SubmissionOverrideServiceTests
         IsHeld(w.Submission).Should().BeTrue();
     }
 
-    [Fact]
-    public async Task Override_WhenThePrivilegeCheckFaults_RefusesLikeNoPrivilege()
+    [Theory(DisplayName = "#4351: a privilege check Dataverse did not answer is 503 try again, never a missing right, and nothing is read or changed")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Override_WhenThePrivilegeCheckIsNotAnswered_IsUnavailable_NotAMissingRight(bool probeThrows)
     {
         var w = await World.CreateAsync();
-        w.Probe.PrivilegeFault = new HttpRequestException("dataverse down");
+        if (probeThrows)
+        {
+            w.Probe.PrivilegeFault = new HttpRequestException("dataverse down");
+        }
+        else
+        {
+            w.Probe.Unanswered.Add(EbillingOverridePrivilege.PrivilegeName);
+        }
 
         var result = await w.OverrideAsync();
 
-        result.StatusCode.Should().Be(403);
-        result.ErrorCode.Should().Be("ebilling.override.not_permitted");
+        result.Kind.Should().Be(BlockedDecisionKind.Refused);
+        result.StatusCode.Should().Be(503);
+        result.ErrorCode.Should().Be("ebilling.blocked.check_unavailable");
         w.AssertNothingChanged();
+        w.Entities.Invocations.Should().BeEmpty("a refusal says nothing about the submission");
     }
 
     [Theory]
@@ -976,15 +995,15 @@ public partial class SubmissionOverrideServiceTests
     }
 
     [Fact]
-    public async Task Override_WhenTheCallerCannotBeIdentified_Is403_EvenWithThePrivilege()
+    public async Task Override_WhenTheCallerCannotBeIdentified_IsRefusedToTryAgain_EvenWithThePrivilege()
     {
         var w = await World.CreateAsync();
         w.Probe.CallerSystemUserId = null;
 
         var result = await w.OverrideAsync();
 
-        result.StatusCode.Should().Be(403);
-        result.ErrorCode.Should().Be("ebilling.override.not_permitted");
+        result.StatusCode.Should().Be(503);
+        result.ErrorCode.Should().Be("ebilling.blocked.check_unavailable");
         w.AssertNothingChanged();
     }
 
@@ -1503,7 +1522,7 @@ public partial class SubmissionOverrideServiceTests
     }
 
     [Fact]
-    public async Task Return_WhenTheCallerIdentityIsUnknownOrFaults_Is403_AndNothingChanges()
+    public async Task Return_WhenTheCallerIdentityIsNotAnswered_IsRefusedToTryAgain_AndNothingChanges()
     {
         var unknown = await World.CreateAsync();
         unknown.Probe.CallerSystemUserId = null;
@@ -1514,22 +1533,22 @@ public partial class SubmissionOverrideServiceTests
         {
             var result = await w.ReturnAsync();
 
-            result.StatusCode.Should().Be(403);
-            result.ErrorCode.Should().Be("ebilling.blocked.decider_unverified");
+            result.StatusCode.Should().Be(503);
+            result.ErrorCode.Should().Be("ebilling.blocked.check_unavailable");
             w.AssertNothingChanged();
         }
     }
 
     [Fact]
-    public async Task Override_WhenTheCallerIdentityFaults_Is403NotPermitted_AndNothingChanges()
+    public async Task Override_WhenTheCallerIdentityFaults_IsRefusedToTryAgain_NotAMissingRight_AndNothingChanges()
     {
         var w = await World.CreateAsync();
         w.Probe.IdentityFault = new HttpRequestException("dataverse down");
 
         var result = await w.OverrideAsync();
 
-        result.StatusCode.Should().Be(403);
-        result.ErrorCode.Should().Be("ebilling.override.not_permitted");
+        result.StatusCode.Should().Be(503);
+        result.ErrorCode.Should().Be("ebilling.blocked.check_unavailable");
         w.AssertNothingChanged();
     }
 
@@ -3367,7 +3386,7 @@ public partial class SubmissionOverrideServiceTests
 
     [Theory(DisplayName = "114 negative: without the privilege, with a privilege probe that faults, or without a reason, the release is refused with 105's codes and nothing is written")]
     [InlineData("no privilege", 403, "ebilling.override.not_permitted")]
-    [InlineData("probe fault", 403, "ebilling.override.not_permitted")]
+    [InlineData("probe fault", 503, "ebilling.blocked.check_unavailable")]
     [InlineData("no reason", 400, "ebilling.reason_required")]
     public async Task Release_Refusals_WriteNothing(string case_, int status, string code)
     {
