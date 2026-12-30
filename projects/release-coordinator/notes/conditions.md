@@ -167,6 +167,8 @@ No build, for dev or any other environment, from a commit that contains #4924 wi
 - No provisioning run for an existing or new customer before a control plane deploy that contains it, without telling provisioning first: the live one installs outdated copies of the invoices and files index.
 - That deploy needs the owner's OK in provisioning's session and has not been asked for.
 
+- **One control plane deploy for #4945 and IP's 038b** (provisioning, 2026-12-30): none before 038b is on master (H7c version 3 to 4). It needs the owner's go in provisioning's session. 038b changes neither the package nor the BFF.
+
 ## Onboarding job after #4972 (data-onboarding, 2026-12-30)
 
 A server with #4972 (`9480c4d9ca`) must be live in an environment before an onboarding job build with its follow-up (slice 10b, not merged yet) runs there. The job is not deployed anywhere.
