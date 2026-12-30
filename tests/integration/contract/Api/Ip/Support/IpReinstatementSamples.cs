@@ -21,8 +21,9 @@ internal static class IpReinstatementSamples
 
     /// <summary>The reader over <paramref name="entities"/>.</summary>
     internal static IpReinstatementReader Reader(
-        IGenericEntityService entities, Func<CancellationToken, Task<Guid>>? writer = null, ILogger<IpReinstatementReader>? logger = null) =>
-        new(entities, writer ?? (_ => Task.FromResult(Writer)), new HashSet<Guid>(), logger ?? NullLogger<IpReinstatementReader>.Instance);
+        IGenericEntityService entities, Func<CancellationToken, Task<Guid>>? writer = null, ILogger<IpReinstatementReader>? logger = null,
+        IReadOnlySet<Guid>? bffApplicationIds = null) =>
+        new(entities, writer ?? (_ => Task.FromResult(Writer)), bffApplicationIds ?? new HashSet<Guid>(), logger ?? NullLogger<IpReinstatementReader>.Instance);
 
     /// <summary>The reader over a Dataverse that holds no Decision Record, for a test that is not about a reinstatement.</summary>
     internal static IpReinstatementReader NoneReader()
@@ -73,6 +74,30 @@ internal static class IpReinstatementSamples
         record["modifiedonbehalfby"] = new EntityReference("systemuser", Person);
         return record;
     }
+
+    /// <summary>A BFF application id whose user cannot be looked up in a world prepared by <see cref="StoreUndecidable"/>.</summary>
+    internal static readonly Guid UnreadApplication = Guid.Parse("a064e000-0000-4000-8000-0000000000c9");
+
+    /// <summary>Stores a record whose trust check cannot be decided now: another identity changed it last, and the BFF's identities cannot be looked up
+    /// (<paramref name="lookupFault"/>, with <see cref="UnreadApplication"/> configured) or none is configured.</summary>
+    internal static Entity StoreUndecidable(InMemoryEntityWorld world, IpReinstatementFacts facts, bool lookupFault)
+    {
+        var record = Record(facts);
+        record["modifiedby"] = new EntityReference("systemuser", Guid.NewGuid());
+        if (lookupFault)
+        {
+            world.QueryFault = query =>
+            {
+                if (query.EntityName == "systemuser" && query.Criteria.Conditions.Any(c => c.AttributeName == "applicationid"))
+                    throw new TimeoutException("dataverse");
+            };
+        }
+
+        return Store(world, record);
+    }
+
+    /// <summary>The configured BFF application ids that go with <see cref="StoreUndecidable"/>.</summary>
+    internal static IReadOnlySet<Guid> BffIds(bool lookupFault) => lookupFault ? new HashSet<Guid> { UnreadApplication } : new HashSet<Guid>();
 
     internal static Entity Store(InMemoryEntityWorld world, Entity record) =>
         world.Add(record.LogicalName, record.Id, record.Attributes.Select(a => (a.Key, (object?)a.Value)).ToArray());

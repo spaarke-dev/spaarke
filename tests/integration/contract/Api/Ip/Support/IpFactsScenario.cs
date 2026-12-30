@@ -71,10 +71,14 @@ public sealed class IpFactsScenario
             ("sprk_sharepercent", 100m), ("sprk_fromdate", InMemoryEntityWorld.Day("2024-01-15")));
     }
 
-    /// <summary>An insider: Read on every right of the scenario.</summary>
+    /// <summary>The right to read the renewal table, as Dataverse names it.</summary>
+    public const string ReadRenewals = "prvReadsprk_iprenewal";
+
+    /// <summary>An insider: Read on every right of the scenario, and on every renewal row and Decision Record that is stored when this is called.</summary>
     public CallerRecordAccessProbeDouble Insider() => ProbeFor(Open, Walled, ReadableTarget, WalledTarget);
 
-    /// <summary>An outsider: Read on the open right and the readable target; no access to the walled right or the walled target.</summary>
+    /// <summary>An outsider: Read on the open right and the readable target; no access to the walled right or the walled target. As the insider, Read on the
+    /// renewal rows and Decision Records that are stored.</summary>
     public CallerRecordAccessProbeDouble Outsider()
     {
         var probe = ProbeFor(Open, ReadableTarget);
@@ -83,13 +87,26 @@ public sealed class IpFactsScenario
         return probe;
     }
 
-    private static CallerRecordAccessProbeDouble ProbeFor(params Guid[] readable)
+    private CallerRecordAccessProbeDouble ProbeFor(params Guid[] readable)
     {
         var probe = new CallerRecordAccessProbeDouble();
         probe.AnswerAppOnly(CallerSystemUser, "sprk_ipfamilies", FamilyId, AccessRights.Read);
         probe.AnswerAppOnly(CallerSystemUser, "sprk_ipfamilies", OtherFamilyId, AccessRights.Read);
         foreach (var id in readable)
             probe.AnswerAppOnly(CallerSystemUser, RightSet, id, AccessRights.Read);
+        return WithRenewals(probe);
+    }
+
+    /// <summary>Gives the caller Read on the renewal table, and on every renewal row and Decision Record that is stored now.</summary>
+    public CallerRecordAccessProbeDouble WithRenewals(CallerRecordAccessProbeDouble probe)
+    {
+        probe.HoldsAppOnly(CallerSystemUser, ReadRenewals);
+        foreach (var (table, set) in new[] { ("sprk_iprenewal", "sprk_iprenewals"), ("sprk_decisionrecord", "sprk_decisionrecords") })
+        {
+            foreach (var id in World.IdsOf(table))
+                probe.AnswerAppOnly(CallerSystemUser, set, id, AccessRights.Read);
+        }
+
         return probe;
     }
 
