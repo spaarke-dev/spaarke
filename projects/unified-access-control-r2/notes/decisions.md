@@ -4050,3 +4050,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-30: intake PR 5032 (task 044, submit from Copilot): AGREE at d68608cba8 on clean runs; the door stays off. Before it is switched on: each attempt stores its file under its own name; then the owner decides about dev.
 - 2026-12-30: IP PR 5019 landed 5fc1b3e6f5 (checked: plain merge of the agreed head). IP PR 5024: AGREE at 0f433a2ac4 on clean complete runs.
 - 2026-12-30: intake PR 5032: AGREE at the new head 2da130c5d1 on clean runs; each attempt now stores its file under its own name. The switch on dev is the next owner question once it is live.
+- 2026-12-30: consolidation-r1 #5036 (search all files of a chat): design agreed. The files come only from the current session, each file is searched and answered for on its own, and "none" is said only when every file was read.
