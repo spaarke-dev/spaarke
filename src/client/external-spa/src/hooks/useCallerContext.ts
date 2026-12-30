@@ -13,11 +13,15 @@
  * detail view works without it.
  *
  * `attempt` is the view's Try again / Refresh counter: when it changes AND the last read failed, `/me` is read again (a
- * read that succeeded is not repeated; `enabled` turning on always reads).
+ * read that succeeded is not repeated). `enabled` turning on reads too, but an answer less than a minute old is reused
+ * (`recentCallerContext`, #4817), so opening several records in a row asks `/me` once. Each opening gets its own object: `SubmitInvoiceAction` keeps one set
+ * of firm reads per object, and reopening a record must read them again. A new `attempt` also drops the kept answer, so the
+ * next window opened after Refresh asks the server.
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { withBinderFaultRetry } from '../api/me-client';
 import { getExternalUserContext } from '../auth/bff-client';
+import { forgetCallerContext, recentCallerContext } from '../auth/recentCallerContext';
 import type { ExternalUserContextResponse } from '../auth/bff-client';
 
 export function useCallerContext(enabled: boolean, attempt = 0): ExternalUserContextResponse | null {
@@ -26,7 +30,13 @@ export function useCallerContext(enabled: boolean, attempt = 0): ExternalUserCon
   // Bumped by a new `attempt` only while the last read failed; the read below runs again on it.
   const [rereads, setRereads] = useState(0);
 
+  const lastAttempt = useRef(attempt);
+
   useEffect(() => {
+    if (lastAttempt.current !== attempt) {
+      lastAttempt.current = attempt;
+      forgetCallerContext();
+    }
     if (failed) setRereads(n => n + 1);
     // Only `attempt` triggers this: `failed` is read at the moment the view asks again.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -35,10 +45,10 @@ export function useCallerContext(enabled: boolean, attempt = 0): ExternalUserCon
   useEffect(() => {
     if (!enabled) return;
     let cancelled = false;
-    withBinderFaultRetry(() => getExternalUserContext()).then(
+    withBinderFaultRetry(() => recentCallerContext(getExternalUserContext)).then(
       data => {
         if (cancelled) return;
-        setContext(data);
+        setContext(data && { ...data }); // an empty body stays "unknown", not a caller without facts
         setFailed(false);
       },
       () => {
