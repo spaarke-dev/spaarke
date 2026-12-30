@@ -1,6 +1,6 @@
 # Current state — release-coordinator
 
-> **Last Updated**: 2026-12-30 ~07:55Z. State, not history: rewrite at every checkpoint.
+> **Last Updated**: 2026-12-30 ~08:05Z. State, not history: rewrite at every checkpoint.
 > Conditions for gates and later deploys: `notes/conditions.md`. Deployed work: `notes/deploy-log.md`. How-to: `notes/lessons.md`. Standing rules: `CLAUDE.md`.
 
 ## Quick Recovery (READ THIS FIRST)
@@ -8,8 +8,8 @@
 | Field | Value |
 |---|---|
 | **Active** | **Build 112 is LIVE on dev** since 05:09:20Z 2026-12-30 (server `5c23b8f816`, Console `79d4084b32`, six more files). Watch PASSED 05:41Z |
-| **Next action** | IP's test on 112 has NOT started: it waits for the owner's sign-in in IP's Browser pane. Asked IP 07:5xZ to test on 113 instead (with its #4954). On its yes: prepare 113, with AGREE from uac-r2, IP and rules-engine on the exact SHA. On its no: 113 waits for IP's test |
-| **Expect** | IP's message right before its first test right, then its results; intake's "ended" after the owner's approval of RQST-0034 |
+| **Next action** | Build 113 = `2e60f2063431f627d3dd05cd7014639db5a12f47`, server only, planned ~08:45Z. Running: full tests, server build in `C:/wtbffe-2e60f20634`. Then: AGREE of uac-r2 and rules-engine, settings by name, idle checks, IP's counts, snapshot of 112, notices, `go113.ps1`, log, LIVE notices, watch |
+| **Expect** | AGREE on `2e60f20634` from uac-r2 and rules-engine (asked 08:00Z); IP agreed to test on 113 only, not on 112 |
 | **Not to do** | Nothing at ACME, no cut commit yet. No build with #4841 to an environment without its nine columns (dev has them). No antivirus change. No Console or IP page from `973580ff5c` or later before its server |
 | **Background** | Two-hourly session check (this session's CronList, `17 */2 * * *`). The PC is loaded, `az` is slow: run Azure commands in parallel with timeouts. Tell system-monitor if a program hangs at start |
 | **Uncommitted** | None |
@@ -28,10 +28,10 @@ Full entry with hashes, times and results: `notes/deploy-log.md`. Passed: side p
 
 **Way back, until IP's first right:** only 111 (snapshot `C:/wtbffe-5c23b8f816/deploy/rollback/wwwroot-20261230T043056Z`), together with the Console `58a80c01f2` (`6d01420a3c3d`), IP's three pages, EventDetailSidePane and SmartTodo from the restore points; `bff_auth.js` only for a sign-in fault. First: uac-r2's agreement (dev down: at once, tell it after), rules-engine's and IP's counts still 0, queues empty, Compose text saved as documents and Console tabs closed, IP locks reverted if set. Nobody deletes test chats on 111. Going up again is a new question to uac-r2.
 
-## Build 113: not started
+## Build 113: in preparation, `2e60f20634`, server only
 
-- **Server changes on master since 112:** #4939 `771bf933dc` (ebilling), #4946 `a99d53976f` (IP, record stamps), #4949 `557da21adf` (data-onboarding), #4944 `d006c5039d` (word-add-in, #4916: tell it the build number, and every save that ends Failed with OFFICE_012 "The document is saved, but"). Also #4959 `a743357419` (mcp-r2, Copilot wording #4894: tell it build and SHA, it repeats its check). Also #4954 `4590f9232d` (IP, renewal details by rights). Expected: messaging #4952 (all green, told 07:5xZ), spa-r4 #4963 (waits for uac-r2).
-- Not before tonight's checks on 112 have ended: a deploy restarts dev. Tell mcp-r3 the time of any restart.
+- **Server changes on master since 112:** #4939 `771bf933dc` (ebilling), #4946 `a99d53976f` (IP, record stamps), #4949 `557da21adf` (data-onboarding), #4944 `d006c5039d` (word-add-in, #4916: tell it the build number, and every save that ends Failed with OFFICE_012 "The document is saved, but"). Also #4959 `a743357419` (mcp-r2, Copilot wording #4894: tell it build and SHA, it repeats its check). Also #4954 `4590f9232d` (IP, renewal details by rights). Also #4952 `2e60f20634` (messaging, conversation names). #4946 writes stamps for ALL stamped tables: watch the restamp and reconciliation jobs. Way back: 112, server only, open while IP has no right on dev; with an IP lock set, `-Revert` first below 112. Not in it: spa-r4 #4963.
+- Tell mcp-r3 and intake (RQST-0034 waits for the owner) before the restart.
 - Scripts of 112 as the model, in `C:/Users/ralph/AppData/Local/Temp/claude/s/842711544126/scratchpad`: `build112.ps1`, `pages112.ps1`, `go112.ps1`, `go112b.ps1`, `saveweb.py save|show`, `extra109.sh`, `hum3.py` (survey, since-time inside). Ask uac-r2, IP and rules-engine for AGREE on the exact SHA.
 
 ## Other queue
