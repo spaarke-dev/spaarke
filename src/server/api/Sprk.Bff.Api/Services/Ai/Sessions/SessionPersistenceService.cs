@@ -420,13 +420,14 @@ public class SessionPersistenceService : ISessionPersistenceService
         string? activeTabId,
         IReadOnlyCollection<string>? closedTabIds = null,
         IReadOnlyCollection<string>? discardedDraftTabIds = null,
+        IReadOnlyCollection<string>? knownTabIds = null,
         CancellationToken cancellationToken = default) =>
         SaveTabsReportingFaultsAsync(sessionId, tenantId, session =>
         {
             // Mutate only tab-related fields + LastActivity. All other state (Messages, WidgetStates,
             // Summary, EntityRefs) is preserved verbatim.
             var tabsBefore = session.Tabs;
-            var merged = SessionTabMerge.Merge(tabsBefore, tabs, closedTabIds, discardedDraftTabIds);
+            var merged = SessionTabMerge.Merge(tabsBefore, tabs, closedTabIds, discardedDraftTabIds, knownTabIds);
             session.Tabs = merged;
             session.ActiveTabId = activeTabId;
             session.LastActivity = DateTimeOffset.UtcNow;

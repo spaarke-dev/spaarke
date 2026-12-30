@@ -18,6 +18,28 @@ public class SessionTabMergeTests
         SessionTabMerge.Merge([Compose("a", $$"""{"sprkDocumentId":"{{Document}}"}"""), Empty("b")], [Empty("b")]).Select(t => t.Id).Should().Equal("b");
 
     [Fact]
+    public void AnAbsentTabTheWindowDoesNotKnow_WasAddedByAnotherOne_AndIsKept() =>
+        SessionTabMerge.Merge([Empty("a"), Empty("b")], [Empty("b")], knownTabIds: ["b"]).Should().Equal(Empty("b"), Empty("a"));
+
+    [Fact]
+    public void AnAbsentTabTheWindowKnows_WasClosed() =>
+        SessionTabMerge.Merge([Empty("a"), Empty("b")], [Empty("b")], knownTabIds: ["a", "b"]).Should().Equal(Empty("b"));
+
+    [Fact]
+    public void AnAbsentTabNamedClosed_IsRemoved_AlsoWhenTheWindowDoesNotKnowIt() =>
+        SessionTabMerge.Merge([Empty("a"), Empty("b")], [Empty("b")], closedTabIds: ["a"], knownTabIds: []).Should().Equal(Empty("b"));
+
+    [Fact]
+    public void AKeptTabWhoseIdAnotherTabOfTheSaveHas_GetsAHeldId()
+    {
+        var other = new StoredWorkspaceTab("a", "matters-list", null, "Matters");
+
+        var merged = SessionTabMerge.Merge([Empty("a"), other], [Empty("a")], knownTabIds: []);
+
+        merged.Should().Equal(Empty("a"), other with { Id = "a-held1" });
+    }
+
+    [Fact]
     public void AStoredDraftWhoseTabIsAbsent_IsKept_UnlessItsTabIsNamedClosed()
     {
         SessionTabMerge.Merge([Draft("a", "one"), Empty("b")], [Empty("b")]).Should().Equal(Empty("b"), Draft("a", "one"));

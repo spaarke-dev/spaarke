@@ -151,10 +151,11 @@ public interface ISessionPersistenceService
     /// </summary>
     /// <param name="sessionId">Session identifier.</param>
     /// <param name="tenantId">Tenant identifier (Cosmos partition key /tenantId per ADR-015).</param>
-    /// <param name="tabs">Every open tab. A stored tab that is absent was closed, unless it holds an unsaved draft or was withheld at a return.</param>
+    /// <param name="tabs">Every open tab. A stored tab that is absent was closed, unless it holds an unsaved draft, was withheld at a return, or is not in <paramref name="knownTabIds"/>.</param>
     /// <param name="activeTabId">The active tab id at the time of save; may be the Home tab id.</param>
     /// <param name="closedTabIds">Every tab the person closed.</param>
     /// <param name="discardedDraftTabIds">Tabs whose stored unsaved draft the person discarded, or saved as a document.</param>
+    /// <param name="knownTabIds">The stored tabs the saving window has received or saved, or null when it does not say.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns><c>true</c> if the session was found and updated; <c>false</c> if the session does not exist.</returns>
     /// <remarks>What is stored of each tab is decided by <see cref="SessionTabContentRules"/> and <see cref="SessionTabMerge"/>.</remarks>
@@ -172,6 +173,7 @@ public interface ISessionPersistenceService
         string? activeTabId,
         IReadOnlyCollection<string>? closedTabIds = null,
         IReadOnlyCollection<string>? discardedDraftTabIds = null,
+        IReadOnlyCollection<string>? knownTabIds = null,
         CancellationToken cancellationToken = default);
 
     /// <summary>
