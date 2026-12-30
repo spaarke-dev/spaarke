@@ -51,7 +51,7 @@ Imported 00:38Z, stored definitions right; NOT live in the app. The server's app
 |---|---|---|
 | BFF | Build 111 `a8c6a2a4927c437d3b1103babf5d5d74808765b4`, since 2026-12-29 22:54Z, 246 settings | 110 only under the conditions in the deploy log; fix forward first |
 | Four wizard pages (create matter, project, work assignment; summarize files) | `4b9813e656`, 2026-12-28 11:40:42Z | Restore points `-20261210T04320xZ.html` |
-| External portal | `external-spa-dev-bd39b306fe`, 2026-12-28 10:37:05Z | Tag `external-spa-dev-rollback-604e525e59` |
+| External portal | `external-spa-dev-3f9acbfe92`, 2026-12-30 00:43:31Z | Tag `external-spa-dev-bd39b306fe` |
 | Console | `58a80c01f2`, 2026-12-29 22:52Z, `6d01420a3c3d` | Not put back (#4884) |
 | Ten pages | `edbca08cb3`, 2026-12-29 02:54Z (hashes in the deploy log) | `C:/code_files/spaarke-restore-points/dev/webresources`, files of before 02:53Z |
 | `sprk_procedurespage` | `421a7378f5`, 2026-12-25 16:12:22Z, sha `1a5f8b62…` | `sprk_procedurespage-20261224T141433Z.html` |
@@ -84,7 +84,7 @@ The owner answers in the session that asked. Test data on dev: allowed inside th
 19. spa-r4: Events column widths (recommend: only the portal's configuration) and D-60's shared grid change (after its browser check). accelerator-r1 `local_733112e7-19ce-4e32-bf88-fa257400f6a8`: install the rebuilt RC1 zips. (field-mapping's guide change: done.)
 20. mcp-r3 `local_9eb81da0-c2c0-47c5-875c-c97aeb3c234f`: add the ticked proposals to #4624 (recommend yes).
 21. spa-r4 `local_4f22de38-eff7-4c25-942f-5c42fcb0ec97`: #4817 answered "Build it" (04:44Z), being built. Here: One ordinary email with an attachment to the dev mailbox.
-28. spa-r4 `local_4f22de38-eff7-4c25-942f-5c42fcb0ec97`: message threads #4236: match the internal panel or keep today's grouping (recommend: keep for now). ("Yes, build it" 22:06Z: #4919, clean at 00:24Z, told.)
+28. spa-r4 `local_4f22de38-eff7-4c25-942f-5c42fcb0ec97`: message threads #4236: match the internal panel or keep today's grouping (recommend: keep for now). (#4919 merged and live on the dev portal 00:43Z; its browser check is open.)
 29. system-monitor `local_c77256be-5437-4c17-a693-ba947ce9cd45`: NEW: ask all sessions to save and pause for a PC restart (recommend yes, before 06:00Z because of mcp-r3's test). My two-hourly check is session-only: after a restart look at CronList.
 
 25. rre-601 `local_7d2852eb-5f91-41c6-84e3-bcedd43448c8`: done; the owner can archive it.
