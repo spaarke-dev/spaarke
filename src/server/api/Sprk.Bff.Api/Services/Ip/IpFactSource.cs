@@ -62,7 +62,7 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// <para><b>Renewal facts follow the caller's rights on the renewal rows.</b> The renewal facts of the right, and those of its parent, are given to a person
 /// only with Read on all they are judged from: the table (asked first, whether or not there are rows), every row, every field-secured column that is used and
 /// every reinstatement record (asked before the record is checked). One "no" and the history is one that cannot be read
-/// (<see cref="IpRenewalHistory.Withheld{T}"/>), whole; no answer is handled as for any other question, and it wins over a "no". The table and the columns are
+/// (<see cref="IpRenewalHistory.Withheld{T}"/>), whole; no answer is handled as for any other question, and within one question it wins over a "no". The table and the columns are
 /// asked once for a read or a batch (<see cref="PersonRights"/>), the records of one read at most
 /// <see cref="CallerRecordAccessProbe.MaxConcurrentRecordLookups"/> at once. <c>dates.nextRenewal</c> of the document's right goes with the right's own renewal facts, not
 /// with its parent's: a person has it only when that history can be read and they may read the column. A background run is not asked.</para>
