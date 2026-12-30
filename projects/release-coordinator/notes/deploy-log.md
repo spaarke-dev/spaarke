@@ -14,6 +14,7 @@ Newest first. One section per deploy or rollback: date, surface, commit, who ask
 - **#4971 (mcp-r2), 15:27Z to 15:31Z, 4 new chats: PARTLY.** Refusals 0 of 4 (113: 4 of 4); points to the card 4 of 4; still says the detailed output was "not included in the API response" 3 of 3. The owner decides in mcp-r2's session: accept, or take the note out. The condition (dev only) stays until then.
 - **#4963 (spa-r4): no problem found**, read only as the partner test user: 54 messages, no filing reference, none empty or replaced, all calls 200. Not known whether any of them holds a reference as stored, so the removal itself is shown by the tests only.
 - **#4970 (ai-consolidation) PASSED:** two windows: typing in one, typing in both, opening the other text, closing the tab.
+- **RQST-0034 (intake) COMPLETED 15:38:46Z on 114:** approved by the owner as Test User 1, no failure. The "returned" status e-mail arrived through #4895's fallback; the threaded reply still fails at Graph (#3542), so the condition for `IntakePipeline:Doors:Email` is not met.
 - **Not proven, no traffic:** no person used a feature in the window. The checks came after it, above. No AI call, so #4965 not seen.
 
 ## 2026-12-30: BFF dev build 113, `2e60f2063431f627d3dd05cd7014639db5a12f47`
