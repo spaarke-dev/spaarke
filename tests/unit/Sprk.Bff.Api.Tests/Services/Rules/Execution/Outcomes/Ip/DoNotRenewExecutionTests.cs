@@ -687,9 +687,9 @@ public sealed partial class DoNotRenewExecutionTests
     private AnsweringRenewal Confirming() => new(_world, standing: null);
 
     /// <summary>The real handler; the switch (<c>Rules:IpRenewals:Enabled</c>) is on unless the test says otherwise.</summary>
-    private static RaiseRenewalHandler Handler(World world, bool switchedOn = true) =>
+    private static RaiseRenewalHandler Handler(World world, bool switchedOn = true, ILogger<RaiseRenewalHandler>? log = null) =>
         new(world.Entities.Object, world.Writer(), Actions(world), MistakeRecords.None(), Microsoft.Extensions.Options.Options.Create(new IpRenewalsOptions { Enabled = switchedOn }),
-            NullLogger<RaiseRenewalHandler>.Instance);
+            log ?? NullLogger<RaiseRenewalHandler>.Instance);
 
     /// <summary>The completion Actions of a period paid by another channel; no plan here has one, so every collaborator is unused.</summary>
     private static CompletionActionEnqueuer Actions(World world) =>
@@ -792,12 +792,13 @@ public sealed partial class DoNotRenewExecutionTests
     /// <param name="finalDelivery">The job's last delivery.</param>
     /// <param name="plannedNow">True: the plan was made from the renewal rows as they are now (task 405n), not before any row.</param>
     /// <param name="check">The run is a check pass for this period.</param>
+    /// <param name="lease">The lease of the right that another run at the same time asks for too; by default the run has its own.</param>
     private Task<PlanExecutionResult> ExecuteAsync(
         OutcomePlan plan, Guid run, IOutcomeHandler? renewal = null, ILogger<PlanExecutor>? log = null, bool switchedOn = true, bool finalDelivery = false,
-        bool plannedNow = false, RenewalCheckPeriod? check = null) =>
+        bool plannedNow = false, RenewalCheckPeriod? check = null, IScheduledJobLease? lease = null) =>
         RenewalGuards.Executor(
                 new OutcomeHandlerRegistry([renewal ?? Handler(_world, switchedOn), new CreateTaskHandler()]),
-                _world, GateSettings.None, log, _world.Entities.Object, new RenewalInputsDouble(_world.Entities.Object, switchedOn), tasks: _world.Entities.Object)
+                _world, GateSettings.None, log, _world.Entities.Object, new RenewalInputsDouble(_world.Entities.Object, switchedOn), lease, tasks: _world.Entities.Object)
             .ExecuteAsync(new PlanExecutionRequest(run, Action, Right, Family, plan.Release!, "settings-1", "corr-405c", plan, FinalDelivery: finalDelivery, OfficeZones: RenewalGuards.Zones,
                 RenewalInputs: RenewalInputsDouble.InputsOf(plan, Right, n => plannedNow ? n with { Rows = _world.TrustedRenewals() } : n), Caller: Sprk.Bff.Api.Services.Rules.Facts.FactCaller.ForBackgroundRun())
             { CheckPeriod = check }, CancellationToken.None);
@@ -806,11 +807,18 @@ public sealed partial class DoNotRenewExecutionTests
     /// The real RaiseRenewal handler over the real W3 and W5, counted. A <paramref name="standing"/> replaces the one in its answer; null leaves
     /// IP's own.
     /// </summary>
-    private sealed class AnsweringRenewal(World world, IpRenewalPeriodStanding? standing) : IRenewalOutcomeHandler
+    private sealed class AnsweringRenewal(World world, IpRenewalPeriodStanding? standing, List<IpRenewalWriteOutcome> outcomes) : IRenewalOutcomeHandler
     {
-        private readonly RaiseRenewalHandler _real = Handler(world);
+        public AnsweringRenewal(World world, IpRenewalPeriodStanding? standing)
+            : this(world, standing, [])
+        {
+        }
+        private readonly RaiseRenewalHandler _real = Handler(world, log: new WriteOutcomes(outcomes));
 
         public int Calls { get; private set; }
+
+        /// <summary>What W3 answered, by call, as the real handler logs it.</summary>
+        public IReadOnlyList<IpRenewalWriteOutcome> Outcomes => outcomes;
 
         /// <summary>The last answer given; null when none was.</summary>
         public OutcomeApplyResult? Last { get; private set; }
@@ -837,10 +845,26 @@ public sealed partial class DoNotRenewExecutionTests
             var result = await _real.RaiseAsync(context, proof, ct);
             AfterRaise?.Invoke();
             (result.Applied || result.FailsRun).Should().BeTrue("the stand-in replaces the standing of an answer, never a refusal");
-            return Last = result.Applied && standing is { } replaced ? result with { PeriodStanding = replaced } : result;
+            return Last = result.Applied && standing is { } replaced
+                ? result with { PeriodStanding = replaced, DecidedOn = replaced == IpRenewalPeriodStanding.StandingAbandoned ? result.DecidedOn ?? BeforeTheLapse.UtcDateTime : null }
+                : result;
         }
 
         public Task CompensateAsync(OutcomeContext context, CancellationToken ct) => _real.CompensateAsync(context, ct);
+    }
+
+    /// <summary>Collects W3's outcome from the handler's log.</summary>
+    private sealed class WriteOutcomes(List<IpRenewalWriteOutcome> outcomes) : ILogger<RaiseRenewalHandler>
+    {
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            if (state is IReadOnlyList<KeyValuePair<string, object?>> values && values.FirstOrDefault(v => v.Key == "Outcome").Value is IpRenewalWriteOutcome outcome)
+                outcomes.Add(outcome);
+        }
     }
 
     /// <summary>The executor's alternative events: the event id, the code and the level.</summary>
@@ -906,9 +930,11 @@ public sealed partial class DoNotRenewExecutionTests
                 {
                     if (q.EntityName == IpRenewalPeriodWriter.RightTable)
                         RightReads++;
+                    if (q.EntityName == IpRenewalPeriodWriter.Table)
+                        BeforeRenewalRowsRead?.Invoke();
                     if (RecordReadsFault && q.EntityName == IpRenewalDecisionWriter.RecordTable)
                         throw new TimeoutException("dataverse");
-                    var answer = Shared.Ip.QueriedColumns.Of(q, new EntityCollection(Table(q.EntityName).Where(r => Matches(r, q.Criteria)).Select(Copy).ToList()));
+                    var answer = Shared.Ip.QueriedColumns.Of(q, new EntityCollection(Table(q.EntityName).Where(r => Matches(r, q.Criteria)).Select(Copy).Select(Versioned).ToList()));
                     if (q.EntityName == EngineEventColumns.Table && AfterEngineRowsRead is { } happens)
                     {
                         AfterEngineRowsRead = null;
@@ -916,6 +942,19 @@ public sealed partial class DoNotRenewExecutionTests
                     }
 
                     return answer;
+                });
+            Entities.Setup(e => e.RetrieveAsync(EngineEventColumns.Table, It.Is<Guid>(id => Rows.ContainsKey(id)), It.Is<string[]>(c => c.SequenceEqual(new[] { "versionnumber" })), It.IsAny<CancellationToken>()))
+                .ReturnsAsync((string table, Guid id, string[] _, CancellationToken _) => Versioned(new Entity(table, id) { RowVersion = Rows[id].RowVersion }));
+            Entities.Setup(e => e.UpdateIfRowVersionMatchesAsync(EngineEventColumns.Table, It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
+                .Returns((string _, Guid id, string version, Dictionary<string, object> fields, CancellationToken _) =>
+                {
+                    var row = Rows[id];
+                    if (row.RowVersion != version)
+                        return Task.FromException(new System.Data.DBConcurrencyException("version mismatch"));
+                    foreach (var (column, value) in fields)
+                        row[column] = value is DBNull ? null : value;
+                    row.RowVersion = (int.Parse(version, System.Globalization.CultureInfo.InvariantCulture) + 1).ToString(System.Globalization.CultureInfo.InvariantCulture);
+                    return Task.CompletedTask;
                 });
             Entities.Setup(e => e.ExecuteTransactionAsync(It.IsAny<IReadOnlyList<OrganizationRequest>>(), It.IsAny<CancellationToken>()))
                 .Returns((IReadOnlyList<OrganizationRequest> requests, CancellationToken _) =>
@@ -965,6 +1004,16 @@ public sealed partial class DoNotRenewExecutionTests
         public IReadOnlyList<(int Period, IpRenewalDecisionRow Row)> TrustedRenewals() =>
             IpRenewalRowReader.ReadRightAsync(Entities.Object, Right, CancellationToken.None).GetAwaiter().GetResult();
 
+        /// <summary>A renewal row of another period with an outcome that nothing of this build writes.</summary>
+        public void AddRenewal(int period, int outcome)
+        {
+            var second = Copy(Renewal);
+            second.Id = Spaarke.Dataverse.Ip.IpRenewalRowId.RowIdOf(Right, designItemId: null, period);
+            second["sprk_periodnumber"] = period;
+            second["sprk_outcome"] = new OptionSetValue(outcome);
+            _renewals[second.Id] = second;
+        }
+
         /// <summary>The number of IP renewal rows.</summary>
         public int Renewals => _renewals.Count;
 
@@ -990,6 +1039,9 @@ public sealed partial class DoNotRenewExecutionTests
 
         /// <summary>What happens while the row of this member key is created, once.</summary>
         public (string Member, Action Happens)? WhileCreating { get; set; }
+
+        /// <summary>What happens before each read of the right's renewal rows.</summary>
+        public Action? BeforeRenewalRowsRead { get; set; }
 
         /// <summary>What happens after the next read of the right's engine rows, once.</summary>
         public Action? AfterEngineRowsRead { get; set; }
@@ -1025,6 +1077,16 @@ public sealed partial class DoNotRenewExecutionTests
                 [IpRenewalDecisionWriter.FromPeriodColumn] = fromPeriod,
             };
         }
+
+        /// <summary>Neither the right nor its parent or family has an instruction.</summary>
+        public void RemoveInstructions()
+        {
+            foreach (var row in InstructionRows)
+                row.Attributes.Remove(IpRenewalDecisionWriter.InstructionColumn);
+        }
+
+        /// <summary>The rows whose instruction IP's writers read: the right, its parent and its family.</summary>
+        public IEnumerable<Entity> InstructionRows => new[] { _right, _parent, _family }.OfType<Entity>();
 
         /// <summary>IP's clock.</summary>
         public TimeProvider Clock { get; set; } = TimeProvider.System;
@@ -1088,6 +1150,7 @@ public sealed partial class DoNotRenewExecutionTests
                 row[column] = Choices.Contains(column) && value is int choice ? new OptionSetValue(choice) : value;
             if (row.GetAttributeValue<object>(EngineEventColumns.BaseDate) is string day) // Dataverse gives a date back, whatever form it was sent in
                 row[EngineEventColumns.BaseDate] = DateTime.ParseExact(day, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+            row.RowVersion = "1";
             Rows[row.Id] = row.Sealed();
             Creates++;
             return Task.FromResult(new EngineEventCreateResult(EngineEventCreateOutcome.Created, row.Id));
@@ -1153,6 +1216,14 @@ public sealed partial class DoNotRenewExecutionTests
                 default:
                     throw new InvalidOperationException($"Unexpected request {request.GetType().Name}.");
             }
+        }
+
+        /// <summary>An engine row as a read gives it: with its version, when it has one.</summary>
+        private static Entity Versioned(Entity copy)
+        {
+            if (copy.LogicalName == EngineEventColumns.Table && copy.RowVersion is { } version)
+                copy["versionnumber"] = long.Parse(version, System.Globalization.CultureInfo.InvariantCulture);
+            return copy;
         }
 
         private static Entity Copy(Entity source)

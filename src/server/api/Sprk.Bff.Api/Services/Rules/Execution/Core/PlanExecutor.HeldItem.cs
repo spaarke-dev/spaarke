@@ -133,7 +133,7 @@ internal sealed partial class PlanExecutor
 
         if (open.Count == 0)
         {
-            return EndOf(request, task, gate, (null, null, there, null), reviews)
+            return EndOf(request, task, gate, (null, null, there, null), decidedOn: null, reviews)
                    ?? (withoutRight is { } left
                        ? (false, Outcome(task, gate, IntentState.NotChosen, ExecutorCodes.ActionWithoutRight, left.Own.EventId))
                        : Left(request, task, gate, closed!.Value, ExecutorCodes.PeriodBlockedByClosedItem, reviews));
@@ -190,7 +190,7 @@ internal sealed partial class PlanExecutor
         PlanExecutionRequest request, CreateTaskIntent task, ContentGate gate, HeldPeriodItem item,
         (string? Code, string? NotCreated, PeriodTaskLookup Found, PeriodChoice? ChosenAgain) before, List<RunDiagnostic> reviews)
     {
-        if (EndOf(request, task, gate, before, reviews) is not { } done)
+        if (EndOf(request, task, gate, before, decidedOn: null, reviews) is not { } done)
             return null;
         if ((before.Found.ExistingId ?? before.Found.OtherTypeId) is not null)
             reviews.Add(Shown(item.Own, RenewalItemCodes.PeriodTaskExists));
@@ -357,7 +357,7 @@ internal sealed partial class PlanExecutor
         RenewalPass pass;
         try
         {
-            pass = await renewals.PassAsync(task.Rule.RuleKey, period, [id], ct).ConfigureAwait(false);
+            pass = await renewals.PassAsync(task.Rule.RuleKey, period, [id], raises: false, ct).ConfigureAwait(false);
         }
         catch (RenewalGuardUnavailableException unavailable)
         {
@@ -381,7 +381,8 @@ internal sealed partial class PlanExecutor
         try
         {
             written = await _writer.PlanHeldItemAgainAsync(route, new EngineEventHeldPlan(
-                id, StampOf(request, task), item.Own.SourceActionId!.Value, request.RightId, task.MemberKey, proof.VersionOf(id), item.RunId, lines), ct).ConfigureAwait(false);
+                id, StampOf(request, task), item.Own.SourceActionId!.Value, request.RightId, task.MemberKey, proof.VersionOf(id), item.RunId, lines,
+                NotApplied: NotAppliedTextOf(request.Plan, task) is not null), ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {

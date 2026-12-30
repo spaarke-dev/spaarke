@@ -49,6 +49,12 @@ internal sealed record OutcomeApplyResult(bool Applied, string? Code = null)
     /// handler. The executor chooses the period's Tasks from it, and takes null as not confirmed.
     /// </summary>
     public IpRenewalPeriodStanding? PeriodStanding { get; init; }
+
+    /// <summary>
+    /// Task 405ap: the moment of the standing decision (UTC, at the stored second), as IP gives it with <see cref="IpRenewalPeriodStanding.StandingAbandoned"/>; null with
+    /// every other standing and from every other handler. The period's do-not-pay record is closed on its UTC day. Never logged.
+    /// </summary>
+    public DateTime? DecidedOn { get; init; }
 }
 
 /// <summary>

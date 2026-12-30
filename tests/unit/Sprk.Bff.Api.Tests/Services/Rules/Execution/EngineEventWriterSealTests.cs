@@ -39,12 +39,12 @@ public sealed class EngineEventWriterSealTests
     public static TheoryData<string> SealingWrites() => new(["update", "recalculation", "rollback", "accept", "confirm"]);
 
     /// <summary>The writes that change none.</summary>
-    public static TheoryData<string> OtherWrites() => new(["close", "group close", "miss", "close by Action"]);
+    public static TheoryData<string> OtherWrites() => new(["close", "group close", "miss", "close by Action", "a sentence"]);
 
     public static TheoryData<string, string> SealingWritesOnUnverifiedRows()
     {
         var data = new TheoryData<string, string>();
-        foreach (var write in new[] { "update", "recalculation", "rollback", "accept", "confirm", "close", "group close", "miss", "close by Action" })
+        foreach (var write in new[] { "update", "recalculation", "rollback", "accept", "confirm", "close", "group close", "miss", "close by Action", "a sentence" })
         {
             foreach (var how in new[] { "block id", "rule version", "seal removed", "seal of another row" })
                 data.Add(write, how);
@@ -170,7 +170,7 @@ public sealed class EngineEventWriterSealTests
         store.Reason().Should().Be(EngineRowSeal.SealMismatch, "the change is not sealed");
     }
 
-    [Theory(DisplayName = "405h: a close, a group close, a miss and a close by Action write no seal and no sealed value, and the row still verifies")]
+    [Theory(DisplayName = "405h: a close, a group close, a miss, a close by Action and the sentence of an instruction that was not applied (405ap) write no seal and no sealed value, and the row still verifies")]
     [MemberData(nameof(OtherWrites))]
     public async Task AWriteOfNoSealedValue_LeavesTheSeal(string write)
     {
@@ -382,6 +382,7 @@ public sealed class EngineEventWriterSealTests
                 "miss" => writer.MarkMissedAsync(new(EngineRunKind.Miss, Run), new EngineEventMiss(Row, Old, new DateOnly(2027, 6, 1), new DateOnly(2027, 6, 2)), default),
                 "close by Action" => writer.CloseByActionAsync(new(EngineRunKind.ActionClose, Run),
                     new EngineEventActionClose(Row, Old, Action, ContentCompletionOutcome.Completed, new DateOnly(2027, 5, 1), 42), default),
+                "a sentence" => writer.SetNotAppliedTextAsync(new(EngineRunKind.Evaluation, Run), new EngineEventNotAppliedText(Row, Rule, Action, Right, Member, "42", Applies: true), default),
                 _ => throw new ArgumentOutOfRangeException(nameof(write)),
             };
         }

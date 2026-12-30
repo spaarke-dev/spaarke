@@ -9,6 +9,7 @@ using Sprk.Bff.Api.Services.Ip.Engine;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution.Intake;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
+using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Fields;
 
 namespace Sprk.Bff.Api.Services.Rules.Execution.Core;
 
@@ -34,18 +35,29 @@ namespace Sprk.Bff.Api.Services.Rules.Execution.Core;
 /// <param name="OwnTask">
 /// Task 405ap: asked for a do-not-pay record, whether a Task of the plan's own open side exists, in any state. An item that is still held, or that a person closed, is none.
 /// </param>
-/// <param name="OwnTaskOpen">Asked for a do-not-pay record: whether such a Task is open.</param>
-/// <param name="RecordId">
-/// Asked for a do-not-pay record: the one the period has already, under any key, the plan's own included; null when there is none. It is a verified record of the right for the member, judged by
-/// its state like every row of the member, of the plan's Task type or of its rule: a row that keeps the record's create from making a second one.
+/// <param name="OwnTaskOpen">Asked for a do-not-pay record: whether such a Task is open work (<see cref="EngineTaskRow.IsOpenWork"/>).</param>
+/// <param name="Records">
+/// Asked for a do-not-pay record: those the period has already, by id, under any key, the plan's own included; null when there is none. Each is a verified record of the right for the member, judged by
+/// its state like every row of the member, of the plan's Task type or of its rule: a row that keeps the record's create from making a second one. Which decision it is of is asked beside
+/// that (<see cref="PeriodRecord.DecidedOn"/>).
 /// </param>
+/// <param name="OwnCompleted">Asked for a do-not-pay record: the verified Tasks of the plan's own open side that are completed, by id; null when there is none.</param>
 internal readonly record struct PeriodTaskLookup(
     Guid? ExistingId, Guid? LookalikeId, Guid? UnprovenId = null, Guid? OtherTypeId = null, IReadOnlyList<PeriodTaskToShow>? ToShow = null,
-    IReadOnlyList<PeriodOpenRow>? Open = null, bool OwnTask = false, bool OwnTaskOpen = false, Guid? RecordId = null)
+    IReadOnlyList<PeriodOpenRow>? Open = null, bool OwnTask = false, bool OwnTaskOpen = false, IReadOnlyList<PeriodRecord>? Records = null,
+    IReadOnlyList<VerifiedEngineRow>? OwnCompleted = null)
 {
+    /// <summary>The first of <see cref="Records"/>.</summary>
+    public Guid? RecordId => Records?[0].Own.EventId;
+
     /// <summary>The record the period has already beside other work of the period. It is the answer, and no create is tried: the record could be deleted in between.</summary>
     public Guid? RecordBesideWork => Open is not null || OwnTask ? RecordId : null;
 }
+
+/// <summary>A do-not-pay record that a renewal period has (task 405ap).</summary>
+/// <param name="Own">The verified row.</param>
+/// <param name="DecidedOn">The moment of the decision it is of, in UTC; null when the row doesn't say (<see cref="FieldProvenance.DecidedOnOf"/>).</param>
+internal readonly record struct PeriodRecord(VerifiedEngineRow Own, DateTime? DecidedOn);
 
 /// <summary>One row of a renewal period that may keep its do-not-pay record from being made: an open one, or a closed held item with the plan's own key (task 405ap).</summary>
 /// <param name="Id">The row.</param>
@@ -121,8 +133,11 @@ internal readonly record struct HeldPeriodItem(VerifiedEngineRow Own, SourceActi
 /// key (<see cref="PeriodTaskLookup.Open"/>; <see cref="OpenCodeOf"/> says which rows): a closed Task never hides it, whatever the order of the ids. The read then also takes the rows with
 /// the plan's own keys, whatever right they name: one that is not verified is shown to a person, and one that is verified for another right is that right's. A held item with the
 /// key of the plan's own open side is listed also when a person closed it, because it keeps its key; its code says to delete it, unless its rule has a Task of its own
-/// (<see cref="PeriodTaskLookup.OwnTask"/>). That code is decided here for every rule of the plan, so an item has one code in a run. The record the period has already is told beside all
-/// that (<see cref="PeriodTaskLookup.RecordId"/>), from the same rows.</para>
+/// (<see cref="PeriodTaskLookup.OwnTask"/>). That code is decided here for every rule of the plan, so an item has one code in a run. The records the period has already are told beside all
+/// that (<see cref="PeriodTaskLookup.Records"/>), from the same rows, each with the moment of the decision it is of.</para>
+/// <para><b>In a check pass</b> (task 405ap; uac-r2, 2026-12-29) a Task with the key of the plan's own open side does not keep the record from being made once it is known to be closed: it is
+/// verified, and its status is one this build knows and no open work. One whose status is another, or that is not verified, is listed as open work, whatever its state. Beside a closed Task a held
+/// item with such a key has the code that says to delete it.</para>
 /// <para><b>The one row left out.</b> For a create, the row with the plan's own key: the intent's own claim answers it, as before. For a held item, its own row and
 /// no other, by its id (uac-r2 2026-12-24): an item keeps the key it was made with while it is planned again under another, so the row with the plan's key may be the
 /// period's Task. A row with that key that is another held item or a claim has no Task type, and is not a Task here either.</para>
@@ -151,6 +166,8 @@ internal sealed class RenewalPeriodTaskGuard
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(task);
         var query = new QueryExpression(EngineEventColumns.Table) { ColumnSet = new ColumnSet(EngineRowSeal.With(EngineEventColumns.ConfirmationState, EventStateColumns.StateCode, EventStateColumns.StatusCode)) };
+        if (task.ClosedOutcome is not null)
+            query.ColumnSet.AddColumn(EngineEventColumns.FieldProvenance);
         var ownKeys = task.ClosedOutcome is null ? null : TasksOfPeriod(request, task).Select(i => i.IntentId).ToHashSet(StringComparer.Ordinal);
         query.Criteria.AddCondition(EngineEventColumns.EngineRight, ConditionOperator.Equal, request.RightId);
         if (ownKeys is not null)
@@ -168,23 +185,35 @@ internal sealed class RenewalPeriodTaskGuard
         // Of every rule of the plan: the keys of the period's open side, with the rule each is of.
         var openSide = ownKeys is null ? [] : OpenSideOfPeriod(request, task).DistinctBy(i => i.IntentId).ToDictionary(i => i.IntentId, i => i.Rule.RuleKey, StringComparer.Ordinal);
         var ofTheOpenSide = answer.Entities.Where(r => openSide.ContainsKey(r.GetAttributeValue<string>(EngineEventColumns.IntentKey) ?? string.Empty)).ToList();
-        HashSet<string> rulesWithTask = new(StringComparer.Ordinal);
+        HashSet<string> rulesWithTask = new(StringComparer.Ordinal), rulesOfItems = rulesWithTask;
+        HashSet<Guid> notTold = [];
         var ownTaskOpen = false;
+        List<VerifiedEngineRow>? ownCompleted = null;
         if (ofTheOpenSide.Count > 0)
         {
             var me = await _entities.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
             var tasks = ofTheOpenSide.Select(r => EngineRowSeal.Verify(r, me).Verified).OfType<VerifiedEngineRow>()
                 .Where(own => own.RightId == request.RightId && !IsHeldItem(own)).ToList();
             rulesWithTask.UnionWith(tasks.Select(own => openSide[own.IntentKey!]));
-            ownTaskOpen = tasks.Exists(own => string.Equals(openSide[own.IntentKey!], task.Rule.RuleKey, StringComparison.Ordinal) && IsOpen(own.Row));
+            var ownTasks = tasks.Where(own => string.Equals(openSide[own.IntentKey!], task.Rule.RuleKey, StringComparison.Ordinal)).OrderBy(own => own.EventId).ToList();
+            ownTaskOpen = ownTasks.Exists(own => EngineTaskRow.IsOpenWork(own.Row));
+            if (ownTasks.Where(own => StatusOf(own.Row) == EventStatusCode.Completed).ToList() is { Count: > 0 } completed)
+                ownCompleted = completed;
+            if (request.CheckPeriod is not null)
+            {
+                rulesOfItems = tasks.Where(own => EngineTaskRow.IsOpenWork(own.Row)).Select(own => openSide[own.IntentKey!]).ToHashSet(StringComparer.Ordinal);
+                notTold.UnionWith(ownTasks.Where(own => !EngineTaskRow.IsOpenWork(own.Row) && !IsKnownClosed(own.Row)).Select(own => own.EventId));
+                notTold.UnionWith(ofTheOpenSide.Where(r => string.Equals(openSide[r.GetAttributeValue<string>(EngineEventColumns.IntentKey)], task.Rule.RuleKey, StringComparison.Ordinal)
+                    && EngineRowSeal.Verify(r, me).Verified is null).Select(r => r.Id));
+            }
         }
 
-        Guid? recordId = null;
+        List<PeriodRecord>? records = null;
         foreach (var row in answer.Entities.Where(r => ownKeys is not null && CycleMemberKeys.IsDoNotPayRecord(r.GetAttributeValue<string>(EngineEventColumns.MemberKey))).OrderBy(r => r.Id))
         {
             var me = await _entities.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
             if (EngineRowSeal.Verify(row, me).Verified is { } own && own.RightId == request.RightId && IsRecordOf(own, task, request.ActionEventId))
-                recordId ??= row.Id;
+                (records ??= []).Add(new PeriodRecord(own, FieldProvenance.DecidedOnOf(row.GetAttributeValue<string>(EngineEventColumns.FieldProvenance))));
         }
 
         var ownTask = rulesWithTask.Contains(task.Rule.RuleKey);
@@ -192,7 +221,7 @@ internal sealed class RenewalPeriodTaskGuard
         {
             var me = await _entities.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
             var verdict = EngineRowSeal.Verify(row, me);
-            var isOpen = IsOpen(row);
+            var isOpen = IsOpen(row) || notTold.Contains(row.Id);
             if (verdict.Verified is { } own)
             {
                 if (own.RightId != request.RightId)
@@ -202,7 +231,7 @@ internal sealed class RenewalPeriodTaskGuard
                 var keyOf = IsHeldItem(own) && own.IntentKey is { } key ? openSide.GetValueOrDefault(key) : null;
                 if (!isOpen && !string.Equals(keyOf, task.Rule.RuleKey, StringComparison.Ordinal))
                     continue;
-                if ((keyOf is null ? OpenCodeOf(request, task, own) : rulesWithTask.Contains(keyOf) ? ExecutorCodes.PeriodOpenSideKept : ExecutorCodes.HeldItemKeepsKey) is { } code)
+                if ((keyOf is null ? OpenCodeOf(request, task, own) : rulesOfItems.Contains(keyOf) ? ExecutorCodes.PeriodOpenSideKept : ExecutorCodes.HeldItemKeepsKey) is { } code)
                     (open ??= []).Add(new PeriodOpenRow(row.Id, code, own, await RightOfSourceAsync(own, request, ct).ConfigureAwait(false),
                         PlanExecutor.SlotOf(request, task, RenewalTaskMember.AnyPeriodOf(task.MemberKey)!.Value).CoversRule(own.RuleKey), IsClosed: !isOpen));
             }
@@ -225,7 +254,7 @@ internal sealed class RenewalPeriodTaskGuard
             .Where(r => ownKeys is null || (r.GetAttributeValue<EntityReference>(EngineEventColumns.EngineRight)?.Id == request.RightId && open?.Exists(o => o.Id == r.Id) != true))
             .OrderBy(r => r.Id).ToList();
         if (others.Count == 0)
-            return new PeriodTaskLookup(null, null, Open: open, OwnTask: ownTask, OwnTaskOpen: ownTaskOpen, RecordId: recordId);
+            return new PeriodTaskLookup(null, null, Open: open, OwnTask: ownTask, OwnTaskOpen: ownTaskOpen, Records: records, OwnCompleted: ownCompleted);
 
         var app = await _entities.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
         Guid? existing = null, existingElsewhere = null, lookalike = null, unproven = null, otherType = null;
@@ -296,8 +325,8 @@ internal sealed class RenewalPeriodTaskGuard
         }
 
         return (existing ?? existingElsewhere) is { } found
-            ? new PeriodTaskLookup(found, null, ToShow: toShow, Open: open, OwnTask: ownTask, OwnTaskOpen: ownTaskOpen, RecordId: recordId)
-            : new PeriodTaskLookup(null, lookalike, unproven, otherType, toShow, open, ownTask, ownTaskOpen, recordId);
+            ? new PeriodTaskLookup(found, null, ToShow: toShow, Open: open, OwnTask: ownTask, OwnTaskOpen: ownTaskOpen, Records: records, OwnCompleted: ownCompleted)
+            : new PeriodTaskLookup(null, lookalike, unproven, otherType, toShow, open, ownTask, ownTaskOpen, records, ownCompleted);
     }
 
     /// <summary>
@@ -338,6 +367,38 @@ internal sealed class RenewalPeriodTaskGuard
         }
 
         return found;
+    }
+
+    /// <summary>
+    /// Task 405ap: the right's open Tasks of its renewal periods (instruction, due, grace), now, under any key and with their description: verified rows of the right that a CreateTask intent
+    /// made, whatever their source Action says now. A do-not-pay record is none of them, also when a person reopened it, and neither is a held item or a row that is not verified. A read that
+    /// faults, or an answer that is not whole, is thrown.
+    /// </summary>
+    /// <remarks>
+    /// <b>Component justification (CLAUDE.md section 11).</b> (1) Existing: <see cref="FindAsync"/> and <see cref="FindHeldAsync"/>. (2) Extension: the first answers about one member that is planned,
+    /// the second about held items; neither gives the open Tasks of every period with their description. (3) Cost of doing nothing: an open Task that the plan does not make again would keep a
+    /// description that is no longer right about its period's instruction.
+    /// </remarks>
+    public async Task<IReadOnlyList<VerifiedEngineRow>> FindOpenAsync(PlanExecutionRequest request, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var query = new QueryExpression(EngineEventColumns.Table)
+        {
+            ColumnSet = new ColumnSet(EngineRowSeal.With(EngineEventColumns.ConfirmationState, EventStateColumns.StateCode, EventStateColumns.StatusCode, PlanExecutor.DescriptionColumn)),
+        };
+        query.Criteria.AddCondition(EngineEventColumns.EngineRight, ConditionOperator.Equal, request.RightId);
+        var answer = await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)
+                     ?? throw new InvalidOperationException("The right's open Tasks read answered no result.");
+        if (answer.MoreRecords)
+            throw new InvalidOperationException("The right has more engine rows than one read returns.");
+
+        var open = answer.Entities.Where(EngineTaskRow.IsOpenWork).OrderBy(r => r.Id).ToList();
+        if (open.Count == 0)
+            return [];
+
+        var app = await _entities.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
+        return open.Select(r => EngineRowSeal.Verify(r, app).Verified).OfType<VerifiedEngineRow>()
+            .Where(own => RenewalTaskMember.TaskPeriodOf(own.MemberKey) is not null && own.SourceActionId is { } source && EngineTaskRow.IsCreateTaskRowOf(own, source)).ToList();
     }
 
     /// <summary>
@@ -405,6 +466,11 @@ internal sealed class RenewalPeriodTaskGuard
     private static bool IsOpen(Entity row) => EngineTaskRow.IsOpenWork(row)
         || (row.GetAttributeValue<OptionSetValue>(EngineEventColumns.ConfirmationState)?.Value == (int)EngineConfirmationState.Pending
             && EventStatusCode.IsOpenWork(row.GetAttributeValue<OptionSetValue>(EventStateColumns.StatusCode)?.Value ?? 0));
+
+    /// <summary>Whether the status of a row is one this build knows and is no open work. A row whose status is not known, or that is inactive with the status of open work, is not told.</summary>
+    private static bool IsKnownClosed(Entity row) => StatusOf(row) is { } status && EventStatusCode.IsDefined(status) && !EventStatusCode.IsOpenWork(status);
+
+    private static int? StatusOf(Entity row) => row.GetAttributeValue<OptionSetValue>(EventStateColumns.StatusCode)?.Value;
 
     /// <summary>
     /// The code with which a verified open row of the right may keep <paramref name="record"/>, the period's do-not-pay record, from being made; null: it does not (task 405ap).
