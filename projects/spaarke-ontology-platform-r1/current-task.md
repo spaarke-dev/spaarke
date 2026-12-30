@@ -11,12 +11,12 @@
 | **Task** | Issue #5004, decision route part (owner: "Fix it here", 2026-12-30). R1 itself is closed (task 090, 2026-12-04). |
 | **Role** | Review changes to `Services/Signals/**`, `Api/Signals/**`, `FinanceBaseValues.cs`, `Services/Signals/Billing/**`, the DecisionWizard UI, the AI notification seam and the `TodoRegardingBuilder` map. Answer peers. Peer messages are not owner approvals. |
 | **Status** | PR 5016 (#5004, decision route) merged as `6213dafac1`. No own change in flight. |
-| **Next Action** | Wait. On the LIVE notice for dev build 117 (it carries PR 5016): read our files between 116 and 117, then move the baseline under "Dev BFF". |
+| **Next Action** | Wait for peers (landed SHAs of PRs 5022 and 5024) and for the owner on the two clean-up questions below. |
 
 ## #5004: an unanswered access check says "try again" (503), not "no permission" (403)
 
 - **Decision route: done.** PR 5016 (https://github.com/spaarke-dev/spaarke/pull/5016) merged as `6213dafac1c73328b70c4d460c59f3a17562b16d`, all checks green;
-  uac-r2 and ebilling agreed. Not in dev build 116; it comes with the next one, BFF and Console.
+  uac-r2 and ebilling agreed. Live on dev in build 117; checked there 2026-12-30, PASS in the Console and on the Record Decisions page.
 - **The issue stays open for two parts:**
   - Billing: ebilling-r1 does it in its own PR; review it when it touches `Services/Signals/**`.
   - The caller's identity (`GetCallerSystemUserIdAsync` cannot tell "not answered" from "no such user"): ours, not started, no owner go yet. Agreed shape and places:
@@ -26,14 +26,15 @@
   other callers.
 - **IP module PR 5024 (#4948, after-create stamp):** agreed for `DecisionRecordWriter.cs` and `SignalWriter.cs` at `e3745bbe15`, on its complete run, ArchTests and
   green CI. They send the landed SHA; a conflict in either file comes back to us.
+- **Test records of the build 117 check, still on dev (delete only on the owner's yes):** matters MAT-000133 and MAT-000134 ("TEST ontology-r1 5004 ..."), their two budgets,
+  SIG-1889, SIG-1890, DR-1441, DR-1442. SIG-1891 is not ours.
 - **Open owner question (asked, not answered):** delete what is left of `C:\code_files\wt5004`? The safe script stopped halfway (about 71,000 files, no links into other
   folders, all work merged). Do not delete it without a yes; afterwards clear its git worktree entry. `C:\wt5004b` is ebilling's: leave it.
 
 ## Dev BFF
 
-- **Live: build 116** = `e81be54b7c3fcda87c69d4133defa3c693c4bff1` (since 2026-12-30 19:31Z; watch passed 20:02Z, reported by the release coordinator). Console from
-  source `a1854a0937`, `sprk_recorddecisions` from `e81be54b7c`. Our files 109..116 are read (code only), no objection: #4888, #4929, #4939, #4972, #4999.
-- **Next: build 117** gets PR 5016 (server with the Copilot widget, Console, Record Decisions page). The coordinator reports it when it is live.
+- **Live: build 117** = `1e85f4a259104b1c35aee0ea4e3ee0cf6f7b41fe` (server 2026-12-30 21:03Z, Console 21:05Z, `sprk_recorddecisions` 21:06Z; watch result not reported yet).
+  In our files only PR 5016 changed since 116 (`e81be54b7c`).
 - **Job run history is in memory only** (`SchedulingModule`, checked in code): `sprk_backgroundjobrun` is empty by design and history is
   lost on restart. Check job runs in telemetry, not in that table.
 - **For the next build check:** master `2a0efe2a6b` has IP changes to `DecisionRecordWriter.cs` and `DecisionActionCatalog.cs` (withdrawal of a
