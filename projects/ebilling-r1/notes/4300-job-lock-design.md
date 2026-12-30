@@ -15,6 +15,8 @@ Agreed with uac-r2 on 2026-12-30 (they review: one Opus pass, complete run, full
 - Every handler's outer catch must turn it into a retry, never done or poisoned; check the final delivery too (CommunicationPostSendJobHandler takes the lock before its try).
 - Renewal keeps answering false on a fault, `IsProcessingLockHeldAsync` null. The caller's own cancellation stays a cancellation.
 
+- AppOnlyDocumentAnalysisJobHandler (word-add-in-r1 agrees, 2026-12-30): retry on a refused lock; the retry then meets the marker, ends as done and writes the request row. On the final delivery (`job.IsFinalDelivery`) a refused lock and the new exception write the request row as Failed, like its two existing failure paths. `IsRetryableException` must say yes to the new exception, or the first fault poisons the job. Since #4944 a second job with the same key is a normal case (the Office save queues again on a retry): cover it in a test.
+
 ## Callers during an outage
 | Caller | Behaviour |
 |---|---|
