@@ -63,7 +63,7 @@ Held in `ITenantCache` with no expiry (the existing watermark precedent, `Record
 - Per connector: the resume point, the 429 wait, the unmapped-codes list, and the list of rights whose answer could not be written.
 
 **Answers that could not be written.** The list holds the right's id, the number's hash and the first day, at most 2,000 rights, the oldest kept.
-A right leaves it when an answer was written, when it is no longer watched or when its number changed; a new number starts its own day. A right with no
+A right that fails after the office answered is on it too. A right leaves it when an answer was written, when it is no longer watched or when its number changed; a new number starts its own day. A right with no
 cursor keeps the first window of that day while it waits, and its cursor starts there. When the list is full a run logs it once, and the administrators'
 list says that not everything is shown. After more than 7 days the right is a case (`officeAnswerWaiting`) on the docketing
 administrators' list, for those who can read it. A flushed cache starts the days again.
