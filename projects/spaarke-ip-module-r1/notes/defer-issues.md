@@ -22,6 +22,7 @@
 | DEF-16 | Deploy steps for the family as a core record (task 030) | to file | OPEN: IP release (main session with the owner) |
 | DEF-39 | A walled IP family aborted the secure-child reconciliation run (task 063); fixed in source on ip-r1/def-31-walled-family, live apply pending | IP module; uac-r2 reviews the reconciler change. Blocks the module merge | #4398 |
 | DEF-66 | A person can change the decision on a renewal period (Pay, Hold, Do not pay) without an open Task. **Before `Rules:IpRenewals:Enabled` goes on anywhere** | IP module, with the renewal screens (064c-5) | #4925 |
+| DEF-67 | The renewal routes for a person follow the caller's rights on the renewal rows. **Before `TakesClosedByMistake` or `TakesReinstatement` goes true** | IP module, own small slice | #4943 |
 | DEF-46 | A checked way to correct a renewal record the daily check reports | IP module; shape to uac-r2 first. Before a customer relies on renewals | #4474 |
 | DEF-58 | An edit through the shared update service marks an inherited inventor or ownership row as local. **Required before customers use the family push** | IP module main session | [#4661](https://github.com/spaarke-dev/spaarke/issues/4661) |
 | DEF-59 | The guard for tables that are never shown externally also scans the shared Dataverse library. **Before the IP branch goes to master** | IP module main session | [#4663](https://github.com/spaarke-dev/spaarke/issues/4663) |
@@ -919,3 +920,7 @@ rules-engine-r1, 2026-12-28. `sprk_name` is written on create only; an update th
 ## DEF-66 (#4925): a person can change the decision on a renewal period
 
 2026-12-29, with rules-engine-r1. Owner D-21a lets a person change the decision until the period is paid or the right has lapsed, away from "Do not pay" only until the lapse date. The decision writer (W5) has the rule; needed are a typed route and an action on the renewal period, with a preview, a reason for "Do not pay" and the line about a payment under way. Tell rules-engine-r1 when it lands: the text of `rules.exec.period_abandonment_kept` then points to it.
+
+## DEF-67 (#4943): the renewal routes follow the caller's rights on the renewal rows
+
+Closing a period by hand, reporting one as closed by mistake and reinstating a right show details of renewal rows. These follow the caller's rights on the renewal rows, as the renewal facts do; a route that changes a row asks for Write on it, too. The routes of DEF-66 do so from the start. With a guard. After the renewal facts slice has landed.
