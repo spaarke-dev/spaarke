@@ -39,6 +39,7 @@ Four at once, 2026-12-30 06:00-06:15Z, build 112, P1v3 (8 GB, one instance), on 
 
 - No 5xx, restart or eviction; `/healthz` 0.4 s. `create_record` 2.9-3.7 s; pre-fill 36.5-39.3 s, all four with 4 fields.
 - About 560 MB per create, still held 10 minutes later. Not known: whether a second batch reuses that memory. GC heap was not recorded.
+- An hour later the memory was not released: private bytes 2,785-2,894 MB from 06:20Z to 07:16Z (2,853 MB at 07:16Z), working set 2,434 MB, same process, no restart, no 5xx. Other work ran on DEV from 06:30Z. Not known whether the runtime keeps the memory for reuse or something still holds it.
 - The larger step (6) was NOT run: a one-minute sample of 3,057 MB does not show a peak below 3 GB.
 - Four 429 replies at 06:01:41Z (60 calls a minute per caller, four windows under one account); polling did not resume: #4961.
 - Straight-line estimate: about 12 at once would fill 8 GB. Recommendation to the owner: a concurrency limit for large bodies on the MCP route before any environment beyond DEV (#4242). Open.
