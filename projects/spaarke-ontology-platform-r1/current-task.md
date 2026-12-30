@@ -10,24 +10,22 @@
 |---|---|
 | **Task** | Issue #5004, decision route part (owner: "Fix it here", 2026-12-30). R1 itself is closed (task 090, 2026-12-04). |
 | **Role** | Review changes to `Services/Signals/**`, `Api/Signals/**`, `FinanceBaseValues.cs`, `Services/Signals/Billing/**`, the DecisionWizard UI, the AI notification seam and the `TodoRegardingBuilder` map. Answer peers. Peer messages are not owner approvals. |
-| **Status** | In progress in worktree `C:\code_files\wt5004`, branch `fix/ontology-5004-unanswered-rights` (from `fc66cb4352`). Code done and built (0 errors) as a local, unpushed wip commit; no test changed or run; no PR. |
-| **Next Action** | Update the tests and continue with the steps under "#5004" below. |
+| **Status** | PR 5016 open, head `b9280f6087`, worktree `C:\code_files\wt5004`. Not merged. Auto-fix is on for it. |
+| **Next Action** | Work the "Left before the merge" list under "#5004" below. |
 
-## #5004: an unanswered rights check answers "no permission" (403) instead of "try again" (503)
+## #5004: an unanswered access check answers "no permission" (403) instead of "try again" (503)
 
-- **Code (4 files):** `DecisionExec.CallerHoldsOrUnknownAsync` (null = not answered; no caller token = false); `CallerHoldsAsync` and
-  `CallerHoldsPrivilegeAsync` throw `CallerCheckNotAnsweredException` when not answered, which the existing check-fault path turns into 503
-  `StepFailed` with nothing written; `DecisionCallerRights.CheckAsync` takes `Task<bool?>`, null gives `Unavailable`; `CallerMayDecideAsync`
-  uses the new form; one line in `HumanDecisionSignalClose.cs` for the delegate type only.
-- **Billing stays as it is in our PR** (its token form still answers "no"). ebilling was told 2026-12-30: they need a nothing-written answer
-  first, because their page can read `Unavailable` as "saved in part". Their part follows our merge.
-- **Left:** (1) outside the access window the executors now ask the probe's "or unknown" forms, so `DecisionAccessWindowTests.ARequestWithNoWindow_...`,
-  the `Probe(...)` helper in `DecisionActionExecutorsTests`, `IntakeApprovalTestBed` and the MCP and auth test probes may need them (call
-  `Rig.AnswerAccessWindowFormsFromThePlainQuestions`); (2) new tests: route rights check, executor record right, create privilege, replay
-  repair, no token still 403, billing unchanged, each shown to fail on the old code; (3) `Sprk.Bff.Api.Tests` in parallel parts, then ArchTests in
-  turn; (4) publish size against master; (5) message uac-r2 the scope; code-review and adr-check; two adversarial passes (auth);
-  (6) replace the wip commit (made without hooks) with a normal one, open the PR, uac-r2 reviews, ebilling checks the Finance line;
-  (7) after the merge remove the worktree with `scripts/worktree/Remove-WorktreeSafe.ps1`.
+- **PR 5016** (https://github.com/spaarke-dev/spaarke/pull/5016), decision route only; the issue stays open. New code `ontology.decision.access_not_checked`
+  (503), own text in the card and the MCP tool. The PR text names every caller and the known limits.
+- **Evidence:** one adversarial pass, findings fixed (fixes not re-reviewed); 15,713 affected tests passed before master was merged in; with the old
+  behaviour put back 21 fail. The full local suite never finished cleanly (the PC was overloaded; time-outs re-run and passed): CI is the full run.
+- **Reviews:** ebilling AGREE for the billing side at `d7f160ce22`, on green CI. uac-r2 asked at the same head; their read is the second auth pass. The commit
+  after it is layout only (one line). Open question to uac-r2: after any 503 the card locks the choices (existing behaviour, their condition 5).
+- **Left before the merge:** (1) uac-r2's answer; (2) green CI; (3) size: background run publishes `C:\s5b` (branch) and `C:\s5m` (master), result goes into the PR
+  text with the five fields of `azure-deployment.md`, then remove both with the safe script; (4) local ArchTests when no other session runs them;
+  (5) a clean run of the whole DecisionWizard jest folder (35 failed under load, those looked at were 5 s time-outs; the two nearest files pass).
+- **After the merge:** send ebilling the landed SHA (they start the billing part); remove `C:\code_files\wt5004` with the safe script.
+- **Also on #5004, not fixed:** `GetCallerSystemUserIdAsync` cannot tell "not answered" from "no such user" (still 403); needs a probe change agreed with uac-r2.
 
 ## Dev BFF
 
@@ -51,7 +49,7 @@
 
 ## Open reviews and waits
 
-- **ebilling PRs 5002 (#4003) and 5006 (#4351)**: agreed 2026-12-30 at `6919c08188` and `6a29554e3a`, on green CI (5006 also on uac-r2's agreement).
+- **ebilling PRs 5002 (#4003) and 5006 (#4351)**: agreed at `7a87267a63` and `4aa8bb37dd`, on green CI (5006 also on uac-r2's agreement).
 - **ebilling #4470**: the Billing Administrator role step is in uac-r2's session, on the owner's go.
 - **IP module writer profile (#4551)**: done in source. SpaarkeMaster 1.5.0.0 ships it and #4559 (H7b procedure version 19) merged
   2026-12-25. Securing the IP columns in the source is #4554, still open, not ours.
