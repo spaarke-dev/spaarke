@@ -104,6 +104,15 @@ public sealed class RunnerCoreConsumerCensusTests
             "the Office upload-finalization worker's job transitions (DocumentSave/EmailSave) through IProcessingJobService",
     };
 
+    /// <summary>
+    /// The types that create a durable run through the core (<c>DurableRunRowStore&lt;&gt;.TryCreateRunAsync</c>), exact (task 063e, agreed with
+    /// unified-access-control-r2). A run is owned through the records it is filed under, so each new entry goes to that project first.
+    /// </summary>
+    internal static readonly IReadOnlyDictionary<string, string> RunCreators = new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+        [IntakeRunStore] = "the run of a service request, filed under that request and owned from it",
+    };
+
     // =============================================================================================
     // The census
     // =============================================================================================
@@ -135,10 +144,35 @@ public sealed class RunnerCoreConsumerCensusTests
             + "reason; a durable run uses the runner core.\n" + string.Join("\n", problems));
     }
 
+    [Fact(DisplayName = "Task 063e: only the pinned types create a durable run through the runner core")]
+    public void BffAssembly_RunCreators_AreExactlyThePinnedList()
+    {
+        var problems = Drift(Creators(typeof(Program).Assembly.GetTypes()), RunCreators);
+
+        Assert.True(
+            problems.Count == 0,
+            "A durable run is owned through the records it is filed under. A new type that creates one needs the agreement of "
+            + "unified-access-control-r2 and a reason here.\n" + string.Join("\n", problems));
+    }
+
+    [Fact(DisplayName = "Task 063e must-fire / must-not-fire: a planted creator is reported, directly and in a lambda; a reader of runs is not")]
+    public void RunCreators_PlantedTypes()
+    {
+        var found = Creators(FixtureTypes());
+
+        Assert.Equal(
+            new[]
+            {
+                typeof(RunnerCoreFixtures.JobTableCensus.PlantedRunCreator).FullName!,
+                typeof(RunnerCoreFixtures.JobTableCensus.PlantedRunCreatorInALambda).FullName!,
+            },
+            found.Keys);
+    }
+
     [Fact(DisplayName = "Task 063a: every census entry names a reason, and every claim writer is a table writer")]
     public void Census_EveryEntry_HasAReason()
     {
-        Assert.All(ClaimWriters.Concat(TableWriters), kv => Assert.True(kv.Value.Trim().Length >= 20, $"{kv.Key} needs a written reason."));
+        Assert.All(ClaimWriters.Concat(TableWriters).Concat(RunCreators), kv => Assert.True(kv.Value.Trim().Length >= 20, $"{kv.Key} needs a written reason."));
         Assert.All(ClaimWriters.Keys, k => Assert.Contains(k, TableWriters.Keys));
     }
 
@@ -230,6 +264,39 @@ public sealed class RunnerCoreConsumerCensusTests
         }
 
         return new JobTableCensus(claim, table);
+    }
+
+    /// <summary>The types that call the core's create, by outermost type, with the evidence.</summary>
+    internal static IReadOnlyDictionary<string, string> Creators(IEnumerable<Type> types)
+    {
+        var creators = new SortedDictionary<string, string>(StringComparer.Ordinal);
+        foreach (var (caller, method, target) in IlCallScan.MethodReferences(types.ToList()))
+        {
+            if (target.Name == CoreCreate && IsCoreRowStore(target.DeclaringType))
+            {
+                creators.TryAdd(IlCallScan.Outermost(caller).FullName!, $"{IlCallScan.SourceMethodName(caller, method)} -> {target.Name}");
+            }
+        }
+
+        return creators;
+    }
+
+    private const string CoreCreate =
+        nameof(Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner.DurableRunRowStore<Sprk.Bff.Api.Services.Intake.IntakeRunState>.TryCreateRunAsync);
+
+    /// <summary>The core's row store or a type derived from it.</summary>
+    private static bool IsCoreRowStore(Type? type)
+    {
+        for (var t = type; t is not null; t = t.BaseType)
+        {
+            if (t.IsGenericType
+                && t.GetGenericTypeDefinition() == typeof(Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner.DurableRunRowStore<>))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static bool IsEntityService(Type? type) =>

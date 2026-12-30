@@ -66,8 +66,6 @@ public class IntakeRunStore
     internal const string RunHarnessKey = "sprk_harnesskey";
     internal const string RunEngineExecution = "sprk_engineexecutionid";
     internal const string RunOutputDocument = "sprk_outputdocument";
-    internal const string RunIdempotencyKey = "sprk_idempotencykey";
-    internal const string RunName = "sprk_name";
     internal const string RunInitiatedBy = "sprk_initiatedby";
     internal const string RunRedriveCount = "sprk_redrivecount";
     internal const string RunLastRedrive = "sprk_lastredriveon";
@@ -241,52 +239,28 @@ public class IntakeRunStore
             state.AssertionReasons = seed.AssertionReasons is { Count: > 0 } reasons ? new Dictionary<Guid, string>(reasons) : null;
         }
 
-        var entity = new Entity(RunEntity, runId)
+        var created = await _runs.TryCreateRunAsync(
+            new DurableRunCreate<IntakeRunState>(
+                runId,
+                Name: $"Intake run {runId:N}",
+                Parents: new Dictionary<string, EntityReference>(StringComparer.Ordinal) { [RunRequest] = new(RequestEntity, requestId) },
+                CorrelationId: correlationId,
+                IdempotencyKey: $"intake-run-{runId:N}",
+                State: state,
+                InitiatedBy: initiatedBy,
+                IsSameRun: row => row.Parent(RunRequest) == requestId && row.JobType == (int)ProcessingJobType.IntakeRun),
+            _ownership,
+            ct).ConfigureAwait(false);
+        switch (created.Outcome)
         {
-            [RunName] = $"Intake run {runId:N}",
-            [RunJobType] = new OptionSetValue((int)ProcessingJobType.IntakeRun),
-            [RunStatus] = new OptionSetValue((int)ProcessingJobStatus.Pending),
-            [RunRequest] = new EntityReference(RequestEntity, requestId),
-            [RunCorrelation] = correlationId,
-            [RunIdempotencyKey] = $"intake-run-{runId:N}",
-            [RunState] = Serialize(state, runId),
-        };
-        if (initiatedBy is { } user && user != Guid.Empty)
-        {
-            entity[RunInitiatedBy] = new EntityReference("systemuser", user);
-        }
-
-        var owner = await _ownership.ResolveOwnerAsync(RecordOwnershipContext.ForChild(entity), ct).ConfigureAwait(false);
-        if (!owner.IsOwned)
-        {
-            _logger.LogWarning("Intake run {RunId} not created: no owner resolved for request {RequestId} ({ReasonCode})",
-                runId, requestId, owner.RefusalCode);
-            throw new IntakeRunOwnerRefusedException(runId, owner.RefusalCode ?? "record_owner_unresolved");
-        }
-
-        entity["ownerid"] = new EntityReference("team", owner.OwningTeamId!.Value);
-        owner.StampCreatorOn(entity);
-
-        try
-        {
-            await _entities.CreateAsync(entity, ct).ConfigureAwait(false);
-            return new IntakeRunCreation(runId, Created: true);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
-        {
-            // A duplicate create (the door retried) fails on the primary key: the run already exists. Anything else rethrows.
-            var existing = await ReadRunAsync(runId, ct).ConfigureAwait(false);
-            if (existing is null)
-            {
-                throw;
-            }
-
-            if (existing.RequestId != requestId || existing.JobType != (int)ProcessingJobType.IntakeRun)
-            {
+            case DurableRunCreateOutcome.OwnerRefused:
+                _logger.LogWarning("Intake run {RunId} not created: no owner resolved for request {RequestId} ({ReasonCode})",
+                    runId, requestId, created.OwnerRefusal);
+                throw new IntakeRunOwnerRefusedException(runId, created.OwnerRefusal ?? "record_owner_unresolved");
+            case DurableRunCreateOutcome.AnotherRun:
                 throw new InvalidOperationException($"Run {runId} exists but is not this request's intake run.");
-            }
-
-            return new IntakeRunCreation(runId, Created: false);
+            default:
+                return new IntakeRunCreation(runId, Created: created.Outcome == DurableRunCreateOutcome.Created);
         }
     }
 
