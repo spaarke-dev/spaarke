@@ -79,7 +79,7 @@
          either of them works with the role. If it fails, both roles are taken back.
 
     THE ACCESS TOKEN: -Apply refuses, with exit code 1 and before it reads or writes anything, while the token has less than 30 minutes left or
-    when its expiry cannot be read. Run 'az logout', then 'az login', and start again. -Verify, the dry run and -Revert do not ask it.
+    when its expiry cannot be read. Start again when the token has expired; 'az logout' and 'az login' renew it at once, for everything on the computer that uses az. -Verify, the dry run and -Revert do not ask it.
 
     ORDER, per target: deploy the build the target needs -> dry run, every precondition OK -> the owner's go -> -Apply with the
     confirmation switch -> -Verify. IpRenewalRow comes after the key removal. While a column is being secured, only a System Administrator

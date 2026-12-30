@@ -1051,7 +1051,7 @@ Describe 'Set-IpFieldSecurity.ps1 (mocked Dataverse)' {
             $r.Error | Should -BeNullOrEmpty
             $r.ExitCode | Should -Be 1
             $r.Output | Should -Match "REFUSED: $Pattern; -Apply needs a token with at least 30 minutes left\. Nothing was written\."
-            $r.Output | Should -Match "run 'az logout', then 'az login', and run this command again"
+            $r.Output | Should -Match "Wait until the token has expired, then run this command again"
             $w.Writes.Count | Should -Be 0
             Should -Invoke Invoke-RestMethod -Times 0 -Exactly
         }

@@ -494,7 +494,7 @@ if ($IsIpTarget -and $Apply -and -not $Revert) {
     if ($null -eq $minutesLeft -or $minutesLeft -lt $MinimumTokenMinutes) {
         $why = if ($null -eq $minutesLeft) { 'when the access token expires could not be read' } else { "the access token has less than $MinimumTokenMinutes minutes left" }
         Write-Host "`nREFUSED: $why; -Apply needs a token with at least $MinimumTokenMinutes minutes left. Nothing was written." -ForegroundColor Red
-        Write-Host "  Get a fresh token: run 'az logout', then 'az login', and run this command again. Without the sign-out az can return the same token until shortly before it expires." -ForegroundColor Red
+        Write-Host "  Wait until the token has expired, then run this command again: az fetches a fresh one by itself. To go on at once: 'az logout', then 'az login'; that signs out everything on this computer that uses az." -ForegroundColor Red
         exit 1
     }
 }
