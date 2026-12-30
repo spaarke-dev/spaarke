@@ -1,6 +1,6 @@
 # Current state — release-coordinator
 
-> **Last Updated**: 2026-12-30 ~06:36Z. State, not history: rewrite at every checkpoint.
+> **Last Updated**: 2026-12-30 ~07:55Z. State, not history: rewrite at every checkpoint.
 > Conditions for gates and later deploys: `notes/conditions.md`. Deployed work: `notes/deploy-log.md`. How-to: `notes/lessons.md`. Standing rules: `CLAUDE.md`.
 
 ## Quick Recovery (READ THIS FIRST)
@@ -8,7 +8,7 @@
 | Field | Value |
 |---|---|
 | **Active** | **Build 112 is LIVE on dev** since 05:09:20Z 2026-12-30 (server `5c23b8f816`, Console `79d4084b32`, six more files). Watch PASSED 05:41Z |
-| **Next action** | Collect the results of the checks that run on dev since 06:30Z (list under "Build 112"); log each in `notes/deploy-log.md`. When they are done, prepare build 113 |
+| **Next action** | IP's test on 112 has NOT started: it waits for the owner's sign-in in IP's Browser pane. Asked IP 07:5xZ to test on 113 instead (with its #4954). On its yes: prepare 113, with AGREE from uac-r2, IP and rules-engine on the exact SHA. On its no: 113 waits for IP's test |
 | **Expect** | IP's message right before its first test right, then its results; intake's "ended" after the owner's approval of RQST-0034 |
 | **Not to do** | Nothing at ACME, no cut commit yet. No build with #4841 to an environment without its nine columns (dev has them). No antivirus change. No Console or IP page from `973580ff5c` or later before its server |
 | **Background** | Two-hourly session check (this session's CronList, `17 */2 * * *`). The PC is loaded, `az` is slow: run Azure commands in parallel with timeouts. Tell system-monitor if a program hangs at start |
@@ -19,7 +19,7 @@
 Full entry with hashes, times and results: `notes/deploy-log.md`. Passed: side pane, ebilling #4841, ai-consolidation (chat delete included; no server start until 06:33Z, as uac-r2 asked), first part of the sign-in checks, watch, memory test (four at once, about 3 GB, 2,869 MB held at 06:20Z).
 
 **Running or open:**
-- IP: its checks from 06:30Z ("TEST IP 112"), result per step to me and provisioning. The first right closes the way back to 111: log it, tell uac-r2 and rules-engine.
+- IP: test not started (owner's sign-in, see the next action). The first right closes the way back to 111: log it, tell uac-r2 and rules-engine.
 - specialist-legal-agents: ten reviews done 06:49Z, all completed; looks at one that took 595 s (job lock renewed for 10 minutes).
 - intake: RQST-0034 waits for the owner's approval since 07:12Z (tests #4895). No server restart in the minutes around the approval; while it still waits a restart is fine, tell intake first.
 - mcp-r3: done. Dev holds about 2.9 GB of 8 GB since the memory test (0.8 before), steady; read it again before 113 and after the restart.
@@ -30,7 +30,7 @@ Full entry with hashes, times and results: `notes/deploy-log.md`. Passed: side p
 
 ## Build 113: not started
 
-- **Server changes on master since 112:** #4939 `771bf933dc` (ebilling), #4946 `a99d53976f` (IP, record stamps), #4949 `557da21adf` (data-onboarding), #4944 `d006c5039d` (word-add-in, #4916: tell it the build number, and every save that ends Failed with OFFICE_012 "The document is saved, but"). Also #4959 `a743357419` (mcp-r2, Copilot wording #4894: tell it build and SHA, it repeats its check). Expected: messaging #4952, IP #4954.
+- **Server changes on master since 112:** #4939 `771bf933dc` (ebilling), #4946 `a99d53976f` (IP, record stamps), #4949 `557da21adf` (data-onboarding), #4944 `d006c5039d` (word-add-in, #4916: tell it the build number, and every save that ends Failed with OFFICE_012 "The document is saved, but"). Also #4959 `a743357419` (mcp-r2, Copilot wording #4894: tell it build and SHA, it repeats its check). Also #4954 `4590f9232d` (IP, renewal details by rights). Expected: messaging #4952 (all green, told 07:5xZ), spa-r4 #4963 (waits for uac-r2).
 - Not before tonight's checks on 112 have ended: a deploy restarts dev. Tell mcp-r3 the time of any restart.
 - Scripts of 112 as the model, in `C:/Users/ralph/AppData/Local/Temp/claude/s/842711544126/scratchpad`: `build112.ps1`, `pages112.ps1`, `go112.ps1`, `go112b.ps1`, `saveweb.py save|show`, `extra109.sh`, `hum3.py` (survey, since-time inside). Ask uac-r2, IP and rules-engine for AGREE on the exact SHA.
 
@@ -76,14 +76,15 @@ Imported 00:38Z, stored definitions right; NOT live in the app. The server's app
 | Other web resources | No single commit; full read-back of 301 on 2026-12-23 ~19:00Z | Restore points, `drift-20261223T1900Z` |
 | PCF | 24 controls, own versions; newest from `e25dd1a715` (2026-12-26): CommunicationActions 1.3.36, CommunicationConversationPanel 1.18.21, CommunicationMessageActions 1.0.15, SemanticSearchControl 1.1.103; CommunicationTimeline 1.0.17 from `aee6f64718`; FormWizardHost 1.0.2 from `4b9813e656` (2026-12-28 11:52Z) | Previous solution version; live files `pcf\*-build102-round` |
 
-## Open for the owner (survey of the sessions, 2026-12-30 05:59Z; next check compares with it)
+## Open for the owner (survey of the sessions, 2026-12-30 07:51Z; next check compares with it)
 
 The owner answers in the session that asked. Test data on dev: allowed inside the limits of root `CLAUDE.md` §6. Security details stay in the session that asked: this file is public.
 
 1. intake `local_2df7a54d-6642-484c-b142-188761c4df4e`: a one-time sign-in as Test User 1 with the command in its last message (12:2xZ). Also: a sign-in with the own account in ITS browser pane, for the look at the reconciliation page. Submitting a document from Copilot: (A) a small card where the person presses Submit (its and my recommendation), or (B) only the status question for now.
 2. ebilling `local_30cf05b5-ae55-4588-9fbb-b39b1093d5f6`: publish test passed 03:41Z, #4841 merged (`5c23b8f816`); nothing open.
 5. provisioning `local_c07833dc-a83d-4b31-af51-ec9ad3fd594f`, for the ACME cut: one ordinary e-mail with an attachment to the dev shared mailbox; the look at Invoice Review, Procedures and Financials on dev. Also here, optional: the name of an ordinary ACME user for the save test. Later: the control plane deploy with #4945.
-6. uac-r2 `local_94feedd9-4df1-43b0-b64b-8f530ca3626a`: later, data-onboarding's three batch columns.
+6. uac-r2 `local_94feedd9-4df1-43b0-b64b-8f530ca3626a`: NEW: when to set the two IP column locks on dev (recommend: after IP's test, as IP proposes). Later, data-onboarding's three batch columns.
+34. IP `local_81160a7a-39e8-4363-82bb-3c1491cfb17d`: NEW, first in line: sign in to dev in ITS Browser pane; its test run and the ACME cut wait for it.
 7. ci-self-hosting `local_2bd1e4d1-f78e-4e18-93de-aeb33d98fc82`: NEW: add the ten alert resources to ACME now (its recommendation: yes, about 25 dollars a month; ACME changes only on the owner's own go there). Also: customers in their own Azure tenant sending alerts to Spaarke (recommend: not for now). Production window test: when convenient.
 9. `local_66265b0f-2d0e-43be-8529-dc63cfd08a91`: move the daily run until after the nightly checks (recommend yes). (CommunicationTimelineRegarding: deleted from dev 16:43Z on the owner's yes, see the deploy log.)
 10. accelerator-claude-r2 `local_a9fa34df-9cec-42c2-879e-e8a1ab01c174`: run L1 in Claude.
@@ -99,10 +100,10 @@ The owner answers in the session that asked. Test data on dev: allowed inside th
 28. spa-r4: bell every 5 minutes (#4938) and message threads (#4947) answered, both live on the dev portal; its check of #4947 is running.
 29. system-monitor `local_c77256be-5437-4c17-a693-ba947ce9cd45`: PC restart: the hang has eased, it now suggests waiting; nothing to decide. My two-hourly check is session-only: after a restart look at CronList.
 
-25. admin monitoring `local_734d80f5-4971-40eb-881a-328cd02b2d29`: look at the empty "Held e-mails" view on dev. Its merge question (#4940) is covered by root CLAUDE.md section 6, and it is merged (`e33aa4b318`). messaging `local_200a8a1d-f1a7-42d0-8e6b-76cf53c42dca`: auto-merge for #4952 asked again after the rule was named (recommend yes; no second message from me), and its test Message on dev. rre-601: done, can be archived.
+25. admin monitoring `local_734d80f5-4971-40eb-881a-328cd02b2d29`: look at the empty "Held e-mails" view on dev. Its merge question (#4940) is covered by root CLAUDE.md section 6, and it is merged (`e33aa4b318`). messaging `local_200a8a1d-f1a7-42d0-8e6b-76cf53c42dca`: its test Message on dev (#4952 is green, it merges itself). rre-601: done, can be archived.
 30. ai-consolidation `local_f1dc2d00-b5fb-4521-a8b0-dc3eca6ef66f`: NEW: two checks that need the owner: a second person in the same browser profile (#4901), a source withdrawn and given back. One sitting. uac-r2: the first must pass on dev before ACME's users get the version, not before naming it; the second is no condition.
 33. code-reuse `local_3dd16224-8038-4d8d-a0bc-81c2570fc793`: NEW: six sign-in steps in an incognito window (about 5 minutes; needed before library 2.2.0 goes anywhere else, ACME included). Then: the sign-in screen for 18 older pages, and the go for 2.2.0.
-31. intake `local_2df7a54d-6642-484c-b142-188761c4df4e`: NEW: approve RQST-0034 (made-up NDA; last check of the status e-mails). Also `local_2df7a54d-6642-484c-b142-188761c4df4e`: RQST-0032 and RQST-0033 stay at Awaiting approval as test records: nobody decides them.
+31. intake `local_2df7a54d-6642-484c-b142-188761c4df4e`: approve RQST-0034 (made-up NDA; last check of the status e-mails), signed in to the Console as Test User 1: the owner's own account is not in the approving team. Also `local_2df7a54d-6642-484c-b142-188761c4df4e`: RQST-0032 and RQST-0033 stay at Awaiting approval as test records: nobody decides them.
 32. specialist-legal-agents `local_4b9e6f54-af11-4f41-854e-60f66968649b`: treat three "Helios" files on master as false positives of its scan (its question; not checked by me).
 23. word-add-in (#4944 merged): run the live check of its first fix on dev (two test users, one marked e-mail, one test record; recommend yes, it stays inside the test data rule). Do not nudge.
 22. Worktree `C:\code_files\spaarke-wt-qa-4046` holds an uncommitted edit to `host-budget.json`: keep or drop is the owner's decision; nobody touches it.
