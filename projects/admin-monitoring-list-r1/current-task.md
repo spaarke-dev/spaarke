@@ -7,9 +7,9 @@
 | Field | Value |
 |-------|-------|
 | **Task** | 023c, held e-mail: clickable list. 21 of 30 done; PR 4688, 4838, 4872 and 4889 are on master |
-| **Step** | 023c: server code, both scripts and C# tests written; next Pester tests, docs, review, full tests, pull request |
+| **Step** | 023c: pull request #4929 open; review by uac-r2 and the checks |
 | **Status** | in progress on `work/admin-monitoring-list-r1-step2d`; uac-r2 agreed to the shape on 2026-12-29, with conditions (private notes folder, `uac-r2-answer-023c-shape-2026-12-29.md`) |
-| **Next Action** | Finish the tests of 023c (Pester: view id equals `SystemAlertLinks.HeldEmailsViewId`; form link class). Then docs (FR-06, NFR-04, FR-27, design section 5, data model, guide, notes 023c), one Opus review, full tests, size, PR. Send uac-r2: full SHA, list of fixed texts, and the change they have not seen (column `sprk_link` gets the format URL and holds the full address, because a plain text field cannot be clicked). Scripts on dev: the owner's yes; schema script first, then the screen script, then the build |
+| **Next Action** | Merge #4929 when uac-r2 agrees to the head and every check is clean; send the SHA to uac-r2 and the release coordinator; board Tasks Completed 22. Then ask the owner for the two scripts on dev: `Set-SystemAlertSchema.ps1`, then `Deploy-SystemAlertUi.ps1`, before the build that writes the link |
 
 ## State
 

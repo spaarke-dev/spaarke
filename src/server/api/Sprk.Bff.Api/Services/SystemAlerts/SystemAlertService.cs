@@ -58,8 +58,8 @@ public sealed class SystemAlertService
     /// <summary>The text of the link to the row, in the bell and in the e-mail.</summary>
     private const string LinkText = "Open the alert";
 
-    /// <summary>The most open rows of held e-mails one read returns: the most Dataverse returns at once.</summary>
-    private const int MaxOpenRows = 5000;
+    /// <summary>The most rows Dataverse returns in one page.</summary>
+    private const int PageSize = 5000;
 
     private static readonly string[] ReadColumns = [SystemAlertColumns.Status, SystemAlertColumns.TimesSeen, RowVersionColumn];
 
@@ -140,33 +140,44 @@ public sealed class SystemAlertService
 
     /// <summary>
     /// The open and acknowledged rows of <see cref="SystemAlertCode.CommunicationsHeldEmail"/>, by row id (FR-27). Only to decide which of these
-    /// same rows to write: nothing about an e-mail is decided from them (FR-19). Unlike the other calls it throws when it cannot read.
+    /// same rows to write: nothing about an e-mail is decided from them (FR-19). Unlike the other calls it throws when it cannot read them all.
     /// </summary>
-    /// <returns>The rows, and whether these are all of them.</returns>
-    public async Task<(IReadOnlyDictionary<Guid, OpenHeldEmailRow> Rows, bool Complete)> ReadOpenHeldEmailRowsAsync(CancellationToken ct = default)
+    public async Task<IReadOnlyDictionary<Guid, OpenHeldEmailRow>> ReadOpenHeldEmailRowsAsync(CancellationToken ct = default)
     {
         var query = new QueryExpression(EntityLogicalName)
         {
             ColumnSet = new ColumnSet(
                 SystemAlertColumns.Key, SystemAlertColumns.ReasonCode, SystemAlertColumns.CorrelationId, SystemAlertColumns.Affected),
-            TopCount = MaxOpenRows,
+            PageInfo = new PagingInfo { Count = PageSize, PageNumber = 1 },
         };
         query.Criteria.AddCondition(
             SystemAlertColumns.Status, ConditionOperator.In, (int)SystemAlertStatus.Open, (int)SystemAlertStatus.Acknowledged);
         query.Criteria.AddCondition(SystemAlertColumns.Key, ConditionOperator.BeginsWith, AlertSubject.HeldEmailKeyStart);
+        query.AddOrder(EntityLogicalName + "id", OrderType.Ascending); // the pages need a fixed order
 
-        using var limit = new CancellationTokenSource(RowTimeLimit, _time);
-        using var stop = CancellationTokenSource.CreateLinkedTokenSource(limit.Token, ct);
-        var rows = (await RunUntilAsync(token => _entities.RetrieveMultipleAsync(query, token), stop.Token).ConfigureAwait(false)).Entities;
-
-        return (rows.ToDictionary(
-                row => row.Id,
-                row => new OpenHeldEmailRow(
+        var rows = new Dictionary<Guid, OpenHeldEmailRow>();
+        while (true)
+        {
+            using var limit = new CancellationTokenSource(RowTimeLimit, _time);
+            using var stop = CancellationTokenSource.CreateLinkedTokenSource(limit.Token, ct);
+            var page = await RunUntilAsync(token => _entities.RetrieveMultipleAsync(query, token), stop.Token).ConfigureAwait(false);
+            foreach (var row in page.Entities)
+            {
+                rows[row.Id] = new OpenHeldEmailRow(
                     AlertSubject.HeldEmailOfRow(row.Id, row.GetAttributeValue<string>(SystemAlertColumns.Key)),
                     row.GetAttributeValue<string>(SystemAlertColumns.ReasonCode),
                     row.GetAttributeValue<string>(SystemAlertColumns.CorrelationId),
-                    row.GetAttributeValue<int?>(SystemAlertColumns.Affected))),
-            rows.Count < MaxOpenRows);
+                    row.GetAttributeValue<int?>(SystemAlertColumns.Affected));
+            }
+
+            if (!page.MoreRecords)
+            {
+                return rows;
+            }
+
+            query.PageInfo.PageNumber++;
+            query.PageInfo.PagingCookie = page.PagingCookie;
+        }
     }
 
     /// <summary>

@@ -261,6 +261,23 @@ public sealed class HeldEmailListTests
         StatusOf(Row(RowIdOf("mail-1"))).Should().Be(Open);
     }
 
+    // More open rows than one page of Dataverse holds: all are read, so the settled ones still close.
+    [Fact]
+    public async Task Run_MoreOpenRowsThanOnePage_ClosesThemAll()
+    {
+        const int count = 5001;
+        for (var i = 0; i < count; i++)
+        {
+            var problem = SystemAlertProblem.For(
+                SystemAlertCode.CommunicationsHeldEmail, AlertSubject.HeldEmail(null, i, SystemAlertReason.HeldEmail("Unknown")))!;
+            _bed.Rows.Seed(new Entity(Table, problem.RowId) { ["sprk_key"] = problem.Key, ["sprk_alertstatus"] = new OptionSetValue(Open) });
+        }
+
+        (await _bed.RunAsync()).Success.Should().BeTrue();
+
+        ListRows().Should().HaveCount(count).And.OnlyContain(row => StatusOf(row) == Closed);
+    }
+
     // The alert that rings does not depend on the list.
     [Fact]
     public async Task Run_RowsOfTheListUnreadable_StillRaisesTheAlertThatRings()

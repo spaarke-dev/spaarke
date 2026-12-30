@@ -176,7 +176,7 @@ public sealed class SystemAlertSweepJob : IScheduledJob
     /// </remarks>
     private async Task CheckHeldEmailListAsync(DeadLetterQueueService queues, CancellationToken ct)
     {
-        var (rows, allRows) = await _alerts.ReadOpenHeldEmailRowsAsync(ct).ConfigureAwait(false);
+        var rows = await _alerts.ReadOpenHeldEmailRowsAsync(ct).ConfigureAwait(false);
         var (emails, wholeQueue) = await queues.ReadHeldEmailsAsync(ct).ConfigureAwait(false);
 
         var held = new HashSet<Guid>();
@@ -203,7 +203,7 @@ public sealed class SystemAlertSweepJob : IScheduledJob
             }
         }
 
-        if (!allRows || !wholeQueue)
+        if (!wholeQueue)
         {
             return;
         }
