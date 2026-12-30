@@ -17,7 +17,8 @@ namespace Sprk.Onboarding.Job.Stages.Validate.Dedupe;
 
 /// <summary>A source row of a pair, with its values in the asked columns in the form of <see cref="MatchValue"/>, whether or not they are to be
 /// withheld.</summary>
-internal sealed record ReadSide(MatchSide Side, IReadOnlyDictionary<string, string?> Values);
+/// <param name="NotShown">The asked columns in which the row states something that has no value to show. Their value is null.</param>
+internal sealed record ReadSide(MatchSide Side, IReadOnlyDictionary<string, string?> Values, IReadOnlySet<string> NotShown);
 
 /// <summary>The record of a pair.</summary>
 /// <param name="AccessRank">The rank of its level; null: not known.</param>
@@ -59,7 +60,7 @@ internal sealed class MatchSides(
         CancellationToken ct)
     {
         var nodes = new Dictionary<int, Node>();
-        var sides = new Dictionary<int, (string? Name, Dictionary<string, string?> Values)>();
+        var sides = new Dictionary<int, (string? Name, Dictionary<string, string?> Values, List<string> Stated)>();
         var sourceIds = new Dictionary<int, string?>();
         var shown = new List<(int Row, string Column, int Parent)>(); // a parent shown by its source id, which its own row holds
         HashSet<int> open = [.. wanted.Keys];
@@ -100,7 +101,8 @@ internal sealed class MatchSides(
                     if (wanted.TryGetValue(number, out var asked))
                     {
                         sides[number] = (NameOf(table, staged.Values), asked.ToDictionary(
-                            column => column, column => ValueOf(column, staged.Values, parents, bound, columns), StringComparer.Ordinal));
+                            column => column, column => ValueOf(column, staged.Values, parents, bound, columns), StringComparer.Ordinal),
+                            [.. asked.Where(column => TransformValues.Trimmed(staged.Values.GetValueOrDefault(column)) is not null)]);
                         shown.AddRange(parents.Where(parent => !parent.Column.IsSourceId && asked.Contains(parent.Lookup.Column))
                             .Select(parent => (number, parent.Lookup.Column, RowWithKey(index, decided, parent))).Where(parent => parent.Item3 >= 0));
                     }
@@ -139,7 +141,8 @@ internal sealed class MatchSides(
                     IsSecure = isSecure,
                     AccessRank = facts.RankOf(side.Key),
                 },
-                side.Value.Values);
+                side.Value.Values,
+                side.Value.Stated.Where(column => side.Value.Values[column] is null).ToHashSet(StringComparer.Ordinal));
         });
     }
 

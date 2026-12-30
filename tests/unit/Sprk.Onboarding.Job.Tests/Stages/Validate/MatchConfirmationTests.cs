@@ -532,6 +532,79 @@ public class MatchConfirmationTests
             .Should().Equal(new Dictionary<string, string?> { [Matters] = null, [Events] = "valuesNotKnown" });
     }
 
+    [Theory]
+    [InlineData(5000)]
+    [InlineData(1)]
+    public async Task RowsWithOneSourceId_AreInNoPair_AndLeaveTheOthersTheirs(int rowsPerPart)
+    {
+        var scene = Levels((long)Restricted, (long)Limited);
+        scene.RowsPerPart = rowsPerPart;
+        scene.With(Events, Row("events", "e1", (EventName, "Vole"), (Level, (long)Restricted)), Row("events", "e2", (EventName, "Vole"), (Level, (long)Limited)),
+                Row("events", "e2", (EventName, "Vole"), (Level, (long)Limited)))
+            .Rule("events", "by_name", SourceDuplicate.KeepFirst, ExistingDuplicate.Flag, EventName);
+        scene.Schema.Column(Events, Choice(Level));
+        scene.Pairs.People.Confirmed = _ => true;
+
+        await scene.CheckAsync();
+
+        // What the BFF asks of a file: every pair whole, and each id once.
+        var file = FileOf(scene);
+        file.Pairs.Should().OnlyContain(pair => MatchPairs.InvalidMember(pair) == null);
+        file.Pairs.Select(pair => MatchPairs.IdOf(file.BatchId, file.MapRunId, pair)).Should().OnlyHaveUniqueItems();
+        file.Pairs.Should().ContainSingle().Which.Table.Should().Be(Matters);
+        Section(scene)["confirmedByTable"]!.ToJsonString().Should().Be("""{"sprk_matter":1}""");
+        Section(scene)["toConfirm"]!["total"]!.GetValue<long>().Should().Be(0, "no rule is applied to a row whose source id another row has");
+    }
+
+    [Theory]
+    [InlineData(0, "p2", "secureOrNotDecided")]
+    [InlineData(2, "p2", "secureOrNotDecided")]
+    [InlineData(0, "p1", "secureOrNotDecided")]
+    [InlineData(2, "p1", "secureOrNotDecided")]
+    [InlineData(1, "p1", null)]
+    [InlineData(1, "p2", null)]
+    public async Task ALookupThatGivesAccess_AndNamesNoParentThatCanBeShown_LeavesThePairUnconfirmed(int records, string naming, string? bar)
+    {
+        var scene = new ParentScene().Rule("patents", "by_name", SourceDuplicate.KeepFirst, ExistingDuplicate.Flag, MatterName)
+            .With(Clients, Row("clients", "c1", (FirmName, "Zebra")))
+            .With(Matters, [.. new[] { "p1", "p2" }.Select(id => Row("patents", id, (MatterName, "Lynx"), (Firm, id == naming ? "Walrus" : "Zebra")))]);
+        scene.Conferring[Matters] = [Firm];
+        scene.Schema.Column(Matters, Lookup(Firm, Clients));
+        scene.Schema.Column(Clients, new ColumnMetadata(FirmName, "String", true, false, null, IsValidForCreate: true));
+        for (var at = 0; at < records; at++)
+        {
+            scene.Records.Add(Clients, null, columns: [(FirmName, "Walrus")]);
+        }
+
+        scene.Pairs.People.Confirmed = _ => true;
+
+        await scene.CheckAsync();
+
+        Section(scene)["confirmed"]!["total"]!.GetValue<long>().Should().Be(bar is null ? 1 : 0);
+        Section(scene)["toConfirm"]!["entries"]!.AsArray().Select(pair => (string?)pair!["cannotBeConfirmed"]).Should().Equal(bar is null ? [] : [bar]);
+        scene.PairsFile!.ToString().Should().NotContain("Walrus").And.NotContain("Zebra");
+    }
+
+    [Theory]
+    [InlineData("p1")]
+    [InlineData("p2")]
+    public async Task ALookupThatNamesARowWithoutASourceId_CannotBeShown_AndLeavesThePairUnconfirmed(string naming)
+    {
+        var scene = new ParentScene().Rule("patents", "by_name", SourceDuplicate.KeepFirst, ExistingDuplicate.Flag, MatterName)
+            .With(Clients, Row("clients", "c1", (FirmName, "Zebra")), Row("clients", null, (FirmName, "Walrus")))
+            .With(Matters, [.. new[] { "p1", "p2" }.Select(id => Row("patents", id, (MatterName, "Lynx"), (Firm, id == naming ? "Walrus" : "Zebra")))]);
+        scene.Conferring[Matters] = [Firm];
+        scene.Schema.Column(Matters, Lookup(Firm, Clients));
+        scene.Schema.Column(Clients, new ColumnMetadata(FirmName, "String", true, false, null, IsValidForCreate: true));
+        scene.Pairs.People.Confirmed = _ => true;
+
+        await scene.CheckAsync();
+
+        BarOf(scene).Should().Be("valuesNotKnown");
+        FileOf(scene).Pairs.Should().BeEmpty("a person would see a blank where the row states a parent");
+        scene.PairsFile!.ToString().Should().NotContain("Walrus").And.NotContain("Zebra");
+    }
+
     [Fact]
     public async Task MorePairsThanMayBeAskedAbout_AreLeftUnconfirmed_AndTheReportSaysSo()
     {

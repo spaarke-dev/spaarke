@@ -33,7 +33,10 @@ internal sealed record JudgedPairs(IReadOnlySet<int> Confirmed, IReadOnlyDiction
 /// <see cref="MatchPairs.BarOf"/> lets anybody confirm. A pair with a bar is not asked about, and an answer that is not known is no
 /// confirmation.</para>
 /// <para><b>The file</b> holds the pairs that are not confirmed first, up to <see cref="MatchPairs.MaxPairs"/> and
-/// <see cref="MatchPairs.MaxFileBytes"/>. One that does not fit is left out for the next, and one that never fits cannot be confirmed. It is made also without a pair, so that an older file of the batch is never the last one.</para>
+/// <see cref="MatchPairs.MaxFileBytes"/>. One that does not fit is left out for the next. It is made also without a pair, so that an older file of the batch is never the
+/// last one.</para>
+/// <para><b>Not judged</b>, so neither in the file nor asked about, is a pair that never fits, and one with a column that states something no value
+/// can be shown for.</para>
 /// <para><b>Logs</b> carry counts, never a value.</para>
 /// <para>Component justification (CLAUDE.md section 11): Existing: <see cref="DedupeCheck"/>. Extension: it says which pairs there are, and
 /// holds no value. Cost of doing nothing: a confirmation would change nothing, and nobody could see what to confirm.</para>
@@ -113,8 +116,10 @@ internal sealed class MatchConfirmations(
                         Standing = standing is null || standing.Side.IsWithheld ? null : standing.Values[column],
                     })],
                 };
+                var isShown = match.Row.IsWithheld || match.StandingRow?.IsWithheld == true
+                    || !columnsOf[pair.Row].Any(column => side.NotShown.Contains(column) || standing?.NotShown.Contains(column) == true);
                 var bytesOf = JsonSerializer.SerializeToUtf8Bytes(match).Length + 1; // and a comma
-                var isWhole = MatchPairs.InvalidMember(match) is null && bytesOf <= MatchPairs.MaxFileBytes - Envelope
+                var isWhole = isShown && MatchPairs.InvalidMember(match) is null && bytesOf <= MatchPairs.MaxFileBytes - Envelope
                     && (recordId is null || record?.Values is not null);
                 var bar = isWhole ? MatchPairs.BarOf(match, record is null ? null : new MatchRecordAccess(record.AccessRank)) : MatchPairBar.NotJudged;
                 made.Add((pair.Row, match, bar, bar is MatchPairBar.None ? MatchQuestion.Of(file, match, record?.Values) : null, bytesOf));
@@ -122,7 +127,7 @@ internal sealed class MatchConfirmations(
         }
 
         var confirmed = await ConfirmedAsync(context, made, ct).ConfigureAwait(false);
-        var bytes = FileOf(file, made.Where(pair => MatchPairs.InvalidMember(pair.Pair) is null)
+        var bytes = FileOf(file, made.Where(pair => pair.Bar is not MatchPairBar.NotJudged)
             .OrderBy(pair => confirmed.Contains(pair.Row)).ThenBy(pair => pair.Bar is not MatchPairBar.None).ThenBy(pair => pair.Row).Select(pair => (pair.Pair, pair.Bytes)), out var listed);
         logger.LogInformation("Pairs judged. BatchId={BatchId} MapRunId={MapRunId} Found={Found} Judged={Judged} Barred={Barred} Confirmed={Confirmed} Listed={Listed}",
             context.BatchId, context.MapRunId, found.Count, made.Count, made.Count(pair => pair.Bar is not MatchPairBar.None), confirmed.Count, listed);
