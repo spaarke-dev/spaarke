@@ -590,7 +590,8 @@ public sealed class CoreAncestorStampReconciliationJob : IScheduledJob
         catch (ProcessingLockUnavailableException)
         {
             // #4300: not "held": the claims' store gave no answer, and the next row would wait for the same. The row counts as failed, and the
-            // run stops here and ends as an error; the next run finds the row stale again.
+            // run stops here and ends as an error; a later run finds the row stale again (after a truncated scan,
+            // once the scan has come round to it).
             counts.RepairFailures++;
             throw;
         }

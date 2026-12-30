@@ -147,6 +147,30 @@ public class TodoAssigneeOwnerReconciliationJobTests
         _world.OwnerOf("sprk_decisionrecord", record).Should().Be(DataversePrincipalRef.Team(OtherBuTeam));
     }
 
+    [Fact(DisplayName = "#4300: the claims' store fails in a nightly pass that was cut off — the rows before the saved cursor are not lost; the next run re-owns them")]
+    public async Task ClaimsStoreFails_InATruncatedNightlyPass_NextRunReownsTheRowsBeforeTheCursor()
+    {
+        PersonalToDo(modified: BeforeNightly.AddDays(-10)); // outside the watermark window: only the nightly pass reads its rows
+        LinkAssignee(Eligible(Assignee));
+        var signals = new[] { Row("sprk_signal", GeneralTeam), Row("sprk_signal", GeneralTeam) };
+        var redis = new LockRedis { Down = true };
+        var job = Job(writes: "true", pageSize: 1, maxPages: 1, claims: redis.NewInstance());
+        _clock.SetUtcNow(BeforeNightly.AddHours(2)); // 03:00 UTC
+
+        var cutOff = await job.ExecuteAsync(Context(), CancellationToken.None);
+        cutOff.Success.Should().BeFalse();
+        Result(cutOff).GetProperty("truncated").GetBoolean().Should().BeTrue("the pass read one of the two rows and saved its cursor");
+        _webApi.ConditionalWrites.Should().BeEmpty();
+
+        redis.Down = false;
+        _clock.Advance(TimeSpan.FromMinutes(5));
+        var next = await job.ExecuteAsync(Context(), CancellationToken.None);
+
+        Result(next).GetProperty("carriedToDos").GetInt32().Should().Be(1);
+        signals.Should().OnlyContain(s => _world.OwnerOf("sprk_signal", s) == DataversePrincipalRef.Team(OtherBuTeam),
+            "the row before the cursor is read through its carried To Do, the other one by the continued pass");
+    }
+
     // ── No single eligible assignee → the To Do's own team ────────────────────────────────────────────────────────────
 
     [Theory(DisplayName = "148: no single enabled assignee (none, several, disabled) — the To Do's own team, counted per reason")]

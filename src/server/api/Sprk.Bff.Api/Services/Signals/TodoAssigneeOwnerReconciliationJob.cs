@@ -239,10 +239,25 @@ public sealed class TodoAssigneeOwnerReconciliationJob : IScheduledJob
 
             if (writesEnabled)
             {
-                foreach (var row in stale)
+                var settled = 0;
+                try
                 {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    await RepairAsync(run, idempotency, row, cancellationToken).ConfigureAwait(false);
+                    foreach (var row in stale)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        await RepairAsync(run, idempotency, row, cancellationToken).ConfigureAwait(false);
+                        settled++;
+                    }
+                }
+                finally
+                {
+                    // #4300: a run that stops here (the claims' store gave no answer, or a cancel) may have saved the full pass's cursor
+                    // already, so the next run would start after these rows: carry them, on top of what is carried now.
+                    if (settled < stale.Count)
+                    {
+                        _carried.UnionWith(run.Unsettled);
+                        _carried.UnionWith(stale.Skip(settled).Select(row => row.TodoId));
+                    }
                 }
             }
 
@@ -1005,7 +1020,8 @@ public sealed class TodoAssigneeOwnerReconciliationJob : IScheduledJob
         catch (ProcessingLockUnavailableException)
         {
             // #4300: not "held": the claims' store gave no answer, and the next row would wait for the same. The row counts as failed, and the
-            // run stops here and ends as an error; the watermark does not move, so the next run reads the same rows again.
+            // run stops here and ends as an error; the watermark does not move, and the caller
+            // carries this row and the ones after it, so the next run reads them again.
             counts.RepairFailures++;
             run.Unsettled.Add(row.TodoId);
             throw;
