@@ -182,7 +182,7 @@ internal static partial class IpKeyFieldChange
     /// <summary>
     /// The change inside the reparent. <c>null</c>: written, the owner settled and the step after a re-file run. Else the answer. A write that was refused, met a
     /// conflict or got no answer is thrown, for <see cref="ApplyAsync"/>'s own answers; the same holds for one that was too late. One that is stored although its send ended
-    /// in a conflict or without an answer is written like any other (<see cref="IpProcessingJobStore.EnsureLandedAsync"/>): the reparent settles the owner by the parent and the family the right
+    /// in a fault, whatever it says, is written like any other (<see cref="IpProcessingJobStore.EnsureLandedAsync"/>): the reparent settles the owner by the parent and the family the right
     /// holds then, and everything after it runs.
     /// </summary>
     /// <remarks>

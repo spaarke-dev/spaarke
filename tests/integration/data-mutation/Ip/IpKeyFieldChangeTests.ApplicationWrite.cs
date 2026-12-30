@@ -139,8 +139,16 @@ public partial class IpKeyFieldChangeTests
     [Theory]
     [InlineData("the right", 503)]
     [InlineData("the right", 0)]
+    [InlineData("the right", 401)]
+    [InlineData("the right", 400)]
+    [InlineData("the right", 204)]
     [InlineData("the parent", 500)]
     [InlineData("the parent", 429)]
+    [InlineData("the parent", 401)]
+    [InlineData("the parent", 400)]
+    [InlineData("the parent", 204)]
+    [InlineData("append to the parent", 401)]
+    [InlineData("append to the parent", 400)]
     [InlineData("the earlier parent", 503)]
     [InlineData("the earlier parent", 0)]
     [InlineData("append to the parent", 503)]
@@ -168,6 +176,7 @@ public partial class IpKeyFieldChangeTests
             return status switch
             {
                 -1 => throw new TimeoutException("down"),
+                204 => DataverseUserResponse.Ok(200, null),
                 200 => DataverseUserResponse.Ok(200, System.Text.Json.JsonSerializer.SerializeToElement(
                     new { value = new[] { new { LogicalName = "sprk_parentrightid", IsSecured = false } } })),
                 _ => DataverseUserResponse.Fail(status, DataverseUserClientErrorCodes.ServiceError, "Scripted."),
@@ -178,6 +187,43 @@ public partial class IpKeyFieldChangeTests
 
         scripted.Should().BeTrue();
         problem.ProblemDetails.Detail.Should().Contain("nothing was changed");
+        NothingSaved();
+    }
+
+    /// <summary>The rights on a record of a table that has none on its records are refused with a 400: the privilege on the table is the answer then, also a "no". On any other
+    /// table that 400 is no answer.</summary>
+    [Theory]
+    [InlineData("OrganizationOwned", true)]
+    [InlineData("OrganizationOwned", false)]
+    [InlineData("UserOwned", false)]
+    public async Task ApplicationWrite_ATableWithoutRightsOnItsRecords_IsAnsweredByItsPrivilege(string ownership, bool held)
+    {
+        PhaseWorld(onPhase: false, parent: PctOne, filingDate: "2023-06-01");
+        const string privilege = "prvAppendTosprk_ipfilingtype_ref";
+        static DataverseUserResponse Ok(object body) => DataverseUserResponse.Ok(200, System.Text.Json.JsonSerializer.SerializeToElement(body));
+        _caller.OnGet = path =>
+        {
+            if (AsksRightsOn(path, PhaseType))
+                return DataverseUserResponse.Fail(400, DataverseUserClientErrorCodes.BadRequest, "Scripted.");
+            if (path.StartsWith("EntityDefinitions(LogicalName='sprk_ipfilingtype_ref')?", StringComparison.Ordinal))
+                return Ok(new { EntitySetName = "sprk_ipfilingtype_refs", OwnershipType = ownership, PrimaryIdAttribute = "sprk_ipfilingtype_refid", Privileges = new[] { new { PrivilegeType = "AppendTo", Name = privilege } } });
+            return path.Contains("RetrieveUserSetOfPrivilegesByNames", StringComparison.Ordinal)
+                ? Ok(new { RolePrivileges = held ? new[] { new { Depth = "Global", BusinessUnitId = Guid.NewGuid(), PrivilegeName = privilege } } : [] })
+                : null;
+        };
+
+        var result = await Change(Body(Type(PhaseType)));
+
+        if (held)
+        {
+            result.Should().BeOfType<NoContent>();
+            return;
+        }
+
+        if (ownership == "UserOwned")
+            Problem(result, StatusCodes.Status503ServiceUnavailable, RecordCreationRefusal.UpstreamCode);
+        else
+            Denied(result);
         NothingSaved();
     }
 

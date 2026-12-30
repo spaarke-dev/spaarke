@@ -254,6 +254,7 @@ public partial class IpKeyFieldChangeTests
             .ProblemDetails.Detail.Should().Be("A check could not be completed, so nothing was changed.");
 
         _parentMoves.Should().ContainSingle();
+        _jobs.Reads.Should().BeEmpty("it was not sent");
         NothingWritten();
         NoStepAfterIt();
     }

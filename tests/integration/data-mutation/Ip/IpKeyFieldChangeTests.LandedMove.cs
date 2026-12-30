@@ -10,17 +10,20 @@ using Xunit;
 namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Ip;
 
 /// <summary>
-/// spaarke-ip-module-r1: a write whose send ended in a version conflict or without an answer is judged by its change request, which is stored with it. One that is stored is
+/// spaarke-ip-module-r1: a write whose send ended in a fault, whatever the fault says, is judged by its change request, which is stored with it. One that is stored is
 /// answered as saved, and a move's owner is settled. The question a reparent asks about the person says "no" only when Dataverse did.
 /// </summary>
 public partial class IpKeyFieldChangeTests
 {
-    private const string Conflict = "conflict", MappedConflict = "a conflict that names the right", Dropped = "dropped", Cancelled = "cancelled";
+    private const string Conflict = "conflict", MappedConflict = "a conflict that names the right", Dropped = "dropped", Cancelled = "cancelled",
+        Duplicate = "a taken key", NamedRefusal = "a refusal of another request";
 
     private static Exception FaultOf(string send) => send switch
     {
         Conflict => new System.Data.DBConcurrencyException("ConcurrencyVersionMismatch"),
         MappedConflict => new DataverseTransactionException("Scripted.", 0, false, IpJobRows.Fault(unchecked((int)0x80060882))),
+        Duplicate => IpJobRows.Fault(DuplicateAlternateKey),
+        NamedRefusal => new DataverseTransactionException("Scripted.", 1, false, null),
         Dropped => new DataverseTransactionException("Scripted.", null, true, new HttpRequestException("scripted")),
         _ => new TaskCanceledException("scripted"),
     };
@@ -35,10 +38,14 @@ public partial class IpKeyFieldChangeTests
     [InlineData(true, MappedConflict)]
     [InlineData(true, Dropped)]
     [InlineData(true, Cancelled)]
+    [InlineData(true, Duplicate)]
+    [InlineData(true, NamedRefusal)]
     [InlineData(false, Conflict)]
     [InlineData(false, MappedConflict)]
     [InlineData(false, Dropped)]
     [InlineData(false, Cancelled)]
+    [InlineData(false, Duplicate)]
+    [InlineData(false, NamedRefusal)]
     public async Task LandedMove_WhoseSendEndsInAFault_IsSaved_ItsOwnerSettled_AndEverythingAfterItRuns(bool family, string send)
     {
         PhaseWorld(onPhase: false, parent: PctOne, filingDate: "2023-06-01");
@@ -81,7 +88,7 @@ public partial class IpKeyFieldChangeTests
             return FaultOf(Conflict);
         };
 
-        await Move(AMove(family, family ? OrdinaryFamily : PctTwo), move);
+        (await Move(AMove(family, family ? OrdinaryFamily : PctTwo), move)).Should().BeOfType<NoContent>("the change is saved, and its owner is settled");
 
         (FamilyNow(), ParentNow()).Should().Be(family ? (OrdinaryFamily, PctTwo) : (SecureFamily, PctTwo));
         Owner().Should().Be(DataversePrincipalRef.Team(SecureTeam));
@@ -177,24 +184,45 @@ public partial class IpKeyFieldChangeTests
         AfterRefileIds().Should().NotContain(RightId);
     }
 
-    /// <summary>What Dataverse is known to have refused is not asked about.</summary>
+    /// <summary>A refusal whose request is not there keeps its own answer, and one whose request can't be read is not confirmed.</summary>
     [Theory]
-    [InlineData(true, true)]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    [InlineData(false, false)]
-    public async Task LandedMove_AKnownRefusal_AsksNothing(bool family, bool duplicate)
+    [InlineData(true, Duplicate, true)]
+    [InlineData(true, NamedRefusal, true)]
+    [InlineData(false, Duplicate, true)]
+    [InlineData(false, NamedRefusal, true)]
+    [InlineData(true, Duplicate, false)]
+    [InlineData(true, NamedRefusal, false)]
+    [InlineData(false, Duplicate, false)]
+    [InlineData(false, NamedRefusal, false)]
+    public async Task LandedMove_ARefusal_SaysNothingWasChanged_OnlyWhenItsRequestIsNotThere(bool family, string send, bool read)
     {
         PhaseWorld(onPhase: false, parent: PctOne, filingDate: "2023-06-01");
-        _caller.OnPatch = () => throw (duplicate
-            ? IpJobRows.Fault(DuplicateAlternateKey)
-            : new DataverseTransactionException("Scripted.", 0, false, null));
+        _caller.OnPatch = () => throw FaultOf(send);
+        if (!read)
+            _jobs.ReadAnswer = () => Task.FromException<Entity>(new TimeoutException("down"));
 
-        (await Move(AMove(family), AnyParentMove())).Should().BeOfType<ProblemHttpResult>().Which.StatusCode
-            .Should().Be(duplicate ? StatusCodes.Status409Conflict : StatusCodes.Status500InternalServerError);
+        RefusedOrNotConfirmed(await Move(AMove(family), AnyParentMove()), send, read);
 
-        _jobs.Reads.Should().BeEmpty();
-        NothingMoved();
+        _jobs.Reads.Should().ContainSingle();
+        NothingSaved();
+        AfterRefileIds().Should().NotContain(RightId);
+    }
+
+    /// <summary>The answer of a send that was refused: its own, or, with a request that can't be read, that it is not confirmed.</summary>
+    private static void RefusedOrNotConfirmed(IResult result, string send, bool read)
+    {
+        var (status, code) = (send, read) switch
+        {
+            (_, false) => (StatusCodes.Status503ServiceUnavailable, IpErrorCodes.SaveNotConfirmed),
+            (Duplicate, _) => (StatusCodes.Status409Conflict, IpErrorCodes.IdentityDuplicate),
+            (NamedRefusal, _) => (StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed),
+            _ => (StatusCodes.Status409Conflict, IpErrorCodes.ChangeConflict),
+        };
+        var detail = Problem(result, status, code).ProblemDetails.Detail;
+        if (read)
+            detail.Should().Contain("othing was changed");
+        else
+            detail.Should().Be(OutcomeUnknown);
     }
 
     /// <summary>The code <see cref="DataverseServiceClientImpl.IsAlternateKeyDuplicate"/> knows.</summary>
@@ -205,6 +233,8 @@ public partial class IpKeyFieldChangeTests
     [Theory]
     [InlineData(Conflict)]
     [InlineData(Dropped)]
+    [InlineData(Duplicate)]
+    [InlineData(NamedRefusal)]
     public async Task LandedChange_OfTheFilingType_WhoseSendEndsInAFault_IsSaved(string send)
     {
         PhaseWorld(onPhase: false, parent: PctOne, filingDate: "2023-06-01");
@@ -217,21 +247,63 @@ public partial class IpKeyFieldChangeTests
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task LandedChange_OfTheFilingType_AfterAConflict_SaysNothingWasChanged_OnlyWhenItsRequestIsNotThere(bool read)
+    [InlineData(Conflict, true)]
+    [InlineData(Duplicate, true)]
+    [InlineData(NamedRefusal, true)]
+    [InlineData(Conflict, false)]
+    [InlineData(Duplicate, false)]
+    [InlineData(NamedRefusal, false)]
+    public async Task LandedChange_OfTheFilingType_AfterARefusal_SaysNothingWasChanged_OnlyWhenItsRequestIsNotThere(string send, bool read)
     {
         PhaseWorld(onPhase: false, parent: PctOne, filingDate: "2023-06-01");
-        _caller.OnPatch = () => throw FaultOf(Conflict);
+        _caller.OnPatch = () => throw FaultOf(send);
         if (!read)
             _jobs.ReadAnswer = () => Task.FromException<Entity>(new TimeoutException("down"));
 
-        var result = await Move(Body(Type(PhaseType)), null);
+        RefusedOrNotConfirmed(await Move(Body(Type(PhaseType)), null), send, read);
 
-        if (read)
-            Problem(result, StatusCodes.Status409Conflict, IpErrorCodes.ChangeConflict);
-        else
-            Problem(result, StatusCodes.Status503ServiceUnavailable, IpErrorCodes.SaveNotConfirmed).ProblemDetails.Detail.Should().Be(OutcomeUnknown);
+        _jobs.Reads.Should().ContainSingle();
+        NothingSaved();
+    }
+
+    /// <summary>The person is gone while the change is sent: what is stored is judged all the same, and not on their token.</summary>
+    [Theory]
+    [InlineData(Conflict)]
+    [InlineData(Cancelled)]
+    public async Task LandedChange_OfTheFilingType_WhosePersonIsGone_IsSaved(string send)
+    {
+        PhaseWorld(onPhase: false, parent: PctOne, filingDate: "2023-06-01");
+        using var request = new CancellationTokenSource();
+        _afterCommit = () =>
+        {
+            request.Cancel();
+            return FaultOf(send);
+        };
+
+        (await Move(Body(Type(PhaseType)), null, request.Token)).Should().BeOfType<NoContent>();
+
+        WrittenByTheApplication();
+        var read = _jobs.Reads.Should().ContainSingle().Subject;
+        read.Id.Should().Be(_jobs.Single().Id);
+        read.Token.Should().NotBe(request.Token);
+    }
+
+    /// <summary>The person is gone before the change is sent: there is nothing to ask about.</summary>
+    [Fact]
+    public async Task LandedChange_OfTheFilingType_WhosePersonIsGoneBeforeItIsSent_IsNotSent_AndNotAskedAbout()
+    {
+        PhaseWorld(onPhase: false, parent: PctOne, filingDate: "2023-06-01");
+        using var request = new CancellationTokenSource();
+        _caller.OnGet = path =>
+        {
+            if (path.Contains(")/Attributes?", StringComparison.Ordinal))
+                request.Cancel(); // the last question before the write
+            return null;
+        };
+
+        await ((Func<Task>)(() => Move(Body(Type(PhaseType)), null, request.Token))).Should().ThrowAsync<OperationCanceledException>();
+
+        _jobs.Reads.Should().BeEmpty();
         NothingSaved();
     }
 
@@ -242,12 +314,33 @@ public partial class IpKeyFieldChangeTests
     [InlineData(true, 503)]
     [InlineData(true, 429)]
     [InlineData(true, 0)]
+    [InlineData(true, 401)]
+    [InlineData(true, 400)]
     [InlineData(true, 403)]
+    [InlineData(true, 404)]
     [InlineData(false, 503)]
     [InlineData(false, 429)]
     [InlineData(false, 0)]
+    [InlineData(false, 401)]
+    [InlineData(false, 400)]
     [InlineData(false, 403)]
-    public async Task LeavingASecureRecord_AQuestionWithoutAnAnswer_IsCheckFailed_AndADefiniteNoIsDenied(bool family, int status)
+    [InlineData(false, 404)]
+    public Task LeavingASecureRecord_AQuestionWithoutAnAnswer_IsCheckFailed_AndADefiniteNoIsDenied(bool family, int status) =>
+        LeavingASecureRecord(family, DataverseUserResponse.Fail(status, DataverseUserClientErrorCodes.ServiceError, "Scripted."), denied: status is 403 or 404);
+
+    /// <summary>A success that does not say which rights the person has is no answer; one that says there are none is a "no".</summary>
+    [Theory]
+    [InlineData(true, null, false)]
+    [InlineData(true, "{}", false)]
+    [InlineData(true, "[]", false)]
+    [InlineData(true, """{"AccessRights":null}""", false)]
+    [InlineData(true, """{"AccessRights":"None"}""", true)]
+    [InlineData(false, null, false)]
+    [InlineData(false, """{"AccessRights":"None"}""", true)]
+    public Task LeavingASecureRecord_ASuccessThatCanNotBeRead_IsCheckFailed(bool family, string? body, bool denied) =>
+        LeavingASecureRecord(family, DataverseUserResponse.Ok(200, body is null ? null : System.Text.Json.JsonDocument.Parse(body).RootElement.Clone()), denied);
+
+    private async Task LeavingASecureRecord(bool family, DataverseUserResponse answer, bool denied)
     {
         PhaseWorld(onPhase: false, parent: PctOne, filingDate: "2023-06-01");
         var move = RealMove(PctOne, secureParents: family ? [] : [PctOne], secureFamily: family);
@@ -258,13 +351,13 @@ public partial class IpKeyFieldChangeTests
             if (!AsksRightsOn(path, left))
                 return permitted!(path);
             asked++;
-            return DataverseUserResponse.Fail(status, DataverseUserClientErrorCodes.ServiceError, "Scripted.");
+            return answer;
         };
 
         var result = await Move(AMove(family, family ? OrdinaryFamily : PctTwo), move);
 
         asked.Should().BePositive();
-        if (status == StatusCodes.Status403Forbidden)
+        if (denied)
             Denied(result);
         else
             Problem(result, StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed)

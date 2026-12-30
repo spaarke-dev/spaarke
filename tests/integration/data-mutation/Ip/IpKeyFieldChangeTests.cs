@@ -213,9 +213,10 @@ public partial class IpKeyFieldChangeTests
         new string[][]
         {
             [.. status, .. compared, .. dates], status, ["sprk_filingdate", "versionnumber"], ["sprk_nationalphaseentrydate", "versionnumber"],
+            ["sprk_filingdate"], ["sprk_nationalphaseentrydate"], dates,
             [.. place, "sprk_filingdate", "versionnumber"], [.. place, "sprk_familyid", "sprk_filingdate", "versionnumber"], ["sprk_filingtypeid"],
         }.Any(columns.ToHashSet().SetEquals).Should().BeTrue(
-            "the comparison with the stored dates, the status after a write without an answer, the date a right holds, what a right below takes its date by, a right whose owner was not settled, and whether a parent has a filing type: nothing else");
+            "the comparison with the stored dates, the status after a write without an answer, the dates a refused write named, the date a right holds, what a right below takes its date by, a right whose owner was not settled, and whether a parent has a filing type: nothing else");
         var stored = caller.Rows[$"sprk_iprights({id:D})"];
         object? Of(string name) => stored.TryGetValue(name, out var value) ? value : null;
         var row = new Entity(table, id) { ["versionnumber"] = Convert.ToInt64(stored["versionnumber"], System.Globalization.CultureInfo.InvariantCulture) };

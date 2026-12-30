@@ -39,7 +39,8 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// (<see cref="CallerMayMakeChangeAsync"/>): a missing right is 403 <c>record_creation.denied</c>, a question without an answer 503, nothing written. A version that
 /// moved is 409 <see cref="IpErrorCodes.ChangeConflict"/>, and this route sends nothing again; a transaction Dataverse refused (<see cref="TransactionRefused"/>) is 500
 /// <see cref="IpErrorCodes.CheckFailed"/>, nothing changed; any other fault is 503 <see cref="IpErrorCodes.SaveNotConfirmed"/>. The Dataverse client can send a transaction once more by
-/// itself, so a conflict and a fault without a known outcome are answered by the change request first (<see cref="IpProcessingJobStore.EnsureLandedAsync"/>): when it is there, the change is saved.
+/// itself, so every fault of it is answered by the change request first (<see cref="IpProcessingJobStore.EnsureLandedAsync"/>): when it is there, the change is saved, and when it can't be read, no
+/// answer says that nothing was changed.
 /// Any other change is the person's own conditional PATCH.</para>
 /// <para><b>The stored base dates</b> are the application's read of them, after the person's own read of the right: for every comparison, for whether the right
 /// holds a filing date, and for the date a change request names as replaced. One that is stored and is no date is 500 <see cref="IpErrorCodes.CheckFailed"/>.</para>
@@ -618,12 +619,14 @@ internal static partial class IpKeyFieldChange
                 if (moved is null)
                 {
                     using var send = limit?.StartSend(token);
+                    token.ThrowIfCancellationRequested();
                     try
                     {
                         await entities.ExecuteTransactionAsync(asApplication, send?.Token ?? token).ConfigureAwait(false);
                     }
-                    catch (Exception ex) when (!token.IsCancellationRequested)
+                    catch (Exception ex)
                     {
+                        // Sent, so it can be stored, also when the person is gone.
                         await IpProcessingJobStore.EnsureLandedAsync(ex, changeId, id, entities, clock ?? TimeProvider.System, logger, "[IP-KEY-CHANGE]", traceId).ConfigureAwait(false);
                     }
                 }

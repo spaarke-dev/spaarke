@@ -149,7 +149,7 @@ internal static partial class IpKeyFieldChange
     }
 
     /// <summary>
-    /// The rights the person holds on one record, asked as them. Throws when Dataverse gave no answer: it is not a "no".
+    /// The rights the person holds on one record, asked as them. Throws when Dataverse gave no answer (<see cref="CallerQuestions"/>): it is not a "no".
     /// </summary>
     private static async Task<AccessRights> AnsweredRightsAsync(IDataverseUserClient user, Guid person, string entitySet, Guid recordId, CancellationToken ct)
     {
@@ -162,21 +162,49 @@ internal static partial class IpKeyFieldChange
     /// The person's client for questions only: it notes whether one of them got no answer, which the shared checks answer like a right that is missing. It writes
     /// nothing: every write throws.
     /// </summary>
+    /// <remarks>
+    /// <para>An answer is a success with the content that was asked for, a 403 or a 404. Everything else is none: a 401 is about the sign-in, not about the record, and a
+    /// success that can't be read is given on as a failure, so nobody reads a "yes" from it either.</para>
+    /// <para>A 400 is a question Dataverse did not take, so it is no answer, with one exception. The rights on a record are refused with it for every table whose records have none
+    /// of their own (0x80040800, an organization-owned or a business-owned one). There the table's privilege is asked next, and the definition read for it says how the table
+    /// is owned: only that makes the 400 an answer.</para>
+    /// </remarks>
     private sealed class CallerQuestions(IDataverseUserClient user) : IDataverseUserClient
     {
-        internal bool OneWasNotAnswered { get; private set; }
+        private const string RightsQuestion = "RetrievePrincipalAccess";
+        private bool _notAnswered;
+        private bool _rightsNotTaken;
+
+        internal bool OneWasNotAnswered => _notAnswered || _rightsNotTaken;
 
         public async Task<DataverseUserResponse> GetAsync(string relativePath, CancellationToken cancellationToken)
         {
             var answer = await user.GetAsync(relativePath, cancellationToken).ConfigureAwait(false);
-            if (!answer.IsSuccess
-                && answer.StatusCode is 0 or StatusCodes.Status408RequestTimeout or StatusCodes.Status429TooManyRequests or >= StatusCodes.Status500InternalServerError)
+            if (answer.IsSuccess && !Readable(relativePath, answer.Body))
+                answer = DataverseUserResponse.Fail(0, RecordCreationRefusal.UpstreamCode, "The answer could not be read.");
+
+            if (answer.IsSuccess)
             {
-                OneWasNotAnswered = true;
+                if (Text(answer.Body, "OwnershipType") is "OrganizationOwned" or "BusinessOwned")
+                    _rightsNotTaken = false;
+            }
+            else if (answer.StatusCode == StatusCodes.Status400BadRequest && relativePath.Contains(RightsQuestion, StringComparison.Ordinal))
+            {
+                _rightsNotTaken = true;
+            }
+            else if (answer.StatusCode is not (StatusCodes.Status403Forbidden or StatusCodes.Status404NotFound))
+            {
+                _notAnswered = true;
             }
 
             return answer;
         }
+
+        private static bool Readable(string question, JsonElement? body) =>
+            body is { ValueKind: JsonValueKind.Object } && (!question.Contains(RightsQuestion, StringComparison.Ordinal) || Text(body, "AccessRights") is not null);
+
+        private static string? Text(JsonElement? body, string name) =>
+            body is { ValueKind: JsonValueKind.Object } root && root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
 
         public Task<DataverseUserResponse> PostAsync(string absoluteApiPath, string jsonBody, CancellationToken cancellationToken) => throw Refused();
 

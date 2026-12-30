@@ -1,5 +1,6 @@
 using System.Data;
 using System.Globalization;
+using System.Runtime.ExceptionServices;
 using System.Text.Json;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
@@ -52,8 +53,9 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// (<see cref="IpKeyChangePerson"/>), conditional on the row
 /// version read in this request (<see cref="IGenericEntityService.UpdateIfRowVersionMatchesAsync"/>): a stage change (itself version-conditional)
 /// committed in between moves the version, so this change answers 409 <see cref="IpErrorCodes.ChangeConflict"/> and writes nothing, and the
-/// reverse holds for the stage change. The two cannot interleave. A change that is sent with a change request is judged by it after a conflict or a fault without a known outcome:
-/// when the row is there, the change is saved (<see cref="IpProcessingJobStore.EnsureLandedAsync"/>).</para>
+/// reverse holds for the stage change. The two cannot interleave. A change that is sent with a change request is judged by it after every fault: when the row is there, the change is saved
+/// (<see cref="IpProcessingJobStore.EnsureLandedAsync"/>). One that is sent without a request is judged after a refusal by what the right holds then
+/// (<see cref="EnsureHeldAsync"/>).</para>
 /// <para><b>The creating Action in step (B4 engine base-date sync).</b> The rules engine refuses a creating Action whose <c>sprk_basedate</c>
 /// is not the right's date for its code (#4392, <c>base_date_mismatch</c>). So when this change SETS the date the right's filing-type code
 /// names (<see cref="IpCreatingActionRaiser.BaseDateColumnOf"/>, read as the caller) and the right has a creating Action, that Action's
@@ -270,25 +272,30 @@ internal static class IpBaseDateChange
         {
             using var send = limit?.StartSend(ct);
             var token = send?.Token ?? ct;
-            if (actions.Count == 0 && changeRow is null)
+            ct.ThrowIfCancellationRequested();
+            try
             {
-                await entities.UpdateIfRowVersionMatchesAsync(IpFamilyInvariant.RightTable, id, rowVersion, fields, token).ConfigureAwait(false);
-            }
-            else
-            {
-                List<OrganizationRequest> requests = [RightUpdate(id, rowVersion, fields)];
-                foreach (var (actionId, baseDate, actionVersion, _) in actions)
-                    requests.Add(IpCreatingActionWriter.BaseDateUpdate(actionId, baseDate, actionVersion));
-                if (changeRow is not null)
-                    requests.Add(changeRow);
-                try
+                if (actions.Count == 0 && changeRow is null)
                 {
+                    await entities.UpdateIfRowVersionMatchesAsync(IpFamilyInvariant.RightTable, id, rowVersion, fields, token).ConfigureAwait(false);
+                }
+                else
+                {
+                    List<OrganizationRequest> requests = [RightUpdate(id, rowVersion, fields)];
+                    foreach (var (actionId, baseDate, actionVersion, _) in actions)
+                        requests.Add(IpCreatingActionWriter.BaseDateUpdate(actionId, baseDate, actionVersion));
+                    if (changeRow is not null)
+                        requests.Add(changeRow);
                     await entities.ExecuteTransactionAsync(requests, token).ConfigureAwait(false);
                 }
-                catch (Exception ex) when (changeRow is not null && !ct.IsCancellationRequested)
-                {
+            }
+            catch (Exception ex)
+            {
+                // Sent, so it can be stored, also when the person is gone.
+                if (changeRow is not null)
                     await IpProcessingJobStore.EnsureLandedAsync(ex, changeId, id, entities, clock, logger, Tag, traceId).ConfigureAwait(false);
-                }
+                else
+                    await EnsureHeldAsync(ex, id, fields, actions, entities, clock, logger, traceId).ConfigureAwait(false);
             }
         }
         catch (WriteTooLateException)
@@ -333,6 +340,52 @@ internal static class IpBaseDateChange
         var outcomes = await IpPctFilingDateCorrection.CopyForCallerAsync(user, entities, configuration, rightsBelow,
             correction with { PersonId = actingUser }, copyLimit, clock, logger, ct).ConfigureAwait(false);
         return Results.Ok(new IpPctFilingDateCorrection.CorrectionAnswer(outcomes, [.. IpPctFilingDateCorrection.Notices, .. late]));
+    }
+
+    /// <summary>
+    /// After a write without a change request was sent and ended in <paramref name="failure"/>. When that is a refusal (<see cref="IpProcessingJobStore.SaysRefused"/>), the
+    /// right is read again, as the application, with the time limit of <see cref="IpProcessingJobStore.ChangeLandedAsync"/> and nobody's token: returns when it, and every Action of
+    /// the write, holds exactly what the write gives it. Else it throws: <paramref name="failure"/> as it came, or, when they could not be read, a fault without a known outcome.
+    /// </summary>
+    private static async Task EnsureHeldAsync(
+        Exception failure, Guid id, IReadOnlyDictionary<string, object> fields, IReadOnlyList<(Guid ActionId, DateTime BaseDate, string RowVersion, bool Moves)> actions,
+        IGenericEntityService entities, TimeProvider clock, ILogger logger, string traceId)
+    {
+        if (IpProcessingJobStore.SaysRefused(failure))
+        {
+            bool held;
+            try
+            {
+                using var time = new CancellationTokenSource(IpProcessingJobStore.MaxLandingRead, clock);
+                held = await HeldAsync(time.Token).WaitAsync(time.Token).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning("{Tag} {Id}: whether the change is stored is not known, the right was not read ({ExceptionType}) (traceId={TraceId})", Tag, id, ex.GetType().Name, traceId);
+                throw IpProcessingJobStore.NotKnownWhetherStored();
+            }
+
+            if (held)
+            {
+                logger.LogWarning("{Tag} {Id}: the write ended in a fault ({ExceptionType}) and the right holds what it gives | Code: {Code} (traceId={TraceId})",
+                    Tag, id, failure.GetType().Name, IpProcessingJobStore.LandedAfterFaultCode, traceId);
+                return;
+            }
+        }
+
+        ExceptionDispatchInfo.Throw(failure);
+
+        async Task<bool> HeldAsync(CancellationToken token)
+        {
+            var right = await entities.RetrieveAsync(IpFamilyInvariant.RightTable, id, [.. fields.Keys], token).ConfigureAwait(false)
+                ?? throw new InvalidOperationException("The right was not answered.");
+            if (fields.Any(f => !Equals(right.GetAttributeValue<object>(f.Key), f.Value is DBNull ? null : f.Value)))
+                return false;
+            if (actions.Count == 0)
+                return true;
+            var now = await IpCreatingActionWriter.ReadActionsOfAsync(entities, id, token).ConfigureAwait(false);
+            return actions.All(a => now.Any(n => n.Id == a.ActionId && IpCreatingActionWriter.BaseDateOf(n) == DateOnly.FromDateTime(a.BaseDate)));
+        }
     }
 
     /// <summary>

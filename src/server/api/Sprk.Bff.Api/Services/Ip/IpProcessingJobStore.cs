@@ -257,35 +257,39 @@ public static class IpProcessingJobStore
     }
 
     /// <summary>
-    /// After a transaction with the change request <paramref name="changeId"/> ended in <paramref name="failure"/>: returns when the change is stored all the same
-    /// (<see cref="ChangeLandedAsync"/>), and the caller goes on as after any other write. Else it throws: <paramref name="failure"/> as it came, or, for a version
-    /// conflict whose request could not be read, a fault without a known outcome, so that nobody is told that nothing was changed. A known refusal is thrown as it came, and
-    /// nothing is asked. For the key-field and the base-date change.
+    /// After a transaction with the change request <paramref name="changeId"/> was sent and ended in <paramref name="failure"/>, whatever the fault says: returns when the
+    /// change is stored all the same (<see cref="ChangeLandedAsync"/>), and the caller goes on as after any other write. Else it throws: <paramref name="failure"/> as it
+    /// came, or, for a refusal (<see cref="SaysRefused"/>) whose request could not be read, a fault without a known outcome, so that nobody is told that nothing was
+    /// changed. Not for a write that was not sent. For the key-field and the base-date change.
     /// </summary>
-    /// <remarks>The Dataverse client sends a transaction once more by itself after a 502 or a 503 (<c>ServiceClient</c>, up to its retry count). Where the first send was stored, the next one
-    /// meets the version the first one made: a version conflict that is this change's own. After a conflict nothing of the change can be stored any more, so a request that is not
-    /// there says that it was not; after a fault without a known outcome it says nothing.</remarks>
+    /// <remarks>The Dataverse client sends a transaction once more by itself after a 502 or a 503 (<c>ServiceClient</c>, up to its retry count), and the fault is the one of its last
+    /// send. Where an earlier send was stored, the last one can meet the version that one made, or be refused for what somebody else wrote since. So no fault alone says that
+    /// nothing was changed. A request that is not there says that the change was not stored when it was read. After a refusal that is taken as
+    /// the answer: an earlier send that is still on its way meets the same refusal for as long as its cause is there. After a fault without a known outcome it says nothing.</remarks>
     internal static async Task EnsureLandedAsync(
         Exception failure, Guid changeId, Guid rightId, IGenericEntityService entities, TimeProvider clock, ILogger logger, string logTag, string traceId)
     {
-        var conflict = failure is DBConcurrencyException || SignalWriter.IsConcurrencyVersionMismatch(failure);
-        if (conflict || !(DataverseServiceClientImpl.IsAlternateKeyDuplicate(failure) || IpKeyFieldChange.TransactionRefused(failure)))
+        var landing = await ChangeLandedAsync(entities, changeId, rightId, clock, logger).ConfigureAwait(false);
+        if (landing == IpChangeLanding.Landed)
         {
-            var landing = await ChangeLandedAsync(entities, changeId, rightId, clock, logger).ConfigureAwait(false);
-            if (landing == IpChangeLanding.Landed)
-            {
-                logger.LogWarning("{Tag} {Id}: the write ended in a fault ({ExceptionType}) and is stored: its change request is there | Code: {Code} | ChangeId: {ChangeId} (traceId={TraceId})",
-                    logTag, rightId, failure.GetType().Name, LandedAfterFaultCode, changeId, traceId);
-                return;
-            }
-
-            // The conflict is not passed on as its cause: it would be answered as one.
-            if (conflict && landing == IpChangeLanding.Unknown)
-                throw new DataverseTransactionException("The write met a version conflict, and whether it is stored could not be read.", failedRequestIndex: null, outcomeUnknown: true, inner: null);
+            logger.LogWarning("{Tag} {Id}: the write ended in a fault ({ExceptionType}) and is stored: its change request is there | Code: {Code} | ChangeId: {ChangeId} (traceId={TraceId})",
+                logTag, rightId, failure.GetType().Name, LandedAfterFaultCode, changeId, traceId);
+            return;
         }
 
+        if (landing == IpChangeLanding.Unknown && SaysRefused(failure))
+            throw NotKnownWhetherStored();
         ExceptionDispatchInfo.Throw(failure);
     }
+
+    /// <summary>Whether <paramref name="failure"/> says that a write was refused: a version conflict, a taken key, or a fault that names the refused request.</summary>
+    internal static bool SaysRefused(Exception failure) =>
+        failure is DBConcurrencyException || SignalWriter.IsConcurrencyVersionMismatch(failure)
+        || DataverseServiceClientImpl.IsAlternateKeyDuplicate(failure) || IpKeyFieldChange.TransactionRefused(failure);
+
+    /// <summary>In place of a refusal, where whether the write is stored could not be read. The refusal is not its cause: it would be answered as one.</summary>
+    internal static DataverseTransactionException NotKnownWhetherStored() =>
+        new("The write was refused, and whether it is stored could not be read.", failedRequestIndex: null, outcomeUnknown: true, inner: null);
 
     /// <summary>The log code of a write that ended in a fault and is stored.</summary>
     internal const string LandedAfterFaultCode = "ip_key_change.landed_after_fault";
