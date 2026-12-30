@@ -1,5 +1,7 @@
 using System.Text;
 using System.Text.RegularExpressions;
+using AngleSharp;
+using AngleSharp.Dom;
 using Ganss.Xss;
 using MimeKit;
 
@@ -18,6 +20,7 @@ namespace Sprk.Bff.Api.Services.Communication;
 ///   <item>SANITIZES the resulting HTML server-side with a hardened allow-list — this is the AUTHORITATIVE
 ///     XSS boundary for the untrusted-email-HTML path (spec NFR-03). The client renders the returned HTML in
 ///     a sandboxed iframe as defense-in-depth (task 033), NOT as the primary control.</item>
+///   <item>shows an email whose HTML is too complex to show (<see cref="EmailHtmlDocument"/>) as text.</item>
 /// </list></para>
 ///
 /// <para><b>Pure transformation</b> — no I/O, no Dataverse, no Graph, no SPE (the caller supplies the already
@@ -35,6 +38,15 @@ public sealed partial class EmlToHtmlRenderer
     /// </summary>
     internal const int ImmutableMaxAgeSeconds = 31_536_000;
 
+    /// <summary>
+    /// How much repeated inline-image data one render may hold. The first use of each image always shows; further
+    /// uses of the same image show until this is spent.
+    /// </summary>
+    internal const int MaxRepeatedImageChars = 20_000_000;
+
+    // Real email is a few levels deep; the rest of a deeper one is not looked at.
+    private static readonly ParserOptions MimeOptions = new() { MaxMimeDepth = 64 };
+
     private readonly HtmlSanitizer _sanitizer;
 
     public EmlToHtmlRenderer()
@@ -44,30 +56,40 @@ public sealed partial class EmlToHtmlRenderer
 
     /// <summary>
     /// Parses the <c>.eml</c> stream and returns sanitized, safe-to-render HTML with inline <c>cid:</c> images
-    /// resolved to <c>data:</c> URIs. Never returns unsanitized markup.
+    /// resolved to <c>data:</c> URIs. Never returns unsanitized markup: the email's own HTML always goes through the
+    /// sanitizer, and text is HTML-encoded in full (<see cref="SynthesizeHtmlFromText"/>).
     /// </summary>
     public async Task<string> RenderSanitizedHtmlAsync(Stream emlStream, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(emlStream);
 
-        var message = await MimeMessage.LoadAsync(emlStream, ct);
+        var message = await MimeMessage.LoadAsync(MimeOptions, emlStream, ct);
 
         var html = message.HtmlBody;
         if (string.IsNullOrEmpty(html))
         {
             // No HTML part: synthesize minimal HTML from the plain-text body so the pane still renders,
             // preserving line breaks. Do NOT strip — this is the opposite of TextExtractorService.
-            html = SynthesizeHtmlFromText(message.TextBody);
-        }
-        else
-        {
-            // Resolve inline images (cid:) to data: URIs before sanitizing (so the data: image survives the
-            // allow-list). Unresolved cid: refs are left in place and dropped by the sanitizer (cid is not an
-            // allowed scheme) — safe by construction.
-            html = RewriteCidReferences(html, message, ct);
+            return SynthesizeHtmlFromText(message.TextBody);
         }
 
-        return _sanitizer.Sanitize(html);
+        using var document = EmailHtmlDocument.Parse(html, ct);
+        if (document?.Body is not { } body)
+        {
+            // Too complex to show as HTML: show the message as text. An HTML-only email has no text part, so its
+            // text is taken from the HTML.
+            return SynthesizeHtmlFromText(
+                string.IsNullOrWhiteSpace(message.TextBody) ? ExtractText(html) : message.TextBody);
+        }
+
+        // Resolve inline images (cid:) to data: URIs before sanitizing (so the data: image survives the
+        // allow-list). Unresolved cid: refs are left in place and dropped by the sanitizer (cid is not an
+        // allowed scheme) — safe by construction.
+        RewriteCidReferences(document, message, ct);
+
+        // The same two steps as HtmlSanitizer.Sanitize(string), on the document that was checked.
+        _sanitizer.SanitizeDom(document, body);
+        return body.ChildNodes.ToHtml(_sanitizer.OutputFormatter);
     }
 
     /// <summary>
@@ -75,7 +97,7 @@ public sealed partial class EmlToHtmlRenderer
     /// <c>object</c>/<c>embed</c> and every <c>on*</c> handler) tightened further, with URL schemes restricted
     /// to http/https/mailto and image-only <c>data:</c> URIs.
     /// </summary>
-    private static HtmlSanitizer BuildSanitizer()
+    internal static HtmlSanitizer BuildSanitizer()
     {
         var sanitizer = new HtmlSanitizer();
 
@@ -111,38 +133,52 @@ public sealed partial class EmlToHtmlRenderer
     }
 
     /// <summary>
-    /// Rewrites <c>cid:</c> references in the HTML to <c>data:</c> URIs built from the message's inline image
+    /// Rewrites <c>cid:</c> references in attribute values to <c>data:</c> URIs built from the message's inline image
     /// parts. Non-image or unmatched <c>cid:</c> references are left untouched (the sanitizer drops them).
     /// </summary>
-    private static string RewriteCidReferences(string html, MimeMessage message, CancellationToken ct)
+    private static void RewriteCidReferences(IDocument document, MimeMessage message, CancellationToken ct)
     {
         var map = BuildContentIdToDataUriMap(message, ct);
         if (map.Count == 0)
         {
-            return html;
+            return;
         }
 
-        return CidReferenceRegex().Replace(html, match =>
+        var used = new HashSet<string>(ReferenceEqualityComparer.Instance);
+        var repeatedChars = 0L;
+
+        foreach (var element in document.All)
         {
-            var key = NormalizeContentId(match.Groups["id"].Value);
-
-            if (map.TryGetValue(key, out var dataUri))
+            foreach (var attribute in element.Attributes)
             {
-                return dataUri;
-            }
-
-            // Case-insensitive fallback (Content-Id casing varies across mail clients).
-            foreach (var kvp in map)
-            {
-                if (string.Equals(kvp.Key, key, StringComparison.OrdinalIgnoreCase))
+                if (attribute.Value.Contains("cid:", StringComparison.OrdinalIgnoreCase))
                 {
-                    return kvp.Value;
+                    attribute.Value = CidReferenceRegex().Replace(attribute.Value, Resolve);
                 }
             }
+        }
 
-            // Unresolved: leave the cid: token in place — the sanitizer strips it (cid is not an allowed scheme).
-            return match.Value;
-        });
+        // Unresolved, or past the limit: the cid: token stays in place and the sanitizer strips it (cid is not an
+        // allowed scheme).
+        string Resolve(Match match)
+        {
+            if (!map.TryGetValue(NormalizeContentId(match.Groups["id"].Value), out var dataUri))
+            {
+                return match.Value;
+            }
+
+            if (!used.Add(dataUri))
+            {
+                if (repeatedChars + dataUri.Length > MaxRepeatedImageChars)
+                {
+                    return match.Value;
+                }
+
+                repeatedChars += dataUri.Length;
+            }
+
+            return dataUri;
+        }
     }
 
     /// <summary>
@@ -152,7 +188,8 @@ public sealed partial class EmlToHtmlRenderer
     /// </summary>
     private static Dictionary<string, string> BuildContentIdToDataUriMap(MimeMessage message, CancellationToken ct)
     {
-        var map = new Dictionary<string, string>(StringComparer.Ordinal);
+        // Content-Id casing varies across mail clients.
+        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var part in message.BodyParts.OfType<MimePart>())
         {
@@ -203,6 +240,139 @@ public sealed partial class EmlToHtmlRenderer
             .Replace("\n", "<br>", StringComparison.Ordinal);
 
         return $"<div>{encoded}</div>";
+    }
+
+    /// <summary>
+    /// The readable text of an HTML body, in one pass: tags dropped, <c>script</c>/<c>style</c>/<c>title</c> content
+    /// dropped, block ends and <c>br</c> as line breaks, a tab between table cells, entities decoded. The result is text, not markup: the caller
+    /// encodes it (<see cref="SynthesizeHtmlFromText"/>).
+    /// </summary>
+    private static string ExtractText(string html)
+    {
+        var text = new StringBuilder(Math.Min(html.Length, 1_000_000));
+        var lineHasText = false;
+        var position = 0;
+
+        while (position < html.Length)
+        {
+            var open = html.IndexOf('<', position);
+            var end = open < 0 ? html.Length : open;
+            Append(html.AsSpan(position, end - position));
+            if (open < 0)
+            {
+                break;
+            }
+
+            var nameStart = open + 1;
+            var isEndTag = nameStart < html.Length && html[nameStart] == '/';
+            if (isEndTag)
+            {
+                nameStart++;
+            }
+
+            // A '<' that starts no tag or comment is text ("a < b").
+            if (nameStart >= html.Length || !(char.IsAsciiLetter(html[nameStart]) || html[nameStart] is '!' or '?'))
+            {
+                Append(html.AsSpan(open, 1));
+                position = open + 1;
+                continue;
+            }
+
+            var isComment = html.AsSpan(open).StartsWith("<!--", StringComparison.Ordinal);
+            var close = isComment
+                ? html.IndexOf("-->", open + 2, StringComparison.Ordinal) // from +2: "<!-->" is a whole comment
+                : FindTagEnd(html, nameStart);
+            if (close < 0)
+            {
+                break; // an unfinished tag or comment at the end shows nothing
+            }
+
+            position = close + (isComment ? 3 : 1);
+            if (isComment)
+            {
+                continue;
+            }
+
+            var nameEnd = nameStart;
+            while (nameEnd < close && char.IsAsciiLetterOrDigit(html[nameEnd]))
+            {
+                nameEnd++;
+            }
+
+            var name = html[nameStart..Math.Min(nameEnd, nameStart + 12)].ToLowerInvariant();
+            if (!isEndTag && name is ("script" or "style" or "title"))
+            {
+                var contentEnd = html.IndexOf($"</{name}", position, StringComparison.OrdinalIgnoreCase);
+                if (contentEnd < 0)
+                {
+                    break;
+                }
+
+                position = contentEnd;
+            }
+            else if (lineHasText && name is ("br" or "p" or "div" or "tr" or "li" or "blockquote" or "table"
+                     or "h1" or "h2" or "h3" or "h4" or "h5" or "h6"))
+            {
+                text.Append('\n');
+                lineHasText = false;
+            }
+            else if (lineHasText && isEndTag && name is ("td" or "th"))
+            {
+                text.Append('\t');
+            }
+        }
+
+        return System.Net.WebUtility.HtmlDecode(text.ToString()).Trim();
+
+        // White space in HTML source is layout, not content: any run of it is one space.
+        void Append(ReadOnlySpan<char> content)
+        {
+            foreach (var character in content)
+            {
+                if (!char.IsWhiteSpace(character))
+                {
+                    text.Append(character);
+                    lineHasText = true;
+                }
+                else if (lineHasText && text[^1] is not (' ' or '\t'))
+                {
+                    text.Append(' ');
+                }
+            }
+        }
+    }
+
+    // The '>' that ends a tag: one inside a quoted attribute value does not.
+    private static int FindTagEnd(string html, int position)
+    {
+        var afterEquals = false;
+        while (position < html.Length)
+        {
+            var character = html[position];
+            if (character == '>')
+            {
+                return position;
+            }
+
+            if (afterEquals && character is ('"' or '\''))
+            {
+                position = html.IndexOf(character, position + 1);
+                if (position < 0)
+                {
+                    return -1;
+                }
+
+                afterEquals = false;
+            }
+            else if (!char.IsWhiteSpace(character))
+            {
+                afterEquals = character == '=';
+            }
+
+            position++;
+        }
+
+        return -1;
     }
 
     // Matches a cid: reference and captures the Content-Id token (up to the next quote, paren, whitespace or >).
