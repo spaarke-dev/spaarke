@@ -1,5 +1,6 @@
 extern alias OnboardingJobHost;
 
+using System.Reflection;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -40,8 +41,39 @@ public class OnboardingStagedReportPathTests
         {
             Assert.Equal(JobStagingPaths.ValidationReport(batch, Hash), OnboardingStagedReportReader.PathOf(batch, Hash));
             Assert.NotEqual(JobStagingPaths.Report(batch, JobStagingReportName.ValidationLatest), OnboardingStagedReportReader.PathOf(batch, Hash));
+            Assert.Equal(JobStagingPaths.PairsFile(batch, Hash), OnboardingStagedReportReader.PairsPathOf(batch, Hash));
         }
     }
+
+    [Fact(DisplayName = "Task 034 slice 10: the BFF has two reads of onboarding staging, by name, and no other code opens that store")]
+    public void TheBff_HasTwoReadsOfStaging()
+    {
+        const string Reader = "src/server/api/Sprk.Bff.Api/Services/Onboarding/OnboardingStagedReportReader.cs";
+        var reads = typeof(OnboardingStagedReportReader)
+            .GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly)
+            .Where(method => !method.IsPrivate && typeof(Task).IsAssignableFrom(method.ReturnType)).Select(method => method.Name).Order(StringComparer.Ordinal);
+        Assert.Equal([nameof(OnboardingStagedReportReader.ReadPairsAsync), nameof(OnboardingStagedReportReader.ReadVerifiedAsync)], reads);
+
+        var text = SourceScan.ReadText(Path.Combine(SourceScan.RepoRoot, Reader.Replace('/', Path.DirectorySeparatorChar)));
+        Assert.Equal(["GetPropertiesAsync", "OpenReadAsync"], GatewayCalls(text));
+
+        var openers = SourceScan.ServerSourceFiles()
+            .Where(file => SourceScan.ReadText(file).Contains(nameof(OnboardingAdminOptions.StagingContainer), StringComparison.Ordinal))
+            .Select(file => SourceScan.Relative(file).Replace('\\', '/'))
+            .Where(file => file.StartsWith("src/server/api/", StringComparison.Ordinal) && file.Contains("/Onboarding/", StringComparison.Ordinal))
+            .Order(StringComparer.Ordinal);
+        Assert.Equal(["src/server/api/Sprk.Bff.Api/Services/Onboarding/OnboardingAdminOptions.cs", Reader], openers);
+    }
+
+    [Fact(DisplayName = "Task 034 slice 10 guard control (must fire): another call of the gateway is seen")]
+    public void Control_AnotherGatewayCall_IsSeen() =>
+        Assert.Equal(["ListAsync", "OpenReadAsync"], GatewayCalls("class C { void M() { _gateway.OpenReadAsync(a); _gateway!.ListAsync(b); } }"));
+
+    /// <summary>The members of <c>_gateway</c> that a source calls, each once, in ordinal order.</summary>
+    private static IEnumerable<string> GatewayCalls(string source) =>
+        CSharpSyntaxTree.ParseText(source, new CSharpParseOptions(LanguageVersion.Latest)).GetRoot().DescendantNodes().OfType<MemberAccessExpressionSyntax>()
+            .Where(access => access.Expression.ToString().TrimEnd('!') == "_gateway").Select(access => access.Name.Identifier.ValueText)
+            .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal);
 
     [Theory(DisplayName = "Task 034: the job and the BFF take the same texts for a report hash")]
     [InlineData("", false)]

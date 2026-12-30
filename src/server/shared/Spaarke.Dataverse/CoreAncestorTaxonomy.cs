@@ -225,7 +225,7 @@ public static class CoreAncestorTaxonomy
     /// <remarks>
     /// Ontology task 144 adds <c>sprk_signal</c> and <c>sprk_decisionrecord</c>, stamped OUTSIDE the access taxonomy
     /// (<see cref="StampedOutsideAccessTaxonomy"/>), so the restamper and the reconciliation job keep their stamp equal to
-    /// their subject's current root.
+    /// their subject's current root; <c>sprk_iprenewal</c> is stamped the same way, from its right's family.
     /// Of the tables in the access taxonomy, only these carry the <c>sprk_regarding{core}</c> stamp columns. A document, an invoice, a work
     /// assignment, a project and a contact carry none, so they are never re-stamped (a work assignment's
     /// <c>sprk_regardingmatter</c> is its own, user-chosen filing — task 155 interpretation iii). A service request is
@@ -285,6 +285,8 @@ public static class CoreAncestorTaxonomy
             ["sprk_ipdesignitem"] = [("sprk_rightid", "sprk_ipright")],
             ["sprk_ipinventorlink"] = [("sprk_rightid", "sprk_ipright")],
             ["sprk_ipownership"] = [("sprk_rightid", "sprk_ipright")],
+            // spaarke-ip-module-r1: a renewal period follows its right's family, outside the access taxonomy (StampedOutsideAccessTaxonomy).
+            ["sprk_iprenewal"] = [("sprk_rightid", "sprk_ipright")],
             // Ontology task 144 (D-131, child-record contract C2): a Signal and a Decision Record are stamped children OUTSIDE
             // the access taxonomy (StampedOutsideAccessTaxonomy). Their stamp lives in the four sprk_regarding{core} columns (the
             // To Do convention) and follows their SUBJECT: these are the subject lookups that name an intermediate (live
@@ -379,6 +381,7 @@ public static class CoreAncestorTaxonomy
     [
         "sprk_signal",
         "sprk_decisionrecord",
+        "sprk_iprenewal",
     ];
 
     /// <summary>Why <see cref="StampedOutsideAccessTaxonomy"/> exists — the claim its guards hold the code to.</summary>
@@ -394,7 +397,10 @@ public static class CoreAncestorTaxonomy
         + "never the owner; the owner moves only through SecureChildReconciler. A refused re-own into a secure parent keeps "
         + "the previous owner until the reconciler succeeds, and a persistent refusal fails every 2-minute run (the root stays "
         + "in incompleteRoots with Success=false, and AfterRefileAsync logs an Error after its second attempt). A refused "
-        + "release out of isolation leaves the row isolated: a refusal never puts a row on a wider owner.";
+        + "release out of isolation leaves the row isolated: a refusal never puts a row on a wider owner. "
+        + "An IP renewal period (sprk_iprenewal) is stamped with its right's family and stands outside for the same reasons: its "
+        + "stamp is only one more ownership parent, no reader grants on it, no lookup in the stamp, storage or lineage topology names "
+        + "it, the storage resolver never reads one, and a notification that names one stays withheld (NotificationRecipientAccess).";
 
     private static readonly HashSet<string> StampedOutsideAccessTaxonomySet =
         new(StampedOutsideAccessTaxonomy, StringComparer.OrdinalIgnoreCase);

@@ -851,6 +851,35 @@ public class CoreAncestorStampReconciliationJobTests
         world.Patches.Should().NotContain(p => p.Entity == "sprk_signal");
     }
 
+    private static readonly Guid Renewal = Guid.Parse("a0600000-0000-4000-8000-000000000001");
+    private static readonly Guid OtherRenewal = Guid.Parse("a0600000-0000-4000-8000-000000000002");
+    private static readonly Guid RenewedRight = Guid.Parse("a0600000-0000-4000-8000-0000000000a1");
+    private static readonly Guid FamilyBefore = Guid.Parse("a0600000-0000-4000-8000-0000000000f1");
+    private static readonly Guid FamilyNow = Guid.Parse("a0600000-0000-4000-8000-0000000000f2");
+
+    [Theory(DisplayName = "spaarke-ip-module-r1: a renewal period that still says its right's former family is repaired by the job, by default; one that agrees isn't written; held, it's only reported")]
+    [InlineData(null, true)]
+    [InlineData("sprk_iprenewal", false)]
+    public async Task StaleRenewal_IsRepairedByTheJob(string? reportOnlyTables, bool repaired)
+    {
+        const string stamp = "sprk_regardingipfamily";
+        var world = new StampWorld()
+            .WithColumn("sprk_iprenewal", "sprk_rightid").WithColumn("sprk_iprenewal", stamp)
+            .Row("sprk_ipright", RenewedRight, [("sprk_familyid", "sprk_ipfamily", FamilyNow), (stamp, "sprk_ipfamily", FamilyNow)])
+            .Row("sprk_iprenewal", Renewal, [("sprk_rightid", "sprk_ipright", RenewedRight), (stamp, "sprk_ipfamily", FamilyBefore)])
+            .Row("sprk_iprenewal", OtherRenewal, [("sprk_rightid", "sprk_ipright", RenewedRight), (stamp, "sprk_ipfamily", FamilyNow)]);
+
+        var run = await Job(world, reportOnlyTables: reportOnlyTables).ExecuteAsync(Context(), CancellationToken.None);
+
+        run.Success.Should().BeTrue(run.ErrorMessage);
+        Counts(run).GetProperty("sampleStale").EnumerateArray().Select(e => e.GetString()).Should().Equal($"sprk_iprenewal:{Renewal:D}");
+        world.Lookup("sprk_iprenewal", Renewal, stamp).Should().Be(repaired ? FamilyNow : FamilyBefore);
+        if (repaired)
+            world.Patches.Should().ContainSingle().Which.Fields.Keys.Should().Equal([stamp], "the stamp column and no other");
+        else
+            world.Patches.Should().BeEmpty();
+    }
+
     [Fact(DisplayName = "Ontology task 144: with writes OFF, a stale Signal is reported and nothing at all is written")]
     public async Task WritesOff_ReportsTheOntologyRow_AndWritesNothing()
     {

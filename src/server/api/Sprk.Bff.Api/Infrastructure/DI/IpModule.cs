@@ -106,6 +106,7 @@ public static class IpModule
             sp.GetRequiredService<Spaarke.Scheduling.IScheduledJobLease>(),
             sp.GetRequiredService<Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalDecisionWriter>(),
             sp.GetRequiredService<IpReinstatementReader>(),
+            sp.GetRequiredService<Sprk.Bff.Api.Services.Dataverse.CoreAncestorRestamper>(),
             sp.GetRequiredService<ILogger<Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalPeriodWriter>>()));
 
         // Task 064a (contract §3.6 W5): THE writer of a renewal's decision and outcome columns, app-only, no principal. Concrete and scoped, no

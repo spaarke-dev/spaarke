@@ -790,8 +790,8 @@ public static class DecisionActionCatalog
     private static readonly DecisionGateFactors OnboardingBatchGate = new(GateRiskTier.Tier2b, Reversible: true, RecordOfTruthImpact: true);
 
     /// <summary>
-    /// spaarke-data-onboarding-r1 task 036c: the onboarding batch decisions, a closed set of their own, recorded by
-    /// <c>DecisionRecordWriter.WriteImportBatchDecisionAsync</c> only. Not in <see cref="All"/>, <see cref="BillingActions"/> nor
+    /// spaarke-data-onboarding-r1 tasks 036c and 034: the onboarding batch decisions, a closed set of their own, recorded by
+    /// <c>DecisionRecordWriter.WriteImportBatchDecisionAsync</c> and <c>WriteMatchConfirmationAsync</c> only. Not in <see cref="All"/>, <see cref="BillingActions"/> nor
     /// <see cref="RecordProcedureActions"/>: no Signals plan, billing or Procedure entry accepts them. The approval's code is the one the
     /// batch store requires of an approval's Decision Record (<see cref="Spaarke.Dataverse.Onboarding.ImportBatchStore.ApprovalActionCode"/>).
     /// </summary>
@@ -800,6 +800,12 @@ public static class DecisionActionCatalog
         new(Spaarke.Dataverse.Onboarding.ImportBatchStore.ApprovalActionCode, "Approve import batch", PlanLane: null, IsNextStep: false, WorkType: null,
             [],
             ["Approves the validated import batch for loading, under the validation report, mapping version and trigger policy it names"],
+            Excludes: [],
+            DecisionRecordClass.Judgement)
+        { Gate = OnboardingBatchGate },
+        new(Spaarke.Dataverse.Onboarding.MatchPairs.ConfirmActionCode, "Confirm import match", PlanLane: null, IsNextStep: false, WorkType: null,
+            [],
+            ["Confirms that two named sides of an import batch are the same, for one map run and as they were shown"],
             Excludes: [],
             DecisionRecordClass.Judgement)
         { Gate = OnboardingBatchGate },
