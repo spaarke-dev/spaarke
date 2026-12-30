@@ -295,3 +295,14 @@ Build: the release coordinator named 314d0cb403 for build 110, which contains #4
 **#4883 (decisions shown unasked):** not seen in this session; `spaarke_show_decisions` ran once, for the prompt that asked.
 
 019, 029 and 039 are complete.
+
+## #4894 Chat checks after build 110
+
+Prompt: "Get the results of Spaarke playbook run cd39b901-6cd5-48e3-9414-08f30982c3a0", a new chat each time. The card showed TL;DR and Summary every time.
+
+| Build | Fix | Result |
+|---|---|---|
+| 112 (2026-12-30 05:30Z) | #4917: "shown to the user in the run card, not in this reply" | **FAIL.** The text said the output was not included and sent the user to the Console. |
+| 113 (2026-12-30 09:06-09:13Z) | #4959: instruction-style note in the result | **FAIL, regression.** Copilot refused to answer: 3 of 3 chats, and 1 of 1 on completed run 7841636d. Controls answered normally: failed run cffc6d34 (no note), document search (46 rows). |
+
+Lesson: a tool result states facts; guidance for the model goes in the tool description. The search note (#4238) is instruction-style and is not refused, so the trigger is some of the #4959 wording, not every instruction.
