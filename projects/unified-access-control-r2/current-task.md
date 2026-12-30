@@ -11,8 +11,8 @@
 | Field | Value |
 |---|---|
 | **Mode** | Wrap-up. uac-r2 is the access gate for peers: read, answer AGREE or findings at a full SHA, record in `decisions.md`. **DEPLOYS: only the Release coordinator (local_3e41986c-c4c9-45e5-8384-395a824ad1c3).** Any other live action needs the owner's go IN THIS SESSION for an exact SHA; a relayed go is not a go (design decisions may be relayed). At most 2 agents; Opus; two passes for auth. Each session merges its own PRs with my AGREE and clean checks. |
-| **Owner questions** | None open. |
-| **Due from peers** | landed SHA of 4952; portal text change (spa-r4); IP: D2, A1; onboarding: 10a (two passes), 10b; rules: 405ap S3, 408b-2 |
+| **Owner questions** | OPEN since 2026-12-30: when to set the two IP field locks on dev (now / after the patent test / not now). |
+| **Due from peers** | landed SHA of 4952; portal text change (spa-r4); IP: D2, A1; onboarding: 10a (two passes), 10b; rules: 405ap S3 (read ahead at 67adcf46f2, AGREE after its complete run), 408b-2 |
 | **Dev steps of "Yes, all three"** | Owner 2026-12-28, dev only: ALL DONE and verified. ebilling's marked publish test on 108 or 109 as Test User 1 (owner signs in): PASSED 2026-12-30; PR 4841 landed 5c23b8f816. Next: marked actions showing the person after the first build with it. |
 | **NEXT ACTION** | Build 112 watched 05:09Z to 05:41Z by the Release coordinator: clean (upload and message routes had no traffic). Now: the two IP field locks on dev (IpRightBaseDates, IpRightTypeAndParent): dry runs and -Verify done, preconditions OK (output private, scratchpad ipl-*.txt). **OWNER ASKED 2026-12-30 for both locks**; on a yes: fresh az token, -Apply base dates, -Verify, -Apply type and parent, -Verify (one accepted finding, see N). Peers' marked looks on 112: consolidation-r1 (4935, 4915, 4928 PASS; 4901 needs the owner), word-add-in (4924, 4932). Own next item: the owner step in ReparentAsync. |
 
