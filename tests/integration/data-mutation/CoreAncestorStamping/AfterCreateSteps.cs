@@ -27,6 +27,14 @@ internal static class AfterCreateSteps
         _ => throw new ArgumentOutOfRangeException(nameof(state), state, null),
     };
 
+    /// <summary>A step that still runs at the time limit and faults, with <paramref name="text"/>, when <c>Fault</c> is called.</summary>
+    public static (CoreAncestorAfterWriteRestamp Step, Action Fault) FaultsLate(string text)
+    {
+        var columns = new TaskCompletionSource<IReadOnlySet<string>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        return (new(new CoreAncestorRestamper(Mock.Of<IGenericEntityService>(), Resolver(columns.Task), new ThrowingLogger(text))),
+            () => columns.SetException(new TimeoutException(text)));
+    }
+
     /// <summary>Store <paramref name="sent"/> in <paramref name="world"/> under <paramref name="id"/>, as its create does.</summary>
     public static void Store(this StampWorld world, Entity sent, Guid id)
     {
@@ -46,7 +54,7 @@ internal static class AfterCreateSteps
         new(Mock.Of<IGenericEntityService>(), (_, _) => columns, NullLogger<CoreAncestorResolver>.Instance);
 
     /// <summary>The restamper catches what its reads and writes throw; its own log call is outside that, so this makes the step itself throw.</summary>
-    private sealed class ThrowingLogger : ILogger<CoreAncestorRestamper>
+    private sealed class ThrowingLogger(string text = FaultText) : ILogger<CoreAncestorRestamper>
     {
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
 
@@ -54,6 +62,6 @@ internal static class AfterCreateSteps
 
         public void Log<TState>(
             LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
-            throw new InvalidOperationException(FaultText);
+            throw new InvalidOperationException(text);
     }
 }

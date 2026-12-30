@@ -67,6 +67,7 @@ public sealed class TodoGenerationAfterCreateStepTests
             Mock.Of<ICommunicationDataverseService>(), CoreAncestorResolverFixtures.WithAncestors(("sprk_regardingmatter", Matter)),
             NullLogger<TodoRegardingBuilder>.Instance));
         service.SetOwnershipResolverForTest(new RecordOwnershipResolverDouble());
+        service.TryEnsureDependencies().Should().BeTrue("a pass resolves the step with its other dependencies before it creates anything");
         return service;
     }
 }

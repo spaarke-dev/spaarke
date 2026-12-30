@@ -384,34 +384,12 @@ internal sealed class TaskActionCore
 
         // #4948: outside the try above, so nothing the step does reads as a rejected create. An unfiled task has no stamp to settle.
         if (taskId != Guid.Empty && input.RegardingObjectId.HasValue && FilesRegarding(input.RegardingObjectType))
-            await RestampAfterCreateAsync(taskId, entity.Attributes.Keys.ToArray()).ConfigureAwait(false);
-        return taskId;
-    }
+        {
+            await _restamp.RestampAfterCreateAsync(EventEntity, taskId, entity.Attributes.Keys.ToArray(), _logger, "CreateTask: task")
+                .ConfigureAwait(false);
+        }
 
-    /// <summary>
-    /// #4948: a row created directly runs the same after-create step as the record-creation service's
-    /// (<see cref="CoreAncestorAfterWriteRestamp.AfterWriteAsync"/>: the stamp columns only, on the BFF's own connection). It takes no caller
-    /// token, has its own time limit and never throws: the task is created, so the step's outcome never changes the answer.
-    /// </summary>
-    private async Task RestampAfterCreateAsync(Guid taskId, IReadOnlyCollection<string> writtenColumns)
-    {
-        try
-        {
-            var report = await _restamp.AfterWriteAsync(EventEntity, taskId, writtenColumns)
-                .WaitAsync(CoreAncestorAfterWriteRestamp.AfterCreateTimeLimit, CancellationToken.None).ConfigureAwait(false);
-            if (!report.Complete)
-            {
-                _logger.LogWarning(
-                    "CreateTask: task {TaskId} was created; its core-ancestor stamp did not finish (failures={Failures}).",
-                    taskId, report.Failures.Count);
-            }
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(
-                "CreateTask: task {TaskId} was created; the step for its core-ancestor stamp failed ({ExceptionType}).",
-                taskId, ex.GetType().Name);
-        }
+        return taskId;
     }
 
     private void LogRegardingPairFault(Exception ex, string regardingType, Guid regardingId)

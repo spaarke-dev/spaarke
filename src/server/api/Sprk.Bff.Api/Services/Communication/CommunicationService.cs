@@ -1959,39 +1959,14 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             "Dataverse communication record created | Id: {RecordId}, Type: {Type}, CorrelationId: {CorrelationId}",
             recordId, communication.GetAttributeValue<OptionSetValue>("sprk_communicationtype")?.Value, correlationId);
 
-        await RestampAfterCreateAsync(communication, recordId, correlationId);
+        // #4948: the shared after-create step, before the thread step.
+        if (_restamp is not null)
+        {
+            await _restamp.RestampAfterCreateAsync(
+                "sprk_communication", recordId, communication.Attributes.Keys.ToArray(), _logger, "Communication", correlationId);
+        }
+
         return recordId;
-    }
-
-    /// <summary>
-    /// #4948: a row created directly runs the same after-create step as the record-creation service's
-    /// (<see cref="Sprk.Bff.Api.Services.Dataverse.CoreAncestorAfterWriteRestamp.AfterWriteAsync"/>: the stamp columns only, on the BFF's
-    /// own connection), before the thread step. The row is committed, so it takes no caller token and never throws; a failure or a
-    /// time-out (<see cref="Sprk.Bff.Api.Services.Dataverse.CoreAncestorAfterWriteRestamp.AfterCreateTimeLimit"/>) is one Warning and the caller goes on.
-    /// </summary>
-    private async Task RestampAfterCreateAsync(DataverseEntity communication, Guid communicationId, string correlationId)
-    {
-        if (_restamp is null)
-            return;
-
-        try
-        {
-            var report = await _restamp
-                .AfterWriteAsync("sprk_communication", communicationId, communication.Attributes.Keys.ToArray())
-                .WaitAsync(Sprk.Bff.Api.Services.Dataverse.CoreAncestorAfterWriteRestamp.AfterCreateTimeLimit, CancellationToken.None);
-            if (!report.Complete)
-            {
-                _logger.LogWarning(
-                    "The communication was created; its core-ancestor stamp did not finish (failures={Failures}) | CommunicationId: {CommunicationId}, CorrelationId: {CorrelationId}",
-                    report.Failures.Count, communicationId, correlationId);
-            }
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(
-                "The communication was created; the step for its core-ancestor stamp did not finish ({ExceptionType}) | CommunicationId: {CommunicationId}, CorrelationId: {CorrelationId}",
-                ex.GetType().Name, communicationId, correlationId);
-        }
     }
 
     /// <summary>
@@ -2827,7 +2802,12 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             "External thread post created | Id: {CommunicationId}, Regarding: {EntityType}:{RegardingId}, AuthorKind: {Kind}, CorrelationId: {CorrelationId}",
             communicationId, regardingEntityType, regardingId, fromContact ? "contact" : "systemuser", correlationId);
 
-        await RestampAfterCreateAsync(communication, communicationId, correlationId);
+        // #4948: the shared after-create step, before the thread step.
+        if (_restamp is not null)
+        {
+            await _restamp.RestampAfterCreateAsync(
+                "sprk_communication", communicationId, communication.Attributes.Keys.ToArray(), _logger, "Communication", correlationId);
+        }
 
         // The record's default thread, best-effort (NFR-02) for a send. D8 (task 065 fix round 6): a partner's post joins only
         // an EXPLICITLY Open default thread, else a new Open one is found-or-created, so it is never filed into a Private

@@ -749,7 +749,8 @@ public sealed partial class SignalWriter
             if (created)
             {
                 // #4948: directly after the create and before the owner read-back, which can throw while the row stands.
-                await RestampAfterCreateAsync(signalId, entity.Attributes.Keys.ToArray()).ConfigureAwait(false);
+                await _restamp.RestampAfterCreateAsync(SignalEntity, signalId, entity.Attributes.Keys.ToArray(), _logger, "Signal")
+                    .ConfigureAwait(false);
 
                 // Verify the owner landed rather than trusting the 204: the row reads back with the resolver's team.
                 Entity verifyRow;
@@ -816,32 +817,6 @@ public sealed partial class SignalWriter
                 request.PolicyCode, OntologyWriterFailureReason.DataverseAccessDenied, ownerTeamId);
             OntologyWriterTelemetry.RecordFailure(OntologyWriterFailureReason.DataverseAccessDenied);
             throw;
-        }
-    }
-
-    /// <summary>
-    /// #4948: a row created directly runs the same after-create step as the record-creation service's
-    /// (<see cref="CoreAncestorAfterWriteRestamp.AfterWriteAsync"/>: the stamp columns only). It takes no caller token, has its
-    /// own time limit and never throws: the Signal is committed, so the step's outcome never changes the write's result.
-    /// </summary>
-    private async Task RestampAfterCreateAsync(Guid signalId, IReadOnlyCollection<string> writtenColumns)
-    {
-        try
-        {
-            var report = await _restamp.AfterWriteAsync(SignalEntity, signalId, writtenColumns)
-                .WaitAsync(CoreAncestorAfterWriteRestamp.AfterCreateTimeLimit, CancellationToken.None).ConfigureAwait(false);
-            if (!report.Complete)
-            {
-                _logger.LogWarning(
-                    "Signal {SignalId} was created; its core-ancestor stamp did not finish (failures={Failures}).",
-                    signalId, report.Failures.Count);
-            }
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(
-                "Signal {SignalId} was created; the step for its core-ancestor stamp failed ({ExceptionType}).",
-                signalId, ex.GetType().Name);
         }
     }
 

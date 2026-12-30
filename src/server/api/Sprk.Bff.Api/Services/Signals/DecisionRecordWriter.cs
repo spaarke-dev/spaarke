@@ -3303,7 +3303,8 @@ public sealed class DecisionRecordWriter
         }
 
         // #4948: directly after the commit, before the owner read-back.
-        await RestampAfterCreateAsync(record.RecordId, record.Create.Attributes.Keys.ToArray()).ConfigureAwait(false);
+        await _restamp.RestampAfterCreateAsync(Table, record.RecordId, record.Create.Attributes.Keys.ToArray(), _logger, "Decision Record")
+            .ConfigureAwait(false);
 
         if (record.SecureOwnerTeamId is { } expectedTeam)
         {
@@ -3517,7 +3518,8 @@ public sealed class DecisionRecordWriter
         }
 
         // #4948: directly after the commit, before the owner read-back.
-        await RestampAfterCreateAsync(record.RecordId, record.Create.Attributes.Keys.ToArray()).ConfigureAwait(false);
+        await _restamp.RestampAfterCreateAsync(Table, record.RecordId, record.Create.Attributes.Keys.ToArray(), _logger, "Decision Record")
+            .ConfigureAwait(false);
 
         if (record.SecureOwnerTeamId is { } expectedTeam)
         {
@@ -5080,7 +5082,7 @@ public sealed class DecisionRecordWriter
             throw new DerivedRecordIdTakenException(
                 ex,
                 plan.RecordId.Value,
-                id => RestampAfterCreateAsync(id, entity.Attributes.Keys.ToArray()),
+                id => _restamp.RestampAfterCreateAsync(Table, id, entity.Attributes.Keys.ToArray(), _logger, "Decision Record"),
                 id => ShareParticipantsAsync(id, duplicateSubjectId, duplicateOwnerPrincipal, duplicateIsGate, duplicateSecureTeamId, duplicateOwningTeamId));
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
@@ -5097,7 +5099,8 @@ public sealed class DecisionRecordWriter
         }
 
         // #4948: directly after the create, before the owner read-back and the share.
-        await RestampAfterCreateAsync(recordId, entity.Attributes.Keys.ToArray()).ConfigureAwait(false);
+        await _restamp.RestampAfterCreateAsync(Table, recordId, entity.Attributes.Keys.ToArray(), _logger, "Decision Record")
+            .ConfigureAwait(false);
 
         if (secureTeamId is { } expectedTeam)
         {
@@ -5115,33 +5118,6 @@ public sealed class DecisionRecordWriter
         {
             SecureOwnerTeamId = secureTeamId,
         };
-    }
-
-    /// <summary>
-    /// #4948: a row created directly runs the same after-create step as the record-creation service's
-    /// (<see cref="CoreAncestorAfterWriteRestamp.AfterWriteAsync"/>). It writes the live stamp columns only (task 144, C2), on the BFF's own
-    /// connection. It takes no caller token, has its own time limit and never throws: the record is committed, so the step's outcome never changes the
-    /// write's result.
-    /// </summary>
-    private async Task RestampAfterCreateAsync(Guid recordId, IReadOnlyCollection<string> writtenColumns)
-    {
-        try
-        {
-            var report = await _restamp.AfterWriteAsync(Table, recordId, writtenColumns)
-                .WaitAsync(CoreAncestorAfterWriteRestamp.AfterCreateTimeLimit, CancellationToken.None).ConfigureAwait(false);
-            if (!report.Complete)
-            {
-                _logger.LogWarning(
-                    "Decision Record {RecordId} was created; its core-ancestor stamp did not finish (failures={Failures}).",
-                    recordId, report.Failures.Count);
-            }
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(
-                "Decision Record {RecordId} was created; the step for its core-ancestor stamp failed ({ExceptionType}).",
-                recordId, ex.GetType().Name);
-        }
     }
 
     /// <summary>

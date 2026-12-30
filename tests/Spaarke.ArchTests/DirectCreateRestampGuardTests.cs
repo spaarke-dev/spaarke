@@ -8,16 +8,17 @@ namespace Spaarke.ArchTests;
 
 /// <summary>
 /// #4948: a row created directly runs the same after-create step as one <c>RecordCreationService</c> creates. A member that sends the create of a
-/// row of a stamped table (<see cref="CoreAncestorResolver.StampSourceColumns"/>, the registry the restamper uses) awaits the step
-/// (<see cref="CoreAncestorAfterWriteRestamp"/> / <see cref="CoreAncestorRestamper"/>) after it, or is a named exception here with its reason.
+/// row of a stamped table (<see cref="CoreAncestorResolver.StampSourceColumns"/>, the registry the restamper uses) awaits the shared step
+/// (<see cref="CoreAncestorAfterWriteRestamp"/>'s <c>RestampAfterCreateAsync</c>) after it, or is a named exception here with its reason.
 /// </summary>
 /// <remarks>
 /// <para><b>What is a create.</b> The files that build a row of a stamped table are the owner census scanner's
 /// (<see cref="RecordOwnerAssignmentCensusTests.ScanSites"/>), so both guards read creates the same way. In such a file every member that sends a
 /// create is judged, unless the row it sends is visibly another table's. A row that comes from elsewhere (a parameter, a builder) counts as a
 /// stamped one. A create through <c>RecordCreationService</c> needs no entry.</para>
-/// <para><b>Maintenance.</b> A new direct create: call the step after it (<c>CommunicationService.RestampAfterCreateAsync</c> is the shape to
-/// copy), with the columns written, no caller token and the time limit. An exception needs a reason that holds for every row the member writes.</para>
+/// <para><b>Maintenance.</b> A new direct create: take <see cref="CoreAncestorAfterWriteRestamp"/> and await its <c>RestampAfterCreateAsync</c>
+/// directly after the create, with the columns written and the writer's own logger. The time limit, the catch and the log are in it: write no
+/// method of your own around <c>AfterWriteAsync</c>. An exception needs a reason that holds for every row the member writes.</para>
 /// </remarks>
 public class DirectCreateRestampGuardTests
 {
@@ -31,8 +32,9 @@ public class DirectCreateRestampGuardTests
 
     private const string NoCreateRecognised = "(no create is recognised in this file)";
     private const string SharedClient = "the shared Dataverse client: the step after the create is its caller's";
-    private const string IncomingEmail = "an incoming email: IncomingAssociationResolver writes its filing and its stamp together";
-    private const string Analysis = "an analysis: its stamp is the reconciliation job's (CoreAncestorStampReconciliationJob)";
+    private const string IncomingEmail = "own change, tracked in the messaging project (ISSUE-TBD)";
+    private const string Analysis = "an analysis filed directly under a core record, or that names only a document it analyses, which is not a stamp "
+        + "source for it: it has no stamp to copy";
     private const string IpRow = "an IP row filed under a right: IpKeyFieldChange re-stamps the rows under a right when its filing changes";
     private const string InquiryReplyFile = "InquiryReplyTodoCreator.cs";
 
@@ -55,7 +57,7 @@ public class DirectCreateRestampGuardTests
         new("CommunicationService.cs", "CreateEmailDocumentAsync", "creates sprk_document, through EmailDocumentFilingMirror.CreateFiling"),
         new("IncomingCommunicationProcessor.cs", "CreateEmailDocumentAsync", "creates sprk_document, through EmailDocumentFilingMirror.CreateFiling"),
 
-        // Outside #4948.
+        // Rows with no stamp to copy, and the writers that are a change of their own.
         new("EmailUploadCaptureService.cs", "CaptureWithOutcomeAsync", IncomingEmail),
         new("IncomingCommunicationProcessor.cs", "CreateCommunicationRecordAsync", IncomingEmail),
         new("AnalysisEndpoints.cs", "PromoteSession", Analysis),
@@ -72,8 +74,8 @@ public class DirectCreateRestampGuardTests
         var problems = Problems(Findings(RecordOwnerAssignmentCensusTests.ServerFiles()), Exceptions);
 
         Assert.True(problems.Count == 0,
-            "A row created directly runs the same after-create step as one RecordCreationService creates (#4948). Await the step after the create "
-            + "(CommunicationService.RestampAfterCreateAsync is the shape to copy), or name the member in Exceptions with a reason.\n"
+            "A row created directly runs the same after-create step as one RecordCreationService creates (#4948). Await "
+            + "CoreAncestorAfterWriteRestamp.RestampAfterCreateAsync after the create, or name the member in Exceptions with a reason.\n"
             + string.Join("\n", problems));
     }
 
@@ -85,26 +87,27 @@ public class DirectCreateRestampGuardTests
     // ── Controls ────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
     private const string Create = "var row = new Entity(\"sprk_todo\"); var id = await _entities.CreateAsync(row, ct);";
-    private const string Step = "await RestampAfterCreateAsync(id, row.Attributes.Keys.ToArray()).ConfigureAwait(false);";
+    private const string Step = "await _restamp.RestampAfterCreateAsync(\"sprk_todo\", id, row.Attributes.Keys.ToArray(), _logger, \"To-do\").ConfigureAwait(false);";
 
-    /// <summary>The step's own member in a sample file.</summary>
-    private const string StepMember = "private async Task RestampAfterCreateAsync(Guid id, string[] c) { await _restamp.AfterWriteAsync(\"sprk_todo\", id, c); }";
+    /// <summary>A copy of the step in the writer's own file.</summary>
+    private const string OwnStep = "private async Task RestampAfterCreateAsync(Guid id, string[] c) { await _restamp.AfterWriteAsync(\"sprk_todo\", id, c); }";
 
-    private static IReadOnlyList<Finding> Scan(string body, string otherMembers = StepMember) => Findings(new Dictionary<string, string>
+    private static IReadOnlyList<Finding> Scan(string body, string otherMembers = "") => Findings(new Dictionary<string, string>
     {
         ["Sample.cs"] = $"public sealed class Sample\n{{\n    public async Task<Guid> WriteAsync(CancellationToken ct)\n    {{\n        {body}\n    }}\n    {otherMembers}\n}}\n",
     });
 
     [Theory(DisplayName = "#4948 must fire: a create without the awaited step after it")]
-    [InlineData(Create + " return id;", StepMember)]
-    [InlineData("await RestampAfterCreateAsync(known, columns); " + Create + " return id;", StepMember)]
-    [InlineData(Create + " _ = RestampAfterCreateAsync(id, columns); return id;", StepMember)]
-    [InlineData(Create + " await HandOnAsync(() => RestampAfterCreateAsync(id, columns)); return id;", StepMember)]
-    [InlineData(Create + " " + Step + " return id;", "private Task RestampAfterCreateAsync(Guid id, string[] c) => Task.CompletedTask;")]
-    [InlineData(Create + " " + Step + " return await _entities.CreateAsync(new Entity(\"sprk_todo\"), ct);", StepMember)]
-    [InlineData("var row = new Entity(\"sprk_todo\"); var r = new CreateRequest { Target = row }; await _client.ExecuteAsync(r, ct); return row.Id;", StepMember)]
-    [InlineData("var made = await _client.CreateCommunicationRaceProofAsync(built, key, ct); return made.Id;", StepMember)]
-    public void MustFire_ACreateWithoutTheStep(string body, string otherMembers) =>
+    [InlineData(Create + " return id;")]
+    [InlineData("await _restamp.RestampAfterCreateAsync(table, known, columns, _logger, name); " + Create + " return id;")]
+    [InlineData(Create + " _ = _restamp.RestampAfterCreateAsync(table, id, columns, _logger, name); return id;")]
+    [InlineData(Create + " await HandOnAsync(() => _restamp.RestampAfterCreateAsync(table, id, columns, _logger, name)); return id;")]
+    [InlineData(Create + " await RestampAfterCreateAsync(id, columns); return id;", OwnStep)]
+    [InlineData(Create + " await _restamp.AfterWriteAsync(\"sprk_todo\", id, columns); return id;")]
+    [InlineData(Create + " " + Step + " return await _entities.CreateAsync(new Entity(\"sprk_todo\"), ct);")]
+    [InlineData("var row = new Entity(\"sprk_todo\"); var r = new CreateRequest { Target = row }; await _client.ExecuteAsync(r, ct); return row.Id;")]
+    [InlineData("var made = await _client.CreateCommunicationRaceProofAsync(built, key, ct); return made.Id;")]
+    public void MustFire_ACreateWithoutTheStep(string body, string otherMembers = "") =>
         Assert.Contains(Scan(body, otherMembers), f => f.File == "Sample.cs" && f.Member == "WriteAsync" && f.Line > 0);
 
     [Theory(DisplayName = "#4948 must not fire: the awaited step after the create, another table, or no create")]
@@ -128,7 +131,7 @@ public class DirectCreateRestampGuardTests
     public void MustFire_OnEachWriter_WhenItsStepIsTakenOut(string file, int members)
     {
         var files = new Dictionary<string, string>(RecordOwnerAssignmentCensusTests.ServerFiles());
-        files[file] = files[file].Replace("await RestampAfterCreateAsync(", "await TakenOutAsync(", StringComparison.Ordinal);
+        files[file] = files[file].Replace("await _restamp.RestampAfterCreateAsync(", "await _restamp.TakenOutAsync(", StringComparison.Ordinal);
 
         Assert.Equal(members, Findings(files)
             .Where(f => f.File == file && !Exceptions.Any(e => e.File == f.File && e.Member == f.Member)).Select(f => f.Member).Distinct().Count());
@@ -205,15 +208,13 @@ public class DirectCreateRestampGuardTests
             .GroupBy(v => v.Identifier.Text)
             .ToDictionary(g => g.Key, g => (string)((LiteralExpressionSyntax)g.First().Initializer!.Value).Token.Value!);
 
-        // A file's own RestampAfterCreateAsync counts only while it calls the shared step.
-        var stepIsReal = root.DescendantNodes().OfType<InvocationExpressionSyntax>().Any(i => CalledName(i) == "AfterWriteAsync");
         var sends = 0;
         foreach (var member in root.DescendantNodes().OfType<BaseMethodDeclarationSyntax>())
         {
             foreach (var send in member.DescendantNodes().Where(n => SendsAStampedRow(n, member, tables, buildsAStampedRow)))
             {
                 sends++;
-                if (!stepIsReal || !RunsTheStepAfter(member, send.Span.End))
+                if (!RunsTheStepAfter(member, send.Span.End))
                     yield return new Finding(file, NameOf(member), root.SyntaxTree.GetLineSpan(send.Span).StartLinePosition.Line + 1);
             }
         }
@@ -227,11 +228,12 @@ public class DirectCreateRestampGuardTests
     private static string NameOf(BaseMethodDeclarationSyntax member) =>
         member is MethodDeclarationSyntax m ? m.Identifier.Text : member.Kind().ToString();
 
-    /// <summary>The awaited step, after the create: a step that is only handed on (a lambda) or that comes first does not count.</summary>
+    /// <summary>The awaited shared step, after the create: a method of the file's own, a step that is only handed on (a lambda) or one that comes
+    /// first does not count.</summary>
     private static bool RunsTheStepAfter(SyntaxNode member, int afterTheCreate) => member.DescendantNodes().OfType<AwaitExpressionSyntax>()
         .Where(a => a.SpanStart >= afterTheCreate)
         .SelectMany(a => a.DescendantNodes(n => n is not AnonymousFunctionExpressionSyntax).OfType<InvocationExpressionSyntax>())
-        .Any(i => CalledName(i) is "RestampAfterCreateAsync" or "AfterWriteAsync");
+        .Any(i => i.Expression is MemberAccessExpressionSyntax && CalledName(i) == "RestampAfterCreateAsync");
 
     private static string? CalledName(InvocationExpressionSyntax call) => call.Expression switch
     {

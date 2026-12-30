@@ -56,6 +56,54 @@ public sealed class TaskActionCoreAfterCreateStepTests
                 && !e.Message.Contains(AfterCreateSteps.FaultText));
     }
 
+    [Fact]
+    public async Task AStepThatFaultsAfterTheTimeLimit_IsLoggedByItsTypeOnly_AndNeverUnobserved()
+    {
+        const string text = "the text of a late fault";
+        var unobserved = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        void OnUnobserved(object? sender, UnobservedTaskExceptionEventArgs e)
+        {
+            if (e.Exception.ToString().Contains(text)) unobserved.Enqueue(e.Exception.ToString());
+        }
+
+        TaskScheduler.UnobservedTaskException += OnUnobserved;
+        try
+        {
+            (await CreateThenFaultAsync(text)).Should().Be(TaskId);
+            _world.Created.Should().ContainSingle();
+
+            // What the step left behind is collected: a fault nobody observed is raised here.
+            for (var i = 0; i < 40 && Late().Count == 0; i++) await Task.Delay(50);
+            for (var i = 0; i < 5; i++)
+            {
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+            }
+        }
+        finally
+        {
+            TaskScheduler.UnobservedTaskException -= OnUnobserved;
+        }
+
+        unobserved.Should().BeEmpty();
+        Late().Should().ContainSingle().Which.Should().Match<LogEntry>(e => e.Level == LogLevel.Warning && e.Exception == null
+            && e.Message.Contains("InvalidOperationException") && e.Message.Contains(TaskId.ToString()));
+        _log.Entries.Should().NotContain(e => e.Message.Contains(text));
+
+        List<LogEntry> Late() => _log.Entries.Where(e => e.Message.Contains("after the time limit")).ToList();
+    }
+
+    /// <summary>In a method of its own, so nothing here still refers to the step when the caller collects.</summary>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private async Task<Guid> CreateThenFaultAsync(string text)
+    {
+        var (step, fault) = AfterCreateSteps.FaultsLate(text);
+        var id = await Core(step).CreateAsync(Filed(), CancellationToken.None);
+        _log.Entries.Should().ContainSingle(e => e.Message.Contains("TimeoutException"), "the create is answered at the time limit");
+        fault();
+        return id;
+    }
+
     [Theory]
     [InlineData(null)]
     [InlineData("systemuser")]

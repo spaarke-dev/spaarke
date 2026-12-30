@@ -238,7 +238,7 @@ public sealed class TodoGenerationService : IScheduledJob
     // Secure team when that record is secure. Never app-owned: with no record at all, the to-do is not created.
     private Sprk.Bff.Api.Services.Dataverse.IRecordOwnershipResolver? _ownership;
 
-    // #4948: the shared step after a direct create (CreateTodoAsync). Resolved on first use, like the dependencies above.
+    // #4948: the shared step after a direct create (CreateTodoAsync). Lazily resolved alongside _dataverse.
     private CoreAncestorAfterWriteRestamp? _restamp;
 
     // Data onboarding task 016 (FR-19): every rule asks the guard about its row before anything else, so a migrated row of
@@ -325,10 +325,10 @@ public sealed class TodoGenerationService : IScheduledJob
             ResultJson: $"{{\"created\":{created},\"skipped\":{skipped},\"failed\":{failed}}}");
     }
 
-    private bool TryEnsureDependencies()
+    internal bool TryEnsureDependencies()
     {
         if (_dataverse is not null && _events is not null && _regardingBuilder is not null && _ownership is not null
-            && _guard is not null)
+            && _guard is not null && _restamp is not null)
         {
             return true;
         }
@@ -351,6 +351,7 @@ public sealed class TodoGenerationService : IScheduledJob
             _ownership ??= _serviceProvider
                 .GetRequiredService<Sprk.Bff.Api.Services.Dataverse.IRecordOwnershipResolver>();
             _guard ??= _serviceProvider.GetRequiredService<MigrationGuard>();
+            _restamp ??= _serviceProvider.GetRequiredService<CoreAncestorAfterWriteRestamp>();
             return true;
         }
         catch (Exception ex)
@@ -1388,35 +1389,14 @@ public sealed class TodoGenerationService : IScheduledJob
             ct).ConfigureAwait(false);
 
         var todoId = await _dataverse!.CreateAsync(entity, ct);
-        await RestampAfterCreateAsync(todoId, entity.Attributes.Keys.ToArray()).ConfigureAwait(false);
-        return todoId;
-    }
+        // #4948: set by TryEnsureDependencies, which every production pass runs first.
+        if (_restamp is not null)
+        {
+            await _restamp.RestampAfterCreateAsync(EntityTodo, todoId, entity.Attributes.Keys.ToArray(), _logger, "To-do")
+                .ConfigureAwait(false);
+        }
 
-    /// <summary>
-    /// #4948: a row created directly runs the same after-create step as the record-creation service's
-    /// (<see cref="CoreAncestorAfterWriteRestamp.AfterWriteAsync"/>: the stamp columns only). It takes no caller token, has its own
-    /// time limit and never throws: the to-do is committed, so the step's outcome never changes the rule's result.
-    /// </summary>
-    private async Task RestampAfterCreateAsync(Guid todoId, IReadOnlyCollection<string> writtenColumns)
-    {
-        try
-        {
-            _restamp ??= _serviceProvider.GetRequiredService<CoreAncestorAfterWriteRestamp>();
-            var report = await _restamp.AfterWriteAsync(EntityTodo, todoId, writtenColumns)
-                .WaitAsync(CoreAncestorAfterWriteRestamp.AfterCreateTimeLimit, CancellationToken.None).ConfigureAwait(false);
-            if (!report.Complete)
-            {
-                _logger.LogWarning(
-                    "To-do {TodoId} was created; its core-ancestor stamp did not finish (failures={Failures}).",
-                    todoId, report.Failures.Count);
-            }
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(
-                "To-do {TodoId} was created; the step for its core-ancestor stamp failed ({ExceptionType}).",
-                todoId, ex.GetType().Name);
-        }
+        return todoId;
     }
 
     // ──────────────────────────────────────────────────────────────────────────

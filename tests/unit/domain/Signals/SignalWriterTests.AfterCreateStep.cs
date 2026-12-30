@@ -3,6 +3,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Time.Testing;
 using Microsoft.Xrm.Sdk;
 using Sprk.Bff.Api.Services.Signals;
+using Sprk.Bff.Api.Telemetry;
 using Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Sprk.Bff.Api.Tests.Services.Communication;
@@ -45,6 +46,18 @@ public partial class SignalWriterTests
         stored.GetAttributeValue<EntityReference>("sprk_regardingmatter").Id.Should().Be(AfterCreateNewMatter);
         stored.GetAttributeValue<EntityReference>("sprk_matter").Id.Should().Be(MatterId, "the matter as the Signal was detected");
         AfterCreateSteps.BesidesTheStamp(stored).Should().BeEquivalentTo(AfterCreateSteps.BesidesTheStamp(created));
+    }
+
+    [Fact]
+    public async Task AfterCreate_AnOwnerReadBackThatThrows_FindsTheStampAlreadyWritten()
+    {
+        var (org, sysadmin, world) = CommunicationRefiledDuringTheCreate();
+        org.ThrowOnVerifyRetrieve = true;
+
+        var act = () => Build(org, sysadmin, new FakeTimeProvider(FirstRun), restamp: world.AfterWriteRestamp).WriteAsync(CommunicationSubjectRequest());
+
+        (await act.Should().ThrowAsync<SignalWriterEscalationException>()).Which.Reason.Should().Be(OntologyWriterFailureReason.OwnerReadBackFailed);
+        world.Lookup("sprk_signal", org.Rows.Keys.Single(), "sprk_regardingmatter").Should().Be(AfterCreateNewMatter);
     }
 
     [Fact]

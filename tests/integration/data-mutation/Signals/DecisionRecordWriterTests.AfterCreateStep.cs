@@ -1,6 +1,9 @@
 using FluentAssertions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Query;
+using Moq;
+using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Signals;
 using Sprk.Bff.Api.Services.Signals.Actions;
 using Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping;
@@ -19,11 +22,11 @@ public sealed partial class DecisionRecordWriterTests
     private static readonly Guid AfterCreateNewMatter = Guid.Parse("49480000-0000-4000-8000-0000000000a2");
 
     /// <summary>The subject is read under <c>MatterId</c>, and is under <see cref="AfterCreateNewMatter"/> once the record is created.</summary>
-    private static (Harness H, StampWorld World) RefiledDuringTheCreate()
+    private static (Harness H, StampWorld World) RefiledDuringTheCreate(RecordOwnerResolution? owner = null)
     {
         var world = new StampWorld().Row(
             "sprk_communication", AfterCreateCommunication, [("sprk_regardingmatter", "sprk_matter", AfterCreateNewMatter)]);
-        var h = new Harness(restamp: world.AfterWriteRestamp);
+        var h = new Harness(owner, restamp: world.AfterWriteRestamp);
         h.Rows[("sprk_communication", AfterCreateCommunication)] = new Entity("sprk_communication", AfterCreateCommunication)
         {
             ["sprk_regardingmatter"] = new EntityReference("sprk_matter", MatterId),
@@ -48,6 +51,29 @@ public sealed partial class DecisionRecordWriterTests
         stored.GetAttributeValue<EntityReference>("sprk_regardingmatter").Id.Should().Be(AfterCreateNewMatter);
         AfterCreateSteps.BesidesTheStamp(stored).Should().BeEquivalentTo(AfterCreateSteps.BesidesTheStamp(created),
             "the recorded core record, the matter, the owner and the fact snapshot are the decision's own");
+    }
+
+    /// <summary>What <paramref name="read"/> gives when the writer reads the record's owner back.</summary>
+    internal static List<Guid?> AtTheOwnerReadBack(Harness h, Func<Guid?> read)
+    {
+        var seen = new List<Guid?>();
+        h.Org.Setup(o => o.RetrieveAsync("sprk_decisionrecord", It.IsAny<Guid>(), It.IsAny<ColumnSet>(), It.IsAny<CancellationToken>()))
+            .Callback(() => seen.Add(read()))
+            .ReturnsAsync(() => new Entity("sprk_decisionrecord") { ["owningteam"] = new EntityReference("team", SecureTeam) });
+        return seen;
+    }
+
+    internal static RecordOwnerResolution SecureOwner => Secure();
+
+    [Fact]
+    public async Task AfterCreate_TheStepRunsBeforeTheOwnerReadBack()
+    {
+        var (h, world) = RefiledDuringTheCreate(Secure());
+        var seen = AtTheOwnerReadBack(h, () => world.Lookup("sprk_decisionrecord", h.NewId, "sprk_regardingmatter"));
+
+        await h.Writer.WriteAsync(Request(subject: new DecisionRecordRef("sprk_communication", AfterCreateCommunication)));
+
+        seen.Should().Equal(AfterCreateNewMatter);
     }
 
     [Fact]

@@ -2,6 +2,7 @@ using FluentAssertions;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
 using Moq;
+using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping;
 using Sprk.Bff.Api.Tests.Services.Signals;
 using Xunit;
@@ -23,13 +24,34 @@ public sealed partial class DecisionRecordWriterIpReinstateTests
         })
         .ReturnsAsync(new ExecuteTransactionResponse());
 
+    /// <summary>The right is in <see cref="AfterCreateNewFamily"/> once the record is committed.</summary>
+    private static StampWorld RefiledRight() => new StampWorld()
+        .WithColumn("sprk_decisionrecord", "sprk_regardingipright").WithColumn("sprk_decisionrecord", "sprk_regardingipfamily")
+        .Row("sprk_ipright", RightId,
+            [("sprk_familyid", "sprk_ipfamily", AfterCreateNewFamily), ("sprk_regardingipfamily", "sprk_ipfamily", AfterCreateNewFamily)]);
+
+    [Fact]
+    public async Task AfterCommit_TheStepRunsBeforeTheOwnerReadBack()
+    {
+        var world = RefiledRight();
+        var (h, writer) = World(world.AfterWriteRestamp);
+        CommitsInto(h, world);
+        h.Ownership.Setup(r => r.ResolveOwnerAsync(It.IsAny<RecordOwnershipContext>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((RecordOwnershipContext c, CancellationToken _) =>
+                DecisionRecordWriterTests.SecureOwner with { CreatedByPerson = c.RequestedBy?.SystemUserId });
+        var record = await writer.BuildIpReinstateDecisionAsync(Facts(), Person, Now, default);
+        var seen = DecisionRecordWriterTests.AtTheOwnerReadBack(
+            h, () => world.Lookup("sprk_decisionrecord", record.RecordId, "sprk_regardingipfamily"));
+
+        await writer.CommitIpReinstateAsync(record, Opening(), default);
+
+        seen.Should().Equal(AfterCreateNewFamily);
+    }
+
     [Fact]
     public async Task AfterCommit_ARightRefiledDuringIt_TheStampEndsOnItsNewFamily_AndNothingElseIsWritten()
     {
-        var world = new StampWorld()
-            .WithColumn("sprk_decisionrecord", "sprk_regardingipright").WithColumn("sprk_decisionrecord", "sprk_regardingipfamily")
-            .Row("sprk_ipright", RightId,
-                [("sprk_familyid", "sprk_ipfamily", AfterCreateNewFamily), ("sprk_regardingipfamily", "sprk_ipfamily", AfterCreateNewFamily)]);
+        var world = RefiledRight();
         var (h, writer) = World(world.AfterWriteRestamp);
         CommitsInto(h, world);
         var record = await writer.BuildIpReinstateDecisionAsync(Facts(), Person, Now, default);
