@@ -6,7 +6,7 @@
 
 ## Now (2026-12-29): browser checks done
 - 019, 029, 039 complete on build 110; record in `notes/deploy-dev-049.md`.
-- **#4894 (owner go 2026-12-29; owner: wait for the dev check before 090):** fix 1 (#4917) failed on build 112; fix 2 (#4959, a743357419) failed on build 113 on 2026-12-30 09:06-09:13Z and is a REGRESSION: Copilot refuses to answer for completed runs (4 of 4 chats; a failed run and a document search answered normally). Fix 3: PR #4971 (branch fix/4894-factual-run-note, worktree C:\wt4894c): facts only in the result, guidance in the tool description. Next: tests + ArchTests + publish size, merge when clean, send the SHA to the release coordinator, then repeat the check ("Get the results of Spaarke playbook run cd39b901-6cd5-48e3-9414-08f30982c3a0"). Then 090 wrap-up.
+- **#4894 (owner go 2026-12-29; owner: wait for the dev check before 090):** fix 1 (#4917) failed on build 112; fix 2 (#4959, a743357419) failed on build 113 on 2026-12-30 09:06-09:13Z and is a REGRESSION: Copilot refuses to answer for completed runs (4 of 4 chats; a failed run and a document search answered normally). Fix 3: PR #4971, merged as 8917bd47e0 (2026-12-30 11:46Z), NOT on dev yet: one factual sentence in the result, tool description unchanged. The release coordinator puts it in build 114 and says when it is live. If its check fails in any way, remove the note; no fourth wording. Next: repeat the check ("Get the results of Spaarke playbook run cd39b901-6cd5-48e3-9414-08f30982c3a0"). Then 090 wrap-up.
 
 ## Earlier (2026-12-15): Spaarke 1.3.0 live, but the search skill isn't taking effect
 - **Dev:** BFF build 89 (884d3aa147) live since 2026-12-15 16:51:09Z, GATE PASS; rollback 88 (7ec14b022b). Builds 86–89 changed nothing in Api/Mcp.
