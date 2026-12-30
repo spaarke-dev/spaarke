@@ -6,6 +6,7 @@ using Microsoft.Xrm.Sdk;
 using Moq;
 using Sprk.Bff.Api.Models;
 using Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner;
+using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Intake;
 using Sprk.Bff.Api.Services.Intake.Engine;
 using Sprk.Bff.Api.Services.Intake.Harnesses;
@@ -574,6 +575,92 @@ public sealed class DurableRunRowStoreTests
         {
             return "<no row>";
         }
+    }
+
+    // =============================================================================================
+    // Create (task 063e)
+    // =============================================================================================
+
+    private static readonly Guid SubjectId = Guid.Parse("063e0000-0000-4000-8000-0000000000d1");
+
+    /// <summary>A generic run: its subject is a document, it belongs to no service request.</summary>
+    private static DurableRunCreate<IntakeShapedState> GenericRun(bool withSubject = true) => new(
+        RunId,
+        "Durable run",
+        withSubject
+            ? new Dictionary<string, EntityReference> { ["sprk_document"] = new("sprk_document", SubjectId) }
+            : new Dictionary<string, EntityReference>(),
+        "corr-063e",
+        "durable-run-1",
+        new IntakeShapedState(new IntakeRunState()),
+        InitiatedBy: null,
+        IsSameRun: row => row.HarnessKey == "wf:test",
+        HarnessKey: "wf:test");
+
+    private static DurableRunRowStore<IntakeShapedState> CoreOf(IntakeRunTestBed bed) =>
+        new(bed.Dataverse.Object, bed.Time, IntakeShapedState.Codec);
+
+    [Fact(DisplayName = "063e: a generic run is created Pending, owned as a child of the record it names, with no service request")]
+    public async Task Create_GenericRun_IsOwnedFromItsParent()
+    {
+        var bed = new IntakeRunTestBed();
+
+        var created = await CoreOf(bed).TryCreateRunAsync(GenericRun(), bed.Ownership.Object, default);
+
+        created.Should().Be(new DurableRunCreation(DurableRunCreateOutcome.Created));
+        var question = bed.OwnershipQuestions.Should().ContainSingle().Subject;
+        IntakeRunTestBed.ParentsAsked(question).Should().Equal(new RecordOwnershipParent("sprk_document", SubjectId));
+        var row = bed.Dataverse.Get(IntakeRunStore.RunEntity, RunId);
+        row.GetAttributeValue<EntityReference>("ownerid").Should().Be(new EntityReference("team", IntakeRunTestBed.RunOwnerTeamId));
+        row.GetAttributeValue<OptionSetValue>("sprk_status").Value.Should().Be((int)ProcessingJobStatus.Pending);
+        row.GetAttributeValue<OptionSetValue>("sprk_jobtype").Value.Should().Be(7);
+        row.GetAttributeValue<string>("sprk_harnesskey").Should().Be("wf:test");
+        row.Contains("sprk_servicerequest").Should().BeFalse();
+        row.Contains("sprk_initiatedby").Should().BeFalse();
+    }
+
+    [Fact(DisplayName = "063e: a run that names no parent is refused by the ownership rule itself, and nothing is written")]
+    public async Task Create_WithoutAParent_IsRefusedAndWritesNothing()
+    {
+        var bed = new IntakeRunTestBed();
+
+        var created = await CoreOf(bed).TryCreateRunAsync(GenericRun(withSubject: false), bed.Ownership.Object, default);
+
+        created.Outcome.Should().Be(DurableRunCreateOutcome.OwnerRefused);
+        created.OwnerRefusal.Should().Be("test_question_names_no_parent");
+        bed.Dataverse.Writes.Should().BeEmpty();
+    }
+
+    [Theory(DisplayName = "063e: a second create of the same id reports the row that is there and never writes it")]
+    [InlineData("wf:test", DurableRunCreateOutcome.AlreadyExists)]
+    [InlineData("wf:other", DurableRunCreateOutcome.AnotherRun)]
+    public async Task Create_WhenTheIdIsTaken_ReportsWhoseItIs(string rowHarnessKey, DurableRunCreateOutcome expected)
+    {
+        var bed = new IntakeRunTestBed();
+        await CoreOf(bed).TryCreateRunAsync(GenericRun() with { HarnessKey = rowHarnessKey }, bed.Ownership.Object, default);
+        var writes = bed.Dataverse.Writes.Count;
+
+        var again = await CoreOf(bed).TryCreateRunAsync(GenericRun(), bed.Ownership.Object, default);
+
+        again.Outcome.Should().Be(expected);
+        bed.Dataverse.Writes.Count.Should().Be(writes);
+        bed.Dataverse.Get(IntakeRunStore.RunEntity, RunId).GetAttributeValue<string>("sprk_harnesskey").Should().Be(rowHarnessKey);
+    }
+
+    [Fact(DisplayName = "063e: a create that failed with no row left behind throws its own fault, not a duplicate")]
+    public async Task Create_WhenTheWriteFails_ThrowsTheOriginalFault()
+    {
+        var bed = new IntakeRunTestBed();
+        var fault = new TimeoutException("create");
+        var entities = new Mock<Spaarke.Dataverse.IGenericEntityService>();
+        entities.Setup(e => e.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>())).ThrowsAsync(fault);
+        entities.Setup(e => e.RetrieveAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .Returns((string table, Guid id, string[] columns, CancellationToken ct) => bed.Dataverse.Object.RetrieveAsync(table, id, columns, ct));
+        var store = new DurableRunRowStore<IntakeShapedState>(entities.Object, bed.Time, IntakeShapedState.Codec);
+
+        var create = () => store.TryCreateRunAsync(GenericRun(), bed.Ownership.Object, default);
+
+        (await create.Should().ThrowAsync<TimeoutException>()).Which.Should().BeSameAs(fault);
     }
 
     private static string Render(WriteRecord write) =>
