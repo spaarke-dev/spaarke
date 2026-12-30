@@ -2,6 +2,12 @@
 
 Newest first. One section per deploy or rollback: date, surface, commit, who asked, checks, read-back, watch result, rollback target.
 
+## 2026-12-30 — External portal at `cc4de21355` (#4938, spa-r4): LIVE on dev
+
+- **Commit:** `cc4de21355837ce248dbd1c9c3c971766e051d03` (master), tag `external-spa-dev-cc4de21355`, run 52677745915, success. Before: `3f9acbfe92`. Portal only: the notification bell reads every 5 minutes instead of every minute (owner's choice in spa-r4).
+- **Read-back 04:20Z:** 200, last changed 04:19:30Z, `app.js` sha256 `fa9c3da76c1436c8`…. The PR checks were green; three architecture test jobs on the merge commit were still running. The bell itself: spa-r4 checks it signed in.
+- **Rollback:** `gh workflow run deploy-external-spa.yml --ref external-spa-dev-3f9acbfe92 -f environment=dev`.
+
 ## 2026-12-30 — System alerts table, views and form (#4929, admin monitoring): LIVE on dev
 
 - **Owner:** "Yes, run both" in admin monitoring's session, 03:27Z (dev only; `SystemAlerts` stays off).

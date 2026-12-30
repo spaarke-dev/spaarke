@@ -8,7 +8,7 @@
 | Field | Value |
 |---|---|
 | **Active** | **Build 112 being prepared: server `5c23b8f816a6f68bf5a329bcf06571a756d86d80`** (master; has #4888, #4928, #4935, #4841). Worktree `C:/wtbffe-5c23b8f816`, build running since 03:52Z (scratch `build112.ps1`). Full unit tests: run 52674176060. LIVE on dev is still 111 |
-| **Next action** | Wait for: (1) the tests, status on the exact commit; (2) the build; (3) AGREE from uac-r2, rules-engine and IP on the SHA (asked 03:52Z; IP also: page list, order, rollback conditions); (4) code-reuse's fix of the Console build (red on master since #4897: one test calls `initNotificationsClient` without its argument), then the Console from that push run. Then: BEFORE notices, IP's count (0), idle checks, snapshot of 111, saved live pages, Console, server, pages. Not between 06:00Z and 07:00Z if mcp-r3's memory test runs. Target 2027-01-05 stands (code-reuse) |
+| **Next action** | Build 112: full tests SUCCESS on the commit; AGREE from uac-r2 (IP's count 0 to it too), rules-engine and IP. Still open: uac-r2 on whether the Console goes back to `58a80c01f2` with a step back to 111 (IP and rules-engine: yes; uac-r2 wrote: Console stays), ebilling (does 111 cope with rows written by 112), the server build, the page builds (scratch `pages112.ps1`: CreateIpRightWizard, IpRightActions, IpAdministration, EventDetailSidePane, SmartTodo), code-reuse's #4941 merged and the Console bundle of its push run. Then: BEFORE notices, idle checks, IP's count, snapshot of 111, live pages saved, Console, server, the three IP pages, both `bff_auth.js`, SmartTodo. Not between 06:00Z and 07:00Z if mcp-r3's memory test runs |
 | **Expect** | mcp-r3 asks before its memory test (#4242), window offered 06:00Z to 07:00Z 2026-12-30: allow it only if no ebilling publish test, intake or contract run or deploy is going on. |
 | **Not to do** | Nothing at ACME, no cut commit yet. No build with #4841 to an environment without its nine columns (dev has them). No antivirus change. No Console or IP page from `973580ff5c` or later before its server |
 | **Background** | Two-hourly session check (this session's CronList, `17 */2 * * *`). The PC is loaded, `az` is slow: run Azure commands in parallel with timeouts. Tell system-monitor if a program hangs at start |
@@ -51,7 +51,7 @@ Imported 00:38Z, stored definitions right; NOT live in the app. The server's app
 |---|---|---|
 | BFF | Build 111 `a8c6a2a4927c437d3b1103babf5d5d74808765b4`, since 2026-12-29 22:54Z, 246 settings | 110 only under the conditions in the deploy log; fix forward first |
 | Four wizard pages (create matter, project, work assignment; summarize files) | `4b9813e656`, 2026-12-28 11:40:42Z | Restore points `-20261210T04320xZ.html` |
-| External portal | `external-spa-dev-3f9acbfe92`, 2026-12-30 00:43:31Z | Tag `external-spa-dev-bd39b306fe` |
+| External portal | `external-spa-dev-cc4de21355`, 2026-12-30 04:19:30Z | Tag `external-spa-dev-3f9acbfe92` |
 | Console | `58a80c01f2`, 2026-12-29 22:52Z, `6d01420a3c3d` | Not put back (#4884) |
 | Ten pages | `edbca08cb3`, 2026-12-29 02:54Z (hashes in the deploy log) | `C:/code_files/spaarke-restore-points/dev/webresources`, files of before 02:53Z |
 | `sprk_procedurespage` | `421a7378f5`, 2026-12-25 16:12:22Z, sha `1a5f8b62…` | `sprk_procedurespage-20261224T141433Z.html` |
