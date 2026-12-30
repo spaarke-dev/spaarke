@@ -2388,7 +2388,8 @@ public partial class RouteAuthorizationGuardTests
             + "reference columns), the family numbering pattern and scope, and the audited renumber of a family or right. The filing type and the "
             + "numbering are firm-wide settings, not a record a per-resource right can decide; the renumber reads and writes the row AS THE CALLER, "
             + "so Dataverse still applies their record rights. The true outcome of a renewal period whose statement of a mistake is not trusted asks the administrator's own Read and Write on the renewal's right "
-            + "before anything else (IpRenewalByHand.CallerOfAsync), as the ordinary route does. 401/403 and the exact route set are proven by "
+            + "before anything else (IpRenewalByHand.CallerOfAsync), as the ordinary route does. The list of unfinished follow-ups shows a right only as the administrator reads it, and a mistake about a renewal only with their own rights on the "
+            + "renewal rows (IpUnfinishedList, IpRenewalReadRights). 401/403 and the exact route set are proven by "
             + "tests/unit/Sprk.Bff.Api.Tests/Api/Ip/IpAdminEndpointsTests.cs (task 027).",
             new[]
             {
@@ -3312,15 +3313,15 @@ public partial class RouteAuthorizationGuardTests
             new[] { "IpRenewalByHand.PreviewMistakeAsync", "IpRenewalByHand.CallerOfAsync" },
             "spaarke-ip-module-r1, close a renewal period by hand, slice S6: internal users only (RequireInternalCallerAsync). The caller check is the one of GET /api/ip/renewals/{id:guid}/close-period "
             + "(IpRenewalByHand.Mistake.cs:125 CallerOfAsync, which asks the rights as the caller): Read on the renewal's right, one 404 for no access and for no such renewal. Only then the "
-            + "availability (IpRenewalCloseAvailability.IsAvailableAsync), then the same question about the renewal rows (IpRenewalReadRights, one 404), and only then the row and the right's statements are read app-only. Writes nothing."),
+            + "availability (IpRenewalCloseAvailability.IsAvailableAsync), then the caller's Read on the right's renewal rows (IpRenewalReadRights, one 404), and only then the row and the right's statements are read app-only. Without Write on this row each true outcome is shown as one the person can't record. Writes nothing."),
         new HandlerDecision("POST /api/ip/renewals/{id:guid}/closed-by-mistake", "StateMistakeAsync", "CallerRecordAccessProbe",
             new[] { "IpRenewalByHand.StateMistakeAsync", "IpRenewalByHand.CallerOfAsync" },
             "spaarke-ip-module-r1, close a renewal period by hand, slice S6: internal users only; the shape is refused before any I/O (a closed set of properties). The same caller check with Read AND Write "
-            + "(IpRenewalByHand.Mistake.cs:180 CallerOfAsync), then the availability, then the caller's Read on the right's renewal rows (IpRenewalReadRights, one 404), then the row app-only. It writes no row: one keyed Decision Record that names the caller as the person who confirmed it "
+            + "(IpRenewalByHand.Mistake.cs:183 CallerOfAsync), then the availability, then the caller's Read on the right's renewal rows (IpRenewalReadRights, one 404), then the row app-only. It writes no row: one keyed Decision Record that names the caller as the person who confirmed it "
             + "(DecisionRecordWriter.WriteIpPeriodCorrectionAsync, caller-pinned), whose trust is checked before and after, then the raise to the rules engine. Known limit: rights checked before the write can change in between."),
         new HandlerDecision("POST /api/ip/renewals/{id:guid}/true-outcome", "RecordTrueOutcomeAsync", "CallerRecordAccessProbe",
             new[] { "IpRenewalByHand.RecordTrueOutcomeAsync", "IpRenewalByHand.CallerOfAsync" },
-            "spaarke-ip-module-r1, close a renewal period by hand, slice S6: internal users only; the shape is refused before any I/O. The same caller check with Read AND Write (IpRenewalByHand.Mistake.cs:255 CallerOfAsync), "
+            "spaarke-ip-module-r1, close a renewal period by hand, slice S6: internal users only; the shape is refused before any I/O. The same caller check with Read AND Write (IpRenewalByHand.Mistake.cs:258 CallerOfAsync), "
             + "then the availability with the chosen outcome, then the caller's rights on the renewal rows (IpRenewalReadRights, one 404), then the row and the statements app-only. The writes are the application's: a keyed Decision Record that names the caller, then the row by W5 "
             + "(IpRenewalDecisionWriter.RecordCorrectedOutcomeAsync: under the right's lease, conditional on the version the person saw, only with a trusted statement in force, and the person's Write on the row is asked again before it), then the raise. A statement whose record is "
             + "not trusted is refused here; POST /api/ip/admin/renewals/{id:guid}/true-outcome takes it, behind the IP Administrator role, with this same caller check."),

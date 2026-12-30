@@ -1,9 +1,15 @@
+using System.Net;
 using System.Text.Json;
 using FluentAssertions;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.HttpResults;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse;
+using Sprk.Bff.Api.Configuration;
+using Sprk.Bff.Api.Infrastructure.Auth;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.Ip.Renewals;
@@ -107,7 +113,7 @@ public sealed partial class IpRenewalDecisionWriterTests
     [Theory]
     [InlineData(ClosePreview, true)]
     [InlineData(Close, true)]
-    [InlineData(MistakePreview, true)]
+    [InlineData(MistakePreview, false)]
     [InlineData(Statement, false)]
     [InlineData(TrueOutcome, true)]
     [InlineData(AdministratorsOutcome, true)]
@@ -123,10 +129,138 @@ public sealed partial class IpRenewalDecisionWriterTests
 
         if (needed)
             Whole(answer).Should().Be(unknown);
+        else if (route == MistakePreview)
+            Answered<IpRenewalByHand.MistakePreview>(answer).Stated.Should().NotBeNull("the preview opens with Read, as the statement does");
         else
             Answered<IpRenewalByHand.MistakeStated>(answer).AlreadyRecorded.Should().BeFalse("the statement writes no renewal row");
         _transactions.Count.Should().Be(sent);
-        _recordStore.Created.Count.Should().Be(needed ? records : records + 1);
+        _recordStore.Created.Count.Should().Be(route == Statement ? records + 1 : records);
+    }
+
+    /// <summary>Read without Write on the row: the mistake can be stated, and no true outcome can be recorded now. The words are the same whichever answer about Write
+    /// it was.</summary>
+    [Theory]
+    [InlineData(AccessRights.Read)]
+    [InlineData(null)]
+    public async Task ThePreviewOfAMistake_WithoutWriteOnTheRow_ShowsEachTrueOutcomeAsOneThePersonMayNotRecord(AccessRights? now)
+    {
+        await AClosedPeriod();
+        var withWrite = await ShownNow();
+        void ReadOnly()
+        {
+            // The first answer is the question before the preview, the second the one about Write.
+            var first = true;
+            _caller.OnRenewals.Rows[Renewal] = AccessRights.Read;
+            _caller.OnRenewals.AfterARow = _ => (_caller.OnRenewals.Rows[Renewal], first) = first ? (now, false) : (AccessRights.Read, true);
+        }
+
+        ReadOnly();
+        var open = await ShownNow();
+        open.Should().BeEquivalentTo(withWrite, o => o.Excluding(p => p.Answers));
+        (open.StatementRefusal, open.Stated).Should().Be((null, null));
+        (_caller.OnRenewals.AfterARow, _caller.OnRenewals.Rows[Renewal]) = (null, AccessRights.Read);
+        await SendStatement();
+        ReadOnly();
+        var stated = await ShownNow();
+
+        stated.Stated!.Trusted.Should().BeTrue();
+        foreach (var shown in new[] { open, stated })
+        {
+            shown.Answers.Select(a => a.Outcome).Should().Equal(IpRenewalDecisionKey.TrueOutcomes);
+            shown.Answers.Select(a => a.Refusal).Should().OnlyContain(r => r == new IpRenewalByHand.PreviewRefusal(
+                IpErrorCodes.RecordNotFound, "You may not record the true outcome of this period. Ask an administrator."));
+        }
+
+        // The control: with Write each can be recorded.
+        (_caller.OnRenewals.AfterARow, _caller.OnRenewals.Rows[Renewal]) = (null, AccessRights.Read | AccessRights.Write);
+        Reasons(await ShownNow()).Values.Should().OnlyContain(c => c == null);
+    }
+
+    /// <summary>The answer for a caller without the rights on the renewal rows is the one for a renewal that is not there, on the same schedule of the gate.</summary>
+    [Theory]
+    [MemberData(nameof(EachRouteWithout))]
+    public async Task WithoutTheRightsOnTheRenewalRows_TheGatesScheduleIsTheOneOfARenewalThatIsNotThere(string route, string what)
+    {
+        var another = APeriodAfterIt().Id;
+        var send = await ReadyFor(route);
+        var gate = new GateOverTheWire(Right);
+        _caller.Gate = gate;
+
+        // With the rights nothing waits.
+        if (route is ClosePreview or MistakePreview)
+        {
+            (await send()).Should().NotBeOfType<ProblemHttpResult>();
+            (gate.Asked.Count, gate.Waits.Count).Should().Be((1, 0));
+        }
+
+        var row = Row;
+        gate.Reset();
+        _beforeRead = _ => _renewals.Remove(Renewal);
+        var notThere = Whole(await send());
+        (_beforeRead, _renewals[Renewal]) = (null, row);
+        var (askedOfNone, waited) = (gate.Asked.ToList(), gate.Waits.ToList());
+        waited.Should().Equal(Schedule());
+        gate.Reset();
+        _caller.OnRenewals.Without(what, another);
+
+        Whole(await send()).Should().Be(notThere);
+
+        gate.Waits.Should().Equal(waited);
+        gate.Asked.Should().Equal([Right, .. askedOfNone]);
+        askedOfNone.Should().OnlyContain(id => id == Renewal);
+    }
+
+    /// <summary>The probe's own schedule for a record that is not there.</summary>
+    private static IEnumerable<TimeSpan> Schedule()
+    {
+        for (var attempt = 1; CallerRecordAccessProbe.NotFoundRetryDelay(attempt) is { } delay; attempt++)
+            yield return delay;
+    }
+
+    /// <summary>The production gate over an answer of Dataverse from memory: Read and Write on one right, and no other record is there. Its waits are kept, not waited.</summary>
+    private sealed class GateOverTheWire(Guid right) : CallerRecordAccessProbe(
+        new HttpClient(),
+        new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["AzureAd:TenantId"] = "00000000-0000-0000-0000-0000000000aa",
+            ["AzureAd:ClientId"] = "00000000-0000-0000-0000-0000000000bb",
+            ["Dataverse:ServiceUrl"] = "https://test.crm.dynamics.com",
+        }).Build(),
+        NullLogger<CallerRecordAccessProbe>.Instance,
+        // Never asked for a client: the exchange is answered below.
+        new OrderedCredentialClientProvider(
+            Options.Create(new CredentialSelectionOptions { Order = ["ManagedIdentityFederated"] }), new ConfigurationBuilder().Build(),
+            NullLogger<OrderedCredentialClientProvider>.Instance))
+    {
+        public List<Guid> Asked { get; } = [];
+
+        public List<TimeSpan> Waits { get; } = [];
+
+        public void Reset()
+        {
+            Asked.Clear();
+            Waits.Clear();
+        }
+
+        protected override Task<string?> ExchangeForDataverseTokenAsync(string callerBearerToken, string context, CancellationToken ct) =>
+            Task.FromResult<string?>("dataverse-token");
+
+        protected override Task<Guid?> ResolveCallerSystemUserIdAsync(string dataverseToken, CancellationToken ct) => Task.FromResult<Guid?>(Ann);
+
+        protected override Task<(HttpStatusCode Status, string Body)> SendPrincipalAccessRequestAsync(string url, string dataverseToken, CancellationToken ct)
+        {
+            var id = Guid.Parse(Uri.UnescapeDataString(url).Split("sprk_iprights(")[1][..36]);
+            Asked.Add(id);
+            return Task.FromResult(id == right
+                ? (HttpStatusCode.OK, "{\"AccessRights\":\"ReadAccess, WriteAccess\"}")
+                : (HttpStatusCode.NotFound, "{\"error\":{\"code\":\"0x80040217\",\"message\":\"Does Not Exist\"}}"));
+        }
+
+        protected override Task DelayAsync(TimeSpan delay, CancellationToken ct)
+        {
+            Waits.Add(delay);
+            return Task.CompletedTask;
+        }
     }
 
     [Theory]
@@ -182,11 +316,11 @@ public sealed partial class IpRenewalDecisionWriterTests
     [Theory]
     [InlineData(ClosePreview, 0)]
     [InlineData(Close, 1)]
-    [InlineData(MistakePreview, 0)]
+    [InlineData(MistakePreview, 1)]
     [InlineData(Statement, 0)]
     [InlineData(TrueOutcome, 1)]
     [InlineData(AdministratorsOutcome, 1)]
-    public async Task WithTheRights_TheRouteAnswers_AndEachQuestionIsAskedOnce(string route, int againUnderTheLease)
+    public async Task WithTheRights_TheRouteAnswers_AndEachQuestionIsAskedOnce_AndWriteOnceMore(string route, int writeAgain)
     {
         var another = APeriodAfterIt().Id;
         var send = await ReadyFor(route);
@@ -194,9 +328,9 @@ public sealed partial class IpRenewalDecisionWriterTests
 
         (await send()).Should().NotBeOfType<ProblemHttpResult>();
 
-        _caller.OnRenewals.Asked.Should().HaveCount(3 + againUnderTheLease).And.OnlyContain(a => a.Person == Ann);
+        _caller.OnRenewals.Asked.Should().HaveCount(3 + writeAgain).And.OnlyContain(a => a.Person == Ann);
         _caller.OnRenewals.Asked[0].What.Should().Be(RenewalRowRights.Privilege);
         _caller.OnRenewals.Asked.Count(a => a.What == another.ToString("D")).Should().Be(1);
-        _caller.OnRenewals.Asked.Count(a => a.What == Renewal.ToString("D")).Should().Be(1 + againUnderTheLease);
+        _caller.OnRenewals.Asked.Count(a => a.What == Renewal.ToString("D")).Should().Be(1 + writeAgain);
     }
 }

@@ -7,9 +7,9 @@ namespace Spaarke.ArchTests;
 /// spaarke-ip-module-r1: a route or tool for a person that reads renewal rows (<c>sprk_iprenewal</c>) follows that person's rights on them, by the one object
 /// that asks (<c>IpRenewalReadRights</c>). Every server file that reads the rows, or takes a reader of them, is in one of two lists: <see cref="ForAPerson"/>, or
 /// <see cref="Exceptions"/> with why it is not a person's. A member of a type for a person that others can call, and that reaches a renewal row itself or through a private member,
-/// asks first.
+/// asks first, and gives the refusal it gets. A type that judges the rows as the application (<see cref="AnswersAfter"/>) asks before it makes its answer.
 /// Enforced by: this source scan of <c>src/server</c>, with must-fire controls (a reader that is not listed, by each way to read; an exception that no longer
-/// reads; a member that does not ask, asks after, or reaches a row through another member) and must-not-fire controls (the question first, a comment, the access
+/// reads; a member that does not ask, asks after, does not use the refusal, or reaches a row through another member) and must-not-fire controls (the question first, a comment, the access
 /// check's lookup, a table name alone). Not covered: reflection, a table name built at run time, and which answer a route gives to a no (its tests).
 /// </summary>
 public sealed class IpRenewalReadRightsGuardTests
@@ -20,6 +20,14 @@ public sealed class IpRenewalReadRightsGuardTests
         ["IpFactSource"] = ["Services/Ip/IpFactSource.cs"],
         ["IpRenewalByHand"] = ["Services/Ip/IpRenewalByHand.cs", "Services/Ip/IpRenewalByHand.Close.cs", "Services/Ip/IpRenewalByHand.Mistake.cs"],
         ["IpStageChange"] = ["Services/Ip/IpStageChange.cs", "Services/Ip/IpStageChange.Reinstatement.cs"],
+        ["IpUnfinishedList"] = ["Services/Ip/IpUnfinishedList.cs"],
+    };
+
+    /// <summary>The types for a person that judge the rows as the application and then show what the person's rights allow, and the member that makes their answer: the
+    /// question comes before that one.</summary>
+    private static readonly IReadOnlyDictionary<string, Regex> AnswersAfter = new Dictionary<string, Regex>(StringComparer.Ordinal)
+    {
+        ["IpUnfinishedList"] = new(@"\bAnswerOf\s*\(", RegexOptions.CultureInvariant),
     };
 
     private const string Engine = "the rules engine's own work, as the application";
@@ -33,12 +41,11 @@ public sealed class IpRenewalReadRightsGuardTests
         ["Services/Ip/Renewals/IpRenewalDecisionWriter.cs"] = "W5: its person's entries take the question about Write, and its look has pinned callers (IpRenewalDecisionWriterCallerGuardTests)",
         ["Services/Ip/Renewals/IpRenewalDecisionWriter.Look.cs"] = "W5's look, the same",
         ["Services/Ip/IpClosedByMistakeReader.cs"] = "a reader; the files that take it are listed here",
-        ["Services/Ip/IpUnfinishedList.cs"] = "the administrators' list: a kind and a code beside a right that the caller can read, and nothing of a renewal row",
         ["Api/Ip/IpEndpoints.cs"] = "hands the reader to the reinstatement routes (IpStageChange)",
         ["Api/Ip/IpAdminEndpoints.cs"] = "hands the reader to the administrators' list (IpUnfinishedList)",
         ["Infrastructure/DI/IpModule.cs"] = "registration",
         ["Infrastructure/DI/RulesModule.IpIntegration.cs"] = "registration",
-        ["Services/Rules/Closures/ClosureService.Renewal.cs"] = Engine,
+        ["Services/Rules/Closures/ClosureService.Renewal.cs"] = "closing a renewal Task follows the caller's rights on the renewal rows, in the rules engine's own change",
         ["Services/Rules/Evaluation/RenewalInputsReader.cs"] = Engine,
         ["Services/Rules/Execution/Core/RenewalRightGuard.cs"] = Engine,
         ["Services/Rules/Execution/Outcomes/Ip/IpRenewalCompletionIntake.cs"] = Engine,
@@ -65,8 +72,13 @@ public sealed class IpRenewalReadRightsGuardTests
     private static readonly Regex Reader = new(
         Reads + @"|\bLookAsync\b|\b_?mistakes\s*\.\s*Read\w*", RegexOptions.CultureInvariant);
 
-    /// <summary>The question: the object's whole answer for a route, the member of a route's type that asks it, or the table's question of the fact document.</summary>
-    private static readonly Regex Asks = new(@"\.\s*HeldAsync\s*\(|\bRenewalsRefusalAsync\s*\(|\bRenewals\s*\.\s*Table\s*\.\s*GetAsync\s*\(", RegexOptions.CultureInvariant);
+    /// <summary>The question: the object's whole answer for a route, the member of a route's type that asks it, with its refusal returned, or the table's question of the
+    /// fact document.</summary>
+    private static readonly Regex Asks = new(
+        @"\.\s*HeldAsync\s*\("
+        + @"|\bif\s*\(\s*await\s+RenewalsRefusalAsync\s*\([^;{}]*\bis\s*\{\s*\}\s*(?<no>\w+)\s*\)\s*return\b[^;]*\b\k<no>\b"
+        + @"|\bRenewals\s*\.\s*Table\s*\.\s*GetAsync\s*\(",
+        RegexOptions.CultureInvariant);
 
     /// <summary>A member of a type, at the first level.</summary>
     private static readonly Regex Member = new(
@@ -89,8 +101,9 @@ public sealed class IpRenewalReadRightsGuardTests
         ];
     }
 
-    /// <summary>The members of one type (its files' code) that others can call and that reach a renewal row without asking first.</summary>
-    internal static List<string> OrderProblems(string type, IEnumerable<string> files)
+    /// <summary>The members of one type (its files' code) that others can call and that reach a renewal row, or what <paramref name="answer"/> says instead, without
+    /// asking first.</summary>
+    internal static List<string> OrderProblems(string type, IEnumerable<string> files, Regex? answer = null)
     {
         var members = files.SelectMany(MembersOf).ToList();
         var reaches = new HashSet<string>(StringComparer.Ordinal);
@@ -100,18 +113,18 @@ public sealed class IpRenewalReadRightsGuardTests
         {
             before = reaches.Count;
             var through = reaches.Count == 0 ? null : new Regex($@"\b(?:{string.Join('|', reaches)})\b", RegexOptions.CultureInvariant);
-            found = members.Where(m => !AsksFirst(m.Body, through)).ToList();
+            found = members.Where(m => !AsksFirst(m.Body, answer ?? Reader, through)).ToList();
             reaches.UnionWith(found.Select(m => m.Name));
         }
         while (reaches.Count > before);
 
-        return found.Where(m => m.Access != "private").Select(m => $"{type}.{m.Name} reaches a renewal row before it asks IpRenewalReadRights").ToList();
+        return found.Where(m => m.Access != "private").Select(m => $"{type}.{m.Name} reaches a renewal row, or gives its answer, before it asks IpRenewalReadRights and uses what it says").ToList();
     }
 
     /// <summary>True also for a member that reaches no row.</summary>
-    private static bool AsksFirst(string body, Regex? through)
+    private static bool AsksFirst(string body, Regex reader, Regex? through)
     {
-        var first = new[] { Reader.Match(body), through?.Match(body) }.Where(m => m is { Success: true }).Select(m => m!.Index).DefaultIfEmpty(-1).Min();
+        var first = new[] { reader.Match(body), through?.Match(body) }.Where(m => m is { Success: true }).Select(m => m!.Index).DefaultIfEmpty(-1).Min();
         return first < 0 || Asks.Match(body) is { Success: true } asked && asked.Index < first;
     }
 
@@ -153,7 +166,7 @@ public sealed class IpRenewalReadRightsGuardTests
             Assert.True(texts.All(t => t is not null), $"A file of {type} was not found (update ForAPerson)");
             Assert.True(texts.Any(t => Asks.IsMatch(t)) && texts.Any(t => Reader.IsMatch(t)), $"{type} no longer reads renewal rows, or no longer asks (update ForAPerson)");
             Assert.True(texts.Any(t => Regex.IsMatch(t, @"\bIpRenewalReadRights\b", RegexOptions.CultureInvariant)), $"{type} does not ask IpRenewalReadRights itself");
-            problems.AddRange(OrderProblems(type, texts));
+            problems.AddRange(OrderProblems(type, texts, AnswersAfter.GetValueOrDefault(type)));
         }
 
         Assert.True(problems.Count == 0, "The renewal routes follow the caller's rights on the renewal rows:\n  " + string.Join("\n  ", problems));
@@ -200,9 +213,18 @@ public sealed class IpRenewalReadRightsGuardTests
     [InlineData("    public Task<int> A() => D(async () => await _mistakes.ReadInForceAsync(ids, ct));", 1)]
     [InlineData("    internal async Task A()\n    {\n        // await RenewalsRefusalAsync(c, true, ct)\n        await IpRenewalHistorySource.ReadRowsAsync(e, ids, c, ct);\n    }", 1)]
     [InlineData("    internal async Task A()\n    {\n        if (await RenewalsRefusalAsync(c, true, ct) is { } no)\n            return no;\n        await _decisions.LookAsync(a, b, ct);\n    }", 0)]
-    [InlineData("    internal async Task A()\n    {\n        await RenewalsRefusalAsync(c, true, ct);\n        await B();\n    }\n\n    private async Task B() => await _mistakes.ReadAsync(ids, ct);", 0)]
+    [InlineData("    internal async Task A()\n    {\n        await RenewalsRefusalAsync(c, true, ct);\n        await B();\n    }\n\n    private async Task B() => await _mistakes.ReadAsync(ids, ct);", 1)]
+    [InlineData("    internal async Task A()\n    {\n        if (await RenewalsRefusalAsync(c, true, ct) is { } no)\n            Log(no);\n        await B();\n    }\n\n    private async Task B() => await _mistakes.ReadAsync(ids, ct);", 1)]
+    [InlineData("    internal async Task A()\n    {\n        if (await RenewalsRefusalAsync(c, true, ct).ConfigureAwait(false) is { } no)\n            return (null, no);\n        await B();\n    }\n\n    private async Task B() => await _mistakes.ReadAsync(ids, ct);", 0)]
     [InlineData("    internal async Task A() => await B();\n\n    private async Task B()\n    {\n        await rights.HeldAsync(r, null, ct);\n        await _mistakes.ReadAsync(ids, ct);\n    }", 0)]
     [InlineData("    internal static async Task A(IpClosedByMistakeReader mistakes, int x) => await Nothing(mistakes);", 0)]
     [InlineData("    private async Task B() => await _mistakes.ReadAsync(ids, ct);", 0)]
     public void OrderControls(string type, int problems) => Assert.Equal(problems, OrderProblems("T", [SourceScan.CodeText(type.Split('\n'))]).Count);
+
+    [Theory(DisplayName = "IP renewal rows, order controls of a type that judges as the application: its answer without the question, or before it, fires; after it does not")]
+    [InlineData("    internal static async Task A()\n    {\n        await mistakes.ReadAsync(ids, ct);\n        return Results.Ok(AnswerOf(found));\n    }", 1)]
+    [InlineData("    internal static async Task A()\n    {\n        var answer = AnswerOf(found);\n        await renewals.HeldAsync(r, null, ct);\n        return Results.Ok(answer);\n    }", 1)]
+    [InlineData("    internal static async Task A()\n    {\n        await mistakes.ReadAsync(ids, ct);\n        if (await renewals.HeldAsync(r, null, ct))\n            held.Add(r);\n        return Results.Ok(AnswerOf(found, held));\n    }", 0)]
+    public void AnswerControls(string type, int problems) =>
+        Assert.Equal(problems, OrderProblems("T", [SourceScan.CodeText(type.Split('\n'))], AnswersAfter["IpUnfinishedList"]).Count);
 }

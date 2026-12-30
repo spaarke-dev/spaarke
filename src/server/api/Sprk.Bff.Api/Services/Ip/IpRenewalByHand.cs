@@ -130,9 +130,16 @@ internal sealed partial class IpRenewalByHand
         new(person, _callerAccess, _entities, IpRenewalDecisionWriter.PersonCloseRowColumns, _logger, Tag);
 
     /// <summary>The refusal of a caller without the rights on the right's renewal rows, asked before anything of a row is used; null when they hold them.</summary>
-    /// <param name="changesRow">The route changes the renewal, or shows what that change would be: Write on it is needed too.</param>
-    private async Task<Refusal?> RenewalsRefusalAsync(Caller caller, bool changesRow, CancellationToken ct) =>
-        await RenewalRightsOf(caller.Person).HeldAsync(caller.RightId, changesRow ? caller.RenewalId : null, ct).ConfigureAwait(false) ? null : NotFound;
+    /// <param name="changesRow">The route changes the renewal, or opens only for a caller who could: Write on it is needed too.</param>
+    private async Task<Refusal?> RenewalsRefusalAsync(Caller caller, bool changesRow, CancellationToken ct)
+    {
+        if (await RenewalRightsOf(caller.Person).HeldAsync(caller.RightId, changesRow ? caller.RenewalId : null, ct).ConfigureAwait(false))
+            return null;
+
+        // As for a renewal that is not there (CallerOfAsync): the rights are asked of an id that is no right, on the gate's own schedule, and then the same answer.
+        await _callerAccess.GetCallerRightsForAuthorizationGateOrUnknownAsync(caller.Token, RightSet, caller.RenewalId, ct).ConfigureAwait(false);
+        return NotFound;
+    }
 
     private static Refusal NotAvailable() => new(StatusCodes.Status503ServiceUnavailable, IpErrorCodes.RenewalCloseNotAvailable,
         $"This is not available here now, {NotChanged}");

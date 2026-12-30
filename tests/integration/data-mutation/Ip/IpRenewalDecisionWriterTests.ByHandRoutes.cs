@@ -917,6 +917,9 @@ public sealed partial class IpRenewalDecisionWriterTests
 
         public AccessRights? OnTasks { get; set; } = AccessRights.Read;
 
+        /// <summary>When set, the gate's question is answered by this probe, with its own schedule.</summary>
+        public CallerRecordAccessProbe? Gate { get; set; }
+
         /// <summary>Their rights on the renewal rows.</summary>
         public RenewalRowRights OnRenewals { get; } = new();
 
@@ -938,6 +941,8 @@ public sealed partial class IpRenewalDecisionWriterTests
             string? callerBearerToken, string entitySet, Guid recordId, CancellationToken ct = default)
         {
             Steps.Add($"rights {entitySet} {recordId:D}");
+            if (Gate is { } gate)
+                return gate.GetCallerRightsForAuthorizationGateOrUnknownAsync(callerBearerToken, entitySet, recordId, ct);
             return Task.FromResult(entitySet == "sprk_events" ? OnTasks : Rights);
         }
 

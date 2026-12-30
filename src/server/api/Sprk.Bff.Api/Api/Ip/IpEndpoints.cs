@@ -273,10 +273,10 @@ public static class IpEndpoints
         group.MapGet("/renewals/{id:guid}/closed-by-mistake", PreviewMistakeAsync)
             .WithName("PreviewIpRenewalClosedByMistake")
             .WithSummary("How a renewal period is closed, and what can be corrected")
-            .WithDescription("Internal users only, with Read on the renewal's right and its renewals, and Write on this one (404 ip_record_not_found when the renewal is not there or the caller " +
+            .WithDescription("Internal users only, with Read on the renewal's right and its renewals (404 ip_record_not_found when the renewal is not there or the caller " +
                 "does not have those rights). 503 ip_renewal_close_not_available when nothing can be corrected here now. Answers the period, its dates, the outcome and the date it " +
                 "was paid, the row version, the mistake that is stated (its id, when, and whether its record can be used; null for none), why a mistake cannot be stated " +
-                "now (null when it can), and each true outcome with why it cannot be recorded now (null when it can). 503 ip_renewal_mistake_unreadable when the " +
+                "now (null when it can), and each true outcome with why it cannot be recorded now (null when it can; without Write on this renewal, ip_record_not_found for each). 503 ip_renewal_mistake_unreadable when the " +
                 "statements cannot be read. Writes nothing.")
             .Produces<IpRenewalByHand.MistakePreview>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
