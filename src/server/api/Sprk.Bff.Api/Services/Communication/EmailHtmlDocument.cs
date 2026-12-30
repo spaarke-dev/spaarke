@@ -22,6 +22,7 @@ internal static class EmailHtmlDocument
     internal const int MaxTokens = 400_000;
     internal const int MaxElements = 100_000;
     internal const int MaxDepth = 1_000;
+    /// <summary>For <c>html</c> and <c>body</c>, which a document has once: all their tags together.</summary>
     internal const int MaxAttributesPerTag = 500;
     internal const int MaxPreformattedInARow = 50;
 
@@ -44,8 +45,11 @@ internal static class EmailHtmlDocument
     // the counting happens never changes the answer.
     private const long CountEveryAllocatedBytes = 16L * 1024 * 1024;
 
-    // Far above what a document inside the other limits needs.
-    private const long MaxAllocatedBytes = 1024L * 1024 * 1024;
+    /// <summary>The sum, over all pieces of text the parser reads, of the length of the text they add to.</summary>
+    private const long MaxTextWork = 1_000_000_000;
+
+    // Above what a document inside the other limits needs.
+    private const long MaxAllocatedBytes = 4096L * 1024 * 1024;
 
     private const int DepthCheckInterval = 256;
 
@@ -67,6 +71,9 @@ internal static class EmailHtmlDocument
         var allocatedAtLastCount = allocatedAtStart;
         var tokens = 0;
         var attributes = 0;
+        var rootAttributes = 0;
+        long textLength = 0;
+        long textWork = 0;
         var preformattedInARow = 0;
         IElement? last = null;
 
@@ -87,10 +94,12 @@ internal static class EmailHtmlDocument
                 }
 
                 last = element;
+                textLength = 0;
             },
             ShouldEmitAttribute = (ref token, _) =>
             {
-                if (++attributes > MaxAttributesPerTag)
+                var isRoot = token.Name == "html" || token.Name == "body";
+                if ((isRoot ? ++rootAttributes : ++attributes) > MaxAttributesPerTag)
                 {
                     throw new LimitReachedException();
                 }
@@ -106,9 +115,16 @@ internal static class EmailHtmlDocument
                         ? preformattedInARow + 1
                         : 0;
 
+                if (token.Type == HtmlTokenType.Character)
+                {
+                    textLength += token.Data.Length;
+                    textWork += textLength;
+                }
+
                 var allocated = GC.GetAllocatedBytesForCurrentThread();
                 if (++tokens > MaxTokens
                     || preformattedInARow > MaxPreformattedInARow
+                    || textWork > MaxTextWork
                     || allocated - allocatedAtStart > MaxAllocatedBytes
                     || HasComplexStyle(token)
                     || !RuntimeHelpers.TryEnsureSufficientExecutionStack()

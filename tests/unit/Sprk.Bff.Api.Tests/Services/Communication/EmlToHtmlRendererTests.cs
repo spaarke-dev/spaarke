@@ -315,7 +315,8 @@ public class EmlToHtmlRendererTests
         { "template", "<template>x</template>" },
         { "elements", string.Concat(Enumerable.Repeat("<div>" + string.Concat(Enumerable.Repeat("<i>x</i>", 200)) + "</div>", 600)) },
         { "attributes", "<p " + string.Concat(Enumerable.Range(0, 600).Select(i => $"a{i} ")) + ">x" },
-        { "text", string.Concat(Enumerable.Repeat("x</x>", 100_000)) },
+        { "attributes of the body", string.Concat(Enumerable.Range(0, 60).Select(i => "<body " + string.Concat(Enumerable.Range(0, 10).Select(j => $"a{i}x{j} ")) + ">")) },
+        { "text", string.Concat(Enumerable.Repeat("x</x>", 150_000)) },
         { "attribute size", $"<p><b title={new string('q', 200_000)}>" + string.Concat(Enumerable.Repeat("<p>x", 1_000)) },
     };
 
@@ -330,6 +331,27 @@ public class EmlToHtmlRendererTests
         var act = () => EmailHtmlDocument.Parse("<p>x</p>", new CancellationToken(canceled: true));
 
         act.Should().Throw<OperationCanceledException>();
+    }
+
+    [Fact]
+    public async Task RenderSanitizedHtmlAsync_WithPreformattedTextTooComplexToShow_KeepsItsLines()
+    {
+        using var stream = ToEmlStream(BuildHtmlOnlyMessage(TooComplexHtml("<p>Log:</p><pre>a  < b\r\n\r\n  c</pre>End")));
+
+        var result = await _sut.RenderSanitizedHtmlAsync(stream);
+
+        result.Should().Be("<div>Log:<br>a  &lt; b<br><br>  c<br>End</div>");
+    }
+
+    [Fact]
+    public async Task RenderSanitizedHtmlAsync_WithALongPreformattedLog_KeepsTheHtml()
+    {
+        var html = "<pre>" + string.Concat(Enumerable.Range(0, 5_000).Select(i => $"line {i}: value a < b, checked and written\n")) + "</pre>";
+        using var stream = ToEmlStream(BuildHtmlOnlyMessage(html));
+
+        var result = await _sut.RenderSanitizedHtmlAsync(stream);
+
+        result.Should().StartWith("<pre>line 0: value a &lt; b");
     }
 
     [Fact]

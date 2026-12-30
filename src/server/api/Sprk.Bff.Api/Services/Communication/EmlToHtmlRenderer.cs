@@ -244,13 +244,15 @@ public sealed partial class EmlToHtmlRenderer
 
     /// <summary>
     /// The readable text of an HTML body, in one pass: tags dropped, <c>script</c>/<c>style</c>/<c>title</c> content
-    /// dropped, block ends and <c>br</c> as line breaks, a tab between table cells, entities decoded. The result is text, not markup: the caller
+    /// dropped, block ends and <c>br</c> as line breaks, a tab between table cells, entities decoded. White space is kept as
+    /// written inside <c>pre</c>. The result is text, not markup: the caller
     /// encodes it (<see cref="SynthesizeHtmlFromText"/>).
     /// </summary>
     private static string ExtractText(string html)
     {
         var text = new StringBuilder(Math.Min(html.Length, 1_000_000));
         var lineHasText = false;
+        var isPreformatted = false;
         var position = 0;
 
         while (position < html.Length)
@@ -316,6 +318,15 @@ public sealed partial class EmlToHtmlRenderer
                 text.Append('\n');
                 lineHasText = false;
             }
+            else if (name == "pre")
+            {
+                isPreformatted = !isEndTag;
+                if (lineHasText)
+                {
+                    text.Append('\n');
+                    lineHasText = false;
+                }
+            }
             else if (lineHasText && isEndTag && name is ("td" or "th"))
             {
                 text.Append('\t');
@@ -324,7 +335,7 @@ public sealed partial class EmlToHtmlRenderer
 
         return System.Net.WebUtility.HtmlDecode(text.ToString()).Trim();
 
-        // White space in HTML source is layout, not content: any run of it is one space.
+        // White space in HTML source is layout, not content: any run of it is one space, except inside pre.
         void Append(ReadOnlySpan<char> content)
         {
             foreach (var character in content)
@@ -333,6 +344,11 @@ public sealed partial class EmlToHtmlRenderer
                 {
                     text.Append(character);
                     lineHasText = true;
+                }
+                else if (isPreformatted)
+                {
+                    text.Append(character);
+                    lineHasText = lineHasText && character != '\n';
                 }
                 else if (lineHasText && text[^1] is not (' ' or '\t'))
                 {
