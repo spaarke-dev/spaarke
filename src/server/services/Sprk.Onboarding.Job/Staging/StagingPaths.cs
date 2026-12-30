@@ -37,7 +37,7 @@ public enum StagingReportName
 /// </summary>
 /// <remarks>
 /// Layout: <c>{batchId}/source/</c> (the customer's files, by their own names), <c>{batchId}/raw/{table}/{part:D5}.ndjson.gz</c>, <c>{batchId}/mapped/...</c>, <c>{batchId}/reports/{name}.json</c>,
-/// <c>{batchId}/reports/validation-{sha256}.json</c>, <c>{batchId}/reports/rows-{sha256}.csv</c>,
+/// <c>{batchId}/reports/validation-{sha256}.json</c>, <c>{batchId}/reports/rows-{sha256}.csv</c>, <c>{batchId}/reports/pairs-{sha256}.json</c>,
 /// <c>{batchId}/ledger/{table}/{chunkId}.json</c>. A raw table belongs to one extract run and carries its id in its name:
 /// <c>x{runId:N}_{key}</c> (<see cref="ExtractTable"/>), so the rows of two extracts never stand under one name. What a map run stages
 /// is named <c>m{runId:N}_{name}</c> (<see cref="MappedTable"/>) in the same way. What a validation decided about its rows is named by the
@@ -190,6 +190,14 @@ public static class StagingPaths
         ValidateBatch(batchId);
         ValidateSha256(sha256);
         return $"{batchId:D}/reports/validation-{sha256}.json";
+    }
+
+    /// <summary><c>{batchId}/reports/pairs-{sha256}.json</c>: the pairs that a person may confirm, whose bytes have this hash.</summary>
+    public static string PairsFile(Guid batchId, string sha256)
+    {
+        ValidateBatch(batchId);
+        ValidateSha256(sha256);
+        return $"{batchId:D}/reports/pairs-{sha256}.json";
     }
 
     /// <summary><c>{batchId}/reports/{name}</c>, for a name of <see cref="RowsFileName"/>.</summary>
