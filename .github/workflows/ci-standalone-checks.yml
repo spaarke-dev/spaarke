@@ -826,7 +826,7 @@ jobs:
         shell: pwsh
         run: |
           Import-Module Pester -RequiredVersion 5.7.1
-          $r = Invoke-Pester -Path tests/scripts/Set-EbillingFinancialsSection.Tests.ps1, tests/scripts/Deploy-EbillingFormsViews.Tests.ps1, tests/scripts/Deploy-EbillingProcedurePersonColumns.Tests.ps1 -Output Detailed -PassThru
+          $r = Invoke-Pester -Path tests/scripts/Set-EbillingFinancialsSection.Tests.ps1, tests/scripts/Deploy-EbillingFormsViews.Tests.ps1, tests/scripts/Deploy-EbillingProcedurePersonColumns.Tests.ps1, tests/scripts/Deploy-EbillingDateOnlyColumns.Tests.ps1 -Output Detailed -PassThru
           if ($r.FailedCount -gt 0 -or $r.FailedContainersCount -gt 0 -or $r.TotalCount -eq 0) { exit 1 }
 
       # ebilling-r1: the procedure schema, stored file schema and file store role scripts (#4913). Pester 4.10.1: it reads the suites'

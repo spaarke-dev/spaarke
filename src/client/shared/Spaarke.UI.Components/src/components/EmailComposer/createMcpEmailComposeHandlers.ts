@@ -83,6 +83,12 @@ export type McpDocumentListOutcome =
   | { documents: McpMatterDocument[]; error?: undefined; reference?: undefined }
   | { documents?: undefined; error: string; reference?: string };
 
+/** What the send tool says about a delivered email, besides its id. */
+export interface McpEmailSentOutcome {
+  /** True when the email went out but its copy or its attachment records were not fully saved under the matter. */
+  filingIncomplete: boolean;
+}
+
 export interface CreateMcpEmailComposeHandlersOptions {
   /** The tool-call transport. */
   caller: McpToolCaller;
@@ -102,7 +108,7 @@ export interface CreateMcpEmailComposeHandlersOptions {
    */
   idempotencyKey?: string | (() => string);
   /** Called after a Send that returned a `communicationId` (the session's key is spent). */
-  onSent?: (communicationId: string) => void;
+  onSent?: (communicationId: string, outcome: McpEmailSentOutcome) => void;
 }
 
 export interface McpEmailComposeHandlers {
@@ -325,7 +331,7 @@ export function createMcpEmailComposeHandlers(options: CreateMcpEmailComposeHand
     if (typeof communicationId === 'string' && communicationId) {
       // The key is spent: a replay of it would return this send, so the next deliberate send needs a new one.
       if (typeof options.idempotencyKey !== 'function') ownKey = newIdempotencyKey();
-      options.onSent?.(communicationId);
+      options.onSent?.(communicationId, { filingIncomplete: result.structuredContent?.['filingIncomplete'] === true });
       return jsonOk({ communicationId });
     }
     // No id on a success result is reported by sendCommunication as "sent, unconfirmed" (the user is not told to resend).

@@ -39,8 +39,8 @@ public enum McpRunState
 /// record (FR-13). The model or the widget polls by calling the status tool again.</para>
 /// <para><b>The console link.</b> <c>consoleLink</c> is never a URL the tool writes by hand. A tool may not inject a type from
 /// <c>Services/Ai/**</c> outside <c>PublicContracts</c> (ADR-013; the MCP ledger guard fails it), so it cannot use
-/// <c>HandoffUrlBuilder</c> directly, and <c>IDeepLinkBuilder</c> builds only <c>sprk_todo</c> links. No public-contract member returns a
-/// run link yet: the first long-running tool task (030) adds one, and later tools reuse it. The helper refuses anything but an absolute https URL with no user
+/// <c>HandoffUrlBuilder</c> directly, and <c>IDeepLinkBuilder</c> builds only <c>sprk_todo</c> links. A run's link comes
+/// from the public contract, <c>IPlaybookRunAi.RunConsoleLink</c>. The helper refuses anything but an absolute https URL with no user
 /// information.</para>
 /// <para><b>Errors.</b> A refusal to start, or a status read the caller may not make, is not a run state: it goes through
 /// <see cref="McpToolResults.FromError(McpToolError, string?)"/> with the REST route's <c>reasonCode</c> (ADR-019). A run that

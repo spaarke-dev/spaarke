@@ -144,6 +144,9 @@ internal sealed class SendEmailTool : McpToolDefinition
     /// <summary>The fixed text of a send (ADR-015: never the body, the subject or an address).</summary>
     internal const string SentText = "Email sent.";
 
+    /// <summary>Added to a sent or replayed answer when the email went out but was not fully filed (fixed text; it claims no failure, because a sender account can have archiving switched off).</summary>
+    internal const string FilingIncompleteText = "Its copy or its attachments were not fully saved under the matter.";
+
     /// <summary>The fixed text of a replayed send.</summary>
     internal const string ReplayedText = "Email already sent with this key; returning the first result.";
 
@@ -370,7 +373,11 @@ internal sealed class SendEmailTool : McpToolDefinition
                     // The caller went away before anything was handed to the service: nothing started (kept as not sent, below).
                     cancellationToken.ThrowIfCancellationRequested();
                     var sent = await send(request, http, bounded.Token);
-                    return (SentResult(sent.CommunicationId, replayed: false), new RetryEntry(fingerprint, sent.CommunicationId, false, 0));
+                    // The service sends first and files after, best-effort: what it could not file must reach the user (FR-12), and a replay says it too.
+                    var filingIncomplete = !string.IsNullOrWhiteSpace(sent.ArchivalWarning) || !string.IsNullOrWhiteSpace(sent.AttachmentRecordWarning);
+                    return (
+                        SentResult(sent.CommunicationId, filingIncomplete, replayed: false),
+                        new RetryEntry(fingerprint, sent.CommunicationId, false, 0, FilingIncomplete: filingIncomplete));
                 }
                 catch (Exception ex)
                 {
@@ -528,20 +535,30 @@ internal sealed class SendEmailTool : McpToolDefinition
     private static CallToolResult Replay(RetryEntry earlier, HttpContext http) =>
         earlier.OutcomeUnknown
             ? DocumentToolSupport.Failure(OutcomeUnknown(earlier.Status), http)
-            : SentResult(earlier.CommunicationId, replayed: true);
+            : SentResult(earlier.CommunicationId, earlier.FilingIncomplete, replayed: true);
 
-    private static CallToolResult SentResult(Guid? communicationId, bool replayed) =>
-        DecisionToolCall.Success(replayed ? ReplayedText : SentText, new SentBody(communicationId?.ToString("D")));
+    private static CallToolResult SentResult(Guid? communicationId, bool filingIncomplete, bool replayed)
+    {
+        var text = replayed ? ReplayedText : SentText;
+        return DecisionToolCall.Success(
+            filingIncomplete ? $"{text} {FilingIncompleteText}" : text,
+            new SentBody(communicationId?.ToString("D"), filingIncomplete ? true : null));
+    }
 
-    /// <summary><c>structuredContent</c> of a send: the communication id (absent when the service could not record one).</summary>
-    internal sealed record SentBody(string? CommunicationId);
+    /// <summary>
+    /// <c>structuredContent</c> of a send: the communication id (absent when the service could not record one), and
+    /// <paramref name="FilingIncomplete"/> = <c>true</c> when the email went out but its copy or its attachment records were not fully
+    /// saved under the matter (absent otherwise). A flag, never the service's own warning text, which names a server log reference.
+    /// </summary>
+    internal sealed record SentBody(string? CommunicationId, bool? FilingIncomplete);
 
     /// <summary>
     /// What the retry key keeps (no key, no address, no text): the payload's fingerprint, the communication id of a send, and whether the
     /// attempt's outcome is unknown (with the status it answered). <see cref="IsPending"/>: the entry stored before the send
     /// (<see cref="PendingOf"/>); it is outcome-unknown, so a call that finds it after its writer is gone answers "may have been sent".
+    /// <see cref="FilingIncomplete"/>: the send's <see cref="SentBody"/> flag (an entry stored before it existed reads <c>false</c>).
     /// </summary>
-    internal sealed record RetryEntry(string Fingerprint, Guid? CommunicationId, bool OutcomeUnknown, int Status, bool IsPending = false) : IMcpRetryEntry
+    internal sealed record RetryEntry(string Fingerprint, Guid? CommunicationId, bool OutcomeUnknown, int Status, bool IsPending = false, bool FilingIncomplete = false) : IMcpRetryEntry
     {
         /// <summary>The pending entry of a send with <paramref name="fingerprint"/>: outcome unknown (500) until the send's own entry replaces it.</summary>
         internal static RetryEntry PendingOf(string fingerprint) =>

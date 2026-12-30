@@ -250,6 +250,7 @@ public sealed class RulesDataLibrarySurfaceGuardTests
         new(Ip + "IpClosedByMistakeReader.cs", "ReadRowsAtAsync", "IpRenewalDecisionWriter.PersonCloseRowColumns", W5),
         new(Ip + "IpFactSource.cs", "ReadRowsAsync", "RenewalColumns", Ip + "IpFactSource.cs"),
         new(Ip + "IpStageChange.Reinstatement.cs", "ReadRowsAsync", "HistoryColumns", Ip + "IpStageChange.Reinstatement.cs"),
+        new(Ip + "Renewals/IpRenewalReadRights.cs", "ReadRowsAsync", "[IpRenewalPeriodWriter.RightColumn]", Ip + "Renewals/IpRenewalReadRights.cs"),
         new(W5, "ReadRowsAsync", "RowColumns", W5),
         new(W5, "ReadRowAsync", "columns", W5),
         new(W3, "ReadRowsAsync", "RowColumns", W3),
@@ -503,9 +504,10 @@ public sealed class RulesDataLibrarySurfaceGuardTests
 
         foreach (var caller in ColumnCallers)
         {
-            // The list is declared where the entry says, or the method itself is handed one by its own file.
+            // The list is declared where the entry says, or the method itself is handed one by its own file. One written at the call is the entry itself.
             var list = caller.Argument.Split('.')[^1];
-            Assert.Matches(new Regex($@"\b(?:string\[\]|IReadOnlyList<string>)\s+{list}\b", RegexOptions.CultureInvariant), code[caller.DeclaredIn]);
+            if (!caller.Argument.StartsWith('['))
+                Assert.Matches(new Regex($@"\b(?:string\[\]|IReadOnlyList<string>)\s+{list}\b", RegexOptions.CultureInvariant), code[caller.DeclaredIn]);
             // A name in that list, and one written at the call, is a name the column guard reads.
             foreach (var file in new[] { caller.File, caller.DeclaredIn })
                 Assert.Contains("sprk_decisionreason", IpRenewalW5ColumnGuardTests.ColumnsSeen(file, code[file] + "\nvar planted = \"sprk_decisionreason\";"));

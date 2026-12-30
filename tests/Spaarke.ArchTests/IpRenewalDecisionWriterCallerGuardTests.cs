@@ -26,7 +26,7 @@ namespace Spaarke.ArchTests;
 /// <item><b>The standing record</b> (<c>DecisionRecordWriter.WriteIpRenewalDecisionAsync</c>): only <c>IpModule.AddIpModule</c>'s W5 factory,
 /// which hands it to W5 as a delegate; W5 reads back and checks what it writes (condition 1).</item>
 /// <item><b>Person close</b> (<c>RecordPersonCloseAsync</c>, <c>IpRenewalDecisionInput.ForPersonClose</c>): the close of a period for a person ONLY
-/// (<c>IpRenewalByHand.CloseRecordedAsync</c>), after the caller's Read and Write on the right were checked. W5 checks no caller.</item>
+/// (<c>IpRenewalByHand.CloseRecordedAsync</c>), after the caller's rights were checked. W5 checks no caller; the entries for a person's change take the question about their Write on the row.</item>
 /// <item><b>Correction</b> (<c>RecordCorrectedOutcomeAsync</c>, <c>ForCorrection</c>), and <b>the correction of an untrusted statement</b>
 /// (<c>RecordOutcomeOfUntrustedStatementAsync</c>, <c>ForUntrustedStatement</c>): the true outcome for a person ONLY (<c>IpRenewalByHand.TrueOutcomeRecordedAsync</c>),
 /// after the same check of the caller; the second behind the IP Administrator role as well. Two entries, so neither takes what is the other's.</item>
@@ -45,6 +45,9 @@ public class IpRenewalDecisionWriterCallerGuardTests
     internal const string Writer = "Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalDecisionWriter";
     internal const string Input = "Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalDecisionInput";
 
+    /// <summary>Whether the person holds Write on the row now: what the three entries for a person's change take, and ask under the lease.</summary>
+    internal const string MayWrite = "System.Func`2<System.Threading.CancellationToken,System.Threading.Tasks.Task`1<System.Boolean>>";
+
     internal static readonly MemberSig ClosureEntry = Sig(Writer, "RecordClosureDecisionAsync", Input, Ct);
     internal static readonly MemberSig OutcomeEntry = Sig(Writer, "RecordOutcomeAsync", Input, Ct);
     internal static readonly MemberSig StandingEntry = Sig(Writer, "RecordStandingDecisionAsync", Input, Ct);
@@ -54,12 +57,12 @@ public class IpRenewalDecisionWriterCallerGuardTests
         "Sprk.Bff.Api.Services.Signals.DecisionRecordWriter", "WriteIpRenewalDecisionAsync", "Sprk.Bff.Api.Services.Signals.IpRenewalDecisionRecordRequest", Ct);
     internal static readonly MemberSig ForClosure = Sig(Input, "ForClosure", "System.Guid", "System.String", "System.Guid", "System.String", "System.DateTimeOffset");
     internal static readonly MemberSig ForOutcome = Sig(Input, "ForOutcome", "System.Guid", "System.DateOnly", "System.Guid", "System.DateTimeOffset");
-    internal static readonly MemberSig PersonCloseEntry = Sig(Writer, "RecordPersonCloseAsync", Input, Ct);
-    internal static readonly MemberSig CorrectionEntry = Sig(Writer, "RecordCorrectedOutcomeAsync", Input, Ct);
+    internal static readonly MemberSig PersonCloseEntry = Sig(Writer, "RecordPersonCloseAsync", Input, MayWrite, Ct);
+    internal static readonly MemberSig CorrectionEntry = Sig(Writer, "RecordCorrectedOutcomeAsync", Input, MayWrite, Ct);
     internal static readonly MemberSig ForPersonClose = Sig(Input, "ForPersonClose", "System.Guid", "System.String", "System.Guid", "System.String");
     internal static readonly MemberSig ForCorrection =
         Sig(Input, "ForCorrection", "System.Guid", "System.String", "System.Guid", "System.Guid", "System.String", "System.String");
-    internal static readonly MemberSig UntrustedEntry = Sig(Writer, "RecordOutcomeOfUntrustedStatementAsync", Input, Ct);
+    internal static readonly MemberSig UntrustedEntry = Sig(Writer, "RecordOutcomeOfUntrustedStatementAsync", Input, MayWrite, Ct);
     internal static readonly MemberSig ForUntrusted =
         Sig(Input, "ForUntrustedStatement", "System.Guid", "System.String", "System.Guid", "System.Guid", "System.String", "System.String");
     internal static readonly MemberSig ByHand = Sig(
@@ -139,11 +142,11 @@ public class IpRenewalDecisionWriterCallerGuardTests
         var closure = Sig(writer, "RecordClosureDecisionAsync", input, ct);
         var outcome = Sig(writer, "RecordOutcomeAsync", input, ct);
         var standing = Sig(writer, "RecordStandingDecisionAsync", input, ct);
-        var personClose = Sig(writer, "RecordPersonCloseAsync", input, ct);
-        var correction = Sig(writer, "RecordCorrectedOutcomeAsync", input, ct);
-        var untrusted = Sig(writer, "RecordOutcomeOfUntrustedStatementAsync", input, ct);
-        var write = Sig(writer, "WriteAsync", input, ct);
-        var underLease = Sig(writer, "WriteUnderLeaseAsync", input, "System.Guid", "System.String", ct); // 064a review 2: the lease token
+        var personClose = Sig(writer, "RecordPersonCloseAsync", input, MayWrite, ct);
+        var correction = Sig(writer, "RecordCorrectedOutcomeAsync", input, MayWrite, ct);
+        var untrusted = Sig(writer, "RecordOutcomeOfUntrustedStatementAsync", input, MayWrite, ct);
+        var write = Sig(writer, "WriteAsync", input, MayWrite, ct);
+        var underLease = Sig(writer, "WriteUnderLeaseAsync", input, MayWrite, "System.Guid", "System.String", ct); // 064a review 2: the lease token
         return new Dictionary<string, IReadOnlySet<MemberSig>>(StringComparer.Ordinal)
         {
             ["WriteAsync"] = new HashSet<MemberSig> { closure, outcome, standing, personClose, correction, untrusted },
@@ -463,25 +466,25 @@ internal static class IpRenewalDecisionGuardControlFixtures
         StandingRecordLambda(Sprk.Bff.Api.Services.Signals.DecisionRecordWriter records) => (r, ct) => records.WriteIpRenewalDecisionAsync(r, ct);
 
     internal static Task<IpRenewalWriteResult> PersonCloseCall(IpRenewalDecisionWriter writer, IpRenewalDecisionInput input) =>
-        writer.RecordPersonCloseAsync(input, CancellationToken.None);
+        writer.RecordPersonCloseAsync(input, _ => Task.FromResult(true), CancellationToken.None);
 
-    internal static Func<IpRenewalDecisionInput, CancellationToken, Task<IpRenewalWriteResult>> PersonCloseMethodGroup(IpRenewalDecisionWriter writer) =>
+    internal static Func<IpRenewalDecisionInput, Func<CancellationToken, Task<bool>>, CancellationToken, Task<IpRenewalWriteResult>> PersonCloseMethodGroup(IpRenewalDecisionWriter writer) =>
         writer.RecordPersonCloseAsync;
 
     internal static IpRenewalDecisionInput BuildPersonClose(Guid id) =>
         IpRenewalDecisionInput.ForPersonClose(id, IpRenewalDecisionKey.OutcomeNotPayable, id, "1");
 
     internal static async Task<bool> CorrectionAwait(IpRenewalDecisionWriter writer, IpRenewalDecisionInput input, CancellationToken ct) =>
-        (await writer.RecordCorrectedOutcomeAsync(input, ct).ConfigureAwait(false)).Outcome == IpRenewalWriteOutcome.Written;
+        (await writer.RecordCorrectedOutcomeAsync(input, _ => Task.FromResult(true), ct).ConfigureAwait(false)).Outcome == IpRenewalWriteOutcome.Written;
 
     internal static Func<Task<IpRenewalWriteResult>> CorrectionLambda(IpRenewalDecisionWriter writer, IpRenewalDecisionInput input) =>
-        () => writer.RecordCorrectedOutcomeAsync(input, CancellationToken.None);
+        () => writer.RecordCorrectedOutcomeAsync(input, _ => Task.FromResult(true), CancellationToken.None);
 
     internal static Func<IpRenewalDecisionInput> BuildCorrectionLambda(Guid id) =>
         () => IpRenewalDecisionInput.ForCorrection(id, IpRenewalDecisionKey.OutcomePaid, id, id, "why", "1");
 
     internal static Task<IpRenewalWriteResult> UntrustedCall(IpRenewalDecisionWriter writer, IpRenewalDecisionInput input) =>
-        writer.RecordOutcomeOfUntrustedStatementAsync(input, CancellationToken.None);
+        writer.RecordOutcomeOfUntrustedStatementAsync(input, _ => Task.FromResult(true), CancellationToken.None);
 
     internal static Func<IpRenewalDecisionInput> BuildUntrustedLambda(Guid id) =>
         () => IpRenewalDecisionInput.ForUntrustedStatement(id, IpRenewalDecisionKey.OutcomePaid, id, id, "why", "1");
@@ -505,27 +508,34 @@ internal sealed class IpRenewalDecisionInputLookalike;
 /// <summary>CONTROL for W5's internal-path pin: the real shape must not fire; <see cref="Bypass"/> and <see cref="DirectWrite"/> must. Never called.</summary>
 internal sealed class IpRenewalDecisionWriterLookalike(Spaarke.Dataverse.IGenericEntityService entities)
 {
-    internal Task<int> RecordClosureDecisionAsync(IpRenewalDecisionInputLookalike input, CancellationToken ct) => WriteAsync(input, ct);
+    internal Task<int> RecordClosureDecisionAsync(IpRenewalDecisionInputLookalike input, CancellationToken ct) => WriteAsync(input, null, ct);
 
-    internal Task<int> RecordOutcomeAsync(IpRenewalDecisionInputLookalike input, CancellationToken ct) => WriteAsync(input, ct);
+    internal Task<int> RecordOutcomeAsync(IpRenewalDecisionInputLookalike input, CancellationToken ct) => WriteAsync(input, null, ct);
 
-    internal Task<int> RecordStandingDecisionAsync(IpRenewalDecisionInputLookalike input, CancellationToken ct) => WriteAsync(input, ct);
+    internal Task<int> RecordStandingDecisionAsync(IpRenewalDecisionInputLookalike input, CancellationToken ct) => WriteAsync(input, null, ct);
 
-    internal Task<int> RecordPersonCloseAsync(IpRenewalDecisionInputLookalike input, CancellationToken ct) => WriteAsync(input, ct);
+    internal Task<int> RecordPersonCloseAsync(IpRenewalDecisionInputLookalike input, Func<CancellationToken, Task<bool>> mayWrite, CancellationToken ct) =>
+        WriteAsync(input, mayWrite, ct);
 
-    internal Task<int> RecordCorrectedOutcomeAsync(IpRenewalDecisionInputLookalike input, CancellationToken ct) => WriteAsync(input, ct);
+    internal Task<int> RecordCorrectedOutcomeAsync(IpRenewalDecisionInputLookalike input, Func<CancellationToken, Task<bool>> mayWrite, CancellationToken ct) =>
+        WriteAsync(input, mayWrite, ct);
 
-    internal Task<int> RecordOutcomeOfUntrustedStatementAsync(IpRenewalDecisionInputLookalike input, CancellationToken ct) => WriteAsync(input, ct);
+    internal Task<int> RecordOutcomeOfUntrustedStatementAsync(IpRenewalDecisionInputLookalike input, Func<CancellationToken, Task<bool>> mayWrite, CancellationToken ct) =>
+        WriteAsync(input, mayWrite, ct);
 
     // A new member reaching the internal path: no entry check, no lease.
-    internal Task<int> Bypass(IpRenewalDecisionInputLookalike input) => WriteUnderLeaseAsync(input, Guid.Empty, "t", CancellationToken.None);
+    internal Task<int> Bypass(IpRenewalDecisionInputLookalike input) => WriteUnderLeaseAsync(input, null, Guid.Empty, "t", CancellationToken.None);
 
     internal Task DirectWrite(CancellationToken ct) => entities.ExecuteTransactionAsync([], ct);
 
-    private Task<int> WriteAsync(IpRenewalDecisionInputLookalike input, CancellationToken ct) => WriteUnderLeaseAsync(input, Guid.NewGuid(), "t", ct);
+    private Task<int> WriteAsync(IpRenewalDecisionInputLookalike input, Func<CancellationToken, Task<bool>>? mayWrite, CancellationToken ct) =>
+        WriteUnderLeaseAsync(input, mayWrite, Guid.NewGuid(), "t", ct);
 
-    private async Task<int> WriteUnderLeaseAsync(IpRenewalDecisionInputLookalike input, Guid right, string token, CancellationToken ct)
+    private async Task<int> WriteUnderLeaseAsync(
+        IpRenewalDecisionInputLookalike input, Func<CancellationToken, Task<bool>>? mayWrite, Guid right, string token, CancellationToken ct)
     {
+        if (mayWrite is not null && !await mayWrite(ct).ConfigureAwait(false))
+            return 0;
         await entities.ExecuteTransactionAsync([.. WillLapseStageMove(right)], ct).ConfigureAwait(false);
         return input is null || token.Length == 0 ? 0 : 1;
     }

@@ -40,6 +40,7 @@ public sealed partial class SecureChildOwnershipAiToolTests
         services.AddSingleton(RouteRecordCreation.Over(
             _world.Resolver(), _appOnly.Object, Restamper(), Shares(), SecureRootFilingGateFixtures.NothingSecure()));
         var http = HttpContextOfCaller();
+        http.Request.Headers.Authorization = "Bearer caller-token"; // without one the executors' rights checks refuse (#5004)
         http.RequestServices = services.BuildServiceProvider();
         return new DecisionActionRequest(http, DcSignal, null, new DecisionCoreRecord("sprk_matter", matter, DcRecordTypeMatter), matter, values);
     }
@@ -53,6 +54,7 @@ public sealed partial class SecureChildOwnershipAiToolTests
         probe.Setup(p => p.GetCallerRightsAsync(It.IsAny<string?>(), It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(AccessRights.Read | AccessRights.Write | AccessRights.AppendTo | AccessRights.Append);
         probe.Setup(p => p.CallerHoldsPrivilegeAsync(It.IsAny<string?>(), It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        Signals.DecisionCommitServiceTests.Rig.AnswerAccessWindowFormsFromThePlainQuestions(probe);
         return probe.Object;
     }
 

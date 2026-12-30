@@ -5,8 +5,10 @@ using Spaarke.Dataverse;
 using Spaarke.Dataverse.Ip;
 using Spaarke.Dataverse.Ip.Registration;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
+using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Models;
 using Sprk.Bff.Api.Services.Ip.Engine;
+using Sprk.Bff.Api.Services.Ip.Renewals;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
 
 namespace Sprk.Bff.Api.Services.Ip;
@@ -32,12 +34,15 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// </list>
 /// <para><b>What the caller sees.</b> Each right is then read AS THE CALLER (id and name). Only a right they can read is in the answer. An entry that is decided
 /// on, or takes something from, another right as well needs that right too: a right with another filing date is shown only to a caller who can also read the
-/// PCT application or European patent it is compared with, and a statement or true outcome only to one who can read every right that its records and its renewal name. The time of a refusal comes from the change request of
+/// PCT application or European patent it is compared with, and a statement or true outcome only to one who can read every right that its records and its renewal name. An entry about a statement or true outcome also
+/// follows the caller's rights on the renewal rows of those rights (<see cref="IpRenewalReadRights.HeldAsync"/>, asked once for each right, before the answer is
+/// made): without them it is one that is not shown, as for a right they can't read. The time of a refusal comes from the change request of
 /// the changed right, and is given only to a caller who can read that one. When there is at least one entry that is not shown, the answer has one general mark
 /// (<see cref="Answer.OthersExist"/>): no number, no kind, not beside a right. The caller's read is made also when nothing was found, so its failure says nothing
 /// about what exists; the log has ids and codes only.</para>
 /// <para><b>Said, never shown as empty.</b> A source that could not be read, or not all of it, is named by its kinds (<see cref="Answer.NotRead"/>); the entries
-/// of the others are shown. A source with more than its limit sets <see cref="Answer.NotComplete"/>. Both are the same for every caller.</para>
+/// of the others are shown. A source with more than its limit sets <see cref="Answer.NotComplete"/>. Both are the same for every caller,
+/// except that rows that could not be read for the caller's rights on them name those kinds too.</para>
 /// <para><b>Limits</b> are the constants below; every source has a fixed number of queries at most.</para>
 /// <para><b>Placement</b> (bff-extensions.md): the BFF, because it compares what the application reads with what the caller may read. No package, no
 /// registration, no background work.</para>
@@ -134,9 +139,10 @@ internal static class IpUnfinishedList
     internal sealed record Answer(IReadOnlyList<Entry> Entries, bool OthersExist, IReadOnlyList<string> NotRead, bool NotComplete);
 
     /// <summary>The list for one caller: 200 with <see cref="Answer"/>, or 500 <see cref="IpErrorCodes.CheckFailed"/> when the caller's own read failed.</summary>
+    /// <param name="renewals">The caller's rights on the renewal rows, with every column that <paramref name="mistakes"/> uses (<see cref="RenewalRightsOf"/>).</param>
     internal static async Task<IResult> ReadAsync(
-        IGenericEntityService entities, IpClosedByMistakeReader mistakes, IDataverseUserClient user, TimeProvider clock, ILogger logger, string traceId,
-        CancellationToken ct, IpDeletedActionMark? deletedMark = null)
+        IGenericEntityService entities, IpClosedByMistakeReader mistakes, IDataverseUserClient user, IpRenewalReadRights renewals, TimeProvider clock, ILogger logger,
+        string traceId, CancellationToken ct, IpDeletedActionMark? deletedMark = null)
     {
         var found = new Findings();
         var types = new Lazy<Task<IReadOnlyList<FilingType>>>(() => FilingTypesAsync(entities, ct));
@@ -158,7 +164,22 @@ internal static class IpUnfinishedList
             return IpKeyFieldChange.Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed, NotReadDetail, traceId);
         }
 
-        return Results.Ok(AnswerOf(found, readable));
+        // The renewal rows were judged as the application: what was found about a right is shown to a caller with the rights on its rows.
+        var onRenewals = new HashSet<Guid>();
+        foreach (var right in found.RightsOf(MistakeKinds).Where(readable.ContainsKey))
+        {
+            var answered = false;
+            await FromAsync(MistakeKinds, async () =>
+            {
+                if (await renewals.HeldAsync(right, changes: null, ct).ConfigureAwait(false))
+                    onRenewals.Add(right);
+                answered = true;
+            }).ConfigureAwait(false);
+            if (!answered)
+                found.Drop(MistakeKinds, right);
+        }
+
+        return Results.Ok(AnswerOf(found, readable, onRenewals));
 
         // A source that faults is named; what it had found by then stays.
         async Task FromAsync(string[] kinds, Func<Task> read)
@@ -176,12 +197,16 @@ internal static class IpUnfinishedList
         }
     }
 
-    /// <summary>What the caller gets of <paramref name="found"/>: the entries that need only rights in <paramref name="readable"/>, and one mark for all others.
-    /// Pure.</summary>
-    private static Answer AnswerOf(Findings found, IReadOnlyDictionary<Guid, string?> readable)
+    /// <summary>The rights of <paramref name="person"/> on the renewal rows, with every column that the reader of the statements uses.</summary>
+    internal static IpRenewalReadRights RenewalRightsOf(Guid person, CallerRecordAccessProbe probe, IGenericEntityService entities, ILogger logger) =>
+        new(person, probe, entities, IpRenewalDecisionWriter.PersonCloseRowColumns, logger, "[IP-ADMIN]");
+
+    /// <summary>What the caller gets of <paramref name="found"/>: the entries that need only rights in <paramref name="readable"/>, those of
+    /// <see cref="MistakeKinds"/> only with rights in <paramref name="onRenewals"/> as well, and one mark for all others. Pure.</summary>
+    private static Answer AnswerOf(Findings found, IReadOnlyDictionary<Guid, string?> readable, IReadOnlySet<Guid> onRenewals)
     {
         var order = Kinds.ToList();
-        var (shown, others) = found.For(readable.ContainsKey);
+        var (shown, others) = found.For((kind, right) => readable.ContainsKey(right) && (!MistakeKinds.Contains(kind) || onRenewals.Contains(right)));
         var entries = shown
             .Select(e => new Entry(e.Kind, e.RightId is { } right ? new EntryRight(right, readable[right]) : null, e.Code, e.Since))
             .OrderBy(e => order.IndexOf(e.Kind)).ThenBy(e => e.Since is null).ThenBy(e => e.Since)
@@ -522,6 +547,10 @@ internal static class IpUnfinishedList
         public IReadOnlyCollection<Guid> RightsToRead =>
             [.. _entries.SelectMany(e => e.Value.SelectMany(b => b.With).Concat(e.Key.RightId is { } right ? [right] : [])).Distinct()];
 
+        /// <summary>Every right that the entries of <paramref name="kinds"/> need, each once.</summary>
+        public IReadOnlyCollection<Guid> RightsOf(IReadOnlyCollection<string> kinds) =>
+            [.. _entries.Where(e => kinds.Contains(e.Key.Kind)).SelectMany(e => e.Value.SelectMany(b => b.With).Concat(e.Key.RightId is { } right ? [right] : [])).Distinct()];
+
         /// <param name="with">The other rights that this is decided on or taken from; the entry's own right does not count as one.</param>
         public void Add(string kind, Guid? rightId, string? code, DateTime? since, params IReadOnlyList<Guid> with)
         {
@@ -545,18 +574,29 @@ internal static class IpUnfinishedList
                 bases[at] = new(Earliest([bases[at].Since, since]), others);
         }
 
-        /// <summary>The entries for a caller who can read the rights that <paramref name="readable"/> says, and whether there are others.</summary>
-        public (IReadOnlyList<(string Kind, Guid? RightId, string? Code, DateTime? Since)> Shown, bool Others) For(Func<Guid, bool> readable)
+        /// <summary>The entries for a caller who can see, for each kind, the rights that <paramref name="readable"/> says, and whether there are others.</summary>
+        public (IReadOnlyList<(string Kind, Guid? RightId, string? Code, DateTime? Since)> Shown, bool Others) For(Func<string, Guid, bool> readable)
         {
             var shown = new List<(string Kind, Guid? RightId, string? Code, DateTime? Since)>();
             foreach (var ((kind, rightId, code), bases) in _entries)
             {
-                var seen = rightId is { } right && !readable(right) ? [] : bases.Where(b => b.With.All(readable)).ToList();
+                var seen = rightId is { } right && !readable(kind, right) ? [] : bases.Where(b => b.With.All(other => readable(kind, other))).ToList();
                 if (seen.Count > 0)
                     shown.Add((kind, rightId, code, Earliest(seen.Select(b => b.Since))));
             }
 
             return (shown, shown.Count < _entries.Count);
+        }
+
+        /// <summary>Takes out what the entries of <paramref name="kinds"/> say with <paramref name="right"/>, as if it had not been found.</summary>
+        public void Drop(IReadOnlyCollection<string> kinds, Guid right)
+        {
+            foreach (var (key, bases) in _entries.Where(e => kinds.Contains(e.Key.Kind)).ToList())
+            {
+                bases.RemoveAll(b => key.RightId == right || b.With.Contains(right));
+                if (bases.Count == 0)
+                    _entries.Remove(key);
+            }
         }
 
         /// <summary>Takes out what is about a right that is not <paramref name="there"/>: its entries, and those that compare with it. A right that a statement or

@@ -16,7 +16,7 @@ import * as React from 'react';
 import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { FluentProvider, webLightTheme } from '@fluentui/react-components';
 import { EmailComposer } from '@spaarke/ui-components/components/EmailComposer/EmailComposer';
-import { App, RESULT_WAIT_MS, SENT_FILED, SENT_TITLE } from '../App';
+import { App, RESULT_WAIT_MS, SENT_FILED, SENT_NOT_FILED, SENT_TITLE } from '../App';
 import { PICKER_TITLE } from '../compose/DocumentPicker';
 import { parseComposeResult, NO_DRAFT_MESSAGE, NO_MATTER_MESSAGE } from '../compose/draft';
 import { McpHostContext, type McpHostConnection } from '../../../shared/mcp/mcpHostContext';
@@ -341,6 +341,20 @@ describe('the compose widget: Send', () => {
     expect(dialog.textContent).toContain('Sent Items');
     expect(screen.queryByText(SENT_TITLE)).toBeNull();
     await expectDraftKept();
+  });
+
+  it('says the email was sent but not fully filed when the server could not save its copy', async () => {
+    const { connection } = host(draftResult(), {
+      spaarke_send_email: [{ structuredContent: { communicationId: 'comm-1', filingIncomplete: true } }],
+    });
+    mount(connection);
+    await waitFor(() => expect(sendButton()).toBeEnabled());
+    fireEvent.click(sendButton());
+
+    expect(await screen.findByText(SENT_TITLE)).toBeInTheDocument();
+    expect(screen.getByText(SENT_NOT_FILED)).toBeInTheDocument();
+    expect(screen.queryByText(SENT_FILED)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Send' })).toBeNull();
   });
 
   it('shows a refusal with its support reference and keeps the draft (a refusal is not a send)', async () => {
