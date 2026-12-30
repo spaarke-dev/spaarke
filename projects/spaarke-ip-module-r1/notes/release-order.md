@@ -122,3 +122,8 @@ Notes:
 - **Stamps of Signals and Decision Records**, in every environment, before its first renewal row and before moving a right to another family is offered there: look at the report of the stamp reconciliation job for these two tables, then set `CoreAncestor:StampReconciliation:ReportOnlyTables` so that the job also repairs them. With the owner's go for that environment.
 - **DEF-66 (#4925)**, changing the decision on a renewal period, is a condition for `Rules:IpRenewals:Enabled`.
 - **`Set-IpPartySchema.ps1 -Verify`**, where the IP tables are installed: a "NOT YET" line in the row census is not a pass. Run it again; if it stays, uac-r2 looks at it.
+
+## Added 2026-12-30
+
+- **The renewal routes follow the caller's rights on the renewal rows (#4943, PR #5019).** In every environment, in this order: `Set-IpFieldSecurity.ps1 -Target IpRenewalRow -Verify` exits 0; the renewal lines of the IP roles; then the first holder of an IP role on a build with this change. Where people already hold an IP role, the renewal lines come before that build.
+- **Before `IpRulesEngineCapabilities.TakesClosedByMistake` or `TakesReinstatement` goes true:** the screens show the server's own sentences on the renewal routes, and the administrators' list speaks of renewals as well as rights (screens slice, DEF-55).
