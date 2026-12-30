@@ -401,7 +401,8 @@ public sealed class MatchConfirmationServiceTests
     [InlineData("a later map run that failed", MatchCallOutcome.LastRunFailed)]
     [InlineData("a later extract that failed", MatchCallOutcome.LastRunFailed)]
     [InlineData("a later validation that never started", MatchCallOutcome.Changed)]
-    [InlineData("runs that are not clear", MatchCallOutcome.Unavailable)]
+    [InlineData("runs that are not clear", MatchCallOutcome.RunsUnclear)]
+    [InlineData("an extract that waits", MatchCallOutcome.RunOpen)]
     [InlineData("a later validation without pairs", MatchCallOutcome.Changed)]
     [InlineData("a file of another batch", MatchCallOutcome.Changed)]
     [InlineData("a file of another map run", MatchCallOutcome.Changed)]
@@ -420,6 +421,7 @@ public sealed class MatchConfirmationServiceTests
             case "a later map run that failed": world.AddRun("map", Stager, ImportBatchStageRuns.StatusFailed); break;
             case "a later extract that failed": world.AddRun("extract", Stager, ImportBatchStageRuns.StatusFailed); break;
             case "a later validation that never started": world.AddRun("validate", Validator, ImportBatchStageRuns.StatusFailed); break;
+            case "an extract that waits": world.AddRun("extract", Stager, ImportBatchStageRuns.StatusQueued); break;
             case "runs that are not clear": world.AddRun("extract", Stager); world.AddRun("extract", Stager); world.Runs.RemoveAt(world.Runs.Count - 2); break;
             case "a later validation without pairs": world.AddRun("validate", Validator); break;
             case "a file of another batch": world.Stage([RecordPair()], file => file with { BatchId = Record }); break;

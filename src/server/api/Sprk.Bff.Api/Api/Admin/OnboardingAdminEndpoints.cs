@@ -87,7 +87,7 @@ public static class OnboardingAdminEndpoints
             .AddImportBatchAuthorizationFilter(OnboardingCapability.ApproveBatch, "batchId")
             .WithName("AdminOnboardingBatchApprove")
             .WithSummary("Approve a validated import batch")
-            .WithDescription("Body { reportHash, mappingVersion, triggerPolicyHash }: the values the approver saw. Only members of the configured batch approver team, for a batch that team owns; an unknown batch, one the caller cannot read and one the caller may not approve are the same 404 ONBOARDING_BATCH_NOT_FOUND, and any other failed check is 403 ONBOARDING_CAPABILITY_REQUIRED. The batch must be Validated (409 ONBOARDING_BATCH_WRONG_STATE), and hold exactly these values with its staged validation report unchanged and stating the batch's fallback team, or that it has none (409 ONBOARDING_BATCH_CHANGED). With a fallback team the report states at least one enabled person in it (409 ONBOARDING_FALLBACK_TEAM_WITHOUT_PEOPLE). A batch whose creator is not known is refused (409 ONBOARDING_STAGER_UNKNOWN). With four-eyes on, an approver who created, staged or validated the batch, wrote its policy request, or chose or cleared its fallback team, is refused (403 ONBOARDING_FOUR_EYES_REQUIRED) and any other unknown person refuses (409 ONBOARDING_STAGER_UNKNOWN). On success the report is stored under the batch, one Decision Record states the approval and the batch is Approved; a repeat by the same approver with the same values returns 200 and writes nothing. A batch whose fallback team cannot be read, as in an environment without its columns, is 503 ONBOARDING_APPROVAL_UNAVAILABLE and nothing is written.")
+            .WithDescription("Body { reportHash, mappingVersion, triggerPolicyHash }: the values the approver saw. Only members of the configured batch approver team, for a batch that team owns; an unknown batch, one the caller cannot read and one the caller may not approve are the same 404 ONBOARDING_BATCH_NOT_FOUND, and any other failed check is 403 ONBOARDING_CAPABILITY_REQUIRED. The batch must be Validated (409 ONBOARDING_BATCH_WRONG_STATE), have no run that is waiting or running (409 ONBOARDING_STAGE_ALREADY_RUNNING) or that failed as the last extract, map or validate (409 ONBOARDING_LAST_STAGE_RUN_FAILED), and runs that are clear (409 ONBOARDING_STAGE_RUNS_UNCLEAR), and hold exactly these values with its staged validation report unchanged and stating the batch's fallback team, or that it has none (409 ONBOARDING_BATCH_CHANGED). With a fallback team the report states at least one enabled person in it (409 ONBOARDING_FALLBACK_TEAM_WITHOUT_PEOPLE). A batch whose creator is not known is refused (409 ONBOARDING_STAGER_UNKNOWN). With four-eyes on, an approver who created, staged or validated the batch, wrote its policy request, or chose or cleared its fallback team, is refused (403 ONBOARDING_FOUR_EYES_REQUIRED) and any other unknown person refuses (409 ONBOARDING_STAGER_UNKNOWN). On success the report is stored under the batch, one Decision Record states the approval and the batch is Approved; a repeat by the same approver with the same values returns 200 and writes nothing. A batch whose fallback team cannot be read, as in an environment without its columns, is 503 ONBOARDING_APPROVAL_UNAVAILABLE and nothing is written.")
             .Produces<OnboardingBatchApprovalDto>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
@@ -146,7 +146,7 @@ public static class OnboardingAdminEndpoints
             .AddImportBatchAuthorizationFilter(OnboardingCapability.ApproveBatch, "batchId")
             .WithName("AdminOnboardingBatchMatchPairs")
             .WithSummary("Show the matches of an import batch that a person has to confirm")
-            .WithDescription("Query skip (0 or more; default 0): 50 pairs at a time, from the batch's last validation. Only members of the configured batch approver team, for a batch that team owns and the caller can read; every other batch is the same 404 ONBOARDING_BATCH_NOT_FOUND. Only while the batch is Staged (409 ONBOARDING_BATCH_WRONG_STATE), and only when its last validation is about its last map run (409 ONBOARDING_MATCH_PAIRS_CHANGED). A record is shown as the caller can read it: a value they cannot read is marked so. A pair without shownHash cannot be confirmed by the caller; code says why.")
+            .WithDescription("Query skip (0 or more; default 0): 50 pairs at a time, from the batch's last validation. Only members of the configured batch approver team, for a batch that team owns and the caller can read; every other batch is the same 404 ONBOARDING_BATCH_NOT_FOUND. Only while the batch is Staged (409 ONBOARDING_BATCH_WRONG_STATE), and only when its last validation is about its last map run (409 ONBOARDING_MATCH_PAIRS_CHANGED). A run that is waiting or running, a last extract or map that failed, and runs that are not clear are 409 too (ONBOARDING_STAGE_ALREADY_RUNNING, ONBOARDING_LAST_STAGE_RUN_FAILED, ONBOARDING_STAGE_RUNS_UNCLEAR). A record is shown as the caller can read it: a value they cannot read is marked so. A pair without shownHash cannot be confirmed by the caller; code says why.")
             .Produces<MatchPairsPage>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
@@ -190,7 +190,7 @@ public static class OnboardingAdminEndpoints
     }
 
     /// <summary>A run of the batch is open (409; nothing written).</summary>
-    public const string StageAlreadyRunningCode = "ONBOARDING_STAGE_ALREADY_RUNNING";
+    public const string StageAlreadyRunningCode = OnboardingStageStartService.AlreadyRunningCode;
 
     /// <summary>The start would void an approval and the request does not say that it may (409; nothing written).</summary>
     public const string ApprovalWouldBeVoidedCode = "ONBOARDING_APPROVAL_WOULD_BE_VOIDED";
@@ -359,6 +359,10 @@ public static class OnboardingAdminEndpoints
             "The batch has no matches of a validation of its last map run, or not those that were shown; validate it, or read them again."),
         MatchCallOutcome.LastRunFailed => Problem(http, StatusCodes.Status409Conflict, "Conflict", ImportBatchStageRuns.LastRunFailedCode,
             "The batch's last extract or map run failed or was closed; start that stage again before its matches are confirmed."),
+        MatchCallOutcome.RunOpen => Problem(http, StatusCodes.Status409Conflict, "Conflict", StageAlreadyRunningCode,
+            "A stage of the batch is waiting to start, or running; look at its matches when that has ended."),
+        MatchCallOutcome.RunsUnclear => Problem(http, StatusCodes.Status409Conflict, "Conflict", ImportBatchStageRuns.RunsUnclearCode,
+            "The batch's stage runs are not clear, or there are too many of them, so its matches cannot be confirmed."),
         MatchCallOutcome.StagerUnknown => Problem(http, StatusCodes.Status409Conflict, "Conflict", OnboardingApprovalService.StagerUnknownCode,
             "Who created or staged the batch is not known, so nobody can confirm its matches."),
         MatchCallOutcome.FourEyesRequired => Problem(http, StatusCodes.Status403Forbidden, "Forbidden", OnboardingApprovalService.FourEyesRequiredCode,
@@ -556,7 +560,7 @@ public static class OnboardingAdminEndpoints
                 "No import batch with that id exists."),
             OnboardingApprovalOutcome.WrongState => Problem(http, StatusCodes.Status409Conflict, "Conflict", ImportBatchStateMachine.WrongStateCode, result.Detail),
             OnboardingApprovalOutcome.Changed => Problem(http, StatusCodes.Status409Conflict, "Conflict", ImportBatchStore.ChangedCode, result.Detail),
-            OnboardingApprovalOutcome.LastRunFailed or OnboardingApprovalOutcome.RunsUnclear =>
+            OnboardingApprovalOutcome.LastRunFailed or OnboardingApprovalOutcome.RunOpen or OnboardingApprovalOutcome.RunsUnclear =>
                 Problem(http, StatusCodes.Status409Conflict, "Conflict", result.Code!, result.Detail),
             OnboardingApprovalOutcome.StagerUnknown => Problem(http, StatusCodes.Status409Conflict, "Conflict", OnboardingApprovalService.StagerUnknownCode, result.Detail),
             OnboardingApprovalOutcome.FourEyesRequired => Problem(http, StatusCodes.Status403Forbidden, "Forbidden", OnboardingApprovalService.FourEyesRequiredCode, result.Detail),

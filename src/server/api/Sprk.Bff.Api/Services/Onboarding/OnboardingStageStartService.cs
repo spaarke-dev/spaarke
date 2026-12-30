@@ -94,6 +94,9 @@ public sealed class OnboardingStageStartService(
     TimeProvider time,
     ILogger<OnboardingStageStartService> logger)
 {
+    /// <summary>A run of the batch is waiting or running (409): no stage is started, and nothing is approved or confirmed meanwhile.</summary>
+    public const string AlreadyRunningCode = "ONBOARDING_STAGE_ALREADY_RUNNING";
+
     /// <summary>How old a Queued run is before the next start closes it.</summary>
     internal static readonly TimeSpan NeverStartedAfter = TimeSpan.FromMinutes(15);
 

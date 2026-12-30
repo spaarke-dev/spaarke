@@ -2153,6 +2153,7 @@ data onboarding is not used in that environment. Without the columns:
 
 - every approval answers 503 `ONBOARDING_APPROVAL_UNAVAILABLE`, the fallback team route below answers 503
   `ONBOARDING_FALLBACK_TEAM_UNAVAILABLE`, and the owner-answers and person-answers routes answer 503;
+- every stage start answers 503 `ONBOARDING_STAGE_START_UNAVAILABLE`, so start none before the script has run;
 - the extract stage of the job fails, and no batch can move to Approved or Loading, or from Approved back to Staged;
 - other reads and moves of a batch keep working.
 
@@ -2161,8 +2162,7 @@ empty only with a proven Read, and answers the same 503 otherwise. So do the fal
 route, for the chosen and the approved team; the person-answers route needs no proof of these columns. The BFF's application user also
 needs **Update** on all three: the route below writes the chosen team and the person, and every approval writes the approved team, with or
 without one. The approval accepts only a validation report that states the batch's fallback team, or that it has none (409
-`ONBOARDING_BATCH_CHANGED` otherwise). The job's validate stage, which writes that report, is not built yet (spaarke-data-onboarding-r1
-task 034), so until then no batch can be approved. A team without an enabled person, or whose people could not be counted, is refused at
+`ONBOARDING_BATCH_CHANGED` otherwise). The job's validate stage writes that report. A team without an enabled person, or whose people could not be counted, is refused at
 approval (409 `ONBOARDING_FALLBACK_TEAM_WITHOUT_PEOPLE`): choose another team and validate again.
 
 **Choosing the fallback team.** `PUT /api/admin/onboarding/batches/{batchId}/fallback-team` with the body `{ "teamId": "<team id>" }` stores
@@ -2199,7 +2199,10 @@ may not approve the batch. The body is empty, or `{ "voidApproval": true }`.
 - 502 `ONBOARDING_STAGE_START_FAILED`: the start was not accepted. The run is closed, the batch is Staged and its validation is gone; start the
   stage again. 503 `ONBOARDING_STAGE_START_UNAVAILABLE`: the batch or its runs could not be read or written; read the batch again.
 - 409 `ONBOARDING_LAST_STAGE_RUN_FAILED` on an approval: the last extract, map or validate run failed or was closed, so that stage is started
-  again first. A match confirmation answers the same after a failed extract or map.
+  again first. A match confirmation answers the same after a failed extract or map. Both answer 409 `ONBOARDING_STAGE_ALREADY_RUNNING` while
+  a run of the batch is waiting or running.
+- A run that stays open for another reason (a status nobody set here, or an execution that never reaches an end) holds the batch until a
+  system administrator has looked at the execution in Azure, stopped it, and set the run to Failed.
 
 **Confirming matches.** Some rows of an import count as the same as a record or as another row only when a person says so (task 034). While
 the batch is Staged, a member of the batch approver team who can read the batch looks at them with

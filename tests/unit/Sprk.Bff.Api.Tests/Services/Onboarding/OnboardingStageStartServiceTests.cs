@@ -331,6 +331,60 @@ public sealed class OnboardingStageStartServiceTests
         world.Steps.Should().Equal(WholeStart);
     }
 
+    [Theory(DisplayName = "042: a whole start that comes between the reads of another one, before or after the first, leaves one start")]
+    [InlineData("read", Batches)]
+    [InlineData("list", Runs)]
+    public async Task AStartBetweenTheReads_LeavesOneStart(string call, string table)
+    {
+        // The batch is read before its runs: read the other way round, both would be new here, and both would start.
+        var world = new StageStartWorld();
+        OnboardingStageStartResult? second = null;
+        var (isNested, isFirstReadDone) = (false, false);
+        world.Before = (c, t) =>
+        {
+            if (isNested || (c, t) is not ("read", Batches) and not ("list", Runs)) return;
+            if ((c, t) == (call, table) && (isFirstReadDone || c == "read"))
+            {
+                isNested = true;
+                second = world.StartAsync(caller: Another).GetAwaiter().GetResult();
+            }
+
+            isFirstReadDone = true;
+        };
+
+        var first = await world.StartAsync("map");
+
+        second!.Outcome.Should().Be(OnboardingStageStartOutcome.Accepted);
+        first.Should().Be(new OnboardingStageStartResult(OnboardingStageStartOutcome.AlreadyRunning));
+        world.Azure.Bodies.Should().ContainSingle();
+    }
+
+    [Fact(DisplayName = "042: a start reads the batch before its runs")]
+    public async Task TheBatch_IsReadBeforeItsRuns()
+    {
+        var world = new StageStartWorld();
+        var reads = new List<string>();
+        world.Before = (c, t) => { if ((c is "read" or "list") && (t is Batches or Runs)) reads.Add(t); };
+
+        await world.StartAsync();
+
+        reads.Take(2).Should().Equal(Batches, Runs);
+    }
+
+    [Fact(DisplayName = "042: a run whose create landed but whose answer was lost is not started by the request that sent it")]
+    public async Task ACreateWithoutAnAnswer_StartsNothing()
+    {
+        var world = new StageStartWorld();
+        world.After = (c, _) => { if (c == "create") throw new TimeoutException("slow"); };
+
+        var result = await world.StartAsync();
+
+        result.Outcome.Should().BeOneOf(OnboardingStageStartOutcome.AlreadyRunning, OnboardingStageStartOutcome.Unavailable);
+        world.Azure.Bodies.Should().BeEmpty();
+        world.Status.Should().Be(ImportBatchStatus.Staged);
+        world.Run(world.RunRows.Single().Id).Should().Be((Queued, null), "the next start closes it after 15 minutes");
+    }
+
     [Fact(DisplayName = "042: two starts of two stages at once: the one that loses the batch closes its own run only, and starts nothing")]
     public async Task TwoStages_TheLoserClosesItsOwnRun()
     {

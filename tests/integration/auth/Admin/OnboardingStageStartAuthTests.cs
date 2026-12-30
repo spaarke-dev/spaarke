@@ -36,6 +36,7 @@ public sealed class OnboardingStageStartAuthTests : IClassFixture<OnboardingStag
     private readonly Directory _directory = Directory.Standard();
     private EntityReference _owner = new("team", ApproverTeam);
     private Guid? _caller = Member;
+    private Exception? _membershipFault;
 
     public OnboardingStageStartAuthTests(OnboardingStageStartHostFixture fixture)
     {
@@ -63,6 +64,7 @@ public sealed class OnboardingStageStartAuthTests : IClassFixture<OnboardingStag
         var entities = new Mock<IGenericEntityService>(MockBehavior.Strict);
         entities.Setup(e => e.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((QueryExpression query, CancellationToken _) => query.EntityName != "teammembership" ? _directory.Answer(query)
+                : _membershipFault is { } fault ? throw fault
                 : new EntityCollection(query.Criteria.Conditions.Single(c => c.AttributeName == "teamid").Values[0].Equals(ApproverTeam)
                     && query.Criteria.Conditions.Single(c => c.AttributeName == "systemuserid").Values[0].Equals(Member)
                         ? [new Entity("teammembership", Guid.NewGuid())] : []));
@@ -114,23 +116,25 @@ public sealed class OnboardingStageStartAuthTests : IClassFixture<OnboardingStag
         _fixture.World.Azure.Bodies.Should().BeEmpty();
     }
 
-    [Theory(DisplayName = "042 must-fire: a caller who cannot be resolved, or a team that is not set, is 403 and nothing starts")]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task WithoutACallerOrATeam_Is403(bool isCallerUnknown)
+    [Theory(DisplayName = "042 must-fire: a caller who cannot be resolved, a team that is not set, or a membership that cannot be read is 403 and nothing starts")]
+    [InlineData("caller")]
+    [InlineData("team")]
+    [InlineData("membership")]
+    public async Task WithoutACallerATeamOrAMembershipRead_Is403(string what)
     {
-        if (isCallerUnknown)
+        switch (what)
         {
-            _caller = null;
-        }
-        else
-        {
-            _directory.ExtraSettings.Remove(ConfiguredOwnerTeamReference.ImportBatchApproverTeamIdKey);
+            case "caller": _caller = null; break;
+            case "team": _directory.ExtraSettings.Remove(ConfiguredOwnerTeamReference.ImportBatchApproverTeamIdKey); break;
+            default: _membershipFault = new TimeoutException("slow"); break;
         }
 
         using var client = _fixture.CreateNonAdminClient();
 
-        (await OnboardingStageStartHostFixture.StartAsync(client)).Status.Should().Be(HttpStatusCode.Forbidden);
+        var (status, body) = await OnboardingStageStartHostFixture.StartAsync(client);
+
+        status.Should().Be(HttpStatusCode.Forbidden);
+        body.GetProperty("errorCode").GetString().Should().Be(Sprk.Bff.Api.Api.Filters.ImportBatchAuthorizationFilter.CapabilityRequiredCode);
         _fixture.World.Steps.Should().BeEmpty();
     }
 
