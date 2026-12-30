@@ -27,11 +27,14 @@ namespace Sprk.Bff.Api.Services.Rules.Connectors;
 /// <para><b>429.</b> One retry per run, after the wait the office names (never less than <see cref="ConnectorLimits.MinRetryDelay"/>); a second 429, or a
 /// wait longer than <see cref="ConnectorLimits.MaxInlineRetryWait"/>, ends the run and the next run waits it out, at most
 /// <see cref="MaxStoredWait"/>.</para>
-/// <para><b>Asked again before a request.</b> Shortly before every request, the retry included, the run asks again whether the right is still
-/// to be asked about, for a small group of the next rights together (<see cref="RecheckGroup"/>). An answer counts until
-/// <see cref="RecheckLife"/> after its read began, the client's wait before sending included. A right that does not come back with the same
-/// number and type, or whose check could not be made, is counted as left out: its cursor stays as it was and it does not move the resume point; a later right
-/// that is asked about does, and then this one waits until its turn comes round again.</para>
+/// <para><b>An answer is written only when the row's Access Permission can be told.</b> The question is asked after the office answered and before anything of the
+/// answer is kept, logged or counted, unless the answer brings nothing new. When it cannot be told, the right is counted as waiting
+/// (<see cref="ConnectorPollSummary.Waiting"/>), its cursor stays as it was and the next run asks the office again. The same holds for an answer the store could
+/// not take: its codes are not listed as unmapped and its items are not counted.</para>
+/// <para><b>Rights whose answer could not be written</b> are kept in one list per connector with the day it first happened
+/// (<see cref="ConnectorCursorStore.ReadUnwrittenAsync"/>). An entry goes when an answer was written or the right is no longer watched under that number. The first
+/// window of a right on the list starts where it would have started on that day, so an event does not get too old while it waits; the entry stays until that window
+/// is written.</para>
 /// <para><b>Component justification (CLAUDE.md section 11).</b> (1) Existing: the sweeps page Dataverse rows and write through the engine
 /// writer; <c>OfficeNoticeProcessor</c> handles one email. (2) Extension: neither polls an outside feed with a cursor and a back-off.
 /// (3) Cost of doing nothing: 502 and 503 each write this loop, and their cursor and 429 rules drift.</para>
@@ -46,19 +49,9 @@ internal sealed class ConnectorPoller
     internal const string TooManyFailuresCode = "connector.too_many_failures";
     internal const string TimeLimitCode = "connector.time_limit";
     internal const string AllNoRecordCode = "connector.all_no_record";
-    internal const string SecureCheckFailedCode = "connector.secure_check_failed";
 
     /// <summary>A run of at least this many requests, every one answered "no record", did not succeed: the office's API may have changed.</summary>
     internal const int AllNoRecordMinimum = 5;
-
-    /// <summary>The longest time from the start of the check of a right to the start of a request that names it. The connection is set up within the client's timeout.</summary>
-    internal static readonly TimeSpan RecheckLife = TimeSpan.FromMinutes(2);
-
-    /// <summary>
-    /// The most rights checked together. At the default intervals (1 and 1.5 s) and up to about two seconds a right, a group's turn is over
-    /// within <see cref="RecheckLife"/>, so no right is checked twice; a larger group would save few reads. A longer interval makes it smaller.
-    /// </summary>
-    internal const int RecheckGroup = 50;
 
     /// <summary>The most codes a connector's unmapped list holds.</summary>
     internal const int MaxUnmappedListed = 200;
@@ -90,8 +83,8 @@ internal sealed class ConnectorPoller
     /// <param name="connectorId">The connector's stable id (cursor keys and source references carry it).</param>
     /// <param name="assets">The watched rights.</param>
     /// <param name="prepare">Run once, just before the first request (fetching the key, for example): a stop code, or null to go on.</param>
-    /// <param name="recheck">Asks again about the next few rights: which of them are still to be asked about.</param>
     /// <param name="fetch">One request for one right. It must serialise itself per key.</param>
+    /// <param name="permissionCanBeTold">Whether the Access Permission of a new candidate of the right can be told now.</param>
     /// <param name="map">The office's mapping of an event to a candidate signal; null when the signal map cannot place it.</param>
     /// <param name="limits">The run's limits.</param>
     /// <param name="ct">Cancellation.</param>
@@ -99,20 +92,22 @@ internal sealed class ConnectorPoller
         string connectorId,
         IReadOnlyList<WatchedAsset> assets,
         Func<CancellationToken, Task<string?>> prepare,
-        Func<IReadOnlyList<WatchedAsset>, CancellationToken, Task<WatchedRights>> recheck,
         Func<WatchedAsset, CancellationToken, Task<ConnectorFetch>> fetch,
+        Func<WatchedAsset, CancellationToken, Task<bool>> permissionCanBeTold,
         Func<WatchedAsset, OfficeEvent, CandidateSource, CandidateSignal?> map,
         ConnectorLimits limits,
         CancellationToken ct)
     {
         var summary = new ConnectorPollSummary { Watched = assets.Count };
-        if (assets.Count == 0)
-            return summary;
-
         var started = _time.GetTimestamp();
+        List<ConnectorUnwritten> unwritten;
         ConnectorRunState state;
         try
         {
+            unwritten = await ReadUnwrittenOfWatchedAsync(connectorId, assets, ct).ConfigureAwait(false);
+            if (assets.Count == 0)
+                return summary;
+
             state = await _cursors.ReadRunStateAsync(connectorId, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -140,10 +135,10 @@ internal sealed class ConnectorPoller
                 ordered = [.. ordered.Skip(start), .. ordered.Take(start)];
         }
 
-        var run = new Progress(connectorId, limits, started, summary) { ResumeAfter = state.ResumeAfter };
+        var run = new Progress(connectorId, limits, started, summary, unwritten) { ResumeAfter = state.ResumeAfter };
         try
         {
-            await PollAsync(run, ordered, recheck, fetch, map, ct).ConfigureAwait(false);
+            await PollAsync(run, ordered, fetch, permissionCanBeTold, map, ct).ConfigureAwait(false);
             await WriteFirstWindowsAsync(run, ct).ConfigureAwait(false);
             await SaveRunStateAsync(run, summary.StopCode is null ? null : run.ResumeAfter, ct).ConfigureAwait(false);
         }
@@ -154,13 +149,11 @@ internal sealed class ConnectorPoller
         }
 
         Judge(summary);
-        if (run.CheckFailed)
-            summary.RecordCheckFailed();
         return summary;
     }
 
     /// <summary>What one run carries from right to right.</summary>
-    private sealed class Progress(string connectorId, ConnectorLimits limits, long started, ConnectorPollSummary summary)
+    private sealed class Progress(string connectorId, ConnectorLimits limits, long started, ConnectorPollSummary summary, List<ConnectorUnwritten> unwritten)
     {
         public string ConnectorId { get; } = connectorId;
 
@@ -169,6 +162,9 @@ internal sealed class ConnectorPoller
         public long Started { get; } = started;
 
         public ConnectorPollSummary Summary { get; } = summary;
+
+        /// <summary>The rights whose answer could not be written, as stored.</summary>
+        public List<ConnectorUnwritten> Unwritten { get; } = unwritten;
 
         /// <summary>The last right tried.</summary>
         public Guid? ResumeAfter { get; set; }
@@ -193,19 +189,7 @@ internal sealed class ConnectorPoller
 
         public bool UnmappedListFull { get; set; }
 
-        /// <summary>The rights of the group last checked that may be asked about, as they were read.</summary>
-        public Dictionary<Guid, WatchedAsset> Cleared { get; set; } = [];
-
-        /// <summary>The group last checked.</summary>
-        public HashSet<Guid> Checked { get; set; } = [];
-
-        /// <summary>When the read of that group began.</summary>
-        public long CheckedAt { get; set; }
-
-        /// <summary>Rights whose check could not be made: not asked about in this run.</summary>
-        public HashSet<Guid> Unchecked { get; } = [];
-
-        public bool CheckFailed => Unchecked.Count > 0;
+        public bool UnwrittenListFull { get; set; }
     }
 
     private enum Taken
@@ -218,15 +202,14 @@ internal sealed class ConnectorPoller
     private async Task PollAsync(
         Progress run,
         IReadOnlyList<WatchedAsset> ordered,
-        Func<IReadOnlyList<WatchedAsset>, CancellationToken, Task<WatchedRights>> recheck,
         Func<WatchedAsset, CancellationToken, Task<ConnectorFetch>> fetch,
+        Func<WatchedAsset, CancellationToken, Task<bool>> permissionCanBeTold,
         Func<WatchedAsset, OfficeEvent, CandidateSource, CandidateSignal?> map,
         CancellationToken ct)
     {
         var (connectorId, limits, summary) = (run.ConnectorId, run.Limits, run.Summary);
-        for (var turn = 0; turn < ordered.Count; turn++)
+        foreach (var asset in ordered)
         {
-            var asset = ordered[turn];
             ct.ThrowIfCancellationRequested();
             if (summary.Requests >= limits.MaxRequestsPerRun)
             {
@@ -251,9 +234,6 @@ internal sealed class ConnectorPoller
                 return;
             }
 
-            if (!await MayAskAsync(run, ordered, turn, recheck, ct).ConfigureAwait(false))
-                continue;
-
             ConnectorFetch answer;
             try
             {
@@ -271,8 +251,6 @@ internal sealed class ConnectorPoller
                         _logger.LogInformation("[RULES-CONNECTOR] {Connector}: rate limited; one retry after {Seconds} s.", connectorId, (int)wait.TotalSeconds);
                         await Task.Delay(wait, _time, ct).ConfigureAwait(false);
                         run.NotBefore = null;
-                        if (!await MayAskAsync(run, ordered, turn, recheck, ct).ConfigureAwait(false))
-                            continue;
                         summary.Requests++;
                         answer = await fetch(asset, ct).ConfigureAwait(false);
                     }
@@ -319,11 +297,31 @@ internal sealed class ConnectorPoller
                 continue;
             }
 
-            if (answer.Malformed > 0)
+            if (BringsSomething(stored, answer))
             {
-                summary.Malformed += answer.Malformed;
-                _logger.LogWarning("[RULES-CONNECTOR] {Connector}: right {RightId}: {Count} item(s) skipped, a required field is missing or unreadable.",
-                    connectorId, asset.RightId, answer.Malformed);
+                bool canBeTold;
+                try
+                {
+                    canBeTold = await permissionCanBeTold(asset, ct).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+                {
+                    _logger.LogWarning("[RULES-CONNECTOR] {Connector}: right {RightId}: its filing could not be read ({ExceptionType}).",
+                        connectorId, asset.RightId, ex.GetType().Name);
+                    if (!await FailedAsync(run, asset.RightId, ct).ConfigureAwait(false))
+                        return;
+                    continue;
+                }
+
+                if (!canBeTold)
+                {
+                    summary.Waiting++;
+                    run.Failures = 0;
+                    if (!await NotWrittenAsync(run, asset, ct).ConfigureAwait(false)
+                        || !await TriedAsync(run, asset.RightId, ct).ConfigureAwait(false))
+                        return;
+                    continue;
+                }
             }
 
             Taken taken;
@@ -346,6 +344,8 @@ internal sealed class ConnectorPoller
             if (taken == Taken.NotStored)
             {
                 summary.NotStored++;
+                if (!await NotWrittenAsync(run, asset, ct).ConfigureAwait(false))
+                    return;
                 if (++run.Unstored >= limits.MaxConsecutiveFailures)
                 {
                     run.ResumeAfter = asset.RightId;
@@ -356,6 +356,16 @@ internal sealed class ConnectorPoller
             else
             {
                 summary.Polled++;
+                if (answer.Malformed > 0)
+                {
+                    summary.Malformed += answer.Malformed;
+                    _logger.LogWarning("[RULES-CONNECTOR] {Connector}: right {RightId}: {Count} item(s) skipped, a required field is missing or unreadable.",
+                        connectorId, asset.RightId, answer.Malformed);
+                }
+
+                // A first window that is held is not written yet: the right leaves the list with it (WriteFirstWindowsAsync).
+                if (!run.FirstWindows.Exists(w => w.Asset.RightId == asset.RightId) && !await WrittenAsync(run, asset.RightId, ct).ConfigureAwait(false))
+                    return;
             }
 
             if (!await TriedAsync(run, asset.RightId, ct).ConfigureAwait(false))
@@ -364,68 +374,67 @@ internal sealed class ConnectorPoller
     }
 
     /// <summary>
-    /// Whether the right whose turn it is may be asked about now; if not, it is counted as left out. The next group is checked when the right
-    /// has no answer yet or its answer would be older than <see cref="RecheckLife"/> when the client sends.
+    /// Whether the answer holds anything to keep or count: an item that cannot be read, an event of the window the intake has not taken, or, while the right has no
+    /// cursor, any event. An empty answer for a right with no cursor holds nothing; its first window is written without a question.
     /// </summary>
-    private async Task<bool> MayAskAsync(
-        Progress run,
-        IReadOnlyList<WatchedAsset> ordered,
-        int turn,
-        Func<IReadOnlyList<WatchedAsset>, CancellationToken, Task<WatchedRights>> recheck,
-        CancellationToken ct)
-    {
-        var asset = ordered[turn];
-        if (!run.Unchecked.Contains(asset.RightId) && !(run.Checked.Contains(asset.RightId) && AnswerCounts(run)))
-            await CheckNextAsync(run, ordered, turn, recheck, ct).ConfigureAwait(false);
+    private static bool BringsSomething(ConnectorCursor? stored, ConnectorFetch answer) =>
+        answer.Malformed > 0
+        || (stored is null
+            ? answer.Events.Count > 0
+            : answer.Events.Any(e => e.Date >= stored.Since && !stored.Seen.Contains(e.Key, StringComparer.Ordinal)));
 
-        if (!run.Unchecked.Contains(asset.RightId)
-            && run.Cleared.TryGetValue(asset.RightId, out var now) && now.Number == asset.Number && now.IpType == asset.IpType)
+    /// <summary>The start of the right's window: its cursor's, else the lookback from today, or from the day its answer first could not be written.</summary>
+    private DateOnly WindowStart(Progress run, WatchedAsset asset, ConnectorCursor? stored) =>
+        stored?.Since
+        ?? (run.Unwritten.Find(e => e.RightId == asset.RightId)?.Since ?? Today).AddDays(-run.Limits.InitialLookbackDays);
+
+    private DateOnly Today => DateOnly.FromDateTime(_time.GetUtcNow().UtcDateTime);
+
+    /// <summary>The connector's list of answers that could not be written, without the rights no longer watched under that number. A cache fault is thrown.</summary>
+    private async Task<List<ConnectorUnwritten>> ReadUnwrittenOfWatchedAsync(string connectorId, IReadOnlyList<WatchedAsset> assets, CancellationToken ct)
+    {
+        var stored = await _cursors.ReadUnwrittenAsync(connectorId, ct).ConfigureAwait(false);
+        var watched = assets.Select(a => (a.RightId, a.NumberHash)).ToHashSet();
+        var kept = stored.Where(e => watched.Contains((e.RightId, e.NumberHash))).ToList();
+        if (kept.Count != stored.Count)
+            await _cursors.WriteUnwrittenAsync(connectorId, kept, ct).ConfigureAwait(false);
+        return kept;
+    }
+
+    /// <summary>Lists a right whose answer could not be written, from the first day on. False ends the run.</summary>
+    private async Task<bool> NotWrittenAsync(Progress run, WatchedAsset asset, CancellationToken ct)
+    {
+        if (run.Unwritten.Exists(e => e.RightId == asset.RightId))
+            return true;
+        if (run.Unwritten.Count >= ConnectorCursorStore.MaxUnwrittenListed)
         {
+            if (!run.UnwrittenListFull)
+                _logger.LogWarning("[RULES-CONNECTOR] {Connector}: the list of answers that could not be written is full ({Limit}); further rights are not listed.",
+                    run.ConnectorId, ConnectorCursorStore.MaxUnwrittenListed);
+            run.UnwrittenListFull = true;
             return true;
         }
 
-        run.Summary.Watched--;
-        run.Summary.LeftOut++;
-        return false;
+        run.Unwritten.Add(new ConnectorUnwritten(asset.RightId, asset.NumberHash, Today));
+        return await SaveUnwrittenAsync(run, ct).ConfigureAwait(false);
     }
 
-    /// <summary>Whether the last check still counts for a request handed to the client now, which may wait one interval before it sends.</summary>
-    private bool AnswerCounts(Progress run) => _time.GetElapsedTime(run.CheckedAt) + run.Limits.MinRequestInterval <= RecheckLife;
+    /// <summary>Takes a right whose answer was written off the list. False ends the run.</summary>
+    private async Task<bool> WrittenAsync(Progress run, Guid rightId, CancellationToken ct) =>
+        run.Unwritten.RemoveAll(e => e.RightId == rightId) == 0 || await SaveUnwrittenAsync(run, ct).ConfigureAwait(false);
 
-    /// <summary>Checks the right whose turn it is and the next ones this run can still reach while the answer counts.</summary>
-    private async Task CheckNextAsync(
-        Progress run,
-        IReadOnlyList<WatchedAsset> ordered,
-        int turn,
-        Func<IReadOnlyList<WatchedAsset>, CancellationToken, Task<WatchedRights>> recheck,
-        CancellationToken ct)
+    private async Task<bool> SaveUnwrittenAsync(Progress run, CancellationToken ct)
     {
-        var limits = run.Limits;
-        var left = limits.MaxRunTime - _time.GetElapsedTime(run.Started);
-        var time = (left < RecheckLife ? left : RecheckLife) - limits.MinRequestInterval;
-        var reach = limits.MinRequestInterval > TimeSpan.Zero ? time / limits.MinRequestInterval : RecheckGroup;
-        var size = (int)Math.Clamp(reach, 1, Math.Clamp(limits.MaxRequestsPerRun - run.Summary.Requests, 1, RecheckGroup));
-        var group = ordered.Skip(turn).Take(size).ToList();
-
-        run.Checked = [.. group.Select(a => a.RightId)];
-        run.Cleared = [];
-        run.CheckedAt = _time.GetTimestamp();
-        var answered = false;
         try
         {
-            var watched = await recheck(group, ct).ConfigureAwait(false);
-            run.Cleared = watched.Assets.ToDictionary(a => a.RightId);
-            answered = !watched.CheckFailed && AnswerCounts(run);
+            await _cursors.WriteUnwrittenAsync(run.ConnectorId, run.Unwritten, ct).ConfigureAwait(false);
+            return true;
         }
-        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            _logger.LogWarning("[RULES-CONNECTOR] {Connector}: the check before a request faulted ({ExceptionType}).", run.ConnectorId, ex.GetType().Name);
+            CursorFault(run.Summary, ex);
+            return false;
         }
-
-        if (answered)
-            return;
-        run.Unchecked.UnionWith(run.Checked);
-        _logger.LogWarning("[RULES-CONNECTOR] {Connector}: {Count} right(s) could not be checked and are not asked about in this run.", run.ConnectorId, group.Count);
     }
 
     /// <summary>Counts a right that could not be read or mapped. False ends the run.</summary>
@@ -486,8 +495,15 @@ internal sealed class ConnectorPoller
 
         try
         {
+            var wasListed = false;
             foreach (var (asset, cursor) in run.FirstWindows)
+            {
                 await _cursors.WriteAsync(run.ConnectorId, asset, cursor, ct).ConfigureAwait(false);
+                wasListed |= run.Unwritten.RemoveAll(e => e.RightId == asset.RightId) > 0;
+            }
+
+            if (wasListed)
+                await _cursors.WriteUnwrittenAsync(run.ConnectorId, run.Unwritten, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -523,23 +539,15 @@ internal sealed class ConnectorPoller
         CancellationToken ct)
     {
         var (connectorId, summary) = (run.ConnectorId, run.Summary);
-        var today = DateOnly.FromDateTime(_time.GetUtcNow().UtcDateTime);
-        var since = stored?.Since ?? today.AddDays(-run.Limits.InitialLookbackDays);
+        var today = Today;
+        var since = WindowStart(run, asset, stored);
         var seen = new HashSet<string>(stored?.Seen ?? [], StringComparer.Ordinal);
         var took = false;
-        var unavailable = false;
         var unplaced = new List<(string Code, string Key)>();
         var placed = new HashSet<string>(StringComparer.Ordinal);
 
-        foreach (var officeEvent in events.OrderBy(e => e.Date).ThenBy(e => e.Code, StringComparer.Ordinal))
+        foreach (var officeEvent in events.Where(e => e.Date >= since).OrderBy(e => e.Date).ThenBy(e => e.Code, StringComparer.Ordinal))
         {
-            summary.Events++;
-            if (officeEvent.Date < since)
-            {
-                summary.BeforeWindow++;
-                continue;
-            }
-
             var key = officeEvent.Key;
             if (seen.Contains(key))
                 continue;
@@ -547,15 +555,11 @@ internal sealed class ConnectorPoller
             var source = new CandidateSource(CandidateChannel.OfficeFeed, $"{connectorId}:{asset.FeedKey}:{key}", today);
             if (map(asset, officeEvent, source) is not { } signal)
             {
-                summary.AddUnmapped(officeEvent.Code);
                 unplaced.Add((officeEvent.Code, key));
                 continue;
             }
 
             placed.Add(officeEvent.Code);
-            if (unavailable)
-                continue; // the rest are still looked at for codes the map does not place
-
             var result = await _intake.SubmitAsync(signal, ct).ConfigureAwait(false);
             switch (result.State)
             {
@@ -573,8 +577,7 @@ internal sealed class ConnectorPoller
                     _logger.LogWarning("[RULES-CONNECTOR] {Connector}: right {RightId}: an event was refused ({Code}).", connectorId, asset.RightId, result.Code);
                     continue;
                 default:
-                    unavailable = true;
-                    continue;
+                    return Taken.NotStored; // the whole answer is offered again, so nothing more of it is kept or counted
             }
 
             run.StoreTook = true;
@@ -589,11 +592,14 @@ internal sealed class ConnectorPoller
             took = true;
         }
 
+        summary.Events += events.Count;
+        summary.BeforeWindow += events.Count(e => e.Date < since);
+        foreach (var (code, _) in unplaced)
+            summary.AddUnmapped(code);
+
         try
         {
             await RecordUnmappedAsync(run, asset, unplaced, placed, today, ct).ConfigureAwait(false);
-            if (unavailable)
-                return Taken.NotStored;
             if (stored is not null && !took)
                 return Taken.Done;
 
