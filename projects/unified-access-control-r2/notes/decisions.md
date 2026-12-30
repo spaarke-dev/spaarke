@@ -3984,3 +3984,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-30 IP PR 4983 (lock script slice): AGREE at 678706b43cd7f6079783731a29a840bede3ea382; read-only runs on dev as expected. Follow-up slice before any other environment, one pass.
 - 2026-12-30 Dev build 114 = cd08965c20ef690e28a22b07ab30aaaf20402f0c: AGREE (by reading, tests and CI green first). Way back: server 2e60f20634 with the Console from 79d4084b32; Compose text saved first; to me first when a match confirmation or a renewal row exists.
 - 2026-12-30 IP PR 4983: landed fdd9ca884b9adb848bc84b69dbfacdf898bd301f, tree equals a clean merge of the agreed head. IP's functional test runs on dev build 114 after its LIVE notice.
+- 2026-12-30 Rules 414c c1: two guard points agreed (one added assembly name; one extra guard beside G1 to G3, with conditions).
