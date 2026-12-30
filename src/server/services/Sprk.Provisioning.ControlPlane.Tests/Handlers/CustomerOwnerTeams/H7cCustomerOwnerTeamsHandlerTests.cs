@@ -41,7 +41,7 @@ public sealed partial class H7cCustomerOwnerTeamsHandlerTests
     // ------------------------------------------------------------ fresh create, idempotency
 
     [Fact]
-    public async Task FreshEnvironment_CreatesBothTeamsAndRoles_AssignsTheCustomerCopies_AndRecordsTheIds()
+    public async Task FreshEnvironment_CreatesEveryDeclaredTeamAndRole_AssignsTheCustomerCopies_AndRecordsTheIds()
     {
         var (dv, secureId) = NewEnvironment();
         var repo = new FakeRepository(BuildRun(dv));
@@ -93,7 +93,7 @@ public sealed partial class H7cCustomerOwnerTeamsHandlerTests
         var result = await BuildHandler(repo, dv).HandleAsync(Envelope(), CancellationToken.None);
 
         result.Should().BeOfType<HandlerResult.Success>();
-        dv.Writes.Count(w => w.StartsWith("RemoveTeamMembers", StringComparison.Ordinal)).Should().Be(3, "the two customer teams and the Direct-message team");
+        dv.Writes.Count(w => w.StartsWith("RemoveTeamMembers", StringComparison.Ordinal)).Should().Be(4, "the three customer teams and the Direct-message team");
         foreach (var def in Set.TeamDefinitions)
         {
             dv.TeamMembers[dv.Teams.Single(t => t.Name == def.TeamName).Id].Should().BeEmpty();
@@ -153,7 +153,7 @@ public sealed partial class H7cCustomerOwnerTeamsHandlerTests
 
         result.Should().BeOfType<HandlerResult.Success>();
         var notes = repo.LastWrittenRun!.GateStates[H7cCustomerOwnerTeamsHandler.SetupGateId].Evidence!.Value.GetProperty("notes");
-        notes.EnumerateArray().Select(n => n.GetString()!).Should().HaveCount(2).And.OnlyContain(n => n.Contains("Globex"));
+        notes.EnumerateArray().Select(n => n.GetString()!).Should().HaveCount(3).And.OnlyContain(n => n.Contains("Globex"));
         dv.Teams.Should().NotContain(t => t.BusinessUnitId == other && !t.IsDefault, "each customer top unit is set up by its own run");
     }
 
@@ -660,6 +660,86 @@ public sealed partial class H7cCustomerOwnerTeamsHandlerTests
         dv.Writes.Should().BeEmpty();
     }
 
+    // ------------------------------------------------------------ the IP owner team (IP task 038)
+
+    [Fact]
+    public async Task IpOwner_AStampWithEveryOtherTeam_FailsH13_UntilH7cCreatesOnlyTheIpTeamAndRole()
+    {
+        var dv = await ConfiguredAsync();
+        var ip = Set.IpOwner;
+        RemoveTeamAndRole(dv, ip);
+        var verifier = new CustomerOwnerTeamsVerifier(dv, FakeAppServiceSettings.Configured(), NullLogger<CustomerOwnerTeamsVerifier>.Instance);
+        var request = VerificationRequest(dv.CustomerUnitId.ToString());
+
+        // Must fire: H13 expects the IP team, and names it and its role and nothing else.
+        var before = (await verifier.VerifyAsync(request, CancellationToken.None))
+            .Should().BeOfType<CustomerOwnerTeamsVerificationOutcome.Failed>().Subject.Problems;
+        before.Should().Contain(p => p.Contains("TEAM MISSING") && p.Contains(ip.TeamName!));
+        before.Should().OnlyContain(p => p.Contains(ip.TeamName!) || p.Contains(ip.RoleName));
+        dv.Writes.Should().BeEmpty();
+
+        // H7c creates that team and that role; every other team, role and the org setting stays as it is.
+        var othersBefore = OtherSetup(dv, ip);
+        (await BuildHandler(new FakeRepository(BuildRun(dv)), dv).HandleAsync(Envelope(), CancellationToken.None))
+            .Should().BeOfType<HandlerResult.Success>();
+
+        dv.Writes.Count(w => w.StartsWith("CreateOwnerTeam", StringComparison.Ordinal)).Should().Be(1);
+        dv.Writes.Count(w => w.StartsWith("CreateRole", StringComparison.Ordinal)).Should().Be(1);
+        dv.Writes.Count(w => w.StartsWith("AssociateTeamRole", StringComparison.Ordinal)).Should().Be(1);
+        OtherSetup(dv, ip).Should().Equal(othersBefore);
+        var team = dv.Teams.Single(t => t.Name == ip.TeamName);
+        team.BusinessUnitId.Should().Be(dv.CustomerUnitId);
+        dv.TeamMembers[team.Id].Should().BeEmpty();
+        dv.TeamRoles[team.Id].Should().Equal(dv.Role(dv.CustomerUnitId, ip.RoleName)!.Id);
+        (await verifier.VerifyAsync(request, CancellationToken.None)).Should().BeOfType<CustomerOwnerTeamsVerificationOutcome.Passed>();
+    }
+
+    [Fact]
+    public async Task IpOwner_AnEnvironmentWithoutOneIpTable_StopsH7cBeforeAnyWrite_Resumable_AndFailsH13()
+    {
+        var (dv, _) = NewEnvironment();
+        var table = Set.IpOwner.Tables[^1].LogicalName;
+        dv.TableReadPrivileges.Remove(table);
+        var repo = new FakeRepository(BuildRun(dv));
+
+        var failure = (await BuildHandler(repo, dv).HandleAsync(Envelope(), CancellationToken.None))
+            .Should().BeOfType<HandlerResult.Failure>().Subject;
+
+        failure.RejectionCode.Should().Be(CustomerOwnerTeamsRejectionCodes.PrivilegeNameMismatch);
+        failure.Class.Should().Be(FailureClass.Resumable, "the run is resumed after the release that carries the table is imported");
+        failure.Diagnostic.Should().Contain(table).And.Contain("Nothing was written");
+        dv.Writes.Should().BeEmpty("no declared team is made, the other two included");
+        AssertNoIdsRecorded(repo, FailureClass.Resumable);
+        var verifier = new CustomerOwnerTeamsVerifier(dv, FakeAppServiceSettings.Configured(), NullLogger<CustomerOwnerTeamsVerifier>.Instance);
+        (await verifier.VerifyAsync(VerificationRequest(dv.CustomerUnitId.ToString()), CancellationToken.None))
+            .Should().BeOfType<CustomerOwnerTeamsVerificationOutcome.Failed>()
+            .Which.Problems.Should().ContainSingle(p => p.Contains(CustomerOwnerTeamsRejectionCodes.PrivilegeNameMismatch) && p.Contains(table));
+    }
+
+    [Fact]
+    public async Task IpOwner_ACompletionUnderProcedureVersion3_DoesNotCount_AndTheRunExecutesAgain()
+    {
+        H7cCustomerOwnerTeamsHandler.ProcedureVersion.Should().Be("customer-owner-teams-procedure=4");
+        var (dv, _) = NewEnvironment();
+        var run = BuildRun(dv);
+        var version3 = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+            System.Text.Encoding.UTF8.GetBytes("customer-owner-teams-procedure=3\n" + Set.SetHash()))).ToLowerInvariant();
+        run.CompletedPhases.Add(new CompletedPhase
+        {
+            Phase = "H7c",
+            IdempotencyKey = H7cCustomerOwnerTeamsHandler.BuildIdempotencyKey(CustomerId, version3),
+            StartedAt = DateTimeOffset.UtcNow,
+            CompletedAt = DateTimeOffset.UtcNow,
+            JobId = RunId,
+        });
+        H7cCustomerOwnerTeamsHandler.CompletedIn(run).Should().BeFalse();
+
+        (await BuildHandler(new FakeRepository(run), dv).HandleAsync(Envelope(), CancellationToken.None))
+            .Should().BeOfType<HandlerResult.Success>();
+
+        dv.Teams.Should().Contain(t => t.Name == Set.IpOwner.TeamName);
+    }
+
     // ------------------------------------------------------------ the declared set
 
     [Fact]
@@ -670,16 +750,21 @@ public sealed partial class H7cCustomerOwnerTeamsHandlerTests
             "\"access\":\"Read\",\"depth\":\"Basic\",\"tables\":[" +
             string.Join(",", privileges.Select(p => "{\"logicalName\":\"" + p + "\",\"privilegeName\":\"prvRead" + p + "\",\"reason\":\"r\",\"evidence\":\"e\"}")) + "]}";
         var billing = File.ReadAllText(Path.Combine(RepoRoot(), "config", CustomerOwnerRoleSet.BillingRuleReaderFile));
+        var ip = ConfigFile(CustomerOwnerRoleSet.IpOwnerFile);
         var direct = File.ReadAllText(Path.Combine(RepoRoot(), "config", CustomerOwnerRoleSet.DirectMessageOwnerFile));
 
-        var ab = CustomerOwnerRoleSet.Parse(Doc("T1", "R1", "a"), Doc("T2", "R2", "b"), billing, direct);
-        var abc = CustomerOwnerRoleSet.Parse(Doc("T1", "R1", "a", "c"), Doc("T2", "R2", "b"), billing, direct);
+        var ab = CustomerOwnerRoleSet.Parse(Doc("T1", "R1", "a"), Doc("T2", "R2", "b"), billing, ip, direct);
+        var abc = CustomerOwnerRoleSet.Parse(Doc("T1", "R1", "a", "c"), Doc("T2", "R2", "b"), billing, ip, direct);
         var deeper = CustomerOwnerRoleSet.Parse(Doc("T1", "R1", "a"), Doc("T2", "R2", "b"),
-            billing.Replace("\"holderPrivilege\": \"prvWritesprk_ruleset\"", "\"holderPrivilege\": \"prvWritesprk_policy\"", StringComparison.Ordinal), direct);
+            billing.Replace("\"holderPrivilege\": \"prvWritesprk_ruleset\"", "\"holderPrivilege\": \"prvWritesprk_policy\"", StringComparison.Ordinal), ip, direct);
+        var ipTeam = CustomerOwnerRoleSet.Parse(Doc("T1", "R1", "a"), Doc("T2", "R2", "b"), billing,
+            ip.Replace(Set.IpOwner.TeamName!, "Other IP Owners", StringComparison.Ordinal), direct);
 
         H7cCustomerOwnerTeamsHandler.ComputeSetHash(abc).Should().NotBe(H7cCustomerOwnerTeamsHandler.ComputeSetHash(ab));
         H7cCustomerOwnerTeamsHandler.ComputeSetHash(deeper).Should().NotBe(H7cCustomerOwnerTeamsHandler.ComputeSetHash(ab),
             "the directly assigned role's holder privilege is part of the declared set");
+        H7cCustomerOwnerTeamsHandler.ComputeSetHash(ipTeam).Should().NotBe(H7cCustomerOwnerTeamsHandler.ComputeSetHash(ab),
+            "the IP owner file is part of the declared set");
     }
 
     public static TheoryData<string, string> InvalidSets() => new()
@@ -706,7 +791,8 @@ public sealed partial class H7cCustomerOwnerTeamsHandlerTests
         good.Should().Contain(original);
 
         var act = () => CustomerOwnerRoleSet.Parse(restricted, good.Replace(original, replacement, StringComparison.Ordinal),
-            ConfigFile(CustomerOwnerRoleSet.BillingRuleReaderFile), ConfigFile(CustomerOwnerRoleSet.DirectMessageOwnerFile));
+            ConfigFile(CustomerOwnerRoleSet.BillingRuleReaderFile), ConfigFile(CustomerOwnerRoleSet.IpOwnerFile),
+            ConfigFile(CustomerOwnerRoleSet.DirectMessageOwnerFile));
 
         act.Should().Throw<InvalidOperationException>();
     }
@@ -719,7 +805,8 @@ public sealed partial class H7cCustomerOwnerTeamsHandlerTests
             .Replace("\"sprk_aisearchindex\"", "\"sprk_policy\"", StringComparison.Ordinal);
 
         var act = () => CustomerOwnerRoleSet.Parse(restricted, configuration,
-            ConfigFile(CustomerOwnerRoleSet.BillingRuleReaderFile), ConfigFile(CustomerOwnerRoleSet.DirectMessageOwnerFile));
+            ConfigFile(CustomerOwnerRoleSet.BillingRuleReaderFile), ConfigFile(CustomerOwnerRoleSet.IpOwnerFile),
+            ConfigFile(CustomerOwnerRoleSet.DirectMessageOwnerFile));
 
         act.Should().Throw<InvalidOperationException>().WithMessage("*declared by two owner roles*");
     }
@@ -1069,7 +1156,9 @@ public sealed partial class H7cCustomerOwnerTeamsHandlerTests
         dv.Writes.Should().BeEmpty();
         var notes = repo.LastWrittenRun!.GateStates[H7cCustomerOwnerTeamsHandler.SetupGateId].Evidence!.Value.GetProperty("notes")
             .EnumerateArray().Select(n => n.GetString()!).ToArray();
-        notes.Should().ContainSingle(n => n.Contains("Globex", StringComparison.Ordinal), "Globex lacks only the configuration team now");
+        notes.Where(n => n.Contains("Globex", StringComparison.Ordinal)).Should().HaveCount(2, "Globex lacks the configuration team and the IP team now")
+            .And.Contain(n => n.Contains(Set.CustomerConfiguration.TeamName!, StringComparison.Ordinal))
+            .And.Contain(n => n.Contains(Set.IpOwner.TeamName!, StringComparison.Ordinal));
         notes.Should().NotContain(n => n.Contains(SecureSet.BusinessUnitName, StringComparison.Ordinal)
                                        || n.Contains(SecureRecordSetupProcedure.OntologyWriterBusinessUnitName, StringComparison.Ordinal)
                                        || n.Contains(CustomerOwnerTeamsProcedure.DefaultDirectMessageBusinessUnitName, StringComparison.Ordinal),
@@ -1228,6 +1317,31 @@ public sealed partial class H7cCustomerOwnerTeamsHandlerTests
         }
         return unit;
     }
+
+    /// <summary>A stamp set up before <paramref name="def"/> was declared: no team of its name, and no copy of its role in any unit.</summary>
+    private static void RemoveTeamAndRole(FakeSecureRecordSetupDataverse dv, CustomerOwnerRoleDefinition def)
+    {
+        foreach (var team in dv.Teams.Where(t => t.Name == def.TeamName).Select(t => t.Id).ToArray())
+        {
+            dv.TeamRoles.Remove(team);
+            dv.TeamMembers.Remove(team);
+        }
+        dv.Teams.RemoveAll(t => t.Name == def.TeamName);
+        foreach (var role in dv.Units.Select(u => dv.Role(u.Id, def.RoleName)).OfType<SecureSetupRole>().ToArray())
+        {
+            dv.Roles.Remove(role);
+            dv.RolePrivileges.Remove(role.Id);
+        }
+    }
+
+    /// <summary>Every other team with its roles and members, every other role's privileges, and the org setting, as text.</summary>
+    private static string[] OtherSetup(FakeSecureRecordSetupDataverse dv, CustomerOwnerRoleDefinition except)
+        => dv.Teams.Where(t => t.Name != except.TeamName)
+            .Select(t => $"{t.Name} {t.BusinessUnitId} roles={string.Join(',', dv.TeamRoles[t.Id].Order())} members={string.Join(',', dv.TeamMembers[t.Id].Order())}")
+            .Concat(dv.Roles.Where(r => r.Name != except.RoleName).Select(r => $"{r.Name} {r.Id} " +
+                string.Join(',', dv.RolePrivileges.Where(x => x.Key == r.Id).SelectMany(x => x.Value.Values).Select(p => $"{p.Name}:{p.Depth}").Order(StringComparer.Ordinal))))
+            .Append(dv.OrgDbOrgSettings ?? string.Empty)
+            .Order(StringComparer.Ordinal).ToArray();
 
     /// <summary>The ids of the declared owner teams that exist in the fake.</summary>
     private static Guid[] DeclaredTeamsThatExist(FakeSecureRecordSetupDataverse dv)
