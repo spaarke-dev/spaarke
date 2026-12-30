@@ -3978,3 +3978,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-30 contracts-r2 PR 4965: landed b03fb118817f19ac7c8f60017f58689009b30e75, tree equals a clean merge of the agreed head 266e137ac1. Complete ArchTests reported green on that head.
 - 2026-12-30 IP PR 4979 (renewal rows follow their right's family): AGREE at 8cf7cf2bcadfed73da6e8e8b4e969a1085e9c606 by reading; merge when Router and the complete ArchTests are green. Landed SHA to come. Release step for environments other than dev stays: report first, then lift the hold, before the first renewal row.
 - 2026-12-30 rules: closing a renewal Task follows the caller's rights on the renewal rows. SHAPE AGREED with conditions (by message), own slice after 408b-2's closing door, before Rules:IpRenewals:Enabled; one Opus pass, full SHA.
+- 2026-12-30 IP PR 4979: landed c9cbcc2601a84da3b11c6210fb53b83ef7c00c65, tree equals a clean merge of the agreed head 8cf7cf2bca.
