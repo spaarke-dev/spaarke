@@ -56,14 +56,14 @@ A chat turn through the connector:
 2. `.RequireAuthorization()` runs the default workforce JwtBearer scheme: signature, lifetime, Spaarke-tenant issuer, BFF audience. No token gives `401` with `WWW-Authenticate: Bearer`.
 3. `McpConnectorTokenFilter` applies the A10 rule (next section). A refused token gives `401` with `invalid_token` and `errorCode` `mcp.token_not_accepted`; no tool, list or handshake runs.
 4. `McpOriginCheckFilter` checks `Host` and `Origin` ([Host/Origin check](#hostorigin-check)). In Enforce mode a refused request gives `403` with `errorCode` `mcp.origin_not_allowed` or `mcp.host_not_allowed`.
-5. The `mcp` rate-limit policy, the 48 MiB body limit (`McpEndpoints.MaxRequestBodyBytes`) and response-buffering-off apply. Over the rate limit gives `429`; over the body limit gives `413` (ProblemDetails code `request_rejected`) before any tool runs.
+5. The `mcp` rate-limit policy, the 48 MiB body limit (`McpEndpoints.MaxRequestBodyBytes`) and response-buffering-off apply. Over the rate limit gives `429`; a body over 4 MiB that gets no place in time gives `429` `mcp.large_requests_busy`; over the body limit gives `413` (ProblemDetails code `request_rejected`) before any tool runs.
 6. `McpEnabledFilter` checks the kill switch. Off gives `503` `mcp.disabled`.
 7. The SDK transport dispatches. Its authorization filters check each tool's `[Authorize]` on `tools/list` (hides the tool) and `tools/call` (refuses it).
 8. The tool reads `IHttpContextAccessor.HttpContext` and passes exactly that to the capability. A null context or an unauthenticated caller is `UserContextRequired` before any read; nothing falls back to app-only.
 9. The capability acts as the caller (OBO to Dataverse). A domain failure comes back as an `isError` tool result, never a transport error.
 10. The tool writes one telemetry line and returns `content` (short text) and `structuredContent`.
 
-Route-guard order, outermost first, as built in `McpEndpoints.cs`: authorization, A10 token filter, Host/Origin check, rate limit, request-size limit, area metadata, buffering off, kill switch. The kill switch runs after authorization, so a switched-off server still answers an anonymous caller `401`.
+Route-guard order, outermost first, as built in `McpEndpoints.cs`: authorization, A10 token filter, Host/Origin check, rate limit, large-body limit, request-size limit, area metadata, buffering off, kill switch. The kill switch runs after authorization, so a switched-off server still answers an anonymous caller `401`.
 
 ## Host/Origin check
 
@@ -239,6 +239,7 @@ Added by `spaarkeai-mcp-bff-api-r3`. All eight are in area `legal-operations`, b
 | Types | `.pdf`, `.docx`, `.xlsx`, `.eml` | `PreFillStagedFile.ValidateStagedFiles` (the Console's rule) |
 | Draft lifetime | 4 hours | `RecordDraftStore.DraftLifetime` |
 | Whole request | 48 MiB, then `413` before the tool runs | `McpEndpoints.MaxRequestBodyBytes` |
+| Requests over 4 MiB at one time | 2 per instance; 6 more wait up to 15 s, then `429` | `McpLargeBodyGate` |
 
 Files arrive as base64 in the `files` argument. Cowork passes the attached file's bytes; Copilot Chat has no documented way to pass a file to a tool, so Chat fills the form from text only.
 
@@ -276,6 +277,7 @@ The two record widgets are described [above](#the-record-tools-create-view-and-u
 | Host/Origin check | `Mcp:OriginCheck:Mode` (`LogOnly` default, `Enforce` in every environment that turns the server on), `AllowedHosts` (the BFF's public host names), `AllowedOrigins` (empty). Read per request; an App Service setting change restarts the app anyway. | `McpOriginCheckFilter.cs`; [Host/Origin check](#hostorigin-check) |
 | Rate limit | Policy `mcp`: 60 requests per minute per caller, sliding window of 6 segments, no queue. Keyed on the caller (`oid`, else `sub`). | `RateLimitingModule.cs` |
 | Request size | 48 MiB per request (`McpEndpoints.MaxRequestBodyBytes`; sized for a 30 MiB file set base64-encoded in one call, r3 FR-17), enforced by Kestrel; over it gives `413` before any tool runs (the MCP SDK does not catch Kestrel's `BadHttpRequestException`; the global exception handler in `MiddlewarePipelineExtensions` maps it to its status with code `request_rejected` and logs a Warning). Authentication, the connector-token check, the Origin check and the rate limit answer first. | `McpEndpoints.cs` |
+| Large requests at one time | A body over 4 MiB needs one of 2 places in the process, held until the request ends. Up to 6 more wait, each at most 15 s; then `429` with `Retry-After` and `errorCode` `mcp.large_requests_busy`. With a place, the rest of the body must arrive within 15 s, or `408` `mcp.upload_too_slow`. Both answer before any tool runs. The bytes are counted as they are read, so a body without `Content-Length` counts too. Smaller calls never wait. The place is kept while the tool runs because the parsed body is still in memory; the pre-fill job runs after the call and holds none. Per instance (scaling out multiplies it), because it protects the process's memory: a 30 MB create took about 560 MB on DEV (#4242). Known limits: these are transport errors, not `isError` results, and what Copilot shows for them has not been seen; a caller that hangs up while waiting usually keeps its turn until the wait ends; a chunked body over 48 MiB gets `429` instead of `413` when no place is free. | `McpLargeBodyLimit.cs`; tests `tests/integration/contract/Api/Mcp/McpLargeBodyLimitTests.cs` |
 | Result size | Every tool result under 64 KiB (Cowork's inline cap). The plan row is bounded: at most 100 evidence lines and 20,000 bytes of them, clipped text; a plan too large to leave room is the fixed error `mcp.plan_too_large`. | `PlanAndLookupToolSupport.cs`; test `tests/integration/regression/Mcp/McpResultSizeTests.cs` |
 | Widget size | Fail above 3 MB | `scripts/check-bundle-size.mjs` |
 | Latency targets | p95 3 s for show, page and plan; 1.5 s for lookup; 15 s for complete; all under the host's 30 s ceiling | measured in `projects/spaarkeai-mcp-bff-api-r1/notes/nfr-measurements.md` |
