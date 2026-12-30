@@ -6,9 +6,9 @@
 
 | Field | Value |
 |-------|-------|
-| **Task** | #4858, then #4868. Owner's go 2026-12-29: "Fix both". Both go into the SAME dev build |
-| **Step** | #4858: PR #4924 at 95fcea1267 (C:\wt4858): done except local ArchTests (arch58.out); uac-r2 AGREED at that head; CI green. HELD until #4868 is ready. #4868: PR #4932 (C:\wt4868), pushed head 82418d5a76, reviewed (one Opus pass done). Review fixes are UNCOMMITTED in C:\wt4868: the check also asks each carried filing record the .eml no longer names (`CarriedFilingAllowsAsync`), redelivery test covers the wiring, message and comment fixes, a known-limit test. scratchpad then68.sh = nearest tests, then rule removals (mut68b.py) |
-| **Next Action** | 1) then68.sh clean? The last red test was OfficeEmailSaveFilingCarriedToWorkerTests.ResolvedToX (email also filed to an event): if still red, find the real refusal, do not weaken the check. 2) dotnet format, commit, push, full local run (run-bff68.sh, then run-arch68.sh), results on both PRs; correct the PR #4932 text (third bullet: filing records, not 'no pick'). 3) Full SHA of #4932 to uac-r2 with the known limit (an email whose filing cannot be verified: attachments not stored, reported by name, like an add). 4) Merge #4924 and #4932 directly after each other with --merge, tell the Release coordinator. 5) Remove C:\wt4858 and C:\wt4868 with the safe script. After the build: two test users save one marked email (ask the owner first) |
+| **Task** | #4858 and #4868: DONE and merged 2026-12-29. Waiting for the dev build with both, and for the owner on #4916 |
+| **Step** | #4924 = 05d57c9fa2, #4932 = 346bb9f7e7, both on master; must always be deployed together. Release coordinator and uac-r2 have both SHAs. No build has them yet |
+| **Next Action** | 1) When the Release coordinator names a dev build with 346bb9f7e7: ASK THE OWNER before the live look (two test users save one marked email to one marked record; both get their attachments), result to uac-r2. 2) Owner question open: fix #4916 (retry skips the AI profile and search indexing jobs)? Recommended yes; choices "Yes, fix it too" / "Not now". 3) C:\wt4858 and C:\wt4868 removed with the safe script (check they are gone) |
 
 ### Decided for #4848
 - No add-in change, no package: the pane already names missing attachments after a save and when the email is reopened (issue and notes corrected).
