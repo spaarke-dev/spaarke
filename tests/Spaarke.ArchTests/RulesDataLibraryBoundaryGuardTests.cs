@@ -19,6 +19,8 @@ namespace Spaarke.ArchTests;
 /// with what it is for.</item>
 /// <item>For both lists a property with a <c>set</c> or an <c>init</c> and a field that is not private count like a parameter
 /// (<see cref="RulesDataLibrary.SettableMembers"/>); a positional property is listed once, as the parameter of its constructor.</item>
+/// <item><b>Who checks every right's reinstatement records is listed</b> (<see cref="EveryRecordCallers"/>): each caller that names
+/// <c>IpReinstatementReader.EveryRecord</c>, with its condition and its reason. <b>Known limit.</b> A function of the caller's own that returns every right is not seen.</item>
 /// <item><b>It reaches no BFF, no AI, no Graph and no ASP.NET Core</b>, directly or through what it references (ADR-052).</item>
 /// </list>
 /// <para>Enforced by: this guard (CI and the Stop hook), with must-fire controls (a class that takes, holds and returns each, a new delegate and a new id of a
@@ -50,6 +52,31 @@ public sealed class RulesDataLibraryBoundaryGuardTests
         ["IpReinstatementRecord.ReadAsync(writerIdentity)"] = "the identity that writes Decision Records",
         ["IpRenewalHistory.LastPaid(paidOn)"] = "which date of the caller's row says when it was paid",
     };
+
+    private const string Services = "src/server/api/Sprk.Bff.Api/Services/";
+    private const string Always = "IpReinstatementReader.EveryRecord";
+
+    /// <summary>Every place that asks for every right's records ("file: what it passes") and why. Exact: a new one fails. A read whose answer goes to a person
+    /// passes the answer to what that person may read instead.</summary>
+    private static readonly IReadOnlyDictionary<string, string> EveryRecordCallers = new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+        [Services + "Ip/IpFactSource.cs: reader is null ? " + Always] = "the document of a background run, which has no person to ask for; with a reader the question is asked",
+        [Services + "Ip/IpClosedByMistakeReader.cs: " + Always] = "takes the skip limit of each right, no record",
+        [Services + "Ip/Renewals/IpRenewalDecisionWriter.cs: " + Always] = "W5's judgement of what may be written; hands on a code or the skip limit, no record",
+        [Services + "Ip/Renewals/IpRenewalPeriodWriter.cs: " + Always] = "W3, background: judges the application's own rows",
+        [Services + "Rules/Execution/Outcomes/Ip/IpRenewalRowReader.cs: " + Always] = "the engine's background run",
+    };
+
+    /// <summary>"file: argument" of every use of the choice in <paramref name="code"/> (path → comment-free code): the text from the comma before it, spaces made one.</summary>
+    private static List<string> EveryRecordUses(IReadOnlyDictionary<string, string> code) =>
+        code.SelectMany(f => Regex.Matches(f.Value, @"\bEveryRecord\b", RegexOptions.CultureInvariant).Select(m =>
+            $"{f.Key}: {Regex.Replace(f.Value[(f.Value.LastIndexOf(',', m.Index) + 1)..(m.Index + m.Length)], @"\s+", " ", RegexOptions.CultureInvariant).Trim()}"))
+            .Order(StringComparer.Ordinal).ToList();
+
+    private static List<string> EveryRecordCallerTypes(IEnumerable<Type> types) =>
+        IlCallScan.MethodReferences(types)
+            .Where(r => r.Target.DeclaringType == typeof(IpReinstatementReader) && r.Target.Name == nameof(IpReinstatementReader.EveryRecord))
+            .Select(r => IlCallScan.Outermost(r.Caller).Name).Distinct().Order(StringComparer.Ordinal).ToList();
 
     /// <summary>Every parameter, settable property and field with an id that is named like a person, and what it is: an identity a stored row is compared with, or a value of a stored row.
     /// None is the person who asks.</summary>
@@ -141,6 +168,36 @@ public sealed class RulesDataLibraryBoundaryGuardTests
 
     [Fact(DisplayName = "414c: every delegate that Spaarke.Rules.Data takes, as a parameter, a property or a field, is listed with what it is for")]
     public void EveryDelegate_IsListed() => Assert.Equal(Delegates.Keys.Order(StringComparer.Ordinal), DelegatesOf(RulesDataLibrary.Types));
+
+    [Fact(DisplayName = "414c: every caller that has all reinstatement records checked is listed with its condition and its reason")]
+    public void EveryRecord_HasListedCallersOnly()
+    {
+        var code = SourceScan.ServerSourceFiles().Where(f => !RulesDataLibrary.IsSource(f))
+            .ToDictionary(f => SourceScan.Relative(f).Replace('\\', '/'), f => SourceScan.CodeText(SourceScan.ReadLines(f)), StringComparer.Ordinal);
+        Assert.Equal(EveryRecordCallers.Keys.Order(StringComparer.Ordinal), EveryRecordUses(code));
+        Assert.All(EveryRecordCallers, e => Assert.False(string.IsNullOrWhiteSpace(e.Value), e.Key));
+
+        // The compiled code knows no other caller, inside the library either.
+        Assert.Equal(EveryRecordCallers.Keys.Select(k => Path.GetFileNameWithoutExtension(k.Split(':')[0])).Order(StringComparer.Ordinal),
+            EveryRecordCallerTypes(typeof(Program).Assembly.GetTypes().Concat(RulesDataLibrary.Types)));
+    }
+
+    [Fact(DisplayName = "414c control: a sixth caller, a second use and a dropped condition fire, also in compiled code; a comment and a filter of the caller's own do not")]
+    public void EveryRecord_Controls()
+    {
+        static List<string> Of(string file, string code) =>
+            EveryRecordUses(new Dictionary<string, string>(StringComparer.Ordinal) { [Services + file] = SourceScan.CodeText(code.Split('\n')) });
+
+        var added = Assert.Single(Of("Ip/NewReader.cs", "await reader.ReadAsync([right], ids,\n    IpReinstatementReader.EveryRecord, ct);"));
+        Assert.Equal(Services + "Ip/NewReader.cs: " + Always, added);
+        Assert.False(EveryRecordCallers.ContainsKey(added));
+        Assert.False(EveryRecordCallers.ContainsKey(Assert.Single(Of("Ip/IpFactSource.cs", "await r.ReadAsync(judged, identities, IpReinstatementReader.EveryRecord, ct);"))));
+        Assert.Equal(2, Of("Ip/Renewals/IpRenewalPeriodWriter.cs", "r.ReadAsync(a, b, IpReinstatementReader.EveryRecord, ct); r.ReadAsync(c, d, IpReinstatementReader.EveryRecord, ct);").Count);
+        Assert.Empty(Of("Ip/NewReader.cs", "// IpReinstatementReader.EveryRecord\nawait r.ReadAsync(a, b, recordsOf => MayReadAsync(recordsOf), ct);"));
+
+        Assert.Equal([nameof(RulesDataChecksEveryRecord)], EveryRecordCallerTypes(
+            typeof(RulesDataChecksEveryRecord).Assembly.GetTypes().Where(t => IlCallScan.Outermost(t).Name is nameof(RulesDataChecksEveryRecord) or nameof(RulesDataPlainReader))));
+    }
 
     [Fact(DisplayName = "414c: every id that Spaarke.Rules.Data takes, as a parameter, a property or a field, named like a person is listed with what it is; none is the person who asks")]
     public void EveryIdNamedLikeAPerson_IsListed()
@@ -286,6 +343,16 @@ internal sealed class RulesDataSetsItsOwn
     internal Func<bool>? Ask { get; private set; }
 
     internal void Reset() => (WriterId, Ask) = (Guid.Empty, () => true);
+}
+
+/// <summary>MUST FIRE: a caller that has every record checked, in an async body and through a delegate it keeps.</summary>
+internal static class RulesDataChecksEveryRecord
+{
+    internal static async Task<int> ReadAsync(IpReinstatementReader reader, Guid right, CancellationToken ct)
+    {
+        var every = IpReinstatementReader.EveryRecord;
+        return (await reader.ReadAsync([right], reader.NewIdentities(), every, ct)).Count;
+    }
 }
 
 /// <summary>MUST NOT FIRE: ids of rows, and a text that names a person's column.</summary>

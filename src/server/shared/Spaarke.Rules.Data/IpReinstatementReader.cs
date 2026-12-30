@@ -131,7 +131,7 @@ internal sealed class IpReinstatementReader
     /// <summary>The choice of <see cref="ReadAsync"/> that leaves no right out: every right's records are checked. It says nothing about the
     /// trust in a record, which is judged as always.</summary>
     internal static Task<IReadOnlyList<Guid>> EveryRecord(IReadOnlyDictionary<Guid, IReadOnlyList<Guid>> recordsOf) =>
-        Task.FromResult<IReadOnlyList<Guid>>([.. recordsOf.Keys]);
+        Task.FromResult<IReadOnlyList<Guid>>(recordsOf.Keys.ToList());
 
     /// <summary>The lasting reinstatement of each of <paramref name="rightIds"/>, from one query. Every right asked for has an answer, but see <paramref name="mayCheck"/>. Throws only for the
     /// caller's own cancellation, and what <paramref name="mayCheck"/> throws.</summary>

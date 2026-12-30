@@ -338,6 +338,17 @@ public sealed class IpReinstatementReaderTests
         answers[Other].Should().BeOfType<IpLastingReinstatement.Found>().Which.RecordId.Should().Be(others.Id);
     }
 
+    /// <summary>The choice is made by name: it allows exactly the rights it is given, and none at all is refused, not taken for "every record".</summary>
+    [Fact]
+    public async Task EveryRecord_AllowsWhatItIsGiven_AndNoChoiceIsRefused()
+    {
+        (await IpReinstatementReader.EveryRecord(new Dictionary<Guid, IReadOnlyList<Guid>> { [Right] = [], [Other] = [Person] })).Should().Equal(Right, Other);
+
+        var reader = NewReader();
+        await reader.Awaiting(r => r.ReadAsync([Right], r.NewIdentities(), null!, default)).Should().ThrowAsync<ArgumentNullException>().WithParameterName("mayCheck");
+        _queried.Should().BeEmpty();
+    }
+
     /// <summary>The caller's own answer: it is given each right's records, and a right it leaves out has no answer and none of its records is checked.</summary>
     [Fact]
     public async Task ARightTheCallersAnswerLeavesOut_HasNoAnswer_AndIsNotChecked()
