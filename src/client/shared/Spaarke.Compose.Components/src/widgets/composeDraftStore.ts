@@ -56,6 +56,15 @@ export function markDraftOfThisWindow(logicalId: string): void {
   idsOfThisWindow.add(logicalId);
 }
 
+/** Prefix for the marks of drafts that were saved as a document. The suffix is the logical id of the draft. */
+const SAVED_KEY_PREFIX = 'spaarke.compose.savedDraft:';
+
+/** The document a draft was saved as. */
+export interface SavedComposeDraft {
+  documentId?: string;
+  fileName?: string;
+}
+
 /** The per-document key for `logicalId` in the person's storage. */
 export function composeDraftKey(logicalId: string): string {
   return `${DRAFT_KEY_PREFIX}${logicalId}`;
@@ -183,6 +192,7 @@ export function saveComposeDraft(logicalId: string, html: string, fileName?: str
       savedAt: new Date().toISOString(),
     };
     s.setItem(composeDraftKey(logicalId), JSON.stringify(entry));
+    s.removeItem(SAVED_KEY_PREFIX + logicalId);
 
     pruneOldDrafts(s);
     pruneUnnamedDrafts(Date.now());
@@ -209,6 +219,38 @@ export function hasComposeDraft(logicalId: string): boolean {
     return !!personalStorage()?.getItem(composeDraftKey(logicalId));
   } catch {
     return false;
+  }
+}
+
+/**
+ * Take away a draft whose text was saved as the document `saved`, and leave a mark: another window can still show that text. The
+ * mark is written first, because the other window looks when the draft goes. The newest {@link MAX_RETAINED_DRAFTS} marks are kept,
+ * and one goes when a text is written under its id again. Never throws.
+ */
+export function endSavedComposeDraft(logicalId: string, saved: SavedComposeDraft): void {
+  const s = personalStorage();
+  if (!s || !logicalId) return;
+  try {
+    s.setItem(SAVED_KEY_PREFIX + logicalId, JSON.stringify({ ...saved, savedAt: Date.now() }));
+    const marks = s.keys().filter(key => key.startsWith(SAVED_KEY_PREFIX));
+    const savedAt = (key: string): number => Number(parseObject(s.getItem(key))?.savedAt) || 0;
+    marks.sort((a, b) => savedAt(b) - savedAt(a));
+    for (const key of marks.slice(MAX_RETAINED_DRAFTS)) s.removeItem(key);
+  } catch {
+    // best-effort: without the mark the other window keeps its text
+  }
+  clearComposeDraft(logicalId);
+}
+
+/** The document that the draft `logicalId` was saved as, or null when there is no mark of that. */
+export function savedComposeDraft(logicalId: string): SavedComposeDraft | null {
+  try {
+    const mark = parseObject(personalStorage()?.getItem(SAVED_KEY_PREFIX + logicalId) ?? null);
+    if (!mark) return null;
+    const textOf = (value: unknown): string | undefined => (typeof value === 'string' ? value : undefined);
+    return { documentId: textOf(mark.documentId), fileName: textOf(mark.fileName) };
+  } catch {
+    return null;
   }
 }
 
