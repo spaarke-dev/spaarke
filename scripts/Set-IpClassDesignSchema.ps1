@@ -189,8 +189,8 @@ function Set-TableAudit([string]$Table) {
         Invoke-WhilePropagating { Invoke-Dv -Path $path -Method PUT -Body $e -ExtraHeaders @{ 'MSCRM.MergeLabels' = 'true' } | Out-Null }
         $State.Changed.Add("$Table audit"); Write-Host "  CHANGED  audit enabled on $Table" -ForegroundColor Green
     } catch {
-        $State.Deferred.Add("$Table audit (could not enable: $($_.Exception.Message))")
-        Write-Host "  WARNING: could not enable audit on $Table ($($_.Exception.Message)); reported as deferred" -ForegroundColor DarkYellow
+        $State.Deferred.Add("$Table audit (could not enable: $(Get-DvFailure $_))")
+        Write-Host "  WARNING: could not enable audit on $Table ($(Get-DvFailure $_)); reported as deferred" -ForegroundColor DarkYellow
     }
 }
 
@@ -219,11 +219,13 @@ $AttrType = @{ Str = 'String'; Memo = 'Memo'; Date = 'DateTime'; DateTime = 'Dat
 function Read-TableChecks($t) {
     $table = $t.Name
     Write-Host "  -- $table" -ForegroundColor White
+    $script:Step = "checking table $table"
     $ent = Get-DvOrNull "EntityDefinitions(LogicalName='$table')?`$select=MetadataId,LogicalName,OwnershipType,PrimaryNameAttribute,IsAuditEnabled" -Retries 2
     if (-not $ent) { Report 'MISSING' "table $table"; return $null }
     if ($ent.OwnershipType -ne $t.Ownership) { Report 'FAIL' "$table is $($ent.OwnershipType), expected $($t.Ownership)" } else { Report 'OK' "table $table ($($t.Ownership), primary name $($ent.PrimaryNameAttribute))" }
     if ($ent.IsAuditEnabled.Value -ne $true) { Report 'FAIL' "$table audit is not enabled" } else { Report 'OK' "$table audit enabled" }
     foreach ($c in $t.Columns) {
+        $script:Step = "checking $table.$($c.N)"
         $a = Get-Attr $table $c.N 'LogicalName,AttributeType,MetadataId,RequiredLevel'
         if (-not $a) { Report 'MISSING' "$table.$($c.N) ($($c.K))"; continue }
         if ("$($a.AttributeType)" -ne $AttrType[$c.K]) { Report 'FAIL' "$table.$($c.N) is $($a.AttributeType), expected $($AttrType[$c.K])"; continue }
@@ -259,8 +261,9 @@ function Read-Checks {
     Write-Host '  -- relationships' -ForegroundColor White
     # No hierarchical relationship on either new table; sprk_ipright keeps exactly its one (sprk_parentrightid).
     foreach ($name in @($Class, $Item, $Right)) {
-        $h = Get-DvOrNull "EntityDefinitions(LogicalName='$name')/OneToManyRelationships?`$filter=IsHierarchical eq true&`$select=SchemaName,ReferencingAttribute,ReferencedEntity,ReferencingEntity"
-        $list = @($h.value)
+        $h = Get-IpList "EntityDefinitions(LogicalName='$name')/OneToManyRelationships?`$filter=IsHierarchical eq true&`$select=SchemaName,ReferencingAttribute,ReferencedEntity,ReferencingEntity" "the hierarchical relationships of $name"
+        if (-not $h) { continue }
+        $list = @($h.Rows)
         if ($name -eq $Right) {
             if ($list.Count -ne 1) { Report 'FAIL' "$Right has $($list.Count) hierarchical relationships, expected exactly 1 (classes and items are rows, never a second hierarchy)" }
             elseif ($list[0].ReferencingAttribute -ne 'sprk_parentrightid') { Report 'FAIL' "$Right hierarchical relationship is on $($list[0].ReferencingAttribute), expected sprk_parentrightid" }
@@ -269,18 +272,20 @@ function Read-Checks {
         elseif ($list.Count -ne 0) { Report 'FAIL' "$name has a hierarchical relationship; expected none" }
         else { Report 'OK' "$name has no hierarchical relationship" }
     }
+    $gapsBefore = $script:Gaps.Count
     foreach ($t in $Tables) {
         foreach ($c in @($t.Columns | Where-Object { $_.K -eq 'Lookup' })) {
-            $rels = Get-DvOrNull "EntityDefinitions(LogicalName='$($t.Name)')/ManyToOneRelationships?`$filter=ReferencingAttribute eq '$($c.N)'&`$select=SchemaName,CascadeConfiguration" -Retries 1
-            $r = @($rels.value) | Select-Object -First 1
-            if (-not $r) { continue }
-            if ($c.Delete -and $r.CascadeConfiguration.Delete -ne $c.Delete) { Report 'FAIL' "$($t.Name).$($c.N) delete behaviour is $($r.CascadeConfiguration.Delete), expected $($c.Delete)" }
+            if (-not $c.Delete) { continue }
+            $script:Step = "checking the delete behaviour of $($t.Name).$($c.N)"
+            $gap = Get-LookupDeleteGap $t.Name $c.N $c.Delete
+            if ($gap) { Report 'FAIL' $gap }
         }
     }
-    Report 'INFO' 'relationship delete behaviours match the specification (Restrict on the right and family lookups, RemoveLink on the representation document)'
+    if ($script:Gaps.Count -eq $gapsBefore) { Report 'INFO' 'relationship delete behaviours match the specification (Restrict on the right and family lookups, RemoveLink on the representation document)' }
 
     Write-Host '  -- alternate keys' -ForegroundColor White
     foreach ($t in $Tables) {
+        $script:Step = "checking the alternate keys of $($t.Name)"
         $keys = Get-Keys $t.Name
         foreach ($want in $t.Keys) {
             $k = $keys | Where-Object { $_.SchemaName -eq $want.Schema } | Select-Object -First 1
@@ -293,14 +298,18 @@ function Read-Checks {
 
     Write-Host '  -- negative checks (no renewal, fee or rule column; no plugin)' -ForegroundColor White
     foreach ($t in $Tables) {
-        $labelled = @((Get-DvOrNull "EntityDefinitions(LogicalName='$($t.Name)')/Attributes?`$select=LogicalName,DisplayName,AttributeOf" -Retries 2).value | Where-Object { $_.LogicalName -like 'sprk_*' -and -not $_.AttributeOf })
-        $hits = @($labelled | Where-Object { "$($_.LogicalName) $($_.DisplayName.UserLocalizedLabel.Label)" -match 'renew|annuit|fee|rule|deadline' -and $_.LogicalName -notin $RenewalAllowed -and $_.LogicalName -notlike '*_base' })
-        if ($hits.Count -gt 0) { Report 'FAIL' "$($t.Name) has renewal-, fee- or rule-named column(s): $(($hits | ForEach-Object { $_.LogicalName }) -join ', ') (FR-21)" }
-        else { Report 'OK' "$($t.Name): no renewal, fee or rule column" }
+        $columns = Get-IpList "EntityDefinitions(LogicalName='$($t.Name)')/Attributes?`$select=LogicalName,DisplayName,AttributeOf" "the columns of $($t.Name)"
+        if ($columns) {
+            $labelled = @($columns.Rows | Where-Object { $_.LogicalName -like 'sprk_*' -and -not $_.AttributeOf })
+            $hits = @($labelled | Where-Object { "$($_.LogicalName) $($_.DisplayName.UserLocalizedLabel.Label)" -match 'renew|annuit|fee|rule|deadline' -and $_.LogicalName -notin $RenewalAllowed -and $_.LogicalName -notlike '*_base' })
+            if ($hits.Count -gt 0) { Report 'FAIL' "$($t.Name) has renewal-, fee- or rule-named column(s): $(($hits | ForEach-Object { $_.LogicalName }) -join ', ') (FR-21)" }
+            else { Report 'OK' "$($t.Name): no renewal, fee or rule column" }
+        }
         Test-IpPluginSteps $t.Name
     }
 
     Write-Host '  -- onboarding lookup' -ForegroundColor White
+    $script:Step = "checking table $ImportBatchTable"
     $ib = Get-DvOrNull "EntityDefinitions(LogicalName='$ImportBatchTable')?`$select=LogicalName" -Retries 1
     foreach ($t in $Tables) {
         if (-not $ib) { Report 'DEFERRED' "$ImportBatchTable does not exist in this environment: $($t.Name).sprk_importbatchid not added (notes/defer-issues.md DEF-1; later column-only change)" }
@@ -312,6 +321,7 @@ function Read-Checks {
     }
 
     Write-Host '  -- solution membership' -ForegroundColor White
+    $script:Step = 'checking the solution membership'
     . (Join-Path $PSScriptRoot 'common/DataverseSolutionMembership.ps1')
     $api = "$EnvironmentUrl/api/data/v9.2"
     $headers = @{ Authorization = "Bearer $(Get-DataverseToken)"; Accept = 'application/json'; 'OData-MaxVersion' = '4.0'; 'OData-Version' = '4.0'; Consistency = 'Strong' }
@@ -334,9 +344,11 @@ function Read-Checks {
 function Invoke-Probe {
     $set = @{}
     foreach ($n in @($Class, $Item, $Right, $Family)) {
+        $script:Step = "-Probe: reading table $n"
         $set[$n] = (Get-DvOrNull "EntityDefinitions(LogicalName='$n')?`$select=EntitySetName" -Retries 2).EntitySetName
         if (-not $set[$n]) { throw "Table $n does not exist yet; run task 012 / -Apply first." }
     }
+    $script:Step = '-Probe: reading the option sets'
     $iptype = { param($label) (Get-DvOrNull "GlobalOptionSetDefinitions(Name='sprk_iptype')/Microsoft.Dynamics.CRM.OptionSetMetadata?`$select=Options").Options |
         Where-Object { $_.Label.UserLocalizedLabel.Label -eq $label } | Select-Object -First 1 }
     $tm = & $iptype 'Trademark'
@@ -346,9 +358,12 @@ function Invoke-Probe {
     $results = [System.Collections.Generic.List[string]]::new()
     $failed = $false
     function Add-ProbeRow([string]$Table, $Body) {
+        $script:Step = "-Probe: writing a test row in $Table"
         $r = Invoke-Dv -Path $set[$Table] -Method POST -Body $Body -ExtraHeaders @{ Prefer = 'return=representation' } -NoRetry
         $id = $r."${Table}id"
-        $created.Add("$($set[$Table])($id)"); return $id
+        $created.Add("$($set[$Table])($id)")
+        if (-not $id) { throw "the write of a test row in $Table returned no id" }
+        return $id
     }
     # Returns the failed write's own text, which the checks read and never print; $script:RefusalStatus is its HTTP status.
     function Test-Refused([scriptblock]$Action) { try { & $Action | Out-Null; return $null } catch { $script:RefusalStatus = $_.Exception.Data['Status']; return $_.Exception.Message } }
@@ -365,6 +380,7 @@ function Invoke-Probe {
                                      'sprk_RightId@odata.bind' = "/$($set[$Right])($rT)"; 'sprk_RegardingIPFamily@odata.bind' = "/$($set[$Family])($famT)" }
         $c42 = Add-ProbeRow $Class @{ sprk_name = 'IP050 PROBE class 42'; sprk_niceclass = 42; sprk_filingbasis = $basisOpt['Foreign registration (44(e))']
                                       'sprk_RightId@odata.bind' = "/$($set[$Right])($rT)" }
+        $script:Step = "-Probe: reading back the test rows of $Class"
         $rows = @((Invoke-Dv "$($set[$Class])?`$select=sprk_niceclass,sprk_filingbasis,sprk_firstusedate,sprk_firstuseincommercedate&`$filter=_sprk_rightid_value eq $rT&`$orderby=sprk_niceclass asc").value)
         if ($rows.Count -eq 2 -and $rows[0].sprk_filingbasis -eq $basisOpt['Use in commerce (1(a))'] -and $rows[1].sprk_filingbasis -eq $basisOpt['Foreign registration (44(e))'] -and $rows[0].sprk_firstusedate -eq '2020-01-15' -and $rows[0].sprk_firstuseincommercedate -eq '2020-03-01') {
             $results.Add('PASS  two class rows on one right carry different filing bases (1(a) and 44(e)) and the use dates read back')
@@ -375,7 +391,7 @@ function Invoke-Probe {
         if (Test-IpKeyRefusal $script:RefusalStatus $dup) { $results.Add('PASS  a second class row with the same right and class number was refused (alternate key)') }
         else { $failed = $true; $results.Add("FAIL  a duplicate right + class number was not refused (message: $(if ($dup) { Get-IpStatusText $script:RefusalStatus }))") }
         $other = Test-Refused { Add-ProbeRow $Class @{ sprk_name = 'IP050 PROBE class 9 on another right'; sprk_niceclass = 9; 'sprk_RightId@odata.bind' = "/$($set[$Right])($rT2)" } }
-        if (-not $other) { $results.Add('PASS  the same class number on another right was written') } else { $failed = $true; $results.Add("FAIL  class 9 on another right was refused: $other") }
+        if (-not $other) { $results.Add('PASS  the same class number on another right was written') } else { $failed = $true; $results.Add("FAIL  class 9 on another right was refused (message: $(Get-IpStatusText $script:RefusalStatus))") }
 
         # C: a class without a right or without a class number is refused (SystemRequired).
         # The platform refuses a missing required value with HTTP 400; a failure of any other kind shows nothing about the column.
@@ -394,12 +410,13 @@ function Invoke-Probe {
 
         # D: retrieve by the right + class key.
         $byKey = Test-Refused { Invoke-Dv -Path "$($set[$Class])(_sprk_rightid_value=$rT,sprk_niceclass=42)?`$select=sprk_name" -NoRetry }
-        if (-not $byKey) { $results.Add('PASS  retrieve by the right + class key works (_sprk_rightid_value form)') } else { $failed = $true; $results.Add("FAIL  retrieve by the right + class key failed: $byKey") }
+        if (-not $byKey) { $results.Add('PASS  retrieve by the right + class key works (_sprk_rightid_value form)') } else { $failed = $true; $results.Add("FAIL  retrieve by the right + class key failed: $(Get-IpStatusText $script:RefusalStatus)") }
 
         # E: design items: two items on one right, the duplicate refused, retrieve by key.
         $i1 = Add-ProbeRow $Item @{ sprk_name = 'IP050 PROBE design 1'; sprk_itemnumber = 1; sprk_designnumber = '002345678-0001'; sprk_designnumbernorm = '0023456780001'; sprk_locarnoclass = '14-03'
                                     sprk_productindication = 'Mobile phone'; 'sprk_RightId@odata.bind' = "/$($set[$Right])($rD)"; 'sprk_RegardingIPFamily@odata.bind' = "/$($set[$Family])($famD)" }
         $i2 = Add-ProbeRow $Item @{ sprk_name = 'IP050 PROBE design 2'; sprk_itemnumber = 2; sprk_locarnoclass = '09-01'; 'sprk_RightId@odata.bind' = "/$($set[$Right])($rD)" }
+        $script:Step = "-Probe: reading back the test rows of $Item"
         $n = @((Invoke-Dv "$($set[$Item])?`$select=sprk_name&`$filter=_sprk_rightid_value eq $rD").value).Count
         $read1 = Invoke-Dv "$($set[$Item])($i1)?`$select=sprk_itemnumber,sprk_designnumber,sprk_locarnoclass,_sprk_regardingipfamily_value"
         if ($n -eq 2 -and $read1.sprk_itemnumber -eq 1 -and $read1.sprk_locarnoclass -eq '14-03' -and $read1._sprk_regardingipfamily_value -eq $famD) { $results.Add('PASS  two design items on one right saved with their own number, Locarno class and family stamp') }
@@ -412,7 +429,7 @@ function Invoke-Probe {
         elseif ($noRightI) { $failed = $true; $results.Add("FAIL  a design item with no right was not shown to be refused (message: $(Get-IpStatusText $script:RefusalStatus))") }
         else { $failed = $true; $results.Add('FAIL  a design item with no right was accepted') }
         $byKeyI = Test-Refused { Invoke-Dv -Path "$($set[$Item])(_sprk_rightid_value=$rD,sprk_itemnumber=2)?`$select=sprk_name" -NoRetry }
-        if (-not $byKeyI) { $results.Add('PASS  retrieve by the right + item number key works') } else { $failed = $true; $results.Add("FAIL  retrieve by the right + item key failed: $byKeyI") }
+        if (-not $byKeyI) { $results.Add('PASS  retrieve by the right + item number key works') } else { $failed = $true; $results.Add("FAIL  retrieve by the right + item key failed: $(Get-IpStatusText $script:RefusalStatus)") }
 
         # F: source key (landing contract) on both tables: a duplicate system + id is refused; null sources are both written (above).
         foreach ($spec in @(@{ T = $Class; Right = $rT; Col = 'sprk_niceclass'; V1 = 10; V2 = 11 }, @{ T = $Item; Right = $rD; Col = 'sprk_itemnumber'; V1 = 10; V2 = 11 })) {
@@ -425,15 +442,15 @@ function Invoke-Probe {
             if (Test-IpKeyRefusal $script:RefusalStatus $dupS) { $results.Add("PASS  $($spec.T): a second row with the same source system and id was refused (alternate key)") }
             else { $failed = $true; $results.Add("FAIL  $($spec.T): a duplicate source key was not refused (message: $(if ($dupS) { Get-IpStatusText $script:RefusalStatus }))") }
             $bySrc = Test-Refused { Invoke-Dv -Path "$($set[$spec.T])(sprk_sourcesystem='IP050PROBE',sprk_sourceid='S1')?`$select=sprk_name" -NoRetry }
-            if (-not $bySrc) { $results.Add("PASS  $($spec.T): retrieve by the source key works") } else { $failed = $true; $results.Add("FAIL  $($spec.T): retrieve by the source key failed: $bySrc") }
+            if (-not $bySrc) { $results.Add("PASS  $($spec.T): retrieve by the source key works") } else { $failed = $true; $results.Add("FAIL  $($spec.T): retrieve by the source key failed: $(Get-IpStatusText $script:RefusalStatus)") }
         }
     }
-    catch { $failed = $true; $results.Add("FAIL  probe stopped: $($_.Exception.Message)") }
+    catch { $failed = $true; $results.Add("FAIL  probe stopped: $(Get-DvFailure $_ $script:Step)") }
     finally {
         # Delete in reverse creation order: classes and items, rights, families (Restrict relationships).
         $order = @($created); [array]::Reverse($order)
         foreach ($ref in $order) {
-            try { Invoke-Dv -Path $ref -Method DELETE -NoRetry | Out-Null } catch { $failed = $true; $results.Add("FAIL  could not delete test row $ref : $($_.Exception.Message)") }
+            try { Invoke-Dv -Path $ref -Method DELETE -NoRetry | Out-Null } catch { $failed = $true; $results.Add("FAIL  could not delete test row $ref : $(Get-DvFailure $_)") }
         }
         $left = 0
         foreach ($ref in $created) {
@@ -450,6 +467,8 @@ function Invoke-Probe {
 }
 
 # ── Main ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+# Where the run is, for the message of a failed call.
+$Step = 'reading Dataverse'
 try {
     if ($Probe) { Invoke-Probe; exit 0 }
 
@@ -457,6 +476,7 @@ try {
         Write-Host ''
         Write-Host '1. Prerequisites' -ForegroundColor Cyan
         foreach ($need in @($Right, $Family, $Document)) {
+            $Step = "reading table $need"
             if (-not (Test-TableKnown $need)) { throw "Table $need does not exist in $EnvironmentUrl (task 012 creates the IP tables; $Document is a platform table)." }
             Write-Host "  found    table $need" -ForegroundColor Yellow
         }
@@ -464,6 +484,7 @@ try {
         Write-Host ''
         Write-Host '2. Tables' -ForegroundColor Cyan
         foreach ($t in $Tables) {
+            $Step = "table $($t.Name)"
             Add-Table -Table $t.Name -Display $t.Display -Plural $t.Plural -Description $t.Desc -PrimaryColumn 'sprk_name' -PrimaryDisplay 'Name' `
                 -PrimaryDescription $t.Primary -PrimaryLength $t.PrimaryLen -Ownership $t.Ownership -PrimarySchema 'sprk_name'
             Set-PrimaryNameLength -Table $t.Name -Column 'sprk_name' -Wanted $t.PrimaryLen
@@ -481,7 +502,8 @@ try {
                 foreach ($c in $t.Columns) { $State.Created.Add((Format-Tally $t.Name $c.N)); Write-Host "  WOULD CREATE $($c.N) ($($c.K)$(if ($c.Target) { ' -> ' + $c.Target }))" -ForegroundColor Cyan }
                 continue
             }
-            foreach ($c in $t.Columns) { Add-SpecColumn $t.Name $c }
+            foreach ($c in $t.Columns) { $Step = "column $($t.Name).$($c.N)"; Add-SpecColumn $t.Name $c }
+            $Step = "column $($t.Name).sprk_importbatchid"
             if (Test-TableKnown $ImportBatchTable) {
                 Add-Lookup -Column 'sprk_importbatchid' -SchemaName 'sprk_ImportBatchId' -RelSchema "sprk_importbatch_$($t.Name)_importbatchid" -Target $ImportBatchTable `
                     -Display 'Import Batch' -Description 'Landing contract: the onboarding import batch that created the record.' -MenuBehavior DoNotDisplay -DeleteBehavior 'Restrict' -EnforceDelete
@@ -493,7 +515,7 @@ try {
         Write-Host '4. Alternate keys' -ForegroundColor Cyan
         foreach ($t in $Tables) {
             Write-Host "  -- $($t.Name)" -ForegroundColor White
-            foreach ($k in $t.Keys) { Add-AlternateKey -Table $t.Name -Schema $k.Schema -Display $k.Display -Attributes $k.Attrs }
+            foreach ($k in $t.Keys) { $Step = "alternate key $($k.Schema) of $($t.Name)"; Add-AlternateKey -Table $t.Name -Schema $k.Schema -Display $k.Display -Attributes $k.Attrs }
         }
 
         Write-Host ''
@@ -501,6 +523,7 @@ try {
         if ($DryRun) { Write-Host '  dry run: publish skipped' -ForegroundColor Cyan }
         elseif (($State.Created.Count + $State.Changed.Count) -eq 0) { Write-Host '  nothing changed - no publish' -ForegroundColor Yellow }
         else {
+            $Step = "publishing $(($Tables | ForEach-Object { $_.Name }) -join ', ')"
             $entities = ($Tables | ForEach-Object { "<entity>$($_.Name)</entity>" }) -join ''
             Invoke-Dv -Path 'PublishXml' -Method POST -Body @{ ParameterXml = "<importexportxml><entities>$entities</entities></importexportxml>" } | Out-Null
             Write-Host '  customizations published' -ForegroundColor Green
@@ -523,12 +546,12 @@ try {
 }
 catch [EscalationException] {
     Write-Host ''
-    Write-Host "ESCALATION - STOPPED, nothing further was changed: $($_.Exception.Message)" -ForegroundColor Red
+    Write-Host "ESCALATION - STOPPED, nothing further was changed: $(Get-DvFailure $_)" -ForegroundColor Red
     exit 2
 }
 catch {
     Write-Host ''
-    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
+    Write-Host "ERROR: $(Get-DvFailure $_ $Step)" -ForegroundColor Red
     if ($Apply) {
         if ($_.Exception.Message -match '(?i)alternate key|EntityKey|/Keys|hierarch') { Write-Host 'ESCALATION: Dataverse refused or failed a key; do not change the key design. Report to the owner.' -ForegroundColor Red; exit 2 }
         Write-Host 'Items already created stay (the script is re-runnable).' -ForegroundColor Red

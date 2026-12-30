@@ -305,20 +305,6 @@ function Report([string]$Kind, [string]$What) {
     if ($Kind -eq 'PENDING') { $script:Pending.Add($What) }
 }
 
-# What is printed of a failed call: the step, its table or column, and the HTTP status code; nothing else of the error. A text that this
-# script throws itself is kept whole. A failed Invoke-Dv call carries its status in Data.
-function Get-DvFailure($Failure, [string]$Step) {
-    $x = $Failure.Exception
-    $fromInvokeDv = $x.Data.Contains('Status')
-    if (-not $fromInvokeDv -and ($x -is [EscalationException] -or $x.WasThrownFromThrowStatement)) {
-        # Two texts of the shared module quote another error; the quotation is left out.
-        return $x.Message -replace '(?s)^(Could not get a Dataverse token from Azure CLI) \(.*\)(\. Run ''az login''\.)$', '$1$2' `
-            -replace '(?s)^(\S+ create was refused as a duplicate) \(.*\)( but the column is not readable after 60 s\.)$', '$1$2'
-    }
-    $code = if ($fromInvokeDv) { $x.Data['Status'] } else { $x.Response.StatusCode }
-    "$(if ($Step) { "$Step failed: " })$(if ($code) { "HTTP $([int]$code)" } else { 'no HTTP status' })"
-}
-
 # ── Apply helpers ────────────────────────────────────────────────────────────────────────────────────────────────
 function Set-TableAudit([string]$Table) {
     $path = "EntityDefinitions(LogicalName='$Table')"
@@ -964,15 +950,15 @@ function Read-Checks {
     if ($script:Gaps | Where-Object { $_ -like 'table *' }) { return }
 
     Write-Host '  -- relationships' -ForegroundColor White
+    $gapsBefore = $script:Gaps.Count
     foreach ($t in $Tables) {
         foreach ($c in @($t.Columns | Where-Object { $_.K -eq 'Lookup' -and $_.Delete -eq 'Restrict' })) {
             $script:Step = "checking the delete behaviour of $($t.Name).$($c.N)"
-            $rels = Get-DvOrNull "EntityDefinitions(LogicalName='$($t.Name)')/ManyToOneRelationships?`$filter=ReferencingAttribute eq '$($c.N)'&`$select=SchemaName,CascadeConfiguration" -Retries 1
-            $r = @($rels.value) | Select-Object -First 1
-            if ($r -and $r.CascadeConfiguration.Delete -ne 'Restrict') { Report 'FAIL' "$($t.Name).$($c.N) delete behaviour is $($r.CascadeConfiguration.Delete), expected Restrict" }
+            $gap = Get-LookupDeleteGap $t.Name $c.N 'Restrict'
+            if ($gap) { Report 'FAIL' $gap }
         }
     }
-    Report 'INFO' 'relationship delete behaviours match the specification (Restrict on inventor, family, right and the stamp; RemoveLink on employer, contact and organisation)'
+    if ($script:Gaps.Count -eq $gapsBefore) { Report 'INFO' 'relationship delete behaviours match the specification (Restrict on inventor, family, right and the stamp)' }
 
     Write-Host '  -- alternate keys' -ForegroundColor White
     foreach ($t in $Tables) {
@@ -1012,7 +998,7 @@ function Read-Checks {
     foreach ($s in $SecuredColumns) {
         $script:Step = "checking the column security of $($s.Table).$($s.Column)"
         $a = Test-ColumnSecured $s.Table $s.Column
-        if (-not $a) { continue }
+        if (-not $a) { Report 'FAIL' "the column security of $($s.Table).$($s.Column) could not be read"; continue }
         if ($a.IsSecured -ne $true) { Report 'FAIL' "$($s.Table).$($s.Column) is NOT column-secured" ; continue }
         if ($prof) {
             $p = Get-FieldPermission $ProfileId $s.Table $s.Column
@@ -1085,7 +1071,10 @@ function Read-Checks {
     }
     if ($prof) { if (Test-DvInSolution -Membership $membership -ComponentId $ProfileId) { Report 'OK' "profile '$ProfileName' ships in $SolutionUniqueName" } else { Report 'FAIL' "profile '$ProfileName' is not in $SolutionUniqueName" } }
     foreach ($rid in @(@{ Id = $IpUserRoleId; N = $IpUserRoleName }, @{ Id = $IpAdminRoleId; N = $IpAdministratorRoleName })) {
-        if ($rid.N -and (Get-DvOrNull "roles($($rid.Id))?`$select=roleid" -Retries 0)) {
+        if (-not $rid.N) { continue } # no name was given: PENDING above
+        $script:Step = "checking the solution membership of the role '$($rid.N)'"
+        if (-not (Get-DvOrNull "roles($($rid.Id))?`$select=roleid" -Retries 0)) { Report 'FAIL' "role '$($rid.N)' could not be read; its solution membership is not shown" }
+        else {
             if (Test-DvInSolution -Membership $membership -ComponentId $rid.Id) { Report 'OK' "role '$($rid.N)' ships in $SolutionUniqueName" } else { Report 'FAIL' "role '$($rid.N)' is not in $SolutionUniqueName" }
         }
     }
@@ -1099,7 +1088,9 @@ function Invoke-Probe {
         $e = Get-DvOrNull "EntityDefinitions(LogicalName='$t')?`$select=EntitySetName" -Retries 2
         if (-not $e) { throw "$t does not exist yet; run -Apply first." }
         $sets[$t] = $e.EntitySetName
-        if ((Invoke-Dv "$($e.EntitySetName)?`$select=createdon&`$top=1&`$count=true").'@odata.count' -gt 0) { throw "$($e.EntitySetName) already holds rows; -Probe only runs on an empty table so it can delete what it wrote." }
+        $n = (Invoke-Dv "$($e.EntitySetName)?`$select=createdon&`$top=1&`$count=true").'@odata.count'
+        if ($null -eq $n) { throw "the number of rows of $($e.EntitySetName) was not returned; -Probe only runs on a table that is shown to be empty." }
+        if ($n -gt 0) { throw "$($e.EntitySetName) already holds rows; -Probe only runs on an empty table so it can delete what it wrote." }
     }
     $script:Step = '-Probe: reading the option set sprk_iptype'
     $patent = (Get-DvOrNull "GlobalOptionSetDefinitions(Name='sprk_iptype')/Microsoft.Dynamics.CRM.OptionSetMetadata?`$select=Options").Options | Where-Object { $_.Label.UserLocalizedLabel.Label -eq 'Patent' } | Select-Object -First 1
@@ -1109,7 +1100,9 @@ function Invoke-Probe {
     function Add-Row([string]$Table, $Body) {
         $script:Step = "-Probe: writing a test row in $Table"
         $r = Invoke-Dv -Path $sets[$Table] -Method POST -Body $Body -ExtraHeaders @{ Prefer = 'return=representation' } -NoRetry
-        $id = $r."${Table}id"; $created.Add("$Table|$($sets[$Table])($id)"); return $id
+        $id = $r."${Table}id"; $created.Add("$Table|$($sets[$Table])($id)")
+        if (-not $id) { throw "the write of a test row in $Table returned no id" }
+        return $id
     }
     # Returns the refusal's own message, which the checks read; $script:Refusal is what is printed of it, $script:RefusalStatus its HTTP status.
     function Test-Refused([scriptblock]$Action) { try { & $Action | Out-Null; return $null } catch { $script:Refusal = Get-DvFailure $_; $script:RefusalStatus = $_.Exception.Data['Status']; return $_.Exception.Message } }
@@ -1143,10 +1136,14 @@ function Invoke-Probe {
         foreach ($ref in @($created | Sort-Object { $order[($_ -split '\|')[0]] })) {
             try { Invoke-Dv -Path (($ref -split '\|')[1]) -Method DELETE -NoRetry | Out-Null } catch { $failed = $true; $results.Add("FAIL  could not delete test row $ref : $(Get-DvFailure $_)") }
         }
+        $notGone = @($created | Where-Object { -not (Test-IpRowGone (($_ -split '\|')[1])) }).Count
+        if ($notGone -eq 0) { $results.Add("PASS  every test row this probe wrote ($($created.Count)) was deleted and reads as gone") }
+        else { $failed = $true; $results.Add("FAIL  $notGone test row(s) are not shown to be gone after cleanup") }
         foreach ($t in @($Family, $Inventor, $Link, $Ownership)) {
             $script:Step = "-Probe: counting the rows left in $t"
             $left = (Invoke-Dv "$($sets[$t])?`$select=createdon&`$top=1&`$count=true").'@odata.count'
-            if ($left -ne 0) { $failed = $true; $results.Add("FAIL  $($sets[$t]) still holds $left row(s) after cleanup") } else { $results.Add("PASS  $($sets[$t]) is empty again (every test row deleted)") }
+            if ($null -eq $left) { $failed = $true; $results.Add("FAIL  the number of rows left in $($sets[$t]) was not returned") }
+            elseif ($left -ne 0) { $failed = $true; $results.Add("FAIL  $($sets[$t]) still holds $left row(s) after cleanup") } else { $results.Add("PASS  $($sets[$t]) is empty again") }
         }
     }
     Write-Host ''; Write-Host 'Probe results' -ForegroundColor Cyan
@@ -1160,7 +1157,9 @@ function Invoke-MaskCheck {
     $script:Step = "-MaskCheck: reading $Inventor"
     $set = (Get-DvOrNull "EntityDefinitions(LogicalName='$Inventor')?`$select=EntitySetName" -Retries 2).EntitySetName
     if (-not $set) { throw "$Inventor does not exist yet; run -Apply first." }
-    if ((Invoke-Dv "${set}?`$select=createdon&`$top=1&`$count=true").'@odata.count' -gt 0) { throw "$set already holds rows; -MaskCheck only runs on an empty table so it can delete what it wrote." }
+    $n = (Invoke-Dv "${set}?`$select=createdon&`$top=1&`$count=true").'@odata.count'
+    if ($null -eq $n) { throw "the number of rows of $set was not returned; -MaskCheck only runs on a table that is shown to be empty." }
+    if ($n -gt 0) { throw "$set already holds rows; -MaskCheck only runs on an empty table so it can delete what it wrote." }
     $script:Step = "-MaskCheck: reading the team '$IpTeamName' and the users"
     $teams = @(Get-IpTeams)
     if ($teams.Count -ne 1) { throw "Team '$IpTeamName' not found; run -ApplyRoles first." }
@@ -1173,6 +1172,7 @@ function Invoke-MaskCheck {
         $script:Step = "-MaskCheck: writing the test row in $Inventor"
         $r = Invoke-Dv -Path $set -Method POST -Body @{ sprk_name = 'IP014 MASK CHECK'; sprk_nationality = 'ZZ'; sprk_residence = 'ZZ'; sprk_mailingaddress = 'mask check'; sprk_employeeid = 'MASK-1' } -ExtraHeaders @{ Prefer = 'return=representation' } -NoRetry
         $id = $r.sprk_ipinventorid
+        if (-not $id) { throw "the write of the test row in $Inventor returned no id" }
         # 1. A team member (the signed-in operator).
         $script:Step = "-MaskCheck: reading the test row of $Inventor"
         $m = Invoke-Dv "$set($id)?`$select=sprk_name,sprk_nationality,sprk_residence,sprk_mailingaddress,sprk_employeeid"
@@ -1205,10 +1205,14 @@ function Invoke-MaskCheck {
     }
     catch { $failed = $true; $results.Add("FAIL  mask check stopped: $(Get-DvFailure $_ $script:Step)") }
     finally {
-        if ($id) { try { Invoke-Dv -Path "$set($id)" -Method DELETE -NoRetry | Out-Null } catch { $failed = $true; $results.Add("FAIL  could not delete the test row of ${Inventor}: $(Get-DvFailure $_)") } }
+        if ($id) {
+            try { Invoke-Dv -Path "$set($id)" -Method DELETE -NoRetry | Out-Null } catch { $failed = $true; $results.Add("FAIL  could not delete the test row of ${Inventor}: $(Get-DvFailure $_)") }
+            if (Test-IpRowGone "$set($id)") { $results.Add('PASS  the test row was deleted and reads as gone') } else { $failed = $true; $results.Add('FAIL  the test row is not shown to be gone after cleanup') }
+        }
         $script:Step = "-MaskCheck: counting the rows left in $Inventor"
         $left = (Invoke-Dv "${set}?`$select=createdon&`$top=1&`$count=true").'@odata.count'
-        if ($left -ne 0) { $failed = $true; $results.Add("FAIL  $set still holds $left row(s)") } else { $results.Add("PASS  $set is empty again (test row deleted)") }
+        if ($null -eq $left) { $failed = $true; $results.Add("FAIL  the number of rows left in $set was not returned") }
+        elseif ($left -ne 0) { $failed = $true; $results.Add("FAIL  $set still holds $left row(s)") } else { $results.Add("PASS  $set is empty again") }
     }
     Write-Host ''; Write-Host 'Mask check results' -ForegroundColor Cyan
     $results | ForEach-Object { Write-Host "  $_" -ForegroundColor $(if ($_ -like 'FAIL*') { 'Red' } elseif ($_ -like 'NOTE*') { 'Gray' } else { 'Green' }) }

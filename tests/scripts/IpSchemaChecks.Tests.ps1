@@ -1,7 +1,8 @@
 # Pester 5.7.1. Run: Import-Module Pester -RequiredVersion 5.7.1; Invoke-Pester tests/scripts/IpSchemaChecks.Tests.ps1
 # spaarke-ip-module-r1: the checks the IP schema scripts share (scripts/common/IpSchemaChecks.ps1), and the scripts that use them. A check
-# passes only on a proof: "no plugin step registered" needs a list that was returned, a duplicate is refused only with HTTP 412 or
-# 0x80060892, a missing required value only with HTTP 400. A printed failure names the step or table and the HTTP status only.
+# passes only on a proof: "no plugin step registered" and every other "there is no ..." need a list that was returned, a duplicate is
+# refused only with HTTP 412 or 0x80060892, a missing required value only with HTTP 400, and a test row is gone only with HTTP 404. A
+# printed failure names the step or table and the HTTP status only.
 # The shared functions run here against a test double of Invoke-Dv. The whole scripts run in a runspace of their own with the Azure CLI,
 # the Web API and the waits replaced (no environment, no network). Set-IpPartySchema.ps1 and Set-IpRenewalSchema.ps1 have their -Verify
 # tests of the plug-in read in their own suites.
@@ -13,7 +14,8 @@ BeforeAll {
     $script:Shared = Join-Path $script:Scripts 'common' 'IpSchemaChecks.ps1'
 
     # Made-up values that the message and the body of a failed call hold.
-    $script:Secrets = @('5ec2e7d1-9b1a-4f0e-8c33-0a1b2c3d4e5f', 'some.person@contoso.example', 'other.person@contoso.example', '203.0.113.77', '000000000412')
+    $script:Marker = 'MARKER-OF-AN-ERROR-TEXT'
+    $script:Secrets = @($script:Marker, '5ec2e7d1-9b1a-4f0e-8c33-0a1b2c3d4e5f', 'some.person@contoso.example', 'other.person@contoso.example', '203.0.113.77', '000000000412')
 
     $script:Harness = {
         param([string]$Path, [hashtable]$Arguments, $World)
@@ -141,6 +143,105 @@ Describe 'IpSchemaChecks: the plug-in steps of a table' {
     }
 }
 
+Describe 'IpSchemaChecks: the list a "there is no ..." check is made on' {
+    BeforeAll {
+        . $script:Shared
+        function Report([string]$Kind, [string]$What) { $script:Reports.Add("$Kind $What") }
+        function Start-Sleep([int]$Seconds) { $script:Waits.Add($Seconds) }
+        # Each read takes the next entry: a number is a failure with that status (0: no answer), a text is the answer's JSON.
+        function Invoke-Dv([string]$Path) {
+            $script:Reads.Add($Path)
+            $next = $script:Script[[Math]::Min($script:Reads.Count, $script:Script.Count) - 1]
+            if ($next -is [int]) {
+                $failure = [System.Exception]::new("API error (GET $Path) HTTP ${next}: account some.person@contoso.example")
+                $failure.Data['Status'] = $next
+                throw $failure
+            }
+            if ($next) { $next | ConvertFrom-Json }
+        }
+        function Read-List([object[]]$Answers) {
+            $script:Script = $Answers
+            $script:Reports = [System.Collections.Generic.List[string]]::new()
+            $script:Reads = [System.Collections.Generic.List[string]]::new()
+            $script:Waits = [System.Collections.Generic.List[int]]::new()
+            Get-IpList 'things?$select=name' 'the things of sprk_x'
+        }
+    }
+
+    It 'a read that fails twice with <Says> is a FAIL that names what was read and the status only, and gives no list' -ForEach @(
+        @{ Status = 403; Says = 'HTTP 403' }
+        @{ Status = 404; Says = 'HTTP 404' }
+        @{ Status = 503; Says = 'HTTP 503' }
+        @{ Status = 0; Says = 'no HTTP status' }
+    ) {
+        Read-List @($Status) | Should -BeNullOrEmpty
+        $script:Reports | Should -Be @("FAIL reading the things of sprk_x failed: $Says")
+        $script:Reads.Count | Should -Be 2
+        $script:Waits | Should -Be @(3)
+    }
+
+    It 'an answer that is <Case> is a FAIL and gives no list' -ForEach @(
+        @{ Case = 'without a list'; Answer = '{}' }
+        @{ Case = 'a null list'; Answer = '{"value":null}' }
+        @{ Case = 'nothing at all'; Answer = '' }
+    ) {
+        Read-List @($Answer) | Should -BeNullOrEmpty
+        $script:Reports | Should -Be @('FAIL reading the things of sprk_x returned no list')
+    }
+
+    It 'a returned empty list is a list with no rows, and no FAIL' {
+        $list = Read-List @('{"value":[]}')
+        [bool]$list | Should -BeTrue
+        @($list.Rows).Count | Should -Be 0
+        $script:Reports | Should -BeNullOrEmpty
+        $script:Reads.Count | Should -Be 1
+    }
+
+    It 'every page is read' {
+        $list = Read-List @('{"value":[{"name":"a"}],"@odata.nextLink":"https://example.invalid/page2"}', '{"value":[{"name":"b"},{"name":"c"}]}')
+        $list.Rows.name | Should -Be @('a', 'b', 'c')
+        $script:Reads | Should -Be @('things?$select=name', 'https://example.invalid/page2')
+        $script:Reports | Should -BeNullOrEmpty
+    }
+
+    It 'a later page that <Case> is a FAIL and gives no list' -ForEach @(
+        @{ Case = 'fails'; Answer = 403; Says = 'failed: HTTP 403' }
+        @{ Case = 'has no list'; Answer = '{}'; Says = 'returned no list' }
+    ) {
+        Read-List @('{"value":[{"name":"a"}],"@odata.nextLink":"https://example.invalid/page2"}', $Answer) | Should -BeNullOrEmpty
+        $script:Reports | Should -Be @("FAIL reading the things of sprk_x $Says")
+    }
+}
+
+Describe 'IpSchemaChecks: what is printed of a failure' {
+    BeforeAll { . $script:Shared }
+
+    It 'a failed call gives its step and status: <Says>' -ForEach @(
+        @{ Status = 403; Says = 'reading x failed: HTTP 403' }
+        @{ Status = 0; Says = 'reading x failed: no HTTP status' }
+    ) {
+        $failure = [System.Exception]::new($script:Marker); $failure.Data['Status'] = $Status
+        try { throw $failure } catch { Get-DvFailure $_ 'reading x' | Should -Be $Says }
+    }
+
+    It 'a call that does not go through the module gives its step and status' {
+        $failure = [Microsoft.PowerShell.Commands.HttpResponseException]::new($script:Marker, [System.Net.Http.HttpResponseMessage]::new([System.Net.HttpStatusCode]::Forbidden))
+        try { throw $failure } catch { Get-DvFailure $_ 'reading x' | Should -Be 'reading x failed: HTTP 403' }
+    }
+
+    It 'an error of PowerShell itself gives its step only' {
+        try { [int]::Parse($script:Marker) } catch { Get-DvFailure $_ 'reading x' | Should -Be 'reading x failed: no HTTP status' }
+    }
+
+    It 'a text that a script throws is kept whole (must not fire)' {
+        try { throw 'sprk_x does not exist yet; run -Apply first.' } catch { Get-DvFailure $_ 'reading x' | Should -Be 'sprk_x does not exist yet; run -Apply first.' }
+    }
+
+    It 'the shared module''s text about the token loses the text of the Azure CLI' {
+        try { throw "Could not get a Dataverse token from Azure CLI ($($script:Marker)). Run 'az login'." } catch { Get-DvFailure $_ | Should -Be "Could not get a Dataverse token from Azure CLI. Run 'az login'." }
+    }
+}
+
 Describe 'IpSchemaChecks: a duplicate is refused only by the key' {
     BeforeAll { . $script:Shared }
 
@@ -236,6 +337,167 @@ Describe 'The IP schema scripts: -Verify and a failed plug-in read' {
         }
         (Get-GapCount $failed) | Should -Be ((Get-GapCount $read) + $Tables.Count)
         $failed.ExitCode | Should -Be 1
+    }
+
+    # Every "there is no ..." check: the query, what it reads, and the line that says so.
+    Context '<Script>: a "there is no ..." check passes only on a list that was returned' -ForEach @(
+        @{ Script = 'Set-IpClassDesignSchema.ps1'; Checks = @(
+                @{ Table = 'sprk_iptrademarkclass'; List = 'OneToManyRelationships'; What = 'the hierarchical relationships of sprk_iptrademarkclass'; Ok = 'sprk_iptrademarkclass has no hierarchical relationship' }
+                @{ Table = 'sprk_ipdesignitem'; List = 'OneToManyRelationships'; What = 'the hierarchical relationships of sprk_ipdesignitem'; Ok = 'sprk_ipdesignitem has no hierarchical relationship' }
+                @{ Table = 'sprk_ipright'; List = 'OneToManyRelationships'; What = 'the hierarchical relationships of sprk_ipright'; Ok = 'sprk_ipright still has exactly one hierarchical self-relationship' }
+                @{ Table = 'sprk_iptrademarkclass'; List = 'Attributes'; What = 'the columns of sprk_iptrademarkclass'; Ok = 'sprk_iptrademarkclass: no renewal, fee or rule column' }
+                @{ Table = 'sprk_ipdesignitem'; List = 'Attributes'; What = 'the columns of sprk_ipdesignitem'; Ok = 'sprk_ipdesignitem: no renewal, fee or rule column' }) }
+        @{ Script = 'Set-IpLinkSchema.ps1'; Checks = @(
+                @{ Table = 'sprk_iprightlink'; List = 'OneToManyRelationships'; What = 'the hierarchical relationships of sprk_iprightlink'; Ok = 'sprk_iprightlink has no hierarchical relationship' }
+                @{ Table = 'sprk_iplinktype_ref'; List = 'OneToManyRelationships'; What = 'the hierarchical relationships of sprk_iplinktype_ref'; Ok = 'sprk_iplinktype_ref has no hierarchical relationship' }
+                @{ Table = 'sprk_ipright'; List = 'OneToManyRelationships'; What = 'the hierarchical relationships of sprk_ipright'; Ok = 'sprk_ipright still has exactly one hierarchical self-relationship' }
+                @{ Table = 'sprk_iprightlink'; List = 'Attributes'; What = 'the columns of sprk_iprightlink'; Ok = 'sprk_iprightlink: no renewal or annuity rule column' }
+                @{ Table = 'sprk_iplinktype_ref'; List = 'Attributes'; What = 'the columns of sprk_iplinktype_ref'; Ok = 'sprk_iplinktype_ref: no renewal or annuity rule column' }) }
+        @{ Script = 'Set-IpRecordSchema.ps1'; Checks = @(
+                @{ Table = 'sprk_ipfamily'; List = 'OneToManyRelationships'; What = 'the hierarchical relationships of sprk_ipfamily'; Ok = $null }
+                @{ Table = 'sprk_ipright'; List = 'OneToManyRelationships'; What = 'the hierarchical relationships of sprk_ipright'; Ok = 'sprk_ipright has exactly one hierarchical self-relationship' }
+                @{ Table = 'sprk_ipfamily'; List = 'Attributes'; What = 'the columns of sprk_ipfamily'; Ok = 'sprk_ipfamily: no renewal or annuity rule column' }
+                @{ Table = 'sprk_ipright'; List = 'Attributes'; What = 'the columns of sprk_ipright'; Ok = 'sprk_ipright: no renewal or annuity rule column' }) }
+        @{ Script = 'Set-IpRenewalSchema.ps1'; Checks = @(
+                @{ Table = 'sprk_iprenewal'; List = 'OneToManyRelationships'; What = 'the hierarchical relationships of sprk_iprenewal'; Ok = 'sprk_iprenewal has no hierarchical relationship' }
+                @{ Table = 'sprk_iprenewal'; List = 'Keys'; What = 'the alternate keys of sprk_iprenewal'; Ok = 'key sprk_iprenewal_rightperiod is absent' }
+                @{ Table = 'sprk_iprenewal'; List = 'Attributes'; What = 'the columns of sprk_iprenewal'; Ok = 'sprk_iprenewal: no (rule, schedule or future-period|custom) column' }
+                @{ Table = 'sprk_ipright'; List = 'Attributes'; What = 'the columns of sprk_ipright'; Ok = 'sprk_ipright: no renewal rule, annuity or future-period column' }
+                @{ Table = 'sprk_ipfamily'; List = 'Attributes'; What = 'the columns of sprk_ipfamily'; Ok = 'sprk_ipfamily: no renewal rule, annuity or future-period column' }
+                @{ Table = 'sprk_countryregion_ref'; List = 'Attributes'; What = 'the columns of sprk_countryregion_ref'; Ok = 'sprk_countryregion_ref: no renewal rule, annuity or future-period column' }
+                @{ Table = $null; List = 'Tables'; What = 'the list of tables'; Ok = 'no annuity, renewal-rule, schedule or fee-table table exists' }) }
+        @{ Script = 'Set-IpWizardRunSchema.ps1'; Checks = @(
+                @{ Table = 'sprk_ipwizardrun'; List = 'OneToManyRelationships'; What = 'the hierarchical relationships of sprk_ipwizardrun'; Ok = 'sprk_ipwizardrun has no hierarchical relationship' }
+                @{ Table = 'sprk_ipwizardrun'; List = 'Attributes'; What = 'the columns of sprk_ipwizardrun'; Ok = 'sprk_ipwizardrun: no (free-text column|custom column outside the specification)' }) }
+    ) {
+        BeforeAll {
+            $script:Good = @(New-Answer "^GET EntityDefinitions\(LogicalName='sprk_ipright'\)/OneToManyRelationships" @{ value = @(@{ SchemaName = 'sprk_ipright_parentright'; ReferencingAttribute = 'sprk_parentrightid'; ReferencedEntity = 'sprk_ipright'; ReferencingEntity = 'sprk_ipright' }) }) + $script:VerifyAnswers
+            $script:Queries = @($Checks | ForEach-Object { if ($_.Table) { "^GET EntityDefinitions\(LogicalName='$($_.Table)'\)/$($_.List)\?" } else { '^GET EntityDefinitions\?' } })
+            $script:GoodRun = Invoke-IpScript $Script @{ Verify = $true } $script:Good
+        }
+
+        It 'a returned list says OK (must not fire)' {
+            foreach ($c in $Checks) {
+                if ($c.Ok) { $script:GoodRun.Output | Should -Match "OK\s+$($c.Ok)" }
+                $script:GoodRun.Output | Should -Not -Match "reading $($c.What)"
+            }
+        }
+
+        It '<Case> is a FAIL of each check, counts, and ends with exit code 1' -ForEach @(
+            @{ Case = 'HTTP 403'; Status = 403; Says = 'failed: HTTP 403' }
+            @{ Case = 'HTTP 503'; Status = 503; Says = 'failed: HTTP 503' }
+            @{ Case = 'no answer'; Status = 0; Says = 'failed: no HTTP status' }
+            @{ Case = 'HTTP 404'; Status = 404; Says = 'failed: HTTP 404' }
+            @{ Case = 'an answer without a list'; Status = $null; Says = 'returned no list' }
+        ) {
+            $answers = $script:Good; $fail = @()
+            if ($null -eq $Status) { $answers = @($script:Queries | ForEach-Object { New-Answer $_ @{} }) + $script:Good }
+            else { $fail = @($script:Queries | ForEach-Object { New-Fail $_ $Status }) }
+            $r = Invoke-IpScript $Script @{ Verify = $true } $answers $fail
+            foreach ($c in $Checks) {
+                $r.Output | Should -Match "FAIL\s+reading $($c.What) $Says"
+                if ($c.Ok) { $r.Output | Should -Not -Match "OK\s+$($c.Ok)" }
+            }
+            (Get-GapCount $r) | Should -Be ((Get-GapCount $script:GoodRun) + $Checks.Count)
+            $r.ExitCode | Should -Be 1
+        }
+    }
+
+    It '<Script>: a delete behaviour that is not returned is a FAIL, and nothing says that they match' -ForEach @(
+        @{ Script = 'Set-IpClassDesignSchema.ps1'; Column = 'sprk_iptrademarkclass\.sprk_rightid' }
+        @{ Script = 'Set-IpLinkSchema.ps1'; Column = 'sprk_iprightlink\.sprk_fromrightid' }
+        @{ Script = 'Set-IpRecordSchema.ps1'; Column = 'sprk_ipright\.sprk_familyid' }
+        @{ Script = 'Set-IpRenewalSchema.ps1'; Column = 'sprk_iprenewal\.sprk_rightid' }
+    ) {
+        $r = Invoke-IpScript $Script @{ Verify = $true } $script:VerifyAnswers
+        $r.Output | Should -Match "FAIL\s+$Column delete behaviour could not be read, expected Restrict"
+        $r.Output | Should -Not -Match 'relationship delete behaviours match'
+        $r.ExitCode | Should -Be 1
+    }
+
+    It '<Script>: delete behaviours that are returned as specified are no FAIL (must not fire)' -ForEach @(
+        @{ Script = 'Set-IpClassDesignSchema.ps1'; Remove = 'sprk_representationdocumentid|sprk_createdbyperson' }
+        @{ Script = 'Set-IpLinkSchema.ps1'; Remove = 'sprk_createdbyperson' }
+        @{ Script = 'Set-IpRenewalSchema.ps1'; Remove = 'sprk_decidedbyid|sprk_invoiceid|sprk_createdbyperson' }
+    ) {
+        $answers = @(
+            New-Answer "/ManyToOneRelationships\?.*ReferencingAttribute eq '($Remove)'" @{ value = @(@{ SchemaName = 'r'; CascadeConfiguration = @{ Delete = 'RemoveLink' } }) }
+            New-Answer '/ManyToOneRelationships\?' @{ value = @(@{ SchemaName = 'r'; CascadeConfiguration = @{ Delete = 'Restrict' } }) }
+        ) + $script:VerifyAnswers
+        $r = Invoke-IpScript $Script @{ Verify = $true } $answers
+        $r.Output | Should -Not -Match 'delete behaviour (could not be read|is )'
+        $r.Output | Should -Match 'INFO\s+relationship delete behaviours match'
+    }
+
+    It 'Set-IpWizardRunSchema.ps1: a lookup is OK only with its delete behaviour (<Case>)' -ForEach @(
+        @{ Case = 'not returned'; Relationships = @(); Ok = $false }
+        @{ Case = 'as specified'; Relationships = @(@{ SchemaName = 'r'; CascadeConfiguration = @{ Delete = 'RemoveLink' } }); Ok = $true }
+    ) {
+        $answers = @(
+            New-Answer "/Attributes\(LogicalName='sprk_completedbyid'\)/" @{ Targets = @('systemuser') }
+            New-Answer "/Attributes\(LogicalName='sprk_completedbyid'\)\?" @{ LogicalName = 'sprk_completedbyid'; AttributeType = 'Lookup'; MetadataId = 'c'; RequiredLevel = @{ Value = 'None' } }
+            New-Answer '/ManyToOneRelationships\?' @{ value = $Relationships }
+        ) + $script:VerifyAnswers
+        $r = Invoke-IpScript 'Set-IpWizardRunSchema.ps1' @{ Verify = $true } $answers
+        if ($Ok) { $r.Output | Should -Match 'OK\s+sprk_ipwizardrun\.sprk_completedbyid \(Lookup\)' }
+        else {
+            $r.Output | Should -Match 'FAIL\s+sprk_ipwizardrun\.sprk_completedbyid delete behaviour could not be read, expected RemoveLink'
+            $r.Output | Should -Not -Match 'OK\s+sprk_ipwizardrun\.sprk_completedbyid'
+        }
+    }
+}
+
+# Invoke-IpScript refuses an output that holds $Marker, which is in the message and the body of every failed call here.
+Describe 'The IP schema scripts: the text of an error never reaches the output' {
+    It '<Script>: -Verify names the step and the status' -ForEach @(
+        @{ Script = 'Set-IpClassDesignSchema.ps1'; Table = 'sprk_iptrademarkclass' }
+        @{ Script = 'Set-IpLinkSchema.ps1'; Table = 'sprk_iplinktype_ref' }
+        @{ Script = 'Set-IpPartySchema.ps1'; Table = 'sprk_ipinventor' }
+        @{ Script = 'Set-IpRecordSchema.ps1'; Table = 'sprk_ipfamily' }
+        @{ Script = 'Set-IpRenewalSchema.ps1'; Table = 'sprk_iprenewal' }
+        @{ Script = 'Set-IpWizardRunSchema.ps1'; Table = 'sprk_ipwizardrun' }
+    ) {
+        $answers = @(New-Answer '^GET GlobalOptionSetDefinitions' @{ MetadataId = 'g'; Options = @() })
+        $r = Invoke-IpScript $Script @{ Verify = $true } $answers @(New-Fail '^GET EntityDefinitions' 403 $script:Marker)
+        $r.Output | Should -Match "ERROR: checking table $Table failed: HTTP 403"
+        $r.ExitCode | Should -Be 1
+    }
+
+    It '<Script>: a run without a mode names the step and the status' -ForEach @(
+        @{ Script = 'Set-IpClassDesignSchema.ps1'; Says = 'reading table sprk_ipright' }
+        @{ Script = 'Set-IpLinkSchema.ps1'; Says = 'reading table sprk_ipright' }
+        @{ Script = 'Set-IpPartySchema.ps1'; Says = 'table sprk_ipinventor' }
+        @{ Script = 'Set-IpRecordSchema.ps1'; Says = 'global choice \w+' }
+        @{ Script = 'Set-IpRenewalSchema.ps1'; Says = 'reading table sprk_ipright' }
+        @{ Script = 'Set-IpWizardRunSchema.ps1'; Says = 'reading table sprk_ipfamily' }
+    ) {
+        $r = Invoke-IpScript $Script @{} @() @(New-Fail '^GET ' 403 $script:Marker)
+        $r.Output | Should -Match "ERROR: $Says failed: HTTP 403"
+        $r.ExitCode | Should -Be 1
+    }
+
+    It '<Script>: -Apply names the table whose audit could not be enabled, and the column that could not be created' -ForEach @(
+        @{ Script = 'Set-IpClassDesignSchema.ps1'; Table = 'sprk_iptrademarkclass' }
+        @{ Script = 'Set-IpRecordSchema.ps1'; Table = 'sprk_ipfamily' }
+        @{ Script = 'Set-IpRenewalSchema.ps1'; Table = 'sprk_iprenewal' }
+        @{ Script = 'Set-IpLinkSchema.ps1'; Table = 'sprk_iprightlink' }
+    ) {
+        # Every table and choice is there, its primary name is as wanted, audit is off and no other column exists.
+        $labels = Get-Content -Raw (Join-Path $script:Scripts $Script) | Select-String "Labels = @\(([^)]*)\)" -AllMatches | ForEach-Object { $_.Matches } | ForEach-Object { [regex]::Matches($_.Groups[1].Value, "'([^']*)'") } | ForEach-Object { $_.Groups[1].Value }
+        $answers = @(
+            New-Answer '^GET GlobalOptionSetDefinitions' @{ MetadataId = 'g'; Options = @($labels | ForEach-Object { @{ Value = 1; Label = @{ UserLocalizedLabel = @{ Label = $_ } } } }) }
+            New-Answer "^GET .*'sprk_iplinktype_ref'\)/Attributes\(LogicalName='sprk_name'\)" @{ MaxLength = 200; RequiredLevel = @{ Value = 'SystemRequired' } }
+            New-Answer "^GET .*Attributes\(LogicalName='sprk_name'\)" @{ MaxLength = 400; RequiredLevel = @{ Value = 'SystemRequired' } }
+            New-Answer "^GET EntityDefinitions\(LogicalName='\w+'\)\?" @{ LogicalName = 't'; OwnershipType = 'UserOwned'; PrimaryNameAttribute = 'sprk_name'; EntitySetName = 'rows' }
+            New-Answer "^GET EntityDefinitions\(LogicalName='\w+'\)$" @{ IsAuditEnabled = @{ Value = $false } }
+            New-Answer '^GET .*Attributes\(LogicalName=' $null
+            New-Answer '^GET ' @{ value = @(); '@odata.count' = 0 }
+            New-Answer '^PUT .*Attributes' @{}
+        )
+        $r = Invoke-IpScript $Script @{ Apply = $true } $answers @((New-Fail "^PUT EntityDefinitions\(LogicalName='\w+'\)$" 403 $script:Marker), (New-Fail '^POST ' 400 $script:Marker))
+        $r.Output | Should -Match "WARNING: could not enable audit on $Table \(HTTP 403\); reported as deferred"
+        $r.Output | Should -Match 'ERROR: column \w+\.\w+ failed: HTTP 400'
+        $r.ExitCode | Should -Be 1
     }
 }
 
@@ -355,7 +617,7 @@ Describe 'The IP schema scripts: -Probe counts only the platform''s refusal' {
     }
 
     It '<Script>: a test row reads as gone only with HTTP 404 (<Says>)' -ForEach @(
-        foreach ($s in 'Set-IpClassDesignSchema.ps1', 'Set-IpLinkSchema.ps1', 'Set-IpRenewalSchema.ps1') {
+        foreach ($s in 'Set-IpClassDesignSchema.ps1', 'Set-IpLinkSchema.ps1', 'Set-IpRecordSchema.ps1', 'Set-IpRenewalSchema.ps1') {
             foreach ($c in @(404, 'HTTP 404'), @(403, 'HTTP 403'), @(503, 'HTTP 503'), @(0, 'no HTTP status')) { @{ Script = $s; Status = $c[0]; Says = $c[1] } }
         }
     ) {
@@ -366,5 +628,75 @@ Describe 'The IP schema scripts: -Probe counts only the platform''s refusal' {
             $r.Output | Should -Not -Match 'reads as gone'
             $r.ExitCode | Should -Be 1
         }
+    }
+
+    It '<Script>: a stopped probe names the step and the status' -ForEach @(
+        @{ Script = 'Set-IpClassDesignSchema.ps1'; Says = 'writing a test row in sprk_ipfamily' }
+        @{ Script = 'Set-IpLinkSchema.ps1'; Says = 'writing a test row in sprk_iplinktype_ref' }
+        @{ Script = 'Set-IpRecordSchema.ps1'; Says = 'writing a test row in rows' }
+        @{ Script = 'Set-IpRenewalSchema.ps1'; Says = 'writing a test row in sprk_ipfamily' }
+    ) {
+        $r = Invoke-IpScript $Script @{ Probe = $true } $script:ProbeAnswers @(New-Fail '^POST ' 403 $script:Marker)
+        $r.Output | Should -Match "FAIL  probe stopped: -Probe: $Says failed: HTTP 403"
+        $r.ExitCode | Should -Be 1
+    }
+
+    It '<Script>: a test row that cannot be deleted, a write on another right and a retrieve by key are reported with the status' -ForEach @(
+        @{ Script = 'Set-IpClassDesignSchema.ps1'; Lines = @('class 9 on another right was refused \(message: HTTP 403\)', 'retrieve by the right \+ class key failed: HTTP 403', 'retrieve by the right \+ item key failed: HTTP 403',
+                'sprk_iptrademarkclass: retrieve by the source key failed: HTTP 403', 'sprk_ipdesignitem: retrieve by the source key failed: HTTP 403') }
+        @{ Script = 'Set-IpLinkSchema.ps1'; Lines = @('retrieve by the source key failed: HTTP 403') }
+        @{ Script = 'Set-IpRecordSchema.ps1'; Lines = @('retrieve by the identity key did not work\. Tried: \[sprk_officeid=<office id>,[^\]]*\] HTTP 403 \| \[_sprk_officeid_value=<office id>,[^\]]*\] HTTP 403 \| \[sprk_OfficeId=<office id>,[^\]]*\] HTTP 403') }
+        @{ Script = 'Set-IpRenewalSchema.ps1'; Lines = @('period 4 on another right was refused \(message: HTTP 403\)', 'retrieve by the source key failed: HTTP 403') }
+    ) {
+        $fail = @((New-Fail '^DELETE ' 409 $script:Marker), (New-Fail '^POST .*on another right$' 403 $script:Marker), (New-Fail '^GET rows\(\w+=' 403 $script:Marker))
+        $r = Invoke-IpScript $Script @{ Probe = $true } $script:ProbeAnswers $fail
+        $r.Output | Should -Match 'FAIL  could not delete test row rows\(row-1\) : HTTP 409'
+        foreach ($line in $Lines) { $r.Output | Should -Match "FAIL  $line" }
+        $r.ExitCode | Should -Be 1
+    }
+
+    It '<Script>: a write that returns no id is not reported as written' -ForEach @(
+        @{ Script = 'Set-IpClassDesignSchema.ps1' }
+        @{ Script = 'Set-IpLinkSchema.ps1' }
+        @{ Script = 'Set-IpRecordSchema.ps1' }
+        @{ Script = 'Set-IpRenewalSchema.ps1' }
+    ) {
+        $r = Invoke-IpScript $Script @{ Probe = $true } (@(New-Answer '^POST ' @{}) + $script:ProbeAnswers)
+        $r.Output | Should -Match 'FAIL  probe stopped: the write of a test row in \w+ returned no id'
+        $r.Output | Should -Not -Match 'PASS .*written'
+        $r.ExitCode | Should -Be 1
+    }
+
+    It 'Set-IpRecordSchema.ps1: a retrieve by the printed number that <Case> is <Kind>' -ForEach @(
+        @{ Case = 'fails with HTTP 400'; Status = 400; Kind = 'INFO'; Says = 'is not possible \(no key exists on it\), as designed' }
+        @{ Case = 'fails with HTTP 404'; Status = 404; Kind = 'INFO'; Says = 'is not possible \(no key exists on it\), as designed' }
+        @{ Case = 'fails with HTTP 403'; Status = 403; Kind = 'FAIL'; Says = 'was not shown to be refused \(message: HTTP 403\)' }
+        @{ Case = 'fails with HTTP 503'; Status = 503; Kind = 'FAIL'; Says = 'was not shown to be refused \(message: HTTP 503\)' }
+        @{ Case = 'gets no answer'; Status = 0; Kind = 'FAIL'; Says = 'was not shown to be refused \(message: no HTTP status\)' }
+        @{ Case = 'is answered'; Status = $null; Kind = 'FAIL'; Says = 'was answered; no key may exist on it' }
+    ) {
+        $fail = if ($null -ne $Status) { @(New-Fail '^GET rows\(sprk_applicationnumber=' $Status $script:Marker) } else { @() }
+        $r = Invoke-IpScript 'Set-IpRecordSchema.ps1' @{ Probe = $true } $script:ProbeAnswers $fail
+        $r.Output | Should -Match "$Kind  a retrieve by the PRINTED number as a key $Says"
+        if ($Kind -eq 'FAIL') {
+            $r.Output | Should -Not -Match 'as designed'
+            $r.ExitCode | Should -Be 1
+        } else { $r.Output | Should -Not -Match 'FAIL  a retrieve by the PRINTED number' }
+    }
+
+    It 'Set-IpRecordSchema.ps1: passes when every check is shown (must not fire)' {
+        $answers = @(New-Answer '^GET rows\(sprk_officeid=' @{ sprk_applicationnumber = 'US 17/123,456' }) + $script:ProbeAnswers
+        $r = Invoke-IpScript 'Set-IpRecordSchema.ps1' @{ Probe = $true } $answers @((New-Fail '^POST .*name=IP012 PROBE dup$' 412), (New-Fail '^GET rows\(sprk_applicationnumber=' 400))
+        $r.Output | Should -Not -Match 'FAIL'
+        $r.Output | Should -Match 'PASS  rows is empty again'
+        $r.Output | Should -Match 'PROBE PASS'
+        $r.ExitCode | Should -Be 0
+    }
+
+    It 'Set-IpRecordSchema.ps1: nothing is written when the number of rows is not returned' {
+        $r = Invoke-IpScript 'Set-IpRecordSchema.ps1' @{ Probe = $true } (@(New-Answer '\$count=true' @{ value = @() }) + $script:ProbeAnswers)
+        $r.Output | Should -Match 'ERROR: the number of rows of rows was not returned; -Probe only runs on a table that is shown to be empty\.'
+        @($r.Calls | Where-Object { $_ -like 'POST *' }) | Should -BeNullOrEmpty
+        $r.ExitCode | Should -Be 1
     }
 }
