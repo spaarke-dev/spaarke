@@ -12,9 +12,9 @@
 |---|---|
 | **Mode** | Wrap-up. uac-r2 is the access gate for peers: read, answer AGREE or findings at a full SHA, record in `decisions.md`. **DEPLOYS: only the Release coordinator (local_3e41986c-c4c9-45e5-8384-395a824ad1c3).** Any other live action needs the owner's go IN THIS SESSION for an exact SHA; a relayed go is not a go (design decisions may be relayed). At most 2 agents; Opus; two passes for auth. Each session merges its own PRs with my AGREE and clean checks. |
 | **Owner questions** | None open. |
-| **Due from peers** | landed SHA of 4944, 4949, 4952, 4954; IP: D2, A1; rules: 405ap S3, 408b-2 |
+| **Due from peers** | landed SHA of 4944, 4952, 4954; portal text change (spa-r4); IP: D2, A1; onboarding: 10a (two passes), 10b; rules: 405ap S3, 408b-2 |
 | **Dev steps of "Yes, all three"** | Owner 2026-12-28, dev only: ALL DONE and verified. ebilling's marked publish test on 108 or 109 as Test User 1 (owner signs in): PASSED 2026-12-30; PR 4841 landed 5c23b8f816. Next: marked actions showing the person after the first build with it. |
-| **NEXT ACTION** | Build 112 is live; the Release coordinator watches until 05:40Z and reports. After a clean watch: IP's two locks on dev (IpRightBaseDates, IpRightTypeAndParent): dry runs and -Verify first (every BFF application user must read sprk_parentrightid), then ask the owner here, then -Apply. Peers' marked looks on 112: consolidation-r1 (4928, 4935, 4901, 4915), word-add-in (4924, 4932). Own next item: the owner step in ReparentAsync. |
+| **NEXT ACTION** | Build 112 watched 05:09Z to 05:41Z by the Release coordinator: clean (upload and message routes had no traffic). Now: the two IP field locks on dev (IpRightBaseDates, IpRightTypeAndParent): dry runs and -Verify from an export of 5c23b8f816 (output private, scratchpad ipl-*.txt), then ask the owner here, then -Apply. Peers' marked looks on 112: consolidation-r1 (4935 record case and 4915 PASS; home case, 4901, 4928 open), word-add-in (4924, 4932). Own next item: the owner step in ReparentAsync. |
 
 ## Awaited
 1. **Onboarding** (local_88c89de6): 034 design AGREED; slice 8 answered (N/uac-r2-onboarding-034-slice8-2026-12-29.md), 8c landed a1dd845f91; 033, 037, 042 (second pass, with 047's role), 062, 063; live steps on DEV need the owner's go here.

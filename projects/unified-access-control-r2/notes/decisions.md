@@ -3947,3 +3947,8 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-30: messaging PR 4952 (#4934, a new thread's name follows the sender's own rights on the record): AGREE at 1d8de60368c50032a69456de282f08ccd9ef28d4, by reading; merge on green checks.
 - 2026-12-30: landed and checked: IP PR 4946 (D1) as a99d53976faf0dcc93d81eb3a244a93cc5040ccc, exactly the agreed head; spa-r4 PR 4947 (#4236) as c6fecc13f06fc3897e0340d19c81ed7eed98fddf, portal only, the agreed rule (the heading comes from the messages the reader sees) read in the code. Neither is in build 112.
 - 2026-12-30: IP PR 4954 (renewal facts follow the caller's rights on the renewal rows): AGREE at 5ec7d1658c80ddc61a426710fdcf989b13ded547, by reading; merge on clean ArchTests and green checks. Two design answers on the family change given by message.
+- 2026-12-30: build 112: the coordinator's 30-minute watch was clean. PR 4915: both dev looks passed (reload unchanged and with changed text), per consolidation-r1.
+- 2026-12-30: onboarding 034 slice 10 (a person confirms a match): design agreed with conditions, given by message. 10a two Opus passes, 10b one; full SHA of each to uac-r2.
+- 2026-12-30: PR 4949 (onboarding 034 slice 9) landed as 557da21adf, same tree as the agreed head merged.
+- 2026-12-30: portal messages: the portal shows a message without its filing reference; built by spa-r4 on the server, one Opus pass, full SHA to uac-r2.
+- 2026-12-30: ACME: the look with a second person in one browser profile (PR 4901) passes on dev before ACME's users get the version; it does not hold up naming the version.
