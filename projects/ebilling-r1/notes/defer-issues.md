@@ -3502,7 +3502,7 @@ Failure: a version that adds or changes a manifest property does not take effect
 
 | Field | Value |
 |---|---|
-| **Status** | Open |
+| **Status** | Resolved 2026-12-30: PR #5022 (4bd3dc2e1f). Left over: #5041, #5035, #5037 (messaging-r4) |
 | **Urgency** | next-round |
 | **Filed** | 2026-12-14 |
 | **Source** | task 196 build (ISS-074 fix); pre-existing in `Services/Jobs/IdempotencyService.cs` |
@@ -3559,7 +3559,7 @@ Our pages affected: ApExport, InvoiceFiles, InvoiceReview, RecordProcedures and 
 
 | Field | Value |
 |---|---|
-| **Status** | Open |
+| **Status** | Resolved 2026-12-30: PR #5006 (1b4126bb53), live on dev |
 | **Urgency** | next-round |
 | **Filed** | 2026-12-15 |
 | **Source** | ISS-076 adversarial review; pre-existing in `src/solutions/RuleReview/src/App.tsx` (`accessAfterFailure`) and the Finance filter's Forbidden mode |
