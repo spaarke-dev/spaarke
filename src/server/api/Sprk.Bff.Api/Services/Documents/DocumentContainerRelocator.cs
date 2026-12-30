@@ -375,8 +375,7 @@ public sealed class DocumentContainerRelocator
         private readonly TimeProvider _time;
         private readonly ILogger _logger;
         private readonly Guid _documentId;
-        private readonly CancellationTokenSource _stop = new();
-        private Task _heartbeat = Task.CompletedTask;
+        private ProcessingLockHeartbeat? _heartbeat;
         private int _lost;
 
         private RelocationLease(IIdempotencyService locks, Guid documentId, TimeProvider time, ILogger logger)
@@ -409,13 +408,11 @@ public sealed class DocumentContainerRelocator
             {
                 // Unknown whether another relocation runs: do not run (fail closed); the repeat call retries.
                 logger.LogWarning(ex, "[DOCUMENT-RELOCATE] the relocation lock of document {DocumentId} could not be taken.", documentId);
-                lease._stop.Dispose();
                 return null;
             }
 
             if (!taken)
             {
-                lease._stop.Dispose();
                 return null;
             }
 
@@ -428,7 +425,9 @@ public sealed class DocumentContainerRelocator
                 return null;
             }
 
-            lease._heartbeat = lease.HeartbeatAsync(lease._stop.Token);
+            // Until released or lost; not with ct, because the lease is held until it is released.
+            lease._heartbeat = ProcessingLockHeartbeat.Start(
+                RelocationLockRenewInterval, () => lease.ConfirmAsync(CancellationToken.None), lease._time);
             return lease;
         }
 
@@ -461,40 +460,13 @@ public sealed class DocumentContainerRelocator
             return renewed;
         }
 
-        /// <summary>Renews the lock every <see cref="RelocationLockRenewInterval"/> until released or lost.</summary>
-        private async Task HeartbeatAsync(CancellationToken stop)
-        {
-            try
-            {
-                while (!Lost)
-                {
-                    await Task.Delay(RelocationLockRenewInterval, _time, stop).ConfigureAwait(false);
-                    await ConfirmAsync(CancellationToken.None).ConfigureAwait(false);
-                }
-            }
-            catch (OperationCanceledException) when (stop.IsCancellationRequested)
-            {
-                // Released.
-            }
-        }
-
         public async ValueTask DisposeAsync()
         {
-            if (!_stop.IsCancellationRequested)
+            if (_heartbeat is not null)
             {
-                await _stop.CancelAsync().ConfigureAwait(false);
+                await _heartbeat.DisposeAsync().ConfigureAwait(false);
             }
 
-            try
-            {
-                await _heartbeat.ConfigureAwait(false);
-            }
-            catch (OperationCanceledException)
-            {
-                // The heartbeat stops by cancellation.
-            }
-
-            _stop.Dispose();
             try
             {
                 // Only while still ours: a lease that lost its lock never removes the lock another relocation now holds.

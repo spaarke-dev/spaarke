@@ -22,11 +22,11 @@ public class IdempotencyService : IIdempotencyService
     private static readonly TimeSpan DefaultLockDuration = TimeSpan.FromMinutes(5);
 
     /// <summary>
-    /// How old a lock under the SAME owner must be before that owner may take it over (task 068, #1086). A genuine
-    /// Service Bus redelivery arrives only after the earlier delivery's message lock expired (<c>sdap-jobs</c>
-    /// <c>lockDuration</c> PT5M, <c>service-bus.bicep</c>), so its stale lock is at least that old. A duplicate send of
-    /// the same job (duplicate detection is off on the BFF queues) arrives within seconds, while the first copy still
-    /// runs, and must still be refused. One minute separates the two with margin either way.
+    /// How old a lock under the SAME owner must be before that owner may take it over (task 068, #1086). The age is counted from the last
+    /// take or renewal and says nothing about whether the first holder still runs: a second delivery of the same job that was refused comes
+    /// back after <see cref="JobContract.RetryDelay"/>, which starts at one minute too. So an owner that two deliveries share (a job id) must
+    /// renew its lock while it works, or finish well within this age (#4300: <see cref="ProcessingLockHeartbeat"/>); then only a dead
+    /// attempt's lock gets this old.
     /// </summary>
     internal static readonly TimeSpan OwnerTakeoverAge = TimeSpan.FromMinutes(1);
 
@@ -115,8 +115,8 @@ public class IdempotencyService : IIdempotencyService
     /// <remarks>
     /// <para>The take is one atomic store operation, so of two callers at the same moment exactly one gets the lock (#4300). The lock's value is
     /// the owner, when it took the lock, and a token of this call. A lock the same owner left behind (a crash) is taken over once it is at
-    /// least <see cref="OwnerTakeoverAge"/> old, instead of being reported as another instance's; a younger one is a duplicate delivery still
-    /// running, and is refused (task 068, #1086). The takeover replaces exactly the value that was read.</para>
+    /// least <see cref="OwnerTakeoverAge"/> old, instead of being reported as another instance's; a younger one may be a duplicate delivery
+    /// still running, and is refused (task 068, #1086). The takeover replaces exactly the value that was read.</para>
     /// <para>A take that faulted may have landed. One short try then removes exactly the value this call wrote, so a redelivery does not find
     /// this call's own lock.</para>
     /// </remarks>

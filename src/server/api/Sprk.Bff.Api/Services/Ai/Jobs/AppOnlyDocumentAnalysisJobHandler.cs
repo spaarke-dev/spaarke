@@ -40,6 +40,10 @@ public class AppOnlyDocumentAnalysisJobHandler : IJobHandler
     private readonly IIdempotencyService _idempotencyService;
     private readonly DocumentTelemetry _telemetry;
     private readonly ILogger<AppOnlyDocumentAnalysisJobHandler> _logger;
+    private readonly TimeProvider _time;
+
+    /// <summary>How long the processing lock lasts from its take and from each renewal.</summary>
+    private static readonly TimeSpan LockDuration = TimeSpan.FromMinutes(10);
     private readonly OfficeJobStatusService _officeJobs;
     // Task 043: the re-index after a Completed profile. Optional so a construction without them (the handler's existing tests)
     // queues no re-index; all three are registered unconditionally, so the host always passes them.
@@ -104,7 +108,8 @@ public class AppOnlyDocumentAnalysisJobHandler : IJobHandler
         OfficeJobStatusService officeJobs,
         IDocumentDataverseService? documents = null,
         IPostUploadIndexingEnqueuer? indexingEnqueuer = null,
-        IConfiguration? configuration = null)
+        IConfiguration? configuration = null,
+        TimeProvider? time = null)
     {
         _analysisService = analysisService ?? throw new ArgumentNullException(nameof(analysisService));
         _idempotencyService = idempotencyService ?? throw new ArgumentNullException(nameof(idempotencyService));
@@ -114,6 +119,7 @@ public class AppOnlyDocumentAnalysisJobHandler : IJobHandler
         _documents = documents;
         _indexingEnqueuer = indexingEnqueuer;
         _configuration = configuration;
+        _time = time ?? TimeProvider.System;
     }
 
     public string JobType => JobTypeName;
@@ -166,11 +172,12 @@ public class AppOnlyDocumentAnalysisJobHandler : IJobHandler
                 return JobOutcome.Success(job.JobId, JobType, stopwatch.Elapsed);
             }
 
-            // Lock under this job's own id (task 068, #1086). A Service Bus redelivery is the same job, and arrives only
-            // after the earlier delivery's message lock expired, so an old lock under its own id is a dead attempt's and
-            // it takes it over; a recent one is a duplicate copy still running, and stays refused. Ownerless, the stale
-            // lock answered "another instance is processing" and the redelivery was completed without a profile.
-            if (!await _idempotencyService.TryAcquireProcessingLockAsync(idempotencyKey, job.JobId.ToString("N"), TimeSpan.FromMinutes(10), ct))
+            // Lock under this job's own id (task 068, #1086). A redelivery is the same job. A running copy renews its lock
+            // (the heartbeat below), so an old lock under this job's id is a dead attempt's and the redelivery takes it over;
+            // a recent one is a copy still running, and stays refused. Ownerless, the stale lock answered "another instance
+            // is processing" and the redelivery was completed without a profile.
+            var lockOwner = job.JobId.ToString("N");
+            if (!await _idempotencyService.TryAcquireProcessingLockAsync(idempotencyKey, lockOwner, LockDuration, ct))
             {
                 _logger.LogWarning(
                     "Could not acquire processing lock for document {DocumentId} (idempotency key: {IdempotencyKey})",
@@ -191,6 +198,9 @@ public class AppOnlyDocumentAnalysisJobHandler : IJobHandler
 
             try
             {
+                await using var heartbeat = ProcessingLockHeartbeat.StartForJob(
+                    _idempotencyService, idempotencyKey, lockOwner, LockDuration, _time, _logger, ct);
+
                 await RecordRequestRowAsync(job, payload, OfficeJobStatus.Running, null, ct);
 
                 // Call AppOnlyAnalysisService to perform analysis
@@ -267,7 +277,7 @@ public class AppOnlyDocumentAnalysisJobHandler : IJobHandler
             {
                 // Not with ct: on a graceful stop ct is cancelled, and a release that honoured it left the key locked for
                 // ten minutes (task 068, #1086).
-                await _idempotencyService.ReleaseProcessingLockAsync(idempotencyKey, job.JobId.ToString("N"), CancellationToken.None);
+                await _idempotencyService.ReleaseProcessingLockAsync(idempotencyKey, lockOwner, CancellationToken.None);
             }
         }
         catch (Exception ex)
