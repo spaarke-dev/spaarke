@@ -158,3 +158,8 @@ From this commit on, an H2a run for a customer creates the alerts and starts mai
 ## Office save jobs: #4924 (#4858) and #4932 (#4868) only together (word-add-in, 2026-12-30)
 
 No build, for dev or any other environment, from a commit that contains #4924 without #4932. Both on master: #4924 `05d57c9fa2f3bc5d5409f95c362c1b90551163ba`, #4932 `346bb9f7e7388afd48e01c1917c44c49a32c956b`. So any build from `346bb9f7e7` or later is fine; none from a commit that has the first and not the second. No schema, setting or add-in package change.
+
+## Search index definitions in the control plane (#4945, `635ba74afd5a335ddfa9f43e4061c708fd036f46`, provisioning, 2026-12-30)
+
+- No provisioning run for an existing or new customer before a control plane deploy that contains it, without telling provisioning first: the live one installs outdated copies of the invoices and files index.
+- That deploy needs the owner's OK in provisioning's session and has not been asked for.
