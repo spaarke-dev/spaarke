@@ -4071,3 +4071,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-30: rules PR 5048 (414c c1) AGREED at 6a84a2a13ae97a7874398d82ebaff50b4560052c: pure move to `Spaarke.Rules.Data`, no change of behaviour. New lines in the lists of its guards come to uac-r2. Landed SHA to come.
 - 2026-12-30: dev build 118 = 8620de2d16eba529c5a7980023523e130fcf0b90 live since 23:23:15Z (Release coordinator); queues empty, nothing handled in the overlap. Watch result and looks to come.
 - 2026-12-30: PR 5042 (#5036) landed as agreed: b4a193ea841d644e9deb6e13b8a8f17ac80ca4d9. On dev: server first, then the tool row; one look to come.
+- 2026-12-30: PR 5044 (#4857) landed: cdba2330b9f7c8ac8d707f752418248c93747c22 = agreed 8012f7dc04 plus one tests-only commit (stricter checks), read by uac-r2.
