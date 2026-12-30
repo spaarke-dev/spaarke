@@ -1,4 +1,4 @@
-# Current task: spa-r4 (state at 2026-12-30 15:45Z)
+# Current task: spa-r4 (state at 2026-12-30 17:15Z)
 
 Session branch: `work/spa-r4-notes-1206` (notes only, no PR). Older narrative is in git history of this file.
 
@@ -10,8 +10,16 @@ Session branch: `work/spa-r4-notes-1206` (notes only, no PR). Older narrative is
 - With the next change here (uac-r2): a line at the `MessageTemplate` setting or in the deployment guide that an own footer wording gets its own test case first (wrapped, HTML, quoted); a warning with the message id only when the replacement sentence is used.
 - The page keeps its order: the server's text first, `sanitizeEmailHtml` last.
 
+## ACTIVE: the portal gives an archived email without its blind-copy line (PR #5008, open; owner "Yes, build it" 2026-12-30)
+- Worktree `C:\tmp\wt-emlfile`, branch `work/spa-r4-portal-email-file`. Pushed head `b2dd309b5d`. Function `PortalEmailFile`, guard in `ExternalFileStoreRouteCensusTests.DocumentFiles.cs`.
+- Uncommitted there: an email's versions are listed without a size (uac-r2's one addition; test `AnEmailsVersions_AreListedWithoutASize_AndAnotherFilesWithIt`), run in progress. CI "Format (changed C# files)" failed on `b2dd309b5d`: fix in the same push.
+- Done on `b2dd309b5d`: 1,151 related tests; 14 deliberate breaks caught; one Opus review without findings; size 46.533 -> 46.536 MB; no vulnerable packages; Codex no findings.
+- **Next action:** commit and push both; PR text: known limit "a flagged document whose file is not an email text (an .msg) answers 404", and versions without a size; send uac-r2 the new full SHA; merge (pinned to the head) on its AGREE plus green required checks incl. all ArchTests shards (CI's; the local run never started). Then remove the worktree, ask the Release coordinator for the dev deploy.
+- After the deploy, check on dev: an own marked test email with a blind copy, downloaded in the portal, and its versions list. Sending that email and downloading the file need the owner's yes first.
+- Git wording only neutral: the two bold facts above, no reasons.
+
 ## Open owner questions (asked 2026-12-30)
-- Build the next small change to the portal's file download, as uac-r2 ruled by message (the conditions are in its message of 2026-12-30, not here)? On a no or another wish: the owner's exact words to uac-r2.
+- Run the read-only dev command that lists ids and dates of messages stored with a filing reference?
 - Narrow the Event and Description columns of the portal's Events list on dev (one settings record)?
 
 ## #4236 message threads: PR #4947 merged `c6fecc13f0`, issue closed
