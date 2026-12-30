@@ -196,6 +196,7 @@ import {
   persistActiveComposeLogicalId,
   clearActiveComposeLogicalId,
   keepDraftNoted,
+  seedOfDraft,
   isDraftStorageKey,
   isTextOfUpload,
   BROWSED_FILE_SEED,
@@ -4354,9 +4355,10 @@ function ComposeDocumentView(props: ComposeDocumentViewProps): React.JSX.Element
         keepDraftNoted(id, draftTabRef.current);
         return isWritten ? id : null;
       }
-      const seed = draftsOfTab(draftTabRef.current).find(({ logicalId }) => logicalId === id)?.seed;
+      const seed = seedOfDraft(id, draftTabRef.current);
       const ownId = mintComposeLogicalId();
       if (!ownDraft.write(ownId, html, fileName)) return null;
+      // Without a known source it is that of the opened draft, or else of the tab (`seedKey`).
       persistActiveComposeLogicalId(ownId, draftTabRef.current, seed ?? seedKeyRef.current);
       if (documentRefRef.current) documentRefRef.current = { ...documentRefRef.current, composeLogicalId: ownId };
       dispatch({ kind: 'draftIdChanged', from: id, to: ownId });

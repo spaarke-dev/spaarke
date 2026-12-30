@@ -207,6 +207,13 @@ export function persistActiveComposeLogicalId(id: string, tabId: string | null, 
   ]);
 }
 
+/** What the draft `id` of `tabId` was started from: as its note says, else as this window knows it. Undefined when neither does. */
+export function seedOfDraft(id: string, tabId: string | null): string | undefined {
+  const place = placeOf(tabId);
+  const note = place && readNotes(place.store).find(([tab, noted]) => tab === place.tab && noted === id);
+  return note ? note[2] : seedsOfThisWindow.get(id);
+}
+
 /**
  * Note the draft `id` of `tabId` when it has no note there. Called whenever its text is written, because a text without a note is
  * not found again, and the person may not have been known, or the storage may have been full, when the draft was started. Never throws.

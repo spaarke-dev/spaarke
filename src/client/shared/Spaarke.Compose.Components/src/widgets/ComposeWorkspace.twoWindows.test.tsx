@@ -18,7 +18,13 @@ import {
   getComposeDraft,
   saveComposeDraft,
 } from './composeDraftStore';
-import { draftsOfTab, persistActiveComposeLogicalId } from './composeIdentity';
+import {
+  BROWSED_FILE_SEED,
+  clearActiveComposeLogicalId,
+  composeSeedKey,
+  draftsOfTab,
+  persistActiveComposeLogicalId,
+} from './composeIdentity';
 import { ComposeWorkspace } from './ComposeWorkspace';
 import { __resetComposeAiToolbarActionsForTests, registerComposeAiToolbarAction } from './ComposeAiToolbar';
 
@@ -79,8 +85,8 @@ interface Opened extends RenderResult {
   type: (text: string) => void;
 }
 
-async function open(): Promise<Opened> {
-  const result = render(
+const openTab = (): RenderResult =>
+  render(
     <FluentProvider theme={webLightTheme}>
       <PaneEventBusProvider>
         <ComposeDraftTabContext.Provider value={TAB}>
@@ -94,6 +100,9 @@ async function open(): Promise<Opened> {
       </PaneEventBusProvider>
     </FluentProvider>
   );
+
+async function open(): Promise<Opened> {
+  const result = openTab();
   await within(result.container).findByRole('textbox');
   await wait(200);
   const { editor } = result.container.querySelector('.ProseMirror') as unknown as { editor: Editor };
@@ -474,6 +483,36 @@ describe('two windows that both changed the text', () => {
     two.type('B');
     writeAll();
     expect(textsOfTab().sort()).toEqual(['AOne. First text.', 'BTwo. First text.']);
+  });
+
+  it.each([
+    ['an answer of a chat', composeSeedKey({ draft: { ledgerRef: 'b1@t1', sessionId: 'session-1' } })],
+    ['a file from the computer', BROWSED_FILE_SEED],
+  ])('keep the source of a text typed in %s when its note is gone', async (_name, seed) => {
+    rows = [{ key: 'b1@t1', payload: { body_html: '<p>Drafted.</p>' } }];
+    persistActiveComposeLogicalId(ID, TAB, seed);
+    const page = openTab();
+    // The text of an answer is offered. The other one is shown.
+    if (seed !== BROWSED_FILE_SEED) fireEvent.click(await page.findByRole('button', { name: 'Open it' }));
+    await page.findByRole('textbox');
+    await wait(200);
+    const { editor } = page.container.querySelector('.ProseMirror') as unknown as { editor: Editor };
+    expect(editor.getText()).toBe('First text.');
+    clearActiveComposeLogicalId(ID, TAB);
+    saveComposeDraft(ID, NEWER);
+    act(() => void editor.commands.insertContentAt(1, 'Typed here. '));
+    writeAll();
+    expect(stored()).toBe(NEWER);
+    expect(draftsOfTab(TAB).map(draft => [draft.html, draft.seed])).toEqual([['<p>Typed here. First text.</p>', seed]]);
+    page.unmount();
+
+    if (seed === BROWSED_FILE_SEED) return;
+    rows = [{ key: 'b1@t1', payload: null, state: 'unavailable' }];
+    const again = openTab();
+    await wait(200);
+    expect(mockFetch.mock.calls.at(-1)?.[0]).toContain('/compose-outputs');
+    expect(again.queryByTestId(NOTICE)).toBeNull();
+    expect(again.queryByRole('textbox')).toBeNull();
   });
 
   it('keep both when the browser has as many drafts as it keeps, all of them newer', async () => {
