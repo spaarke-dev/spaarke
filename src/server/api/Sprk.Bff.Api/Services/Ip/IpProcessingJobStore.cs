@@ -265,7 +265,8 @@ public static class IpProcessingJobStore
     /// <remarks>The Dataverse client sends a transaction once more by itself after a 502 or a 503 (<c>ServiceClient</c>, up to its retry count), and the fault is the one of its last
     /// send. Where an earlier send was stored, the last one can meet the version that one made, or be refused for what somebody else wrote since. So no fault alone says that
     /// nothing was changed. A request that is not there says that the change was not stored when it was read. After a refusal that is taken as
-    /// the answer: an earlier send that is still on its way meets the same refusal for as long as its cause is there. After a fault without a known outcome it says nothing.</remarks>
+    /// the answer. A version conflict and a taken number (the alternate key) also meet an earlier send that is still on its way, for as long as their cause is there; this is said
+    /// of these two only, not of a refusal with a passing cause. After a fault without a known outcome it says nothing.</remarks>
     internal static async Task EnsureLandedAsync(
         Exception failure, Guid changeId, Guid rightId, IGenericEntityService entities, TimeProvider clock, ILogger logger, string logTag, string traceId)
     {
