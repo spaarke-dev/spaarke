@@ -806,6 +806,44 @@ public sealed class OfficeSavePickPathSecureOwnerContainerTests
         await FirstSaveShouldStoreAsync(host, payload, EmailFilingSaveHost.XContainer);
     }
 
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public async Task T4868_AFirstSave_WhoseEmailIsRefiledBeforeTheStore_TheRecordItsAttachmentsAreFiledToIsStillAsked(
+        bool secure, bool stored)
+    {
+        using var host = PickPathEmail(OrdinaryMatterZ, "sprk_matter", AssociationStatusCodes.Resolved);
+        host.KnownNonSecurableTables.Add("sprk_servicerequest");
+        using var archive = new ConfiguredArchive(Fixture);
+        var payload = await FirstSavePayloadAsync(host);
+        // Neither the .eml nor its communication names Z any more, which the queued message still files the attachments to.
+        var request = new EntityReference("sprk_servicerequest", ServiceRequest);
+        var eml = host.World.Documents[Property(payload, "DocumentId").GetGuid()];
+        eml.MatterId.Should().Be(OrdinaryMatterZ, "the .eml was filed to Z");
+        eml.MatterId = null;
+        eml.RelatedMatterId = null;
+        eml.OtherFilingLinks["sprk_relatedservicerequest"] = request;
+        RefileCommunication(host, request);
+        if (secure)
+            host.World.SecureRecords[("sprk_matter", OrdinaryMatterZ)] = SecurePickContainer;
+
+        await FirstSaveShouldStoreAsync(host, payload, stored ? EmailFilingSaveHost.DefaultContainer : null);
+    }
+
+    [Fact]
+    public async Task T4868_KnownLimit_AFirstSave_WhoseCommunicationsFilingCannotBeVerified_IsNotStored_LikeAnAdd()
+    {
+        using var host = PickPathEmail(ServiceRequest, "sprk_servicerequest", AssociationStatusCodes.Resolved);
+        host.KnownNonSecurableTables.Add("sprk_servicerequest");
+        using var archive = new ConfiguredArchive(Fixture);
+        var payload = await FirstSavePayloadAsync(host);
+        // The pair names a request that no typed link holds.
+        RefileCommunication(
+            host, new EntityReference("sprk_servicerequest", OtherRequest), new EntityReference("sprk_servicerequest", ServiceRequest));
+
+        await FirstSaveShouldStoreAsync(host, payload, container: null);
+    }
+
     /// <summary>The message a first save with A and B queued.</summary>
     private static async Task<JsonElement> FirstSavePayloadAsync(EmailFilingSaveHost host, bool toNoRecord = false)
     {

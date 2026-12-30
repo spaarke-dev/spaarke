@@ -143,10 +143,13 @@ public class UploadFinalizationAttachmentsNotSavedTests
 
     // ── What holds when the retry runs, not when the save queued it ────────────────────────────────────────────────
 
-    [Fact(DisplayName = "#4848: a retry creates the attachment like the email is now: owner team, filing, communication, Access Permission")]
-    public async Task ARetry_FollowsTheEmailAsItIsNow()
+    [Theory(DisplayName = "#4848: a retry creates the attachment like the email is now: owner team, filing, communication, Access Permission")]
+    [InlineData(2, 1)]
+    [InlineData(1, 2)] // #4868: the same message, delivered again
+    public async Task ARetry_FollowsTheEmailAsItIsNow(int attempt, int deliveryCount)
     {
-        var (world, message) = await FailedOnceAsync();
+        var (world, retry) = await FailedOnceAsync();
+        var message = retry with { Attempt = attempt, DeliveryCount = deliveryCount };
         var row = Row(world);
         var newTeam = Guid.NewGuid();
         var project = OrdinaryProject(world);

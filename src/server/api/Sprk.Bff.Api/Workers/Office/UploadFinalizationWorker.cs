@@ -1447,15 +1447,17 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
 
             // Tasks 171, 172, #4868: the save's container decision is asked again right before the write, of an add and of every first
             // save. A record that became secure since then must not get a child in a shared container (SPE permissions are additive-only).
-            // A first save filed like its communication names no pick: its children are filed as the .eml is, whose row is read, and its
-            // container came from that filing. (A retry's association is already the .eml row's.)
-            var filedLikeCommunication = !payload.AttachmentsOnly
-                && CarriedEmailFiling(null, relatedCommunicationId, emailFiling, out _) is { IsFiled: true };
+            // A first save filed like its communication names that filing's records, not the pick: its children go to them. (A retry's
+            // association is already the .eml row's.)
+            var filedTo = emailFiling is { Outcome: EmailFilingDecisionOutcome.Filed, Targets.Count: > 0 }
+                && (relatedCommunicationId ?? Guid.Empty) != Guid.Empty
+                    ? emailFiling.Targets.Select(t => new Microsoft.Xrm.Sdk.EntityReference(t.LogicalName, t.Id)).ToList()
+                    : null;
             if (!await scope.ServiceProvider.GetRequiredService<Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver>()
                     .MayStillStoreBesideEmlAsync(
                         parentDocumentId, driveId, payload.BesideArchivedEml,
-                        filedLikeCommunication ? null : associationType, filedLikeCommunication ? null : associationId,
-                        cancellationToken))
+                        filedTo is null ? associationType : null, filedTo is null ? associationId : null,
+                        filedTo, cancellationToken))
             {
                 _logger.LogWarning(
                     "Attachments finalization for document {DocumentId}: its files no longer belong in the container the "

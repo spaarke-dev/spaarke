@@ -66,13 +66,16 @@ public sealed class OfficeEmailSaveFilingCarriedToWorkerTests
     public async Task ResolvedToX_PickY_EachAttachmentChildCarriesX_DirectAndRelated_XsOwner_ThePlansAccess_LinkedToC_UnderTheEml()
     {
         using var host = EmailFilingSaveHost.ResolvedToX(Fixture);
+        host.KnownNonSecurableTables.Add("sprk_communication"); // a real table, as production classifies it
+        host.World.RecordNames[("sprk_event", EmailFilingSaveHost.XEvent)] = "Hearing (155c)"; // the event has a row, as in Dataverse
         var response = await host.SaveAsync();
         response.StatusCode.Should().Be(HttpStatusCode.Accepted, await response.Content.ReadAsStringAsync());
         var eml = host.World.CreatedDocumentRequests.Should().ContainSingle().Subject;
 
         var (payload, emlId) = SavedPayload(host, withAttachments: true);
+        using var scope = host.Services.CreateScope(); // #4868: X's own rows, which the worker asks before it stores
         var worker = new CarriedFilingWorker(
-            id => host.World.EmailFiling.CommunicationRow(id), CarriedFilingWorker.ContainersForThePickOf(payload));
+            id => host.World.EmailFiling.CommunicationRow(id), scope.ServiceProvider.GetRequiredService<Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver>());
         (await worker.Worker.ProcessAsync(CarriedFilingWorker.Message(payload), CancellationToken.None)).IsSuccess.Should().BeTrue();
 
         worker.Created.Should().HaveCount(2, "both attachments become child documents");
