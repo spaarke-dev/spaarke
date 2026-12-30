@@ -1,10 +1,11 @@
-# Current task: spa-r4 (state at 2026-12-30 08:25Z)
+# Current task: spa-r4 (state at 2026-12-30 15:45Z)
 
 Session branch: `work/spa-r4-notes-1206` (notes only, no PR). Older narrative is in git history of this file.
 
 ## The portal shows a message without its filing reference (PR #4963, merged)
-- Landed `2eb49265ba` (checked head `c9a1ad1e1b`, uac-r2 agreed) on 2026-12-30 08:23Z. Worktree removed. Server deploy to dev requested from the Release coordinator.
-- **Next action:** when it says live: browser check on dev (PRJ-000046, partner test user, read only: message text without footer, other text unchanged), result to uac-r2 and the owner.
+- Landed `2eb49265ba` (checked head `c9a1ad1e1b`, uac-r2 agreed) on 2026-12-30 08:23Z. Live on dev since 14:05:14Z (server build 114, `cd08965c20`). Leftover folder `C:\tmp\wt-msgtext` (no longer a worktree; Windows refused the delete): a person may delete it.
+- Checked on dev 2026-12-30 (partner test user, read only): 54 messages on all 5 projects, 16 matters and 5 work assignments the user can open. No filing reference in the server's answers, none with the replacement sentence, none empty; an ordinary "Matter Ref:" line stayed.
+- **Open:** not known whether any of the 54 holds a filing reference as stored, so the removal itself is proven by the tests only. A read-only Dataverse count (ids and dates of messages with a reference) was shown to the owner; run it only on their yes.
 - Public wording at most: "the portal shows a message without its filing reference". uac-r2's reasons stay out of git, PR and issues.
 - With the next change here (uac-r2): a line at the `MessageTemplate` setting or in the deployment guide that an own footer wording gets its own test case first (wrapped, HTML, quoted); a warning with the message id only when the replacement sentence is used.
 - The page keeps its order: the server's text first, `sanitizeEmailHtml` last.
