@@ -4161,3 +4161,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-31: PR 5094 (414 c2a) landed as cfea77076ea200f59c174c96c9a9cccbb3e0aefe (checked).
 - 2026-12-31: dev build 124 = cfea77076ea200f59c174c96c9a9cccbb3e0aefe AGREED (server only; way back server 123 alone, nothing to count).
 - 2026-12-31: PR 5100 (IP: after a conflict on a sent write the stored record decides the answer, #4980) AGREED at 501c2fb416892487242de5ccc546bac9251fb8e0, once its run is complete and clean. #5101 before the reinstatement route is switched on anywhere.
+- 2026-12-31: PR 5099 (consolidation-r1: a turn that is not answered gets no follow-up suggestions) AGREED at 2f49e02fc879ed9bb2ea588c83fbfd62f6411302, once its checks are green. The follow-up design is agreed with conditions, given by message.
