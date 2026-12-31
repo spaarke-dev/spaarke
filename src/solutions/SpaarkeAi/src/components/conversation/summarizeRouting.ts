@@ -197,7 +197,15 @@ export function makeLocalAssistantMessage(content: string): IChatMessage {
   };
 }
 
-const escapeMarkdown = (text: string): string => text.replace(/[\\`*_[\]<>~|&]/g, '\\$&');
+/**
+ * A file name or a note as plain words in markdown: on one line, and never a link. Besides the markdown characters,
+ * `:`, `@` and the dot of `www.` are escaped, which is where GFM makes a link of a URL or an address by itself.
+ */
+const escapeMarkdown = (text: string): string =>
+  text
+    .replace(/[\s\p{Cc}]+/gu, ' ')
+    .trim()
+    .replace(/[\\`*_[\]<>~|&:@]|(?<=www)\./gi, '\\$&');
 
 /**
  * The transcript text of a dispatched result: a summary is headed by the files it was made from, and each note about

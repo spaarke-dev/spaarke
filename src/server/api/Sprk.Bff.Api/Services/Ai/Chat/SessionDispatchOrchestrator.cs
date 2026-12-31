@@ -1160,7 +1160,7 @@ public class SessionDispatchOrchestrator
                 cancellationToken)
             .ConfigureAwait(false);
 
-        var (sourceFiles, fileNotes) = DescribeFiles(targetFiles, textResult.UnusedFileIds, uploadedFiles);
+        var (sourceFiles, fileNotes) = DescribeFiles(targetFiles, textResult.UnusedFiles, uploadedFiles);
 
         return new FileOperandResult
         {
@@ -1174,14 +1174,15 @@ public class SessionDispatchOrchestrator
 
     /// <summary>
     /// The names of the files whose text is used, and the notes of the files uploaded after the newest of them that the
-    /// assistant does not use, going by the results the session's entries hold. Starts no check.
+    /// assistant does not use: going by what the text source found of them in this run, else by the results the session's
+    /// entries hold. Starts no check.
     /// </summary>
     private static (IReadOnlyList<string>? SourceFiles, IReadOnlyList<string>? FileNotes) DescribeFiles(
         IReadOnlyList<ChatSessionFile> targetFiles,
-        IReadOnlyList<string> unusedFileIds,
+        IReadOnlyDictionary<string, SessionFileUse> unusedFiles,
         IReadOnlyList<ChatSessionFile> uploadedFiles)
     {
-        var used = targetFiles.Where(f => !unusedFileIds.Contains(f.FileId, StringComparer.Ordinal)).ToList();
+        var used = targetFiles.Where(f => !unusedFiles.ContainsKey(f.FileId)).ToList();
         if (used.Count == 0)
         {
             return (null, null);
@@ -1189,9 +1190,11 @@ public class SessionDispatchOrchestrator
 
         var newestUsed = used.Max(f => f.UploadedAt);
         var notes = uploadedFiles
-            .Where(f => f.UploadedAt > newestUsed && SessionFileTextCheck.UseOf(f) != SessionFileUse.Allowed)
+            .Where(f => f.UploadedAt > newestUsed)
             .OrderBy(f => f.UploadedAt)
-            .Select(f => SessionFileTextCheck.LeftOutNote(f.FileName, SessionFileTextCheck.UseOf(f)))
+            .Select(f => (f.FileName, Use: unusedFiles.TryGetValue(f.FileId, out var found) ? found : SessionFileTextCheck.UseOf(f)))
+            .Where(f => f.Use != SessionFileUse.Allowed)
+            .Select(f => SessionFileTextCheck.LeftOutNote(f.FileName, f.Use))
             .ToList();
 
         return (used.Select(f => f.FileName).ToList(), notes.Count > 0 ? notes : null);

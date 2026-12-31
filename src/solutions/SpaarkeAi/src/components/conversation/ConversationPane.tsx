@@ -1019,6 +1019,27 @@ export function ConversationPane(): React.JSX.Element {
     () => (activeSourceDocRef.current?.sessionFileId ? 1 : 0),
     [sourceDocReadyToken]
   );
+  // The chips of the active workspace tab: about the tab, not about an uploaded file. A stable getter over refs.
+  const getActiveTabChips = React.useCallback(
+    () => [
+      // task 038 (FR-D11): "Reanalyze" persists across every subsequent chip carrier (proactive
+      // suggestions, dispatch re-arms) for as long as the active tab is a document context and
+      // the Binding id has resolved — a REAL Binding chip (not `local:*`), appended alongside
+      // whatever the carrier itself delivered rather than replacing it.
+      ...(activeTabFocusRef.current?.contextType === "document" && reanalyzeBindingIdRef.current
+        ? [buildReanalyzeChip(reanalyzeBindingIdRef.current)]
+        : []),
+      // task 042c-fr-c4 (FR-C4): the deterministic "Summarize this email" chip, folded into
+      // whatever carrier delivers alongside it — shown ONLY when the active tab is an email
+      // context (ADR-039 deterministic; no classifier) AND the tab exposes a non-null
+      // `emlDocumentId` (guarded by readActiveEmailDocId → never a null-document send).
+      ...(activeTabFocusRef.current?.contextType === "email" &&
+      readActiveEmailDocId(activeTabFocusRef.current?.compactState)
+        ? [buildEmailSummarizeChip()]
+        : []),
+    ],
+    []
+  );
   const chips = useConsumerChips({
     bffBaseUrl,
     getAccessToken,
@@ -1053,23 +1074,9 @@ export function ConversationPane(): React.JSX.Element {
         // "Review an NDA" for the NDA docType — unchanged behavior).
         ...(ndaReviewFileRef.current ? [buildNdaReviewChip(ndaReviewFileRef.current.cardLabel)] : []),
         ...(promotedFileIdsByNameRef.current.size > 0 ? [buildReviseInComposeChip()] : []),
-        // task 038 (FR-D11): "Reanalyze" persists across every subsequent chip carrier (proactive
-        // suggestions, dispatch re-arms) for as long as the active tab is a document context and
-        // the Binding id has resolved — a REAL Binding chip (not `local:*`), appended alongside
-        // whatever the carrier itself delivered rather than replacing it.
-        ...(activeTabFocusRef.current?.contextType === "document" && reanalyzeBindingIdRef.current
-          ? [buildReanalyzeChip(reanalyzeBindingIdRef.current)]
-          : []),
-        // task 042c-fr-c4 (FR-C4): the deterministic "Summarize this email" chip, folded into
-        // whatever carrier delivers alongside it — shown ONLY when the active tab is an email
-        // context (ADR-039 deterministic; no classifier) AND the tab exposes a non-null
-        // `emlDocumentId` (guarded by readActiveEmailDocId → never a null-document send).
-        ...(activeTabFocusRef.current?.contextType === "email" &&
-        readActiveEmailDocId(activeTabFocusRef.current?.compactState)
-          ? [buildEmailSummarizeChip()]
-          : []),
+        ...getActiveTabChips(),
       ],
-      []
+      [getActiveTabChips]
     ),
     // R5-9: remember the last drafted correspondence so "Send as email" can seed the modal.
     onCorrespondenceDraft: React.useCallback((result: Record<string, unknown>) => {
@@ -1108,7 +1115,7 @@ export function ConversationPane(): React.JSX.Element {
     }, [dispatch]),
   });
   acceptChipsRef.current = chips.acceptChips;
-  dropChipsRef.current = chips.dropForNewUpload;
+  dropChipsRef.current = () => chips.dropForNewUpload(getActiveTabChips());
   // task 038 (FR-D11): ref mirrors so the catch-up effect below (and the workspace focus handler
   // further down) can read the CURRENT hasChips/dispatching state without depending on the whole
   // `chips` object — `chips` is recreated on every chip-strip change (its `consumerChipsSlot`
@@ -1146,6 +1153,7 @@ export function ConversationPane(): React.JSX.Element {
   // uses, and dispatch via the existing Click path on user click — no SprkChat fork, no second dispatch
   // protocol. Fire-and-forget + best-effort: any failure is swallowed (a proactive surface must never
   // disrupt the chat). `acceptChips` does NOT cap, so we slice to ≤3 before handing it the array.
+  const { getUploadCount } = eventBatch;
   const fireProactiveSuggestion = React.useCallback(
     (focusStamp: ActiveTabFocusStamp, force = false) => {
       const tabId = focusStamp.tabId;
@@ -1159,6 +1167,7 @@ export function ConversationPane(): React.JSX.Element {
       // first-open path (force=false) still fires at most once per tab (NFR-02).
       if (!force && suggestedTabIdsRef.current.has(tabId)) return;
       suggestedTabIdsRef.current.add(tabId);
+      const upload = getUploadCount();
 
       const url = `${bffBaseUrl.replace(/\/$/, "")}/api/ai/chat/sessions/${encodeURIComponent(
         sessionId
@@ -1181,8 +1190,9 @@ export function ConversationPane(): React.JSX.Element {
             trigger: force ? "refresh" : "first-open",
             chips: top,
           });
-          // An answer for a session the user has left is not shown in the one now open.
-          if (top.length > 0 && getSessionId() === sessionId) {
+          // An answer for a session the user has left is not shown in the one now open, and one asked for before a
+          // newer upload is about earlier files.
+          if (top.length > 0 && getSessionId() === sessionId && getUploadCount() === upload) {
             acceptChipsRef.current(top);
           }
         } catch {
@@ -1190,7 +1200,7 @@ export function ConversationPane(): React.JSX.Element {
         }
       })();
     },
-    [authenticatedFetch, bffBaseUrl, getSessionId]
+    [authenticatedFetch, bffBaseUrl, getSessionId, getUploadCount]
   );
 
   // task 023 (FR-B4) — manual "refresh suggestions" affordance. Re-runs the 022 grounded turn for the

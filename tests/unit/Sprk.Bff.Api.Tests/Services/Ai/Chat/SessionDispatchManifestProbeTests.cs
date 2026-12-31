@@ -321,11 +321,20 @@ public class SessionDispatchManifestProbeTests
         }
     }
 
-    [Fact]
-    public async Task DispatchAsync_AFileTheTextSourceTookNoTextFrom_IsNotNamedAsUsed()
+    [Theory]
+    [InlineData(SessionFileUse.Allowed)]
+    [InlineData(SessionFileUse.Refused)]
+    [InlineData(SessionFileUse.NotInFull)]
+    [InlineData(SessionFileUse.NotReached)]
+    public async Task DispatchAsync_AFileTheTextSourceTookNoTextFrom_IsNotNamedAsUsed(SessionFileUse found)
     {
-        var (orchestrator, textSource) = BuildOrchestrator(
-            new SequencedChatSessionManager(BuildSession("file-A", "file-B")), probeAttempts: 1);
+        var uploaded = DateTimeOffset.UtcNow;
+        var files = BuildSession("file-A", "file-B").UploadedFiles!;
+        var session = BuildSession() with
+        {
+            UploadedFiles = [files[0] with { UploadedAt = uploaded }, files[1] with { UploadedAt = uploaded.AddMinutes(1) }],
+        };
+        var (orchestrator, textSource) = BuildOrchestrator(new SequencedChatSessionManager(session), probeAttempts: 1);
         textSource
             .Setup(t => t.FetchAsync(
                 It.IsAny<string>(), It.IsAny<string>(),
@@ -334,12 +343,18 @@ public class SessionDispatchManifestProbeTests
             {
                 ExtractedText = "lorem ipsum",
                 DisplayName = "session-files-combined",
-                UnusedFileIds = ["file-B"],
+                UnusedFiles = new Dictionary<string, SessionFileUse> { ["file-B"] = found },
             });
 
         var result = await TerminalResult(orchestrator, args: null);
 
         Strings(result, "sourceFiles").Should().Equal("file-A.pdf");
+        // The session's entry of file-B holds no result: the note comes from what the text source found.
+        result.TryGetProperty("fileNotes", out _).Should().Be(found != SessionFileUse.Allowed);
+        if (found != SessionFileUse.Allowed)
+        {
+            Strings(result, "fileNotes").Should().Equal(SessionFileTextCheck.LeftOutNote("file-B.pdf", found));
+        }
     }
 
     [Fact]

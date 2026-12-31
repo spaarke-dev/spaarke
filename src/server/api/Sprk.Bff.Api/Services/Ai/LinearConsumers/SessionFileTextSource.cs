@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using Sprk.Bff.Api.Models.Ai.Chat;
 using Sprk.Bff.Api.Services.Ai.Sessions;
 
@@ -56,8 +57,12 @@ public sealed record SessionFileText
     /// <summary>What to tell the person when there is no text because the assistant does not use these files; else null.</summary>
     public string? LeftOutNote { get; init; }
 
-    /// <summary>The ids of the asked-for files whose text is not in <see cref="ExtractedText"/>.</summary>
-    public IReadOnlyList<string> UnusedFileIds { get; init; } = [];
+    /// <summary>
+    /// The asked-for files whose text is not in <see cref="ExtractedText"/>, by id, each with the use this call found for it;
+    /// <see cref="SessionFileUse.Allowed"/> is a file without text to read.
+    /// </summary>
+    public IReadOnlyDictionary<string, SessionFileUse> UnusedFiles { get; init; } =
+        ReadOnlyDictionary<string, SessionFileUse>.Empty;
 }
 
 /// <summary>
@@ -143,7 +148,9 @@ public sealed class SessionFileTextSource : ISessionFileTextSource
         {
             ExtractedText = head + text.ExtractedText + left,
             DisplayName = "session-files-combined",
-            UnusedFileIds = [.. text.UnusedFileIds, .. leftOut.Select(f => f.FileId)],
+            UnusedFiles = text.UnusedFiles
+                .Concat(leftOut.Select(f => KeyValuePair.Create(f.FileId, SessionFileTextCheck.UseOf(f))))
+                .ToDictionary(StringComparer.Ordinal),
         };
     }
 
@@ -302,11 +309,11 @@ public sealed class SessionFileTextSource : ISessionFileTextSource
     {
         var read = new List<ChatSessionFile>(files.Count);
         var leftOut = new List<(string FileName, SessionFileUse Why)>();
-        var unused = new List<string>();
+        var unused = new Dictionary<string, SessionFileUse>(StringComparer.Ordinal);
         foreach (var file in files)
         {
             var text = file.ExtractedText;
-            var isLeftOut = false;
+            SessionFileUse? leftOutAs = null;
             if (string.IsNullOrWhiteSpace(text))
             {
                 var ids = ChunkIds(file);
@@ -319,13 +326,13 @@ public sealed class SessionFileTextSource : ISessionFileTextSource
                 if (rebuilt?.Outcome == SessionFileRehydrationOutcome.LeftOut)
                 {
                     leftOut.Add((file.FileName, rebuilt.Use));
-                    isLeftOut = true;
+                    leftOutAs = rebuilt.Use;
                     text = files.Count > 1 ? LeftOutFileText(rebuilt.Use) : null;
                 }
             }
-            if (isLeftOut || string.IsNullOrWhiteSpace(text))
+            if (leftOutAs is not null || string.IsNullOrWhiteSpace(text))
             {
-                unused.Add(file.FileId);
+                unused[file.FileId] = leftOutAs ?? SessionFileUse.Allowed;
             }
             read.Add(file with { ExtractedText = text });
         }
@@ -352,7 +359,7 @@ public sealed class SessionFileTextSource : ISessionFileTextSource
                     .ToList()),
             DisplayName = read.Count == 1 ? read[0].FileName : "session-files-combined",
             ChunkCount = chunks.Count,
-            UnusedFileIds = unused,
+            UnusedFiles = unused,
         };
     }
 

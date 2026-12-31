@@ -105,16 +105,16 @@ const authenticatedFetchMock = jest.fn();
 jest.mock('@spaarke/ai-widgets', () => {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const actual = jest.requireActual('@spaarke/ai-widgets') as any;
-  // One identity for the life of the module, as the real session hook gives.
+  // One identity for the life of the module, as the real `authenticatedFetch` is. `getAccessToken` is a new
+  // function on each call below, as `useAuth()` gives.
   const authenticatedFetch = (...args: unknown[]) =>
     (authenticatedFetchMock as (...a: unknown[]) => unknown)(...args);
-  const getAccessToken = async () => 'token';
   return {
     ...actual,
     useAiSession: () => ({
       isAuthenticated: true,
       authenticatedFetch,
-      getAccessToken,
+      getAccessToken: async () => 'token',
       bffBaseUrl: 'https://test-bff.example.com',
       tenantId: 'test-tenant',
       chatSessionId: TEST_SESSION_ID,
@@ -707,6 +707,220 @@ describe('Event path — a new upload drops the chips of earlier files', () => {
     const summary = injectedMessages.map(m => m.content).find(content => content.includes('**TL;DR:** T.'));
     expect(summary).toMatch(/^Summary of \*\*a\.pdf\*\*\n\n/);
     expect(summary).toMatch(/\n\nA note about b\.pdf\.$/);
+  });
+});
+
+/** The first upload's stream has classified an agreement and delivered one chip. */
+async function firstUploadShown(): Promise<RunDocumentUploadedEventOptions> {
+  await uploadBatch([{ id: 'chip-a', filename: 'a.pdf' }]);
+  const first = runEventSpy.mock.calls[0][0];
+  await act(async () => {
+    first.handlers.onClassification?.({ fileId: 'doc-1', fileName: 'a.pdf', docType: 'nda', confidence: 0.9 });
+    first.handlers.onChips?.([{ targetBindingId: 'b-first', label: 'First' }]);
+  });
+  return first;
+}
+
+const chipById = (bindingId: string) => screen.queryByTestId(`consumer-chip-${bindingId}`);
+
+function markChatLive(): void {
+  act(() => {
+    sprkChatPropsRef.current?.onMessagesChange?.([
+      { role: 'User', content: 'hello', timestamp: new Date().toISOString() },
+    ]);
+  });
+}
+
+async function press(name: string | RegExp): Promise<void> {
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name }));
+    for (let i = 0; i < 12; i++) await Promise.resolve();
+  });
+}
+
+describe('Event path — the chips stay until a new file is in the session', () => {
+  async function reportStrip(chips: AttachmentChip[]): Promise<void> {
+    await act(async () => {
+      sprkChatPropsRef.current?.onAttachmentsChanged?.(chips);
+    });
+  }
+  const extracting: AttachmentChip = { ...makeReadyChip('chip-b', 'b.pdf'), status: 'extracting' };
+
+  it.each<[string, () => Promise<void>]>([
+    [
+      'the upload is refused',
+      async () => {
+        authenticatedFetchMock.mockImplementationOnce(async () => ({ ok: false, status: 400 }));
+        await uploadBatch([{ id: 'chip-b', filename: 'b.pdf' }]);
+      },
+    ],
+    [
+      'the text cannot be extracted',
+      async () => {
+        await reportStrip([extracting]);
+        await reportStrip([{ ...extracting, status: 'error' }]);
+      },
+    ],
+    [
+      'the chip is removed before it is ready',
+      async () => {
+        await reportStrip([extracting]);
+        await reportStrip([]);
+      },
+    ],
+    [
+      'the prompt for the file is cancelled',
+      async () => {
+        markChatLive();
+        await uploadBatch([{ id: 'chip-b', filename: 'b.pdf' }]);
+        await press('Cancel');
+      },
+    ],
+  ])('keeps the chips, the review card and the running stream when %s', async (_case, attempt) => {
+    renderPane();
+    const first = await firstUploadShown();
+
+    await attempt();
+
+    expect(chipById('b-first')).toBeInTheDocument();
+    expect(chipById('local:nda-review')).toBeInTheDocument();
+    await act(async () => {
+      first.handlers.onChips?.([{ targetBindingId: 'b-first-late', label: 'Late' }]);
+    });
+    expect(chipById('b-first-late')).toBeInTheDocument();
+  });
+
+  it('counts the next file as a new upload while a file of a cancelled prompt stays attached', async () => {
+    renderPane();
+    const first = await firstUploadShown();
+    markChatLive();
+    await uploadBatch([{ id: 'chip-b', filename: 'b.pdf' }]);
+    await press('Cancel');
+    expect(chipById('b-first')).toBeInTheDocument();
+
+    await uploadBatch([
+      { id: 'chip-b', filename: 'b.pdf' },
+      { id: 'chip-c', filename: 'c.pdf' },
+    ]);
+    await press(/Add to current session/i);
+
+    expect(chipById('b-first')).not.toBeInTheDocument();
+    expect(chipById('local:nda-review')).not.toBeInTheDocument();
+    await act(async () => {
+      first.handlers.onChips?.([{ targetBindingId: 'b-first-late', label: 'Late' }]);
+    });
+    expect(chipById('b-first-late')).not.toBeInTheDocument();
+  });
+});
+
+describe('Event path — what a new upload leaves and refuses', () => {
+  const serve = (other: (url: string) => Promise<unknown>) => {
+    const upload = authenticatedFetchMock.getMockImplementation()!;
+    authenticatedFetchMock.mockImplementation(async (url: string) =>
+      url.includes('/documents') ? upload(url) : other(url)
+    );
+  };
+  const ok = (body: unknown) => ({ ok: true, status: 200, json: async () => body });
+  const focus = async (bus: PaneEventBus, tab: Record<string, unknown>) => {
+    await act(async () => {
+      bus.dispatch('workspace', {
+        type: 'active_widget_changed',
+        widgetType: 'viewer',
+        tabId: 'tab-1',
+        displayName: 'Tab',
+        ...tab,
+      } as never);
+      for (let i = 0; i < 12; i++) await Promise.resolve();
+    });
+  };
+
+  it.each<[string, Record<string, unknown>, string]>([
+    ['a document tab', { widgetContextType: 'document' }, 'b-reanalyze'],
+    [
+      'an email tab',
+      { widgetContextType: 'email', widgetData: { kind: 'Email', emlDocumentId: 'eml-1' } },
+      'local:email-summarize',
+    ],
+  ])('keeps the chip of %s when the chips of earlier files go', async (_tab, tab, chipId) => {
+    serve(async url =>
+      ok(
+        url.includes('/api/ai/capabilities')
+          ? {
+              capabilities: [
+                {
+                  bindingId: 'b-reanalyze',
+                  consumerType: 'chat-summarize',
+                  consumerCode: 'reanalyze',
+                  displayLabel: 'Reanalyze',
+                  surfaces: [],
+                  launchArgsSchemaJson: null,
+                },
+              ],
+            }
+          : {}
+      )
+    );
+    const { bus } = renderPane();
+    await focus(bus, tab);
+    await firstUploadShown();
+    expect(chipById('b-first')).toBeInTheDocument();
+    expect(chipById(chipId)).toBeInTheDocument();
+
+    await uploadBatch([{ id: 'chip-b', filename: 'b.pdf' }]);
+
+    expect(chipById('b-first')).not.toBeInTheDocument();
+    expect(chipById(chipId)).toBeInTheDocument();
+  });
+
+  it.each([
+    ['shows', false],
+    ['does not show', true],
+  ])('%s the answer to a suggestion request (a newer file came in while it ran: %s)', async (_shows, newer) => {
+    let answer: (value: unknown) => void = () => undefined;
+    serve(url => (url.includes('/suggest') ? new Promise(resolve => (answer = resolve)) : Promise.resolve(ok({}))));
+    const { bus } = renderPane();
+    await focus(bus, { widgetContextType: 'document' });
+
+    if (newer) await uploadBatch([{ id: 'chip-b', filename: 'b.pdf' }]);
+    await act(async () => {
+      answer(ok({ chips: [{ targetBindingId: 'b-suggested', label: 'Suggested' }] }));
+      for (let i = 0; i < 12; i++) await Promise.resolve();
+    });
+
+    expect(chipById('b-suggested') !== null).toBe(!newer);
+  });
+});
+
+describe('Event path — the notes about the session files follow every confirmation', () => {
+  const NOTE = 'A note about b.pdf.';
+
+  it.each<[string, Record<string, unknown>, RegExp]>([
+    ['a draft response', { result: { subject: 'Re', body: 'Dear.' } }, /opened a draft response/],
+    ['a drafted document', { result: { title: 'Memo', body_html: '<p>x</p>' } }, /has been prepared/],
+    ['a review', { result: { overallRisk: 'low', flaggedSections: [] } }, /finished reviewing/],
+    [
+      'a surface launch',
+      { result: { matter_name: 'M' }, disposition: 'surface_launch', consumerType: 'create-matter' },
+      /^A note about b\.pdf\.$/,
+    ],
+  ])('after %s', async (_outcome, outcome, said) => {
+    dispatchConsumerSpy.mockResolvedValueOnce({
+      streamId: 'stream-test',
+      status: 'complete',
+      chips: [],
+      fileNotes: [NOTE],
+      ...outcome,
+    } as never);
+    renderPane();
+    await firstUploadShown();
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('consumer-chip-b-first'));
+      for (let i = 0; i < 12; i++) await Promise.resolve();
+    });
+
+    const confirmation = injectedMessages.map(m => m.content).find(content => said.test(content));
+    expect(confirmation).toContain(NOTE);
   });
 });
 
