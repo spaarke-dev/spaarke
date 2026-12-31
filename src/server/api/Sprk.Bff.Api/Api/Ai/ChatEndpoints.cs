@@ -1162,10 +1162,10 @@ public static class ChatEndpoints
                 Content: request.Message,
                 TokenCount: 0,
                 CreatedAt: DateTimeOffset.UtcNow,
-                SequenceNumber: seqBase + 1);
+                SequenceNumber: seqBase + 1,
+                Unanswered: !turnAnswered);
 
-            var updatedSession = await historyManager.AddMessageAsync(
-                storedSession, userMessage, CancellationToken.None, titleFromModel: turnAnswered);
+            var updatedSession = await historyManager.AddMessageAsync(storedSession, userMessage, CancellationToken.None);
 
             var assistantMessage = new DvChatMessage(
                 MessageId: Guid.NewGuid().ToString("N"),
@@ -1174,7 +1174,8 @@ public static class ChatEndpoints
                 Content: fullResponse.ToString(),
                 TokenCount: 0,
                 CreatedAt: DateTimeOffset.UtcNow,
-                SequenceNumber: updatedSession.Messages.Count + 1);
+                SequenceNumber: updatedSession.Messages.Count + 1,
+                Unanswered: !turnAnswered);
 
             await historyManager.AddMessageAsync(updatedSession, assistantMessage, CancellationToken.None);
 
@@ -3550,11 +3551,13 @@ public static class ChatEndpoints
     /// <summary>
     /// Converts the session's domain <see cref="DvChatMessage"/> history to the AI framework
     /// <see cref="AiChatMessage"/> format required by <see cref="SprkChatAgent.SendMessageAsync"/>.
-    /// System messages are excluded — SprkChatAgent prepends the system prompt on every call.
+    /// System messages are excluded — SprkChatAgent prepends the system prompt on every call —
+    /// and so are the messages of turns that were not answered.
     /// </summary>
     private static IReadOnlyList<AiChatMessage> BuildAiHistory(IReadOnlyList<DvChatMessage> messages)
     {
         return messages
+            .ForModel()
             .Where(m => m.Role != ChatMessageRole.System)
             .Select(m => new AiChatMessage(
                 m.Role == ChatMessageRole.User ? ChatRole.User : ChatRole.Assistant,
