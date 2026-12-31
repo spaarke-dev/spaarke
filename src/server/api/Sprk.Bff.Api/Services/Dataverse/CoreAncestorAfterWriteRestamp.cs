@@ -13,7 +13,7 @@ namespace Sprk.Bff.Api.Services.Dataverse;
 /// the update stays the user's; the re-stamp runs inline, here.</para>
 /// <para><b>Narrow by construction.</b> This type's only public member is <see cref="AfterWriteAsync"/>, and
 /// <see cref="RestampAfterCreateAsync"/> is that same call with a time limit and a log line. It holds the restamper
-/// and nothing else: no <see cref="IServiceProvider"/> (so nothing can be resolved through it), no Dataverse client
+/// and the clock of that time limit, nothing else: no <see cref="IServiceProvider"/> (so nothing can be resolved through it), no Dataverse client
 /// exposed, no entry point onto an arbitrary child or intermediate (<see cref="CoreAncestorRestamper.RestampChildAsync"/>
 /// and <see cref="CoreAncestorRestamper.RestampChildrenOfAsync"/> stay out of the tool's reach). It writes ONLY the stamp
 /// columns, and only values derived from the data (the source's current root) — never a value from the caller, the
@@ -36,10 +36,13 @@ public sealed class CoreAncestorAfterWriteRestamp
     internal static readonly TimeSpan AfterCreateTimeLimit = TimeSpan.FromSeconds(2);
 
     private readonly CoreAncestorRestamper _restamper;
+    private readonly TimeProvider _time;
 
-    public CoreAncestorAfterWriteRestamp(CoreAncestorRestamper restamper)
+    /// <param name="time">The clock <see cref="AfterCreateTimeLimit"/> runs on; the system clock when not given.</param>
+    public CoreAncestorAfterWriteRestamp(CoreAncestorRestamper restamper, TimeProvider? time = null)
     {
         _restamper = restamper ?? throw new ArgumentNullException(nameof(restamper));
+        _time = time ?? TimeProvider.System;
     }
 
     /// <summary>
@@ -69,7 +72,7 @@ public sealed class CoreAncestorAfterWriteRestamp
         var step = AfterWriteAsync(entityLogicalName, recordId, writtenColumns);
         try
         {
-            var report = await step.WaitAsync(AfterCreateTimeLimit, CancellationToken.None).ConfigureAwait(false);
+            var report = await step.WaitAsync(AfterCreateTimeLimit, _time, CancellationToken.None).ConfigureAwait(false);
             if (!report.Complete)
             {
                 logger.LogWarning(

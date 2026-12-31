@@ -66,6 +66,9 @@ public sealed class CommunicationRecordAuthorizationHost : WebApplicationFactory
     public Mock<IEmailTemplateService> Templates { get; } = new();
     public Mock<IGraphClientFactory> Graph { get; } = new();
 
+    /// <summary>#5096: the clock the time limit of the after-create step runs on. The system clock, unless a test drives that limit itself.</summary>
+    public TimeProvider AfterCreateStepTime { get; set; } = TimeProvider.System;
+
     /// <summary>
     /// #4211: the record share seam. The real one calls a Dataverse this host does not have, so every call faulted; the Message
     /// send's sender-read check (an unfiled reply into a thread not anchored to a record) would read that fault as "could not be
@@ -152,6 +155,7 @@ public sealed class CommunicationRecordAuthorizationHost : WebApplicationFactory
     public void Reset()
     {
         Entities.Reset();
+        AfterCreateStepTime = TimeProvider.System;
         CreatedRows.Clear();
         Entities.Setup(e => e.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new EntityCollection());
@@ -426,6 +430,9 @@ public sealed class CommunicationRecordAuthorizationHost : WebApplicationFactory
             // The FR-26 core-ancestor stamp probes live metadata; the in-memory resolver derives only what CoreRecords says (nothing).
             services.RemoveAll<Sprk.Bff.Api.Services.Dataverse.CoreAncestorResolver>();
             services.AddSingleton(CoreAncestors());
+            services.RemoveAll<Sprk.Bff.Api.Services.Dataverse.CoreAncestorAfterWriteRestamp>();
+            services.AddSingleton(sp => new Sprk.Bff.Api.Services.Dataverse.CoreAncestorAfterWriteRestamp(
+                sp.GetRequiredService<Sprk.Bff.Api.Services.Dataverse.CoreAncestorRestamper>(), new StepTime(this)));
 
             services.RemoveAll<Sprk.Bff.Api.Services.Dataverse.IRecordOwnershipResolver>();
             services.AddSingleton<Sprk.Bff.Api.Services.Dataverse.IRecordOwnershipResolver>(Ownership);
@@ -452,6 +459,13 @@ public sealed class CommunicationRecordAuthorizationHost : WebApplicationFactory
             services.AddSingleton(dataverseServiceMock.Object);
         });
     }
+}
+
+/// <summary>The after-create step is a singleton and the host is shared, so its timers come from whichever clock the test has set.</summary>
+internal sealed class StepTime(CommunicationRecordAuthorizationHost host) : TimeProvider
+{
+    public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period) =>
+        host.AfterCreateStepTime.CreateTimer(callback, state, dueTime, period);
 }
 
 /// <summary>Authenticates every request as one internal caller; a header strips the oid to exercise the identity filter.</summary>
