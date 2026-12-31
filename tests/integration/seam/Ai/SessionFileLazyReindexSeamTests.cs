@@ -394,12 +394,14 @@ public sealed class SessionFileLazyReindexSeamTests
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task ARefusedFile_IsReadByNoReader_AndItsPassagesGo_ButTheFileStays(bool indexHoldsIt)
+    [InlineData(true, FakeFileCheck.Marker)]
+    [InlineData(false, FakeFileCheck.Marker)]
+    [InlineData(true, FakeFileCheck.NotInFullMarker)]
+    [InlineData(false, FakeFileCheck.NotInFullMarker)]
+    public async Task AFileThatIsNotUsable_IsReadByNoReader_AndItsPassagesGo_ButTheFileStays(bool indexHoldsIt, string marker)
     {
         var shield = new FakeFileCheck();
-        var file = (await UploadAsync(TenantA, DocumentText + FakeFileCheck.Marker)) with { SummaryText = "INDEMNIFICATION summary" };
+        var file = (await UploadAsync(TenantA, DocumentText + marker)) with { SummaryText = "INDEMNIFICATION summary" };
         var other = await UploadAsync(
             TenantA, DocumentText.Replace("INDEMNIFICATION", "CONFIDENTIALITY"), fileId: Guid.NewGuid().ToString("N"), fileName: "nda.pdf");
         if (!indexHoldsIt)
@@ -416,21 +418,60 @@ public sealed class SessionFileLazyReindexSeamTests
         var alone = await source.FetchAsync(TenantA, SessionId, [file], CancellationToken.None);
         var both = await source.FetchAsync(TenantA, SessionId, [file, other], CancellationToken.None);
 
-        var note = SessionFileTextCheck.RefusedNote("agreement.pdf");
+        var (note, reason) = NoteAndReason(marker);
         foreach (var payload in new[] { recalled, summary })
         {
             payload.Content.Should().Be(note);
             payload.Citations.Should().BeEmpty();
-            payload.TruncationReason.Should().Be(RecallSessionFileHandler.ReasonNotUsable);
+            payload.TruncationReason.Should().Be(reason);
         }
         all.Content.Should().Contain("CONFIDENTIALITY").And.NotContain("INDEMNIFICATION");
-        all.Files!.Single(f => f.FileId == file.FileId).Reason.Should().Be(RecallSessionFileHandler.ReasonNotUsable);
+        all.Files!.Single(f => f.FileId == file.FileId).Reason.Should().Be(reason);
         alone.ExtractedText.Should().BeEmpty();
         alone.LeftOutNote.Should().Be(note);
         both.ExtractedText.Should().Contain("CONFIDENTIALITY").And.Contain("agreement.pdf").And.NotContain("INDEMNIFICATION");
         _hotIndex.Query(TenantA, SessionId).Should().NotContain(d => d.Content!.Contains("INDEMNIFICATION"));
         (await _durableStore.ReadAsync(TenantA, SessionId, file.FileId)).Should().NotBeNull();
-        sessions.Session!.UploadedFiles![0].Should().Match<ChatSessionFile>(f => f.IsRefused && f.SummaryText == null);
+        sessions.Session!.UploadedFiles![0].Should().Match<ChatSessionFile>(f => f.IsNotUsable && f.SummaryText == null);
+    }
+
+    private static (string Note, string Reason) NoteAndReason(string marker) => marker == FakeFileCheck.Marker
+        ? (SessionFileTextCheck.RefusedNote("agreement.pdf"), RecallSessionFileHandler.ReasonNotUsable)
+        : (SessionFileTextCheck.NotInFullNote("agreement.pdf"), RecallSessionFileHandler.ReasonNotInFull);
+
+    [Theory]
+    [InlineData(FakeFileCheck.Marker)]
+    [InlineData(FakeFileCheck.NotInFullMarker)]
+    public async Task AStoredTextThatChangedAndIsNotUsable_IsLeftOutForItsOwnReason(string marker)
+    {
+        var file = (await UploadAsync(TenantA, DocumentText + marker)) with
+        {
+            TextCheck = new SessionFileCheck(SessionFileTextCheck.HashOf("another text"), SessionFileCheckState.Passed),
+        };
+        var other = (await UploadAsync(
+            TenantA, DocumentText.Replace("INDEMNIFICATION", "CONFIDENTIALITY"), fileId: Guid.NewGuid().ToString("N"), fileName: "nda.pdf"))
+            with
+        { ExtractedText = "CONFIDENTIALITY" };
+        _hotIndex.EvictSession(TenantA, SessionId);
+        var sessions = new FakeFileCheck.SessionInMemory(BuildSession(TenantA, file, other));
+        var shield = new FakeFileCheck();
+        SessionFileTextSource Source() => new(
+            BuildIndexBackedRagService(), Check(shield, sessions), NullLogger<SessionFileTextSource>.Instance, _rehydration);
+
+        var alone = await Source().FetchAsync(TenantA, SessionId, [file], CancellationToken.None);
+        var both = await Source().FetchAsync(TenantA, SessionId, [file, other], CancellationToken.None);
+        var recalled = await RecallCheckedAsync(
+            shield, new FakeFileCheck.SessionInMemory(BuildSession(TenantA, file, other)), file.FileId);
+
+        var (note, reason) = NoteAndReason(marker);
+        alone.ExtractedText.Should().BeEmpty();
+        alone.LeftOutNote.Should().Be(note);
+        both.ExtractedText.Should().Contain("CONFIDENTIALITY").And.Contain("agreement.pdf").And.NotContain("INDEMNIFICATION");
+        both.ExtractedText!.Contains("could not be checked in full", StringComparison.Ordinal)
+            .Should().Be(marker == FakeFileCheck.NotInFullMarker);
+        recalled.Content.Should().Be(note);
+        recalled.TruncationReason.Should().Be(reason);
+        _hotIndex.Query(TenantA, SessionId).Should().NotContain(d => d.Content!.Contains("INDEMNIFICATION"));
     }
 
     [Fact]
@@ -448,7 +489,7 @@ public sealed class SessionFileLazyReindexSeamTests
         text.ExtractedText.Should().BeEmpty();
         text.LeftOutNote.Should().Be(SessionFileTextCheck.RefusedNote("agreement.pdf"));
         _hotIndex.DocumentCount.Should().Be(0);
-        sessions.Session!.UploadedFiles![0].IsRefused.Should().BeTrue();
+        sessions.Session!.UploadedFiles![0].IsNotUsable.Should().BeTrue();
     }
 
     [Fact]
@@ -718,8 +759,8 @@ public sealed class SessionFileLazyReindexSeamTests
             last = (await Check(reader, sessions).EnsureCheckedAsync(TenantA, SessionId, [file], CancellationToken.None))[0];
         }
 
-        last.IsRefused.Should().BeTrue();
-        sessions.Session!.UploadedFiles![0].IsRefused.Should().BeTrue();
+        last.IsNotUsable.Should().BeTrue();
+        sessions.Session!.UploadedFiles![0].IsNotUsable.Should().BeTrue();
     }
 
     private SessionFileTextCheck Check(FakeFileCheck shield, FakeFileCheck.SessionInMemory sessions) =>
