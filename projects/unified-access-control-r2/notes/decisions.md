@@ -4250,3 +4250,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 
 - 2026-12-31: PR 5135 (consolidation-r1, document names and notes as plain words): AGREE at 7b2a447e9d53f3dd794c778d3dfd2fccbe7801e7 when green. A small follow-up does the same for record names.
 - 2026-12-31: PR 5134: AGREE moved to 38fac5030e837a0ed7abb9a1b19dcee12a83e251 (line breaks and a note only).
+- 2026-12-31: PR 5136 (record names, follow-up of 5135): AGREE at 77c739d984783e33666fda424fa720872d3f3622 when green, lands after 5135.
