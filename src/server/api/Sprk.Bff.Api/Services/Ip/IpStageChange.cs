@@ -262,7 +262,8 @@ internal static partial class IpStageChange
 
         if (nonRoutine is not null)
         {
-            var closed = await CloseNonRoutineAsync(write!, stage, nonRoutine, user, closeRecords, logger, traceId, now, ct).ConfigureAwait(false);
+            var closed = await CloseNonRoutineAsync(
+                write!, stage, nonRoutine, user, entities, closeRecords, clock ?? TimeProvider.System, logger, traceId, now, ct).ConfigureAwait(false);
             if (correctsLapsed && closed is NoContent)
                 LogLapsedCorrected(id, nonRoutine, actingUser, logger, traceId);
             return closed;
@@ -855,10 +856,15 @@ internal static partial class IpStageChange
     /// (<see cref="IpKeyFieldChange.ReadStoredAsync"/>), never a client value. Known limit (as for Unsecure): the caller's rights are checked
     /// before the write and can change in between; the window is one request long, and a change of the right itself is refused by the version.</para>
     /// <para><b>Walls (task 031).</b> Not on this branch; <see cref="NonRoutineCloseWallHook"/> marks where the wall check runs.</para>
+    /// <para><b>After a refusal that this close itself can cause</b> (the right's version moved, the record's id is taken; the latter first as above, when the
+    /// right is unchanged) the stored rows decide (<see cref="IpProcessingJobStore.HeldAfterConflictAsync"/>): the right holds every column sent and the record
+    /// of this id names the same person and action, so the close is saved and goes on as after the commit. Else 409 <see cref="IpErrorCodes.ChangeConflict"/>;
+    /// rows that could not be read are 500 <see cref="IpErrorCodes.SaveNotConfirmed"/>. The right alone is not proof: another write can name the same person on a
+    /// right that already holds this stage and reason.</para>
     /// </remarks>
     private static async Task<IResult> CloseNonRoutineAsync(
-        CheckedWrite write, IpStatusRules.IpStage stage, IpStatusRules.IpClosedReason reason, IDataverseUserClient user,
-        DecisionRecordWriter? records, ILogger logger, string traceId, DateTimeOffset now, CancellationToken ct)
+        CheckedWrite write, IpStatusRules.IpStage stage, IpStatusRules.IpClosedReason reason, IDataverseUserClient user, IGenericEntityService entities,
+        DecisionRecordWriter? records, TimeProvider clock, ILogger logger, string traceId, DateTimeOffset now, CancellationToken ct)
     {
         var (id, stored) = (write.Right.RightId, write.Right.Stored);
         if (records is null)
@@ -917,18 +923,32 @@ internal static partial class IpStageChange
                     traceId);
             }
 
-            return ex.Reason switch
+            IResult NotConfirmed() => IpKeyFieldChange.Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.SaveNotConfirmed,
+                "The close could not be confirmed. Reload the record to see whether it was closed before trying again.", traceId);
+
+            if (ex.Reason is DecisionRecordRefusalReason.IpCloseRightChanged or DecisionRecordRefusalReason.IpCloseAlreadyRecorded)
             {
-                DecisionRecordRefusalReason.IpCloseRightChanged or DecisionRecordRefusalReason.IpCloseAlreadyRecorded =>
-                    IpKeyFieldChange.Problem(StatusCodes.Status409Conflict, IpErrorCodes.ChangeConflict,
-                        "The record changed while this change was being checked, so nothing was changed. Reload it and try again.", traceId),
+                // Of the record, who decided and what.
+                var decision = record.Create.Attributes.Where(a => a.Key is "sprk_confirmedby" or "sprk_actioncode").ToDictionary(a => a.Key, a => a.Value);
+                switch (await IpProcessingJobStore.HeldAfterConflictAsync(
+                    ex.InnerException ?? ex, entities, IpFamilyInvariant.RightTable, id, write.Fields, clock, logger, "[IP-STAGE-CHANGE]", traceId,
+                    andAlso: (IpReinstatementRecord.Table, record.RecordId, decision)).ConfigureAwait(false))
+                {
+                    case false:
+                        return IpKeyFieldChange.Problem(StatusCodes.Status409Conflict, IpErrorCodes.ChangeConflict,
+                            "The record changed while this change was being checked, so nothing was changed. Reload it and try again.", traceId);
+                    case null:
+                        return NotConfirmed();
+                }
+            }
+            else
+            {
                 // The transaction was refused, so it was rolled back: the last answer below.
-                DecisionRecordRefusalReason.CreateFailed when !IpKeyFieldChange.TransactionRefused(ex.InnerException) =>
-                    IpKeyFieldChange.Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.SaveNotConfirmed,
-                        "The close could not be confirmed. Reload the record to see whether it was closed before trying again.", traceId),
-                _ => IpKeyFieldChange.Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed,
-                    "The close could not be recorded as a Decision, so nothing was changed.", traceId),
-            };
+                return ex.Reason == DecisionRecordRefusalReason.CreateFailed && !IpKeyFieldChange.TransactionRefused(ex.InnerException)
+                    ? NotConfirmed()
+                    : IpKeyFieldChange.Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed,
+                        "The close could not be recorded as a Decision, so nothing was changed.", traceId);
+            }
         }
 
         logger.LogInformation("[IP-STAGE-CHANGE] {Id}: closed for non-routine reason {Reason} with Decision Record {RecordId} (traceId={TraceId})",

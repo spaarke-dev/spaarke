@@ -96,7 +96,7 @@ public class IpCloseWriterCallSiteGuardTests
     internal static readonly MemberSig CloseNonRoutine = Sig(StageChange, "CloseNonRoutineAsync",
         // The caller check's result first (DEF-40 (c)): a close without it does not compile (IpStageChangeAppWriteGuardTests).
         $"{StageChange}/CheckedWrite", "Sprk.Bff.Api.Services.Ip.IpStatusRules/IpStage", "Sprk.Bff.Api.Services.Ip.IpStatusRules/IpClosedReason",
-        "Sprk.Bff.Api.Infrastructure.Dataverse.IDataverseUserClient", RecordsWriter,
+        "Sprk.Bff.Api.Infrastructure.Dataverse.IDataverseUserClient", "Spaarke.Dataverse.IGenericEntityService", RecordsWriter, "System.TimeProvider",
         "Microsoft.Extensions.Logging.ILogger", "System.String", "System.DateTimeOffset", Ct);
 
     internal static readonly MemberSig BuildIpCloseDecision = Sig(RecordsWriter, "BuildIpCloseDecisionAsync", "Sprk.Bff.Api.Services.Signals.IpCloseDecisionRecordRequest", Ct);
