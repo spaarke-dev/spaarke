@@ -3556,7 +3556,7 @@ public static class ChatEndpoints
         var used = all.Where((_, i) => leftOut?.Contains(i) != true).ToList();
         var leftOutFiles = all.Where((_, i) => leftOut?.Contains(i) == true)
             .Select(a => new LeftOutFile(a.Filename, ChatTurnScanInput.FitsOneScan(typedMessage, [DocumentOf(a)]))).ToList();
-        var leftOutNames = leftOutFiles.Select(f => f.Name).ToList();
+        var leftOutNames = leftOutFiles.Select(f => ModelFileName.Of(f.Name)).ToList();
 
         var documents = used.Select(DocumentOf).ToList();
         if (leftOutNames.Count > 0)
@@ -3578,7 +3578,7 @@ public static class ChatEndpoints
             Without = leftOut is null ? places => BuildTurnScanInput(typedMessage, attachments, answered, places) : null,
         };
 
-        static string DocumentOf(ChatMessageAttachment file) => $"{file.Filename}\n{file.TextContent}";
+        static string DocumentOf(ChatMessageAttachment file) => $"{ModelFileName.Of(file.Filename)}\n{file.TextContent}";
     }
 
     /// <summary>

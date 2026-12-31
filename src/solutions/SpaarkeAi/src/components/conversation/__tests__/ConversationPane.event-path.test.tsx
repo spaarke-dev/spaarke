@@ -528,6 +528,15 @@ describe('Event path — stream events render in the conversation surface', () =
     expect(chip).toHaveTextContent('Yes — summarize it');
   });
 
+  it('an error of the event run shows a file name in it as plain words', async () => {
+    const run = await startedRun();
+    await act(async () => {
+      run.handlers.onError?.('"[a](b)_c.pdf" contained no readable text.');
+    });
+
+    expect(injectedMessages.map((m) => m.content)).toContain('"\\[a\\](b)\\_c.pdf" contained no readable text.');
+  });
+
   it('event_notice renders the subtle notice; notice chips render when present', async () => {
     const run = await startedRun();
     const chips = [{ targetBindingId: 'b-manual-run', label: 'Run it now', args: { fileIds: ['doc-1'] } }];

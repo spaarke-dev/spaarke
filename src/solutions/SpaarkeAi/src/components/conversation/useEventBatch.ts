@@ -38,7 +38,7 @@ import {
   formatNoticeMessage,
   type EventClassificationData,
 } from "./DocumentUploadedEventStream";
-import { makeLocalAssistantMessage, makeFileStatusMessage } from "./summarizeRouting";
+import { escapeMarkdown, makeLocalAssistantMessage, makeFileStatusMessage } from "./summarizeRouting";
 
 const EVENT_BATCH_FALLBACK_MS = 30_000;
 
@@ -270,8 +270,8 @@ export function useEventBatch(deps: EventBatchDeps): EventBatchMachine {
           if (isLatestUpload()) onChips(raw);
         },
         onError: (message) => {
-          // Server `error` content is the safe message by contract.
-          say(makeLocalAssistantMessage(message || EVENT_FAILURE_MESSAGE));
+          // Server `error` content is the safe message by contract; plain text that can name a file.
+          say(makeLocalAssistantMessage(message ? escapeMarkdown(message) : EVENT_FAILURE_MESSAGE));
         },
       },
     })

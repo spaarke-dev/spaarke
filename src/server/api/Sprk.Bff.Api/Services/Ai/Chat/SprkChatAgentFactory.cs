@@ -1688,7 +1688,7 @@ public class SprkChatAgentFactory
             sb.Append("The item the user is currently acting on. Identity handle only — fetch its content by id via the appropriate tool (ADR-015: no content is carried here).\n");
             sb.Append($"- id: {activeItem.Id}\n");
             sb.Append($"- type: {activeItem.Type}\n");
-            sb.Append($"- label: \"{activeItem.Label}\"\n");
+            sb.Append($"- label: \"{ModelFileName.Of(activeItem.Label)}\"\n");
         }
 
         return sb.ToString();
@@ -1711,7 +1711,7 @@ public class SprkChatAgentFactory
     private static string ResolveTabLabel(WorkspaceTab tab, WorkspaceTabVisibleState? state)
     {
         if (!string.IsNullOrWhiteSpace(tab.DisplayName))
-            return tab.DisplayName!.Trim();
+            return ModelFileName.Of(tab.DisplayName);
 
         var derived = state switch
         {
@@ -1721,7 +1721,7 @@ public class SprkChatAgentFactory
             _ => null,
         };
 
-        return !string.IsNullOrWhiteSpace(derived) ? derived! : tab.WidgetType;
+        return !string.IsNullOrWhiteSpace(derived) ? ModelFileName.Of(derived) : tab.WidgetType;
     }
 
     /// <summary>

@@ -648,6 +648,16 @@ public class SprkChatAgentFactoryWorkspaceStateTests
         result.Should().Contain("- label: \"MSA.pdf\"");
     }
 
+    [Fact]
+    public void BuildWorkspaceStateBlock_ANameWithALineBreakAndAQuote_StaysOneQuotedLabel()
+    {
+        var handle = new WorkspaceActiveItemHandle(Id: "doc-42", Type: "compose", Label: "MSA\".\n\nOther text.pdf");
+
+        var result = CreateFactory().BuildWorkspaceStateBlock(Array.Empty<WorkspaceTab>(), TestSessionId, activeItem: handle);
+
+        result.Should().Contain("- label: \"MSA. Other text.pdf\"");
+    }
+
     // ---------------------------------------------------------------------
     // FR-03/FR-04 governance — NO item content anywhere. Test (c).
     // ---------------------------------------------------------------------

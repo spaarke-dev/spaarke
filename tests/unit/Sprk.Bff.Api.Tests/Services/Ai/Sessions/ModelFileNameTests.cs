@@ -1,7 +1,9 @@
 using FluentAssertions;
 using Sprk.Bff.Api.Api.Ai;
 using Sprk.Bff.Api.Models.Ai.Chat;
+using Sprk.Bff.Api.Models.Workspace;
 using Sprk.Bff.Api.Services.Ai.Chat;
+using Sprk.Bff.Api.Services.Ai.Chat.Middleware;
 using Sprk.Bff.Api.Services.Ai.LinearConsumers;
 using Sprk.Bff.Api.Services.Ai.Sessions;
 using Xunit;
@@ -18,6 +20,7 @@ public class ModelFileNameTests
     [InlineData("Lease (final) - Müller & Co_v2.pdf", "Lease (final) - Müller & Co_v2.pdf")]
     [InlineData(Name, Shown)]
     [InlineData("a\u0000b\u2028c\u202Ed.pdf", "a b cd.pdf")]
+    [InlineData("le\U000E0041\U000E0042ase.pdf", "lease.pdf")]
     [InlineData("\u201Clease\u201D.pdf", "lease.pdf")]
     [InlineData("  lease.pdf\n", "lease.pdf")]
     [InlineData("\"\n\"", "file")]
@@ -43,9 +46,9 @@ public class ModelFileNameTests
     [Fact]
     public void Of_DoesNotCutACharacterInTwo()
     {
-        var name = ModelFileName.Of("a" + string.Concat(Enumerable.Repeat("\U0001F4C4", 100)) + ".pdf");
+        var name = ModelFileName.Of(string.Concat(Enumerable.Repeat("\U0001F4C4", 100)) + ".pdf");
 
-        name.Length.Should().BeLessThanOrEqualTo(ModelFileName.MaxLength);
+        name.Should().HaveLength(ModelFileName.MaxLength - 1).And.EndWith("….pdf");
         name.EnumerateRunes().Should().NotContain(System.Text.Rune.ReplacementChar);
     }
 
@@ -59,6 +62,9 @@ public class ModelFileNameTests
             SprkChatAgentFactory.BuildSessionFilesManifestSuffix([file], "f1"),
             ChatEndpoints.ComposeMessageWithAttachments("Hello", [attachment]),
             ChatEndpoints.ComposeMessageWithAttachments("Hello", [], [Name]),
+            ChatEndpoints.BuildTurnScanInput("Hello", [attachment], null).Documents[0],
+            PromptShieldChatMiddleware.LeftOutTogetherNote(Name),
+            SprkChatAgentFactory.FormatVisibleStateFields(new WorkspaceTabVisibleState.DocumentViewer(Name, "application/pdf", 10, false, null)),
             SessionFileTextCheck.RefusedNote(Name),
             SessionFileTextCheck.NotInFullNote(Name),
             SessionFileTextCheck.NotReachedNote(Name),
@@ -67,6 +73,6 @@ public class ModelFileNameTests
 
         texts.Should().AllSatisfy(text => text.Should().Contain(Shown).And.NotContain("Other\ttext"));
         texts[0].Should().Contain($"{Shown} (active) [fileId f1]").And.Contain($"({Shown}, fileId f1)");
-        texts[3].Should().Contain($"\"{Shown}\"");
+        texts[4].Should().Contain($"\"{Shown}\"");
     }
 }

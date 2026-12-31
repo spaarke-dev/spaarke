@@ -17,16 +17,16 @@ internal static class ModelFileName
     public static string Of(string? fileName)
     {
         var name = new StringBuilder(Math.Min(fileName?.Length ?? 0, 2 * MaxLength));
-        foreach (var c in fileName ?? string.Empty)
+        foreach (var c in (fileName ?? string.Empty).EnumerateRunes())
         {
-            if (char.IsWhiteSpace(c) || char.IsControl(c))
+            if (Rune.IsWhiteSpace(c) || Rune.IsControl(c))
             {
                 if (name.Length > 0 && name[^1] != ' ')
                 {
                     name.Append(' ');
                 }
             }
-            else if (!IsDoubleQuote(c) && char.GetUnicodeCategory(c) != UnicodeCategory.Format)
+            else if (!IsDoubleQuote(c) && Rune.GetUnicodeCategory(c) != UnicodeCategory.Format)
             {
                 name.Append(c);
             }
@@ -63,5 +63,5 @@ internal static class ModelFileName
         return $"{name[..keep]}…{extension}";
     }
 
-    private static bool IsDoubleQuote(char c) => c is '"' or '\u201C' or '\u201D' or '\u201E' or '\u201F' or '\uFF02';
+    private static bool IsDoubleQuote(Rune c) => c.Value is '"' or '\u201C' or '\u201D' or '\u201E' or '\u201F' or '\uFF02';
 }
