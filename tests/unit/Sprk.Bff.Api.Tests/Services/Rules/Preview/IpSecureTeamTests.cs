@@ -8,6 +8,7 @@ using Spaarke.Rules.Data;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Services.Access;
 using Sprk.Bff.Api.Tests.DataMutation.ExternalAccess;
+using Sprk.Bff.Api.Tests.Shared.Ip;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Services.Rules.PreviewRun;
@@ -23,8 +24,8 @@ public class IpSecureTeamTests
     private static readonly IpSecureTeamStatement Stated = new IpSecureTeamStatement.Team(Unit, UnitName, OwnerTeam, TeamName);
     private static readonly IpSecureTeamStatement NoneStated = new IpSecureTeamStatement.None(SecureRecordOwnerTeam.DefaultBusinessUnitName, bffHadSecureSettings: false);
 
-    private static Task<Guid?> FindAsync(SecureChildShareWorld world, IpSecureTeamStatement statement) =>
-        IpSecureTeam.FindAsync(SecureChildShareWorld.EntitiesOver(() => world).Object, statement, CancellationToken.None);
+    private static async Task<Guid?> FindAsync(SecureChildShareWorld world, IpSecureTeamStatement statement) =>
+        await IpSecureTeam.FindAsync(await IpFactProofWorld.OverAsync(SecureChildShareWorld.EntitiesOver(() => world)), statement, CancellationToken.None);
 
     private static async Task<string> CodeOfAsync(Func<Task> find) => (await find.Should().ThrowAsync<IpRunCannotStartException>()).Which.Code;
 
@@ -133,8 +134,9 @@ public class IpSecureTeamTests
             _ => new EntityCollection { MoreRecords = true },
         });
 
+        var proof = await IpFactProofWorld.OverAsync(entities);
         foreach (var statement in new[] { Stated, NoneStated })
-            (await CodeOfAsync(() => IpSecureTeam.FindAsync(entities.Object, statement, CancellationToken.None))).Should().Be(IpSecureTeam.NotAnsweredCode);
+            (await CodeOfAsync(() => IpSecureTeam.FindAsync(proof, statement, CancellationToken.None))).Should().Be(IpSecureTeam.NotAnsweredCode);
     }
 
     [Fact]
@@ -143,10 +145,11 @@ public class IpSecureTeamTests
         using var stopped = new CancellationTokenSource();
         var entities = new Mock<IGenericEntityService>(MockBehavior.Strict);
         entities.Setup(e => e.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>())).ThrowsAsync(new TaskCanceledException());
+        var proof = await IpFactProofWorld.OverAsync(entities);
 
-        (await CodeOfAsync(() => IpSecureTeam.FindAsync(entities.Object, NoneStated, stopped.Token))).Should().Be(IpSecureTeam.NotAnsweredCode);
+        (await CodeOfAsync(() => IpSecureTeam.FindAsync(proof, NoneStated, stopped.Token))).Should().Be(IpSecureTeam.NotAnsweredCode);
         await stopped.CancelAsync();
-        await ((Func<Task>)(() => IpSecureTeam.FindAsync(entities.Object, NoneStated, stopped.Token))).Should().ThrowAsync<OperationCanceledException>();
+        await ((Func<Task>)(() => IpSecureTeam.FindAsync(proof, NoneStated, stopped.Token))).Should().ThrowAsync<OperationCanceledException>();
     }
 
     // ── What can be stated ──────────────────────────────────────────────────────────────────────

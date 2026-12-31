@@ -72,10 +72,11 @@ internal static class WholeRead
         return found;
     }
 
-    /// <summary><paramref name="entities"/> for shared code that sends its own queries: each of them is read to its end here.</summary>
+    /// <summary><paramref name="entities"/> for shared code that sends its own queries: each of them is read to its end here, but one with a top (<see cref="WholeReadService"/>).</summary>
     internal static IGenericEntityService Over(IGenericEntityService entities) => new WholeReadService(entities);
 
-    private static IpFactsNotReadException NotWhole(QueryExpression query, string why) => new($"The rows of {query.EntityName} were not read to the end: {why}.");
+    /// <summary>The failure of <paramref name="query"/>. It names the table only.</summary>
+    internal static IpFactsNotReadException NotWhole(QueryExpression query, string why) => new($"The rows of {query.EntityName} were not read to the end: {why}.");
 }
 
 /// <summary>Rows that the facts of a page of rights need were not read, or not all of them. It says nothing about a right, and names none: the page is tried again.</summary>
@@ -85,16 +86,26 @@ internal sealed class IpFactsNotReadException(string message) : InvalidOperation
 /// The application's Dataverse service for reads only: a query is read to its end (<see cref="WholeRead.RowsAsync"/>), a record by its id as it is. Every other member throws, the
 /// writes and the question "who am I" too.
 /// </summary>
-/// <remarks><b>Component justification (CLAUDE.md section 11).</b> Existing: <c>WriteRefusingEntityService</c> of the BFF, which this library may not reference and which does not
+/// <remarks>
+/// <para><b>A query with a top</b> is sent as it is, because its caller asks for the first rows and not for all of them (<see cref="IpSecureTeam"/> and
+/// <see cref="ApplicationDecisionRecord"/> ask for two, to know that it is not one). That caller judges the answer, <c>MoreRecords</c> included. No answer throws here too.</para>
+/// <para><b>Component justification (CLAUDE.md section 11).</b> Existing: <c>WriteRefusingEntityService</c> of the BFF, which this library may not reference and which does not
 /// follow pages. Extension: <c>IpRightParents</c> and <see cref="IpRenewalHistorySource"/> send their own queries and take a service. Cost of doing nothing: a parent on a page that
-/// was not fetched would look like a parent that does not exist.</remarks>
+/// was not fetched would look like a parent that does not exist.</para>
+/// </remarks>
 internal sealed class WholeReadService(IGenericEntityService entities) : IGenericEntityService
 {
     private readonly IGenericEntityService _entities = entities ?? throw new ArgumentNullException(nameof(entities));
 
-    /// <summary>Every row of the query, as one answer.</summary>
-    public async Task<EntityCollection> RetrieveMultipleAsync(QueryExpression query, CancellationToken ct = default) =>
-        new([.. await WholeRead.RowsAsync(_entities, query, ct).ConfigureAwait(false)]);
+    /// <summary>Every row of the query, as one answer; of a query with a top, the answer as it is.</summary>
+    /// <exception cref="IpFactsNotReadException">No answer, or one that is not whole.</exception>
+    public async Task<EntityCollection> RetrieveMultipleAsync(QueryExpression query, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        return query.TopCount is null
+            ? new([.. await WholeRead.RowsAsync(_entities, query, ct).ConfigureAwait(false)])
+            : await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false) ?? throw WholeRead.NotWhole(query, "no answer");
+    }
 
     /// <summary>One record by its id.</summary>
     public Task<Entity> RetrieveAsync(string entityLogicalName, Guid id, string[] columns, CancellationToken ct = default) =>

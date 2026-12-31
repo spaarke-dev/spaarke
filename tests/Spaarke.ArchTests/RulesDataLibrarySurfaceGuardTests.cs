@@ -308,7 +308,7 @@ public sealed class RulesDataLibrarySurfaceGuardTests
         ["WholeRead.RowsAsync(query)"] = "a query of the library, or of the shared rule on ordinary rights, sent as it is but page by page",
         ["WholeReadService.RetrieveAsync(columns)"] = "handed on as they are",
         ["WholeReadService.RetrieveAsync(entityLogicalName)"] = "handed on as it is",
-        ["WholeReadService.RetrieveMultipleAsync(query)"] = "handed to WholeRead.RowsAsync",
+        ["WholeReadService.RetrieveMultipleAsync(query)"] = "handed to WholeRead.RowsAsync; one with a top is sent as it is",
         ["WholeReadService.Spaarke.Dataverse.IGenericEntityService.AssociateAsync(entityLogicalName)"] = "part of the Dataverse service that the library does not use: throws, reads and writes nothing",
         ["WholeReadService.Spaarke.Dataverse.IGenericEntityService.BulkUpdateAsync(entityLogicalName)"] = "part of the Dataverse service that the library does not use: throws, reads and writes nothing",
         ["WholeReadService.Spaarke.Dataverse.IGenericEntityService.BulkUpdateAsync(updates)"] = "part of the Dataverse service that the library does not use: throws, reads and writes nothing",

@@ -13,13 +13,21 @@ namespace Spaarke.Rules.Data;
 /// <param name="RightId">The right.</param>
 /// <param name="Document">Its document, the same as every other reader of these rows gives.</param>
 /// <param name="Rights">Every right whose facts went into the document, and the right itself.</param>
-internal sealed record IpFactPageItem(Guid RightId, JsonElement Document, IReadOnlySet<Guid> Rights);
+/// <param name="ParentId">The parent right it had when it was read, whose facts the document holds.</param>
+/// <param name="FamilyId">The family it had when it was read, whose facts the document holds.</param>
+internal sealed record IpFactPageItem(Guid RightId, JsonElement Document, IReadOnlySet<Guid> Rights, Guid? ParentId, Guid? FamilyId);
 
 /// <summary>What <see cref="IpFactPageReader.ReadAsync"/> gives for a page of rights.</summary>
 /// <param name="Items">The documents, in the order the rights were asked for.</param>
 /// <param name="NotRead">Rights without a document that say nothing about themselves: there was no row, or a row of theirs changed while the page was read.</param>
-/// <param name="LeftOut">How many rights are left out because they, or a right or family their facts name, are not ordinary or cannot be told. The number only.</param>
+/// <param name="LeftOut">How many rights are left out because they, or a right or family their facts name, are not ordinary or cannot be told. The number only, for the sum of a run.</param>
 internal sealed record IpFactPage(IReadOnlyList<IpFactPageItem> Items, IReadOnlyList<Guid> NotRead, int LeftOut);
+
+/// <summary>What <see cref="IpFactPageReader.StillOrdinaryAsync"/> gives for the items of a page. A type of its own, so that a page that was not asked about is not stored for one that was.</summary>
+/// <param name="Items">The items that may be stored now.</param>
+/// <param name="NotRead">Rights whose document is not of now: they have another parent or family than it was made with, or no row. The next run reads them.</param>
+/// <param name="LeftOut">How many items may not be stored because their right, or one whose facts went in, is not ordinary now or cannot be told. The number only.</param>
+internal sealed record IpFactPageToStore(IReadOnlyList<IpFactPageItem> Items, IReadOnlyList<Guid> NotRead, int LeftOut);
 
 /// <summary>
 /// The facts of a page of IP rights, read as a background application: ordinary rights only, and for each of them the document that <see cref="IpFactAssembly"/> and
@@ -34,7 +42,7 @@ internal sealed record IpFactPage(IReadOnlyList<IpFactPageItem> Items, IReadOnly
 /// that was not read makes its right not read; the next run reads it.</para>
 /// <para><b>Before a result is stored</b> the caller asks <see cref="StillOrdinaryAsync"/>.</para>
 /// <para><b>Nothing is an empty answer by accident.</b> Every query is read to its end (<see cref="WholeRead"/>). What was not read throws, and the page is tried again.</para>
-/// <para><b>Logs</b> carry ids and codes, and of the rights left out their number only.</para>
+/// <para><b>Logs</b> carry ids and codes, and nothing of the rights left out. Their number is for a whole run: of a small page it can point to a right.</para>
 /// <para><b>Component justification (CLAUDE.md section 11).</b> Existing: <c>IpFactSource</c> of the BFF reads one right, and one that is not ordinary too. Extension: it holds the
 /// questions about a person, which this library may not know, and it asks one right after the other. Cost of doing nothing: the rules job has no facts it may read.</para>
 /// </remarks>
@@ -43,8 +51,9 @@ internal sealed class IpFactPageReader
     /// <summary>The rights in one query for the rows that belong to them.</summary>
     internal const int RightsPerQuery = 100;
 
-    /// <summary>The rights in one query for renewal rows: each adds the ids of its <see cref="IpRenewalRowId.MaxPeriod"/> periods to it.</summary>
-    internal const int RightsPerRenewalQuery = 10;
+    /// <summary>The rights in one query for renewal rows. Each adds its own id and the row ids of its <see cref="IpRenewalRowId.MaxPeriod"/> periods, so five make 1,005 values: SQL Server
+    /// takes at most 2,100 parameters in one query, and Dataverse adds some of its own.</summary>
+    internal const int RightsPerRenewalQuery = 5;
 
     // What a background application's document is built with. Constants, so that no caller can choose otherwise.
     private const bool ReadAsApplication = true;
@@ -65,20 +74,21 @@ internal sealed class IpFactPageReader
     private readonly Func<CancellationToken, Task<Guid?>> _secureOwnerTeam;
     private readonly ILogger<IpFactPageReader> _logger;
 
-    /// <param name="entities">Reads as the application.</param>
+    /// <param name="proof">The run's proof; every read is sent over its connection.</param>
     /// <param name="me">The BFF's application user, whose renewal rows count. Not the identity that reads.</param>
-    /// <param name="reinstatements">Reads the rights' lasting reinstatements.</param>
+    /// <param name="reinstatements">Reads the rights' lasting reinstatements, over the connection of <paramref name="proof"/> (<see cref="IpFactReadProof.Entities"/>).</param>
     /// <param name="references">The reference rows, loaded for this run.</param>
-    /// <param name="secureOwnerTeam">The Secure Record owner team; null only when this environment has none. It throws when that cannot be told.</param>
+    /// <param name="secureOwnerTeam">The Secure Record owner team; null only when this environment has none. It throws when that cannot be told. It is
+    /// <see cref="IpSecureTeam.FindAsync"/> over the same proof.</param>
     /// <param name="logger">Takes ids and codes.</param>
     internal IpFactPageReader(
-        IGenericEntityService entities, Guid me, IpReinstatementReader reinstatements, IpFactReferenceTables references,
+        IpFactReadProof proof, Guid me, IpReinstatementReader reinstatements, IpFactReferenceTables references,
         Func<CancellationToken, Task<Guid?>> secureOwnerTeam, ILogger<IpFactPageReader> logger)
     {
-        ArgumentNullException.ThrowIfNull(entities);
+        ArgumentNullException.ThrowIfNull(proof);
         if (me == Guid.Empty)
             throw new ArgumentException("The application's own identity is unknown; no renewal history can be judged.", nameof(me));
-        _entities = WholeRead.Over(entities);
+        _entities = proof.Entities;
         _me = me;
         _reinstatements = reinstatements ?? throw new ArgumentNullException(nameof(reinstatements));
         _references = references ?? throw new ArgumentNullException(nameof(references));
@@ -126,23 +136,33 @@ internal sealed class IpFactPageReader
 
         LogHistories(page, histories);
         var items = page.Subjects().Select(s => new IpFactPageItem(
-            s.Id, IpFactReadModel.ToElement(IpFactReadModel.Build(WorldOf(s, ofRights, histories, runs), asOf)), s.RightsInDocument())).ToList();
-        _logger.LogInformation("IP facts of a page read | Documents: {Documents} | NotRead: {NotRead} | LeftOut: {LeftOut}",
-            items.Count, page.NotRead.Count, page.LeftOut.Count);
+            s.Id, IpFactReadModel.ToElement(IpFactReadModel.Build(WorldOf(s, ofRights, histories, runs), asOf)), s.RightsInDocument(), s.ParentId, s.FamilyId)).ToList();
+        _logger.LogInformation("IP facts of a page read | Documents: {Documents} | NotRead: {NotRead}",
+            items.Count, page.NotRead.Count);
         return new IpFactPage(items, page.NotRead, page.LeftOut.Count);
     }
 
-    /// <summary>The items of <paramref name="page"/> that may be stored now: the right and every right whose facts went in are ordinary, by rows, chains and a team that are
-    /// read now.</summary>
+    /// <summary>The items of <paramref name="page"/> that may be stored now, by rows, chains and a team that are read now: the right and every right whose facts went in are ordinary, and
+    /// the right still has the parent and the family that its document was made with.</summary>
     /// <exception cref="IpFactsNotReadException">Something was not read: nothing of the page may be stored.</exception>
-    internal async Task<IReadOnlyList<IpFactPageItem>> StillOrdinaryAsync(IpFactPage page, CancellationToken ct)
+    internal async Task<IpFactPageToStore> StillOrdinaryAsync(IpFactPage page, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(page);
         if (page.Items.Count == 0)
-            return [];
+            return new IpFactPageToStore([], [], 0);
         var chains = new Chains(_entities, await SecureOwnerTeamAsync(ct).ConfigureAwait(false));
         await chains.JudgeAsync(page.Items.SelectMany(i => i.Rights.Append(i.RightId)).ToList(), ct).ConfigureAwait(false);
-        return page.Items.Where(i => i.Rights.Append(i.RightId).All(id => chains.Find(id) is not null)).ToList();
+
+        // What is not ordinary comes first: a right that moved as well is counted, not named.
+        Fate FateOf(IpFactPageItem item) =>
+            !item.Rights.Where(id => id != item.RightId).All(id => chains.Find(id) is not null) ? Fate.LeftOut
+            : chains.IsMissing(item.RightId) ? Fate.NotRead
+            : chains.Find(item.RightId) is not { } now ? Fate.LeftOut
+            : now.ParentId == item.ParentId && now.FamilyId == item.FamilyId ? Fate.In
+            : Fate.NotRead;
+
+        var fates = page.Items.ToLookup(FateOf);
+        return new IpFactPageToStore([.. fates[Fate.In]], [.. fates[Fate.NotRead].Select(i => i.RightId)], fates[Fate.LeftOut].ToList().Count);
     }
 
     /// <summary>Whether each of <paramref name="owners"/> has an answer about its reinstatement. One without is neither "none" nor withheld: its right has no document.</summary>

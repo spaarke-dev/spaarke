@@ -1,6 +1,5 @@
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
-using Spaarke.Dataverse;
 
 namespace Spaarke.Rules.Data;
 
@@ -32,12 +31,12 @@ internal sealed class IpFactReferenceTables
         _linkTypes = linkTypes;
     }
 
-    /// <summary>Reads the five tables, each to its end.</summary>
-    internal static async Task<IpFactReferenceTables> LoadAsync(IGenericEntityService entities, CancellationToken ct)
+    /// <summary>Reads the five tables, each to its end, over the connection of <paramref name="proof"/>.</summary>
+    internal static async Task<IpFactReferenceTables> LoadAsync(IpFactReadProof proof, CancellationToken ct)
     {
-        ArgumentNullException.ThrowIfNull(entities);
+        ArgumentNullException.ThrowIfNull(proof);
         async Task<IReadOnlyDictionary<Guid, T>> TableAsync<T>(string table, IReadOnlyList<string> columns, Func<Entity, T> map) =>
-            (await WholeRead.RowsAsync(entities, new QueryExpression(table) { ColumnSet = new ColumnSet([.. columns]) }, ct).ConfigureAwait(false))
+            (await WholeRead.RowsAsync(proof.Entities, new QueryExpression(table) { ColumnSet = new ColumnSet([.. columns]) }, ct).ConfigureAwait(false))
             .ToDictionary(row => row.Id, map);
 
         return new IpFactReferenceTables(
