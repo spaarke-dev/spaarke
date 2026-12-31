@@ -70,6 +70,16 @@ public sealed class PromptShieldChatMiddleware : ISprkChatAgent
         "Your message could not be processed due to a security policy violation. " +
         "Please rephrase and try again.";
 
+    /// <summary>Marks the update that ends a turn without an answer (<see cref="IsUnansweredTurn"/>).</summary>
+    private const string UnansweredTurnKey = "spaarke.turn.unanswered";
+
+    /// <summary>
+    /// Whether <paramref name="update"/> ends a turn that is not answered. The caller runs no model step after such a turn:
+    /// no follow-up suggestions and no title made by a model.
+    /// </summary>
+    internal static bool IsUnansweredTurn(ChatResponseUpdate update) =>
+        update.AdditionalProperties?.ContainsKey(UnansweredTurnKey) == true;
+
     private readonly ISprkChatAgent _inner;
     private readonly IServiceProvider _rootServices;
     private readonly SafetyPerimeterSignal _signal;
@@ -142,7 +152,11 @@ public sealed class PromptShieldChatMiddleware : ISprkChatAgent
             // Coherent user-facing response via the NORMAL token channel: the endpoint's stream loop
             // renders update.Text as a `token` SSE event, so the user sees an ordinary assistant message
             // — never a protocol-level error frame or a silent hang. The inner LLM/tool loop is skipped.
-            var blockUpdate = new ChatResponseUpdate { Role = ChatRole.Assistant };
+            var blockUpdate = new ChatResponseUpdate
+            {
+                Role = ChatRole.Assistant,
+                AdditionalProperties = new AdditionalPropertiesDictionary { [UnansweredTurnKey] = true },
+            };
             blockUpdate.Contents.Add(new TextContent(InjectionBlockedMessage));
             yield return blockUpdate;
             yield break;

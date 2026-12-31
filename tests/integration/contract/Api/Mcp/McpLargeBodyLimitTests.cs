@@ -149,8 +149,12 @@ public sealed class McpLargeBodyLimitTests
 
         var pending = SendContentAsync(host, stalled);
         await UntilAsync(host, s => s.Free == McpLargeBodyGate.MaxConcurrent - 1, "the request has a place and still sends");
-        time.Advance(McpLargeBodyGate.MaxBodyRead);
-        await UntilAsync(host, s => s.Free == McpLargeBodyGate.MaxConcurrent, "a stalled sender must not keep the place from everyone else");
+        // The gate takes the place just before it starts the deadline, so one early Advance could miss it (#5098): advance on every turn.
+        await UntilAsync(
+            host,
+            s => s.Free == McpLargeBodyGate.MaxConcurrent,
+            "a stalled sender must not keep the place from everyone else",
+            onEachTurn: () => time.Advance(McpLargeBodyGate.MaxBodyRead));
         stalled.End(); // HttpClient hands over a response only once the content has finished
 
         using var response = await pending;
@@ -192,12 +196,14 @@ public sealed class McpLargeBodyLimitTests
         return places;
     }
 
-    /// <summary>Yields until the host's places look as expected; fails after 30 s of real time.</summary>
-    private static async Task UntilAsync(McpTestHost host, Func<(long Free, long Waiting), bool> reached, string because)
+    /// <summary>Yields until the host's places look as expected, running <paramref name="onEachTurn"/> before each yield; fails after 30 s of real time.</summary>
+    private static async Task UntilAsync(
+        McpTestHost host, Func<(long Free, long Waiting), bool> reached, string because, Action? onEachTurn = null)
     {
         using var giveUp = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         while (!reached(host.LargeBodies.Snapshot()) && !giveUp.IsCancellationRequested)
         {
+            onEachTurn?.Invoke();
             await Task.Yield();
         }
 

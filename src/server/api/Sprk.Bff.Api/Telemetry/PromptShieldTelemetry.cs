@@ -27,6 +27,13 @@ public sealed class PromptShieldTelemetry : IDisposable
     private readonly Meter _meter;
     private readonly Counter<long> _blockedTotal;
     private readonly Histogram<double> _latencyMs;
+    private volatile bool _hasCompletedScan;
+
+    /// <summary>
+    /// True once a scan has got its answers since the process started. <see cref="PromptShieldService"/> reads it to choose the time
+    /// limit; it is kept here because the service is created per request.
+    /// </summary>
+    public bool HasCompletedScan => _hasCompletedScan;
 
     public PromptShieldTelemetry()
     {
@@ -48,6 +55,8 @@ public sealed class PromptShieldTelemetry : IDisposable
     /// </summary>
     public void RecordScan(PromptShieldResult result, double latencyMs)
     {
+        _hasCompletedScan = true;
+
         if (result.IsBlocked)
         {
             var reason = result.BlockReason switch

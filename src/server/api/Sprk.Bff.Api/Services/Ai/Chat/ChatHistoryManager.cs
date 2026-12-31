@@ -117,13 +117,16 @@ public sealed class ChatHistoryManager
     /// with the new message is returned.</param>
     /// <param name="message">The message to add.</param>
     /// <param name="ct">Cancellation token.</param>
+    /// <param name="titleFromModel">False for the message of a turn that is not answered: a title it gives
+    /// the session is the start of the message, and no model is called.</param>
     /// <returns>The updated <see cref="ChatSession"/> with the new message appended.</returns>
     /// <exception cref="SdapProblemException">The session is deleted or cannot be read now
     /// (<see cref="ChatSessionManager.GetSessionToSaveAsync"/>); it is not saved.</exception>
     public async Task<ChatSession> AddMessageAsync(
         ChatSession session,
         ChatMessage message,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        bool titleFromModel = true)
     {
         _logger.LogInformation(
             "Adding {Role} message to session {SessionId} (seq={SeqNum}, tenant={TenantId})",
@@ -158,7 +161,9 @@ public sealed class ChatHistoryManager
         string? title = null;
         if (isFirstOfPerson && string.IsNullOrWhiteSpace(session.Title))
         {
-            title = await GenerateSessionTitleAsync(message.Content, ct);
+            title = titleFromModel
+                ? await GenerateSessionTitleAsync(message.Content, ct)
+                : BuildFallbackTitle(message.Content);
         }
 
         // 2. Append the message to the session as it is stored now, with everything that was saved to it while the
