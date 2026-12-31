@@ -73,7 +73,10 @@ public sealed class InvoiceDecisionNoteWritersGuardTests
         (typeof(InvoiceSubmissionPersister), "FillInvoice"),
     ];
 
-    private static readonly Assembly[] Scanned = [typeof(InvoiceSubmissionPersister).Assembly, typeof(IGenericEntityService).Assembly, OnboardingJobHostAssembly.Value];
+    private static readonly Assembly[] Scanned = [typeof(InvoiceSubmissionPersister).Assembly, typeof(IGenericEntityService).Assembly, OnboardingJobHostAssembly.Value, RulesDataLibrary.Assembly];
+
+    [Fact(DisplayName = "414c control: the scan reads the library Spaarke.Rules.Data too")]
+    public void TheLibrary_IsScanned() => Assert.Contains(typeof(IpRenewalHistorySource), Scanned.SelectMany(a => a.GetTypes()));
 
     [Fact(DisplayName = "095f-2a EB-D-240: only the lifecycle transition, the override release and the totals path name sprk_invoice.sprk_decisionnote")]
     public void OnlyTheReviewedWritersNameTheDecisionNote()

@@ -1,6 +1,6 @@
 using Spaarke.Dataverse.Ip;
 
-namespace Sprk.Bff.Api.Services.Ip.Renewals;
+namespace Spaarke.Rules.Data;
 
 /// <summary>The stored values of a <c>sprk_iprenewal</c> row that decide whether it counts as renewal history, and what it says.</summary>
 internal interface IIpRenewalHistoryRow
@@ -127,7 +127,7 @@ internal abstract class IpRenewalJudgedHistory<T>
 
 /// <summary>
 /// spaarke-ip-module-r1: THE one judgement of a right's renewal history, shared by the fact document (<see cref="IpFactReadModel"/>), W3
-/// (<see cref="IpRenewalPeriodRules.Decide"/>) and, for its one row, W5 (<see cref="IpRenewalDecisionRules"/>), so the engine plans from exactly
+/// (<c>IpRenewalPeriodRules.Decide</c>) and, for its one row, W5 (<c>IpRenewalDecisionRules</c>), so the engine plans from exactly
 /// the history W3 enforces. Pure: the rows and the creators' kinds are read by <see cref="IpRenewalHistorySource"/>.
 /// </summary>
 /// <remarks>
@@ -142,7 +142,7 @@ internal abstract class IpRenewalJudgedHistory<T>
 /// <para><b>After a reinstatement.</b> A right that lapsed and was reinstated can keep a row of a period that lapsed. A row without a design item
 /// whose last covered period is at or below <c>Judge</c>'s <c>skippedThroughPeriod</c> (from <see cref="IpReinstatementReader"/>) is closed history
 /// (<see cref="IsSkipped"/>, the one place that says so): it is not open (<see cref="OpenPeriod{T}"/>), and W3 neither updates it nor refuses a later
-/// period because it is abandoned (<see cref="IpRenewalPeriodRules.Decide"/>). The row stays in the history, and the last recorded and the last paid
+/// period because it is abandoned (<c>IpRenewalPeriodRules.Decide</c>). The row stays in the history, and the last recorded and the last paid
 /// period are what they were.</para>
 /// <para><b>Failed reads.</b> An unknown application identity, a creator whose kind is not given, and a row with no creator throw: the caller
 /// retries. None of them is an answer about the history. A creator that a completed read did not find is an answer: its row is unreadable. So is an
@@ -195,7 +195,7 @@ internal static class IpRenewalHistory
         where T : IIpRenewalHistoryRow
     {
         ArgumentNullException.ThrowIfNull(rows);
-        var ids = IpRenewalPeriodRules.PeriodsById(rightId, designItemId: null);
+        var ids = IpRenewalPeriodIds.PeriodsById(rightId, designItemId: null);
         return rows.Where(r => r.RightId == rightId || ids.ContainsKey(r.Id));
     }
 

@@ -511,7 +511,22 @@ public sealed class RecordRepairPassJob : IScheduledJob
         var claimKey = $"{JobIdConstant}:{table}";
         var owner = context.RunId.ToString("N", CultureInfo.InvariantCulture);
 
-        if (!await idempotency.TryAcquireProcessingLockAsync(claimKey, owner, ClaimDuration, ct).ConfigureAwait(false))
+        bool claimed;
+        try
+        {
+            claimed = await idempotency.TryAcquireProcessingLockAsync(claimKey, owner, ClaimDuration, ct).ConfigureAwait(false);
+        }
+        catch (ProcessingLockUnavailableException ex)
+        {
+            // #4300: whether another runner holds the table is not known, so it is not touched. A state failure: the run ends as an error.
+            counts.StateFailures++;
+            problems.Add($"{table}: its claim could not be asked for; not swept this run.");
+            _logger.LogError(ex, "{Prefix} The claim of {Table} could not be asked for; not swept. correlationId={CorrelationId}",
+                LogPrefix, table, context.CorrelationId);
+            return;
+        }
+
+        if (!claimed)
         {
             counts.ClaimHeld++;
             problems.Add($"{table}: another runner holds it; not swept this run.");
@@ -692,7 +707,22 @@ public sealed class RecordRepairPassJob : IScheduledJob
         var claimKey = $"{JobIdConstant}:{table}";
         var owner = context.RunId.ToString("N", CultureInfo.InvariantCulture);
 
-        if (!await idempotency.TryAcquireProcessingLockAsync(claimKey, owner, ClaimDuration, ct).ConfigureAwait(false))
+        bool claimed;
+        try
+        {
+            claimed = await idempotency.TryAcquireProcessingLockAsync(claimKey, owner, ClaimDuration, ct).ConfigureAwait(false);
+        }
+        catch (ProcessingLockUnavailableException ex)
+        {
+            // #4300: whether another runner holds the table is not known, so it is not touched. A state failure: the run ends as an error.
+            counts.StateFailures++;
+            problems.Add($"{table}: its claim could not be asked for; nothing was read or written.");
+            _logger.LogError(ex, "{Prefix} The claim of {Table} could not be asked for; the on-demand run reads nothing. correlationId={CorrelationId}",
+                LogPrefix, table, context.CorrelationId);
+            return;
+        }
+
+        if (!claimed)
         {
             counts.ClaimHeld++;
             problems.Add($"{table}: another runner holds it; nothing was read or written.");

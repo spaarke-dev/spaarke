@@ -58,7 +58,7 @@ public sealed class IntakePipelineOptionsValidatorTests
 
         options.IsDoorEnabled(FrontDoorIntake.DoorName).Should().BeFalse("the Front Door is off unless an environment switches it on");
         options.IsDoorEnabled("Email").Should().BeFalse("the email door ships off (task 040)");
-        options.IsDoorEnabled("Copilot").Should().BeTrue("every other door keeps absent = on");
+        options.IsDoorEnabled("AnotherDoor").Should().BeTrue("every other door keeps absent = on");
     }
 
     [Theory]
@@ -69,6 +69,20 @@ public sealed class IntakePipelineOptionsValidatorTests
         var options = Bound(new() { [$"{IntakePipelineOptions.SectionName}:Doors:frontdoor"] = value });
 
         options.IsDoorEnabled(FrontDoorIntake.DoorName).Should().Be(expected);
+    }
+
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("false", false)]
+    [InlineData("true", true)]
+    public void IsDoorEnabled_ForCopilot_IsOffUntilItsOwnSwitchTurnsItOn(string? value, bool expected)
+    {
+        var settings = new Dictionary<string, string?> { [$"{IntakePipelineOptions.SectionName}:Doors:Console"] = "true" };
+        if (value is not null)
+            settings[$"{IntakePipelineOptions.SectionName}:Doors:copilot"] = value;
+        var options = Bound(settings);
+
+        options.IsDoorEnabled(IntakeDocumentSubmit.DoorName).Should().Be(expected);
     }
 
     [Fact]

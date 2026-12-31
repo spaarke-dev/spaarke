@@ -1,9 +1,8 @@
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
-using Sprk.Bff.Api.Infrastructure.Dataverse;
 
-namespace Sprk.Bff.Api.Services.Signals;
+namespace Spaarke.Rules.Data;
 
 /// <summary>What <see cref="ApplicationDecisionRecord.CheckAsync"/> says of a record.</summary>
 internal enum ApplicationDecisionRecordAnswer
@@ -34,9 +33,9 @@ internal enum ApplicationDecisionRecordAnswer
 /// record needs it, and once: an answer is kept, a failed look-up included, so one instance serves the records of one read or batch and is then dropped.
 /// </summary>
 /// <param name="entities">Looks the BFF's application users up, as the application.</param>
-/// <param name="ontologyWriter">The Ontology writer's <c>systemuserid</c> (<see cref="DecisionRecordWriter.WriterUserIdAsync"/>).</param>
+/// <param name="ontologyWriter">The Ontology writer's <c>systemuserid</c> (<c>DecisionRecordWriter.WriterUserIdAsync</c>).</param>
 /// <param name="bffApplicationIds">The BFF's application ids from the server's configuration
-/// (<see cref="RecordContainerResolver.BffApplicationIdsFrom"/>). Empty: no BFF identity is known.</param>
+/// (<c>RecordContainerResolver.BffApplicationIdsFrom</c>). Empty: no BFF identity is known.</param>
 internal sealed class ApplicationRecordIdentities(
     IGenericEntityService entities, Func<CancellationToken, Task<Guid>> ontologyWriter, IReadOnlySet<Guid> bffApplicationIds)
 {
@@ -76,12 +75,12 @@ internal sealed class ApplicationRecordIdentities(
 /// created on behalf of nobody, and who changed it last. The reader adds only its own action code, subject and id.
 /// </summary>
 /// <remarks>
-/// <para><b>Who created it.</b> The Ontology writer (<see cref="DecisionRecordWriter.WriterUserIdAsync"/>), or the one identity the reader passes as
+/// <para><b>Who created it.</b> The Ontology writer (<c>DecisionRecordWriter.WriterUserIdAsync</c>), or the one identity the reader passes as
 /// its accepted creator; always on behalf of nobody.</para>
 /// <para><b>Who changed it last.</b> The Ontology writer, or one of the BFF's application users, on behalf of nobody. The BFF gives a record a new
 /// owner when its family is made secure or opened again, so a changed modified time alone says nothing. The BFF has two application users (its app
 /// registration's and its managed identity's): their application ids come from the server's configuration
-/// (<see cref="RecordContainerResolver.BffApplicationIdsFrom"/>), never from a request, and each is looked up as a <c>systemuser</c> only when the
+/// (<c>RecordContainerResolver.BffApplicationIdsFrom</c>), never from a request, and each is looked up as a <c>systemuser</c> only when the
 /// answer depends on it.</para>
 /// <para><b>An identity that is not known</b> never makes a record trusted. The creator cannot be looked up, or a BFF identity could not be looked up
 /// and the last change is by nobody known: <see cref="ApplicationDecisionRecordAnswer.Unavailable"/>. An application id that is not configured, or that
@@ -111,14 +110,14 @@ internal static class ApplicationDecisionRecord
     /// <summary>The columns the check reads; a reader adds them to its query.</summary>
     internal static readonly string[] Columns =
     [
-        DecisionRecordWriter.CreatedByColumn, WriterCreatedRecord.CreatedOnBehalfByColumn, ModifiedByColumn, ModifiedOnBehalfByColumn,
+        DecisionRecordRow.CreatedByColumn, WriterCreatedRecord.CreatedOnBehalfByColumn, ModifiedByColumn, ModifiedOnBehalfByColumn,
     ];
 
     /// <summary>Checks <paramref name="record"/>, read with <see cref="Columns"/>. Throws only for the caller's own cancellation.</summary>
     /// <param name="entities">Looks the BFF's application users up, as the application.</param>
-    /// <param name="ontologyWriter">The Ontology writer's <c>systemuserid</c> (<see cref="DecisionRecordWriter.WriterUserIdAsync"/>).</param>
+    /// <param name="ontologyWriter">The Ontology writer's <c>systemuserid</c> (<c>DecisionRecordWriter.WriterUserIdAsync</c>).</param>
     /// <param name="bffApplicationIds">The BFF's application ids from the server's configuration
-    /// (<see cref="RecordContainerResolver.BffApplicationIdsFrom"/>). Empty: no BFF identity is known.</param>
+    /// (<c>RecordContainerResolver.BffApplicationIdsFrom</c>). Empty: no BFF identity is known.</param>
     /// <param name="acceptedCreator">For a reader whose records another identity than the Ontology writer creates: that identity's <c>systemuserid</c>.
     /// It is accepted as the creator only.</param>
     internal static Task<ApplicationDecisionRecordAnswer> CheckAsync(
@@ -137,7 +136,7 @@ internal static class ApplicationDecisionRecord
         // What the row itself decides, whoever the identities are.
         if (record.GetAttributeValue<EntityReference>(WriterCreatedRecord.CreatedOnBehalfByColumn) is not null)
             return ApplicationDecisionRecordAnswer.CreatedOnBehalf;
-        if (UserIn(record, DecisionRecordWriter.CreatedByColumn) is not { } creator)
+        if (UserIn(record, DecisionRecordRow.CreatedByColumn) is not { } creator)
             return ApplicationDecisionRecordAnswer.OtherCreator;
         if (record.GetAttributeValue<EntityReference>(ModifiedOnBehalfByColumn) is not null || UserIn(record, ModifiedByColumn) is not { } changer)
             return ApplicationDecisionRecordAnswer.ChangedByAnother;
@@ -186,7 +185,7 @@ internal static class ApplicationDecisionRecord
         try
         {
             var query = new QueryExpression(UserTable) { ColumnSet = new ColumnSet(UserIdColumn), TopCount = 2, NoLock = true };
-            query.Criteria.AddCondition(RecordContainerResolver.ApplicationIdColumn, ConditionOperator.Equal, applicationId);
+            query.Criteria.AddCondition(ApplicationUserRow.ApplicationIdAttribute, ConditionOperator.Equal, applicationId);
             return (await entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false))?.Entities switch
             {
                 { Count: 0 } => (true, null),

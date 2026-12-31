@@ -15,9 +15,9 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// <remarks>
 /// <para><b>Order, the same for each route.</b> (1) The request's shape. (2) The caller: who they are, and their rights on the renewal's right, asked as the
 /// caller. For that only the row's lookup to its right is read, as the application. A renewal that is not there and a right the caller may not use give ONE
-/// answer (404), whatever comes after. (3) <see cref="IpRenewalCloseAvailability"/>, with the outcome the person chose. (4) Only now the row's content, and the
-/// rules. (5) The Decision Record. (6) W5 (<see cref="IpRenewalDecisionWriter"/>), the only writer of the row, which judges everything again under the right's
-/// lease. (7) The raise to the rules engine. Nothing is written before (5).</para>
+/// answer (404), whatever comes after. (3) <see cref="IpRenewalCloseAvailability"/>, with the outcome the person chose. Then the caller's rights on the renewal
+/// rows (<see cref="IpRenewalReadRights"/>), with the same 404. (4) Only now the row's content, and the rules. (5) The Decision Record. (6) W5 (<see cref="IpRenewalDecisionWriter"/>), the only writer of the row, which judges everything again under the right's
+/// lease and asks there again whether the caller may change the row. (7) The raise to the rules engine. Nothing is written before (5).</para>
 /// <para><b>From (5) on the request's cancellation is not used</b>: a person who leaves the page stops neither the write nor the raise that follows it. And from
 /// there a fault is never answered with "the period was not changed" (<see cref="FromTheWriteOnAsync"/>). A refusal by W5 is: its Decision Record exists then, and
 /// the row is as it was.</para>
@@ -119,7 +119,26 @@ internal sealed partial class IpRenewalByHand
             return NotChecked(RightsNotAnsweredCode);
         return right is { } rightId && (held & needed) == needed
             ? (new Caller(renewalId, rightId, person, token), null)
-            : (null, new Refusal(StatusCodes.Status404NotFound, IpErrorCodes.RecordNotFound, "The renewal was not found, or you may not use it."));
+            : (null, NotFound);
+    }
+
+    /// <summary>The one answer for a renewal that is not there and for one the caller may not use.</summary>
+    private static Refusal NotFound { get; } = new(StatusCodes.Status404NotFound, IpErrorCodes.RecordNotFound, "The renewal was not found, or you may not use it.");
+
+    /// <summary>The rights of <paramref name="person"/> on the renewal rows, with every column that these routes use.</summary>
+    private IpRenewalReadRights RenewalRightsOf(Guid person) =>
+        new(person, _callerAccess, _entities, IpRenewalDecisionWriter.PersonCloseRowColumns, _logger, Tag);
+
+    /// <summary>The refusal of a caller without the rights on the right's renewal rows, asked before anything of a row is used; null when they hold them.</summary>
+    /// <param name="changesRow">The route changes the renewal, or opens only for a caller who could: Write on it is needed too.</param>
+    private async Task<Refusal?> RenewalsRefusalAsync(Caller caller, bool changesRow, CancellationToken ct)
+    {
+        if (await RenewalRightsOf(caller.Person).HeldAsync(caller.RightId, changesRow ? caller.RenewalId : null, ct).ConfigureAwait(false))
+            return null;
+
+        // As for a renewal that is not there (CallerOfAsync): the rights are asked of an id that is no right, on the gate's own schedule, and then the same answer.
+        await _callerAccess.GetCallerRightsForAuthorizationGateOrUnknownAsync(caller.Token, RightSet, caller.RenewalId, ct).ConfigureAwait(false);
+        return NotFound;
     }
 
     private static Refusal NotAvailable() => new(StatusCodes.Status503ServiceUnavailable, IpErrorCodes.RenewalCloseNotAvailable,
@@ -133,6 +152,7 @@ internal sealed partial class IpRenewalByHand
     internal static Refusal RefusalOf(string code) => code switch
     {
         IpRenewalDecisionRules.ChangedCode => Changed,
+        IpRenewalDecisionRules.WriteNotHeldCode => NotFound,
         IpRenewalDecisionRules.NotFoundCode => new(StatusCodes.Status409Conflict, IpErrorCodes.RenewalPeriodNotOpen,
             $"The right is closed or not active, or this renewal is not one that is changed by hand, {NotChanged} {MakeActiveFirst}"),
         IpRenewalDecisionRules.DecisionClosedCode => new(StatusCodes.Status409Conflict, IpErrorCodes.RenewalPeriodNotOpen,

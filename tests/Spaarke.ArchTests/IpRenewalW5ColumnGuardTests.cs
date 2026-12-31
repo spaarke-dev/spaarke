@@ -63,6 +63,9 @@ public sealed class IpRenewalW5ColumnGuardTests
         // Close a renewal period by hand, slice S4: asks the metadata whether each of the eight is field-secured and readable, and reads and writes no row
         // (TheAvailabilityCheck_TouchesNoRow).
         ["src/server/api/Sprk.Bff.Api/Services/Ip/Renewals/IpRenewalCloseAvailability.cs"] = All(),
+        // The history of a right is judged by the outcome of its rows: the library declares that column and asks for it, and names no other.
+        [RulesDataLibrary.Folder + "IpRenewalRowColumns.cs"] = new HashSet<string>(StringComparer.Ordinal) { "sprk_outcome" },
+        [RulesDataLibrary.Folder + "IpRenewalHistorySource.cs"] = new HashSet<string>(StringComparer.Ordinal) { "sprk_outcome" },
     };
 
     [Fact(DisplayName = "IP renewal W5 columns: the availability check names the columns and calls no Dataverse member itself")]
@@ -94,11 +97,14 @@ public sealed class IpRenewalW5ColumnGuardTests
         RegexOptions.CultureInvariant);
 
     private static readonly Regex Constant = new(
-        @"IpRenewalDecisionRules\.(?<n>DecisionColumn|DecisionActorColumn|DecidedByColumn|DecidedOnColumn|DecisionReasonColumn|OutcomeColumn|PipelineColumn|PaidOnColumn|W5Columns)\b",
+        @"(?:IpRenewalDecisionRules|IpRenewalPeriodWriter|IpRenewalRowColumns)\.(?<n>DecisionColumn|DecisionActorColumn|DecidedByColumn|DecidedOnColumn|DecisionReasonColumn|OutcomeColumn|PipelineColumn|PaidOnColumn|W5Columns)\b",
         RegexOptions.CultureInvariant);
 
     private static readonly Regex RenewalScope = new(
-        @"sprk_iprenewal\b|IpRenewalPeriodWriter\.Table\b|IpRenewalDecisionRules\b", RegexOptions.CultureInvariant);
+        @"sprk_iprenewal\b|IpRenewal(?:PeriodWriter|RowIdCheck)\.Table\b|IpRenewalDecisionRules\b|IpRenewalRowColumns\b|IpRenewalHistorySource\b", RegexOptions.CultureInvariant);
+
+    /// <summary>The folders whose files are held to <see cref="Allowed"/> whatever they name.</summary>
+    private static readonly string[] RenewalFolders = ["/Services/Ip/Renewals/", "/" + RulesDataLibrary.Folder];
 
     private static readonly IReadOnlyDictionary<string, string> ColumnOfConstant = new Dictionary<string, string>(StringComparer.Ordinal)
     {
@@ -120,8 +126,7 @@ public sealed class IpRenewalW5ColumnGuardTests
         foreach (var (path, text) in code)
         {
             var relative = path.Replace('\\', '/');
-            var inScope = relative.Contains("/Services/Ip/Renewals/", StringComparison.Ordinal) || RenewalScope.IsMatch(text);
-            if (!inScope)
+            if (!InScope(relative, text))
                 continue;
 
             var allowed = Allowed.FirstOrDefault(a => relative.EndsWith(a.Key, StringComparison.Ordinal)).Value ?? new HashSet<string>();
@@ -140,6 +145,12 @@ public sealed class IpRenewalW5ColumnGuardTests
 
         return problems;
     }
+
+    private static bool InScope(string relative, string text) =>
+        RenewalFolders.Any(f => ("/" + relative).Contains(f, StringComparison.Ordinal)) || RenewalScope.IsMatch(text);
+
+    /// <summary>The W5 columns this guard reads in a file: none when the file is out of its scope.</summary>
+    internal static IReadOnlyList<string> ColumnsSeen(string relative, string text) => InScope(relative, text) ? ColumnsNamed(text).ToList() : [];
 
     private static IEnumerable<string> ColumnsNamed(string text) =>
         Literal.Matches(text).Select(m => m.Groups["c"].Value)
@@ -196,6 +207,26 @@ public sealed class IpRenewalW5ColumnGuardTests
         {
             ["src/server/api/Sprk.Bff.Api/Services/Ip/Renewals/Doc.cs"] = SourceScan.CodeText(["// row[\"sprk_decision\"] is W5's"]),
         }));
+    }
+
+    [Fact(DisplayName = "IP renewal W5 guard controls, the library Spaarke.Rules.Data: a file of it naming a W5 column, its column source naming a second one, and a BFF file naming one through the library's or W3's constant fire; the outcome in its two files does not")]
+    public void Controls_TheLibrary()
+    {
+        static List<string> Of(string path, string code) => Violations(new Dictionary<string, string>(StringComparer.Ordinal) { [path] = code });
+        const string Bff = "src/server/api/Sprk.Bff.Api/Services/Ip/Fourth.cs";
+
+        Assert.Equal([$"{RulesDataLibrary.Folder}NewReader.cs names the W5-only column sprk_paidon"], Of(RulesDataLibrary.Folder + "NewReader.cs", "var c = \"sprk_paidon\";"));
+        Assert.Equal([$"{RulesDataLibrary.Folder}IpRenewalHistorySource.cs names the W5-only column sprk_decision"],
+            Of(RulesDataLibrary.Folder + "IpRenewalHistorySource.cs", "var a = IpRenewalRowColumns.OutcomeColumn; var b = \"sprk_decision\";"));
+        Assert.Equal([$"{Bff} names the W5-only column sprk_outcome"], Of(Bff, "var c = IpRenewalRowColumns.OutcomeColumn;"));
+        Assert.Equal([$"{Bff} names the W5-only column sprk_outcome"], Of(Bff, "var t = IpRenewalRowIdCheck.Table; var c = IpRenewalPeriodWriter.OutcomeColumn;"));
+        // A file that hands columns to the library's reads is in scope by that alone.
+        Assert.Equal([$"{Bff} names the W5-only column sprk_decisionreason"],
+            Of(Bff, "await IpRenewalHistorySource.ReadRowsAsync(entities, rights, [\"sprk_decisionreason\"], ct);"));
+
+        Assert.Empty(Of(RulesDataLibrary.Folder + "IpRenewalRowColumns.cs", "internal const string OutcomeColumn = \"sprk_outcome\";"));
+        Assert.Empty(Of(RulesDataLibrary.Folder + "IpRenewalHistorySource.cs", "var a = IpRenewalRowColumns.OutcomeColumn;"));
+        Assert.Empty(Of(Bff, "var c = IpRenewalRowColumns.PeriodColumn;"));
     }
 
     [Theory(DisplayName = "IP renewal W5 guard controls, the columns of the engine's reader (uac-r2, 2026-12-22): a write in any form, or a name kept for later, fires; the two read forms do not")]

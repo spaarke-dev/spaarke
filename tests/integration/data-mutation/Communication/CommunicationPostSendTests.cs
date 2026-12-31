@@ -258,7 +258,7 @@ public partial class CommunicationPostSendTests
         var handler = h.Handler();
 
         var first = await handler.ProcessAsync(job, CancellationToken.None);
-        h.Idempotency.Forget(); // the cache lost every entry (it fails open, #984): only the durable guards remain
+        h.Idempotency.Forget(); // the cache lost every entry (its read fails open): only the durable guards remain
         var second = await handler.ProcessAsync(job, CancellationToken.None);
 
         first.Status.Should().Be(JobStatus.Completed);
@@ -726,7 +726,7 @@ public partial class CommunicationPostSendTests
         refused.Which.Code.Should().Be(CommunicationService.ArchiveInProgressCode);
         (await handler.ProcessAsync(job, CancellationToken.None)).Status.Should().Be(JobStatus.Failed, "archive_in_progress is retried, not poisoned");
 
-        await h.Idempotency.ReleaseProcessingLockAsync(lockKey);
+        await h.Idempotency.ReleaseProcessingLockAsync(lockKey, "the other archive");
         (await handler.ProcessAsync(job, CancellationToken.None)).Status.Should().Be(JobStatus.Completed);
         (await h.Sut.ArchiveExistingAsync(id, CancellationToken.None)).AlreadyArchived.Should().BeTrue();
 
@@ -735,12 +735,13 @@ public partial class CommunicationPostSendTests
     }
 
     [Fact]
-    public async Task Archive_TheRouteAndTheJobAtOnce_WithTheLockFailingOpen_LeaveOneDocument_AndLogTheDuplicateAtError()
+    public async Task Archive_TheRouteAndTheJobAtOnce_WithTheLocksStoreDown_LeaveOneDocument_AndLogTheDuplicateAtError()
     {
         var h = Build();
         var id = (await h.Sut.SendAsync(AssignTaskShape(defer: true), UserContext())).CommunicationId!.Value;
         var job = h.PostSendJobs.Single();
-        h.Idempotency.LocksFailOpen = true; // the cache is down (#984): both archives get past the lock
+        job.DeliveryCount = JobContract.MaxDeliveryCount; // an earlier delivery whose own lock gets no answer is retried and runs nothing
+        h.Idempotency.LocksUnavailable = true; // Redis gives no answer: both archives go on without the lock
 
         // Both archives reach the upload; the first then creates its Document, and the second goes on only once it exists.
         var arrivals = 0;
@@ -984,6 +985,90 @@ public partial class CommunicationPostSendTests
         handler.Arrived.Should().Be(0, "the fallback emitted arrived");
     }
 
+    // ── #4300: the job's own lock when its store gives no answer ──────────────────────────────────────────────────
+
+    [Fact]
+    public async Task TheJob_WhoseLockCannotBeAskedFor_BeforeItsFinalDelivery_IsRetried_WithNoStepRun_ThenRunsOnce()
+    {
+        var h = Build(realCache: true);
+        var id = (await h.Sut.SendAsync(AssignTaskShape(defer: true), UserContext())).CommunicationId!.Value;
+        var job = h.PostSendJobs.Single();
+        var handler = h.Handler();
+        var calls = h.DataverseCalls;
+        h.LockRedis.LoseAnswerOf = LockRedis.Take; // the take lands, its answer does not come back
+
+        var refused = await handler.ProcessAsync(job, CancellationToken.None);
+
+        refused.Status.Should().Be(JobStatus.Failed);
+        refused.ErrorMessage.Should().Be(ProcessingLockUnavailableException.JobError);
+        h.DataverseCalls.Should().Be(calls, "no step ran");
+        h.ArchivedEmls.Should().BeEmpty();
+        h.EnrichCalls.Should().Be(0);
+        handler.Arrived.Should().Be(0);
+
+        (await handler.ProcessAsync(job, CancellationToken.None)).Status.Should().Be(JobStatus.Completed, "a redelivery within the minute finds the lock free");
+        h.ArchivedEmls.Should().ContainSingle();
+        h.EnrichCalls.Should().Be(1);
+        handler.Arrived.Should().Be(1);
+        h.LockRedis.LockOf(CommunicationPostSendJobHandler.KeyFor(id)).Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)] // the take landed after its time-out, and the acquire could not take it back
+    public async Task TheJob_WhoseLockCannotBeAskedFor_OnItsFinalDelivery_RunsOnce_AndTakesItsOwnValueBack(bool landed)
+    {
+        var h = Build(realCache: true);
+        var id = (await h.Sut.SendAsync(AssignTaskShape(defer: true), UserContext())).CommunicationId!.Value;
+        var job = h.PostSendJobs.Single();
+        job.DeliveryCount = JobContract.MaxDeliveryCount;
+        var key = CommunicationPostSendJobHandler.KeyFor(id);
+        var heldDuringTheWork = false;
+        h.UploadGate = () =>
+        {
+            heldDuringTheWork = h.LockRedis.LockOf(key) is not null;
+            (h.LockRedis.Down, h.LockRedis.Refuse) = (false, null); // Redis is back
+            return Task.CompletedTask;
+        };
+        if (landed)
+            (h.LockRedis.LoseAnswerOf, h.LockRedis.Refuse) = (LockRedis.Take, LockRedis.Remove);
+        else
+            h.LockRedis.Down = true;
+        var handler = h.Handler();
+
+        (await handler.ProcessAsync(job, CancellationToken.None)).Status.Should().Be(JobStatus.Completed);
+
+        h.ArchivedEmls.Should().ContainSingle();
+        h.EnrichCalls.Should().Be(1);
+        handler.Arrived.Should().Be(1);
+        h.HandlerLog.At(LogLevel.Warning).Should().Contain(m => m.Contains("runs without it") && m.Contains(id.ToString()));
+        heldDuringTheWork.Should().Be(landed);
+        h.LockRedis.LockOf(key).Should().BeNull("the run without the lock takes back its own value");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)] // the store refuses the take, then cannot say who holds the lock
+    public async Task TheJob_WhoseLockAnotherHolds_OnItsFinalDelivery_IsAFailure_AndNeverRunsBesideTheHolder(bool holderUnreadable)
+    {
+        var h = Build(realCache: true);
+        var id = (await h.Sut.SendAsync(AssignTaskShape(defer: true), UserContext())).CommunicationId!.Value;
+        var job = h.PostSendJobs.Single();
+        job.DeliveryCount = JobContract.MaxDeliveryCount;
+        var key = CommunicationPostSendJobHandler.KeyFor(id);
+        (await h.Cache.TryAcquireProcessingLockAsync(key, "the inline fallback")).Should().BeTrue();
+        h.LockRedis.Refuse = holderUnreadable ? LockRedis.Read : null;
+        var handler = h.Handler();
+
+        var outcome = await handler.ProcessAsync(job, CancellationToken.None);
+
+        outcome.Status.Should().Be(JobStatus.Failed);
+        outcome.ErrorMessage.Should().Be(CommunicationPostSendJobHandler.LockRefusedError);
+        h.ArchivedEmls.Should().BeEmpty();
+        h.EnrichCalls.Should().Be(0);
+        h.LockRedis.LockOf(key).Should().StartWith("the inline fallback|");
+    }
+
     /// <summary>
     /// #4934: a new thread's name follows the sender's own rights on the record. The job creates this send's thread and has no caller to
     /// ask as, so the send asks and the payload carries the one record the thread may be named after (empty: none).
@@ -1181,7 +1266,7 @@ public partial class CommunicationPostSendTests
         var handler = h.Handler();
 
         (await handler.ProcessAsync(job, CancellationToken.None)).Status.Should().Be(JobStatus.Completed);
-        h.Idempotency.Forget(); // the cache lost every entry (it fails open, #984): only the durable guards remain
+        h.Idempotency.Forget(); // the cache lost every entry (its read fails open): only the durable guards remain
         (await handler.ProcessAsync(job, CancellationToken.None)).Status.Should().Be(JobStatus.Completed);
         (await handler.ProcessAsync(job, CancellationToken.None)).Status.Should().Be(JobStatus.Completed);
 
@@ -1846,6 +1931,9 @@ public partial class CommunicationPostSendTests
 
         /// <summary>The cache the send path and the job use: <see cref="Idempotency"/>, or the REAL <see cref="IdempotencyService"/>.</summary>
         public required IIdempotencyService Cache { get; init; }
+
+        /// <summary>The Redis that holds the REAL service's locks (<c>realCache</c>).</summary>
+        public required LockRedis LockRedis { get; init; }
         public required Func<int> SendCount { get; init; }
 
         /// <summary>Task 004: the telemetry the send and the job record their step timings on (null: none).</summary>
@@ -2041,15 +2129,15 @@ public partial class CommunicationPostSendTests
         }
     }
 
-    /// <summary>The ADR-004 idempotency cache, in memory; <see cref="Forget"/> empties it (the cache fails open, #984). Ownerless: a
+    /// <summary>The ADR-004 idempotency cache, in memory; <see cref="Forget"/> empties it (the read of a marker fails open). A
     /// lock is held or not (the real cache's owner checks are not modelled).</summary>
     internal sealed class InMemoryIdempotency : IIdempotencyService
     {
         private readonly HashSet<string> _processed = new(StringComparer.Ordinal);
         private readonly HashSet<string> _locks = new(StringComparer.Ordinal);
 
-        /// <summary>True: every lock is granted (the cache failing open, #984).</summary>
-        public bool LocksFailOpen { get; set; }
+        /// <summary>True: the locks' store gives no answer (#4300): every take throws, nothing is held.</summary>
+        public bool LocksUnavailable { get; set; }
 
         /// <summary>Called with the key of every refused lock (a test makes "the other archive" finish here).</summary>
         public Action<string>? OnLockRefused { get; set; }
@@ -2080,16 +2168,16 @@ public partial class CommunicationPostSendTests
             return Task.CompletedTask;
         }
 
-        public Task<bool> TryAcquireProcessingLockAsync(string eventId, TimeSpan? lockDuration = null, CancellationToken cancellationToken = default)
+        public Task<bool> TryAcquireProcessingLockAsync(string eventId, string ownerId, TimeSpan? lockDuration = null, CancellationToken cancellationToken = default)
         {
-            if (LocksFailOpen) return Task.FromResult(true);
+            if (LocksUnavailable) return Task.FromException<bool>(new ProcessingLockUnavailableException("Redis is not connected"));
             bool acquired;
             lock (_locks) acquired = _locks.Add(eventId);
             if (!acquired) OnLockRefused?.Invoke(eventId);
             return Task.FromResult(acquired);
         }
 
-        public Task ReleaseProcessingLockAsync(string eventId, CancellationToken cancellationToken = default)
+        public Task ReleaseProcessingLockAsync(string eventId, string ownerId, CancellationToken cancellationToken = default)
         {
             lock (_locks) _locks.Remove(eventId);
             return Task.CompletedTask;
@@ -2249,9 +2337,11 @@ public partial class CommunicationPostSendTests
             () => harness is null ? null : harness.UploadFails ? new HttpRequestException("SharePoint Embedded upload failed") : harness.UploadFault,
             () => harness?.UploadGate);
         var idempotency = new InMemoryIdempotency();
+        var redis = new LockRedis();
         IIdempotencyService cache = realCache
             ? new IdempotencyService(
                 new MemoryDistributedCache(Microsoft.Extensions.Options.Options.Create(new MemoryDistributedCacheOptions())),
+                redis.NewStore(),
                 NullLogger<IdempotencyService>.Instance)
             : idempotency;
         var log = new ListLogger<CommunicationService>();
@@ -2334,6 +2424,7 @@ public partial class CommunicationPostSendTests
             Jobs = jobs,
             ThreadCalls = threadCalls,
             Idempotency = idempotency,
+            LockRedis = redis,
             Cache = cache,
             ArrivedEmits = arrivedEmits,
             Log = log,

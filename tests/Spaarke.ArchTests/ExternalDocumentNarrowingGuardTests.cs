@@ -61,7 +61,11 @@ public class ExternalDocumentNarrowingGuardTests
             "narrowing (pinned above).",
     };
 
-    private static readonly Lazy<IReadOnlyList<Type>> BffTypes = new(() => typeof(Program).Assembly.GetTypes());
+    /// <summary>The types of the BFF and of the library <c>Spaarke.Rules.Data</c>, which runs in it.</summary>
+    private static readonly Lazy<IReadOnlyList<Type>> BffTypes = new(() => [.. typeof(Program).Assembly.GetTypes(), .. RulesDataLibrary.Types]);
+
+    [Fact(DisplayName = "414c control: the scan reads the library Spaarke.Rules.Data too")]
+    public void TheLibrary_IsScanned() => Assert.Contains(typeof(IpRenewalHistorySource), BffTypes.Value);
 
     /// <summary>The types the 191b ratchet reads: the BFF's and those of the shared library its table lists live in
     /// (<c>src/server/shared/Spaarke.Dataverse</c>).</summary>

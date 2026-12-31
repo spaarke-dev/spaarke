@@ -62,7 +62,10 @@ public sealed class InvoiceFirmHoldAppOnlyGuardTests
     ];
 
     /// <summary>The assemblies whose types may reach Dataverse: the BFF, the onboarding job and their data layer.</summary>
-    private static readonly Assembly[] Scanned = [typeof(InvoiceSubmissionPersister).Assembly, typeof(IGenericEntityService).Assembly, OnboardingJobHostAssembly.Value];
+    private static readonly Assembly[] Scanned = [typeof(InvoiceSubmissionPersister).Assembly, typeof(IGenericEntityService).Assembly, OnboardingJobHostAssembly.Value, RulesDataLibrary.Assembly];
+
+    [Fact(DisplayName = "414c control: the scan reads the library Spaarke.Rules.Data too")]
+    public void TheLibrary_IsScanned() => Assert.Contains(typeof(IpRenewalHistorySource), Scanned.SelectMany(a => a.GetTypes()));
 
     [Fact(DisplayName = "095c-5 C1: only the reviewed types name sprk_invoice.sprk_firmhold (a new reader or writer must be reviewed for its identity)")]
     public void OnlyTheReviewedTypesNameTheColumn()

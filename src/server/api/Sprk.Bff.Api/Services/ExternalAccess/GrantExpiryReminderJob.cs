@@ -40,16 +40,16 @@ namespace Sprk.Bff.Api.Services.ExternalAccess;
 /// Days are <see cref="DateOnly"/> on the UTC calendar the read filter enforces expiry against.</para>
 ///
 /// <para><b>At most once</b> (ADR-036 A1 rule 3): "already sent?" → take a claim → check again under the claim →
-/// send → write the completion marker → confirm it stuck → release. <see cref="IIdempotencyService"/>'s claim is
-/// check-then-set and it fails open (#984), but this job runs on one instance at a time — the scheduler's lease
-/// (ADR-036 A1 rule 1, task 103), apart from the documented overlap window after a Redis failover (A1 §5) — and the
-/// second check closes the gap between the first check and the claim. The completion marker is written without the
+/// send → write the completion marker → confirm it stuck → release. The claim is atomic, and when its store gives no
+/// answer the reminder is not sent and counts as failed (#4300). This job runs on one instance at a time — the
+/// scheduler's lease (ADR-036 A1 rule 1, task 103), apart from the documented overlap window after a Redis failover
+/// (A1 §5) — and the second check closes the gap between the first check and the claim. The completion marker is written without the
 /// run's cancellation token, so a reminder that went out is recorded even when the host is stopping; a marker that
 /// did not stick is counted (<c>markFailed</c>), because the service swallows its own write failures.</para>
 ///
 /// <para><b>Retry</b> (ADR-036 A1 rule 4): the attempt throws — after its heartbeat — only when a retry in this run
 /// could send something no later run can: the query failed, or a reminder failed <i>transiently</i> on the grant's
-/// last day (or its claim was held by a leftover from a failed release). A permanent rejection on the last day is
+/// last day (or its claim was held by a leftover from a failed release, or could not be asked for). A permanent rejection on the last day is
 /// counted, not retried — another attempt would be refused the same way. The scheduler's retry policy re-runs the
 /// attempt; reminders already sent are skipped by their markers. Any other failed reminder is counted and left to
 /// tomorrow's run, which catches it up. A cancelled run never throws.</para>
@@ -185,7 +185,7 @@ public sealed class GrantExpiryReminderJob : IScheduledJob
                 cancellationToken.ThrowIfCancellationRequested();
                 try
                 {
-                    await RemindAsync(row, today, notifications, idempotency, counts, context.CorrelationId, cancellationToken)
+                    await RemindAsync(row, today, notifications, idempotency, counts, context.RunId.ToString("N"), context.CorrelationId, cancellationToken)
                         .ConfigureAwait(false);
                 }
                 catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
@@ -372,6 +372,7 @@ public sealed class GrantExpiryReminderJob : IScheduledJob
         NotificationService notifications,
         IIdempotencyService idempotency,
         RunCounts counts,
+        string claimOwner,
         string correlationId,
         CancellationToken ct)
     {
@@ -415,7 +416,27 @@ public sealed class GrantExpiryReminderJob : IScheduledJob
             return;
         }
 
-        if (!await idempotency.TryAcquireProcessingLockAsync(key, SendLockDuration, ct).ConfigureAwait(false))
+        bool claimed;
+        try
+        {
+            claimed = await idempotency.TryAcquireProcessingLockAsync(key, claimOwner, SendLockDuration, ct).ConfigureAwait(false);
+        }
+        catch (ProcessingLockUnavailableException ex)
+        {
+            // #4300: without a claim nothing is sent. Failed, not "held"; on the grant's last day the attempt is retried for it.
+            counts.Failed++;
+            if (grant.DaysLeft == 0)
+            {
+                counts.LastDayFailed++;
+            }
+
+            _logger.LogWarning(ex,
+                "[GRANT-EXPIRY-REMINDER] The {Threshold}-day reminder for grant {GrantId} was not sent: its claim could not be asked for. correlationId={CorrelationId}",
+                grant.Threshold, grant.Id, correlationId);
+            return;
+        }
+
+        if (!claimed)
         {
             // Under the scheduler's lease no other run is sending it, so a held claim with no marker is a leftover from
             // a release that failed. It expires on its own; on the grant's last day the attempt is retried for it.
@@ -434,7 +455,7 @@ public sealed class GrantExpiryReminderJob : IScheduledJob
         try
         {
             // Check again under the claim: a holder that sent and marked between the first check and the claim is
-            // visible now (ADR-036 A1 rule 3 — the claim itself is check-then-set, #984).
+            // visible now (ADR-036 A1 rule 3).
             if (await idempotency.IsEventProcessedAsync(key, ct).ConfigureAwait(false))
             {
                 counts.AlreadySent++;
@@ -521,7 +542,7 @@ public sealed class GrantExpiryReminderJob : IScheduledJob
         {
             try
             {
-                await idempotency.ReleaseProcessingLockAsync(key, CancellationToken.None).ConfigureAwait(false);
+                await idempotency.ReleaseProcessingLockAsync(key, claimOwner, CancellationToken.None).ConfigureAwait(false);
             }
             catch (Exception ex)
             {

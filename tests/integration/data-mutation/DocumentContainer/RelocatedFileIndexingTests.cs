@@ -195,7 +195,7 @@ public class RelocatedFileIndexingTests
         var row = new Entity("sprk_document", Document) { ["sprk_matter"] = new EntityReference("sprk_matter", matter) { Name = "Acme v. Widget" } };
         dataverse.Setup(d => d.RetrieveAsync("sprk_document", Document, It.IsAny<string[]>(), It.IsAny<CancellationToken>())).ReturnsAsync(row);
         var idempotency = new Mock<IIdempotencyService>();
-        idempotency.Setup(i => i.TryAcquireProcessingLockAsync(It.IsAny<string>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        idempotency.Setup(i => i.TryAcquireProcessingLockAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>())).ReturnsAsync(true);
         FileIndexRequest? indexed = null;
         var files = new Mock<IFileIndexingService>();
         files.Setup(f => f.IndexFileAppOnlyAsync(It.IsAny<FileIndexRequest>(), It.IsAny<CancellationToken>()))
@@ -501,7 +501,7 @@ public class RelocatedFileIndexingTests
         var row = new Entity("sprk_document", Document) { ["sprk_matter"] = new EntityReference("sprk_matter", newMatter) { Name = "New matter" } };
         dataverse.Setup(d => d.RetrieveAsync("sprk_document", Document, It.IsAny<string[]>(), It.IsAny<CancellationToken>())).ReturnsAsync(row);
         var idempotency = new Mock<IIdempotencyService>();
-        idempotency.Setup(i => i.TryAcquireProcessingLockAsync(It.IsAny<string>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        idempotency.Setup(i => i.TryAcquireProcessingLockAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>())).ReturnsAsync(true);
         FileIndexRequest? indexed = null;
         var files = new Mock<IFileIndexingService>();
         files.Setup(f => f.IndexFileAppOnlyAsync(It.IsAny<FileIndexRequest>(), It.IsAny<CancellationToken>()))
