@@ -914,7 +914,7 @@ internal static partial class IpStageChange
             // this change committed (a commit moves the version), so a record that was already there (an administrator's, an import's) holds
             // the id and blocks this close for good: retrying cannot help. A moved version (or a re-read that did not answer) keeps the 409.
             if (ex.Reason == DecisionRecordRefusalReason.IpCloseAlreadyRecorded
-                && await VersionUnmovedAsync(id, stored.Version, user, ct).ConfigureAwait(false))
+                && await VersionUnmovedAsync(id, stored.Version, user, CancellationToken.None).ConfigureAwait(false))
             {
                 logger.LogError("[IP-STAGE-CHANGE] {Id}: Decision Record {RecordId} already exists while the right is unchanged; the close is blocked "
                     + "until an administrator resolves it (traceId={TraceId})", id, record.RecordId, traceId);
