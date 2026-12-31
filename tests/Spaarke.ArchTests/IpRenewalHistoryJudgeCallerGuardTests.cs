@@ -17,7 +17,8 @@ public class IpRenewalHistoryJudgeCallerGuardTests
     /// <summary>Each file that calls the judge, once, and its last argument.</summary>
     internal static readonly IReadOnlyDictionary<string, string> Callers = new Dictionary<string, string>(StringComparer.Ordinal)
     {
-        ["Services/Ip/IpFactSource.cs"] = "reinstatements[r].SkippedThroughPeriod",
+        // The facts of every reader (IpFactSource, the rules job): a right without a reinstatement answer is withheld there, not judged.
+        ["Spaarke.Rules.Data/IpFactAssembly.cs"] = "reinstatement.SkippedThroughPeriod",
         ["Services/Ip/Renewals/IpRenewalPeriodWriter.cs"] = "reinstatement.SkippedThroughPeriod",
 
         // Only whether the period has a later one, for the true outcome Abandoned.
