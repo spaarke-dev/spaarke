@@ -282,7 +282,7 @@ public sealed class RecallSessionFileHandlerAllFilesTests
         payload.Citations.Select(c => (c.Section, c.Page)).Should().Equal(
             Enumerable.Range(1, DefaultSectionsTopK).Select(page => ((string?)"file-1.pdf", page)));
         payload.Content.Should().StartWith("Searched 2 of 2 files. Files with a matching passage: 0.")
-            .And.Contain("whole text is below; read it to see whether they match: file-1.pdf.")
+            .And.Contain("whole text is below; read it and decide for yourself whether they match: file-1.pdf.")
             .And.Contain("=== File: file-1.pdf ===").And.NotContain("None");
         payload.AllFilesRead.Should().BeTrue();
         payload.TruncationReason.Should().BeNull();
@@ -300,22 +300,25 @@ public sealed class RecallSessionFileHandlerAllFilesTests
         payload.Files!.Single().State.Should().Be(FileStateNoMatch);
     }
 
-    [Fact]
-    public async Task FileThatWasNotRanked_AndDoesNotFitWhole_IsNotRead_AndDoesNotPushAMatchOut()
+    [Theory]
+    [InlineData(20_000)] // never fits
+    [InlineData(9_000)] // fits alone, not next to the match
+    public async Task FileThatWasNotRanked_AndDoesNotFitWhole_IsNotRead_AndDoesNotPushAMatchOut(int passageLength)
     {
         AddFiles(2);
         AddPassages(0, 2);
-        _index.Put("id-0", 0, new string('a', 20_000));
-        _index.Put("id-0", 1, new string('b', 20_000));
+        _index.Put("id-0", 0, new string('a', passageLength));
+        _index.Put("id-0", 1, new string('b', passageLength));
         _index.Unranked.Add("id-0");
         _index.Put("id-1", 0, Code + new string('c', 20_000));
 
         var payload = Payload(await RecallAsync(AllFiles(PurposeAnswerQuestion, Code)));
 
         payload.Files!.Select(f => (f.State, f.Reason)).Should().Equal(
-            (FileStateNotRead, ReasonAnswerSizeLimit), (FileStateFound, null));
+            (FileStateNotRead, NotReadNotRankedNoRoom), (FileStateFound, null));
         payload.Citations.Should().ContainSingle().Which.Section.Should().Be("file-1.pdf");
-        payload.Content.Should().NotContain("whole text is below");
+        payload.Content.Should().NotContain("whole text is below")
+            .And.Contain("read this file alone with scope 'full_text'");
         payload.TruncationReason.Should().Be(TruncationReasonFilesNotRead);
     }
 

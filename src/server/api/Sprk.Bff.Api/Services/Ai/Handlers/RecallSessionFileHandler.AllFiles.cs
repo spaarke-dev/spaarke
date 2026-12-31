@@ -55,9 +55,13 @@ public sealed partial class RecallSessionFileHandler
 
     /// <summary>
     /// Not every passage got a score from the semantic ranker (it ranks the closest 50, and can be busy), none of the
-    /// others matches, and the file has too many passages to hand over whole (<see cref="FileStateNotRanked"/>). The plain search score is on another scale and cannot be compared with <see cref="SessionSearchMinScore"/>.
+    /// others matches, and the file has too many passages to hand over whole (<see cref="FileStateNotRanked"/>).
+    /// The plain search score is on another scale and cannot be compared with <see cref="SessionSearchMinScore"/>.
     /// </summary>
     internal const string NotReadNotRanked = "not_ranked";
+
+    /// <summary>The file was not ranked, and its whole text did not fit next to the other files.</summary>
+    internal const string NotReadNotRankedNoRoom = "not_ranked_no_room";
 
     /// <summary>
     /// None of the file's passages fit in the answer. On a file that is <see cref="FileStateFound"/>: some did not. Also the
@@ -336,6 +340,7 @@ public sealed partial class RecallSessionFileHandler
         {
             { NotReadReason: { } notRead } => (FileStateNotRead, notRead),
             { Passages.Count: 0 } => (FileStateNoMatch, null),
+            { NotRanked: true } when includedPassages == 0 => (FileStateNotRead, NotReadNotRankedNoRoom),
             _ when includedPassages == 0 => (FileStateNotRead, ReasonAnswerSizeLimit),
             { NotRanked: true } => (FileStateNotRanked, null),
             _ when includedPassages < read.Passages.Count => (FileStateFound, ReasonAnswerSizeLimit),
@@ -366,8 +371,8 @@ public sealed partial class RecallSessionFileHandler
 
         if (notRanked.Count > 0)
         {
-            content.Append(" These files could not be ranked for this question, so their whole text is below; read it to see "
-                    + "whether they match: ")
+            content.Append(" These files could not be ranked for this question, so their whole text is below; read it and "
+                    + "decide for yourself whether they match: ")
                 .AppendJoin("; ", notRanked.Select(s => s.FileName))
                 .Append('.');
         }
@@ -410,6 +415,8 @@ public sealed partial class RecallSessionFileHandler
         NotReadRebuildLimit => "it has to be made searchable again; search again to include it",
         NotReadMorePassages => "it has more passages than were searched",
         NotReadNotRanked => "only a part of its passages could be ranked for this question, and none of those matches",
+        NotReadNotRankedNoRoom => "it could not be ranked for this question and its whole text did not fit in this answer; "
+            + $"read this file alone with scope '{ScopeFullText}'",
         ReasonAnswerSizeLimit => "its passages did not fit in this answer; ask for this file alone",
         _ => reason
     };
