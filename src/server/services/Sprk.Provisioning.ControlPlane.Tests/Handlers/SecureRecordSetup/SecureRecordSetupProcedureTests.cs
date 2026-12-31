@@ -26,8 +26,8 @@ public sealed class SecureRecordSetupProcedureTests
         Guid? writerUser = null, Guid? writerUnit = null)
         => new SecureRecordSetupProcedure(dv, NullLogger.Instance)
             .RunAsync(new SecureRecordSetupRequest(Target, Set, [dv.BffAppUser, dv.MiAppUser], runtimeUser ?? dv.MiAppUser,
-                writerUser ?? dv.WriterAppUser, customerUnit ?? dv.CustomerUnitId, writerUnit ?? dv.WriterUnitId, dryRun),
-                CancellationToken.None);
+                writerUser ?? dv.WriterAppUser, customerUnit ?? dv.CustomerUnitId, writerUnit ?? dv.WriterUnitId, dryRun)
+                { ApplicationIds = dv.ApplicationIds }, CancellationToken.None);
 
     private static FakeSecureRecordSetupDataverse NewEnv() => FakeSecureRecordSetupDataverse.NewEnvironment(Set);
 
@@ -1917,8 +1917,9 @@ public sealed class SecureRecordSetupProcedureTests
     [Fact]
     public async Task S24_AnEnvironmentConfiguredBeforeTheThirdProfile_GetsOnlyThatMembership()
     {
-        // The role and the first two memberships are already in place; only "IP Right Writers" is new.
+        // The role, the first two memberships and S32's are already in place; only "IP Right Writers" is new.
         var dv = NewEnv();
+        dv.ProfileUsers[dv.MonitoringReaderProfileId].Add(dv.WriterAppUser);
         dv.UserRoles[dv.WriterAppUser] = [dv.WriterOntologyRoleId];
         dv.ProfileUsers[dv.OntologyWriterFieldWritersProfileId].Add(dv.WriterAppUser);
         dv.ProfileUsers[dv.OntologyWriterFirmReasonProfileId].Add(dv.WriterAppUser);

@@ -41,6 +41,7 @@ public sealed class ProductContentOwnerTeamSetupTests
             .RunAsync(new SecureRecordSetupRequest(Target, Set, [dv.BffAppUser, dv.MiAppUser], dv.MiAppUser, dv.WriterAppUser,
                 dv.CustomerUnitId, dv.WriterUnitId, dryRun)
             {
+                ApplicationIds = dv.ApplicationIds,
                 ProductContentOwnerRole = definition ?? ProductContentOwnerRoleDefinition.Embedded,
             }, CancellationToken.None);
 

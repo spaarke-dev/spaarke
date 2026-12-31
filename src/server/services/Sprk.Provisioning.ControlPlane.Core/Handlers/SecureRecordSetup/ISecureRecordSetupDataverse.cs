@@ -75,6 +75,10 @@ public sealed record SecureSetupRoleUser(Guid UserId, Guid? ApplicationId);
 /// <summary>One field permission on a column: which profile, which table, and its Read/Create/Update grants (4 = allowed).</summary>
 public sealed record SecureSetupFieldPermission(Guid ProfileId, string EntityName, int CanRead, int CanCreate, int CanUpdate);
 
+/// <summary>S32: one field permission a profile holds, with its column and its "read unmasked" grant (0 = not allowed).</summary>
+public sealed record SecureSetupProfileFieldPermission(
+    string EntityName, string AttributeName, int CanRead, int CanCreate, int CanUpdate, int CanReadUnmasked);
+
 /// <summary>A column's attribute-metadata exposure settings (S22): is it audited, and is it valid for Advanced Find.</summary>
 public sealed record SecureSetupAttributeExposure(bool IsAuditEnabled, bool IsValidForAdvancedFind);
 
@@ -202,6 +206,12 @@ public interface ISecureRecordSetupDataverse
 
     /// <summary>S13/S14: every field permission on the column, in every table and profile.</summary>
     Task<IReadOnlyList<SecureSetupFieldPermission>> ListFieldPermissionsAsync(SecureRecordSetupTarget target, string attributeLogicalName, CancellationToken cancellationToken);
+
+    /// <summary>S32: every field permission the profile holds, on every table and column. A row without a grant value throws.</summary>
+    Task<IReadOnlyList<SecureSetupProfileFieldPermission>> ListProfileFieldPermissionsAsync(SecureRecordSetupTarget target, Guid profileId, CancellationToken cancellationToken);
+
+    /// <summary>S32: the systemusers with this application id, enabled or disabled (at most two returned).</summary>
+    Task<IReadOnlyList<Guid>> FindApplicationUsersAsync(SecureRecordSetupTarget target, Guid applicationId, CancellationToken cancellationToken);
 
     /// <summary>S14: the column's <c>IsSecured</c>, or null when the table or column does not exist.</summary>
     Task<bool?> IsAttributeSecuredAsync(SecureRecordSetupTarget target, string tableLogicalName, string attributeLogicalName, CancellationToken cancellationToken);

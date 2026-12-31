@@ -117,8 +117,11 @@ public sealed class H7bSecureRecordSetupHandler : IProvisioningHandler
     /// 19 = S24: the ontology writer is also the only member of "Spaarke Ontology Writer IP Right Writers"
     ///      (spaarke-ip-module-r1 DEF-40), which SpaarkeMaster ships first in 1.5.0.0. Until an environment
     ///      has that release, S24 refuses (Resumable, nothing written).
+    /// 20 = S32 (spaarke-data-onboarding-r1 task 041): the memberships of the three monitoring-flag profiles; S24 allows the
+    ///      ontology writer in "Spaarke Monitoring Flag Reader". The profiles ship in the first SpaarkeMaster release after
+    ///      1.6.0.0. Until an environment has that release, S32 refuses (Resumable, nothing written).
     /// </remarks>
-    internal const string ProcedureVersion = "secure-setup-procedure=19";
+    internal const string ProcedureVersion = "secure-setup-procedure=20";
 
     private readonly IProvisioningRunRepository _repository;
     private readonly ISecureRecordSetupDataverse _dataverse;
@@ -275,6 +278,8 @@ public sealed class H7bSecureRecordSetupHandler : IProvisioningHandler
             writerUnit,
             dryRun)
         {
+            ApplicationIds = ApplicationIdsOf(
+                (bffAppUser, state.BffAppRegId), (miAppUser, state.MiClientId), (writerAppUser, state.OntologyWriterClientId)),
             // S30: what this run already created (an earlier attempt that stopped part-way); copied back on every exit below.
             ExternalCollaboratorsCreated = new ExternalCollaboratorsRunRecord
             {
@@ -353,6 +358,20 @@ public sealed class H7bSecureRecordSetupHandler : IProvisioningHandler
             default:
                 throw new InvalidOperationException($"Unknown Secure Record setup outcome {outcome.GetType().Name}.");
         }
+    }
+
+    /// <summary>S32: user id to application id, without the pairs the run does not hold (the procedure refuses a missing one).</summary>
+    private static Dictionary<Guid, Guid> ApplicationIdsOf(params (Guid UserId, string? ApplicationId)[] pairs)
+    {
+        var known = new Dictionary<Guid, Guid>();
+        foreach (var (userId, value) in pairs)
+        {
+            if (userId != Guid.Empty && Guid.TryParse(value, out var applicationId) && applicationId != Guid.Empty)
+            {
+                known[userId] = applicationId;
+            }
+        }
+        return known;
     }
 
     /// <summary>A recorded created id (GUID "D"), or null when absent or not a non-empty GUID.</summary>

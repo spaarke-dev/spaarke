@@ -226,6 +226,14 @@ public sealed class DataverseWebApiSecureRecordSetup : ISecureRecordSetupDataver
         => Session(target).ListFieldPermissionsAsync(attributeLogicalName, cancellationToken);
 
     /// <inheritdoc/>
+    public Task<IReadOnlyList<SecureSetupProfileFieldPermission>> ListProfileFieldPermissionsAsync(SecureRecordSetupTarget target, Guid profileId, CancellationToken cancellationToken)
+        => Session(target).ListProfileFieldPermissionsAsync(profileId, cancellationToken);
+
+    /// <inheritdoc/>
+    public Task<IReadOnlyList<Guid>> FindApplicationUsersAsync(SecureRecordSetupTarget target, Guid applicationId, CancellationToken cancellationToken)
+        => Session(target).FindApplicationUsersAsync(applicationId, cancellationToken);
+
+    /// <inheritdoc/>
     public Task<bool?> IsAttributeSecuredAsync(SecureRecordSetupTarget target, string tableLogicalName, string attributeLogicalName, CancellationToken cancellationToken)
         => Session(target).IsAttributeSecuredAsync(tableLogicalName, attributeLogicalName, cancellationToken);
 
@@ -602,6 +610,29 @@ internal sealed class SecureRecordSetupWebApi
                 Id(r, "_fieldsecurityprofileid_value"), Text(r, "entityname") ?? string.Empty,
                 Int(r, "canread"), Int(r, "cancreate"), Int(r, "canupdate")))
             .ToArray();
+
+    internal async Task<IReadOnlyList<SecureSetupProfileFieldPermission>> ListProfileFieldPermissionsAsync(Guid profileId, CancellationToken ct)
+    {
+        const string what = "Reading the profile's field permissions";
+        return (await GetAllValuesAsync(
+                $"fieldpermissions?$filter=_fieldsecurityprofileid_value eq {profileId}" +
+                "&$select=entityname,attributelogicalname,canread,cancreate,canupdate,canreadunmasked",
+                what, ct).ConfigureAwait(false))
+            .Select(r => new SecureSetupProfileFieldPermission(
+                Text(r, "entityname") ?? string.Empty, Text(r, "attributelogicalname") ?? string.Empty,
+                Grant(r, "canread"), Grant(r, "cancreate"), Grant(r, "canupdate"), Grant(r, "canreadunmasked")))
+            .ToArray();
+
+        // An absent value is never read as "not allowed": the caller checks that a profile grants nothing more.
+        static int Grant(JsonElement row, string property)
+            => OptionalInt(row, property)
+               ?? throw new SecureRecordSetupDataverseException(SecureRecordSetupFaultKind.Other, $"{what}: a row has no '{property}'.");
+    }
+
+    internal async Task<IReadOnlyList<Guid>> FindApplicationUsersAsync(Guid applicationId, CancellationToken ct)
+        => (await GetValuesAsync($"systemusers?$filter=applicationid eq {applicationId}&$select=systemuserid&$top=2",
+                "Reading the application user", ct).ConfigureAwait(false))
+            .Select(r => Id(r, "systemuserid")).ToArray();
 
     internal async Task<bool?> IsAttributeSecuredAsync(string tableLogicalName, string attributeLogicalName, CancellationToken ct)
     {

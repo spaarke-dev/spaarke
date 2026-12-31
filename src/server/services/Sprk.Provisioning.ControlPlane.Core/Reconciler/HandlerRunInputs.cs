@@ -225,6 +225,9 @@ public static class HandlerRunInputs
                 RunInput.Output(nameof(InterStepState.OntologyWriterSystemUserId)),
                 // T267 (#2618): the ontology writer's own business unit (H10) — S24 checks it by id and resolves the role there.
                 RunInput.Output(nameof(InterStepState.OntologyWriterBusinessUnitId)),
+                // S32: the application ids of the managed identity's and the writer's users (the third is BffAppRegId above).
+                RunInput.Output(nameof(InterStepState.MiClientId)),
+                RunInput.Output(nameof(InterStepState.OntologyWriterClientId)),
             ],
             [HandlerIds.H7c] =
             [
