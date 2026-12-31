@@ -29,9 +29,7 @@
 
 - **Decision route: done.** PR 5016 (https://github.com/spaarke-dev/spaarke/pull/5016) merged as `6213dafac1c73328b70c4d460c59f3a17562b16d`, all checks green;
   uac-r2 and ebilling agreed. Live on dev in build 117; checked there 2026-12-30, PASS in the Console and on the Record Decisions page.
-- **#5004 is closed.** The billing part is PR 5045 (below). The rest, the caller's identity (`GetCallerSystemUserIdAsync` cannot tell "not answered"
-  from "no such user"), is #5028: ours and billing's, not started, no owner go yet. Agreed shape:
-  https://github.com/spaarke-dev/spaarke/issues/5004#issuecomment-8230611457. uac-r2 reviews at a full SHA; agree with ebilling who builds the shared probe method.
+- **#5004 is closed.** The billing part is PR 5045 (below); the caller's identity is #5028 (above).
 - **ebilling PR 5017 (#3859, two dates to Date Only):** agreed for `Services/Signals` at `79dc579977`. No change in our code.
 - **ebilling PR 5022 (#4300, job lock):** merged as `4bd3dc2e1f`; our four job files are as agreed. Not in build 117.
 - **ebilling PR 5045 (#5004, billing part):** merged as `003c176341`; `DecisionCallerRights.cs` is as agreed. Not in build 117.
@@ -70,8 +68,9 @@
 - **Data onboarding task 041** (Signals baseline, Don't Monitor, batch term): four questions answered 2026-12-31 by message; we review their PR C in `Services/Signals/**`.
   Our conditions: batch term as a POSITIVE list (null OR in Released ids), refuse on a read fault; neither batch nor flag term in `notExists`; flagged rows
   keep counting in `FinanceBaseValues`, the batch part there is ebilling's decision; planner: Baselined like Acted in Decide, checked before CoreChanged, rows hidden by a guard
-  term go into `unjudged` (else the ClearedObserved stamp floods at release), resolvedon = lastevaluated. Open: what closes an open Signal when its record is
-  flagged (our proposal: as Baselined, no record; to the owner if it changes D-241).
+  term go into `unjudged` (else the ClearedObserved stamp floods at release), resolvedon = lastevaluated. They accepted all of it.
+  An open Signal whose record gets flagged is closed as Baselined, no record for the Signal; they tell the owner and report if the owner wants it otherwise.
+  They ask ebilling about unreleased invoices in `FinanceBaseValues`. Their Signals PR comes to us at a full SHA, after the columns are on dev and exported.
 - **Data onboarding** (verify): their PRs 045, 046 and 036a come to us before merge; conditions are in the archive (D-240 to D-242).
 - **Older ebilling and mcp-r1 sign-off conditions** (verify, before relying on one): in the archive under "Open items".
 
