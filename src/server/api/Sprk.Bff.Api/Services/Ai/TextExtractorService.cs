@@ -502,6 +502,15 @@ public class TextExtractorService : ITextExtractor
 
         try
         {
+            // MsgReader needs a stream that can seek; one read from storage cannot. An .eml is read as it comes.
+            using var buffered = extension == ".msg" && !fileStream.CanSeek ? new MemoryStream() : null;
+            if (buffered is not null)
+            {
+                await fileStream.CopyToAsync(buffered, cancellationToken);
+                buffered.Position = 0;
+                fileStream = buffered;
+            }
+
             // Check file size
             if (fileStream.CanSeek && fileStream.Length > _options.MaxFileSizeBytes)
             {
