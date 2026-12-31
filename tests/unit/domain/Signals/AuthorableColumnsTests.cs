@@ -142,7 +142,7 @@ public class AuthorableColumnsTests
 
         // The evaluator's gate and ValidateForSave are unchanged: the same body still compiles there.
         validator.ValidateForSave("Existence", body, null).IsValid.Should().BeTrue("the allow-list is an authoring rule only");
-        validator.TryPrepareForEvaluation(new PolicyVersionSnapshot(Guid.NewGuid(), "POL-X", "Existence", body, null), null, out _)
+        validator.TryPrepareForEvaluation(new PolicyVersionSnapshot(Guid.NewGuid(), "POL-X", "Existence", body, null), null, SignalTestRun.NoBatches, out _)
             .Should().BeTrue("a version written outside the BFF still evaluates as before");
     }
 

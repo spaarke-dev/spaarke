@@ -28,6 +28,10 @@ namespace Spaarke.ArchTests;
 /// <item>Outside <c>PredicateCompiler</c> (and the record itself): no <c>newobj</c> of a <see cref="CompiledPredicate"/>
 /// constructor, and no call to its compiler-generated <c>&lt;Clone&gt;$</c> — which is what <c>with</c> compiles to —
 /// so a predicate can be neither forged nor altered (e.g. <c>validated with { FetchXml = ... }</c>).</item>
+/// <item>spaarke-data-onboarding-r1 task 041: outside <c>SignalEvaluationProbe</c> no <c>newobj</c> of a
+/// <see cref="SignalEvaluationRun"/>, which <c>TryPrepareForEvaluation</c> requires, so every evaluation passes the probe and compiles
+/// with its released batches; and outside <c>SignalEvaluator</c> (and the record itself) no read of
+/// <see cref="CompiledPredicate.FetchXml"/>, so one type runs a compiled query.</item>
 /// </list>
 /// <para><b>Not enforced</b>: reflection (<c>MethodInfo.Invoke</c>, <c>Activator.CreateInstance</c>), <c>dynamic</c>
 /// dispatch, and other assemblies. Those stay a code-review concern.</para>
@@ -47,15 +51,23 @@ public class PredicateCompilerCallerGuardTests
     private const string PredicateTypeName = "Sprk.Bff.Api.Services.Signals.CompiledPredicate";
     private const string ValidatorTypeName = "Sprk.Bff.Api.Services.Signals.PolicyVersionValidator";
 
+    private const string RunTypeName = "Sprk.Bff.Api.Services.Signals.SignalEvaluationRun";
+    private const string ProbeTypeName = "Sprk.Bff.Api.Services.Signals.SignalEvaluationProbe";
+    private const string EvaluatorTypeName = "Sprk.Bff.Api.Services.Signals.SignalEvaluator";
+
     private const string CompileReference = "Compile* reference";
     private const string PredicateConstruction = "CompiledPredicate construction";
     private const string PredicateClone = "CompiledPredicate clone (with)";
+    private const string RunConstruction = "SignalEvaluationRun construction";
+    private const string QueryRead = "CompiledPredicate.FetchXml read";
 
     private static readonly IReadOnlyDictionary<string, HashSet<string>> AllowedByKind = new Dictionary<string, HashSet<string>>
     {
         [CompileReference] = new(StringComparer.Ordinal) { ValidatorTypeName, CompilerTypeName },
         [PredicateConstruction] = new(StringComparer.Ordinal) { CompilerTypeName, PredicateTypeName },
         [PredicateClone] = new(StringComparer.Ordinal) { CompilerTypeName, PredicateTypeName },
+        [RunConstruction] = new(StringComparer.Ordinal) { ProbeTypeName },
+        [QueryRead] = new(StringComparer.Ordinal) { EvaluatorTypeName, PredicateTypeName },
     };
 
     [Fact(DisplayName = "Task 022 F11/L1: only the validator compiles, and only the compiler constructs or clones a CompiledPredicate")]
@@ -73,6 +85,8 @@ public class PredicateCompilerCallerGuardTests
 
         // Positive control: the sanctioned caller's call IS detected.
         Assert.Contains(findings, f => f.Kind == CompileReference && f.CallerType == ValidatorTypeName);
+        Assert.Contains(findings, f => f.Kind == RunConstruction && f.CallerType == ProbeTypeName);
+        Assert.Contains(findings, f => f.Kind == QueryRead && f.CallerType == EvaluatorTypeName);
 
         var violations = findings
             .Where(f => !AllowedByKind[f.Kind].Contains(f.CallerType))
@@ -86,7 +100,8 @@ public class PredicateCompilerCallerGuardTests
             "Task 022 F11/L1 violation: a Sprk.Bff.Api method compiles, constructs or clones a CompiledPredicate " +
             "outside the sanctioned path. Obtain a predicate via PolicyVersionValidator.TryPrepareForEvaluation: it " +
             "is the fail-closed gate that also checks the message template against the predicate's " +
-            "template-eligible fields (section 0.3) and logs + meters every refusal. If another producer is " +
+            "template-eligible fields (section 0.3) and logs + meters every refusal. The run it takes comes from " +
+            "SignalEvaluator.BeginRunAsync, and SignalEvaluator alone runs the compiled query. If another producer is " +
             "genuinely needed, follow CLAUDE.md section 6.5 before adding it to AllowedByKind. " +
             $"Violations: {string.Join("; ", violations)}");
     }
@@ -112,6 +127,8 @@ public class PredicateCompilerCallerGuardTests
     [InlineData(nameof(PredicateCompilerGuardControlFixtures.ExpressionTreeOverCompile), CompileReference)]
     [InlineData(nameof(PredicateCompilerGuardControlFixtures.Forge), PredicateConstruction)]
     [InlineData(nameof(PredicateCompilerGuardControlFixtures.AlterWithWith), PredicateClone)]
+    [InlineData(nameof(PredicateCompilerGuardControlFixtures.MakeARun), RunConstruction)]
+    [InlineData(nameof(PredicateCompilerGuardControlFixtures.ReadTheQuery), QueryRead)]
     public void EveryDetectorFiresOnItsControlFixture(string fixtureMethod, string expectedKind)
     {
         using var module = ModuleDefinition.ReadModule(typeof(PredicateCompilerGuardControlFixtures).Assembly.Location);
@@ -123,6 +140,15 @@ public class PredicateCompilerCallerGuardTests
             .ToList();
 
         Assert.Contains(expectedKind, findings);
+    }
+
+    [Fact(DisplayName = "Onboarding 041: must not fire on taking a run and passing it on")]
+    public void NoDetectorFiresOnTheSanctionedUse()
+    {
+        using var module = ModuleDefinition.ReadModule(typeof(PredicateCompilerGuardControlFixtures).Assembly.Location);
+
+        Assert.DoesNotContain(Scan(module), f => f.CallerMethod.EndsWith(
+            "::" + nameof(PredicateCompilerGuardControlFixtures.PassARunOn), StringComparison.Ordinal));
     }
 
     private static List<Finding> ScanBff()
@@ -183,6 +209,17 @@ public class PredicateCompilerCallerGuardTests
             return PredicateClone;
         }
 
+        if (declaring == RunTypeName && code == Code.Newobj && target.Name == ".ctor")
+        {
+            return RunConstruction;
+        }
+
+        if (declaring == PredicateTypeName && target.Name == "get_FetchXml"
+            && code is Code.Call or Code.Callvirt or Code.Ldftn or Code.Ldvirtftn or Code.Ldtoken)
+        {
+            return QueryRead;
+        }
+
         return null;
     }
 
@@ -222,4 +259,10 @@ internal static class PredicateCompilerGuardControlFixtures
             PredicateCompiler.DefaultQuietWindowDays, new HashSet<string>());
 
     internal static CompiledPredicate AlterWithWith(CompiledPredicate validated) => validated with { FetchXml = "<fetch/>" };
+
+    internal static SignalEvaluationRun MakeARun() => new(new HashSet<Guid>(), _ => Task.CompletedTask);
+
+    internal static string ReadTheQuery(CompiledPredicate validated) => validated.FetchXml;
+
+    internal static Task PassARunOn(SignalEvaluationRun run) => run.ProveBeforeWriteAsync(CancellationToken.None);
 }

@@ -224,7 +224,7 @@ public class BillingConsequenceGateTests
     {
         var snapshot = new PolicyVersionSnapshot(VersionId, "ONT-1", "Existence", ValidExistenceBody, null, Reject);
 
-        Validator().TryPrepareForEvaluation(snapshot, subjectId: null, out var compiled).Should().BeTrue();
+        Validator().TryPrepareForEvaluation(snapshot, subjectId: null, SignalTestRun.NoBatches, out var compiled).Should().BeTrue();
         compiled.Should().NotBeNull();
     }
 

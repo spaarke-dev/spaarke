@@ -4,6 +4,13 @@
     <order attribute="sprk_matterid" />
     <filter type="and">
       <condition attribute="sprk_totalspendtodate" operator="ge" value="20000" />
+      <filter type="or">
+        <condition attribute="sprk_dontmonitor" operator="null" />
+        <condition attribute="sprk_dontmonitor" operator="ne" value="1" />
+      </filter>
+      <filter type="or">
+        <condition attribute="sprk_importbatch" operator="null" />
+      </filter>
     </filter>
   </entity>
 </fetch>

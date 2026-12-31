@@ -710,13 +710,15 @@ public class PredicateCompilerTests
     [Fact(DisplayName = "rules engine 500b must-fire: a rule on events leaves docket candidates out and keeps an event without a type code; must-not-fire: a rule on another subject")]
     public void Compile_AnEventSubject_LeavesDocketCandidatesOut()
     {
-        var type = RootFilter(Compiler().Compile(SubjectOnly("sprk_event", """{"statecode":0}"""))).Elements("filter").Should().ContainSingle().Subject;
+        var type = RootFilter(Compiler().Compile(SubjectOnly("sprk_event", """{"statecode":0}"""))).Elements("filter")
+            .First(); // the guard terms follow it (SignalGuardTermsTests)
 
         type.Attribute("type")!.Value.Should().Be("or", "'ne' alone leaves out the events without a type code");
         type.Elements("condition").Select(c => (c.Attribute("attribute")!.Value, c.Attribute("operator")!.Value, c.Attribute("value")?.Value)).Should().Equal(
             ("sprk_eventtypecode", "null", null), ("sprk_eventtypecode", "ne", "SYS.DOCKET_CANDIDATE"));
 
-        RootFilter(Compiler().Compile(SubjectOnly("sprk_todo", """{"statecode":0}"""))).Elements("filter").Should().BeEmpty();
+        RootFilter(Compiler().Compile(SubjectOnly("sprk_todo", """{"statecode":0}"""))).Descendants("condition")
+            .Should().NotContain(c => c.Attribute("attribute")!.Value == "sprk_eventtypecode");
         PredicateCompiler.VerifiedJoins.Keys.Should().NotContain(j => j.Related == "sprk_event", "a clause on events would need the same condition");
     }
 
@@ -802,8 +804,9 @@ public class PredicateCompilerTests
         filter.Attribute("type")!.Value.Should().Be("and");
         filter.Elements("condition").Select(c => (c.Attribute("attribute")!.Value, c.Attribute("operator")!.Value, c.Attribute("value")!.Value))
             .Should().Equal(("sprk_duedate", lowerOp, "2026-10-07T00:00:00Z"), ("sprk_duedate", upperOp, "2026-10-10T00:00:00Z"));
-        filter.Elements("filter").Should().ContainSingle("a range is never an OR; the one inner filter leaves docket candidates out")
-            .Which.Elements("condition").Should().OnlyContain(c => c.Attribute("attribute")!.Value == "sprk_eventtypecode");
+        filter.Elements("filter").SelectMany(f => f.Elements("condition")).Select(c => c.Attribute("attribute")!.Value).Distinct().Should().Equal(
+            new[] { "sprk_eventtypecode", "sprk_dontmonitor", "sprk_importbatch" },
+            "a range is never an OR; the inner filters leave docket candidates, flagged rows and rows of an unreleased batch out");
     }
 
     [Theory]

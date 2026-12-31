@@ -303,7 +303,7 @@ public class BillingRuleCatalogueTests
         const string body = """{"type":"ApprovedRate","tolerancePercent":5}""";
 
         Validator().ValidateForSave(raw, body, null).Reason.Should().Be(OntologyWriterFailureReason.RuleTypeUnsupported);
-        Validator().TryPrepareForEvaluation(Row(raw, body), null, out var compiled).Should().BeFalse();
+        Validator().TryPrepareForEvaluation(Row(raw, body), null, SignalTestRun.NoBatches, out var compiled).Should().BeFalse();
         compiled.Should().BeNull();
         Validator().TryPrepareBillingRule(Row(raw, body), out var definition).Should().BeFalse();
         definition.Should().BeNull();
@@ -335,7 +335,7 @@ public class BillingRuleCatalogueTests
         var logger = new CapturingLogger<PolicyVersionValidator>();
 
         var byValue = Validator(logger).TryPrepareForEvaluation(
-            Row(optionValue.ToString(System.Globalization.CultureInfo.InvariantCulture), body), null, out var compiled);
+            Row(optionValue.ToString(System.Globalization.CultureInfo.InvariantCulture), body), null, SignalTestRun.NoBatches, out var compiled);
 
         byValue.Should().BeFalse("a billing type is never compiled or treated as true by the Ontology evaluator");
         compiled.Should().BeNull();
@@ -344,7 +344,7 @@ public class BillingRuleCatalogueTests
         reasons().Should().Equal(OntologyWriterFailureReason.RuleTypeUnsupported);
         billingReasons().Should().BeEmpty("the Ontology gate keeps metering on ontology.policy.invalid only");
 
-        Validator().TryPrepareForEvaluation(Row(type.ToString(), body), Guid.NewGuid(), out _).Should().BeFalse();
+        Validator().TryPrepareForEvaluation(Row(type.ToString(), body), Guid.NewGuid(), SignalTestRun.NoBatches, out _).Should().BeFalse();
     }
 
     // ── The billing gate ────────────────────────────────────────────────────────────────────────────────────────────

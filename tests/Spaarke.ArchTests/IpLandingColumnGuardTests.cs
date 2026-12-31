@@ -5,6 +5,7 @@ using Spaarke.Dataverse.Onboarding;
 using Sprk.Bff.Api.Api.Onboarding;
 using Sprk.Bff.Api.Services.Onboarding;
 using Sprk.Bff.Api.Services.RecordCreation;
+using Sprk.Bff.Api.Services.Signals;
 using Xunit;
 using BffIpStatusRules = Sprk.Bff.Api.Services.Ip.IpStatusRules;
 
@@ -73,8 +74,10 @@ public sealed class IpLandingColumnGuardTests
         // The import batch has a source system of its own (sprk_importbatch.sprk_sourcesystem), which its create sets: no landed row is read.
         // The person-answers route (data-onboarding task 035) is no user path: only the load's application user may call it. It reads the batch's
         // own source system, and finds CONTACTS by their source key; it reads no IP record.
+        // The Signal evaluation's probe (data-onboarding task 041) runs as the application, on no user path: it orders the import batches by their
+        // own id, which is spelled like the lookup, to read which are Released. It reads no landed row.
         Assert.Equal(
-            [typeof(PersonAnswersEndpoints), typeof(OnboardingBatchCreateService), typeof(PersonAnswersService), typeof(RecordTableRules)],
+            [typeof(PersonAnswersEndpoints), typeof(OnboardingBatchCreateService), typeof(PersonAnswersService), typeof(RecordTableRules), typeof(SignalEvaluationProbe)],
             Namers(typeof(Program).Assembly.GetTypes()));
         Assert.Equal(
             // The load itself (spaarke-data-onboarding-r1): its column names, the writer that sets them, and the guard that reads a row's batch.

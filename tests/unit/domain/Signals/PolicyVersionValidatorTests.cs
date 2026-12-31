@@ -374,7 +374,7 @@ public class PolicyVersionValidatorTests
         using var listenerScope = listener;
         const string body = """{"type":"Existence","subject":"sprk_matter","all":[{"exists":"sprk_communication","path":"sprk_regardingmatter","filter":{"sprk_\ud800":1}}]}""";
 
-        Sut().TryPrepareForEvaluation(Snapshot("Existence", body), subjectId: null, out _);
+        Sut().TryPrepareForEvaluation(Snapshot("Existence", body), subjectId: null, SignalTestRun.NoBatches, out _);
 
         reasons().Should().Equal(OntologyWriterFailureReason.SchemaInvalid);
     }
@@ -623,7 +623,7 @@ public class PolicyVersionValidatorTests
         var logger = new CapturingLogger<PolicyVersionValidator>();
         var sut = Sut(logger);
 
-        var ok = sut.TryPrepareForEvaluation(Snapshot("Existence", ValidExistenceBody), subjectId: null, out var compiled);
+        var ok = sut.TryPrepareForEvaluation(Snapshot("Existence", ValidExistenceBody), subjectId: null, SignalTestRun.NoBatches, out var compiled);
 
         ok.Should().BeTrue();
         compiled.Should().NotBeNull();
@@ -637,7 +637,7 @@ public class PolicyVersionValidatorTests
         var logger = new CapturingLogger<PolicyVersionValidator>();
         var sut = Sut(logger);
 
-        var act = () => sut.TryPrepareForEvaluation(Snapshot("Existence", "{ not valid json"), subjectId: null, out var compiled);
+        var act = () => sut.TryPrepareForEvaluation(Snapshot("Existence", "{ not valid json"), subjectId: null, SignalTestRun.NoBatches, out var compiled);
 
         var ok = act.Should().NotThrow("an invalid policy version must not abort evaluation of every OTHER policy too").Subject;
         ok.Should().BeFalse();
@@ -648,7 +648,7 @@ public class PolicyVersionValidatorTests
     {
         var sut = Sut();
 
-        sut.TryPrepareForEvaluation(Snapshot("Existence", "{ not valid json"), subjectId: null, out var compiled);
+        sut.TryPrepareForEvaluation(Snapshot("Existence", "{ not valid json"), subjectId: null, SignalTestRun.NoBatches, out var compiled);
 
         compiled.Should().BeNull();
     }
@@ -672,7 +672,7 @@ public class PolicyVersionValidatorTests
         var logger = new CapturingLogger<PolicyVersionValidator>();
         var sut = Sut(logger);
 
-        sut.TryPrepareForEvaluation(Snapshot("Existence", body ?? PinnedExistenceBody, template), subjectId: null, out _);
+        sut.TryPrepareForEvaluation(Snapshot("Existence", body ?? PinnedExistenceBody, template), subjectId: null, SignalTestRun.NoBatches, out _);
 
         var errorEntry = logger.Entries.Should().ContainSingle().Subject;
         errorEntry.Level.Should().Be(LogLevel.Error);
@@ -700,7 +700,7 @@ public class PolicyVersionValidatorTests
         var sut = Sut(logger);
 
         sut.TryPrepareForEvaluation(
-            Snapshot("Existence", ValidExistenceBody, "Flagged by {{sprk-x}}."), subjectId: null, out var compiled);
+            Snapshot("Existence", ValidExistenceBody, "Flagged by {{sprk-x}}."), subjectId: null, SignalTestRun.NoBatches, out var compiled);
 
         compiled.Should().BeNull();
         var errorEntry = logger.Entries.Should().ContainSingle(e => e.Level == LogLevel.Error).Subject;
@@ -725,7 +725,7 @@ public class PolicyVersionValidatorTests
             new PredicateCompiler(new RuleBodySchemaValidator(), new ThrowingTimeProvider()),
             logger);
 
-        var act = () => sut.TryPrepareForEvaluation(Snapshot("Existence", ValidExistenceBody), subjectId: null, out _);
+        var act = () => sut.TryPrepareForEvaluation(Snapshot("Existence", ValidExistenceBody), subjectId: null, SignalTestRun.NoBatches, out _);
 
         act.Should().NotThrow().Subject.Should().BeFalse();
         reasons().Should().Equal(OntologyWriterFailureReason.InternalError);
@@ -755,7 +755,7 @@ public class PolicyVersionValidatorTests
         var (listener, reasons) = ListenPolicyInvalidReasonsScoped(scope);
         using var listenerScope = listener;
 
-        Sut().TryPrepareForEvaluation(Snapshot(ruleType, body, template), subjectId: null, out _);
+        Sut().TryPrepareForEvaluation(Snapshot(ruleType, body, template), subjectId: null, SignalTestRun.NoBatches, out _);
 
         reasons().Should().Equal(expectedReason);
     }
@@ -769,7 +769,7 @@ public class PolicyVersionValidatorTests
         using var listenerScope = listener;
         var body = new string(' ', RuleBodySchemaValidator.MaxRuleBodyLength + 1);
 
-        Sut().TryPrepareForEvaluation(Snapshot("Existence", body), subjectId: null, out _);
+        Sut().TryPrepareForEvaluation(Snapshot("Existence", body), subjectId: null, SignalTestRun.NoBatches, out _);
 
         reasons().Should().Equal(OntologyWriterFailureReason.RuleBodyTooLarge);
     }
@@ -807,7 +807,7 @@ public class PolicyVersionValidatorTests
         using var listenerScope = listener;
         var logger = new CapturingLogger<PolicyVersionValidator>();
         var sut = Sut(logger);
-        sut.TryPrepareForEvaluation(Snapshot("Existence", ValidExistenceBody), subjectId: null, out var real).Should().BeTrue();
+        sut.TryPrepareForEvaluation(Snapshot("Existence", ValidExistenceBody), subjectId: null, SignalTestRun.NoBatches, out var real).Should().BeTrue();
 
         var ok = sut.Conclude(Snapshot("Existence", ValidExistenceBody), PolicyVersionValidationResult.Success(), real, out var compiled);
 
@@ -830,7 +830,7 @@ public class PolicyVersionValidatorTests
         var logger = new CapturingLogger<PolicyVersionValidator>();
         var sut = Sut(logger);
 
-        var act = () => sut.TryPrepareForEvaluation(Snapshot("Existence", ValidExistenceBody), Guid.Empty, out _);
+        var act = () => sut.TryPrepareForEvaluation(Snapshot("Existence", ValidExistenceBody), Guid.Empty, SignalTestRun.NoBatches, out _);
 
         act.Should().Throw<ArgumentException>().Which.ParamName.Should().Be("subjectId");
         logger.Entries.Should().BeEmpty("a caller bug is not an invalid policy version");
@@ -847,7 +847,7 @@ public class PolicyVersionValidatorTests
         using var listenerScope = listener;
 
         const string body = """{"type":"Existence","subject":"sprk_matter","all":[{"exists":"sprk_communication","path":"sprk_regardingbudget","filter":{"a":"b"}}]}""";
-        Sut().TryPrepareForEvaluation(Snapshot("Existence", body), subjectId: null, out _);
+        Sut().TryPrepareForEvaluation(Snapshot("Existence", body), subjectId: null, SignalTestRun.NoBatches, out _);
 
         reasons().Should().Equal(OntologyWriterFailureReason.CompileRefused);
     }
@@ -859,7 +859,7 @@ public class PolicyVersionValidatorTests
         var logger = new CapturingLogger<PolicyVersionValidator>();
         const string body = """{"type":"Existence","subject":"sprk_matter","all":[{"exists":"sprk_communication","path":"sprk_regardingbudget","filter":{"a":"b"}}]}""";
 
-        Sut(logger).TryPrepareForEvaluation(Snapshot("Existence", body), subjectId: null, out _);
+        Sut(logger).TryPrepareForEvaluation(Snapshot("Existence", body), subjectId: null, SignalTestRun.NoBatches, out _);
 
         var entry = logger.Entries.Should().ContainSingle(e => e.Level == LogLevel.Error).Subject;
         entry.Field("Reason").Should().Be(OntologyWriterFailureReason.CompileRefused);
@@ -876,7 +876,7 @@ public class PolicyVersionValidatorTests
         using var listenerScope = listener;
 
         Sut().TryPrepareForEvaluation(
-            Snapshot("Existence", ValidExistenceBody, "No revision since {{sprk_revisedon}}."), subjectId: null, out _);
+            Snapshot("Existence", ValidExistenceBody, "No revision since {{sprk_revisedon}}."), subjectId: null, SignalTestRun.NoBatches, out _);
 
         reasons().Should().Equal(OntologyWriterFailureReason.TemplateTokenOutsideReadSet);
     }
@@ -888,7 +888,7 @@ public class PolicyVersionValidatorTests
         // it is simply an invalid policy version like any other.
         var sut = Sut();
 
-        var act = () => sut.TryPrepareForEvaluation(Snapshot("Switch", "{}"), subjectId: null, out var compiled);
+        var act = () => sut.TryPrepareForEvaluation(Snapshot("Switch", "{}"), subjectId: null, SignalTestRun.NoBatches, out var compiled);
 
         var ok = act.Should().NotThrow().Subject;
         ok.Should().BeFalse();
@@ -911,7 +911,7 @@ public class PolicyVersionValidatorTests
 
         sut.ValidateForSave("Existence", OverdueEventBody, "Task overdue since {{sprk_duedate}}.").IsValid.Should().BeTrue();
 
-        sut.TryPrepareForEvaluation(Snapshot("Existence", OverdueEventBody), subjectId: null, out var compiled).Should().BeTrue();
+        sut.TryPrepareForEvaluation(Snapshot("Existence", OverdueEventBody), subjectId: null, SignalTestRun.NoBatches, out var compiled).Should().BeTrue();
         compiled!.FetchXml.Should().NotContain("link-entity");
         compiled.QuietWindowDays.Should().Be(PredicateCompiler.DefaultQuietWindowDays);
         compiled.DateOnlyWhenFields.Should().Equal("sprk_duedate");
@@ -937,7 +937,7 @@ public class PolicyVersionValidatorTests
         saved.Reason.Should().Be(OntologyWriterFailureReason.CompileRefused);
         saved.Errors.Should().ContainSingle().Which.Should().Match(why);
 
-        sut.TryPrepareForEvaluation(Snapshot("Existence", body), subjectId: null, out var compiled).Should().BeFalse();
+        sut.TryPrepareForEvaluation(Snapshot("Existence", body), subjectId: null, SignalTestRun.NoBatches, out var compiled).Should().BeFalse();
         compiled.Should().BeNull();
         reasons().Should().Equal(OntologyWriterFailureReason.CompileRefused);
         logger.Entries.Should().ContainSingle(e => e.EventId.Id == OntologyWriterEvents.PolicyVersionInvalid.Id);
@@ -977,7 +977,7 @@ public class PolicyVersionValidatorTests
 
         // Must-fire control: the evaluation entry on the same row, in the same scope, refuses too, and does log and meter.
         var evalLog = new CapturingLogger<PolicyVersionValidator>();
-        Sut(evalLog).TryPrepareForEvaluation(Snapshot(ruleType, body, template), subjectId: null, out _).Should().BeFalse();
+        Sut(evalLog).TryPrepareForEvaluation(Snapshot(ruleType, body, template), subjectId: null, SignalTestRun.NoBatches, out _).Should().BeFalse();
         evalLog.Entries.Should().ContainSingle(e => e.Level == LogLevel.Error && e.EventId.Id == OntologyWriterEvents.PolicyVersionInvalid.Id);
         reasons().Should().ContainSingle();
     }
@@ -989,7 +989,7 @@ public class PolicyVersionValidatorTests
         var sut = Sut(logger);
 
         sut.TryPrepareForRead(Snapshot("Existence", ValidExistenceBody), out var read).Should().BeTrue();
-        sut.TryPrepareForEvaluation(Snapshot("Existence", ValidExistenceBody), subjectId: null, out var evaluated).Should().BeTrue();
+        sut.TryPrepareForEvaluation(Snapshot("Existence", ValidExistenceBody), subjectId: null, SignalTestRun.NoBatches, out var evaluated).Should().BeTrue();
 
         read!.SubjectEntity.Should().Be(evaluated!.SubjectEntity);
         read.ReadColumns.Should().BeEquivalentTo(evaluated.ReadColumns);

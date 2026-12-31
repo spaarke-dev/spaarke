@@ -10,6 +10,13 @@
         <condition attribute="sprk_eventtypecode" operator="null" />
         <condition attribute="sprk_eventtypecode" operator="ne" value="SYS.DOCKET_CANDIDATE" />
       </filter>
+      <filter type="or">
+        <condition attribute="sprk_dontmonitor" operator="null" />
+        <condition attribute="sprk_dontmonitor" operator="ne" value="1" />
+      </filter>
+      <filter type="or">
+        <condition attribute="sprk_importbatch" operator="null" />
+      </filter>
     </filter>
   </entity>
 </fetch>

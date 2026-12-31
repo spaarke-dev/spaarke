@@ -148,6 +148,7 @@ public sealed class EventReaderInventoryGuardTests
         ["api/Sprk.Bff.Api/Services/Signals/PredicateCompiler.cs"] = (EventReading.LeavesTheTypeOut, 9, "a policy's own conditions choose the events, and this one is added to them"),
         ["api/Sprk.Bff.Api/Services/Signals/RuleBodyDescriber.cs"] = (EventReading.NamesOnly, 12, "the words for a rule"),
         ["api/Sprk.Bff.Api/Services/Signals/SignalEvaluator.cs"] = (EventReading.RulePredicate, 1, "runs the policy's query"),
+        ["api/Sprk.Bff.Api/Services/Signals/SignalGuardTerms.cs"] = (EventReading.NamesOnly, 2, "the tables of two terms added to a policy's query"),
         ["api/Sprk.Bff.Api/Services/Signals/SignalReadService.cs"] = (EventReading.NamesOnly, 3, "the Do lane's owners; it reads signals"),
         ["api/Sprk.Bff.Api/Services/Signals/SignalWriter.cs"] = (EventReading.NamesOnly, 2, "a signal's subject"),
         ["api/Sprk.Bff.Api/Services/Workspace/PortfolioService.cs"] = (EventReading.OwnCondition, 1, "the plain task type, by matter"),

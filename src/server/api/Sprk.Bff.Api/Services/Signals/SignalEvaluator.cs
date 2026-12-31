@@ -8,6 +8,7 @@ using Spaarke.Dataverse;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Finance;
+using Sprk.Bff.Api.Telemetry;
 
 namespace Sprk.Bff.Api.Services.Signals;
 
@@ -136,6 +137,7 @@ public sealed class SignalEvaluator
     private readonly SignalWriter _writer;
     private readonly OntologyWriterDataverseClient _writerClient;
     private readonly ILogger<SignalEvaluator> _logger;
+    private readonly SignalEvaluationProbe _probe;
 
     /// <param name="writerClient">Task 165b-4 (ontology-r1 Q2): the one writer-id source
     /// (<see cref="OntologyWriterDataverseClient.GetWriterUserIdAsync"/>, cached WhoAmI), as <c>DecisionCommitService</c> takes it. Read only when a
@@ -149,19 +151,65 @@ public sealed class SignalEvaluator
         _writer = writer ?? throw new ArgumentNullException(nameof(writer));
         _writerClient = writerClient ?? throw new ArgumentNullException(nameof(writerClient));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _probe = new SignalEvaluationProbe(_entities, ReportRefusal); // the connection of every read below, so the proof is about the hit query
+    }
+
+    /// <summary>
+    /// Begins a run (data-onboarding task 041): proves that this connection reads the Don't Monitor flag and the import batches, and reads
+    /// which batches are Released. Every path that evaluates starts here; nothing evaluates without the run it returns.
+    /// </summary>
+    /// <param name="alsoCounted">One batch whose rows count in this run although it is not Released; null for every run but that batch's own.</param>
+    /// <exception cref="SignalEvaluationRefusedException">Not proven: nothing may be evaluated or written. Already logged and
+    /// metered.</exception>
+    public Task<SignalEvaluationRun> BeginRunAsync(CancellationToken ct = default, Guid? alsoCounted = null) => _probe.BeginAsync(alsoCounted, ct);
+
+    /// <summary>One Error log and one <c>ontology.writer.failures</c> count per refused run, whatever path it is on: the existing
+    /// writer-failures alert fires on any count.</summary>
+    private void ReportRefusal(SignalEvaluationRefusedException refused)
+    {
+        OntologyWriterTelemetry.RecordFailure(OntologyWriterFailureReason.EvaluationRefused);
+        _logger.LogError(OntologyWriterEvents.EvaluationRefused, refused,
+            "Signal evaluation was refused ({Code}, {Reason}); nothing more is evaluated or written in this run.",
+            SignalEvaluationRefusedException.Code, refused.Reason);
+    }
+
+    /// <summary>
+    /// Which of <paramref name="ids"/>, records of <paramref name="table"/>, a guard term leaves out of <paramref name="run"/>. The rule did
+    /// not judge them, so the caller treats them as unjudged, never as "condition false". A record that no longer exists is not in the answer.
+    /// </summary>
+    internal async Task<IReadOnlyList<Guid>> LeftOutAsync(SignalEvaluationRun run, string table, IReadOnlyCollection<Guid> ids, CancellationToken ct)
+    {
+        var columns = SignalGuardTerms.ColumnsFor(table);
+        if (columns.Length == 0)
+        {
+            return Array.Empty<Guid>();
+        }
+
+        var leftOut = new List<Guid>();
+        foreach (var chunk in ids.Distinct().Chunk(PageSize))
+        {
+            var query = new QueryExpression(table) { ColumnSet = new ColumnSet(columns) };
+            query.Criteria.AddCondition(table + "id", ConditionOperator.In, chunk.Cast<object>().ToArray());
+            var rows = await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false);
+            leftOut.AddRange(rows.Entities.Where(row => SignalGuardTerms.LeavesOut(row, run.ReleasedBatches)).Select(row => row.Id));
+        }
+
+        return leftOut;
     }
 
     /// <summary>
     /// Evaluates <paramref name="policy"/>'s current version over every subject (<paramref name="subjectId"/> null) or one.
     /// Writes nothing. A Dataverse read failure propagates: the caller must treat the policy's truth as unknown this run.
     /// </summary>
-    public async Task<SignalEvaluation> EvaluateAsync(SignalEvaluationPolicy policy, Guid? subjectId, CancellationToken ct = default)
+    /// <param name="run">The run this evaluation belongs to (<see cref="BeginRunAsync"/>).</param>
+    public async Task<SignalEvaluation> EvaluateAsync(
+        SignalEvaluationPolicy policy, Guid? subjectId, SignalEvaluationRun run, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(policy);
 
         var snapshot = new PolicyVersionSnapshot(
             policy.PolicyVersionId, policy.PolicyCode, policy.RuleType, policy.RuleBody, policy.MessageTemplate);
-        if (!_validator.TryPrepareForEvaluation(snapshot, subjectId, out var compiled))
+        if (!_validator.TryPrepareForEvaluation(snapshot, subjectId, run, out var compiled))
         {
             return SignalEvaluation.Invalid;
         }

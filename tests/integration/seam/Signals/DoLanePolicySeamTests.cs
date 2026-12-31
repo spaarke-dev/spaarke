@@ -463,7 +463,8 @@ public sealed class DoLanePolicySeamTests : IClassFixture<SignalWriterSeamTests.
             body,
             version.GetAttributeValue<string>("sprk_messagetemplate"));
 
-        var evaluation = await BuildEvaluator().EvaluateAsync(spec, subjectId: null);
+        // The operator, not the evaluating identity, runs this comparison, so there is no proof of that identity's rights to ask for.
+        var evaluation = await BuildEvaluator().EvaluateAsync(spec, subjectId: null, Sprk.Bff.Api.Tests.Domain.Signals.SignalTestRun.NoBatches);
         evaluation.PolicyValid.Should().BeTrue($"{code}: the live version row passes the evaluation-time gate");
         return evaluation.Hits;
     }
