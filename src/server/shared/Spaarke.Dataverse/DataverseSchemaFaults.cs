@@ -14,6 +14,10 @@ public static class DataverseSchemaFaults
     /// (<see cref="Microsoft.Xrm.Sdk.OrganizationServiceFault.ErrorCode"/>): the table has no such attribute. Locale-independent.</summary>
     public const int AttributeDoesNotExistErrorCode = unchecked((int)0x80041103);
 
+    /// <summary>Dataverse error <c>0x80040217</c> (ObjectDoesNotExist) as a signed 32-bit integer. A table that is not there and a row
+    /// that is not there both carry it, so only the message tells them apart (<see cref="IsMissingTableFault"/>).</summary>
+    public const int ObjectDoesNotExistErrorCode = unchecked((int)0x80040217);
+
     /// <summary>The attribute Dataverse's English fault names: <c>... with Name = 'x'</c>, <c>Could not find a property named 'x'</c>
     /// or <c>An undeclared property 'x'</c>.</summary>
     private static readonly Regex NamedAttribute = new(
@@ -79,14 +83,24 @@ public static class DataverseSchemaFaults
     /// <summary>
     /// True when <paramref name="ex"/> (or an inner exception) is Dataverse saying the TABLE <paramref name="table"/> does not exist in
     /// this environment: the metadata-cache miss ("The entity with a name = 'x' ... was not found in the MetadataCache") or the Web API's
-    /// "Resource not found for the segment 'x'". The message must quote the table's own name.
+    /// "Resource not found for the segment 'x'", which quote the table's own name; or the answer of a table's metadata read, the typed
+    /// fault <see cref="ObjectDoesNotExistErrorCode"/> with "Could not find an entity with name x and id ...", which does not quote it.
     /// </summary>
     public static bool IsMissingTableFault(Exception? ex, string table)
     {
         var quoted = $"'{table}'";
+        // "and id" closes the name, so a longer name that begins with this one does not match.
+        var metadataRead = $"Could not find an entity with name {table} and id";
         for (var e = ex; e is not null; e = e.InnerException)
         {
             var message = e.Message;
+            if (e is System.ServiceModel.FaultException<Microsoft.Xrm.Sdk.OrganizationServiceFault> fault
+                && fault.Detail?.ErrorCode == ObjectDoesNotExistErrorCode
+                && message.Contains(metadataRead, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
             if (message.Contains(quoted, StringComparison.OrdinalIgnoreCase)
                 && (message.Contains("was not found in the MetadataCache", StringComparison.OrdinalIgnoreCase)
                     || message.Contains("Resource not found for the segment", StringComparison.OrdinalIgnoreCase)))
