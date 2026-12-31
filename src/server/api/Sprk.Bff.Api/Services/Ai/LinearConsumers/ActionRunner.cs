@@ -369,7 +369,7 @@ public sealed class ActionRunner : IActionRunner
                          .OrderBy(r => r.KnowledgeSourceName, StringComparer.Ordinal)
                          .ThenBy(r => r.ChunkIndex))
             {
-                sb.Append('[').Append(r.KnowledgeSourceName).Append("] ").AppendLine(r.Content.Trim());
+                sb.Append('[').Append(ModelFileName.IfNamed(r.KnowledgeSourceName)).Append("] ").AppendLine(r.Content.Trim());
                 sb.AppendLine();
             }
 

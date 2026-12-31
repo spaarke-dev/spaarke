@@ -7,6 +7,7 @@ using Sprk.Bff.Api.Api.Filters;
 using Sprk.Bff.Api.Models.Ai;
 using Sprk.Bff.Api.Models.Ai.SemanticSearch;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
+using Sprk.Bff.Api.Services.Ai.Sessions;
 
 namespace Sprk.Bff.Api.Services.Ai.Handlers;
 
@@ -468,7 +469,7 @@ public sealed class DocumentSearchHandler : IToolHandler
 
         var citations = response.Results.Select(r => new ToolResultCitation(
             ChunkId: r.Id,
-            SourceName: r.DocumentName,
+            SourceName: ModelFileName.IfNamed(r.DocumentName),
             PageNumber: null, // page number not available in knowledge index
             Excerpt: r.Content)).ToArray();
 
@@ -484,11 +485,11 @@ public sealed class DocumentSearchHandler : IToolHandler
             var widgetItems = response.Results.Select((r, i) => (object)new
             {
                 id = r.Id,
-                title = r.DocumentName,
+                title = ModelFileName.IfNamed(r.DocumentName),
                 chunkId = r.Id,
                 documentId = r.DocumentId,
-                documentName = r.DocumentName,
-                knowledgeSourceName = r.KnowledgeSourceName,
+                documentName = ModelFileName.IfNamed(r.DocumentName),
+                knowledgeSourceName = ModelFileName.IfNamed(r.KnowledgeSourceName),
                 score = RagRelevance.Of(r),
                 chunkIndex = r.ChunkIndex,
                 chunkCount = r.ChunkCount,
@@ -673,7 +674,7 @@ public sealed class DocumentSearchHandler : IToolHandler
         // One citation per document: the hit is a document (not a chunk), so its id is the citation's key.
         var citations = results.Select((r, i) => new ToolResultCitation(
             ChunkId: r.DocumentId ?? string.Empty,
-            SourceName: r.Name ?? string.Empty,
+            SourceName: ModelFileName.IfNamed(r.Name) ?? string.Empty,
             PageNumber: null,
             Excerpt: previews[i])).ToArray();
 
@@ -687,9 +688,9 @@ public sealed class DocumentSearchHandler : IToolHandler
             var widgetItems = results.Select((r, i) => (object)new
             {
                 id = r.DocumentId,
-                title = r.Name,
+                title = ModelFileName.IfNamed(r.Name),
                 documentId = r.DocumentId,
-                documentName = r.Name,
+                documentName = ModelFileName.IfNamed(r.Name),
                 parentEntityType = r.ParentEntityType,
                 parentEntityName = r.ParentEntityName,
                 score = r.CombinedScore,
@@ -819,10 +820,10 @@ public sealed class DocumentSearchHandler : IToolHandler
         {
             var r = response.Results[i];
             var marker = $"[{i + 1}]";
-            sb.AppendLine($"Source {marker}: {r.DocumentName} (Relevance: {RagRelevance.Of(r):P0})");
+            sb.AppendLine($"Source {marker}: {ModelFileName.Of(r.DocumentName)} (Relevance: {RagRelevance.Of(r):P0})");
             if (!string.IsNullOrWhiteSpace(r.KnowledgeSourceName))
             {
-                sb.AppendLine($"    Knowledge Source: {r.KnowledgeSourceName}");
+                sb.AppendLine($"    Knowledge Source: {ModelFileName.Of(r.KnowledgeSourceName)}");
             }
             sb.AppendLine($"    Chunk: {r.ChunkIndex + 1}/{r.ChunkCount}, ID: {r.Id}");
             sb.AppendLine($"    {r.Content}");
@@ -848,7 +849,7 @@ public sealed class DocumentSearchHandler : IToolHandler
         {
             var r = results[i];
             var marker = $"[{i + 1}]";
-            sb.AppendLine($"Source {marker}: {r.Name} (Score: {r.CombinedScore:F2})");
+            sb.AppendLine($"Source {marker}: {ModelFileName.Of(r.Name)} (Score: {r.CombinedScore:F2})");
             if (!string.IsNullOrWhiteSpace(r.ParentEntityName))
             {
                 sb.AppendLine($"    Filed under: {r.ParentEntityType} {r.ParentEntityName}");

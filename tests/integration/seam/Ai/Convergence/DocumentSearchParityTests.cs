@@ -735,6 +735,9 @@ internal sealed class DocumentSearchWorld : IAsyncDisposable
         ToolArgumentsJson = toolArgumentsJson,
     };
 
+    /// <summary>Names a test gives to documents of the semantic index, in place of the recorded ones.</summary>
+    public Dictionary<Guid, string> Names { get; } = [];
+
     /// <summary>Extra index pages a test adds (query → ranked chunks), beside the recorded ones.</summary>
     public Dictionary<string, IReadOnlyList<(string Chunk, Guid Document)>> ExtraPages { get; } = new(StringComparer.Ordinal);
 
@@ -818,7 +821,7 @@ internal sealed class DocumentSearchWorld : IAsyncDisposable
             var rows = documents.Select((d, i) => new SearchResult
             {
                 DocumentId = d.ToString("D"),
-                Name = "Document " + d.ToString("N")[..8] + ".docx",
+                Name = world.Names.GetValueOrDefault(d, "Document " + d.ToString("N")[..8] + ".docx"),
                 FileType = "docx",
                 CombinedScore = 0.9 - (i * 0.01),
                 Highlights = ["Synthetic <em>excerpt</em> " + Label(d)],

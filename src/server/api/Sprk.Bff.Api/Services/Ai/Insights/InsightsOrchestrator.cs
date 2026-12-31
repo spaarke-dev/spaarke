@@ -11,6 +11,7 @@ using Sprk.Bff.Api.Models.Insights;
 using Sprk.Bff.Api.Services.Ai.Insights.Ingest;
 using Sprk.Bff.Api.Services.Ai.Insights.Nodes;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
+using Sprk.Bff.Api.Services.Ai.Sessions;
 using ExecutorSideEffects = Sprk.Bff.Api.Services.Ai.Nodes.ExecutorSideEffects;
 
 namespace Sprk.Bff.Api.Services.Ai.Insights;
@@ -405,7 +406,7 @@ public sealed class InsightsOrchestrator : IInsightsAi
             var hit = hits[i];
             contextBuilder
                 .Append('[').Append(i + 1).Append("] ")
-                .Append(hit.DocumentName)
+                .Append(ModelFileName.Of(hit.DocumentName))
                 .Append(" — ")
                 .Append(hit.Snippet)
                 .AppendLine();
@@ -1108,7 +1109,7 @@ public sealed class InsightsOrchestrator : IInsightsAi
             var hit = hits[i];
             contextBuilder
                 .Append('[').Append(i + 1).Append("] ")
-                .Append(hit.DocumentName)
+                .Append(ModelFileName.Of(hit.DocumentName))
                 .Append(" — ")
                 .Append(hit.Snippet)
                 .AppendLine();

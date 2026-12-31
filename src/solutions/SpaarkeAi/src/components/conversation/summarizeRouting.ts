@@ -11,6 +11,9 @@
  */
 
 import type { IChatMessage } from "@spaarke/ui-components";
+import { escapeMarkdown } from "@spaarke/ui-components/services/renderMarkdown";
+
+export { escapeMarkdown };
 
 // ---------------------------------------------------------------------------
 // /summarize tri-mode intent routing (R5 task 019 / D2-10)
@@ -196,16 +199,6 @@ export function makeLocalAssistantMessage(content: string): IChatMessage {
     metadata: { responseType: "markdown" },
   };
 }
-
-/**
- * A file name or a note as plain words in markdown: on one line, and never a link. Besides the markdown characters,
- * `:`, `@` and the dot of `www.` are escaped, which is where GFM makes a link of a URL or an address by itself.
- */
-export const escapeMarkdown = (text: string): string =>
-  text
-    .replace(/[\s\p{Cc}]+/gu, ' ')
-    .trim()
-    .replace(/[\\`*_[\]<>~|&:@]|(?<=www)\./gi, '\\$&');
 
 /**
  * The transcript text of a dispatched result: a summary is headed by the files it was made from, and each note about

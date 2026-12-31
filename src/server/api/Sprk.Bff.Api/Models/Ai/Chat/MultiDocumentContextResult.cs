@@ -1,4 +1,5 @@
 using Sprk.Bff.Api.Models.Ai;
+using Sprk.Bff.Api.Services.Ai.Sessions;
 
 namespace Sprk.Bff.Api.Models.Ai.Chat;
 
@@ -118,7 +119,7 @@ public sealed record MultiDocumentContextResult(
             if (docId != lastDocId && group != null)
             {
                 var docLabel = !string.IsNullOrWhiteSpace(group.DocumentName)
-                    ? group.DocumentName
+                    ? ModelFileName.Of(group.DocumentName)
                     : group.DocumentId;
                 parts.Add($"[Document: {docLabel}]");
                 lastDocId = docId;

@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Text;
 
@@ -5,7 +6,8 @@ namespace Sprk.Bff.Api.Services.Ai.Sessions;
 
 /// <summary>
 /// A file name as the model reads it: every text for the model that names a file takes the name from here, so a name stays
-/// one short name in it. Files are found by their id, which is not changed; people see the name as it is.
+/// one short name in it. Files are found by their id, which is not changed. People see this form too where
+/// person and model share one text or result (notes, citations, search rows).
 /// </summary>
 internal static class ModelFileName
 {
@@ -40,6 +42,10 @@ internal static class ModelFileName
 
         return clean.Length <= MaxLength ? clean : Shorten(clean);
     }
+
+    /// <summary><see cref="Of"/> for a name that is there; a blank one stays as it is, so it still counts as no name.</summary>
+    [return: NotNullIfNotNull(nameof(fileName))]
+    public static string? IfNamed(string? fileName) => string.IsNullOrWhiteSpace(fileName) ? fileName : Of(fileName);
 
     /// <summary>Whether the model means this file by <paramref name="name"/>: the name as it is, or as the model was given it.</summary>
     public static bool Matches(string fileName, string name) =>
