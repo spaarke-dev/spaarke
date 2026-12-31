@@ -1,6 +1,6 @@
 # Current Task State - spaarke-ip-module-r1
 
-> **Last Updated**: 2026-12-31, 09:29Z.
+> **Last Updated**: 2026-12-31, 11:10Z.
 > **Format**: CURRENT state only. Standing directives and gotchas are in the project `CLAUDE.md`; history is in git.
 
 ## Quick Recovery (READ THIS FIRST)
@@ -9,7 +9,7 @@
 |-------|-------|
 | **Task** | Follow-ups after the merge to master (PR #4888, 973580ff5c); functional test on DEV |
 | **Step** | On master since: #4900 to #4937, #4946, #4954, #4979, #4983, #4990, #5003 (e81be54b7c), #5019 (5fc1b3e6f5), #5031 (c3f30e53a5), #5018 (d48d37724b, 038b), #5024 (bd57b61692, after-create step), #5050 (c11d2e554c, follow-up job for renewals), #5052 (bef8b7971d, Support User account in the readers check), #5062 (cadad5d875, caller answers), #5079 (1e05f1f5cc, script tests in two parts). #5089 (205ee0c960, first filing right). Open: none |
-| **Next Action** | 1. **Fact `priorityClaim`**: contract draft 1 is with rules-engine-r1 (`ip-priority-claim-contract-draft-2026-12-31.md`, PRIVATE, five questions). No code before its answers; the new column on DEV needs the owner's go. 2. **DEF-71 (#4980) in work**: `C:\wt\ipconf`, branch `ip-r1/conflict-after-own-write`, base 205ee0c960 or newer. After a version conflict on a write this call sent, the stored record is read again as the application (pattern `IpBaseDateChange.EnsureHeldAsync`): holds it = saved, holds it not = 409 as today, not read = 500 `ip_save_not_confirmed`. In `IpStageChange.WriteStageAsync`, `IpAdminService.ChangeFilingTypeAsync`, `IpCreatingActionWriter.FollowBaseDateAsync`. An implementer agent builds it; then one Opus review, complete run, full SHA to uac-r2. Then DEF-70 (#4969), then the lock A3. 3. Slice A of the lapse design: contract text first. 4. DEF-66: contract text and the payment condition first; its capability waits for rules' 405o. |
+| **Next Action** | 1. **PR #5100 (DEF-71)**: `C:\wt\ipconf`, head 501c2fb416, uac-r2 agreed on it. Merge when the complete run (`/tmp/conf-*`) and the online run on that head are clean, pinned to the head; landed SHA to uac-r2 and the Release coordinator. 2. **DEV build 124** (cfea77076e, earliest 11:47Z): once live, look with own test records at the first filing right and at the facts of a right with a parent; delete them after. Nothing is written on DEV from its start until it is reported live. 3. **Fact `priorityClaim`**: agreed with rules-engine-r1 (PRIVATE note `ip-priority-claim-contract-draft-2026-12-31.md`, answers at its end win); may be built; column script with a dry run first, the new column on DEV is the owner's go. Then DEF-70 (#4969), then the lock A3. 4. Slice A of the lapse design: contract text first. 5. DEF-66: contract text and the payment condition first; its capability waits for rules' 405o. |
 | **Work branch** | `work/spaarke-ip-module-r1`. **Never rebase or force-push** |
 | **Shared notes** | `C:\Users\ralph\AppData\Local\Claude-Data\claude_pzs8sxrjxfjjc\side-session-notes\local_b9a9f678-1823-4647-8d9b-2711c112dbc7`. PRIVATE; in each note the later sections win |
 | **Public repo rule** | Say what is REQUIRED, not what is missing. Detail goes in the shared notes |
