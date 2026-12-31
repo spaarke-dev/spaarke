@@ -256,7 +256,7 @@ public class InboundIngestionDedupeGuardTests
     {
         // Mailbox: keyed race-proof create, the three steps in order, the early return before every side effect.
         { InboundIngestionCreatorsGuardTests.IncomingProcessorFile, "communication, message.InternetMessageId, ct);", "communication, graphMessageId, ct);", "keyed by the message's InternetMessageId" },
-        { InboundIngestionCreatorsGuardTests.IncomingProcessorFile, "return await _communicationService.CreateCommunicationRaceProofAsync(", "await _genericEntityService.CreateAsync(communication, ct); return await _communicationService.CreateCommunicationRaceProofAsync(", "plain CreateAsync" },
+        { InboundIngestionCreatorsGuardTests.IncomingProcessorFile, "var created = await _communicationService.CreateCommunicationRaceProofAsync(", "await _genericEntityService.CreateAsync(communication, ct); var created = await _communicationService.CreateCommunicationRaceProofAsync(", "plain CreateAsync" },
         { InboundIngestionCreatorsGuardTests.IncomingProcessorFile, "if (wasDuplicate)", "if (wasDuplicate && false)", "no `if (wasDuplicate)` branch" },
         { InboundIngestionCreatorsGuardTests.IncomingProcessorFile, "if (wasDuplicate)", "await ProcessIncomingAttachmentsAsync(null!, \"\", \"\", communicationId, owner, ct);\n        if (wasDuplicate)", "runs before (or inside) the duplicate check" },
         { InboundIngestionCreatorsGuardTests.IncomingProcessorFile, "var canonicalDuplicate = await TryGetCanonicalByInternetMessageIdAsync(message.InternetMessageId, ct);", "DataverseEntity? canonicalDuplicate = null;", "await TryGetCanonicalByInternetMessageIdAsync(message.InternetMessageId" },

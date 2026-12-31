@@ -398,6 +398,11 @@ internal sealed class RunPlaybookTool : McpToolDefinition
                 RunArgumentMessages.Describe(
                     Cut(refusal.ArgumentCheck?.ArgumentName), refusal.ArgumentCheck?.Problem, refusal.ArgumentCheck?.ExpectedType),
                 StatusCodes.Status400BadRequest),
+            // #5051: a run has one document's text; the caller can start one run per document.
+            PlaybookRunAuthorizationOutcome.SingleDocumentRequired => new McpToolError(
+                refusal.ReasonCode!,
+                "This JPS playbook analyzes one document at a time, so nothing was started. Start one run for each document, each with its own idempotencyKey.",
+                StatusCodes.Status400BadRequest),
             PlaybookRunAuthorizationOutcome.PlaybookUnavailable => new McpToolError(
                 refusal.ReasonCode!, "The JPS playbook was not found, or the signed-in user may not use it.", StatusCodes.Status404NotFound),
             _ => new McpToolError(

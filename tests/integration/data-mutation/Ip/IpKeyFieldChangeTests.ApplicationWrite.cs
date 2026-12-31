@@ -297,11 +297,13 @@ public partial class IpKeyFieldChangeTests
         NothingSaved();
     }
 
-    /// <summary>After rights without AppendTo the definition of the table is asked: a "no" needs a definition that says how the table is owned.</summary>
+    /// <summary>After rights without AppendTo the definition of the table is asked: a "no" needs a definition that says how the table is owned, with the
+    /// privileges it was asked for.</summary>
     [Theory]
     [InlineData("{}", false)]
     [InlineData("""{"OwnershipType":null}""", false)]
-    [InlineData("""{"OwnershipType":"UserOwned"}""", true)]
+    [InlineData("""{"OwnershipType":"UserOwned"}""", false)]
+    [InlineData("""{"OwnershipType":"UserOwned","Privileges":[]}""", true)]
     public async Task ApplicationWrite_WithoutAppendTo_IsDeniedOnlyWhenTheTableSaysHowItIsOwned(string definition, bool denied)
     {
         PhaseWorld(onPhase: true, PctOne, "2023-06-01");

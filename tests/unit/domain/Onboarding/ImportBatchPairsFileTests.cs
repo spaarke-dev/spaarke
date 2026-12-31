@@ -101,6 +101,43 @@ public class ImportBatchPairsFileTests
         run.Contains("sprk_result").Should().BeFalse();
     }
 
+    [Theory] // task 042 slice 4
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TheTwoNotesOfAValidation_KeepEachOther(bool pairsFirst)
+    {
+        var (map, report) = (Add("map"), new string('b', 64));
+        var run = Add("validate", status: ImportBatchStageRuns.StatusRunning);
+        Func<Task<ImportBatchStageRunResult>>[] notes =
+        [
+            () => Runs().NotePairsFileAsync(run.Id, Batch, Hash, CancellationToken.None),
+            () => Runs().NoteBlockedReportAsync(run.Id, Batch, report, CancellationToken.None),
+        ];
+        foreach (var note in pairsFirst ? notes : notes.Reverse()) (await note()).Succeeded.Should().BeTrue();
+        run["sprk_status"] = new OptionSetValue(ImportBatchStageRuns.StatusFailed);
+        run["sprk_errorcode"] = ImportBatchStageRuns.ValidationBlockedCode;
+
+        (await ReadAsync()).Should().Be(new ImportBatchPairsFile(map.Id, Hash));
+        (await Runs().ReadBlockedReportHashAsync(run.Id, Batch, CancellationToken.None)).Should().Be(report);
+    }
+
+    [Theory]
+    [InlineData("completed")]
+    [InlineData("another code")]
+    [InlineData("another stage")]
+    [InlineData("another batch")]
+    [InlineData("no hash")]
+    [InlineData("only pairs")]
+    public async Task OnlyABlockedValidationOfTheBatch_NamesABlockedReport(string wrong)
+    {
+        var run = Add(wrong == "another stage" ? "map" : "validate",
+            status: wrong == "completed" ? ImportBatchStageRuns.StatusCompleted : ImportBatchStageRuns.StatusFailed,
+            result: wrong switch { "no hash" => """{"blockedReport":"abc"}""", "only pairs" => Noted(Hash), _ => $$"""{"blockedReport":"{{Hash}}"}""" });
+        run["sprk_errorcode"] = wrong == "another code" ? "ONBOARDING_REPORT_TOO_LARGE" : ImportBatchStageRuns.ValidationBlockedCode;
+
+        (await Runs().ReadBlockedReportHashAsync(run.Id, wrong == "another batch" ? Guid.NewGuid() : Batch, CancellationToken.None)).Should().BeNull();
+    }
+
     [Fact]
     public async Task WhatIsNoHash_IsNotNoted() =>
         await FluentActions.Invoking(() => Runs().NotePairsFileAsync(Guid.NewGuid(), Batch, new string('A', 64), CancellationToken.None))

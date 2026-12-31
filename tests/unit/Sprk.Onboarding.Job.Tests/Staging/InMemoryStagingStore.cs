@@ -162,6 +162,17 @@ public sealed class InMemoryStagingStore : IStagingStore
         return Task.CompletedTask;
     }
 
+    public Task RemoveReportAsync(Guid batchId, StagingReportName name, CancellationToken ct = default)
+    {
+        var blobName = StagingPaths.RemovableReport(batchId, name);
+        lock (_gate)
+        {
+            _blobs.Remove(blobName);
+        }
+
+        return Task.CompletedTask;
+    }
+
     public Task<BinaryData?> GetReportAsync(Guid batchId, StagingReportName name, CancellationToken ct = default)
     {
         var blobName = StagingPaths.Report(batchId, name);

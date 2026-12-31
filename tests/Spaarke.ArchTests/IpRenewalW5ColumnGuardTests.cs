@@ -6,6 +6,7 @@ using Sprk.Bff.Api.Services.Rules.Closures;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
+using Sprk.Bff.Api.Services.Rules.Sweeps.RenewalCheck;
 using Xunit;
 
 namespace Spaarke.ArchTests;
@@ -34,7 +35,8 @@ namespace Spaarke.ArchTests;
 /// </list>
 /// Enforced by: this guard (ArchTests, Stop hook and CI), with must-fire controls (a new file naming a column, in each form; W3 naming a second
 /// W5 column; the engine's reader naming an eighth column, or one of its seven in anything but a read; a type outside its listed callers that reads the row, or takes
-/// one of its dates or its zone) and must-not-fire controls (a file that names the columns of another table; a comment; the real tree). Also pinned: all eight
+/// one of its dates or its zone; a type other than the daily check's reader that calls the read made for the check, or a type outside the check that takes a date, a rule
+/// or the zone of one of its rows) and must-not-fire controls (a file that names the columns of another table; a comment; the real tree). Also pinned: all eight
 /// are in the renewal's <c>WriterOnlyColumns</c> and <c>MappingProtectedColumns</c> (uac-r2 U5).
 /// </remarks>
 public sealed class IpRenewalW5ColumnGuardTests
@@ -260,7 +262,8 @@ public sealed class IpRenewalW5ColumnGuardTests
     /// <summary>The types that may read a period's row (task 405n: the renewal comparison and its guard), and the ones among them that may take more of it than
     /// <see cref="ForEveryReader"/>.</summary>
     private static readonly Type[] RowReaders =
-            [typeof(ClosureService), typeof(IpRenewalCompletionIntake), typeof(RaiseRenewalHandler), typeof(RenewalInputsReader), typeof(RenewalRightGuard)],
+            [typeof(ClosureService), typeof(IpRenewalCompletionIntake), typeof(RaiseRenewalHandler), typeof(RenewalInputsReader), typeof(RenewalRightGuard),
+             typeof(RenewalCheckReader)],
         DateReaders = [typeof(IpRenewalCompletionIntake)];
 
     /// <summary>What each reader may take from the row: never a date or the zone.</summary>
@@ -276,17 +279,55 @@ public sealed class IpRenewalW5ColumnGuardTests
                 : null)
             .OfType<string>().Distinct().Order(StringComparer.Ordinal).ToList();
 
-    [Fact(DisplayName = "Rules-engine tasks 405b and 405n: only the close, IP's completion intake, the RaiseRenewal handler and the renewal comparison read a period's row through the engine's reader, and only the intake takes a date or the office zone from it")]
+    /// <summary>What any type may take from a row of the daily check's read: which period it is and how it ended. A date, a rule and the zone stay in the check.</summary>
+    private static readonly string[] OfACheckRowForEveryone = ["get_Id", "get_Period", "get_PeriodsCovered", "get_Trusted", "get_Outcome", "get_StoredOutcome"];
+
+    /// <summary>
+    /// The outermost types that call the read made for the daily check without being its reader, or that are outside the check's namespace and take more of one of its rows than
+    /// <see cref="OfACheckRowForEveryone"/> (task 405l).
+    /// </summary>
+    private static List<string> CheckReadUsesOutside(IEnumerable<Type> types) =>
+        IlCallScan.MethodReferences(types.ToArray())
+            .Select(r => (Caller: IlCallScan.Outermost(r.Caller), r.Target))
+            .Where(r => r.Caller != typeof(IpRenewalPeriodRow) && r.Caller != typeof(IpRenewalRowReader))
+            .Select(r => r.Target.DeclaringType == typeof(IpRenewalRowReader) && r.Target.Name == nameof(IpRenewalRowReader.ReadForCheckAsync) && r.Caller != typeof(RenewalCheckReader)
+                    ? $"{r.Caller.Name}: the check's rows"
+                : r.Target.DeclaringType == typeof(IpRenewalPeriodRow) && !OfACheckRowForEveryone.Contains(r.Target.Name) && r.Caller.Namespace != typeof(RenewalCheckReader).Namespace
+                    ? $"{r.Caller.Name}: {r.Target.Name}"
+                : null)
+            .OfType<string>().Distinct().Order(StringComparer.Ordinal).ToList();
+
+    [Fact(DisplayName = "Rules-engine tasks 405b, 405n and 405l: only the listed types read a period's row through the engine's reader; of one period's read only the intake takes a date or the office zone; the read made for the daily check is called by its reader alone, and a date, a rule or the zone of its rows stays in the check")]
     public void OnlyTheListedCallers_ReadThePeriodsRow()
     {
         var types = typeof(Program).Assembly.GetTypes();
 
         Assert.Empty(ReaderUsesOutside(types));
+        Assert.Empty(CheckReadUsesOutside(types));
 
         // The scan sees every allowed caller, so an empty answer is not a blind one.
         var callers = IlCallScan.MethodReferences(types).Where(r => r.Target.DeclaringType == typeof(IpRenewalRowReader)).Select(r => IlCallScan.Outermost(r.Caller))
             .Where(c => c != typeof(IpRenewalRowReader)).ToHashSet();
         Assert.True(callers.SetEquals(RowReaders), "Callers found: " + string.Join(", ", callers.Select(c => c.Name)));
+
+        // The same for the check's read and for what the check takes from its rows.
+        var ofTheCheck = IlCallScan.MethodReferences(types).Where(r => r.Target.DeclaringType == typeof(IpRenewalRowReader) && r.Target.Name == nameof(IpRenewalRowReader.ReadForCheckAsync))
+            .Select(r => IlCallScan.Outermost(r.Caller)).ToHashSet();
+        Assert.Equal([typeof(RenewalCheckReader)], ofTheCheck);
+        Assert.Contains(IlCallScan.MethodReferences(IlCallScan.WithNested(typeof(RenewalCheckReader))),
+            r => r.Target.DeclaringType == typeof(IpRenewalPeriodRow) && r.Target.Name == "get_DueDate");
+    }
+
+    [Fact(DisplayName = "Rules-engine task 405l controls: another caller of the daily check's read, and a taker of a date, a rule, the zone or every value of one of its rows, fire; a taker of the period and its outcome does not")]
+    public void TheCheckReadPin_MustFireAndMustNotFire()
+    {
+        Assert.Equal(new[] { "CheckRowControlRead: the check's rows" }, CheckReadUsesOutside(IlCallScan.WithNested(typeof(CheckRowControlRead))));
+        Assert.Equal(
+            new[] { "CheckRowControlDates: get_DueDate", "CheckRowControlDates: get_HasOfficeZone", "CheckRowControlDates: get_OfficeZoneInvalid",
+                "CheckRowControlDates: get_RuleKey", "CheckRowControlDates: get_RuleVersion" },
+            CheckReadUsesOutside(IlCallScan.WithNested(typeof(CheckRowControlDates))));
+        Assert.Equal(new[] { "CheckRowControlEveryValue: Deconstruct" }, CheckReadUsesOutside(IlCallScan.WithNested(typeof(CheckRowControlEveryValue))));
+        Assert.Empty(CheckReadUsesOutside(IlCallScan.WithNested(typeof(CheckRowControlPeriod))));
     }
 
     [Fact(DisplayName = "Rules-engine task 405b controls: another reader of the row, in an async method or as a delegate, and a taker of each date, of the zone or of every value fire; a reader of the state and the outcome does not")]
@@ -364,4 +405,33 @@ internal static class RenewalRowControlEveryValue
 internal static class RenewalRowControlState
 {
     internal static bool Run(IpRenewalRowRead row) => row.State == IpRenewalRowState.Found && row.Outcome is null;
+}
+
+/// <summary>MUST FIRE: the read made for the daily check, from another type.</summary>
+internal static class CheckRowControlRead
+{
+    internal static async Task<int> Run(IGenericEntityService dataverse, Guid right, CancellationToken ct) =>
+        (await IpRenewalRowReader.ReadForCheckAsync(dataverse, right, ct).ConfigureAwait(false)).AtPeriods.Count;
+}
+
+/// <summary>MUST FIRE: the date, the rule and the zone of a row of the check's read.</summary>
+internal static class CheckRowControlDates
+{
+    internal static object?[] Run(IpRenewalPeriodRow row) => [row.DueDate, row.RuleKey, row.RuleVersion, row.HasOfficeZone, row.OfficeZoneInvalid];
+}
+
+/// <summary>MUST FIRE: every value of a row of the check's read, by deconstruction.</summary>
+internal static class CheckRowControlEveryValue
+{
+    internal static int Run(IpRenewalPeriodRow row)
+    {
+        var (_, period, _, _, _, _) = row;
+        return period;
+    }
+}
+
+/// <summary>MUST NOT FIRE: which period a row is of and how it ended.</summary>
+internal static class CheckRowControlPeriod
+{
+    internal static object?[] Run(IpRenewalPeriodRow row) => [row.Id, row.Period, row.PeriodsCovered, row.Trusted, row.Outcome, row.StoredOutcome];
 }

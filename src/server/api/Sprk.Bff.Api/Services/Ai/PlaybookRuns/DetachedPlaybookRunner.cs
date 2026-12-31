@@ -304,6 +304,7 @@ internal sealed partial class DetachedPlaybookRunner : IPlaybookRunAi
                 {
                     PlaybookId = playbookId,
                     DocumentIds = documentIds,         // the exact instance authorized above
+                    LoadDocument = true,               // #5051: the run loads the text; reading it here could outlast AcceptBudget
                     Parameters = parameters,           // the exact instance authorized above
                     Arguments = validatedArguments,    // task 061: the same arguments, as validated (the run record's v1 input context)
                     UserContext = userContext,         // the caller's focus text (task 038): in memory with the request only; never logged here

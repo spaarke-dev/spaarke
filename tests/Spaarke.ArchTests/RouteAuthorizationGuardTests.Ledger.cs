@@ -194,7 +194,8 @@ public partial class RouteAuthorizationGuardTests
             + "/api/admin/onboarding/batches/{batchId}/fallback-team, authorized as the trigger-policy route is. Task 034 adds "
             + "GET /api/admin/onboarding/batches/{batchId}/match-pairs and POST /api/admin/onboarding/batches/{batchId}/match-confirmations, "
             + "authorized as the approve route is; inside, a caller flagged external and one without their own Read on the batch get the same 404, "
-            + "a record is read as the caller, and whoever created or staged the batch cannot confirm."),
+            + "a record is read as the caller, and whoever created or staged the batch cannot confirm. Task 042 adds "
+            + "GET /api/admin/onboarding/batches/{batchId}/extract-refusal and GET .../validation-report, authorized as match-pairs is."),
         new GovernedFile("Api/Admin/IntakeRunsAdminEndpoints.cs", Scope.RouteLevelGate,
             "/api/admin/intake/* — intake run list and detail, intake dead-letter lists and re-drive, SystemAdmin on the group (spaarke-intake-pipeline-r1 task 023)."),
         new GovernedFile("Api/Admin/HeldEmailAdminEndpoints.cs", Scope.RouteLevelGate,
@@ -1542,6 +1543,7 @@ public partial class RouteAuthorizationGuardTests
     // Unchanged again (2026-12-27, the same project, task 035): PUT /batches/{batchId:guid}/fallback-team added to that file.
     // Unchanged again (2026-12-30, the same project, task 034): GET match-pairs and POST match-confirmations added to that file.
     // Unchanged again (2026-12-30, the same project, task 042): POST /batches/{batchId:guid}/stages/{stage}/start added to that file.
+    // Unchanged again (2026-12-30, the same project, task 042): GET extract-refusal and GET validation-report added to that file.
     // 162 -> 163 (2026-12-09, spaarke-rules-engine-r1 task 210, FR-13). Net +1: Api/Rules/RulesStoreEndpoints.cs ADDED --
     // POST /api/rules/releases and GET /api/rules/releases/current under the /api/rules group (GroupGated: the /api/rules group of RulesEndpoints.cs, a pinned aggregator; each route carries
     // RequireAuthorization("SystemAdmin")). Classified by GovernedFiles and credited by AdminOnlyRoutes below. The other 29 Rules*Endpoints.cs
@@ -2275,6 +2277,8 @@ public partial class RouteAuthorizationGuardTests
                 "GET /api/admin/onboarding/batches/{batchId:guid}/match-pairs",
                 "POST /api/admin/onboarding/batches/{batchId:guid}/match-confirmations",
                 "POST /api/admin/onboarding/batches/{batchId:guid}/stages/{stage}/start",
+                "GET /api/admin/onboarding/batches/{batchId:guid}/extract-refusal",
+                "GET /api/admin/onboarding/batches/{batchId:guid}/validation-report",
             }),
         new AdminOnlyGroup("Api/Admin/IntakeRunsAdminEndpoints.cs", SystemAdminPolicy,
             "Intake run inspection and recovery: the run list and detail, the intake dead-letter lists and the re-drive of a dead-lettered "
@@ -3215,7 +3219,7 @@ public partial class RouteAuthorizationGuardTests
             + "a right in an active stage reads the new type's creating-action code AS THE CALLER and needs the base date it names (BaseDateRefusalAsync; "
             + "400 ip_base_date_required, nothing written). Before the write of another filing type or filing date, after the caller's Write is confirmed, the right's creating Action is read app-only by primary key at its four "
             + "ids (CreatingActionAsync, IpCreatingActionWriter.ReadActionsOfAsync; a fault is 500, nothing written). An Action of the earlier filing type is told in the 200 answer as fixed sentences without an id, a name, a date "
-            + "or a number. After the commit an active right with no creating Action raises CONFIRMED (IpCreatingActionRaiser.AfterStageMoveHookAsync, which asks AppendTo AS THE CALLER); after a change with another parent a raise refused for them is told in the 200 answer as one fixed sentence, else it never changes the answer. The change request row of another family, parent, filing type or filing date "
+            + "or a number. After the commit an active right with no creating Action raises CONFIRMED (IpCreatingActionRaiser.AfterStageMoveHookAsync, which asks AppendTo AS THE CALLER); a raise refused for them, or not tried because who they are got no answer, is told in the 200 answer as one fixed sentence (no Action was created), else it never changes the answer. The change request row of another family, parent, filing type or filing date "
             + "(IpBaseDateChange.ChangeRowAsync: the right's id, codes and the replaced date, no family and no parent, owned by the Secure Record owner team, never read back to the caller) is in that transaction; without it nothing is written (503 or 500). Another filing date of a right that is a PCT application or a European patent before or after the change "
             + "(SourceFilingDateAsync, the filing types' codes read AS THE CALLER) is 503 while the setting Ip:PctFilingDateCorrection:Enabled is off, except the first date of a right that holds none; on, the 200 answer has two fixed sentences and no other right is read or written."),
         new HandlerDecision("DELETE /api/ip/iprightlinks/{id:guid}", "DeleteLinkAsync", "IDataverseUserClient",
@@ -3239,7 +3243,7 @@ public partial class RouteAuthorizationGuardTests
             + "Task 064 (:211 ReinstatementRequiredAsync, after the caller's Write): a right closed as lapsed is never moved to a stage that does not close, nor to another closed reason when its "
             + "renewal rows (read app-only, as counted by IpRenewalHistory) show a lapse; an unreadable history is a retryable 503; nothing of the rows reaches the answer. "
             + "Then AppendTo on every row the write names (stage, closed reason, approver) is asked AS THE CALLER (:257 CheckedWrite.CheckLookupsAsync, CallerWriteAuthorization.CheckCallerMayAppendToAsync). "
-            + "Denied, unknown and faulted are one 403 record_creation.denied, told apart in the log by code and ids; an approver the caller cannot name is a 404 that says so. Only then the "
+            + "Any question about the caller (who they are, their Write and Append on the right, an AppendTo) that gets no answer is 503 record_creation.dataverse, nothing written; a refusal is one 403 record_creation.denied, told apart in the log by code and ids; an approver who is not found or not available to the caller is a 404 that says so. Only then the "
             + "APPLICATION writes, once: the fixed StageChangeColumns (IGenericEntityService.UpdateIfRowVersionMatchesAsync, :564 WriteStageAsync), conditional on the version read first. The write "
             + "takes a CheckedWrite, which only the check can construct (IpStageChangeAppWriteGuardTests). A NON-ROUTINE close (:263) passes the same check and takes the same result; approval columns "
             + "in its body are refused, and the writer identity (Spaarke Ontology Service, DecisionRecordWriter.CommitIpCloseAsync, :846) sends the right's version-conditional update (the fixed "
@@ -3252,7 +3256,7 @@ public partial class RouteAuthorizationGuardTests
             new[] { "IpStageChange.PreviewReinstatementAsync" },
             "spaarke-ip-module-r1 task 064 slice R1a: internal users only (RequireInternalCallerAsync); the date's shape is refused before any I/O; the stored right is read AS THE CALLER through IDataverseUserClient "
             + "(IpStageChange.Reinstatement.cs:198, IpKeyFieldChange.ReadStoredAsync; a 403 or 404 is the one 404); then the stage change's own check asks Write and Append on it AS THE CALLER "
-            + "(:202 CallerOnRight.CheckRightAsync; denied, unknown and faulted are one 403 record_creation.denied), before the lapse is judged or a renewal is read. Then 409 ip_reinstatement.not_available "
+            + "(:202 CallerOnRight.CheckRightAsync; a refusal is one 403 record_creation.denied, a question about the caller without an answer 503 record_creation.dataverse), before the lapse is judged or a renewal is read. Then 409 ip_reinstatement.not_available "
             + "(:206 NotAvailableRefusal) unless the rules engine takes a reinstatement, before anything else is read (IpReinstatementAvailabilityGuardTests). Then the caller's rights on the right's renewal rows, as the named person (IpRenewalReadRights: the table, each row, each column that is used), with the 404 of a right that is not found. The filing type's creating-action code is "
             + "read AS THE CALLER (:212 BeforeTheRightRefusalAsync) and a date before the one the right starts from is 400. Only then the right's renewal rows "
             + "are read app-only (RenewalHistoryAsync) and the answer says which period lapsed, its due date, whether it is open and whether design items have rows: facts of the right the caller may "
@@ -3261,7 +3265,7 @@ public partial class RouteAuthorizationGuardTests
             new[] { "IpStageChange.ReinstateAsync" },
             "spaarke-ip-module-r1 task 064 slice R1a: internal users only (RequireInternalCallerAsync); the shape is refused before any I/O (IpStageChange.Reinstatement.cs:242 ParseReinstatement: a closed set of properties); the stored right is read AS THE CALLER "
             + "through IDataverseUserClient (:246, IpKeyFieldChange.ReadStoredAsync; a 403 or 404 is the one 404); Write and Append on it are asked AS THE CALLER by the stage change's own check (:251 "
-            + "CallerOnRight.CheckRightAsync; one 403 record_creation.denied), before a Decision Record, a rule or a renewal is read. Then 409 ip_reinstatement.not_available (:254 NotAvailableRefusal) unless the rules engine takes a "
+            + "CallerOnRight.CheckRightAsync; a refusal is one 403 record_creation.denied, a question about the caller without an answer 503 record_creation.dataverse, here and at the AppendTo on the stage), before a Decision Record, a rule or a renewal is read. Then 409 ip_reinstatement.not_available (:254 NotAvailableRefusal) unless the rules engine takes a "
             + "reinstatement, for a repeat too (IpReinstatementAvailabilityGuardTests). Then the caller's rights on the right's renewal rows, as the named person (IpRenewalReadRights: the table, each row, each column that is used), with the 404 of a right that is not found. The move is judged by the stage change's own rules as the caller (:310 "
             + "ResolveMoveAsync, the base-date rule), the office's date is not before the one the right starts from (:325 BeforeTheRightRefusalAsync), and AppendTo on the stage is asked AS THE CALLER (:327 CheckedWrite.CheckLookupsAsync). Then the right's renewal rows are read app-only and the lapsed "
             + "period must be the one the caller was shown. The one write is the writer identity's (DecisionRecordWriter.CommitIpReinstateAsync): the right's version-conditional update (the fixed "
@@ -3274,7 +3278,7 @@ public partial class RouteAuthorizationGuardTests
             "spaarke-ip-module-r1 B4 (owner rule 2026-12-17; uac-r2 option (b)): the shape is refused before any I/O (IpBaseDateChange.cs:85 ParseChange: sprk_filingdate "
             + "and sprk_nationalphaseentrydate only, each yyyy-MM-dd or null); the stored right is read AS THE CALLER through IDataverseUserClient "
             + "(IpBaseDateChange.cs:138, IpKeyFieldChange.ReadStoredAsync; a 403 or 404 is the one 404); Write on the right is asked AS THE CALLER through CallerRecordAccessProbe (OBO "
-            + "RetrievePrincipalAccess, IpBaseDateChange.cs:144 and :357, as the stage change asks it: a denial is 403, an unknown "
+            + "RetrievePrincipalAccess, IpBaseDateChange.cs:144 and :357: a denial is 403, an unknown "
             + "answer 500 ip_check_failed, nothing written); the stored stage, lifecycle and closed reason are then compared with the application's read of them (DEF-40 (c), :148 "
             + "IpKeyFieldChange.StoredStatusRefusalAsync, whose two base dates are what the rules, the comparisons and the change request go by; a different status, or a base date only the caller's read has, is 500, a moved version 409, "
             + "nothing written); a parent the filing date comes from is read AS THE CALLER, and when they opened it and it shows no filing date, whether one is stored is read app-only by primary key "

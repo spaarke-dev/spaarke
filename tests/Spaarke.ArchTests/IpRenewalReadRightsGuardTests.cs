@@ -53,6 +53,7 @@ public sealed class IpRenewalReadRightsGuardTests
         ["Services/Rules/Execution/Outcomes/Ip/RaiseRenewalHandler.cs"] = Engine,
         ["Services/Rules/Execution/Outcomes/Ip/RenewalMistakeStatements.cs"] = Engine,
         ["Services/Rules/Execution/Outcomes/Ip/CorrectedCompletionActions.cs"] = "the timeline's mark, and only the mark",
+        ["Services/Rules/Sweeps/RenewalCheck/RenewalCheckReader.cs"] = "the daily renewal check, a background job (task 405l): ids, codes, dates and counts into its own table, answered to nobody",
     };
 
     /// <summary>A read of the rows, or a reader of them. The access check's lookup (<c>ReadRightOfAsync</c>) gives the right's id and nothing of the row.</summary>

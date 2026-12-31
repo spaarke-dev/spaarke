@@ -4,7 +4,7 @@
     <title>Deploy Phase 2 to dev; update E2E; routing eval</title>
     <phase>2 Update</phase>
     <gate>BLOCKED until 039, 041, 042, 043 and 044 are merged/complete AND the owner gives a go for the exact SHA in uac-r2's session</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Deployment task with live verification, E2E and the final routing eval (tags deploy, e2e-test; creates notes)</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -161,7 +161,9 @@
     <criterion testable="true">uac-r2's review is recorded.</criterion>
   </acceptance-criteria>
 
-  <notes>Spec success criteria 4–8, 10, 11; FR-18. Plan: deploy point 3 of 3; 080 (docs) follows.</notes>
+  <notes>Spec success criteria 4–8, 10, 11; FR-18. Plan: deploy point 3 of 3; 080 (docs) follows.
+Completed 2026-12-29 on build 111; evidence in notes/deploy-dev-049.md and notes/routing-eval-final.md. Deviations: dev deploys are now the release coordinator's decision, not an owner go per SHA; tools/list was read with an administrator's account (uac-r2 agreed). Closed before 039, whose memory test under load is still open. Filed on the way: #4849, #4850, #4851, #4867, #4883.
+rework: fix-round-1 task 049 (update tool description, PR 4885)</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

@@ -4,6 +4,7 @@ using System.Reflection;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Spaarke.Dataverse.Onboarding;
 using Sprk.Bff.Api.Services.Onboarding;
 using Xunit;
 using JobStagingPaths = OnboardingJobHost::Sprk.Onboarding.Job.Staging.StagingPaths;
@@ -31,6 +32,7 @@ public class OnboardingStagedReportPathTests
     private const string PathRule = JobFolder + "Staging/StagingPaths.cs";
     private const string Writer = JobFolder + "Stages/Validate/ValidationReportWriter.cs";
     private const string LatestName = "validation-latest";
+    private const string Reader = "src/server/api/Sprk.Bff.Api/Services/Onboarding/OnboardingStagedReportReader.cs";
 
     private static readonly string Hash = string.Concat(Enumerable.Repeat("0123456789abcdef", 4));
 
@@ -42,17 +44,19 @@ public class OnboardingStagedReportPathTests
             Assert.Equal(JobStagingPaths.ValidationReport(batch, Hash), OnboardingStagedReportReader.PathOf(batch, Hash));
             Assert.NotEqual(JobStagingPaths.Report(batch, JobStagingReportName.ValidationLatest), OnboardingStagedReportReader.PathOf(batch, Hash));
             Assert.Equal(JobStagingPaths.PairsFile(batch, Hash), OnboardingStagedReportReader.PairsPathOf(batch, Hash));
+            Assert.Equal(JobStagingPaths.Report(batch, JobStagingReportName.ExtractRefusal), OnboardingStagedReportReader.ExtractRefusalPathOf(batch));
         }
     }
 
-    [Fact(DisplayName = "Task 034 slice 10: the BFF has two reads of onboarding staging, by name, and no other code opens that store")]
-    public void TheBff_HasTwoReadsOfStaging()
+    [Fact(DisplayName = "Tasks 034, 042: the BFF has three reads of onboarding staging, by name, and no other code opens that store")]
+    public void TheBff_HasThreeReadsOfStaging()
     {
-        const string Reader = "src/server/api/Sprk.Bff.Api/Services/Onboarding/OnboardingStagedReportReader.cs";
         var reads = typeof(OnboardingStagedReportReader)
             .GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly)
             .Where(method => !method.IsPrivate && typeof(Task).IsAssignableFrom(method.ReturnType)).Select(method => method.Name).Order(StringComparer.Ordinal);
-        Assert.Equal([nameof(OnboardingStagedReportReader.ReadPairsAsync), nameof(OnboardingStagedReportReader.ReadVerifiedAsync)], reads);
+        Assert.Equal(
+            [nameof(OnboardingStagedReportReader.ReadExtractRefusalAsync), nameof(OnboardingStagedReportReader.ReadPairsAsync), nameof(OnboardingStagedReportReader.ReadVerifiedAsync)],
+            reads);
 
         var text = SourceScan.ReadText(Path.Combine(SourceScan.RepoRoot, Reader.Replace('/', Path.DirectorySeparatorChar)));
         Assert.Equal(["GetPropertiesAsync", "OpenReadAsync"], GatewayCalls(text));
@@ -63,6 +67,20 @@ public class OnboardingStagedReportPathTests
             .Where(file => file.StartsWith("src/server/api/", StringComparison.Ordinal) && file.Contains("/Onboarding/", StringComparison.Ordinal))
             .Order(StringComparer.Ordinal);
         Assert.Equal(["src/server/api/Sprk.Bff.Api/Services/Onboarding/OnboardingAdminOptions.cs", Reader], openers);
+    }
+
+    [Fact(DisplayName = "Task 042 slice 4: only the route that shows a report reads the hash of one that blocks; no approval does")]
+    public void TheNoteOnABlockedReport_IsReadForShowingOnly()
+    {
+        const string Runs = "src/server/shared/Spaarke.Dataverse/Onboarding/ImportBatchStageRuns.cs";
+        const string Stage = JobFolder + "Stages/Validate/ValidateStage.cs";
+        Assert.Equal([ReportService, Runs], NamedIn(nameof(ImportBatchStageRuns.ReadBlockedReportHashAsync)));
+        Assert.Equal([Stage, Runs], NamedIn(nameof(ImportBatchStageRuns.NoteBlockedReportAsync)));
+        Assert.Equal([Runs], NamedIn("blockedReport"));
+
+        static IEnumerable<string> NamedIn(string name) => SourceScan.ServerSourceFiles()
+            .Where(file => SourceScan.ReadText(file).Contains(name, StringComparison.Ordinal))
+            .Select(file => SourceScan.Relative(file).Replace('\\', '/')).Order(StringComparer.Ordinal);
     }
 
     [Fact(DisplayName = "Task 034 slice 10 guard control (must fire): another call of the gateway is seen")]
@@ -138,17 +156,62 @@ public class OnboardingStagedReportPathTests
     [InlineData("Stage.cs", "var path = $\"{batch:D}/reports/validation-{hash}.json\";")]
     public void Control_AnotherUse_IsNotFound(string file, string line) => Assert.Empty(Findings(file, Source(line)));
 
+    private const string ReportService = "src/server/api/Sprk.Bff.Api/Services/Onboarding/OnboardingReportService.cs";
+    private const string RefusalWriter = JobFolder + "Stages/Extract/ExtractRefusalReport.cs";
+
+    [Fact(DisplayName = "Task 042 slice 4: one class writes and removes the note on a refused extract, and one method of the BFF reads it, for a person")]
+    public void TheNoteOnARefusedExtract_HasOneWriterAndOneReader()
+    {
+        var sources = SourceScan.ServerSourceFiles().ToDictionary(file => SourceScan.Relative(file).Replace('\\', '/'), SourceScan.ReadText);
+
+        Assert.Empty(sources.Where(source => source.Key != Reader).SelectMany(source => RefusalFindings(source.Key, source.Value)));
+        Assert.Equal(2, RefusalFindings(Reader, sources[Reader]).Count); // its name in the path, and in the log
+        Assert.Equal([ReportService], sources.Where(source => source.Key != Reader
+            && source.Value.Contains(nameof(OnboardingStagedReportReader.ReadExtractRefusalAsync) + "(batchId, ct)", StringComparison.Ordinal)).Select(source => source.Key));
+        Assert.NotEmpty(RefusalFindings("Other.cs", sources[RefusalWriter]));
+        Assert.NotEmpty(RefusalFindings("Other.cs", sources[PathRule].Replace("StagingReportName.", "StagingReportName. ", StringComparison.Ordinal)));
+    }
+
+    [Theory(DisplayName = "Task 042 slice 4 guard control (must fire): a read of the note, or a write elsewhere")]
+    [InlineData("Stage.cs", "await staging.GetReportAsync(batch, StagingReportName.ExtractRefusal, ct);")]
+    [InlineData("Stage.cs", "await staging.PutReportAsync(batch, StagingReportName.ExtractRefusal, content, true, ct);")]
+    [InlineData("Stage.cs", "var path = $\"{batch:D}/reports/extract-refusal.json\";")]
+    [InlineData("Stage.cs", "var path = \"extract-refusal\" + extension;")]
+    [InlineData("Stage.cs", "var path = $\"{batch:D}/reports/extract-refusal{extension}\";")]
+    [InlineData(RefusalWriter, "await staging.GetReportAsync(batch, StagingReportName.ExtractRefusal, ct);")]
+    [InlineData(RefusalWriter, "var name = StagingReportName.ExtractRefusal;")]
+    public void Control_AReadOfTheRefusal_IsFound(string file, string line) => Assert.Single(RefusalFindings(file, Source(line)));
+
+    [Theory(DisplayName = "Task 042 slice 4 guard control (must not fire): the path rule, the writer's write and removal, a comment")]
+    [InlineData(PathRule, "var name = report switch { StagingReportName.ExtractRefusal => \"extract-refusal\", _ => \"load\" };")]
+    [InlineData(RefusalWriter, "await staging.PutReportAsync(batch, StagingReportName.ExtractRefusal, content, true, ct);")]
+    [InlineData(RefusalWriter, "await staging.RemoveReportAsync(batch, StagingReportName.ExtractRefusal, ct);")]
+    [InlineData("Stage.cs", "// StagingReportName.ExtractRefusal is \"extract-refusal.json\"")]
+    [InlineData("Endpoints.cs", "group.MapGet(\"/batches/{batchId:guid}/extract-refusal\", GetExtractRefusalAsync);")]
+    public void Control_TheRefusalsOwnUses_AreNotFound(string file, string line) => Assert.Empty(RefusalFindings(file, Source(line)));
+
+    private static List<string> RefusalFindings(string file, string source) =>
+        Findings(file, source, nameof(JobStagingReportName.ExtractRefusal), NamesTheRefusal, RefusalWriter);
+
     private static string Source(string line) => $"class C {{ async Task M() {{\n{line}\n}} }}";
 
     /// <summary>The findings in one source file: each "file:line".</summary>
-    private static List<string> Findings(string file, string source) => file == PathRule ? [] :
+    private static List<string> Findings(string file, string source) =>
+        Findings(file, source, nameof(JobStagingReportName.ValidationLatest), text => text.Contains(LatestName, StringComparison.OrdinalIgnoreCase), Writer);
+
+    /// <summary>The note's name by itself, in its folder or with its extension; the route that shows it ends with the same word.</summary>
+    private static bool NamesTheRefusal(string text) =>
+        text.Equals("extract-refusal", StringComparison.OrdinalIgnoreCase) || text.Contains("reports/extract-refusal", StringComparison.OrdinalIgnoreCase)
+        || text.Contains("extract-refusal.json", StringComparison.OrdinalIgnoreCase);
+
+    private static List<string> Findings(string file, string source, string member, Func<string, bool> isNamed, string writer) => file == PathRule ? [] :
         [.. CSharpSyntaxTree.ParseText(source, new CSharpParseOptions(LanguageVersion.Latest)).GetRoot().DescendantTokens()
             .Where(token => token.IsKind(SyntaxKind.IdentifierToken)
-                ? token.ValueText == nameof(JobStagingReportName.ValidationLatest) && !(file == Writer && IsWritten(token))
-                : token.ValueText.Contains(LatestName, StringComparison.OrdinalIgnoreCase))
+                ? token.ValueText == member && !(file == writer && IsWritten(token))
+                : isNamed(token.ValueText))
             .Select(token => $"{file}:{token.GetLocation().GetLineSpan().StartLinePosition.Line + 1}")];
 
     private static bool IsWritten(SyntaxToken name) =>
         name.Parent?.AncestorsAndSelf().OfType<InvocationExpressionSyntax>().FirstOrDefault()?.Expression
-            is MemberAccessExpressionSyntax { Name.Identifier.ValueText: "PutReportAsync" };
+            is MemberAccessExpressionSyntax { Name.Identifier.ValueText: "PutReportAsync" or "RemoveReportAsync" };
 }

@@ -63,7 +63,8 @@
         be read is a FAIL. The Ontology writer is left out by its application user's id and not by its business unit: of both questions for
         IpRightBaseDates and IpRightTypeAndParent, whose columns its code neither reads nor writes; of the second one only for IpRightStatus,
         whose columns it writes and its own profile lets it read:
-          1. everyone who has Read on sprk_ipright by any role, own or through a team, can read every column of the target;
+          1. everyone who has Read on sprk_ipright by any role, own or through a team, can read every column of the target. The platform's own
+             Support User account (access mode 3, no application id, no Entra object id) is not asked this; it is asked the second question;
           2. nobody of a reserved business unit has Read on sprk_ipright. That includes the Entra group teams (security or Office group) of
              such a unit, whoever is listed as a member: one with a role that gives Read, System Administrator included, or with roles that
              cannot be read, is a FAIL. The other group teams with such a role are counted in one INFO line: their members who never signed in to

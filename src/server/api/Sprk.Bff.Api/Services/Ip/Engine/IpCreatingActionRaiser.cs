@@ -30,8 +30,9 @@ internal sealed record IpRaiseDecision(IpCreatingTrigger? Trigger, DateOnly? Bas
 /// </summary>
 internal sealed record IpCreatedRaiseCaller(Guid? ObjectId, Guid? SystemUserId, bool ActiveAtCreate = false);
 
-/// <summary>What one raise came to: its code, the Action id when one was named, and the gateway's answer when it was asked.</summary>
-internal sealed record IpCreatingRaiseResult(string Code, Guid? ActionId = null, IpRaiseOutcome? Raise = null);
+/// <summary>What one raise came to: its code, the Action id when one was named, and the gateway's answer when it was asked.
+/// <paramref name="CallerNotAnswered"/>: who the caller is got no answer, so nothing was tried or written.</summary>
+internal sealed record IpCreatingRaiseResult(string Code, Guid? ActionId = null, IpRaiseOutcome? Raise = null, bool CallerNotAnswered = false);
 
 /// <summary>
 /// spaarke-ip-module-r1 task 062 (FR-23; owner decision B, 2026-12-16; uac-r2 ruling 1, 2026-12-16): raises a right's creating Action in the
@@ -457,6 +458,8 @@ internal sealed class IpCreatingActionRaiser
     /// did not ask (then <c>WhoAmI</c> on the caller's client <paramref name="user"/>). <paramref name="resolveRaiser"/> is called INSIDE the
     /// try, as the create hook resolves its raiser, so a fault building the raiser is logged with a code and the move still answers. No raiser
     /// wired (null, or it answers null): nothing. What came of the raise, for a caller that speaks of it; <c>null</c> when none was tried or the hook faulted.
+    /// A <c>WhoAmI</c> without an answer (<see cref="IpCallerQuestions"/>) is <see cref="FaultCode"/> with <see cref="IpCreatingRaiseResult.CallerNotAnswered"/>,
+    /// never <see cref="NotAuthorizedCode"/>.
     /// </summary>
     internal static async Task<IpCreatingRaiseResult?> AfterStageMoveHookAsync(
         Func<IpCreatingActionRaiser?>? resolveRaiser, Guid id, Guid actingUserId, IDataverseUserClient user, string? callerToken, ILogger logger)
@@ -469,11 +472,23 @@ internal sealed class IpCreatingActionRaiser
                 return null;
             if (actingUserId == Guid.Empty)
             {
-                var me = await CallerWriteAuthorization.WhoAmIAsync(user, CancellationToken.None).ConfigureAwait(false);
+                var asked = new IpCallerQuestions(user);
+                (Guid SystemUserId, DataverseUserResponse? Failure) me;
+                try
+                {
+                    me = await CallerWriteAuthorization.WhoAmIAsync(asked, CancellationToken.None).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    Faulted(logger, id, ex);
+                    return new IpCreatingRaiseResult(FaultCode, CallerNotAnswered: true);
+                }
+
                 if (me.Failure is not null || me.SystemUserId == Guid.Empty)
                 {
-                    logger.LogWarning("[IP-ENGINE] creating action not raised | RightId: {RightId} | Code: {Code}", id, NotAuthorizedCode);
-                    return new IpCreatingRaiseResult(NotAuthorizedCode, null);
+                    var code = asked.OneWasNotAnswered ? FaultCode : NotAuthorizedCode;
+                    logger.LogWarning("[IP-ENGINE] creating action not raised | RightId: {RightId} | Code: {Code}", id, code);
+                    return new IpCreatingRaiseResult(code, CallerNotAnswered: asked.OneWasNotAnswered);
                 }
 
                 actingUserId = me.SystemUserId;

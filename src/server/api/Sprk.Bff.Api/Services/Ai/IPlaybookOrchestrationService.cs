@@ -147,6 +147,14 @@ public record PlaybookRunRequest
     public DocumentContext? Document { get; init; }
 
     /// <summary>
+    /// #5051: the engine loads the text of the run's document itself, once the run has started, when <see cref="Document"/> is
+    /// <c>null</c> and the playbook reads one (<see cref="PlaybookDocumentNeed"/>). Inside the run, because reading a large file can
+    /// outlast the start's answer. The file is read app-only, so ONLY an entry whose <see cref="DocumentIds"/> passed the run
+    /// authorization as the caller may set it. Honoured by <see cref="IPlaybookOrchestrationService.ExecuteAsync"/> only.
+    /// </summary>
+    public bool LoadDocument { get; init; }
+
+    /// <summary>
     /// The Dataverse <c>systemuserid</c> the run acts for — <c>run.userId</c>, the <c>eq-userid</c> FetchXML substitution
     /// and the default notification recipient (<see cref="PlaybookRunContext.UserId"/>). Set ONLY by an HTTP entry route,
     /// from the AUTHENTICATED caller (WhoAmI over the caller's OBO token, resolved by <c>PlaybookAuthorizationFilter</c>),

@@ -293,7 +293,7 @@ internal sealed record RenewalRowState
     /// <summary>How many periods it covers, as stored (<c>sprk_periodscovered</c>; null reads as 1).</summary>
     public required int? PeriodsCovered { get; init; }
 
-    /// <summary>This application created it (<c>IpRenewalHistory.Trusted</c>).</summary>
+    /// <summary>This application created it and it names the right at its own id (<c>IpRenewalRowReader.ReadForCheckAsync</c>).</summary>
     public required bool Trusted { get; init; }
 
     /// <summary>What it holds (<c>IpRenewalRowReader.OutcomeOf</c>); null for an outcome this build does not know.</summary>
@@ -366,7 +366,7 @@ internal sealed record RenewalComparisonInput
     /// </summary>
     public required ExpectedRenewalResult Expected { get; init; }
 
-    /// <summary>The right is closed or inactive: nothing is planned for it.</summary>
+    /// <summary>The right is closed, by its facts' lifecycle: nothing is planned for it. Whether its record is active is not asked.</summary>
     public required bool RightClosed { get; init; }
 
     /// <summary>The right's Tasks with renewal stamps, of every slot, open and closed. Those of another slot than the expected one are left out here.</summary>
@@ -491,7 +491,7 @@ internal static class RenewalComparison
 {
     private const string ParentPaidFact = "asset.parent.lastPaidPeriod";
 
-    /// <summary>The reason of <see cref="RenewalCheckCodes.NothingDue"/> for a closed or inactive right.</summary>
+    /// <summary>The reason of <see cref="RenewalCheckCodes.NothingDue"/> for a closed right.</summary>
     internal const string RightClosedReason = "right_closed";
 
     /// <summary>The reason of <see cref="RenewalCheckCodes.RunNotApplied"/> for a run still in progress after <see cref="RunStoppedAfter"/>.</summary>
@@ -735,11 +735,17 @@ internal static class RenewalComparison
             }
 
             foreach (var period in _tasks.Where(t => t.Counts && t.Period != input.Expected.Period && !Settled(t.Period) && !OnlySeal(t)).GroupBy(t => (t.Slot, t.Period))
-                .Where(p => IsClosed([.. p], doNotRenew: false)))
+                .Where(p => IsClosed([.. p.Where(t => !IsHistory(t))], doNotRenew: false)))
             {
                 Add(NeedsConfirming(period.Key.Period, period));
             }
         }
+
+        /// <summary>
+        /// The closed do-not-pay record of a period whose trusted row is open: the decision it records does not stand, so it is neither the period's Task nor a closed one.
+        /// </summary>
+        private bool IsHistory(RenewalTaskRow task) =>
+            task is { Member: RenewalMembers.DoNotPay, State: not RenewalTaskState.Open } && input.Rows.Any(r => r.Trusted && r.Period == task.Period && IsOpenRow(r));
 
         /// <summary>
         /// The Tasks of the period say it is dealt with. The outcome a due or grace Task was closed with does not matter: none of them settles the
@@ -984,6 +990,7 @@ internal static class RenewalComparison
 
             // Either side of a do-not-renew period is accepted, so its closed record is not "a closed Task" while the instruction stands.
             var doNotRenew = expected.Tasks.Any(t => t.Alternative == PlanAlternative.DoNotPayRecord);
+            var recordIsHistory = tasks.RemoveAll(IsHistory) > 0;
             var closed = IsClosed(tasks, doNotRenew);
             if (closed)
             {
@@ -1001,7 +1008,7 @@ internal static class RenewalComparison
                 return; // the id a new row or Task needs is held by one nothing is done with
             }
 
-            Absent(period, attempt, row, Missing(expected, row, tasks, doNotRenew), closed);
+            Absent(period, attempt, row, Missing(expected, row, tasks, doNotRenew), closed, recordIsHistory);
         }
 
         /// <summary>
@@ -1090,7 +1097,7 @@ internal static class RenewalComparison
             return missing;
         }
 
-        private void Absent(int period, RenewalAttempt? attempt, RenewalRowState? row, List<string> missing, bool closed)
+        private void Absent(int period, RenewalAttempt? attempt, RenewalRowState? row, List<string> missing, bool closed, bool recordIsHistory)
         {
             var run = attempt is null ? input.Run : attempt.Run;
             if (closed)
@@ -1112,7 +1119,7 @@ internal static class RenewalComparison
             }
 
             // A do-not-renew period's one Task may have been its record.
-            var eitherSide = missing.Contains(RenewalMembers.Due) && input.Expected.Tasks.Any(t => t.Alternative == PlanAlternative.DoNotPayRecord);
+            var eitherSide = !recordIsHistory && missing.Contains(RenewalMembers.Due) && input.Expected.Tasks.Any(t => t.Alternative == PlanAlternative.DoNotPayRecord);
             var gone = run is null ? [] : missing.Where(run.Created.Contains).ToList();
             if (run is not null && eitherSide && !gone.Contains(RenewalMembers.Due) && run.Created.Contains(RenewalMembers.DoNotPay))
             {

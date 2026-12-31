@@ -76,14 +76,14 @@ public partial class IpStageChangeTests
     public IpStageChangeTests()
     {
         _caller.OnPatch = () => throw new InvalidOperationException("the stage change never writes as the user (DEF-40 (c))");
-        _probe.Setup(p => p.GetCallerRightsForRecordsOrUnknownAsync(CallerToken, It.IsAny<IReadOnlyList<(string, Guid)>>(), It.IsAny<CancellationToken>()))
-            .Returns((string? _, IReadOnlyList<(string, Guid)> targets, CancellationToken _) =>
+        _probe.Setup(p => p.GetCallerRightsForAuthorizationGateOrUnknownAsync(CallerToken, It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .Returns((string? _, string entitySet, Guid id, CancellationToken _) =>
             {
-                _asked.AddRange(targets);
+                _asked.Add((entitySet, id));
                 _caller.Reads.Add(ProbeAsked);
                 if (_probeFault is not null)
                     throw _probeFault;
-                return Task.FromResult<IReadOnlyList<AccessRights?>>([.. targets.Select(_ => _rightsOnRight)]);
+                return Task.FromResult(_rightsOnRight);
             });
         _appOnly.Setup(e => e.UpdateIfRowVersionMatchesAsync(
                 It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))

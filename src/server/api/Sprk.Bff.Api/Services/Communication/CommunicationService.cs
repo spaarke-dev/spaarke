@@ -4154,7 +4154,28 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
 
     /// <summary>#4934: the sender's Read as a new thread's name asks it; <c>null</c> when no signed-in person sends.</summary>
     private Func<string, Guid, CancellationToken, Task<bool>>? SenderMayRead(HttpContext? sentBy) =>
-        sentBy is null ? null : (table, recordId, ct) => SenderMayReadAsync(sentBy, table, recordId, ct);
+        sentBy is null ? null : (table, recordId, ct) => SenderMayNameThreadAfterAsync(sentBy, table, recordId, ct);
+
+    /// <summary>
+    /// <see cref="SenderMayReadAsync"/> for a new thread's name. #4953: it can run after the email went out, so it waits at most
+    /// <see cref="PostSendEnqueueTimeout"/>, and no answer in time is no: the thread gets the neutral name. Only the caller's own cancellation is thrown.
+    /// </summary>
+    private async Task<bool> SenderMayNameThreadAfterAsync(HttpContext sentBy, string table, Guid recordId, CancellationToken ct)
+    {
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        limit.CancelAfter(PostSendEnqueueTimeout);
+        try
+        {
+            return await SenderMayReadAsync(sentBy, table, recordId, limit.Token).WaitAsync(PostSendEnqueueTimeout, ct);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            _logger.LogWarning(
+                "The sender's rights on the related {Entity} were not answered in time ({ExceptionType}); a new thread gets the neutral name.",
+                table, ex.GetType().Name);
+            return false;
+        }
+    }
 
     /// <summary>
     /// #4934: what the post-send job may name a new thread after (<see cref="CommunicationPostSendPayload.ThreadNameRecordId"/>), asked
@@ -4168,7 +4189,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
 
         return !request.ResolveThreadInline && request.ThreadId is null && row is not null
             && ThreadResolver.RecordToNameOf(row) is { } record
-            && await SenderMayReadAsync(sentBy, record.Table, record.RecordId, ct)
+            && await SenderMayNameThreadAfterAsync(sentBy, record.Table, record.RecordId, ct)
                 ? record.RecordId
                 : Guid.Empty;
     }

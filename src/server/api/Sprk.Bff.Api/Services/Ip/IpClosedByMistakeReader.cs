@@ -388,7 +388,7 @@ internal sealed class IpClosedByMistakeReader
         var limits = new Dictionary<Guid, int?>();
         if (rights.Count == 0)
             return limits;
-        foreach (var (right, reinstatement) in await _reinstatements.ReadAsync(rights, identities, ct).ConfigureAwait(false))
+        foreach (var (right, reinstatement) in await _reinstatements.ReadAsync(rights, identities, IpReinstatementReader.EveryRecord, ct).ConfigureAwait(false))
         {
             IpReinstatementReader.LogNotUsed(_logger, right, reinstatement);
             limits[right] = reinstatement is IpLastingReinstatement.Unavailable
