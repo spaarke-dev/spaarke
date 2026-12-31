@@ -44,7 +44,7 @@
     GrantStops the Writer's permission on sprk_matter, ProfileCreateStops the first profile. The platform's own answer
     (RetrievePrincipalAttributePrivileges) is COMPUTED from profiles, members and permissions.
 
-    Printed for it: "RUNNER-READS", "RUNNER-FLAGREADS" (reads of the column, field security, users or a table only the section has),
+    Printed for it: "RUNNER-SHAREREADS" (the tables whose column shares were read), "RUNNER-READS", "RUNNER-FLAGREADS" (reads of the column, field security, users or a table only the section has),
     "RUNNER-EXCLUDEDREADS" (reads of sprk_billingevent, sprk_memo or the landing contract), "RUNNER-FLAGCREATE" (what each create call of
     the column carried), "RUNNER-EVENT" (run, then the create, publish or grant of a table, accepted ones only, in order), and the final
     "RUNNER-PERM" and "RUNNER-MEMBERS".
@@ -60,7 +60,7 @@ param(
     [ValidateSet('', 'ColumnWrongType', 'ColumnWrongDefault', 'ColumnNotSecured', 'ColumnMissing', 'ReaderWider', 'WriterNarrower', 'StampUpdates', 'StampOtherTable', 'ReaderOtherColumn',
         'OtherProfile', 'TwoReaders', 'ProfileMissing', 'WriterPermMissing', 'ReaderWithoutOntology', 'ReaderPerson', 'WriterOtherApp', 'WriterTeam', 'StampMigration', 'OntologyNoUser',
         'ColumnUnread', 'SecuredNotAnswered', 'ProfilesUnread', 'MembersUnread', 'MembersNoList', 'UserUnread', 'AskRefused', 'AskNoAnswer', 'AskEmpty', 'AskUnknown', 'AskSaysNo', 'AskLeavesOut',
-        'CreatedOpen', 'GrantLate', 'OthersUnread', 'TokenFails', 'CreateStops', 'ReadBackStops', 'PublishStops', 'GrantStops', 'ProfileCreateStops')][string]$FlagChange = ''
+        'SharedOnRecords', 'SharesUnread', 'SharesNoList', 'CreatedOpen', 'GrantLate', 'OthersUnread', 'TokenFails', 'CreateStops', 'ReadBackStops', 'PublishStops', 'GrantStops', 'ProfileCreateStops')][string]$FlagChange = ''
 )
 
 $global:FakeReads = [System.Collections.Generic.List[string]]::new()
@@ -109,6 +109,7 @@ $global:Scenario = $Scenario
 $global:FlagTables = 'sprk_matter', 'sprk_project', 'sprk_communication', 'sprk_event', 'sprk_todo', 'sprk_workassignment', 'sprk_invoice', 'sprk_servicerequest', 'sprk_budget', 'sprk_budgetrevision'
 foreach ($t in @($global:FlagTables) + 'sprk_billingevent', 'sprk_memo') { if (-not $global:Tables.ContainsKey($t)) { $global:Tables[$t] = @{ Set = "${t}s"; Pk = "${t}id"; Rows = 0 } } }
 $global:FlagChange = $FlagChange
+$global:ShareReads = [System.Collections.Generic.List[string]]::new()
 $BffApp = 'bff00000-0000-4000-8000-000000000001'
 $OntologyApp = '00100000-0000-4000-8000-000000000002'
 $MigrationApp = '31600000-0000-4000-8000-000000000003'
@@ -195,6 +196,16 @@ function global:Get-FlagAnswer([string]$p, [string]$Uri) {
         $c = $Matches[1]
         if ($change -eq 'OthersUnread') { New-FakeRefusal 403 '0x80040220: Pat Person lacks prvReadFieldPermission' }
         return New-FlagPage ($global:Perms | Where-Object { $_.Column -eq $c } | ForEach-Object { [pscustomobject]@{ entityname = $_.Table; canread = $_.R; cancreate = $_.C; canupdate = $_.U; fieldsecurityprofileid = [pscustomobject]@{ fieldsecurityprofileid = $_.Prof; name = $(if ($global:Profiles.Contains($_.Prof)) { $global:Profiles[$_.Prof].Name } else { 'System Administrator' }) } } }) $Uri
+    }
+    if ($p -match '^principalobjectattributeaccessset\?.*filter=attributeid eq meta-(\w+)-sprk_dontmonitor(&fakepage=\d+)?$') {
+        $t = $Matches[1]
+        $global:ShareReads.Add($t)
+        if ($t -eq 'sprk_servicerequest') {
+            if ($change -eq 'SharesUnread') { New-FakeRefusal 403 '0x80040220: Pat Person lacks prvReadPrincipalObjectAttributeAccess' }
+            if ($change -eq 'SharesNoList') { return [pscustomobject]@{} }
+            if ($change -eq 'SharedOnRecords') { return New-FlagPage (1..2 | ForEach-Object { [pscustomobject]@{ principalobjectattributeaccessid = "share-$_"; principalid = 'u-person' } }) $Uri }
+        }
+        return New-FlagPage @() $Uri
     }
     if ($p -match '^systemusers\?.*applicationid eq ([\w-]+)') {
         if ($change -eq 'UserUnread') { New-FakeRefusal 403 '0x80040220: Pat Person lacks prvReadUser' }
@@ -400,6 +411,7 @@ for ($i = 1; $i -le $Runs; $i++) {
 }
 $global:FakeWrites | ForEach-Object { "RUNNER-WRITE: $_" }
 $flagOnly = "dontmonitor|^field(securityprofile|permission)|^systemuser|'(sprk_todo|sprk_workassignment|sprk_servicerequest|sprk_budget|sprk_budgetrevision)'"
+"RUNNER-SHAREREADS: $(@($global:ShareReads | Sort-Object -Unique) -join ',')"
 "RUNNER-READS: $($global:FakeReads.Count)"
 "RUNNER-FLAGREADS: $(@($global:FakeReads | Where-Object { $_ -match $flagOnly }).Count)"
 "RUNNER-EXCLUDEDREADS: $(@($global:FakeReads | Where-Object { $_ -match "sprk_billingevent|sprk_memo|sprk_source|sprk_importbatch|/Keys" }).Count)"

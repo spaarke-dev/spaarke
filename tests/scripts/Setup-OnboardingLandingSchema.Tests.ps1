@@ -509,6 +509,7 @@ Describe "the Don't Monitor section: -Verify" {
         $r.Writes[0] | Should Be '0'
         $r.Text | Should Match 'VERIFY OK'
         Get-Lines $r 'EXCLUDEDREADS' | Should Be '0'
+        Get-Lines $r 'SHAREREADS' | Should Be (($flagTables | Sort-Object) -join ',')
     }
     It 'passes with the migration application in the Stamp while a window is stated, and fails without it there' {
         $with = Get-FlagArgs @{ Verify = $true; ImportWindowOpen = $true; MigrationClientId = $migrationApp }
@@ -528,6 +529,7 @@ Describe "the Don't Monitor section: -Verify" {
             @{ Change = 'ColumnWrongDefault'; Text = "sprk_budgetrevision\.sprk_dontmonitor defaults to 'True'" }
             @{ Change = 'ColumnNotSecured'; Text = 'sprk_budgetrevision\.sprk_dontmonitor is not field-secured' }
             @{ Change = 'ColumnMissing'; Text = 'sprk_todo\.sprk_dontmonitor is missing' }
+            @{ Change = 'SharedOnRecords'; Text = 'sprk_servicerequest\.sprk_dontmonitor is shared on single records \(2 share\(s\)\)' }
             @{ Change = 'ProfileMissing'; Text = "the profile 'Spaarke Onboarding Monitoring Flag Stamp' does not exist" }
             @{ Change = 'WriterPermMissing'; Text = "'Spaarke Monitoring Flag Writer' has no permission on sprk_budget\.sprk_dontmonitor" }
             @{ Change = 'ReaderWithoutOntology'; Text = "application $ontologyApp is not a member of 'Spaarke Monitoring Flag Reader'" }
@@ -546,6 +548,8 @@ Describe "the Don't Monitor section: -Verify" {
     foreach ($case in @(
             @{ Change = 'ColumnUnread'; Text = 'sprk_invoice\.sprk_dontmonitor could not be read \(the call failed, HTTP 403, 0x80040220\)' }
             @{ Change = 'SecuredNotAnswered'; Text = 'the answer about sprk_invoice\.sprk_dontmonitor is incomplete' }
+            @{ Change = 'SharesUnread'; Text = 'the shares of sprk_servicerequest\.sprk_dontmonitor on single records could not be read \(the call failed, HTTP 403, 0x80040220\)' }
+            @{ Change = 'SharesNoList'; Text = 'the shares of sprk_servicerequest\.sprk_dontmonitor on single records could not be read \(the answer is incomplete' }
             @{ Change = 'ProfilesUnread'; Text = "the profile 'Spaarke Monitoring Flag Reader' and its permissions could not be read" }
             @{ Change = 'MembersUnread'; Text = "the members of 'Spaarke Monitoring Flag Reader' could not be read" }
             @{ Change = 'MembersNoList'; Text = "the members of 'Spaarke Monitoring Flag Reader' could not be read \(the answer is incomplete" }
@@ -564,10 +568,10 @@ Describe "the Don't Monitor section: -Verify" {
         }
     }
     It 'reports a person, another application and a team as a count, without a name or an id' {
-        foreach ($change in 'ReaderPerson', 'WriterOtherApp', 'WriterTeam') {
+        foreach ($change in 'ReaderPerson', 'WriterOtherApp', 'WriterTeam', 'SharedOnRecords') {
             $r = Invoke-AgainstFake 'Fresh' -With (Get-FlagArgs @{ Verify = $true }) -FlagWorld 'Done' -FlagChange $change
             $own = $r.Text -replace '(?m)^RUNNER-.*$', ''
-            $own | Should Not Match 'Pat|u-person|u-other|team-1|07700000'
+            $own | Should Not Match 'Pat|u-person|u-other|team-1|share-\d|07700000'
         }
     }
 }
