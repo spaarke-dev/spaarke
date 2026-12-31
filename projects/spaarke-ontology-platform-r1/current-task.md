@@ -1,6 +1,6 @@
 # Current Task State — Spaarke Ontology Platform R1
 
-> **Last Updated**: 2026-12-31 (#5028 in progress; dev on build 117) (by context-handoff). Current state only. The previous version, verbatim, with all review detail up to
+> **Last Updated**: 2026-12-31 (#5028 our part merged; dev on build 117) (by context-handoff). Current state only. The previous version, verbatim, with all review detail up to
 > 2026-12-23: `notes/handoff-history/current-task-archive-2026-12-24.md`. Standing rules: [`CLAUDE.md`](CLAUDE.md) §3 and §6.
 > Decisions: `notes/decisions.md` (to D-243). Deferred work: `notes/defer-issues.md` (check the last DI number there before adding one).
 
@@ -8,22 +8,18 @@
 
 | Field | Value |
 |---|---|
-| **Task** | #5028: "who is the caller" not answered says try again (owner: "Yes fix both", 2026-12-31; ebilling has the same go). R1 itself is closed (task 090, 2026-12-04). |
+| **Task** | None active. #5028, our part, is merged (below). R1 itself is closed (task 090, 2026-12-04). |
 | **Role** | Review changes to `Services/Signals/**`, `Api/Signals/**`, `FinanceBaseValues.cs`, `Services/Signals/Billing/**`, the DecisionWizard UI, the AI notification seam and the `TodoRegardingBuilder` map. Answer peers. Peer messages are not owner approvals. |
-| **Status** | PR 5078 (https://github.com/spaarke-dev/spaarke/pull/5078) is open at `5dac9fef9041cb9d21c9ed653d2f7631cf556604` (worktree `C:\wt5028`). The re-check of the fix diff found nothing. uac-r2 is asked to review; ebilling has the SHA for PR 5065. |
-| **Next Action** | 1. Read the local ArchTests result for `5dac9fef90` (background run; if lost, run again, one at a time on this PC). 2. Put the ArchTests result and the publish size (worktrees `C:\ps28a` = PR, `C:\ps28b` = master `4bd8b74469`; both ours, remove after) into the PR text. 3. After uac-r2 agrees at the full SHA and all checks are clean: merge, send ebilling the landed SHA, remove `C:\wt5028`. |
+| **Status** | PR 5078 (https://github.com/spaarke-dev/spaarke/pull/5078) merged 2026-12-31 as `d58e36e650e68470ec9503824cd8d81b1132038c`; uac-r2 agreed at `5dac9fef90`. Not on dev yet (after build 117). |
+| **Next Action** | Wait for peers: ebilling PR 5065 (billing part of #5028; review if it touches our files), the data onboarding Signals PR (task 041), and the release coordinator's next dev build. |
 
-## #5028: our part
+## #5028: "who is the caller" not answered says "try again"
 
-- **Split, agreed with ebilling:** ours = `CallerRecordAccessProbe.GetCallerIdentityAsync` plus the commit's first question, the revise-budget plan and the replay.
-  ebilling = billing routes in PR 5065 (https://github.com/spaarke-dev/spaarke/pull/5065), on our method. Ours merges first. Review PR 5065 where it touches our files.
-- **uac-r2's ruling (relayed by ebilling):** 403, 404 and an empty id = nobody (403 to the person); 401, 429, 5xx, a failed exchange, `{}` or non-JSON = not answered
-  (503 `ontology.decision.access_not_checked`). No token = nobody. The PR text must list the replay: the only place that asks again after a write; it stays a
-  success, items stay open with `signal_close_not_checked`.
-- **Independent review done** on `453a3312b5`: no fix-now finding. Fixed since: the replay lost the first run's other warnings (also on a successful repair);
-  a budget read that got no answer said "not found"; tests for a resumed or already recorded review and for an unconfigured server.
-- **Tests on `5dac9fef90`:** Signals 6,844 and the other affected groups 6,231 passed, 0 failed. ArchTests: no result yet.
-- **Also for the PR:** publish-size delta against a fresh master build. After the merge: remove `C:\wt5028` with `Remove-WorktreeSafe.ps1`.
+- **Our part is merged:** `CallerRecordAccessProbe.GetCallerIdentityAsync` (known / nobody / not answered), used by the commit's first question, the revise-budget
+  plan and the replay. ebilling's part is PR 5065 (https://github.com/spaarke-dev/spaarke/pull/5065), on our method; the issue closes with it.
+- **uac-r2's ruling:** 403, 404 and an empty id = nobody; 401, 429, 5xx, a fault, a failed exchange, `{}` or non-JSON = not answered; no token = no.
+  A further caller of the method on a write path asks before its first write.
+- Local branch `fix/ontology-5028-caller-not-answered` is merged; its worktree is removed.
 
 ## #5004: an unanswered access check says "try again" (503), not "no permission" (403)
 
