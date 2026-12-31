@@ -4256,3 +4256,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-31: PR 5134 landed d5ad0a454a, tree equal to the agreed head. Not in build 127. 045 and 046 come at a full SHA.
 - 2026-12-31: consolidation-r1, prompt check for text that pages send: shape agreed with conditions (private notes); two PRs come at a full SHA.
 - 2026-12-31: PR 5137 (IP, fact `priorityClaim`, contract 1.14.0): AGREE at ba7ec1d7085cba9a6f078715df0d6275d5cc527a when green. Merged only after the column `sprk_priorityclaim` is on dev with -Verify exit 0; every other environment has the column before it gets a build with this fact.
+- 2026-12-31: PR 5130 (408b-2): AGREE moved to 8c9d3839160da8ab0a284bc0e000115906de570f (one help sentence by door, clean merge of master); the owner approved the three open texts in that session.
