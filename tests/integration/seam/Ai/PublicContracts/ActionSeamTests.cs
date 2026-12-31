@@ -78,7 +78,7 @@ public class ActionSeamTests
         new Sprk.Bff.Api.Tests.TestInfrastructure.RecordOwnershipResolverDouble(),
         Sprk.Bff.Api.Tests.TestInfrastructure.IdentityNormalizationFixtures.NoLinkedContact(),
         Moq.Mock.Of<Spaarke.Dataverse.ICommunicationDataverseService>(),
-        NullLogger<ActionSeam>.Instance);
+        NullLogger<ActionSeam>.Instance, new Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping.StampWorld().AfterWriteRestamp);
 
     // ── CreateNotification: parity + negative case ────────────────────────────────────────────
 

@@ -25,6 +25,7 @@ public sealed class ActionSeam : IActionSeam
     private readonly Sprk.Bff.Api.Services.Dataverse.IRecordOwnershipResolver _ownership;
     private readonly Sprk.Bff.Api.Services.Ai.Membership.IIdentityNormalizationService _identity;
     private readonly ICommunicationDataverseService _recordTypes;
+    private readonly Sprk.Bff.Api.Services.Dataverse.CoreAncestorAfterWriteRestamp _restamp;
     private readonly ILogger<ActionSeam> _logger;
 
     public ActionSeam(
@@ -35,7 +36,8 @@ public sealed class ActionSeam : IActionSeam
         Sprk.Bff.Api.Services.Dataverse.IRecordOwnershipResolver ownership,
         Sprk.Bff.Api.Services.Ai.Membership.IIdentityNormalizationService identity,
         ICommunicationDataverseService recordTypes,
-        ILogger<ActionSeam> logger)
+        ILogger<ActionSeam> logger,
+        Sprk.Bff.Api.Services.Dataverse.CoreAncestorAfterWriteRestamp restamp)
     {
         _entityService = entityService ?? throw new ArgumentNullException(nameof(entityService));
         _fieldMappingService = fieldMappingService ?? throw new ArgumentNullException(nameof(fieldMappingService));
@@ -47,6 +49,8 @@ public sealed class ActionSeam : IActionSeam
         // Task 156, owner round 8 item 2: the sprk_recordtype_ref lookup for the task's ADR-024 regarding pair
         // (TaskActionCore). Unconditionally registered (GraphModule), so no asymmetric registration (§10 F.1).
         _recordTypes = recordTypes ?? throw new ArgumentNullException(nameof(recordTypes));
+        // #4948: the step after a task's create (TaskActionCore). Registered with the restamper (AddCoreAncestorResolver), unconditionally.
+        _restamp = restamp ?? throw new ArgumentNullException(nameof(restamp));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
@@ -125,7 +129,7 @@ public sealed class ActionSeam : IActionSeam
         if (TaskActionCore.RegardingRefusalOf(request.RegardingObjectType, request.RegardingObjectId) is { } refusal)
             return new CreateTaskResult(false, Guid.Empty, refusal);
 
-        var core = new TaskActionCore(_entityService, _coreAncestors, _ownership, _identity, _recordTypes, _logger);
+        var core = new TaskActionCore(_entityService, _coreAncestors, _ownership, _identity, _recordTypes, _logger, _restamp);
         var taskId = await core.CreateAsync(
             new TaskActionInput(
                 Subject: request.Subject,

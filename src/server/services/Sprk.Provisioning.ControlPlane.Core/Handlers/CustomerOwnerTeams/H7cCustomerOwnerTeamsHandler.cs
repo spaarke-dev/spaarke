@@ -7,14 +7,17 @@
 //
 // PURPOSE:
 //   In the customer's TOP business unit (H10's InterStepState.CustomerBusinessUnitId, a direct child of the root and a
-//   sibling of Secure Record), two memberless Owner teams, each holding the customer unit's copy of its own role:
+//   sibling of Secure Record), the memberless Owner teams, each holding the customer unit's copy of its own role:
 //     - "Spaarke Restricted Content Owners" / "Restricted Content Owner" (config/restricted-content-owner-role.json): the
 //       BFF owns ordinary hard-deny rows to it and refuses those writes while it is missing, ambiguous or has a member
 //       (record_owner_restricted_content_team_unresolved);
 //     - "Spaarke Customer Configuration Owners" / "Customer Configuration Owner" (config/customer-configuration-owner-role.json):
-//       H12b's seeders own the customer configuration rows (field mapping, sprk_aisearchindex) to it (FR-39).
+//       H12b's seeders own the customer configuration rows (field mapping, sprk_aisearchindex) to it (FR-39);
+//     - "Spaarke IP Record Owners" / "IP Record Owner" (config/ip-owner-role.json, IP task 038): the BFF owns non-secure IP
+//       rows to it and refuses those writes while it is missing, ambiguous or has a member
+//       (record_owner_ip_owner_team_unresolved). No later handler reads its id.
 //   Dataverse refuses to assign a row to a principal whose roles lack Read on the table, so each role holds Read at Basic on
-//   exactly its file's tables. Both team ids go to InterStepState (RestrictedContentOwnerTeamId,
+//   exactly its file's tables. The first two team ids go to InterStepState (RestrictedContentOwnerTeamId,
 //   CustomerConfigurationOwnerTeamId) on success only.
 //   Also (089d option R): the directly assigned role "Billing Rule Reader" (config/billing-rule-readers-role.json) in the
 //   root with isinherited 0 and Read at Deep on exactly its file's tables — NEVER assigned here (choosing a billing admin
@@ -65,7 +68,7 @@ public sealed class H7cCustomerOwnerTeamsHandler : IProvisioningHandler
     /// <summary>Non-secret parameter key carrying the Entra tenant id (§4D I1).</summary>
     public const string TenantIdParameterKey = "tenantId";
 
-    /// <summary>Verified gate: both customer owner teams and the Direct message setup are in the declared state.</summary>
+    /// <summary>Verified gate: the customer owner teams and the Direct message setup are in the declared state.</summary>
     public const string SetupGateId = "h7c-customer-owner-teams";
 
     /// <summary>Version of the procedure, part of the idempotency hash.</summary>
@@ -73,9 +76,11 @@ public sealed class H7cCustomerOwnerTeamsHandler : IProvisioningHandler
     /// 1 = #2429: the port of scripts/Set-CustomerOwnerTeams.ps1 (UAC-r2 194b, 2cd0f62e2c). 2 = the current script: the
     /// directly assigned Billing Rule Reader and the org setting (089d option R, with ISS-053's companion elements), the
     /// ontology writer's and the Direct-message units refused and excluded (tasks 269 and 198, R6), TEAM PLACE and the
-    /// tree's shape. 3 = the Direct message setup is a required part of every environment.
+    /// tree's shape. 3 = the Direct message setup is a required part of every environment. 4 = the fourth declared file, the
+    /// memberless IP owner team (config/ip-owner-role.json, IP task 038). The script's IP placement rule needs no step here: the
+    /// customer unit is a direct child of the root and never Secure Record, so it is neither above nor below Secure Record.
     /// </remarks>
-    internal const string ProcedureVersion = "customer-owner-teams-procedure=3";
+    internal const string ProcedureVersion = "customer-owner-teams-procedure=4";
 
     /// <summary>Concurrent run writes the record of a created part is merged over before H7c gives up (operator writes only).</summary>
     private const int CreatedRecordAttempts = 5;
@@ -275,10 +280,7 @@ public sealed class H7cCustomerOwnerTeamsHandler : IProvisioningHandler
                     new { setHash, writesBeforeRefusal = refused.Actions }, cancellationToken).ConfigureAwait(false);
 
             case CustomerOwnerTeamsOutcome.Applied applied:
-                var restricted = applied.Teams.SingleOrDefault(x => x.File == roleSet.RestrictedContent.File);
-                var configuration = applied.Teams.SingleOrDefault(x => x.File == roleSet.CustomerConfiguration.File);
-                if (restricted is null || configuration is null
-                    || roleSet.UserDefinitions.Any(d => !applied.Roles.Any(r => r.File == d.File)))
+                if (RecordedTeams(roleSet, applied) is not { } recorded)
                 {
                     // Defence in depth: the procedure verified every declared team and role, so this is a defect, never a pass.
                     return await FailAsync(run, etag, FailureClass.Resumable, CustomerOwnerTeamsRejectionCodes.VerifyFailed,
@@ -289,7 +291,7 @@ public sealed class H7cCustomerOwnerTeamsHandler : IProvisioningHandler
                 _logger.LogInformation(
                     "H7c customer owner teams succeeded: runId={RunId} writes={Writes} durationMs={DurationMs}",
                     envelope.RunId, applied.Actions.Count, stopwatch.ElapsedMilliseconds);
-                return await MarkCompleteAsync(run, etag, idempotencyKey, envelope, restricted, configuration, new
+                return await MarkCompleteAsync(run, etag, idempotencyKey, envelope, recorded.Restricted, recorded.Configuration, new
                 {
                     setHash,
                     customerBusinessUnitId = customerUnitId,
@@ -304,6 +306,27 @@ public sealed class H7cCustomerOwnerTeamsHandler : IProvisioningHandler
             default:
                 throw new InvalidOperationException($"Unknown customer owner teams outcome {outcome.GetType().Name}.");
         }
+    }
+
+    /// <summary>
+    /// The two teams whose ids the run records, or null when <paramref name="applied"/> does not name every declared team (its
+    /// team, role and unit's role copy) and every directly assigned role exactly once.
+    /// </summary>
+    internal static (CustomerOwnerTeamState Restricted, CustomerOwnerTeamState Configuration)? RecordedTeams(
+        CustomerOwnerRoleSet roleSet, CustomerOwnerTeamsOutcome.Applied applied)
+    {
+        ArgumentNullException.ThrowIfNull(roleSet);
+        ArgumentNullException.ThrowIfNull(applied);
+        var everyTeam = roleSet.TeamDefinitions.All(d => applied.Teams.Count(t => t.File == d.File) == 1
+            && applied.Teams.Any(t => t.File == d.File && t.TeamName == d.TeamName && t.RoleName == d.RoleName
+                && t.TeamId != Guid.Empty && t.RoleId != Guid.Empty && t.RoleCopyId != Guid.Empty));
+        var everyUserRole = roleSet.UserDefinitions.All(d => applied.Roles.Count(r => r.File == d.File) == 1
+            && applied.Roles.Any(r => r.File == d.File && r.RoleName == d.RoleName
+                && r.RoleId != Guid.Empty && r.RoleCopyId != Guid.Empty));
+        return everyTeam && everyUserRole
+            ? (applied.Teams.Single(t => t.File == roleSet.RestrictedContent.File),
+                applied.Teams.Single(t => t.File == roleSet.CustomerConfiguration.File))
+            : null;
     }
 
     /// <summary><c>customer-owner-teams-{customerId}-{setHash}</c>.</summary>

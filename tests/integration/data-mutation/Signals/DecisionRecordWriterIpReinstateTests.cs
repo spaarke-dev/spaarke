@@ -20,7 +20,7 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Signals;
 /// and its one transaction (<see cref="DecisionRecordWriter.CommitIpReinstateAsync"/>). The commit is as strict as the close's and only opens; the
 /// close's commit only closes; no other way of recording a decision takes the code. KEEP path: tests/integration/data-mutation (ADR-038).
 /// </summary>
-public sealed class DecisionRecordWriterIpReinstateTests(Xunit.Abstractions.ITestOutputHelper refusals)
+public sealed partial class DecisionRecordWriterIpReinstateTests(Xunit.Abstractions.ITestOutputHelper refusals)
 {
     private static readonly Guid RightId = Guid.Parse("064c4000-0000-4000-8000-0000000000a1");
     private static readonly Guid FamilyId = Guid.Parse("064c4000-0000-4000-8000-0000000000f1");
@@ -33,7 +33,7 @@ public sealed class DecisionRecordWriterIpReinstateTests(Xunit.Abstractions.ITes
     private const string Version = "1234567";
     private const int Planned = 659490000, Active = 659490002, Closed = 659490003;
 
-    private static (DecisionRecordWriterTests.Harness H, DecisionRecordWriter Writer) World()
+    private static (DecisionRecordWriterTests.Harness H, DecisionRecordWriter Writer) World(CoreAncestorAfterWriteRestamp? restamp = null)
     {
         var h = new DecisionRecordWriterTests.Harness();
         // The real resolver stamps the person who asked (RecordOwnershipResolver.ResolveOwnerAsync: context.RequestedBy -> CreatedByPerson, which
@@ -63,7 +63,8 @@ public sealed class DecisionRecordWriterIpReinstateTests(Xunit.Abstractions.ITes
         var writer = new DecisionRecordWriter(
             new OntologyWriterDataverseClient(() => h.Org.Object, NullLogger<OntologyWriterDataverseClient>.Instance),
             h.Ownership.Object, coreAncestors, h.Entities.Object, new RecordTypeCatalogStub(catalog),
-            new FakeTimeProvider(new DateTimeOffset(2026, 12, 9, 12, 0, 0, TimeSpan.Zero)), h.Log, new GateSharingWorld().Sharing);
+            new FakeTimeProvider(new DateTimeOffset(2026, 12, 9, 12, 0, 0, TimeSpan.Zero)), h.Log, new GateSharingWorld().Sharing,
+            restamp ?? new Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping.StampWorld().AfterWriteRestamp);
         return (h, writer);
     }
 
