@@ -4239,3 +4239,5 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-31: 405m M2 and M3 (what administrators see of the daily renewal check): shape agreed with conditions, no code yet. Existing System alerts list, closed codes, at most one count.
 
 - 2026-12-31: PR 5114 landed 8ebd0689bbb799d1046e51137c497b45b37d8393, tree as agreed. PR 5134 (onboarding 041 C2, the baseline pass, no caller yet) AGREED at 0c178c68ef423309bcce6c19ad59ed7eb7e85a3d when green; its callers (045, 046) come to uac-r2 at a full SHA, conditions given.
+
+- 2026-12-31: PR 5131 landed 59b3721d03377ac4c7e49b2e5525cdbf5d86fcff and PR 5133 landed 072bb1ce0676451d2655c51d7616a59259cbfa1e, trees as agreed. Not live.
