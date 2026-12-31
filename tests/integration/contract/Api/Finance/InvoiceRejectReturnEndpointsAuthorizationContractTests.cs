@@ -196,12 +196,27 @@ public sealed class InvoiceRejectReturnEndpointsAuthorizationContractTests
     {
         await using var host = await Host.StartAsync();
         host.GrantAll();
-        host.Probe.CallerSystemUserId = null;
+        host.Probe.CallerSystemUserId = null; // the test filter lets the call pass; the real one may answer first (#5067)
 
         var response = await host.SendAsync(route);
 
         response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
         (await ReasonCode(response)).Should().Be("ebilling.decider.unresolved");
+        host.World.Entities.Invocations.Should().BeEmpty();
+    }
+
+    [Theory(DisplayName = "#5028: a reject or return whose 'who is the caller' question Dataverse did not answer is 503 try again, and nothing is read")]
+    [MemberData(nameof(Routes))]
+    public async Task WhenTheIdentityIsNotAnswered_Returns503_AndReadsNothing(string route)
+    {
+        await using var host = await Host.StartAsync();
+        host.GrantAll();
+        host.Probe.IdentityNotAnswered = true;
+
+        var response = await host.SendAsync(route);
+
+        response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        (await ErrorCode(response)).Should().Be(InvoiceRejectReturnCodes.CheckUnavailable);
         host.World.Entities.Invocations.Should().BeEmpty();
     }
 

@@ -215,12 +215,16 @@ public partial class ImportBatchStageRuns
     /// </summary>
     public const string SignalClaimKeyPrefix = "onb-sig:";
 
-    /// <summary><c>sprk_result</c>: on a run of <see cref="ValidateStage"/>, the hash of the pairs file it wrote.</summary>
+    /// <summary><c>sprk_result</c>: on a run of <see cref="ValidateStage"/>, the hash of the pairs file it wrote and, when it blocked, of its
+    /// report.</summary>
     public const string ResultColumn = "sprk_result";
 
     /// <summary>The code of a run whose write to the batch was answered as lost, so nothing was started. The answer can follow a write that
     /// did land, so no reader takes the code as proof of what the batch holds.</summary>
     public const string BatchNotChangedCode = "ONBOARDING_STAGE_RUN_BATCH_NOT_CHANGED";
+
+    /// <summary>The code of a validation that wrote its report, which blocks: the batch stays Staged.</summary>
+    public const string ValidationBlockedCode = "ONBOARDING_VALIDATION_BLOCKED";
 
     /// <summary>The code of a run whose execution could not be started.</summary>
     public const string StartFailedCode = "ONBOARDING_STAGE_START_FAILED";
@@ -247,6 +251,7 @@ public partial class ImportBatchStageRuns
     public const string ValidateStage = "validate";
 
     private const string PairsProperty = "pairs";
+    private const string BlockedReportProperty = "blockedReport";
     private const string StartedColumn = "sprk_starteddate";
     private const string CreatedOnColumn = "createdon";
     private const string CompletedColumn = "sprk_completeddate";
@@ -702,14 +707,26 @@ public partial class ImportBatchStageRuns
     /// <see cref="CompleteAsync"/> does.
     /// </summary>
     /// <exception cref="ArgumentException"><paramref name="sha256"/> is no hash.</exception>
-    public virtual async Task<ImportBatchStageRunResult> NotePairsFileAsync(Guid runId, Guid batchId, string sha256, CancellationToken ct)
+    public virtual Task<ImportBatchStageRunResult> NotePairsFileAsync(Guid runId, Guid batchId, string sha256, CancellationToken ct) =>
+        NoteAsync(runId, batchId, PairsProperty, sha256, ct);
+
+    /// <summary>
+    /// Notes on the running validation the hash of its report, which blocks. The batch holds the hash of a report that does not, and only of
+    /// that. The note is for showing the report to a person: no approval reads it (ArchTest). Beside <see cref="NotePairsFileAsync"/>, whose
+    /// conditions it has; each keeps the other's note.
+    /// </summary>
+    /// <exception cref="ArgumentException"><paramref name="sha256"/> is no hash.</exception>
+    public virtual Task<ImportBatchStageRunResult> NoteBlockedReportAsync(Guid runId, Guid batchId, string sha256, CancellationToken ct) =>
+        NoteAsync(runId, batchId, BlockedReportProperty, sha256, ct);
+
+    private async Task<ImportBatchStageRunResult> NoteAsync(Guid runId, Guid batchId, string property, string sha256, CancellationToken ct)
     {
         if (!MatchPairs.IsHash(sha256))
         {
             throw new ArgumentException("A hash is 64 lower-case hex characters.", nameof(sha256));
         }
 
-        var row = runId == Guid.Empty || batchId == Guid.Empty ? null : await ReadRunAsync(runId, ct).ConfigureAwait(false);
+        var row = runId == Guid.Empty || batchId == Guid.Empty ? null : await ReadRunAsync(runId, ct, [.. ReadColumns, ResultColumn]).ConfigureAwait(false);
         if (row is null
             || row.GetAttributeValue<OptionSetValue>(JobTypeColumn)?.Value != JobType
             || row.GetAttributeValue<EntityReference>(BatchColumn)?.Id != batchId
@@ -717,21 +734,27 @@ public partial class ImportBatchStageRuns
             || row.GetAttributeValue<OptionSetValue>(StatusColumn)?.Value != StatusRunning
             || RowVersionOf(row) is not { Length: > 0 } rowVersion)
         {
-            _logger.LogWarning("Stage run {RunId} of batch {BatchId}: no such running validation; its pairs file was not noted", runId, batchId);
+            _logger.LogWarning("Stage run {RunId} of batch {BatchId}: no such running validation; its {Note} hash was not noted", runId, batchId, property);
             return new ImportBatchStageRunResult(false, NotRunningCode, null);
         }
 
-        var write = new Dictionary<string, object>(StringComparer.Ordinal)
+        var notes = new SortedDictionary<string, string>(StringComparer.Ordinal) { [property] = sha256 };
+        foreach (var other in new[] { PairsProperty, BlockedReportProperty }.Where(other => other != property))
         {
-            [ResultColumn] = JsonSerializer.Serialize(new Dictionary<string, string> { [PairsProperty] = sha256 }),
-        };
+            if (NotedOn(row, other) is { } kept)
+            {
+                notes[other] = kept;
+            }
+        }
+
+        var write = new Dictionary<string, object>(StringComparer.Ordinal) { [ResultColumn] = JsonSerializer.Serialize(notes) };
         try
         {
             await _entities.UpdateIfRowVersionMatchesAsync(RunEntity, runId, rowVersion, write, ct).ConfigureAwait(false);
         }
         catch (System.Data.DBConcurrencyException)
         {
-            _logger.LogWarning("Stage run {RunId} of batch {BatchId}: it changed since it was read; its pairs file was not noted", runId, batchId);
+            _logger.LogWarning("Stage run {RunId} of batch {BatchId}: it changed since it was read; its {Note} hash was not noted", runId, batchId, property);
             return new ImportBatchStageRunResult(false, NotRunningCode, null);
         }
 
@@ -753,13 +776,32 @@ public partial class ImportBatchStageRuns
             return null;
         }
 
+        return NotedOn(row, PairsProperty) is { } pairs ? new ImportBatchPairsFile(map.RunId, pairs) : null;
+    }
+
+    /// <summary>
+    /// The hash of the report that the validation <paramref name="runId"/> noted, or null: it is no Failed validation of the batch with
+    /// <see cref="ValidationBlockedCode"/>, or it noted none. That it is the batch's last one is for the caller to know. A read fault
+    /// propagates.
+    /// </summary>
+    public virtual async Task<string?> ReadBlockedReportHashAsync(Guid runId, Guid batchId, CancellationToken ct) =>
+        await ReadRunAsync(runId, ct, [.. ReadColumns, ErrorCodeColumn, ResultColumn]).ConfigureAwait(false) is { } row
+        && row.GetAttributeValue<OptionSetValue>(JobTypeColumn)?.Value == JobType
+        && row.GetAttributeValue<EntityReference>(BatchColumn)?.Id == batchId
+        && string.Equals(row.GetAttributeValue<string>(StageColumn), ValidateStage, StringComparison.Ordinal)
+        && row.GetAttributeValue<OptionSetValue>(StatusColumn)?.Value == StatusFailed
+        && string.Equals(row.GetAttributeValue<string>(ErrorCodeColumn), ValidationBlockedCode, StringComparison.Ordinal)
+            ? NotedOn(row, BlockedReportProperty) : null;
+
+    /// <summary>The hash that a run's row notes under <paramref name="property"/>, or null.</summary>
+    private static string? NotedOn(Entity row, string property)
+    {
         try
         {
             using var result = JsonDocument.Parse(row.GetAttributeValue<string>(ResultColumn) ?? "null");
             return result.RootElement.ValueKind == JsonValueKind.Object
-                && result.RootElement.TryGetProperty(PairsProperty, out var pairs) && pairs.ValueKind == JsonValueKind.String
-                && MatchPairs.IsHash(pairs.GetString())
-                ? new ImportBatchPairsFile(map.RunId, pairs.GetString()!) : null;
+                && result.RootElement.TryGetProperty(property, out var hash) && hash.ValueKind == JsonValueKind.String
+                && MatchPairs.IsHash(hash.GetString()) ? hash.GetString() : null;
         }
         catch (JsonException)
         {

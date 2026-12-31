@@ -105,9 +105,37 @@ Two full review passes over slices 1 to 3 with the role of task 047 (2026-12-30)
 | 1 | Shared store: the BFF's move into Staged with its clearing, closing a run, the open runs of a batch; the person columns locked against generic writes; ArchTests | None: no caller |
 | 2 | `OnboardingJobStarter` and its options: read, start, list | None: not configured |
 | 3 | The service and the route, the rollback role check, census and ledger entries, contract and auth tests, guide | 503 until the job is configured |
-| 4 | The `extract-refusal` report: written by the job, read through the validation report's route | None until a job runs |
+| 4 | Two reports for a person: `extract-refusal`, written by the job, and `validation-report` | None until a job runs |
 
 Slices 1 and 2 merge on their own after one review pass each and uac-r2's agreement at the full SHA. Slice 3 merges only after two full adversarial passes over slices 1 to 3 together with task 047's role, and a complete run. Slice 4 adds a third staging read by the BFF and goes to uac-r2 on its own. Setting `JobResourceId`, deploying the role of task 047 and the first start on dev are live steps: each with a what-if or dry run, and on the owner's go.
+
+First start on dev, in this order, each with its dry run through uac-r2 and on the owner's go: the fallback-team columns (049), then `JobResourceId` and `MigrationApplicationUserId`, then the start. Check then: `MigrationApplicationUserId` is the user the job itself reports as its own, and Read on roles, users and teams is proven for the BFF's user and for the job's.
+
+**Slice 4, the note.** `ExtractRefusalReport` writes `{batchId}/reports/extract-refusal.json` after `MayStageForRun` said yes, when the source cannot be read. Its content is one type for the job and the BFF, `ExtractRefusalNote`: format version, batch id, run id, source code, and names of files, sets, options and columns, plus positions of columns (50 of a kind, 128 characters each; `cut` says that something was left out). A column's name is given only when it comes from the mapping or the format; what the first line of a file holds is given by position. An option is named, never what it holds. The exception carries the names as fields of their own; its message is not written, and no name is logged. A failed write is logged and changes nothing. The next extract that succeeds removes the note after its summary.
+
+**Slice 4, reading it.** `GET batches/{batchId}/extract-refusal`, behind the approve route's filter and `ImportBatchPeople.OpenForAsync`, one check for every route that shows a batch's rows or reports: not flagged external, the person whom the filter resolved, their own Read on the batch. The batch's creator and those who staged it may look. The batch's runs are read first: the note is shown when no run is open, the last extract is Failed, and the note states this batch and that run. Everything else is a 404 of its own; what could not be read is a 503. The BFF has three staging reads by name, and an ArchTest counts them.
+
+**Slice 4, the validation report.** `GET batches/{batchId}/validation-report`, behind the same filter and check. The bytes are shown only when they have the hash they are asked for, and the hash never comes from the request:
+
+- **Staged:** the hash that the last validation noted on its run. The job notes it (`sprk_result`, `blockedReport` beside `pairs`) only for a report that blocks; the run is Failed with exactly `ONBOARDING_VALIDATION_BLOCKED`. When the note fails, the run ends the same and there is no report to show. No approval reads this note (ArchTest).
+- **Validated and later:** the hash on the batch's row.
+- **Draft, Failed, RolledBack:** nothing to show.
+
+An open run, unclear runs and a newest Failed run are refused as on an approval, with one exception: for a Staged batch whose newest map run is Failed, the blocked report is shown when it states exactly that map run and the last extract, and says of the checks that did not run that the map stopped for its users (`ONBOARDING_USERS_UNDECIDED`) or its code lists (`ONBOARDING_CODE_LISTS_INVALID`). `match-pairs` and the approval keep refusing after such a map. The report must state the batch, its last extract and map run, and whether it blocks; for a Validated or later batch also the row's mapping version and the hash of the row's policy (`sprk_triggerpolicy`; the hash column is empty until an approval). The answer holds `reportHash`, `mappingVersion`, `triggerPolicyHash` (null when it blocks), `canBeApproved` (false when it blocks, otherwise absent), `leftOut`, `matchedNotShown`, a note that an approval is for the whole report, and the report.
+
+`OnboardingReportView` is an allow-list: a top-level member, a section or a profile contributor that it does not know is left out and named in `leftOut`. A new entry goes to uac-r2 first. What it changes in the parts it knows:
+
+| Part | Shown |
+|---|---|
+| `profile.generic` | per column its name, `nulls`, `nullRate`, `moreValues`; no value |
+| `sections.dedupe` | without every `recordId`, every `state`, the reason in `cannotBeConfirmed`, `kind` in `droppedWithRecord`, and the entries of `matched` whose action is `refused` (`matchedNotShown` counts the listed ones; the list's `total` stays) |
+| `sections.unmappedCodeValues` | the values with their counts, at most 200 per list and outcome; the errors of a code list |
+| `sections.unresolvedUsers` | by reason only for `user-unmapped`, `read-failed`, `read-unproven`, `configuration` and `cause-unknown`; all others in the one group `lookAtUserAndContact`, with their names and row counts; `guests` |
+| `leftOut` in that section, `noActingUser` in `sections.owners`, `causes` and `refused` in `sections.people`, `findings` of every section's tables | the same group instead of the reasons it holds; the `creator-` reasons and `tied-by-key` stay |
+| `sections.environment.role`, `sections.environment.automations` | `state`, the codes of the gaps with their counts, and totals; no name and no id |
+| `sections.triggerPolicy` | the text of an error up to 200 characters |
+
+A part of another form is not shown, and with it the whole report. Four reports that the job's own tests write hold the view (`validation-report-with-records`, `-with-people`, `-users-undecided`, `-code-lists-invalid`): a new part, or a reason that reaches the answer another way, fails a test. A count per record, or a list of the rows behind a count, is a new question to uac-r2.
 
 ## 7. Placement and component justification
 

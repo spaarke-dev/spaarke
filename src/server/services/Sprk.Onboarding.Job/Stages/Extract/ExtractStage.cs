@@ -18,8 +18,9 @@ namespace Sprk.Onboarding.Job.Stages.Extract;
 /// <para><b>Order</b> (<c>projects/spaarke-data-onboarding-r1/notes/031-stages-design.md</c> section 1, agreed with uac-r2). Everything
 /// that can refuse is asked first. Then the move to Staged, which voids an earlier validation. Only then is staging written: the rows in
 /// this run's own tables, the summary when the batch still stands as this run left it, and last the removal of the rows other runs had left
-/// before the move.</para>
-/// <para><b>Logs</b> carry ids, set keys, counts and codes. Set, file and column names stand in the summary only.</para>
+/// before the move. A source that cannot be read leaves a note for people (<see cref="ExtractRefusalReport"/>); the next extract that
+/// succeeds removes it.</para>
+/// <para><b>Logs</b> carry ids, set keys, counts and codes. Set, file and column names stand in the summary and in that note only.</para>
 /// </remarks>
 public sealed class ExtractStage(
     StageRunner runner,
@@ -82,6 +83,7 @@ public sealed class ExtractStage(
 
             var summary = new ExtractSummary { RunId = runId, MappingVersion = mappingVersion, Sets = staged };
             await staging.PutReportAsync(batchId, StagingReportName.ExtractSummary, ExtractReader.Write(summary), overwrite: true, ct).ConfigureAwait(false);
+            await ExtractRefusalReport.RemoveAsync(staging, batchId, runId, logger, ct).ConfigureAwait(false);
 
             foreach (var table in left)
             {
@@ -93,8 +95,10 @@ public sealed class ExtractStage(
         }
         catch (SourceReadException ex)
         {
-            // Its message may name a file or a column, so it is dropped: the log gets its code, the run the stage's own, and no report is written.
+            // Its message may name a file or a column, so it is dropped: the log gets its code, the run the stage's own, and the names go into
+            // the note for people only. MayStageForRun said yes above, so the note is about a batch this run may work on.
             logger.LogError("Source unreadable. BatchId={BatchId} RunId={RunId} SourceCode={SourceCode}", batchId, runId, ex.Code);
+            await ExtractRefusalReport.WriteAsync(staging, batchId, runId, ex, logger, ct).ConfigureAwait(false);
             throw new StageRefusedException(StageCodes.SourceUnreadable);
         }
     }

@@ -60,6 +60,7 @@ public sealed class EngineRowSealGuardTests
         Rules + "Execution.Outcomes.Events.EngineTaskOrigin.RefusalAsync",
         Rules + "Execution.Outcomes.Ip.IpRenewalCompletionIntake.Verified",
         Rules + "Evaluation.EvaluateActionJobHandler.EngineActionRefusalAsync",
+        Rules + "Sweeps.RenewalCheck.RenewalTaskSealCheck.Ask", // task 405l
     ];
 
     /// <summary>Task 500b: a docket candidate's own check. The row has the engine's origin and seal and no rule stamp, so it is never a <see cref="VerifiedEngineRow"/>.</summary>
@@ -114,6 +115,7 @@ public sealed class EngineRowSealGuardTests
         [Rules + "Store.RuleStore..cctor"] = "another table: a release row",
         [Rules + "Execution.Outcomes.Ip.IpRenewalRowReader.ReadAsync"] = "another table: IP's renewal row",
         [Rules + "Execution.Outcomes.Ip.IpRenewalRowReader..cctor"] = "another table: IP's renewal row",
+        [Rules + "Execution.Outcomes.Ip.IpRenewalRowReader.ReadForCheckAsync"] = "another table: IP's renewal row (task 405l: its rule and office zone)",
         [Rules + "Execution.Core.RenewalPeriodTaskGuard.MayConcern"] = "refuses only: a row the check refused keeps a second Task from being created, and is never the period's Task",
         [Rules + "Execution.Core.RenewalPeriodTaskGuard.Names"] = "display only: the id of a row the check refused is shown as a look-alike; the Task is created",
         [Rules + "Execution.Core.SourceActionNow.Of"] = "display and refusal only (task 405ag): EvaluateActionJobHandler.ActionRightOfAsync checked the Action and found no right to trust; an emptied right is told from one that is not verified, and neither gives a right",
@@ -190,6 +192,11 @@ public sealed class EngineRowSealGuardTests
         [Rules + "Recalculation.RecalculationService.PlannedDates"] = "names the columns of the dates a plan gives; reads no row",
         [Rules + "Sweeps.Miss.MissQuery.Page"] = "a query's filter; MissDecision.Decide verifies every row it answers",
         [Rules + "Sweeps.Reminder.ReminderQuery.Open"] = "a query's filter; ReminderPlanner.BasisOfAsync verifies every row it answers",
+        [Rules + "Sweeps.RenewalCheck.RenewalCheckReader.TasksOf"] = "a query's filter; RenewalCheckReader.TaskOf asks the check about every row it answers",
+        [Rules + "Sweeps.RenewalCheck.RenewalCheckReader.NamedRight"] = "groups a page's rows by the right each names; RenewalCheckReader.TaskOf asks the check about every one, and the right of one that is not verified comes from its run",
+        [Rules + "Sweeps.RenewalCheck.RenewalCheckReader.ActionsOf"] = "a query's filter; the ids of its Actions lead to runs, which are judged by the run's own trust, and RenewalCheckReader.PageActionsAsync asks the check about every row of a page before it counts as a completion Action",
+        [Rules + "Sweeps.RenewalCheck.RenewalCheckReader.WithoutClaimAsync"] = "names a reason only: a claim row the check refused is said to be there and not verified; ClaimsIn asked the check about every row before",
+        [Rules + "Sweeps.RenewalCheck.RenewalCheckReader.HoldersAsync"] = "a query's filter by the period's own key; WithoutActionAsync asks the check about every row it answers",
         [Rules + "Sweeps.Miss.MissNotifier.NotifyAsync"] = "the sweep's row, which MissDecision.Decide verified; the key is a notice's text",
         [Rules + "Evaluation.ActionPlanEvaluator.EvaluateAsync"] = "after TrustedRightOfAsync, which checks the same row",
         [Rules + "Evaluation.EvaluateActionJobHandler.ReadActionAsync"] = "the job's read; ActionRightOfAsync checks the same row before anything is used",
@@ -295,6 +302,7 @@ public sealed class EngineRowSealGuardTests
             Rules + "Execution.EngineEventRegardingLock.RefuseUpdateAsync", Rules + "Evaluation.EvaluateActionJobHandler.ClaimsEngine",
             Rules + "Execution.Core.RenewalPeriodTaskGuard.FindAsync", CandidateCheck,
             Rules + "Execution.Intake.CandidateRow.HasOnlyTheType", // task 500b: one of three signs that a row with a candidate's type is an ordinary event
+            Rules + "Sweeps.RenewalCheck.RenewalTaskSealCheck.Ask", // task 405l: a seal that does not match is told from no seal
         ],
 
         // The column's own name.
@@ -388,6 +396,7 @@ public sealed class EngineRowSealGuardTests
             Rules + "Recalculation.RecalculationService.ReadTasksAsync",
             Rules + "Recalculation.RollbackService.HeldChangesOfRunAsync",
             Rules + "Sweeps.Miss.MissQuery..cctor",
+            Rules + "Sweeps.RenewalCheck.RenewalTaskSealCheck..cctor", // task 405l: the columns the renewal check reads a Task with
             Rules + "Sweeps.Reminder.ReminderQuery..cctor", // task 412: read as the miss sweep's rows
         ],
         [ReadLists[2]] =

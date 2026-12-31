@@ -465,6 +465,8 @@ export function useAttachments(deps: AttachmentsDeps): AttachmentsController {
         attemptNumber,
         chipFilename
       );
+      // The file is in the conversation it was sent to. The user has opened another one: nothing to keep or announce there.
+      if (shownSessionIdRef.current !== chatSessionId) return "added";
       setPromotedChipIds((prev) => {
         if (prev.has(chipId)) return prev;
         const next = new Set(prev);
@@ -480,6 +482,7 @@ export function useAttachments(deps: AttachmentsDeps): AttachmentsController {
           typeof uploadJson?.documentId === "string" && uploadJson.documentId.length > 0
             ? uploadJson.documentId
             : null;
+        if (shownSessionIdRef.current !== chatSessionId) return "added";
         if (documentId !== null) {
           queueDocumentUploadedEvent(chipId, documentId);
           // Wave 3 Part 1 (Test #1 real repro): mirror the server-side session.ActiveDocument set on
@@ -589,6 +592,7 @@ export function useAttachments(deps: AttachmentsDeps): AttachmentsController {
             typeof uploadJson?.documentId === "string" && uploadJson.documentId.length > 0
               ? uploadJson.documentId
               : null;
+          if (shownSessionIdRef.current !== targetSessionId) return;
           inject(makeFileStatusMessage(`Started a new session with "${filename}".`, "File attached"));
           if (documentId !== null) {
             onSessionFileUploaded?.({ sessionFileId: documentId, fileName: filename });

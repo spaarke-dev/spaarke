@@ -255,7 +255,7 @@ internal sealed class ValidateSample : IDisposable
     /// <summary>The pairs file that the row of the last validate run names.</summary>
     public MatchPairsFile PairsFile()
     {
-        var noted = JsonNode.Parse((string)Job.Tables[OnboardingTables.Runs, ValidateRun]["sprk_result"])!.AsObject().Should().ContainSingle().Which.Value!;
+        var noted = JsonNode.Parse((string)Job.Tables[OnboardingTables.Runs, ValidateRun]["sprk_result"])!["pairs"]!;
         return System.Text.Json.JsonSerializer.Deserialize<MatchPairsFile>(
             Job.Staging.Inner.Stored(StagingPaths.PairsFile(StageFixture.BatchId, noted.GetValue<string>()))!)!;
     }
