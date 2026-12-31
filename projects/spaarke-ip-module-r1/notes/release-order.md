@@ -86,7 +86,7 @@ Notes:
 - **`Rules:IpRenewals:Enabled`** (App Service `Rules__IpRenewals__Enabled`): the follow-up job `ip-facts-changed` also runs for this setting; copying dates stays behind `Ip:PctFilingDateCorrection:Enabled`. In each environment, before the setting goes on:
   1. The locks are set: `Set-IpFieldSecurity.ps1 -Verify` ends with exit 0 for `IpRightTypeAndParent` and `IpRightBaseDates`, and the lock of a right's family and its stamp is set and verified too.
   2. The engine that takes changed rights (`FactsChangedAsync`) is live there. Without it the requests stay open.
-  3. The open change requests are counted per kind (`kinds` in `sprk_payload`), read only (`sprk_processingjob`, job type 10, status Pending). The count goes to uac-r2.
+  3. The open change requests are counted per kind (`kinds` in `sprk_payload`), read only (`sprk_processingjob`, job type 10, status Pending), and so are the rights that have more than one open `DATE` request. Both counts go to uac-r2; with more than 0 such rights, the setting waits for its answer.
   4. The owner's go.
   - **Rollback.** Before a rollback to a build older than PR #5003, count the open change requests of kind `FAMILY`, read only (`sprk_processingjob`, job type 10, status Pending; `kinds` in `sprk_payload`). If there is any, the rollback waits for uac-r2's answer.
   - **The job is enabled as its own step, in the same window as the setting.** Proof: one heartbeat of the job (`[IP-FACTS-CHANGED] heartbeat`, event 9497) with `renewalsSetting=True`.
