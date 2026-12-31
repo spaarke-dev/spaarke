@@ -57,6 +57,12 @@ public class IpFactRowsTests
         UnusedColumns(columns, map).Should().BeEmpty("a column that changes no fact is not read for one");
     }
 
+    /// <summary>Seven columns make one fact, so <see cref="ARowWithTheListedColumns_GivesEveryFact"/> does not see one of them missing from the list.</summary>
+    [Fact]
+    public void ARowWithTheListedColumns_GivesEveryTreatyOfAnOffice() =>
+        IpFactRows.OfficeOf(FullRow(IpFactRows.OfficeColumns, IpFactRows.OfficeOf)).Treaties
+            .Should().Equal("PCT", "EPC", "UP", "MADRID", "HAGUE", "PARIS", "EU");
+
     [Fact]
     public void EveryListIsCompared()
     {
