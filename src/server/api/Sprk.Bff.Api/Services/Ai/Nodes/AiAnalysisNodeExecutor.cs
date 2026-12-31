@@ -1240,7 +1240,7 @@ public sealed class AiAnalysisNodeExecutor : INodeExecutor
         sb.AppendLine("Business Context:");
         sb.AppendLine($"This document is associated with the following {entityType}:");
         sb.AppendLine();
-        sb.AppendLine($"### {entityType}: {ModelFileName.Of(entityRecord.RecordName)}");
+        sb.AppendLine($"### {entityType}: {ModelFileName.IfNamed(entityRecord.RecordName)}");
 
         if (!string.IsNullOrWhiteSpace(entityRecord.RecordDescription))
         {

@@ -548,7 +548,7 @@ public class BriefingService
         var pct = ((double)portfolio.UtilizationPercent).ToString("F1", CultureInfo.InvariantCulture);
 
         var topMatterLine = topMatter is not null
-            ? $"Top priority matter: {ModelFileName.Of(topMatter.Name)}" +
+            ? $"Top priority matter: {ModelFileName.IfNamed(topMatter.Name)}" +
               (topMatter.Deadline.HasValue ? $" (due {topMatter.Deadline.Value:MMM d, yyyy})" : string.Empty) + "."
             : "No specific top-priority matter identified.";
 

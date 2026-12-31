@@ -235,7 +235,7 @@ public static class WorkspaceMatterEndpoints
         $"""
         You are a legal assistant helping draft professional matter summaries for a law firm.
         Generate a concise, professional summary (2-3 paragraphs) for a legal matter with the following details:
-        - Matter Name: {ModelFileName.Of(request.MatterName)}
+        - Matter Name: {ModelFileName.IfNamed(request.MatterName)}
         - Matter Type: {ModelFileName.IfNamed(request.MatterType) ?? "Not specified"}
         - Practice Area: {ModelFileName.IfNamed(request.PracticeArea) ?? "Not specified"}
 
@@ -253,7 +253,7 @@ public static class WorkspaceMatterEndpoints
         $"""
         You are a legal assistant helping draft professional project descriptions for a law firm.
         Generate a concise, professional description (2-3 paragraphs) for a legal project with the following details:
-        - Project Name: {ModelFileName.Of(request.ProjectName)}
+        - Project Name: {ModelFileName.IfNamed(request.ProjectName)}
         - Project Type: {ModelFileName.IfNamed(request.ProjectType) ?? "Not specified"}
         - Practice Area: {ModelFileName.IfNamed(request.PracticeArea) ?? "Not specified"}
 
