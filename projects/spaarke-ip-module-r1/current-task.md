@@ -1,6 +1,6 @@
 # Current Task State - spaarke-ip-module-r1
 
-> **Last Updated**: 2026-12-31, 01:28Z.
+> **Last Updated**: 2026-12-31, 02:39Z.
 > **Format**: CURRENT state only. Standing directives and gotchas are in the project `CLAUDE.md`; history is in git.
 
 ## Quick Recovery (READ THIS FIRST)
@@ -8,8 +8,8 @@
 | Field | Value |
 |-------|-------|
 | **Task** | Follow-ups after the merge to master (PR #4888, 973580ff5c); functional test on DEV |
-| **Step** | On master since: #4900 to #4937, #4946, #4954, #4979, #4983, #4990, #5003 (e81be54b7c), #5019 (5fc1b3e6f5), #5031 (c3f30e53a5), #5018 (d48d37724b, 038b), #5024 (bd57b61692, after-create step), #5050 (c11d2e554c, follow-up job for renewals). Open: #5052 (Support User account in the readers check) |
-| **Next Action** | 1. **#5052** at e2078779e9 (71ca3ae840, agreed by uac-r2, plus a merge of master with a conflict in release-order.md only, which needs no new look): merge pinned to that head when the complete online run is clean (Router, unit-test groups, three ArchTests parts read from the logs with 0 failed and 0 skipped); SHA to uac-r2, which then repeats `-Verify IpRightStatus` on DEV. 2. **DEV:** the owner's yes in THIS session for the IP owner team (no members) and its read-only role is asked and open. Build 119 (c3f30e53a5) goes on DEV at 01:32Z on 2026-12-31, watch to about 02:04Z: hold `-Apply` until the coordinator reports its end. Then: tell the coordinator, dry run again from `C:\tmp\ip038b-c57f3221a1`, `-Apply` (private notes `ip-dev-check-build-112.md`, `038b-dev-dry-runs-2026-12-30.md`), the DEV test on the build that is live, and one IP create again on build 120 (#5024). After the test and #5052: uac-r2 sets the two locks. 3. **Slice "caller answers"** (`C:\wt\ipcall`, e0da355c46, not pushed): Opus review and the IP tests run; then fixes, PR, complete online run, size, full SHA to uac-r2 (say: the rights probe without an answer is still 403 in the stage change). 4. **Rules #5053** agreed for IP at 2d68312080; a conflict in the four IP files comes back here; its landed SHA starts the fact `priorityClaim` and slice A. 5. Then DEF-69, the family lock (A3), DEF-66, DEF-70, DEF-71 (without `MoveOnAsync`, done in #5050) |
+| **Step** | On master since: #4900 to #4937, #4946, #4954, #4979, #4983, #4990, #5003 (e81be54b7c), #5019 (5fc1b3e6f5), #5031 (c3f30e53a5), #5018 (d48d37724b, 038b), #5024 (bd57b61692, after-create step), #5050 (c11d2e554c, follow-up job for renewals), #5052 (bef8b7971d, Support User account in the readers check). Open: #5062 (caller answers) |
+| **Next Action** | 1. **DEV test, paused before the first right.** The IP owner team and its role are on DEV since 2026-12-31 02:31Z, verified. No IP row exists; own test record: matter "TEST IP 119". A new family takes its creator's business unit, so the signed-in account cannot create one (task 038 Q5). uac-r2 decides how the test family is made (asked 02:50Z; state in the private note `ip-dev-check-build-112.md`, last section). The coordinator may put build 120 on DEV meanwhile: ask its SHA and the end of its watch, write to it right before the first right and at the end. Then checklist steps 3 to 14, clean-up incl. the matter, results to uac-r2, the coordinator and provisioning-r1; then uac-r2 sets the two locks and the steps that write the four columns are repeated. 2. **#5062** (caller answers, `C:\wt\ipcall`) at 4549d5812d: when the complete online run is clean, send uac-r2 the FULL SHA with the numbers and the size (background run, `/tmp/size5062.ps1`); merge after its AGREE. 3. **Rules #5061** (IpFactRows) agreed for IP at 628229e02f; its landed SHA starts the fact `priorityClaim` and slice A. 4. Then DEF-69, the family lock (A3), DEF-66, DEF-70, DEF-71. Screens slice DEF-55 also gets a plain text for the refusal `record_owner_ip_owner_team_unresolved` |
 | **Work branch** | `work/spaarke-ip-module-r1`. **Never rebase or force-push** |
 | **Shared notes** | `C:\Users\ralph\AppData\Local\Claude-Data\claude_pzs8sxrjxfjjc\side-session-notes\local_b9a9f678-1823-4647-8d9b-2711c112dbc7`. PRIVATE; in each note the later sections win |
 | **Public repo rule** | Say what is REQUIRED, not what is missing. Detail goes in the shared notes |
@@ -19,8 +19,8 @@
 
 | Worktree | Branch | What | After the report |
 |---|---|---|---|
-| `C:\wt\ipread` | `ip-r1/readers-support-user` (e2078779e9, #5052) | The Support User account is not asked about the columns | Next Action 1 |
-| `C:\wt\ipcall` | `ip-r1/caller-answers` (e0da355c46, local) | A question about the caller without an answer is a fault, at five callers | Next Action 3 |
+| `C:\wt\ipread` | merged (#5052) | done | remove with the safe script |
+| `C:\wt\ipcall` | `ip-r1/caller-answers` (4549d5812d, #5062) | A question about the caller without an answer is a fault | Next Action 2 |
 
 `C:\wt\ipsrc` has an uncommitted edit of an old branch: look at it before removing. `C:\wt\ipzone` is an unusable partial checkout.
 
