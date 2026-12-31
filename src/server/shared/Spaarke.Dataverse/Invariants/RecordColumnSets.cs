@@ -43,10 +43,21 @@ public static class RecordColumnSets
 
     /// <summary>
     /// The columns a caller may never name on a secure root (matter, project, work assignment): its SPE container, the secure
-    /// business unit it is isolated in, and its Access Permission (<c>RecordTableRules</c> <c>TableServerOwnedColumns</c>).
+    /// business unit it is isolated in, its Access Permission, and its Don't Monitor flag (<see cref="MonitoringFlagColumn"/>)
+    /// (<c>RecordTableRules</c> <c>TableServerOwnedColumns</c>).
     /// </summary>
     public static readonly FrozenSet<string> RootServerOwnedColumns = Of(
-        "sprk_containerid", "sprk_securitybu", "sprk_accesspermission");
+        "sprk_containerid", "sprk_securitybu", "sprk_accesspermission", MonitoringFlagColumn);
+
+    /// <summary>
+    /// A record's Don't Monitor flag (data-onboarding task 041), on ten tables: matter, project, communication, event, to-do, work
+    /// assignment, invoice, service request, budget and budget revision. It is refused in a create's payload
+    /// (<c>RecordTableRule.TableServerOwnedColumns</c>), in an app-only generic update and as a field-mapping target
+    /// (<c>InheritedAccessPermission.AccessColumns</c>). A refusal list only: a column on it need not exist in the environment, so
+    /// nothing may read or select a column because it is on one of these lists.
+    /// <c>scripts/dataverse/Setup-OnboardingLandingSchema.ps1 -IncludeDontMonitorFlag</c> creates and field-secures it.
+    /// </summary>
+    public const string MonitoringFlagColumn = "sprk_dontmonitor";
 
     /// <summary>
     /// A document's access record (<c>AccessInheritance.Column</c>): the BFF writes it, never a caller or a mapping rule
@@ -266,21 +277,27 @@ public static class RecordColumnSets
             ["contact"] = TableColumnPolicy.None,
             ["sprk_matter"] = new(RootServerOwnedColumns, MatterNumberColumn, FrozenSet<string>.Empty),
             ["sprk_project"] = new(RootServerOwnedColumns, ProjectNumberColumn, FrozenSet<string>.Empty),
-            ["sprk_event"] = new(FrozenSet<string>.Empty, EventNumberColumn, EventWriterOnlyColumns),
+            ["sprk_event"] = new(Of(MonitoringFlagColumn), EventNumberColumn, EventWriterOnlyColumns),
             ["sprk_communication"] = new(
-                Of(CommunicationAccessRecordColumn), null, Of(CommunicationAccessRecordColumn)),
+                Of(CommunicationAccessRecordColumn, MonitoringFlagColumn), null, Of(CommunicationAccessRecordColumn)),
             ["sprk_document"] = new(Of(DocumentAccessRecordColumn), null, FrozenSet<string>.Empty),
         }.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
 
     // ── data-onboarding task 015 slice 4b commit 4: contract row 2's per-table inputs for the R1 tables ───────────────
 
     /// <summary>
-    /// A communication's access column (<c>InheritedAccessPermission.AccessColumns["sprk_communication"]</c>, uac-r2): its
+    /// A communication's access columns (<c>InheritedAccessPermission.AccessColumns["sprk_communication"]</c>, uac-r2): its
     /// internal-only flag (<c>CommunicationInternalOnlyFloor.InternalOnlyField</c>), which decides whether the external plane may
-    /// see it. Only the BFF's typed writers write it. The BFF keeps its own entry; <c>AccessColumnsCheckTests</c> pins the two
+    /// see it, and its Don't Monitor flag (<see cref="MonitoringFlagColumn"/>), which decides no access. Only the BFF's typed writers write them. The BFF keeps its own entry; <c>AccessColumnsCheckTests</c> pins the two
     /// equal (the conversion of the BFF entry to this set is follow-up #4408's).
     /// </summary>
-    public static readonly FrozenSet<string> CommunicationAccessColumns = Of("sprk_isinternalonly");
+    public static readonly FrozenSet<string> CommunicationAccessColumns = Of("sprk_isinternalonly", MonitoringFlagColumn);
+
+    /// <summary>
+    /// The refused columns of a table whose only one is its Don't Monitor flag (<see cref="MonitoringFlagColumn"/>). The BFF's
+    /// <c>InheritedAccessPermission.AccessColumns</c> entries of those tables are this set, not copies.
+    /// </summary>
+    public static readonly FrozenSet<string> MonitoringFlagOnly = Of(MonitoringFlagColumn);
 
     /// <summary>
     /// The R1 tables that are secure roots (the BFF's <c>InheritedAccessPermission.SecureRootColumns</c> keys, which are the
@@ -292,16 +309,16 @@ public static class RecordColumnSets
     /// <summary>
     /// The access-column set of each R1 table (the BFF's <c>InheritedAccessPermission.AccessColumns[table]</c>, or the empty set
     /// when it has none), keyed by table in any case: contact's <see cref="ContactAccessColumns"/>, the communication's
-    /// <see cref="CommunicationAccessColumns"/>, none on the others. <c>sprk_organization</c> is not here (no R1 policy, Q-F5).
+    /// <see cref="CommunicationAccessColumns"/>, the Don't Monitor flag on matter, project and event, none on the document. <c>sprk_organization</c> is not here (no R1 policy, Q-F5).
     /// <c>AccessColumnsCheckTests</c> pins each entry equal to the BFF's.
     /// </summary>
     public static readonly FrozenDictionary<string, FrozenSet<string>> R1TableAccessColumns =
         new Dictionary<string, FrozenSet<string>>(StringComparer.OrdinalIgnoreCase)
         {
             ["contact"] = ContactAccessColumns,
-            ["sprk_matter"] = FrozenSet<string>.Empty,
-            ["sprk_project"] = FrozenSet<string>.Empty,
-            ["sprk_event"] = FrozenSet<string>.Empty,
+            ["sprk_matter"] = MonitoringFlagOnly,
+            ["sprk_project"] = MonitoringFlagOnly,
+            ["sprk_event"] = MonitoringFlagOnly,
             ["sprk_communication"] = CommunicationAccessColumns,
             ["sprk_document"] = FrozenSet<string>.Empty,
         }.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);

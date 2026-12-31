@@ -5,6 +5,9 @@
     the sprk_importbatch lookup ONLY on sprk_invoice (owner decision E-4, 2026-12-14); plus "Migration" on sprk_event.sprk_source,
     sprk_event.sprk_legacytypelabel and sprk_document.sprk_contentnotmigrated.
 
+    With -IncludeDontMonitorFlag, and then alone: the field-secured column sprk_dontmonitor on ten tables with its three field security
+    profiles (tasks 012 and 041).
+
 .DESCRIPTION
     Idempotent, additive Dataverse Web API script (DEV only). Every item is check-then-create; a second run reports every item as
     skipped, publishes nothing and exits 0. RUN -DryRun FIRST: it makes only read calls and prints a WOULD line for every column,
@@ -41,6 +44,26 @@
     path; no plugin, business rule, workflow, calculated or rollup column, no form, no view. ADR-015: sprk_sourceid holds an internal key or
     a hash of it, never an official number or a name. The writer stores NULL, never an empty string, for an absent source key.
 
+    THE DON'T MONITOR SECTION (-IncludeDontMonitorFlag) runs ALONE: with the switch the landing contract above is neither read nor written,
+    and without it the flag, its profiles and its other tables are neither read nor written.
+      Column   sprk_dontmonitor (sprk_DontMonitor, Yes/No, default No, "Don't Monitor"), field-secured in the create call itself, on
+               sprk_matter, sprk_project, sprk_communication, sprk_event, sprk_todo, sprk_workassignment, sprk_invoice, sprk_servicerequest,
+               sprk_budget and sprk_budgetrevision. Never on sprk_billingevent or sprk_memo.
+      Profiles "Spaarke Monitoring Flag Reader"            read, on all ten
+               "Spaarke Monitoring Flag Writer"            read, create, update, on all ten
+               "Spaarke Onboarding Monitoring Flag Stamp"  read, create, NO update, on matter, project, communication and event only
+      Members  application users only, never a team, never a person. Printed, never added or removed: Reader = the BFF's and the ontology
+               writer's; Writer = the BFF's; Stamp = the migration application user while -ImportWindowOpen is given, else nobody.
+      -FlagTables limits an apply to the named tables. All ten and the three profiles are read first: an existing column of another type,
+      another default or not secured, a permission that differs from the plan or is not planned, and an unexpected member stop the run before any
+      write (exit 2). A permission on a table that is not named is added when that table is.
+      -Verify makes read calls only, on all ten tables: the column, the permissions, the members, and the platform's own answer
+      (RetrievePrincipalAttributePrivileges) whether each evaluating identity, the Reader's members, can read the column on each table.
+      Exit codes of this section: 0 = done, nothing to do, or verified; 1 = error, or a -Verify finding; 2 = refused before any write; 3 = -Verify
+      found nothing wrong, but a question could not be asked or was not answered (the reason is printed). 3 is never a pass.
+      ORDER, per environment: the column and its profiles, their members by hand, -Verify passes; only then a BFF build that reads the
+      column is active there, and only then a record is flagged.
+
     Reuse: scripts/ebilling/EbillingSchema.psm1 (Web API plumbing, Add-Column, Add-Lookup, builders; one copy, every call sends
     Consistency: Strong). Components go into the existing unmanaged solution -SolutionUniqueName. Publish is entity-scoped.
 
@@ -49,7 +72,8 @@
     4 = a key is not Active within -KeyWaitMinutes (re-run to keep waiting; the key is never dropped).
 
 .PARAMETER DataverseUrl
-    Dataverse environment URL. Defaults to $env:DATAVERSE_URL, else the dev environment. Any other URL is refused (exit 2).
+    Dataverse environment URL. Defaults to $env:DATAVERSE_URL, else the dev environment. Any other URL is refused (exit 2), except with
+    -Verify, which writes nothing.
 
 .PARAMETER DryRun
     Read-only preview: prints WOULD lines, writes nothing, publishes nothing.
@@ -63,6 +87,28 @@
 .PARAMETER KeyPollSeconds
     Seconds between key status reads (default 30).
 
+.PARAMETER IncludeDontMonitorFlag
+    Run the Don't Monitor section, and only it. Needs -BffApplicationIds and -OntologyWriterApplicationId.
+
+.PARAMETER FlagTables
+    With -IncludeDontMonitorFlag: the tables this apply covers, of the ten (default all ten). A table outside the ten is refused (exit 2).
+
+.PARAMETER Verify
+    With -IncludeDontMonitorFlag: check the section, read calls only, in any environment.
+
+.PARAMETER BffApplicationIds
+    With -IncludeDontMonitorFlag: application (client) ids of the BFF's Dataverse application users. Required.
+
+.PARAMETER OntologyWriterApplicationId
+    With -IncludeDontMonitorFlag: application (client) id of the ontology writer's application user. Required.
+
+.PARAMETER MigrationClientId
+    With -IncludeDontMonitorFlag: application (client) id of the migration application user. Required with -ImportWindowOpen.
+
+.PARAMETER ImportWindowOpen
+    With -IncludeDontMonitorFlag: an import window is open, so the Stamp profile is expected to hold the migration application user. Without
+    it the profile is expected to be empty.
+
 .EXAMPLE
     pwsh scripts/dataverse/Setup-OnboardingLandingSchema.ps1 -DryRun
 
@@ -70,12 +116,19 @@
     # Live (needs the owner's OK and task 011 applied; run it twice - the second run must report nothing to do):
     pwsh scripts/dataverse/Setup-OnboardingLandingSchema.ps1
 
+.EXAMPLE
+    # The Don't Monitor section: the plan, one approved table (the owner's OK first), then the check.
+    pwsh scripts/dataverse/Setup-OnboardingLandingSchema.ps1 -IncludeDontMonitorFlag -BffApplicationIds <id> -OntologyWriterApplicationId <id> -DryRun
+    pwsh scripts/dataverse/Setup-OnboardingLandingSchema.ps1 -IncludeDontMonitorFlag -BffApplicationIds <id> -OntologyWriterApplicationId <id> -FlagTables sprk_budget
+    pwsh scripts/dataverse/Setup-OnboardingLandingSchema.ps1 -IncludeDontMonitorFlag -BffApplicationIds <id> -OntologyWriterApplicationId <id> -Verify
+
 .NOTES
     Project: spaarke-data-onboarding-r1, task 012. Structure copied from scripts/dataverse/Setup-OnboardingBatchSchema.ps1 (task 011),
     key creation from scripts/ebilling/EbillingSchema.psm1 Add-AlternateKey (extended with a bounded wait, exit 3 and exit 4).
 #>
 
 using module ../ebilling/EbillingSchema.psm1
+using module ./OnboardingFieldSecurity.psm1
 
 [CmdletBinding()]
 param(
@@ -83,7 +136,14 @@ param(
     [switch]$DryRun,
     [string]$SolutionUniqueName = 'SpaarkeMaster',
     [ValidateRange(1, 1440)][int]$KeyWaitMinutes = 180,
-    [ValidateRange(1, 600)][int]$KeyPollSeconds = 30
+    [ValidateRange(1, 600)][int]$KeyPollSeconds = 30,
+    [switch]$IncludeDontMonitorFlag,
+    [string[]]$FlagTables,
+    [switch]$Verify,
+    [string[]]$BffApplicationIds,
+    [string]$OntologyWriterApplicationId,
+    [string]$MigrationClientId,
+    [switch]$ImportWindowOpen
 )
 
 $ErrorActionPreference = 'Stop'
@@ -168,8 +228,9 @@ $script:KeyReport = [System.Collections.Generic.List[string]]::new()
 
 function Write-Section([string]$Text) { Write-Host $Text -ForegroundColor Cyan }
 
-function New-TwoOptionDef([string]$Schema, [string]$Display, [string]$Description) {
-    return @{
+# -Secured: the column is field-secured by the create call itself. Without it the body carries no IsSecured.
+function New-TwoOptionDef([string]$Schema, [string]$Display, [string]$Description, [switch]$Secured) {
+    $def = @{
         '@odata.type' = 'Microsoft.Dynamics.CRM.BooleanAttributeMetadata'
         SchemaName    = $Schema
         DisplayName   = New-Label $Display
@@ -182,6 +243,8 @@ function New-TwoOptionDef([string]$Schema, [string]$Display, [string]$Descriptio
             FalseOption   = @{ Value = 0; Label = (New-Label 'No') }
         }
     }
+    if ($Secured) { $def.IsSecured = $true }
+    return $def
 }
 
 # What an existing attribute looks like: type plus the one property each spec checks (length, DateTimeBehavior, default).
@@ -368,6 +431,327 @@ function Publish-Changes {
     $xml = "<importexportxml><entities>$(($Targets | ForEach-Object { "<entity>$_</entity>" }) -join '')</entities></importexportxml>"
     Invoke-Dv -Path 'PublishXml' -Method POST -Body @{ ParameterXml = $xml } | Out-Null
     Write-Host "  customizations published ($($Targets -join ', '))" -ForegroundColor Green
+}
+
+# ---------------------------------------------------------------------------------------------------------------
+# The Don't Monitor section (-IncludeDontMonitorFlag; tasks 012 and 041). It runs alone: with the switch nothing below "Run" runs, and
+# without it this section makes no call.
+# ---------------------------------------------------------------------------------------------------------------
+
+$FlagColumn = 'sprk_dontmonitor'
+# A C# test reads the next line (MonitoringFlagWriteRefusalTests): keep it one single-line, top-level assignment.
+$MonitoringFlagTables = @('sprk_matter', 'sprk_project', 'sprk_communication', 'sprk_event', 'sprk_todo', 'sprk_workassignment', 'sprk_invoice', 'sprk_servicerequest', 'sprk_budget', 'sprk_budgetrevision')
+$MonitoringStampTables = @('sprk_matter', 'sprk_project', 'sprk_communication', 'sprk_event')
+$SystemAdministratorProfileId = '572329c1-a042-4e22-be47-367c6374ea45'   # the platform's own profile, the same id in every environment
+
+function Split-Ids($Values) { return @($Values | ForEach-Object { "$_" -split ',' } | ForEach-Object { $_.Trim().ToLowerInvariant() } | Where-Object { $_ } | Select-Object -Unique) }
+$script:BffIds = @(Split-Ids $BffApplicationIds)
+$script:OntologyIds = @(Split-Ids $OntologyWriterApplicationId)
+$script:MigrationIds = @(Split-Ids $MigrationClientId)
+
+# The three profiles: tables, rights (4 = allowed, 0 = not allowed) and members, the members by application id.
+$FlagProfiles = @(
+    @{ Name = 'Spaarke Monitoring Flag Reader'; Tables = $MonitoringFlagTables; Create = 0; Update = 0; Members = @($script:BffIds + $script:OntologyIds | Select-Object -Unique)
+        Description = 'Read on sprk_dontmonitor of its ten tables. Members: the BFF and the ontology writer application users ONLY. spaarke-data-onboarding-r1 task 041.' }
+    @{ Name = 'Spaarke Monitoring Flag Writer'; Tables = $MonitoringFlagTables; Create = 4; Update = 4; Members = $script:BffIds
+        Description = 'Read, create and update on sprk_dontmonitor of its ten tables. Members: the BFF application users ONLY. spaarke-data-onboarding-r1 task 041.' }
+    @{ Name = 'Spaarke Onboarding Monitoring Flag Stamp'; Tables = $MonitoringStampTables; Create = 4; Update = 0; Members = @(if ($ImportWindowOpen) { $script:MigrationIds })
+        Description = 'Read and create, no update, on sprk_dontmonitor of matter, project, communication and event. Member: the migration application user, during an import window ONLY. spaarke-data-onboarding-r1 task 041.' }
+)
+
+# Why a call failed, without the server's own text: status and error code only, because the text can name a person.
+function Get-SafeReason($Err) {
+    $text = "$($Err.Exception.Message)"
+    if ($text -match 'Dataverse token') { return "no Dataverse token; run 'az login'" }
+    if ($text -match 'it holds no list') { return 'the answer is incomplete: it holds no list' }
+    if ($text -match 'users carry applicationid') { return 'more than one user carries this application id' }
+    $status = $Err.Exception.Data['Status']
+    return (@('the call failed', $(if ($status) { "HTTP $status" }), [regex]::Match($text, '0x[0-9a-fA-F]{8}').Value) | Where-Object { $_ }) -join ', '
+}
+
+function Format-Rights($Read, $Create, $Update) { return "read=$Read create=$Create update=$Update" }
+
+# 'yes', 'no' or 'unknown' (copied from Setup-OnboardingBatchSecurity.ps1). An unknown answer never passes.
+function Read-Permission($Value) {
+    if ($Value -is [bool]) { return $(if ($Value) { 'yes' } else { 'no' }) }
+    return $(switch ("$Value") { '4' { 'yes' } '0' { 'no' } default { 'unknown' } })
+}
+
+# The column on one table, or $null when it is absent. Default and Secured are $null when they were not in the answer.
+function Get-FlagColumn([string]$Table) {
+    $a = Get-Attr $Table $FlagColumn 'LogicalName,AttributeType,MetadataId,IsSecured'
+    if (-not $a) { return $null }
+    $x = $null
+    if ($a.AttributeType -eq 'Boolean') { $x = Get-DvOrNull "EntityDefinitions(LogicalName='$Table')/Attributes(LogicalName='$FlagColumn')/Microsoft.Dynamics.CRM.BooleanAttributeMetadata?`$select=LogicalName,DefaultValue" -Retries 2 }
+    return [pscustomobject]@{ Type = [string]$a.AttributeType; Id = $a.MetadataId; Secured = $a.IsSecured; Default = $(if ($x) { $x.DefaultValue }) }
+}
+
+# How an existing column differs from the plan. One table's column, read above.
+function Get-FlagColumnProblems([string]$Table, $Column) {
+    if ($Column.Type -ne 'Boolean') { return "$Table.$FlagColumn is $($Column.Type), expected Boolean (Yes/No)" }
+    if ($Column.Default -ne $false -or $null -eq $Column.Default) { "$Table.$FlagColumn defaults to '$($Column.Default)', expected No" }
+    if ($Column.Secured -ne $true) { "$Table.$FlagColumn is not field-secured" }
+}
+
+# One profile as it is now: its ids (more than one: the name is ambiguous), the planned tables without a permission (Missing) and every
+# permission that differs or is not planned (Wrong). Every page is read (Get-DvAll).
+function Read-FlagProfile($Spec) {
+    $found = Get-DvAll "fieldsecurityprofiles?`$select=fieldsecurityprofileid,name&`$filter=name eq '$($Spec.Name)'"
+    $r = [pscustomobject]@{ Ids = @($found | ForEach-Object { Format-Id $_.fieldsecurityprofileid }); Missing = @($Spec.Tables); Wrong = @() }
+    if ($r.Ids.Count -gt 1) { $r.Wrong = @("$($r.Ids.Count) profiles are named '$($Spec.Name)'; one is expected") }
+    if ($r.Ids.Count -ne 1) { return $r }
+    $rows = Get-DvAll "fieldpermissions?`$select=entityname,attributelogicalname,canread,cancreate,canupdate&`$filter=_fieldsecurityprofileid_value eq $($r.Ids[0])"
+    $want = Format-Rights 4 $Spec.Create $Spec.Update
+    $held = @()
+    foreach ($row in $rows) {
+        $have = Format-Rights $row.canread $row.cancreate $row.canupdate
+        $where = "$($row.entityname).$($row.attributelogicalname)"
+        if ($row.attributelogicalname -ne $FlagColumn -or $row.entityname -notin $Spec.Tables) { $r.Wrong += "'$($Spec.Name)' holds a permission on $where that is not planned ($have)" }
+        else {
+            $held += $row.entityname
+            if ($have -ne $want) { $r.Wrong += "'$($Spec.Name)' on $where is $have; expected $want" }
+        }
+    }
+    $r.Missing = @($Spec.Tables | Where-Object { $_ -notin $held })
+    return $r
+}
+
+# A permission on the column that belongs to none of the three profiles (the platform's own System Administrator profile excepted).
+function Get-OtherFlagPermissions([string[]]$OwnIds) {
+    $rows = Get-DvAll "fieldpermissions?`$select=entityname,canread,cancreate,canupdate&`$expand=fieldsecurityprofileid(`$select=fieldsecurityprofileid,name)&`$filter=attributelogicalname eq '$FlagColumn'"
+    foreach ($row in $rows) {
+        if ((Format-Id $row.fieldsecurityprofileid.fieldsecurityprofileid) -in @($OwnIds) + $SystemAdministratorProfileId) { continue }
+        "the profile '$($row.fieldsecurityprofileid.name)' holds a permission on $($row.entityname).$FlagColumn that is not planned ($(Format-Rights $row.canread $row.cancreate $row.canupdate))"
+    }
+}
+
+# The members of one profile against the plan, by application id. A member that is not expected, and a team, is a count only.
+function Read-FlagMembers($Spec, [string]$ProfileId) {
+    $m = Get-ProfileMembers $ProfileId
+    $have = @($m.Users | ForEach-Object { "$($_.applicationid)".ToLowerInvariant() })
+    $extra = @($have | Where-Object { -not $_ -or $_ -notin $Spec.Members }).Count
+    return [pscustomobject]@{
+        Missing = @($Spec.Members | Where-Object { $_ -notin $have } | ForEach-Object { "application $_ is not a member of '$($Spec.Name)'" })
+        Wrong   = @(
+            if ($extra -gt 0) { "'$($Spec.Name)' has $extra member(s) that are not expected" }
+            if ($m.Teams.Count -gt 0) { "'$($Spec.Name)' has $($m.Teams.Count) team(s) as a member; none is allowed" }
+        )
+    }
+}
+
+function Write-FlagMemberPlan {
+    Write-Section 'Expected members (this script never adds or removes one)'
+    foreach ($p in $FlagProfiles) {
+        Write-Host "  '$($p.Name)': $(if ($p.Members.Count -eq 0) { if ($p.Tables.Count -eq $MonitoringStampTables.Count -and -not $ImportWindowOpen) { 'EMPTY (no import window stated)' } else { 'EMPTY' } } else { ($p.Members | ForEach-Object { "application $_" }) -join ', ' })"
+    }
+}
+
+function Add-FlagPermission([string]$ProfileId, $Spec, [string]$Table) {
+    # Securing propagates asynchronously: a grant right after it can be refused 0x8004f508 "... is NOT secured". Retry that one error.
+    for ($attempt = 1; ; $attempt++) {
+        try {
+            Invoke-Dv -Path 'fieldpermissions' -Method POST -Body @{
+                entityname = $Table; attributelogicalname = $FlagColumn; canread = 4; cancreate = $Spec.Create; canupdate = $Spec.Update
+                'fieldsecurityprofileid@odata.bind' = "/fieldsecurityprofiles($ProfileId)"
+            } | Out-Null
+            return
+        }
+        catch {
+            if ("$($_.Exception.Message)" -notmatch '0x8004f508' -or $attempt -ge 12) { throw }
+            Write-Host "    $Table.$FlagColumn not yet seen as secured by the field-permission service; retrying ($attempt/12)..."
+            Start-Sleep -Seconds 5
+        }
+    }
+}
+
+# Every refusal that needs no call.
+function Assert-FlagParameters {
+    if (-not $IncludeDontMonitorFlag) { throw [EscalationException]::new('-Verify, -FlagTables, -BffApplicationIds, -OntologyWriterApplicationId, -MigrationClientId and -ImportWindowOpen belong to -IncludeDontMonitorFlag. Nothing was read or changed.') }
+    if ($Verify -and $DryRun) { throw [EscalationException]::new('Choose one of -DryRun and -Verify. Nothing was changed.') }
+    if ($Verify -and $script:FlagSelection.Count -gt 0) { throw [EscalationException]::new('-Verify covers all ten tables: -FlagTables limits an apply only. Nothing was changed.') }
+    $outside = @($script:FlagSelection | Where-Object { $_ -notin $MonitoringFlagTables })
+    if ($outside.Count -gt 0) { throw [EscalationException]::new("-FlagTables names $($outside -join ', '), which is not one of the ten tables ($($MonitoringFlagTables -join ', ')). Nothing was changed.") }
+    if ($FlagTablesGiven -and $script:FlagSelection.Count -eq 0) { throw [EscalationException]::new('-FlagTables names no table. Nothing was changed.') }
+    if ($script:BffIds.Count -eq 0) { throw [EscalationException]::new('-BffApplicationIds is required: the members of the Reader and the Writer profile are planned from it. Nothing was changed.') }
+    if ($script:OntologyIds.Count -ne 1) { throw [EscalationException]::new('-OntologyWriterApplicationId is required, exactly one: the members of the Reader profile are planned from it. Nothing was changed.') }
+    if ($ImportWindowOpen -and $script:MigrationIds.Count -ne 1) { throw [EscalationException]::new('-ImportWindowOpen needs -MigrationClientId, exactly one: the member of the Stamp profile is planned from it. Nothing was changed.') }
+    $g = [guid]::Empty
+    foreach ($id in @($script:BffIds) + @($script:OntologyIds) + @($script:MigrationIds)) {
+        if (-not [guid]::TryParseExact($id, 'D', [ref]$g) -or $g -eq [guid]::Empty) { throw [EscalationException]::new("'$id' is not an application id (a GUID). Nothing was changed.") }
+    }
+    if (@($script:MigrationIds | Where-Object { $_ -in @($script:BffIds) + @($script:OntologyIds) }).Count -gt 0) { throw [EscalationException]::new('-MigrationClientId is also given as the BFF or the ontology writer: it is never one of them. Nothing was changed.') }
+    if ($Verify) {
+        if ($DataverseUrl -notmatch '^https://[A-Za-z0-9][A-Za-z0-9.-]*$') { throw [EscalationException]::new("-DataverseUrl '$DataverseUrl' is not an https environment URL. Nothing was changed.") }
+    }
+    elseif ($DataverseUrl -ne $DevUrl) { throw [EscalationException]::new("This script creates items only in $DevUrl in R1 (project constraint); got $DataverseUrl. Use -Verify to check another environment. Nothing was changed.") }
+}
+
+# -Verify: read calls only. Fails: what is not as planned. NotAsked: a question that could not be asked or was not answered.
+function Test-FlagSection {
+    $fails = [System.Collections.Generic.List[string]]::new()
+    $notAsked = [System.Collections.Generic.List[string]]::new()
+    $columnIds = @{}
+    foreach ($t in $MonitoringFlagTables) {
+        try { $c = Get-FlagColumn $t } catch { $notAsked.Add("$t.$FlagColumn could not be read ($(Get-SafeReason $_))"); continue }
+        if (-not $c) { $fails.Add("$t.$FlagColumn is missing"); continue }
+        if ($null -eq $c.Secured -or -not $c.Id -or ($c.Type -eq 'Boolean' -and $null -eq $c.Default)) { $notAsked.Add("the answer about $t.$FlagColumn is incomplete: its security, default or id is not in it"); continue }
+        $columnIds[$t] = Format-Id $c.Id
+        foreach ($f in @(Get-FlagColumnProblems $t $c)) { $fails.Add($f) }
+    }
+
+    $ownIds = @()
+    $allRead = $true
+    foreach ($p in $FlagProfiles) {
+        try { $s = Read-FlagProfile $p } catch { $allRead = $false; $notAsked.Add("the profile '$($p.Name)' and its permissions could not be read ($(Get-SafeReason $_))"); continue }
+        $ownIds += $s.Ids
+        if ($s.Ids.Count -eq 0) { $fails.Add("the profile '$($p.Name)' does not exist"); continue }
+        foreach ($w in $s.Wrong) { $fails.Add($w) }
+        if ($s.Ids.Count -ne 1) { continue }
+        foreach ($t in $s.Missing) { $fails.Add("'$($p.Name)' has no permission on $t.$FlagColumn; expected $(Format-Rights 4 $p.Create $p.Update)") }
+        try { $m = Read-FlagMembers $p $s.Ids[0] } catch { $notAsked.Add("the members of '$($p.Name)' could not be read ($(Get-SafeReason $_))"); continue }
+        foreach ($x in @($m.Missing) + @($m.Wrong)) { $fails.Add($x) }
+    }
+    # Which profiles are the others is known only once the three were read.
+    if (-not $allRead) { $notAsked.Add("the permissions of other profiles on $FlagColumn were not compared") }
+    else { try { foreach ($x in @(Get-OtherFlagPermissions $ownIds)) { $fails.Add($x) } } catch { $notAsked.Add("the permissions of other profiles on $FlagColumn could not be read ($(Get-SafeReason $_))") } }
+
+    # The platform's own answer for each evaluating identity, the Reader's members (approach of Setup-OnboardingBatchSecurity.ps1). One
+    # call per identity; the answer holds one row per secured column the identity's profiles name and has no pages.
+    foreach ($id in $FlagProfiles[0].Members) {
+        try { $user = Get-ApplicationUser $id } catch { $notAsked.Add("application ${id}: its user could not be read ($(Get-SafeReason $_)), so the platform was not asked what it can read"); continue }
+        if (-not $user) { $fails.Add("no application user carries application id $id in this environment"); continue }
+        try { $answer = Invoke-Dv "systemusers($($user.systemuserid))/Microsoft.Dynamics.CRM.RetrievePrincipalAttributePrivileges()" }
+        catch { $notAsked.Add("the platform could not be asked what application $id can read ($(Get-SafeReason $_))"); continue }
+        $rows = @($answer.AttributePrivileges | Where-Object { $_ })
+        if ($rows.Count -eq 0) { $notAsked.Add("the platform's answer for application $id is empty"); continue }
+        foreach ($t in @($MonitoringFlagTables | Where-Object { $columnIds[$_] })) {
+            $row = @($rows | Where-Object { (Format-Id $_.AttributeId) -eq $columnIds[$t] }) | Select-Object -First 1
+            $can = if ($row) { Read-Permission $row.CanRead } else { 'no' }   # a column no profile of the identity names is left out of the answer
+            if ($can -eq 'no') { $fails.Add("the platform answers that application $id cannot read $t.$FlagColumn") }
+            elseif ($can -ne 'yes') { $notAsked.Add("the platform's answer does not say whether application $id can read $t.$FlagColumn") }
+        }
+    }
+    return [pscustomobject]@{ Fails = $fails; NotAsked = $notAsked }
+}
+
+# The plan and, unless -DryRun, the apply: the selected tables, one at a time. Nothing is written before every existing item was read.
+function Invoke-FlagApply {
+    $selected = if ($script:FlagSelection.Count -gt 0) { @($MonitoringFlagTables | Where-Object { $_ -in $script:FlagSelection }) } else { $MonitoringFlagTables }
+    Write-Section '0. Pre-flight (read-only, all ten tables)'
+    $problems = [System.Collections.Generic.List[string]]::new()
+    $byHand = [System.Collections.Generic.List[string]]::new()
+    $absent = @()
+    foreach ($t in $MonitoringFlagTables) {
+        $c = Get-FlagColumn $t
+        if ($c) { foreach ($f in @(Get-FlagColumnProblems $t $c)) { $problems.Add($f) }; continue }
+        if (-not (Get-DvOrNull "EntityDefinitions(LogicalName='$t')?`$select=LogicalName" -Retries 2)) { $problems.Add("$t does not exist") }
+        $absent += $t
+    }
+    $now = @{}
+    $ownIds = @()
+    foreach ($p in $FlagProfiles) {
+        $now[$p.Name] = Read-FlagProfile $p
+        $ownIds += $now[$p.Name].Ids
+        foreach ($w in $now[$p.Name].Wrong) { $problems.Add($w) }
+        if ($now[$p.Name].Ids.Count -gt 1) { continue }
+        if ($now[$p.Name].Ids.Count -eq 0) { foreach ($id in $p.Members) { $byHand.Add("add application $id to '$($p.Name)'") }; continue }
+        try { $m = Read-FlagMembers $p $now[$p.Name].Ids[0] } catch { throw "the members of '$($p.Name)' could not be read ($(Get-SafeReason $_)). Nothing was changed." }
+        foreach ($w in $m.Wrong) { $problems.Add($w) }
+        foreach ($x in $m.Missing) { $byHand.Add($x) }
+    }
+    foreach ($x in @(Get-OtherFlagPermissions $ownIds)) { $problems.Add($x) }
+    if ($problems.Count -gt 0) { throw [EscalationException]::new("Existing items conflict (nothing written, nothing changed; none is corrected by script):`n    - " + ($problems -join "`n    - ")) }
+    Write-Host '  no existing item conflicts' -ForegroundColor Green
+
+    Write-Section '1. Field security profiles'
+    foreach ($p in $FlagProfiles) {
+        $tally = "profile '$($p.Name)'"
+        if ($now[$p.Name].Ids.Count -eq 1) { $script:Skipped.Add($tally); Write-Host "  skipped  $tally (exists)" -ForegroundColor Yellow; continue }
+        if (-not $DryRun) {
+            Invoke-Dv -Path 'fieldsecurityprofiles' -Method POST -Body @{ name = $p.Name; description = $p.Description } -ExtraHeaders $SolutionHeader | Out-Null
+            for ($i = 0; $i -lt 6 -and $now[$p.Name].Ids.Count -ne 1; $i++) { if ($i -gt 0) { Start-Sleep -Seconds 5 }; $now[$p.Name] = Read-FlagProfile $p }
+            if ($now[$p.Name].Ids.Count -ne 1) { throw "the profile '$($p.Name)' was created but does not read back once." }
+        }
+        $script:Created.Add($tally); Write-Host "  $(if ($DryRun) { 'WOULD CREATE' } else { 'CREATED ' }) $tally, without members" -ForegroundColor $(if ($DryRun) { 'Cyan' } else { 'Green' })
+    }
+
+    foreach ($t in $selected) {
+        Write-Section "2. $t : $FlagColumn (Yes/No, default No, field-secured in the create call) and its permissions"
+        $isNew = $t -in $absent
+        Set-EbEntity $t
+        Add-Column $FlagColumn (New-TwoOptionDef 'sprk_DontMonitor' "Don't Monitor" 'Yes: this record is left out of Signal evaluation. Default No. Written only by Spaarke''s own set and clear route and, at create, by the onboarding writer. Field-secured.' -Secured) 'Boolean'
+        if ($isNew -and -not $DryRun) {
+            $found = @()
+            for ($i = 0; $i -lt 6; $i++) {
+                if ($i -gt 0) { Start-Sleep -Seconds 5 }
+                $c = Get-FlagColumn $t
+                $found = if ($c) { @(Get-FlagColumnProblems $t $c) } else { @("$t.$FlagColumn is missing") }
+                if ($found.Count -eq 0) { break }
+            }
+            if ($found.Count -gt 0) { throw "the column does not read back as created: $($found -join '; '). No permission was given on it." }
+        }
+        foreach ($p in @($FlagProfiles | Where-Object { $t -in $_.Tables })) {
+            $tally = "'$($p.Name)' on $t.$FlagColumn"
+            $rights = Format-Rights 4 $p.Create $p.Update
+            if ($t -notin $now[$p.Name].Missing) { $script:Skipped.Add($tally); Write-Host "  skipped  $tally ($rights)" -ForegroundColor Yellow; continue }
+            if (-not $DryRun) { Add-FlagPermission $now[$p.Name].Ids[0] $p $t }
+            $script:Created.Add($tally); Write-Host "  $(if ($DryRun) { 'WOULD GRANT' } else { 'GRANTED ' }) $tally ($rights)" -ForegroundColor $(if ($DryRun) { 'Cyan' } else { 'Green' })
+        }
+        if ($isNew -and -not $DryRun) {
+            try { Invoke-Dv -Path 'PublishXml' -Method POST -Body @{ ParameterXml = "<importexportxml><entities><entity>$t</entity></entities></importexportxml>" } | Out-Null }
+            catch { throw "$t is complete but could not be published ($($_.Exception.Message)): publish that table by hand. A second run does not publish it." }
+            Write-Host "  published $t" -ForegroundColor Green
+        }
+    }
+
+    if (-not $DryRun) {
+        Write-Section 'Read back'
+        $bad = @()
+        foreach ($p in $FlagProfiles) {
+            $s = Read-FlagProfile $p
+            $bad += @($s.Wrong)
+            $bad += @($s.Missing | Where-Object { $_ -in $selected } | ForEach-Object { "'$($p.Name)' has no permission on $_.$FlagColumn" })
+        }
+        if ($bad.Count -gt 0) { throw "Verification failed:`n    - $($bad -join "`n    - ")" }
+        Write-Host "  the column and its permissions read back as planned on $($selected -join ', ')" -ForegroundColor Green
+    }
+    Write-FlagMemberPlan
+    foreach ($x in $byHand) { Write-Host "  BY HAND  $x" -ForegroundColor Yellow }
+    Write-Host "  Then run -Verify: no record is flagged, and no BFF build that reads the column is active, in an environment before it passed there." -ForegroundColor Yellow
+}
+
+$FlagTablesGiven = $PSBoundParameters.ContainsKey('FlagTables')
+$script:FlagSelection = @(Split-Ids $FlagTables)
+if ($IncludeDontMonitorFlag -or $Verify -or $ImportWindowOpen -or $FlagTablesGiven -or $BffApplicationIds -or $OntologyWriterApplicationId -or $MigrationClientId) {
+    Write-Host ''
+    Write-Host "Onboarding landing schema - the Don't Monitor section alone (tasks 012 and 041)" -ForegroundColor Cyan
+    Write-Host "Environment : $DataverseUrl   Solution: $SolutionUniqueName"
+    Write-Host "Mode        : $(if ($Verify) { 'VERIFY (read calls only)' } elseif ($DryRun) { 'DRY-RUN (read calls only; nothing is written or published)' } else { 'LIVE' })"
+    Write-Host "Tables      : $(if ($script:FlagSelection.Count -gt 0) { $script:FlagSelection -join ', ' } else { 'all ten' })"
+    Write-Host ''
+    $exit = 0
+    try {
+        Assert-FlagParameters
+        if ($Verify) {
+            Write-FlagMemberPlan
+            Write-Section 'Verify'
+            $v = Test-FlagSection
+            foreach ($x in $v.Fails) { Write-Host "  FAIL     $x" -ForegroundColor Red }
+            foreach ($x in $v.NotAsked) { Write-Host "  NOT ASKED $x" -ForegroundColor Red }
+            if ($v.Fails.Count -gt 0) { $exit = 1; Write-Host "VERIFY FAILED: $($v.Fails.Count) finding(s), $($v.NotAsked.Count) question(s) not answered." -ForegroundColor Red }
+            elseif ($v.NotAsked.Count -gt 0) { $exit = 3; Write-Host "VERIFY NOT PROVEN: $($v.NotAsked.Count) question(s) could not be asked or were not answered. This is not a pass." -ForegroundColor Red }
+            else { Write-Host "VERIFY OK: the column, its three profiles, their members and the platform's own answer are as planned on all ten tables in $DataverseUrl" -ForegroundColor Green }
+        }
+        else { Invoke-FlagApply }
+    }
+    catch [EscalationException] { Write-Host ''; Write-Host "ESCALATION: $($_.Exception.Message)" -ForegroundColor Red; $exit = 2 }
+    catch { Write-Host ''; Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red; $exit = 1 }
+    if (-not $Verify) {
+        Write-Host ''
+        Write-Host "Summary: created $($script:Created.Count), skipped $($script:Skipped.Count)$(if ($DryRun) { ' (dry run: created is what a live run WOULD do)' })"
+        if ($script:Created.Count -eq 0 -and $exit -eq 0) { Write-Host 'Nothing to create or change.' -ForegroundColor Green }
+    }
+    exit $exit
 }
 
 # ---------------------------------------------------------------------------------------------------------------

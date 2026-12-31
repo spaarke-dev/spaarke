@@ -71,7 +71,7 @@ public class EventWriterOnlyColumnsRefusalOnlyGuardTests
     private static readonly (string File, string Line)[] Allowed =
     [
         (ColumnSetsFile, "public static readonly FrozenSet<string> EventWriterOnlyColumns = Of("),
-        (ColumnSetsFile, "[\"sprk_event\"] = new(FrozenSet<string>.Empty, EventNumberColumn, EventWriterOnlyColumns),"),
+        (ColumnSetsFile, "[\"sprk_event\"] = new(Of(MonitoringFlagColumn), EventNumberColumn, EventWriterOnlyColumns),"),
         (ColumnSetsFile, "internal static readonly FrozenSet<string> NeverDerivedColumns = Of([.. CommonServerOwnedColumns, \"sprk_securitybu\", \"statecode\", .. EventWriterOnlyColumns]);"),
         (TableRulesFile, "WriterOnlyColumns = RecordColumnSets.EventWriterOnlyColumns,"),
     ];
@@ -127,7 +127,7 @@ public class EventWriterOnlyColumnsRefusalOnlyGuardTests
         // Armed: an allowed reference that disappears is reported.
         Assert.Empty(Missing(Tree.Value));
         Assert.NotEmpty(Missing(Replaced(ColumnSetsFile,
-            "[\"sprk_event\"] = new(FrozenSet<string>.Empty, EventNumberColumn, EventWriterOnlyColumns),",
+            "[\"sprk_event\"] = new(Of(MonitoringFlagColumn), EventNumberColumn, EventWriterOnlyColumns),",
             "[\"sprk_event\"] = new(FrozenSet<string>.Empty, EventNumberColumn, FrozenSet<string>.Empty),")));
         Assert.NotEmpty(Missing(Replaced(TableRulesFile,
             "WriterOnlyColumns = RecordColumnSets.EventWriterOnlyColumns,", "WriterOnlyColumns = NoColumns,")));

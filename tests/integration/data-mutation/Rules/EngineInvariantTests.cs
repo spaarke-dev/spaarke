@@ -91,7 +91,7 @@ public class EngineInvariantTests
             "a person still names the origin at create (User), and these are ordinary columns");
         rule.MappingProtectedColumns.Should().Contain("sprk_eventnumber").And.Contain("sprk_source").And.Contain(EngineEventColumns.WriterOnly);
         rule.FixedAfterCreateColumns.Should().BeEquivalentTo(["sprk_source"]);
-        rule.TableServerOwnedColumns.Should().BeEmpty("the events create names its origin (User) as the caller");
+        rule.TableServerOwnedColumns.Should().BeEquivalentTo(["sprk_dontmonitor"], "the events create names its origin (User) as the caller");
         rule.CreatedOnlyByItsWriter.Should().BeFalse("only the stamps are the engine's: a person still creates and edits events");
     }
 

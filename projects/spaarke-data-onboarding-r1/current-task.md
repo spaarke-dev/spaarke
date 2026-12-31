@@ -1,15 +1,15 @@
 # Current Task State
 
-> **Last Updated**: 2026-12-30
+> **Last Updated**: 2026-12-31
 > **Format**: CURRENT state only; rewritten at each checkpoint. Older detail of slice 4d and 4e: this file at commit c171998a27, and notes/015-*.md.
 
 ## Quick Recovery (READ THIS FIRST)
 
 | Field | Value |
 |-------|-------|
-| **Branch** | `work/spaarke-data-onboarding-r1`; last merge to master: PR #5049 (6f9434840e, slice 3 of 042; uac-r2 agreed at ab04579611 and has the landed SHA) |
-| **Active** | Task 042 slice 4 (`extract-refusal` report), FULL, opus / high. Rules: `notes/042-stage-start.md`, section 6. Slices 1 to 3 are on master; both settings (`JobResourceId`, `MigrationApplicationUserId`) stay unset everywhere. Every live step: through uac-r2, on the owner's go. The PC is under load: few heavy test runs. |
-| **Next action** | uac-r2 answered (FOURTH ANSWER in the private note `uac-r2-onboarding-042-slice4-2026-12-31-PRIVATE.md`; read it first). Head 54bf7acebf has both routes and the first review's fixes. NOW: 1. `OnboardingReportView`: allow-list of top-level members, sections and profile contributors (unknown ones left out and named); `values` out of the profile; user causes folded into one group in `unresolvedUsers`, `owners.tables.*.noActingUser`, and also `people` (`causes`, `refused`; tell uac-r2, it did not name this one); environment sections only state, codes, counts; at most 200 values per code list. 2. `OnboardingReportService`: for a Staged batch a newest Failed map is let through when the noted blocked report states that map run; otherwise LastRunFailed. 3. Golden reports from the job tests (users, codes, real RoleCheck and AutomationCheck over their test worlds, both stopped maps) read by the BFF tests; each new fixture goes in `.prettierignore`. 4. notes/042 section 6, guide. 5. One Opus pass on the new part, merge master, complete run (scratchpad `run-042d.ps1`), size (`size-042d.ps1`), PR (`pr042d.md`, rules only), full SHA to uac-r2, merge after its AGREE, landed SHA. The onboarding ArchTests were not yet run on this slice. On the list before the first approval per environment: who holds rights on the storage account. Then 012's Don't Monitor section with 041 (one PR), 043. |
+| **Branch** | `work/spaarke-data-onboarding-r1`; last merge to master: PR #5077 (e73c2d24c4, slice 4 of 042; task 042 done, uac-r2 and the Release coordinator told) |
+| **Active** | Task 012 amendment plus 041 (Don't Monitor flag, Baselined). Plan and agreed rules: `notes/041-signals-baseline.md` (it overrules the two POMLs). Private rulings: shared notes `uac-r2-onboarding-041-dontmonitor-2026-12-31-PRIVATE.md`. Three PRs: A scripts plus write refusal, B export after the dev apply, C BFF reader. The PC is under load: few heavy test runs. |
+| **Next action** | Part A is built by an agent in this working tree (uncommitted): take its report, read the diff, merge master (e73c2d24c4 or later), one Opus pass (`adversarial-reviewer`), complete run, PR, uac-r2 AGREE at the full SHA, merge. Then the read-only dry run on dev, through uac-r2 to the owner, table by table; prove one ordinary create gets the default No. Name part C's build to the Release coordinator before it merges. Later: 043; storage-account rights per environment before the first approval, result to uac-r2. |
 | **Re-check** | Nothing open. |
 | **Scripts** | Copies of the run script (`run-034k.ps1`), `ed.py`, `tj.sh` (build and test the job) and the PR body to copy (`pr034j.md`) are in the shared notes folder, `onboarding-scripts`; they name the old scratchpad paths. |
 | **Uncommitted** | See `git status`. |
@@ -36,7 +36,7 @@
 - **Slice 4f:** send uac-r2 the email-document shape first; `DocumentLinkFields` must gain the two IP links; the IP tables' batch lookup is `sprk_importbatchid`, elsewhere `sprk_importbatch`. Judge every `not-a-consumer` line that names slice 4f again (`IpWizardRunCompletionJobHandler`, `OdpPollerJob`: it watches rights by office and type, so migrated ones too).
 - **Schema in an environment:** nothing may rely on the new columns until SpaarkeMaster 1.6.0.0 is imported there (release owner: provisioning-r1).
 - **SpaarkeMaster after 1.6.0.0:** 049's export (`sprk_loadedby` and the rest are not in the source yet) and Restrict on delete go into ONE later version, so a stamp needs one import (provisioning-r1, 2026-12-26). No customer batch is loaded before that version is imported.
-- **Still to write:** 012's Don't Monitor section (with 043 and 041).
+- **Being built:** 012's Don't Monitor section (part A of 041).
 - **Owner's go still needed for:** 049's live step (after 042 and 031 on DEV), 047 what-if and deploy, the roles of 021, the app role `Onboarding.OwnerAnswers`, every further DEV change.
 - Pester runs in pwsh with 3.4.0. ArchTests take turns on this PC.
 

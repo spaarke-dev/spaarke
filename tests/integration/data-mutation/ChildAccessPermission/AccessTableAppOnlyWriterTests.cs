@@ -101,7 +101,17 @@ public class AccessTableAppOnlyWriterTests
         ["businessunit"] = ["sprk_containerid", "name", "parentbusinessunitid"], // #2253 fix round 5 (F4): the parent
 
         // #2253 fix round 3 (K): found by the wider reader scan.
-        ["sprk_communication"] = ["sprk_isinternalonly"],
+        ["sprk_communication"] = ["sprk_isinternalonly", "sprk_dontmonitor"],
+
+        // Data-onboarding task 041: the Don't Monitor flag, on ten tables with the communication above and the invoice below.
+        ["sprk_matter"] = ["sprk_dontmonitor"],
+        ["sprk_project"] = ["sprk_dontmonitor"],
+        ["sprk_workassignment"] = ["sprk_dontmonitor"],
+        ["sprk_event"] = ["sprk_dontmonitor"],
+        ["sprk_todo"] = ["sprk_dontmonitor"],
+        ["sprk_servicerequest"] = ["sprk_dontmonitor"],
+        ["sprk_budget"] = ["sprk_dontmonitor"],
+        ["sprk_budgetrevision"] = ["sprk_dontmonitor"],
         ["sprk_communicationthread"] = ["sprk_privacystate", "sprk_threadtype"],
         ["sprk_analysis"] =
         [
@@ -136,6 +146,7 @@ public class AccessTableAppOnlyWriterTests
         [
             "sprk_firmhold", "sprk_vendororg", "sprk_reviewdetail",
             "sprk_totalamount", "sprk_feestotal", "sprk_expensestotal", "sprk_lineadjustmentstotal", "sprk_invoiceadjustmentstotal", "sprk_approvedtotal",
+            "sprk_dontmonitor", // data-onboarding task 041
         ],
 
         // UAC review F4 / DEF-043: a Signal's frozen core record and its invoice and invoice-line subjects.

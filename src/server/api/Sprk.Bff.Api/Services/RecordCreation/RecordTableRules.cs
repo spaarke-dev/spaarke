@@ -74,7 +74,8 @@ internal static partial class RecordTableRules
 
     /// <summary>
     /// Task 017 (#1608, owner decision 2b, 2026-10-22): the columns a caller's payload may never name on a secure ROOT — its
-    /// own SPE container, the secure business unit it is isolated in, and its Access Permission. Was the child-records
+    /// own SPE container, the secure business unit it is isolated in, its Access Permission, and (data-onboarding task 041) its Don't
+    /// Monitor flag. Was the child-records
     /// route's own list for a work assignment (ontology task 046, D-113 / task 175); now the ONE set, refused at step 2 of
     /// every create path, on a matter, a project and a work assignment alike.
     /// <para>Data-onboarding task 015 step 3b: the members live in <see cref="RecordColumnSets.RootServerOwnedColumns"/>;
@@ -82,6 +83,14 @@ internal static partial class RecordTableRules
     /// <see cref="InheritedAccessPermission.Column"/>.</para>
     /// </summary>
     private static readonly IReadOnlySet<string> RootServerOwnedColumns = RecordColumnSets.RootServerOwnedColumns;
+
+    /// <summary>
+    /// Data-onboarding task 041: the server-owned columns of a table whose only one is the Don't Monitor flag
+    /// (<see cref="RecordColumnSets.MonitoringFlagColumn"/>). Refused in every create's payload and never a mapping target; the update
+    /// side is <see cref="InheritedAccessPermission.AccessColumns"/>. The three roots carry it in <see cref="RootServerOwnedColumns"/>.
+    /// Declared before <see cref="All"/>.
+    /// </summary>
+    private static readonly IReadOnlySet<string> MonitoringFlagOnly = RecordColumnSets.MonitoringFlagOnly;
 
     /// <summary>
     /// ebilling-r1 FR-05 (ISS-010, #1973; #1911, merged): the invoice-family core-record rule — an invoice-family row names
@@ -288,6 +297,7 @@ internal static partial class RecordTableRules
         {
             Table = "sprk_todo",
             Kind = RecordTableKind.Child,
+            TableServerOwnedColumns = MonitoringFlagOnly,
             ForPerson = new ForPersonLookup(AssignedToDefaults.AssignedToAttribute, "contact"),
             ServerDefaults =
             [
@@ -301,6 +311,7 @@ internal static partial class RecordTableRules
         {
             Table = "sprk_event",
             Kind = RecordTableKind.Child,
+            TableServerOwnedColumns = MonitoringFlagOnly,
             // FR-38 (owner, 2026-10-31, before task 039): server-owned search index.
             SearchIndexed = true,
             // #2515 (owner, 2026-11-02): EVT-{SEQNUM:6}, set on the attribute in SpaarkeMaster Entities/sprk_Event/Entity.xml, as the
@@ -338,6 +349,7 @@ internal static partial class RecordTableRules
         {
             Table = "sprk_invoice",
             Kind = RecordTableKind.Child,
+            TableServerOwnedColumns = MonitoringFlagOnly,
             // FR-38 (owner, 2026-10-31, before task 039): server-owned search index (ebilling-r1 reviews this flag).
             SearchIndexed = true,
             // Task 014 (ebilling-r1's review of 013, item 3): a fill-only mapping that filled a second core lookup would fail
@@ -385,6 +397,7 @@ internal static partial class RecordTableRules
         {
             Table = "sprk_budget",
             Kind = RecordTableKind.Child,
+            TableServerOwnedColumns = MonitoringFlagOnly,
             // Task 167 (D-193): BUD-{SEQNUM:6}, set on the attribute in SpaarkeMaster Entities/sprk_Budget/Entity.xml. The platform fills
             // it; no code sets it, and a field-mapping rule may not either.
             MappingProtectedColumns = Columns("sprk_budgetnumber"),
@@ -542,7 +555,7 @@ internal static partial class RecordTableRules
             MappingProtectedColumns = Columns(Sprk.Bff.Api.Services.Access.AccessInheritance.Column),
             // Data-onboarding task 015 step 4a: the shared name (RecordColumnSets.CommunicationAccessRecordColumn), pinned equal to
             // AccessInheritance.Column, so the bulk path's row-1 check reads the same column.
-            TableServerOwnedColumns = Columns(RecordColumnSets.CommunicationAccessRecordColumn),
+            TableServerOwnedColumns = Columns(RecordColumnSets.CommunicationAccessRecordColumn, RecordColumnSets.MonitoringFlagColumn),
             // And refused in every UPDATE payload, the writers that write AS the person included (the child-records update and
             // re-file cores, the chat update tool, the persister): the column is field-secured, so without this a caller's
             // PATCH naming it failed in Dataverse instead of with the BFF's refusal. sprk_accesspermission is NOT here: a
@@ -563,12 +576,13 @@ internal static partial class RecordTableRules
 
         // Task 017 (item 9): the budget inquiry's service request (BudgetInquiryExecutor, spec FR-36 of the ontology's task
         // 070), filed under sprk_regardingmatter with the typed ADR-024 pair and the outside firm (sprk_regardingorganization).
-        // It declares nothing beyond the defaults, which is what the owned create (OwnedChildWrite.CreateAsync, deleted in 017)
+        // Data-onboarding task 041: the Don't Monitor flag is the server's.
+        // It declares nothing else beyond the defaults, which is what the owned create (OwnedChildWrite.CreateAsync, deleted in 017)
         // applied to it: the common server-owned columns and the creator person refused in the caller's row, the resolver's owner
         // (its regarding matter's business-unit team), no create under a secure owner (it is no reparentable child), and the
         // regarding matter it carries as its own I-1 stamp. Registered so the service accepts it when 017c re-points the
         // inquiry (an unregistered table is record_creation.table_unsupported).
-        new RecordTableRule { Table = "sprk_servicerequest", Kind = RecordTableKind.Child },
+        new RecordTableRule { Table = "sprk_servicerequest", Kind = RecordTableKind.Child, TableServerOwnedColumns = MonitoringFlagOnly },
 
         // ── The chat create's offered platform tables (task 017, owner decision 2026-10-30, option b) ───────────────────
         // dataverse.create_record offers a task, a person (contact) and a company (account), and creates each today through
@@ -621,6 +635,7 @@ internal static partial class RecordTableRules
         {
             Table = "sprk_budgetrevision",
             Kind = RecordTableKind.Child,
+            TableServerOwnedColumns = MonitoringFlagOnly,
             MappingExclusion = OntologyContentIsNotMapped,
             CreatedOnlyByItsWriter = true,
         },

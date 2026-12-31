@@ -30,12 +30,12 @@ public class RecordTableRulesTests
     }
 
     [Fact]
-    public void RootServerOwnedColumns_View_EqualsThePreRegistryList()
+    public void RootServerOwnedColumns_View_EqualsThePreRegistryList_PlusTheMonitoringFlag()
     {
         // Task 017: the route's view was deleted when the route moved onto the service; the registry entry it viewed is read.
         var workAssignment = RecordTableRules.Get("sprk_workassignment").TableServerOwnedColumns;
         workAssignment.Should().BeEquivalentTo(
-            "sprk_containerid", "sprk_securitybu", "sprk_accesspermission");
+            "sprk_containerid", "sprk_securitybu", "sprk_accesspermission", "sprk_dontmonitor");
         workAssignment.Contains("SPRK_ContainerId").Should().BeTrue("the list was case-insensitive");
     }
 
@@ -279,9 +279,9 @@ public class RecordTableRulesTests
     [InlineData("sprk_matter")]
     [InlineData("sprk_project")]
     [InlineData("sprk_workassignment")]
-    public void TableServerOwnedColumns_EverySecureRoot_RefusesTheSameThreeColumns(string table) =>
+    public void TableServerOwnedColumns_EverySecureRoot_RefusesTheSameFourColumns(string table) =>
         RecordTableRules.Get(table).TableServerOwnedColumns.Should().BeEquivalentTo(
-            "sprk_containerid", "sprk_securitybu", "sprk_accesspermission");
+            "sprk_containerid", "sprk_securitybu", "sprk_accesspermission", "sprk_dontmonitor");
 
     [Fact]
     public void TableServerOwnedColumns_ADocument_RefusesItsAccessInheritance_NotItsAccessPermission()

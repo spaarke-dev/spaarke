@@ -79,7 +79,7 @@ public sealed class EventReaderInventoryGuardTests
         ["api/Sprk.Bff.Api/Services/Dataverse/AssignedToDefaults.cs"] = (EventReading.NamesOnly, 1, "the tables with an assignee default"),
         ["api/Sprk.Bff.Api/Services/Dataverse/DocumentIndexParentResolver.cs"] = (EventReading.NamesOnly, 1, "a document's parent"),
         ["api/Sprk.Bff.Api/Services/Dataverse/OwnedChildWrite.cs"] = (EventReading.NamesOnly, 2, "the tables of an owned write"),
-        ["api/Sprk.Bff.Api/Services/Dataverse/ParentLineage.cs"] = (EventReading.NamesOnly, 1, "the lineage tables"),
+        ["api/Sprk.Bff.Api/Services/Dataverse/ParentLineage.cs"] = (EventReading.NamesOnly, 2, "the lineage tables, and the columns a generic write is refused"),
         ["api/Sprk.Bff.Api/Services/Dataverse/RecordCreatorPerson.cs"] = (EventReading.NamesOnly, 1, "the tables with a creator person"),
         ["api/Sprk.Bff.Api/Services/Dataverse/RecordFamilyEdges.cs"] = (EventReading.NamesOnly, 14, "the record family's edges, for ownership"),
         ["api/Sprk.Bff.Api/Services/Dataverse/RecordOwnershipResolver.cs"] = (EventReading.NamesOnly, 1, "a document's link to an event"),
