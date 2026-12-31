@@ -54,7 +54,7 @@ public sealed partial class DecisionRecordWriterIpCloseTests
             ["sprk_ipright"] = RightType,
         };
         // The writer's read of its own record after a refused transaction: nothing is stored unless a test says so.
-        h.Org.Setup(o => o.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>())).ReturnsAsync(new EntityCollection());
+        h.Entities.Setup(o => o.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "sprk_decisionrecord"), It.IsAny<CancellationToken>())).ReturnsAsync(new EntityCollection());
         var coreAncestors = new CoreAncestorResolver(
             h.Entities.Object,
             (_, _) => Task.FromResult<IReadOnlySet<string>>(new HashSet<string>(
@@ -222,12 +222,12 @@ public sealed partial class DecisionRecordWriterIpCloseTests
         record.Create.Attributes.Remove(column);
         h.Org.Setup(o => o.ExecuteAsync(It.IsAny<ExecuteTransactionRequest>(), It.IsAny<CancellationToken>())).ThrowsAsync(Fault(fault));
         // A read without the missing condition would find a row.
-        h.Org.Setup(o => o.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
+        h.Entities.Setup(o => o.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "sprk_decisionrecord"), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new EntityCollection(new List<Entity> { new("sprk_decisionrecord", record.RecordId) }));
 
         (await writer.Invoking(w => w.CommitIpCloseAsync(record, RightUpdate(), default)).Should()
             .ThrowAsync<DecisionRecordRefusedException>()).Which.Reason.Should().Be(reason);
-        h.Org.Verify(o => o.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()), Times.Never);
+        h.Entities.Verify(o => o.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "sprk_decisionrecord"), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]
@@ -239,8 +239,8 @@ public sealed partial class DecisionRecordWriterIpCloseTests
         h.Org.Setup(o => o.ExecuteAsync(It.IsAny<ExecuteTransactionRequest>(), It.IsAny<CancellationToken>()))
             .Callback<OrganizationRequest, CancellationToken>((_, _) => request.Cancel())
             .ThrowsAsync(Fault(VersionMoved));
-        h.Org.Setup(o => o.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
-            .Returns((QueryBase _, CancellationToken token) =>
+        h.Entities.Setup(o => o.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "sprk_decisionrecord"), It.IsAny<CancellationToken>()))
+            .Returns((QueryExpression _, CancellationToken token) =>
             {
                 token.ThrowIfCancellationRequested();
                 return Task.FromResult(new EntityCollection(new List<Entity> { new("sprk_decisionrecord", record.RecordId) }));

@@ -3320,7 +3320,7 @@ public sealed class DecisionRecordWriter
     /// Whether THIS close's Decision Record is stored: the row at the record's id, created by the writer (<see cref="WriterCreatedRecord"/>), with
     /// the decider and the action code of <see cref="IpCloseDecisionRecord.Create"/>. The transaction is atomic, so that record says that the close
     /// was saved, whatever the right holds by now. <c>false</c>: it is not there, or the record to create names no decider or no action code.
-    /// <c>null</c>: not read within <see cref="Ip.IpProcessingJobStore.MaxLandingRead"/>. Read on the writer's connection, with no request token.
+    /// <c>null</c>: not read within <see cref="Ip.IpProcessingJobStore.MaxLandingRead"/>. Read as the application, as every other query of this class, with no request token.
     /// Never throws.
     /// </summary>
     private async Task<bool?> IpCloseRecordStoredAsync(IpCloseDecisionRecord record)
@@ -3342,7 +3342,7 @@ public sealed class DecisionRecordWriter
             query.Criteria.AddCondition("sprk_actioncode", ConditionOperator.Equal, actionCode);
             // Each wait ends at the limit, also where the call itself does not end with its token.
             WriterCreatedRecord.AddConditions(query.Criteria, await WriterUserIdAsync(time.Token).WaitAsync(time.Token).ConfigureAwait(false));
-            var rows = await _writerClient.RetrieveMultipleAsync(query, time.Token).WaitAsync(time.Token).ConfigureAwait(false)
+            var rows = await _entities.RetrieveMultipleAsync(query, time.Token).WaitAsync(time.Token).ConfigureAwait(false)
                        ?? throw new InvalidOperationException("The read was not answered.");
             return rows.Entities.Count > 0;
         }

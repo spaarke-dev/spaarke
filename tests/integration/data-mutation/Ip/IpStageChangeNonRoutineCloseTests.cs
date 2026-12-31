@@ -142,11 +142,11 @@ public sealed class IpStageChangeNonRoutineCloseTests
     private Func<QueryExpression, CancellationToken, Task<EntityCollection>> _recordRead = (_, _) => Task.FromResult(new EntityCollection());
 
     private void TheWriterReadsItsRecords() =>
-        _h.Org.Setup(o => o.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
-            .Returns((QueryBase query, CancellationToken token) =>
+        _h.Entities.Setup(o => o.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "sprk_decisionrecord"), It.IsAny<CancellationToken>()))
+            .Returns((QueryExpression query, CancellationToken token) =>
             {
-                _recordReads.Add((QueryExpression)query);
-                return _recordRead((QueryExpression)query, token);
+                _recordReads.Add(query);
+                return _recordRead(query, token);
             });
 
     /// <summary><paramref name="row"/> is stored: a query is answered with it when every one of its conditions holds on the row.</summary>

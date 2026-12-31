@@ -1532,7 +1532,7 @@ public sealed partial class IpReinstatementTests
             .Callback<OrganizationRequest, CancellationToken>((r, _) =>
                 recordId = ((ExecuteTransactionRequest)r).Requests.OfType<CreateRequest>().Single().Target.Id)
             .ThrowsAsync(new System.ServiceModel.FaultException<OrganizationServiceFault>(new OrganizationServiceFault { ErrorCode = code }, "Test fault"));
-        _h.Org.Setup(o => o.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
+        _h.Entities.Setup(o => o.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "sprk_decisionrecord"), It.IsAny<CancellationToken>()))
             .ReturnsAsync(() => new EntityCollection(new List<Entity> { new("sprk_decisionrecord", recordId) }));
 
         Done(await ChangeStage(ClosedStage, Abandoned));
