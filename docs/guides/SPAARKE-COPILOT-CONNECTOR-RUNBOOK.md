@@ -10,7 +10,7 @@
 ## Prerequisites
 
 - [ ] The BFF with the MCP server is deployed to the target environment and `Mcp__Enabled` is `true` there (see [Kill switch and rollback](#kill-switch-and-rollback)). Dev: `https://spaarke-bff-dev.azurewebsites.net`.
-- [ ] The Host/Origin check is configured on the same App Service. Each change below needs the owner's go, and dev changes go through the uac-r2 session.
+- [ ] The Host/Origin check is configured on the same App Service. Each change below needs the owner's go, and dev changes go through the release coordinator session (`docs/procedures/release-coordination.md`).
   - `Mcp__OriginCheck__AllowedHosts__0` is the BFF's App Service host name. Add `__1`, `__2` and so on for each custom domain the connector URL could use. Every entry needs its index.
   - `Mcp__OriginCheck__Mode` is `Enforce`. In a new environment, run one session of Chat and Cowork traffic with it unset (LogOnly) first, then turn it on. See [Verification](#verification) 7.
   - `Mcp__OriginCheck__AllowedOrigins__*` stays unset: Copilot sends no `Origin`.
@@ -37,7 +37,7 @@ Values below are the dev environment. Tenant ids and application ids are not sec
 | MCP URL (dev) | `https://spaarke-bff-dev.azurewebsites.net/mcp/legal-operations` |
 | Connector display name | `Spaarke MCP` (Copilot shows its tools as `SpaarkeMCP_…`) |
 | Host/Origin check (dev) | `Mcp__OriginCheck__AllowedHosts__0=spaarke-bff-dev.azurewebsites.net` (since 2026-11-30 14:14Z); `Mcp__OriginCheck__Mode=Enforce` (since 2026-11-30 14:29Z); no `AllowedOrigins` |
-| Plugin package | display name `Spaarke`, slug `spaarke`, manifest 1.30, package version `1.0.0`, app id `68427ffa-ce23-4bed-9cdf-f1d6ed16eec4` (keep it; updates are version bumps), built from `src/solutions/CopilotPlugins/spaarke/`, output `dist/spaarke-plugin.zip` |
+| Plugin package | display name `Spaarke`, slug `spaarke`, manifest 1.30, package version: `version` in `appPackage/manifest.json`, app id `68427ffa-ce23-4bed-9cdf-f1d6ed16eec4` (keep it; updates are version bumps), built from `src/solutions/CopilotPlugins/spaarke/`, output `dist/spaarke-plugin.zip` |
 | Current dev client secret | description `Teams Dev Portal OAuth – dev 2`, keyId `3f36b679-8141-4858-ac05-8b11fd1985cc`, **expires 2028-11-09** |
 | Where the secret lives | Only in the Teams Developer Portal OAuth registration. Never in chat, a file, the repo or Key Vault. |
 
@@ -118,7 +118,7 @@ The tenant registers the server **once**, as this connector. Do not also add an 
 
 ### Step 5: The plugin package "Spaarke" (agent builds; Global Admin uploads)
 
-The package carries **skills only** (`spaarke-decisions`) and no connector. A packaged skill calls the single "Spaarke MCP" connector (`notes/phase0-results.md` T10).
+The package carries **skills only** (one folder each under `src/solutions/CopilotPlugins/spaarke/skills/`) and no connector. A packaged skill calls the single "Spaarke MCP" connector (`notes/phase0-results.md` T10).
 
 1. Build (agent):
 
@@ -127,7 +127,7 @@ The package carries **skills only** (`spaarke-decisions`) and no connector. A pa
    npm run build
    ```
 
-   `npm run build` runs `scripts/validate-plugin.mjs` first and refuses to build an invalid package, then writes `dist/spaarke-plugin.zip` (manifest and icons at the zip root, `skills/spaarke-decisions/` beside them). `npm test` runs the gate's own tests. `dist/` is git-ignored.
+   `npm run build` runs `scripts/validate-plugin.mjs` first and refuses to build an invalid package, then writes `dist/spaarke-plugin.zip` (manifest and icons at the zip root, the `skills/` folders beside them). `npm test` runs the gate's own tests. `dist/` is git-ignored.
 2. The build then runs the Copilot package guard on that zip as a product package (`py -3` on Windows, `python3` elsewhere). The last line must say the zip `passes`. If the guard fails, or Python cannot be found, the build deletes the zip and exits 1, so there is nothing to upload. The guard checks R1–R4: no package connector for a Spaarke MCP URL, the `spaarke-…` names, product naming, and that the app id is in the register. To run it on its own, from the repository root:
 
    ```bash
@@ -140,7 +140,7 @@ The package carries **skills only** (`spaarke-decisions`) and no connector. A pa
 5. Cowork users turn it on once: Cowork › Customize › Spaarke. After the first turn-on the skill can fail for a few minutes while its content syncs; retry in a new task (T10, first run).
    - In Cowork, the skill reaches the tools only while the **Spaarke MCP** source is switched on for the task (specialist-legal-agents-r1, 2026-11-28).
 
-**Check:** in Cowork, `/` lists `/spaarke-decisions` with the badge "Spaarke", and the task's Plugins panel shows "Spaarke (decisions)" beside "Spaarke MCP".
+**Check:** in Cowork, `/` lists each of the package's skills, for example `/spaarke-decisions`, with the badge "Spaarke", and the task's Plugins panel shows "Spaarke (decisions)" beside "Spaarke MCP".
 
 **Updating the package.** Keep the app id and raise `version` in `appPackage/manifest.json`. Then build (the build runs the guard) and upload in the same Registry; the admin center shows it as a new version of the existing plugin. An update can take about 40 minutes to reach users, so test about 45 minutes after the upload, not minutes after (registration rules, R1 packaging note). Uploading again within that time most likely restarts the delay.
 
@@ -159,7 +159,7 @@ Run after Step 4, after Step 5 and after any BFF deploy.
    - expected: `401` with `WWW-Authenticate: Bearer`, whatever `Mcp__Enabled` is (authorization runs before the kill switch).
    - `GET` on `/healthz` returns `200`.
 2. **Sign-in works.** A licensed non-admin connects Spaarke MCP. Query dev Application Insights (`spe-insights-dev-67e2xz`) for requests to `/mcp/legal-operations`: an authenticated `initialize` 200, `notifications/initialized` 202, `tools/list` 200 from client `CopilotConnector`. A `GET` answered 405 is expected (the server is stateless, no SSE stream). Application Insights samples some rows (25 to 33 percent seen), so a missing row is not proof a call did not happen; the chat result is the primary evidence.
-3. **The tool list is the pinned set.** `tools/list` returns exactly the tools pinned in `RealBffHost_ToolsList_WhenEnabledWithAValidToken_IsExactlyThePinnedTools` (`tests/integration/contract/Api/Mcp/McpHostContractTests.cs`, which runs the same assertion in CI), and no spike tools: the five decision tools (`spaarke_show_decisions`, `spaarke_get_decision_plan`, `spaarke_list_decision_page`, `spaarke_search_decision_lookup`, `spaarke_complete_decision`) plus the r2 tools on the deployed build. The admin center connector page lists the tools the server returned. Of the decision tools, Copilot shows the model only `spaarke_show_decisions`; the other four are app-only.
+3. **The tool list is the pinned set.** `tools/list` returns exactly the tools pinned in `RealBffHost_ToolsList_WhenEnabledWithAValidToken_IsExactlyThePinnedTools` (`tests/integration/contract/Api/Mcp/McpHostContractTests.cs`, which runs the same assertion in CI), and no spike tools: the decision, Ask, record, intake, rules and agreement tools; that test holds the list. The admin center connector page lists the tools the server returned. Of the decision tools, Copilot shows the model only `spaarke_show_decisions`; the other four are app-only.
 4. **The widget renders.** As the licensed user, in Copilot Chat (Spaarke MCP selected) ask "what decisions are waiting for me in Spaarke?", and in Cowork run `/spaarke-decisions`. Expect the decisions widget with the lane counts and a Start review button that opens the Decision wizard. `resources/read` for `ui://spaarke/decisions.html` returns `text/html;profile=mcp-app`.
 5. **Identity is the user's.** The first live proof was `spike_whoami` (T5, 2026-11-12): `aud` the BFF app, `scp` containing `user_impersonation`, `tid` the Spaarke tenant, and the `oid` equal to the user's Entra object id.
 6. **Duplicates.** Ask Copilot to list the Spaarke tools it has: one copy of each, none twice, no spike tools.
@@ -202,7 +202,7 @@ If step 4 fails, put the old secret back in the Developer Portal (it still exist
 |---|---|---|
 | **Kill switch** | Unset or set `false` the App Service setting `Mcp__Enabled` and restart the app. Dev: `spaarke-bff-dev`. | The route stays mapped. Authenticated callers get `503` ProblemDetails with `errorCode` `mcp.disabled` and no tool runs. Anonymous callers still get `401`. The setting is read once at startup, so a restart is needed. |
 | Host/Origin check back to log-only | Delete the App Service setting `Mcp__OriginCheck__Mode` (or set it to `LogOnly`). The app restarts. | Nothing is refused; one `[MCP-ORIGIN]` Information line per request again. Use it if Copilot calls start getting `403` `mcp.*_not_allowed`, then fix the host list and turn Enforce back on. |
-| Previous BFF build | Redeploy the previous SHA with the `bff-deploy` skill (dev deploys go through the uac-r2 session, with the owner's go per SHA). | Back to the earlier code. |
+| Previous BFF build | Redeploy the previous SHA with the `bff-deploy` skill (only the release coordinator session deploys dev, `docs/procedures/release-coordination.md`). | Back to the earlier code. |
 | Stop Copilot reaching it | Microsoft 365 admin center › remove or turn off the "Spaarke MCP" connector; remove "Spaarke" from Agents › Tools › Registry. Agents with their own action on the URL (R1′) keep calling until they are removed too; the register lists them, and `projects/spaarke-ai-platform-consolidation-r1/coordination/removal-runbook.md` has the steps. Record each removal in the register. | Copilot and Cowork stop calling. The Chat **Sources** switch is not an off switch: it does not stop tool calls. |
 | Cut sign-in for everyone | Delete the client secret in Entra, or remove the connector app from the BFF app's authorized client applications. | New and refreshed sign-ins fail. The pre-change `preAuthorizedApplications` list is the 10 entries without the connector (dev, 2026-11-08). |
 

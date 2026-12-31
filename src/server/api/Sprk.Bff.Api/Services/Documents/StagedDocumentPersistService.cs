@@ -346,7 +346,7 @@ internal sealed class StagedDocumentPersistService
     }
 
     /// <summary>
-    /// Removes the item THIS call uploaded (under <c>conflictBehavior=fail</c>, so never another person's file) when no document keeps
+    /// Removes the item THIS call uploaded (by the id the upload returned, under <c>conflictBehavior=rename</c>, so never another person's file) when no document keeps
     /// it: an unattributed upload nobody can attach, or one whose row was not created or not attached. Best effort, never throws.
     /// </summary>
     private async Task DeleteUploadAsync(string driveId, string itemId, string correlationId)

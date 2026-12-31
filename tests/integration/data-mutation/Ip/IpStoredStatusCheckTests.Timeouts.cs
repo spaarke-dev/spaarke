@@ -75,6 +75,12 @@ public partial class IpStoredStatusCheckTests
                 boundary.Tick("probe");
                 return Task.FromResult<IReadOnlyList<AccessRights?>>([_rights]);
             });
+        _probe.Setup(p => p.GetCallerRightsForAuthorizationGateOrUnknownAsync(Token, "sprk_iprights", RightId, It.IsAny<CancellationToken>()))
+            .Returns(() =>
+            {
+                boundary.Tick("probe");
+                return Task.FromResult<AccessRights?>(_rights);
+            });
         if (route != StageRoute)
             (Stored[StageValue], Stored[LifecycleValue], Stored[ReasonValue]) = (Filed.ToString("D"), Pending, null);
         _caller.Rows[$"sprk_ipfilingtype_refs({OtherFilingType:D})"] = new(_caller.Rows[$"sprk_ipfilingtype_refs({FilingType:D})"]);

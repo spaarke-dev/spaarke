@@ -8,6 +8,7 @@ using Moq;
 using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.Ip.Engine;
 using Xunit;
+using static Sprk.Bff.Api.Tests.Integration.DataMutation.Ip.IpLogLines;
 
 namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Ip;
 
@@ -184,7 +185,7 @@ public sealed partial class IpBaseDateChangeTests
         _committed.Should().BeEmpty();
         actions.Select(a => a["sprk_basedate"]).Should().Equal(baseDates);
         Warnings($"Code: ip_date_copy.{reason} ").Should().ContainSingle().Which.Should().Contain(Phase(1).ToString("D"));
-        _log.Lines.Should().NotContain(l => l.Message.Contains("2026", StringComparison.Ordinal), "ids and codes only");
+        _log.Lines.Should().NotContain(l => NamesYear(l.Message, "2026"), "ids and codes only");
     }
 
     /// <summary>The right or its Action changes between the read and the write: the transaction stores neither.</summary>

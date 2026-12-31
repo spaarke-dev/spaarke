@@ -4,7 +4,7 @@
     <title>Deploy Phase 0 to dev; summary card E2E; routing baseline</title>
     <phase>0 Foundation and proofs</phase>
     <gate>BLOCKED until 001, 002, 003, 010, 011, 012, 013 are merged AND the owner gives a go for the exact SHA in uac-r2's session (DEV is held on candidate 79 until the owner says otherwise)</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Deployment task with live verification (phase 0 exit); no code authored</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -130,7 +130,9 @@
     <criterion testable="true">The owner's response on the field set (003) and the pre-fill baseline (002) is recorded in notes/decisions.md.</criterion>
   </acceptance-criteria>
 
-  <notes>Spec FR-07–FR-09, FR-18, NFR-06, NFR-08; plan Phase 0 exit. Kill-switch check (Mcp:Enabled=false) is proven by tests in 012/013, not by changing dev settings here.</notes>
+  <notes>Spec FR-07–FR-09, FR-18, NFR-06, NFR-08; plan Phase 0 exit. Kill-switch check (Mcp:Enabled=false) is proven by tests in 012/013, not by changing dev settings here.
+Completed 2026-12-30. Phase 0 never deployed alone: it went to DEV with Phases 1 and 2 from merged master (notes/deploy-dev-019.md has the superseded candidates and goes; notes/deploy-dev-049.md has the deployed and rollback SHAs, the package size and the tools/list read-back, taken with the owner's administrator account and accepted by uac-r2). The summary card renders in Chat and Cowork, dark and light (light emulated); last seen on build 112. Host file checks: (a) answered, Chat sends no file; (b) dropped for v1 with the reason, both in notes/spikes/host-file-spikes.md. There is no separate routing-eval-0.md baseline: notes/routing-eval-final.md stands in for it (8 prompts per record tool, 12 controls, two runs). Field set: notes/decisions.md Q4 and Q12. Pre-fill: the owner's 15 s goal is D-001 Q3; measured 10.9-12.4 s on 2026-12-28.
+rework: none task 019</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>
