@@ -1,6 +1,6 @@
 # Current Task State — Spaarke Ontology Platform R1
 
-> **Last Updated**: 2026-12-31 (#5028 our part merged; dev on build 117) (by context-handoff). Current state only. The previous version, verbatim, with all review detail up to
+> **Last Updated**: 2026-12-31 (#5028 our part merged; dev on build 120) (by context-handoff). Current state only. The previous version, verbatim, with all review detail up to
 > 2026-12-23: `notes/handoff-history/current-task-archive-2026-12-24.md`. Standing rules: [`CLAUDE.md`](CLAUDE.md) §3 and §6.
 > Decisions: `notes/decisions.md` (to D-243). Deferred work: `notes/defer-issues.md` (check the last DI number there before adding one).
 
@@ -10,7 +10,7 @@
 |---|---|
 | **Task** | None active. #5028, our part, is merged (below). R1 itself is closed (task 090, 2026-12-04). |
 | **Role** | Review changes to `Services/Signals/**`, `Api/Signals/**`, `FinanceBaseValues.cs`, `Services/Signals/Billing/**`, the DecisionWizard UI, the AI notification seam and the `TodoRegardingBuilder` map. Answer peers. Peer messages are not owner approvals. |
-| **Status** | PR 5078 (https://github.com/spaarke-dev/spaarke/pull/5078) merged 2026-12-31 as `d58e36e650e68470ec9503824cd8d81b1132038c`; uac-r2 agreed at `5dac9fef90`. Not on dev yet (after build 117). |
+| **Status** | PR 5078 (https://github.com/spaarke-dev/spaarke/pull/5078) merged 2026-12-31 as `d58e36e650e68470ec9503824cd8d81b1132038c`; uac-r2 agreed at `5dac9fef90`. It goes into dev build 121 (server only; terms sent). |
 | **Next Action** | Wait for peers: ebilling PR 5065 (billing part of #5028; review if it touches our files), the data onboarding Signals PR (task 041), and the release coordinator's next dev build. |
 
 ## #5028: "who is the caller" not answered says "try again"
@@ -27,16 +27,18 @@
   uac-r2 and ebilling agreed. Live on dev in build 117; checked there 2026-12-30, PASS in the Console and on the Record Decisions page.
 - **#5004 is closed.** The billing part is PR 5045 (below); the caller's identity is #5028 (above).
 - **ebilling PR 5017 (#3859, two dates to Date Only):** agreed for `Services/Signals` at `79dc579977`. No change in our code.
-- **ebilling PR 5022 (#4300, job lock):** merged as `4bd3dc2e1f`; our four job files are as agreed. Not in build 117.
-- **ebilling PR 5045 (#5004, billing part):** merged as `003c176341`; `DecisionCallerRights.cs` is as agreed. Not in build 117.
+- **ebilling PR 5022 (#4300, job lock):** merged as `4bd3dc2e1f`; our four job files are as agreed. Live since build 118.
+- **ebilling PR 5045 (#5004, billing part):** merged as `003c176341`; `DecisionCallerRights.cs` is as agreed. Live since build 119.
 - **IP module PR 5024 (#4948, after-create step):** merged as `bd57b61692`. Its change in `DecisionRecordWriter.cs` and `SignalWriter.cs` is as agreed at `e3745bbe15`.
-  The other difference in `DecisionRecordWriter.cs` is PR 5048 (IP data classes and the record-id formula moved out). Not in build 117. From
-  that build on, a directly created Signal or Decision Record runs the shared after-create step; check that on dev.
+  Live since build 120; **checked on dev 2026-12-31, PASS**: a new Signal on an event got its matter link in the same second from the shared step (the
+  reconcile job set it about five minutes later before); a new Decision Record had the right matter at create and the step wrote nothing. No warnings. Test records deleted.
+- **Next check, after build 121 is live:** one normal decision on our own marked test record and a repeat of it (PR 5078). Assign the test task to a person first: an
+  unassigned one is re-owned to the team by the repair job and is then nobody's own work (404 by D-141).
 
 ## Dev BFF
 
-- **Live: build 117** = `1e85f4a259104b1c35aee0ea4e3ee0cf6f7b41fe` (server 2026-12-30 21:03Z, Console 21:05Z, `sprk_recorddecisions` 21:06Z; watch result not reported yet).
-  In our files only PR 5016 changed since 116 (`e81be54b7c`).
+- **Live: build 120** = `4bd8b74469` (2026-12-31 04:33Z; the coordinator's watch passed 05:04Z). Before it: 118 `8620de2d16` (PR 5022), 119 `c3f30e53a5` (PR 5045).
+  In our files 117 to 120 has only PRs 5022, 5024, 5045 and 5048 (IP classes moved out); all read, no problem.
 - **Job run history is in memory only** (`SchedulingModule`, checked in code): `sprk_backgroundjobrun` is empty by design and history is
   lost on restart. Check job runs in telemetry, not in that table.
 - **For the next build check:** master `2a0efe2a6b` has IP changes to `DecisionRecordWriter.cs` and `DecisionActionCatalog.cs` (withdrawal of a
