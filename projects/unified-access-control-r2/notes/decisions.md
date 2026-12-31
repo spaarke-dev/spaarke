@@ -4253,3 +4253,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-31: PR 5136 (record names, follow-up of 5135): AGREE at 77c739d984783e33666fda424fa720872d3f3622 when green, lands after 5135.
 - 2026-12-31: PR 5135 landed 49b065fdcd, tree equal to the agreed head. Not in build 127.
 - 2026-12-31: PR 5136 landed b1bfa04503, tree equal to the agreed head. Not in build 127.
+- 2026-12-31: PR 5134 landed d5ad0a454a, tree equal to the agreed head. Not in build 127. 045 and 046 come at a full SHA.
