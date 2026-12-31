@@ -233,7 +233,11 @@ public class MemoryWriteCaptureRecallEvalTests
         services.AddSingleton<IOptions<DataverseOptions>>(Options.Create(new DataverseOptions { EnvironmentUrl = EnvUrl }));
         var rootServices = services.BuildServiceProvider();
 
-        var handler = new MemoryWriteHandler(store, TimeProvider.System, NullLogger<MemoryWriteHandler>.Instance);
+        var handler = new MemoryWriteHandler(
+            store, new HostedSessions(new ChatHostContext("matter", matterId.ToString())),
+            new FixedRights(global::Spaarke.Dataverse.AccessRights.AppendTo), FixedRights.Request(),
+            FixedRights.Person("9b0e6a1e-0000-4000-8000-000000000009", Guid.NewGuid().ToString()), SavedTexts.AllPass.Check,
+            TimeProvider.System, NullLogger<MemoryWriteHandler>.Instance);
 
         var tool = new AnalysisTool
         {

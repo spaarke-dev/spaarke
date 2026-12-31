@@ -7,7 +7,7 @@ namespace Sprk.Bff.Api.Services.Signals;
 /// <summary>
 /// Diagnostic health check for the re-evaluating job (task 031; owner directive 2026-10-04 (c)): Unhealthy when no run has
 /// SUCCEEDED for longer than <c>Ontology:Evaluator:StaleAfterHours</c> (default 26, one nightly run plus slack), or when no
-/// success was ever recorded. Registered with the <c>catalog</c> tag, so it is on <c>/healthz/catalog</c> and never on the
+/// success was ever recorded, or when the last full run was refused (<see cref="SignalReevaluationJob.RefusedCacheKey"/>). Registered with the <c>catalog</c> tag, so it is on <c>/healthz/catalog</c> and never on the
 /// <c>/healthz</c> liveness probe: a stale evaluator must not recycle instances.
 /// </summary>
 /// <remarks>
@@ -40,14 +40,22 @@ public sealed class SignalEvaluatorHealthCheck : IHealthCheck
                 ? hours
                 : DefaultStaleAfterHours);
 
-        string? raw;
+        string? raw, refused;
         try
         {
+            refused = await _cache.GetStringAsync(SignalReevaluationJob.RefusedCacheKey, cancellationToken).ConfigureAwait(false);
             raw = await _cache.GetStringAsync(SignalReevaluationJob.LastSuccessCacheKey, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
             return HealthCheckResult.Unhealthy("The Signal re-evaluation job's last successful run could not be read.", ex);
+        }
+
+        if (!string.IsNullOrEmpty(refused))
+        {
+            return HealthCheckResult.Unhealthy(
+                $"The Signal re-evaluation job was refused ({SignalEvaluationRefusedException.Code}).",
+                data: new Dictionary<string, object> { ["code"] = SignalEvaluationRefusedException.Code, ["reason"] = refused });
         }
 
         if (!DateTimeOffset.TryParse(raw, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var lastSuccess))

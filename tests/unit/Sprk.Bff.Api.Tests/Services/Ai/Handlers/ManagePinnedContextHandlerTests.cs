@@ -4,6 +4,7 @@ using Sprk.Bff.Api.Models.Memory;
 using Sprk.Bff.Api.Services.Ai;
 using Sprk.Bff.Api.Services.Ai.Handlers;
 using Sprk.Bff.Api.Services.Ai.Memory;
+using Sprk.Bff.Api.Tests.Integration.Seam.Ai.Memory;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Services.Ai.Handlers;
@@ -30,8 +31,9 @@ public sealed class ManagePinnedContextHandlerTests : TypedToolHandlerTestFixtur
 
     private const string DefaultUserId = "11111111-2222-3333-4444-555555555555";
 
-    private ManagePinnedContextHandler CreateHandler() => new(
+    private ManagePinnedContextHandler CreateHandler(SavedTexts? texts = null) => new(
         _pinnedContextRepository.Object,
+        (texts ?? SavedTexts.AllPass).Check,
         _timeProvider,
         CreateLogger<ManagePinnedContextHandler>());
 
@@ -112,6 +114,28 @@ public sealed class ManagePinnedContextHandlerTests : TypedToolHandlerTestFixtur
     // ═════════════════════════════════════════════════════════════════════════════
     // "always X" — create with pinType = system-rule
     // ═════════════════════════════════════════════════════════════════════════════
+
+    [Theory]
+    [InlineData("refused", SavedTextCheck.RefusedDetail)]
+    [InlineData("not in full", SavedTextCheck.NoAnswerDetail)]
+    [InlineData("no answer", SavedTextCheck.NoAnswerDetail)]
+    public async Task ExecuteChatAsync_StoresNoPin_WhenTheTextIsNotPassed(string answer, string detail)
+    {
+        var texts = SavedTexts.Answering(answer);
+        var ctx = BuildContext(BuildArgsJson(
+            action: ManagePinnedContextHandler.ActionCreate,
+            pinType: ManagePinnedContextHandler.PinTypeUserPreference,
+            title: "Terse responses",
+            content: "Always respond briefly."));
+
+        var result = await CreateHandler(texts).ExecuteChatAsync(ctx, BuildManageTool(), CancellationToken.None);
+
+        result.Success.Should().BeFalse();
+        result.ErrorMessage.Should().Be(detail);
+        texts.Checked.Should().ContainSingle().Which.Should().ContainAll("Terse responses", "Always respond briefly.");
+        _pinnedContextRepository.Verify(
+            r => r.CreateAsync(It.IsAny<PinnedContextItem>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
 
     [Fact]
     public async Task ExecuteChatAsync_Creates_SystemRule_PinOn_AlwaysCommand()

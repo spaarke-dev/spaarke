@@ -261,6 +261,7 @@ const RESOLUTION_TYPES: Readonly<Record<number, ResolutionType>> = {
   100000002: 'ConditionCleared',
   100000003: 'Superseded',
   100000004: 'PolicyRetired',
+  100000005: 'Baselined',
 };
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);

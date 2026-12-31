@@ -1,6 +1,7 @@
 using System.Text;
 using Microsoft.Extensions.Options;
 using Sprk.Bff.Api.Configuration;
+using Sprk.Bff.Api.Services.Ai.Sessions;
 
 namespace Sprk.Bff.Api.Services.Ai;
 
@@ -83,7 +84,7 @@ public class AnalysisContextBuilder : IAnalysisContextBuilder
 
                 foreach (var k in inlineKnowledge)
                 {
-                    sb.AppendLine($"## {k.Name}");
+                    sb.AppendLine($"## {ModelFileName.Of(k.Name)}");
                     sb.AppendLine(k.Content);
                     sb.AppendLine();
                 }

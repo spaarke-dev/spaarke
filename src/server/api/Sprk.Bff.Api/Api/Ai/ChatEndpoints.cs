@@ -397,6 +397,7 @@ public static class ChatEndpoints
             .Produces<GateResolveResult>()
             .ProducesProblem(400)
             .ProducesProblem(401)
+            .ProducesProblem(403)
             .ProducesProblem(409)
             .ProducesProblem(422)
             .ProducesProblem(429);
@@ -575,13 +576,6 @@ public static class ChatEndpoints
             return;
         }
 
-        // Compose the effective user-message text passed to the SINGLE LLM call (D-01).
-        // When no attachments are present, this is request.Message verbatim. When present,
-        // attachment text is appended as structured blocks. Used wherever the agent receives
-        // the user message; the ORIGINAL request.Message is still persisted to history (FR-07
-        // in-memory-only semantics — attachments are not stored in Dataverse).
-        var effectiveMessage = ComposeMessageWithAttachments(request.Message, request.Attachments);
-
         // Set SSE headers — required for production-quality token-by-token streaming.
         // X-Accel-Buffering: no prevents nginx/YARP reverse proxy from buffering the SSE stream,
         // ensuring each token frame reaches the client immediately (NFR-01: first token < 500ms).
@@ -692,6 +686,7 @@ public static class ChatEndpoints
         // (singleton) to the frontend ExecutionTraceWidget via "context_event" SSE frames.
         // When the AI services module is not registered (e.g., AI-OFF builds), GetService
         // returns null and the attach + finally are no-ops.
+        string? storingMark = null;
         var contextSseRelay = httpContext.RequestServices
             .GetService<Sprk.Bff.Api.Services.Ai.Telemetry.IContextSseRelay>();
 
@@ -720,7 +715,7 @@ public static class ChatEndpoints
             // the effective message (same composed-message pattern as attachments); the
             // PERSISTED history keeps request.Message verbatim.
             var elicitationTurn = await ResolveElicitationTurnAsync(
-                httpContext, session, request.Message, effectiveMessage,
+                httpContext, session, request.Message,
                 tenantId, sessionId, pendingPlanManager, logger, cancellationToken);
             // FR-P2-05 hard cutover: the ONLY surviving consumer of elicitation-turn
             // routing is the effective-message substitution below — an answer turn rides
@@ -728,7 +723,10 @@ public static class ChatEndpoints
             // user text). The legacy compound / dispatcher pre-passes that this flag used
             // to gate are deleted (see below); NO chat NL utterance reaches a legacy
             // dispatcher anymore — every turn enters the SprkChatAgent loop.
-            var effectiveTurnMessage = elicitationTurn?.FramedMessage ?? effectiveMessage;
+            // The message that the agent gets is composed here only (D-01): the typed text, the attached files' texts as structured
+            // blocks, and the answer frame. The prompt check may use the same turn with fewer files. The ORIGINAL request.Message
+            // is what history keeps (FR-07 in-memory-only semantics — attachments are not stored in Dataverse).
+            var turnInput = BuildTurnScanInput(request.Message, request.Attachments, elicitationTurn?.Invocation);
             // === End FR-P2-03 routing =================================================
 
             // === R2: Create the R2 SSE emitter for the six new event types.
@@ -800,7 +798,8 @@ public static class ChatEndpoints
                 session.AdditionalDocumentIds,
                 httpContext,
                 sseWriter,
-                latestUserMessage: effectiveMessage,
+                // The typed text only: attached text does not choose the passages, and may be left out of the turn.
+                latestUserMessage: request.Message,
                 uploadedFiles: session.UploadedFiles,
                 // F-1/F-2/F-7 envelope-convergence (D1): forward the session ledger so the provider performs
                 // the ONE per-turn ContextEnvelope bind (fingerprint write, ADR-040) and consumes the bound
@@ -829,8 +828,7 @@ public static class ChatEndpoints
                 // R3 task 011 (FR-04): the {id,type,label} active-item handle → the ONE active-item
                 // slot in the block (ADR-015 id-not-content — no content ever).
                 activeItem: activeItem,
-                turnScanInput: BuildTurnScanInput(
-                    effectiveTurnMessage, request.Message, request.Attachments, elicitationTurn?.FrameValues),
+                turnScanInput: turnInput,
                 cancellationToken: cancellationToken);
 
             // Convert session history to AI framework messages for context
@@ -889,7 +887,7 @@ public static class ChatEndpoints
             //     the loop (task 030 §Integration); write-shaped capabilities suspend into
             //     the ONE confirmation gate (PendingPlanManager, FR-P2-02) at that seam.
             //   - Elicitation: mid-elicitation answer turns still ride the loop via
-            //     effectiveTurnMessage (the answer frame — resolved above, FR-P2-03).
+            //     the composed message (the answer frame — resolved above, FR-P2-03).
             //   - Refusal: off-catalog utterances are the loop invoking the no_match_handler
             //     Binding (RefusalCapabilityTool, FR-P2-04) — an honest refusal, not a
             //     silent legacy no-match fall-through.
@@ -974,19 +972,20 @@ public static class ChatEndpoints
             // === End FR-P2-01 step 5 setup ============================================
 
             // Stream the agent response via IAsyncEnumerable<ChatResponseUpdate>.
-            // FR-07 (task 050): effectiveMessage contains the user's typed text PLUS any
+            // FR-07 (task 050): the composed message contains the user's typed text PLUS any
             // attachment context — this is the SINGLE LLM call that produces the response
             // (D-01 invariant). The agent receives one composed message; no second extraction
             // or summarization LLM call is introduced.
-            // FR-P2-03: effectiveTurnMessage carries the elicitation answer frame on
-            // mid-elicitation turns; otherwise it IS effectiveMessage.
+            // FR-P2-03: it carries the elicitation answer frame on mid-elicitation turns.
             // FR-P4-05: harvest model-reported usage (UsageContent rides the final
             // streaming update — the OpenAI streaming pipeline requests include_usage)
             // for the per-tenant ai.metering.tokens counter. Counts only (NFR-07).
             long meteredInputTokens = 0;
             long meteredOutputTokens = 0;
             var turnAnswered = true;
-            await foreach (var update in agent.SendMessageAsync(effectiveTurnMessage, history, cancellationToken))
+            // Characters at the start of the answer that the page shows as plain words.
+            var plainLength = 0;
+            await foreach (var update in agent.SendMessageAsync(turnInput.ComposedMessage, history, cancellationToken))
             {
                 turnAnswered &= !PromptShieldChatMiddleware.IsUnansweredTurn(update);
 
@@ -1004,8 +1003,15 @@ public static class ChatEndpoints
                 {
                     // ADR-040: ledger write BEFORE this content renders.
                     await FlushToolChainLedgerAsync();
+                    var plainWords = PromptShieldChatMiddleware.IsPlainWords(update);
+                    if (plainWords && plainLength == fullResponse.Length)
+                    {
+                        plainLength += content.Length;
+                    }
+
                     fullResponse.Append(content);
-                    await WriteChatSSEAsync(response, new ChatSseEvent("token", content), cancellationToken);
+                    await WriteChatSSEAsync(
+                        response, new ChatSseEvent("token", content, plainWords ? new { plainWords } : null), cancellationToken);
                 }
             }
 
@@ -1143,7 +1149,8 @@ public static class ChatEndpoints
                     followups.Count, sessionId);
             }
 
-            // Write done event
+            // Write done event. The page may send its next request from here on, and the turn is stored below.
+            storingMark = await sessionManager.TurnIsBeingStoredAsync(tenantId, sessionId);
             await WriteChatSSEAsync(response, new ChatSseEvent("done", null), cancellationToken);
 
             logger.LogInformation(
@@ -1175,7 +1182,8 @@ public static class ChatEndpoints
                 TokenCount: 0,
                 CreatedAt: DateTimeOffset.UtcNow,
                 SequenceNumber: updatedSession.Messages.Count + 1,
-                Unanswered: !turnAnswered);
+                Unanswered: !turnAnswered,
+                PlainLength: plainLength);
 
             await historyManager.AddMessageAsync(updatedSession, assistantMessage, CancellationToken.None);
 
@@ -1257,6 +1265,11 @@ public static class ChatEndpoints
         }
         finally
         {
+            if (storingMark is not null)
+            {
+                await sessionManager.TurnIsStoredAsync(tenantId, sessionId, storingMark);
+            }
+
             // R6 DEF-001 / task 095 Phase 3 — Detach the context_event writer so any
             // late-arriving emissions from background continuations (or the singleton
             // emitter reused on a parallel request) cannot write to a disposed response.
@@ -2901,11 +2914,9 @@ public static class ChatEndpoints
     // per-tool-proposing-turn catalog query flagged in task 031-W2 dies here.
 
     /// <summary>
-    /// State of an FR-P2-03 elicitation-answer turn: the framed message the loop
-    /// receives (the utterance parsed as answers to the pending invocation) + the
-    /// pending gate id (identifiers only).
+    /// State of an FR-P2-03 elicitation-answer turn: the pending invocation whose missing inputs the utterance answers.
     /// </summary>
-    private sealed record ElicitationTurnState(string FramedMessage, string FrameValues, string GateId);
+    private sealed record ElicitationTurnState(PendingInvocation Invocation);
 
     /// <summary>
     /// FR-P2-03 mid-elicitation deterministic routing (walkthrough steps 10-12):
@@ -2925,7 +2936,6 @@ public static class ChatEndpoints
         HttpContext httpContext,
         ChatSession session,
         string userMessage,
-        string effectiveMessage,
         string tenantId,
         string sessionId,
         PendingPlanManager pendingPlanManager,
@@ -2984,10 +2994,7 @@ public static class ChatEndpoints
             pending.GateId, invocation.ToolId, invocation.MissingFields?.Count ?? 0, sessionId);
 
         SessionContentRestore.UseSources(httpContext, [invocation.DocumentRef ?? SessionLedger.NoDocument]);
-        return new ElicitationTurnState(
-            ElicitationTurnRouter.BuildAnswerFrame(invocation, effectiveMessage),
-            ElicitationTurnRouter.FrameValues(invocation),
-            pending.GateId);
+        return new ElicitationTurnState(invocation);
     }
 
     /// <summary>
@@ -3493,6 +3500,7 @@ public static class ChatEndpoints
     /// blocks so the model has clear file boundaries; the user's typed message is preserved at
     /// the top so the question remains the dominant signal. When no attachments are present,
     /// the original message is returned verbatim (zero overhead, backwards compatible).
+    /// Files of which only the name is given in <paramref name="leftOutFileNames"/> are named as left out.
     /// </summary>
     /// <remarks>
     /// CRITICAL: this is the ONLY place where attachment text reaches the agent. There is no
@@ -3502,9 +3510,12 @@ public static class ChatEndpoints
     /// </remarks>
     internal static string ComposeMessageWithAttachments(
         string message,
-        IReadOnlyList<ChatMessageAttachment>? attachments)
+        IReadOnlyList<ChatMessageAttachment>? attachments,
+        IReadOnlyList<string>? leftOutFileNames = null)
     {
-        if (attachments is null || attachments.Count == 0)
+        attachments ??= [];
+        leftOutFileNames ??= [];
+        if (attachments.Count == 0 && leftOutFileNames.Count == 0)
         {
             return message;
         }
@@ -3513,15 +3524,26 @@ public static class ChatEndpoints
 
         sb.Append("User message: ").AppendLine(message);
         sb.AppendLine();
-        sb.Append("[Attached files: ")
-          .Append(string.Join(", ", attachments.Select(a => a.Filename)))
-          .AppendLine("]");
-        sb.AppendLine();
+        if (attachments.Count > 0)
+        {
+            sb.Append("[Attached files: ")
+              .Append(string.Join(", ", attachments.Select(a => ModelFileName.Of(a.Filename))))
+              .AppendLine("]");
+            sb.AppendLine();
+        }
+
+        if (leftOutFileNames.Count > 0)
+        {
+            sb.Append("[Attached files whose text is NOT in this message, because it could not be checked in full: ")
+              .Append(string.Join(", ", leftOutFileNames.Select(ModelFileName.Of)))
+              .AppendLine(". The user has been told. Do not answer as if you had read these files, unless you read them with a tool.]");
+            sb.AppendLine();
+        }
 
         for (var i = 0; i < attachments.Count; i++)
         {
             var att = attachments[i];
-            sb.Append("--- Attachment: ").Append(att.Filename).Append(" (").Append(att.ContentType).AppendLine(") ---");
+            sb.Append("--- Attachment: ").Append(ModelFileName.Of(att.Filename)).Append(" (").Append(att.ContentType).AppendLine(") ---");
             sb.AppendLine(att.TextContent);
             sb.AppendLine();
         }
@@ -3530,22 +3552,43 @@ public static class ChatEndpoints
     }
 
     /// <summary>
-    /// The parts of the message that the agent gets, for the prompt check: the typed message, and as documents each attached file
-    /// (with its name) and the values of the elicitation frame, which hold earlier tool arguments.
+    /// The message that the agent gets, with its parts for the prompt check: the typed message, and as documents each attached file
+    /// (with its name), the names of files that are left out, and the values of the elicitation frame, which hold earlier tool
+    /// arguments.
     /// </summary>
     internal static ChatTurnScanInput BuildTurnScanInput(
-        string turnMessage,
         string typedMessage,
         IReadOnlyList<ChatMessageAttachment>? attachments,
-        string? elicitationFrameValues)
+        PendingInvocation? answered,
+        IReadOnlySet<int>? leftOut = null)
     {
-        var documents = (attachments ?? []).Select(a => $"{a.Filename}\n{a.TextContent}").ToList();
-        if (elicitationFrameValues is not null)
+        var all = attachments ?? [];
+        var used = all.Where((_, i) => leftOut?.Contains(i) != true).ToList();
+        var leftOutFiles = all.Where((_, i) => leftOut?.Contains(i) == true)
+            .Select(a => new LeftOutFile(a.Filename, ChatTurnScanInput.FitsOneScan(typedMessage, [DocumentOf(a)]))).ToList();
+        var leftOutNames = leftOutFiles.Select(f => ModelFileName.Of(f.Name)).ToList();
+
+        var documents = used.Select(DocumentOf).ToList();
+        if (leftOutNames.Count > 0)
         {
-            documents.Add(elicitationFrameValues);
+            documents.Add(string.Join('\n', leftOutNames));
         }
 
-        return new ChatTurnScanInput(turnMessage, typedMessage, documents);
+        var message = ComposeMessageWithAttachments(typedMessage, used, leftOutNames);
+        if (answered is not null)
+        {
+            message = ElicitationTurnRouter.BuildAnswerFrame(answered, message);
+            documents.Add(ElicitationTurnRouter.FrameValues(answered));
+        }
+
+        return new ChatTurnScanInput(message, typedMessage, documents)
+        {
+            FileNames = used.Select(a => a.Filename).ToList(),
+            LeftOutFiles = leftOutFiles,
+            Without = leftOut is null ? places => BuildTurnScanInput(typedMessage, attachments, answered, places) : null,
+        };
+
+        static string DocumentOf(ChatMessageAttachment file) => $"{ModelFileName.Of(file.Filename)}\n{file.TextContent}";
     }
 
     /// <summary>
@@ -3570,7 +3613,7 @@ public static class ChatEndpoints
     /// Maps a domain <see cref="DvChatMessage"/> to the API response DTO.
     /// </summary>
     private static ChatSessionMessageInfo MapToMessageInfo(DvChatMessage m) =>
-        new(m.Role.ToString(), m.Content, m.CreatedAt);
+        new(m.Role.ToString(), m.Content, m.CreatedAt, m.PlainLength);
 
     /// <summary>
     /// spaarkeai-assistant-enhancements-r4 task 021a (FR-04) — maximum time the grounded follow-on
@@ -4065,7 +4108,13 @@ public record ChatHistoryResponse(string SessionId, ChatSessionMessageInfo[] Mes
 /// <param name="Role">Message role (User, Assistant, System).</param>
 /// <param name="Content">Message text content.</param>
 /// <param name="Timestamp">UTC timestamp when the message was created.</param>
-public record ChatSessionMessageInfo(string Role, string Content, DateTimeOffset Timestamp);
+/// <param name="PlainLength">Characters at the start of the content that are shown as plain words; absent when there are none.</param>
+public record ChatSessionMessageInfo(
+    string Role,
+    string Content,
+    DateTimeOffset Timestamp,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    int PlainLength = 0);
 
 /// <summary>
 /// Request body for PATCH /api/ai/chat/sessions/{sessionId}/tabs (NFR-09, task 065).

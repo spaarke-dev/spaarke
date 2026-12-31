@@ -255,6 +255,7 @@ public class PendingPlanManager
             Turn = appended.Value.Entry.Turn,
             DocumentRef = SessionLedger.Join(
                 [SessionLedger.DocumentRefOf(appended.Value.Session), invocation.DocumentRef ?? SessionLedger.NoDocument]),
+            ConversationRecord = PendingInvocation.RecordOf(appended.Value.Session),
             CreatedAt = invocation.CreatedAt == default ? DateTimeOffset.UtcNow : invocation.CreatedAt,
         };
 

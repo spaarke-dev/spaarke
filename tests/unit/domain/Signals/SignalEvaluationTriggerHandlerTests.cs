@@ -451,6 +451,28 @@ public partial class SignalReevaluationJobTests
     }
 
     [Theory]
+    [InlineData(1, false, JobStatus.Poisoned)] // answered no at the start: a redelivery gets the same answer
+    [InlineData(2, false, JobStatus.Poisoned)] // answered no before the first write
+    [InlineData(1, true, JobStatus.Failed)]    // a read failed: a redelivery can answer
+    [InlineData(2, true, JobStatus.Failed)]
+    public async Task Trigger_WhenTheRunIsRefused_OnlyAFailedReadIsRedelivered_AndBothAreReported(int atProof, bool readFailed, JobStatus expected)
+    {
+        var h = new Harness().WithPathBPolicy().WithMatterHit(MatterId);
+        h.Sysadmin.Guard.During = proof => proof == atProof;
+        if (readFailed) h.Sysadmin.Guard.PermissionFault = new TimeoutException("The request channel timed out.");
+        else h.Sysadmin.Guard.FlagNotGranted.Add("sprk_matter");
+        using var metrics = new MetricCapture();
+
+        var outcome = await RunTriggerAsync(h, SignalTriggerKind.Classification, MatterId, CommunicationId);
+
+        outcome.Status.Should().Be(expected);
+        ShouldHaveWrittenNothing(h);
+        h.Log.Should().ContainSingle(e => e.Level == LogLevel.Error && e.EventId == SignalTriggerEvents.HandlerFailed);
+        h.Log.Should().ContainSingle(e => e.EventId.Id == OntologyWriterEvents.EvaluationRefused.Id);
+        metrics.Counter("ontology.writer.failures", "reason", Sprk.Bff.Api.Telemetry.OntologyWriterFailureReason.EvaluationRefused).Should().BeGreaterThan(0);
+    }
+
+    [Theory]
     [InlineData("")]
     [InlineData("{}")]
     [InlineData("{\"kind\":\"nightly\",\"subjectEntity\":\"sprk_matter\",\"subjectId\":\"2444af6d-e1f2-f011-8406-7ced8d1dc988\"}")]

@@ -177,7 +177,7 @@ public partial class RouteAuthorizationGuardTests
         new GovernedFile("Api/Ai/StandaloneChatContextEndpoints.cs", Scope.RouteLevelGate,
             "standalone chat context built from an in-memory field catalog."),
         new GovernedFile("Api/Ai/SummarizeSessionEndpoint.cs", Scope.RouteLevelGate,
-            "chat-summarize on an owned session (SessionOwnershipFilter)."),
+            "chat-summarize on an owned session (SessionOwnershipFilter; the records of the conversation: AiAuthorizationFilter)."),
 
         // ---- admin, insights, memory, notifications ----
         new GovernedFile("Api/Admin/JobsEndpoints.cs", Scope.RouteLevelGate,
@@ -1913,9 +1913,10 @@ public partial class RouteAuthorizationGuardTests
         // the same form still passes through on every other route, so the form stays here and earns no credit: the five
         // chat-context routes (S-18, S-23..S-25, S-53) are resolved in the ledger by declaration where the route is otherwise
         // credited (SessionOwnershipFilter) and stay Pending 164 where it is not (S-18, S-24). spaarkeai-mcp-bff-api-r2 task
-        // 001 removed S-18's route (the legacy agent message route) and its request body, so four chat-context bodies remain.
+        // 001 removed S-18's route (the legacy agent message route) and its request body, so four chat-context bodies remained; the summarize and gate
+        // bodies make six.
         new NonDecidingAttachment("AddAiAuthorizationFilter", "Api/Filters/AiAuthorizationFilter.cs", "164",
-            "Outside the four chat-context request bodies (task 164 r1) it decides only for DocumentAnalysisRequest / Guid "
+            "Outside the six chat-context request bodies it decides only for DocumentAnalysisRequest / Guid "
             + "arguments and returns next otherwise; no handler binds DocumentAnalysisRequest, and the one Guid binder passes an "
             + "ANALYSIS id it authorizes as a document.",
             "if (documentIds.Count == 0) return await next(context) (AiAuthorizationFilter.cs:84) and zero handlers bind DocumentAnalysisRequest"),
@@ -3386,11 +3387,11 @@ public partial class RouteAuthorizationGuardTests
             + "secure-matter refusal (:274); only then the app-only pair write, conditional on the version read (:321)."),
         new HandlerDecision("POST /api/memory/pins", "CreatePinAsync", "CallerRecordAccessProbe", Array.Empty<string>(),
             "Task 166 (sweep S-43): the matter a pin names is checked AppendTo (memory.pin_matter) AS THE CALLER through "
-            + "CallerRecordAccessProbe before the repository write (PinnedMemoryEndpoints.cs:319-325, :725-760); unknown and "
-            + "forbidden matters are the same 403; a pin with no matter is private to the caller."),
+            + "CallerRecordAccessProbe before the repository write (PinnedMemoryEndpoints.cs:364, :816); unknown and "
+            + "forbidden matters are the same 403; a pin with no matter is private to the caller. With a sessionId the caller's own session is found first (:347)."),
         new HandlerDecision("PUT /api/memory/pins/{pinId}", "UpdatePinAsync", "CallerRecordAccessProbe", Array.Empty<string>(),
-            "Task 166 (sweep S-68): another user's pin is answered exactly as an unknown one (PinnedMemoryEndpoints.cs:432, "
-            + ":443), then the NEW matter is checked AppendTo as the caller through CallerRecordAccessProbe (:448)."),
+            "Task 166 (sweep S-68): another user's pin is answered exactly as an unknown one (PinnedMemoryEndpoints.cs:499, "
+            + ":510), then the NEW matter is checked AppendTo as the caller through CallerRecordAccessProbe (:515)."),
         new HandlerDecision("POST /api/v1/documents", "CreateDocumentAsync", "CallerRecordAccessProbe", Array.Empty<string>(),
             "Task 166 (the former Pending UNOWNED-NEW waiver): before the app-only write (DataverseDocumentsEndpoints.cs:977) "
             + "AuthorizeDocumentCreateAsync (:932, :1060) asks the caller's Create on sprk_document AS THE CALLER through "

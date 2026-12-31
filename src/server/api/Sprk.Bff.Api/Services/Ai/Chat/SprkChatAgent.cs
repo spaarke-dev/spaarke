@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using Microsoft.Extensions.AI;
 using Sprk.Bff.Api.Models.Ai.Chat;
+using Sprk.Bff.Api.Services.Ai.Sessions;
 
 // Explicit alias to resolve ChatMessage ambiguity between the Dataverse domain model
 // (Sprk.Bff.Api.Models.Ai.Chat.ChatMessage) and the Agent Framework type
@@ -226,7 +227,7 @@ public sealed class SprkChatAgent : ISprkChatAgent
             sb.AppendLine("## Current Document Context");
 
             if (!string.IsNullOrWhiteSpace(documentName))
-                sb.AppendLine($"**Document**: {documentName}");
+                sb.AppendLine($"**Document**: {ModelFileName.Of(documentName)}");
             if (!string.IsNullOrWhiteSpace(activeDocumentId))
                 sb.AppendLine($"**Document ID**: {activeDocumentId}");
             if (!string.IsNullOrWhiteSpace(documentType))

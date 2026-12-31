@@ -150,7 +150,7 @@ public sealed partial class RecallSessionFileHandler
                 .SelectMany((passages, i) => passages.Select(p => new RecallCitation(
                     Page: p.ChunkIndex + 1,
                     Paragraph: null,
-                    Section: files[i].FileName,
+                    Section: ModelFileName.Of(files[i].FileName),
                     Text: p.Content ?? string.Empty)))
                 .ToList(),
             ScopeTruncated = truncationReason is not null,
@@ -353,7 +353,7 @@ public sealed partial class RecallSessionFileHandler
             _ when includedPassages < read.Passages.Count => (FileStateFound, ReasonAnswerSizeLimit),
             _ => (FileStateFound, (string?)null)
         };
-        return new RecallFileState(read.File.FileId, read.File.FileName, state, reason, state == FileStateFound && read.ExactMatch);
+        return new RecallFileState(read.File.FileId, ModelFileName.Of(read.File.FileName), state, reason, state == FileStateFound && read.ExactMatch);
     }
 
     /// <summary>The result in plain words, then the passages under the name of their file.</summary>

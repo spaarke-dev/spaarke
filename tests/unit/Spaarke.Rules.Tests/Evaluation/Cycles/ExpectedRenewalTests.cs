@@ -69,6 +69,52 @@ public sealed class ExpectedRenewalTests
         Assert.Equal(1, Of(Patent("2023-08-15").With("asset.renewal.openPeriodNumber", Whole(1)), PatentSlot).Period);
     }
 
+    /// <summary>What may be recorded about a right's renewals: the facts it changes.</summary>
+    public static TheoryData<string> Records => new("nothing", "open", "paid", "abandoned", "later", "not payable", "reinstated", "not trusted", "do not renew", "pay", "family", "off", "monitor only", "history missing");
+
+    [Theory(DisplayName = "405m: the dates of a named period come from the rule and the right alone, whatever is recorded about its renewals")]
+    [MemberData(nameof(Records))]
+    public void OfPeriod_IsTheSameWhateverIsRecorded(string record)
+    {
+        var facts = Patent("2023-08-15");
+        facts = record switch
+        {
+            "open" => facts.With("asset.renewal.openPeriodNumber", Whole(1)),
+            "paid" => facts.Recorded(1, 1),
+            "abandoned" => facts.Recorded(1, null),
+            "later" => facts.Recorded(2, 2).With("asset.renewal.openPeriodNumber", Whole(3)),
+            "not payable" => facts.NotPayable(2),
+            "reinstated" => facts.Recorded(2, null).With("asset.renewal.reinstatement.skippedThroughPeriod", Whole(1)).With("asset.renewal.reinstatement.reinstatedOn", Day("2026-11-01"))
+                .With("asset.renewal.reinstatement.hasDesignItemRows", FactValue.OfBoolean(true)),
+            "not trusted" => facts.With("asset.unavailableFacts", FactValue.OfCodes(["renewal.reinstatement"])),
+            "do not renew" => facts.Instructed("DO_NOT_RENEW"),
+            "pay" => facts.Instructed("PAY_AUTO", 2),
+            "family" => facts.Instructed("PAY_AUTO", 5).With("asset.renewalInstruction.source", "FAMILY"),
+            "off" => facts.With("asset.renewalScope.code", "OFF"),
+            "monitor only" => facts.With("asset.renewalScope.code", "MONITOR_ONLY"),
+            "history missing" => facts.Without("asset.renewal.lastRecordedPeriod").Without("asset.renewal.lastPaidPeriod").Without("asset.renewal.openPeriodNumber"),
+            _ => facts,
+        };
+
+        foreach (var (period, due, grace) in new[] { (1, "2027-02-16", "2027-08-16"), (2, "2031-02-18", "2031-08-15"), (3, "2035-02-15", "2035-08-15") })
+        {
+            var plan = ExpectedRenewal.OfPeriod(Right(facts), period);
+            Assert.NotNull(plan);
+            Assert.Equal((period, Date(due), Date(grace)), (plan.Period, plan.DueDate, plan.GraceEnd));
+        }
+    }
+
+    [Fact(DisplayName = "405m: a period inside a payment for several terms gives that payment; a period the series does not have, and one whose date is not known, give none")]
+    public void OfPeriod_OfABlock_AndNone()
+    {
+        var block = Variant(ContentRule("US-TM-RENEWAL"), "US-TM-RENEWAL-BLOCK", r => r["cycle"]!["termsPerBlock"] = 2);
+        var right = Right(Trademark("2017-03-01"), [block]);
+        Assert.Equal((1, 2), (ExpectedRenewal.OfPeriod(right, 2)!.Period, ExpectedRenewal.OfPeriod(right, 2)!.ThroughPeriod));
+
+        Assert.Null(ExpectedRenewal.OfPeriod(Right(Patent("2023-08-15")), 4));
+        Assert.Null(ExpectedRenewal.OfPeriod(Right(Patent(null)), 1));
+    }
+
     [Fact(DisplayName = "A reissue counts from the original patent and its paid fees")]
     public void Reissue_CountsFromTheOriginal()
     {

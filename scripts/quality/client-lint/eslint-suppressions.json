@@ -2285,9 +2285,6 @@
     },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 1
-    },
-    "no-restricted-syntax": {
-      "count": 1
     }
   },
   "src/solutions/SpaarkeAi/src/components/assistant/userProfileService.ts": {
@@ -2388,11 +2385,6 @@
     },
     "no-restricted-syntax": {
       "count": 2
-    }
-  },
-  "src/solutions/SpaarkeAi/src/components/conversation/MemoryDialog.tsx": {
-    "@typescript-eslint/no-unnecessary-condition": {
-      "count": 3
     }
   },
   "src/solutions/SpaarkeAi/src/components/conversation/ProactiveCardStack.tsx": {

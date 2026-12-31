@@ -36,7 +36,7 @@ import type { INextStepChip } from './OutcomeCard';
 import { SprkChatDocumentStatus } from './SprkChatDocumentStatus';
 import { PlanPreviewCard } from './PlanPreviewCard';
 import type { PlanStep } from './PlanPreviewCard';
-import { renderMarkdown as renderMarkdownHtml, SPRK_MARKDOWN_CSS } from '../../services/renderMarkdown';
+import { escapeMarkdown, renderMarkdown as renderMarkdownHtml, SPRK_MARKDOWN_CSS } from '../../services/renderMarkdown';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Markdown CSS injection (shared with SprkChatMessageRenderer, idempotent)
@@ -511,10 +511,12 @@ export const SprkChatMessage: React.FC<ISprkChatMessageExtendedProps> = ({
   // interactive CitationMarker components. User messages are always plain text.
   const renderedContent = React.useMemo(() => {
     if (isAssistant && citations && citations.length > 0 && !isStreaming) {
-      return renderContentWithCitations(message.content, citations);
+      // A marker in a plain-words lead is part of a name, not a citation.
+      const plain = message.metadata?.plainLength ?? 0;
+      return [message.content.slice(0, plain), ...renderContentWithCitations(message.content.slice(plain), citations)];
     }
     return message.content;
-  }, [message.content, citations, isAssistant, isStreaming]);
+  }, [message.content, message.metadata?.plainLength, citations, isAssistant, isStreaming]);
 
   // Inject markdown CSS once on first mount (idempotent — shared with SprkChatMessageRenderer)
   React.useEffect(() => {
@@ -526,10 +528,16 @@ export const SprkChatMessage: React.FC<ISprkChatMessageExtendedProps> = ({
   // During streaming, render as plain text to avoid re-parsing on every token.
   const markdownHtml = React.useMemo(() => {
     if (isAssistant && !isStreaming && message.content && !(citations && citations.length > 0)) {
-      return renderMarkdownHtml(message.content);
+      // A plain-words lead is its own paragraph; the rest is markdown.
+      const plain = message.metadata?.plainLength ?? 0;
+      return renderMarkdownHtml(
+        plain > 0
+          ? `${escapeMarkdown(message.content.slice(0, plain))}\n\n${message.content.slice(plain)}`
+          : message.content
+      );
     }
     return null;
-  }, [message.content, isAssistant, isStreaming, citations]);
+  }, [message.content, message.metadata?.plainLength, isAssistant, isStreaming, citations]);
 
   // ── Structured response rendering ──────────────────────────────────────────
 

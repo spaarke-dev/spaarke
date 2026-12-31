@@ -86,6 +86,22 @@ public static class EventStateColumns
     }
 
     /// <summary>
+    /// Opens an event again: <see cref="StatusCode"/> Open with its <see cref="StateCode"/>, <see cref="CompletedDate"/> cleared, and
+    /// <see cref="DueDate"/> = <paramref name="dueDate"/> with its reschedule stamps: the time, and no person. One caller: the daily renewal check, for the Task it made itself
+    /// (<c>RenewalFindingTaskGuardTests</c>).
+    /// </summary>
+    /// <remarks>§11: (1) Existing: <see cref="AddStatus"/> and <see cref="AddDueDate"/>, both called here. (2) Extension: neither clears the
+    /// completion date, which only a move back to open work does. (3) Cost of doing nothing: an event opened again would keep the day it was
+    /// completed.</remarks>
+    public static void AddOpenedAgain(IDictionary<string, object?> body, DateOnly dueDate, DateTimeOffset now)
+    {
+        AddStatus(body, EventStatusCode.Open);
+        body[CompletedDate] = null;
+        AddDueDate(body, dueDate, rescheduledByContactId: null, now);
+        body[RescheduledByBind] = null; // no person moved it
+    }
+
+    /// <summary>
     /// The reassign's status: <see cref="StatusCode"/> = Reassigned alone. <see cref="StateCode"/> is not named: only open work is
     /// reassigned, and open work is Active, as Reassigned is.
     /// </summary>

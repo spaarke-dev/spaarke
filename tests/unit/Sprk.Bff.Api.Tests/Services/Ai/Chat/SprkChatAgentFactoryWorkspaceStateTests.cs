@@ -8,6 +8,7 @@ using Sprk.Bff.Api.Models.Workspace;
 using Sprk.Bff.Api.Services.Ai.Chat;
 using Sprk.Bff.Api.Services.Ai.Memory;
 using Xunit;
+using static Sprk.Bff.Api.Tests.Services.Ai.Sessions.ModelFileNameTests;
 
 namespace Sprk.Bff.Api.Tests.Services.Ai.Chat;
 
@@ -648,6 +649,16 @@ public class SprkChatAgentFactoryWorkspaceStateTests
         result.Should().Contain("- label: \"MSA.pdf\"");
     }
 
+    [Fact]
+    public void BuildWorkspaceStateBlock_ANameWithALineBreakAndAQuote_StaysOneQuotedLabel()
+    {
+        var handle = new WorkspaceActiveItemHandle(Id: "doc-42", Type: "compose", Label: "MSA\".\n\nOther text.pdf");
+
+        var result = CreateFactory().BuildWorkspaceStateBlock(Array.Empty<WorkspaceTab>(), TestSessionId, activeItem: handle);
+
+        result.Should().Contain("- label: \"MSA. Other text.pdf\"");
+    }
+
     // ---------------------------------------------------------------------
     // FR-03/FR-04 governance — NO item content anywhere. Test (c).
     // ---------------------------------------------------------------------
@@ -786,6 +797,20 @@ public class SprkChatAgentFactoryWorkspaceStateTests
         result.Should().Contain("date: 2026-08-01T10:00:00Z");
         result.Should().Contain("threadId: thread-123");
         result.Should().Contain("snippet: Please review the attached draft.");
+    }
+
+    [Fact]
+    public void FormatVisibleStateFields_RecordNames_AreOneLineWithoutDoubleQuotes()
+    {
+        var dashboard = SprkChatAgentFactory.FormatVisibleStateFields(
+            new WorkspaceTabVisibleState.Dashboard(Name, LastViewedSection: null), contentVisible: false);
+        var email = SprkChatAgentFactory.FormatVisibleStateFields(
+            new WorkspaceTabVisibleState.Email(
+                Subject: Name, From: Name, Date: "2026-08-01T10:00:00Z", ThreadId: null, Snippet: null),
+            contentVisible: false);
+
+        dashboard.Should().Contain($"dashboardName: {Shown}\n");
+        email.Should().Contain($"subject: {Shown}\n").And.Contain($"from: {Shown}\n");
     }
 
     [Fact]

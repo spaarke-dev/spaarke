@@ -2132,9 +2132,23 @@ unit (uac-r2: agreed Basic, refused Local, 2026-12-09), and the Spaarke guard (`
 role, privilege and depth on the Stored File and nothing else. `scripts/onboarding/Deploy-OnboardingApproverRole.ps1 -Verify` checks it in an environment. Assign the role to the approver team **before** any batch is created: Dataverse refuses a team as the owner of a row unless the team itself holds Read on that table (error 0x80040299), so batch creation, stage runs and the report copy fail until it does. Allow a minute after the assignment (the owner check lagged about 15 s on DEV).
 
 **Release order for a BFF that reads `sprk_dontmonitor` (spaarke-data-onboarding-r1 task 041).** In every environment the column is in
-place and `scripts/dataverse/Setup-OnboardingLandingSchema.ps1 -IncludeDontMonitorFlag -Verify` exits 0 there before that BFF build is
+place and `scripts/dataverse/Setup-OnboardingLandingSchema.ps1 -IncludeDontMonitorFlag -Verify`, run by an account with the System Administrator role, exits 0 there before that BFF build is
 active, and no record is flagged before it did. The script creates the column and its profiles on DEV only; parameters, profiles and
 members: [`onboarding-landing-contract.md`](../data-model/onboarding-landing-contract.md).
+The first SpaarkeMaster release after 1.6.0.0 carries the ten columns, the three profiles and the closing reason "Closed - before
+monitoring"; the members of the profiles never travel in a solution. No customer gets a BFF build that reads the column through a
+provisioning run before the H7b that adds those members is live there.
+
+A BFF build whose Signal evaluation reads the column evaluates nothing and writes no Signal until it proves its reads. In every environment:
+
+1. the ten flag columns, their profiles, the profile memberships and the option value 100000005 (Baselined) of `sprk_resolutiontype`;
+2. `-Verify`, exit 0;
+3. the BFF build;
+4. the worklist configuration row again, from `config/worklist.gridconfiguration.json`.
+
+`Setup-OnboardingBatchSecurity.ps1 -Apply` secures `sprk_importbatch.sprk_batchstatus` before it grants the profiles. In between, Signal
+evaluation refuses and raises its alert, so run the script when no nightly evaluation is due. The next evaluation after the grants recovers
+by itself.
 
 **Release order for a BFF or an onboarding job that contains spaarke-data-onboarding-r1 task 035 part 2 (fallback team).**
 Where data onboarding is used, the schema comes first, before the BFF build and before the job build. An environment that does not use

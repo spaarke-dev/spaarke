@@ -149,6 +149,21 @@ public class WorklistGridConfigurationTests
             new Condition("sprk_resolvedon", "last-x-hours", (windowDays * 24).ToString(), Array.Empty<string>()));
     }
 
+    /// <summary>Data-onboarding task 041: a Baselined Signal was never work to close, so neither closed set lists it; a row with no resolution
+    /// stays. The Decided set does not take this filter over (SignalReadService): it lists by a person's Decision Record.</summary>
+    [Fact]
+    public void ClosedSets_LeaveOutBaselined_AndOnlyBaselined()
+    {
+        var queries = Queries(LoadDefinitionText());
+        foreach (var name in new[] { "secondary:closedToday", "secondary:closedEarlier" })
+        {
+            var or = queries[name].Root!.Element("entity")!.Element("filter")!.Elements("filter").Should().ContainSingle(name).Subject;
+            ((string?)or.Attribute("type")).Should().Be("or", name);
+            or.Elements("condition").Select(c => ((string?)c.Attribute("attribute"), (string?)c.Attribute("operator"), (string?)c.Attribute("value")))
+                .Should().Equal(("sprk_resolutiontype", "null", null), ("sprk_resolutiontype", "ne", "100000005"));
+        }
+    }
+
     // ── Real-schema agreement against the repo solution source ───────────────────────────────────────────────────
 
     [Fact]

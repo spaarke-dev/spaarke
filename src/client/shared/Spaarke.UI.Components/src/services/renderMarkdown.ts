@@ -348,3 +348,13 @@ export function renderMarkdown(markdown: string, options?: RenderMarkdownOptions
   // Wrap in themed container
   return `<div class="${classPrefix}">${cleanHtml}</div>`;
 }
+
+/**
+ * A file name or a note as plain words in markdown: on one line, and never a link. Besides the markdown characters,
+ * `:`, `@` and the dot of `www.` are escaped, which is where GFM makes a link of a URL or an address by itself.
+ */
+export const escapeMarkdown = (text: string): string =>
+  text
+    .replace(/[\s\p{Cc}]+/gu, ' ')
+    .trim()
+    .replace(/[\\`*_[\]<>~|&:@]|(?<=www)\./gi, '\\$&');

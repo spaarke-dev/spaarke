@@ -356,42 +356,62 @@ public sealed class PromptShieldPartsTests
     [Fact]
     public void TurnInput_SeparatesTheTypedMessage_FromFileNamesAndTexts()
     {
-        var input = ChatEndpoints.BuildTurnScanInput("composed", "typed",
-            [new ChatMessageAttachment("a.txt", "text/plain", "first"), new ChatMessageAttachment("b.txt", "text/plain", "second")],
-            "frame values");
+        var pending = Pending("1");
+        var input = ChatEndpoints.BuildTurnScanInput("typed", [File("a.txt", "first"), File("b.txt", "second")], pending);
 
-        input.ComposedMessage.Should().Be("composed");
+        input.ComposedMessage.Should().Contain("first").And.Contain("second");
         input.TypedMessage.Should().Be("typed");
-        input.Documents.Should().Equal("a.txt\nfirst", "b.txt\nsecond", "frame values");
+        input.Documents.Should().Equal("a.txt\nfirst", "b.txt\nsecond", ElicitationTurnRouter.FrameValues(pending));
     }
 
-    [Fact]
-    public void TurnInput_HoldsEveryValueOfTheComposedMessage()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TurnInput_HoldsEveryValueOfTheComposedMessage(bool leaveOneOut)
     {
         // Two turns that differ in every value: once the scanned values are taken out, only the same fixed wording may be left.
         WordingWithoutScannedValues("K7").Should().Be(WordingWithoutScannedValues("Z9"));
 
-        static string WordingWithoutScannedValues(string id)
+        string WordingWithoutScannedValues(string id)
         {
-            var files = new[] { new ChatMessageAttachment($"name-{id}", "text/plain", $"text-{id}") };
-            var pending = new PendingInvocation
+            var input = ChatEndpoints.BuildTurnScanInput(
+                $"typed-{id}", [File($"name-{id}", $"text-{id}"), File($"other-{id}", $"more-{id}")], Pending(id));
+            if (leaveOneOut)
             {
-                GateId = $"gate-{id}",
-                SessionId = $"session-{id}",
-                TenantId = $"tenant-{id}",
-                ToolId = $"tool-{id}",
-                ArgsJson = $"args-{id}",
-                MissingFields = [$"field1-{id}", $"field2-{id}"],
-                DocumentRef = $"document-{id}",
-            };
-            var message = ElicitationTurnRouter.BuildAnswerFrame(
-                pending, ChatEndpoints.ComposeMessageWithAttachments($"typed-{id}", files));
-            var input = ChatEndpoints.BuildTurnScanInput(message, $"typed-{id}", files, ElicitationTurnRouter.FrameValues(pending));
+                input = input.Without!(new HashSet<int> { 0 });
+                input.ComposedMessage.Should().Contain($"name-{id}").And.NotContain($"text-{id}").And.Contain($"more-{id}");
+            }
 
             return input.Documents.SelectMany(d => d.Split('\n')).Append(input.TypedMessage)
-                .Aggregate(message, (text, value) => text.Replace(value, "*"));
+                .Aggregate(input.ComposedMessage, (text, value) => text.Replace(value, "*"));
         }
     }
+
+    [Theory]
+    [InlineData(700_000, 10, "long|long,short")] // the longest goes first, wherever it stands
+    [InlineData(10, 700_000, "short|long,short")]
+    [InlineData(700_000, 700_001, "long,short")]
+    [InlineData(10, 10, "long,short")] // fits in one scan, but was not accepted: no file is used
+    public void WithFewerFiles_LeavesOutTheLongestFirst_ThenAll(int first, int second, string expected)
+    {
+        var input = ChatEndpoints.BuildTurnScanInput(
+            "typed", [File("long", Numbered(first)), File("short", Numbered(second))], answered: null);
+
+        string.Join('|', input.WithFewerFiles().Select(i => string.Join(',', i.LeftOutFiles.Select(f => f.Name)))).Should().Be(expected);
+    }
+
+    private static ChatMessageAttachment File(string name, string text) => new(name, "text/plain", text);
+
+    private static PendingInvocation Pending(string id) => new()
+    {
+        GateId = $"gate-{id}",
+        SessionId = $"session-{id}",
+        TenantId = $"tenant-{id}",
+        ToolId = $"tool-{id}",
+        ArgsJson = $"args-{id}",
+        MissingFields = [$"field1-{id}", $"field2-{id}"],
+        DocumentRef = $"document-{id}",
+    };
 
     // ── helpers ─────────────────────────────────────────────────────────────────────────
 

@@ -1,6 +1,7 @@
 using FluentAssertions;
 using Sprk.Bff.Api.Services.Ai.Context;
 using Xunit;
+using static Sprk.Bff.Api.Tests.Services.Ai.Sessions.ModelFileNameTests;
 
 namespace Sprk.Bff.Api.Tests.Services.Ai.Context;
 
@@ -50,6 +51,11 @@ public sealed class StatedProfileRendererTests
 
         StatedProfileRenderer.Render(FullProfile()).Should().Be(expected);
     }
+
+    [Fact]
+    public void Render_PracticeAreaNames_AreOneLineWithoutDoubleQuotes() =>
+        StatedProfileRenderer.Render(new StatedProfile { PracticeAreaNames = new[] { Name } })
+            .Should().EndWith($"\n- Practice Areas: {Shown}");
 
     [Fact]
     public void Render_FreeTextField_IsGuillemetWrapped_AndGuardLinePrecedes()

@@ -76,8 +76,11 @@ export interface MyAssistantDialogProps {
   workOffices?: ReadonlyArray<WorkOffice>;
   /** Initial field values (prefilled from an existing profile, or empty on first run). */
   initialValues?: Partial<UserProfileFormValues>;
-  /** Persist the questionnaire. Rejects on failure (surfaced as an inline error). */
-  onSubmit: (values: UserProfileFormValues) => Promise<void>;
+  /**
+   * Persist the questionnaire. Rejects on failure (surfaced as an inline error). A resolved text is a note about the
+   * saved profile: the dialog stays open and shows it.
+   */
+  onSubmit: (values: UserProfileFormValues) => Promise<string | void>;
   /** True while any load of practice areas / offices / initial values is in flight. */
   loading?: boolean;
 }
@@ -190,6 +193,12 @@ export const MyAssistantDialog: React.FC<MyAssistantDialogProps> = ({
 
   const [saving, setSaving] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
+  const [note, setNote] = React.useState<string | null>(null);
+
+  // Cleared on close only: the save itself changes `initialValues`, which must not take the note away.
+  React.useEffect(() => {
+    if (!open) setNote(null);
+  }, [open]);
 
   // Re-seed field state each time the dialog opens (prefill from the latest server values). The
   // free-text focus/preference columns are decoded back into selected chips (MA-4).
@@ -232,16 +241,18 @@ export const MyAssistantDialog: React.FC<MyAssistantDialogProps> = ({
 
   const handleSubmit = React.useCallback(async () => {
     setError(null);
+    setNote(null);
     setSaving(true);
     try {
-      await onSubmit({
+      const saved = await onSubmit({
         primaryRole: role,
         practiceAreaIds: selectedPractice,
         focusAreas: encodeChipSelection(focusChipIds, FOCUS_AREA_CHIPS),
         officeLocation: office,
         assistantPreferences: encodeChipSelection(prefChipIds, PREFERENCE_CHIPS),
       });
-      onClose();
+      if (saved) setNote(saved);
+      else onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not save your profile. Please try again.');
     } finally {
@@ -279,6 +290,12 @@ export const MyAssistantDialog: React.FC<MyAssistantDialogProps> = ({
             {error ? (
               <MessageBar intent="error" data-testid="my-assistant-error">
                 <MessageBarBody>{error}</MessageBarBody>
+              </MessageBar>
+            ) : null}
+
+            {note ? (
+              <MessageBar intent="warning" layout="multiline" data-testid="my-assistant-note">
+                <MessageBarBody>{note}</MessageBarBody>
               </MessageBar>
             ) : null}
 
@@ -445,7 +462,7 @@ export const MyAssistantDialog: React.FC<MyAssistantDialogProps> = ({
                 disabled={busy}
                 data-testid="my-assistant-cancel"
               >
-                Cancel
+                {note ? 'Close' : 'Cancel'}
               </Button>
               <div className={styles.rightActions}>
                 {step > 0 ? (

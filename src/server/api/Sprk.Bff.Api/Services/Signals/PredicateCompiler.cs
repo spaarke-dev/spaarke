@@ -401,7 +401,8 @@ public sealed partial class PredicateCompiler
         Compile(ruleBodyJson, subjectId, RuleType.Existence);
 
     /// <summary><see cref="Compile(string, Guid?)"/> for a named rule type (task 025): Existence or Threshold; Switch is refused.</summary>
-    public CompiledPredicate Compile(string ruleBodyJson, Guid? subjectId, RuleType ruleType)
+    /// <param name="endedBatches">The import batches whose rows count (<see cref="SignalGuardTerms"/>); null: only rows of no batch do.</param>
+    public CompiledPredicate Compile(string ruleBodyJson, Guid? subjectId, RuleType ruleType, IReadOnlyCollection<Guid>? endedBatches = null)
     {
         RequireCompilable(ruleType);
         using var doc = ParseBounded(ruleBodyJson);
@@ -414,7 +415,7 @@ public sealed partial class PredicateCompiler
                 $"Rule body failed {ruleType} schema validation: " + string.Join("; ", validation.Errors));
         }
 
-        return CompileParsed(doc.RootElement, subjectId, ruleType);
+        return CompileParsed(doc.RootElement, subjectId, ruleType, endedBatches, withBatchTerm: true, despiteFlag: null);
     }
 
     /// <summary>Only Existence and Threshold compile (Switch is deferred, D-16; every Billing type is evaluated only through
@@ -444,11 +445,17 @@ public sealed partial class PredicateCompiler
         CompileSchemaValidated(ruleBodyJson, subjectId, RuleType.Existence);
 
     /// <summary><see cref="CompileSchemaValidated(string, Guid?)"/> for a named rule type (task 025).</summary>
-    internal CompiledPredicate CompileSchemaValidated(string ruleBodyJson, Guid? subjectId, RuleType ruleType)
+    /// <param name="endedBatches">As in <see cref="Compile(string, Guid?, RuleType, IReadOnlyCollection{Guid}?)"/>: the run's batches for an
+    /// evaluation, null for a validation, which runs no query.</param>
+    /// <param name="withBatchTerm">False: the predicate also reads rows of a batch that has not ended (<see cref="SignalGuardTerms.For"/>).</param>
+    /// <param name="despiteFlag">The one record the run counts although it is flagged; null: none.</param>
+    internal CompiledPredicate CompileSchemaValidated(
+        string ruleBodyJson, Guid? subjectId, RuleType ruleType, IReadOnlyCollection<Guid>? endedBatches = null, bool withBatchTerm = true,
+        (string Table, Guid Id)? despiteFlag = null)
     {
         RequireCompilable(ruleType);
         using var doc = ParseBounded(ruleBodyJson);
-        return CompileParsed(doc.RootElement, subjectId, ruleType);
+        return CompileParsed(doc.RootElement, subjectId, ruleType, endedBatches, withBatchTerm, despiteFlag);
     }
 
     internal static JsonDocument ParseBounded(string? ruleBodyJson)
@@ -481,11 +488,12 @@ public sealed partial class PredicateCompiler
         "Rule body is not valid JSON: it contains text that cannot be read as a string (for example an unpaired " +
         "UTF-16 surrogate escape such as \\ud800).";
 
-    private CompiledPredicate CompileParsed(JsonElement root, Guid? subjectId, RuleType ruleType)
+    private CompiledPredicate CompileParsed(
+        JsonElement root, Guid? subjectId, RuleType ruleType, IReadOnlyCollection<Guid>? endedBatches, bool withBatchTerm, (string Table, Guid Id)? despiteFlag)
     {
         try
         {
-            return CompileParsedCore(root, subjectId, ruleType);
+            return CompileParsedCore(root, subjectId, ruleType, endedBatches ?? Array.Empty<Guid>(), withBatchTerm, despiteFlag);
         }
         catch (InvalidOperationException)
         {
@@ -498,7 +506,8 @@ public sealed partial class PredicateCompiler
         }
     }
 
-    private CompiledPredicate CompileParsedCore(JsonElement root, Guid? subjectId, RuleType ruleType)
+    private CompiledPredicate CompileParsedCore(
+        JsonElement root, Guid? subjectId, RuleType ruleType, IReadOnlyCollection<Guid> endedBatches, bool withBatchTerm, (string Table, Guid Id)? despiteFlag)
     {
         // Resolved once, so every clause in the query shares one anchor (to whole seconds, for a stable text).
         var nowUtc = TruncateToSeconds(_timeProvider.GetUtcNow().ToUniversalTime());
@@ -617,6 +626,12 @@ public sealed partial class PredicateCompiler
             readColumns.UnionWith(clause.GetProperty("filter").EnumerateObject().Select(f => (related, f.Name)));
             readColumns.Add((related, path));
 
+            if (isExists)
+            {
+                // Last in the filter, and not in ReadColumns: the guard terms are not the rule's. A notExists clause gets none.
+                linkFilter.Add(SignalGuardTerms.For(related, endedBatches, withBatchTerm, despiteFlag));
+            }
+
             entity.Add(new XElement("link-entity",
                 new XAttribute("name", related),
                 new XAttribute("from", path),
@@ -641,6 +656,8 @@ public sealed partial class PredicateCompiler
         {
             rootConditions.Add(NoDocketCandidates());
         }
+
+        rootConditions.AddRange(SignalGuardTerms.For(subject, endedBatches, withBatchTerm, despiteFlag));
 
         if (rootConditions.Count > 0)
         {
