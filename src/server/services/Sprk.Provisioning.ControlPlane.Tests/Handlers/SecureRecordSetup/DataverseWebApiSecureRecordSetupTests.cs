@@ -232,6 +232,26 @@ public sealed class DataverseWebApiSecureRecordSetupTests
         (await read.Should().ThrowAsync<SecureRecordSetupDataverseException>()).Which.Message.Should().Contain(missing);
     }
 
+    [Theory]
+    [InlineData("canread")]
+    [InlineData("cancreate")]
+    [InlineData("canupdate")]
+    public async Task W39c_AColumnsFieldPermissionWithoutAGrantValue_IsAFault_NeverNotAllowed(string missing)
+    {
+        var row = new Dictionary<string, object?>
+        {
+            ["_fieldsecurityprofileid_value"] = Role, ["entityname"] = "sprk_matter",
+            ["canread"] = 4, ["cancreate"] = 0, ["canupdate"] = 0,
+        };
+        (await Api(new Recorder().Respond(_ => Json(new { value = new[] { row } }))).ListFieldPermissionsAsync("sprk_a", CancellationToken.None))
+            .Should().Equal(new SecureSetupFieldPermission(Role, "sprk_matter", 4, 0, 0));
+        row[missing] = null;
+
+        var read = () => Api(new Recorder().Respond(_ => Json(new { value = new[] { row } }))).ListFieldPermissionsAsync("sprk_a", CancellationToken.None);
+
+        (await read.Should().ThrowAsync<SecureRecordSetupDataverseException>()).Which.Message.Should().Contain(missing);
+    }
+
     [Fact]
     public async Task W40_ApplicationUsers_AreFoundByApplicationId_AndTwoAreReturned()
     {

@@ -602,14 +602,22 @@ internal sealed class SecureRecordSetupWebApi
             .Select(r => new SecureSetupProfileUser(Id(r, "systemuserid"), OptionalId(r, "applicationid"))).ToArray();
 
     internal async Task<IReadOnlyList<SecureSetupFieldPermission>> ListFieldPermissionsAsync(string attributeLogicalName, CancellationToken ct)
-        => (await GetAllValuesAsync(
+    {
+        var what = $"Reading the field permissions on {attributeLogicalName}";
+        return (await GetAllValuesAsync(
                 $"fieldpermissions?$filter=attributelogicalname eq '{Literal(attributeLogicalName)}'" +
                 "&$select=entityname,canread,cancreate,canupdate,_fieldsecurityprofileid_value",
-                $"Reading the field permissions on {attributeLogicalName}", ct).ConfigureAwait(false))
+                what, ct).ConfigureAwait(false))
             .Select(r => new SecureSetupFieldPermission(
                 Id(r, "_fieldsecurityprofileid_value"), Text(r, "entityname") ?? string.Empty,
-                Int(r, "canread"), Int(r, "cancreate"), Int(r, "canupdate")))
+                Grant(r, "canread", what), Grant(r, "cancreate", what), Grant(r, "canupdate", what)))
             .ToArray();
+    }
+
+    /// <summary>A field permission's grant. An absent value is a fault, never "not allowed": the callers check that nobody holds more.</summary>
+    private static int Grant(JsonElement row, string property, string what)
+        => OptionalInt(row, property)
+           ?? throw new SecureRecordSetupDataverseException(SecureRecordSetupFaultKind.Other, $"{what}: a row has no '{property}'.");
 
     internal async Task<IReadOnlyList<SecureSetupProfileFieldPermission>> ListProfileFieldPermissionsAsync(Guid profileId, CancellationToken ct)
     {
@@ -620,13 +628,8 @@ internal sealed class SecureRecordSetupWebApi
                 what, ct).ConfigureAwait(false))
             .Select(r => new SecureSetupProfileFieldPermission(
                 Text(r, "entityname") ?? string.Empty, Text(r, "attributelogicalname") ?? string.Empty,
-                Grant(r, "canread"), Grant(r, "cancreate"), Grant(r, "canupdate"), Grant(r, "canreadunmasked")))
+                Grant(r, "canread", what), Grant(r, "cancreate", what), Grant(r, "canupdate", what), Grant(r, "canreadunmasked", what)))
             .ToArray();
-
-        // An absent value is never read as "not allowed": the caller checks that a profile grants nothing more.
-        static int Grant(JsonElement row, string property)
-            => OptionalInt(row, property)
-               ?? throw new SecureRecordSetupDataverseException(SecureRecordSetupFaultKind.Other, $"{what}: a row has no '{property}'.");
     }
 
     internal async Task<IReadOnlyList<Guid>> FindApplicationUsersAsync(Guid applicationId, CancellationToken ct)
