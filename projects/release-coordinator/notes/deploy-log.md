@@ -12,7 +12,7 @@ Newest first. One section per deploy or rollback: date, surface, commit, who ask
 - **messaging, archived emails PASS on the server** (3 existing test emails, each file returned with 200, text right). The email page itself shows the stored text, because its archive lookup names a missing column (#3487, older than this build). Not seen live: the after-create step of #5056 (no email arrived or saved since).
 - **messaging, saved email PASS on the server** (word-add-in's marked test save 04:51:14Z, 202): filed on the test matter, owner and access permission as on a save before 120, archived file 200. The after-create step left no trace to read, so this shows an unharmed save, not that the step did work. The Outlook screen itself was not used.
 - **Looks open:** IP, messaging (a new incoming email), ebilling, mcp-r3.
-- **Watch:** running, 04:32Z to 05:04Z.
+- **Watch 04:32Z to 05:04Z PASSED:** 100 requests, 0 with 5xx, one 400 (04:38:33Z, `PATCH /api/communications/{id}/filing`, during messaging's look: opening a saved communication's form sends a filing request, messaging's D39, not from this build), no exception, no error line, no failed dependency, one process start, no failed job in the gate's list, no lock fault, no event taken twice; queues 0 active and dead letters unchanged at 05:06:37Z. The one save ended 202, no job Failed.
 
 ## 2026-12-31: Two IP column locks on dev (by uac-r2)
 
