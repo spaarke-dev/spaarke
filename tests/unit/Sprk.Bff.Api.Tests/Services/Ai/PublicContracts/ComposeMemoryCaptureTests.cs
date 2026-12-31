@@ -20,6 +20,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using Sprk.Bff.Api.Services.Ai.Memory;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
+using Sprk.Bff.Api.Tests.Integration.Seam.Ai.Memory;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Services.Ai.PublicContracts;
@@ -32,7 +33,7 @@ public sealed class ComposeMemoryCaptureTests
     private readonly Mock<IMemoryItemStore> _store = new(MockBehavior.Strict);
 
     private ComposeMemoryCapture CreateSut() =>
-        new(_store.Object, NullLogger<ComposeMemoryCapture>.Instance);
+        new(_store.Object, SavedTexts.AllPass.Check, NullLogger<ComposeMemoryCapture>.Instance);
 
     private static ComposeMemoryProvenance Provenance(string? createdBy = null) => new()
     {

@@ -867,7 +867,7 @@ public static class PinnedMemoryEndpoints
     /// The check of a pin's title and text before it is stored: <see langword="null"/> to store it, else the answer to return.
     /// Every create and update goes through it, after the access answers.
     /// </summary>
-    private static async Task<IResult?> RefuseTextAsync(
+    internal static async Task<IResult?> RefuseTextAsync(
         SavedTextCheck textCheck, string title, string content, HttpContext httpContext, ILogger logger, CancellationToken ct)
     {
         var use = await textCheck.CheckAsync(title, content, ct);

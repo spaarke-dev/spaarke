@@ -87,6 +87,16 @@ public sealed record PendingInvocation
     /// </summary>
     public string? DocumentRef { get; init; }
 
+    /// <summary>
+    /// The record that the conversation was about when the invocation was suspended (<see cref="RecordOf"/>); null in an entry that
+    /// was stored without it. The conversation can be about another record by the time the person confirms.
+    /// </summary>
+    public string? ConversationRecord { get; init; }
+
+    /// <summary>The record that <paramref name="session"/> is about, as one value to compare; empty when it is about none.</summary>
+    public static string RecordOf(ChatSession session) =>
+        session.HostContext is { } host ? $"{host.EntityType?.Trim()}:{host.EntityId?.Trim()}".ToLowerInvariant() : string.Empty;
+
     /// <summary>Human-readable title for the confirmation presentation (e.g. "Create matter record").</summary>
     public string? Title { get; init; }
 
