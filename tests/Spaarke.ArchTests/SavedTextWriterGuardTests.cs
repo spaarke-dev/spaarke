@@ -1,6 +1,7 @@
 using System.Text.RegularExpressions;
 using Mono.Cecil;
 using Sprk.Bff.Api.Services.Ai.Memory;
+using Sprk.Bff.Api.Services.Ai.PublicContracts;
 using Xunit;
 
 namespace Spaarke.ArchTests;
@@ -98,7 +99,7 @@ public sealed partial class SavedTextWriterGuardTests
         return type.FullName + "." + (Written().Match(name) is { Success: true } match ? match.Groups[1].Value : name);
     }
 
-    [GeneratedRegex(@"^<(\w+)>")]
+    [GeneratedRegex(@"^<+(\w+)>")]
     private static partial Regex Written();
 }
 

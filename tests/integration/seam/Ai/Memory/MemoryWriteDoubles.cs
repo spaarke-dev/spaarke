@@ -39,6 +39,11 @@ internal sealed class SavedTexts : IPromptShieldService
     public static SavedTexts Refusing(string words) =>
         new(text => text.Contains(words, StringComparison.Ordinal) ? ResultOf("refused") : PromptShieldResult.Safe(1));
 
+    /// <summary>Gives no answer until it is cancelled for the texts that <paramref name="isHeld"/> names; refuses every other one.</summary>
+    public static SavedTexts NeverEnding(Func<string, bool> isHeld) => new(_ => ResultOf("refused")) { _isHeld = isHeld };
+
+    private Func<string, bool> _isHeld = _ => false;
+
     private static PromptShieldResult ResultOf(string answer) => answer switch
     {
         "refused" => new PromptShieldResult(true, PromptShieldBlockReason.DocumentInjection, "DocumentAttack", [0], 1),
@@ -47,7 +52,7 @@ internal sealed class SavedTexts : IPromptShieldService
         _ => throw new ArgumentOutOfRangeException(nameof(answer), answer, null),
     };
 
-    public Task<PromptShieldResult> ScanAsync(PromptShieldRequest request, CancellationToken ct = default)
+    public async Task<PromptShieldResult> ScanAsync(PromptShieldRequest request, CancellationToken ct = default)
     {
         var text = string.Join('\n', request.Documents!);
         lock (Checked)
@@ -55,16 +60,22 @@ internal sealed class SavedTexts : IPromptShieldService
             Checked.Add(text);
         }
 
-        return Task.FromResult(_answer(text));
+        if (_isHeld(text))
+        {
+            await Task.Delay(Timeout.Infinite, ct);
+        }
+
+        return _answer(text);
     }
 }
 
-/// <summary>A stored chat about one record, or about none.</summary>
-internal sealed class HostedSessions(ChatHostContext? host) : ChatSessionManager(
+/// <summary>A stored chat about one record, or about none; it is found only by an id as chats have it (32 digits).</summary>
+internal sealed class HostedSessions(ChatHostContext? host, bool cannotBeRead = false) : ChatSessionManager(
     Mock.Of<ITenantCache>(), Mock.Of<IChatDataverseRepository>(), NullLogger<ChatSessionManager>.Instance)
 {
-    public override Task<ChatSession?> GetSessionAsync(string tenantId, string sessionId, CancellationToken ct = default) =>
-        Task.FromResult<ChatSession?>(new ChatSession(
+    internal override Task<ChatSession?> GetSessionReportingFaultsAsync(string tenantId, string sessionId, CancellationToken ct = default) =>
+        cannotBeRead ? throw new InvalidOperationException("The store did not answer.")
+        : Task.FromResult(!Guid.TryParseExact(sessionId, "N", out _) ? null : new ChatSession(
             sessionId, tenantId, DocumentId: null, PlaybookId: null, CreatedAt: DateTimeOffset.UnixEpoch,
             LastActivity: DateTimeOffset.UnixEpoch, Messages: [], HostContext: host));
 }

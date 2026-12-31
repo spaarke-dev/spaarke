@@ -110,6 +110,23 @@ public sealed class ComposeMemoryCaptureRecallTests
         texts.Checked.Should().HaveCount(4, "one check of all three, then one of each");
     }
 
+    // The person's save waits for the capture: a check that does not end is given up, and the save goes on.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Capture_GivesUpACheckThatDoesNotEnd(bool onlyTheSingleOnes)
+    {
+        var store = new FakeMemoryItemStore();
+        var texts = SavedTexts.NeverEnding(text => !onlyTheSingleOnes || !text.Contains("Two", StringComparison.Ordinal));
+
+        var capture = new ComposeMemoryCapture(store, texts.Check, NullLogger<ComposeMemoryCapture>.Instance)
+            .CaptureRecordInsightsAsync(SubjectType, Guid.NewGuid().ToString(), [Term("A", "one"), Term("Two", "two")],
+                new ComposeMemoryProvenance { TenantId = Tenant }, CancellationToken.None);
+
+        (await capture.WaitAsync(TimeSpan.FromSeconds(30))).Count.Should().Be(0);
+        store.All.Should().BeEmpty();
+    }
+
     [Fact]
     public async Task Capture_ChecksAllInsightsInOneCall_WhenNoneIsRefused()
     {

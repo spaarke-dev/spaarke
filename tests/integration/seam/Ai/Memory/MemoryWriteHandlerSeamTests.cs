@@ -208,6 +208,41 @@ public class MemoryWriteHandlerSeamTests
     }
 
     [Fact]
+    public async Task RecordScopeCapture_SaysToTryAgain_WhenTheChatCannotBeRead()
+    {
+        var store = new FakeMemoryItemStore();
+        var (handler, tool) = Build(store, sessionCannotBeRead: true);
+
+        var result = await handler.ExecuteChatAsync(
+            RecordContext(Guid.NewGuid(), Args("record", "keyFact", "Governing law", "New York")), tool, CancellationToken.None);
+
+        result.ErrorMessage.Should().Be(MemoryWriteHandler.RecordNotAnsweredDetail);
+        store.All.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("matter:22222222-2222-2222-2222-222222222222", true)]
+    [InlineData("matter:33333333-3333-3333-3333-333333333333", false)]
+    [InlineData("", false)] // the chat was about no record when the call was proposed
+    [InlineData(null, true)] // not a confirmed call
+    public async Task RecordScopeCapture_ConfirmedLater_StoresOnlyWhenTheChatIsStillAboutTheSameRecord(string? confirmedFor, bool isStored)
+    {
+        var store = new FakeMemoryItemStore();
+        var (handler, tool) = Build(store, Matter(Guid.Parse("22222222-2222-2222-2222-222222222222")));
+
+        var result = await handler.ExecuteChatAsync(
+            RecordContext(Guid.NewGuid(), Args("record", "keyFact", "Governing law", "New York")) with { ConfirmedForRecord = confirmedFor },
+            tool, CancellationToken.None);
+
+        result.Success.Should().Be(isStored);
+        store.All.Should().HaveCount(isStored ? 1 : 0);
+        if (!isStored)
+        {
+            result.ErrorMessage.Should().Be(MemoryWriteHandler.RecordChangedDetail);
+        }
+    }
+
+    [Fact]
     public async Task RecordScopeCapture_AsksAsThePersonOnTheRecordOfTheChat()
     {
         var project = Guid.NewGuid();
@@ -322,10 +357,11 @@ public class MemoryWriteHandlerSeamTests
     private static ChatHostContext Matter(Guid id) => new("matter", id.ToString());
 
     private static (MemoryWriteHandler handler, AnalysisTool tool) Build(
-        IMemoryItemStore store, ChatHostContext? host = null, FixedRights? rights = null, SavedTexts? texts = null)
+        IMemoryItemStore store, ChatHostContext? host = null, FixedRights? rights = null, SavedTexts? texts = null,
+        bool sessionCannotBeRead = false)
     {
         var handler = new MemoryWriteHandler(
-            store, new HostedSessions(host), rights ?? new FixedRights(AccessRights.Read | AccessRights.AppendTo),
+            store, new HostedSessions(host, sessionCannotBeRead), rights ?? new FixedRights(AccessRights.Read | AccessRights.AppendTo),
             FixedRights.Request(), (texts ?? SavedTexts.AllPass).Check, TimeProvider.System, NullLogger<MemoryWriteHandler>.Instance);
         var tool = new AnalysisTool
         {

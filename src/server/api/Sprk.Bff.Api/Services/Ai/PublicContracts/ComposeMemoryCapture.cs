@@ -146,29 +146,29 @@ public sealed class ComposeMemoryCapture : IComposeMemoryCapture
         return ComposeMemoryCaptureOutcome.Captured(captured);
     }
 
-    /// <summary>How long the checks of single insights may take together: the person's save waits for this capture.</summary>
-    private static readonly TimeSpan SingleChecksLimit = TimeSpan.FromSeconds(5);
+    /// <summary>How long the checks of one capture may take together: the person's save waits for it.</summary>
+    private static readonly TimeSpan ChecksLimit = TimeSpan.FromSeconds(5);
 
     private const int SingleChecksAtOnce = 8;
 
     /// <summary>
     /// The insights that may be saved. All of them are checked in one text; only when that one is refused, each by itself, so that
-    /// one insight does not drop the others. An insight without an answer is left out: the next save brings it again.
+    /// one insight does not drop the others. An insight that has no answer when the time is up is left out of this capture.
     /// </summary>
     private async Task<IReadOnlyList<ComposeInsight>> SelectAllowedAsync(IReadOnlyList<ComposeInsight> insights, CancellationToken ct)
     {
-        var all = string.Join('\n', insights.Select(i => $"{i.Key}\n{i.Value}"));
-        var together = await _textCheck.CheckAsync(string.Empty, all, ct).ConfigureAwait(false);
-        if (together != SavedTextUse.Refused)
-        {
-            return together == SavedTextUse.Allowed ? insights : [];
-        }
-
         var isAllowed = new bool[insights.Count];
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        limit.CancelAfter(SingleChecksLimit);
+        limit.CancelAfter(ChecksLimit);
         try
         {
+            var all = string.Join('\n', insights.Select(i => $"{i.Key}\n{i.Value}"));
+            var together = await _textCheck.CheckAsync(string.Empty, all, limit.Token).ConfigureAwait(false);
+            if (together != SavedTextUse.Refused)
+            {
+                return together == SavedTextUse.Allowed ? insights : [];
+            }
+
             await Parallel.ForEachAsync(
                 Enumerable.Range(0, insights.Count),
                 new ParallelOptions { MaxDegreeOfParallelism = SingleChecksAtOnce, CancellationToken = limit.Token },
@@ -177,7 +177,7 @@ public sealed class ComposeMemoryCapture : IComposeMemoryCapture
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
-            // The time is up: what has no answer by now is left out.
+            // The time is up.
         }
 
         return insights.Where((_, i) => isAllowed[i]).ToList();

@@ -7,6 +7,7 @@ using Sprk.Bff.Api.Api.Filters;
 using Sprk.Bff.Api.Api.Memory;
 using Sprk.Bff.Api.Infrastructure.Auth;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
+using Sprk.Bff.Api.Models.Ai.Chat;
 using Sprk.Bff.Api.Services.Ai.Chat;
 using Sprk.Bff.Api.Services.Ai.Memory;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
@@ -136,6 +137,10 @@ public sealed class MemoryWriteHandler : IToolHandler
     /// <summary>What is said when the arguments name another record than the one of the chat.</summary>
     internal const string OtherRecordDetail =
         "Facts are stored only on the record this conversation is about. Nothing was stored.";
+
+    /// <summary>What is said when the chat is about another record than when the confirmed call was proposed.</summary>
+    internal const string RecordChangedDetail =
+        "This conversation is about another record now, so nothing was stored.";
 
     private readonly IMemoryItemStore _memoryItemStore;
     private readonly ChatSessionManager _sessionManager;
@@ -285,8 +290,24 @@ public sealed class MemoryWriteHandler : IToolHandler
         {
             // The subject is the record of the stored chat, never an id or a type from the arguments. It is read from the session,
             // because a call that was confirmed later carries no record in its context.
-            var host = (await _sessionManager
-                .GetSessionAsync(context.TenantId, context.ChatSessionId.ToString("N"), cancellationToken).ConfigureAwait(false))?.HostContext;
+            ChatSession? session;
+            try
+            {
+                session = await _sessionManager.GetSessionReportingFaultsAsync(
+                    context.TenantId, context.ChatSessionId.ToString("N"), cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+            {
+                _logger.LogWarning(ex, "MemoryWriteHandler ({Correlation}) could not read the conversation", correlationLogId);
+                return Fail(tool, startedAt, RecordNotAnsweredDetail, ToolErrorCodes.DependencyUnavailable);
+            }
+
+            if (session is not null && context.ConfirmedForRecord is { } confirmedFor && confirmedFor != PendingInvocation.RecordOf(session))
+            {
+                return Fail(tool, startedAt, RecordChangedDetail, ToolErrorCodes.ValidationFailed);
+            }
+
+            var host = session?.HostContext;
             if (host is null
                 || !SemanticSearchAuthorizationFilter.TryResolveAuthorizableEntitySet(host.EntityType?.Trim(), out var entitySet)
                 || !Guid.TryParse(host.EntityId?.Trim(), out var recordId) || recordId == Guid.Empty)
