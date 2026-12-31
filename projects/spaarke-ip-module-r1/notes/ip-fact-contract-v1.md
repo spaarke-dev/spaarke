@@ -1,10 +1,10 @@
-# IP fact contract — v1.13.0 (IP module ↔ rules engine)
+# IP fact contract — v1.14.0 (IP module ↔ rules engine)
 
-> **Contract version**: `1.13.0` · **Status**: 1.0.0–1.4.0 agreed by both sessions (2026-12-08; 1.4.0 requested by the rules engine for its task 203 drafts); 1.5.0 (provider scope, IP task 064h) pending the rules engine session; 1.6.0 (`renewalInstruction.belowFromPeriod`, IP task 064c-1) agreed in principle by the rules engine (2026-12-22, OQ-9 and OQ-10), its read lands with rules task 405f; 1.7.0 (a renewal history that cannot be read) and 1.8.0 (an unknown provider scope) agreed with the rules engine (2026-12-22); 1.9.0 (the reinstatement of a right) agreed with the rules engine (2026-12-23); 1.10.0 (the last Not payable period, and the raises of a period closed by a person) agreed with the rules engine (2026-12-25); 1.11.0 (the filing date of a right that came through the PCT, and its basis) agreed with the rules engine (2026-12-26); 1.12.0 (the filing date of a validation and of a unitary patent, and its basis) agreed with the rules engine (2026-12-27); 1.13.0 (a parent or family instruction from a later period ends the reading, `renewalInstruction.endedBy`) agreed with the rules engine (2026-12-29) · **Date**: 2026-12-29
+> **Contract version**: `1.14.0` · **Status**: 1.0.0–1.4.0 agreed by both sessions (2026-12-08; 1.4.0 requested by the rules engine for its task 203 drafts); 1.5.0 (provider scope, IP task 064h) pending the rules engine session; 1.6.0 (`renewalInstruction.belowFromPeriod`, IP task 064c-1) agreed in principle by the rules engine (2026-12-22, OQ-9 and OQ-10), its read lands with rules task 405f; 1.7.0 (a renewal history that cannot be read) and 1.8.0 (an unknown provider scope) agreed with the rules engine (2026-12-22); 1.9.0 (the reinstatement of a right) agreed with the rules engine (2026-12-23); 1.10.0 (the last Not payable period, and the raises of a period closed by a person) agreed with the rules engine (2026-12-25); 1.11.0 (the filing date of a right that came through the PCT, and its basis) agreed with the rules engine (2026-12-26); 1.12.0 (the filing date of a validation and of a unitary patent, and its basis) agreed with the rules engine (2026-12-27); 1.13.0 (a parent or family instruction from a later period ends the reading, `renewalInstruction.endedBy`) agreed with the rules engine (2026-12-29); 1.14.0 (`priorityClaim`) agreed with the rules engine (2026-12-31) · **Date**: 2026-12-31
 > **Owner (producer side)**: `spaarke-ip-module-r1` (record shape, integrity, the BFF write path for IP tables)
 > **Consumer**: `spaarke-rules-engine-r1` (fact resolver, `CreateFamilyMembers`, `CycleSchedule`, executor)
 > **Sources**: IP design v0.4.2 §5, §8, §9.3, §11, §11.1 (v0.4.2 adds §5.3 identity, §5.5.5 stages and closed reasons, §8 run key, duplicate check and filing-plan facts); spec FR-21, FR-23; rules engine design v0.5.2 §5.3, §6.7, §8.6–§8.8, §14.1 (read, not edited)
-> **Agreed by rules engine session**: ☑ 1.0.0–1.2.0, 2026-12-08 (its commits a2b8539bf7, 2347620685) · ☑ 1.3.0, 2026-12-08 (its commit 8d14e254ad) · ☐ 1.5.0 (§1.12 `renewalScope`, §3.3, §3.6; requested by rules task 405) · ☑ 1.7.0, 2026-12-22 · ☑ 1.8.0, 2026-12-22 · ☑ 1.9.0, 2026-12-23 (§1.12 `renewal.reinstatement`, §1.14a, §3.3) · ☑ 1.10.0, 2026-12-25 (§1.12 `renewal.lastNotPayablePeriod`, §2.4), the meaning of `periodNumber` (§3.3) 2026-12-26 · ☑ 1.11.0, 2026-12-26 (§1.5 `dates.filing` and `dates.filingBasis`, §1.12) · ☑ 1.12.0, 2026-12-27 (the same two facts on `VALIDATION` and `UNITARY`, §1.12) · ☑ 1.13.0, 2026-12-29 (§1.12 `renewalInstruction.endedBy`, "Reading `renewalInstruction` for period N" and "What a person is told")
+> **Agreed by rules engine session**: ☑ 1.0.0–1.2.0, 2026-12-08 (its commits a2b8539bf7, 2347620685) · ☑ 1.3.0, 2026-12-08 (its commit 8d14e254ad) · ☐ 1.5.0 (§1.12 `renewalScope`, §3.3, §3.6; requested by rules task 405) · ☑ 1.7.0, 2026-12-22 · ☑ 1.8.0, 2026-12-22 · ☑ 1.9.0, 2026-12-23 (§1.12 `renewal.reinstatement`, §1.14a, §3.3) · ☑ 1.10.0, 2026-12-25 (§1.12 `renewal.lastNotPayablePeriod`, §2.4), the meaning of `periodNumber` (§3.3) 2026-12-26 · ☑ 1.11.0, 2026-12-26 (§1.5 `dates.filing` and `dates.filingBasis`, §1.12) · ☑ 1.12.0, 2026-12-27 (the same two facts on `VALIDATION` and `UNITARY`, §1.12) · ☑ 1.13.0, 2026-12-29 (§1.12 `renewalInstruction.endedBy`, "Reading `renewalInstruction` for period N" and "What a person is told") · ☑ 1.14.0, 2026-12-31 (§1.12 `priorityClaim`)
 > **Consumed by**: IP tasks 061 (fact read model), 062 (seam + stub engine), 063 (renewal output endpoint), 064 (pay/abandon, provider scope)
 
 ---
@@ -37,7 +37,7 @@ One document per right, read **as of** a timestamp. The engine's fact resolver (
 
 | Fact | Type | Source | Basis |
 |---|---|---|---|
-| `contractVersion` | string (semver) | constant `1.13.0` | §7 |
+| `contractVersion` | string (semver) | constant `1.14.0` | §7 |
 | `asOf` | UTC timestamp | read time | Bitemporal evaluation (rules engine §7.1) |
 | `referenceRelease` | string | content version of the filing-type, stage, closed-reason and link-type reference rows used (NFR-08) | §11.1 "filing types are versioned"; static analysis tests rules against a release |
 | `rightId` | guid | `sprk_ipright.sprk_iprightid` | §11 |
@@ -240,6 +240,35 @@ Only the normalised numbers are exposed, produced by the one shared normaliser (
 
 What the engine does with it is the engine's (rules engine R6): `OFF` plans nothing; `UNKNOWN` plans nothing and gives a review item, so a person is told (1.8.0); `MONITOR_ONLY` writes the row and the due and grace Tasks but no instruction Task and ignores the standing decision; a missing `renewalScope` plans nothing. An explicit `RIGHT` or `FAMILY` value beats the engine's own settings, and `DEFAULT` defers to them (FR-26). The BFF backs `OFF` and `UNKNOWN` up at W3 (§3.3). A scope change leaves existing open Tasks until the engine recalculates.
 
+**Whether priority is claimed (1.14.0).**
+
+| Fact | Type | Source | Basis |
+|---|---|---|---|
+| `priorityClaim.code` | code or null: `CLAIMED` · `NONE` | `sprk_priorityclaim` of the right that answers, and its claimed priority links (below). The object `priorityClaim` is in every document; only `code` can be null | A claim to an earlier filing date: priority, or the benefit of a US provisional |
+
+*Which right answers.* One right, by the route of the filing type:
+
+| The document's right | Answers |
+|---|---|
+| On `PCT_NATIONAL_PHASE` or `REGIONAL_PCT_PHASE` | its direct parent, when that is a PCT application (`WO-PAT-PCT`) |
+| On `VALIDATION` or `UNITARY` | its direct parent, when that is a European patent; when that patent is itself on `REGIONAL_PCT_PHASE`, the direct parent of the patent, when that is a PCT application |
+| On any other route | the right itself |
+
+When there is no such parent, when it is of another type, or when a right on the way was not read for this reader, `code` is null and is not named in `unavailableFacts`. No other right answers in its place: not the document's right, and not the European patent.
+
+*What it answers.* A **claimed priority link** is a link **from** the right that answers, with `sprk_claimed` true and the link type `PRIORITY` or `US_PROVISIONAL_BENEFIT`. No other link type counts (`CONTINUATION`, `CONTINUATION_IN_PART` and `DIVISIONAL` do not), and a link into the right does not. A link to a right outside the portfolio counts.
+
+| Stated on that right | A claimed priority link | `code` | Named in `unavailableFacts` |
+|---|---|---|---|
+| Priority claimed | yes or no | `CLAIMED` | no |
+| No priority claimed | no | `NONE`, also while the links are not all written | no |
+| No priority claimed | yes | null | no |
+| nothing | yes | `CLAIMED` | no |
+| nothing | no | null | only while the links **of that right** are not all written, by its own wizard run (§1.14a) |
+| an option value the BFF does not know | yes or no | null | yes |
+
+Null means "not known". A missing link is never `NONE`. Read as a person, the answer uses only rights and links that person may read. The links of a right two steps up are read for this fact only: `links`, `dates.earliestPriority`, the renewal facts and every other part of the document do not change with them.
+
 **The right's own renewal state (1.3.0; rules engine G-2).** Derived on read from the right's `sprk_iprenewal` rows; null when the right has no renewal row that counts; absent when its history cannot be read (1.7.0).
 
 **Which rows count (1.7.0; replaces the 1.4.0 text).** The rows judged are those whose stored right this is, and those at a computed right-level id of it (`IpRenewalRowId.RowIdOf` of right, design item and period). One judgement serves the read model, W3 and, for its one row, W5 (`IpRenewalHistory`):
@@ -306,7 +335,7 @@ One unreadable row makes the whole right's history unreadable, every design item
 
 ```json
 {
-  "contractVersion": "1.13.0",
+  "contractVersion": "1.14.0",
   "asOf": "2027-03-01T09:00:00Z",
   "referenceRelease": "ip-ref-2027.1",
   "rightId": "5b1c2d3e-0000-4000-8000-000000000101",
@@ -332,7 +361,8 @@ One unreadable row makes the whole right's history unreadable, every design item
   "renewalInstruction": { "code": "PAY_AUTO", "source": "RIGHT", "fromPeriod": 5, "serviceStartDate": null,
                           "belowFromPeriod": { "code": "DO_NOT_RENEW", "source": "FAMILY", "fromPeriod": 3, "serviceStartDate": null, "belowFromPeriod": null },
                           "endedBy": "FAMILY" },
-  "renewalScope": { "code": "ENGINE_MANAGED", "source": "DEFAULT" }
+  "renewalScope": { "code": "ENGINE_MANAGED", "source": "DEFAULT" },
+  "priorityClaim": { "code": "CLAIMED" }
 }
 ```
 
@@ -343,9 +373,9 @@ A right created by a family-wizard run (task 037b) has its links written by the 
 | Member | Type | Meaning |
 |---|---|---|
 | `linksPending` | bool, always present | `true` when the right's `planning.filingBatchId` is a wizard run id whose run row (`sprk_ipwizardrun`) is not Completed (Started, Completing or Failed). `false` when the run is Completed, when no run row exists, and for a right made outside a wizard. |
-| `unavailableFacts` | string[], present only when at least one fact is unavailable (1.7.0: also when `linksPending` is `false`) | The fact paths that are unavailable, in this order: `links` and `dates.earliestPriority` until the links are written; `renewal` when the right's renewal history cannot be read; `dates.nextRenewal` in a caller-scoped read, whenever the right's own `renewal` is named or the date itself is not available to the caller, whether or not there is a date; `renewal.reinstatement` when its latest reinstatement record is not one to be used (1.9.0); `parent.lastPaidPeriod` and `parent.lastPaidOn` when the parent's cannot (§1.12). While links are pending, `links` is `[]` and `dates.earliestPriority` is `null`; the engine must not read either as "no claim". `dates.nextRenewal` is then `null`, which is not "no date". That `null` and its entry occur in a caller-scoped read only; the document of a background read is unchanged. The other renewal facts are absent from the document. Both reasons can hold at once |
+| `unavailableFacts` | string[], present only when at least one fact is unavailable (1.7.0: also when `linksPending` is `false`) | The fact paths that are unavailable, in this order: `links` and `dates.earliestPriority` until the links are written; `renewal` when the right's renewal history cannot be read; `dates.nextRenewal` in a caller-scoped read, whenever the right's own `renewal` is named or the date itself is not available to the caller, whether or not there is a date; `renewal.reinstatement` when its latest reinstatement record is not one to be used (1.9.0); `parent.lastPaidPeriod` and `parent.lastPaidOn` when the parent's cannot (§1.12); `priorityClaim` when `priorityClaim.code` is null for one of the two reasons in §1.12 (1.14.0). While links are pending, `links` is `[]` and `dates.earliestPriority` is `null`; the engine must not read either as "no claim". `dates.nextRenewal` is then `null`, which is not "no date". That `null` and its entry occur in a caller-scoped read only; the document of a background read is unchanged. The other renewal facts are absent from the document. Both reasons can hold at once |
 
-**Hidden looks like absent (uac-r2 ruling 2a, 2026-12-13).** In a caller-scoped read (the HTTP route, a user batch) every related right the document would show (an ancestor on `parentChain` and `parent`, a child or designation, the other end of a `links` entry) is held to the caller's own Read on that right, in the right's own family or another. A right the caller cannot read, and every link that names it, are **absent**: the same document the caller would get if the row did not exist. For a related right there is no flag, count, note, diagnostic or `unavailableFacts` entry that appears only because something was hidden; `unavailableFacts` carries the links-pending reason and (1.7.0) an unreadable renewal history of the right itself or of a parent the document shows, (1.9.0) a reinstatement record of the right itself that is not one to be used, and the renewal facts, which follow the caller's rights on the renewal rows, and nothing else, and `linksPending` is a constant member. Derived values (`dates.earliestPriority`, `parentChain.earliestFilingDate`, `renewalInstruction.source`) are computed from what the caller can see, so they can differ from the background document. The background read (the engine's only read; `FactCaller.ForBackgroundRun`) sees everything. A consumer must not present a caller-scoped derived date as the authoritative deadline.
+**Hidden looks like absent (uac-r2 ruling 2a, 2026-12-13).** In a caller-scoped read (the HTTP route, a user batch) every related right the document would show (an ancestor on `parentChain` and `parent`, a child or designation, the other end of a `links` entry) is held to the caller's own Read on that right, in the right's own family or another. A right the caller cannot read, and every link that names it, are **absent**: the same document the caller would get if the row did not exist. For a related right there is no flag, count, note, diagnostic or `unavailableFacts` entry that appears only because something was hidden; `unavailableFacts` carries the links-pending reason and (1.7.0) an unreadable renewal history of the right itself or of a parent the document shows, (1.9.0) a reinstatement record of the right itself that is not one to be used, the renewal facts, which follow the caller's rights on the renewal rows, and (1.14.0) `priorityClaim`, for a right the caller can read, and nothing else, and `linksPending` is a constant member. Derived values (`dates.earliestPriority`, `parentChain.earliestFilingDate`, `renewalInstruction.source`, `priorityClaim.code`) are computed from what the caller can see, so they can differ from the background document. The background read (the engine's only read; `FactCaller.ForBackgroundRun`) sees everything. A consumer must not present a caller-scoped derived date as the authoritative deadline.
 
 **The one exception (uac-r2, 2026-12-13).** `family.firstFilingRightId` is a stored column of the family row, which the caller can read; it may name a right the caller cannot read. It is the only place a caller-scoped document can carry the id of a hidden right. Revisit when something writes the column with a value derived from hidden rights.
 
@@ -378,7 +408,7 @@ The raise happens **after the right's change set commits**, never inside it, so 
 
 | Field | Type | Meaning |
 |---|---|---|
-| `contractVersion` | string | `1.13.0` (the contract version; the payload is otherwise unchanged) |
+| `contractVersion` | string | `1.14.0` (the contract version; the payload is otherwise unchanged) |
 | `actionTypeCode` | code | The engine catalog's Action type code for this trigger. Who supplies it, and whether it varies by filing type or purpose: **OQ-4** |
 | `trigger` | code: `CREATED` · `CONFIRMED` | §2.1 |
 | `rightId` | guid | The new or confirmed right |
@@ -588,6 +618,7 @@ The contract carries **no** title, short title, mark text or name, goods and ser
 | 1.11.0 (clarification) | 2026-12-26 | No version change: no member, field or stored value changes. §2.1: a filing type change of an active right that has no creating Action raises CONFIRMED once, when the new type's Action type code is another one; at most one creating Action per right whatever its code. A filing type changed back finds the right's Action of that code again: it may run from an earlier date than the right has, which the answer of the change says, until the date is set again. §2.2: `idempotencyKey` carries the Action type code, which is now part of the creating Action's id. No creating Action existed under the earlier id on 2026-12-26; the count is repeated right before the first build with this id goes to an environment that already runs the IP module. | ☑ rules engine session, 2026-12-27 |
 | 1.12.0 | 2026-12-28 | MINOR. New value `PARENT_RECORDED` of the optional fact `dates.filingBasis` (§1.5). The meaning of `dates.filing` changes on `VALIDATION` and `UNITARY`: the filing date of the European patent, null when the recorded European patent contradicts it; the same for `parent.dates.filing`, `parentChain[].filingDate`, a link's `date` and the earliest priority made from it (§1.12). The sentence that a validation and a unitary patent keep their own filing date is gone. No stored value changes. An older document version is not rebuilt | ☑ rules engine session, 2026-12-27 |
 | 1.13.0 | 2026-12-29 | MINOR. A `PARENT` or `FAMILY` level of `renewalInstruction` with a `fromPeriod` above 1 ends the reading for every period once the reading reaches it: `ASK` (`DEFAULT`), no service start date, and no level behind it is asked (§1.12 "Reading `renewalInstruction` for period N"). A `fromPeriod` below 1 and an unknown `source` end it too. New optional member `renewalInstruction.endedBy` (`PARENT` · `FAMILY`), on the top object only, left out when it does not apply. The other members of `renewalInstruction` give the levels as stored, unchanged. W5's standing entry records no decision for a period whose reading ended, and takes back an earlier standing one (§3.6). W3 answers `ip_renewal.standing_pending` once when that opened a row whose engine values differ from those sent: the same period sent again updates it (§3.3). The sentence Tasks and screens show is in §1.12. The shared cases, `tests/fixtures/ip-renewal-instruction-levels/cases.json`, follow the rule. No stored value changes. An older document version is not rebuilt | ☑ rules engine session, 2026-12-29 |
+| 1.14.0 | 2026-12-31 | MINOR. New fact `priorityClaim` { `code`: `CLAIMED` · `NONE` or null } (§1.12), in every document. `unavailableFacts` can hold `priorityClaim` (§1.14a). It reads the new column `sprk_ipright.sprk_priorityclaim`. No other fact changes and no stored value changes. An older document version is not rebuilt | ☑ rules engine session, 2026-12-31: `asset.priorityClaim.code` is in its fingerprint's fact table, not counted |
 
 **Candidates for a later minor version** (not in design §11; add only when a rule needs them): patent term adjustment and extension days (§6.2 says they are columns), examination-request date, number of independent claims, US trademark register (principal or supplemental), office status code and date, firm reference number.
 

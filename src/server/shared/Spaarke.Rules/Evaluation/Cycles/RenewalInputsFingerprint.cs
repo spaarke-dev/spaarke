@@ -725,6 +725,7 @@ public static class RenewalInputsFingerprint
             "asset.planning.approvedOn",
             "asset.planning.filingBatchId",
             "asset.planning.targetFilingDate",
+            "asset.priorityClaim.code",
             "asset.renewal.lastPaidOn",
             "asset.renewalScope.source",
             "asset.status.closedReasonCode",
