@@ -5,6 +5,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Sprk.Bff.Api.Api.Ai;
 using Sprk.Bff.Api.Models.Ai.Chat;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
+using Sprk.Bff.Api.Services.Ai.Sessions;
 
 namespace Sprk.Bff.Api.Services.Ai.Chat;
 
@@ -514,7 +515,7 @@ public sealed class BindingCapabilityTool : AIFunction
         var told = string.Empty;
         if (sourceFiles is { Count: > 0 })
         {
-            told += $" It was made from the file(s) {string.Join(", ", sourceFiles.Select(name => $"\"{name}\""))}. " +
+            told += $" It was made from the file(s) {string.Join(", ", sourceFiles.Select(name => $"\"{ModelFileName.Of(name)}\""))}. " +
                     "Name them to the user.";
         }
 
