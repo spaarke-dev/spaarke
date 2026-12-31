@@ -289,6 +289,41 @@ public sealed class RulesDataLibrarySurfaceGuardTests
         ["IpFactRows.Int(column)"] = "which column of a row that was read gives the value; private, and the functions of IpFactRows name it (FactColumns)",
         ["IpFactRows.Flag(column)"] = "which column of a row that was read gives the value; private, and the functions of IpFactRows name it (FactColumns)",
         ["IpRenewalHistorySource.Columns"] = "the columns the judge needs, for a reader's query (StaticData)",
+        ["IpFactPageReader.FamiliesAsync(columns)"] = "private; one family column, or the family's list of IpFactRows",
+        ["IpFactPageReader.IdOf(column)"] = "which column of a row that was read names a record; private",
+        ["IpFactPageReader.LinksAsync(columns)"] = "private; a link's two ends, or the link's list of IpFactRows",
+        ["IpFactPageReader.Where(column)"] = "which column holds one of the ids; private",
+        ["IpFactPageReader.WhereAsync(columns)"] = "private; the reader's own lists, and those of IpFactRows",
+        ["IpFactPageReader.WhereAsync(filters)"] = "private; conditions on ids that the reader makes itself",
+        ["IpFactPageReader.WhereAsync(table)"] = "private; a table of Tables",
+        ["IpFactReadProof.Require(failing)"] = "the names of columns for an exception, no read",
+        ["IpFactReadProof.Require(table)"] = "the name of a table for an exception, no read",
+        ["IpFactReferenceTables.Named(table)"] = "the name of a table for an exception, no read",
+        ["IpSecureTeam.FirstTwoAsync(query)"] = "private; the two queries of this class",
+        ["IpSecureTeam.One(table)"] = "the name of a table for an exception, no read",
+        ["WholeRead.ByIdsAsync(columns)"] = "the columns of rows at known ids; its callers are in the library and pass a list of Columns or FactColumns",
+        ["WholeRead.ByIdsAsync(idColumn)"] = "the column of the row's own id",
+        ["WholeRead.ByIdsAsync(table)"] = "a table of Tables; its callers are in the library",
+        ["WholeRead.NotWhole(query)"] = "the query whose table an exception names, no read",
+        ["WholeRead.RowsAsync(query)"] = "a query of the library, or of the shared rule on ordinary rights, sent as it is but page by page",
+        ["WholeReadService.RetrieveAsync(columns)"] = "handed on as they are",
+        ["WholeReadService.RetrieveAsync(entityLogicalName)"] = "handed on as it is",
+        ["WholeReadService.RetrieveMultipleAsync(query)"] = "handed to WholeRead.RowsAsync",
+        ["WholeReadService.Spaarke.Dataverse.IGenericEntityService.AssociateAsync(entityLogicalName)"] = "part of the Dataverse service that the library does not use: throws, reads and writes nothing",
+        ["WholeReadService.Spaarke.Dataverse.IGenericEntityService.BulkUpdateAsync(entityLogicalName)"] = "part of the Dataverse service that the library does not use: throws, reads and writes nothing",
+        ["WholeReadService.Spaarke.Dataverse.IGenericEntityService.BulkUpdateAsync(updates)"] = "part of the Dataverse service that the library does not use: throws, reads and writes nothing",
+        ["WholeReadService.Spaarke.Dataverse.IGenericEntityService.DeleteAsync(entityLogicalName)"] = "part of the Dataverse service that the library does not use: throws, reads and writes nothing",
+        ["WholeReadService.Spaarke.Dataverse.IGenericEntityService.GetCollectionNavigationAsync(parentEntityLogicalName)"] = "part of the Dataverse service that the library does not use: throws, reads and writes nothing",
+        ["WholeReadService.Spaarke.Dataverse.IGenericEntityService.GetEntitySetNameAsync(entityLogicalName)"] = "part of the Dataverse service that the library does not use: throws, reads and writes nothing",
+        ["WholeReadService.Spaarke.Dataverse.IGenericEntityService.GetLookupNavigationAsync(childEntityLogicalName)"] = "part of the Dataverse service that the library does not use: throws, reads and writes nothing",
+        ["WholeReadService.Spaarke.Dataverse.IGenericEntityService.RetrieveByAlternateKeyAsync(columns)"] = "part of the Dataverse service that the library does not use: throws, reads and writes nothing",
+        ["WholeReadService.Spaarke.Dataverse.IGenericEntityService.RetrieveByAlternateKeyAsync(entityLogicalName)"] = "part of the Dataverse service that the library does not use: throws, reads and writes nothing",
+        ["WholeReadService.Spaarke.Dataverse.IGenericEntityService.RetrieveMultipleAsync(fetch)"] = "part of the Dataverse service that the library does not use: throws, reads and writes nothing",
+        ["WholeReadService.Spaarke.Dataverse.IGenericEntityService.UpdateAsync(entityLogicalName)"] = "part of the Dataverse service that the library does not use: throws, reads and writes nothing",
+        ["WholeReadService.Spaarke.Dataverse.IGenericEntityService.UpdateAsync(fields)"] = "part of the Dataverse service that the library does not use: throws, reads and writes nothing",
+        ["WholeReadService.Spaarke.Dataverse.IGenericEntityService.UpdateIfRowVersionMatchesAsync(entityLogicalName)"] = "part of the Dataverse service that the library does not use: throws, reads and writes nothing",
+        ["WholeReadService.Spaarke.Dataverse.IGenericEntityService.UpdateIfRowVersionMatchesAsync(fields)"] = "part of the Dataverse service that the library does not use: throws, reads and writes nothing",
+        ["IpWizardRunRows.Columns"] = "the three columns of a wizard run, for its reader's query (StaticData)",
         ["IpLastingReinstatement.Records"] = "the ids of the records that were judged, each with its code, no columns",
         ["Found.Records"] = "the same",
         ["Found.OlderNotTrusted"] = "the same, of the older records",
@@ -314,6 +349,8 @@ public sealed class RulesDataLibrarySurfaceGuardTests
         ["IpFactRows.DesignItemColumns"] = "the names of the columns a fact is made from, written once in code; its readers copy them into a query",
         ["IpFactRows.RenewalColumns"] = "the names of the columns a fact is made from, written once in code; its readers copy them into a query",
         ["IpFactRows.OwnershipColumns"] = "the names of the columns a fact is made from, written once in code; its readers copy them into a query",
+        ["IpFactPageReader.LinkEndColumns"] = "the names of a link's two ends, written once in code; private",
+        ["IpWizardRunRows.Columns"] = "the names of the three columns of a wizard run, written once in code; its reader copies them into a query",
         ["IpFactFilingDateParents.None"] = "the value for \"no parents were read\": two empty sets, open for reading only",
     };
 
@@ -553,7 +590,16 @@ public sealed class RulesDataLibrarySurfaceGuardTests
 
     [Fact(DisplayName = "414c: every parameter, settable property and field of Spaarke.Rules.Data through which a caller chooses columns or conditions is listed")]
     public void EveryColumnParameter_IsListed() =>
-        Assert.Equal(ColumnParameters.Keys.Order(StringComparer.Ordinal), ColumnParametersOf(RulesDataLibrary.Types));
+        AssertExact(ColumnParameters.Keys, ColumnParametersOf(RulesDataLibrary.Types));
+
+    /// <summary>The list and the library have the same entries, each once; the message names every one that is on one side only.</summary>
+    private static void AssertExact(IEnumerable<string> listed, IReadOnlyList<string> found)
+    {
+        var expected = listed.ToList();
+        Assert.True(found.Except(expected).Concat(expected.Except(found)).ToList() is [],
+            $"Not listed (see Maintenance):\n  {string.Join("\n  ", found.Except(expected))}\nListed but not there (remove it):\n  {string.Join("\n  ", expected.Except(found))}");
+        Assert.Equal(expected.Order(StringComparer.Ordinal), found);
+    }
 
     [Fact(DisplayName = "414c: Spaarke.Rules.Data has no static field that can hold state, but for the listed constant data")]
     public void TheLibrary_KeepsNothing()
@@ -561,7 +607,7 @@ public sealed class RulesDataLibrarySurfaceGuardTests
         var (notReadonly, constantData) = StaticFieldsOf(RulesDataLibrary.Types);
 
         Assert.True(notReadonly.Count == 0, "A static field that is not readonly keeps what a call left in it:\n  " + string.Join("\n  ", notReadonly));
-        Assert.Equal(StaticData.Keys.Order(StringComparer.Ordinal), constantData);
+        AssertExact(StaticData.Keys, constantData);
         Assert.All(StaticData, e => Assert.False(string.IsNullOrWhiteSpace(e.Value), e.Key));
     }
 
