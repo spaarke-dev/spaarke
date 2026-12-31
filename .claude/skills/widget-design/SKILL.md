@@ -9,6 +9,7 @@ alwaysApply: false
 # widget-design
 
 > **Category**: Development
+> **Last Reviewed**: 2026-12-30
 > **Last Updated**: 2026-11-25 (spaarkeai-mcp-bff-api-r1 task 051: implemented conventions)
 
 ---

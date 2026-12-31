@@ -9,6 +9,7 @@ alwaysApply: false
 # mcp-tool-handler
 
 > **Category**: Development
+> **Last Reviewed**: 2026-12-30
 > **Last Updated**: 2026-11-30 (Host/Origin check rule and its route guard, ISS-007 #2835, PR #3410). Rewritten 2026-11-25 by spaarkeai-mcp-bff-api-r1 task 051 from the implemented server.
 
 ---
