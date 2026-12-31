@@ -554,7 +554,8 @@ public partial class RecordOwnerAssignmentCensusTests
         new UnscannedWriter("IpKeyFieldChange.ParentMove.cs", "version-conditional write of an IP right's or family's key fields",
             "spaarke-ip-module-r1 task 030: the family is a secure root, so a right's family move (sprk_familyid, with its "
             + "sprk_regardingipfamily stamp) is a re-file: ReparentAsync decides the right's owner over the new family BEFORE the "
-            + "application's transaction runs inside it, and refuses without writing. The other key fields (office, filing type, numbers, IP "
+            + "application's transaction runs inside it, and refuses without writing. The transaction also writes the first filing right of the family "
+            + "the right leaves back as read, a cross-reference that files nothing. The other key fields (office, filing type, numbers, IP "
             + "type) are lookups to reference rows and scalars: no ownership parent, so they file nothing."),
         // (RecordMatchEndpoints.cs — the associate-record re-file — left with its routes: task 164, owner round 10 item 1.)
         new UnscannedWriter("DataverseUpdateHandler.cs", "generic update re-file (EntityReference values)",

@@ -84,6 +84,18 @@ public partial class IpKeyFieldChangeTests
                     row[columns[1]] = version;
                 return _familyReadFault is { } fault ? Task.FromException<Entity>(fault) : Task.FromResult(_familyIsRead ? row : null!);
             });
+        // The first filing right of the family a right was moved to: looked at after a move whose owner was not settled.
+        _appOnly.Setup(e => e.RetrieveAsync("sprk_ipfamily", It.Is<Guid>(id => id == OtherFamily || id == SecureFamily || id == OrdinaryFamily), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .Returns((string table, Guid id, string[] columns, CancellationToken token) =>
+            {
+                columns.Should().Equal("sprk_firstfilingrightid");
+                token.IsCancellationRequested.Should().BeFalse("the look does not end with the request");
+                _newFamilyReads++;
+                _onNewFamilyRead?.Invoke();
+                return _newFamilyFault is { } fault
+                    ? Task.FromException<Entity>(fault)
+                    : Task.FromResult(new Entity(table, id) { [columns[0]] = _newFamilysFirstFiling });
+            });
         _caller.Rows["sprk_iprightlinks"] = new Dictionary<string, object?> { ["value"] = Array.Empty<object>() };
         // Task 051: an office or IP type change lists the right's class rows and design items (none here).
         _caller.Rows["sprk_iptrademarkclasses"] = new Dictionary<string, object?> { ["value"] = Array.Empty<object>() };
@@ -348,6 +360,15 @@ public partial class IpKeyFieldChangeTests
 
     /// <summary>What the application reads of the family the right is in: its first filing right.</summary>
     private EntityReference? _firstFiling;
+
+    /// <summary>The first filing right of the other family, the fault of its read, and how often it was read.</summary>
+    private EntityReference? _newFamilysFirstFiling;
+
+    private Exception? _newFamilyFault;
+
+    private int _newFamilyReads;
+
+    private Action? _onNewFamilyRead;
 
     /// <summary>The version of that family as stored; <c>null</c>: a read that shows none.</summary>
     private long? _familyVersion = 81;

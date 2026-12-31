@@ -177,7 +177,7 @@ public partial class IpKeyFieldChangeTests
         await Refused("not_readable", readByTheApplication: false);
         _caller.Denied.Clear();
         _caller.Missing.Add(ChosenRow);
-        await Refused("not_readable", readByTheApplication: false);
+        await Refused("missing", readByTheApplication: false);
         _caller.Missing.Clear();
         _chosenFault = () => IpJobRows.Fault(unchecked((int)0x80040217));
         await Refused("missing", readByTheApplication: true);

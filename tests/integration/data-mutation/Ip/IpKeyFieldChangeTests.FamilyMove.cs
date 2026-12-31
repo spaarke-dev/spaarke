@@ -446,6 +446,39 @@ public partial class IpKeyFieldChangeTests
         _moveLog.Messages.Should().NotContain(m => m.Contains(Family.ToString("D")) || m.Contains(OtherFamily.ToString("D")), "a log names the right and the codes");
     }
 
+    [Theory]
+    [InlineData("put back", "the right", true)]
+    [InlineData("a third family", "the right", true)]
+    [InlineData("not read", "the right", true)]
+    [InlineData("put back", "a fault", true)]
+    [InlineData("put back", "another right", false)]
+    [InlineData("put back", "none", false)]
+    [InlineData("kept", "the right", false)]
+    public async Task FamilyMove_WhoseOwnerIsNotSettled_NamesTheAdministrator_WhenTheNewFamilyNamesARightThatIsNotInIt(string now, string named, bool administrator)
+    {
+        var leaving = FamilyMoveLeaving(now switch { "kept" => OtherFamily, "a third family" => ThirdFamily, _ => Family }, () =>
+        {
+            // Chosen while the right was in the new family.
+            _newFamilysFirstFiling = named switch
+            {
+                "the right" => new EntityReference("sprk_ipright", RightId),
+                "another right" => new EntityReference("sprk_ipright", PctOne),
+                _ => null,
+            };
+            _newFamilyFault = named == "a fault" ? new TimeoutException("down") : null;
+            if (now == "not read")
+                StoredRightRow["sprk_filingdate"] = "not a date";
+        });
+
+        Unsettled(await leaving, administrator ? ["Please ask your administrator to check this IP right."] : []);
+
+        _newFamilyReads.Should().Be(now == "kept" ? 0 : 1);
+        _transactions.Should().ContainSingle("nothing is written again");
+        var logged = _moveLog.Entries.Where(e => e.Message.Contains("ip_key_change.first_filing_to_check", StringComparison.Ordinal)).ToList();
+        logged.Count(e => e.Level == LogLevel.Error).Should().Be(administrator ? 1 : 0);
+        _moveLog.Messages.Should().NotContain(m => m.Contains(OtherFamily.ToString("D")), "a log names the right and the codes");
+    }
+
     // ── The real resolver and the real step after a re-file, on one Dataverse ──────────────────────────────────────
 
     private Guid? FamilyNow() => _rows.ValueOf<EntityReference>("sprk_ipright", RightId, "sprk_familyid")?.Id;
@@ -507,5 +540,38 @@ public partial class IpKeyFieldChangeTests
         _rows.ValueOf<EntityReference>("sprk_ipright", RightId, IpKeyChangePerson.Column).Should().Be(new EntityReference("systemuser", Caller));
         Owner().Should().Be(DataversePrincipalRef.Team(IpTeam));
         Requests().Should().HaveCount(2).And.AllSatisfy(r => r.Kinds.Should().Equal(IpFactsChangeKind.Family));
+    }
+
+    /// <summary>A first filing right that is chosen between the move and the put-back is found, whether the person is still there or not: the look comes after the
+    /// put-back has ended. The family the right is back in names what it named.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task FamilyMove_ThatIsPutBack_FindsTheFirstFilingRightThatWasChosenInBetween(bool personLeaves)
+    {
+        PhaseWorld(onPhase: false, parent: PctOne, filingDate: "2023-06-01");
+        var move = RealMove(PctOne, secureParents: []);
+        _firstFiling = new EntityReference("sprk_ipright", PctOne);
+        _rows.RefusingOwnerWritesOf(RightId);
+        using var request = new CancellationTokenSource();
+        var stored = _committed!;
+        _committed = requests =>
+        {
+            stored(requests);
+            FamilyNow().Should().Be(SecureFamily);
+            _newFamilysFirstFiling = new EntityReference("sprk_ipright", RightId);
+            if (personLeaves)
+                request.Cancel();
+        };
+        Guid? familyAtTheLook = null;
+        _onNewFamilyRead = () => familyAtTheLook = FamilyNow();
+
+        Unsettled(await Move(ToFamily(SecureFamily), move, request.Token), "Please ask your administrator to check this IP right.");
+
+        familyAtTheLook.Should().Be(Family, "the put-back has ended");
+        _newFamilyReads.Should().Be(1);
+        _moveLog.Entries.Should().ContainSingle(e => e.Message.Contains("ip_key_change.first_filing_to_check", StringComparison.Ordinal)).Which.Level.Should().Be(LogLevel.Error);
+        _transactions.Should().ContainSingle().Which.OfType<UpdateRequest>().Single(u => u.Target.Id == Family).Target["sprk_firstfilingrightid"]
+            .Should().Be(new EntityReference("sprk_ipright", PctOne), "the family the right leaves keeps its first filing right");
     }
 }

@@ -27,6 +27,10 @@ internal static partial class IpKeyFieldChange
     /// <summary>The log code of a second change request that could not be recorded (Error): an administrator looks at the rights it was for.</summary>
     internal const string SecondRequestNotRecordedCode = "ip_key_change.second_request_not_recorded";
 
+    /// <summary>The log code of a right that is not in the family it was moved to while that family names it as its first filing right, or was not read (Error): an
+    /// administrator looks at the first filing right of that family.</summary>
+    internal const string FirstFilingToCheckCode = "ip_key_change.first_filing_to_check";
+
     /// <summary>The log code of a new parent with more parents above it than are followed (<see cref="IpRightParents.MaxParentRights"/>). A limit, not a fault.</summary>
     internal const string ParentChainOverLimitCode = "ip_key_change.parent_chain_over_limit";
 
@@ -96,7 +100,7 @@ internal static partial class IpKeyFieldChange
     /// read as the application, after the person's own rights, Read on that family among them (<see cref="CallerMayMakeChangeAsync"/>).
     /// </summary>
     /// <remarks>The move is tied to the family as it is read here: <paramref name="beside"/> gets that family with the version of this same read and
-    /// its first filing right as read, for <see cref="ApplyAsync"/> to write back in the move's transaction on that version. So the move and a first
+    /// its first filing right as read, for <see cref="ApplyAsync"/> to write back in the move's transaction on that version. So this move and a first
     /// filing right that is chosen at the same moment (<see cref="FirstFilingChoiceRefusalAsync"/>) are never both saved, and of two moves out of one family at the
     /// same moment one is saved: the other is answered like any version conflict.</remarks>
     private static async Task<IResult?> FirstFilingRefusalAsync(
@@ -301,7 +305,8 @@ internal static partial class IpKeyFieldChange
     /// is now, each on its own and each within a time of its own: its creating Action gets the date the right holds, and a second change request sends the
     /// follow-up over the rights below, or for another family over the right, once more. Then the step after a re-file, unless the right is known to be back under its
     /// earlier parent, or in its earlier family (<see cref="ParentMove.IsUndone"/>): under a third one it runs. No Action is raised:
-    /// one the change calls for is spoken of, unless the right is known not to have the new filing type.
+    /// one the change calls for is spoken of, unless the right is known not to have the new filing type. Last, a right that is not known to be in the new family is looked for
+    /// as that family's first filing right (<see cref="FirstFilingToCheckAsync"/>).
     /// </summary>
     private static async Task<IResult> OwnerUnsettledAsync(
         ParentMove change, FamilyMove move, Access.SecureRemovalCaller secureExitCaller, string? why, IDataverseUserClient user, IGenericEntityService entities,
@@ -316,14 +321,43 @@ internal static partial class IpKeyFieldChange
         var recorded = await RecordSecondChangeAsync(change, entities, configuration, clock, logger, traceId).ConfigureAwait(false);
         if (!change.IsUndone(now))
             await AfterMoveAsync(id, change.OwningTeamBefore, move, secureExitCaller, null).ConfigureAwait(false);
+        var toCheck = change.OfFamily && change.Target is { } newFamily && now?.Family != newFamily
+            && await FirstFilingToCheckAsync(id, newFamily, entities, clock, logger, traceId).ConfigureAwait(false);
 
         return Infrastructure.Errors.ProblemDetailsHelper.RecordOwnerUnsettled("IP right", traceId, detail: string.Join(' ', (string[])
         [
             OwnerUnsettledDetail,
             .. actionLeft ? [KeyChangeNotice.ActionOtherDate.Message] : (string[])[],
             .. change.TypeThatRaises is { } raises && (now is null || now.FilingType == raises) ? [KeyChangeNotice.ActionNotCreated.Message] : (string[])[],
-            .. recorded ? (string[])[] : [change.OfFamily ? FamilyAdministratorDetail : AdministratorDetail],
+            .. recorded && !toCheck ? (string[])[] : [change.OfFamily ? FamilyAdministratorDetail : AdministratorDetail],
         ]));
+    }
+
+    /// <summary>
+    /// Whether <paramref name="family"/>, which <paramref name="right"/> was moved to and is not known to be in, names it as its first filing right, or could not be read: the
+    /// first filing right belongs to the family, and it can have been chosen while the right was there. Logged for an administrator; nothing is written. Never throws.
+    /// </summary>
+    private static async Task<bool> FirstFilingToCheckAsync(
+        Guid right, Guid family, IGenericEntityService entities, TimeProvider clock, ILogger logger, string traceId)
+    {
+        var why = "named";
+        try
+        {
+            using var time = new CancellationTokenSource(WriteTimeLimit.MaxCommitTime, clock);
+            var row = await entities.RetrieveAsync(IpFamilyInvariant.FamilyTable, family, [FirstFilingColumn], time.Token).ConfigureAwait(false);
+            if (row is null)
+                why = "no row";
+            else if (row.GetAttributeValue<EntityReference>(FirstFilingColumn)?.Id != right)
+                return false;
+        }
+        catch (Exception ex)
+        {
+            why = ex.GetType().Name;
+        }
+
+        logger.LogError("[IP-KEY-CHANGE] {Id}: the first filing right of the family the right was moved to has to be checked | Code: {Code} | Reason: {Reason} (traceId={TraceId})",
+            right, FirstFilingToCheckCode, why, traceId);
+        return true;
     }
 
     /// <summary>The right after an unsettled owner, read as the application.</summary>

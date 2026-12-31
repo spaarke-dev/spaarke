@@ -32,10 +32,14 @@ internal static partial class IpKeyFieldChange
     {
         var asked = new IpCallerQuestions(user);
         var mayRead = false;
+        var refusedAs = "not_readable";
         string? fault = null;
         try
         {
-            mayRead = (await asked.GetAsync($"{EntitySetByTable[IpFamilyInvariant.RightTable]}({right:D})?$select={IpFamilyInvariant.RightTable}id", ct).ConfigureAwait(false)).IsSuccess;
+            var read = await asked.GetAsync($"{EntitySetByTable[IpFamilyInvariant.RightTable]}({right:D})?$select={IpFamilyInvariant.RightTable}id", ct).ConfigureAwait(false);
+            mayRead = read.IsSuccess;
+            if (read.StatusCode == StatusCodes.Status404NotFound)
+                refusedAs = "missing";
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
@@ -50,7 +54,7 @@ internal static partial class IpKeyFieldChange
         }
 
         if (!mayRead)
-            return NotThere("not_readable");
+            return NotThere(refusedAs);
 
         Entity? row = null;
         try

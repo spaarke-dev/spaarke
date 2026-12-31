@@ -679,7 +679,7 @@ internal static partial class IpKeyFieldChange
         catch (Exception ex) when (asApplication is not null
                                    && (ex is DBConcurrencyException || SignalWriter.IsConcurrencyVersionMismatch(ex) || DataverseServiceClientImpl.IsAlternateKeyDuplicate(ex)))
         {
-            // The transaction names which of the two it was: the right or its Action changed since it was read, or the identity is taken.
+            // The transaction names which of the two it was: the right, its Action or the family it leaves changed since it was read, or the identity is taken.
             return RefusedAtTheWrite(entity, id, identityTaken: ex is not DBConcurrencyException && !SignalWriter.IsConcurrencyVersionMismatch(ex), logger, traceId);
         }
         catch (Exception ex) when (asApplication is not null && TransactionRefused(ex))
@@ -736,10 +736,10 @@ internal static partial class IpKeyFieldChange
 
         if (written.StatusCode == StatusCodes.Status412PreconditionFailed)
         {
-            // The row's version as it is now: unchanged, the 412 was the identity key; changed, someone wrote in between.
+            // The row's version as it is now: unchanged, the 412 was the identity key; changed, someone wrote in between. A family's key fields are in no identity.
             var now = await user.GetAsync($"{path}?$select=versionnumber", ct).ConfigureAwait(false);
             var unchanged = now is { IsSuccess: true, Body: { ValueKind: JsonValueKind.Object } nowRow } && VersionOf(nowRow) == version;
-            return RefusedAtTheWrite(entity, id, identityTaken: unchanged, logger, traceId);
+            return RefusedAtTheWrite(entity, id, identityTaken: unchanged && entity == IpFamilyInvariant.RightTable, logger, traceId);
         }
 
         logger.LogWarning("[IP-KEY-CHANGE] {Table} {Id}: the write failed (status {Status}, {ErrorCode}) (traceId={TraceId})",
