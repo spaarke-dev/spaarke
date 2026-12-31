@@ -82,6 +82,7 @@ public static class AiSafetyModule
         // classification (timeout vs error) is decided by the wrong layer. Both were previously pinned
         // at 100/120ms, a budget the Content Safety API cannot meet (measured 2026-08-23: p50 ~272ms,
         // 122 of 122 scans failed open over 90 days). Tracks the configured deadline + 50ms headroom.
+        // PromptShieldService sets its own limit per scan and turns this timeout off on its own client instances.
         var shieldTimeoutMs = configuration.GetValue<int?>(PromptShieldService.TimeoutMsConfigKey)
             ?? PromptShieldService.DefaultTimeoutMs;
         if (shieldTimeoutMs <= 0)

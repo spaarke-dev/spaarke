@@ -419,7 +419,7 @@ public sealed class InvoiceLineReviewEndpointsAuthorizationContractTests
     {
         await using var host = await Host.StartAsync();
         host.GrantAll();
-        host.Probe.CallerSystemUserId = null;
+        host.Probe.CallerSystemUserId = null; // the test filter lets the call pass; the real one may answer first (#5067)
 
         var response = await host.SendAsync(Request("POST", Single(), new { decisionId = Guid.NewGuid(), action = "accept" }));
 
@@ -449,12 +449,27 @@ public sealed class InvoiceLineReviewEndpointsAuthorizationContractTests
     {
         await using var host = await Host.StartAsync();
         host.GrantAll();
-        host.Probe.CallerSystemUserId = null;
+        host.Probe.CallerSystemUserId = null; // the test filter lets the call pass; the real one may answer first (#5067)
 
         var response = await host.SendAsync(Request("POST", Add, AddBody()));
 
         response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
         JsonNode.Parse(await response.Content.ReadAsStringAsync())!["reasonCode"]!.GetValue<string>().Should().Be("ebilling.decider.unresolved");
+        host.Entities.VerifyNoOtherCalls();
+    }
+
+    [Theory(DisplayName = "#5028: a line decision whose 'who is the caller' question Dataverse did not answer is 503 try again, and nothing is read")]
+    [MemberData(nameof(DecideRoutes))]
+    public async Task DecideRoutes_WhenTheIdentityIsNotAnswered_Return503_AndReadNothing(string method, string url, object? body)
+    {
+        await using var host = await Host.StartAsync();
+        host.GrantAll();
+        host.Probe.IdentityNotAnswered = true;
+
+        var response = await host.SendAsync(Request(method, url, body));
+
+        response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        JsonNode.Parse(await response.Content.ReadAsStringAsync())!["errorCode"]!.GetValue<string>().Should().Be(LineDecisionCodes.CheckUnavailable);
         host.Entities.VerifyNoOtherCalls();
     }
 

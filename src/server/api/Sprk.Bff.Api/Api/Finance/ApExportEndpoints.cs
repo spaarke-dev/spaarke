@@ -28,7 +28,7 @@ namespace Sprk.Bff.Api.Api.Finance;
 /// (never regenerated), through the same download pipeline as 090's file route (<see cref="StoredFileEndpoints.StreamServableAsync"/>), as an attachment
 /// named <c>ap-export-{batchId}.{format}</c>. Needs Read on the batch (uniform 404 otherwise), the right 090's route already asks for the same bytes.
 /// 400 <c>ebilling.export.invalid_format</c>; 404 <c>ebilling.export.file_not_available</c> (no such file on this batch, or the batch did not complete);
-/// 409 <c>file_scan_pending</c>; 503 <c>file_store_unavailable</c>.</para>
+/// 409 <c>file_scan_pending</c>; 503 <c>file_store_unavailable</c>, or <c>ebilling.export.unavailable</c> when Dataverse did not answer who the caller is (#5028).</para>
 /// <para><b>Mark Paid (151a).</b> <c>POST invoices/{invoiceId}/mark-paid</c> moves Sent to AP to Paid through <see cref="IInvoiceLifecycleService"/>
 /// only. The invoice needs the decide right and <c>finance.read</c> (<see cref="ApExportAuthorization.PaymentRouteTargets"/>; uniform 404 otherwise).
 /// Any other current status, including Paid, is 409 with the lifecycle's own reason code (<c>invoice.transition_not_allowed</c>) and
@@ -217,10 +217,12 @@ public static class ApExportEndpoints
             return InvoiceLineReviewEndpoints.Refused(StatusCodes.Status400BadRequest, ApExportCodes.InvalidRequest, "A request body is required.");
         }
 
-        if (await PlaybookAuthorizationFilter.ResolveCallerSystemUserIdAsync(httpContext, ct) is not { } systemUserId)
+        var (systemUserId, unidentified) = await FinanceCaller.IdentifyAsync(
+            httpContext, ApExportCodes.CallerUnresolved, "Your user could not be identified, so nothing was exported.",
+            ApExportCodes.Unavailable, ct);
+        if (unidentified is not null)
         {
-            return ProblemDetailsHelper.Forbidden(
-                ApExportCodes.CallerUnresolved, "Your user could not be identified, so nothing was exported.", httpContext.TraceIdentifier);
+            return unidentified;
         }
 
         var result = await service.CreateBatchAsync(request, Caller(httpContext), systemUserId, ct);
@@ -256,10 +258,12 @@ public static class ApExportEndpoints
             return InvoiceLineReviewEndpoints.Refused(StatusCodes.Status400BadRequest, ApExportCodes.InvalidFormat, "The format must be csv or json.");
         }
 
-        if (await PlaybookAuthorizationFilter.ResolveCallerSystemUserIdAsync(httpContext, ct) is not { } systemUserId)
+        var (systemUserId, unidentified) = await FinanceCaller.IdentifyAsync(
+            httpContext, ApExportCodes.CallerUnresolved, "Your user could not be identified, so nothing was served.",
+            ApExportCodes.Unavailable, ct);
+        if (unidentified is not null)
         {
-            return ProblemDetailsHelper.Forbidden(
-                ApExportCodes.CallerUnresolved, "Your user could not be identified, so nothing was served.", httpContext.TraceIdentifier);
+            return unidentified;
         }
 
         var logger = loggerFactory.CreateLogger(typeof(ApExportEndpoints).FullName!);
@@ -304,10 +308,12 @@ public static class ApExportEndpoints
     private static async Task<IResult> EmailToAp(
         Guid batchId, ApExportEmailRequest? request, ApExportDeliveryService service, HttpContext httpContext, CancellationToken ct)
     {
-        if (await PlaybookAuthorizationFilter.ResolveCallerSystemUserIdAsync(httpContext, ct) is not { } systemUserId)
+        var (systemUserId, unidentified) = await FinanceCaller.IdentifyAsync(
+            httpContext, ApExportCodes.CallerUnresolved, "Your user could not be identified, so nothing was sent.",
+            ApExportCodes.Unavailable, ct);
+        if (unidentified is not null)
         {
-            return ProblemDetailsHelper.Forbidden(
-                ApExportCodes.CallerUnresolved, "Your user could not be identified, so nothing was sent.", httpContext.TraceIdentifier);
+            return unidentified;
         }
 
         var result = await service.EmailAsync(batchId, request, systemUserId, httpContext, ct);

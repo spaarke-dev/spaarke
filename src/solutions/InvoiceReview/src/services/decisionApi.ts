@@ -419,6 +419,9 @@ export const INCOMPLETE_CODES: ReadonlySet<string> = new Set([
  */
 export const CODE_ADJUSTMENT_ID_REUSED = 'ebilling.adjustment.id_reused';
 
+/** 503 `LineDecisionCodes.CheckUnavailable`: a check on the caller got no answer and this attempt wrote nothing. Pinned like the one above. */
+export const CODE_CHECK_UNAVAILABLE = 'ebilling.decision.check_unavailable';
+
 /**
  * A 503 that saved part of the change: one of the documented codes, or any 503 that names the step it stopped at or the lines it committed
  * (the approve route answers those with the line service's own code, so the list alone would miss a code it does not know yet).

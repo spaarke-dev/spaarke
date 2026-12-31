@@ -68,6 +68,7 @@ public class WorkflowPathGateGuardTests
     {
         ["ontology-script-tests:src/dataverse/solutions/SpaarkeMaster/Roles"] = RolesDefault,
         ["owner-teams-script-tests:.claude/archive/2026-10-07/modules/pcf.CLAUDE.md"] = "A line the publish-lint allow-list is compared with.",
+        ["owner-teams-script-tests:src/server/api/Sprk.Bff.Api"] = "Deploy-BffApi.ps1 builds it; the suite always passes -SkipBuild and publishes files of its own.",
         ["owner-teams-script-tests:src/server/services/Sprk.Provisioning.ControlPlane.Api"] = Temporary,
         ["owner-teams-script-tests:src/server/services/Sprk.Provisioning.ControlPlane.Worker"] = Temporary,
         ["agent-guard-tests:.claude/agents"] = Temporary,

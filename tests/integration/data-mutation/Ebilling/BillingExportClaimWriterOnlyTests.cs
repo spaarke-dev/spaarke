@@ -34,6 +34,7 @@ public class BillingExportClaimWriterOnlyTests
 {
     private const string Invoice = "sprk_invoice";
     private const string Claim = ApExportService.BatchLookup;
+    private const string MonitoringFlag = Spaarke.Dataverse.Invariants.RecordColumnSets.MonitoringFlagColumn;
     private static readonly string MarkerFamily = RecordTableRules.ChangedOnlyByItsWriterReasonCode;
     private static readonly string Code = RecordTableRules.ChangedOnlyByItsWriterColumnReasonCode;
 
@@ -125,13 +126,14 @@ public class BillingExportClaimWriterOnlyTests
     [Fact(DisplayName = "165d: the registry declares the claim as a writer-only column of the invoice alone, and as mapping-protected")]
     public void TheRegistry_DeclaresTheClaim()
     {
-        RecordTableRules.Get(Invoice).WriterOnlyColumns.Should().BeEquivalentTo([Claim]);
+        RecordTableRules.Get(Invoice).WriterOnlyColumns.Should().BeEquivalentTo([Claim, MonitoringFlag]);
         RecordTableRules.Get(Invoice).MappingProtectedColumns.Should().Contain(Claim);
         // DEF-061 added the Procedure Version's publish stamp; the claim is still the invoice's only (ProcedureVersionPublishedOnWriterOnlyTests).
         // sprk_event: the engine stamps (spaarke-rules-engine-r1 task 305). Consolidation task 062 (uac-r2 review) added the run row's six read-decision columns (PlaybookRunDecisionColumnsWriterOnlyTests).
         // sprk_communication: #4311, its access record. spaarke-ip-module-r1 tasks 021/030: an IP family's and right's reference number
         // (and a right's lifecycle) are writer-only too. The policy pair: rules-engine task 418.
-        RecordTableRules.All.Where(r => r.WriterOnlyColumns.Count > 0).Select(r => r.Table)
+        // Data-onboarding task 041's flag is on ten tables (MonitoringFlagWriteRefusalTests) and is left out here.
+        RecordTableRules.All.Where(r => r.WriterOnlyColumns.Any(c => c != MonitoringFlag)).Select(r => r.Table)
             .Should().Equal("sprk_event", Invoice, "sprk_procedureversion", "sprk_procedure", "sprk_ratecard", "sprk_playbookrun", "sprk_communication", "sprk_ipfamily", "sprk_ipright",
                 // spaarke-ip-module-r1 task 029d: onboarding's landing columns are writer-only on every IP record table.
                 "sprk_iprightlink", "sprk_ipinventor", "sprk_ipinventorlink", "sprk_ipownership",

@@ -83,6 +83,7 @@ public static class AdjustmentCodes
     public const string LineChanged = LineDecisionCodes.LineChanged;
     public const string OwnerUnresolved = LineDecisionCodes.OwnerUnresolved;
     public const string Unavailable = LineDecisionCodes.Unavailable;
+    public const string CheckUnavailable = LineDecisionCodes.CheckUnavailable;
     public const string ReviewerUnresolved = LineDecisionCodes.DeciderUnresolved;
 
     /// <summary>409 (task 095c-4): see <see cref="AdjustmentStatus.FirmMissing"/>.</summary>
