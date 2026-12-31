@@ -6,6 +6,7 @@ using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
 using Sprk.Bff.Api.Services.Rules.Intake.Gate;
 using Sprk.Bff.Api.Services.Rules.Sweeps.Miss;
+using Sprk.Bff.Api.Services.Rules.Sweeps.RenewalCheck;
 using Xunit;
 
 namespace Spaarke.ArchTests;
@@ -39,6 +40,8 @@ namespace Spaarke.ArchTests;
 /// the candidate's right (<c>CallerRecordAccessProbe</c>, by <c>CandidateAuthorization.DecideRecordAsync</c>), on confirm, on correct and on finishing one. The
 /// recorder records only a stored confirmation that names its person, and creates the Action itself. Tested in <c>CandidateDispositionsTests</c> and
 /// <c>CandidateAccessAuthTests</c>. The recorder is reached only through the dispositions, pinned below.</para>
+/// <para>Task 405o: the job of a check pass, whose pass key is reserved, is made by a factory of its own (<see cref="EvaluateActionJobHandler.CreateCheckPassJob"/>). Nothing calls it yet, pinned below:
+/// a caller is added with what it checks before it starts a pass.</para>
 /// Enforced by: this IL scan (CI and the Stop hook), with a must-fire control per form and must-not-fire controls.
 /// </summary>
 public sealed class EvaluateActionProducerGuardTests
@@ -185,6 +188,49 @@ public sealed class EvaluateActionProducerGuardTests
             Assert.Equal([control], PeriodCallers(IlCallScan.WithNested(control)));
         Assert.Empty(PeriodCallers(IlCallScan.WithNested(typeof(TaskMissedCallerControlQuiet))));
     }
+
+    /// <summary>The outermost types that reference <see cref="EvaluateActionJobHandler.CreateCheckPassJob"/> (call or method group).</summary>
+    private static Type[] CheckPassCallers(IEnumerable<Type> types) =>
+        IlCallScan.MethodReferences(types.ToArray())
+            .Where(r => r.Target.DeclaringType == typeof(EvaluateActionJobHandler) && r.Target.Name == nameof(EvaluateActionJobHandler.CreateCheckPassJob))
+            .Select(r => IlCallScan.Outermost(r.Caller))
+            .Distinct()
+            .OrderBy(t => t.FullName, StringComparer.Ordinal)
+            .ToArray();
+
+    [Fact(DisplayName = "405o: nothing makes the job of a check pass yet (EvaluateActionJobHandler.CreateCheckPassJob); whoever starts one is added here, with what it checks first tested")]
+    public void NothingStartsACheckPass()
+    {
+        var callers = CheckPassCallers(BffTypes.Value);
+        Assert.True(callers.Length == 0, "A check pass is started only by the renewal check (task 405o). Callers:\n" + string.Join("\n", callers.Select(c => c.FullName)));
+    }
+
+    [Fact(DisplayName = "405o controls: a call and a method group of CreateCheckPassJob fire; CreateJob and a nameof do not")]
+    public void TheCheckPassCallerScan_MustFireAndMustNotFire()
+    {
+        foreach (var control in new[] { typeof(CheckPassCallerControlDirect), typeof(CheckPassCallerControlMethodGroup) })
+            Assert.Equal([control], CheckPassCallers(IlCallScan.WithNested(control)));
+        foreach (var quiet in new[] { typeof(EvaluateProducerControlCreateJob), typeof(CheckPassCallerControlQuiet) })
+            Assert.Empty(CheckPassCallers(IlCallScan.WithNested(quiet)));
+    }
+}
+
+/// <summary>MUST FIRE (check pass pin): a direct call of the factory.</summary>
+internal static class CheckPassCallerControlDirect
+{
+    internal static JobContract Run(Guid action, Guid right, RenewalCheckPassKey key) => EvaluateActionJobHandler.CreateCheckPassJob(action, right, null, key, "c");
+}
+
+/// <summary>MUST FIRE (check pass pin): the factory as a method group.</summary>
+internal static class CheckPassCallerControlMethodGroup
+{
+    internal static Func<Guid, Guid, Guid?, RenewalCheckPassKey, string, JobContract> Run() => EvaluateActionJobHandler.CreateCheckPassJob;
+}
+
+/// <summary>MUST NOT FIRE (check pass pin): names the factory without calling it.</summary>
+internal static class CheckPassCallerControlQuiet
+{
+    internal static string Run() => nameof(EvaluateActionJobHandler.CreateCheckPassJob);
 }
 
 /// <summary>MUST FIRE (renewal period pin): a direct call of the period path.</summary>

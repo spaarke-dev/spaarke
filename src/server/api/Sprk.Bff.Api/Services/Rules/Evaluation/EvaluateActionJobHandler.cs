@@ -198,14 +198,18 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
     /// <summary>
     /// The final code of a job whose pass key is reserved for another caller (issue #4402): <see cref="InteractiveRulesService.PassKey"/>
     /// belongs to the interactive commit. A job carrying it would share the commit's run id and run row, which the run lease (#4382)
-    /// assumes never happens. Poisoned: a retry cannot change the payload.
+    /// assumes never happens. Poisoned: a retry cannot change the payload. Task 405o: and a key that starts as one of the renewal check and is none.
     /// </summary>
     internal const string PassKeyReservedCode = "rules.payload.pass_key_reserved";
 
     private const int PassKeyMaxLength = 48;
 
-    /// <summary>Whether <paramref name="passKey"/> is reserved for a caller other than a job (ordinal; issue #4402).</summary>
-    internal static bool IsReservedPassKey(string? passKey) => string.Equals(passKey, Interactive.InteractiveRulesService.PassKey, StringComparison.Ordinal);
+    /// <summary>Whether <paramref name="passKey"/> is reserved: the interactive commit's (ordinal; issue #4402), or one of the renewal check (task 405o).</summary>
+    internal static bool IsReservedPassKey(string? passKey) =>
+        string.Equals(passKey, Interactive.InteractiveRulesService.PassKey, StringComparison.Ordinal) || Sweeps.RenewalCheck.RenewalCheckPassKey.IsClaimedBy(passKey);
+
+    /// <summary>Whether a delivered job may not carry <paramref name="passKey"/>: a reserved one, but for a readable key of a check pass.</summary>
+    private static bool IsRefusedPassKey(string passKey) => IsReservedPassKey(passKey) && Sweeps.RenewalCheck.RenewalCheckPassKey.TryParse(passKey) is null;
 
     /// <summary>
     /// Task 411c R3 (uac-r2 ruling A): the Action claims to be an engine Action (origin Engine, an engine stamp, or an engine right) and is not
@@ -287,9 +291,14 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         ArgumentNullException.ThrowIfNull(payload);
         if (IsReservedPassKey(payload.PassKey))
         {
-            throw new ArgumentException($"The pass key '{payload.PassKey}' is reserved for the interactive commit (issue #4402).", nameof(payload));
+            throw new ArgumentException($"The pass key '{payload.PassKey}' is reserved for the interactive commit (issue #4402) or the renewal check (task 405o).", nameof(payload));
         }
 
+        return JobOf(payload, correlationId);
+    }
+
+    private static JobContract JobOf(EvaluateActionPayload payload, string correlationId)
+    {
         var runId = RunRecorder.RunIdFor(payload.ActionEventId, payload.RightId, payload.PassKey ?? DefaultPassKey);
         return new JobContract
         {
@@ -318,10 +327,10 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
             return JobOutcome.Poisoned(job.JobId, JobType, "rules.payload.invalid", job.Attempt, stopwatch.Elapsed);
         }
 
-        if (IsReservedPassKey(passKey))
+        if (IsRefusedPassKey(passKey))
         {
             _logger.LogError(RulesEvaluationEvents.RunSkipped,
-                "[RULES-EVAL] job {JobId} carries a pass key reserved for the interactive commit; it is poisoned ({Code}).", job.JobId, PassKeyReservedCode);
+                "[RULES-EVAL] job {JobId} carries a pass key that is reserved; it is poisoned ({Code}).", job.JobId, PassKeyReservedCode);
             return JobOutcome.Poisoned(job.JobId, JobType, PassKeyReservedCode, job.Attempt, stopwatch.Elapsed);
         }
 
@@ -759,6 +768,19 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
                 DropCompletedRegarding(identityCode);
         }
 
+        // 4c. Task 405o: a check pass is for one period and one set of inputs. Whether they are still the right's, before anything is evaluated.
+        CheckPass? check = null;
+        if (Sweeps.RenewalCheck.RenewalCheckPassKey.TryParse(passKey) is { } checkKey)
+        {
+            (var isCurrent, check) = await CheckPassNowAsync(
+                checkKey, _services.GetRequiredService<RenewalInputsReader>(), index, snapshot, action.TypeCode!, baseDate, rightId, ct).ConfigureAwait(false);
+            if (isCurrent is null)
+                return await FailAsync(job, recorder, state, ExecutorCodes.RenewalInputsUnavailable, retryable: true, stopwatch, ct).ConfigureAwait(false);
+            if (isCurrent is false)
+                return await CheckPassNotCurrentAsync(job, recorder, state, stopwatch, ct).ConfigureAwait(false);
+            state.CheckPass = check!.Applies;
+        }
+
         // 5. Evaluate with every rule this Action and these open blocks can reach: the same plan as with the whole release (issue #4435).
         OutcomePlan plan;
         try
@@ -772,7 +794,7 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
                     BaseDate = baseDate,
                     Regarding = regarding,
                 },
-                Facts = snapshot.Facts,
+                Facts = check?.Facts ?? snapshot.Facts,
                 Rules = index.RulesForAction(action.TypeCode!, openBlocks.Blocks),
                 Calendars = content.Calendars,
                 Parameters = content.Parameters,
@@ -819,19 +841,20 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
 
         // 5b. Task 405n: what the plan's renewal parts were made from, on the run before anything is written. Not known now: retried, never executed
         // without. While the renewal switch is off the comparison decides nothing: the plan is executed, and the run says that its inputs are not recorded.
+        // Task 405o: recorded with the facts as they were read. A check pass is never executed without them, nor with others than its key is made for.
         if (RenewalInputsReader.HasRenewalPart(plan))
         {
             var inputs = _services.GetRequiredService<RenewalInputsReader>();
             state.RenewalInputs = await inputs.RecordAsync(
                 plan, content, index.Key.ContentHash, snapshot, action.TypeCode!, baseDate, rightId, ct).ConfigureAwait(false);
-            if (state.RenewalInputs is null && inputs.Decides(FactCaller.ForBackgroundRun()))
+            if ((state.RenewalInputs is null && (check is not null || inputs.Decides(FactCaller.ForBackgroundRun()))) || RecordedOtherInputs(state))
             {
                 return await FailAsync(job, recorder, state, ExecutorCodes.RenewalInputsUnavailable, retryable: true, stopwatch, ct).ConfigureAwait(false);
             }
         }
 
-        // 6. Hand the plan on. A plan with no intent has nothing to execute.
-        if (plan.Intents.Count == 0)
+        // 6. Hand the plan on. A plan with no intent has nothing to execute, but for a check pass: the executor shows what is there of its period.
+        if (plan.Intents.Count == 0 && check is null)
         {
             state.Execution = new RunExecution(NothingToExecute);
         }
@@ -956,6 +979,7 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
     /// (<see cref="PlanTooLargeCode"/>, never retried): a later delivery could not find it and would have to evaluate again.
     /// <paramref name="resumesStoredPlan"/>: the plan is the one an earlier delivery began executing (<see cref="ResumeStoredPlanAsync"/>); a
     /// freshly evaluated plan is never written over a run whose execution began (#4382, <see cref="RunRecorder.NoteExecutionStartedAsync"/>).
+    /// The one period of a check pass (task 405o) is the run's own (<see cref="CheckPeriodOf"/>).
     /// </summary>
     private async Task<JobOutcome?> ExecuteAsync(
         JobContract job, RunRecorder recorder, RulesRunState state, EvaluateActionPayload payload, Guid rightId, OutcomePlan plan, string releaseId, string settingsVersion,
@@ -1002,7 +1026,7 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
                 // Task 411c R3 (uac-r2 ruling C): the job-verified right (the Action's own), which the executor stamps on every row it creates.
                 runId, payload.ActionEventId, rightId, payload.FamilyId, releaseId, settingsVersion, correlationId, plan,
                 FinalDelivery: job.IsFinalDelivery, OfficeZones: officeZones, RenewalInputs: state.RenewalInputs,
-                Caller: FactCaller.ForBackgroundRun(), EarlierIntents: earlier), ct).ConfigureAwait(false);
+                Caller: FactCaller.ForBackgroundRun(), CheckPeriod: CheckPeriodOf(state), EarlierIntents: earlier), ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (!IsCancellationOf(ex, ct))
         {
@@ -1383,7 +1407,8 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
 
             if (read.PassKey is { } key)
             {
-                if (key.Length > PassKeyMaxLength || !PassKeyPattern().IsMatch(key))
+                // Task 405o: a key that starts as the renewal check's is judged as one, whatever else is in it.
+                if (!Sweeps.RenewalCheck.RenewalCheckPassKey.IsClaimedBy(key) && (key.Length > PassKeyMaxLength || !PassKeyPattern().IsMatch(key)))
                 {
                     return false;
                 }
