@@ -4114,3 +4114,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-31: rules 414 PR 5061: AGREE at 440618c51bf3f31dc0b867a62a79256405459f91 (two guard files and a clean merge of master since 2bd7264c43), on complete online ArchTests and green required checks.
 - 2026-12-31: dev: column lock IpRightBaseDates set 03:48Z, -Verify part 1 passed (the look as a holder of the IP roles waits for the first holders). IpRightTypeAndParent follows. PR 5066 landed 377c28b38e7427b5aa21131592d764884df4034b (checked).
 - 2026-12-31: onboarding PR 5077 (042 slice 4, the validation report as shown): AGREE at 8948420a05cfadda3401d177ca028427bd40b99b, on Router, unit verdict, complete ArchTests and a clean secret scan. A new part or reason shown comes to uac-r2 first.
+- 2026-12-31: own PR 5073 (a .msg gives To and Cc as an .eml does) landed a6b4d38c20e1373df44a3374989fc90f2f1c0426. Dev: column lock IpRightTypeAndParent set 04:00Z, -Verify running.
