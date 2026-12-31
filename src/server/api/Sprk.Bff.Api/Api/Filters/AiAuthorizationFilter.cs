@@ -425,7 +425,7 @@ public class AiAuthorizationFilter : IEndpointFilter
                     }
 
                     // The dispatch path reads the host record's memory and pinned context; the playbook is the Binding's.
-                    AddStoredContext(storedSession, checks, includeDocument: true, includePlaybook: false);
+                    AddDispatchContext(storedSession, checks);
                     rejection = null;
                     break;
 
@@ -601,6 +601,42 @@ public class AiAuthorizationFilter : IEndpointFilter
 
         return null;
     }
+
+    /// <summary>The stored context that a dispatch into <paramref name="session"/> is asked for: all of it but the playbook.</summary>
+    private static void AddDispatchContext(ChatSession session, ChatContextChecks checks) =>
+        AddStoredContext(session, checks, includeDocument: true, includePlaybook: false);
+
+    /// <summary>
+    /// The question that the dispatch route asks about a session, for a dispatch into a session that the route does not name (the
+    /// document session of a conversation). Asked as the caller of <paramref name="httpContext"/>; without one there is no answer.
+    /// </summary>
+    internal static async Task<FinanceCheckVerdict> DecideDispatchContextAsync(HttpContext? httpContext, ChatSession session)
+    {
+        var checks = new ChatContextChecks();
+        AddDispatchContext(session, checks);
+        if (checks.DropStoredHostOf is not null)
+        {
+            return FinanceCheckVerdict.Denied;
+        }
+
+        if (!checks.Undecidable && checks.Documents.Count == 0 && checks.Records.Count == 0 && checks.SpeItems.Count == 0 && checks.Analyses.Count == 0)
+        {
+            return FinanceCheckVerdict.Allowed;
+        }
+
+        if (httpContext is null)
+        {
+            return FinanceCheckVerdict.Faulted;
+        }
+
+        return await ForCaller(httpContext).AreChatContextChecksAllowedAsync(
+            httpContext, checks, CallerResolution.ResolveObjectId(httpContext.User) ?? string.Empty);
+    }
+
+    /// <summary>The filter's decisions for a caller outside its pipeline.</summary>
+    internal static AiAuthorizationFilter ForCaller(HttpContext httpContext) => new(
+        httpContext.RequestServices.GetRequiredService<IAiAuthorizationService>(),
+        httpContext.RequestServices.GetService<ILogger<AiAuthorizationFilter>>());
 
     /// <summary>
     /// The STORED session context a turn will use: the document (a GUID → document Read; an SPE drive-item id → the

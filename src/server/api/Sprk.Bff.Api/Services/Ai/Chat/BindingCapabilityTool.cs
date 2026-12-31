@@ -1,3 +1,4 @@
+using Sprk.Bff.Api.Api.Filters;
 using System.Text.Json;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
@@ -289,9 +290,16 @@ public sealed class BindingCapabilityTool : AIFunction
             {
                 var currentSession = await ResolveCurrentSessionAsync(sessionManager, cancellationToken).ConfigureAwait(false);
                 var documentSessionId = currentSession?.ActiveDocument?.DocumentSessionId;
-                var documentSession = string.IsNullOrWhiteSpace(documentSessionId)
-                    ? null
-                    : await sessionManager.GetSessionReportingFaultsAsync(_tenantId, documentSessionId, cancellationToken).ConfigureAwait(false);
+                ChatSession? documentSession = null;
+                if (!string.IsNullOrWhiteSpace(documentSessionId))
+                {
+                    documentSession = await ReadDocumentSessionAsync(sessionManager, documentSessionId, cancellationToken).ConfigureAwait(false);
+                    if (documentSession is null)
+                    {
+                        return DocumentNotAvailable;
+                    }
+                }
+
                 if (documentSession is not null && !string.Equals(documentSession.OwnerOid, currentSession!.OwnerOid, StringComparison.Ordinal))
                 {
                     // The id is the browser's. Only a document session of the same owner is used.
@@ -310,7 +318,17 @@ public sealed class BindingCapabilityTool : AIFunction
                         _binding.BindingId, _sessionId);
                     return DocumentOfAnotherRecord;
                 }
-                else if (!string.IsNullOrWhiteSpace(documentSessionId))
+                else if (documentSession is not null
+                    && await AiAuthorizationFilter.DecideDispatchContextAsync(
+                        scope.ServiceProvider.GetService<IHttpContextAccessor>()?.HttpContext, documentSession).ConfigureAwait(false) != FinanceCheckVerdict.Allowed)
+                {
+                    _logger.LogWarning(
+                        "[agent-turn.capability] the context of the document session was not confirmed; nothing was dispatched — " +
+                        "binding={BindingId} chatSession={ChatSessionId}",
+                        _binding.BindingId, _sessionId);
+                    return DocumentNotAvailable;
+                }
+                else if (documentSession is not null)
                 {
                     dispatchSessionId = documentSessionId!;
                     _logger.LogInformation(
@@ -618,7 +636,37 @@ public sealed class BindingCapabilityTool : AIFunction
     /// <summary>What the model is told when the open document belongs to a conversation about another record.</summary>
     internal const string DocumentOfAnotherRecord =
         "Nothing was done: the document that is open was opened for another record than the one this conversation is about now. "
-        + "Tell the user this, and that opening the document again in this conversation makes it available here.";
+        + "Tell the user this, and that opening or uploading the document again in this conversation makes it available here.";
+
+    /// <summary>What the model is told when the open document cannot be used now, whatever the cause.</summary>
+    internal const string DocumentNotAvailable =
+        "Nothing was done: the document that is open is not available to this conversation right now. "
+        + "Tell the user this, and that they can try again or open the document again.";
+
+    /// <summary>The document session, or null when there is none under the id or it could not be read.</summary>
+    private async Task<ChatSession?> ReadDocumentSessionAsync(
+        ChatSessionManager sessionManager, string documentSessionId, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var session = await sessionManager.GetSessionReportingFaultsAsync(_tenantId, documentSessionId, cancellationToken).ConfigureAwait(false);
+            if (session is null)
+            {
+                _logger.LogWarning(
+                    "[agent-turn.capability] no document session under the registered id; nothing was dispatched — binding={BindingId} chatSession={ChatSessionId}",
+                    _binding.BindingId, _sessionId);
+            }
+
+            return session;
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            _logger.LogWarning(ex,
+                "[agent-turn.capability] the document session could not be read; nothing was dispatched — binding={BindingId} chatSession={ChatSessionId}",
+                _binding.BindingId, _sessionId);
+            return null;
+        }
+    }
 
     private static bool IsSameRecord(ChatHostContext record, ChatHostContext? other) =>
         other is not null
