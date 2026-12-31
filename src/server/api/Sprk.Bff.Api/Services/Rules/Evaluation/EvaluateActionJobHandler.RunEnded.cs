@@ -35,7 +35,7 @@ public sealed partial class EvaluateActionJobHandler
 
     /// <summary>The run a job is about. Null for a payload that names none: one that cannot be read, or whose pass key belongs to another caller.</summary>
     private static Guid? RunIdOf(JobContract job) =>
-        TryReadPayload(job, out var payload, out var passKey, out _) && !IsReservedPassKey(passKey)
+        TryReadPayload(job, out var payload, out var passKey, out _) && !IsRefusedPassKey(passKey)
             ? RunRecorder.RunIdFor(payload.ActionEventId, payload.RightId, passKey)
             : null;
 
