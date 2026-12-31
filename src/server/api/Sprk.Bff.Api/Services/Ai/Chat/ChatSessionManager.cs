@@ -1129,11 +1129,7 @@ public class ChatSessionManager
                 Role = m.Role.ToString().ToLowerInvariant(),
                 Content = m.Content,
                 Timestamp = m.CreatedAt,
-                Metadata = new Dictionary<string, string>
-                {
-                    ["tokenCount"] = m.TokenCount.ToString(),
-                    ["sequenceNumber"] = m.SequenceNumber.ToString()
-                }
+                Metadata = BuildMessageMetadata(m)
             })
             .ToList();
 
@@ -1215,6 +1211,21 @@ public class ChatSessionManager
         };
     }
 
+    private static Dictionary<string, string> BuildMessageMetadata(ChatMessage message)
+    {
+        var metadata = new Dictionary<string, string>
+        {
+            ["tokenCount"] = message.TokenCount.ToString(),
+            ["sequenceNumber"] = message.SequenceNumber.ToString()
+        };
+        if (message.Unanswered)
+        {
+            metadata[ModelHistory.UnansweredMetadataKey] = "true";
+        }
+
+        return metadata;
+    }
+
     /// <summary>
     /// Maps a <see cref="StoredSession"/> (Cosmos warm document) back to a <see cref="ChatSession"/>
     /// (hot Redis model) for Cosmos-fallback scenarios.
@@ -1247,7 +1258,8 @@ public class ChatSessionManager
                     Content: m.Content,
                     TokenCount: tokenCount,
                     CreatedAt: m.Timestamp,
-                    SequenceNumber: seqNum);
+                    SequenceNumber: seqNum,
+                    Unanswered: ModelHistory.IsUnanswered(m));
             })
             .ToList()
             .AsReadOnly();

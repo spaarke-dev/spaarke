@@ -64,6 +64,7 @@ public class ChatSessionLedgerRoundTripTests
         // Assert — the round-trip deserialized a NEW instance from real JSON bytes
         restored.Should().NotBeNull();
         AssertSessionEquivalence(restored!, original);
+        restored!.Messages.Select(m => m.Unanswered).Should().Contain(true).And.Contain(false);
     }
 
     // ---------------------------------------------------------------------
@@ -225,7 +226,7 @@ public class ChatSessionLedgerRoundTripTests
 
         // Assert — old documents restore; absent fields surface as "none" semantics
         restored.Should().NotBeNull();
-        restored!.Messages.Should().ContainSingle(m => m.Content == "hello");
+        restored!.Messages.Should().ContainSingle(m => m.Content == "hello" && !m.Unanswered);
         restored.DocumentId.Should().BeNull();
         restored.AdditionalDocumentIds.Should().BeNull();
         restored.UploadedFiles.Should().BeNull();
@@ -301,6 +302,7 @@ public class ChatSessionLedgerRoundTripTests
             LastActivity: t0.AddMinutes(10),
             Messages: new List<ChatMessage>
             {
+                new("m-0", "unanswered-turn", ChatMessageRole.User, "a message of a turn that was not answered", 0, DateTimeOffset.UtcNow, Unanswered: true),
                 new(MessageId: "m-1", SessionId: sessionId, Role: ChatMessageRole.User,
                     Content: "Summarize the uploaded NDA.", TokenCount: 8, CreatedAt: t0, SequenceNumber: 0),
                 new(MessageId: "m-2", SessionId: sessionId, Role: ChatMessageRole.Assistant,
@@ -453,6 +455,7 @@ public class ChatSessionLedgerRoundTripTests
             restored.Messages[i].MessageId.Should().Be(original.Messages[i].MessageId);
             restored.Messages[i].Role.Should().Be(original.Messages[i].Role);
             restored.Messages[i].Content.Should().Be(original.Messages[i].Content);
+            restored.Messages[i].Unanswered.Should().Be(original.Messages[i].Unanswered);
         }
 
         // Ledger: Outputs — addressable keys, order, payload fidelity
