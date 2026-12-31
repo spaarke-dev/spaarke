@@ -96,7 +96,7 @@ public sealed class InvoiceSubmissionProcessingJobHandler : IJobHandler
 
     private static readonly string[] StatusColumns = ["sprk_processingstatus", InvoiceSubmissionPersister.SubmissionInvoice, "versionnumber"];
 
-    /// <summary>#5041: how often the final delivery reads the submission again when it changed before Failed was written.</summary>
+    /// <summary>#5041: how many times the submission is read, at most, for one status write that finds it changed.</summary>
     internal const int StatusWriteReads = 5;
 
     /// <summary>
