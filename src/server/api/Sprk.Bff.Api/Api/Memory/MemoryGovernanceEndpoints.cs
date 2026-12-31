@@ -341,6 +341,13 @@ public static class MemoryGovernanceEndpoints
                 itemIds.Add(pin.Id);
             }
 
+            foreach (var item in existing)
+            {
+                await store.DeleteItemAsync(subjectKey, item.Id, ct);
+                itemIds.Add(item.Id);
+            }
+
+            // Whatever was stored since the list was read.
             await store.EraseSubjectAsync(subjectKey, ct);
         }
         catch when (itemIds.Count > 0)
@@ -350,8 +357,6 @@ public static class MemoryGovernanceEndpoints
                 MemoryAuditEvents.Build(MemoryAuditEvents.ActionErase, tenantId, oid, subjectKey, itemIds), CancellationToken.None);
             throw;
         }
-
-        itemIds.AddRange(existing.Select(i => i.Id));
 
         await auditLog.LogInteractionAsync(
             MemoryAuditEvents.Build(MemoryAuditEvents.ActionErase, tenantId, oid, subjectKey, itemIds), ct);

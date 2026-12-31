@@ -91,6 +91,10 @@ const useStyles = makeStyles({
     minHeight: "160px",
     color: tokens.colorNeutralForeground3,
   },
+  actionError: {
+    color: tokens.colorPaletteRedForeground1,
+    fontSize: tokens.fontSizeBase200,
+  },
   groupHeader: {
     fontSize: tokens.fontSizeBase200,
     fontWeight: tokens.fontWeightSemibold,
@@ -138,7 +142,10 @@ export const MemoryDialog: React.FC<MemoryDialogProps> = ({ open, onClose, authe
   // Null: not known, because the pins could not be read.
   const [pinCount, setPinCount] = React.useState<number | null>(null);
   const [loading, setLoading] = React.useState(false);
+  // The memory could not be read.
   const [error, setError] = React.useState<string | null>(null);
+  // Something could not be forgotten; the list stays, and it can be tried again.
+  const [actionError, setActionError] = React.useState<string | null>(null);
   const [busyId, setBusyId] = React.useState<string | null>(null);
 
   const loadPinCount = React.useCallback(async (): Promise<number | null> => {
@@ -169,17 +176,20 @@ export const MemoryDialog: React.FC<MemoryDialogProps> = ({ open, onClose, authe
 
   // Fetch fresh each time the dialog opens (memory changes as the user chats).
   React.useEffect(() => {
-    if (open) void load();
+    if (!open) return;
+    setActionError(null);
+    void load();
   }, [open, load]);
 
   const forgetOne = React.useCallback(
     async (id: string) => {
       setBusyId(id);
+      setActionError(null);
       try {
         await authenticatedFetch(`${bffBaseUrl}/api/memory/user/${encodeURIComponent(id)}`, { method: "DELETE" });
         setItems((prev) => prev.filter((i) => i.id !== id));
       } catch {
-        setError("Couldn't forget that item. Please try again.");
+        setActionError("Couldn't forget that item. Please try again.");
       } finally {
         setBusyId(null);
       }
@@ -195,16 +205,19 @@ export const MemoryDialog: React.FC<MemoryDialogProps> = ({ open, onClose, authe
       return;
     }
     setBusyId("__all__");
+    setActionError(null);
     try {
       await authenticatedFetch(`${bffBaseUrl}/api/memory/user`, { method: "DELETE" });
       setItems([]);
       setPinCount(0);
     } catch {
-      setError("Couldn't clear your memory. Please try again.");
+      setActionError("Couldn't clear all of your memory. Please try again.");
+      // Part of it may be gone.
+      await load();
     } finally {
       setBusyId(null);
     }
-  }, [authenticatedFetch, bffBaseUrl, nothingToForget]);
+  }, [authenticatedFetch, bffBaseUrl, nothingToForget, load]);
 
   const stated = items.filter((i) => isStated(i.source));
   const learned = items.filter((i) => !isStated(i.source));
@@ -254,6 +267,8 @@ export const MemoryDialog: React.FC<MemoryDialogProps> = ({ open, onClose, authe
               These facts help the Assistant tailor its answers. Remove anything that's wrong or you'd
               rather it not use — it's forgotten immediately.
             </p>
+
+            {actionError !== null && <div role="alert" className={styles.actionError}>{actionError}</div>}
 
             {loading ? (
               <div className={styles.center}><Spinner size="small" label="Loading your memory…" /></div>

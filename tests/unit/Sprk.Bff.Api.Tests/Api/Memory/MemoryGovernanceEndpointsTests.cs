@@ -346,4 +346,25 @@ public class MemoryGovernanceEndpointsTests
         audit.Verify(a => a.LogInteractionAsync(
             It.Is<AuditEntry>(e => e.DocumentsAccessed!.Single() == gone.Id), It.IsAny<CancellationToken>()), Times.Once);
     }
+
+    [Fact]
+    public async Task EraseUserMemory_ThatFailsBetweenTheItems_AuditsTheItemsThatAreGone()
+    {
+        var (gone, left) = (UserItem(key: "A") with { Id = "item-a" }, UserItem(key: "B") with { Id = "item-b" });
+        var pins = new Mock<IPinnedContextRepository>();
+        pins.Setup(p => p.GetByUserAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync([]);
+        var store = new Mock<IMemoryItemStore>();
+        store.Setup(s => s.GetForUserAsync(It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync(new[] { gone, left });
+        store.Setup(s => s.DeleteItemAsync(It.IsAny<string>(), left.Id, It.IsAny<CancellationToken>())).ThrowsAsync(new HttpRequestException("no answer"));
+        var authorizer = new Mock<IMemoryAccessAuthorizer>();
+        authorizer.Setup(a => a.ResolveCallerUserSubjectAsync(It.IsAny<ClaimsPrincipal>(), It.IsAny<CancellationToken>())).ReturnsAsync(SystemUserId);
+        var audit = new Mock<IAuditLogService>();
+
+        var erase = () => MemoryGovernanceEndpoints.EraseUserMemoryAsync(
+            Ctx(), store.Object, pins.Object, authorizer.Object, audit.Object, NullLogger<MemoryListResponse>.Instance, default);
+
+        await erase.Should().ThrowAsync<HttpRequestException>();
+        audit.Verify(a => a.LogInteractionAsync(
+            It.Is<AuditEntry>(e => e.DocumentsAccessed.Single() == gone.Id), It.IsAny<CancellationToken>()), Times.Once);
+    }
 }

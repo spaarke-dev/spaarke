@@ -73,6 +73,40 @@ describe("MemoryDialog", () => {
     expect(forgetEverything().disabled).toBe(true);
   });
 
+  it("shows what is left after a failed attempt, and lets the person try again", async () => {
+    const fetchMock = show([FACT], []);
+    await screen.findByText("Citation style");
+    fetchMock.mockImplementationOnce(async () => {
+      throw new Error("no answer");
+    });
+
+    fireEvent.click(forgetEverything());
+
+    await screen.findByText(/Couldn't clear all of your memory/);
+    await screen.findByText("Citation style");
+    expect(fetchMock.mock.calls.filter(([url, init]) => init?.method === "GET" && url.endsWith("/api/memory/user"))).toHaveLength(2);
+    await waitFor(() => expect(forgetEverything().disabled).toBe(false));
+
+    fireEvent.click(forgetEverything());
+
+    await screen.findByText(NOTHING);
+    expect(screen.queryByText(/Couldn't clear/)).toBeNull();
+  });
+
+  it("keeps the list when one fact could not be forgotten", async () => {
+    const fetchMock = show([FACT], []);
+    await screen.findByText("Citation style");
+    fetchMock.mockImplementationOnce(async () => {
+      throw new Error("no answer");
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: 'Forget "Citation style"' }));
+
+    await screen.findByText(/Couldn't forget that item/);
+    expect(screen.queryByText("Citation style")).not.toBeNull();
+    await waitFor(() => expect(forgetEverything().disabled).toBe(false));
+  });
+
   it("does not offer it when the facts could not be read", async () => {
     show(new Error("no answer"), [{}]);
     await screen.findByText(/Couldn't load your memory/);
