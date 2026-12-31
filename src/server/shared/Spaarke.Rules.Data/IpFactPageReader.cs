@@ -12,7 +12,7 @@ namespace Spaarke.Rules.Data;
 /// <summary>The fact document of one right of a page.</summary>
 /// <param name="RightId">The right.</param>
 /// <param name="Document">Its document, the same as every other reader of these rows gives.</param>
-/// <param name="Rights">Every right whose facts went into the document, and the right itself.</param>
+/// <param name="Rights">Every right whose facts went into the document, the right itself, and every right that a link behind <c>priorityClaim</c> names.</param>
 /// <param name="ParentId">The parent right it had when it was read, whose facts the document holds.</param>
 /// <param name="FamilyId">The family it had when it was read, whose facts the document holds.</param>
 internal sealed record IpFactPageItem(Guid RightId, JsonElement Document, IReadOnlySet<Guid> Rights, Guid? ParentId, Guid? FamilyId);
@@ -35,11 +35,13 @@ internal sealed record IpFactPageToStore(IReadOnlyList<IpFactPageItem> Items, IR
 /// </summary>
 /// <remarks>
 /// <para><b>Who may be read is decided first.</b> The order of the reads is the rule: (1) the restriction columns of the page's rights and of everything above them
-/// (<see cref="OrdinaryIpRightChain"/>); (2) the ids of their children, of the ends of their links and of their families' first filing rights; (3) the restriction of those, with
-/// everything above them; (4) the facts, of what (1) and (3) cleared and of nothing else. A right whose facts name one that is not ordinary is left out whole, never shown
+/// (<see cref="OrdinaryIpRightChain"/>); (2) the ids of their children, of the ends of their links and of their families' first filing rights, and, of the rights that (1) cleared, the
+/// filing types of each right and of the two above it, which say whose claimed priority links count for <c>priorityClaim</c>, and the ids of the ends of those links; (3) the restriction
+/// of all these ends, children and first filing rights, with everything above them; (4) the facts, of what (1) and (3) cleared and of nothing else. A right whose facts name one that is not ordinary is left out whole, never shown
 /// without that fact.</para>
 /// <para><b>Between (2) and (4) a record can change.</b> A fact row that names a right or a family that was not cleared leaves its right out. One that names a cleared right
-/// that was not read makes its right not read; the next run reads it.</para>
+/// that was not read makes its right not read; the next run reads it. Whose links count for <c>priorityClaim</c> is chosen again from the facts that (4) read.</para>
+/// <para><b>The ends of those links</b> are cleared like every other end, and no fact of them is read. One that is not ordinary leaves the right out.</para>
 /// <para><b>Before a result is stored</b> the caller asks <see cref="StillOrdinaryAsync"/>.</para>
 /// <para><b>Nothing is an empty answer by accident.</b> Every query is read to its end (<see cref="WholeRead"/>). What was not read throws, and the page is tried again.</para>
 /// <para><b>Logs</b> carry ids and codes, and nothing of the rights left out. No number of a page is logged: with the others it tells how many were left out, which is for a whole run only.</para>
@@ -66,6 +68,12 @@ internal sealed class IpFactPageReader
     private const string FirstFilingColumn = "sprk_firstfilingrightid";
 
     private static readonly IReadOnlyList<string> LinkEndColumns = [IpLinks.FromRightColumn, IpLinks.ToRightColumn];
+
+    /// <summary>What a right is read with to choose whose links count for <c>priorityClaim</c>.</summary>
+    private static readonly IReadOnlyList<string> PriorityClaimRightColumns = [ParentColumn, "sprk_filingtypeid"];
+
+    /// <summary>What those links are read with.</summary>
+    private static readonly IReadOnlyList<string> PriorityClaimLinkColumns = [.. LinkEndColumns, IpLinks.LinkTypeColumn, IpFactRows.ClaimedColumn];
 
     private readonly IGenericEntityService _entities;
     private readonly Guid _me;
@@ -122,6 +130,7 @@ internal sealed class IpFactPageReader
 
         // 2. Whom their facts will name: ids only.
         await FindRelatedAsync(page, ct).ConfigureAwait(false);
+        await FindPriorityClaimEndsAsync(page, chains, ct).ConfigureAwait(false);
 
         // 3. The restriction of those.
         await chains.JudgeAsync(page.Subjects().SelectMany(s => s.Related).ToList(), ct).ConfigureAwait(false);
@@ -130,11 +139,13 @@ internal sealed class IpFactPageReader
 
         // 4. The facts.
         await ReadRightsAsync(page, ct).ConfigureAwait(false);
+        await ReadPriorityClaimLinksAsync(page, ct).ConfigureAwait(false);
         await ReadFamiliesAsync(page, ct).ConfigureAwait(false);
         var ofRights = await ReadRowsOfRightsAsync(page, ct).ConfigureAwait(false);
         var histories = await ReadHistoriesAsync(page, ct).ConfigureAwait(false);
         var runs = await IpWizardRunRows.ReadAsync(
-            _entities, page.Subjects().Select(s => IpFactAssembly.WizardRunIdOf(s.Fact)).OfType<Guid>(), ct).ConfigureAwait(false);
+            _entities, page.Subjects().SelectMany(s => new[] { s.Fact, PriorityClaimRunRightOf(s) }).OfType<IpFactRight>().Select(IpFactAssembly.WizardRunIdOf).OfType<Guid>(), ct)
+            .ConfigureAwait(false);
 
         LogHistories(page, histories);
         var items = page.Subjects().Select(s => new IpFactPageItem(
@@ -190,6 +201,35 @@ internal sealed class IpFactPageReader
             subject.Related.UnionWith(subject.Judged);
             if (subject.FamilyId is { } family && IdOf(families[family], FirstFilingColumn) is { } first)
                 subject.Related.Add(first);
+        }
+    }
+
+    /// <summary>Step 2, for <c>priorityClaim</c>: the ends of the claimed priority links of each right that answers it and is neither the page's right nor its parent. It is chosen by the
+    /// filing types of the page's right and of the two above it, which step 1 cleared.</summary>
+    private async Task FindPriorityClaimEndsAsync(Page page, Chains chains, CancellationToken ct)
+    {
+        var nearest = page.Subjects().SelectMany(s => s.ParentId is { } parent ? new[] { s.Id, parent, chains.Find(parent)?.ParentId } : [s.Id]).OfType<Guid>();
+        var rights = (await WholeRead.ByIdsAsync(_entities, RightTable, IpFactRows.RightIdColumn, PriorityClaimRightColumns, nearest, ct).ConfigureAwait(false))
+            .ToDictionary(r => r.Key, r => IpFactRows.RightOf(r.Value));
+        var filingTypes = _references.FilingTypes(rights.Values.Select(r => r.FilingTypeId).OfType<Guid>());
+        foreach (var subject in page.Subjects().Where(s => rights.ContainsKey(s.Id)))
+            subject.AnsweringRight = IpFactAssembly.PriorityClaimRight(rights[subject.Id], rights, filingTypes);
+
+        var links = await PriorityClaimLinksAsync(page, ct).ConfigureAwait(false);
+        foreach (var subject in page.Subjects().Where(s => s.OtherAnsweringRight is not null))
+            subject.Related.UnionWith(links[subject.OtherAnsweringRight].Select(l => l.ToRightId).OfType<Guid>());
+    }
+
+    /// <summary>Whose links count for <c>priorityClaim</c>, chosen from the facts that were read, and those links as they are now.</summary>
+    private async Task ReadPriorityClaimLinksAsync(Page page, CancellationToken ct)
+    {
+        foreach (var subject in page.Subjects())
+            subject.AnsweringRight = IpFactAssembly.PriorityClaimRight(subject.Fact, subject.Rights, subject.FilingTypes);
+        var links = await PriorityClaimLinksAsync(page, ct).ConfigureAwait(false);
+        foreach (var subject in page.Subjects().Where(s => s.OtherAnsweringRight is not null))
+        {
+            subject.PriorityClaimLinks = links[subject.OtherAnsweringRight].ToList();
+            page.Settle(subject, subject.PriorityClaimLinks.All(l => subject.Covers(l.ToRightId)) ? Fate.In : Fate.LeftOut);
         }
     }
 
@@ -330,8 +370,15 @@ internal sealed class IpFactPageReader
         nextRenewalUnavailable: NextRenewalUnavailable,
         histories.Reinstatements,
         s.Ownership,
-        linksPending: IpFactAssembly.WizardRunIdOf(s.Fact) is { } runId && runs.TryGetValue(runId, out var run)
-                      && IpFactAssembly.LinksPending(s.Fact, run.FamilyId, run.Completed));
+        linksPending: LinksPending(s.Fact, runs),
+        s.PriorityClaimLinks,
+        priorityClaimLinksPending: PriorityClaimRunRightOf(s) is { } ofRun && LinksPending(ofRun, runs));
+
+    private static bool LinksPending(IpFactRight right, IReadOnlyDictionary<Guid, IpWizardRunState> runs) =>
+        IpFactAssembly.WizardRunIdOf(right) is { } runId && runs.TryGetValue(runId, out var run) && IpFactAssembly.LinksPending(right, run.FamilyId, run.Completed);
+
+    private IpFactRight? PriorityClaimRunRightOf(Subject s) => IpFactAssembly.PriorityClaimRunRight(
+        s.Fact, s.AnsweringRight, s.Rights, s.Links, _references.LinkTypes(s.References.LinkTypes), s.PriorityClaimLinks);
 
     /// <summary>What a reader logs about the histories that went into a document, once for each right.</summary>
     private void LogHistories(Page page, Histories histories)
@@ -360,6 +407,20 @@ internal sealed class IpFactPageReader
             either.AddFilter(Where(IpLinks.ToRightColumn, group.Select(s => s.Id)));
             return either;
         }), ct);
+
+    /// <summary>The claimed priority links of the rights that answer <c>priorityClaim</c> and are neither the page's right they answer for nor its parent, by the right they are from.</summary>
+    private async Task<ILookup<Guid?, IpFactLink>> PriorityClaimLinksAsync(Page page, CancellationToken ct)
+    {
+        var answering = page.Subjects().Select(s => s.OtherAnsweringRight).OfType<Guid>().Distinct().ToList();
+        var links = (await WhereAsync(IpFactRows.LinkTable, PriorityClaimLinkColumns, answering.Chunk(RightsPerQuery).Select(group =>
+        {
+            var claimed = Where(IpLinks.FromRightColumn, group);
+            claimed.AddCondition(IpFactRows.ClaimedColumn, ConditionOperator.Equal, true);
+            return claimed;
+        }), ct).ConfigureAwait(false)).Select(IpFactRows.LinkOf).ToList();
+        var types = _references.LinkTypes(links.Select(l => l.LinkTypeId).OfType<Guid>());
+        return answering.SelectMany(id => IpFactAssembly.PriorityClaimLinks(id, links, types)).ToLookup(l => l.FromRightId);
+    }
 
     /// <summary>The families of the rights. One that has no row throws: it is not "the right has no family".</summary>
     private async Task<IReadOnlyDictionary<Guid, Entity>> FamiliesAsync(Page page, IReadOnlyList<string> columns, CancellationToken ct)
@@ -491,6 +552,15 @@ internal sealed class IpFactPageReader
 
         internal IReadOnlyList<IpFactLink> Links { get; private set; } = [];
 
+        /// <summary>The right that answers <c>priorityClaim</c> (<see cref="IpFactAssembly.PriorityClaimRight"/>).</summary>
+        internal Guid? AnsweringRight { get; set; }
+
+        /// <summary>The same when its links are not among <see cref="Links"/>: it is neither the right nor its parent.</summary>
+        internal Guid? OtherAnsweringRight => AnsweringRight is { } id && !Owners.Contains(id) ? id : null;
+
+        /// <summary>The claimed priority links of <see cref="OtherAnsweringRight"/> (<see cref="IpFactWorld.PriorityClaimLinks"/>).</summary>
+        internal IReadOnlyList<IpFactLink> PriorityClaimLinks { get; set; } = [];
+
         internal IpFactReferences References { get; set; } = new([], [], [], [], []);
 
         internal IReadOnlyDictionary<Guid, IpFactFilingType> FilingTypes { get; set; } = new Dictionary<Guid, IpFactFilingType>();
@@ -575,9 +645,10 @@ internal sealed class IpFactPageReader
             return Fate.In;
         }
 
-        /// <summary>Every right the document says something of.</summary>
+        /// <summary>Every right the document says something of, and the ends of the links that only <c>priorityClaim</c> is made from.</summary>
         internal IReadOnlySet<Guid> RightsInDocument() =>
-            Rights.Keys.Concat(Children.Select(c => c.Id)).Concat(DateParentIds).Concat(Family?.FirstFilingRightId is { } first ? [first] : []).ToHashSet();
+            Rights.Keys.Concat(Children.Select(c => c.Id)).Concat(DateParentIds).Concat(PriorityClaimLinks.Select(l => l.ToRightId).OfType<Guid>())
+                .Concat(Family?.FirstFilingRightId is { } first ? [first] : []).ToHashSet();
     }
 
     // ── Who is ordinary ─────────────────────────────────────────────────────────────────────────
