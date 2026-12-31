@@ -397,6 +397,7 @@ public static class ChatEndpoints
             .Produces<GateResolveResult>()
             .ProducesProblem(400)
             .ProducesProblem(401)
+            .ProducesProblem(403)
             .ProducesProblem(409)
             .ProducesProblem(422)
             .ProducesProblem(429);
