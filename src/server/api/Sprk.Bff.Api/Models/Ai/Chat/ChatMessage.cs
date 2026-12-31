@@ -50,6 +50,11 @@ public enum ChatMessageRole
 /// Message order within the session.  Used to reconstruct ordered history when reloading
 /// from Dataverse (<c>sprk_sequencenumber asc</c>).
 /// </param>
+/// <param name="Unanswered">
+/// The message belongs to a turn that was not answered (the person's message or the fixed reply). The person sees it like any
+/// other message; no model gets it. Model input is built through <c>ModelHistory.ForModel</c>, which leaves it out.
+/// A stored message without the value was answered.
+/// </param>
 public record ChatMessage(
     string MessageId,
     string SessionId,
@@ -57,4 +62,5 @@ public record ChatMessage(
     string Content,
     int TokenCount,
     DateTimeOffset CreatedAt,
-    int SequenceNumber = 0);
+    int SequenceNumber = 0,
+    bool Unanswered = false);

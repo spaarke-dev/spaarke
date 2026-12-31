@@ -51,7 +51,8 @@ public sealed class ChatUnansweredTurnContractTests : SharedHostTest<ChatUnanswe
 
         var stored = await ReadSessionAsync(sessionId);
         stored!.Messages.Select(m => m.Content).Should().Equal(message, PromptShieldChatMiddleware.InjectionBlockedMessage);
-        stored.Title.Should().Be(message, "the title is the start of the message, not one from the model");
+        stored.Messages.Should().OnlyContain(m => m.Unanswered);
+        stored.Title.Should().Be("New conversation");
     }
 
     [Fact]
@@ -78,6 +79,32 @@ public sealed class ChatUnansweredTurnContractTests : SharedHostTest<ChatUnanswe
 
         events.Should().Contain("suggestions");
         Fixture.Actions.Invocations.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task ALaterTurn_SendsTheAnsweredTurnsToTheModel_AndNotTheOthers()
+    {
+        var sessionId = await CreateSessionAsync();
+        await SendAsync(sessionId, "The first question", "An ordinary file.");
+        await SendAsync(sessionId, Marker + " typed text", "An ordinary file.");
+
+        await SendAsync(sessionId, "The third question", "An ordinary file.");
+
+        var input = string.Join("\n", Fixture.LastChatInput);
+        input.Should().Contain("The first question").And.Contain("An answer.").And.Contain("The third question");
+        input.Should().NotContain(Marker).And.NotContain(PromptShieldChatMiddleware.InjectionBlockedMessage);
+        (await ReadSessionAsync(sessionId))!.Messages.Select(m => m.Unanswered).Should().Equal(false, false, true, true, false, false);
+    }
+
+    [Fact]
+    public async Task TheTitle_ComesFromTheFirstAnsweredMessage()
+    {
+        var sessionId = await CreateSessionAsync();
+        await SendAsync(sessionId, Marker + " typed text", "An ordinary file.");
+
+        await SendAsync(sessionId, "The first question", "An ordinary file.");
+
+        (await ReadSessionAsync(sessionId))!.Title.Should().Be(ChatUnansweredTurnHost.ModelTitle);
     }
 
     private async Task<string> CreateSessionAsync()
@@ -180,6 +207,9 @@ public sealed class ChatUnansweredTurnHost : ISharedHostFixture, IDisposable
 
     /// <summary>Calls of the chat model in the current test.</summary>
     public int ChatCalls => _base.ChatClient.StreamingCalls - _earlierChatCalls;
+
+    /// <summary>The texts that the chat model got last.</summary>
+    public IReadOnlyList<string> LastChatInput => _base.ChatClient.LastInput;
 
     public IServiceProvider Services => _host.Services;
 

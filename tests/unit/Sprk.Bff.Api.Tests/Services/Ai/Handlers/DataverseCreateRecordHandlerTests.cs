@@ -630,4 +630,19 @@ public sealed class DataverseCreateRecordHandlerTests : TypedToolHandlerTestFixt
         _dataverse.VerifyNoOtherCalls();
         _appOnly.VerifyNoOtherCalls();
     }
+
+    [Theory(DisplayName = "create_record: the chat tables are refused before any request")]
+    [InlineData("sprk_aichatmessage")]
+    [InlineData("SPRK_AIChatSummary")]
+    public async Task AChatTable_IsRefusedWithoutARequest(string table)
+    {
+        var ctx = BuildChatInvocationContext(toolArgumentsJson: JsonSerializer.Serialize(new { tablename = table, item = new { sprk_name = "x" } }));
+
+        CreateHandler().ValidateChat(ctx, BuildCreateTool()).Errors.Should().Equal(ToolExcludedTables.RefusalMessage);
+        var result = await CreateHandler().ExecuteChatAsync(ctx, BuildCreateTool(), CancellationToken.None);
+
+        result.Success.Should().BeFalse();
+        result.ErrorMessage.Should().Be(ToolExcludedTables.RefusalMessage);
+        _dataverse.Invocations.Should().BeEmpty();
+    }
 }

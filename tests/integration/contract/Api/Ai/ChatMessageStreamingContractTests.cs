@@ -690,10 +690,14 @@ public sealed class ScriptedChatClient : IChatClient
     /// <summary>How many times the model boundary was asked for a streaming response — 0 proves the handler never ran.</summary>
     public int StreamingCalls => Volatile.Read(ref _streamingCalls);
 
+    /// <summary>The texts of the messages that the model boundary got last.</summary>
+    public IReadOnlyList<string> LastInput { get; private set; } = [];
+
     public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
         IEnumerable<AiChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default)
     {
         Interlocked.Increment(ref _streamingCalls);
+        LastInput = messages.Select(m => m.Text).ToList();
         return _script(cancellationToken);
     }
 

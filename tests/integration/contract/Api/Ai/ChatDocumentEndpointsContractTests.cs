@@ -40,6 +40,7 @@ using Sprk.Bff.Api.Tests.Infrastructure.Cache;
 using Sprk.Bff.Api.Tests.Mocks;
 using Xunit;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
+using Sprk.Bff.Api.Tests.TestSupport;
 
 namespace Sprk.Bff.Api.Tests.Api.Ai;
 
@@ -1101,6 +1102,9 @@ public sealed class ChatDocumentEndpointsTestFixture : IAsyncLifetime, IDisposab
     /// <summary>The signal that has the search chunks of a session removed.</summary>
     public Mock<ISessionFilesCleanupSignal> CleanupSignal { get; } = new();
 
+    /// <summary>The prompt check of a file's text; switched off when null.</summary>
+    public FakeFileCheck? FileCheck { get; set; }
+
     /// <summary>The telemetry events of the upload pipeline.</summary>
     public Mock<Sprk.Bff.Api.Services.Ai.Telemetry.IContextEventEmitter> ContextEvents { get; } = new();
 
@@ -1270,6 +1274,8 @@ public sealed class ChatDocumentEndpointsTestFixture : IAsyncLifetime, IDisposab
                 SessionFilesIndexName = "test-session-files"
             }));
         builder.Services.AddSingleton<RagIndexingPipeline>();
+        builder.Services.AddScoped(sp => FakeFileCheck.Build(
+            FileCheck, Sessions, rehydration: null, sp.GetRequiredService<RagIndexingPipeline>(), _recordingCache, on: FileCheck is not null));
 
         // SpeFileStore is needed by PersistDocumentAsync + the task-064 from-document ingest;
         // register the mockable facade (DownloadFileAsync setup per-test). Not exercised by upload tests.
@@ -1348,6 +1354,7 @@ public sealed class ChatDocumentEndpointsTestFixture : IAsyncLifetime, IDisposab
         Sessions.OnWrite = null;
         ContextEvents.Reset();
         EventRules = null;
+        FileCheck = null;
         TextExtractorMock.Reset();
         AuthMock.Reset();
         SessionFilesSearchClientMock.Reset();

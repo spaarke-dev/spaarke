@@ -2442,4 +2442,18 @@ public sealed class DataverseReadQueryHandlerTests : TypedToolHandlerTestFixture
         services.AddToolFramework(configuration);
         return services;
     }
+
+    [Theory(DisplayName = "read_query: the chat tables are refused before any request")]
+    [InlineData("sprk_aichatmessage")]
+    [InlineData("SPRK_AIChatSummary")]
+    public async Task ExecuteChatAsync_AChatTable_IsRefusedWithoutARequest(string table)
+    {
+        var result = await CreateHandler().ExecuteChatAsync(
+            BuildChatInvocationContext(toolArgumentsJson: JsonSerializer.Serialize(new { querytext = $"SELECT TOP 5 createdon FROM {table}" })),
+            BuildReadQueryTool(), CancellationToken.None);
+
+        result.Success.Should().BeFalse();
+        result.ErrorMessage.Should().Be(ToolExcludedTables.RefusalMessage);
+        _dataverse.Invocations.Should().BeEmpty();
+    }
 }

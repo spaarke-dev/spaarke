@@ -50,6 +50,7 @@ using Sprk.Bff.Api.Services.Compose;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Tests.Infrastructure.Cache;
 using Sprk.Bff.Api.Tests.Mocks;
+using Sprk.Bff.Api.Tests.TestSupport;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Api.Compose;
@@ -443,7 +444,7 @@ public sealed class ComposeActiveDocumentContractTests : IClassFixture<ComposeAc
         // Assert (chat summarize resolves THAT document): the PRODUCTION summarize text-source reads
         // the registered file's extracted text (inline path — no RAG hop, no live LLM). This is what
         // makes "summarize this document" recognize the Compose-direct upload (defect 4 fixed).
-        var textSource = new SessionFileTextSource(Mock.Of<IRagService>(), Mock.Of<ILogger<SessionFileTextSource>>());
+        var textSource = new SessionFileTextSource(Mock.Of<IRagService>(), FakeFileCheck.Off(), Mock.Of<ILogger<SessionFileTextSource>>());
         var resolved = await textSource.FetchAsync(
             ComposeActiveDocumentFixture.TenantId, sessionId, after.UploadedFiles!, CancellationToken.None);
 

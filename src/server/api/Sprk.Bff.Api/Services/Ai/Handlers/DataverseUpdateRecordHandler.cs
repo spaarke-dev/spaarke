@@ -379,6 +379,11 @@ public sealed partial class DataverseUpdateRecordHandler : IToolHandler
                 error = $"'{tablename}' is not a valid table logical name.";
                 return false;
             }
+            if (ToolExcludedTables.Contains(tablename))
+            {
+                error = ToolExcludedTables.RefusalMessage;
+                return false;
+            }
 
             if (!doc.RootElement.TryGetProperty("recordId", out var idProp) ||
                 idProp.ValueKind != JsonValueKind.String ||
