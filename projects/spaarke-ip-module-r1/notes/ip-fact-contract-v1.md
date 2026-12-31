@@ -300,7 +300,7 @@ One unreadable row makes the whole right's history unreadable, every design item
 
 **What a stored run shows (1.11.0; 1.12.0: the same for a European patent).** A run is read as the application. Wherever a person sees facts, reasons or missing-fact names of a stored run, a preview comparison or a change set, the basis and a disagreement appear only when that person can read the PCT application; otherwise the neutral "a date is missing".
 
-**Which priority date rules read (1.3.0; rules engine G-6).** Rules read the right's own `dates.earliestPriority` (from its claimed priority and benefit links). `family.earliestPriorityDate` is a summary for lists: the BFF keeps it equal to the earliest `dates.earliestPriority` of the family's rights, and no rule reads it.
+**Which priority date rules read (1.3.0; rules engine G-6).** Rules read the right's own `dates.earliestPriority` (from its claimed priority and benefit links). `family.earliestPriorityDate` is a summary for lists: the BFF keeps it equal to the earliest `dates.earliestPriority` over the family's **ordinary rights only** (null when none of them has one), and no rule reads it. Nothing in the BFF writes it yet; whoever builds that writer shows it to uac-r2 first. (Clarified 2026-12-31; no version change, no payload changes.)
 
 ### 1.13 Example (structure only)
 
