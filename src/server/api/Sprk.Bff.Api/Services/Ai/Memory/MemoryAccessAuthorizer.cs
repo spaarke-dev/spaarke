@@ -1,28 +1,22 @@
-using Sprk.Bff.Api.Infrastructure.Authentication;
 using System.Security.Claims;
+using Sprk.Bff.Api.Infrastructure.Authentication;
+using Sprk.Bff.Api.Infrastructure.ExternalAccess;
+using Sprk.Bff.Api.Services.Identity;
 
 namespace Sprk.Bff.Api.Services.Ai.Memory;
 
 /// <summary>
-/// Production <see cref="IMemoryAccessAuthorizer"/> — delegates to existing BFF machinery, adding NO
-/// new permission store (task AIR2-052, FR-B-03; CLAUDE.md §11 reuse).
-///
-/// <list type="bullet">
-///   <item>User-subject resolution → <see cref="NotificationService.ResolveSystemUserIdAsync"/>
-///   (AAD <c>oid</c> → Dataverse <c>systemuserid</c>, ADR-028 one-hop).</item>
-/// </list>
-///
-/// <para>The record-read half (<c>CanCallerReadRecordAsync</c>, an entity-type privilege check over
-/// <c>IDataversePrivilegeChecker</c>) was deleted with its only route by unified-access-control-r2 task
-/// 166 — see <see cref="IMemoryAccessAuthorizer"/>.</para>
+/// Production <see cref="IMemoryAccessAuthorizer"/>: the caller's <c>oid</c> → <c>systemuserid</c> through the shared
+/// <see cref="ISystemUserIdentityResolver"/>. The <c>memory.write</c> tool, the feedback capture and the recall of a turn find the
+/// key with the same resolver, so a fact is written, recalled, listed, deleted and erased under one key.
 /// </summary>
 internal sealed class MemoryAccessAuthorizer : IMemoryAccessAuthorizer
 {
-    private readonly NotificationService _notificationService;
+    private readonly ISystemUserIdentityResolver _identities;
 
-    public MemoryAccessAuthorizer(NotificationService notificationService)
+    public MemoryAccessAuthorizer(ISystemUserIdentityResolver identities)
     {
-        _notificationService = notificationService ?? throw new ArgumentNullException(nameof(notificationService));
+        _identities = identities ?? throw new ArgumentNullException(nameof(identities));
     }
 
     /// <inheritdoc/>
@@ -30,19 +24,13 @@ internal sealed class MemoryAccessAuthorizer : IMemoryAccessAuthorizer
     {
         ArgumentNullException.ThrowIfNull(caller);
 
-        var oid = ExtractOid(caller);
-        if (oid is null)
+        // ADR-028 A9: an object id of another directory never maps to a systemuser (as CallerSystemUserResolver).
+        if (WorkforcePrincipalResolver.IsWorkforceHomePrincipal(caller)
+            || CallerResolution.ResolveObjectId(caller) is not { } oid)
         {
             return null;
         }
 
-        return await _notificationService.ResolveSystemUserIdAsync(oid.Value, ct);
-    }
-
-    private static Guid? ExtractOid(ClaimsPrincipal caller)
-    {
-        var raw = CallerResolution.ResolveObjectId(caller);
-
-        return Guid.TryParse(raw, out var oid) ? oid : null;
+        return await _identities.ResolveSystemUserIdAsync(oid, ct).ConfigureAwait(false) is { } id && id != Guid.Empty ? id : null;
     }
 }

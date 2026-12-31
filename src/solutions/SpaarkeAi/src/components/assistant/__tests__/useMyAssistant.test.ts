@@ -10,6 +10,7 @@ import type { IUserProfilePort, UserProfileRow } from '../userProfileService';
 
 const USER = '11111111-1111-1111-1111-111111111111';
 const PROFILE_ID = '22222222-2222-2222-2222-222222222222';
+const NOT_SEEDED = 'Your profile is saved. The assistant could not take it over into its memory.';
 
 function fakePort(existing: UserProfileRow | null): jest.Mocked<IUserProfilePort> {
   return {
@@ -197,6 +198,35 @@ describe('useMyAssistant', () => {
     expect(authenticatedFetch).toHaveBeenCalledTimes(1);
     // The profile save completed: the cold-start gate cleared even though the seed failed.
     expect(result.current.coldStart).toBe(false);
+  });
+
+  it.each([
+    ['answered ok', () => Promise.resolve({ ok: true, status: 200 } as Response), undefined],
+    ['answered not ok', () => Promise.resolve({ ok: false, status: 500 } as Response), NOT_SEEDED],
+    ['failing', () => Promise.reject(new Error('bff down')), NOT_SEEDED],
+  ])('onSubmit with the seed call %s: the profile counts as saved, with a note when not ok', async (_, seed, note) => {
+    const port = fakePort(null);
+    const authenticatedFetch = jest.fn().mockImplementation(seed);
+    const { result } = renderHook(() =>
+      useMyAssistant({ port, getUserId: () => USER, authenticatedFetch, bffBaseUrl: 'https://bff.example' })
+    );
+    await waitFor(() => expect(result.current.coldStart).toBe(true));
+
+    let resolved: string | undefined;
+    await act(async () => {
+      resolved = await result.current.onSubmit({
+        primaryRole: 100000001,
+        practiceAreaIds: ['pa-1'],
+        focusAreas: 'M&A',
+        officeLocation: 'London',
+        assistantPreferences: 'Concise',
+      });
+    });
+
+    expect(resolved).toBe(note);
+    expect(authenticatedFetch).toHaveBeenCalledTimes(1);
+    expect(result.current.needsProfile).toBe(false);
+    expect(result.current.initialValues.primaryRole).toBe(100000001);
   });
 
   it('onErase deletes the profile and calls the existing DELETE /api/memory/user endpoint', async () => {

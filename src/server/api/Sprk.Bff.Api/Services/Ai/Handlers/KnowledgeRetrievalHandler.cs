@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
+using Sprk.Bff.Api.Services.Ai.Sessions;
 
 namespace Sprk.Bff.Api.Services.Ai.Handlers;
 
@@ -422,13 +423,13 @@ public sealed class KnowledgeRetrievalHandler : IToolHandler
                 execution: new ToolExecutionMetadata { StartedAt = startedAt, CompletedAt = DateTimeOffset.UtcNow });
         }
 
-        var documentName = response.Results[0].DocumentName;
+        var documentName = ModelFileName.IfNamed(response.Results[0].DocumentName);
         var formatted = FormatGetKnowledgeSourceText(knowledgeSourceId, response);
 
         // Build citation envelopes — adapter accumulates into per-turn CitationContext.
         var citations = response.Results.Select(r => new ToolResultCitation(
             ChunkId: r.Id,
-            SourceName: r.DocumentName,
+            SourceName: ModelFileName.IfNamed(r.DocumentName),
             PageNumber: null, // page number not available in knowledge index
             Excerpt: r.Content)).ToArray();
 
@@ -542,7 +543,7 @@ public sealed class KnowledgeRetrievalHandler : IToolHandler
 
         var citations = response.Results.Select(r => new ToolResultCitation(
             ChunkId: r.Id,
-            SourceName: r.DocumentName,
+            SourceName: ModelFileName.IfNamed(r.DocumentName),
             PageNumber: null,
             Excerpt: r.Content)).ToArray();
 
@@ -673,7 +674,7 @@ public sealed class KnowledgeRetrievalHandler : IToolHandler
             // Citation marker uses 1-based ordinal. The adapter will assign real IDs in
             // chat context via the accumulator; the playbook path uses ordinal stand-ins.
             var marker = $"[{i + 1}]";
-            sb.AppendLine($"Source {marker}: {result.DocumentName} (Chunk {result.ChunkIndex + 1}/{result.ChunkCount}, ID: {result.Id})");
+            sb.AppendLine($"Source {marker}: {ModelFileName.Of(result.DocumentName)} (Chunk {result.ChunkIndex + 1}/{result.ChunkCount}, ID: {result.Id})");
             sb.AppendLine($"    {result.Content}");
             sb.AppendLine();
         }
@@ -696,10 +697,10 @@ public sealed class KnowledgeRetrievalHandler : IToolHandler
         {
             var result = response.Results[i];
             var marker = $"[{i + 1}]";
-            sb.AppendLine($"Source {marker}: {result.DocumentName} (Relevance: {RagRelevance.Of(result):P0})");
+            sb.AppendLine($"Source {marker}: {ModelFileName.Of(result.DocumentName)} (Relevance: {RagRelevance.Of(result):P0})");
             if (!string.IsNullOrWhiteSpace(result.KnowledgeSourceName))
             {
-                sb.AppendLine($"    Knowledge Source: {result.KnowledgeSourceName}");
+                sb.AppendLine($"    Knowledge Source: {ModelFileName.Of(result.KnowledgeSourceName)}");
             }
             sb.AppendLine($"    Chunk: {result.ChunkIndex + 1}/{result.ChunkCount}, ID: {result.Id}");
             sb.AppendLine($"    {result.Content}");

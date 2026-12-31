@@ -55,6 +55,10 @@ public enum ChatMessageRole
 /// other message; no model gets it. Model input is built through <c>ModelHistory.ForModel</c>, which leaves it out.
 /// A stored message without the value was answered.
 /// </param>
+/// <param name="PlainLength">
+/// Characters at the start of <paramref name="Content"/> that the page shows as plain words, not as markdown. The content
+/// itself holds them as written. A stored message without the value has none.
+/// </param>
 public record ChatMessage(
     string MessageId,
     string SessionId,
@@ -63,4 +67,5 @@ public record ChatMessage(
     int TokenCount,
     DateTimeOffset CreatedAt,
     int SequenceNumber = 0,
-    bool Unanswered = false);
+    bool Unanswered = false,
+    int PlainLength = 0);

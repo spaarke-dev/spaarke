@@ -1255,6 +1255,8 @@ public class ChatSessionManager
         };
     }
 
+    private const string PlainLengthMetadataKey = "plainLength";
+
     private static Dictionary<string, string> BuildMessageMetadata(ChatMessage message)
     {
         var metadata = new Dictionary<string, string>
@@ -1265,6 +1267,11 @@ public class ChatSessionManager
         if (message.Unanswered)
         {
             metadata[ModelHistory.UnansweredMetadataKey] = "true";
+        }
+
+        if (message.PlainLength > 0)
+        {
+            metadata[PlainLengthMetadataKey] = message.PlainLength.ToString();
         }
 
         return metadata;
@@ -1295,6 +1302,9 @@ public class ChatSessionManager
                 _ = int.TryParse(
                     m.Metadata.GetValueOrDefault("sequenceNumber", index.ToString()), out var seqNum);
 
+                _ = int.TryParse(
+                    m.Metadata.GetValueOrDefault(PlainLengthMetadataKey), out var plainLength);
+
                 return new ChatMessage(
                     MessageId: m.MessageId,
                     SessionId: stored.SessionId,
@@ -1303,7 +1313,8 @@ public class ChatSessionManager
                     TokenCount: tokenCount,
                     CreatedAt: m.Timestamp,
                     SequenceNumber: seqNum,
-                    Unanswered: ModelHistory.IsUnanswered(m));
+                    Unanswered: ModelHistory.IsUnanswered(m),
+                    PlainLength: plainLength);
             })
             .ToList()
             .AsReadOnly();

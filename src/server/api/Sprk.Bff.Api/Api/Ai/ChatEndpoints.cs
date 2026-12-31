@@ -983,6 +983,8 @@ public static class ChatEndpoints
             long meteredInputTokens = 0;
             long meteredOutputTokens = 0;
             var turnAnswered = true;
+            // Characters at the start of the answer that the page shows as plain words.
+            var plainLength = 0;
             await foreach (var update in agent.SendMessageAsync(turnInput.ComposedMessage, history, cancellationToken))
             {
                 turnAnswered &= !PromptShieldChatMiddleware.IsUnansweredTurn(update);
@@ -1001,8 +1003,15 @@ public static class ChatEndpoints
                 {
                     // ADR-040: ledger write BEFORE this content renders.
                     await FlushToolChainLedgerAsync();
+                    var plainWords = PromptShieldChatMiddleware.IsPlainWords(update);
+                    if (plainWords && plainLength == fullResponse.Length)
+                    {
+                        plainLength += content.Length;
+                    }
+
                     fullResponse.Append(content);
-                    await WriteChatSSEAsync(response, new ChatSseEvent("token", content), cancellationToken);
+                    await WriteChatSSEAsync(
+                        response, new ChatSseEvent("token", content, plainWords ? new { plainWords } : null), cancellationToken);
                 }
             }
 
@@ -1173,7 +1182,8 @@ public static class ChatEndpoints
                 TokenCount: 0,
                 CreatedAt: DateTimeOffset.UtcNow,
                 SequenceNumber: updatedSession.Messages.Count + 1,
-                Unanswered: !turnAnswered);
+                Unanswered: !turnAnswered,
+                PlainLength: plainLength);
 
             await historyManager.AddMessageAsync(updatedSession, assistantMessage, CancellationToken.None);
 
@@ -3517,7 +3527,7 @@ public static class ChatEndpoints
         if (attachments.Count > 0)
         {
             sb.Append("[Attached files: ")
-              .Append(string.Join(", ", attachments.Select(a => a.Filename)))
+              .Append(string.Join(", ", attachments.Select(a => ModelFileName.Of(a.Filename))))
               .AppendLine("]");
             sb.AppendLine();
         }
@@ -3525,7 +3535,7 @@ public static class ChatEndpoints
         if (leftOutFileNames.Count > 0)
         {
             sb.Append("[Attached files whose text is NOT in this message, because it could not be checked in full: ")
-              .Append(string.Join(", ", leftOutFileNames))
+              .Append(string.Join(", ", leftOutFileNames.Select(ModelFileName.Of)))
               .AppendLine(". The user has been told. Do not answer as if you had read these files, unless you read them with a tool.]");
             sb.AppendLine();
         }
@@ -3533,7 +3543,7 @@ public static class ChatEndpoints
         for (var i = 0; i < attachments.Count; i++)
         {
             var att = attachments[i];
-            sb.Append("--- Attachment: ").Append(att.Filename).Append(" (").Append(att.ContentType).AppendLine(") ---");
+            sb.Append("--- Attachment: ").Append(ModelFileName.Of(att.Filename)).Append(" (").Append(att.ContentType).AppendLine(") ---");
             sb.AppendLine(att.TextContent);
             sb.AppendLine();
         }
@@ -3556,7 +3566,7 @@ public static class ChatEndpoints
         var used = all.Where((_, i) => leftOut?.Contains(i) != true).ToList();
         var leftOutFiles = all.Where((_, i) => leftOut?.Contains(i) == true)
             .Select(a => new LeftOutFile(a.Filename, ChatTurnScanInput.FitsOneScan(typedMessage, [DocumentOf(a)]))).ToList();
-        var leftOutNames = leftOutFiles.Select(f => f.Name).ToList();
+        var leftOutNames = leftOutFiles.Select(f => ModelFileName.Of(f.Name)).ToList();
 
         var documents = used.Select(DocumentOf).ToList();
         if (leftOutNames.Count > 0)
@@ -3578,7 +3588,7 @@ public static class ChatEndpoints
             Without = leftOut is null ? places => BuildTurnScanInput(typedMessage, attachments, answered, places) : null,
         };
 
-        static string DocumentOf(ChatMessageAttachment file) => $"{file.Filename}\n{file.TextContent}";
+        static string DocumentOf(ChatMessageAttachment file) => $"{ModelFileName.Of(file.Filename)}\n{file.TextContent}";
     }
 
     /// <summary>
@@ -3603,7 +3613,7 @@ public static class ChatEndpoints
     /// Maps a domain <see cref="DvChatMessage"/> to the API response DTO.
     /// </summary>
     private static ChatSessionMessageInfo MapToMessageInfo(DvChatMessage m) =>
-        new(m.Role.ToString(), m.Content, m.CreatedAt);
+        new(m.Role.ToString(), m.Content, m.CreatedAt, m.PlainLength);
 
     /// <summary>
     /// spaarkeai-assistant-enhancements-r4 task 021a (FR-04) — maximum time the grounded follow-on
@@ -4098,7 +4108,13 @@ public record ChatHistoryResponse(string SessionId, ChatSessionMessageInfo[] Mes
 /// <param name="Role">Message role (User, Assistant, System).</param>
 /// <param name="Content">Message text content.</param>
 /// <param name="Timestamp">UTC timestamp when the message was created.</param>
-public record ChatSessionMessageInfo(string Role, string Content, DateTimeOffset Timestamp);
+/// <param name="PlainLength">Characters at the start of the content that are shown as plain words; absent when there are none.</param>
+public record ChatSessionMessageInfo(
+    string Role,
+    string Content,
+    DateTimeOffset Timestamp,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    int PlainLength = 0);
 
 /// <summary>
 /// Request body for PATCH /api/ai/chat/sessions/{sessionId}/tabs (NFR-09, task 065).

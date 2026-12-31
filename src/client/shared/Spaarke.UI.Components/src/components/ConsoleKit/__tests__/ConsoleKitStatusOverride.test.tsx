@@ -67,8 +67,8 @@ describe('statusOverride on StatusBar', () => {
     expect(markup()).toBe(without);
   });
 
-  it('leaves the Console table with its nine entries', () => {
-    expect(Object.keys(CONSOLE_STATE_BADGES)).toHaveLength(9);
+  it('leaves the Console table with its ten entries', () => {
+    expect(Object.keys(CONSOLE_STATE_BADGES)).toHaveLength(10);
   });
 });
 

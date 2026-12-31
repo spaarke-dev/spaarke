@@ -165,7 +165,9 @@ public class IpFactAssemblyTests
             reinstatements,
             Rows("sprk_ipownership").Select(IpFactRows.OwnershipOf).ToList(),
             linksPending: run is not null && IpFactAssembly.LinksPending(
-                subject, run.GetAttributeValue<EntityReference>("sprk_regardingipfamily").Id, run.GetAttributeValue<OptionSetValue>("sprk_status").Value == 100000002));
+                subject, run.GetAttributeValue<EntityReference>("sprk_regardingipfamily").Id, run.GetAttributeValue<OptionSetValue>("sprk_status").Value == 100000002),
+            priorityClaimLinks: [],
+            priorityClaimLinksPending: false);
     }
 
     // ── What is read next ───────────────────────────────────────────────────────────────────────

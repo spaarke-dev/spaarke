@@ -84,7 +84,7 @@ public sealed class PromptShieldChatMiddleware : ISprkChatAgent
 
     /// <summary>What is said of an attached text that can be checked by itself, but not in one message with the others.</summary>
     internal static string LeftOutTogetherNote(string fileName) =>
-        $"\"{fileName}\" is too long to go into one message together with the rest, so this answer does not use it. Ask about it in a message of its own.";
+        $"\"{ModelFileName.Of(fileName)}\" is too long to go into one message together with the rest, so this answer does not use it. Ask about it in a message of its own.";
 
     /// <summary>Marks the update that ends a turn without an answer (<see cref="IsUnansweredTurn"/>).</summary>
     private const string UnansweredTurnKey = "spaarke.turn.unanswered";
@@ -95,6 +95,13 @@ public sealed class PromptShieldChatMiddleware : ISprkChatAgent
     /// </summary>
     internal static bool IsUnansweredTurn(ChatResponseUpdate update) =>
         update.AdditionalProperties?.ContainsKey(UnansweredTurnKey) == true;
+
+    /// <summary>Marks an update whose text the page shows as plain words.</summary>
+    private const string PlainWordsKey = "spaarke.turn.plain-words";
+
+    /// <summary>Whether the page shows the text of <paramref name="update"/> as plain words. The text itself is as written.</summary>
+    internal static bool IsPlainWords(ChatResponseUpdate update) =>
+        update.AdditionalProperties?.ContainsKey(PlainWordsKey) == true;
 
     private readonly ISprkChatAgent _inner;
     private readonly IServiceProvider _rootServices;
@@ -221,7 +228,9 @@ public sealed class PromptShieldChatMiddleware : ISprkChatAgent
                 _sessionId, turn.FileNames.Count + turn.LeftOutFiles.Count, turn.LeftOutFiles.Count);
 
             // Said here and not left to the model.
-            yield return TextUpdate(string.Join(" ", turn.LeftOutFiles.Select(f => f.FitsAlone && !fitsOneScan ? LeftOutTogetherNote(f.Name) : SessionFileTextCheck.NotInFullNote(f.Name))) + "\n\n");
+            var note = TextUpdate(string.Join(" ", turn.LeftOutFiles.Select(f => f.FitsAlone && !fitsOneScan ? LeftOutTogetherNote(f.Name) : SessionFileTextCheck.NotInFullNote(f.Name))) + "\n\n");
+            note.AdditionalProperties = new AdditionalPropertiesDictionary { [PlainWordsKey] = true };
+            yield return note;
         }
 
         // Pass every token through UNCHANGED (the middleware never mutates the inner stream).

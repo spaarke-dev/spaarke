@@ -5,6 +5,7 @@ using Spaarke.Dataverse;
 using Sprk.Bff.Api.Models.Ai.Chat;
 using Sprk.Bff.Api.Services.Ai.Context;
 using Sprk.Bff.Api.Services.Ai.Memory;
+using Sprk.Bff.Api.Services.Ai.Sessions;
 
 namespace Sprk.Bff.Api.Services.Ai.Chat;
 
@@ -484,7 +485,7 @@ public class PlaybookChatContextProvider : IChatContextProvider
                 "\n\n",
                 scopes.Knowledge
                     .Where(k => k.Type == KnowledgeType.Inline && !string.IsNullOrWhiteSpace(k.Content))
-                    .Select(k => $"### {k.Name}\n{k.Content}"));
+                    .Select(k => $"### {ModelFileName.Of(k.Name)}\n{k.Content}"));
 
             // Compose skill prompt fragments
             var skillInstructions = string.Join(
@@ -1218,7 +1219,7 @@ public class PlaybookChatContextProvider : IChatContextProvider
         if (!string.IsNullOrWhiteSpace(playbookName))
         {
             return $"""
-                You are an AI assistant configured for the '{playbookName}' workflow, helping users understand and analyze documents.
+                You are an AI assistant configured for the '{ModelFileName.Of(playbookName)}' workflow, helping users understand and analyze documents.
 
                 ## Instructions
                 - Provide helpful, accurate responses grounded in the document content

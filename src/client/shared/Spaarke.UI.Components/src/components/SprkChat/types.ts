@@ -103,6 +103,9 @@ export interface IChatMessageMetadata {
    */
   planTitle?: string;
 
+  /** Characters at the start of the content that are shown as plain words, not as markdown. */
+  plainLength?: number;
+
   /**
    * Ordered plan steps for PlanPreviewCard.
    * Only meaningful when responseType === 'plan_preview'.
@@ -347,6 +350,9 @@ export interface IChatSseEvent {
  * For "plan_step_complete" events, contains the step result or error (Phase 2F).
  */
 export interface IChatSseEventData {
+  /** On a "token" event: the token is shown as plain words, not as markdown. */
+  plainWords?: boolean;
+
   /** Citation items from a "citations" event. */
   citations?: ICitationSseItem[];
   /** Typed follow-up items from a "suggestions" event (1-3 items; 021a `ChatSseFollowupItem[]`). */
@@ -2061,6 +2067,8 @@ export interface IUseSseStreamResult {
   suggestions: ISprkChatFollowup[];
   /** Citation metadata received from the citations SSE event, keyed by citation ID for fast lookup */
   citations: ICitation[];
+  /** Characters at the start of the streamed content that are shown as plain words. Zero when there are none. */
+  plainLength: number;
   /**
    * Plan ID received from a 'plan_preview' SSE event (Phase 2F).
    * Set when the last stream response included a plan_preview event.

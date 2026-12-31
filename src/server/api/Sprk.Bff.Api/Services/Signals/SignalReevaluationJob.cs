@@ -61,6 +61,10 @@ public sealed class SignalReevaluationJob : IScheduledJob
     /// <summary>The distributed-cache key holding the last successful run (ISO 8601 UTC), shared across instances.</summary>
     internal const string LastSuccessCacheKey = "sprk:ontology:evaluator:last-success";
 
+    /// <summary>Data-onboarding task 041: the distributed-cache key holding the reason the last full run was refused
+    /// (<see cref="SignalEvaluationRefusedException"/>), for <see cref="SignalEvaluatorHealthCheck"/>. Absent when it was not.</summary>
+    internal const string RefusedCacheKey = "sprk:ontology:evaluator:refused";
+
     /// <summary>Task 224 (#2085): the distributed-cache key holding the id of the last Signal with no policy lookup that the deleted-rule
     /// redaction read in a run cut short by its bound; the next run continues after it. Absent: read from the start.</summary>
     internal const string DeletedPolicyRedactionCursorKey = "sprk:ontology:evaluator:deleted-policy-redaction-cursor";
@@ -119,7 +123,36 @@ public sealed class SignalReevaluationJob : IScheduledJob
         ArgumentNullException.ThrowIfNull(context);
         var started = _timeProvider.GetTimestamp();
         var counts = new RunCounts();
+        try
+        {
+            var run = await _evaluator.BeginRunAsync(cancellationToken).ConfigureAwait(false);
+            counts.BatchesWithoutPerson = run.BatchesWithoutPerson;
+            counts.BatchesWithoutStatus = run.BatchesWithoutStatus;
+            return await run.WriteAsync(token => ExecuteAsync(run, context, counts, started, token), cancellationToken).ConfigureAwait(false);
+        }
+        catch (SignalEvaluationRefusedException refused)
+        {
+            // Data-onboarding task 041: logged and metered by the evaluator. A failed run, so the job's own alert is raised too. Only a
+            // failed read is worth the host's retry (ADR-036 A1 rule 4).
+            counts.Refusal = refused.Reason;
+            var retry = refused.CanRetry && context.Attempt < context.MaxAttempts;
+            var refusedAfter = Finish(context, counts, started, success: false);
+            await RecordRefusalAsync(refused.Reason, cancellationToken).ConfigureAwait(false);
+            await RecordLastRunAsync(success: false, retrying: retry, cancellationToken).ConfigureAwait(false);
+            if (retry)
+            {
+                throw new InvalidOperationException("Signal re-evaluation could not prove its reads.", refused);
+            }
 
+            return new JobRunResult(
+                Success: false, ErrorMessage: counts.FailureSummary(), ProcessedItems: counts.Hits, Duration: refusedAfter,
+                ResultJson: JsonSerializer.Serialize(counts.ToResult(context.Attempt), ResultJsonOptions));
+        }
+    }
+
+    private async Task<JobRunResult> ExecuteAsync(
+        SignalEvaluationRun run, JobRunContext context, RunCounts counts, long started, CancellationToken cancellationToken)
+    {
         IReadOnlyList<PolicyRow> policies;
         try
         {
@@ -136,6 +169,7 @@ public sealed class SignalReevaluationJob : IScheduledJob
         {
             counts.PolicyFailures++;
             Finish(context, counts, started, success: false);
+            await ClearRefusalAsync(cancellationToken).ConfigureAwait(false);
             // The host retries this attempt (ADR-036 A1 rule 4) unless it is the last (the host passes its limit in the context, so the job
             // stays host-neutral, A1 rule 7): the Console must not read a retried attempt as the outcome.
             await RecordLastRunAsync(
@@ -151,7 +185,7 @@ public sealed class SignalReevaluationJob : IScheduledJob
         {
             cancellationToken.ThrowIfCancellationRequested();
             var failuresBefore = counts.PolicyFailures + counts.InvalidPolicies;
-            await EvaluatePolicyAsync(policy, counts, cancellationToken).ConfigureAwait(false);
+            await EvaluatePolicyAsync(policy, run, counts, cancellationToken).ConfigureAwait(false);
             if (counts.PolicyFailures + counts.InvalidPolicies > failuresBefore)
             {
                 counts.PoliciesFailedThisRun.Add(policy.Code);
@@ -176,6 +210,7 @@ public sealed class SignalReevaluationJob : IScheduledJob
             await RecordLastSuccessAsync(cancellationToken).ConfigureAwait(false);
         }
 
+        await ClearRefusalAsync(cancellationToken).ConfigureAwait(false);
         await RecordLastRunAsync(success, retrying: false, cancellationToken).ConfigureAwait(false);
 
         return new JobRunResult(
@@ -193,6 +228,7 @@ public sealed class SignalReevaluationJob : IScheduledJob
     /// Signals through <see cref="SignalClosureService.ClosePolicyRetiredNowAsync"/> instead and is not evaluated. The result
     /// reports success exactly as the nightly run would (any refusal or invalid policy is a failure); callers MUST check it.
     /// </summary>
+    /// <exception cref="SignalEvaluationRefusedException">The run's reads are not proven; nothing was written.</exception>
     public async Task<PolicyReevaluationResult> ReevaluatePolicyAsync(Guid policyId, CancellationToken cancellationToken = default)
     {
         if (policyId == Guid.Empty) throw new ArgumentException("policyId must not be Guid.Empty.", nameof(policyId));
@@ -213,8 +249,13 @@ public sealed class SignalReevaluationJob : IScheduledJob
                 $"Policy {policyId} is Off or Retired; it is not evaluated. Close its Signals with SignalClosureService.ClosePolicyRetiredNowAsync.");
         }
 
+        var run = await _evaluator.BeginRunAsync(cancellationToken).ConfigureAwait(false);
         var counts = new RunCounts();
-        await EvaluatePolicyAsync(ToPolicyRow(row), counts, cancellationToken).ConfigureAwait(false);
+        await run.WriteAsync(async token =>
+        {
+            await EvaluatePolicyAsync(ToPolicyRow(row), run, counts, token).ConfigureAwait(false);
+            return true;
+        }, cancellationToken).ConfigureAwait(false);
         // ISS-064: for ONE policy, "could not be evaluated here" is not a success the caller can rely on (the nightly run's tolerance of it
         // is about the OTHER policies), so a publish that re-evaluates its own policy reports it failed.
         return new PolicyReevaluationResult(counts.IsSuccess && counts.Unevaluable == 0, counts.SupersededClosed, counts.Written + counts.Reraised, counts.FailureSummary(), counts.Unevaluable);
@@ -226,12 +267,9 @@ public sealed class SignalReevaluationJob : IScheduledJob
     /// <summary>Task 102b fix round 2 (K4): the most Signal ids the out-of-scope closure log line names (the count is always exact).</summary>
     internal const int MaxLoggedOutOfScopeIds = 50;
 
-    /// <param name="scope">An event trigger's one subject (task 032), or null for the whole policy. A policy's OWN matter scope (task
-    /// 102b) is read from <paramref name="policy"/>, never from here.</param>
-    /// <param name="contextEvidence">An event trigger's context lines for its ONE subject and ONE policy (<see cref="EvaluateSubjectAsync"/>); null
-    /// on every other pass, and for every other policy.</param>
-    private async Task EvaluatePolicyAsync(
-        PolicyRow policy, RunCounts counts, CancellationToken ct, SubjectScope? scope = null, IReadOnlyList<SignalEvidenceRef>? contextEvidence = null)
+    /// <summary>What every pass over one policy starts with: its version in force, and its own matter scope. Null when the policy is not
+    /// evaluated; <paramref name="counts"/> and the log say why. A policy with no version or lane, and a read that fails, throw.</summary>
+    private async Task<(SignalEvaluationPolicy Spec, SubjectScope? MatterScope)?> PrepareAsync(PolicyRow policy, RunCounts counts, CancellationToken ct)
     {
         if (policy.TenantScoped)
         {
@@ -241,66 +279,91 @@ public sealed class SignalReevaluationJob : IScheduledJob
             _logger.LogWarning(OntologyWriterEvents.EvaluatorPolicyFailed,
                 "Policy {PolicyCode} carries a tenant scope; a tenant scope is not evaluated (every environment is single-tenant), so it " +
                 "was NOT evaluated. Clear sprk_tenant.", policy.Code);
-            return;
+            return null;
+        }
+
+        if (policy.CurrentVersionId is not { } versionId)
+        {
+            throw new InvalidOperationException($"Policy {policy.Code} has no current version (sprk_currentversion is empty).");
+        }
+
+        if (policy.Lane is not (SignalWriter.LaneDecide or SignalWriter.LaneDo))
+        {
+            // Cadence and the re-raise rule both derive from the lane; never guess one.
+            throw new InvalidOperationException($"Policy {policy.Code} has no valid sprk_lane ({policy.Lane?.ToString(CultureInfo.InvariantCulture) ?? "empty"}).");
+        }
+
+        var lane = policy.Lane.Value;
+
+        var version = await _entities.RetrieveAsync(
+            "sprk_policyversion", versionId, new[] { "sprk_ruletype", "sprk_rulebody", "sprk_messagetemplate", "sprk_inforceto" }, ct)
+            .ConfigureAwait(false);
+        if (version.GetAttributeValue<DateTime?>("sprk_inforceto") is { } inForceTo && inForceTo <= _timeProvider.GetUtcNow().UtcDateTime)
+        {
+            // No version is in force: the pointer is behind a publish, or the data is inconsistent. Superseding would reopen
+            // the same version every night, so nothing is evaluated or closed for this policy and the run is failed (visible).
+            counts.PolicyFailures++;
+            _logger.LogError(OntologyWriterEvents.PolicyVersionNotInForce,
+                "Policy {PolicyCode}: its current version {VersionId} ended in force at {InForceTo:o}; nothing was evaluated, " +
+                "closed or raised for it. Fix sprk_currentversion or sprk_inforceto.", policy.Code, versionId, inForceTo);
+            return null;
+        }
+
+        var spec = new SignalEvaluationPolicy(
+            policy.Id, policy.Code, lane, versionId,
+            version.GetAttributeValue<OptionSetValue>("sprk_ruletype")?.Value.ToString(CultureInfo.InvariantCulture),
+            version.GetAttributeValue<string>("sprk_rulebody"),
+            version.GetAttributeValue<string>("sprk_messagetemplate"));
+
+        // Task 102b (D-165, DI-62): a matter-scoped policy is evaluated within its matter, by the same subject-scoped evaluation an
+        // event trigger uses. Its rule must be about matters; one that is not (only possible when written outside the BFF) is refused
+        // visibly, never evaluated as if it were unscoped.
+        SubjectScope? matterScope = null;
+        if (policy.MatterId is { } matterId)
+        {
+            if (!string.Equals(RuleSubjectEntity(spec.RuleBody), MatterScopeSubject, StringComparison.Ordinal))
+            {
+                counts.ScopedNotEvaluated++;
+                _logger.LogWarning(OntologyWriterEvents.EvaluatorPolicyFailed,
+                    "Policy {PolicyCode} is limited to a matter but its rule is not about matters, so it was NOT evaluated. Publish a " +
+                    "version about sprk_matter, or clear sprk_matter.", policy.Code);
+                return null;
+            }
+
+            matterScope = new SubjectScope(MatterScopeSubject, matterId);
+        }
+
+        return (spec, matterScope);
+    }
+
+    /// <param name="run">The run's proof and batches (data-onboarding task 041). A refusal from it is not a fault of the policy: it ends the run.</param>
+    /// <param name="scope">An event trigger's one subject (task 032), or null for the whole policy. A policy's OWN matter scope (task
+    /// 102b) is read from <paramref name="policy"/>, never from here.</param>
+    /// <param name="contextEvidence">An event trigger's context lines for its ONE subject and ONE policy (<see cref="EvaluateSubjectAsync"/>); null
+    /// on every other pass, and for every other policy.</param>
+    private async Task EvaluatePolicyAsync(
+        PolicyRow policy, SignalEvaluationRun run, RunCounts counts, CancellationToken ct, SubjectScope? scope = null,
+        IReadOnlyList<SignalEvidenceRef>? contextEvidence = null)
+    {
+        if (!run.IsWriting)
+        {
+            throw new InvalidOperationException("A policy pass writes, so it runs inside its run's writing part (SignalEvaluationRun.WriteAsync).");
         }
 
         try
         {
-            if (policy.CurrentVersionId is not { } versionId)
+            if (await PrepareAsync(policy, counts, ct).ConfigureAwait(false) is not var (spec, matterScope))
             {
-                throw new InvalidOperationException($"Policy {policy.Code} has no current version (sprk_currentversion is empty).");
-            }
-
-            if (policy.Lane is not (SignalWriter.LaneDecide or SignalWriter.LaneDo))
-            {
-                // Cadence and the re-raise rule both derive from the lane; never guess one.
-                throw new InvalidOperationException($"Policy {policy.Code} has no valid sprk_lane ({policy.Lane?.ToString(CultureInfo.InvariantCulture) ?? "empty"}).");
-            }
-
-            var lane = policy.Lane.Value;
-
-            var version = await _entities.RetrieveAsync(
-                "sprk_policyversion", versionId, new[] { "sprk_ruletype", "sprk_rulebody", "sprk_messagetemplate", "sprk_inforceto" }, ct)
-                .ConfigureAwait(false);
-            if (version.GetAttributeValue<DateTime?>("sprk_inforceto") is { } inForceTo && inForceTo <= _timeProvider.GetUtcNow().UtcDateTime)
-            {
-                // No version is in force: the pointer is behind a publish, or the data is inconsistent. Superseding would reopen
-                // the same version every night, so nothing is evaluated or closed for this policy and the run is failed (visible).
-                counts.PolicyFailures++;
-                _logger.LogError(OntologyWriterEvents.PolicyVersionNotInForce,
-                    "Policy {PolicyCode}: its current version {VersionId} ended in force at {InForceTo:o}; nothing was evaluated, " +
-                    "closed or raised for it. Fix sprk_currentversion or sprk_inforceto.", policy.Code, versionId, inForceTo);
                 return;
             }
 
-            var spec = new SignalEvaluationPolicy(
-                policy.Id, policy.Code, lane, versionId,
-                version.GetAttributeValue<OptionSetValue>("sprk_ruletype")?.Value.ToString(CultureInfo.InvariantCulture),
-                version.GetAttributeValue<string>("sprk_rulebody"),
-                version.GetAttributeValue<string>("sprk_messagetemplate"));
-
-            // Task 102b (D-165, DI-62): a matter-scoped policy is evaluated within its matter, by the same subject-scoped evaluation an
-            // event trigger uses. Its rule must be about matters; one that is not (only possible when written outside the BFF) is refused
-            // visibly, never evaluated as if it were unscoped.
-            SubjectScope? matterScope = null;
-            if (policy.MatterId is { } matterId)
+            var lane = spec.Lane;
+            var versionId = spec.PolicyVersionId;
+            if (scope is { } trigger && matterScope is not null && trigger != matterScope)
             {
-                if (!string.Equals(RuleSubjectEntity(spec.RuleBody), MatterScopeSubject, StringComparison.Ordinal))
-                {
-                    counts.ScopedNotEvaluated++;
-                    _logger.LogWarning(OntologyWriterEvents.EvaluatorPolicyFailed,
-                        "Policy {PolicyCode} is limited to a matter but its rule is not about matters, so it was NOT evaluated. Publish a " +
-                        "version about sprk_matter, or clear sprk_matter.", policy.Code);
-                    return;
-                }
-
-                matterScope = new SubjectScope(MatterScopeSubject, matterId);
-                if (scope is { } trigger && trigger != matterScope)
-                {
-                    // An event trigger on any other subject cannot hold or clear for a policy limited to this matter.
-                    counts.NotApplicable++;
-                    return;
-                }
+                // An event trigger on any other subject cannot hold or clear for a policy limited to this matter.
+                counts.NotApplicable++;
+                return;
             }
 
             if (scope is { } only && RuleSubjectEntity(spec.RuleBody) is { } ruleSubject
@@ -321,7 +384,7 @@ public sealed class SignalReevaluationJob : IScheduledJob
             SignalEvaluation evaluation;
             try
             {
-                evaluation = await _evaluator.EvaluateAsync(spec, confinedTo?.Id, ct).ConfigureAwait(false);
+                evaluation = await _evaluator.EvaluateAsync(spec, confinedTo?.Id, run, ct).ConfigureAwait(false);
             }
             catch (SignalPolicyUnevaluableException unevaluable)
             {
@@ -371,6 +434,7 @@ public sealed class SignalReevaluationJob : IScheduledJob
                 evaluation = evaluation with { Hits = WithContextEvidence(evaluation.Hits, subject, contextEvidence) };
             }
 
+            var isThreshold = RuleBodySchemaValidator.TryParseRuleType(spec.RuleType, out var ruleType) && ruleType == RuleType.Threshold;
             counts.Hits += evaluation.Hits.Count;
             // D-120 (task 025b): a subject the rule could not judge (an input absent) is neither a hit nor observed false.
             var unjudged = new HashSet<(string, Guid)>();
@@ -384,6 +448,40 @@ public sealed class SignalReevaluationJob : IScheduledJob
             // (the unscoped policy's read) so that the supersede below, which is version-based, also closes its Signals outside the
             // scope; the planner and everything after it see only the in-scope ones (task 102b, closure on scope change).
             var read = await ReadPolicySignalsAsync(policy.Code, counts, ct, scope).ConfigureAwait(false);
+            // Data-onboarding task 041: a subject a guard term leaves out was not judged either. Asked only of the subjects this pass would
+            // otherwise take for "condition false". Every read of this step comes before the pass's first write.
+            var notMonitored = new HashSet<(string, Guid)>();
+            var dueDates = new Dictionary<(string, Guid), DateTime?>();
+            foreach (var (subjectKey, verdict, dueDate) in await LeftOutSubjectsAsync(
+                run, lane, isThreshold, evaluation.Hits, unjudged, read, ct).ConfigureAwait(false))
+            {
+                if (verdict is SignalGuardVerdict.Flagged or SignalGuardVerdict.HistoryEvent)
+                {
+                    notMonitored.Add(subjectKey);
+                    if (DueColumnOf(lane, subjectKey.Item1) is not null) dueDates[subjectKey] = dueDate;
+                }
+
+                if (verdict == SignalGuardVerdict.HistoryEvent) continue; // not a subject at all, so not one whose judgement is awaited
+                unjudged.Add(subjectKey);
+                counts.GuardLeftOut++;
+            }
+
+            // The subject itself counts, but the rows that satisfy an exists clause belong to a batch that has not ended: not judged either.
+            // A failed read ends the policy's pass here, with nothing closed.
+            foreach (var held in await HeldByOpenBatchesAsync(
+                spec, run, lane, isThreshold, evaluation, unjudged, notMonitored, confinedTo, read, ct).ConfigureAwait(false))
+            {
+                unjudged.Add(held);
+                counts.GuardLeftOut++;
+            }
+
+            // Before the supersede below, so a version published in between makes no difference. One whose close did not land stays as it was
+            // read; the next pass reads it again.
+            var baselined = await _closure.BaselineInPassAsync(policy.Code, notMonitored, dueDates, read, ct).ConfigureAwait(false);
+            counts.AddBaselined(baselined.Outcome);
+            read = baselined.Existing.Where(s => !baselined.NotClosed.Contains(s.Id)).ToList();
+            var notBaselined = baselined.Existing.Where(s => baselined.NotClosed.Contains(s.Id)).ToList();
+
             // Task 102b: on the policy's own pass (not a trigger's), a Signal outside its matter scope.
             Func<ExistingSignal, bool>? outside = null;
             if (scope is null && matterScope is { } own)
@@ -401,11 +499,11 @@ public sealed class SignalReevaluationJob : IScheduledJob
             // Task 145 (D-123): the stored-evidence redaction only ever removes detail, so it covers every Signal read, in and out of
             // the scope, as it does for an unscoped policy (nothing else would ever redact the out-of-scope ones again).
             IReadOnlyList<ExistingSignal> inScope = superseded.Existing;
-            IReadOnlyList<ExistingSignal> outOfScope = Array.Empty<ExistingSignal>();
+            IReadOnlyList<ExistingSignal> outOfScope = notBaselined;
             if (outside is not null)
             {
                 inScope = superseded.Existing.Where(s => !outside(s)).ToList();
-                outOfScope = superseded.Existing.Where(outside).ToList();
+                outOfScope = superseded.Existing.Where(outside).Concat(notBaselined).ToList();
                 var closedOutside = read.Where(s => s.IsOpen && outside(s) && !superseded.NotClosed.Contains(s.Id)).Select(s => s.Id).ToList();
                 if (closedOutside.Count > 0)
                 {
@@ -465,7 +563,7 @@ public sealed class SignalReevaluationJob : IScheduledJob
             }
 
             var plan = SignalEpisodePlanner.Plan(lane, evaluation.QuietWindowDays, now, evaluation.Hits, existing, hitPartitions,
-                isThreshold: RuleBodySchemaValidator.TryParseRuleType(spec.RuleType, out var ruleType) && ruleType == RuleType.Threshold,
+                isThreshold: isThreshold,
                 unjudged: unjudged, hitHolders: hitHolders);
             if (superseded.NotClosed.Count > 0)
             {
@@ -490,7 +588,7 @@ public sealed class SignalReevaluationJob : IScheduledJob
             {
                 // One line per policy per pass, never per Signal and never retried within the pass (D-119).
                 _logger.LogInformation(
-                    "Policy {PolicyCode}: {Count} Acted Signal(s) still hold but their hit carries no dated evidence (or the " +
+                    "Policy {PolicyCode}: {Count} Acted or Baselined Signal(s) still hold but their hit carries no dated evidence (or the " +
                     "resolution time is unknown), so they stay un-raised.", policy.Code, plan.NoDatedEvidence);
             }
 
@@ -506,17 +604,255 @@ public sealed class SignalReevaluationJob : IScheduledJob
             if (lane == SignalWriter.LaneDo)
             {
                 // Task 153 (D-145b): after the redaction, whose conditional writes are planned on the versions read; each link below reads
-                // its Signal again first.
-                await RecordConditionClearedAsync(policy, evaluation.Hits, unjudged, existing, closedNow, now, counts, ct).ConfigureAwait(false);
+                // its Signal again first. A record that is not monitored, or is a history event, gets no record for an earlier closure either.
+                await RecordConditionClearedAsync(
+                    policy, evaluation.Hits, unjudged.Concat(notMonitored).ToHashSet(), existing, closedNow, now, counts, ct).ConfigureAwait(false);
             }
         }
-        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        catch (Exception ex) when (ex is not SignalEvaluationRefusedException && (ex is not OperationCanceledException || !ct.IsCancellationRequested))
         {
             counts.PolicyFailures++;
             _logger.LogError(OntologyWriterEvents.EvaluatorPolicyFailed, ex,
                 "Policy {PolicyCode} could not be re-evaluated this run ({ExceptionType}); its Signals were not changed.",
                 policy.Code, ex.GetType().Name);
         }
+    }
+
+    /// <summary>
+    /// Data-onboarding task 041: one policy's part of a baseline pass (<see cref="SignalBaseline"/>). Evaluates it as every pass does, asks
+    /// <paramref name="scope"/> which hits are not live, and writes a Baselined Signal for each of those that <see cref="SignalEpisodePlanner"/>
+    /// would raise. It closes, supersedes, stamps, reassigns and reconciles nothing, and recalculates no finance roll-up.
+    /// </summary>
+    /// <remarks>
+    /// <para><b>No mute, no quiet window.</b> A suppression stamp or the quiet window after a dismissal only delays a raise, so the not-live
+    /// hits are planned without either: what would raise later is baselined now.</para>
+    /// <para><b>Repeating.</b> A subject whose latest Signal is Baselined is planned again only when the condition moved since. A witness dated
+    /// after this moment stays newer than any baseline, so it is no reason to write another.</para>
+    /// <para><b>A read that fails is no refusal.</b> When a hit's core record or owner could not be read, the policy fails and nothing more is
+    /// written. The writer marks that case with an inner exception (<see cref="SignalHit.CoreRefusalCause"/>); an answer of "none" has none.</para>
+    /// <para>§11: <i>Existing</i> - <see cref="EvaluatePolicyAsync"/> evaluates, plans and writes one policy. <i>Extension</i> - it also closes and
+    /// raises, which a baseline pass must not; the two share <see cref="PrepareAsync"/>, the evaluator, the planner and the writer. <i>Cost of doing
+    /// nothing</i> - releasing a batch, or clearing a record's flag, raises a Signal for every old condition.</para>
+    /// </remarks>
+    /// <param name="cap">The most Signals to write. When more are left the answer is <see cref="PolicyBaselineState.More"/>.</param>
+    internal async Task<PolicyBaseline> BaselinePolicyAsync(
+        PolicyRow policy, SignalEvaluationRun run, ISignalBaselineScope scope, int cap, CancellationToken ct)
+    {
+        if (!run.IsWriting)
+        {
+            throw new InvalidOperationException("A policy pass writes, so it runs inside its run's writing part (SignalEvaluationRun.WriteAsync).");
+        }
+
+        var baselined = 0;
+        try
+        {
+            ct.ThrowIfCancellationRequested();
+            var counts = new RunCounts();
+            if (await PrepareAsync(policy, counts, ct).ConfigureAwait(false) is not var (spec, matterScope))
+            {
+                return new PolicyBaseline(counts.PolicyFailures > 0 ? PolicyBaselineState.Failed : PolicyBaselineState.NotEvaluated);
+            }
+
+            // Null: every subject.
+            var subjects = await scope.SubjectsAsync(spec, ct).ConfigureAwait(false);
+            if (matterScope is { } own)
+            {
+                subjects = subjects is null || subjects.Contains(own.Id) ? [own.Id] : [];
+            }
+
+            var hits = new List<SignalHit>();
+            var existing = new List<ExistingSignal>();
+            foreach (var subject in subjects is null ? new Guid?[] { null } : subjects.Select(id => (Guid?)id))
+            {
+                var evaluation = await _evaluator.EvaluateWithWitnessesAsync(spec, subject, run, ct).ConfigureAwait(false);
+                if (!evaluation.PolicyValid)
+                {
+                    return new PolicyBaseline(PolicyBaselineState.Failed); // logged and metered by the validator gate
+                }
+
+                if (subject is { } only && evaluation.Hits.Any(h => h.SubjectId != only))
+                {
+                    throw new InvalidOperationException($"Policy {policy.Code}: the evaluation of one subject returned another.");
+                }
+
+                if (evaluation.Hits.Count == 0) continue;
+                hits.AddRange(evaluation.Hits);
+                existing.AddRange((await ReadPolicySignalsAsync(
+                        policy.Code, counts, ct, subject is { } one ? new SubjectScope(evaluation.SubjectEntity!, one) : null).ConfigureAwait(false))
+                    .Select(s => s with { SuppressedUntil = null }));
+            }
+
+            if (hits.FirstOrDefault(h => h.CoreRefusalCause?.InnerException is not null) is { } unread)
+            {
+                throw new InvalidOperationException(
+                    $"The core record or owner of {unread.SubjectEntity} {unread.SubjectId:D} could not be read.", unread.CoreRefusalCause);
+            }
+
+            var notLive = await scope.NotLiveAsync(spec, hits, ct).ConfigureAwait(false);
+            var isThreshold = RuleBodySchemaValidator.TryParseRuleType(spec.RuleType, out var ruleType) && ruleType == RuleType.Threshold;
+            var now = _timeProvider.GetUtcNow();
+            var live = SignalEpisodePlanner.Plan(
+                spec.Lane, quietWindowDays: 0, now, hits.Where(h => !notLive.Contains(h.SubjectId)).ToList(), existing, isThreshold: isThreshold);
+            var plan = SignalEpisodePlanner.Plan(
+                spec.Lane, quietWindowDays: 0, now, hits.Where(h => notLive.Contains(h.SubjectId)).ToList(), existing, isThreshold: isThreshold);
+            LogRefusedCores(policy, plan);
+            var refused = plan.RefusedHits.Count;
+
+            // Newer than any baseline, so it raises once its rows count, baselined or not.
+            bool RaisesAnyway(SignalHit hit) => spec.Lane == SignalWriter.LaneDecide && SignalEpisodePlanner.HasEvidenceAfter(hit, now.UtcDateTime);
+            var latest = existing.GroupBy(s => s.SubjectId).ToDictionary(g => g.Key, g => g.MaxBy(s => s.Episode)!);
+            // The planner leaves these open Signals alone; the next run replaces them, as it does one of another core record (planned above).
+            var planned = live.Creates.Concat(plan.Creates).Select(c => c.Hit.SubjectId).ToHashSet();
+            var superseded = hits.Count(h => h.Core is not null && !planned.Contains(h.SubjectId)
+                && latest.TryGetValue(h.SubjectId, out var signal) && SignalClosureService.IsSuperseded(signal, spec.PolicyVersionId));
+            // At most: every live hit that can raise now or after a mute or quiet window, and the hits that are not live but raise all the same.
+            var willRaise = live.Creates.Count + live.RefusedHits.Count + superseded
+                + plan.Creates.Count(c => c.ReplacesSignalId is not null || RaisesAnyway(c.Hit));
+
+            var alreadyBaselined = latest.Values
+                .Where(s => s.IsResolved && s.Resolution == SignalWriter.ResolutionBaselined).Select(s => s.SubjectId).ToHashSet();
+            var creates = plan.Creates
+                .Where(c => c.ReplacesSignalId is null // an open Signal of another core record is not this pass's to close
+                    && !(alreadyBaselined.Contains(c.Hit.SubjectId) && RaisesAnyway(c.Hit)))
+                .ToList();
+            var baselinedSubjects = alreadyBaselined
+                .Except(creates.Select(c => c.Hit.SubjectId)).Except(plan.RefusedHits.Select(h => h.SubjectId)).ToHashSet();
+
+            // The cap counts what is written, so refused hits never use it up. A batch is never larger than what may still be written.
+            var next = 0;
+            while (next < creates.Count && baselined < cap)
+            {
+                var batch = creates.GetRange(next, Math.Min(creates.Count - next, cap - baselined));
+                next += batch.Count;
+                // Task 145 (D-123): the same filter as every other create.
+                var evidence = await _suppression.EvidenceWithinPartitionAsync(policy.Code, batch.Select(c => c.Hit).ToList(), ct).ConfigureAwait(false);
+                foreach (var create in batch)
+                {
+                    ct.ThrowIfCancellationRequested(); // the lease may be lost
+                    var hit = create.Hit with { Evidence = evidence[(create.Hit.SubjectEntity, create.Hit.SubjectId)] };
+                    SignalWriteResult result;
+                    try
+                    {
+                        result = await _writer.WriteAsync(BuildRequest(policy, spec, hit, create.Episode) with { Baselined = true }, ct).ConfigureAwait(false);
+                    }
+                    catch (SignalWriterEscalationException ex) when (ex.RowWritten)
+                    {
+                        baselined++; // it is written; its owner could not be read back, or is another one
+                        ct.ThrowIfCancellationRequested(); // the writer wraps a cancelled read
+                        throw;
+                    }
+                    catch (Exception ex) when (
+                        ex is SignalWriterEscalationException { InnerException: null } or SignalSentenceTemplateException or ArgumentException)
+                    {
+                        // The writer's own refusal of this hit, which every pass would meet now. Counted, so the caller knows of it.
+                        refused++;
+                        _logger.LogWarning(
+                            "Policy {PolicyCode}: {SubjectEntity} {SubjectId} could not be baselined ({ExceptionType}).",
+                            policy.Code, hit.SubjectEntity, hit.SubjectId, ex.GetType().Name);
+                        continue;
+                    }
+
+                    if (result.IsSkipped)
+                    {
+                        refused++;
+                    }
+                    else if (result.Created)
+                    {
+                        baselined++;
+                        baselinedSubjects.Add(hit.SubjectId);
+                    }
+                    else
+                    {
+                        return new PolicyBaseline(PolicyBaselineState.Failed, baselined); // its Signals changed since they were read
+                    }
+                }
+            }
+
+            return next < creates.Count
+                ? new PolicyBaseline(PolicyBaselineState.More, baselined)
+                : new PolicyBaseline(PolicyBaselineState.Done, baselined, willRaise, refused) { BaselinedSubjects = baselinedSubjects };
+        }
+        catch (Exception ex) when (scope.IsLeaseLost && ex is not SignalEvaluationRefusedException)
+        {
+            return new PolicyBaseline(PolicyBaselineState.Failed, baselined); // the caller asks the scope why
+        }
+        catch (SignalPolicyUnevaluableException unevaluable)
+        {
+            // As in EvaluatePolicyAsync (ISS-064): it cannot raise in this environment either.
+            _logger.LogWarning(OntologyWriterEvents.PolicyUnevaluableInEnvironment,
+                "Policy {PolicyCode} cannot be evaluated in this environment, so nothing was baselined for it. Reason: {Reason}",
+                policy.Code, unevaluable.Reason);
+            return new PolicyBaseline(PolicyBaselineState.NotEvaluated);
+        }
+        catch (Exception ex) when (ex is not SignalEvaluationRefusedException && (ex is not OperationCanceledException || !ct.IsCancellationRequested))
+        {
+            _logger.LogError(OntologyWriterEvents.EvaluatorPolicyFailed, ex,
+                "Policy {PolicyCode} could not be baselined ({ExceptionType}); {Baselined} Signal(s) were written before it stopped.",
+                policy.Code, ex.GetType().Name, baselined);
+            return new PolicyBaseline(PolicyBaselineState.Failed, baselined);
+        }
+    }
+
+    /// <summary>Data-onboarding task 041: the subjects that are no hit only because an <c>exists</c> clause is satisfied by rows of an import
+    /// batch that has not ended (<see cref="SignalEvaluator.HeldByRowsOfAnOpenBatchAsync"/>). Asked only of those with a Signal this pass can
+    /// change (<see cref="ChangesWhenConditionIsFalse"/>). No such Signal: no query.</summary>
+    private async Task<IReadOnlyList<(string, Guid)>> HeldByOpenBatchesAsync(
+        SignalEvaluationPolicy spec, SignalEvaluationRun run, int lane, bool isThreshold, SignalEvaluation evaluation,
+        IReadOnlySet<(string, Guid)> unjudged, IReadOnlySet<(string, Guid)> notMonitored, SubjectScope? confinedTo, IReadOnlyList<ExistingSignal> existing, CancellationToken ct)
+    {
+        var hits = evaluation.Hits.Select(h => (h.SubjectEntity, h.SubjectId)).ToHashSet();
+        var retryFrom = _timeProvider.GetUtcNow().UtcDateTime - ConditionClearedRecordRetryWindow;
+        var asked = existing
+            .Where(s => ChangesWhenConditionIsFalse(s, lane, isThreshold, retryFrom)
+                && s.SubjectEntity == evaluation.SubjectEntity && (confinedTo is not { } own || s.SubjectId == own.Id))
+            .Select(s => (s.SubjectEntity, s.SubjectId))
+            .Where(s => !hits.Contains(s) && !unjudged.Contains(s) && !notMonitored.Contains(s))
+            .Select(s => s.SubjectId)
+            .Distinct()
+            .ToList();
+        return asked.Count == 0
+            ? []
+            : (await _evaluator.HeldByRowsOfAnOpenBatchAsync(spec, asked, run, ct).ConfigureAwait(false))
+                .Select(id => (evaluation.SubjectEntity!, id)).ToList();
+    }
+
+    /// <summary>The column of <paramref name="table"/> that a Signal of the lane is raised again by when it changes
+    /// (<see cref="SignalEpisodePlanner"/>), or null.</summary>
+    private static string? DueColumnOf(int lane, string table) =>
+        lane == SignalWriter.LaneDo ? SignalWriter.DueDateColumnBySubject.GetValueOrDefault(table) : null;
+
+    /// <summary>What a pass writes for a Signal when its subject's condition is false: an open one is closed; an Acted or Baselined one is marked
+    /// cleared (a Decide-lane Threshold only); a ConditionCleared one may still get its record (the Do lane only, within
+    /// <see cref="ConditionClearedRecordRetryWindow"/>, one that links an earlier record included).</summary>
+    private static bool ChangesWhenConditionIsFalse(ExistingSignal signal, int lane, bool isThreshold, DateTime retryFrom) =>
+        signal.IsOpen
+        || (isThreshold && lane == SignalWriter.LaneDecide
+            && signal.Resolution is SignalWriter.ResolutionActed or SignalWriter.ResolutionBaselined && !signal.ClearedObserved)
+        || (lane == SignalWriter.LaneDo && IsConditionClearedClosureInWindow(signal, retryFrom));
+
+    /// <summary>The subjects of <paramref name="existing"/> that a guard term leaves out of the run (<see cref="SignalGuardTerms"/>), which
+    /// term, and their date in the Do lane. Asked only of those with a Signal this pass can change
+    /// (<see cref="ChangesWhenConditionIsFalse"/>).</summary>
+    private async Task<IReadOnlyList<((string, Guid) Subject, SignalGuardVerdict Verdict, DateTime? DueDate)>> LeftOutSubjectsAsync(
+        SignalEvaluationRun run, int lane, bool isThreshold, IReadOnlyList<SignalHit> hits, IReadOnlySet<(string, Guid)> unjudged,
+        IReadOnlyList<ExistingSignal> existing, CancellationToken ct)
+    {
+        var judged = hits.Select(h => (h.SubjectEntity, h.SubjectId)).ToHashSet();
+        var retryFrom = _timeProvider.GetUtcNow().UtcDateTime - ConditionClearedRecordRetryWindow;
+        var asked = existing
+            .Where(s => ChangesWhenConditionIsFalse(s, lane, isThreshold, retryFrom))
+            .Select(s => (s.SubjectEntity, s.SubjectId))
+            .Where(s => !judged.Contains(s) && !unjudged.Contains(s))
+            .Distinct();
+        var leftOut = new List<((string, Guid), SignalGuardVerdict, DateTime?)>();
+        foreach (var table in asked.GroupBy(s => s.SubjectEntity, StringComparer.Ordinal))
+        {
+            leftOut.AddRange((await _evaluator.LeftOutAsync(
+                    run, table.Key, table.Select(s => s.SubjectId).ToList(), DueColumnOf(lane, table.Key), ct).ConfigureAwait(false))
+                .Select(row => ((table.Key, row.Id), row.Verdict, row.DueDate)));
+        }
+
+        return leftOut;
     }
 
     /// <summary>Task 033 (FR-16, D-32): open Signals of a policy that is Off or Retired close PolicyRetired. A policy that is not
@@ -949,7 +1285,7 @@ public sealed class SignalReevaluationJob : IScheduledJob
     /// <para><b>Which closures.</b> (1) Every Signal this pass closed whose subject is not a hit: the condition cleared. A re-file's close (its
     /// subject still a hit, a new episode opens under the new core) is not a satisfied item and gets no record. (2) Retries: a Signal of this
     /// policy that is Resolved as ConditionCleared, was closed within <see cref="ConditionClearedRecordRetryWindow"/>, is the latest episode
-    /// of its subject, whose subject is neither a hit nor unjudged this pass, that is not marked skipped, and that links either no record or
+    /// of its subject, whose subject is neither a hit nor in <paramref name="notJudged"/> this pass, that is not marked skipped, and that links either no record or
     /// (F2) a record that existed before the close and is not this closure's own (a D-128 reminder or inquiry: one read per policy per
     /// pass tells them apart). A Signal linked to its own closure record is never touched again (D-61: a re-run writes nothing).</para>
     /// <para><b>Per Signal.</b> The core record's table (once per type per pass), D-134's assignee for a no-core To Do, the writer's entry
@@ -957,7 +1293,7 @@ public sealed class SignalReevaluationJob : IScheduledJob
     /// which replaces exactly the record the Signal named when it was closed.</para>
     /// </remarks>
     private async Task RecordConditionClearedAsync(
-        PolicyRow policy, IReadOnlyList<SignalHit> hits, IReadOnlySet<(string, Guid)> unjudged, IReadOnlyList<ExistingSignal> existing,
+        PolicyRow policy, IReadOnlyList<SignalHit> hits, IReadOnlySet<(string, Guid)> notJudged, IReadOnlyList<ExistingSignal> existing,
         IReadOnlyDictionary<Guid, DateTime> closedNow, DateTimeOffset now, RunCounts counts, CancellationToken ct)
     {
         var hitSubjects = hits.Select(h => (h.SubjectEntity, h.SubjectId)).ToHashSet();
@@ -973,7 +1309,7 @@ public sealed class SignalReevaluationJob : IScheduledJob
         foreach (var signal in existing)
         {
             var subject = (signal.SubjectEntity, signal.SubjectId);
-            if (hitSubjects.Contains(subject) || unjudged.Contains(subject))
+            if (hitSubjects.Contains(subject) || notJudged.Contains(subject))
             {
                 // Adversarial pass 2: a closure from an EARLIER pass that is still unlinked, inside the retry window and still its subject's
                 // latest episode, whose subject is a hit again: it leaves the retry set now (a new episode follows), so a record that was not
@@ -997,10 +1333,7 @@ public sealed class SignalReevaluationJob : IScheduledJob
             {
                 candidates.Add((signal, closedOn, signal.DecisionRecordId)); // as read before this pass closed it
             }
-            else if (signal.IsResolved
-                     && signal.Resolution == SignalWriter.ResolutionConditionCleared
-                     && signal.ResolvedOn is { } resolvedOn
-                     && DateTime.SpecifyKind(resolvedOn, DateTimeKind.Utc) >= retryFrom
+            else if (IsConditionClearedClosureInWindow(signal, retryFrom)
                      && latestEpisode[subject] == signal.Episode)
             {
                 (signal.DecisionRecordId is null ? unlinkedRetries : linkedRetries).Add(signal);
@@ -1263,9 +1596,12 @@ public sealed class SignalReevaluationJob : IScheduledJob
 
     /// <summary>Adversarial pass 2: a Signal closed as ConditionCleared within the retry window that links no Decision Record.</summary>
     private static bool IsUnlinkedConditionClearedClosureInWindow(ExistingSignal signal, DateTime retryFrom) =>
+        signal.DecisionRecordId is null && IsConditionClearedClosureInWindow(signal, retryFrom);
+
+    /// <summary>A Signal closed as ConditionCleared within the retry window, whatever it links.</summary>
+    private static bool IsConditionClearedClosureInWindow(ExistingSignal signal, DateTime retryFrom) =>
         signal.IsResolved
         && signal.Resolution == SignalWriter.ResolutionConditionCleared
-        && signal.DecisionRecordId is null
         && signal.ResolvedOn is { } resolvedOn
         && DateTime.SpecifyKind(resolvedOn, DateTimeKind.Utc) >= retryFrom;
 
@@ -1415,6 +1751,34 @@ public sealed class SignalReevaluationJob : IScheduledJob
         {
             // The run itself succeeded; the health check will report it stale, which is the visible symptom.
             _logger.LogWarning(ex, "Signal re-evaluation succeeded but its last-success time could not be stored.");
+        }
+    }
+
+    /// <summary>Data-onboarding task 041: a refused run turns the health check Unhealthy at once; the next full run that is not refused clears it
+    /// (<see cref="ClearRefusalAsync"/>).</summary>
+    private async Task RecordRefusalAsync(string reason, CancellationToken ct)
+    {
+        try
+        {
+            await _cache.SetStringAsync(RefusedCacheKey, reason, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning(ex, "A refused Signal re-evaluation could not be stored for the health check, which reports it stale instead.");
+        }
+    }
+
+    /// <summary>Data-onboarding task 041: at the end of a full run whose reads were proven, succeeded or failed: whatever is wrong now, it is not
+    /// the refusal.</summary>
+    private async Task ClearRefusalAsync(CancellationToken ct)
+    {
+        try
+        {
+            await _cache.RemoveAsync(RefusedCacheKey, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning(ex, "An earlier refusal of the Signal re-evaluation could not be cleared; the health check reports it until the next run.");
         }
     }
 
@@ -1591,6 +1955,7 @@ public sealed class SignalReevaluationJob : IScheduledJob
     /// decide a hit, a re-raise (<see cref="SignalEpisodePlanner"/> reads clause lines only) or a close. Null or empty: exactly as before.</para>
     /// </summary>
     /// <exception cref="InvalidOperationException">The enabled policies could not be read; the caller must retry.</exception>
+    /// <exception cref="SignalEvaluationRefusedException">The run's reads are not proven; nothing more was written.</exception>
     internal async Task<SubjectEvaluationResult> EvaluateSubjectAsync(
         string subjectEntity, Guid subjectId, CancellationToken ct, bool includeDoLane = false,
         IReadOnlyList<SignalEvidenceRef>? contextEvidence = null, string? contextPolicyCode = null)
@@ -1615,11 +1980,22 @@ public sealed class SignalReevaluationJob : IScheduledJob
         }
 
         var scope = new SubjectScope(subjectEntity, subjectId);
-        foreach (var policy in policies.Where(p => p.Lane == SignalWriter.LaneDecide || (includeDoLane && p.Lane == SignalWriter.LaneDo)))
+        var triggered = policies.Where(p => p.Lane == SignalWriter.LaneDecide || (includeDoLane && p.Lane == SignalWriter.LaneDo)).ToList();
+        // No policy to evaluate is no run, so there is nothing to prove.
+        if (triggered.Count > 0)
         {
-            ct.ThrowIfCancellationRequested();
-            await EvaluatePolicyAsync(policy, counts, ct, scope,
-                policy.Lane == SignalWriter.LaneDecide && IsContextPolicy(policy, contextPolicyCode) ? contextEvidence : null).ConfigureAwait(false);
+            var run = await _evaluator.BeginRunAsync(ct).ConfigureAwait(false);
+            await run.WriteAsync(async token =>
+            {
+                foreach (var policy in triggered)
+                {
+                    token.ThrowIfCancellationRequested();
+                    await EvaluatePolicyAsync(policy, run, counts, token, scope,
+                        policy.Lane == SignalWriter.LaneDecide && IsContextPolicy(policy, contextPolicyCode) ? contextEvidence : null).ConfigureAwait(false);
+                }
+
+                return true;
+            }, ct).ConfigureAwait(false);
         }
 
         return new SubjectEvaluationResult(
@@ -1924,6 +2300,22 @@ public sealed class SignalReevaluationJob : IScheduledJob
         public int PoliciesEvaluated, DecideLanePolicies, DoLanePolicies, InvalidPolicies, PolicyFailures, ScopedNotEvaluated;
         public int Hits, Written, Reraised, Updated, Closed, Reassigned, Refused, ChangedSinceRead;
 
+        /// <summary>Data-onboarding task 041: why the run was refused (<see cref="SignalEvaluationRefusedException.Reason"/>); null when it was not.</summary>
+        public string? Refusal;
+
+        /// <summary>Data-onboarding task 041: subjects of a Signal whose condition a guard term kept from being judged this pass, so it did not
+        /// read as false.</summary>
+        public int GuardLeftOut;
+
+        /// <summary>Data-onboarding task 041: open Signals closed Baselined because their subject is not monitored or is a history event.</summary>
+        public int BaselinedClosed;
+
+        /// <summary>Data-onboarding task 041: batches whose status is an end but that name no person for it.</summary>
+        public int BatchesWithoutPerson;
+
+        /// <summary>Data-onboarding task 041: batches read without a status.</summary>
+        public int BatchesWithoutStatus;
+
         /// <summary>ISS-064: policies whose subject table or a named column is not in this environment's schema (policy code to the
         /// Dataverse fault's capped message). Not a failure: they are excluded from <see cref="IsSuccess"/> and kept visible in the
         /// log (50319), the result JSON and <c>ontology.evaluator.policies_unevaluable</c>.</summary>
@@ -1964,7 +2356,7 @@ public sealed class SignalReevaluationJob : IScheduledJob
         /// a Signal left untouched as an anomaly, or a policy skipped because its secure-family partitions are unknown (#1661, counted in
         /// <see cref="PolicyFailures"/>), is not a healthy run. A matter-scoped matter rule is evaluated and does not count here.</summary>
         public bool IsSuccess =>
-            Refused == 0 && InvalidPolicies == 0 && PolicyFailures == 0 && UnparseableKeys == 0 && Anomalies == 0 && ScopedNotEvaluated == 0
+            Refusal is null && Refused == 0 && InvalidPolicies == 0 && PolicyFailures == 0 && UnparseableKeys == 0 && Anomalies == 0 && ScopedNotEvaluated == 0
             && PartitionSkips.Count == 0;
 
         /// <summary>Task 033: a system closure by the closure service. A failed close is a refusal (the run fails); a Signal a
@@ -1977,6 +2369,15 @@ public sealed class SignalReevaluationJob : IScheduledJob
             Refused += outcome.Failed;
             AccessDenied += outcome.AccessDenied;
             PolicyFailures += outcome.PolicyFailures;
+        }
+
+        public void AddBaselined(SignalClosureOutcome outcome)
+        {
+            BaselinedClosed += outcome.Closed;
+            Closed += outcome.Closed;
+            ChangedSinceRead += outcome.ChangedSinceRead;
+            Refused += outcome.Failed;
+            AccessDenied += outcome.AccessDenied;
         }
 
         public void Add(EpisodePlan plan)
@@ -1992,6 +2393,7 @@ public sealed class SignalReevaluationJob : IScheduledJob
         }
 
         public string FailureSummary() =>
+            (Refusal is null ? string.Empty : $"{SignalEvaluationRefusedException.Code} ({Refusal}), ") +
             $"refused={Refused}, invalidPolicies={InvalidPolicies}, policyFailures={PolicyFailures}, unparseableKeys={UnparseableKeys}, " +
             $"anomalies={Anomalies}, scopedNotEvaluated={ScopedNotEvaluated}, partitionSkippedPolicies={PartitionSkips.Count}, unevaluable={Unevaluable}";
 
@@ -2008,6 +2410,7 @@ public sealed class SignalReevaluationJob : IScheduledJob
         public object ToResult(int attempt) => new
         {
             outcome = IsSuccess ? "succeeded" : "failed",
+            refusal = Refusal is null ? null : new { code = SignalEvaluationRefusedException.Code, reason = Refusal },
             policiesEvaluated = PoliciesEvaluated,
             decideLanePolicies = DecideLanePolicies,
             doLanePolicies = DoLanePolicies,
@@ -2045,6 +2448,10 @@ public sealed class SignalReevaluationJob : IScheduledJob
             closureRecordFailures = ClosureRecordFailures,
             closureRecordSkips = ClosureRecordSkips,
             missingInputs = MissingInputs,
+            guardLeftOut = GuardLeftOut,
+            baselinedClosed = BaselinedClosed,
+            batchesWithoutPerson = BatchesWithoutPerson,
+            batchesWithoutStatus = BatchesWithoutStatus,
             unparseableKeys = UnparseableKeys,
             anomalies = Anomalies,
             createsDeferred = CreatesDeferred,
@@ -2064,6 +2471,47 @@ public sealed class SignalReevaluationJob : IScheduledJob
 /// <param name="Unevaluable">ISS-064: 1 when the policy's subject or related table, or a column its rule names, is not in this
 /// environment's schema (also makes <paramref name="Success"/> false: nothing was evaluated); no retry fixes it.</param>
 public sealed record PolicyReevaluationResult(bool Success, int SupersededClosed, int Raised, string FailureSummary, int Unevaluable = 0);
+
+/// <summary>Data-onboarding task 041: what a baseline pass is about, asked by <see cref="SignalReevaluationJob.BaselinePolicyAsync"/>.</summary>
+internal interface ISignalBaselineScope
+{
+    /// <summary>The subjects to evaluate the policy for; null: every one.</summary>
+    Task<IReadOnlyList<Guid>?> SubjectsAsync(SignalEvaluationPolicy policy, CancellationToken ct);
+
+    /// <summary>The subjects of <paramref name="hits"/> that are not live. A fact that cannot be determined throws, and nothing is planned.</summary>
+    Task<IReadOnlySet<Guid>> NotLiveAsync(SignalEvaluationPolicy policy, IReadOnlyList<SignalHit> hits, CancellationToken ct);
+
+    /// <summary>True once the pass no longer holds its lease; its token is cancelled then, so nothing more is written.</summary>
+    bool IsLeaseLost { get; }
+}
+
+/// <summary>How one policy's part of a baseline pass ended.</summary>
+internal enum PolicyBaselineState
+{
+    /// <summary>Every hit that is not live is baselined or refused.</summary>
+    Done,
+
+    /// <summary>The cap was reached; the policy is evaluated again to go on.</summary>
+    More,
+
+    /// <summary>No pass evaluates the policy (its scope, or this environment's schema), so it raises nothing.</summary>
+    NotEvaluated,
+
+    /// <summary>Something failed; what was written before it stands.</summary>
+    Failed,
+}
+
+/// <param name="Baselined">The Signals written, whatever the state.</param>
+/// <param name="WillRaise">At most how many of the hits raise a Signal once the rows count; known only when
+/// <see cref="PolicyBaselineState.Done"/>.</param>
+/// <param name="Refused">Hits that are not live and that the writer refused to write a Signal for (no core record or owner, a sentence that
+/// cannot be rendered); known only when <see cref="PolicyBaselineState.Done"/>. They raise as soon as the writer accepts them.</param>
+internal sealed record PolicyBaseline(PolicyBaselineState State, int Baselined = 0, int WillRaise = 0, int Refused = 0)
+{
+    /// <summary>The hits that are not live whose latest Signal is Baselined now, written by this pass or before it; filled only when
+    /// <see cref="PolicyBaselineState.Done"/>.</summary>
+    public IReadOnlySet<Guid> BaselinedSubjects { get; init; } = new HashSet<Guid>();
+}
 
 /// <summary>One existing <c>sprk_signal</c> of a policy, as the planner needs it (task 031). <c>Partition</c> (#1661, D-123): the Signal's
 /// secure-family partition, set by <see cref="SignalSuppressionService.ReconcileAsync"/> for every Signal of a record that carries a live
@@ -2122,14 +2570,14 @@ internal sealed class EpisodePlan
     public int QuietWindow { get; set; }
     public int DateUnchanged { get; set; }
 
-    /// <summary>D-119: Decide-lane Acted Signals whose predicate still holds but whose evidence is all older than the resolution.</summary>
+    /// <summary>D-119: Decide-lane Acted (or Baselined) Signals whose predicate still holds but whose evidence is all older than the resolution.</summary>
     public int AwaitingEvidence { get; set; }
 
-    /// <summary>D-119: Decide-lane Acted Signals held un-raised because the hit carries no dated evidence (or the resolution time is unknown).</summary>
+    /// <summary>D-119: Decide-lane Acted (or Baselined) Signals held un-raised because the hit carries no dated evidence (or the resolution time is unknown).</summary>
     public int NoDatedEvidence { get; set; }
     public int Anomalies { get; set; }
 
-    /// <summary>D-120: Acted-resolved Threshold Signals whose subject is NOT a hit and that carry no cleared-observed marker yet;
+    /// <summary>D-120: Acted-resolved or Baselined Threshold Signals whose subject is NOT a hit and that carry no cleared-observed marker yet;
     /// the pass stamps each once.</summary>
     public List<ExistingSignal> ClearedMarks { get; } = new();
 }
@@ -2156,8 +2604,11 @@ internal sealed class EpisodePlan
 /// <c>sprk_duedate</c>; Decide lane unless it was Dismissed less than the quiet window ago (FR-17a). <b>D-119:</b> a Decide-lane
 /// <b>Acted</b> Signal re-raises only when at least one witness line is dated after its <c>sprk_resolvedon</c>; a predicate that
 /// merely still holds does not re-raise it, and a hit with no dated evidence stays un-raised.</item>
-/// <item><b>Unjudged (D-120, task 025b)</b>: a subject the rule could not judge for want of an input is neither a hit nor
-/// observed false: its open Signal is NOT closed and its Acted Signal is NOT stamped cleared.</item>
+/// <item><b>Latest Baselined</b> (data-onboarding task 041): as Acted in the Decide lane, and only on a changed date in the Do lane. Another
+/// core record alone does not re-raise it.</item>
+/// <item><b>Unjudged (D-120, task 025b)</b>: a subject the rule could not judge for want of an input, or that a guard term leaves out
+/// (<see cref="SignalGuardTerms"/>), is neither a hit nor
+/// observed false: its open Signal is NOT closed and its Acted or Baselined Signal is NOT stamped cleared.</item>
 /// <item><b>Not a hit</b>: every other open Signal is closed as ConditionCleared. A hit whose core record the writer refused is
 /// still a hit: its Signal is neither written nor closed.</item>
 /// </list>
@@ -2202,6 +2653,33 @@ internal static class SignalEpisodePlanner
                 ? placed
                 : SuppressionHolder.Everyone;
             return stamped.Contains((partition, holder)); // StampedPartitions never holds the undetermined bucket
+        }
+
+        void RaiseOnChangedDate(SignalHit hit, ExistingSignal latest)
+        {
+            if (latest.DueDate?.Date != hit.DueDate?.Date) plan.Creates.Add(new PlannedCreate(hit, latest.Episode + 1));
+            else plan.DateUnchanged++;
+        }
+
+        // D-119: an Acted decision is not undone by the predicate still holding. Only evidence newer than it re-raises.
+        void RaiseOnNewEvidence(SignalHit hit, ExistingSignal latest)
+        {
+            if (isThreshold)
+            {
+                // D-120: a Threshold hit has no dated witness. It re-raises after a RE-CROSSING: the job observed the
+                // condition false after the resolution (the marker), and it holds again now. Never cleared: silent.
+                if (latest.ClearedObserved) plan.Creates.Add(new PlannedCreate(hit, latest.Episode + 1));
+                else if (latest.ResolvedOn is null) plan.NoDatedEvidence++;
+                else plan.AwaitingEvidence++;
+                return;
+            }
+
+            switch (EvidenceAfter(hit, latest.ResolvedOn))
+            {
+                case EvidenceVerdict.Newer: plan.Creates.Add(new PlannedCreate(hit, latest.Episode + 1)); break;
+                case EvidenceVerdict.Older: plan.AwaitingEvidence++; break;
+                default: plan.NoDatedEvidence++; break;
+            }
         }
 
         foreach (var hit in hits)
@@ -2268,6 +2746,11 @@ internal static class SignalEpisodePlanner
             {
                 plan.Creates.Add(new PlannedCreate(hit, latest.Episode + 1));
             }
+            else if (latest.Resolution == SignalWriter.ResolutionBaselined)
+            {
+                if (lane == SignalWriter.LaneDo) RaiseOnChangedDate(hit, latest);
+                else RaiseOnNewEvidence(hit, latest);
+            }
             else if (CoreChanged(latest, core) && !InDecideQuietWindow(lane, latest, quietWindowDays, now))
             {
                 // The latest episode belongs to a different core record: a re-file whose old episode was closed here (so a
@@ -2277,8 +2760,7 @@ internal static class SignalEpisodePlanner
             }
             else if (lane == SignalWriter.LaneDo)
             {
-                if (latest.DueDate?.Date != hit.DueDate?.Date) plan.Creates.Add(new PlannedCreate(hit, latest.Episode + 1));
-                else plan.DateUnchanged++;
+                RaiseOnChangedDate(hit, latest);
             }
             else if (InDecideQuietWindow(lane, latest, quietWindowDays, now))
             {
@@ -2286,23 +2768,7 @@ internal static class SignalEpisodePlanner
             }
             else if (lane == SignalWriter.LaneDecide && latest.Resolution == SignalWriter.ResolutionActed)
             {
-                // D-119: an Acted decision is not undone by the predicate still holding. Only evidence newer than it re-raises.
-                if (isThreshold)
-                {
-                    // D-120: a Threshold hit has no dated witness. It re-raises after a RE-CROSSING: the job observed the
-                    // condition false after the resolution (the marker), and it holds again now. Never cleared: silent.
-                    if (latest.ClearedObserved) plan.Creates.Add(new PlannedCreate(hit, latest.Episode + 1));
-                    else if (latest.ResolvedOn is null) plan.NoDatedEvidence++;
-                    else plan.AwaitingEvidence++;
-                    continue;
-                }
-
-                switch (EvidenceAfter(hit, latest.ResolvedOn))
-                {
-                    case EvidenceVerdict.Newer: plan.Creates.Add(new PlannedCreate(hit, latest.Episode + 1)); break;
-                    case EvidenceVerdict.Older: plan.AwaitingEvidence++; break;
-                    default: plan.NoDatedEvidence++; break;
-                }
+                RaiseOnNewEvidence(hit, latest);
             }
             else
             {
@@ -2321,12 +2787,13 @@ internal static class SignalEpisodePlanner
 
         if (isThreshold && lane == SignalWriter.LaneDecide)
         {
-            // D-120: the latest episode of a subject that is not a hit, resolved Acted, is stamped ONCE (D-61: never an unchanged row
+            // D-120: the latest episode of a subject that is not a hit, resolved Acted or Baselined, is stamped ONCE (D-61: never an unchanged row
             // nightly). A subject whose latest episode is open or otherwise resolved is not this case.
             foreach (var (subject, episodes) in bySubject)
             {
                 var latest = episodes[0];
-                if (!hitSubjects.Contains(subject) && unjudged?.Contains(subject) != true && latest.IsResolved && latest.Resolution == SignalWriter.ResolutionActed
+                if (!hitSubjects.Contains(subject) && unjudged?.Contains(subject) != true && latest.IsResolved
+                    && latest.Resolution is SignalWriter.ResolutionActed or SignalWriter.ResolutionBaselined
                     && !latest.ClearedObserved)
                 {
                     // Stamp only when the stamp WILL register as a marker (later than resolvedon + tolerance): an unknown resolution
@@ -2361,6 +2828,9 @@ internal static class SignalEpisodePlanner
         var now = nowUtc.UtcDateTime;
         return hits.Where(h => h.Core is { } core && StampedPartitions(existing, GrainOf(h, core), now).Count > 0).ToList();
     }
+
+    /// <summary>Whether a witness line of <paramref name="hit"/> is dated after <paramref name="moment"/>.</summary>
+    internal static bool HasEvidenceAfter(SignalHit hit, DateTime moment) => EvidenceAfter(hit, moment) == EvidenceVerdict.Newer;
 
     /// <summary>D-119 (generic, no policy knowledge): the hit's witness lines (the rows the Existence clauses matched, each carrying
     /// its clause date as <c>AsOf</c>) against the resolution time. <see cref="EvidenceVerdict.Newer"/> when at least one is dated

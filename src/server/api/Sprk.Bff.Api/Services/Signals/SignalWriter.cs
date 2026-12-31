@@ -117,6 +117,11 @@ public sealed record SignalWriteRequest(
     /// AI output. It is not part of the dedupe key, the sentence or any fingerprint. A text that fails the rules is refused by the preflight
     /// (<see cref="SignalWriteRefusal.FirmReasonInvalid"/>), which only a caller that bypasses the mapper can reach.</summary>
     public string? FirmReason { get; init; }
+
+    /// <summary>Data-onboarding task 041: true creates the Signal already closed as <see cref="SignalWriter.ResolutionBaselined"/>, in the one
+    /// create: nobody is asked to decide it, and it gets no Decision Record. When the key exists already, nothing is written. Set only by a
+    /// baseline pass (<see cref="SignalReevaluationJob.BaselinePolicyAsync"/>).</summary>
+    public bool Baselined { get; init; }
 }
 
 /// <summary>The result of one <see cref="SignalWriter.WriteAsync"/> call.</summary>
@@ -221,6 +226,10 @@ public sealed class SignalWriterEscalationException : Exception
     /// value logged on <see cref="OntologyWriterEvents.WriteRefused"/> and recorded on
     /// <see cref="OntologyWriterTelemetry.RecordFailure"/>, so a log query and a metric query always agree.</summary>
     public string Reason { get; }
+
+    /// <summary>True when the Signal was created before the check that failed (its owner could not be read back, or is another one): the row
+    /// stands, so this is no refusal to write.</summary>
+    public bool RowWritten { get; init; }
 
     public SignalWriterEscalationException(string message, string reason) : base(message)
     {
@@ -427,9 +436,13 @@ public sealed partial class SignalWriter
     public const int ResolutionSuperseded = 100000003;
     public const int ResolutionPolicyRetired = 100000004;
 
+    /// <summary>Data-onboarding task 041: the condition held when it was taken as the starting point, so nobody is asked to decide it. It is
+    /// raised again only as <see cref="SignalEpisodePlanner"/> says.</summary>
+    public const int ResolutionBaselined = 100000005;
+
     /// <summary>The system closures (FR-16): written by the evaluator, never by a human, so no Decision Record.</summary>
-    private static readonly FrozenSet<int> SystemResolutions =
-        new[] { ResolutionConditionCleared, ResolutionSuperseded, ResolutionPolicyRetired }.ToFrozenSet();
+    internal static readonly FrozenSet<int> SystemResolutions =
+        new[] { ResolutionConditionCleared, ResolutionSuperseded, ResolutionPolicyRetired, ResolutionBaselined }.ToFrozenSet();
 
     // Optimistic-concurrency refusal (ConcurrencyVersionMismatch): the row changed since the evaluator read it.
     private const int ConcurrencyVersionMismatch = unchecked((int)0x80060882);
@@ -675,6 +688,15 @@ public sealed partial class SignalWriter
                 signalId = await _writerClient.CreateAsync(entity, ct).ConfigureAwait(false);
                 created = true;
             }
+            catch (Exception ex) when (request.Baselined && DataverseServiceClientImpl.IsAlternateKeyDuplicate(ex))
+            {
+                // Another run wrote this episode after the pass read the policy's Signals. It is not touched: a later sprk_lastevaluated on a
+                // resolved Signal would read as "seen cleared" (ExistingSignal.ClearedObserved).
+                _logger.LogInformation(
+                    "Signal for policy {PolicyCode}, subject {SubjectEntity} {SubjectId} was not baselined: episode {Episode} exists already.",
+                    request.PolicyCode, subjectEntity, cleanSubjectId, request.Episode);
+                return new SignalWriteResult(Guid.Empty, false, matterId, Guid.Empty) { CoreRecordEntity = core.Entity, CoreRecordId = core.Id };
+            }
             catch (Exception ex) when (DataverseServiceClientImpl.IsAlternateKeyDuplicate(ex))
             {
                 // Re-evaluation: another run (this one or a concurrent one) already created this (policy, subject)
@@ -767,10 +789,11 @@ public sealed partial class SignalWriter
                     // visible, not swallowed as an unrelated raw exception.
                     throw new SignalWriterEscalationException(
                         $"Signal {signalId:D} was created but its owner could not be read back to verify.",
-                        OntologyWriterFailureReason.OwnerReadBackFailed, readEx);
+                        OntologyWriterFailureReason.OwnerReadBackFailed, readEx)
+                    { RowWritten = true };
                 }
 
-                EnsureOwnershipMatches(verifyRow, owner, core.Entity is null, signalId);
+                EnsureOwnershipMatches(verifyRow, owner, core.Entity is null, signalId, rowWritten: true);
                 resultOwningBu = verifyRow.GetAttributeValue<EntityReference>("owningbusinessunit")?.Id ?? Guid.Empty;
             }
 
@@ -936,11 +959,12 @@ public sealed partial class SignalWriter
     /// resolves the owner the write would give it (task 143: <see cref="SignalCoreRecord.NoCoreOwner"/>, the resolver's team in
     /// D-134's order), so the job compares and re-owns on the same answer; a job-raised Signal names no person.
     /// </summary>
+    /// <param name="recordTypes">Data-onboarding task 041: the catalog rows already read, by core table; read once per table when given.</param>
     /// <exception cref="SignalWriterEscalationException">The core record cannot be derived, or a no-core item's owner cannot be
     /// resolved (<see cref="OntologyWriterFailureReason.NoCoreOwnerUnresolved"/>) or is refused
     /// (<see cref="OntologyWriterFailureReason.OwnerRefused"/>): the writer's refusal.</exception>
     internal async Task<SignalCoreRecord> DeriveCoreRecordAsync(
-        string subjectEntityLogicalName, Guid subjectId, int lane, CancellationToken ct = default)
+        string subjectEntityLogicalName, Guid subjectId, int lane, CancellationToken ct = default, Dictionary<string, Guid>? recordTypes = null)
     {
         var subjectEntity = RequireSubjectEntity(subjectEntityLogicalName);
         if (subjectId == Guid.Empty)
@@ -949,7 +973,12 @@ public sealed partial class SignalWriter
         var core = await ResolveCoreAsync(subjectEntity, subjectId, lane, ct).ConfigureAwait(false);
         if (core.Entity is not null)
         {
-            var typeRefId = await ResolveRecordTypeRefIdAsync(core.Entity, ct).ConfigureAwait(false);
+            if (recordTypes is null || !recordTypes.TryGetValue(core.Entity, out var typeRefId))
+            {
+                typeRefId = await ResolveRecordTypeRefIdAsync(core.Entity, ct).ConfigureAwait(false);
+                recordTypes?.Add(core.Entity, typeRefId);
+            }
+
             return new SignalCoreRecord(core.Entity, core.Id, typeRefId, null);
         }
 
@@ -967,24 +996,26 @@ public sealed partial class SignalWriter
 
     /// <summary>
     /// Task 031 (FR-16, FR-15): closes ONE Signal as a system resolution (<see cref="ResolutionConditionCleared"/>,
-    /// <see cref="ResolutionSuperseded"/> or <see cref="ResolutionPolicyRetired"/>). <c>sprk_decisionrecord</c> and
+    /// <see cref="ResolutionSuperseded"/>, <see cref="ResolutionPolicyRetired"/> or <see cref="ResolutionBaselined"/>). <c>sprk_decisionrecord</c> and
     /// <c>sprk_resolvedby</c> are not written by the close. Task 153 (D-145b): after a Do-lane ConditionCleared close the job writes a
     /// Routine Decision Record and links it with <see cref="LinkConditionClearedRecordAsync"/>. ebilling-r1 095d-2b-2 (D-201 095d-2 Q1): after
     /// the assign-firm re-run closes the invoice's shared Decide-lane Signal as ConditionCleared, it links the assign-firm Decision Record the
-    /// same way. Every other system closure (Superseded, PolicyRetired, any other Decide-lane ConditionCleared) stays record-free. The update
+    /// same way. Every other system closure (Superseded, PolicyRetired, Baselined, any other Decide-lane ConditionCleared) stays record-free. The update
     /// is conditional on <paramref name="rowVersion"/>
     /// (<c>sprk_signal</c> has optimistic concurrency enabled), so a Signal a person resolved after the evaluator read it is
     /// never closed a second time; that case returns <see cref="SignalCloseOutcome.ChangedSinceRead"/> and writes nothing.
     /// A failure is logged at Error (<see cref="OntologyWriterEvents.WriteRefused"/>), metered and rethrown.
     /// </summary>
+    /// <param name="withDueDate">True: the same write also sets <c>sprk_duedate</c> to <paramref name="dueDate"/>, empty when that is null.</param>
     internal async Task<SignalCloseOutcome> CloseAsync(
-        Guid signalId, string? rowVersion, int resolutionType, string policyCode, CancellationToken ct = default)
+        Guid signalId, string? rowVersion, int resolutionType, string policyCode, CancellationToken ct = default,
+        bool withDueDate = false, DateTime? dueDate = null)
     {
         if (signalId == Guid.Empty)
             throw new ArgumentException("signalId must not be Guid.Empty.", nameof(signalId));
         if (!SystemResolutions.Contains(resolutionType))
             throw new ArgumentException(
-                $"Resolution {resolutionType} is not a system resolution (ConditionCleared, Superseded, PolicyRetired); a person's " +
+                $"Resolution {resolutionType} is not a system resolution (ConditionCleared, Superseded, PolicyRetired, Baselined); a person's " +
                 "resolution is written by the commit route with its Decision Record (FR-16).", nameof(resolutionType));
         if (string.IsNullOrWhiteSpace(rowVersion))
             throw new ArgumentException(
@@ -999,6 +1030,10 @@ public sealed partial class SignalWriter
             ["sprk_resolvedon"] = nowUtc,
             ["sprk_lastevaluated"] = nowUtc,
         };
+        if (withDueDate)
+        {
+            fields["sprk_duedate"] = dueDate is { } due ? due : null!;
+        }
 
         try
         {
@@ -1039,7 +1074,7 @@ public sealed partial class SignalWriter
     /// <c>sprk_resolutionnotes</c> is never written.
     /// <para><b>Reads, then decides</b> (the commit route's rule, as <c>DecisionCommitService.CloseSignalAsync</c> applies it):
     /// already Resolved and naming this record → <see cref="SignalAutomatedCloseOutcome.AlreadyClosedByThisRecord"/>, no write; Open or
-    /// Acknowledged → closed; closed by the SYSTEM (ConditionCleared, Superseded, PolicyRetired) at or after <paramref name="setReadAtUtc"/>,
+    /// Acknowledged → closed; closed by the SYSTEM (ConditionCleared, Superseded, PolicyRetired, Baselined) at or after <paramref name="setReadAtUtc"/>,
     /// the moment the caller read the set it decided against, and linked to no Decision Record → re-closed, so the Signal and the record
     /// agree; anything else (a person's Acted or Dismissed, another record, a system close before the set was read, a system close already
     /// linked to a record) → <see cref="SignalAutomatedCloseOutcome.LeftAsIs"/> and one
@@ -1291,7 +1326,7 @@ public sealed partial class SignalWriter
         {
             await _writerClient.UpdateIfRowVersionMatchesAsync("sprk_signal", signalId, rowVersion, fields, ct).ConfigureAwait(false);
             _logger.LogInformation(
-                "Acted Signal {SignalId} (policy {PolicyCode}): condition observed cleared after the resolution (D-120); a later crossing re-raises.",
+                "Acted or Baselined Signal {SignalId} (policy {PolicyCode}): condition observed cleared after the resolution (D-120); a later crossing re-raises.",
                 signalId, policyCode);
             return true;
         }
@@ -1427,6 +1462,8 @@ public sealed partial class SignalWriter
         OrdinaryRowReownResult result;
         try
         {
+            // The re-own does not go out through the writer's client, so it asks for the run's proof here.
+            await SignalEvaluationRun.BeforeWriteAsync(ct).ConfigureAwait(false);
             await using var scope = _scopes.CreateAsyncScope();
             result = await scope.ServiceProvider.GetRequiredService<SecureChildReconciler>()
                 .ReownOrdinaryRowAsync(SignalEntity, signalId, owner.Id, ct).ConfigureAwait(false);
@@ -1829,7 +1866,8 @@ public sealed partial class SignalWriter
     /// the answer now (the reconciler has not yet moved it into isolation, its core record moved business unit, or it was written
     /// before task 143) escalates here, loudly, rather than being touched.
     /// </summary>
-    private static void EnsureOwnershipMatches(Entity signalRow, RecordOwnerResolution owner, bool noCore, Guid signalId)
+    private static void EnsureOwnershipMatches(
+        Entity signalRow, RecordOwnerResolution owner, bool noCore, Guid signalId, bool rowWritten = false)
     {
         var teamId = owner.OwningTeamId!.Value;
         if (owner.IsSecureOwner)
@@ -1841,7 +1879,8 @@ public sealed partial class SignalWriter
                     $"Signal {signalId:D}'s owningteam ({(actualTeamId is { } id ? id.ToString("D") : "null")}) is not " +
                     $"the Secure Record Owners team ({teamId:D}) the ownership resolver chose. Refusing to leave a secure " +
                     "record's Signal with another owner (D-33).",
-                    OntologyWriterFailureReason.SecureOwnerMismatch);
+                    OntologyWriterFailureReason.SecureOwnerMismatch)
+                { RowWritten = rowWritten };
             }
 
             return;
@@ -1853,7 +1892,8 @@ public sealed partial class SignalWriter
             throw new SignalWriterEscalationException(
                 $"Signal {signalId:D}'s ownerid ({(actualOwner is null ? "null" : $"{actualOwner.LogicalName} {actualOwner.Id:D}")}) is " +
                 $"not the team ({teamId:D}) the ownership resolver chose. Refusing to leave a Signal with another owner (D-130).",
-                noCore ? OntologyWriterFailureReason.NoCoreOwnerMismatch : OntologyWriterFailureReason.OwnerMismatch);
+                noCore ? OntologyWriterFailureReason.NoCoreOwnerMismatch : OntologyWriterFailureReason.OwnerMismatch)
+            { RowWritten = rowWritten };
         }
     }
 
@@ -1922,6 +1962,12 @@ public sealed partial class SignalWriter
         entity["sprk_signalstatus"] = new OptionSetValue(SignalStatusOpen);
         entity["sprk_firstdetected"] = nowUtc.UtcDateTime;
         entity["sprk_lastevaluated"] = nowUtc.UtcDateTime;
+        if (request.Baselined)
+        {
+            entity["sprk_signalstatus"] = new OptionSetValue(SignalStatusResolved);
+            entity["sprk_resolutiontype"] = new OptionSetValue(ResolutionBaselined);
+            entity["sprk_resolvedon"] = nowUtc.UtcDateTime; // equal to sprk_lastevaluated, so it does not read as seen cleared
+        }
 
         // Task 143 (D-130): the resolver's team IN the create, on every path (secure, ordinary core, no-core), written by uac-r2's
         // own ApplyTo (the one censused owner write; the writer holds Assign), which also stamps the person who asked (D-135).

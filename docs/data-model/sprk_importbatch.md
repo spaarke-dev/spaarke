@@ -89,6 +89,8 @@ Standard audit fields (`createdon`, `createdby`, `modifiedon`, `modifiedby`, `ow
 
 **Order in every environment, DEV included:** first the BFF whose stage-start route voids an approval (task 042), then the job that refuses to extract a batch with an approval (task 031), then `Setup-OnboardingBatchSecurity.ps1 -Apply`, then the BFF build and the job build that read the fallback team columns (task 035). Where the script ran before it knew these three columns, run `-Apply` again before those builds: a BFF or a job that reads them does not work without them (deployment guide, section 7.6).
 
+**Signal evaluation reads this table** (task 041). A row of a batch counts once the batch is Released or Rolled back and names the person for it. Before each run and before its first write, evaluation proves Read through a field security profile on `sprk_releasedby` and `sprk_rolledbackby`, which must be field-secured, and on `sprk_batchstatus` while that column is field-secured; otherwise it refuses, writes nothing and raises its alert. `Setup-OnboardingBatchSecurity.ps1 -Apply` secures the status before it grants the profiles, so run it when no nightly evaluation is due; the next run recovers by itself. The order for that BFF build, in every environment, is in the deployment guide, section 7.6: flag columns, profiles, memberships and the option value 100000005, then `-Verify` exit 0, then the BFF, then the worklist configuration row again.
+
 There is no four-eyes column: four-eyes is per-environment server config.
 
 Whole-number columns have no schema default (Dataverse allows none): the BFF reads null as "not set", never as 0.
