@@ -1,6 +1,6 @@
 # Current state — release-coordinator
 
-> **Last Updated**: 2026-12-31 13:01Z. State, not history: rewrite at every checkpoint.
+> **Last Updated**: 2026-12-31 13:48Z. State, not history: rewrite at every checkpoint.
 > Conditions for gates and later deploys: `notes/conditions.md`. Deployed work: `notes/deploy-log.md`. How-to: `notes/lessons.md`. Standing rules: `CLAUDE.md`.
 
 ## Quick Recovery (READ THIS FIRST)
@@ -64,12 +64,13 @@ Imported 00:38Z, stored definitions right; NOT live in the app. The server's app
 | Other web resources | No single commit; full read-back of 301 on 2026-12-23 ~19:00Z | Restore points, `drift-20261223T1900Z` |
 | PCF | 24 controls, own versions; newest from `e25dd1a715` (2026-12-26): CommunicationActions 1.3.36, CommunicationConversationPanel 1.18.21, CommunicationMessageActions 1.0.15, SemanticSearchControl 1.1.103; CommunicationTimeline 1.0.17 from `aee6f64718`; FormWizardHost 1.0.2 from `4b9813e656` (2026-12-28 11:52Z) | Previous solution version; live files `pcf\*-build102-round` |
 
-## Open for the owner (survey of the sessions, 2026-12-31 11:48Z; next check compares with it)
+## Open for the owner (survey of the sessions, 2026-12-31 13:47Z; next check compares with it)
 
 The owner answers in the session that asked. Test data on dev: allowed inside the limits of root `CLAUDE.md` section 6. Security details stay in the session that asked: this file is public.
 
 **Asked and waiting, newest first**
 
+0. system-monitor `local_c77256be-5437-4c17-a693-ba947ce9cd45`: the PC restart. Everything is ready since about 13:15Z, not restarted at 13:47Z; six project sessions stand still for it. It asks "I restarted" or "Not today".
 1a. data-onboarding `local_88c89de6-2882-460f-aa55-f624cc20a6fd`: the "Don't Monitor" columns on dev. The owner said yes in uac-r2's session (12:55Z); the session asks for the yes in its own chat too.
 2. specialist-legal-agents `local_4b9e6f54-af11-4f41-854e-60f66968649b`: Reasoning answered yes. NEW: when a clause meets the acceptable fallback of the playbook, accept the whole clause or only the term that the fallback names (\"whole clause\" / \"only that term\", as it works now; a legal choice, no recommendation).
 3. admin monitoring `local_734d80f5-4971-40eb-881a-328cd02b2d29`: scripts answered yes. Next there: name the administrator group, give people the role.
@@ -82,9 +83,9 @@ The owner answers in the session that asked. Test data on dev: allowed inside th
 8. mcp-r2 `local_78d748ef-bf3a-4c12-8666-8435eaf67108`: NEW: close and archive the project (all tasks done, #5051 fixed and seen live on 121; recommend yes). Optional before it: one test e-mail from the Copilot card to a test user (does it say "filed"?).
 9. field-mapping `local_ea19e2cc-fbe1-4041-ac63-449ed8cccf6b`: #4343, leave copied fields empty when a new record does not get its access from the Restricted record they come from, with a message (recommend yes).
 10. rre-414 `local_40bb426b-9bac-41c2-a50a-b7093d6ec210`: where a larger set of test notices comes from (its proposal: B for the documents, A for the emails, D from first use; `projects/spaarke-rules-engine-r1/notes/task-509-interpreter-calibration.md` in #4707); a second paid measurement (#4774); the interpreter's Action row on dev. NEW, small: stop a leftover program on the PC (process 11076; the session knows what it is).
-11. intake `local_2df7a54d-6642-484c-b142-188761c4df4e`: approve RQST-0035 (synthetic NDA, as someone of the owning team such as Test User 1; also lets ai-consolidation merge #5021; recommend yes, but NOT before 124 is live and intake says so: intake asked the owner to wait, 11:33Z). RQST-0036 needs no approval. Also a one-time sign-in as Test User 1. The reconciliation page look is done. RQST-0032 and RQST-0033 stay undecided.
+11. intake `local_2df7a54d-6642-484c-b142-188761c4df4e`: approve RQST-0035 (synthetic NDA, as someone of the owning team such as Test User 1; also lets ai-consolidation merge #5021; recommend yes, possible since 12:16Z; intake watches it again after the PC restart). RQST-0036 needs no approval. Also a one-time sign-in as Test User 1. The reconciliation page look is done. RQST-0032 and RQST-0033 stay undecided.
 12. quality triage `local_66265b0f-2d0e-43be-8529-dc63cfd08a91`: move the daily run until after the nightly checks (recommend yes).
-13. mcp-r3 `local_9eb81da0-c2c0-47c5-875c-c97aeb3c234f`: NEW: close the project (merge its notes PR #5082, then the test fix #5102 when green, archive on GitHub; recommend yes, all its checks passed on 120). Earlier: add the ticked proposals to #4624 (recommend yes; answer it before closing).
+13. mcp-r3 `local_9eb81da0-c2c0-47c5-875c-c97aeb3c234f`: NEW: close the project (merge its notes PR #5082, archive on GitHub; its test fix #5102 has landed; recommend yes, all its checks passed on 120). Earlier: add the ticked proposals to #4624 (recommend yes; answer it before closing).
 14. accelerator-claude-r2 `local_a9fa34df-9cec-42c2-879e-e8a1ab01c174`: run L1 in Claude. accelerator-r1 `local_733112e7-19ce-4e32-bf88-fa257400f6a8`: install the rebuilt RC1 zips.
 15. Here: two small add-in checks (`.md` file; remove a file during upload). Optional: the two redirect URIs on the BFF's app registration. Worktree `C:\code_files\spaarke-wt-qa-4046` holds an uncommitted edit to `host-budget.json`: keep or drop; nobody touches it.
 
@@ -92,9 +93,9 @@ The owner answers in the session that asked. Test data on dev: allowed inside th
 
 **Expected later:** ci-self-hosting `local_2bd1e4d1-f78e-4e18-93de-aeb33d98fc82`: runs the approved test alert on ACME on 2026-12-31 after 12:05 PM Eastern; app and session must be open. uac-r2: data-onboarding's three batch columns. rules-engine: gitleaks (a yes there, install not seen).
 
-**Working or waiting for tests:** rules-engine (405m), rre-414, IP (#5100), messaging (#5104 landed `9e434892ae`, test only, no look), ai-consolidation (#5099, #5103; showed "needs input" while running at 11:48Z, no question in its text). Waiting for 124: IP, rules-engine, intake, data-onboarding, uac-r2.
+**Paused for the PC restart until system-monitor's all-clear:** rules-engine (405m), rre-414, IP ("Priority Claim" field, asks the owner later for its dev step), uac-r2 (#5109, then #5108), ai-consolidation, data-onboarding; intake waits too. ontology: finished, waits for data-onboarding's PR (label "Closed - before monitoring", chosen by the owner 12:37Z).
 
-**Messages sent this check (11:49Z):** none; nobody stands still without a reason.
+**Messages sent this check (13:48Z):** none; the standstill is on purpose.
 
 ## Pull request
 
