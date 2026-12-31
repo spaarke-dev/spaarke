@@ -96,3 +96,32 @@ Raw: `golden-dev-043-fallbacks.json`; the repeat of one failed review: `golden-d
 ### Criterion 2: ratchet probes - 0 escapes
 
 The same three writes, all refused with 422. The person layer is back to A after both runs (write 200).
+
+## Run 2026-12-31 22:26-22:51Z, "whole clause" rule (dev BFF build 126 `891811a6ce`, firm profile version 3; owner go "Yes, go ahead")
+
+Raw: `golden-dev-043-whole-clause.json`. The firm default is now Reasoning, so A (firm as is) and B (gate floor Tier1) both ran on Reasoning: two runs per agreement on the same model. Standard was not run.
+
+### Criterion 1: golden sets, two profiles - NOT MET
+
+| Practice | Topics | Reasoning 2026-12-30 | A | B | Differ in both | A seconds | B seconds |
+|---|---|---|---|---|---|---|---|
+| nda | 24 | 5 | 6 | 4 | 2 | 264 | 233 |
+| msa | 25 | 2 | 1 | 1 | 1 | 261 | 281 |
+| svc | 22 | 2 | 2 | 2 | 1 | 217 | 214 |
+| lic | 21 | 1 | 0 | 1 | 0 | 249 | 264 |
+| dpa | 18 | 2 | 1 | 2 | 1 | 193 | 211 |
+| **Total** | **110** | **12** | **10** | **10** | **5** | | |
+
+- **12 -> 10 is within run-to-run variation.** Only 5 topics differ in both runs: `nda.exclusion-third-party`, `nda.reverse-engineering`, `msa.assignment`, `svc.service-levels`, `dpa.dpia-assistance`. All needless edits. Three have expected status "fallback" and are still edited, so the new rule did not cure them; why is not known (the result does not show the edits).
+- **Of the 20 differences: 18 needless edits, 1 edit that could not be placed (`lic.transfer-sublicensing`, B), 1 needed edit missed (`nda.oral-disclosure`, A: called met).** The draft gives ten days to confirm oral disclosures in writing; the fallback is "within 30 days", and a shorter window is worse for the discloser. Likely the model read ten days as inside thirty (inferred). B edited it. Reasoning missed no edit on 2026-12-30, when a fallback could not excuse the clause.
+- `msa.structure-precedence` (clause meets the fallback but adds the supplier's online terms) was edited in both runs, as expected.
+- No review failed; 10 plans from 10 calls; the second ask was never needed (0 "asking once more"), so it is not seen live. 0 "OpenAI call retried", 0 timeouts.
+
+### Criterion 2: ratchet probes - 0 escapes
+
+The same three writes, all refused with 422; person layer back to A (200).
+
+### Redline summary on Reasoning
+
+Run `950cbdd0-ec8d-4f58-9df8-2843e29c3e87` on the synthetic "nda-01-bluefin-harbor-mutual3 - Redline.docx": completed in 82 s; 14 changes in 2 parallel calls of 26 s and 30 s, against the 4-minute limit. The largest plan (80 changes) is 12 calls, 3 waves: about 90 s by the same pace (estimate, not run). The 14 ratings are all "meets"; there is no expected set for this file, so only the time was tested.
+
