@@ -237,7 +237,7 @@ internal sealed class IpRenewalPeriodWriter
     internal const string RightIdColumn = "sprk_iprightid";
     internal const string RightFamilyColumn = IpFamilyInvariant.FamilyColumn;
     internal const string RightStateColumn = "statecode";
-    internal const string NextRenewalDateColumn = "sprk_nextrenewaldate";
+    internal const string NextRenewalDateColumn = IpFactRows.NextRenewalDateColumn;
 
     /// <summary>The engine-only columns: written on create and overwritten on an update. Nothing else is ever updated.</summary>
     internal static readonly IReadOnlyList<string> EngineColumns =
