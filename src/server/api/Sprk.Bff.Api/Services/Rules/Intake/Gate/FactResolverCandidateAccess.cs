@@ -5,11 +5,12 @@ using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using NodaTime;
 using Spaarke.Dataverse;
+using Spaarke.Dataverse.Ip;
 using Sprk.Bff.Api.Api.ExternalAccess;
 using Sprk.Bff.Api.Api.Filters;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
+using Sprk.Bff.Api.Services.Access;
 using Sprk.Bff.Api.Services.Ai.Nodes;
-using Sprk.Bff.Api.Services.Rules.Connectors;
 using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Facts;
 using Sprk.Bff.Api.Services.Rules.Intake.ReviewQueue;
@@ -240,7 +241,7 @@ internal sealed class FactResolverCandidateAccess : ICandidateAccess
 
     private async Task<bool> ReadsRightAndNothingAboveRefusesAsync(IGenericEntityService entities, Guid rightId, Guid userId, CancellationToken ct)
     {
-        var lookups = IpRightParents.Lineage.Lookups;
+        var lookups = SecureChildLineage.Children[IpRightParents.RightTable].Lookups;
         if (await RowAsync(entities, IpRightParents.RightTable, rightId, [.. lookups.Keys], ct).ConfigureAwait(false) is not { } right)
             return false;
 

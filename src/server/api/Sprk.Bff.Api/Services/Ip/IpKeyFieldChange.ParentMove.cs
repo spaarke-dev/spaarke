@@ -5,7 +5,6 @@ using Spaarke.Dataverse.Ip;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.RecordCreation;
-using Sprk.Bff.Api.Services.Rules.Connectors;
 
 namespace Sprk.Bff.Api.Services.Ip;
 
