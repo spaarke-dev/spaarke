@@ -36,8 +36,10 @@ internal sealed class SavedTexts : IPromptShieldService
     public static SavedTexts Answering(string answer) => new(_ => ResultOf(answer));
 
     /// <summary>Refuses a text that holds the given words; every other text passes.</summary>
-    public static SavedTexts Refusing(string words) =>
-        new(text => text.Contains(words, StringComparison.Ordinal) ? ResultOf("refused") : PromptShieldResult.Safe(1));
+    public static SavedTexts Refusing(string words) => RefusingWhen(text => text.Contains(words, StringComparison.Ordinal));
+
+    public static SavedTexts RefusingWhen(Func<string, bool> isRefused) =>
+        new(text => isRefused(text) ? ResultOf("refused") : PromptShieldResult.Safe(1));
 
     /// <summary>Gives no answer until it is cancelled for the texts that <paramref name="isHeld"/> names; refuses every other one.</summary>
     public static SavedTexts NeverEnding(Func<string, bool> isHeld) => new(_ => ResultOf("refused")) { _isHeld = isHeld };

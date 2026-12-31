@@ -107,7 +107,28 @@ public sealed class ComposeMemoryCaptureRecallTests
 
         outcome.Count.Should().Be(2);
         (await store.GetForRecordAsync(SubjectType, documentId)).Select(i => i.Fact.Key).Should().BeEquivalentTo("A", "C");
-        texts.Checked.Should().HaveCount(4, "one check of all three, then one of each");
+        texts.Checked.Should().HaveCount(5, "one check of all three, one of each, one of the two that are left");
+        texts.Checked[^1].Should().ContainAll("one", "three").And.NotContain("two");
+    }
+
+    // What is saved is read together later, so it has to pass together.
+    [Theory]
+    [InlineData("one", "two", "three", 4)] // each passes alone, the three together do not
+    [InlineData("one", "REFUSED", "two", 5)] // one is refused alone, and the other two together
+    public async Task Capture_StoresNothing_WhenWhatIsLeftIsRefusedTogether(string a, string b, string c, int checks)
+    {
+        var store = new FakeMemoryItemStore();
+        var texts = SavedTexts.RefusingWhen(text =>
+            text.Contains("REFUSED", StringComparison.Ordinal)
+            || (text.Contains("one", StringComparison.Ordinal) && text.Contains("two", StringComparison.Ordinal)));
+
+        var outcome = await new ComposeMemoryCapture(store, texts.Check, NullLogger<ComposeMemoryCapture>.Instance)
+            .CaptureRecordInsightsAsync(SubjectType, Guid.NewGuid().ToString(), [Term("A", a), Term("B", b), Term("C", c)],
+                new ComposeMemoryProvenance { TenantId = Tenant }, CancellationToken.None);
+
+        outcome.Count.Should().Be(0);
+        store.All.Should().BeEmpty();
+        texts.Checked.Should().HaveCount(checks);
     }
 
     // The person's save waits for the capture: a check that does not end is given up, and the save goes on.

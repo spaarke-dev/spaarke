@@ -152,8 +152,9 @@ public sealed class ComposeMemoryCapture : IComposeMemoryCapture
     private const int SingleChecksAtOnce = 8;
 
     /// <summary>
-    /// The insights that may be saved. All of them are checked in one text; only when that one is refused, each by itself, so that
-    /// one insight does not drop the others. An insight that has no answer when the time is up is left out of this capture.
+    /// The insights that may be saved. They are read together later, so what is saved has passed a check as one text. When the text of
+    /// all of them is refused, each is checked by itself, and those that pass are checked together once more. Without an answer in time
+    /// nothing of this capture is saved.
     /// </summary>
     private async Task<IReadOnlyList<ComposeInsight>> SelectAllowedAsync(IReadOnlyList<ComposeInsight> insights, CancellationToken ct)
     {
@@ -162,8 +163,7 @@ public sealed class ComposeMemoryCapture : IComposeMemoryCapture
         limit.CancelAfter(ChecksLimit);
         try
         {
-            var all = string.Join('\n', insights.Select(i => $"{i.Key}\n{i.Value}"));
-            var together = await _textCheck.CheckAsync(string.Empty, all, limit.Token).ConfigureAwait(false);
+            var together = await CheckTogetherAsync(insights, limit.Token).ConfigureAwait(false);
             if (together != SavedTextUse.Refused)
             {
                 return together == SavedTextUse.Allowed ? insights : [];
@@ -174,14 +174,20 @@ public sealed class ComposeMemoryCapture : IComposeMemoryCapture
                 new ParallelOptions { MaxDegreeOfParallelism = SingleChecksAtOnce, CancellationToken = limit.Token },
                 async (i, token) => isAllowed[i] = await _textCheck.CheckAsync(insights[i].Key, insights[i].Value, token)
                     .ConfigureAwait(false) == SavedTextUse.Allowed).ConfigureAwait(false);
+
+            // With all of them left this is the text that was refused.
+            var left = insights.Where((_, i) => isAllowed[i]).ToList();
+            return left.Count > 0 && left.Count < insights.Count
+                && await CheckTogetherAsync(left, limit.Token).ConfigureAwait(false) == SavedTextUse.Allowed ? left : [];
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
-            // The time is up.
+            return []; // the time is up
         }
-
-        return insights.Where((_, i) => isAllowed[i]).ToList();
     }
+
+    private Task<SavedTextUse> CheckTogetherAsync(IReadOnlyList<ComposeInsight> insights, CancellationToken ct) =>
+        _textCheck.CheckAsync(string.Empty, string.Join('\n', insights.Select(i => $"{i.Key}\n{i.Value}")), ct);
 
     /// <summary>The store default (<see cref="MemoryFact.Confidence"/> = 1.0) when an insight carries none.</summary>
     private const double DefaultConfidence = 1.0;
