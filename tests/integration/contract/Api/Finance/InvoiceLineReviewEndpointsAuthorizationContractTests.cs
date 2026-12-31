@@ -419,7 +419,7 @@ public sealed class InvoiceLineReviewEndpointsAuthorizationContractTests
     {
         await using var host = await Host.StartAsync();
         host.GrantAll();
-        host.Probe.CallerSystemUserId = null;
+        host.Probe.CallerSystemUserId = null; // the test filter lets the call pass; the real one may answer first (#5067)
 
         var response = await host.SendAsync(Request("POST", Single(), new { decisionId = Guid.NewGuid(), action = "accept" }));
 
@@ -449,7 +449,7 @@ public sealed class InvoiceLineReviewEndpointsAuthorizationContractTests
     {
         await using var host = await Host.StartAsync();
         host.GrantAll();
-        host.Probe.CallerSystemUserId = null;
+        host.Probe.CallerSystemUserId = null; // the test filter lets the call pass; the real one may answer first (#5067)
 
         var response = await host.SendAsync(Request("POST", Add, AddBody()));
 

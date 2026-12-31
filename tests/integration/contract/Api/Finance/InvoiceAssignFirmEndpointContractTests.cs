@@ -274,7 +274,7 @@ public sealed class InvoiceAssignFirmEndpointContractTests
         await using var host = await Host.StartAsync();
         host.GrantInvoiceWrite();
         host.GrantFirm(AccessRights.Read | AccessRights.AppendTo);
-        host.Probe.CallerSystemUserId = null;
+        host.Probe.CallerSystemUserId = null; // the test filter lets the call pass; the real one may answer first (#5067)
 
         var response = await host.SendAsync(new { firmId = Firm });
 

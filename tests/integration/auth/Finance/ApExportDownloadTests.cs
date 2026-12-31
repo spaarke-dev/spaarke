@@ -68,7 +68,7 @@ public sealed class ApExportDownloadTests
         var (batchId, host) = await ExportedAsync();
         await using var _ = host;
         host.World.Probe.IdentityNotAnswered = notAnswered;
-        host.World.Probe.CallerSystemUserId = null;
+        host.World.Probe.CallerSystemUserId = null; // the test filter lets the call pass; the real one may answer first (#5067)
 
         var response = await host.SendAsync(HttpMethod.Get, Url(batchId, "csv"));
 

@@ -471,12 +471,13 @@ public sealed class ApExportAuthorizationTests
         await using var host = await Host.StartAsync();
         var a = host.World.AddInvoice("INV-A");
         host.World.GrantEverything();
-        host.World.Probe.CallerSystemUserId = null;
+        host.World.Probe.CallerSystemUserId = null; // the test filter lets the call pass; the real one may answer first (#5067)
 
         var response = await host.SendAsync("POST", ids: [a.Id]);
 
         response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
         JsonNode.Parse(await response.Content.ReadAsStringAsync())!["reasonCode"]!.GetValue<string>().Should().Be(ApExportCodes.CallerUnresolved);
+        host.World.Gateway.Calls.Should().BeEmpty("no file is made");
         host.World.Dataverse.Log.Should().BeEmpty();
     }
 
@@ -492,6 +493,7 @@ public sealed class ApExportAuthorizationTests
 
         response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
         JsonNode.Parse(await response.Content.ReadAsStringAsync())!["errorCode"]!.GetValue<string>().Should().Be(ApExportCodes.Unavailable);
+        host.World.Gateway.Calls.Should().BeEmpty("no file is made");
         host.World.Dataverse.Log.Should().BeEmpty();
     }
 

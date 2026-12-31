@@ -19,12 +19,12 @@ internal static class FinanceCaller
     internal static async Task<(Guid SystemUserId, IResult? Refusal)> IdentifyAsync(
         HttpContext httpContext, string noUserCode, string noUserText, string notAnsweredCode, CancellationToken ct)
     {
-        var identity = CallerUser.NotAnswered;
+        var identity = CallerIdentityAnswer.NotAnswered;
         try
         {
             if (httpContext.RequestServices.GetService<CallerRecordAccessProbe>() is { } probe)
             {
-                identity = await probe.GetCallerUserAsync(TokenHelper.ExtractBearerTokenOrNull(httpContext), ct);
+                identity = await probe.GetCallerIdentityAsync(TokenHelper.ExtractBearerTokenOrNull(httpContext), ct);
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
@@ -35,8 +35,8 @@ internal static class FinanceCaller
 
         return identity switch
         {
-            { Answer: CallerUserAnswer.Known, SystemUserId: { } id } => (id, null),
-            { Answer: CallerUserAnswer.NoUser } => (Guid.Empty, ProblemDetailsHelper.Forbidden(noUserCode, noUserText, httpContext.TraceIdentifier)),
+            { State: CallerIdentityState.Known, SystemUserId: { } id } => (id, null),
+            { State: CallerIdentityState.Nobody } => (Guid.Empty, ProblemDetailsHelper.Forbidden(noUserCode, noUserText, httpContext.TraceIdentifier)),
             _ => (Guid.Empty, InvoiceLineReviewEndpoints.Refused(StatusCodes.Status503ServiceUnavailable, notAnsweredCode, NotAnsweredText)),
         };
     }

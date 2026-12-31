@@ -80,6 +80,36 @@ public sealed partial class DecisionCommitServiceTests
         rig.Records.Should().BeEmpty();
     }
 
+    /// <summary>#5028, over the shipped probe: no answer to "who is the caller" is a 503 that can be sent again under the same review id;
+    /// only Dataverse's refusal of the person is the single 403. Neither reads a right or writes anything.</summary>
+    [Theory]
+    [InlineData("429", false)]
+    [InlineData("503", false)]
+    [InlineData("throws", false)]
+    [InlineData("exchange", false)]
+    [InlineData("200", false)]
+    [InlineData("401", true)]
+    [InlineData("403", true)]
+    public async Task I5028_OnTheWire_OnlyAnAnswerAboutTheCallerIsUnresolved(string who, bool answered)
+    {
+        var probe = new WireCountingProbe(Caller) { WhoWire = who };
+        var rig = new Rig { ProbeOverride = probe };
+        var review = PathBReview();
+
+        var result = await rig.CommitAsync(review);
+
+        result.Status.Should().Be(answered ? DecisionCommitStatus.CallerUnresolved : DecisionCommitStatus.Unavailable);
+        StatusOf(result).Should().Be(answered ? StatusCodes.Status403Forbidden : StatusCodes.Status503ServiceUnavailable);
+        result.ReasonCode.Should().Be(answered ? null : DecisionCommitReasons.AccessNotChecked);
+        probe.RightsQuestions.Should().Be(0);
+        rig.Writes.Should().BeEmpty();
+        rig.Records.Should().BeEmpty();
+
+        probe.WhoWire = null;
+        (await rig.CommitAsync(review)).Status.Should().Be(DecisionCommitStatus.Recorded, "the review id is free again");
+        rig.Records.Should().ContainSingle();
+    }
+
     /// <summary>The shipped probe with its wire steps answered in memory and counted; every record is granted.</summary>
     private sealed class WireCountingProbe : CallerRecordAccessProbe
     {
@@ -111,6 +141,10 @@ public sealed partial class DecisionCommitServiceTests
         /// <remarks>"exchange" fails after the first one: the commit resolves who the caller is before it asks any right.</remarks>
         public string? Wire { get; init; }
 
+        /// <summary>#5028: how "who is the caller" is answered: null (the caller), an HTTP status (200 without an id), "throws", or
+        /// "exchange" (every token exchange fails).</summary>
+        public string? WhoWire { get; set; }
+
         private int _exchanges;
 
         public int WhoAmIs => Volatile.Read(ref _whoAmIs);
@@ -128,6 +162,12 @@ public sealed partial class DecisionCommitServiceTests
         {
             Interlocked.Increment(ref _callerQuestions);
             return base.GetCallerSystemUserIdAsync(callerBearerToken, ct);
+        }
+
+        public override Task<CallerIdentityAnswer> GetCallerIdentityAsync(string? callerBearerToken, CancellationToken ct = default)
+        {
+            Interlocked.Increment(ref _callerQuestions);
+            return base.GetCallerIdentityAsync(callerBearerToken, ct);
         }
 
         public override Task<AccessRights> GetCallerRightsAsync(string? callerBearerToken, string entitySet, Guid recordId, CancellationToken ct = default)
@@ -148,13 +188,17 @@ public sealed partial class DecisionCommitServiceTests
         }
 
         protected override Task<string?> ExchangeForDataverseTokenAsync(string callerBearerToken, string context, CancellationToken ct) =>
-            Task.FromResult(Wire == "exchange" && Interlocked.Increment(ref _exchanges) > 1 ? null : $"{callerBearerToken}-dv");
+            Task.FromResult(WhoWire == "exchange" || Wire == "exchange" && Interlocked.Increment(ref _exchanges) > 1 ? null : $"{callerBearerToken}-dv");
 
         protected override Task DelayAsync(TimeSpan delay, CancellationToken ct) => Task.CompletedTask;
 
         protected override Task<(HttpStatusCode Status, string Body)> SendWhoAmIRequestAsync(string dataverseToken, CancellationToken ct)
         {
             Interlocked.Increment(ref _whoAmIs);
+            if (WhoWire == "throws")
+                throw new HttpRequestException("no answer");
+            if (int.TryParse(WhoWire, out var status))
+                return Task.FromResult(((HttpStatusCode)status, "{}"));
             return Task.FromResult((HttpStatusCode.OK, JsonSerializer.Serialize(new { UserId = _caller.ToString("D") })));
         }
 

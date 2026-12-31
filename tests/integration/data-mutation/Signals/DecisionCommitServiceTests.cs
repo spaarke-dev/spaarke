@@ -117,6 +117,10 @@ public sealed partial class DecisionCommitServiceTests
             probe.Setup(p => p.CallerPrivilegeAnswerAsync(It.IsAny<string?>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
                 .Returns(async (string? token, string privilege, CancellationToken ct) =>
                     await probe.Object.CallerHoldsPrivilegeAsync(token, privilege, ct) ? CallerPrivilegeAnswer.Held : CallerPrivilegeAnswer.NotHeld);
+            // #5028: the commit asks who the caller is in the three-state form; the plain question's null is "nobody" here.
+            probe.Setup(p => p.GetCallerIdentityAsync(It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+                .Returns(async (string? token, CancellationToken ct) =>
+                    await probe.Object.GetCallerSystemUserIdAsync(token, ct) is { } id ? CallerIdentityAnswer.Known(id) : CallerIdentityAnswer.Nobody);
         }
 
         public Dictionary<Guid, Entity> Signals { get; } = new();
@@ -3288,6 +3292,29 @@ public sealed partial class DecisionCommitServiceTests
             result.Resumable.Should().BeTrue();
             result.Landed.Select(l => l.Entity).Should().Contain("sprk_budgetrevision");
         }
+    }
+
+    [Fact]
+    public async Task I5028_AReplayRepair_WhoseCallerQuestionIsNotAnswered_SaysNotChecked_ClosesNothing_AndALaterReplayCloses()
+    {
+        var rig = new Rig();
+        FirstCloseFails(rig);
+        var review = PathBReview(inquiry: false, todo: false);
+        (await rig.CommitAsync(review)).Status.Should().Be(DecisionCommitStatus.Recorded);
+        rig.Probe.Setup(p => p.GetCallerIdentityAsync(It.IsAny<string?>(), It.IsAny<CancellationToken>())).ReturnsAsync(CallerIdentityAnswer.NotAnswered);
+
+        var replay = await rig.CommitAsync(review);
+
+        replay.Status.Should().Be(DecisionCommitStatus.Recorded, "the decision itself was recorded");
+        replay.Replayed.Should().BeTrue();
+        replay.Signals.Single().Should().Be(new DecisionCommitSignal(Primary, "Unchanged", "signal_close_not_checked"));
+        replay.Warnings.Should().Equal("signal_close_not_checked");
+        rig.Status(Primary).Should().Be(Open);
+
+        rig.Probe.Setup(p => p.GetCallerIdentityAsync(It.IsAny<string?>(), It.IsAny<CancellationToken>())).ReturnsAsync(CallerIdentityAnswer.Known(Caller));
+        await rig.CommitAsync(review);
+        rig.Status(Primary).Should().NotBe(Open, "the next replay is answered and closes it");
+        rig.Records.Should().ContainSingle();
     }
 
     [Fact]

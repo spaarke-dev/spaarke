@@ -1479,18 +1479,18 @@ public class FinanceEndpointsAuthorizationContractTests
         /// <see cref="CallerSystemUserId"/> without it is a person with no Dataverse user.</summary>
         public bool IdentityNotAnswered { get; set; }
 
-        public override Task<CallerUser> GetCallerUserAsync(string? callerBearerToken, CancellationToken ct = default)
+        public override Task<CallerIdentityAnswer> GetCallerIdentityAsync(string? callerBearerToken, CancellationToken ct = default)
         {
             SystemUserIdCalls++;
             if (ThrowOnEveryCall is not null)
             {
-                return Task.FromException<CallerUser>(ThrowOnEveryCall);
+                return Task.FromException<CallerIdentityAnswer>(ThrowOnEveryCall);
             }
 
             return Task.FromResult(
-                string.IsNullOrEmpty(callerBearerToken) ? CallerUser.NoUser
-                : IdentityNotAnswered ? CallerUser.NotAnswered
-                : CallerSystemUserId is { } id ? CallerUser.Known(id) : CallerUser.NoUser);
+                string.IsNullOrEmpty(callerBearerToken) ? CallerIdentityAnswer.Nobody
+                : IdentityNotAnswered ? CallerIdentityAnswer.NotAnswered
+                : CallerSystemUserId is { } id ? CallerIdentityAnswer.Known(id) : CallerIdentityAnswer.Nobody);
         }
     }
 

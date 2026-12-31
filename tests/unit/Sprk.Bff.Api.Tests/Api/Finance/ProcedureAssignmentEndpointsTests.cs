@@ -845,7 +845,7 @@ public sealed class ProcedureAssignmentEndpointsTests
     public async Task EveryCreateRoute_AnUnresolvedDecider_Is403_BeforeTheService(string url, string _)
     {
         await using var host = await Host.StartAsync();
-        host.Probe.CallerSystemUserId = null;
+        host.Probe.CallerSystemUserId = null; // the test filter lets the call pass; the real one may answer first (#5067)
 
         var response = await host.Client.SendAsync(Post(url));
 
@@ -874,7 +874,7 @@ public sealed class ProcedureAssignmentEndpointsTests
     {
         await using var host = await Host.StartAsync();
         StoredRowOverrides(host, new OverrideSubject(PolicySet, PolicyId));
-        host.Probe.CallerSystemUserId = null;
+        host.Probe.CallerSystemUserId = null; // the test filter lets the call pass; the real one may answer first (#5067)
 
         var response = await host.Client.SendAsync(Send(method, url));
 

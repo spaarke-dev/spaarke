@@ -991,19 +991,11 @@ public sealed class DecisionCommitService
         if (mineNeeded && await ConfirmDoLaneMineAsync(review.ReviewId, ids, lanes, ct).ConfigureAwait(false) is { } notMine)
             return notMine;
 
-        Guid? confirmedBy;
-        try
-        {
-            confirmedBy = await _probe.GetCallerSystemUserIdAsync(TokenHelper.ExtractBearerTokenOrNull(http), CancellationToken.None).ConfigureAwait(false);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning("Decision commit: the caller's user id could not be read to finish closing review {ReviewId} ({ExceptionType}).",
-                review.ReviewId, ex.GetType().Name);
-            confirmedBy = null;
-        }
-
-        if (confirmedBy is not { } by || by == Guid.Empty)
+        var confirmedBy = await DecisionExec.CallerIdentityAsync(_probe, http, CancellationToken.None).ConfigureAwait(false);
+        // #5028: not answered leaves the items open and says so, as an unanswered rights question does below; a repeat can try again.
+        if (confirmedBy.State == CallerIdentityState.NotAnswered)
+            return LeftOpen("signal_close_not_checked");
+        if (confirmedBy.SystemUserId is not { } by)
             return first with { Replayed = true };
 
         // K5: the caller's rights, again, on what the repair would touch: AppendTo on the core record and Write on each subject.
@@ -1039,14 +1031,7 @@ public sealed class DecisionCommitService
         }
 
         if (blocked is { } why)
-        {
-            _logger.LogWarning(DecisionCommitEvents.SignalCloseFailed,
-                "Decision commit: the replay of review {ReviewId} did not close {Open} Signal(s): {Code}.", review.ReviewId, open.Count, why);
-            var kept = first.Signals.Where(s => closedAlready.Contains(s.SignalId))
-                .Concat(open.Select(id => new DecisionCommitSignal(id, Unchanged, why)))
-                .ToList();
-            return first with { Replayed = true, Signals = kept, Warnings = kept.Where(x => x.Warning is not null).Select(x => x.Warning!).ToList() };
-        }
+            return LeftOpen(why);
 
         var (resolution, dismissalText) = ResolutionOf(review, lanes[ids[0]].Lane);
         var closed = await CloseAllAsync(open, resolution, dismissalText, recordId, by, reviewStart).ConfigureAwait(false);
@@ -1056,6 +1041,16 @@ public sealed class DecisionCommitService
         var updated = first with { Signals = signals, Warnings = warnings };
         await TrySetLedgerAsync(tenantId, ledgerKey, prior with { ReviewStart = reviewStart, Outcome = updated }, OutcomeTtl, CancellationToken.None).ConfigureAwait(false);
         return updated with { Replayed = true };
+
+        DecisionCommitResult LeftOpen(string code)
+        {
+            _logger.LogWarning(DecisionCommitEvents.SignalCloseFailed,
+                "Decision commit: the replay of review {ReviewId} did not close {Open} Signal(s): {Code}.", review.ReviewId, open.Count, code);
+            var kept = first.Signals.Where(s => closedAlready.Contains(s.SignalId))
+                .Concat(open.Select(id => new DecisionCommitSignal(id, Unchanged, code)))
+                .ToList();
+            return first with { Replayed = true, Signals = kept, Warnings = kept.Where(x => x.Warning is not null).Select(x => x.Warning!).ToList() };
+        }
     }
 
     /// <summary>Task 205 (DI-146): how many Signals of one decision are closed at the same time. Each close is still its own
@@ -1311,18 +1306,15 @@ public sealed class DecisionCommitService
         var reviewId = review.ReviewId;
 
         // The confirming human (sprk_confirmedby, sprk_resolvedby): the caller's own systemuserid, never a request field.
-        Guid? callerUserId;
-        try
+        var caller = await DecisionExec.CallerIdentityAsync(_probe, http, ct).ConfigureAwait(false);
+        if (caller.State == CallerIdentityState.NotAnswered)
         {
-            callerUserId = await _probe.GetCallerSystemUserIdAsync(TokenHelper.ExtractBearerTokenOrNull(http), ct).ConfigureAwait(false);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
-        {
-            _logger.LogWarning("Decision commit: the caller's user id could not be read ({ExceptionType}).", ex.GetType().Name);
-            callerUserId = null;
+            // #5028: whether this review was already recorded is not known yet, so the answer does not say that nothing was done.
+            _logger.LogWarning("Decision commit: Dataverse did not say who the caller is for review {ReviewId}; refusing.", reviewId);
+            return AccessNotChecked(reviewId, nothingDone: false);
         }
 
-        if (callerUserId is not { } confirmedBy || confirmedBy == Guid.Empty)
+        if (caller.SystemUserId is not { } confirmedBy)
             return new DecisionCommitResult { Status = DecisionCommitStatus.CallerUnresolved, ReviewId = reviewId };
 
         // ---- (1b) A record already written for this review (the cache expired or never got the outcome) ---------------

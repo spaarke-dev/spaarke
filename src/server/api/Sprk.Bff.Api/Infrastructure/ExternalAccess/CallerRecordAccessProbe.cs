@@ -27,36 +27,39 @@ public enum CallerPrivilegeAnswer
     Held = 2,
 }
 
-/// <summary>What Dataverse said to "who is the caller?" (<see cref="CallerRecordAccessProbe.GetCallerUserAsync"/>).</summary>
-/// <remarks>NotAnswered is the zero value, so <c>default</c> (an unset mock, an uninitialised field) never names a person.</remarks>
-public enum CallerUserAnswer
+/// <summary>How <see cref="CallerRecordAccessProbe.GetCallerIdentityAsync"/> was answered. The default is the one that decides nothing.</summary>
+public enum CallerIdentityState
 {
-    /// <summary>No answer: a throttle, a 5xx, a 401, a transport fault, an unreadable body, no OBO configuration or a failed exchange.</summary>
+    /// <summary>No answer: a throttle, a 5xx, a failed token exchange, an unreadable body, any fault. Refuse, and say "try again".</summary>
     NotAnswered = 0,
 
-    /// <summary>A lasting no: the request carried no token, or Dataverse refused the person (a 403, for example not a user of the environment).</summary>
-    NoUser = 1,
+    /// <summary>Answered: the request carries no caller token, or Dataverse refuses its person (401 or 403: no enabled user there).</summary>
+    Nobody = 1,
 
-    /// <summary>Dataverse named the caller.</summary>
+    /// <summary>Answered: the caller is <see cref="CallerIdentityAnswer.SystemUserId"/>.</summary>
     Known = 2,
 }
 
-/// <summary>#5028: the caller's <c>systemuserid</c>, or why there is none. <see cref="SystemUserId"/> is null unless the answer is Known.</summary>
-public readonly record struct CallerUser
+/// <summary>Who the caller is in Dataverse, with "not answered" kept apart from "nobody" (#5028). An id is present only when known.</summary>
+public readonly record struct CallerIdentityAnswer
 {
-    private CallerUser(CallerUserAnswer answer, Guid? systemUserId) => (Answer, SystemUserId) = (answer, systemUserId);
+    private CallerIdentityAnswer(CallerIdentityState state, Guid? systemUserId) => (State, SystemUserId) = (state, systemUserId);
 
-    public CallerUserAnswer Answer { get; }
+    /// <summary>How the question was answered.</summary>
+    public CallerIdentityState State { get; }
 
+    /// <summary>The caller's <c>systemuserid</c>: never empty, and null unless <see cref="State"/> is <see cref="CallerIdentityState.Known"/>.</summary>
     public Guid? SystemUserId { get; }
 
-    public static CallerUser NotAnswered => default;
+    /// <summary>No answer.</summary>
+    public static CallerIdentityAnswer NotAnswered => default;
 
-    public static CallerUser NoUser { get; } = new(CallerUserAnswer.NoUser, null);
+    /// <summary>Answered: nobody.</summary>
+    public static CallerIdentityAnswer Nobody => new(CallerIdentityState.Nobody, null);
 
-    /// <summary>An empty id names nobody, so it is <see cref="NotAnswered"/>.</summary>
-    public static CallerUser Known(Guid systemUserId) =>
-        systemUserId == Guid.Empty ? NotAnswered : new(CallerUserAnswer.Known, systemUserId);
+    /// <summary>Answered with an id. An empty id names nobody we can act for and is no answer either.</summary>
+    public static CallerIdentityAnswer Known(Guid systemUserId) =>
+        systemUserId == Guid.Empty ? NotAnswered : new(CallerIdentityState.Known, systemUserId);
 }
 
 /// <summary>
@@ -65,7 +68,7 @@ public readonly record struct CallerUser
 /// </summary>
 /// <remarks>
 /// <para><b>Two planes, two mechanisms.</b> The token-taking (OBO) questions — <see cref="GetCallerRightsAsync"/>,
-/// <see cref="GetCallerRightsForRecordsAsync"/>, <see cref="GetCallerSystemUserIdAsync"/>,
+/// <see cref="GetCallerRightsForRecordsAsync"/>, <see cref="GetCallerSystemUserIdAsync"/>, <see cref="GetCallerIdentityAsync"/>,
 /// <see cref="CallerHoldsPrivilegeAsync"/> — serve the INTERNAL routes only (the model-driven app, the Console, Office,
 /// the <c>/api/v1/external-access</c> management group; ADR-028 A4). They are never reached from <c>/api/v1/external</c>,
 /// where ADR-028 A1–A3 forbid OBO: that plane's write confirmation asks the app-only, named-principal questions
@@ -600,31 +603,37 @@ public class CallerRecordAccessProbe
     }
 
     /// <summary>
-    /// The question of <see cref="GetCallerSystemUserIdAsync"/>, keeping "this person has no user here" apart from "Dataverse did not
-    /// answer" (#5028). Neither ever lets a request go on; the first is a refusal, the second is "try again". It never throws.
+    /// The question of <see cref="GetCallerSystemUserIdAsync"/> with a three-state answer, for a route that must tell "you are nobody here"
+    /// (a lasting refusal) from "Dataverse did not say" (try again). Neither may go on: only <see cref="CallerIdentityState.Known"/> has an id.
     /// </summary>
-    /// <remarks>CLAUDE.md §11: <i>Existing</i>: <see cref="GetCallerSystemUserIdAsync"/>. <i>Extension</i>: its null is both answers on purpose
-    /// and its other callers rely on that, so it stays as it is; both read the one <c>WhoAmI</c> below. <i>Cost of doing nothing</i>: a
-    /// throttled Dataverse tells a person that they could not be identified, and the AP email dialog tells them not to try again.</remarks>
-    public virtual async Task<CallerUser> GetCallerUserAsync(string? callerBearerToken, CancellationToken ct = default)
+    /// <remarks>
+    /// <para>CLAUDE.md §11 (#5028): <i>Existing</i>: <see cref="GetCallerSystemUserIdAsync"/>. <i>Extension</i>: its null is deliberately one
+    /// answer for every failure and its other callers rely on that. <i>Cost of doing nothing</i>: a throttle tells a person they have no user.</para>
+    /// <para>The same token exchange and the same <c>WhoAmI</c> as the plain question, remembered for the request in the same way. The caller's
+    /// own cancellation is thrown.</para>
+    /// </remarks>
+    public virtual async Task<CallerIdentityAnswer> GetCallerIdentityAsync(string? callerBearerToken, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(callerBearerToken))
-        {
-            return CallerUser.NoUser;
-        }
+            return CallerIdentityAnswer.Nobody;
 
         if (!OboAvailable || string.IsNullOrEmpty(_environmentUrl))
         {
-            _logger.LogWarning(
-                "[{Marker}] Cannot ask who the caller is: canDoObo={CanDoObo}, hasEnvironmentUrl={HasEnvironmentUrl}. Not answered.",
+            _logger.LogWarning("[{Marker}] Cannot ask who the caller is: canDoObo={CanDoObo}, hasEnvironmentUrl={HasEnvironmentUrl}.",
                 FallbackMarker, OboAvailable, !string.IsNullOrEmpty(_environmentUrl));
-            return CallerUser.NotAnswered;
+            return CallerIdentityAnswer.NotAnswered;
         }
 
         var dataverseToken = await ExchangeForDataverseTokenAsync(callerBearerToken, "caller identity", ct).ConfigureAwait(false);
-        return dataverseToken is null
-            ? CallerUser.NotAnswered
+        var answer = dataverseToken is null
+            ? CallerIdentityAnswer.NotAnswered
             : await AskWhoAmIAsync(dataverseToken, ct).ConfigureAwait(false);
+
+        // Both steps turn a cancellation into "no answer"; the caller's own is not one.
+        if (answer.State == CallerIdentityState.NotAnswered)
+            ct.ThrowIfCancellationRequested();
+
+        return answer;
     }
 
     /// <summary>
@@ -1104,12 +1113,12 @@ public class CallerRecordAccessProbe
     protected virtual async Task<Guid?> ResolveCallerSystemUserIdAsync(string dataverseToken, CancellationToken ct) =>
         (await AskWhoAmIAsync(dataverseToken, ct).ConfigureAwait(false)).SystemUserId;
 
-    /// <summary>The one <c>WhoAmI</c> of <see cref="ResolveCallerSystemUserIdAsync"/> and <see cref="GetCallerUserAsync"/>. Only a 403 is
-    /// "no user": a 401 is not an answer, as on the rights gate (<see cref="GetCallerRightsForAuthorizationGateOrUnknownAsync"/>).</summary>
-    private async Task<CallerUser> AskWhoAmIAsync(string dataverseToken, CancellationToken ct)
+    /// <summary>The one body of <see cref="ResolveCallerSystemUserIdAsync"/> and <see cref="GetCallerIdentityAsync"/>. A 401 or 403 is
+    /// Dataverse's answer that the token's person is no user there; every other failure is no answer.</summary>
+    private async Task<CallerIdentityAnswer> AskWhoAmIAsync(string dataverseToken, CancellationToken ct)
     {
         if (CallerWhoAmIMemo.TryGetUserId(CallerWhoAmIMemo.CurrentRequest, _environmentUrl, dataverseToken, out var knownCaller))
-            return CallerUser.Known(knownCaller);
+            return CallerIdentityAnswer.Known(knownCaller);
 
         try
         {
@@ -1121,7 +1130,9 @@ public class CallerRecordAccessProbe
                     "[{Marker}] WhoAmI returned {StatusCode} for the delegation check. Denying.",
                     FallbackMarker, (int)status);
 
-                return status == System.Net.HttpStatusCode.Forbidden ? CallerUser.NoUser : CallerUser.NotAnswered;
+                return status is System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden
+                    ? CallerIdentityAnswer.Nobody
+                    : CallerIdentityAnswer.NotAnswered;
             }
 
             using var document = JsonDocument.Parse(body);
@@ -1133,18 +1144,18 @@ public class CallerRecordAccessProbe
             {
                 // Re-read at the point of use: the request may have ended during the await (the memo then no-ops).
                 CallerWhoAmIMemo.Remember(CallerWhoAmIMemo.CurrentRequest, _environmentUrl, dataverseToken, document.RootElement);
-                return CallerUser.Known(systemUserId);
+                return CallerIdentityAnswer.Known(systemUserId);
             }
 
             _logger.LogWarning(
                 "[{Marker}] WhoAmI succeeded but carried no usable UserId. Denying.", FallbackMarker);
 
-            return CallerUser.NotAnswered;
+            return CallerIdentityAnswer.NotAnswered;
         }
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "[{Marker}] WhoAmI threw during the delegation check. Denying.", FallbackMarker);
-            return CallerUser.NotAnswered;
+            return CallerIdentityAnswer.NotAnswered;
         }
     }
 
