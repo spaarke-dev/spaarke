@@ -110,6 +110,7 @@ $AllGlobals = @($NewGlobals | ForEach-Object { $_.Name }) + $BoundGlobals
 $MarkFormLabels = @('Word', 'Figurative', 'Combined', '3D shape', 'Colour', 'Sound', 'Motion', 'Multimedia', 'Hologram', 'Position', 'Pattern')
 $KindOfMarkLabels = @('Individual', 'Collective', 'Certification')
 $EntitySizeLabels = @('Large', 'Small', 'Micro')
+$PriorityClaimLabels = @('Priority claimed', 'No priority claimed')
 
 # Renewal-named columns that are NOT rules (FR-21 negative check allows exactly these).
 $RenewalAllowed = @(
@@ -186,6 +187,7 @@ function Get-RightColumns {
         # Dates
         Dt 'sprk_filingdate' 'sprk_FilingDate' 'Filing Date' 'Filing date.'
         Dt 'sprk_earliestprioritydate' 'sprk_EarliestPriorityDate' 'Earliest Priority Date' 'Earliest priority date of the right.'
+        @{ K = 'Local'; N = 'sprk_priorityclaim'; S = 'sprk_PriorityClaim'; D = 'Priority Claim'; Labels = $PriorityClaimLabels; Desc = 'Whether the right claims an earlier filing date (priority or benefit). Empty means not known. Set on create or import, then changed through the key details.' }
         Dt 'sprk_publicationdate' 'sprk_PublicationDate' 'Publication Date' 'Publication date.'
         Dt 'sprk_grantdate' 'sprk_GrantDate' 'Grant Date' 'Grant date (patents).'
         Dt 'sprk_registrationdate' 'sprk_RegistrationDate' 'Registration Date' 'Registration date (marks and designs).'

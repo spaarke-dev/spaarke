@@ -167,8 +167,16 @@ internal static partial class IpKeyFieldChange
         internal IpDeletedActionMark DeletedMark { get; init; } = IpCreatingActionWriter.NoDeletedMark;
     }
 
-    /// <summary>One key field: its column, its kind, and for a lookup the target table, entity set and navigation property.</summary>
-    private sealed record KeyField(string Column, FieldKind Kind, string? Table = null, string? EntitySet = null, string? Navigation = null);
+    /// <summary>
+    /// The right's priority claim choice: a key field no rule reads, set at create and changed only here. It is read only when the change names it
+    /// (<see cref="ReadStoredAsync"/>), so no other change asks an environment for the column.
+    /// </summary>
+    internal const string PriorityClaimColumn = "sprk_priorityclaim";
+
+    /// <summary>One key field: its column, its kind, and for a lookup the target table, entity set and navigation property.
+    /// <c>ReadOnlyWhenNamed</c>: the stored row's read takes it only when the change names it.</summary>
+    private sealed record KeyField(
+        string Column, FieldKind Kind, string? Table = null, string? EntitySet = null, string? Navigation = null, bool ReadOnlyWhenNamed = false);
 
     private enum FieldKind { Lookup, Choice, Text }
 
@@ -191,6 +199,7 @@ internal static partial class IpKeyFieldChange
                 new("sprk_markform", FieldKind.Choice),
                 new("sprk_kindofmark", FieldKind.Choice),
                 new("sprk_register", FieldKind.Text),
+                new(PriorityClaimColumn, FieldKind.Choice, ReadOnlyWhenNamed: true),
             ],
             [IpFamilyInvariant.FamilyTable] =
             [
@@ -287,7 +296,7 @@ internal static partial class IpKeyFieldChange
                     change[column] = id;
                     break;
                 case FieldKind.Choice when value.ValueKind == JsonValueKind.Null && column != IpIdentity.IpTypeColumn:
-                    // Task 023: a fact choice (entity size, mark form, kind of mark) may be cleared; the IP type may not.
+                    // Task 023: a fact choice (entity size, mark form, kind of mark) or the priority claim may be cleared; the IP type may not.
                     change[column] = null;
                     break;
                 case FieldKind.Choice when value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var option):
@@ -356,7 +365,7 @@ internal static partial class IpKeyFieldChange
         // ── The stored row, as the caller (a row they cannot read and a missing row: one 404) ──────────────────────────
         // B4: a right's two base dates ride along on the row's JSON (never in the values the checks see), for the base-date rule on a new filing type.
         var (stored, readFailure) = await ReadStoredAsync(entity, id, user, logger, "[IP-KEY-CHANGE]", traceId, ct,
-            entity == IpFamilyInvariant.RightTable ? IpBaseDateRule.BaseDateColumns : null).ConfigureAwait(false);
+            entity == IpFamilyInvariant.RightTable ? IpBaseDateRule.BaseDateColumns : null, named: change!.Keys).ConfigureAwait(false);
         if (readFailure is not null)
             return readFailure;
         var storedRow = stored!.Row;
@@ -873,9 +882,11 @@ internal static partial class IpKeyFieldChange
     /// </summary>
     internal static async Task<(StoredRow? Stored, IResult? Failure)> ReadStoredAsync(
         string entity, Guid id, IDataverseUserClient user, ILogger logger, string logTag, string traceId, CancellationToken ct,
-        IReadOnlyList<string>? extraColumns = null)
+        IReadOnlyList<string>? extraColumns = null, IEnumerable<string>? named = null)
     {
-        var fields = FieldsByTable[entity];
+        var fields = FieldsByTable[entity]
+            .Where(f => !f.ReadOnlyWhenNamed || (named?.Contains(f.Column, StringComparer.OrdinalIgnoreCase) ?? false))
+            .ToList();
         var contextFields = entity == IpFamilyInvariant.RightTable ? ContextFields : [];
         var path = $"{EntitySetByTable[entity]}({id:D})";
 
