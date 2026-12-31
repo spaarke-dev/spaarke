@@ -4127,3 +4127,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-31: ontology-r1 PR 5078 (#5028, decision part) landed d58e36e650e68470ec9503824cd8d81b1132038c (checked). ebilling PR 5065 next.
 - 2026-12-31: rules 414 PR 5061 landed 196476d87cedb600cdd1ab26745db1f48c5ac276 (checked). Next: c2 (paged reader), its lists to uac-r2 before the code is final, then one Opus pass over c1 and c2. Build 120 watch on dev passed 05:04Z.
 - 2026-12-31: IP short repeat on dev build 120 passed. DEF-69 (#4958): the proof the shape needed is given; IP may build it with the agreed conditions.
+- 2026-12-31: IP test rows removed from dev. Build 111 stays closed: both IP column locks need server build 112 or newer; 112 is the oldest way back.
