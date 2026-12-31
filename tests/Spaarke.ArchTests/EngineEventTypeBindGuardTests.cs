@@ -31,6 +31,7 @@ public sealed class EngineEventTypeBindGuardTests
         "Services/Rules/Execution/EngineEventRegardingLock.cs",
         "Services/Rules/Execution/Intake/CandidateActionRecorder.cs", // task 500b: the one Action of a confirmed docket candidate, by the creator's own type look-up
         "Services/Rules/Execution/Intake/CandidateEventCreator.cs", // task 500b: a docket candidate's one create, by the creator's own type look-up
+        "Services/Rules/Sweeps/RenewalCheck/Findings/RenewalFindingTasks.cs", // task 405m: in the one create of the renewal check's own Task, the fixed type Task; no update names it
     ];
 
     /// <summary>

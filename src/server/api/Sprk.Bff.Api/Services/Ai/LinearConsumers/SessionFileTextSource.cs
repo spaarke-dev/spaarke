@@ -118,7 +118,7 @@ public sealed class SessionFileTextSource : ISessionFileTextSource
 
         // Before any text is read: from the entry, the index or the stored copy.
         files = await _textCheck.EnsureCheckedAsync(tenantId, sessionId, files, cancellationToken).ConfigureAwait(false);
-        var leftOut = files.Where(f => f.IsRefused || f.IsNotReached).ToList();
+        var leftOut = files.Where(f => SessionFileTextCheck.UseOf(f) != SessionFileUse.Allowed).ToList();
         if (leftOut.Count == 0)
         {
             return await ReadUsableFilesAsync(tenantId, sessionId, files, cancellationToken).ConfigureAwait(false);
@@ -130,22 +130,26 @@ public sealed class SessionFileTextSource : ISessionFileTextSource
             : await ReadUsableFilesAsync(tenantId, sessionId, usable, cancellationToken).ConfigureAwait(false);
         if (string.IsNullOrWhiteSpace(text.ExtractedText))
         {
-            return text with { LeftOutNote = NoteFor(leftOut) };
+            return text with { LeftOutNote = NoteFor(leftOut.Select(f => (f.FileName, SessionFileTextCheck.UseOf(f)))) };
         }
 
         // Named in the text, so a summary never leaves a file out in silence.
         var head = usable.Count == 1 ? $"=== File: {usable[0].FileName} ===\n" : string.Empty;
-        var left = string.Concat(leftOut.Select(f => $"\n\n=== File: {f.FileName} ===\n{LeftOutFileText(f)}"));
+        var left = string.Concat(leftOut.Select(f => $"\n\n=== File: {f.FileName} ===\n{LeftOutFileText(SessionFileTextCheck.UseOf(f))}"));
         return text with { ExtractedText = head + text.ExtractedText + left, DisplayName = "session-files-combined" };
     }
 
     /// <summary>Stands in a combined text for a file the assistant does not use.</summary>
-    private static string LeftOutFileText(ChatSessionFile file) => file.IsNotReached
-        ? "[This file was not read this time and is not part of this answer. Say so to the user.]"
-        : "[The assistant cannot use the content of this file.]";
+    private static string LeftOutFileText(SessionFileUse why) => why switch
+    {
+        SessionFileUse.NotReached => "[This file was not read this time and is not part of this answer. Say so to the user.]",
+        SessionFileUse.NotInFull =>
+            "[The text of this file could not be checked in full, so it is not part of this answer. Say so to the user.]",
+        _ => "[The assistant cannot use the content of this file.]",
+    };
 
-    private static string NoteFor(IEnumerable<ChatSessionFile> leftOut) =>
-        string.Join(" ", leftOut.Select(SessionFileTextCheck.LeftOutNote));
+    private static string NoteFor(IEnumerable<(string FileName, SessionFileUse Why)> leftOut) =>
+        string.Join(" ", leftOut.Select(f => SessionFileTextCheck.LeftOutNote(f.FileName, f.Why)));
 
     private async Task<SessionFileText> ReadUsableFilesAsync(
         string tenantId, string sessionId, IReadOnlyList<ChatSessionFile> files, CancellationToken cancellationToken)
@@ -289,7 +293,7 @@ public sealed class SessionFileTextSource : ISessionFileTextSource
         CancellationToken cancellationToken)
     {
         var read = new List<ChatSessionFile>(files.Count);
-        var leftOut = new List<ChatSessionFile>();
+        var leftOut = new List<(string FileName, SessionFileUse Why)>();
         foreach (var file in files)
         {
             var text = file.ExtractedText;
@@ -302,10 +306,10 @@ public sealed class SessionFileTextSource : ISessionFileTextSource
             {
                 var rebuilt = await TryRehydrateAsync(tenantId, sessionId, file, cancellationToken).ConfigureAwait(false);
                 text = rebuilt?.ExtractedText;
-                if (rebuilt?.Outcome is SessionFileRehydrationOutcome.Refused or SessionFileRehydrationOutcome.NotReached)
+                if (rebuilt?.Outcome == SessionFileRehydrationOutcome.LeftOut)
                 {
-                    leftOut.Add(file with { IsNotReached = rebuilt.Outcome == SessionFileRehydrationOutcome.NotReached });
-                    text = files.Count > 1 ? LeftOutFileText(leftOut[^1]) : null;
+                    leftOut.Add((file.FileName, rebuilt.Use));
+                    text = files.Count > 1 ? LeftOutFileText(rebuilt.Use) : null;
                 }
             }
             read.Add(file with { ExtractedText = text });

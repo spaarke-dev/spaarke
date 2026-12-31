@@ -113,6 +113,26 @@ public class TypedHandlerResumeExecutorTests
     }
 
     [Fact]
+    public async Task ExecuteAsync_TellsTheHandler_WhichRecordTheChatWasAboutWhenTheCallWasProposed()
+    {
+        var row = BuildChatRow("SYS-Dataverse Create Record", handlerClass: SpyToolHandler.Id);
+        var handler = new SpyToolHandler();
+        var executor = BuildExecutor(new[] { row }, handler, out var sessionManager, out var sessionId);
+        var plans = new PendingPlanManager(new InMemoryTenantCache(), sessionManager, NullLogger<PendingPlanManager>.Instance);
+        await SetRecordAsync("AAAA");
+        var suspended = await plans.SuspendInvocationAsync(BuildInvocation(sessionId, argsJson: "{}"));
+        await SetRecordAsync("BBBB");
+
+        var stored = await plans.GetInvocationAsync(TenantId, sessionId, suspended.GateId);
+        await executor.ExecuteAsync((await executor.TryResolveAsync(stored!.ToolId, CancellationToken.None))!, stored, "oid", CancellationToken.None);
+
+        handler.LastContext!.ConfirmedForRecord.Should().Be("matter:aaaa");
+
+        async Task SetRecordAsync(string id) => await sessionManager.UpdateSessionCacheAsync(
+            (await sessionManager.GetSessionAsync(TenantId, sessionId))! with { HostContext = new ChatHostContext("matter", id) });
+    }
+
+    [Fact]
     public async Task ExecuteAsync_Success_LedgerWritesSessionOutputAndToolChain_RedactionSafe()
     {
         var row = BuildChatRow("SYS-Dataverse Create Record", handlerClass: SpyToolHandler.Id);

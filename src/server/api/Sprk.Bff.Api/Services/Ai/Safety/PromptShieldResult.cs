@@ -31,7 +31,8 @@ public sealed record PromptShieldResult(
 {
     /// <summary>
     /// True when the Content Safety service did NOT complete the scan (429 / 5xx / timeout /
-    /// network / auth / parse failure) and the request proceeded to the LLM unshielded.
+    /// network / auth / parse failure) or did not accept the text in full (<see cref="InputNotAccepted"/>). The caller decides
+    /// whether the request goes on.
     /// Distinguishes fail-open from a genuinely safe scan for the shield-coverage counter
     /// (<c>ai.safety.shield_evaluations</c>, AI-ARCHITECTURE assessment rec 2a) — both have
     /// <see cref="IsBlocked"/> = false.

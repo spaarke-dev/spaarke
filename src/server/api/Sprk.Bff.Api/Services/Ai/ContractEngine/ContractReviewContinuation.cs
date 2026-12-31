@@ -41,8 +41,8 @@ internal enum ContractReviewContinuationResult
 /// <para><b>Idempotent and never backwards.</b> Every write is conditional on the run still being Running (<see cref="PlaybookRunRecordStore.TouchRunIfRunningAsync"/>,
 /// <see cref="PlaybookRunRecordStore.CompleteRunIfRunningAsync"/>, <see cref="PlaybookRunRecordStore.FailRunIfRunningAsync"/>), so a repeated
 /// completion does nothing once the run has ended and a cancel that lands between the dispatch and this step is never overwritten (K2). Outcome rows
-/// have derived ids and a topic that already has one is skipped. A store fault propagates, so the delivery is retried; a model or contract failure
-/// ends the run (a retry would not change it, and the dispatch row is already closed).</para>
+/// have derived ids and a topic that already has one is skipped. A store fault propagates, so the delivery is retried; a refused model answer is
+/// asked for once more, and any other model or contract failure ends the run (the dispatch row is already closed).</para>
 /// <para>ADR-015: logs carry the run id, closed codes and exception types only; the clauses, positions and plan never leave this method except to
 /// the facade and the stored outcome codes.</para>
 /// </remarks>
@@ -57,8 +57,8 @@ internal sealed class ContractReviewContinuation
     internal static readonly TimeSpan JobLockRenewal = TimeSpan.FromMinutes(10);
 
     /// <summary>
-    /// The most time the plan's model call may take, the client library's own retries included (one attempt may take five minutes, and it makes up to four). Past this the call is cancelled
-    /// and the run ends failed with <see cref="ContractEngineCodes.Timeout"/> (it can be started again), leaving a minute of the lock for the reads before and the rows after.
+    /// The most time the plan's model call may take, a second ask after a refused answer and the client library's own retries included
+    /// (one attempt may take five minutes, and it makes up to four). Past this the call is cancelled and the run ends failed with <see cref="ContractEngineCodes.Timeout"/> (it can be started again), leaving a minute of the lock for the reads before and the rows after.
     /// </summary>
     internal static readonly TimeSpan PlanTimeout = JobLockRenewal - TimeSpan.FromMinutes(1);
 
@@ -153,41 +153,56 @@ internal sealed class ContractReviewContinuation
             return await EndFailedAsync(store, runId, ContractEngineCodes.ReviewNoPositions, ct).ConfigureAwait(false);
         }
 
-        AgreementPositionPlan plan;
+        var request = new AgreementPositionPlanRequest
+        {
+            SegmentationJson = clauses.ToString(),
+            ContractType = context.ReviewType,
+            PartySide = context.ReviewSide,
+            Positions = positions,
+            ModelTier = profile.DefaultModelTier,
+            ProfileVersion = profile.VersionHash,
+            SubjectId = runId,
+        };
+        AgreementPositionPlan? plan = null;
         using var deadline = new CancellationTokenSource(PlanTimeout, _time);
         using var call = CancellationTokenSource.CreateLinkedTokenSource(ct, deadline.Token);
-        try
+
+        // The model's answer can contradict itself (dev run of 2026-12-30): it is asked for ONCE more, within the same deadline and only while the run is still running.
+        for (var ask = 1; plan is null; ask++)
         {
-            plan = await ai.BuildPositionPlanAsync(
-                new AgreementPositionPlanRequest
-                {
-                    SegmentationJson = clauses.ToString(),
-                    ContractType = context.ReviewType,
-                    PartySide = context.ReviewSide,
-                    Positions = positions,
-                    ModelTier = profile.DefaultModelTier,
-                    ProfileVersion = profile.VersionHash,
-                    SubjectId = runId,
-                },
-                call.Token).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex) when (deadline.IsCancellationRequested && !ct.IsCancellationRequested)
-        {
-            // Any exception: a client may answer a cancelled token with an aborted connection. It is the deadline, never a model failure.
-            _logger.LogWarning("Contract review {RunId}: the position plan did not finish within {Timeout} ({ExceptionType}); nothing is stored", runId, PlanTimeout, ex.GetType().Name);
-            return await EndFailedAsync(store, runId, ContractEngineCodes.Timeout, ct).ConfigureAwait(false);
-        }
-        catch (Exception ex)
-        {
-            // The host is stopping: the library answers a cancel during its second attempt with another exception, which the facade reports as a failed call. The next delivery continues.
-            ct.ThrowIfCancellationRequested();
-            var code = CodeOf(ex);
-            _logger.LogWarning("Contract review {RunId}: the position plan failed ({Code}, {ExceptionType})", runId, code, ex.GetType().Name);
-            return await EndFailedAsync(store, runId, code, ct).ConfigureAwait(false);
+            // Outside the try: a store fault here propagates, so the delivery is retried.
+            if (ask > 1 && !await store.TouchRunIfRunningAsync(runId, _time.GetUtcNow(), ct).ConfigureAwait(false))
+            {
+                _logger.LogInformation("Contract review {RunId}: not asked again, the run is no longer running", runId);
+                return ContractReviewContinuationResult.NoLongerRunning;
+            }
+
+            try
+            {
+                plan = await ai.BuildPositionPlanAsync(request, call.Token).ConfigureAwait(false);
+            }
+            catch (AgreementAiException ex) when (ask == 1 && IsRefusedAnswer(ex) && !call.IsCancellationRequested)
+            {
+                _logger.LogWarning("Contract review {RunId}: the position plan was refused ({Reason}); asking once more", runId, ex.ReasonCode);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex) when (deadline.IsCancellationRequested && !ct.IsCancellationRequested)
+            {
+                // Any exception: a client may answer a cancelled token with an aborted connection. It is the deadline, never a model failure.
+                _logger.LogWarning("Contract review {RunId}: the position plan did not finish within {Timeout} ({ExceptionType}); nothing is stored", runId, PlanTimeout, ex.GetType().Name);
+                return await EndFailedAsync(store, runId, ContractEngineCodes.Timeout, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                // The host is stopping: the library answers a cancel during its second attempt with another exception, which the facade reports as a failed call. The next delivery continues.
+                ct.ThrowIfCancellationRequested();
+                var code = CodeOf(ex);
+                _logger.LogWarning("Contract review {RunId}: the position plan failed ({Code}, {ExceptionType})", runId, code, ex.GetType().Name);
+                return await EndFailedAsync(store, runId, code, ct).ConfigureAwait(false);
+            }
         }
 
         // The facade refuses an outcome list that does not cover every position exactly; checked again so a stored review is never partial.
@@ -232,6 +247,9 @@ internal sealed class ContractReviewContinuation
             return null;
         }
     }
+
+    /// <summary>The model answered and its answer was refused, so another answer may be good. A failed call is not one: the client library has already retried it.</summary>
+    private static bool IsRefusedAnswer(AgreementAiException ex) => ex.ReasonCode is AgreementAiException.OutputInvalid or AgreementAiException.PlanInvalid;
 
     /// <summary>The closed review code of a facade failure: the model call or its binding, the AI kill switch, or a refused output.</summary>
     internal static string CodeOf(Exception ex) => ex switch

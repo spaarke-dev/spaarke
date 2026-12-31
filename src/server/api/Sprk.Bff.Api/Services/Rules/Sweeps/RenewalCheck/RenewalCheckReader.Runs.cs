@@ -1,4 +1,5 @@
 using Microsoft.Xrm.Sdk.Query;
+using NodaTime;
 using Spaarke.Rules.Bundles;
 using Spaarke.Rules.Evaluation.Cycles;
 using Spaarke.Rules.Model;
@@ -38,6 +39,7 @@ internal sealed partial class RenewalCheckReader
             var known = new List<RenewalKnownRun>();
             var named = new Dictionary<Guid, RenewalPlannedTask>();
             var rightOf = new Dictionary<Guid, Guid>();
+            var dates = new Dictionary<(int Period, string Member), LocalDate>();
             foreach (var (run, state, isAnswered) in states)
             {
                 var plan = EvaluateActionJobHandler.StoredPlanOf(state);
@@ -52,6 +54,7 @@ internal sealed partial class RenewalCheckReader
                     return RenewalCheckRuns.NotRead(RenewalReadCodes.RunIncomplete);
                 }
 
+                AddDates(plan, dates);
                 known.Add(KnownOf(state, plan, of));
                 if (!isAnswered)
                     continue; // Its Action is one no renewal rule answers: the comparison is not told of it.
@@ -67,6 +70,7 @@ internal sealed partial class RenewalCheckReader
                 Tasks = await TasksByIdAsync(right, named, seal, slots, ct).ConfigureAwait(false),
                 RightOfUnverified = rightOf,
                 PlannedAs = named,
+                PlannedDates = dates,
             };
         }
         catch (Exception ex) when (!IsCancelled(ex, ct))
@@ -206,6 +210,22 @@ internal sealed partial class RenewalCheckReader
 
         string? SlotOf(string ruleKey, int period) =>
             recorded.FirstOrDefault(p => p.Period == period && string.Equals(p.RuleKey, ruleKey, StringComparison.Ordinal))?.Slot ?? slots.GetValueOrDefault(ruleKey);
+    }
+
+    /// <summary>The dates of the periods <paramref name="plan"/> raises, one for each term a period covers. The runs come in the order they were evaluated, so the newest one stands.</summary>
+    private static void AddDates(OutcomePlan? plan, Dictionary<(int Period, string Member), LocalDate> dates)
+    {
+        foreach (var raise in plan?.Intents.OfType<RaiseRenewalIntent>() ?? [])
+        {
+            for (var term = raise.PeriodNumber; term <= (raise.ThroughPeriodNumber ?? raise.PeriodNumber); term++)
+            {
+                dates[(term, RenewalMembers.Due)] = raise.DueDate;
+                if (raise.GraceEnd is { } grace)
+                    dates[(term, RenewalMembers.Grace)] = grace;
+                if (raise.InstructionDeadline is { } instruction)
+                    dates[(term, RenewalMembers.Instruction)] = instruction;
+            }
+        }
     }
 
     /// <summary>The run as the look for failed runs takes it. A period of a run that failed or is in progress is not applied.</summary>

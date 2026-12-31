@@ -24,10 +24,10 @@ public class IpFactAssemblyTests
     private static readonly Guid C = Guid.Parse("a4142000-0000-4000-8000-000000000003");
     private static readonly Guid Phase = Guid.Parse("a4142000-0000-4000-8000-000000000011");
     private static readonly Guid Direct = Guid.Parse("a4142000-0000-4000-8000-000000000012");
-    private static readonly Guid RunId = Guid.Parse("a4142000-0000-4000-8000-000000000021");
-    private static readonly Guid Child = Guid.Parse("a4142000-0000-4000-8000-000000000031");
-    private static readonly Guid Parent = Guid.Parse("a4142000-0000-4000-8000-000000000032");
-    private static readonly Guid OriginOfTarget = Guid.Parse("a4142000-0000-4000-8000-000000000033");
+    internal static readonly Guid RunId = Guid.Parse("a4142000-0000-4000-8000-000000000021");
+    internal static readonly Guid Child = Guid.Parse("a4142000-0000-4000-8000-000000000031");
+    internal static readonly Guid Parent = Guid.Parse("a4142000-0000-4000-8000-000000000032");
+    internal static readonly Guid OriginOfTarget = Guid.Parse("a4142000-0000-4000-8000-000000000033");
 
     private static readonly IReadOnlyDictionary<Guid, IpFactFilingType> Types = new Dictionary<Guid, IpFactFilingType>
     {
@@ -65,7 +65,8 @@ public class IpFactAssemblyTests
         world.LinksPending.Should().Be(runStatus == 100000001);
     }
 
-    private static IpFactsScenario FullScenario(int? runStatus)
+    /// <summary>A right with a row in every part of its document, for each reader of these rows.</summary>
+    internal static IpFactsScenario FullScenario(int? runStatus)
     {
         var s = new IpFactsScenario();
         var w = s.World;

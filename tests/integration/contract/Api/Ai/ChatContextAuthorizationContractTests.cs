@@ -45,7 +45,7 @@ namespace Sprk.Bff.Api.Tests.Api.Ai;
 /// exercised through the REAL <c>MapChatEndpoints</c> and <c>MapDispatchSessionEndpoint</c>:
 /// <c>POST /api/ai/chat/sessions</c> (sweep #24), <c>PATCH /api/ai/chat/sessions/{sessionId}/context</c> (#23),
 /// <c>POST /api/ai/chat/sessions/{sessionId}/messages</c> (#25) and <c>POST /api/ai/chat/sessions/{sessionId}/dispatch</c>
-/// (#53), plus the owner-round-12-item-6 chat playbook list. (Sweep #18, the legacy M365 Copilot agent's message route,
+/// (#53), <c>.../summarize</c> and <c>.../gates/{gateId}/resolve</c>, plus the owner-round-12-item-6 chat playbook list. (Sweep #18, the legacy M365 Copilot agent's message route,
 /// was removed with that agent in spaarkeai-mcp-bff-api-r2 task 001; its rows here went with it.)
 /// </summary>
 /// <remarks>
@@ -896,6 +896,111 @@ public class ChatContextAuthorizationContractTests
     }
 
     // =========================================================================================
+    // POST /api/ai/chat/sessions/{sessionId}/summarize and .../gates/{gateId}/resolve
+    // =========================================================================================
+
+    public enum StoredContextRoute
+    {
+        Summarize,
+        SummarizeWithoutBody,
+        ConfirmGate,
+        RejectGate,
+    }
+
+    public static TheoryData<StoredContextRoute> StoredContextRoutes => new(Enum.GetValues<StoredContextRoute>());
+
+    [Theory]
+    [MemberData(nameof(StoredContextRoutes))]
+    public async Task SummarizeAndGate_AReaderOfTheStoredContext_IsServed(StoredContextRoute route)
+    {
+        await using var host = await ChatAuthHost.StartAsync();
+        var session = host.SeedSession(
+            documentId: host.Readable(Documents).ToString(), hostContext: Host("sprk_matter", host.Readable(Matters)));
+        var gate = await host.SuspendAsync(session);
+
+        var response = await host.SendAsync(Request(route, session, gate));
+
+        ((int)response.StatusCode).Should().NotBe(StatusCodes.Status403Forbidden);
+        host.Dispatch.Calls.Should().Be(route == StoredContextRoute.RejectGate ? 0 : 1);
+        (await host.IsPendingAsync(session, gate)).Should().Be(
+            route is StoredContextRoute.Summarize or StoredContextRoute.SummarizeWithoutBody);
+    }
+
+    [Theory]
+    [MemberData(nameof(StoredContextRoutes))]
+    public async Task SummarizeAndGate_AStoredContextTheCallerCannotRead_IsTheUniform403_AndUsesNothingUp(StoredContextRoute route)
+    {
+        await using var host = await ChatAuthHost.StartAsync();
+        var matter = host.Readable(Matters);
+        var hostRevoked = host.SeedSession(hostContext: Host("sprk_matter", matter));
+        var hostGate = await host.SuspendAsync(hostRevoked);
+        host.Access.Grant(Matters, matter, AccessRights.None); // the caller's Read is revoked after the session was made
+        var documentDenied = host.SeedSession(documentId: Guid.NewGuid().ToString());
+        var documentGate = await host.SuspendAsync(documentDenied);
+        var reference = Normalize(await (await host.SendAsync(Dispatch(hostRevoked))).Content.ReadAsStringAsync());
+
+        foreach (var (session, gate) in new[] { (hostRevoked, hostGate), (documentDenied, documentGate) })
+        {
+            var response = await host.SendAsync(Request(route, session, gate));
+
+            response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+            Normalize(await response.Content.ReadAsStringAsync()).Should().Be(reference);
+            (await host.IsPendingAsync(session, gate)).Should().BeTrue("a refused call takes nothing");
+        }
+
+        host.Dispatch.Calls.Should().Be(0);
+        host.ContextProvider.Invocations.Should().BeEmpty();
+    }
+
+    [Theory]
+    [MemberData(nameof(StoredContextRoutes))]
+    public async Task SummarizeAndGate_WhenTheRightsQuestionHasNoAnswer_IsTheUniform403(StoredContextRoute route)
+    {
+        await using var host = await ChatAuthHost.StartAsync();
+        var session = host.SeedSession(hostContext: Host("sprk_matter", host.Readable(Matters)));
+        var gate = await host.SuspendAsync(session);
+        host.Access.ThrowOnEveryCall = new HttpRequestException("no answer");
+
+        var response = await host.SendAsync(Request(route, session, gate));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        host.Dispatch.Calls.Should().Be(0);
+        (await host.IsPendingAsync(session, gate)).Should().BeTrue();
+    }
+
+    [Theory]
+    [MemberData(nameof(StoredContextRoutes))]
+    public async Task SummarizeAndGate_AStoredHostOfAnUnauthorizableType_IsDropped_AndTheCallProceeds(StoredContextRoute route)
+    {
+        await using var host = await ChatAuthHost.StartAsync();
+        var session = host.SeedSession(hostContext: Host("contact", Guid.NewGuid()));
+        var gate = await host.SuspendAsync(session);
+
+        var response = await host.SendAsync(Request(route, session, gate));
+
+        ((int)response.StatusCode).Should().NotBe(StatusCodes.Status403Forbidden);
+        (await host.ReadSessionAsync(session))!.HostContext.Should().BeNull();
+        host.Access.Calls.Should().BeEmpty();
+        host.Dispatch.Calls.Should().Be(route == StoredContextRoute.RejectGate ? 0 : 1);
+        (await host.IsPendingAsync(session, gate)).Should().Be(
+            route is StoredContextRoute.Summarize or StoredContextRoute.SummarizeWithoutBody);
+    }
+
+    [Fact]
+    public async Task Gate_WithoutABody_Is400_AndUsesNothingUp()
+    {
+        await using var host = await ChatAuthHost.StartAsync();
+        var session = host.SeedSession(hostContext: Host("sprk_matter", host.Readable(Matters)));
+        var gate = await host.SuspendAsync(session);
+        var request = Request(StoredContextRoute.ConfirmGate, session, gate);
+        request.Content = null;
+
+        (await host.SendAsync(request)).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+
+        (await host.IsPendingAsync(session, gate)).Should().BeTrue();
+    }
+
+    // =========================================================================================
     // Revocation (F2, F3, F12)
     // =========================================================================================
 
@@ -1010,6 +1115,20 @@ public class ChatContextAuthorizationContractTests
         return request;
     }
 
+    private static HttpRequestMessage Request(StoredContextRoute route, string sessionId, string gateId)
+    {
+        var isGate = route is StoredContextRoute.ConfirmGate or StoredContextRoute.RejectGate;
+        var request = Authenticated(
+            HttpMethod.Post, $"/api/ai/chat/sessions/{sessionId}/" + (isGate ? $"gates/{gateId}/resolve" : "summarize"));
+        request.Content = route switch
+        {
+            StoredContextRoute.Summarize => JsonContent.Create(new { }),
+            StoredContextRoute.SummarizeWithoutBody => null,
+            _ => JsonContent.Create(new { approved = route == StoredContextRoute.ConfirmGate }),
+        };
+        return request;
+    }
+
     private static HttpRequestMessage Authenticated(HttpMethod method, string path)
     {
         var request = new HttpRequestMessage(method, path);
@@ -1047,7 +1166,7 @@ public class ChatContextAuthorizationContractTests
         }
     }
 
-    /// <summary>A minimal host over the three REAL endpoint mappers of the chat family.</summary>
+    /// <summary>A minimal host over the REAL endpoint mappers of the chat family.</summary>
     internal sealed class ChatAuthHost : IAsyncDisposable
     {
         private WebApplication? _app;
@@ -1167,6 +1286,13 @@ public class ChatContextAuthorizationContractTests
             builder.Services.AddScoped(_ => ContextProvider.Object);
             builder.Services.AddSingleton<SessionDispatchOrchestrator>(Dispatch);
 
+            var routing = new Mock<IConsumerRoutingService>();
+            routing.Setup(r => r.ResolveBindingAsync(
+                    ConsumerTypes.ChatSummarize, It.IsAny<string?>(), It.IsAny<IRoutingContext?>(),
+                    It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new Binding { BindingId = Guid.NewGuid(), ConsumerType = ConsumerTypes.ChatSummarize, ActionId = Guid.NewGuid() });
+            builder.Services.AddSingleton(routing.Object);
+
             // Collaborators of the chat routes a denied request never reaches (the mappers need them to be services).
             builder.Services.AddSingleton(new Mock<IMatterContextDetector>(MockBehavior.Loose).Object);
             builder.Services.AddSingleton(new Mock<IConversationHistorySanitizer>(MockBehavior.Loose).Object);
@@ -1192,6 +1318,7 @@ public class ChatContextAuthorizationContractTests
 
             _app.MapChatEndpoints();
             _app.MapDispatchSessionEndpoint();
+            _app.MapSummarizeSessionEndpoint();
 
             await _app.StartAsync();
             _client = _app.GetTestClient();
@@ -1296,6 +1423,28 @@ public class ChatContextAuthorizationContractTests
             using var scope = _app!.Services.CreateScope();
             var sessions = scope.ServiceProvider.GetRequiredService<ChatSessionManager>();
             await sessions.UpdateSessionCacheAsync(change((await sessions.GetSessionAsync(Tenant, sessionId))!), CancellationToken.None);
+        }
+
+        /// <summary>A Binding call of the session that waits for the caller's confirmation; returns its gate id.</summary>
+        public async Task<string> SuspendAsync(string sessionId)
+        {
+            var gate = $"confirmation-{Guid.NewGuid():N}";
+            await WithServicesAsync(services => services.GetRequiredService<PendingPlanManager>().SuspendInvocationAsync(new PendingInvocation
+            {
+                GateId = gate,
+                SessionId = sessionId,
+                TenantId = Tenant,
+                ToolId = "tool",
+                BindingId = Guid.NewGuid().ToString(),
+            }));
+            return gate;
+        }
+
+        public async Task<bool> IsPendingAsync(string sessionId, string gateId)
+        {
+            using var scope = _app!.Services.CreateScope();
+            return await scope.ServiceProvider.GetRequiredService<PendingPlanManager>()
+                .GetInvocationAsync(Tenant, sessionId, gateId) is not null;
         }
 
         public async Task WithServicesAsync(Func<IServiceProvider, Task> action)

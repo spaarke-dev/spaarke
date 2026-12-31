@@ -415,7 +415,7 @@ public class ChatDocumentSourceDocumentContractTests : IClassFixture<ChatDocumen
         var fileId = (await SendAsync(Lease + FakeFileCheck.Marker, source: null)).DocumentId;
 
         var entry = Files().Should().ContainSingle().Subject;
-        entry.IsRefused.Should().BeTrue();
+        entry.IsNotUsable.Should().BeTrue();
         entry.ExtractedText.Should().BeNull();
         _chunks.Should().BeEmpty();
         _fx.CacheWrites.Select(w => w.Resource).Should().NotContain("doc-upload-text").And.Contain("doc-upload-binary");
@@ -444,7 +444,7 @@ public class ChatDocumentSourceDocumentContractTests : IClassFixture<ChatDocumen
 
         await SendAsync(AmendedLease + FakeFileCheck.Marker, Item);
 
-        Files().Should().ContainSingle().Which.IsRefused.Should().BeTrue();
+        Files().Should().ContainSingle().Which.IsNotUsable.Should().BeTrue();
         _chunks.Should().BeEmpty();
     }
 
@@ -459,28 +459,38 @@ public class ChatDocumentSourceDocumentContractTests : IClassFixture<ChatDocumen
         await SendAsync(Lease + FakeFileCheck.Marker, Item);
 
         Files().Should().ContainSingle().Which.Should().Match<ChatSessionFile>(f =>
-            f.IsRefused && f.ExtractedText == null && f.SummaryText == null && f.ClassifiedDocType == null);
+            f.IsNotUsable && f.ExtractedText == null && f.SummaryText == null && f.ClassifiedDocType == null);
         _chunks.Should().BeEmpty();
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task EachAnswerOfTheCheck_IsKeptAsItsOwnState(bool notAccepted)
+    [Fact]
+    public async Task ATextWithoutAnAnswerOfTheCheck_IsStoredWithoutAResult()
     {
-        _fx.FileCheck = new FakeFileCheck
-        {
-            Answer = notAccepted
-                ? Sprk.Bff.Api.Services.Ai.Safety.PromptShieldResult.FailOpenInputNotAccepted(1)
-                : Sprk.Bff.Api.Services.Ai.Safety.PromptShieldResult.FailOpen(1),
-        };
+        _fx.FileCheck = new FakeFileCheck { Answer = Sprk.Bff.Api.Services.Ai.Safety.PromptShieldResult.FailOpen(1) };
 
         await SendAsync(Lease, source: null);
 
         var entry = Files().Should().ContainSingle().Subject;
         entry.ExtractedText.Should().Be(Lease);
-        entry.TextCheck?.State.Should().Be(SessionFileCheckState.NotInFull);
-        (entry.TextCheck is null).Should().Be(!notAccepted);
+        entry.TextCheck.Should().BeNull();
+        entry.IsNotUsable.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task ATextThatCouldNotBeCheckedInFull_IsStoredNowhere_AndIsNotCheckedAgain()
+    {
+        var check = new FakeFileCheck { Answer = Sprk.Bff.Api.Services.Ai.Safety.PromptShieldResult.FailOpenInputNotAccepted(1) };
+        _fx.FileCheck = check;
+
+        await SendAsync(Lease, source: "doc-1");
+        await SendAsync(Lease, source: "doc-1");
+
+        var entry = Files().Should().ContainSingle().Subject;
+        entry.TextCheck!.State.Should().Be(SessionFileCheckState.NotInFull);
+        entry.IsNotUsable.Should().BeTrue();
+        entry.ExtractedText.Should().BeNull();
+        _chunks.Should().BeEmpty();
+        check.Checked.Should().ContainSingle();
     }
 
     private sealed record Sent(string DocumentId, bool AlreadyInSession, JsonElement Body);

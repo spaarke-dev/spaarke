@@ -286,6 +286,7 @@ public sealed class TypedHandlerResumeExecutor
             UserId = string.IsNullOrWhiteSpace(userObjectId) ? null : userObjectId,
             RequestedToolName = resolution.Tool.Name,
             ToolArgumentsJson = string.IsNullOrWhiteSpace(invocation.ArgsJson) ? "{}" : invocation.ArgsJson,
+            ConfirmedForRecord = invocation.ConversationRecord,
         };
 
         // NFR-07: identifiers only — never ArgsJson.

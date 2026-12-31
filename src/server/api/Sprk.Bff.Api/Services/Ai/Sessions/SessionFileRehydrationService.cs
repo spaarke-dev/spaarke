@@ -44,11 +44,11 @@ public enum SessionFileRehydrationOutcome
     /// <summary>Bytes were found but could not be turned back into indexed content. Logged with the cause.</summary>
     Failed,
 
-    /// <summary>The text may not be used (<see cref="SessionFileTextCheck"/>). Nothing was indexed and no text is returned.</summary>
-    Refused,
-
-    /// <summary>As <see cref="Refused"/>, but only for this request: its time limit came before the check of the text.</summary>
-    NotReached
+    /// <summary>
+    /// The text may not be used (<see cref="SessionFileTextCheck"/>); <see cref="SessionFileRehydrationResult.Use"/> says why.
+    /// Nothing was indexed and no text is returned.
+    /// </summary>
+    LeftOut
 }
 
 /// <summary>
@@ -115,6 +115,9 @@ public sealed record SessionFileRehydrationResult(
     string? ExtractedText,
     int ChunkCount)
 {
+    /// <summary>Why the text is left out, for <see cref="SessionFileRehydrationOutcome.LeftOut"/>.</summary>
+    public SessionFileUse Use { get; init; }
+
     internal static SessionFileRehydrationResult Nothing(SessionFileRehydrationOutcome outcome)
         => new(outcome, null, 0);
 }
@@ -339,12 +342,10 @@ public sealed class SessionFileRehydrationService
             return read;
         }
 
-        return await mayUseText(text, cancellationToken).ConfigureAwait(false) switch
-        {
-            SessionFileUse.Allowed => await IndexAsync(tenantId, sessionId, file, text, cancellationToken).ConfigureAwait(false),
-            SessionFileUse.NotReached => SessionFileRehydrationResult.Nothing(SessionFileRehydrationOutcome.NotReached),
-            _ => SessionFileRehydrationResult.Nothing(SessionFileRehydrationOutcome.Refused),
-        };
+        var use = await mayUseText(text, cancellationToken).ConfigureAwait(false);
+        return use == SessionFileUse.Allowed
+            ? await IndexAsync(tenantId, sessionId, file, text, cancellationToken).ConfigureAwait(false)
+            : SessionFileRehydrationResult.Nothing(SessionFileRehydrationOutcome.LeftOut) with { Use = use };
     }
 
     /// <summary>

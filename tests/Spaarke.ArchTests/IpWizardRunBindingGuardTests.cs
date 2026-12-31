@@ -187,6 +187,23 @@ public class IpWizardRunBindingGuardTests
                                          + "(after its gate) and the preview:\n  " + string.Join("\n  ", problems));
     }
 
+    /// <summary>The types of <c>Spaarke.Rules.Data</c> that may read a run row with <c>IpWizardRunRows</c>: a run id from the right's own filing batch column, its family and status
+    /// only, for <c>IpFactAssembly.LinksPending</c>. A new one goes to IP and uac-r2.</summary>
+    private static readonly string[] RunRowReaders = [nameof(IpFactPageReader)];
+
+    /// <summary>The outermost types that use the read of the run rows, as a call or a delegate.</summary>
+    private static List<string> RunRowUsers(IEnumerable<Type> types) =>
+        IlCallScan.MethodReferences(types).Where(r => r.Target.DeclaringType == typeof(IpWizardRunRows) && r.Target.Name == nameof(IpWizardRunRows.ReadAsync))
+            .Select(r => IlCallScan.Outermost(r.Caller).Name).Distinct().Order(StringComparer.Ordinal).ToList();
+
+    [Fact(DisplayName = "IP wizard run binding: the library's read of the run table takes three columns and has one listed caller")]
+    public void TheLibrarysRunReadIsPinned()
+    {
+        Assert.Equal(RunRowReaders, RunRowUsers(typeof(Program).Assembly.GetTypes().Concat(RulesDataLibrary.Types)));
+        Assert.Equal(["sprk_runid", "sprk_regardingipfamily", "sprk_status"], IpWizardRunRows.Columns);
+        Assert.Equal([nameof(IpWizardRunRowsControl)], RunRowUsers([typeof(IpWizardRunRowsControl)]));
+    }
+
     [Fact(DisplayName = "IP wizard run binding: only the family wizard's commit and completion reference BindAsync (none in b2a)")]
     public void OnlyTheCommitAndCompletionBind()
     {
@@ -435,4 +452,10 @@ internal static class IpWizardRunBindingGuardControlFixtures
         public Task<EngineRunConfirmationResult> VerifyAsync(System.Guid runId, System.Guid familyId, System.Guid intentId, System.Guid callerSystemUserId, CancellationToken ct) =>
             Task.FromResult(EngineRunConfirmationResult.NotKnown);
     }
+}
+
+/// <summary>MUST FIRE: another reader of the run rows, as a delegate. Never run.</summary>
+internal static class IpWizardRunRowsControl
+{
+    internal static Delegate Of() => IpWizardRunRows.ReadAsync;
 }

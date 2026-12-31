@@ -1,5 +1,6 @@
 using NodaTime;
 using Spaarke.Rules.Evaluation.Cycles;
+using Spaarke.Rules.Timeline;
 using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.Ip.Renewals;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
@@ -162,6 +163,9 @@ internal sealed record RenewalCheckRight
 
     /// <summary>One entry for each slot, never empty. A right no slot covers has one entry whose slot is null.</summary>
     public required IReadOnlyList<RenewalCheckSlot> Slots { get; init; }
+
+    /// <summary>What <see cref="Slots"/> were planned with, to ask the rules for the dates of another period (<see cref="ExpectedRenewal.OfPeriod"/>).</summary>
+    public ProjectionContext? AskedWith { get; init; }
 
     /// <summary>The Tasks with a renewal member, of every slot and period, open and closed, active and inactive.</summary>
     public required IReadOnlyList<RenewalCheckTask> Tasks { get; init; }
@@ -359,6 +363,9 @@ internal sealed record RenewalCheckRuns
 
     /// <summary>What the trusted runs of the right planned the Tasks they name as, by the Task's id.</summary>
     public IReadOnlyDictionary<Guid, RenewalPlannedTask> PlannedAs { get; init; } = new Dictionary<Guid, RenewalPlannedTask>();
+
+    /// <summary>The date the newest trusted run of the right that planned a period gave its payment, its last day of grace and its instruction.</summary>
+    public IReadOnlyDictionary<(int Period, string Member), LocalDate> PlannedDates { get; init; } = new Dictionary<(int Period, string Member), LocalDate>();
 
     internal static RenewalCheckRuns NotRead(string code) => new() { Code = code };
 

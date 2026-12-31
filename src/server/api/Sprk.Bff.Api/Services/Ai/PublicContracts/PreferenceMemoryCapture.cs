@@ -52,15 +52,18 @@ public sealed class PreferenceMemoryCapture : IPreferenceMemoryCapture
 
     private readonly IMemoryItemStore _store;
     private readonly ISystemUserIdentityResolver _identityResolver;
+    private readonly SavedTextCheck _textCheck;
     private readonly ILogger<PreferenceMemoryCapture> _logger;
 
     public PreferenceMemoryCapture(
         IMemoryItemStore store,
         ISystemUserIdentityResolver identityResolver,
+        SavedTextCheck textCheck,
         ILogger<PreferenceMemoryCapture> logger)
     {
         _store = store ?? throw new ArgumentNullException(nameof(store));
         _identityResolver = identityResolver ?? throw new ArgumentNullException(nameof(identityResolver));
+        _textCheck = textCheck ?? throw new ArgumentNullException(nameof(textCheck));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
@@ -141,6 +144,11 @@ public sealed class PreferenceMemoryCapture : IPreferenceMemoryCapture
                 DeletionPolicy = "user-erasable",
                 RetentionClass = "tier-3-user-owned",
             };
+
+            if (await _textCheck.CheckAsync(key, value, ct).ConfigureAwait(false) != SavedTextUse.Allowed)
+            {
+                return PreferenceMemoryCaptureOutcome.Skipped("the text was not passed for saving");
+            }
 
             var persisted = await _store.UpsertAsync(item, input.TenantId, ct).ConfigureAwait(false);
 

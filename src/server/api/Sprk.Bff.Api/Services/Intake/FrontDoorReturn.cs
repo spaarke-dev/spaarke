@@ -99,6 +99,13 @@ public class FrontDoorReturn : IntakeDoorReturnBase
     public override async Task<IntakeDoorReturnOutcome> ReturnAsync(IntakeReturnContext context, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(context);
+        if (context.NothingToReturn)
+        {
+            // The message is written in the approving attorney's name and this run has none. The status email tells the requester.
+            _logger.LogInformation("Front Door return of run {RunId}: the run has nothing to return; no message is posted", context.RunId);
+            return IntakeDoorReturnOutcome.Returned;
+        }
+
         if (context.Markers.ContainsKey(MessageMarker))
         {
             // The release landed before this marker was written, and the message was posted (or its outcome is unknown): never again.

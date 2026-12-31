@@ -18,6 +18,7 @@ using Sprk.Bff.Api.Services.Ai.Context;
 using Sprk.Bff.Api.Services.Ai.LinearConsumers;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
 using Sprk.Bff.Api.Services.Ai.Safety;
+using Sprk.Bff.Api.Services.Ai.Sessions;
 using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 
@@ -70,6 +71,36 @@ public sealed class ChatUnansweredTurnContractTests : SharedHostTest<ChatUnanswe
     }
 
     [Fact]
+    public async Task AnAttachedTextThatIsNotCheckedInFull_ReachesNoModelStep_AndTheUserIsTold()
+    {
+        var sessionId = await CreateSessionAsync();
+
+        var events = await SendAsync(sessionId, "What does the file say?", new string('x', 700_000) + "THE-END");
+
+        events.Should().EndWith("done").And.Contain("suggestions");
+        Fixture.ChatCalls.Should().Be(1);
+        string.Join("\n", Fixture.LastChatInput).Should().Contain("What does the file say?").And.Contain("file.txt")
+            .And.NotContain("xxx").And.NotContain("THE-END");
+        JsonSerializer.Serialize(Fixture.Actions.Invocations.Concat(Fixture.Completions.Invocations)
+            .SelectMany(i => i.Arguments).Where(a => a is string or BoundInputs)).Should().NotContain("xxx");
+        (await ReadSessionAsync(sessionId))!.Messages.Select(m => m.Content).Should().Equal(
+            "What does the file say?", SessionFileTextCheck.NotInFullNote("file.txt") + "\n\nAn answer.");
+    }
+
+    [Fact]
+    public async Task ATypedMessageThatIsNotCheckedInFull_IsNotAnswered()
+    {
+        var sessionId = await CreateSessionAsync();
+
+        (await SendAsync(sessionId, new string('x', 700_000), "An ordinary file.")).Should().NotContain("suggestions");
+
+        Fixture.ChatCalls.Should().Be(0);
+        var stored = await ReadSessionAsync(sessionId);
+        stored!.Messages.Should().OnlyContain(m => m.Unanswered);
+        stored.Messages[^1].Content.Should().Be(PromptShieldChatMiddleware.MessageTooLongMessage);
+    }
+
+    [Fact]
     public async Task AnAnsweredTurnAfterOneThatIsNot_GetsSuggestions()
     {
         var sessionId = await CreateSessionAsync();
@@ -105,6 +136,34 @@ public sealed class ChatUnansweredTurnContractTests : SharedHostTest<ChatUnanswe
         await SendAsync(sessionId, "The first question", "An ordinary file.");
 
         (await ReadSessionAsync(sessionId))!.Title.Should().Be(ChatUnansweredTurnHost.ModelTitle);
+    }
+
+    [Fact]
+    public async Task ATurn_IsMarkedWhileItIsStored_AndNotAfterwards()
+    {
+        var sessionId = await CreateSessionAsync();
+        var whileStored = new List<bool>();
+        Fixture.WhileNaming = async () => whileStored.Add(await IsBeingStoredAsync(sessionId));
+
+        try
+        {
+            (await SendAsync(sessionId, "What does the file say?", "An ordinary file.")).Should().EndWith("done");
+        }
+        finally
+        {
+            Fixture.WhileNaming = null;
+        }
+
+        whileStored.Should().Equal(true);
+        (await IsBeingStoredAsync(sessionId)).Should().BeFalse();
+        (await ReadSessionAsync(sessionId))!.Messages.Should().HaveCount(2);
+    }
+
+    private async Task<bool> IsBeingStoredAsync(string sessionId)
+    {
+        using var scope = Fixture.Services.CreateScope();
+        return await scope.ServiceProvider.GetRequiredService<Sprk.Bff.Api.Services.Ai.Chat.ChatSessionManager>()
+            .IsTurnBeingStoredAsync(ChatMessageStreamingFixture.TenantId, sessionId, CancellationToken.None);
     }
 
     private async Task<string> CreateSessionAsync()
@@ -154,7 +213,11 @@ public sealed class ChatUnansweredTurnHost : ISharedHostFixture, IDisposable
     {
         Completions
             .Setup(c => c.GetCompletionAsync(It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<int?>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(ModelTitle);
+            .Returns(async () =>
+            {
+                await (WhileNaming?.Invoke() ?? Task.CompletedTask);
+                return ModelTitle;
+            });
         Actions
             .Setup(a => a.RunAsync(
                 It.IsAny<AnalysisAction>(), It.IsAny<BoundInputs>(), It.IsAny<LinearRunContext>(), It.IsAny<CancellationToken>()))
@@ -201,6 +264,9 @@ public sealed class ChatUnansweredTurnHost : ISharedHostFixture, IDisposable
 
     public SharedHostFixture SharedHost { get; }
 
+    /// <summary>Runs while the first answered turn is stored: its title is made then.</summary>
+    public Func<Task>? WhileNaming { get; set; }
+
     public Mock<IOpenAiClient> Completions { get; } = new(MockBehavior.Loose);
 
     public Mock<IActionRunner> Actions { get; } = new(MockBehavior.Loose);
@@ -234,6 +300,7 @@ public sealed class ChatUnansweredTurnHost : ISharedHostFixture, IDisposable
                     DetectedAttackType: null,
                     BlockedDocumentIndexes: [],
                     LatencyMs: 1)
+                : PromptShieldCallPlan.Build(request).Count > PromptShieldService.MaxCalls ? PromptShieldResult.FailOpenInputNotAccepted(1)
                 : PromptShieldResult.Safe(1));
         }
     }

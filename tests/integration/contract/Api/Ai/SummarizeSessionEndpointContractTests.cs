@@ -496,8 +496,7 @@ public sealed class SummarizeSessionEndpointTestFixture : IAsyncLifetime, IDispo
         });
 
         // Required by the AddAiAuthorizationFilter — it resolves IAiAuthorizationService.
-        // The filter's ExtractDocumentIds finds NO document IDs on this endpoint, so the
-        // pass-through path activates; the service is still resolved via DI.
+        // The sessions of these tests are about no record and no document, so it has nothing to ask.
         var authMock = new Mock<IAiAuthorizationService>();
         builder.Services.AddSingleton(authMock.Object);
 

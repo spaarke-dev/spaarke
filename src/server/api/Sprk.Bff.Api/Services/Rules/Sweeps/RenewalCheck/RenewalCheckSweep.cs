@@ -4,6 +4,7 @@ using Spaarke.Dataverse;
 using Sprk.Bff.Api.Services.Rules.Facts;
 using Sprk.Bff.Api.Services.Rules.Intake.OfficeNotice;
 using Sprk.Bff.Api.Services.Rules.Store;
+using Sprk.Bff.Api.Services.Rules.Sweeps.RenewalCheck.Findings;
 using Column = Sprk.Bff.Api.Services.Rules.Sweeps.RenewalCheck.RenewalCheckColumns;
 
 namespace Sprk.Bff.Api.Services.Rules.Sweeps.RenewalCheck;
@@ -73,8 +74,8 @@ internal static class RenewalTickCodes
 
 /// <summary>
 /// spaarke-rules-engine-r1 task 405l: one tick of the daily renewal check. It opens the day's pass or goes on with the open one, walks over the rights
-/// (<see cref="RenewalCheckService"/>) and then over all open engine Tasks, and keeps the state of the pass after every page. It writes only <c>sprk_renewalcheck</c>, in every
-/// mode: it starts nothing and tells nobody.
+/// (<see cref="RenewalCheckService"/>) and then over all open engine Tasks, and keeps the state of the pass after every page. It starts nothing
+/// and writes only <c>sprk_renewalcheck</c>; in mode Raise, with <c>Rules:IpRenewals:Enabled</c>, it also has the Tasks that show the findings kept (<see cref="RenewalFindingTasks"/>).
 /// </summary>
 /// <remarks>
 /// <para><b>When.</b> The first tick at or after the daily start (UTC) opens a pass, unless one that started since then is there. An open pass is always gone on with, also past the
@@ -110,20 +111,22 @@ internal sealed class RenewalCheckSweep
     private readonly RenewalCheckStore _store;
     private readonly RenewalCheckReader _reader;
     private readonly RenewalCheckService _service;
+    private readonly RenewalFindingTasks _findingTasks;
     private readonly OfficeReleaseLoad _load;
     private readonly RenewalCheckOptions _options;
     private readonly TimeProvider _clock;
     private readonly ILogger<RenewalCheckSweep> _logger;
 
     public RenewalCheckSweep(
-        IGenericEntityService dataverse, RenewalCheckIdentity identity, RenewalCheckStore store, RenewalCheckReader reader, RenewalCheckService service, OfficeReleaseLoad load,
-        IOptions<RenewalCheckOptions> options, TimeProvider clock, ILogger<RenewalCheckSweep> logger)
+        IGenericEntityService dataverse, RenewalCheckIdentity identity, RenewalCheckStore store, RenewalCheckReader reader, RenewalCheckService service,
+        RenewalFindingTasks findingTasks, OfficeReleaseLoad load, IOptions<RenewalCheckOptions> options, TimeProvider clock, ILogger<RenewalCheckSweep> logger)
     {
         _dataverse = dataverse ?? throw new ArgumentNullException(nameof(dataverse));
         _identity = identity ?? throw new ArgumentNullException(nameof(identity));
         _store = store ?? throw new ArgumentNullException(nameof(store));
         _reader = reader ?? throw new ArgumentNullException(nameof(reader));
         _service = service ?? throw new ArgumentNullException(nameof(service));
+        _findingTasks = findingTasks ?? throw new ArgumentNullException(nameof(findingTasks));
         _load = load ?? throw new ArgumentNullException(nameof(load));
         _options = (options ?? throw new ArgumentNullException(nameof(options))).Value;
         _clock = clock ?? throw new ArgumentNullException(nameof(clock));
@@ -172,12 +175,15 @@ internal sealed class RenewalCheckSweep
         private RenewalPassStateRead _stored = new(null, new RenewalCheckRows([]));
         private RenewalPassState _state = null!;
         private RenewalTaskSealCheck? _seal;
-        private RenewalCheckTick _page = null!;
+        private RenewalCheckTick _tick = null!;
         private bool _sealStartChanged;
         private readonly HashSet<(RenewalCheckKey Right, int? Period)> _dueSoon = [];
         private int _rightsAsked;
         private int _tasksAsked;
         private int _toAskAgain;
+
+        /// <summary>What a page is run with: the same for all of them, but for the alert, which may open during the pass.</summary>
+        private RenewalCheckTick Page => _tick with { MissingSealAlertOpen = _state.MissingSealAlertRaised };
 
         private DateTimeOffset Now => sweep._clock.GetUtcNow();
 
@@ -205,7 +211,10 @@ internal sealed class RenewalCheckSweep
 
             _seal = await RenewalTaskSealCheck.ForTickAsync(sweep._dataverse, identity, sweep._logger, ct).ConfigureAwait(false);
             await TakeUpAsync(release.Key.ReleaseId).ConfigureAwait(false);
-            _page = new RenewalCheckTick(release, identity, _seal, caller, _state.PassStartedOn);
+            _tick = new RenewalCheckTick(release, identity, _seal, caller, _state.PassStartedOn)
+            {
+                FindingTasks = mode == RenewalCheckMode.Raise && sweep._findingTasks.IsOn ? sweep._findingTasks : null,
+            };
             if (!await SaveAsync().ConfigureAwait(false))
                 return RenewalTickCodes.StateConflict;
 
@@ -318,7 +327,7 @@ internal sealed class RenewalCheckSweep
             var notKept = new List<Guid>();
             while (next.Count > 0 && HasTime)
             {
-                var page = await sweep._service.CheckPageAsync(next, _page, ct).ConfigureAwait(false);
+                var page = await sweep._service.CheckPageAsync(next, Page, ct).ConfigureAwait(false);
                 _rightsAsked += next.Count;
                 notKept.AddRange(page.Rights.Where(r => r.Code is not null && !r.CodeIsKept).Select(r => r.RightId));
                 Take(page, page.Counts);
@@ -349,7 +358,7 @@ internal sealed class RenewalCheckSweep
         /// <summary>Asks rights that are counted as "could not check" again: each is taken from that count and counted by what it gives now.</summary>
         private async Task<bool> AskAgainAsync(IReadOnlyList<Guid> rights)
         {
-            var page = await sweep._service.CheckPageAsync(rights, _page, ct).ConfigureAwait(false);
+            var page = await sweep._service.CheckPageAsync(rights, Page, ct).ConfigureAwait(false);
             _rightsAsked += rights.Count;
             var before = _state.Counts with { CouldNotCheck = Math.Max(0, _state.Counts.CouldNotCheck - rights.Count) };
             _state = _state with { Counts = before };

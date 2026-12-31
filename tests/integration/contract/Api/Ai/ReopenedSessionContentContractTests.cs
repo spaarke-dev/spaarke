@@ -1084,6 +1084,63 @@ public sealed class ReopenedSessionContentContractTests : IAsyncLifetime
         row.DocumentRef.Should().Be(SessionLedger.Join([own.ToString("D"), active.ToString("D")]));
     }
 
+    /// <summary>A dispatch into the document session asks what the dispatch route asks about that session, as the caller.</summary>
+    [Theory]
+    [InlineData("readable", true)]
+    [InlineData("read withdrawn", false)]
+    [InlineData("no answer", false)]
+    [InlineData("additional document withdrawn", false)]
+    [InlineData("drive item readable", true)]
+    [InlineData("drive item not readable", false)]
+    [InlineData("no document", true)]
+    [InlineData("the same record", true)]
+    public async Task ACallOfATurnInTheDocumentsOwnSession_AsksForTheDocumentOfThatSession(string state, bool dispatched)
+    {
+        const string item = "01DOCUMENTSESSIONITEM";
+        var (document, additional, matter) = (Document(), Document(), _host.Readable(MatterSet));
+        var documentSession = _host.SeedSession();
+        await _host.ChangeSessionAsync(documentSession, session => session with
+        {
+            DocumentId = state == "no document" ? null : state.StartsWith("drive item", StringComparison.Ordinal) ? item : document.ToString("D"),
+            DocumentDriveId = state.StartsWith("drive item", StringComparison.Ordinal) ? "b!drive" : null,
+            AdditionalDocumentIds = state.StartsWith("additional", StringComparison.Ordinal) ? [additional.ToString("D")] : null,
+            HostContext = state == "the same record" ? new ChatHostContext("matter", matter.ToString("D")) : null,
+            Outputs = [Summary("sum@t1") with { DocumentRef = SessionLedger.NoDocument }],
+        });
+        await LedgerAsync(session => session with
+        {
+            HostContext = state == "the same record" ? new ChatHostContext("sprk_matter", matter.ToString("B").ToUpperInvariant()) : session.HostContext,
+            ActiveDocument = new ActiveDocumentIdentity(ActiveDocumentIdentity.SourceComposeDirect, SessionFileId: "file-1", DocumentSessionId: documentSession),
+        });
+        if (state == "drive item readable")
+        {
+            _host.Files.Setup(f => f.GetFileMetadataAsUserAsync(It.IsAny<HttpContext>(), "b!drive", item, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new FileHandleDto(item, "a.docx", null, 1, DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch, null, false, null));
+        }
+
+        _actionDisposition = BindingDisposition.Compose;
+        object? answer = null;
+        _agents.DuringTurn = async () =>
+        {
+            switch (state)
+            {
+                case "read withdrawn": _host.Access.Grant(DocumentSet, document, AccessRights.None); break;
+                case "additional document withdrawn": _host.Access.Grant(DocumentSet, additional, AccessRights.None); break;
+                case "no answer": _host.Access.ThrowOnEveryCall = new HttpRequestException("no answer"); break;
+            }
+
+            answer = await new BindingCapabilityTool(
+                new Binding { BindingId = ActionBinding, ConsumerType = "shorten", ToolDescription = "Shortens a text.", Disposition = BindingDisposition.Compose },
+                new HttpContextAccessor().HttpContext!.RequestServices, Tenant, _session, NullLogger.Instance)
+                .InvokeAsync(new AIFunctionArguments { ["ledger_resolution"] = new { key = "sum@t1" } });
+        };
+
+        await SendMessageAsync();
+
+        (await _host.ReadSessionAsync(documentSession))!.Outputs!.Should().HaveCount(dispatched ? 2 : 1);
+        (answer!.ToString() == BindingCapabilityTool.DocumentNotAvailable).Should().Be(!dispatched);
+    }
+
     [Theory]
     [InlineData("confirmed in the dialog")]
     [InlineData("confirmed with the chip")]
