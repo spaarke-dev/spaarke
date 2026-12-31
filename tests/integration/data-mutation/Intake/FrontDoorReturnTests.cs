@@ -904,6 +904,36 @@ public class FrontDoorReturnTests
     }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ReturnAsync_NothingToReturn_TheConsoleSendsOneBell_AndReleasesNothing(bool numbered)
+    {
+        if (!numbered)
+            _world.Set(IntakeRunStore.RequestEntity, RequestId, "sprk_servicerequestnumber", null);
+        var door = ConsoleDoor();
+
+        (await door.ReturnAsync(Context() with { NothingToReturn = true }, default)).Should().Be(IntakeDoorReturnOutcome.Returned);
+        (await door.ReturnAsync(Context() with { NothingToReturn = true }, default)).Should().Be(IntakeDoorReturnOutcome.Returned);
+
+        var bell = _bells.Should().ContainSingle().Subject;
+        bell.GetAttributeValue<string>("title").Should().Be("Your report was sent to docketing", "nobody reviewed it yet");
+        bell.GetAttributeValue<string>("body").Should().Be(
+            "Your report was received and sent to docketing for review. Nothing is docketed until a person confirms it."
+            + (numbered ? $" Request {RequestNumber}." : string.Empty));
+        _transactions.Should().BeEmpty();
+        foreach (var output in new[] { External, Clean, Redline })
+            StoredLevel(output).Should().Be(Restricted);
+    }
+
+    [Fact]
+    public async Task ReturnAsync_NothingToReturn_TheFrontDoorPostsNoMessage_BecauseNobodyApprovedTheRun()
+    {
+        (await Door().ReturnAsync(Context() with { NothingToReturn = true }, default)).Should().Be(IntakeDoorReturnOutcome.Returned);
+
+        _events.Should().BeEmpty("no release, no marker and no message");
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task ReturnAsync_WithoutDocuments_WithAnOutputAlreadyOpen_Holds_AndTellsNothing(bool console)

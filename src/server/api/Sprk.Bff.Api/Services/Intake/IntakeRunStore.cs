@@ -867,7 +867,8 @@ public class IntakeRunStore
     /// caller treats that as a retryable failure and never ends the run without its trigger. The stage write is idempotent and the
     /// trigger key is the same on every retry.
     /// </returns>
-    public virtual async Task<bool> RaiseNeedsTriageAsync(Guid requestId, Guid runId, string? correlationId, CancellationToken ct)
+    public virtual async Task<bool> RaiseNeedsTriageAsync(
+        Guid requestId, Guid runId, string? correlationId, CancellationToken ct, IReadOnlyList<SignalEvidenceRef>? evidence = null)
     {
         var run = await ReadRunAsync(runId, ct).ConfigureAwait(false);
         if (run?.State.Markers.ContainsKey(TriageStagedMarker) == true)
@@ -879,7 +880,10 @@ public class IntakeRunStore
             await MarkContinuationEnqueuedAsync(runId, TriageStagedMarker, $"intake-triage-staged:{runId:N}", ct).ConfigureAwait(false);
         }
 
-        return await _signals.EnqueueAsync(SignalTriggerKind.IntakeNeedsTriage, RequestEntity, requestId, runId, correlationId, ct).ConfigureAwait(false);
+        return evidence is { Count: > 0 }
+            ? await _signals.EnqueueWithContextAsync(
+                SignalTriggerKind.IntakeNeedsTriage, RequestEntity, requestId, runId, evidence, IntakeTriageEvidence.PolicyCode, correlationId, ct).ConfigureAwait(false)
+            : await _signals.EnqueueAsync(SignalTriggerKind.IntakeNeedsTriage, RequestEntity, requestId, runId, correlationId, ct).ConfigureAwait(false);
     }
 
     /// <summary>The run state marker written once its request's stage was moved to Needs triage (<see cref="RaiseNeedsTriageAsync"/>).</summary>

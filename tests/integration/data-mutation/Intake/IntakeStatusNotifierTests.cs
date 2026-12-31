@@ -634,6 +634,27 @@ public class IntakeStatusNotifierTests
         Failures(bed, runId).Should().BeEmpty();
     }
 
+    [Theory]
+    [InlineData(IntakeChannels.Email)]
+    [InlineData(IntakeChannels.FrontDoor)]
+    [InlineData(IntakeChannels.Console)]
+    [InlineData(IntakeChannels.Copilot)]
+    public async Task ARunWithNothingToReturn_IsEmailedOnceOnEveryChannel_InItsOwnWords(int channel)
+    {
+        var bed = OptedIn();
+        var request = bed.Dataverse.Get(IntakeRunStore.RequestEntity, IntakeRunTestBed.RequestId);
+        request[IntakeRunStore.RequestChannel] = new OptionSetValue(channel);
+        bed.Dataverse.Seed(request);
+        var runId = await bed.CreateRunAsync("return-pass");
+
+        for (var write = 0; write < 2; write++)
+        {
+            await bed.Store.WriteRequestStageAsync(IntakeRunTestBed.RequestId, runId, IntakeRequestStages.Returned, makeCurrentRun: true, IntakeStatusCycles.ReturnNothing, CancellationToken.None);
+        }
+
+        Texts(bed).Should().Equal("Your report was received and sent to docketing for review. Nothing is docketed until a person confirms it.");
+    }
+
     // ── Review F1-3: a write that leaves the stage as it was does not email, and neither does its redelivery ──
 
     [Fact]

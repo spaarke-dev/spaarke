@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace Sprk.Bff.Api.Services.Intake.Harnesses;
 
 // The intake harness contract records (spec FR-08: "takes request, run and content, and returns
@@ -177,6 +179,55 @@ public sealed record IntakeHarnessPersistResult
     /// shows them before the external copy is approved. Codes and ids only, never clause text.
     /// </summary>
     public IReadOnlyList<IntakeRefusedEdit> RefusedEdits { get; init; } = Array.Empty<IntakeRefusedEdit>();
+
+    /// <summary>
+    /// The items of this document the harness could not place, for a person (rules engine task 511). With any, the whole run ends in manual
+    /// triage with one Work Item that names them; what was filed stays filed. Only with <see cref="ApprovalRequired"/> false and nothing to
+    /// return, in every document of the run; anything else is held as a broken contract.
+    /// </summary>
+    public IReadOnlyList<IntakeUnplacedItem> UnplacedItems { get; init; } = Array.Empty<IntakeUnplacedItem>();
+
+    /// <summary>
+    /// The harness filed everything and no document goes back to the requester (rules engine task 511): the run ends Returned without a
+    /// release. Said explicitly and for every document of the run, with <see cref="ApprovalRequired"/> false: an empty
+    /// <see cref="ReturnPayload"/> alone is held at Return, so a harness that forgot its roles never ends a request silently.
+    /// </summary>
+    public bool NothingToReturn { get; init; }
+}
+
+/// <summary>One item of a document that a person must handle: its number and a closed reason code, never the document's text (ADR-015).</summary>
+/// <param name="Number">The item's place in its document, from 1; the same on a repeat.</param>
+/// <param name="Code">One of <see cref="IntakeUnplacedReasons"/>.</param>
+/// <param name="Subject">Which of the run's subject documents (0 first); null is subject 0. A harness leaves it null: the run sets it.</param>
+public sealed record IntakeUnplacedItem(
+    [property: JsonPropertyName("n")] int Number,
+    [property: JsonPropertyName("c")] string Code,
+    [property: JsonPropertyName("s")] int? Subject = null);
+
+/// <summary>Why an item was not placed (closed set), and the words a person reads for each.</summary>
+public static class IntakeUnplacedReasons
+{
+    public const string RightNotFound = "right-not-found";
+    public const string RightAmbiguous = "right-ambiguous";
+    public const string ActionUnresolved = "action-unresolved";
+    public const string NoOfficeDate = "no-office-date";
+    public const string AlreadyDecided = "already-decided";
+
+    /// <summary>The document was not read to the end. Always the document's last item, at most once, and shown without its number.</summary>
+    public const string NotReadWhole = "not-read-whole";
+
+    /// <summary>The codes of a numbered item in the order they are shown, each with its words.</summary>
+    internal static readonly IReadOnlyList<(string Code, string Words)> Numbered =
+    [
+        (RightNotFound, "the IP right was not found"),
+        (RightAmbiguous, "more than one IP right matches"),
+        (ActionUnresolved, "the action could not be determined"),
+        (NoOfficeDate, "no office date"),
+        (AlreadyDecided, "this was already decided"),
+    ];
+
+    /// <summary>Whether <paramref name="code"/> is one of the closed set.</summary>
+    internal static bool IsKnown(string? code) => code == NotReadWhole || Numbered.Any(r => r.Code == code);
 }
 
 /// <summary>

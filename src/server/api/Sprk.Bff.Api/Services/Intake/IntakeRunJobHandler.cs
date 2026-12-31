@@ -557,6 +557,12 @@ public sealed class IntakeRunJobHandler : IJobHandler
                 persistedBySubject.Add(await WhileHeartbeatingAsync(d, t => harness.PersistAsync(subjectRequest, stepsToPersist, t), ct).ConfigureAwait(false));
             }
 
+            // Before the outcome is stored: a run held here calls the harness again on its re-drive, so a corrected harness repairs it.
+            if (PersistContractFault(persistedBySubject) is { } fault)
+            {
+                return await HoldAsync(d, IntakeRunStage.Persist, IntakeRunCodes.HarnessContract, fault, ct).ConfigureAwait(false);
+            }
+
             var outputs = MergeOutputs(persistedBySubject);
             var fields = outputs.OutputDocumentId is { } output && output != Guid.Empty
                 ? new Dictionary<string, object> { [IntakeRunStore.RunOutputDocument] = new EntityReference(IntakeRunStore.DocumentEntity, output) }
@@ -566,6 +572,12 @@ public sealed class IntakeRunJobHandler : IJobHandler
                 s.Outputs = outputs;
                 s.MarkCompleted(IntakeRunStage.Persist);
             }, ct, fields).ConfigureAwait(false);
+        }
+
+        // 7b. The harness left items for a person: read from the stored outcome, so a delivery after the Persist write ends the same way.
+        if (state.Outputs?.UnplacedCounts is { Count: > 0 })
+        {
+            return await TriageAsync(d, state, IntakeRunCodes.TriageUnplacedItems, ct, IntakeRunStage.Persist, IntakeTriageEvidence.Of(state)).ConfigureAwait(false);
         }
 
         // 8. Approve: a wait as a status. AI output never leaves without approval unless the harness says so (FR-11).
@@ -600,6 +612,7 @@ public sealed class IntakeRunJobHandler : IJobHandler
                 SubjectCount = SubjectCount(state),
                 SubjectDocumentIds = state.SubjectDocumentIds is { Count: > 0 } reviewed ? reviewed : state.ContentDocumentIds,
                 WithoutDocuments = state.WithoutDocuments is not null,
+                NothingToReturn = state.Outputs?.NothingToReturn == true,
                 CorrelationId = d.Job.CorrelationId,
                 // Task 021b: the approved versions and the markers, and the door's own marker write through this delivery's fenced write.
                 ApprovedVersions = state.ApprovedVersions ?? new Dictionary<Guid, string>(),
@@ -632,7 +645,8 @@ public sealed class IntakeRunJobHandler : IJobHandler
         // 10. Record. The requester's status email is sent by the store after the Returned stage write (task 020). The approval's
         // Decision Record is written by the approval endpoint (task 017). The terminal status is the LAST write.
         await WriteAsync(d, IntakeRunStage.Record, s => s.Markers["record"] = MarkerKey("record", d.RunId), ct).ConfigureAwait(false);
-        var cycle = state.WithoutDocuments is null ? IntakeStatusCycles.Return : IntakeStatusCycles.ReturnWithoutDocuments;
+        var cycle = state.Outputs?.NothingToReturn == true ? IntakeStatusCycles.ReturnNothing
+            : state.WithoutDocuments is null ? IntakeStatusCycles.Return : IntakeStatusCycles.ReturnWithoutDocuments;
         await _store.WriteRequestStageAsync(d.RequestId, d.RunId, IntakeRequestStages.Returned, makeCurrentRun: false, cycle, ct).ConfigureAwait(false);
         return await CompleteAsync(d, IntakeRunStage.Record, ct).ConfigureAwait(false);
     }
@@ -746,21 +760,25 @@ public sealed class IntakeRunJobHandler : IJobHandler
     /// finds the open Signal by its dedupe key and raises no second one (<c>SignalReevaluationJobTests.IntakeTriage</c>). The Completed write
     /// is this step's post-send marker; a separate one would close no window.</para>
     /// <para><b>ADR-015.</b> The log carries the run id and the reason code only.</para>
+    /// <para><paramref name="stage"/> is the stage that decided it and the run ends at: Route, or Persist when the harness left items it could
+    /// not place, which <paramref name="evidence"/> then names on the Work Item.</para>
     /// </remarks>
-    private async Task<JobOutcome> TriageAsync(Delivery d, IntakeRunState state, string reasonCode, CancellationToken ct)
+    private async Task<JobOutcome> TriageAsync(
+        Delivery d, IntakeRunState state, string reasonCode, CancellationToken ct,
+        IntakeRunStage stage = IntakeRunStage.Route, IReadOnlyList<SignalEvidenceRef>? evidence = null)
     {
         _logger.LogInformation("Intake run {RunId}: manual triage ({ReasonCode})", d.RunId, reasonCode);
         if (!state.Markers.ContainsKey("triage"))
         {
-            await WriteAsync(d, IntakeRunStage.Route, s => s.Markers["triage"] = MarkerKey("triage", d.RunId), ct).ConfigureAwait(false);
+            await WriteAsync(d, stage, s => s.Markers["triage"] = MarkerKey("triage", d.RunId), ct).ConfigureAwait(false);
         }
 
-        if (!await _store.RaiseNeedsTriageAsync(d.RequestId, d.RunId, d.Job.CorrelationId, ct).ConfigureAwait(false))
+        if (!await _store.RaiseNeedsTriageAsync(d.RequestId, d.RunId, d.Job.CorrelationId, ct, evidence).ConfigureAwait(false))
         {
             throw new IntakeTriageTriggerNotQueuedException(d.RunId);
         }
 
-        return await CompleteAsync(d, IntakeRunStage.Route, ct).ConfigureAwait(false);
+        return await CompleteAsync(d, stage, ct).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -1123,7 +1141,63 @@ public sealed class IntakeRunJobHandler : IJobHandler
             returnRoles,
             bySubject.Select(x => x.SourceStandard).FirstOrDefault(x => x is not null),
             refused.Sum(x => x.Count),
-            FairShare(refused, IntakePersistedOutputs.MaxStoredRefusedEdits));
+            FairShare(refused, IntakePersistedOutputs.MaxStoredRefusedEdits),
+            bySubject.All(x => x.NothingToReturn) && bySubject.All(x => x.UnplacedItems.Count == 0),
+            bySubject.Any(x => x.UnplacedItems.Count > 0) ? bySubject.Select(x => x.UnplacedItems.Count).ToList() : null,
+            bySubject.Any(x => x.UnplacedItems.Count > 0) ? StoredUnplacedItems(bySubject) : null);
+    }
+
+    /// <summary>The unplaced items the run stores, by document: "not read to the end" of every document, and the others as far as
+    /// <see cref="IntakePersistedOutputs.MaxStoredUnplacedItems"/> allows. An item names its document when the run has several.</summary>
+    private static List<IntakeUnplacedItem> StoredUnplacedItems(IReadOnlyList<IntakeHarnessPersistResult> bySubject)
+    {
+        var items = bySubject
+            .Select((x, subject) => x.UnplacedItems.Select(item => item with { Subject = bySubject.Count == 1 ? null : subject }).ToList())
+            .ToList();
+        var notReadWhole = items.SelectMany(x => x).Where(x => x.Code == IntakeUnplacedReasons.NotReadWhole).ToList();
+        var numbered = items.Select(x => x.Where(item => item.Code != IntakeUnplacedReasons.NotReadWhole).ToList()).ToList();
+        return FairShare(numbered, Math.Max(0, IntakePersistedOutputs.MaxStoredUnplacedItems - notReadWhole.Count))
+            .Concat(notReadWhole)
+            .OrderBy(item => item.Subject ?? 0) // stable: each document keeps its own order, "not read to the end" last
+            .ToList();
+    }
+
+    /// <summary>
+    /// Why the harness's results do not fit together, as a closed code for the hold's text; null when they do. A run ends one way for all its
+    /// documents: a document that needs approval or goes back must not disappear behind a triage, or behind "nothing to return".
+    /// </summary>
+    private static string? PersistContractFault(IReadOnlyList<IntakeHarnessPersistResult> bySubject)
+    {
+        foreach (var result in bySubject)
+        {
+            if (result.ApprovalRequired && (result.NothingToReturn || result.UnplacedItems.Count > 0))
+            {
+                return "outcome_needs_approval";
+            }
+
+            if (result.NothingToReturn && result.ReturnPayload.DocumentRoles.Count > 0)
+            {
+                return "nothing_to_return_with_documents";
+            }
+
+            var numbers = new HashSet<int>();
+            for (var i = 0; i < result.UnplacedItems.Count; i++)
+            {
+                var (number, code, _) = result.UnplacedItems[i];
+                if (number < 1 || !numbers.Add(number) || !IntakeUnplacedReasons.IsKnown(code)
+                    || (code == IntakeUnplacedReasons.NotReadWhole && i != result.UnplacedItems.Count - 1))
+                {
+                    return "unplaced_item_invalid";
+                }
+            }
+        }
+
+        if (bySubject.Any(x => x.UnplacedItems.Count > 0))
+        {
+            return bySubject.Any(x => x.ApprovalRequired || x.ReturnPayload.DocumentRoles.Count > 0) ? "unplaced_items_beside_a_return" : null;
+        }
+
+        return bySubject.Any(x => x.NothingToReturn) && !bySubject.All(x => x.NothingToReturn) ? "nothing_to_return_not_every_document" : null;
     }
 
     /// <summary>

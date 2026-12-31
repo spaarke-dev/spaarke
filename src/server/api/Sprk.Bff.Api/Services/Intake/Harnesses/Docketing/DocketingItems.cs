@@ -15,10 +15,10 @@ internal delegate Task<bool> SecureSetupIsKnown(CancellationToken ct);
 /// <summary>Why an item is left for a person (closed set).</summary>
 internal static class DocketingReasons
 {
-    internal const string RightNotFound = "right-not-found";
-    internal const string RightAmbiguous = "right-ambiguous";
-    internal const string ActionUnresolved = "action-unresolved";
-    internal const string NoOfficeDate = "no-office-date";
+    internal const string RightNotFound = IntakeUnplacedReasons.RightNotFound;
+    internal const string RightAmbiguous = IntakeUnplacedReasons.RightAmbiguous;
+    internal const string ActionUnresolved = IntakeUnplacedReasons.ActionUnresolved;
+    internal const string NoOfficeDate = IntakeUnplacedReasons.NoOfficeDate;
 
     /// <summary>
     /// A code the run is held with, not an item: the settings name a Secure Record business unit or team that this environment does not have,
@@ -27,10 +27,10 @@ internal static class DocketingReasons
     internal const string SecureSetupUnknown = "docketing.secure_record_setup_unknown";
 
     /// <summary>Set by the persist step.</summary>
-    internal const string AlreadyDecided = "already-decided";
+    internal const string AlreadyDecided = IntakeUnplacedReasons.AlreadyDecided;
 
     /// <summary>The document was not read to the end, or its text could not be read at all. Always the last item.</summary>
-    internal const string NotReadWhole = "not-read-whole";
+    internal const string NotReadWhole = IntakeUnplacedReasons.NotReadWhole;
 }
 
 /// <summary>One IP right the document is about, or one naming of a right that needs a person. Numbered from 1.</summary>
