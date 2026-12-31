@@ -20,7 +20,7 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// spaarke-ip-module-r1 task 021 (owner 2026-12-08, E1; notes/decisions.md "Edits to existing IP records"): the ONE operation that
 /// changes an IP record's key fields after create. Every generic update path refuses them (<c>RecordTableRules.Ip.cs</c>:
 /// fixed after create, writer-only), so a right's office, IP type, filing type, application or international number, or family,
-/// and a family's IP type, change only here, and every IP check runs on the row as it will be (the invoice-family pattern).
+/// and a family's IP type and first filing right, change only here, and every IP check runs on the row as it will be (the invoice-family pattern).
 /// </summary>
 /// <remarks>
 /// <para><b>Shape</b> (<c>PATCH /api/ip/{table}/{id}/key-fields</c>): a JSON object of logical names. A lookup is the bare GUID it
@@ -47,7 +47,11 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// <para><b>A right's stored status is confirmed first (DEF-40 (c), uac-r2 2026-12-22).</b> Before any rule, the caller's Write on the right (and
 /// Append when the change points a lookup at another record) is asked as the caller (<see cref="CallerWriteAsync"/>: 403
 /// <c>record_creation.denied</c>, or 503 when a question got no answer), then the stage, lifecycle, closed reason, filing type, parent and family their read returned are compared with the application's read of them
-/// (<see cref="StoredStatusRefusalAsync"/>). A family has none of them, so its change asks neither.</para>
+/// (<see cref="StoredStatusRefusalAsync"/>). A family has none of them, so its change is not compared, and a change of its IP type alone asks for no right beforehand.</para>
+/// <para><b>The first filing right of a family</b>: one of the family's own rights, or <c>null</c> for none. The family's version is read first; then Write on the family
+/// (and Append with another right) is asked as the caller, and for a right <see cref="FirstFilingChoiceRefusalAsync"/>: one 404 for a right they can't read, one
+/// that does not exist and one that is not active, 400 <see cref="IpErrorCodes.FirstFilingOtherFamily"/> for a right of another family. Then the person's own
+/// PATCH on the version read first. The pointer files nothing, gives no access and decides no owner (<c>OwnershipParents.IsCitation</c>).</para>
 /// <para><b>Identity.</b> The identity columns are derived again from the row as it will be (<see cref="IpIdentity.DeriveAsync"/>,
 /// the same derive as the create). The write is conditional on the row's version as read: a write in between answers 412 and
 /// nothing is written. A 412 with the row unchanged is the identity key (the change touches no other alternate key), refused with
@@ -57,7 +61,8 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// permission to leave a secure one. Then the restamper carries the new stamp to every row filed under the right (ADR-034 one hop), also where the owner was not settled or
 /// the write got no answer, and the ONE after-re-file step runs (<c>SecureChildReconciler.AfterRefileAsync</c>, #2091: the right's mirror and the descendants' pass into,
 /// out of or between secure families). The right keeps its number, and its parent and the rights filed under it stay where they are. A right that its family names as the
-/// first filing right does not leave it: 409 <see cref="IpErrorCodes.FirstFilingOfFamily"/> (<see cref="FirstFilingRefusalAsync"/>).</para>
+/// first filing right does not leave it: 409 <see cref="IpErrorCodes.FirstFilingOfFamily"/> (<see cref="FirstFilingRefusalAsync"/>). The transaction holds the family the
+/// right leaves to the version that was read for it: 409 <see cref="IpErrorCodes.ChangeConflict"/> when it moved.</para>
 /// <para><b>A new filing type on an active right (B4, owner rule 2026-12-17).</b> The right's stored dates must hold the base date the NEW
 /// type's creating-Action code names (<see cref="IpStageChange.CallerBaseDateVerdictAsync"/>, read as the caller), with the filing date as the
 /// next rule leaves it: else 400
@@ -187,7 +192,11 @@ internal static partial class IpKeyFieldChange
                 new("sprk_kindofmark", FieldKind.Choice),
                 new("sprk_register", FieldKind.Text),
             ],
-            [IpFamilyInvariant.FamilyTable] = [new(IpIdentity.IpTypeColumn, FieldKind.Choice)],
+            [IpFamilyInvariant.FamilyTable] =
+            [
+                new(IpIdentity.IpTypeColumn, FieldKind.Choice),
+                new(FirstFilingColumn, FieldKind.Lookup, IpFamilyInvariant.RightTable, "sprk_iprights", "sprk_FirstFilingRightId"),
+            ],
         };
 
     /// <summary>
@@ -358,7 +367,7 @@ internal static partial class IpKeyFieldChange
         var person = Guid.Empty;
         if (entity == IpFamilyInvariant.RightTable)
         {
-            (person, var denied) = await CallerWriteAsync(id, change!, stored, user, logger, traceId, ct).ConfigureAwait(false);
+            (person, var denied) = await CallerWriteAsync(entity, id, change!, stored, user, logger, traceId, ct).ConfigureAwait(false);
             if (denied is not null)
                 return denied;
             (var confirmed, var unconfirmed) = await StoredStatusRefusalAsync(id, stored, entities, logger, "[IP-KEY-CHANGE]", traceId, ct).ConfigureAwait(false);
@@ -366,6 +375,14 @@ internal static partial class IpKeyFieldChange
                 return unconfirmed;
             stored = confirmed!; // with the two base dates as the application reads them
             storedRow = stored.Row;
+        }
+
+        // ── A family's first filing right: Write on the family, asked as the caller, before anything is said of the right ─────────────────────
+        var namesFirstFiling = change!.TryGetValue(FirstFilingColumn, out var firstFilingRight);
+        if (namesFirstFiling
+            && (await CallerWriteAsync(entity, id, change, stored, user, logger, traceId, ct).ConfigureAwait(false)).Refusal is { } mayNotWrite)
+        {
+            return mayNotWrite;
         }
 
         // ── A new parent or filing type can move the filing date; a person who can't open the stored parent the date comes from changes
@@ -513,6 +530,7 @@ internal static partial class IpKeyFieldChange
         var secondChangeId = Guid.NewGuid(); // the same, for a change of the parent or the family whose owner is not settled
         IReadOnlyList<IpFactsChangeKind> facts = entity == IpFamilyInvariant.RightTable ? ChangedFacts(change, stored.Values, filingDate) : [];
         List<OrganizationRequest>? asApplication = null;
+        List<Entity> earlierFamilyAsRead = []; // the family the right leaves, held to the version it was checked on
         // What the right is filed under and moves: its family, which is changed on its own (ParseChange), or its parent.
         var moved = facts.Contains(IpFactsChangeKind.Family) ? IpFamilyInvariant.FamilyColumn
             : facts.Contains(IpFactsChangeKind.Parent) ? IpClassificationRules.ParentColumn : null;
@@ -551,7 +569,7 @@ internal static partial class IpKeyFieldChange
             }
 
             if (moved == IpFamilyInvariant.FamilyColumn && stored.Values.GetValueOrDefault(moved) is Guid earlierFamily
-                && await FirstFilingRefusalAsync(id, earlierFamily, entities, logger, traceId, ct).ConfigureAwait(false) is { } firstFiling)
+                && await FirstFilingRefusalAsync(id, earlierFamily, earlierFamilyAsRead, entities, logger, traceId, ct).ConfigureAwait(false) is { } firstFiling)
             {
                 return firstFiling;
             }
@@ -565,7 +583,16 @@ internal static partial class IpKeyFieldChange
             asApplication = [new UpdateRequest { Target = right, ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches }];
             if (action.Move is not null)
                 asApplication.Add(action.Move);
+            foreach (var asRead in earlierFamilyAsRead)
+                asApplication.Add(new UpdateRequest { Target = asRead, ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches });
             asApplication.Add(changeRow!);
+        }
+
+        // ── The right a family names as its first filing right belongs to it: read directly before the write, after the family's version ──────────
+        if (firstFilingRight is Guid chosen
+            && await FirstFilingChoiceRefusalAsync(id, chosen, user, entities, logger, traceId, ct).ConfigureAwait(false) is { } notChosen)
+        {
+            return notChosen;
         }
 
         // ── One write of any other change, as the caller, conditional on the version read ────────────────────────────
@@ -652,7 +679,7 @@ internal static partial class IpKeyFieldChange
         catch (Exception ex) when (asApplication is not null
                                    && (ex is DBConcurrencyException || SignalWriter.IsConcurrencyVersionMismatch(ex) || DataverseServiceClientImpl.IsAlternateKeyDuplicate(ex)))
         {
-            // The transaction names which of the two it was: the right or its Action changed since it was read, or the identity is taken.
+            // The transaction names which of the two it was: the right, its Action or the family it leaves changed since it was read, or the identity is taken.
             return RefusedAtTheWrite(entity, id, identityTaken: ex is not DBConcurrencyException && !SignalWriter.IsConcurrencyVersionMismatch(ex), logger, traceId);
         }
         catch (Exception ex) when (asApplication is not null && TransactionRefused(ex))
@@ -709,10 +736,10 @@ internal static partial class IpKeyFieldChange
 
         if (written.StatusCode == StatusCodes.Status412PreconditionFailed)
         {
-            // The row's version as it is now: unchanged, the 412 was the identity key; changed, someone wrote in between.
+            // The row's version as it is now: unchanged, the 412 was the identity key; changed, someone wrote in between. A family's key fields are in no identity.
             var now = await user.GetAsync($"{path}?$select=versionnumber", ct).ConfigureAwait(false);
             var unchanged = now is { IsSuccess: true, Body: { ValueKind: JsonValueKind.Object } nowRow } && VersionOf(nowRow) == version;
-            return RefusedAtTheWrite(entity, id, identityTaken: unchanged, logger, traceId);
+            return RefusedAtTheWrite(entity, id, identityTaken: unchanged && entity == IpFamilyInvariant.RightTable, logger, traceId);
         }
 
         logger.LogWarning("[IP-KEY-CHANGE] {Table} {Id}: the write failed (status {Status}, {ErrorCode}) (traceId={TraceId})",
@@ -1053,12 +1080,12 @@ internal static partial class IpKeyFieldChange
         : null;
 
     /// <summary>
-    /// DEF-40 (c): Write on the right, asked AS THE CALLER before the comparison above and any rule, and Append too when the change points a lookup at
-    /// another record (what Dataverse asks at the write). The caller's <c>systemuserid</c> when held. A right that is missing is 403
+    /// DEF-40 (c): Write on the right, or on the family whose first filing right is chosen, asked AS THE CALLER before the comparison above and any rule, and Append too when
+    /// the change points a lookup at another record (what Dataverse asks at the write). The caller's <c>systemuserid</c> when held. A right that is missing is 403
     /// <c>record_creation.denied</c>; a question that got no answer is 503, as in <see cref="CallerMayMakeChangeAsync"/>. AppendTo on the records named, and the write itself, stay Dataverse's to decide.
     /// </summary>
     private static async Task<(Guid Person, IResult? Refusal)> CallerWriteAsync(
-        Guid id, IReadOnlyDictionary<string, object?> change, StoredRow stored, IDataverseUserClient user, ILogger logger, string traceId, CancellationToken ct)
+        string entity, Guid id, IReadOnlyDictionary<string, object?> change, StoredRow stored, IDataverseUserClient user, ILogger logger, string traceId, CancellationToken ct)
     {
         var needed = AccessRights.Write;
         if (change.Any(c => c.Value is Guid && !Equals(c.Value, stored.Values.TryGetValue(c.Key, out var was) ? was : null)))
@@ -1071,7 +1098,7 @@ internal static partial class IpKeyFieldChange
             var me = await CallerWriteAuthorization.WhoAmIAsync(asked, ct).ConfigureAwait(false);
             if (me.Failure is null)
             {
-                var rights = await CallerWriteAuthorization.RightsOnAsync(asked, me.SystemUserId, EntitySetByTable[IpFamilyInvariant.RightTable], id, ct)
+                var rights = await CallerWriteAuthorization.RightsOnAsync(asked, me.SystemUserId, EntitySetByTable[entity], id, ct)
                     .ConfigureAwait(false);
                 if (rights.HasFlag(needed))
                     return (me.SystemUserId, null);

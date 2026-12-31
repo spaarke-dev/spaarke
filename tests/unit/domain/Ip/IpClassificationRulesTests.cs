@@ -128,6 +128,8 @@ public class IpClassificationRulesTests
         IpErrorCodes.ParentMissing.Should().Be("ip_parent_missing");
         IpErrorCodes.ParentNotAllowed.Should().Be("ip_parent_not_allowed");
         IpErrorCodes.ParentNotPossible.Should().Be("ip_parent_not_possible");
+        IpErrorCodes.FirstFilingOfFamily.Should().Be("ip_first_filing_of_family");
+        IpErrorCodes.FirstFilingOtherFamily.Should().Be("ip_first_filing_other_family");
         IpErrorCodes.RequiredLinkMissing.Should().Be("ip_required_link_missing");
         IpErrorCodes.RequiredFactMissing.Should().Be("ip_required_fact_missing");
     }
