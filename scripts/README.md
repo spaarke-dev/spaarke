@@ -105,6 +105,15 @@ pwsh scripts/dataverse/Setup-OnboardingBatchSecurity.ps1 -BffApplicationIds <id1
 pwsh scripts/dataverse/Setup-OnboardingBatchSecurity.ps1 -BffApplicationIds <id1>,<id2> -MigrationClientId <id> -Verify -OrdinaryUserId <systemuserid>
 ```
 
+### `dataverse/Setup-MonitoringAdministratorsTeam.ps1`
+**Purpose:** Creates the owner team "Monitoring administrators" in one business unit (spaarke-data-onboarding-r1 task 043), without a role and without members; it never adds or removes a member. Dry run by default; `-Apply` creates the team when it is missing; `-Verify` prints its id, type and member count and exits 1 when it is missing, duplicated or no owner team. Exit 2 = refused, nothing written. Set `MonitoringAdmin__TeamId` after the owner set the membership.
+**Usage:** 🟡 Dry-run only until the owner approves the environment. Outside DEV `-Apply` also needs `-Environment <host label>`. Test: `tests/scripts/Setup-MonitoringAdministratorsTeam.Tests.ps1`.
+```powershell
+pwsh scripts/dataverse/Setup-MonitoringAdministratorsTeam.ps1 -BusinessUnitId <id>           # preview
+pwsh scripts/dataverse/Setup-MonitoringAdministratorsTeam.ps1 -BusinessUnitId <id> -Apply    # live (owner OK)
+pwsh scripts/dataverse/Setup-MonitoringAdministratorsTeam.ps1 -BusinessUnitId <id> -Verify
+```
+
 ### `dataverse/Setup-OnboardingLandingSchema.ps1`
 **Purpose:** Idempotent landing-contract schema for data onboarding (spaarke-data-onboarding-r1 task 012). On each of the seven R1 target tables (`sprk_organization`, `contact`, `sprk_matter`, `sprk_project`, `sprk_event`, `sprk_communication`, `sprk_document`) adds `sprk_sourcesystem`, `sprk_sourceid`, `sprk_sourceetag`, `sprk_sourceasof` (DateTimeBehavior set explicitly), an `sprk_importbatch` lookup (RemoveLink) and the alternate key `sprk_{table}_sourcekey`; adds the lookup alone to `sprk_invoice`; adds option 4 "Migration" to `sprk_event.sprk_source`, `sprk_event.sprk_legacytypelabel` and `sprk_document.sprk_contentnotmigrated`. Waits until every key is Active (`-KeyWaitMinutes`, default 180) and checks that rows with both key columns empty do not collide. Needs task 011 applied first. DEV only; exit 2 conflicting item, 3 key Failed, 4 key wait exceeded.
 **Usage:** 🟡 Dry-run only until the owner approves the DEV apply (`-DryRun` makes read calls only). See `docs/data-model/onboarding-landing-contract.md`.
