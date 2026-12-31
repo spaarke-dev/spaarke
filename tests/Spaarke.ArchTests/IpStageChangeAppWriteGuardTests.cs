@@ -61,7 +61,7 @@ public class IpStageChangeAppWriteGuardTests
         StageChange + "/CheckedWrite",
         Sig(StageChange + "/CheckedWrite", "CheckLookupsAsync", StageChange + "/CallerOnRight",
             "System.Collections.Generic.IReadOnlyDictionary`2<System.String,System.Object>", UserClient, Logger, "System.String", Ct),
-        Sig(StageChange, "WriteStageAsync", StageChange + "/CheckedWrite", Entities, Logger, "System.String", Ct),
+        Sig(StageChange, "WriteStageAsync", StageChange + "/CheckedWrite", Entities, "System.TimeProvider", Logger, "System.String", Ct),
         CloseNonRoutine);
 
     /// <summary>Task 064 slice R1a: the reinstatement's own use of the two checks, each once. A step not named here has <c>ApplyAsync</c> as its one caller.</summary>

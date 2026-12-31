@@ -270,7 +270,7 @@ internal static partial class IpStageChange
 
         // The checks are done: a caller who disconnects stops neither the write nor what follows it (the log of who did it, the raise).
         var reopens = Reopens(stored, derived);
-        var (notWritten, outcomeUnknown) = await WriteStageAsync(write!, entities, logger, traceId, CancellationToken.None).ConfigureAwait(false);
+        var (notWritten, outcomeUnknown) = await WriteStageAsync(write!, entities, clock ?? TimeProvider.System, logger, traceId, CancellationToken.None).ConfigureAwait(false);
         if (notWritten is not null)
         {
             // Rules-engine task 405d: a reopen that may have been saved is signalled all the same; the answer stays what it is.
@@ -597,12 +597,13 @@ internal static partial class IpStageChange
 
     /// <summary>
     /// The ONE application write of a routine stage change: exactly the checked columns, in one update, conditional on the version read before the
-    /// check. <c>null</c> when it committed; a version that moved is 409 <see cref="IpErrorCodes.ChangeConflict"/>; any other failure (the right
-    /// deleted in between, Dataverse throttling, no answer) is 500 <see cref="IpErrorCodes.SaveNotConfirmed"/>: this one update's fault does not say
-    /// whether it was saved (<c>OutcomeUnknown</c>).
+    /// check. <c>null</c> when it committed. After a version conflict the stored right decides (<see cref="IpProcessingJobStore.HeldAfterConflictAsync"/>):
+    /// when it holds every column written, the write is saved (<c>null</c>); when it does not, 409 <see cref="IpErrorCodes.ChangeConflict"/>. A right that
+    /// could not be read then, and any other failure (the right deleted in between, Dataverse throttling, no answer), is 500
+    /// <see cref="IpErrorCodes.SaveNotConfirmed"/>: whether it was saved is not known (<c>OutcomeUnknown</c>).
     /// </summary>
     private static async Task<(IResult? NotWritten, bool OutcomeUnknown)> WriteStageAsync(
-        CheckedWrite write, IGenericEntityService entities, ILogger logger, string traceId, CancellationToken ct)
+        CheckedWrite write, IGenericEntityService entities, TimeProvider clock, ILogger logger, string traceId, CancellationToken ct)
     {
         var id = write.Right.RightId;
         try
@@ -613,15 +614,29 @@ internal static partial class IpStageChange
         }
         catch (Exception ex) when (ex is DBConcurrencyException || SignalWriter.IsConcurrencyVersionMismatch(ex))
         {
-            logger.LogWarning("[IP-STAGE-CHANGE] {Id} refused at the write: {Code} (traceId={TraceId})", id, IpErrorCodes.ChangeConflict, traceId);
-            return (IpKeyFieldChange.Problem(StatusCodes.Status409Conflict, IpErrorCodes.ChangeConflict,
-                "The record changed while this change was being checked, so nothing was changed. Reload it and try again.", traceId), false);
+            switch (await IpProcessingJobStore.HeldAfterConflictAsync(
+                ex, entities, IpFamilyInvariant.RightTable, id, write.Fields, clock, logger, "[IP-STAGE-CHANGE]", traceId).ConfigureAwait(false))
+            {
+                case true:
+                    return (null, false);
+                case false:
+                    logger.LogWarning("[IP-STAGE-CHANGE] {Id} refused at the write: {Code} (traceId={TraceId})", id, IpErrorCodes.ChangeConflict, traceId);
+                    return (IpKeyFieldChange.Problem(StatusCodes.Status409Conflict, IpErrorCodes.ChangeConflict,
+                        "The record changed while this change was being checked, so nothing was changed. Reload it and try again.", traceId), false);
+                default:
+                    return (NotConfirmed(ex), true);
+            }
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            logger.LogError("[IP-STAGE-CHANGE] {Id}: the write faulted ({ExceptionType}) (traceId={TraceId})", id, ex.GetType().Name, traceId);
-            return (IpKeyFieldChange.Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.SaveNotConfirmed,
-                "The change could not be confirmed. Reload the record to see whether it was saved before trying again.", traceId), true);
+            return (NotConfirmed(ex), true);
+        }
+
+        IResult NotConfirmed(Exception failure)
+        {
+            logger.LogError("[IP-STAGE-CHANGE] {Id}: the write faulted ({ExceptionType}) (traceId={TraceId})", id, failure.GetType().Name, traceId);
+            return IpKeyFieldChange.Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.SaveNotConfirmed,
+                "The change could not be confirmed. Reload the record to see whether it was saved before trying again.", traceId);
         }
     }
 
@@ -840,6 +855,10 @@ internal static partial class IpStageChange
     /// (<see cref="IpKeyFieldChange.ReadStoredAsync"/>), never a client value. Known limit (as for Unsecure): the caller's rights are checked
     /// before the write and can change in between; the window is one request long, and a change of the right itself is refused by the version.</para>
     /// <para><b>Walls (task 031).</b> Not on this branch; <see cref="NonRoutineCloseWallHook"/> marks where the wall check runs.</para>
+    /// <para><b>After a refused transaction.</b> A moved version and a taken record id can each answer this close's own earlier send, so
+    /// <see cref="DecisionRecordWriter.CommitIpCloseAsync"/> reads this close's record first: stored, it returns as after any commit (204 here). The
+    /// refusals that reach this method are those of a close whose record is not stored, or could not be read (500
+    /// <see cref="IpErrorCodes.SaveNotConfirmed"/>).</para>
     /// </remarks>
     private static async Task<IResult> CloseNonRoutineAsync(
         CheckedWrite write, IpStatusRules.IpStage stage, IpStatusRules.IpClosedReason reason, IDataverseUserClient user,
@@ -893,7 +912,7 @@ internal static partial class IpStageChange
             // this change committed (a commit moves the version), so a record that was already there (an administrator's, an import's) holds
             // the id and blocks this close for good: retrying cannot help. A moved version (or a re-read that did not answer) keeps the 409.
             if (ex.Reason == DecisionRecordRefusalReason.IpCloseAlreadyRecorded
-                && await VersionUnmovedAsync(id, stored.Version, user, ct).ConfigureAwait(false))
+                && await VersionUnmovedAsync(id, stored.Version, user).ConfigureAwait(false))
             {
                 logger.LogError("[IP-STAGE-CHANGE] {Id}: Decision Record {RecordId} already exists while the right is unchanged; the close is blocked "
                     + "until an administrator resolves it (traceId={TraceId})", id, record.RecordId, traceId);
@@ -922,16 +941,17 @@ internal static partial class IpStageChange
     }
 
     /// <summary>uac-r2 review item 7: whether the right's version, re-read AS THE CALLER, is still <paramref name="readVersion"/>. False when it
-    /// moved or the re-read did not answer (the caller then gets the ordinary 409, as before).</summary>
-    private static async Task<bool> VersionUnmovedAsync(Guid id, long readVersion, IDataverseUserClient user, CancellationToken ct)
+    /// moved or the re-read did not answer (the caller then gets the ordinary 409, as before). Asked with no request token: the transaction was
+    /// sent, so a caller who went away does not change the answer.</summary>
+    private static async Task<bool> VersionUnmovedAsync(Guid id, long readVersion, IDataverseUserClient user)
     {
         try
         {
-            var now = await user.GetAsync($"sprk_iprights({id:D})?$select=versionnumber", ct).ConfigureAwait(false);
+            var now = await user.GetAsync($"sprk_iprights({id:D})?$select=versionnumber", CancellationToken.None).ConfigureAwait(false);
             return now is { IsSuccess: true, Body: { ValueKind: JsonValueKind.Object } nowRow }
                    && IpKeyFieldChange.VersionOf(nowRow) == readVersion;
         }
-        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        catch (Exception)
         {
             return false;
         }
