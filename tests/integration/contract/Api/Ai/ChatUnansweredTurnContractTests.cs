@@ -18,6 +18,7 @@ using Sprk.Bff.Api.Services.Ai.Context;
 using Sprk.Bff.Api.Services.Ai.LinearConsumers;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
 using Sprk.Bff.Api.Services.Ai.Safety;
+using Sprk.Bff.Api.Services.Ai.Sessions;
 using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 
@@ -67,6 +68,36 @@ public sealed class ChatUnansweredTurnContractTests : SharedHostTest<ChatUnanswe
         Fixture.Actions.Invocations.Should().ContainSingle();
         Fixture.Completions.Invocations.Should().ContainSingle();
         (await ReadSessionAsync(sessionId))!.Title.Should().Be(ChatUnansweredTurnHost.ModelTitle);
+    }
+
+    [Fact]
+    public async Task AnAttachedTextThatIsNotCheckedInFull_ReachesNoModelStep_AndTheUserIsTold()
+    {
+        var sessionId = await CreateSessionAsync();
+
+        var events = await SendAsync(sessionId, "What does the file say?", new string('x', 700_000) + "THE-END");
+
+        events.Should().EndWith("done").And.Contain("suggestions");
+        Fixture.ChatCalls.Should().Be(1);
+        string.Join("\n", Fixture.LastChatInput).Should().Contain("What does the file say?").And.Contain("file.txt")
+            .And.NotContain("xxx").And.NotContain("THE-END");
+        JsonSerializer.Serialize(Fixture.Actions.Invocations.Concat(Fixture.Completions.Invocations)
+            .SelectMany(i => i.Arguments).Where(a => a is string or BoundInputs)).Should().NotContain("xxx");
+        (await ReadSessionAsync(sessionId))!.Messages.Select(m => m.Content).Should().Equal(
+            "What does the file say?", SessionFileTextCheck.NotInFullNote("file.txt") + "\n\nAn answer.");
+    }
+
+    [Fact]
+    public async Task ATypedMessageThatIsNotCheckedInFull_IsNotAnswered()
+    {
+        var sessionId = await CreateSessionAsync();
+
+        (await SendAsync(sessionId, new string('x', 700_000), "An ordinary file.")).Should().NotContain("suggestions");
+
+        Fixture.ChatCalls.Should().Be(0);
+        var stored = await ReadSessionAsync(sessionId);
+        stored!.Messages.Should().OnlyContain(m => m.Unanswered);
+        stored.Messages[^1].Content.Should().Be(PromptShieldChatMiddleware.MessageTooLongMessage);
     }
 
     [Fact]
@@ -269,6 +300,7 @@ public sealed class ChatUnansweredTurnHost : ISharedHostFixture, IDisposable
                     DetectedAttackType: null,
                     BlockedDocumentIndexes: [],
                     LatencyMs: 1)
+                : PromptShieldCallPlan.Build(request).Count > PromptShieldService.MaxCalls ? PromptShieldResult.FailOpenInputNotAccepted(1)
                 : PromptShieldResult.Safe(1));
         }
     }
