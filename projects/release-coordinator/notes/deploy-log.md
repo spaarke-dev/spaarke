@@ -2,6 +2,11 @@
 
 Newest first. One section per deploy or rollback: date, surface, commit, who asked, checks, read-back, watch result, rollback target.
 
+## 2026-12-31: Two IP column locks on dev (by uac-r2)
+
+- `IpRightBaseDates` 03:48Z and `IpRightTypeAndParent` 04:00Z, set by uac-r2 on the owner's yes in its session, after IP's test on 119; both `-Verify` runs through with the accepted result (uac-r2's report). No deploy or restart meanwhile.
+- The locks stay on every way back down to 112 `5c23b8f816`. A build without #4888 needs `-Revert` of both first.
+
 ## 2026-12-31: System alert form on dev (#5038), two setup scripts
 
 - **Owner's yes** 02:31Z in admin monitoring's session ("Yes run both"), dev only, one run each. Run from `d51e9e97085a5f6d6ed554928aeede789bc6738b` in a detached worktree, while IP had released dev.
