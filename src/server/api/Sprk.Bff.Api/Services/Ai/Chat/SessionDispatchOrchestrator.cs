@@ -1107,6 +1107,11 @@ public class SessionDispatchOrchestrator
             return new FileOperandResult { Session = session, Error = fetchError };
         }
 
+        if (textResult.LeftOutNote is { } leftOutNote)
+        {
+            return new FileOperandResult { Session = session, Error = leftOutNote };
+        }
+
         if (string.IsNullOrWhiteSpace(textResult.ExtractedText))
         {
             return new FileOperandResult

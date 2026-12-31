@@ -10,6 +10,7 @@ using Sprk.Bff.Api.Services.Ai.Handlers;
 using Sprk.Bff.Api.Services.Ai.Memory;
 using Sprk.Bff.Api.Services.Ai.Sessions;
 using Sprk.Bff.Api.Services.Ai.Telemetry;
+using Sprk.Bff.Api.Tests.TestSupport;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Services.Ai.Handlers;
@@ -83,6 +84,7 @@ public sealed class RecallSessionFileHandlerTests
         return new RecallSessionFileHandler(
             ragService: _ragService.Object,
             sessionManager: sessionManagerMock.Object,
+            textCheck: FakeFileCheck.Off(),
             timeProvider: TimeProvider.System,
             logger: NullLogger<RecallSessionFileHandler>.Instance,
             contextEventEmitter: _contextEventEmitter.Object,

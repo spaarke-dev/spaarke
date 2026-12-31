@@ -624,6 +624,20 @@ public record ChatSessionFile(
     /// </summary>
     public string? ContentHash { get; init; }
 
+    /// <summary>The result of the prompt check of the file's text, or null when there is none (yet).</summary>
+    public SessionFileCheck? TextCheck { get; init; }
+
+    /// <summary>Whether the assistant does not use the text of this file.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool IsRefused => TextCheck is { State: SessionFileCheckState.Refused };
+
+    /// <summary>
+    /// Whether the read of this request did not reach the file, so that its text is left out of this answer. Never stored: the
+    /// next read asks again.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool IsNotReached { get; init; }
+
     /// <summary>
     /// Precomputed 1-paragraph summary produced by <c>FileSummarizationService</c>
     /// (gpt-4o-mini, chat-routing-redesign-r1 task 068). Marked "NOT authoritative"
@@ -783,3 +797,21 @@ public sealed record CitationReference(
     string SourceId,
     string? Quote = null,
     int? Page = null);
+
+/// <summary>The result of the prompt check of one file's text.</summary>
+/// <param name="TextHash">SHA-256 (hex) of the text the result belongs to.</param>
+/// <param name="State">The result.</param>
+public sealed record SessionFileCheck(string TextHash, SessionFileCheckState State);
+
+/// <summary>What a prompt check of a file's text can give. No answer is no result.</summary>
+public enum SessionFileCheckState
+{
+    /// <summary>A result other than the two below; the file is read as one without a result.</summary>
+    NotInFull = 0,
+
+    /// <summary>The whole text was checked and may be used.</summary>
+    Passed = 1,
+
+    /// <summary>The assistant does not use the text.</summary>
+    Refused = 2,
+}

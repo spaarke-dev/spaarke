@@ -518,4 +518,19 @@ public sealed class GridOverviewHandlerTests : TypedToolHandlerTestFixture
         result.Success.Should().BeTrue(result.ErrorMessage);
         AssertTelemetryRespectsAdr015(sensitiveRowValue);
     }
+
+    [Theory(DisplayName = "grid_overview: a saved query that names a chat table is not run")]
+    [InlineData("<fetch><entity name=\"sprk_aichatmessage\"><attribute name=\"createdon\" /></entity></fetch>")]
+    [InlineData("<fetch><entity name=\"sprk_task\"><link-entity name=\"sprk_matter\" from=\"a\" to=\"b\"><link-entity name=\"SPRK_AIChatSummary\" from=\"c\" to=\"d\" /></link-entity></entity></fetch>")]
+    public async Task ExecuteChatAsync_ASavedQueryWithAChatTable_IsNotRun(string fetchXml)
+    {
+        SetupConfig(fetchXml);
+
+        var result = await CreateHandler().ExecuteChatAsync(
+            BuildChatInvocationContext(toolArgumentsJson: Args(ConfigId.ToString("D"))), BuildTool(), CancellationToken.None);
+
+        result.Success.Should().BeFalse();
+        result.ErrorMessage.Should().Be(ToolExcludedTables.RefusalMessage);
+        _dataverse.Invocations.Should().ContainSingle("only the grid configuration is read");
+    }
 }
