@@ -2,6 +2,13 @@
 
 Newest first. One section per deploy or rollback: date, surface, commit, who asked, checks, read-back, watch result, rollback target.
 
+## 2026-12-31: System alert form on dev (#5038), two setup scripts
+
+- **Owner's yes** 02:31Z in admin monitoring's session ("Yes run both"), dev only, one run each. Run from `d51e9e97085a5f6d6ed554928aeede789bc6738b` in a detached worktree, while IP had released dev.
+- `Set-SystemAlertSchema.ps1`: dry run exit 0; `-Apply` 02:37:50Z exit 0, wrote one change (`sprk_whattodo` format Text to TextArea) and published the table; `-Verify` exit 0.
+- `Deploy-SystemAlertUi.ps1`: dry run exit 0 (only the main form); `-Apply` 02:39:41Z exit 0, wrote the main form of `sprk_systemalert` and published the table (the script counts these as 2 changes); its read-back differed once and was clean 60 seconds later; `-Verify` exit 0. Views, app and menu not written.
+- **Way back:** the form as it was: `C:/code_files/spaarke-restore-points/dev/system-alert-ui-20261231T023941Z`. Column format back to Text: no data involved.
+
 ## 2026-12-31: Dev build 119, `c3f30e53a5f543cae1df816014b87ac65f52797c`, server and one tool row
 
 - **Times:** started 01:42:00Z, deploy done 01:43:43Z, read back 01:43:54Z (exact commit, healthz and healthz/dataverse 200, api/me anonymous 401, 4 critical files match). Tool row RECALL-SESSION-FILE written 01:44:01Z with `Seed-TypedHandlers.ps1 -OnlyHandler`, read back equal to the source (description `ca66018dc9f6`), healthz/catalog 200. Console unchanged, `ecece69571ee`. No setting, schema or role.
@@ -13,7 +20,7 @@ Newest first. One section per deploy or rollback: date, surface, commit, who ask
 - **ai-consolidation #5042 PASS:** 20-file chat, the right file found twice (9 and 14, 20 of 20 read, quoted exactly); a text in none of them answered with none, and that 4 of 20 could not be fully checked. 3-file chat right too, but read file by file, so not over the new path. Follow-ups, not blocking: #5058 (4 files came back without a ranking score), #5059 (Console keeps the suggestions of the previous chat; not from this build).
 - **word-add-in #5044 PASS** (02:20Z): one marked test email with two attachments, job Completed in 11.5 s, both documents complete in their create, no second write by the save. The failure paths were not tried live (automated tests only).
 - **Looks open:** ebilling (needs a test user's sign-in), one sent message.
-- **Way back to 111 CLOSED, about 02:35Z:** IP's owner team (no members) and read-only role made by IP on dev 02:31:03Z on the owner's yes in its session, read back and verified; the first IP right follows. 112 `5c23b8f816` is the oldest build left.
+- **IP's owner team (no members) and read-only role** made by IP on dev 02:31:03Z on the owner's yes in its session, read back and verified. IP announced its first right, then corrected it: the first create was refused as designed and nothing was stored, so the way back to 111 stays open under the old conditions.
 - **Watch 01:42Z to 02:14Z PASSED:** 143 requests, 0 with 5xx, one process start, no failed job in the gate's list, no lock fault, no event taken twice, 0 OpenAI retries, 0 `check_unavailable`; queues 0 active and dead letters unchanged at 02:16:51Z. Explained: 5 exceptions of the 02:00Z and 02:08Z night jobs (`sprk_name` on Matter, no table `sprk_task` or `sprk_opportunity`), the same every night since at least 2026-12-26; one catalog drift line at 01:42:55Z, before the tool row was written (healthz/catalog 200 at 02:17Z); 6 refused intake reads (401), in the minutes an expired token was logged. The census job reports failure as on every run.
 
 ## 2026-12-30: Dev build 118, `8620de2d16eba529c5a7980023523e130fcf0b90`, server only
