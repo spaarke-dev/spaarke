@@ -612,7 +612,7 @@ internal sealed class IpRenewalPeriodWriter
         var creators = await IpRenewalHistorySource.CreatorKindsAsync(_entities, rows, me, _logger, ct).ConfigureAwait(false);
 
         // The skip limit of the right's reinstatements: not read now is retryable, not trusted is final.
-        var reinstatement = (await _reinstatements.ReadAsync([period.RightId], _reinstatements.NewIdentities(), ct).ConfigureAwait(false))[period.RightId];
+        var reinstatement = (await _reinstatements.ReadAsync([period.RightId], _reinstatements.NewIdentities(), IpReinstatementReader.EveryRecord, ct).ConfigureAwait(false))[period.RightId];
         IpReinstatementReader.LogNotUsed(_logger, period.RightId, reinstatement);
         if (reinstatement is IpLastingReinstatement.Unavailable)
             return Judgement.Unavailable(IpRenewalPeriodRules.ReinstatementUnavailableCode);

@@ -87,6 +87,48 @@ public partial class InvoiceSubmissionPersisterTests
         store.TotalsCalls.Should().BeEmpty();
     }
 
+    [Theory(DisplayName = "#5041: a submission another delivery finished is never committed over, whether it finished before the re-read or between it and the commit")]
+    [InlineData(InvoiceSubmissionStatus.Failed, false)]
+    [InlineData(InvoiceSubmissionStatus.Failed, true)]
+    [InlineData(InvoiceSubmissionStatus.Rejected, false)]
+    [InlineData(InvoiceSubmissionStatus.Rejected, true)]
+    public async Task FinishedSubmission_IsAlreadyFinal_NothingPersisted(InvoiceSubmissionStatus status, bool afterTheReRead)
+    {
+        void Finish(Store s)
+        {
+            s.Submission["sprk_processingstatus"] = new OptionSetValue((int)status);
+            s.BumpSubmission();
+        }
+
+        var store = new Store { BeforeTransaction = afterTheReRead ? Finish : null };
+        if (!afterTheReRead)
+        {
+            Finish(store);
+        }
+
+        var result = await store.Build().PersistAsync(await new ProcessorHarness().RunAsync(), null);
+
+        result.Status.Should().Be(SubmissionPersistStatus.AlreadyFinal);
+        result.InvoiceId.Should().BeNull();
+        store.Transactions.Should().HaveCount(afterTheReRead ? 1 : 0);
+        store.Submission.GetAttributeValue<EntityReference>("sprk_invoice").Should().BeNull();
+        store.Submission.GetAttributeValue<OptionSetValue>("sprk_processingstatus").Value.Should().Be((int)status);
+        store.TotalsCalls.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "#5041: a submission that is not Processing and not final is Retry before any transaction")]
+    public async Task NotProcessing_IsRetry_NoTransaction()
+    {
+        var store = new Store();
+        store.Submission["sprk_processingstatus"] = new OptionSetValue((int)InvoiceSubmissionStatus.Received);
+
+        var result = await store.Build().PersistAsync(await new ProcessorHarness().RunAsync(), null);
+
+        result.Status.Should().Be(SubmissionPersistStatus.Retry);
+        result.ReasonCode.Should().Be(InvoiceSubmissionPersister.SubmissionChangedCode);
+        store.Transactions.Should().BeEmpty();
+    }
+
     [Fact(DisplayName = "095c-4 K4 (fail closed): a submission read with no row version is Retry before any transaction")]
     public async Task NoRowVersion_IsRetry_NoTransaction()
     {
