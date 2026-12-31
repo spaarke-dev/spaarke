@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using FluentAssertions;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -314,6 +315,105 @@ public sealed class SessionOwnershipTests
         result.Should().BeNull();
         FilterLogs(logs, LogLevel.Warning).Should().BeEmpty();
         FilterLogs(logs, LogLevel.Error).Should().BeEmpty();
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // A session store that cannot be read (issue #1821): on a route that reports faults it is a 503,
+    // never "no such session", which the client would take for a deleted conversation
+    // ─────────────────────────────────────────────────────────────────────────
+
+    private const string UnreadableSessionId = "0123456789abcdef0123456789abcdef";
+
+    [Fact]
+    public async Task Evaluate_OnAFaultReportingRoute_WhenTheStoreCannotBeRead_Answers503AndLogsIt()
+    {
+        var logs = new CollectingLoggerProvider();
+        var ctx = FaultReporting(ContextWithLogs(logs, TestSessionOwner.Oid, UnreadableSessionId));
+        ctx.TraceIdentifier = "trace-503";
+        var fault = new TimeoutException("store down");
+
+        var result = await SessionOwnershipFilterExtensions.EvaluateAsync(ctx, new UnreadableSessionManager(fault));
+
+        var problem = result.Should().BeOfType<ProblemHttpResult>().Subject.ProblemDetails;
+        problem.Status.Should().Be(503);
+        problem.Title.Should().Be("Service Unavailable");
+        problem.Detail.Should().Be("The chat session could not be read right now. Try again shortly.");
+        problem.Extensions["errorCode"].Should().Be("session.store-unavailable");
+        problem.Extensions["correlationId"].Should().Be("trace-503");
+        ctx.Items.Should().NotContainKey(SessionOwnershipFilterExtensions.OwnedSessionItemKey,
+            "ownership was not established");
+
+        var warning = FilterLogs(logs, LogLevel.Warning).Should().ContainSingle().Subject;
+        warning.Message.Should().Be(
+            $"Session {UnreadableSessionId} (tenant={Tenant}) could not be read, corr=trace-503. " +
+            "Answered 503 with errorCode=session.store-unavailable.");
+    }
+
+    [Fact]
+    public async Task Evaluate_OnAFaultReportingRoute_AnErrorThatIsNoStoreFault_IsNotAnsweredAsOne()
+    {
+        // "Try again shortly" would be untrue of a defect in the code, and would hide it.
+        var ctx = FaultReporting(ContextFor(TestSessionOwner.Oid, UnreadableSessionId));
+        var manager = new UnreadableSessionManager(new InvalidOperationException("a defect"));
+
+        var act = () => SessionOwnershipFilterExtensions.EvaluateAsync(ctx, manager);
+
+        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("a defect");
+    }
+
+    [Fact]
+    public async Task Evaluate_OnAnyOtherRoute_WhenTheStoreCannotBeRead_AnswersTheSame404AsAMissingSession()
+    {
+        var ctx = ContextFor(TestSessionOwner.Oid, UnreadableSessionId);
+
+        var result = await SessionOwnershipFilterExtensions.EvaluateAsync(
+            ctx, new UnreadableSessionManager(new TimeoutException("store down")));
+
+        (await StatusOf(result)).Should().Be(404, "only a route that declares it reports store faults answers 503");
+    }
+
+    [Fact]
+    public async Task FindOwnedSession_WhenTheRefusalIsExpected_SaysSoAtDebugAndRaisesNoDenyWarning()
+    {
+        // The lookup by Analysis goes through sessions of other people. A warning for each would bury the
+        // one that means somebody named a colleague's session.
+        var manager = BuildManager();
+        var foreign = await manager.CreateSessionAsync(Tenant, TestSessionOwner.Oid, documentId: null);
+        var logs = new CollectingLoggerProvider();
+        var ctx = ContextWithLogs(logs, TestSessionOwner.OtherOid, foreign.SessionId);
+        ctx.TraceIdentifier = "trace-skip";
+
+        var found = await SessionOwnershipFilterExtensions.FindOwnedSessionAsync(
+            ctx, manager, Tenant, foreign.SessionId, TestSessionOwner.OtherOid, refusalIsExpected: true);
+
+        found.Should().BeNull("the refusal is quieter, not weaker");
+        FilterLogs(logs, LogLevel.Warning).Should().BeEmpty();
+        FilterLogs(logs, LogLevel.Debug).Should().ContainSingle().Which.Message.Should().Be(
+            $"Session {foreign.SessionId} (tenant={Tenant}) is not the caller's own; skipped by the lookup, corr=trace-skip");
+    }
+
+    /// <summary>The same request on a route that carries <see cref="ReportsSessionStoreFaults"/>.</summary>
+    private static DefaultHttpContext FaultReporting(DefaultHttpContext ctx)
+    {
+        ctx.SetEndpoint(new Endpoint(
+            requestDelegate: null, new EndpointMetadataCollection(new ReportsSessionStoreFaults()), "fault-reporting route"));
+        return ctx;
+    }
+
+    /// <summary>A store that cannot be read: the reporting read throws, the ordinary read answers "no session", as in production.</summary>
+    private sealed class UnreadableSessionManager(Exception fault) : ChatSessionManager(
+        new InMemoryTenantCache(),
+        new CapturingChatDataverseRepository(),
+        NullLogger<ChatSessionManager>.Instance,
+        persistence: null,
+        cleanupSignal: null)
+    {
+        public override Task<ChatSession?> GetSessionAsync(string tenantId, string sessionId, CancellationToken ct = default) =>
+            Task.FromResult<ChatSession?>(null);
+
+        internal override Task<ChatSession?> GetSessionReportingFaultsAsync(
+            string tenantId, string sessionId, CancellationToken ct = default) =>
+            Task.FromException<ChatSession?>(fault);
     }
 
     // ─────────────────────────────────────────────────────────────────────────

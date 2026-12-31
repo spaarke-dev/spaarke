@@ -118,7 +118,7 @@ public sealed class DoLanePolicySeamTests : IClassFixture<SignalWriterSeamTests.
         if (!_dv.IsLive) return;
 
         var hits = await EvaluateAsync("POL-TASK-DUESOON");
-        // The collector's Upcoming channel reads NextXDays(sprk_duedate, N) with N the caller's Due-soon setting (default 5); the policy's window is the
+        // The collector's Upcoming channel reads today through today + N with N the caller's Due-soon setting (default 5); the policy's window is the
         // POML's three days, stated explicitly: today through today + 3 (the knob is the 'now+3d' in the body).
         var reference = await ReferenceIdsAsync("sprk_event", "sprk_eventid", $@"
             <condition attribute='sprk_eventtype_ref' operator='eq' value='{TaskEventType}' />

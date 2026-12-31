@@ -190,6 +190,8 @@ A server with #4972 (`9480c4d9ca`) must be live in an environment before an onbo
 ## To come: `sprk_dontmonitor` (data-onboarding, 2026-12-31, not built yet)
 
 - A later server build stops ALL Signal evaluation in an environment that lacks the column `sprk_dontmonitor` and its three field-security profiles. The schema script and its `-Verify` must pass in that environment first, dev included (schema and field security: the owner's go). data-onboarding names the build before it merges.
+- #5090 (scripts and the lock on general edits; data-onboarding, 2026-12-31): its server part runs safely WITHOUT the column, no setting, no order; way back free while the column is not on dev. Once records are flagged there, ask data-onboarding before going back. The build that needs the column first is part C (the reader), named before it merges.
+- The dev step for the column goes through uac-r2 to the owner and never during a build: it publishes ten tables one at a time plus `sprk_signal`; data-onboarding tells when it is planned.
 
 ## From #5072 (`dcd904ea3e`, rules-engine 405l, 2026-12-31)
 
@@ -198,3 +200,7 @@ A server with #4972 (`9480c4d9ca`) must be live in an environment before an onbo
 ## Saved .msg files (uac-r2, #5084, 2026-12-31)
 
 - Before #5084 a .msg that comes from storage is not read: no text for index, profile and intake. Want it in the ACME cut. After it is live in an environment other than dev: count the documents with a .msg file name first; indexing or profiling them again is its own step with its own go. Dev has none.
+
+## ACME commit: also #5088 and #5091 (uac-r2, 2026-12-31)
+
+- The commit named for ACME must contain `ce38d4707f` and `74fdbe80a6`. ai-consolidation's look on dev must have passed before ACME's users get the build; it is no condition for naming the commit. One more line for before the assistant opens there is in the private file.

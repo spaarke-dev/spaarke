@@ -4,7 +4,7 @@
     <title>BFF stage-start route: person committed, stage run created, job started with the batch id only</title>
     <phase>2 Mapping, validation and lineage</phase>
     <gate>after 036 (036a, 036b round 2, 036c) and 048; uac-r2 gate before merge; two adversarial passes; live start needs 047 deployed (owner go)</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Tags bff-api and auth: a new authorized admin route that records a person and starts an Azure job with the BFF identity.</rigor-reason>
     <model-tier>opus</model-tier>
@@ -159,7 +159,10 @@
     <criterion testable="true">uac-r2 K-c: an ArchTest fails when code other than `OnboardingStageRunCreator` (and `ImportBatchStore`) moves a batch into Staged or starts a validation run, and passes on the current code; or the task notes say why an ArchTest is not feasible.</criterion>
   </acceptance-criteria>
 
-  <notes>Seeding proof requested for the commit-before-start order (a start without a recorded person defeats D-ON-20 and four-eyes). `sprk_stagedby` names the last pre-approval stager, but four-eyes does NOT rely on it alone: uac-r2 (2026-12-08) requires 036c to check the approver against `sprk_createdbyperson` on every stage run of the batch, so this route must stamp the person on every run it creates.</notes>
+  <notes>Seeding proof requested for the commit-before-start order (a start without a recorded person defeats D-ON-20 and four-eyes). `sprk_stagedby` names the last pre-approval stager, but four-eyes does NOT rely on it alone: uac-r2 (2026-12-08) requires 036c to check the approver against `sprk_createdbyperson` on every stage run of the batch, so this route must stamp the person on every run it creates.
+Done 2026-12-31 in four slices: #5007, #5034, #5049, #5077 (e73c2d24c4). The route starts extract, profile, map and validate only; the criteria on `load` are in 037, those on `rollback` in 062. The first live start is not done: it comes after 049 and 047, through uac-r2 and the owner (notes/042-stage-start.md).
+rework: fix-round-2 task 042
+</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

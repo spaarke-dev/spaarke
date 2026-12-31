@@ -16,7 +16,7 @@ namespace Sprk.Bff.Api.Services.Ai.Chat.Middleware;
 /// <list type="number">
 ///   <item>Resets the shared per-turn <see cref="SafetyPerimeterSignal"/>.</item>
 ///   <item>Runs <see cref="IPromptShieldService.ScanAsync"/> over the user message (+ any turn-scoped
-///   citation excerpts). The service enforces its own 100 ms hard deadline and fails open internally
+///   citation excerpts). The service enforces its own time limits and fails open internally
 ///   — this middleware adds NO new timeout.</item>
 ///   <item>If an injection is DETECTED → HARD BLOCK: yields one coherent assistant message through the
 ///   normal token channel and <c>yield break</c>s, so the inner agent (LLM + tool loop) never runs.</item>
@@ -70,11 +70,22 @@ public sealed class PromptShieldChatMiddleware : ISprkChatAgent
         "Your message could not be processed due to a security policy violation. " +
         "Please rephrase and try again.";
 
+    /// <summary>Marks the update that ends a turn without an answer (<see cref="IsUnansweredTurn"/>).</summary>
+    private const string UnansweredTurnKey = "spaarke.turn.unanswered";
+
+    /// <summary>
+    /// Whether <paramref name="update"/> ends a turn that is not answered. The caller runs no model step after such a turn:
+    /// no follow-up suggestions and no title made by a model.
+    /// </summary>
+    internal static bool IsUnansweredTurn(ChatResponseUpdate update) =>
+        update.AdditionalProperties?.ContainsKey(UnansweredTurnKey) == true;
+
     private readonly ISprkChatAgent _inner;
     private readonly IServiceProvider _rootServices;
     private readonly SafetyPerimeterSignal _signal;
     private readonly string _sessionId;
     private readonly ILogger _logger;
+    private readonly ChatTurnScanInput? _turnInput;
 
     /// <param name="inner">The wrapped agent (rest of the middleware pipeline + core agent).</param>
     /// <param name="rootServices">ROOT provider — a fresh scope is created per turn (never a captured Scoped dep).</param>
@@ -86,13 +97,15 @@ public sealed class PromptShieldChatMiddleware : ISprkChatAgent
         IServiceProvider rootServices,
         SafetyPerimeterSignal signal,
         string sessionId,
-        ILogger logger)
+        ILogger logger,
+        ChatTurnScanInput? turnInput = null)
     {
         _inner = inner ?? throw new ArgumentNullException(nameof(inner));
         _rootServices = rootServices ?? throw new ArgumentNullException(nameof(rootServices));
         _signal = signal ?? throw new ArgumentNullException(nameof(signal));
         _sessionId = sessionId ?? throw new ArgumentNullException(nameof(sessionId));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _turnInput = turnInput;
     }
 
     /// <summary>
@@ -139,7 +152,11 @@ public sealed class PromptShieldChatMiddleware : ISprkChatAgent
             // Coherent user-facing response via the NORMAL token channel: the endpoint's stream loop
             // renders update.Text as a `token` SSE event, so the user sees an ordinary assistant message
             // — never a protocol-level error frame or a silent hang. The inner LLM/tool loop is skipped.
-            var blockUpdate = new ChatResponseUpdate { Role = ChatRole.Assistant };
+            var blockUpdate = new ChatResponseUpdate
+            {
+                Role = ChatRole.Assistant,
+                AdditionalProperties = new AdditionalPropertiesDictionary { [UnansweredTurnKey] = true },
+            };
             blockUpdate.Contents.Add(new TextContent(InjectionBlockedMessage));
             yield return blockUpdate;
             yield break;
@@ -190,8 +207,11 @@ public sealed class PromptShieldChatMiddleware : ISprkChatAgent
                 return null;
             }
 
-            var docs = ExtractSourceDocuments();
-            var request = new PromptShieldRequest(message, docs.Count > 0 ? docs : null);
+            // The parts belong to one composed message. For any other message the whole text is the prompt: never less is scanned.
+            var parts = _turnInput?.ComposedMessage == message ? _turnInput : null;
+            var docs = new List<string>(parts?.Documents ?? []);
+            docs.AddRange(ExtractSourceDocuments());
+            var request = new PromptShieldRequest(parts?.TypedMessage ?? message, docs.Count > 0 ? docs : null);
             return await shield.ScanAsync(request, ct).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)

@@ -77,9 +77,24 @@ public partial class IpKeyFieldChangeTests
         _appOnly.Setup(e => e.RetrieveAsync("sprk_ipfamily", Family, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
             .Returns((string table, Guid id, string[] columns, CancellationToken _) =>
             {
-                columns.Should().Equal("sprk_firstfilingrightid");
+                columns.Should().Equal("sprk_firstfilingrightid", "versionnumber");
                 _firstFilingReads++;
-                return _familyReadFault is { } fault ? Task.FromException<Entity>(fault) : Task.FromResult(_familyIsRead ? new Entity(table, id) { [columns[0]] = _firstFiling } : null!);
+                var row = new Entity(table, id) { [columns[0]] = _firstFiling };
+                if (_familyVersion is { } version)
+                    row[columns[1]] = version;
+                return _familyReadFault is { } fault ? Task.FromException<Entity>(fault) : Task.FromResult(_familyIsRead ? row : null!);
+            });
+        // The first filing right of the family a right was moved to: looked at after a move whose owner was not settled.
+        _appOnly.Setup(e => e.RetrieveAsync("sprk_ipfamily", It.Is<Guid>(id => id == OtherFamily || id == SecureFamily || id == OrdinaryFamily), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .Returns((string table, Guid id, string[] columns, CancellationToken token) =>
+            {
+                columns.Should().Equal("sprk_firstfilingrightid");
+                token.IsCancellationRequested.Should().BeFalse("the look does not end with the request");
+                _newFamilyReads++;
+                _onNewFamilyRead?.Invoke();
+                return _newFamilyFault is { } fault
+                    ? Task.FromException<Entity>(fault)
+                    : Task.FromResult(new Entity(table, id) { [columns[0]] = _newFamilysFirstFiling });
             });
         _caller.Rows["sprk_iprightlinks"] = new Dictionary<string, object?> { ["value"] = Array.Empty<object>() };
         // Task 051: an office or IP type change lists the right's class rows and design items (none here).
@@ -143,6 +158,7 @@ public partial class IpKeyFieldChangeTests
             update.ConcurrencyBehavior.Should().Be(ConcurrencyBehavior.IfRowVersionMatches);
             var stored = update.Target.Id == RightId
                 ? Convert.ToString(_caller.Rows[$"sprk_iprights({RightId:D})"]["versionnumber"], System.Globalization.CultureInfo.InvariantCulture)
+                : update.Target.Id == Family ? _familyVersion?.ToString(System.Globalization.CultureInfo.InvariantCulture)
                 : _actionVersions.GetValueOrDefault(update.Target.Id, update.Target.RowVersion);
             if (update.Target.RowVersion != stored)
                 throw new System.Data.DBConcurrencyException("ConcurrencyVersionMismatch");
@@ -150,6 +166,8 @@ public partial class IpKeyFieldChangeTests
 
         _jobs.Commit(requests);
         _transactions.Add(requests);
+        if (requests.OfType<UpdateRequest>().Any(u => u.Target.Id == Family))
+            _familyVersion++;
         if (requests.OfType<UpdateRequest>().Any(u => u.Target.Id == RightId))
             _committed?.Invoke(requests);
         foreach (var moved in requests.OfType<UpdateRequest>().Select(r => r.Target).Where(t => t.LogicalName == "sprk_event"))
@@ -342,6 +360,18 @@ public partial class IpKeyFieldChangeTests
 
     /// <summary>What the application reads of the family the right is in: its first filing right.</summary>
     private EntityReference? _firstFiling;
+
+    /// <summary>The first filing right of the other family, the fault of its read, and how often it was read.</summary>
+    private EntityReference? _newFamilysFirstFiling;
+
+    private Exception? _newFamilyFault;
+
+    private int _newFamilyReads;
+
+    private Action? _onNewFamilyRead;
+
+    /// <summary>The version of that family as stored; <c>null</c>: a read that shows none.</summary>
+    private long? _familyVersion = 81;
     private bool _familyIsRead = true;
     private Exception? _familyReadFault;
     private int _firstFilingReads;

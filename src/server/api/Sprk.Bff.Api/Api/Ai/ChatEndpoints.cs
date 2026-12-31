@@ -13,6 +13,7 @@ using Sprk.Bff.Api.Models.Ai.Chat;
 using Sprk.Bff.Api.Models.Workspace;
 using Sprk.Bff.Api.Services.Ai;
 using Sprk.Bff.Api.Services.Ai.Chat;
+using Sprk.Bff.Api.Services.Ai.Chat.Middleware;
 using Sprk.Bff.Api.Services.Ai.Chat.SseEventTypes;
 using Sprk.Bff.Api.Services.Ai.Context;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
@@ -828,6 +829,8 @@ public static class ChatEndpoints
                 // R3 task 011 (FR-04): the {id,type,label} active-item handle → the ONE active-item
                 // slot in the block (ADR-015 id-not-content — no content ever).
                 activeItem: activeItem,
+                turnScanInput: BuildTurnScanInput(
+                    effectiveTurnMessage, request.Message, request.Attachments, elicitationTurn?.FrameValues),
                 cancellationToken: cancellationToken);
 
             // Convert session history to AI framework messages for context
@@ -982,8 +985,11 @@ public static class ChatEndpoints
             // for the per-tenant ai.metering.tokens counter. Counts only (NFR-07).
             long meteredInputTokens = 0;
             long meteredOutputTokens = 0;
+            var turnAnswered = true;
             await foreach (var update in agent.SendMessageAsync(effectiveTurnMessage, history, cancellationToken))
             {
+                turnAnswered &= !PromptShieldChatMiddleware.IsUnansweredTurn(update);
+
                 foreach (var updateContent in update.Contents)
                 {
                     if (updateContent is UsageContent usageContent)
@@ -1071,16 +1077,18 @@ public static class ChatEndpoints
             //       structurally impossible) + 'question' chips that re-enter the grounded loop.
             // Emitted ONLY when non-empty, so absence is meaningful ("nothing relevant"), never a hidden
             // skip. Best-effort (ADR-019): a proposer failure/timeout silently yields no followups and
-            // never breaks the turn.
+            // never breaks the turn. A turn that is not answered gets no follow-up suggestions.
             var effectiveDocumentId = request.DocumentId ?? session.DocumentId;
 
             // (1) Deterministic missing-context action chips (AIPU-058) — fire only when no document is
             //     loaded AND the AI asked for one. Folding these into the grounded menu is a deferred
             //     phase-2; for now they stay deterministic, re-typed as 'action'.
-            var missingContextActionChips = BuildMissingContextActionChips(effectiveDocumentId, fullResponse.ToString());
+            var missingContextActionChips = turnAnswered
+                ? BuildMissingContextActionChips(effectiveDocumentId, fullResponse.ToString())
+                : [];
 
             // (2) The grounded proposer over the conversation tail + the context-scoped candidate menu +
-            //     the active tab's server-derived content. Runs on EVERY turn (no length gate) — cadence
+            //     the active tab's server-derived content. Runs on EVERY answered turn (no length gate) — cadence
             //     is structural. Bounded by a timeout; a failure/timeout silently yields none.
             //     FR-07 (task 050) note preserved: pass request.Message (NOT the augmented attachment
             //     blob) — the followups reason about the user's conceptual question.
@@ -1095,15 +1103,17 @@ public static class ChatEndpoints
                     ? (IReadOnlyCollection<string>)Array.Empty<string>()
                     : WidgetContextTypeResolver.ResolveOpenTabContextTypes(liveTabs);
 
-                grounded = await suggestionService.SuggestForConversationAsync(
-                    sessionId,
-                    tenantId,
-                    request.Message,
-                    fullResponse.ToString(),
-                    request.ActiveContext?.ContextType,
-                    request.ActiveContext?.TabId,
-                    openTabContextTypes,
-                    followupsLinkedCts.Token);
+                grounded = turnAnswered
+                    ? await suggestionService.SuggestForConversationAsync(
+                        sessionId,
+                        tenantId,
+                        request.Message,
+                        fullResponse.ToString(),
+                        request.ActiveContext?.ContextType,
+                        request.ActiveContext?.TabId,
+                        openTabContextTypes,
+                        followupsLinkedCts.Token)
+                    : [];
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
             {
@@ -1152,7 +1162,8 @@ public static class ChatEndpoints
                 Content: request.Message,
                 TokenCount: 0,
                 CreatedAt: DateTimeOffset.UtcNow,
-                SequenceNumber: seqBase + 1);
+                SequenceNumber: seqBase + 1,
+                Unanswered: !turnAnswered);
 
             var updatedSession = await historyManager.AddMessageAsync(storedSession, userMessage, CancellationToken.None);
 
@@ -1163,7 +1174,8 @@ public static class ChatEndpoints
                 Content: fullResponse.ToString(),
                 TokenCount: 0,
                 CreatedAt: DateTimeOffset.UtcNow,
-                SequenceNumber: updatedSession.Messages.Count + 1);
+                SequenceNumber: updatedSession.Messages.Count + 1,
+                Unanswered: !turnAnswered);
 
             await historyManager.AddMessageAsync(updatedSession, assistantMessage, CancellationToken.None);
 
@@ -2893,7 +2905,7 @@ public static class ChatEndpoints
     /// receives (the utterance parsed as answers to the pending invocation) + the
     /// pending gate id (identifiers only).
     /// </summary>
-    private sealed record ElicitationTurnState(string FramedMessage, string GateId);
+    private sealed record ElicitationTurnState(string FramedMessage, string FrameValues, string GateId);
 
     /// <summary>
     /// FR-P2-03 mid-elicitation deterministic routing (walkthrough steps 10-12):
@@ -2974,6 +2986,7 @@ public static class ChatEndpoints
         SessionContentRestore.UseSources(httpContext, [invocation.DocumentRef ?? SessionLedger.NoDocument]);
         return new ElicitationTurnState(
             ElicitationTurnRouter.BuildAnswerFrame(invocation, effectiveMessage),
+            ElicitationTurnRouter.FrameValues(invocation),
             pending.GateId);
     }
 
@@ -3485,8 +3498,9 @@ public static class ChatEndpoints
     /// CRITICAL: this is the ONLY place where attachment text reaches the agent. There is no
     /// separate extraction or summarization LLM call — the single existing <c>agent.SendMessageAsync</c>
     /// receives one message that contains everything. This preserves D-01.
+    /// A new value in this text belongs in <see cref="BuildTurnScanInput"/> too.
     /// </remarks>
-    private static string ComposeMessageWithAttachments(
+    internal static string ComposeMessageWithAttachments(
         string message,
         IReadOnlyList<ChatMessageAttachment>? attachments)
     {
@@ -3516,13 +3530,34 @@ public static class ChatEndpoints
     }
 
     /// <summary>
+    /// The parts of the message that the agent gets, for the prompt check: the typed message, and as documents each attached file
+    /// (with its name) and the values of the elicitation frame, which hold earlier tool arguments.
+    /// </summary>
+    internal static ChatTurnScanInput BuildTurnScanInput(
+        string turnMessage,
+        string typedMessage,
+        IReadOnlyList<ChatMessageAttachment>? attachments,
+        string? elicitationFrameValues)
+    {
+        var documents = (attachments ?? []).Select(a => $"{a.Filename}\n{a.TextContent}").ToList();
+        if (elicitationFrameValues is not null)
+        {
+            documents.Add(elicitationFrameValues);
+        }
+
+        return new ChatTurnScanInput(turnMessage, typedMessage, documents);
+    }
+
+    /// <summary>
     /// Converts the session's domain <see cref="DvChatMessage"/> history to the AI framework
     /// <see cref="AiChatMessage"/> format required by <see cref="SprkChatAgent.SendMessageAsync"/>.
-    /// System messages are excluded — SprkChatAgent prepends the system prompt on every call.
+    /// System messages are excluded — SprkChatAgent prepends the system prompt on every call —
+    /// and so are the messages of turns that were not answered.
     /// </summary>
     private static IReadOnlyList<AiChatMessage> BuildAiHistory(IReadOnlyList<DvChatMessage> messages)
     {
         return messages
+            .ForModel()
             .Where(m => m.Role != ChatMessageRole.System)
             .Select(m => new AiChatMessage(
                 m.Role == ChatMessageRole.User ? ChatRole.User : ChatRole.Assistant,

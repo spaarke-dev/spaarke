@@ -2,6 +2,41 @@
 
 Newest first. One section per deploy or rollback: date, surface, commit, who asked, checks, read-back, watch result, rollback target.
 
+## 2026-12-31 — Dev build 124: LIVE, stop-first
+
+- **Commit:** `cfea77076ea200f59c174c96c9a9cccbb3e0aefe` (on master), server only. Console and pages unchanged (`4d27aac7bf49`, `072a9521f120`).
+- **In it:** #5089 (IP, first filing right of a family), #5093 and #5095 (rules-engine; a Task due today is under Upcoming in the Daily Briefing), #5094 (rre-414, stricter check for ordinary IP rights), #5097 (a test), #5092 (data-onboarding, a script the build does not run).
+- **Gates:** full tests 52952336936 (15 Passed!, 0 Failed!), CI 52952120962 (seam tests; ArchTests 1640 + 3075 + 880, 0 skipped), 247 setting names unchanged before and after. AGREE uac-r2 (stop-first too), rules-engine, IP on the full commit.
+- **Method:** `Deploy-BffApi.ps1 -StopFirst -SkipBuild` from the commit's own worktree, by the rules in `stop-first.md`; the script passed over two slots (a job's "completed" line was missing) and took 12:12:50Z. Stop command 12:13:38Z, Stopped 12:13:49Z, old process proven ended 12:14:25Z and again 12:15:03Z, 4 of 4 critical files equal while stopped, started 12:15:09Z, healthy 12:16:02Z. **Down for 144 s.** One process start (12:15:58Z), no telemetry in between, 0 exceptions in the first minute.
+- **Read-back** 12:17:00Z: exact commit, on master, healthz and healthz/dataverse 200, api/me anonymous 401. The first try at 12:16:16Z stopped on `git fetch` ("incorrect old value provided": another session fetched at the same second), not on the server. Queues 0 active, dead letters unchanged.
+- **Way back:** server 123 `74fdbe80a6` alone, stop-first (snapshot `C:/wtbffe-cfea77076e/deploy/rollback/wwwroot-20261231T113125Z`); nothing to count, IP locks stay.
+- **Watch 12:13Z to 12:47Z PASSED:** 59 requests, 0 with 5xx, 0 exceptions, one process start, no lock fault, no file move. First completed runs: `secure-child-share-reconciliation` 12:17:10Z, `secure-child-reconciliation` 12:20:04Z; 16 of 16 and 9 of 9 runs good. The switched-off rules jobs run with 0 items in a few ms. Queues 0 active and dead letters unchanged at 12:52:44Z. Intake's 401s are its expired sign-in. Open looks: IP (from 12:55Z), rules-engine (#5095).
+
+## 2026-12-31 — Dev build 123: LIVE
+
+- **Commit:** `74fdbe80a65c3051b88825fb4e48b74a5523050f` (on master), server only, the usual way. Console and pages unchanged.
+- **In it:** #5088 and #5091 (ai-consolidation), #5090 (data-onboarding, list entries only; no script run), #5081 (the deploy script).
+- **Gates:** full tests 52934313640 (15 Passed!, 0 Failed!), CI 52933656504 (seam tests; ArchTests 3071 + 880 + 1638, 0 skipped), 247 setting names unchanged. AGREE uac-r2 on the full commit; IP told, no objection.
+- **Times:** started 10:47:07Z, 4 of 4 critical files match, read back 10:49:00Z (exact commit, healthz and healthz/dataverse 200, api/me anonymous 401). Queues 0 active, dead letters unchanged.
+- **Way back:** server 122 `5b3e41f0cd` alone (snapshot `C:/wtbffe-74fdbe80a6/deploy/rollback/wwwroot-20261231T090715Z`); nothing to count, IP locks stay.
+- **Watch 10:47Z to 11:19Z PASSED for 123:** 117 requests, 0 with 5xx, one process start (10:48:26Z), no lock fault, no file move, no job that failed for good; queues 0 active and dead letters unchanged at 11:25:00Z. Intake's 401s from 11:08Z are its expired sign-in.
+- **Found, the usual way itself:** the OLD process went on for about 30 s after its files were replaced (about 10:48:04Z), 10 s of it beside the new one, and misread them: 4 `BadImageFormatException` and 2 `InvalidOperationException` ("Unable to resolve service") between 10:48:06Z and 10:48:36Z, the first in telemetry in 4 days. The two access jobs that start at the even minute (`secure-child-reconciliation`, `secure-child-share-reconciliation`) failed there on each try I can see (attempts up to 10:48:30Z); their runs in the new process ended normally (10:51:16Z). Stop-first does not have this window. uac-r2 checked it: all three tries of both jobs failed and left nothing wrong; the first full pass in the new process (10:54:25Z) found everything already correct, both alerts closed. Stop-first is the normal way on dev from now on (`stop-first.md`).
+- **ai-consolidation PASS** (10:50Z to 10:53Z): three turns in its own marked chat, each with the expected outcome. No look open.
+
+## 2026-12-31 — Dev build 122: LIVE, first stop-first deploy
+
+- **Commit:** `5b3e41f0cd76077a91b35dafbf022cbc006858c8` (on master). Server, then page `sprk_invoicereviewpage`; Console unchanged (`4d27aac7bf49`).
+- **In it:** #5061 and #5086 (rre-414, one reading of an IP right's facts), #5065 (ebilling, an unanswered caller is a try-again; server and page), #5084 (uac-r2, a .msg from storage).
+- **Gates:** full tests 52921247672 (15 Passed!, 0 Failed!), CI 52921110989 (seam tests; ArchTests 1638 + 880 + 3071, 0 skipped), 247 setting names unchanged. AGREE uac-r2, rules-engine, IP on the full commit.
+- **Method:** `Deploy-BffApi.ps1 -StopFirst -SkipBuild` from `e2cd3a1e6c` (#5081), its first live run. Stop command 08:08:00Z, app Stopped 08:08:07Z, old process proven ended 08:08:40Z at the first question, deployed 70 s after the stop command (08:09:10Z), app still Stopped and end proven again 08:09:18Z, 4 of 4 critical files read and equal while stopped 08:09:22Z, started, healthy 08:10:16Z. **Down for 136 s.** Queues 0 active before and at 08:10:53Z, dead letters unchanged. The script had to ask once each time. The app's telemetry agrees: last line of the old process 08:08:10.2Z, first of the new one 08:10:09.8Z, no overlap. The old process still logged 3 s after Azure said "Stopped", so the state alone proves nothing; the 30 s wait and the log check are needed. No "shutting down" line, which is usual here (2 of 21 starts in 3 days).
+- **Read-back** 08:10:35Z: exact commit, healthz and healthz/dataverse 200, api/me anonymous 401. Page 08:10:49Z, `072a9521f120`.
+- **Way back:** server 121 `b9906fcb8a` (snapshot `C:/wtbffe-5b3e41f0cd/deploy/rollback/wwwroot-20261231T074028Z`), then page file `4597199b0e6e` (`sprk_invoicereviewpage-20261230T210616Z.html`). Nothing to count; IP locks stay.
+- **Watch 08:08Z to 08:41Z PASSED:** 97 requests, 0 with 5xx, 0 exceptions, no failed job message, no lock fault, no file move, one process start; no `check_unavailable`; no-access job 6 of 6 ok; `secure-child-share-reconciliation` normal again. Queues 0 active and dead letters unchanged at 08:45:52Z.
+- **Cut off by the stop:** one run of `secure-child-share-reconciliation` (started 08:08:00.0Z; it logged updated=0, granted=0, revoked=0 and then only reads until 08:08:10Z). Its next runs ended normally at 08:13:19Z, 08:15:12Z and 08:16:39Z and changed nothing; their higher item counts (3,542, 3,053, 721) come after every restart. `secure-child-reconciliation` ended normally 08:16:35Z.
+- **uac-r2 PASS** (08:14Z): a .msg saved, indexed, To and Cc read; test document, file and index entry deleted. uac-r2 accepts the stop-first run; it can be used again on dev under the same rules.
+- **IP PASS** (08:48Z): facts of both test rights equal to 121 in every field (85 and 101); its eight marked rows deleted, counts as before. No look open.
+- **ebilling PASS** (08:14Z, reading only): two invoices open on `072a9521f120`, the page's reads all 200. The "try again" answer rests on its tests; one 404 in the browser console not traced.
+
 ## 2026-12-31: Dev build 121, `b9906fcb8a1f1ebb86d90bacd930a9cb1b2c708f`, server and Console
 
 - **Times:** started 06:12:04Z, deploy done 06:13:50Z, read back 06:13:57Z (exact commit, healthz and healthz/dataverse 200, api/me anonymous 401, 4 critical files match). Console 06:14:13Z, live `4d27aac7bf49` = the CI bundle of run 52906601399 from this commit. healthz/catalog 200. No setting, schema, role or row.

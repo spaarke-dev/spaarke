@@ -72,6 +72,9 @@ public static class IpRefusalCodes
     /// was written. 409.</summary>
     public const string FirstFilingOfFamily = "ip_first_filing_of_family";
 
+    /// <summary>The right chosen as a family's first filing right belongs to another family. Said only of a right the person can read. Nothing was written. 400.</summary>
+    public const string FirstFilingOtherFamily = "ip_first_filing_other_family";
+
     /// <summary>A right would get a second procedural parent (one hierarchical parent only).</summary>
     public const string SecondParent = "ip_second_parent";
 

@@ -65,6 +65,17 @@
     Task 036a: pass -IncludeDecisionRecordLookup to the script (section D), and the world holds the Decision Record subject lookup.
     Without it the world has no such lookup: any read of it would answer 404, and the script must not read it.
 
+.PARAMETER IncludeSignalBaselinedValue
+    Task 041: pass -IncludeSignalBaselinedValue to the script (section F). The world always holds sprk_signal.sprk_resolutiontype with the
+    five values in use, so a read or write of it without the switch would be answered, and is counted: "RUNNER-SIGNALREADS: count".
+    "RUNNER-RESOLUTION: value=label" prints the final options.
+
+.PARAMETER SignalWorld
+    What the resolution choice holds: Five (the values in use), Present (and 100000005 "Baselined"), Taken (100000005 "Archived"),
+    Elsewhere ("Baselined" at 100000006), Global (the choice is a global one), Missing (no such column), LosesOption (the insert is accepted, but
+    100000004 is gone afterwards), PublishStops (Five, and the first run's publish is refused after the insert).
+    "RUNNER-RUN-n-PUBLISHED: tables" says which tables each run published.
+
 .PARAMETER IncludeStoredFile
     Pass -IncludeStoredFile to the script (section C), and the world holds sprk_storedfile, its purpose choice (100000000 to 100000004)
     and the secured parent lookup sprk_storedfile.sprk_importbatch with both permission rows.
@@ -101,6 +112,8 @@ param(
         'WriterHumanLater', 'WriterMembersCut', 'WriterMembersNoList', 'WriterTeamsCut', 'MigrationOnWriter', 'MigrationOnReader', 'MigrationByWriterTeam', 'MigrationByTeam', 'MigrationByOtherUnit', 'MigrationByPlainTeam', 'MigrationByTwoTeams',
         'MigrationReaderWrites', 'MigrationReaderEmpty', 'MigrationTeamsUnread', 'MigrationReaderRow', 'MissingColumn', 'NoBaselining', 'DerivedEntitySet', 'RulesPurposes', 'RulesPurposeRelabelled', 'UnknownPurpose')][string]$Scenario = 'Ok',
     [switch]$IncludeDecisionRecordLookup,
+    [switch]$IncludeSignalBaselinedValue,
+    [ValidateSet('Five', 'Present', 'Taken', 'Elsewhere', 'Global', 'Missing', 'LosesOption', 'PublishStops')][string]$SignalWorld = 'Five',
     [switch]$IncludeStoredFile,
     [switch]$Audited,
     [string]$AuditOffKey = '',
@@ -160,6 +173,10 @@ $global:FakeAttrs = @{
     "$j.sprk_jobtype"                   = @{ Type = 'Picklist'; Base = 0; Options = @('Zero', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Onboarding stage') }
     "$j.sprk_createdbyperson"           = @{ Type = 'Lookup'; Target = 'systemuser'; Delete = 'RemoveLink'; Secured = $true }
     "$j.sprk_initiatedby"               = @{ Type = 'Lookup'; Target = 'systemuser'; Delete = 'RemoveLink' }
+}
+$global:FakeSignalWorld = $SignalWorld
+if ($SignalWorld -ne 'Missing') {
+    $global:FakeAttrs['sprk_signal.sprk_resolutiontype'] = @{ Type = 'Picklist'; Global = ($SignalWorld -eq 'Global'); Options = @('Acted', 'Dismissed', 'Condition Cleared', 'Superseded', 'Policy Retired') + $(if ($SignalWorld -eq 'Present') { @('Baselined') } elseif ($SignalWorld -eq 'Taken') { @('Archived') } else { @() }) }
 }
 foreach ($c in $personCols) { $global:FakeAttrs["$b.$c"] = @{ Type = 'Lookup'; Target = 'systemuser'; Delete = 'RemoveLink'; Secured = $true } }
 
@@ -253,6 +270,7 @@ foreach ($k in @($global:FakeAttrs.Keys)) {
     $a.OptionList = [System.Collections.Generic.List[object]]::new()
     foreach ($l in $a.Options) { $a.OptionList.Add([pscustomobject]@{ Value = $n++; Label = $l }) }
 }
+if ($SignalWorld -eq 'Elsewhere') { $global:FakeAttrs['sprk_signal.sprk_resolutiontype'].OptionList.Add([pscustomobject]@{ Value = 100000006; Label = 'Baselined' }) }
 if ($Scenario -eq 'BaseliningTaken') { $global:FakeAttrs["$b.sprk_batchstatus"].OptionList.Add([pscustomobject]@{ Value = 100000010; Label = 'Archived' }) }
 if ($Scenario -eq 'BaseliningElsewhere') { $global:FakeAttrs["$b.sprk_batchstatus"].OptionList.Add([pscustomobject]@{ Value = 100000011; Label = 'Baselining' }) }
 
@@ -280,11 +298,16 @@ function global:Invoke-RestMethod {
         elseif ($Method -eq 'POST' -and $p -eq 'RelationshipDefinitions') {
             $global:FakeAttrs["$($json.ReferencingEntity).$(([string]$json.Lookup.SchemaName).ToLowerInvariant())"] = @{ Type = 'Lookup'; Target = $json.ReferencedEntity; Delete = $json.CascadeConfiguration.Delete }
         }
+        elseif ($Method -eq 'POST' -and $p -eq 'PublishXml') {
+            if ($global:FakeSignalWorld -eq 'PublishStops' -and $global:FakeRun -eq 1) { throw 'FAKE: 403 the publish is refused' }
+            foreach ($m in [regex]::Matches([string]$json.ParameterXml, '<entity>(\w+)</entity>')) { $global:FakePublished.Add($m.Groups[1].Value) }
+        }
         # An accepted option insert on a local choice.
         elseif ($Method -eq 'POST' -and $p -eq 'InsertOptionValue') {
             $a = $global:FakeAttrs["$($json.EntityLogicalName).$($json.AttributeLogicalName)"]
             if (-not $a -or -not $a.OptionList) { throw "FAKE: InsertOptionValue on a column the world does not hold as a local choice" }
             $a.OptionList.Add([pscustomobject]@{ Value = [int]$json.Value; Label = [string]$json.Label.LocalizedLabels[0].Label })
+            if ($global:FakeSignalWorld -eq 'LosesOption' -and $json.EntityLogicalName -eq 'sprk_signal') { [void]$a.OptionList.RemoveAll([Predicate[object]] { param($x) $x.Value -eq 100000004 }) }
         }
         # A lookup column PUT (the script GETs the lookup, changes IsSecured or IsAuditEnabled and PUTs the whole column back).
         elseif ($Method -eq 'PUT' -and $p -match "^EntityDefinitions\(LogicalName='(\w+)'\)/Attributes\(LogicalName='(\w+)'\)/Microsoft\.Dynamics\.CRM\.LookupAttributeMetadata$") {
@@ -328,7 +351,7 @@ function global:Invoke-RestMethod {
         }
         if ($a.Type -eq 'Picklist') {
             $opts = @($a.OptionList | ForEach-Object { [pscustomobject]@{ Value = $_.Value; Label = (New-FakeLabel $_.Label) } })
-            $o | Add-Member -NotePropertyName OptionSet -NotePropertyValue ([pscustomobject]@{ IsGlobal = $false; Options = $opts })
+            $o | Add-Member -NotePropertyName OptionSet -NotePropertyValue ([pscustomobject]@{ IsGlobal = [bool]$a.Global; Options = $opts })
         }
         return $o
     }
@@ -398,18 +421,24 @@ function global:Invoke-RestMethod {
 $extra = @{}
 if ($DryRun) { $extra.DryRun = $true }
 if ($VerifyOnly) { $extra.VerifyOnly = $true }
+if ($IncludeSignalBaselinedValue) { $extra.IncludeSignalBaselinedValue = $true }
 if ($MigrationClientId) { $extra.MigrationClientId = $MigrationAppId }
 for ($run = 1; $run -le $Runs; $run++) {
     $global:FakeWrites.Clear()
     $global:FakeAuditPuts.Clear()
+    $global:FakePublished = [System.Collections.Generic.List[string]]::new()
+    $global:FakeRun = $run
     "RUNNER-RUN-BEGIN: $run"
     & $ScriptPath -DataverseUrl $Url -IncludeDecisionRecordLookup:$IncludeDecisionRecordLookup -IncludeStoredFile:$IncludeStoredFile @extra
     "RUNNER-RUN-$run-EXIT: $LASTEXITCODE"
     "RUNNER-RUN-$run-NONGET: $($global:FakeWrites.Count)"
     "RUNNER-RUN-$run-AUDITPUTS: $($global:FakeAuditPuts.Count)"
+    "RUNNER-RUN-$run-PUBLISHED: $($global:FakePublished -join ',')"
 }
 "RUNNER-EXIT: $LASTEXITCODE"
 "RUNNER-DRLOOKUPREADS: $(@($global:FakeReads | Where-Object { $_ -match 'sprk_regardingimportbatch' }).Count)"
+"RUNNER-SIGNALREADS: $(@($global:FakeReads | Where-Object { $_ -match 'sprk_signal' }).Count)"
+if ($global:FakeAttrs.ContainsKey('sprk_signal.sprk_resolutiontype')) { @($global:FakeAttrs['sprk_signal.sprk_resolutiontype'].OptionList) | Sort-Object Value | ForEach-Object { "RUNNER-RESOLUTION: $($_.Value)=$($_.Label)" } }
 "RUNNER-NONGET: $($global:FakeWrites.Count)"
 $global:FakeWrites | ForEach-Object { "RUNNER-WRITE: $_" }
 $global:FakeAuditPuts | ForEach-Object { "RUNNER-AUDITPUT: $_" }

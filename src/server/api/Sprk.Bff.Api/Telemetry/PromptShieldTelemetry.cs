@@ -17,7 +17,7 @@ namespace Sprk.Bff.Api.Telemetry;
 ///
 /// Labels on latency histogram:
 ///   - <c>outcome</c>: <c>blocked</c> | <c>safe</c> | <c>fail_open</c>
-///   - <c>fail_open_cause</c>: <c>timeout</c> | <c>error</c> | <c>auth</c> (task 230b) | <c>-</c> (when not fail-open).
+///   - <c>fail_open_cause</c>: <c>timeout</c> | <c>error</c> | <c>auth</c> (task 230b) | <c>input</c> | <c>-</c> (when not fail-open).
 ///     A fail-open scan records ONE sample, outcome <c>fail_open</c> — never also <c>safe</c>.
 /// </summary>
 public sealed class PromptShieldTelemetry : IDisposable
@@ -27,6 +27,13 @@ public sealed class PromptShieldTelemetry : IDisposable
     private readonly Meter _meter;
     private readonly Counter<long> _blockedTotal;
     private readonly Histogram<double> _latencyMs;
+    private volatile bool _hasCompletedScan;
+
+    /// <summary>
+    /// True once a scan has got its answers since the process started. <see cref="PromptShieldService"/> reads it to choose the time
+    /// limit; it is kept here because the service is created per request.
+    /// </summary>
+    public bool HasCompletedScan => _hasCompletedScan;
 
     public PromptShieldTelemetry()
     {
@@ -48,6 +55,8 @@ public sealed class PromptShieldTelemetry : IDisposable
     /// </summary>
     public void RecordScan(PromptShieldResult result, double latencyMs)
     {
+        _hasCompletedScan = true;
+
         if (result.IsBlocked)
         {
             var reason = result.BlockReason switch
@@ -75,7 +84,7 @@ public sealed class PromptShieldTelemetry : IDisposable
     /// <summary>
     /// Records a fail-open outcome (service unavailable — request allowed through with warning).
     /// </summary>
-    /// <param name="cause"><c>timeout</c>, <c>error</c>, or <c>auth</c> (Content Safety refused the identity — task 230b)</param>
+    /// <param name="cause"><c>timeout</c>, <c>error</c>, <c>auth</c> (Content Safety refused the identity — task 230b), or <c>input</c> (the text was not accepted)</param>
     /// <param name="latencyMs">Elapsed time before the failure was detected.</param>
     public void RecordFailOpen(string cause, double latencyMs)
     {
