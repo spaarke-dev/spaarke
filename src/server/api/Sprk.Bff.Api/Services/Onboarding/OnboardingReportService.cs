@@ -108,7 +108,8 @@ public class OnboardingReportService(
 
             var isStaged = batch.Status is ImportBatchStatus.Staged;
             if (!isStaged && batch.Status is not (ImportBatchStatus.Validated or ImportBatchStatus.Approved or ImportBatchStatus.Baselining
-                or ImportBatchStatus.Loading or ImportBatchStatus.Loaded or ImportBatchStatus.Verified or ImportBatchStatus.Released))
+                or ImportBatchStatus.Loading or ImportBatchStatus.Loaded or ImportBatchStatus.Verified)
+                && ImportBatchStatuses.EndOf(batch.Status, batch.ReleasedById, batch.RolledBackById) is not ImportBatchEnd.Released)
             {
                 return (OnboardingReportOutcome.NoReport, null);
             }
@@ -135,7 +136,7 @@ public class OnboardingReportService(
                 || !stageRuns.Latest.TryGetValue(ImportBatchStageRuns.MapStage, out var map)
                 || !stageRuns.Latest.TryGetValue(ImportBatchStageRuns.ValidateStage, out var validation))
             {
-                return (OnboardingReportOutcome.NoReport, null);
+                return (failedMap ? OnboardingReportOutcome.LastRunFailed : OnboardingReportOutcome.NoReport, null);
             }
 
             var hash = isStaged ? await runs.ReadBlockedReportHashAsync(validation.RunId, batchId, ct).ConfigureAwait(false) : batch.ReportHash;

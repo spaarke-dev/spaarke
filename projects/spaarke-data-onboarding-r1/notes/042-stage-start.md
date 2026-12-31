@@ -133,6 +133,7 @@ An open run, unclear runs and a newest Failed run are refused as on an approval,
 | `sections.unresolvedUsers` | by reason only for `user-unmapped`, `read-failed`, `read-unproven`, `configuration` and `cause-unknown`; all others in the one group `lookAtUserAndContact`, with their names and row counts; `guests` |
 | `leftOut` in that section, `noActingUser` in `sections.owners`, `causes` and `refused` in `sections.people`, `findings` of every section's tables | the same group instead of the reasons it holds; the `creator-` reasons and `tied-by-key` stay |
 | `sections.environment.role`, `sections.environment.automations` | `state`, the codes of the gaps with their counts, and totals; no name and no id |
+| `sections.triggerPolicy` | the text of an error up to 200 characters |
 
 A part of another form is not shown, and with it the whole report. Four reports that the job's own tests write hold the view (`validation-report-with-records`, `-with-people`, `-users-undecided`, `-code-lists-invalid`): a new part, or a reason that reaches the answer another way, fails a test. A count per record, or a list of the rows behind a count, is a new question to uac-r2.
 

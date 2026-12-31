@@ -15,7 +15,7 @@ namespace Sprk.Bff.Api.Services.Onboarding;
 /// <param name="LeftOut">What is not shown: <see cref="AlwaysLeftOut"/>, then the parts that are not known.</param>
 internal sealed record OnboardingReportView(JsonObject Report, int MatchedNotShown, IReadOnlyList<string> LeftOut)
 {
-    /// <summary>The most values of one code list and outcome, and the most users of one group, that are shown.</summary>
+    /// <summary>The most values of one code list and outcome that are shown, and the most characters of a policy error's text.</summary>
     internal const int MaxValues = 200;
 
     /// <summary>The group of the source users who are shown without the reason, and of its counts.</summary>
@@ -37,6 +37,7 @@ internal sealed record OnboardingReportView(JsonObject Report, int MatchedNotSho
         "sections.environment.role: everything but its state, the codes of its gaps and its counts",
         "sections.owners.tables: under noActingUser, the reasons that lookAtUserAndContact counts together",
         "sections.people: under causes and refused, the reasons that lookAtUserAndContact counts together",
+        "sections.triggerPolicy: the text of an error after its first 200 characters",
         "sections.unmappedCodeValues: the values after the first 200 of a list and outcome; total counts them too",
         "sections.unresolvedUsers: the reasons of the users under lookAtUserAndContact",
     ];
@@ -49,11 +50,15 @@ internal sealed record OnboardingReportView(JsonObject Report, int MatchedNotSho
 
     private static readonly HashSet<string> KnownSections = new(StringComparer.Ordinal)
     {
-        "schema", UnmappedCodeValues, UnresolvedUsers, "volume", "triggerPolicy", "ownerAnswers", "referential", "sourceKeys", Dedupe, "plausibility",
+        "schema", UnmappedCodeValues, UnresolvedUsers, "volume", TriggerPolicy, "ownerAnswers", "referential", "sourceKeys", Dedupe, "plausibility",
         Owners, People, "invariants", "fieldMapping", Role, Automations,
     };
 
-    /// <summary>The reasons that speak of the mapping or of the environment. Every other one is shown as <see cref="LookAt"/>.</summary>
+    /// <summary>
+    /// The reasons that speak of the mapping, the environment or a match by key. Every other one is shown as <see cref="LookAt"/>: a code about
+    /// a person's state, and <see cref="PersonAnswersContract.CauseRecordIncomplete"/>, which is about a record. That the group can stand for
+    /// that one alone is no precedent for showing a code about a person. A new entry goes to unified access control first.
+    /// </summary>
     private static readonly HashSet<string> ShownReasons = new(StringComparer.Ordinal)
     {
         "user-unmapped", "cause-unknown", "tied-by-key",
@@ -63,6 +68,7 @@ internal sealed record OnboardingReportView(JsonObject Report, int MatchedNotSho
 
     private const string UnmappedCodeValues = "unmappedCodeValues";
     private const string UnresolvedUsers = "unresolvedUsers";
+    private const string TriggerPolicy = "triggerPolicy";
     private const string Dedupe = "dedupe";
     private const string Owners = "owners";
     private const string People = "people";
@@ -85,6 +91,7 @@ internal sealed record OnboardingReportView(JsonObject Report, int MatchedNotSho
             Change(profile, Generic, WithoutValues);
             Change(sections, UnmappedCodeValues, WithFirstValues);
             Change(sections, UnresolvedUsers, WithReasonsShown);
+            Change(sections, TriggerPolicy, WithShortErrors);
             Change(sections, Owners, owners => EachTable(owners, table => Fold(table, "noActingUser")));
             Change(sections, People, PeopleShown);
             Change(sections, Role, EnvironmentShown);
@@ -161,6 +168,20 @@ internal sealed record OnboardingReportView(JsonObject Report, int MatchedNotSho
         return lists;
     }
 
+    /// <summary>The validator's text may quote a member of the batch's policy request.</summary>
+    private static JsonObject WithShortErrors(JsonObject policy)
+    {
+        foreach (var error in policy["errors"] is { } errors ? errors["entries"]!.AsArray() : [])
+        {
+            if ((string?)error!["reason"] is { Length: > MaxValues } reason)
+            {
+                error["reason"] = reason[..MaxValues];
+            }
+        }
+
+        return policy;
+    }
+
     private static JsonObject WithReasonsShown(JsonObject section)
     {
         var (total, users) = (0L, new List<JsonNode>());
@@ -181,7 +202,7 @@ internal sealed record OnboardingReportView(JsonObject Report, int MatchedNotSho
             {
                 ["what"] = LookAtText,
                 ["total"] = total,
-                ["entries"] = new JsonArray([.. users.OrderBy(user => (string?)user["user"], StringComparer.Ordinal).Take(MaxValues)]),
+                ["entries"] = new JsonArray([.. users.OrderBy(user => (string?)user["user"], StringComparer.Ordinal)]),
             };
         }
 

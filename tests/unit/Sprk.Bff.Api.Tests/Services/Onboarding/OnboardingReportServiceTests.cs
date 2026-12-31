@@ -372,6 +372,52 @@ public sealed class OnboardingReportServiceTests
     }
 
     [Fact]
+    public async Task EveryUserOfTheGroup_IsNamed_WhenTheListsOfItsReasonsAreLongTogether()
+    {
+        var (_, sections, _) = await ShownAsync("with-people", report =>
+        {
+            var users = report["sections"]!["unresolvedUsers"]!.AsObject();
+            (users["user-disabled"], users["user-without-contact"]) = (Many("A"), Many("B"));
+            users.Remove("user-contact-shared");
+        });
+
+        var group = sections["unresolvedUsers"]!["lookAtUserAndContact"]!;
+        (group["entries"]!.AsArray().Count, group["total"]!.GetValue<long>()).Should().Be((300, 300));
+
+        static JsonObject Many(string letter) => new()
+        {
+            ["total"] = 150,
+            ["entries"] = new JsonArray([.. Enumerable.Range(0, 150).Select(number => (JsonNode)new JsonObject { ["count"] = 1, ["user"] = $"{letter}{number:D3}" })]),
+        };
+    }
+
+    [Fact]
+    public async Task EveryPersonCodeOfTheContract_IsFoldedInTheFindingsOfATable()
+    {
+        var (_, sections, text) = await ShownAsync("with-people", report => report["sections"]!["schema"]!["tables"]!["contact"]!["findings"] = new JsonObject
+        {
+            ["total"] = PersonCodes.Length,
+            ["entries"] = new JsonArray([.. PersonCodes.Select(code => (JsonNode)new JsonObject { ["code"] = code, ["count"] = 2, ["field"] = "sprk_sampleperson" })]),
+        });
+
+        sections["schema"]!["tables"]!["contact"]!["findings"]!.ToJsonString().Should().Be(
+            $$"""{"total":1,"entries":[{"code":"lookAtUserAndContact","count":{{2 * PersonCodes.Length}},"field":"sprk_sampleperson"}]}""");
+        PersonCodes.Where(code => text.Contains(code)).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task TheTextOfAPolicyError_IsShownUpToTwoHundredCharacters()
+    {
+        var (_, sections, _) = await ShownAsync("with-people", report => report["sections"]!["triggerPolicy"]!["errors"] = new JsonObject
+        {
+            ["total"] = 2,
+            ["entries"] = new JsonArray(new JsonObject { ["code"] = "sample", ["reason"] = new string('x', 201) }, new JsonObject { ["code"] = "sample", ["reason"] = "Short." }),
+        });
+
+        sections["triggerPolicy"]!["errors"]!["entries"]!.AsArray().Select(error => error!["reason"]!.GetValue<string>()).Should().Equal(new string('x', 200), "Short.");
+    }
+
+    [Fact]
     public async Task TheEnvironment_IsShownByStateCodesAndCounts_WithoutANameOrAnId()
     {
         var (_, sections, text) = await ShownAsync("with-people");
@@ -466,6 +512,7 @@ public sealed class OnboardingReportServiceTests
     [InlineData("a later map that was not validated")]
     [InlineData("a later extract that failed")]
     [InlineData("no note")]
+    [InlineData("no validation yet")]
     public async Task AFailedMapThatTheReportIsNotAbout_ShowsNone(string what)
     {
         var (world, validation) = Validated(blocks: true, jobs: ReportOf("users-undecided"), isMapStopped: true, change: report =>
@@ -477,6 +524,7 @@ public sealed class OnboardingReportServiceTests
         if (what == "a later map that was not validated") world.AddRun("map", ImportBatchStageRuns.StatusFailed);
         if (what == "a later extract that failed") world.AddRun("extract", ImportBatchStageRuns.StatusFailed);
         if (what == "no note") validation["sprk_result"] = null;
+        if (what == "no validation yet") world.Runs.Remove(validation);
 
         (await world.ReadReportAsync()).Should().Be((OnboardingReportOutcome.LastRunFailed, (OnboardingValidationReport?)null));
     }
@@ -505,8 +553,18 @@ public sealed class OnboardingReportServiceTests
     {
         var (world, _) = Validated(blocks: false);
         (world.BatchRow["sprk_batchstatus"], world.BatchRow["sprk_triggerpolicyhash"]) = (new OptionSetValue((int)status), PolicyHash);
+        world.BatchRow["sprk_releasedby"] = new EntityReference("systemuser", Guid.NewGuid());
 
         (await world.ReadReportAsync()).Outcome.Should().Be(OnboardingReportOutcome.Ok);
+    }
+
+    [Fact]
+    public async Task AReleasedBatchThatNamesNoPerson_CountsAsNotReleased_AndHasNoReport()
+    {
+        var (world, _) = Validated(blocks: false);
+        world.BatchRow["sprk_batchstatus"] = new OptionSetValue((int)ImportBatchStatus.Released);
+
+        (await world.ReadReportAsync()).Outcome.Should().Be(OnboardingReportOutcome.NoReport);
     }
 
     [Fact]
