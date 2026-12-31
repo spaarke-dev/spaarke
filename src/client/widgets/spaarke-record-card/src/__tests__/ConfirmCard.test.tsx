@@ -1543,6 +1543,16 @@ describe('the card header (F4)', () => {
 describe('the file job bounds and lifecycle (F2, K4)', () => {
   const running = () => proposalBody({ files: ATTACHED, preFill: { stage: 'reading' } });
 
+  it('goes on after a read the host never answers, and shows what the file proposed (#4961)', async () => {
+    const h = host({
+      [DRAFT_TOOL]: [ok(running()), 'never', ok(proposalBody({ files: ATTACHED, preFill: { stage: 'done' } }))],
+    });
+    mount(h.connection, { polling: { ...POLL, readTimeoutMs: 40 } });
+    await waitFor(() => expect(h.of(DRAFT_TOOL)).toHaveLength(3));
+    await waitFor(() => expect(screen.queryByText('Reading your file…')).toBeNull());
+    expect(screen.queryByText(END_MESSAGES.timed_out)).toBeNull();
+  });
+
   it('unmounting in the middle of the poll makes no further reads', async () => {
     const h = host({ [DRAFT_TOOL]: [ok(running())] });
     const view = mount(h.connection, { polling: { intervalMs: 10, maxAttempts: 50, maxWaitMs: 5_000 } });

@@ -40,8 +40,9 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// with the application's read of it (<see cref="IpKeyFieldChange.StoredStatusRefusalAsync"/>). After the rules, AppendTo is asked
 /// as the caller on every row the write binds (<see cref="CheckedWrite"/>: stage, closed reason, approving user or contact, taken from the write's
 /// own lookups). Then ONE application write of <see cref="StageChangeColumns"/> at most, conditional on the version read first
-/// (<see cref="WriteStageAsync"/>). Denied, unknown and faulted are one 403 <c>record_creation.denied</c>, told apart in the log only; an approver
-/// who is unknown or out of the caller's reach is one 404 that says so. Both writers take a <see cref="CheckedWrite"/>, which only its check can
+/// (<see cref="WriteStageAsync"/>). Any question about the caller (who they are, their Write and Append on the right, an AppendTo) that gets no answer
+/// is 503 <c>record_creation.dataverse</c>; a "no" is one 403 <c>record_creation.denied</c>, told apart in the log only; an approver who is unknown or
+/// out of the caller's reach is one 404 that says so. Both writers take a <see cref="CheckedWrite"/>, which only its check can
 /// make, so a write without the check does not compile (guard: <c>IpStageChangeAppWriteGuardTests</c>). Known limit: a right can change between the
 /// check and the write, within one request; a change of the record itself is refused by its version.</para>
 /// <para><b>Leaving Planned needs a base date (task 062, owner decision 2026-12-17).</b> A routine move out of Planned is refused with
@@ -397,15 +398,15 @@ internal static partial class IpStageChange
     // The caller's access, then the application's write (DEF-40 (c); uac-r2 rulings 2026-12-22)
     // =====================================================================================
 
-    // Why the one 403 was given, for the log only (codes and ids, ADR-015).
+    // Why the caller's access was not confirmed, for the log only (codes and ids, ADR-015).
     internal const string RightDeniedCode = "right_denied";
     internal const string RightUnknownCode = "right_unknown";
     internal const string RightFaultedCode = "right_faulted";
     internal const string AppendToRefusedCode = "append_to_refused";
     internal const string AppendToFaultedCode = "append_to_faulted";
 
-    /// <summary>The one answer when the caller's permission is denied, unknown or could not be asked: a 403 that never says which. The log does
-    /// (<paramref name="why"/>, with the column and row a refused lookup named).</summary>
+    /// <summary>The one answer to a "no": a 403 or 404 to who the caller is, Write or Append on the right not held, or an AppendTo refused. A 403
+    /// that never says which. The log does (<paramref name="why"/>, with the column and row a refused lookup named).</summary>
     private static IResult NotConfirmed(
         Guid id, string why, ILogger logger, string traceId, string? column = null, Guid? target = null, string? fault = null)
     {
@@ -413,6 +414,16 @@ internal static partial class IpStageChange
             id, RecordCreationRefusal.DeniedCode, why, column, target, fault, traceId);
         return IpKeyFieldChange.Problem(StatusCodes.Status403Forbidden, RecordCreationRefusal.DeniedCode,
             "Your permission to make this change could not be confirmed, so nothing was changed.", traceId);
+    }
+
+    /// <summary>The answer when who the caller is, their rights on the right, or an AppendTo got no answer: a fault (503, the key-field change's), never
+    /// a "no". The log says which (<paramref name="why"/>).</summary>
+    private static IResult NotAnswered(Guid id, string why, ILogger logger, string traceId, string? column = null, string? fault = null)
+    {
+        logger.LogWarning("[IP-STAGE-CHANGE] {Id}: a question about the caller was not answered; nothing was changed | Access: {Access} | Column: {Column} | Fault: {Fault} (traceId={TraceId})",
+            id, why, column, fault, traceId);
+        return IpKeyFieldChange.CallerFailure(
+            DataverseUserResponse.Fail(0, RecordCreationRefusal.UpstreamCode, "The caller's rights were not answered."), traceId);
     }
 
     /// <summary>
@@ -438,29 +449,42 @@ internal static partial class IpStageChange
             Guid id, IpKeyFieldChange.StoredRow stored, IpBaseDateChange.WriteAccess? access, IDataverseUserClient user, IGenericEntityService entities,
             ILogger logger, string traceId, CancellationToken ct)
         {
-            Guid actingUser;
+            var asked = new IpCallerQuestions(user);
+            (Guid SystemUserId, DataverseUserResponse? Failure) me;
             try
             {
-                var me = await CallerWriteAuthorization.WhoAmIAsync(user, ct).ConfigureAwait(false);
-                if (me.Failure is not null || access is null)
-                    return (null, NotConfirmed(id, RightUnknownCode, logger, traceId));
-
-                var answers = await access.Probe.GetCallerRightsForRecordsOrUnknownAsync(access.CallerBearerToken, [("sprk_iprights", id)], ct)
-                    .ConfigureAwait(false);
-                if (answers is not { Count: 1 } || answers[0] is not { } rights)
-                    return (null, NotConfirmed(id, RightUnknownCode, logger, traceId));
-
-                if (!rights.HasFlag(AccessRights.Write) || !rights.HasFlag(AccessRights.Append))
-                    return (null, NotConfirmed(id, RightDeniedCode, logger, traceId));
-                actingUser = me.SystemUserId;
+                me = await CallerWriteAuthorization.WhoAmIAsync(asked, ct).ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
-                return (null, NotConfirmed(id, RightFaultedCode, logger, traceId, fault: ex.GetType().Name));
+                return (null, NotAnswered(id, RightFaultedCode, logger, traceId, fault: ex.GetType().Name));
+            }
+
+            if (asked.OneWasNotAnswered)
+                return (null, NotAnswered(id, RightUnknownCode, logger, traceId));
+            if (me.Failure is not null)
+                return (null, NotConfirmed(id, RightUnknownCode, logger, traceId));
+            if (access is null)
+                return (null, NotAnswered(id, RightUnknownCode, logger, traceId));
+
+            try
+            {
+                // The gate's question: None for a right that is denied or not there, null when Dataverse gave no answer.
+                var answer = await access.Probe.GetCallerRightsForAuthorizationGateOrUnknownAsync(access.CallerBearerToken, "sprk_iprights", id, ct)
+                    .ConfigureAwait(false);
+                if (answer is not { } rights)
+                    return (null, NotAnswered(id, RightUnknownCode, logger, traceId));
+
+                if (!rights.HasFlag(AccessRights.Write) || !rights.HasFlag(AccessRights.Append))
+                    return (null, NotConfirmed(id, RightDeniedCode, logger, traceId));
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                return (null, NotAnswered(id, RightFaultedCode, logger, traceId, fault: ex.GetType().Name));
             }
 
             var (confirmed, unconfirmed) = await IpKeyFieldChange.StoredStatusRefusalAsync(id, stored, entities, logger, "[IP-STAGE-CHANGE]", traceId, ct).ConfigureAwait(false);
-            return unconfirmed is null ? (new CallerOnRight(id, actingUser, confirmed!), null) : (null, unconfirmed);
+            return unconfirmed is null ? (new CallerOnRight(id, me.SystemUserId, confirmed!), null) : (null, unconfirmed);
         }
     }
 
@@ -471,7 +495,7 @@ internal static partial class IpStageChange
     /// </summary>
     private sealed class CheckedWrite
     {
-        /// <summary>The entity set of each table a stage change binds. A lookup to any other table is refused (the check faults).</summary>
+        /// <summary>The entity set of each table a stage change binds. A lookup to any other table faults the check, so nothing is written.</summary>
         private static readonly IReadOnlyDictionary<string, string> EntitySetByTable = new Dictionary<string, string>(StringComparer.Ordinal)
         {
             [IpFilingTypeReader.StageTable] = "sprk_ipstage_refs",
@@ -493,8 +517,8 @@ internal static partial class IpStageChange
         /// <summary>
         /// AppendTo on each lookup in <paramref name="fields"/> (<see cref="CallerWriteAuthorization.CheckCallerMayAppendToAsync"/>: record rights,
         /// or the table's privilege for the organization-owned stage and closed reason and for a user). A refused approver is one answer, whether
-        /// they do not exist or are out of the caller's reach; anything else not confirmed is the one 403. A question Dataverse did not answer
-        /// comes back from that shared check as a refusal, so the log says <see cref="AppendToRefusedCode"/> for both (known limit).
+        /// they do not exist or are out of the caller's reach; another refused lookup is the one 403. A lookup that is not confirmed because a
+        /// question got no answer (<see cref="IpCallerQuestions"/>) or the check faulted is 503.
         /// </summary>
         internal static async Task<(CheckedWrite? Write, IResult? Refusal)> CheckLookupsAsync(
             CallerOnRight right, IReadOnlyDictionary<string, object> fields, IDataverseUserClient user, ILogger logger, string traceId, CancellationToken ct)
@@ -505,31 +529,45 @@ internal static partial class IpStageChange
                 var bound = fields.Where(f => f.Value is EntityReference).ToDictionary(f => f.Key, f => (EntityReference)f.Value, StringComparer.Ordinal);
                 var lookups = bound.Select(b =>
                     new DataverseWriteItemMapper.MappedLookup(b.Key, b.Value.LogicalName, EntitySetByTable[b.Value.LogicalName], b.Value.Id)).ToArray();
-                var appendTo = await CallerWriteAuthorization.CheckCallerMayAppendToAsync(user, right.ActingUser, lookups, ct).ConfigureAwait(false);
-                if (appendTo.Denied is null)
+                // Each lookup is asked through its own client, so "no answer" is that lookup's own; they are asked together and read in their order.
+                var checks = lookups.Select(lookup =>
                 {
-                    // Who made the change, in the same write (IpKeyChangePerson): the server's own record of the checked caller, so it is added
-                    // after the lookups they named are confirmed. A write that changes nothing watched leaves the name.
-                    var columns = new Dictionary<string, object>(fields, StringComparer.Ordinal);
-                    if (IpKeyChangePerson.Changes(right.Stored.Row, columns))
-                        IpKeyChangePerson.Set(columns, right.ActingUser);
-                    return (new CheckedWrite(right, columns), null);
+                    var asked = new IpCallerQuestions(user);
+                    return (Asked: asked, Answer: CallerWriteAuthorization.CheckCallerMayAppendToAsync(asked, right.ActingUser, [lookup], ct));
+                }).ToArray();
+                await CallerWriteAuthorization.WhenAllSettledAsync(checks.Select(c => c.Answer)).ConfigureAwait(false);
+
+                foreach (var (asked, answer) in checks)
+                {
+                    var appendTo = await answer.ConfigureAwait(false);
+                    if (appendTo.Denied is null)
+                        continue;
+
+                    var column = appendTo.RefusedColumn;
+                    if (asked.OneWasNotAnswered)
+                        return (null, NotAnswered(id, AppendToFaultedCode, logger, traceId, column));
+
+                    Guid? target = column is not null && bound.TryGetValue(column, out var row) ? row.Id : null;
+                    if (column is not (UserApproverColumn or ContactApproverColumn))
+                        return (null, NotConfirmed(id, AppendToRefusedCode, logger, traceId, column, target));
+
+                    logger.LogWarning("[IP-STAGE-CHANGE] {Id} refused: {Code} | Access: {Access} | Column: {Column} | Target: {Target} (traceId={TraceId})",
+                        id, IpErrorCodes.RecordNotFound, AppendToRefusedCode, column, target, traceId);
+                    return (null, IpKeyFieldChange.Problem(StatusCodes.Status404NotFound, IpErrorCodes.RecordNotFound,
+                        "The approver was not found, or you do not have permission to name them as the approver, so nothing was changed. "
+                        + "Choose another approver, or ask your administrator for access.", traceId));
                 }
 
-                var column = appendTo.RefusedColumn;
-                Guid? target = column is not null && bound.TryGetValue(column, out var row) ? row.Id : null;
-                if (column is not (UserApproverColumn or ContactApproverColumn))
-                    return (null, NotConfirmed(id, AppendToRefusedCode, logger, traceId, column, target));
-
-                logger.LogWarning("[IP-STAGE-CHANGE] {Id} refused: {Code} | Access: {Access} | Column: {Column} | Target: {Target} (traceId={TraceId})",
-                    id, IpErrorCodes.RecordNotFound, AppendToRefusedCode, column, target, traceId);
-                return (null, IpKeyFieldChange.Problem(StatusCodes.Status404NotFound, IpErrorCodes.RecordNotFound,
-                    "The approver was not found, or you do not have permission to name them as the approver, so nothing was changed. "
-                    + "Choose another approver, or ask your administrator for access.", traceId));
+                // Who made the change, in the same write (IpKeyChangePerson): the server's own record of the checked caller, so it is added
+                // after the lookups they named are confirmed. A write that changes nothing watched leaves the name.
+                var columns = new Dictionary<string, object>(fields, StringComparer.Ordinal);
+                if (IpKeyChangePerson.Changes(right.Stored.Row, columns))
+                    IpKeyChangePerson.Set(columns, right.ActingUser);
+                return (new CheckedWrite(right, columns), null);
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
-                return (null, NotConfirmed(id, AppendToFaultedCode, logger, traceId, fault: ex.GetType().Name));
+                return (null, NotAnswered(id, AppendToFaultedCode, logger, traceId, fault: ex.GetType().Name));
             }
         }
     }

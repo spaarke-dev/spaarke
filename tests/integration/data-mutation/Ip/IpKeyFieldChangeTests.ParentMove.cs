@@ -18,6 +18,7 @@ using Sprk.Bff.Api.Services.Ip.Engine;
 using Sprk.Bff.Api.Tests.AccessControl;
 using Sprk.Bff.Api.Tests.DataMutation.ExternalAccess;
 using Xunit;
+using static Sprk.Bff.Api.Tests.Integration.DataMutation.Ip.IpLogLines;
 
 namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Ip;
 
@@ -449,7 +450,7 @@ public partial class IpKeyFieldChangeTests
 
         Unsettled(result, says ? [SetTheDateAgainText] : []);
         _transactions.Should().ContainSingle("the look writes nothing");
-        _moveLog.Messages.Should().NotContain(m => m.Contains("2023-", StringComparison.Ordinal) || m.Contains("2024-", StringComparison.Ordinal));
+        _moveLog.Messages.Should().NotContain(m => NamesYear(m, "2023-") || NamesYear(m, "2024-"));
     }
 
     [Fact]
@@ -463,7 +464,8 @@ public partial class IpKeyFieldChangeTests
         action["sprk_basedate"].Should().Be(new DateTime(2023, 6, 1));
         var line = _moveLog.Entries.Should().ContainSingle(e => e.Message.Contains("ip_key_change.second_request_not_recorded", StringComparison.Ordinal)).Subject;
         line.Level.Should().Be(LogLevel.Error);
-        line.Message.Should().Contain(RightId.ToString("D")).And.NotContain("2023-");
+        line.Message.Should().Contain(RightId.ToString("D"));
+        NamesYear(line.Message, "2023-").Should().BeFalse("ids and codes only");
     }
 
     /// <summary>Where it is not raised, the answer says that the Action is missing, unless the right is back on its earlier filing type.</summary>
