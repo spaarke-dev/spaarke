@@ -1008,6 +1008,10 @@ public sealed class DailyBriefingCollectorTests
         query.ZoneReads.Should().OnlyContain(r => r.EndsWith($"as {SystemUserId}"), "the time zone is read AS the caller (no app-only client)");
     }
 
+    /// <summary>The Overdue read of events has an end and no start; the Upcoming one has both.</summary>
+    private static bool IsOverdueRead((string EntitySet, string Query, Guid Caller) call) =>
+        call.EntitySet == "sprk_events" && call.Query.Contains("OnOrBefore") && !call.Query.Contains("OnOrAfter");
+
     [Fact]
     public async Task CollectAsync_OverdueCutoffAndToDoFloor_AreTheCallersLocalDay()
     {
@@ -1016,9 +1020,13 @@ public sealed class DailyBriefingCollectorTests
 
         await SutAt(query, PeopleResolver(AllSets)).CollectAsync(SystemUserId, DailyBriefingCollector.BriefingWindowOptions.Default, CancellationToken.None);
 
-        inner.Calls.Where(c => c.EntitySet == "sprk_events" && c.Query.Contains("OnOrBefore"))
+        inner.Calls.Where(c => IsOverdueRead(c))
             .Should().NotBeEmpty().And.OnlyContain(c => c.Query.Contains("PropertyValue='2026-10-04'"),
                 "overdue = due before the local today Oct 5 (D-43), i.e. on or before Oct 4; the UTC day gave 2026-10-05");
+        inner.Calls.Where(c => c.EntitySet == "sprk_events" && !IsOverdueRead(c))
+            .Should().NotBeEmpty().And.OnlyContain(c => c.Query.Contains("OnOrAfter(PropertyName='sprk_duedate',PropertyValue='2026-10-05')")
+                                                        && c.Query.Contains("OnOrBefore(PropertyName='sprk_duedate',PropertyValue='2026-10-10')"),
+                "upcoming = due from the local today Oct 5 to five days after it, so a task due today is in exactly one task channel");
         inner.Calls.Where(c => c.EntitySet == "sprk_todos")
             .Should().NotBeEmpty().And.OnlyContain(c => c.Query.Contains("OnOrAfter(PropertyName='sprk_duedate',PropertyValue='2026-10-05')"),
                 "a to-do due today (Oct 5 for the caller) stays in the digest");
@@ -1031,7 +1039,7 @@ public sealed class DailyBriefingCollectorTests
 
         await SutAt(query, PeopleResolver(AllSets)).CollectAsync(SystemUserId, DailyBriefingCollector.BriefingWindowOptions.Default, CancellationToken.None);
 
-        query.Calls.Where(c => c.EntitySet == "sprk_events" && c.Query.Contains("OnOrBefore"))
+        query.Calls.Where(c => IsOverdueRead(c))
             .Should().OnlyContain(c => c.Query.Contains("PropertyValue='2026-10-05'"));
     }
 
@@ -1054,7 +1062,7 @@ public sealed class DailyBriefingCollectorTests
             .CollectAsync(SystemUserId, DailyBriefingCollector.BriefingWindowOptions.Default, CancellationToken.None);
 
         await act.Should().NotThrowAsync("only the caller's own cancellation may propagate; a timeout dates by UTC");
-        inner.Calls.Where(c => c.EntitySet == "sprk_events" && c.Query.Contains("OnOrBefore"))
+        inner.Calls.Where(c => IsOverdueRead(c))
             .Should().OnlyContain(c => c.Query.Contains("PropertyValue='2026-10-05'"));
     }
 
@@ -1118,14 +1126,14 @@ public sealed class DailyBriefingCollectorTests
     }
 
     /// <summary>
-    /// Evaluates the task channels' date clauses on sprk_events the way Dataverse would, for a caller whose local
-    /// today is <paramref name="today"/>: <c>NextXDays(X, N)</c> is today ≤ X ≤ today + N, <c>OnOrBefore(X, D)</c> is
-    /// X ≤ D, clauses joined by <c>or</c>. A fake that ignored the filter could not tell which column decides.
+    /// Evaluates the task channels' date clauses on sprk_events the way Dataverse would: <c>OnOrAfter(X, D)</c> is X ≥ D,
+    /// <c>OnOrBefore(X, D)</c> is X ≤ D, and a row has to meet every clause. A fake that ignored the filter could not tell
+    /// which column decides.
     /// </summary>
-    private sealed class DateEvaluatingEventsQuery(IImpersonatedCommunicationQuery inner, DateOnly today) : IImpersonatedCommunicationQuery
+    private sealed class DateEvaluatingEventsQuery(IImpersonatedCommunicationQuery inner) : IImpersonatedCommunicationQuery
     {
         private static readonly System.Text.RegularExpressions.Regex Clause = new(
-            @"Microsoft\.Dynamics\.CRM\.(?<op>NextXDays|OnOrBefore)\(PropertyName='(?<col>\w+)',PropertyValue='?(?<val>[^')]+)'?\)");
+            @"Microsoft\.Dynamics\.CRM\.(?<op>OnOrAfter|OnOrBefore)\(PropertyName='(?<col>\w+)',PropertyValue='?(?<val>[^')]+)'?\)");
 
         public async Task<IReadOnlyList<Dictionary<string, JsonElement>>> QueryAsync(
             string entitySetName, string? odataQuery, Guid callerSystemUserId, CancellationToken ct)
@@ -1140,13 +1148,11 @@ public sealed class DailyBriefingCollectorTests
                 if (!row.TryGetValue(m.Groups["col"].Value, out var v) || v.ValueKind != JsonValueKind.String)
                     return false;
                 var day = DateOnly.Parse(v.GetString()!, System.Globalization.CultureInfo.InvariantCulture);
-                var arg = m.Groups["val"].Value;
-                return m.Groups["op"].Value == "NextXDays"
-                    ? day >= today && day <= today.AddDays(int.Parse(arg, System.Globalization.CultureInfo.InvariantCulture))
-                    : day <= DateOnly.Parse(arg, System.Globalization.CultureInfo.InvariantCulture);
+                var arg = DateOnly.Parse(m.Groups["val"].Value, System.Globalization.CultureInfo.InvariantCulture);
+                return m.Groups["op"].Value == "OnOrAfter" ? day >= arg : day <= arg;
             }
 
-            return rows.Where(r => clauses.Any(m => Holds(r, m))).ToList();
+            return rows.Where(r => clauses.All(m => Holds(r, m))).ToList();
         }
     }
 
@@ -1174,7 +1180,7 @@ public sealed class DailyBriefingCollectorTests
         inner.Add("sprk_events", DatedEventRow(dueYesterday, "Due yesterday", "2026-10-04", "2026-10-20"), dueYesterday);
         inner.Add("sprk_events", DatedEventRow(dueThreeDaysAgo, "Due three days ago", "2026-10-02", "2026-10-20"), dueThreeDaysAgo);
         inner.Add("sprk_events", DatedEventRow(dueToday, "Due today", "2026-10-05", "2026-10-20"), dueToday);
-        var query = new EasternCallerQuery(new DateEvaluatingEventsQuery(inner, new DateOnly(2026, 10, 5)));
+        var query = new EasternCallerQuery(new DateEvaluatingEventsQuery(inner));
         var resolver = PeopleResolver(new Dictionary<string, Guid[]>
         {
             ["sprk_event"] = new[] { dueYesterday, dueThreeDaysAgo, dueToday },
@@ -1215,7 +1221,7 @@ public sealed class DailyBriefingCollectorTests
         inner.Add("sprk_events", DatedEventRow(rescheduled, "Rescheduled", "2026-10-08", "2026-09-20"), rescheduled);
         inner.Add("sprk_events", DatedEventRow(dueOct9, "Due Oct 9", "2026-10-09", "2026-10-06"), dueOct9);
         inner.Add("sprk_events", DatedEventRow(dueOct7, "Due Oct 7", "2026-10-07", "2026-10-30"), dueOct7);
-        var query = new EasternCallerQuery(new DateEvaluatingEventsQuery(inner, new DateOnly(2026, 10, 5)));
+        var query = new EasternCallerQuery(new DateEvaluatingEventsQuery(inner));
 
         var request = await SutAt(query, PeopleResolver(new Dictionary<string, Guid[]>
         {
