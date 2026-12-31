@@ -1,5 +1,9 @@
 using System.Text.RegularExpressions;
+using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
+using Spaarke.Rules.Data;
+using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.Ip.Renewals;
 using Sprk.Bff.Api.Services.RecordCreation;
 using Sprk.Bff.Api.Services.Rules.Closures;
@@ -258,6 +262,48 @@ public sealed class IpRenewalW5ColumnGuardTests
         Assert.Equal(fires ? [$"{Reader} may only read the W5-only column {column}"] : [], problems);
     }
 
+    /// <summary>
+    /// The BFF types that may take the renewal fact's columns or the fact itself from <c>IpFactRows</c>, or that list from <c>IpFactSource</c>: it gives the outcome and
+    /// the paid date without a name in the text (uac-r2, 2026-12-31). A new one goes to uac-r2 with its line.
+    /// </summary>
+    internal static readonly IReadOnlyDictionary<string, string> RenewalFactUsers = new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+        ["IpFactSource"] = "reads the facts of a right",
+    };
+
+    private static readonly IReadOnlySet<string> RenewalFactParts = new HashSet<string>(StringComparer.Ordinal)
+    {
+        $"{typeof(IpFactRows).FullName}::{nameof(IpFactRows.RenewalColumns)}",
+        $"{typeof(IpFactRows).FullName}::{nameof(IpFactRows.RenewalOf)}",
+        $"{typeof(IpFactSource).FullName}::{nameof(IpFactSource.RenewalColumns)}",
+    };
+
+    /// <summary>"Type: part" for every outermost type of a compiled file that uses one of <see cref="RenewalFactParts"/>: a call, a method kept as a delegate, or a field.</summary>
+    private static List<string> RenewalFactUsesIn(string path) =>
+        IlCallScan.FileUses(path).Where(u => u.Target is not null).Select(u => (u.Method, Part: $"{u.Target!.Type}::{u.Target.Member}"))
+            .Concat(IlCallScan.FileLoads(path).Where(l => l.OpCode == "ldsfld").Select(l => (l.Method, Part: l.Value)))
+            .Where(u => RenewalFactParts.Contains(u.Part))
+            .Select(u => $"{u.Method.Split("::")[0].Split('+', '/')[0].Split('.')[^1]}: {u.Part.Split('.')[^1]}")
+            .Distinct().Order(StringComparer.Ordinal).ToList();
+
+    [Fact(DisplayName = "IP renewal W5: only the listed types take the renewal fact's columns, or the fact, from Spaarke.Rules.Data")]
+    public void OnlyTheListedTypes_TakeTheRenewalFact()
+    {
+        var users = RenewalFactUsesIn(typeof(Program).Assembly.Location).Select(u => u.Split(':')[0]).Distinct();
+
+        Assert.Equal(RenewalFactUsers.Keys.Order(StringComparer.Ordinal), users.Order(StringComparer.Ordinal));
+    }
+
+    [Fact(DisplayName = "IP renewal W5 controls: a taker of either list of the renewal's columns, and one of the fact (called or kept as a delegate), fire; one of another fact does not")]
+    public void TheRenewalFactPin_MustFireAndMustNotFire() =>
+        Assert.Equal(
+            new[]
+            {
+                "RenewalFactControlColumns: IpFactRows::RenewalColumns", "RenewalFactControlDelegate: IpFactRows::RenewalOf",
+                "RenewalFactControlOf: IpFactRows::RenewalOf", "RenewalFactControlSourceColumns: IpFactSource::RenewalColumns",
+            },
+            RenewalFactUsesIn(typeof(IpRenewalW5ColumnGuardTests).Assembly.Location).Where(u => u.StartsWith("RenewalFactControl", StringComparison.Ordinal)));
+
     /// <summary>The types that may read a period's row (task 405n: the renewal comparison and its guard), and the ones among them that may take more of it than
     /// <see cref="ForEveryReader"/>.</summary>
     private static readonly Type[] RowReaders =
@@ -365,4 +411,34 @@ internal static class RenewalRowControlEveryValue
 internal static class RenewalRowControlState
 {
     internal static bool Run(IpRenewalRowRead row) => row.State == IpRenewalRowState.Found && row.Outcome is null;
+}
+
+/// <summary>MUST FIRE: the columns of the renewal fact, for a query of its own.</summary>
+internal static class RenewalFactControlColumns
+{
+    internal static ColumnSet Run() => new([.. IpFactRows.RenewalColumns]);
+}
+
+/// <summary>MUST FIRE: the same list through the fact source.</summary>
+internal static class RenewalFactControlSourceColumns
+{
+    internal static int Run() => IpFactSource.RenewalColumns.Count;
+}
+
+/// <summary>MUST FIRE: the fact of a row it was handed.</summary>
+internal static class RenewalFactControlOf
+{
+    internal static DateOnly? Run(Entity row) => IpFactRows.RenewalOf(row).PaidOn;
+}
+
+/// <summary>MUST FIRE: the function kept as a delegate.</summary>
+internal static class RenewalFactControlDelegate
+{
+    internal static Func<Entity, object> Run() => IpFactRows.RenewalOf;
+}
+
+/// <summary>MUST NOT FIRE: another fact, with its columns.</summary>
+internal static class RenewalFactControlOffice
+{
+    internal static (int Columns, string? Code) Run(Entity row) => (IpFactRows.OfficeColumns.Count, IpFactRows.OfficeOf(row).St3Code);
 }
