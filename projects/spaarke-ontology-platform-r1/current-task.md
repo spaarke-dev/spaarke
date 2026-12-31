@@ -70,6 +70,10 @@
   term go into `unjudged` (else the ClearedObserved stamp floods at release), resolvedon = lastevaluated. They accepted all of it.
   An open Signal whose record gets flagged is closed as Baselined, no record for the Signal; they tell the owner and report if the owner wants it otherwise.
   They ask ebilling about unreleased invoices in `FinanceBaseValues`. Their Signals PR comes to us at a full SHA, after the columns are on dev and exported.
+  Closing rules answered 2026-12-31: visible subject whose only `exists` row is flagged = closes ConditionCleared; only hidden by an unreleased batch = `unjudged` (second
+  query without the batch term, open non-hit Signals only; a fault plans nothing), because a Do-lane item would not rise again and would get a false Decision Record.
+  Supersede of a hidden subject stays; a FLAGGED subject closes Baselined BEFORE the supersede step. PR must show reads and time for one trigger and one on-demand run,
+  and that a missing column is not redelivered. Six tests named in the message.
 - **Data onboarding** (verify): their PRs 045, 046 and 036a come to us before merge; conditions are in the archive (D-240 to D-242).
 - **Older ebilling and mcp-r1 sign-off conditions** (verify, before relying on one): in the archive under "Open items".
 
