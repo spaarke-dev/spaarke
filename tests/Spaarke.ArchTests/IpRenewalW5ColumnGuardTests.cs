@@ -265,12 +265,14 @@ public sealed class IpRenewalW5ColumnGuardTests
     }
 
     /// <summary>
-    /// The BFF types that may take the renewal fact's columns or the fact itself from <c>IpFactRows</c>, or that list from <c>IpFactSource</c>: it gives the outcome and
+    /// The types of the BFF, and those of <c>Spaarke.Rules.Data</c> besides <c>IpFactRows</c> itself, that may take the renewal fact's columns or the fact itself from <c>IpFactRows</c>, or that list from <c>IpFactSource</c>: it gives the outcome and
     /// the paid date without a name in the text (uac-r2, 2026-12-31). A new one goes to uac-r2 with its line.
     /// </summary>
     internal static readonly IReadOnlyDictionary<string, string> RenewalFactUsers = new Dictionary<string, string>(StringComparer.Ordinal)
     {
         ["IpFactSource"] = "reads the facts of a right",
+        ["IpFactPageReader"] = "reads the facts of a page of rights as a background application; hands on documents, no row",
+        ["IpFactReadList"] = "names the columns a run must be able to read; takes no row",
     };
 
     private static readonly IReadOnlySet<string> RenewalFactParts = new HashSet<string>(StringComparer.Ordinal)
@@ -291,7 +293,8 @@ public sealed class IpRenewalW5ColumnGuardTests
     [Fact(DisplayName = "IP renewal W5: only the listed types take the renewal fact's columns, or the fact, from Spaarke.Rules.Data")]
     public void OnlyTheListedTypes_TakeTheRenewalFact()
     {
-        var users = RenewalFactUsesIn(typeof(Program).Assembly.Location).Select(u => u.Split(':')[0]).Distinct();
+        var users = RenewalFactUsesIn(typeof(Program).Assembly.Location).Concat(RenewalFactUsesIn(typeof(IpFactRows).Assembly.Location))
+            .Select(u => u.Split(':')[0]).Where(type => type != nameof(IpFactRows)).Distinct();
 
         Assert.Equal(RenewalFactUsers.Keys.Order(StringComparer.Ordinal), users.Order(StringComparer.Ordinal));
     }

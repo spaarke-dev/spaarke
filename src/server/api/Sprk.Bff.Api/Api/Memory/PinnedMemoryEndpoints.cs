@@ -944,15 +944,8 @@ public static class PinnedMemoryEndpoints
 
     internal static PinDto ToDto(PinnedContextItem pin)
     {
-        // The wire id is the {pinId} portion of the Cosmos document id, NOT the full doc id.
-        // Recovered via prefix stripping; mirrors ManagePinnedContextHandler.ExtractPinIdFromDocumentId.
-        var prefix = $"{PinnedContextRepository.IdPrefix}_{pin.TenantId}_";
-        var wireId = pin.Id.StartsWith(prefix, StringComparison.Ordinal)
-            ? pin.Id.Substring(prefix.Length)
-            : pin.Id;
-
         return new PinDto(
-            PinId: wireId,
+            PinId: PinIdOf(pin),
             PinType: PinTypeToWire(pin.PinType),
             Title: pin.Title,
             Content: pin.Content,
@@ -960,6 +953,16 @@ public static class PinnedMemoryEndpoints
             CreatedAt: pin.CreatedAt,
             UpdatedAt: pin.UpdatedAt,
             CreatedBy: pin.CreatedBy);
+    }
+
+    /// <summary>
+    /// The {pinId} portion of the Cosmos document id, which the routes and the repository take. Recovered via prefix stripping;
+    /// mirrors ManagePinnedContextHandler.ExtractPinIdFromDocumentId.
+    /// </summary>
+    internal static string PinIdOf(PinnedContextItem pin)
+    {
+        var prefix = $"{PinnedContextRepository.IdPrefix}_{pin.TenantId}_";
+        return pin.Id.StartsWith(prefix, StringComparison.Ordinal) ? pin.Id[prefix.Length..] : pin.Id;
     }
 }
 

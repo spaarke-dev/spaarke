@@ -36,6 +36,7 @@ public sealed class IpRenewalReadRightsGuardTests
     private static readonly IReadOnlyDictionary<string, string> Exceptions = new Dictionary<string, string>(StringComparer.Ordinal)
     {
         ["Spaarke.Rules.Data/IpRenewalHistorySource.cs"] = "the reads themselves; their callers are listed here",
+        ["Spaarke.Rules.Data/IpFactPageReader.cs"] = "a page of rights for a background run, as the application (task 414c): rights found ordinary only, and it answers no person",
         ["Services/Ip/Renewals/IpRenewalReadRights.cs"] = "the object that asks: it reads which rows a right has, and nothing else of them",
         ["Services/Ip/Renewals/IpRenewalPeriodWriter.cs"] = "W3, background: the application's own rows",
         ["Services/Ip/Renewals/IpRenewalDecisionWriter.cs"] = "W5: its person's entries take the question about Write, and its look has pinned callers (IpRenewalDecisionWriterCallerGuardTests)",

@@ -185,6 +185,7 @@ public class IpRenewalPeriodWriterCallerGuardTests
     internal static readonly IReadOnlyDictionary<string, string> RenewalTableFiles = new Dictionary<string, string>(StringComparer.Ordinal)
     {
         ["Spaarke.Rules.Data/IpRenewalHistorySource.cs"] = "THE read of the history",
+        ["Spaarke.Rules.Data/IpFactReadList.cs"] = "the names of the tables and columns a run must be able to read; it reads no row",
         ["Services/Ip/Renewals/IpRenewalReadRights.cs"] = "a person's rights on the rows; it reads only which rows a right has",
         ["Services/Ip/Renewals/IpRenewalPeriodWriter.cs"] = "W3: the state of one row, and whether an id is taken",
         ["Services/Ip/Renewals/IpRenewalDecisionWriter.cs"] = "W5: its one row, by the judge's per-row check",
