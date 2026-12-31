@@ -38,8 +38,8 @@ internal sealed record RenewalFindingWork(Guid RightId, Func<IReadOnlyList<Renew
 /// (<see cref="QuietUntil"/>), or until the date it shows is another one. The quiet time belongs to the right, the period and the member: another kind of finding, or another state of
 /// the Task's seal, does not end it. A person who opens the Task again ends it. A Task that a person deleted is made once more, with the next generation.</para>
 /// <para><b>Order.</b> The state <c>making</c> is stored before the create, before the Task is opened again and before a write that changes the assignee, so that a stop in between is
-/// seen: the same Task is then found, or made with the same id, and a cancel after it is a new one. When the write that opens it again is not done, what was stored before is stored
-/// again. Every write of the Task is conditional on the version it was read at. A fault is counted, never thrown, and the next pass tries again.</para>
+/// seen: the same Task is then found, or made with the same id, and a cancel after it is a new one. The lines that a write shows are stored before that write, so that a cancel
+/// after it is about them; when the write is not done, the lines from before are stored again. Every write of the Task is conditional on the version it was read at. A fault is counted, never thrown, and the next pass tries again.</para>
 /// <para><b>Assignee.</b> <see cref="RenewalFindingAssignee"/> is asked at each write of the Task and when the paralegal is another one. Only an assignee this class set is taken
 /// away. No answer changes nothing.
 /// Once a person cleared or changed the assignee, this class sets nobody on that Task again, also when the paralegal is another one.</para>
@@ -352,31 +352,27 @@ internal sealed class RenewalFindingTasks
                 body[AssignedToColumn] = assign.Contact is { } contact ? new EntityReference("contact", contact) : null;
 
             var (before, lines) = (_kept, IsCancelled(task) ? _quiet : work.Stored.FindingLines(_right));
-            if (open || assign.Write)
+            if (body.Count > 0)
             {
-                // Opened again it shows these lines, so a cancel after this is about them. An assignee that a person set is not named as the check's own.
-                var making = _kept with { State = RenewalFindingTaskStates.Making, Asked = isOwn ? assign.Asked : null };
-                if (!await SaveAsync(making, open ? Shown() : lines).ConfigureAwait(false))
+                // The Task shows these lines from this write on, so a cancel after it is about them. An assignee that a person set is not named as the check's own.
+                var making = open || assign.Write ? _kept with { State = RenewalFindingTaskStates.Making, Asked = isOwn ? assign.Asked : null }
+                    : _kept.State == RenewalFindingTaskStates.Quieted ? _kept with { State = RenewalFindingTaskStates.Made } // A person opened it: the next cancel is a new one.
+                    : _kept;
+                if (!await SaveAsync(making, Shown()).ConfigureAwait(false))
                     return;
-            }
-
-            if (open)
-            {
-                if (!await OpenAsync(task, body, before, lines).ConfigureAwait(false))
+                // On an open Task the state "making" stays when the assignee was in the write, as it can have been done although its answer was lost.
+                if (!await UpdateShownAsync(task, body, !open && assign.Write ? making : before, lines).ConfigureAwait(false))
                     return;
-                Counts = Counts with { FindingTasksReopened = 1 };
-            }
-            else if (body.Count > 0 && !await UpdateAsync(task, body).ConfigureAwait(false))
-            {
-                return;
+                if (open)
+                    Counts = Counts with { FindingTasksReopened = 1 };
             }
 
             var assigned = assign.Write ? assign.Contact : isOwn ? task.AssignedTo : _kept.Assigned;
             await SaveAsync(_kept with { State = RenewalFindingTaskStates.Made, TextHash = hash, Assigned = assigned, Asked = assign.Asked }, Shown()).ConfigureAwait(false);
         }
 
-        /// <summary>The write that opens the Task again. When it is not done, <paramref name="before"/> and <paramref name="lines"/> are stored again: nobody saw the new lines.</summary>
-        private async Task<bool> OpenAsync(TaskRow task, Dictionary<string, object?> body, RenewalFindingTaskRow before, IReadOnlyList<RenewalFindingLineRow> lines)
+        /// <summary>The write of the Task after its lines were stored. When it is not done, <paramref name="before"/> and <paramref name="lines"/> are stored again: nobody saw the new lines.</summary>
+        private async Task<bool> UpdateShownAsync(TaskRow task, Dictionary<string, object?> body, RenewalFindingTaskRow before, IReadOnlyList<RenewalFindingLineRow> lines)
         {
             var isDone = false;
             try

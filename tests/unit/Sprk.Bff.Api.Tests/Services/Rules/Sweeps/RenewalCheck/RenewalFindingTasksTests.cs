@@ -472,6 +472,57 @@ public sealed class RenewalFindingTasksTests
         (await world.LinesAsync()).Should().Equal((1, RenewalMembers.Due, Today.PlusDays(30)), (2, RenewalMembers.Due, Today.PlusDays(30)));
     }
 
+    /// <summary>The same for a line that was added to an open Task, also when a person had opened that Task again after a cancel.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ACancelAfterALineWasAdded_IsNotLost_WhenTheStoreFails(bool openedByAPerson)
+    {
+        var world = await World.CreateAsync();
+        await world.KeepAsync(0, Far);
+        if (openedByAPerson)
+        {
+            world.Close(EventStatusCode.Cancelled);
+            await world.KeepAsync(1, Far);
+            world.Close(EventStatusCode.Open);
+        }
+
+        var sent = world.Sent.Count;
+        world.World.Table.WriteFaultOf = _ => world.Sent.Count > sent ? new TimeoutException("the store") : null;
+        (await world.KeepAsync(2, Far, Second)).FindingTasksNotDone.Should().Be(1);
+        world.Text.Should().Be(RenewalFindingText.Of([Far, Second]));
+        world.World.Table.WriteFaultOf = null;
+        world.Close(EventStatusCode.Cancelled);
+
+        await world.KeepAsync(3, Far, Second);
+
+        world.Status.Should().Be(EventStatusCode.Cancelled);
+        (await world.LinesAsync()).Should().Equal((1, RenewalMembers.Due, Today.PlusDays(17)), (2, RenewalMembers.Due, Today.PlusDays(17)));
+    }
+
+    /// <summary>A line that could not be added to an open Task was seen by nobody, so a cancel is not about it.</summary>
+    [Fact]
+    public async Task ALineThatWasNotAdded_ComesBackAfterACancel()
+    {
+        var world = await World.CreateAsync();
+        await world.KeepAsync(0, Far);
+        var (kept, lines) = (await world.KeptAsync(), await world.LinesAsync());
+        world.BeforeWrite = () =>
+        {
+            world.BeforeWrite = null;
+            throw new TimeoutException("the update");
+        };
+        (await world.KeepAsync(1, Far, Second)).FindingTasksNotDone.Should().Be(1);
+        (await world.KeptAsync()).Should().Be(kept);
+        (await world.LinesAsync()).Should().Equal(lines);
+        world.Close(EventStatusCode.Cancelled);
+
+        await world.KeepAsync(2, Far, Second);
+
+        world.Status.Should().Be(EventStatusCode.Open);
+        world.Text.Should().Be(RenewalFindingText.Of([Second]));
+    }
+
     /// <summary>When the Task could not be opened again, a line that nobody saw is not taken for a cancelled one, also when the pass is being stopped.</summary>
     [Theory]
     [InlineData("version")]
