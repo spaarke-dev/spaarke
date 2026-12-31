@@ -119,6 +119,8 @@ public class AnalysisDocumentLoader
         DocumentEntity document,
         CancellationToken cancellationToken)
     {
+        var heading = $"[Document: {ModelFileName.Of(document.Name)}]";
+
         // Check if document has SPE file reference
         var hasValidGraphIds = !string.IsNullOrEmpty(document.GraphDriveId) && !string.IsNullOrEmpty(document.GraphItemId);
         if (!hasValidGraphIds)
@@ -127,7 +129,7 @@ public class AnalysisDocumentLoader
                 "Document {DocumentId} has no SPE file reference (HasFile={HasFile}, DriveId={DriveId}, ItemId={ItemId})",
                 document.Id, document.HasFile, document.GraphDriveId, document.GraphItemId);
 
-            return DocumentTextRead.NotRead($"[Document: {ModelFileName.Of(document.Name)}]\n\nNo file content available for this document.");
+            return DocumentTextRead.NotRead($"{heading}\n\nNo file content available for this document.");
         }
 
         // Check if file type is supported for extraction
@@ -140,7 +142,7 @@ public class AnalysisDocumentLoader
                 "File type {Extension} is not supported for text extraction (Document: {DocumentId})",
                 extension, document.Id);
 
-            return DocumentTextRead.NotRead($"[Document: {ModelFileName.Of(document.Name)}]\n\nFile type '{extension}' is not supported for text extraction.");
+            return DocumentTextRead.NotRead($"{heading}\n\nFile type '{extension}' is not supported for text extraction.");
         }
 
         try
@@ -149,7 +151,7 @@ public class AnalysisDocumentLoader
             if (!await _containerResolver.IsDocumentPointerContainerAllowedAsync(
                     document.Id, document.GraphDriveId, document.GraphItemId, cancellationToken))
             {
-                return DocumentTextRead.Faulted($"[Document: {ModelFileName.Of(document.Name)}]\n\nThe document's file in storage could not be verified.");
+                return DocumentTextRead.Faulted($"{heading}\n\nThe document's file in storage could not be verified.");
             }
 
             _logger.LogInformation(
@@ -182,7 +184,7 @@ public class AnalysisDocumentLoader
             if (fileStream == null)
             {
                 _logger.LogWarning("Failed to download document {DocumentId} from SPE - stream is null", document.Id);
-                return DocumentTextRead.Faulted($"[Document: {ModelFileName.Of(document.Name)}]\n\nFailed to download file from storage.");
+                return DocumentTextRead.Faulted($"{heading}\n\nFailed to download file from storage.");
             }
 
             var streamLength = fileStream.CanSeek ? fileStream.Length : -1;
@@ -205,7 +207,7 @@ public class AnalysisDocumentLoader
                     "Text extraction failed for document {DocumentId}: {Error}",
                     document.Id, extractionResult.ErrorMessage);
 
-                return DocumentTextRead.Faulted($"[Document: {ModelFileName.Of(document.Name)}]\n\nText extraction failed: {extractionResult.ErrorMessage}");
+                return DocumentTextRead.Faulted($"{heading}\n\nText extraction failed: {extractionResult.ErrorMessage}");
             }
 
             if (extractionResult.IsVisionRequired)
@@ -214,7 +216,7 @@ public class AnalysisDocumentLoader
                     "Document {DocumentId} is an image file requiring vision model processing",
                     document.Id);
 
-                return DocumentTextRead.NotRead($"[Document: {ModelFileName.Of(document.Name)}]\n\n[Image file - vision analysis not yet integrated for Analysis feature]");
+                return DocumentTextRead.NotRead($"{heading}\n\n[Image file - vision analysis not yet integrated for Analysis feature]");
             }
 
             _logger.LogInformation(
@@ -226,7 +228,7 @@ public class AnalysisDocumentLoader
         catch (Exception ex)
         {
             _logger.LogError(ex, "Error extracting text from document {DocumentId}", document.Id);
-            return DocumentTextRead.Faulted($"[Document: {ModelFileName.Of(document.Name)}]\n\nError extracting text: {ex.Message}");
+            return DocumentTextRead.Faulted($"{heading}\n\nError extracting text: {ex.Message}");
         }
     }
 

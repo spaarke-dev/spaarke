@@ -6,7 +6,8 @@ namespace Sprk.Bff.Api.Services.Ai.Sessions;
 
 /// <summary>
 /// A file name as the model reads it: every text for the model that names a file takes the name from here, so a name stays
-/// one short name in it. Files are found by their id, which is not changed; people see the name as it is.
+/// one short name in it. Files are found by their id, which is not changed. People see this form too where
+/// person and model share one text or result (notes, citations, search rows).
 /// </summary>
 internal static class ModelFileName
 {

@@ -797,6 +797,24 @@ describe('SprkChat - Citations Integration', () => {
       await expectPlainNoteAndMarkdownRest();
     });
 
+    it('keeps a marker in the note as text when the answer has citations', async () => {
+      const user = await renderChatWithSession();
+
+      await sendMessageAndStream(user, 'Summarize', [
+        { type: 'token', content: '"Lease[1].pdf" was not read.\n\n', data: { plainWords: true } },
+        { type: 'token', content: 'The rent is due monthly [1].' },
+        {
+          type: 'citations',
+          content: null,
+          data: { citations: [{ id: 1, sourceName: 'Other.pdf', page: 1, excerpt: 'Rent.', chunkId: 'c1' }] },
+        },
+        { type: 'done', content: null },
+      ]);
+
+      await waitFor(() => expect(screen.getAllByTestId('citation-marker-1')).toHaveLength(1));
+      expect(screen.getByText(/"Lease\[1\]\.pdf" was not read\./)).toBeInTheDocument();
+    });
+
     it('shows the note of a reopened conversation as written', async () => {
       mockFetch.mockImplementation((url: string) =>
         Promise.resolve(
