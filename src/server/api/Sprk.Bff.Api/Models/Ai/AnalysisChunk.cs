@@ -58,6 +58,13 @@ namespace Sprk.Bff.Api.Models.Ai;
 /// A stable code beside <paramref name="Error"/>, for an error the person can do something about: the client chooses its text by it.
 /// Omitted when there is none.
 /// </param>
+/// <param name="SourceFiles">
+/// On the terminal <c>complete</c> chunk of a run over session files: the names of the files whose text was used. Omitted otherwise.
+/// </param>
+/// <param name="FileNotes">
+/// Beside <paramref name="SourceFiles"/>: what to tell the person of the files uploaded after the newest used one that the
+/// assistant does not use. Omitted when there is nothing to tell.
+/// </param>
 public record AnalysisChunk(
     [property: JsonPropertyName("type")] string Type,
     [property: JsonPropertyName("content")] string Content,
@@ -76,7 +83,13 @@ public record AnalysisChunk(
     string? ConsumerType = null,
     [property: JsonPropertyName("errorCode")]
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    string? ErrorCode = null)
+    string? ErrorCode = null,
+    [property: JsonPropertyName("sourceFiles")]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    IReadOnlyList<string>? SourceFiles = null,
+    [property: JsonPropertyName("fileNotes")]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    IReadOnlyList<string>? FileNotes = null)
 {
     /// <summary>
     /// Create a content chunk (streaming partial result).

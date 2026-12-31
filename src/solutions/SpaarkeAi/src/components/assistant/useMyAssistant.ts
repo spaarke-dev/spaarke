@@ -12,7 +12,8 @@
  * (`source=user`) via `POST /api/memory/user/seed` (FR-F3 / D-042-01 un-deferral) so the stated profile
  * becomes the baseline the evolvable learned-memory store carries. The subject (systemuserid) is resolved
  * SERVER-side from the auth context — never sent from the client. The seed is best-effort: a failure NEVER
- * blocks the profile save (mirrors the erase's best-effort memory call). This is the ONLY user-initiated
+ * blocks the profile save (mirrors the erase's best-effort memory call); `onSubmit` then resolves with a note for
+ * the user. This is the ONLY user-initiated
  * memory-WRITE path — `memory.write` (task 057) is AI-initiated only. The ERASURE path honors F5 by calling
  * the EXISTING `DELETE /api/memory/user` governance endpoint (task 052).
  *
@@ -52,6 +53,10 @@ export interface UseMyAssistantOptions {
   enabled?: boolean;
 }
 
+/** Shown when the profile is saved and the seed call is answered not ok or fails. */
+const MEMORY_NOT_SEEDED_NOTE =
+  'Your profile is saved. The assistant could not take it over into its memory.';
+
 export interface UseMyAssistantResult {
   open: boolean;
   openDialog: () => void;
@@ -61,7 +66,8 @@ export interface UseMyAssistantResult {
   practiceAreas: PracticeArea[];
   workOffices: WorkOffice[];
   initialValues: Partial<UserProfileFormValues>;
-  onSubmit: (values: UserProfileFormValues) => Promise<void>;
+  /** Saves the profile; resolves with a note for the user when there is one. */
+  onSubmit: (values: UserProfileFormValues) => Promise<string | undefined>;
   onErase: () => Promise<void>;
   /** True once a Dataverse user id was resolvable and wiring is live (false in non-MDA/jsdom). */
   available: boolean;
@@ -170,7 +176,7 @@ export function useMyAssistant(options: UseMyAssistantOptions = {}): UseMyAssist
   );
 
   const onSubmit = React.useCallback(
-    async (values: UserProfileFormValues): Promise<void> => {
+    async (values: UserProfileFormValues): Promise<string | undefined> => {
       if (!systemUserId) throw new Error('No Dataverse user context is available to save the profile.');
       await saveMyAssistantProfile(port, {
         systemUserId,
@@ -185,16 +191,18 @@ export function useMyAssistant(options: UseMyAssistantOptions = {}): UseMyAssist
       // call (unlike the host-context Dataverse profile write above). A failure NEVER blocks the profile save.
       const { authenticatedFetch, bffBaseUrl } = options;
       const seed = buildAssistantMemorySeed(values);
+      let note: string | undefined;
       if (seed && authenticatedFetch && bffBaseUrl) {
         try {
-          await authenticatedFetch(`${bffBaseUrl}/api/memory/user/seed`, {
+          const response = await authenticatedFetch(`${bffBaseUrl}/api/memory/user/seed`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(seed),
           });
-          // Response status is not consulted — the seed is best-effort; the profile save already succeeded.
+          if (!response.ok) note = MEMORY_NOT_SEEDED_NOTE;
         } catch {
-          // Swallow — never block the profile save on the memory seed.
+          // Never block the profile save on the memory seed.
+          note = MEMORY_NOT_SEEDED_NOTE;
         }
       }
 
@@ -212,6 +220,7 @@ export function useMyAssistant(options: UseMyAssistantOptions = {}): UseMyAssist
       setExisting(completedRow);
       setColdStart(false);
       setNeedsProfile(false);
+      return note;
     },
     [port, systemUserId, displayName, existing, options]
   );

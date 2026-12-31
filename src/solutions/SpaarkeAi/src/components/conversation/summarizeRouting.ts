@@ -197,6 +197,22 @@ export function makeLocalAssistantMessage(content: string): IChatMessage {
   };
 }
 
+const escapeMarkdown = (text: string): string => text.replace(/[\\`*_[\]<>~|&]/g, '\\$&');
+
+/**
+ * The transcript text of a dispatched result: a summary is headed by the files it was made from, and each note about
+ * the session's files follows as its own paragraph.
+ */
+export function addSourceFileLines(
+  markdown: string,
+  run: { consumerType?: string; sourceFiles?: ReadonlyArray<string>; fileNotes?: ReadonlyArray<string> }
+): string {
+  const names = run.consumerType === 'chat-summarize' ? (run.sourceFiles ?? []) : [];
+  const heading =
+    names.length > 0 ? `Summary of ${names.map(name => `**${escapeMarkdown(name)}**`).join(', ')}` : '';
+  return [heading, markdown, ...(run.fileNotes ?? []).map(escapeMarkdown)].filter(Boolean).join('\n\n');
+}
+
 /**
  * P1-5 (UAT 2026-07-18) — a compact, collapsed-by-default per-file processing entry
  * ("I have your file: …", "Classified … as …"). SprkChatMessage renders `file-status`

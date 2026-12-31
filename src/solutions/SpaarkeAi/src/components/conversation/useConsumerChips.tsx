@@ -56,7 +56,7 @@ import {
   isComposeDraftDocument,
   buildDraftDocumentComposeSeed,
 } from "./DocumentUploadedEventStream";
-import { makeLocalAssistantMessage } from "./summarizeRouting";
+import { addSourceFileLines, makeLocalAssistantMessage } from "./summarizeRouting";
 import { isNdaReviewResult } from "./useNdaReviewAdvisoryCommentsBridge";
 import { actionFailureText } from "./actionFailureText";
 import {
@@ -214,6 +214,8 @@ export interface ConsumerChipsController {
   ) => Promise<void>;
   /** Chips are session-scoped — clear on session change. */
   resetForSession: () => void;
+  /** A new upload started: the chips on show go, and an action already running does not put its next steps back. */
+  dropForNewUpload: () => void;
   /**
    * task 023 (FR-B4): true when the strip currently renders at least one chip. Reactive (derived from
    * the same `consumerChips` state the slot renders), so the host can gate a "refresh suggestions"
@@ -247,6 +249,8 @@ export function useConsumerChips(deps: ConsumerChipsDeps): ConsumerChipsControll
   const [dispatching, setDispatching] = React.useState(false);
   /** Raised by every session reset: a running action locks only the session it was started in. */
   const generationRef = React.useRef(0);
+  /** Raised by every new upload: an action started before it does not put its next steps on the strip. */
+  const uploadRef = React.useRef(0);
 
   // The bound dispatcher. Stable per (bffBaseUrl, auth, bus) — the helper
   // re-reads the session id per dispatch via the getter.
@@ -297,6 +301,7 @@ export function useConsumerChips(deps: ConsumerChipsDeps): ConsumerChipsControll
       // R4-10 (UAT 2026-07-19): surface a "Working…" spinner while the capability runs (the
       // summarize chip in particular had no visible progress). Cleared in .finally().
       const generation = generationRef.current;
+      const upload = uploadRef.current;
       setDispatching(true);
 
       // D-043-01: record this Binding as LEARNED usage (feeds the chip-display reorder next render).
@@ -421,7 +426,9 @@ export function useConsumerChips(deps: ConsumerChipsDeps): ConsumerChipsControll
             }
           } else if (!isSurfaceLaunch && dispatched.result !== undefined && dispatched.result !== null) {
             enqueueAssistantMessage(
-              makeLocalAssistantMessage(formatEventOutputMarkdown(dispatched.result))
+              makeLocalAssistantMessage(
+                addSourceFileLines(formatEventOutputMarkdown(dispatched.result), dispatched)
+              )
             );
           }
           // Re-arm the strip from the completed Binding's server chips, AUGMENTED with the
@@ -448,7 +455,7 @@ export function useConsumerChips(deps: ConsumerChipsDeps): ConsumerChipsControll
               ...(getAppendedLocalChips?.() ?? []),
             ];
           }
-          if (nextChips.length > 0) {
+          if (nextChips.length > 0 && uploadRef.current === upload) {
             setConsumerChips(nextChips);
           }
 
@@ -593,6 +600,11 @@ export function useConsumerChips(deps: ConsumerChipsDeps): ConsumerChipsControll
     setConsumerChips([]);
   }, []);
 
+  const dropForNewUpload = React.useCallback((): void => {
+    uploadRef.current += 1;
+    setConsumerChips([]);
+  }, []);
+
   // task 023 (FR-B4) — reactive chip-presence flag so the host can gate a "refresh suggestions"
   // affordance on whether the strip currently shows anything (no new state; derived from the same
   // reactive `consumerChips` the slot renders).
@@ -600,7 +612,15 @@ export function useConsumerChips(deps: ConsumerChipsDeps): ConsumerChipsControll
 
   // Stable controller identity (Step 9.5 review) — changes only with the slot.
   return React.useMemo(
-    () => ({ consumerChipsSlot, dispatching, acceptChips, dispatchBinding, resetForSession, hasChips }),
-    [consumerChipsSlot, dispatching, acceptChips, dispatchBinding, resetForSession, hasChips]
+    () => ({
+      consumerChipsSlot,
+      dispatching,
+      acceptChips,
+      dispatchBinding,
+      resetForSession,
+      dropForNewUpload,
+      hasChips,
+    }),
+    [consumerChipsSlot, dispatching, acceptChips, dispatchBinding, resetForSession, dropForNewUpload, hasChips]
   );
 }

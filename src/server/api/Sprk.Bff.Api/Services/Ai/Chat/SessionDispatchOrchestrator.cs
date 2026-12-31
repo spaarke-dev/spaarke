@@ -439,6 +439,9 @@ public class SessionDispatchOrchestrator
         // write, one render boundary, regardless of ActionKind (ADR-039 / ADR-040).
         JsonElement output;
         IReadOnlyList<string> sourceRefs = Array.Empty<string>();
+        // Set for a run over the text of session files only.
+        IReadOnlyList<string>? sourceFiles = null;
+        IReadOnlyList<string>? fileNotes = null;
 
         if (binding.ActionKind == ActionKind.Coded)
         {
@@ -664,6 +667,7 @@ public class SessionDispatchOrchestrator
                 SessionContentRestore.UseSources(_httpContextAccessor?.HttpContext, [SessionLedger.DocumentRefOf(session)]);
                 session = fileBind.Session;
                 sourceRefs = fileBind.SourceRefs;
+                (sourceFiles, fileNotes) = (fileBind.SourceFiles, fileBind.FileNotes);
             }
 
             // ai-advanced-capabilities-nda-r1 task 011 (corrected by the task-011 quality-gate fix bundle):
@@ -715,6 +719,8 @@ public class SessionDispatchOrchestrator
                     output = await _advisoryRunner
                         .RunAsync(effectiveAction, session, request, cancellationToken)
                         .ConfigureAwait(false);
+                    // This runner is not given the file text.
+                    (sourceFiles, fileNotes) = (null, null);
                 }
                 else
                 {
@@ -818,7 +824,11 @@ public class SessionDispatchOrchestrator
         yield return DeserializeResultChunk(
             storedEntry.Payload.GetRawText(),
             disposition: storedEntry.Disposition,
-            consumerType: binding.ConsumerType);
+            consumerType: binding.ConsumerType) with
+        {
+            SourceFiles = sourceFiles,
+            FileNotes = fileNotes,
+        };
 
         // ── Next-step chips: the dispatched Binding's curated sprk_chiptransitions follow the terminal
         // complete chunk so the conversation surface always shows the CURRENT next steps.
@@ -1150,12 +1160,41 @@ public class SessionDispatchOrchestrator
                 cancellationToken)
             .ConfigureAwait(false);
 
+        var (sourceFiles, fileNotes) = DescribeFiles(targetFiles, textResult.UnusedFileIds, uploadedFiles);
+
         return new FileOperandResult
         {
             Session = session,
             Inputs = bound,
             SourceRefs = targetFiles.Select(f => f.FileId).ToList(),
+            SourceFiles = sourceFiles,
+            FileNotes = fileNotes,
         };
+    }
+
+    /// <summary>
+    /// The names of the files whose text is used, and the notes of the files uploaded after the newest of them that the
+    /// assistant does not use, going by the results the session's entries hold. Starts no check.
+    /// </summary>
+    private static (IReadOnlyList<string>? SourceFiles, IReadOnlyList<string>? FileNotes) DescribeFiles(
+        IReadOnlyList<ChatSessionFile> targetFiles,
+        IReadOnlyList<string> unusedFileIds,
+        IReadOnlyList<ChatSessionFile> uploadedFiles)
+    {
+        var used = targetFiles.Where(f => !unusedFileIds.Contains(f.FileId, StringComparer.Ordinal)).ToList();
+        if (used.Count == 0)
+        {
+            return (null, null);
+        }
+
+        var newestUsed = used.Max(f => f.UploadedAt);
+        var notes = uploadedFiles
+            .Where(f => f.UploadedAt > newestUsed && SessionFileTextCheck.UseOf(f) != SessionFileUse.Allowed)
+            .OrderBy(f => f.UploadedAt)
+            .Select(f => SessionFileTextCheck.LeftOutNote(f.FileName, SessionFileTextCheck.UseOf(f)))
+            .ToList();
+
+        return (used.Select(f => f.FileName).ToList(), notes.Count > 0 ? notes : null);
     }
 
     // Task 053 (FR-B-04): the conversation-tail reference projection moved to
@@ -1179,6 +1218,12 @@ public class SessionDispatchOrchestrator
 
         /// <summary>Grounding file ids for the ledger <c>SourceRefs</c> (identifiers only, NFR-07).</summary>
         public IReadOnlyList<string> SourceRefs { get; init; } = Array.Empty<string>();
+
+        /// <summary>The names of the files whose text is used, for the terminal chunk.</summary>
+        public IReadOnlyList<string>? SourceFiles { get; init; }
+
+        /// <summary>The notes of newer files that are not used, for the terminal chunk; null when there is none.</summary>
+        public IReadOnlyList<string>? FileNotes { get; init; }
     }
 
     /// <summary>

@@ -326,6 +326,7 @@ public sealed class BindingCapabilityTool : AIFunction
             string? error = null;
             string? disposition = null;
             JsonElement? launchPayload = null;
+            var files = string.Empty;
             await foreach (var chunk in orchestrator.DispatchAsync(request, cancellationToken).ConfigureAwait(false))
             {
                 if (!chunk.Done)
@@ -336,6 +337,7 @@ public sealed class BindingCapabilityTool : AIFunction
                 error = chunk.Error;
                 summary = chunk.Summary ?? chunk.Content;
                 disposition = chunk.Disposition;
+                files = DescribeFiles(chunk.SourceFiles, chunk.FileNotes);
                 if (chunk.Result is JsonElement resultElement)
                 {
                     launchPayload = resultElement.Clone();
@@ -413,14 +415,14 @@ public sealed class BindingCapabilityTool : AIFunction
                                "relay it faithfully and do NOT add, drop, or invent any fact, count, name, or date:\n\n" +
                                narration +
                                $"\n\nThe user's {launchConsumerType} view is ALSO opening in a workspace tab. This was a " +
-                               "READ-ONLY capability: do NOT invoke any write tool and do NOT claim you created or changed anything.";
+                               "READ-ONLY capability: do NOT invoke any write tool and do NOT claim you created or changed anything." + files;
                     }
 
                     return $"A pre-seeded {launchConsumerType} surface is now opening for the user to review and " +
                            "complete. This capability produced a DRAFT only — it did NOT create, save, or modify any " +
                            "record. Do NOT invoke any write tool (for example create_record / update_record) and do NOT " +
                            "ask the user to confirm creation in chat: the surface that just opened owns the create/save " +
-                           $"step. Briefly tell the user their {launchConsumerType} is opening with the details pre-filled.";
+                           $"step. Briefly tell the user their {launchConsumerType} is opening with the details pre-filled." + files;
                 }
 
                 // Degraded: no chat SSE surface on this invocation (e.g. a non-chat host). The surface cannot be
@@ -463,7 +465,7 @@ public sealed class BindingCapabilityTool : AIFunction
                    "send this content, you must still invoke the corresponding write tool (it will ask the " +
                    "user to confirm before executing). If the user has ALREADY confirmed, invoke the write " +
                    "tool NOW — do NOT invoke this capability again for the same request, and do NOT ask the " +
-                   $"user to confirm again in chat: the write tool's confirmation dialog IS the approval step.\nOutput:\n{text}";
+                   $"user to confirm again in chat: the write tool's confirmation dialog IS the approval step.{files}\nOutput:\n{text}";
         }
         catch (DispatchRejectedException ex)
         {
@@ -474,6 +476,24 @@ public sealed class BindingCapabilityTool : AIFunction
                 _binding.BindingId, ex.ErrorCode);
             return $"The '{_binding.ConsumerType}' capability cannot run right now ({ex.ErrorCode}). Tell the user honestly and suggest an alternative.";
         }
+    }
+
+    /// <summary>What the model is told of the files of a run, to pass on; empty for a run without session files.</summary>
+    private static string DescribeFiles(IReadOnlyList<string>? sourceFiles, IReadOnlyList<string>? fileNotes)
+    {
+        var told = string.Empty;
+        if (sourceFiles is { Count: > 0 })
+        {
+            told += $" It was made from the file(s) {string.Join(", ", sourceFiles.Select(name => $"\"{name}\""))}. " +
+                    "Name them to the user.";
+        }
+
+        if (fileNotes is { Count: > 0 })
+        {
+            told += $" Also tell the user: {string.Join(" ", fileNotes)}";
+        }
+
+        return told;
     }
 
     /// <summary>

@@ -818,6 +818,7 @@ export function ConversationPane(): React.JSX.Element {
 
   // Stable-ref indirection keeps eventBatch → chips composition acyclic.
   const acceptChipsRef = React.useRef<(raw: unknown) => void>(() => undefined);
+  const dropChipsRef = React.useRef<() => void>(() => undefined);
   const eventBatch = useEventBatch({
     bffBaseUrl,
     getAccessToken,
@@ -825,6 +826,12 @@ export function ConversationPane(): React.JSX.Element {
     enqueueAssistantMessage: injection.enqueue,
     onChips: React.useCallback((raw: unknown) => acceptChipsRef.current(raw), []),
     onClassified: handleNdaClassified,
+    onUploadStarted: React.useCallback(() => {
+      // The chips on show, and the review card appended to later ones, are about earlier files.
+      ndaReviewFileRef.current = null;
+      setNdaReviewFile(null);
+      dropChipsRef.current();
+    }, []),
   });
 
   // CHAT-4 (UAT 2026-07-19): track the live transcript length so the get-started cards render
@@ -1101,6 +1108,7 @@ export function ConversationPane(): React.JSX.Element {
     }, [dispatch]),
   });
   acceptChipsRef.current = chips.acceptChips;
+  dropChipsRef.current = chips.dropForNewUpload;
   // task 038 (FR-D11): ref mirrors so the catch-up effect below (and the workspace focus handler
   // further down) can read the CURRENT hasChips/dispatching state without depending on the whole
   // `chips` object — `chips` is recreated on every chip-strip change (its `consumerChipsSlot`

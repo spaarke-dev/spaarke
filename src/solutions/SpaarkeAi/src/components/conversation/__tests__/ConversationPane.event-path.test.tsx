@@ -105,13 +105,16 @@ const authenticatedFetchMock = jest.fn();
 jest.mock('@spaarke/ai-widgets', () => {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const actual = jest.requireActual('@spaarke/ai-widgets') as any;
+  // One identity for the life of the module, as the real session hook gives.
+  const authenticatedFetch = (...args: unknown[]) =>
+    (authenticatedFetchMock as (...a: unknown[]) => unknown)(...args);
+  const getAccessToken = async () => 'token';
   return {
     ...actual,
     useAiSession: () => ({
       isAuthenticated: true,
-      authenticatedFetch: (...args: unknown[]) =>
-        (authenticatedFetchMock as (...a: unknown[]) => unknown)(...args),
-      getAccessToken: jest.fn(async () => 'token'),
+      authenticatedFetch,
+      getAccessToken,
       bffBaseUrl: 'https://test-bff.example.com',
       tenantId: 'test-tenant',
       chatSessionId: TEST_SESSION_ID,
@@ -638,6 +641,72 @@ describe('Event path — chip persistence (G-P1 Defect 1)', () => {
     expect(contents).toContainEqual(expect.stringContaining('Dispatched summary.'));
     // …and the NEXT chip set arrived from the dispatch stream (never a dead strip).
     expect(screen.getByTestId('consumer-chip-b-again')).toHaveTextContent('Summarize again');
+  });
+});
+
+describe('Event path — a new upload drops the chips of earlier files', () => {
+  const chipFor = (bindingId: string) => [{ targetBindingId: bindingId, label: bindingId }];
+  const shown = (bindingId: string) => screen.queryByTestId(`consumer-chip-${bindingId}`);
+
+  it('drops them when the upload starts, shows the new ones, and takes no more from the earlier upload', async () => {
+    renderPane();
+    await uploadBatch([{ id: 'chip-a', filename: 'a.pdf' }]);
+    const first = runEventSpy.mock.calls[0][0];
+    await act(async () => {
+      first.handlers.onClassification?.({ fileId: 'doc-1', fileName: 'a.pdf', docType: 'nda', confidence: 0.9 });
+      first.handlers.onChips?.(chipFor('b-first'));
+    });
+    expect(shown('b-first')).toBeInTheDocument();
+    expect(shown('local:nda-review')).toBeInTheDocument();
+
+    await uploadBatch([{ id: 'chip-b', filename: 'b.pdf' }]);
+    expect(screen.queryByTestId('consumer-chips')).not.toBeInTheDocument();
+
+    await act(async () => {
+      first.handlers.onChips?.(chipFor('b-first-late'));
+    });
+    expect(screen.queryByTestId('consumer-chips')).not.toBeInTheDocument();
+
+    await act(async () => {
+      runEventSpy.mock.calls[1][0].handlers.onChips?.(chipFor('b-second'));
+    });
+    expect(shown('b-second')).toBeInTheDocument();
+    expect(shown('local:nda-review')).not.toBeInTheDocument();
+  });
+
+  it('an action started before the upload does not put its next steps back', async () => {
+    let finish: (value: unknown) => void = () => undefined;
+    dispatchConsumerSpy.mockImplementationOnce(
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      () => new Promise<any>(resolve => (finish = resolve))
+    );
+    renderPane();
+    await uploadBatch([{ id: 'chip-a', filename: 'a.pdf' }]);
+    await act(async () => {
+      runEventSpy.mock.calls[0][0].handlers.onChips?.(chipFor('b-sum'));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('consumer-chip-b-sum'));
+    });
+
+    await uploadBatch([{ id: 'chip-b', filename: 'b.pdf' }]);
+    await act(async () => {
+      finish({
+        streamId: 'stream-test',
+        status: 'complete',
+        result: { tldr: 'T.', summary: 'S.' },
+        chips: [{ bindingId: 'b-again', label: 'Again' }],
+        consumerType: 'chat-summarize',
+        sourceFiles: ['a.pdf'],
+        fileNotes: ['A note about b.pdf.'],
+      });
+      for (let i = 0; i < 6; i++) await Promise.resolve();
+    });
+
+    expect(screen.queryByTestId('consumer-chips')).not.toBeInTheDocument();
+    const summary = injectedMessages.map(m => m.content).find(content => content.includes('**TL;DR:** T.'));
+    expect(summary).toMatch(/^Summary of \*\*a\.pdf\*\*\n\n/);
+    expect(summary).toMatch(/\n\nA note about b\.pdf\.$/);
   });
 });
 
