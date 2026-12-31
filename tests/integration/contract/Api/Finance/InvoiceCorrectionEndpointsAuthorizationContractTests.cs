@@ -362,12 +362,27 @@ public sealed class InvoiceCorrectionEndpointsAuthorizationContractTests
     {
         await using var host = await Host.StartAsync();
         host.GrantAll();
-        host.Probe.CallerSystemUserId = null;
+        host.Probe.CallerSystemUserId = null; // the test filter lets the call pass; the real one may answer first (#5067)
 
         var response = await host.SendAsync(Request(method, url, body));
 
         response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
         JsonNode.Parse(await response.Content.ReadAsStringAsync())!["reasonCode"]!.GetValue<string>().Should().Be("ebilling.decider.unresolved");
+        host.World.Entities.VerifyNoOtherCalls();
+    }
+
+    [Theory(DisplayName = "#5028: a correction whose 'who is the caller' question Dataverse did not answer is 503 try again, and nothing is read")]
+    [MemberData(nameof(WriteRoutes))]
+    public async Task Writes_WhenTheIdentityIsNotAnswered_Return503_AndReadNothing(string method, string url, object? body)
+    {
+        await using var host = await Host.StartAsync();
+        host.GrantAll();
+        host.Probe.IdentityNotAnswered = true;
+
+        var response = await host.SendAsync(Request(method, url, body));
+
+        response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        JsonNode.Parse(await response.Content.ReadAsStringAsync())!["errorCode"]!.GetValue<string>().Should().Be(CorrectionCodes.Unavailable);
         host.World.Entities.VerifyNoOtherCalls();
     }
 
