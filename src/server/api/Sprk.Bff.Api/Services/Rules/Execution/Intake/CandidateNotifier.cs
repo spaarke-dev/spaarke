@@ -1,5 +1,5 @@
 using System.Globalization;
-using Spaarke.Dataverse.Ip;
+using Spaarke.Dataverse.Ip.Reading;
 using Sprk.Bff.Api.Services.Identity;
 using Sprk.Bff.Api.Services.Notifications;
 using Sprk.Bff.Api.Services.Notifications.Envelopes;

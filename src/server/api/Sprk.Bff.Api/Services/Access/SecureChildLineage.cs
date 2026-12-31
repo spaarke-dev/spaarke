@@ -334,7 +334,7 @@ internal static class SecureChildLineage
         // matter (FR-28, set by hand) and files nothing (OwnershipParents.IsCitation). sprk_ipinventor is a person
         // reused across families, filed under none, so it is not a child.
         // The right's lookups are the shared definition, which the chain of a right is read by too (rules-engine-r1 task 414c).
-        T(IpRight, "sprk_iprights", ExternalMarker.Never, [.. Spaarke.Dataverse.Ip.IpRightParents.FilingLookups]),
+        T(IpRight, "sprk_iprights", ExternalMarker.Never, [.. Spaarke.Dataverse.Ip.Reading.IpRightParents.FilingLookups]),
         T("sprk_iprightlink", "sprk_iprightlinks", ExternalMarker.Never,
             ("sprk_fromrightid", IpRight), ("sprk_regardingipfamily", IpFamily), ("sprk_torightid", IpRight)),
         T("sprk_ipinventorlink", "sprk_ipinventorlinks", ExternalMarker.Never,

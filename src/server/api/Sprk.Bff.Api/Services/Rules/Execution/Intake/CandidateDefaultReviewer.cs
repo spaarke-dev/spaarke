@@ -1,6 +1,6 @@
 using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse;
-using Spaarke.Dataverse.Ip;
+using Spaarke.Dataverse.Ip.Reading;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.ExternalAccess;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Notify;

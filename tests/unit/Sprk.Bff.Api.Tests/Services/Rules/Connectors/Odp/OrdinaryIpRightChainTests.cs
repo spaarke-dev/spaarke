@@ -5,6 +5,7 @@ using Moq;
 using Spaarke.Dataverse;
 using Spaarke.Dataverse.Invariants;
 using Spaarke.Dataverse.Ip;
+using Spaarke.Dataverse.Ip.Reading;
 using Sprk.Bff.Api.Services.Access;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Fields;

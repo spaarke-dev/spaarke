@@ -1,6 +1,6 @@
 using Azure.Security.KeyVault.Secrets;
 using Microsoft.Xrm.Sdk;
-using Spaarke.Dataverse.Ip;
+using Spaarke.Dataverse.Ip.Reading;
 using Spaarke.Rules.Model;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Rules.Admin;

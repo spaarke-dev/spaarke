@@ -5,7 +5,7 @@ using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using Spaarke.Dataverse;
-using Spaarke.Dataverse.Ip;
+using Spaarke.Dataverse.Ip.Reading;
 using Sprk.Bff.Api.Services.Access;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Rules.Connectors;
@@ -352,6 +352,25 @@ public sealed class OrdinaryRightCheckTests
         var ordinary = await OrdinaryAsync(world);
 
         ordinary.Should().BeEquivalentTo([Right]);
+    }
+
+    [Theory]
+    [InlineData("sprk_familyid", "sprk_ipfamily", true)]
+    [InlineData("sprk_familyid", "sprk_ipfamily", false)]
+    [InlineData("sprk_parentrightid", "sprk_ipright", true)]
+    [InlineData("sprk_parentrightid", "sprk_ipright", false)]
+    public async Task A_right_below_a_parent_whose_owner_cannot_be_read_is_not_ordinary(string lookup, string table, bool secureUnit)
+    {
+        using var world = TwoRights(second => second[lookup] = new EntityReference(table, Family));
+        if (!secureUnit)
+            world.SecureUnits.Clear();
+        var parent = OrdinaryRow(table, Family);
+        world.Parents.Add(parent);
+        (await OrdinaryAsync(world)).Should().BeEquivalentTo([Right, SecondRight], "the parent has an owner");
+
+        parent.Attributes.Remove("owningteam");
+
+        (await OrdinaryAsync(world)).Should().BeEquivalentTo([Right]);
     }
 
     [Fact]

@@ -1,5 +1,6 @@
 using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse.Invariants;
+using Spaarke.Dataverse.Ip.Reading;
 
 namespace Spaarke.Dataverse.Ip;
 
@@ -12,7 +13,8 @@ namespace Spaarke.Dataverse.Ip;
 /// <para><b>It answers for the chain only.</b> The BFF's <c>OrdinaryRightCheck</c> is the whole answer there: it asks the secure-root walk as well.</para>
 /// <para><b>Never by guess.</b> A parent that did not come back, a loop and more than <see cref="IpRightParents.MaxParentRights"/> parent rights cannot be told, and
 /// what cannot be told is not ordinary. Dataverse says nothing about a column it leaves out, so whoever reads the rows has to ask for <see cref="Columns"/> and be
-/// allowed to read them: an Access Permission that could not be read looks like an empty one.</para>
+/// allowed to read them. An Access Permission that could not be read looks like an empty one, and a parent or family lookup that could not be read makes the right look
+/// topmost, so nothing above it is judged. <see cref="Of"/> cannot notice either.</para>
 /// <para><b>Component justification (CLAUDE.md section 11).</b> Existing: the rule of the BFF's <c>OrdinaryRightCheck</c>, moved; that class calls it. Extension: it
 /// cannot stay there, because the rules job may not reference the BFF. Cost of doing nothing: a second copy of the rule that says which rights are protected.</para>
 /// </remarks>
