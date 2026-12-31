@@ -7,8 +7,10 @@
 | Field | Value |
 |-------|-------|
 | **Task** | None is being built. #4857 merged 2026-12-30 as cdba2330b9 (PR https://github.com/spaarke-dev/spaarke/pull/5044) |
-| **Step** | Live on dev in build 119 (c3f30e53a5) since 2026-12-31 01:43Z. uac-r2 asks for one live check: an email saved with two attachments, both documents complete, no second write by the save. Not run: it needs the owner's go |
-| **Next Action** | On the owner's yes: save one marked, made-up email with two attachments to test matter MAT-000132 on dev, read both documents, report to uac-r2 and the Release coordinator |
+| **Step** | Live on dev in build 119. Live check passed 2026-12-31 02:20Z: both attachment documents complete in their create, no second write by the save (Dataverse change history); reported to uac-r2 and the Release coordinator. Failure paths: automated tests only |
+| **Next Action** | The owner's next pick (open questions below) |
+
+Test records of this check, kept on MAT-000132 unless the owner says delete: documents aac30cb9 (email), c0c30cb9, c3c30cb9, job row a2c30cb9 (all `-c004-f211-b017-002248359bb2`) and the email's communication record. Marked test records on dev need no approval (root CLAUDE.md section 6 on master, owner 2026-12-24); check environment and ownership first.
 
 ### #4857 in short
 - Attachment details are in the one create. A refused AI job is retried; an add finishes only what its record (`{key}:add-remainder` in the cache) says is left. A ticked attachment that is not in the stored email is named as not added.
