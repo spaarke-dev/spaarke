@@ -186,3 +186,7 @@ A server with #4972 (`9480c4d9ca`) must be live in an environment before an onbo
 ## From #5069 (`dc959cb03a`, ai-consolidation, uac-r2's condition, 2026-12-31)
 
 - Before a build with it goes to any environment other than dev: the field `chunkIndex` must be sortable in that environment's `spaarke-session-files` search index, or reading a full file answers with an error. On dev it is (uac-r2 read it).
+
+## To come: `sprk_dontmonitor` (data-onboarding, 2026-12-31, not built yet)
+
+- A later server build stops ALL Signal evaluation in an environment that lacks the column `sprk_dontmonitor` and its three field-security profiles. The schema script and its `-Verify` must pass in that environment first, dev included (schema and field security: the owner's go). data-onboarding names the build before it merges.
