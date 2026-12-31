@@ -1,6 +1,6 @@
 # Current Task State - spaarke-ip-module-r1
 
-> **Last Updated**: 2026-12-31, 08:54Z.
+> **Last Updated**: 2026-12-31, 09:26Z.
 > **Format**: CURRENT state only. Standing directives and gotchas are in the project `CLAUDE.md`; history is in git.
 
 ## Quick Recovery (READ THIS FIRST)
@@ -8,8 +8,8 @@
 | Field | Value |
 |-------|-------|
 | **Task** | Follow-ups after the merge to master (PR #4888, 973580ff5c); functional test on DEV |
-| **Step** | On master since: #4900 to #4937, #4946, #4954, #4979, #4983, #4990, #5003 (e81be54b7c), #5019 (5fc1b3e6f5), #5031 (c3f30e53a5), #5018 (d48d37724b, 038b), #5024 (bd57b61692, after-create step), #5050 (c11d2e554c, follow-up job for renewals), #5052 (bef8b7971d, Support User account in the readers check), #5062 (cadad5d875, caller answers), #5079 (1e05f1f5cc, script tests in two parts). Open: none |
-| **Next Action** | 1. **DEF-69 (#4958), PR #5089**, head 74048dde5f (`C:\wt\ipfirst`): uac-r2 AGREE on this head. Merge (pinned to the head) when the online run on it is green, ArchTests three parts none skipped, unit parts read from the logs. A clean master needs no new round; another conflict in the golden file: master's file, regenerate, compare by meaning (`/tmp/gm.py`), result to uac-r2 BEFORE the merge. Then the landed SHA to uac-r2, data-onboarding-r1, the Release coordinator (for the build after 123) and rre-414 (IpKeyFieldChange.ParentMove.cs). Private open points: end of `ip-first-filing-right-shape-2026-12-31.md`. 2. The fact `priorityClaim` and slice A may start (rules c2b landed, c79b409984). 3. DEF-66: waits for rules' 405o SHA for its capability only; contract text and the payment condition first. |
+| **Step** | On master since: #4900 to #4937, #4946, #4954, #4979, #4983, #4990, #5003 (e81be54b7c), #5019 (5fc1b3e6f5), #5031 (c3f30e53a5), #5018 (d48d37724b, 038b), #5024 (bd57b61692, after-create step), #5050 (c11d2e554c, follow-up job for renewals), #5052 (bef8b7971d, Support User account in the readers check), #5062 (cadad5d875, caller answers), #5079 (1e05f1f5cc, script tests in two parts). #5089 (205ee0c960, first filing right). Open: none |
+| **Next Action** | 1. **Fact `priorityClaim`**: contract draft 1 is with rules-engine-r1 (`ip-priority-claim-contract-draft-2026-12-31.md`, PRIVATE, five questions). No code before its answers; the new column on DEV needs the owner's go. 2. Meanwhile **DEF-71 (#4980)** or **DEF-70 (#4969)**, small and free to start; then the lock A3. 3. Slice A of the lapse design: contract text first. 4. DEF-66: contract text and the payment condition first; its capability waits for rules' 405o. |
 | **Work branch** | `work/spaarke-ip-module-r1`. **Never rebase or force-push** |
 | **Shared notes** | `C:\Users\ralph\AppData\Local\Claude-Data\claude_pzs8sxrjxfjjc\side-session-notes\local_b9a9f678-1823-4647-8d9b-2711c112dbc7`. PRIVATE; in each note the later sections win |
 | **Public repo rule** | Say what is REQUIRED, not what is missing. Detail goes in the shared notes |
@@ -19,12 +19,12 @@
 
 | Worktree | Branch | What | After the report |
 |---|---|---|---|
-| `C:\wt\ipfirst` | `ip-r1/first-filing-right` (#5089) | Choose a family's first filing right | Next Action 1; remove with the safe script after the merge |
+| none | | | |
 
 `C:\wt\ipsrc` has an uncommitted edit of an old branch: look at it before removing. `C:\wt\ipzone` is an unusable partial checkout.
 
 ## Order of the next items
-0. DEF-69 (Next Action 1). DEF-68 (landed), DEF-69 and the lock A3 come before moving a right to another family is offered anywhere; then A4. DEF-70 (#4969), DEF-71 (#4980).
+0. DEF-68 and DEF-69 (both landed) and the lock A3 come before moving a right to another family is offered anywhere; then A4. DEF-70 (#4969), DEF-71 (#4980).
 1. DEF-66 (#4925), change the decision on a renewal period: agreed by uac-r2 and rules-engine-r1 (`ip-change-renewal-decision-shape-2026-12-29.md`). May start now; its routes use the question object of DEF-67. The payment condition of 064c-4 and the contract text to rules-engine-r1 come first.
 2. Forms, views and menus that exist on DEV only go into the SpaarkeMaster source, with the next IP change.
 3. Entering a deleted creating Action again: `ip-second-creating-action.md`, last sections. Before uac-r2's delete route.
