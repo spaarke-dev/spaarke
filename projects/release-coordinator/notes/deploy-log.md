@@ -10,7 +10,8 @@ Newest first. One section per deploy or rollback: date, surface, commit, who ask
 - **onboarding look PASS:** stage start without a token = 401 (04:34Z).
 - **Way back:** server 119 `c3f30e53a5` alone (snapshot `C:/wtbffe-4bd8b74469/deploy/rollback/wwwroot-20261231T033855Z`), nothing to count, the IP locks stay, the page may stay (old one: `sprk_ipadministration-20261230T051152Z.html`); ask uac-r2 first unless dev is down; same start rule.
 - **messaging, archived emails PASS on the server** (3 existing test emails, each file returned with 200, text right). The email page itself shows the stored text, because its archive lookup names a missing column (#3487, older than this build). Not seen live: the after-create step of #5056 (no email arrived or saved since).
-- **Looks open:** IP, messaging (a new incoming email, a new save from Outlook), ebilling, mcp-r3.
+- **messaging, saved email PASS on the server** (word-add-in's marked test save 04:51:14Z, 202): filed on the test matter, owner and access permission as on a save before 120, archived file 200. The after-create step left no trace to read, so this shows an unharmed save, not that the step did work. The Outlook screen itself was not used.
+- **Looks open:** IP, messaging (a new incoming email), ebilling, mcp-r3.
 - **Watch:** running, 04:32Z to 05:04Z.
 
 ## 2026-12-31: Two IP column locks on dev (by uac-r2)
