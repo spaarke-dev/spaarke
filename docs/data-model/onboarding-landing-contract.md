@@ -55,9 +55,28 @@ In design section 6.2 order, so parents get their key first:
 | `sprk_event` | `sprk_legacytypelabel`, text 250 | One text, `legacy code - label` (for example `DEADLINE-12 - Response to office action`). | Users recognise the legacy docket names (FR-23). Task 055 adds it to the form and grid; no form or view changes here. |
 | `sprk_document` | `sprk_contentnotmigrated`, two options, default **No** | Yes when the record was migrated without its file. | The document pipeline must not try to open a file that was never migrated (FR-19). |
 
+## The Don't Monitor flag (`-IncludeDontMonitorFlag`, task 041)
+
+One column on ten tables, in a section of the same script that runs **alone**: with the switch the landing contract above is neither read nor written, and without it nothing of the flag is. Not applied in any environment yet.
+
+| Item | Value |
+|---|---|
+| Column | `sprk_dontmonitor` (`sprk_DontMonitor`), Yes/No, default **No**, display "Don't Monitor", field-secured in the create call itself |
+| Tables | `sprk_matter`, `sprk_project`, `sprk_communication`, `sprk_event`, `sprk_todo`, `sprk_workassignment`, `sprk_invoice`, `sprk_servicerequest`, `sprk_budget`, `sprk_budgetrevision`. Not `sprk_billingevent` and not `sprk_memo` |
+| Profile "Spaarke Monitoring Flag Reader" | Read on all ten. Members: the BFF's and the ontology writer's application users |
+| Profile "Spaarke Monitoring Flag Writer" | Read, Create and Update on all ten. Members: the BFF's application users |
+| Profile "Spaarke Onboarding Monitoring Flag Stamp" | Read and Create, **no Update**, on `sprk_matter`, `sprk_project`, `sprk_communication` and `sprk_event` only. Member: the migration application user, during an import window only; otherwise empty |
+
+- **Members** are application users, never a person and never a team. The script prints the expected ones, by application id, and never adds or removes one.
+- **Table by table.** `-FlagTables` limits an apply to the tables the owner approved. The script reads all ten and the three profiles first and stops before any write (exit 2) on a column of another type, another default or not secured, on a permission that differs from the table above or is not in it, and on an unexpected member.
+- **A stopped run is completed by the next one.** Each table is published after its column reads back and before its permissions, and again whenever one of its permissions is missing. A call that fails is reported by its step, status and error code only.
+- **`-Verify`** makes read calls only, on all ten tables and in any environment: the column, the permissions, the members, and the platform's own answer whether each evaluating identity (the Reader's members) can read the column. Exit 1 is a finding. Exit 3 means that a question could not be asked or was not answered; it is not a pass.
+- **Order, per environment:** the column and its profiles, the members by hand, then `-Verify` passes. Only then is a BFF build that reads the column active there, and only then is a record flagged.
+- **Generic writers.** On all ten tables the column is refused in a create's payload, in every generic update, as the application or as the person, and as a field-mapping target (`RecordColumnSets.MonitoringFlagColumn`, in each table's `TableServerOwnedColumns` and `WriterOnlyColumns` in `RecordTableRules`; tests: `MonitoringFlagWriteRefusalTests`).
+
 ## Writers (ADR-002)
 
-Every column here is written **only by the onboarding writer** (task 014) and later Connect feeds, through the server write path. No plugin, business rule, workflow, calculated or rollup column exists on any of them, and the script creates no form or view. The writer accepts a bulk request only with the batch, the source system and the source id present for each row (FR-14): callers cannot omit the landing columns. A native row (created in the app) leaves `sprk_sourcesystem` and `sprk_sourceid` empty.
+Every landing column (the four source columns, the `sprk_importbatch` lookup and the additions on two tables) is written **only by the onboarding writer** (task 014) and later Connect feeds, through the server write path. `sprk_dontmonitor` is written by the set and clear route (task 046) and, at create, by the onboarding writer. No plugin, business rule, workflow, calculated or rollup column exists on any of them, and the script creates no form or view. The writer accepts a bulk request only with the batch, the source system and the source id present for each row (FR-14): callers cannot omit the landing columns. A native row (created in the app) leaves `sprk_sourcesystem` and `sprk_sourceid` empty.
 
 **Store null, never an empty string.** A row with the pair absent must carry null. The key does not cover a row with an empty column (see "The empty pair" below), but two rows holding the **same non-null string**, including two empty strings if the platform stored them, would collide. The writer omits an absent value from the payload: a caller value that is null, empty or white space is never sent, on a create or an update (task 014), so it can never overwrite a stored value with an empty one.
 

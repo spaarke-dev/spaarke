@@ -156,9 +156,7 @@ public static class ElicitationTurnRouter
     /// </summary>
     public static string BuildAnswerFrame(PendingInvocation pending, string userMessage)
     {
-        var fields = pending.MissingFields is { Count: > 0 }
-            ? string.Join(", ", pending.MissingFields)
-            : "(unrecorded)";
+        var fields = JoinMissingFields(pending);
 
         var sb = new StringBuilder();
         sb.AppendLine("[PLATFORM ELICITATION CONTEXT — not user text]");
@@ -173,6 +171,16 @@ public static class ElicitationTurnRouter
         sb.Append("USER MESSAGE: ").Append(userMessage);
         return sb.ToString();
     }
+
+    /// <summary>
+    /// Everything in the frame of <see cref="BuildAnswerFrame"/> that is not our own wording, for the prompt check. The wording
+    /// itself instructs the model, so it is not sent there. A new value in the frame belongs here too.
+    /// </summary>
+    public static string FrameValues(PendingInvocation pending) =>
+        $"{pending.ToolId}\n{JoinMissingFields(pending)}\n{pending.ArgsJson}";
+
+    private static string JoinMissingFields(PendingInvocation pending) =>
+        pending.MissingFields is { Count: > 0 } ? string.Join(", ", pending.MissingFields) : "(unrecorded)";
 
     private static string DescribeFields(IReadOnlyList<ElicitationField> fields)
         => string.Join("; ", fields.Select(f =>
