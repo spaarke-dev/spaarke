@@ -4134,3 +4134,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-31: rules 414 c2a: the Restricted predicate moves to `AccessPermissionLevels`, the lookups of a right get one definition in Spaarke.Dataverse; own Opus pass, full SHA.
 - 2026-12-31: ebilling PR 5065 landed 14e19b9639457bfe0f52273aa54ff70843943523 (checked); #5028 closed.
 - 2026-12-31: provisioning PR 5081 (`-StopFirst` in Deploy-BffApi.ps1) read at abb0555d67b0b77a8e6b3fb083a7fe715740996b: two changes asked, new head to uac-r2.
+- 2026-12-31: provisioning PR 5081 (`-StopFirst`): AGREE at eb18e8243264a91b7a9eb9fc0dfbdb990987f308, green checks; first live run on dev before any other environment.
