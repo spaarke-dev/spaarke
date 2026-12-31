@@ -421,6 +421,40 @@ describe('Opening another chat clears the state of the previous one (#5059)', ()
     expect(screen.getByTestId('consumer-chip-b-of-b')).toBeInTheDocument();
   });
 
+  it.each(['file analysis', 'started action'])(
+    'a %s of the previous chat neither locks the message box nor unlocks it while the open chat has its own',
+    async (kind) => {
+      const finish: Array<() => void> = [];
+      const pending = (): Promise<never> =>
+        new Promise((resolve) => finish.push(() => resolve({ streamId: 's', status: 'complete' } as never)));
+      if (kind === 'file analysis') runEventSpy.mockImplementation(pending);
+      else dispatchConsumerSpy.mockImplementationOnce(pending).mockImplementationOnce(pending);
+      const settle = (index: number): Promise<void> =>
+        act(async () => {
+          finish[index]();
+          for (let i = 0; i < 5; i++) await Promise.resolve();
+        });
+      const start = async (file: string): Promise<void> => {
+        await uploadBatch([{ id: `chip-${file}`, filename: file }]);
+        if (kind === 'file analysis') return;
+        await act(async () => runEventSpy.mock.lastCall![0].handlers.onChips?.(CHIPS_A));
+        fireEvent.click(screen.getByTestId(CHIP_A));
+      };
+      if (kind === 'started action') runEventSpy.mockResolvedValue(undefined);
+      const { bus } = renderPane();
+      await start('a.txt');
+      expect(sprkChatPropsRef.current?.inputBusy).toBe(true);
+
+      await openChat(bus, SESSION_B);
+      expect(sprkChatPropsRef.current?.inputBusy).toBe(false);
+      await start('b.txt');
+      await settle(0);
+      expect(sprkChatPropsRef.current?.inputBusy).toBe(true);
+      await settle(1);
+      expect(sprkChatPropsRef.current?.inputBusy).toBe(false);
+    }
+  );
+
   it('keeps the suggestions when the open chat is chosen again', async () => {
     const { bus } = await chatAWithASuggestion();
 

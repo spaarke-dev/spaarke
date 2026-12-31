@@ -245,6 +245,8 @@ export function useConsumerChips(deps: ConsumerChipsDeps): ConsumerChipsControll
   const [consumerChips, setConsumerChips] = React.useState<ReadonlyArray<ConsumerChip>>([]);
   // R4-10: true while a chip capability is running (surfaced as a "Working…" spinner + input lock).
   const [dispatching, setDispatching] = React.useState(false);
+  /** Raised by every session reset: a running action locks only the session it was started in. */
+  const generationRef = React.useRef(0);
 
   // The bound dispatcher. Stable per (bffBaseUrl, auth, bus) — the helper
   // re-reads the session id per dispatch via the getter.
@@ -294,6 +296,7 @@ export function useConsumerChips(deps: ConsumerChipsDeps): ConsumerChipsControll
       setConsumerChips([]);
       // R4-10 (UAT 2026-07-19): surface a "Working…" spinner while the capability runs (the
       // summarize chip in particular had no visible progress). Cleared in .finally().
+      const generation = generationRef.current;
       setDispatching(true);
 
       // D-043-01: record this Binding as LEARNED usage (feeds the chip-display reorder next render).
@@ -486,7 +489,7 @@ export function useConsumerChips(deps: ConsumerChipsDeps): ConsumerChipsControll
           if (!hasLeftSession()) inject(makeLocalAssistantMessage(actionFailureText(err)));
         })
         .finally(() => {
-          setDispatching(false);
+          if (generationRef.current === generation) setDispatching(false);
         });
     },
     [
@@ -585,6 +588,8 @@ export function useConsumerChips(deps: ConsumerChipsDeps): ConsumerChipsControll
   );
 
   const resetForSession = React.useCallback((): void => {
+    generationRef.current += 1;
+    setDispatching(false);
     setConsumerChips([]);
   }, []);
 

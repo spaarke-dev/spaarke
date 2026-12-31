@@ -125,6 +125,8 @@ export function useEventBatch(deps: EventBatchDeps): EventBatchMachine {
   // lock the composer during the classify window. A counter (not a bool) because
   // a late/duplicate promotion can open a second batch while the first streams.
   const [inFlightEvents, setInFlightEvents] = React.useState(0);
+  /** Raised by every session reset: a stream counts only for the session it was started in. */
+  const generationRef = React.useRef(0);
 
   const pendingEventFilesRef = React.useRef<Array<{ chipId: string; documentId: string }>>([]);
   const expectedRef = React.useRef<Set<string>>(new Set());
@@ -216,6 +218,7 @@ export function useEventBatch(deps: EventBatchDeps): EventBatchMachine {
       if (isStillOpen()) enqueueAssistantMessage(message);
     };
 
+    const generation = generationRef.current;
     setInFlightEvents((n) => n + 1);
     void runDocumentUploadedEvent({
       bffBaseUrl,
@@ -255,7 +258,7 @@ export function useEventBatch(deps: EventBatchDeps): EventBatchMachine {
         say(makeLocalAssistantMessage(EVENT_FAILURE_MESSAGE));
       })
       .finally(() => {
-        setInFlightEvents((n) => Math.max(0, n - 1));
+        if (generationRef.current === generation) setInFlightEvents((n) => Math.max(0, n - 1));
       });
   }, [bffBaseUrl, getAccessToken, getSessionId, enqueueAssistantMessage, onChips, onClassified]);
   fireRef.current = fire;
@@ -408,8 +411,9 @@ export function useEventBatch(deps: EventBatchDeps): EventBatchMachine {
     // (cold-start gesture semantics — see interface JSDoc).
     pendingEventFilesRef.current = [];
     failedChipIdsRef.current = new Set();
-    // A prior session's in-flight stream (if any) decrements via its own .finally
-    // (Math.max-clamped), so a hard reset to 0 here is safe and unlocks the fresh session.
+    // Unlocks the session now open. A stream of the previous one no longer counts, so its end does not
+    // unlock this one while its own stream runs.
+    generationRef.current += 1;
     setInFlightEvents(0);
     if (timerRef.current !== null) {
       clearTimeout(timerRef.current);
