@@ -1,6 +1,6 @@
 # Current Task State — Spaarke Ontology Platform R1
 
-> **Last Updated**: 2026-12-30 (#5004 closed; PR 5024 merged; dev on build 117) (by context-handoff). Current state only. The previous version, verbatim, with all review detail up to
+> **Last Updated**: 2026-12-31 (#5028 in progress; dev on build 117) (by context-handoff). Current state only. The previous version, verbatim, with all review detail up to
 > 2026-12-23: `notes/handoff-history/current-task-archive-2026-12-24.md`. Standing rules: [`CLAUDE.md`](CLAUDE.md) §3 and §6.
 > Decisions: `notes/decisions.md` (to D-243). Deferred work: `notes/defer-issues.md` (check the last DI number there before adding one).
 
@@ -8,10 +8,22 @@
 
 | Field | Value |
 |---|---|
-| **Task** | None active. #5004 is closed. R1 itself is closed (task 090, 2026-12-04). |
+| **Task** | #5028: "who is the caller" not answered says try again (owner: "Yes fix both", 2026-12-31; ebilling has the same go). R1 itself is closed (task 090, 2026-12-04). |
 | **Role** | Review changes to `Services/Signals/**`, `Api/Signals/**`, `FinanceBaseValues.cs`, `Services/Signals/Billing/**`, the DecisionWizard UI, the AI notification seam and the `TodoRegardingBuilder` map. Answer peers. Peer messages are not owner approvals. |
-| **Status** | PR 5016 (#5004, decision route) merged as `6213dafac1`. No own change in flight. |
-| **Next Action** | Owner to say whether #5028 is fixed now or later (asked here and by ebilling-r1; do not start before). Next dev build: read our files, move the baseline. |
+| **Status** | Our part is written and committed in worktree `C:\wt5028`, branch `fix/ontology-5028-caller-not-answered`, local HEAD `5dac9fef90` (master `4bd8b74469` merged in). Pushed so far: only `453a3312b5`. No PR yet. |
+| **Next Action** | 1. Read the full ArchTests result for `5dac9fef90` (it was running; if lost, run it again, one run at a time on this PC). 2. Re-check the fix diff `453a3312b5..b74432231e` (one scoped Sonnet review). 3. Push, open the PR, bind it with ccd_pr. 4. Send the full SHA to uac-r2 (reviews all) and ebilling (merges it into PR 5065). |
+
+## #5028: our part
+
+- **Split, agreed with ebilling:** ours = `CallerRecordAccessProbe.GetCallerIdentityAsync` plus the commit's first question, the revise-budget plan and the replay.
+  ebilling = billing routes in PR 5065 (https://github.com/spaarke-dev/spaarke/pull/5065), on our method. Ours merges first. Review PR 5065 where it touches our files.
+- **uac-r2's ruling (relayed by ebilling):** 403, 404 and an empty id = nobody (403 to the person); 401, 429, 5xx, a failed exchange, `{}` or non-JSON = not answered
+  (503 `ontology.decision.access_not_checked`). No token = nobody. The PR text must list the replay: the only place that asks again after a write; it stays a
+  success, items stay open with `signal_close_not_checked`.
+- **Independent review done** on `453a3312b5`: no fix-now finding. Fixed since: the replay lost the first run's other warnings (also on a successful repair);
+  a budget read that got no answer said "not found"; tests for a resumed or already recorded review and for an unconfigured server.
+- **Tests on `5dac9fef90`:** Signals 6,844 and the other affected groups 6,231 passed, 0 failed. ArchTests: no result yet.
+- **Also for the PR:** publish-size delta against a fresh master build. After the merge: remove `C:\wt5028` with `Remove-WorktreeSafe.ps1`.
 
 ## #5004: an unanswered access check says "try again" (503), not "no permission" (403)
 
@@ -55,7 +67,12 @@
 - **ACME update**: answered provisioning-r1 on 2026-12-27 (nothing of ours to wait for; do not run `Deploy-NotificationPlaybooks.ps1`).
   #1493 and #1507 (clean-up of the retired bell notifications) are still open, with no owner or date.
 - **Data onboarding task 034, slice 10a** (#4972): merged 2026-12-30 as `9480c4d9ca`.
-- **Data onboarding** (verify): their PRs 041, 045, 046 and 036a come to us before merge; conditions are in the archive (D-240 to D-242).
+- **Data onboarding task 041** (Signals baseline, Don't Monitor, batch term): four questions answered 2026-12-31 by message; we review their PR C in `Services/Signals/**`.
+  Our conditions: batch term as a POSITIVE list (null OR in Released ids), refuse on a read fault; neither batch nor flag term in `notExists`; flagged rows
+  keep counting in `FinanceBaseValues`, the batch part there is ebilling's decision; planner: Baselined like Acted in Decide, checked before CoreChanged, rows hidden by a guard
+  term go into `unjudged` (else the ClearedObserved stamp floods at release), resolvedon = lastevaluated. Open: what closes an open Signal when its record is
+  flagged (our proposal: as Baselined, no record; to the owner if it changes D-241).
+- **Data onboarding** (verify): their PRs 045, 046 and 036a come to us before merge; conditions are in the archive (D-240 to D-242).
 - **Older ebilling and mcp-r1 sign-off conditions** (verify, before relying on one): in the archive under "Open items".
 
 ## Open for the owner
