@@ -84,6 +84,10 @@ public sealed partial class IpBaseDateChangeTests
         _jobs = new IpJobRows(_app, AppIdentity);
     }
 
+    /// <summary>Whether a log line holds a year, and with it a date. An id is no date, but its digits can look like a year, so ids are left out.</summary>
+    private static bool NamesYear(string message, string year) =>
+        System.Text.RegularExpressions.Regex.Replace(message, "[0-9a-fA-F]{8}(-?[0-9a-fA-F]{4}){3}-?[0-9a-fA-F]{12}", string.Empty).Contains(year, StringComparison.Ordinal);
+
     private static string RightPath => $"sprk_iprights({RightId:D})";
 
     private Dictionary<string, object?> StoredRight => _caller.Rows[RightPath];

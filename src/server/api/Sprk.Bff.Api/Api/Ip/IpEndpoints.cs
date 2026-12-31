@@ -145,7 +145,8 @@ public static class IpEndpoints
                 "active stage only by a reinstatement, once that is available (400 ip_stage.reinstatement_required), and so is one given another closed reason although its renewals " +
                 "show a lapse (404 ip_record_not_found without the rights on those renewals, 503 ip_reinstatement.history_unreadable when they cannot be read). Before any write the caller's AppendTo on " +
                 "the stage, the closed reason and the approver is confirmed as the caller. A permission that is denied or cannot be confirmed is 403 " +
-                "record_creation.denied, one answer for both; an approver who is not found or not available to the caller is 404 " +
+                "record_creation.denied, one answer for both, but a question about who the caller is or about an AppendTo that Dataverse did not answer is 503 " +
+                "and nothing is written; an approver who is not found or not available to the caller is 404 " +
                 "ip_record_not_found. The change is written by the application, conditional on the version read (409 ip_change_conflict when the " +
                 "right changed in between); 500 ip_save_not_confirmed when it could not be confirmed: reload before trying again.")
             .Produces(StatusCodes.Status204NoContent)

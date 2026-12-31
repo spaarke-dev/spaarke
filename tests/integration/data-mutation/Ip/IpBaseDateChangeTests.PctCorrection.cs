@@ -281,7 +281,7 @@ public sealed partial class IpBaseDateChangeTests
         else
             rights.Should().ContainSingle();
         _phaseWrites.Select(w => w.Id).Should().Equal(Phase(2));
-        _log.Lines.Should().NotContain(l => l.Message.Contains("2026", StringComparison.Ordinal), "ids and codes only");
+        _log.Lines.Should().NotContain(l => NamesYear(l.Message, "2026"), "ids and codes only");
     }
 
     [Fact]

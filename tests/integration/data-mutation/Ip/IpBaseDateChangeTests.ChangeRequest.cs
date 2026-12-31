@@ -49,7 +49,7 @@ public sealed partial class IpBaseDateChangeTests
         id.Should().NotBeEmpty();
         change.Should().BeEquivalentTo(new IpFactsChange(RightId, [IpFactsChangeKind.FilingDate], ActingUser, new DateOnly(2022, 1, 31)));
         _jobs.Order.Should().BeEmpty("the row is never created on its own");
-        _log.Lines.Should().NotContain(l => l.Message.Contains("2023", StringComparison.Ordinal) || l.Message.Contains("2022", StringComparison.Ordinal), "ids and codes only");
+        _log.Lines.Should().NotContain(l => NamesYear(l.Message, "2023") || NamesYear(l.Message, "2022"), "ids and codes only");
     }
 
     [Fact]
