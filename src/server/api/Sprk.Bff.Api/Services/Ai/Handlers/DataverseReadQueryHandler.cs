@@ -232,6 +232,11 @@ public sealed class DataverseReadQueryHandler : IToolHandler
             return Error(tool, translation.Error!, ToolErrorCodes.ValidationFailed, startedAt);
         }
 
+        if (ToolExcludedTables.Contains(translation.EntityLogicalName))
+        {
+            return Error(tool, ToolExcludedTables.RefusalMessage, DataverseUserClientErrorCodes.AccessDenied, startedAt);
+        }
+
         try
         {
             // ISS-010 (task 078): externality is decided ONLY for a communication-family table or sprk_document, so every

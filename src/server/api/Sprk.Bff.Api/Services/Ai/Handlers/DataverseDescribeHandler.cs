@@ -201,6 +201,11 @@ public sealed partial class DataverseDescribeHandler : IToolHandler
                     ToolErrorCodes.ValidationFailed, startedAt);
             }
 
+            if (segments.Length > 1 && ToolExcludedTables.Contains(segments[1]))
+            {
+                return Error(tool, ToolExcludedTables.RefusalMessage, DataverseUserClientErrorCodes.AccessDenied, startedAt);
+            }
+
             ToolResult result;
             string kind;
             switch (segments.Length)
@@ -266,7 +271,7 @@ public sealed partial class DataverseDescribeHandler : IToolHandler
                     continue;
 
                 var logicalName = GetString(entity, "LogicalName");
-                if (logicalName is null) continue;
+                if (logicalName is null || ToolExcludedTables.Contains(logicalName)) continue;
 
                 tables.Add(new
                 {
