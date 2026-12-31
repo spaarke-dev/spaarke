@@ -240,7 +240,7 @@ internal static class IpRenewalRowReader
         IpLastingReinstatement answer;
         try
         {
-            answer = (await reinstatements.ReadAsync([rightId], reinstatements.NewIdentities(), ct).ConfigureAwait(false))[rightId];
+            answer = (await reinstatements.ReadAsync([rightId], reinstatements.NewIdentities(), IpReinstatementReader.EveryRecord, ct).ConfigureAwait(false))[rightId];
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {

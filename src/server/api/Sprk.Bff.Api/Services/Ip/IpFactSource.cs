@@ -456,9 +456,9 @@ internal sealed class IpFactSource : IIpFactSource
         // is checked, and the records of a right with one they may not read are not checked.
         var reinstatements = judged.Count == 0
             ? new Dictionary<Guid, IpLastingReinstatement>()
-            : await _reinstatements.ReadAsync(judged, identities, ct, reader is null
-                ? null
-                : async recordsOf => await reader.Renewals.WithReadOnAllAsync(SignalReadService.DecisionRecordEntitySet, judged, recordsOf, ct).ConfigureAwait(false)).ConfigureAwait(false);
+            : await _reinstatements.ReadAsync(judged, identities, reader is null
+                ? IpReinstatementReader.EveryRecord
+                : async recordsOf => await reader.Renewals.WithReadOnAllAsync(SignalReadService.DecisionRecordEntitySet, judged, recordsOf, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
         foreach (var (owner, reinstatement) in reinstatements)
             IpReinstatementReader.LogNotUsed(_logger, owner, reinstatement);
         if (reinstatements.Values.Any(r => r is IpLastingReinstatement.Unavailable))
