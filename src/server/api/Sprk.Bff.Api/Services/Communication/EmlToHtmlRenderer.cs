@@ -44,9 +44,6 @@ public sealed partial class EmlToHtmlRenderer
     /// </summary>
     internal const int MaxRepeatedImageChars = 20_000_000;
 
-    // Real email is a few levels deep; the rest of a deeper one is not looked at.
-    private static readonly ParserOptions MimeOptions = new() { MaxMimeDepth = 64 };
-
     private readonly HtmlSanitizer _sanitizer;
 
     public EmlToHtmlRenderer()
@@ -63,7 +60,7 @@ public sealed partial class EmlToHtmlRenderer
     {
         ArgumentNullException.ThrowIfNull(emlStream);
 
-        var message = await MimeMessage.LoadAsync(MimeOptions, emlStream, ct);
+        var message = await MimeMessage.LoadAsync(Email.EmailParsing.MimeOptions, emlStream, ct);
 
         var html = message.HtmlBody;
         if (string.IsNullOrEmpty(html))
