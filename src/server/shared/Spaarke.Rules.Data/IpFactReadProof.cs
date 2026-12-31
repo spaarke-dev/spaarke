@@ -10,13 +10,15 @@ namespace Spaarke.Rules.Data;
 /// <para><b>What is proven.</b> (1) Every column exists, and its table's metadata says whether it is field-secured. (2) A secured one is named by a field security profile of the
 /// user or of one of its teams (<see cref="ColumnReadProof"/>); the System Administrator role is not taken for it. (3) The user holds Read on every table for the whole
 /// organisation and without a filter (<see cref="HeldPrivilege.ReachesEveryRow"/>).</para>
+/// <para><b>The proof is an object.</b> Only <see cref="ProveAsync"/> makes one, when everything is proven, and it holds the connection it was made for
+/// (<see cref="Entities"/>). What reads for a run takes the proof and no connection, so nothing is read before it or over another connection.</para>
 /// <para><b>Whatever is not proven or not answered</b> throws <see cref="IpRunCannotStartException"/> with the table and the columns. No row of a table of the list is read here, but
 /// the user's own by <c>SdkColumnReadPermissionSource</c>.</para>
 /// <para><b>Component justification (CLAUDE.md section 11).</b> Existing: <see cref="ColumnReadProof"/> (one table's secured columns), and the onboarding job's <c>RoleCheck</c>, which
 /// compares a whole role with its plan. Extension: the first takes the columns that are secured as given; the second is that job's, which this library may not reference. Cost of
 /// doing nothing: a run could judge a right by an empty value that is not empty.</para>
 /// </remarks>
-internal static class IpFactReadProof
+internal sealed class IpFactReadProof
 {
     /// <summary>A question failed, or has no answer.</summary>
     internal const string NotAnsweredCode = "ip_run_read_proof.not_answered";
@@ -36,12 +38,17 @@ internal static class IpFactReadProof
     /// <summary>The right to read, as <see cref="TablePrivilege.Right"/> names it.</summary>
     private const string ReadRight = "Read";
 
-    /// <summary>Returns when everything is proven.</summary>
+    private IpFactReadProof(IGenericEntityService entities) => Entities = WholeRead.Over(entities);
+
+    /// <summary>The connection that was proven, for reads only and each of them to its end (<see cref="WholeReadService"/>).</summary>
+    internal IGenericEntityService Entities { get; }
+
+    /// <summary>The proof, when everything is proven.</summary>
     /// <param name="entities">The run's own connection.</param>
     /// <param name="permissions">Answers for the same connection (<c>SdkColumnReadPermissionSource</c> over <paramref name="entities"/>).</param>
     /// <param name="ct">The caller's own cancellation; it ends the proof as such.</param>
     /// <exception cref="IpRunCannotStartException">Something is not proven, or not answered.</exception>
-    internal static async Task ProveAsync(IGenericEntityService entities, IColumnReadPermissionSource permissions, CancellationToken ct)
+    internal static async Task<IpFactReadProof> ProveAsync(IGenericEntityService entities, IColumnReadPermissionSource permissions, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(entities);
         ArgumentNullException.ThrowIfNull(permissions);
@@ -80,6 +87,8 @@ internal static class IpFactReadProof
                 if (!held.Any(line => line.Id == privilege.Id && line.ReachesEveryRow))
                     throw new IpRunCannotStartException(NotWholeTableCode, $"Read on {table} is not proven for the whole organisation.");
             }
+
+            return new IpFactReadProof(entities);
         }
         catch (Exception ex) when (ex is not IpRunCannotStartException && (ex is not OperationCanceledException || !ct.IsCancellationRequested))
         {

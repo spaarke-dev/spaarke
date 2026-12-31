@@ -34,6 +34,8 @@ public class IpFactPageReaderTests
     private const string RecordTable = "sprk_decisionrecord";
     private const string RunTable = "sprk_ipwizardrun";
     private const string OwnershipTable = "sprk_ipownership";
+    private const string FamilyColumn = "sprk_familyid";
+    private const string ParentColumn = "sprk_parentrightid";
 
     private static readonly Instant Now = Instant.FromUtc(2026, 12, 13, 9, 0);
 
@@ -198,6 +200,23 @@ public class IpFactPageReaderTests
         page.Items.Select(i => i.RightId).Should().Equal(Open, Alone);
         page.Items[0].Rights.Should().BeEquivalentTo([Open, Parent, Child, ReadableTarget, WalledTarget, OriginOfTarget]);
         page.Items[1].Rights.Should().BeEquivalentTo([Alone]);
+    }
+
+    [Fact]
+    public async Task TheOwnersOfAnAncestorsFamily_AreNotTheRights_AndItsOwnRowMayNameThatFamily()
+    {
+        // The parent is in another ordinary family. That family's rows are its own; the right's own row counts as the right's, whichever family it names too.
+        var scenario = Scene();
+        var w = scenario.World;
+        w.Row(RightTable, Parent)[FamilyColumn] = Ref(FamilyTable, AddedFamily);
+        var (ofTheFamily, ofTheRight) = (Id(60), Id(61));
+        w.Add(OwnershipTable, ofTheFamily, (FamilyColumn, Ref(FamilyTable, AddedFamily)), ("sprk_ownershiprole", Opt(100000001)));
+        w.Add(OwnershipTable, ofTheRight, (FamilyColumn, Ref(FamilyTable, AddedFamily)), ("sprk_rightid", Ref(RightTable, Open)), ("sprk_ownershiprole", Opt(100000000)));
+
+        await AssertSameDocumentsAsync(scenario);
+
+        var document = (await (await ReaderAsync(w)).ReadAsync([Open, Parent], Now, CancellationToken.None)).Items[0].Document.GetRawText();
+        document.Should().Contain(ofTheRight.ToString("D")).And.NotContain(ofTheFamily.ToString("D")).And.NotContain(AddedFamily.ToString("D"));
     }
 
     [Fact]
@@ -545,11 +564,11 @@ public class IpFactPageReaderTests
         var reader = await ReaderAsync(w);
         var page = await reader.ReadAsync([Open, Alone], Now, CancellationToken.None);
         w.Questions.Clear();
-        (await reader.StillOrdinaryAsync(page, CancellationToken.None)).Should().Equal(page.Items);
+        (await reader.StillOrdinaryAsync(page, CancellationToken.None)).Items.Should().Equal(page.Items);
 
         Restrict(w.Row(table, id), "Restricted");
 
-        (await reader.StillOrdinaryAsync(page, CancellationToken.None)).Select(i => i.RightId).Should().Equal(Alone);
+        AssertToStore(await reader.StillOrdinaryAsync(page, CancellationToken.None), [Alone], [], leftOut: 1);
         w.Questions.SelectMany(q => q.Columns).Should().BeSubsetOf(RestrictionColumns);
     }
 
@@ -563,10 +582,99 @@ public class IpFactPageReaderTests
 
         w.Row(RightTable, ReadableTarget)["owningteam"] = Ref("team", Id(30));
         team = Id(30);
-        (await reader.StillOrdinaryAsync(page, CancellationToken.None)).Select(i => i.RightId).Should().Equal(Alone);
+        AssertToStore(await reader.StillOrdinaryAsync(page, CancellationToken.None), [Alone], [], leftOut: 1);
 
         w.Remove(RightTable, Alone);
-        (await reader.StillOrdinaryAsync(page, CancellationToken.None)).Should().BeEmpty();
+        AssertToStore(await reader.StillOrdinaryAsync(page, CancellationToken.None), [], [Alone], leftOut: 1);
+
+        // Of a right whose row went in, a row that is gone is a right that cannot be told.
+        w.Row(RightTable, ReadableTarget)["owningteam"] = Ref("team", OrdinaryTeam);
+        w.Remove(RightTable, WalledTarget);
+        AssertToStore(await reader.StillOrdinaryAsync(page, CancellationToken.None), [], [Alone], leftOut: 1);
+    }
+
+    /// <summary>What happens to a right after its page was read, whether it is an item of a page still to be stored, and what becomes of it.</summary>
+    private static readonly Dictionary<string, (Action<InMemoryEntityWorld> Change, bool Stored, bool NotRead)> Moves = new()
+    {
+        ["nothing"] = (_ => { }, true, false),
+        ["another family"] = (w => Move(w, FamilyColumn, AddedFamily), false, true),
+        ["another family, and the one it had is restricted now"] = (w =>
+        {
+            Move(w, FamilyColumn, AddedFamily);
+            Restrict(w.Row(FamilyTable, AloneFamily), "secure");
+        }, false, true),
+        ["another family that is restricted"] = (w =>
+        {
+            Move(w, FamilyColumn, AddedFamily);
+            Restrict(w.Row(FamilyTable, AddedFamily), "secure");
+        }, false, false),
+        ["no family"] = (w => Move(w, FamilyColumn, null), false, true),
+        ["another parent"] = (w => Move(w, ParentColumn, OriginOfTarget), false, true),
+        ["another parent, and the one it had is restricted now"] = (w =>
+        {
+            Move(w, ParentColumn, OriginOfTarget);
+            Restrict(w.Row(RightTable, Added), "secure");
+        }, false, false),
+        ["another parent that is restricted"] = (w =>
+        {
+            Move(w, ParentColumn, OriginOfTarget);
+            Restrict(w.Row(RightTable, OriginOfTarget), "secure");
+        }, false, false),
+        ["no parent"] = (w => Move(w, ParentColumn, null), false, true),
+    };
+
+    public static TheoryData<string> MoveNames() => new(Moves.Keys);
+
+    [Theory]
+    [MemberData(nameof(MoveNames))]
+    public async Task ARightThatMovedAfterItWasRead_IsNotStored_AndTheNextRunReadsIt(string name)
+    {
+        var w = Scene().World;
+        Move(w, ParentColumn, Added);
+        var reader = await ReaderAsync(w);
+        var page = await reader.ReadAsync([Alone, ReadableTarget], Now, CancellationToken.None);
+        page.Items.Select(i => (i.RightId, i.ParentId, i.FamilyId)).Should().Equal((Alone, Added, AloneFamily), (ReadableTarget, OriginOfTarget, OtherFamilyId));
+
+        // The other right of the page has to do with none that a case changes, but where its parent becomes restricted.
+        var (change, stored, notRead) = Moves[name];
+        change(w);
+        var otherStays = name != "another parent that is restricted";
+
+        AssertToStore(await reader.StillOrdinaryAsync(page, CancellationToken.None),
+            [.. stored ? new[] { Alone } : [], .. otherStays ? new[] { ReadableTarget } : []], notRead ? [Alone] : [], leftOut: (stored || notRead ? 0 : 1) + (otherStays ? 0 : 1));
+    }
+
+    [Theory]
+    [InlineData(FamilyColumn, false)]
+    [InlineData(FamilyColumn, true)]
+    [InlineData(ParentColumn, false)]
+    public async Task ARightWithoutAFamilyOrAParent_IsStoredWhileItHasNone_AndNotWhenItGotOne(string column, bool restricted)
+    {
+        var w = Scene().World;
+        Move(w, FamilyColumn, null);
+        var reader = await ReaderAsync(w);
+        var page = await reader.ReadAsync([Alone], Now, CancellationToken.None);
+        AssertToStore(await reader.StillOrdinaryAsync(page, CancellationToken.None), [Alone], [], leftOut: 0);
+
+        Move(w, column, column == FamilyColumn ? AddedFamily : Added);
+        if (restricted)
+            Restrict(w.Row(FamilyTable, AddedFamily), "secure");
+
+        AssertToStore(await reader.StillOrdinaryAsync(page, CancellationToken.None), [], restricted ? [] : [Alone], leftOut: restricted ? 1 : 0);
+    }
+
+    private static void Move(InMemoryEntityWorld w, string column, Guid? to)
+    {
+        w.Row(RightTable, Alone).Attributes.Remove(column);
+        if (to is { } id)
+            w.Row(RightTable, Alone)[column] = Ref(column == FamilyColumn ? FamilyTable : RightTable, id);
+    }
+
+    private static void AssertToStore(IpFactPageToStore answer, Guid[] stored, Guid[] notRead, int leftOut)
+    {
+        answer.Items.Select(i => i.RightId).Should().Equal(stored);
+        answer.NotRead.Should().Equal(notRead);
+        answer.LeftOut.Should().Be(leftOut);
     }
 
     // ── A read that is not whole ────────────────────────────────────────────────────────────────
@@ -578,13 +686,13 @@ public class IpFactPageReaderTests
         AddRun(scenario.World, 100000001, FamilyId);
         AddRun(scenario.World, 100000001, AloneFamily, Id(40));
         scenario.World.Row(RightTable, Alone)["sprk_filingbatchid"] = Id(40).ToString("D");
+        IpReinstatementSamples.Store(scenario.World, IpReinstatementSamples.Record(IpReinstatementSamples.Facts(Parent, 1)));
         scenario.World.PageSize = 1;
 
         await AssertSameDocumentsAsync(scenario);
 
-        // The Decision Records are read by IP's own reader: it asks for one page and gives no answer when that is not all (the next test).
-        var tables = scenario.World.Questions.Select(q => q.Table).Distinct().Except([RecordTable]).ToList();
-        tables.Should().HaveCount(13);
+        var tables = scenario.World.Questions.Select(q => q.Table).Distinct().ToList();
+        tables.Should().HaveCount(14).And.Contain(RecordTable);
         scenario.World.Questions.Where(q => q.Page == 2).Select(q => q.Table).Distinct().Should().BeEquivalentTo(tables);
     }
 
@@ -660,6 +768,54 @@ public class IpFactPageReaderTests
         w.Questions.Select(q => (q.Named.Count, q.Page)).Should().Equal((200, 1), (200, 2), (200, 1), (200, 2), (1, 1));
         await FluentActions.Awaiting(() => WholeRead.RowsAsync(w.Entities.Object, new QueryExpression(RightTable) { TopCount = 1 }, CancellationToken.None))
             .Should().ThrowAsync<ArgumentException>();
+    }
+
+    /// <summary>The Decision Records and their check are read by IP's own reader, which sends its own queries: one of them asks for the first two users of an application id.</summary>
+    [Theory]
+    [InlineData("breaks off", false)]
+    [InlineData("no answer", false)]
+    [InlineData("a fault", false)]
+    [InlineData("no answer", true)]
+    [InlineData("a fault", true)]
+    public async Task ADecisionRecordOrItsChanger_ThatWasNotReadWhole_Throws(string how, bool theChanger)
+    {
+        var scenario = Scene();
+        var w = scenario.World;
+        var (application, user) = (Id(50), Id(51));
+        w.Add("systemuser", user, ("applicationid", application));
+        w.Row(RecordTable, w.IdsOf(RecordTable).Single())["modifiedby"] = Ref("systemuser", user);
+        var ids = new HashSet<Guid> { application };
+        var whole = await (await ReaderAsync(w, bffApplicationIds: ids)).ReadAsync([Open], Now, CancellationToken.None);
+        whole.Items[0].Document.GetRawText().Should().Be(await OfTheFactSourceAsync(scenario, Open, ids));
+
+        w.AnswerFault = (query, answer) => query.EntityName != (theChanger ? "systemuser" : RecordTable) ? answer
+            : how switch
+            {
+                "no answer" => null,
+                "a fault" => throw new TimeoutException(),
+                _ => new EntityCollection([.. answer.Entities]) { MoreRecords = true },
+            };
+
+        var reader = await ReaderAsync(w, bffApplicationIds: ids);
+        await reader.Invoking(r => r.ReadAsync([Open], Now, CancellationToken.None)).Should().ThrowAsync<IpFactsNotReadException>();
+    }
+
+    [Fact]
+    public async Task AQueryWithATop_IsSentAsItIs_AndNoAnswerThrows()
+    {
+        var w = new InMemoryEntityWorld();
+        foreach (var number in Enumerable.Range(100, 3))
+            w.Add(RightTable, Id(number));
+        var service = WholeRead.Over(w.Entities.Object);
+        w.AnswerFault = (_, answer) => new EntityCollection([.. answer.Entities]) { MoreRecords = true };
+
+        var firstTwo = await service.RetrieveMultipleAsync(new QueryExpression(RightTable) { TopCount = 2 });
+
+        firstTwo.Entities.Should().HaveCount(2);
+        firstTwo.MoreRecords.Should().BeTrue("the caller judges it");
+        w.Questions.Should().ContainSingle().Which.Page.Should().Be(0, "a query cannot have a top and pages");
+        w.AnswerFault = (_, _) => null;
+        await service.Invoking(s => s.RetrieveMultipleAsync(new QueryExpression(RightTable) { TopCount = 2 })).Should().ThrowAsync<IpFactsNotReadException>();
     }
 
     [Fact]
@@ -804,15 +960,18 @@ public class IpFactPageReaderTests
     }
 
     private static async Task<IpFactPageReader> ReaderAsync(
-        InMemoryEntityWorld w, Guid? me = null, Func<CancellationToken, Task<Guid?>>? team = null, Log? log = null, IReadOnlySet<Guid>? bffApplicationIds = null) =>
-        new(w.Entities.Object, me ?? InMemoryEntityWorld.ApplicationIdentity,
-            IpReinstatementSamples.Reader(w.Entities.Object, logger: log?.For<IpReinstatementReader>(), bffApplicationIds: bffApplicationIds),
-            await IpFactReferenceTables.LoadAsync(w.Entities.Object, CancellationToken.None),
-            team ?? (_ => Task.FromResult<Guid?>(SecureTeam)), log?.For<IpFactPageReader>() ?? NullLogger<IpFactPageReader>.Instance);
-
-    private static async Task<string> OfTheFactSourceAsync(IpFactsScenario scenario, Guid right)
+        InMemoryEntityWorld w, Guid? me = null, Func<CancellationToken, Task<Guid?>>? team = null, Log? log = null, IReadOnlySet<Guid>? bffApplicationIds = null)
     {
-        var read = await SourceFor(scenario, s => s.Insider()).Source.ReadAsync(right, Now, FactCaller.ForBackgroundRun());
+        var proof = await IpFactProofWorld.OverAsync(w.Entities);
+        return new(proof, me ?? InMemoryEntityWorld.ApplicationIdentity,
+            IpReinstatementSamples.Reader(proof.Entities, logger: log?.For<IpReinstatementReader>(), bffApplicationIds: bffApplicationIds),
+            await IpFactReferenceTables.LoadAsync(proof, CancellationToken.None),
+            team ?? (_ => Task.FromResult<Guid?>(SecureTeam)), log?.For<IpFactPageReader>() ?? NullLogger<IpFactPageReader>.Instance);
+    }
+
+    private static async Task<string> OfTheFactSourceAsync(IpFactsScenario scenario, Guid right, IReadOnlySet<Guid>? bffApplicationIds = null)
+    {
+        var read = await SourceFor(scenario, s => s.Insider(), bffApplicationIds: bffApplicationIds).Source.ReadAsync(right, Now, FactCaller.ForBackgroundRun());
         read.Status.Should().Be(IpFactReadStatus.Found);
         return read.Document!.Value.GetRawText();
     }

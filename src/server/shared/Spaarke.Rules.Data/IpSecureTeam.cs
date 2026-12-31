@@ -51,7 +51,7 @@ internal abstract class IpSecureTeamStatement
 /// <remarks>
 /// <para><b>"None" is one case only</b>: the BFF stated it, the BFF had no secure settings, and a completed read finds no business unit of the name. Whatever else is found, or not
 /// answered, throws <see cref="IpRunCannotStartException"/>, so null always means "this environment has none" (<c>OrdinaryIpRightChain.IsOrdinary</c>).</para>
-/// <para><b>After the proof.</b> <see cref="IpFactReadProof.ProveAsync"/> comes first: it proves that the run sees every business unit and every team, and the columns they are
+/// <para><b>After the proof.</b> The team is found over the connection of an <see cref="IpFactReadProof"/>, which proves that the run sees every business unit and every team, and the columns they are
 /// found by (<see cref="UnitColumns"/>, <see cref="TeamColumns"/>).</para>
 /// <para><b>The name for "none"</b> is stated too. Its default is defined in the BFF (<c>SecureRecordOwnerTeam.DefaultBusinessUnitName</c>), which this library may not
 /// reference, so the BFF hands over the name it would use.</para>
@@ -108,10 +108,14 @@ internal static class IpSecureTeam
     internal static IReadOnlyList<string> TeamColumns => [UnitColumn, NameColumn, TeamTypeColumn, IsDefaultColumn];
 
     /// <summary>The team's id; null only for an environment that has none (remarks).</summary>
+    /// <param name="proof">The run's proof; the team is read over its connection.</param>
+    /// <param name="statement">What the BFF stated.</param>
+    /// <param name="ct">The caller's own cancellation; it is handed on as such.</param>
     /// <exception cref="IpRunCannotStartException">Everything else.</exception>
-    internal static async Task<Guid?> FindAsync(IGenericEntityService entities, IpSecureTeamStatement statement, CancellationToken ct)
+    internal static async Task<Guid?> FindAsync(IpFactReadProof proof, IpSecureTeamStatement statement, CancellationToken ct)
     {
-        ArgumentNullException.ThrowIfNull(entities);
+        ArgumentNullException.ThrowIfNull(proof);
+        var entities = proof.Entities;
         if (statement is IpSecureTeamStatement.None none)
         {
             if (none.BffHadSecureSettings)

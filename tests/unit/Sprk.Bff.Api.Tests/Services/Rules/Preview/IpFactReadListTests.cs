@@ -49,7 +49,7 @@ public class IpFactReadListTests
         await IpRightParents.ReadAsync(world.Entities.Object, [row], CancellationToken.None);
 
         // The Secure Record owner team.
-        await IpSecureTeam.FindAsync(world.Entities.Object, new IpSecureTeamStatement.Team(Unit, "Unit", Team, "Team"), CancellationToken.None);
+        await IpSecureTeam.FindAsync(await IpFactProofWorld.OverAsync(world.Entities), new IpSecureTeamStatement.Team(Unit, "Unit", Team, "Team"), CancellationToken.None);
 
         // A user is read by id.
         foreach (var byId in world.Entities.Invocations.Where(i => i.Method.Name == nameof(IGenericEntityService.RetrieveAsync)))
