@@ -37,6 +37,15 @@ public static class PlaybookFailureCategories
     /// <summary>The prefix of the run record's code for a run that stopped because a node failed.</summary>
     public const string NodeFailedPrefix = "playbook_node_failed";
 
+    /// <summary>#5051: the run record's code for a run that stopped because its document has no text a playbook can use.</summary>
+    public const string DocumentUnreadableCode = "playbook_document_unreadable";
+
+    /// <summary>
+    /// #5051: the run record's code for a run that stopped because storage or the text extraction failed on its document. Reads as
+    /// <see cref="Unknown"/>: an outage and a damaged file are reported alike, so neither "retry" nor "fix the document" is certain.
+    /// </summary>
+    public const string DocumentReadFailedCode = "playbook_document_read_failed";
+
     private const int NodeCodeMaxChars = 64;
 
     private static readonly Regex SafeNodeCode = new("^[A-Za-z0-9_.-]{1,64}$", RegexOptions.CultureInvariant | RegexOptions.Compiled, TimeSpan.FromMilliseconds(100));
@@ -117,11 +126,12 @@ public static class PlaybookFailureCategories
 
             // The input the node needs is missing or unusable.
             ToolErrorCodes.InvalidContent
+                or DocumentUnreadableCode
                 or "EVIDENCE_REQUIRED" => Input,
 
             // Deliberately unknown (a retry mostly fails the same way, or the meaning is unclear): MODEL_ERROR (malformed model JSON or any
             // model exception, content-filter rejections included), playbook.run-time-limit (a run that hit the 50-minute cap hits it again),
-            // INTERNAL_ERROR and DEPENDENCY_FAILED (a dependency node's own failure carries the cause, not this code).
+            // INTERNAL_ERROR and DEPENDENCY_FAILED (a dependency node's own failure carries the cause, not this code), DocumentReadFailedCode.
             _ => Unknown,
         };
     }
