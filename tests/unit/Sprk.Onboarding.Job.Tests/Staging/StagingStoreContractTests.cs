@@ -250,6 +250,7 @@ public abstract class StagingStoreContractTests
     [InlineData(StagingReportName.Profile)]
     [InlineData(StagingReportName.MappingSummary)]
     [InlineData(StagingReportName.ValidationLatest)]
+    [InlineData(StagingReportName.ExtractRefusal)]
     public async Task Report_OfTheLastRunsRows_IsReplaced_WithOverwriteOnly(StagingReportName name)
     {
         await Store.PutReportAsync(BatchA, name, Json("{\"v\":1}"), overwrite: true);
@@ -264,7 +265,8 @@ public abstract class StagingStoreContractTests
 
     public static IEnumerable<object[]> LastingReports() =>
         Enum.GetValues<StagingReportName>()
-            .Except([StagingReportName.ExtractSummary, StagingReportName.Profile, StagingReportName.MappingSummary, StagingReportName.ValidationLatest])
+            .Except([StagingReportName.ExtractSummary, StagingReportName.Profile, StagingReportName.MappingSummary, StagingReportName.ValidationLatest,
+                StagingReportName.ExtractRefusal])
             .Select(name => new object[] { name });
 
     [SkippableTheory]
@@ -280,6 +282,34 @@ public abstract class StagingStoreContractTests
 
         await second.Should().ThrowAsync<ArgumentException>();
         (await Store.GetReportAsync(BatchA, name))!.ToString().Should().Be("{\"v\":1}");
+    }
+
+    [SkippableFact]
+    public async Task Report_OnARefusedExtract_IsRemoved_OfItsOwnBatchOnly_AndRemovingNoneIsNoError()
+    {
+        await Store.PutReportAsync(BatchA, StagingReportName.ExtractRefusal, Json("{\"v\":1}"), overwrite: true);
+        await Store.PutReportAsync(BatchB, StagingReportName.ExtractRefusal, Json("{\"v\":2}"), overwrite: true);
+
+        await Store.RemoveReportAsync(BatchA, StagingReportName.ExtractRefusal);
+        await Store.RemoveReportAsync(BatchA, StagingReportName.ExtractRefusal);
+
+        (await Store.GetReportAsync(BatchA, StagingReportName.ExtractRefusal)).Should().BeNull();
+        (await Store.GetReportAsync(BatchB, StagingReportName.ExtractRefusal))!.ToString().Should().Be("{\"v\":2}");
+    }
+
+    public static IEnumerable<object[]> ReportsThatStay() =>
+        Enum.GetValues<StagingReportName>().Except([StagingReportName.ExtractRefusal]).Select(name => new object[] { name });
+
+    [SkippableTheory]
+    [MemberData(nameof(ReportsThatStay))]
+    public async Task Report_OfAnyOtherName_IsNeverRemoved(StagingReportName name)
+    {
+        await Store.PutReportAsync(BatchA, name, Json("{\"v\":1}"));
+
+        var act = () => Store.RemoveReportAsync(BatchA, name);
+
+        await act.Should().ThrowAsync<ArgumentException>();
+        (await Store.GetReportAsync(BatchA, name)).Should().NotBeNull();
     }
 
     // ---- a report and a text file under the hash of their bytes ----

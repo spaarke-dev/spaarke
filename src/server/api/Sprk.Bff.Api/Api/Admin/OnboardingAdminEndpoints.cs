@@ -169,6 +169,35 @@ public static class OnboardingAdminEndpoints
             .ProducesProblem(StatusCodes.Status409Conflict)
             .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
 
+        // Task 042: a person sees where the last extract found the source unreadable. Component justification (CLAUDE.md §11): Existing - the
+        // match-pairs route, whose shape it copies. Extension - that one is about the rows of a Staged batch, and a refused extract staged none.
+        // Cost of doing nothing - only somebody with access to the storage account can tell which file the job could not read.
+        group.MapGet("/batches/{batchId:guid}/extract-refusal", GetExtractRefusalAsync)
+            .AddImportBatchAuthorizationFilter(OnboardingCapability.ApproveBatch, "batchId")
+            .WithName("AdminOnboardingBatchExtractRefusal")
+            .WithSummary("Show where the last extract of an import batch found its source unreadable")
+            .WithDescription("Names of files, sets, options and columns, and positions of columns; no value. Only members of the configured batch approver team, for a batch that team owns and the caller can read; every other batch is the same 404 ONBOARDING_BATCH_NOT_FOUND. 404 ONBOARDING_REPORT_NOT_STORED: no such report is stored for the batch's last extract. 503 ONBOARDING_REPORT_UNAVAILABLE: it could not be read.")
+            .Produces<OnboardingExtractRefusal>(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
+
+        // Task 042: a person sees the report they are asked to approve, or why the batch cannot be. Component justification (CLAUDE.md §11):
+        // Existing - the approve route, which takes the report's hash. Extension - it changes the batch and shows nothing. Cost of doing nothing -
+        // the approver names the hash of a report that they cannot look at.
+        group.MapGet("/batches/{batchId:guid}/validation-report", GetValidationReportAsync)
+            .AddImportBatchAuthorizationFilter(OnboardingCapability.ApproveBatch, "batchId")
+            .WithName("AdminOnboardingBatchValidationReport")
+            .WithSummary("Show the validation report of an import batch")
+            .WithDescription("The report of the batch's last validation with reportHash, mappingVersion and triggerPolicyHash, the values an approval names. leftOut names what the report states and the answer does not show. canBeApproved is false when the report blocks and absent otherwise. Authorized as the extract-refusal route is, with the same 404s. 409 ONBOARDING_BATCH_CHANGED: the stored report is not the batch's. 409 ONBOARDING_LAST_STAGE_RUN_FAILED, ONBOARDING_STAGE_ALREADY_RUNNING and ONBOARDING_STAGE_RUNS_UNCLEAR as on an approval. 503 ONBOARDING_REPORT_UNAVAILABLE: it could not be read.")
+            .Produces<OnboardingValidationReport>(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict)
+            .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
+
         // Task 042: a person starts a stage. Component justification (CLAUDE.md §11): Existing - the trigger policy route, whose shape it copies.
         // Extension - that one stores a value and starts nothing. Cost of doing nothing - a stage started from Azure names no person.
         group.MapPost("/batches/{batchId:guid}/stages/{stage}/start", StartStageAsync)
@@ -283,6 +312,58 @@ public static class OnboardingAdminEndpoints
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
         AllowDuplicateProperties = false,
         MaxDepth = 8,
+    };
+
+    /// <summary>The batch has no such report now (404).</summary>
+    public const string ReportNotStoredCode = "ONBOARDING_REPORT_NOT_STORED";
+
+    /// <summary>A report could not be read (503).</summary>
+    public const string ReportUnavailableCode = "ONBOARDING_REPORT_UNAVAILABLE";
+
+    private static async Task<IResult> GetExtractRefusalAsync(
+        Guid batchId, HttpContext http, OnboardingReportService reports, CancellationToken cancellationToken)
+    {
+        http.Response.Headers.CacheControl = "no-store";
+        if (ImportBatchAuthorizationFilter.DecisionOf(http) is not { IsGranted: true, SystemUserId: { } caller })
+        {
+            return ImportBatchAuthorizationFilter.Refusal(http);
+        }
+
+        var (outcome, refusal) = await reports.ReadExtractRefusalAsync(
+            batchId, caller, http.User, TokenHelper.ExtractBearerTokenOrNull(http), cancellationToken).ConfigureAwait(false);
+        return refusal is not null ? Results.Ok(refusal) : ReportRefusal(http, outcome,
+            "No report on an unreadable source is stored for the batch's last extract. Its run states how it ended; writing the report may have failed.");
+    }
+
+    private static async Task<IResult> GetValidationReportAsync(
+        Guid batchId, HttpContext http, OnboardingReportService reports, CancellationToken cancellationToken)
+    {
+        http.Response.Headers.CacheControl = "no-store";
+        if (ImportBatchAuthorizationFilter.DecisionOf(http) is not { IsGranted: true, SystemUserId: { } caller })
+        {
+            return ImportBatchAuthorizationFilter.Refusal(http);
+        }
+
+        var (outcome, report) = await reports.ReadValidationReportAsync(
+            batchId, caller, http.User, TokenHelper.ExtractBearerTokenOrNull(http), cancellationToken).ConfigureAwait(false);
+        return report is not null ? Results.Ok(report) : ReportRefusal(http, outcome,
+            "No validation report can be shown for the batch as it is now. The run of its last validation states how it ended.");
+    }
+
+    private static IResult ReportRefusal(HttpContext http, OnboardingReportOutcome outcome, string noReport) => outcome switch
+    {
+        OnboardingReportOutcome.NotFound => ImportBatchAuthorizationFilter.BatchNotFound(http),
+        OnboardingReportOutcome.NoReport => Problem(http, StatusCodes.Status404NotFound, "Not Found", ReportNotStoredCode, noReport),
+        OnboardingReportOutcome.Changed => Problem(http, StatusCodes.Status409Conflict, "Conflict", ImportBatchStore.ChangedCode,
+            "The stored report is not the one of the batch's last validation; validate the batch again."),
+        OnboardingReportOutcome.LastRunFailed => Problem(http, StatusCodes.Status409Conflict, "Conflict", ImportBatchStageRuns.LastRunFailedCode,
+            "The batch's last extract, map or validate run failed or was closed; start that stage again."),
+        OnboardingReportOutcome.RunOpen => Problem(http, StatusCodes.Status409Conflict, "Conflict", StageAlreadyRunningCode,
+            "A stage of the batch is waiting to start, or running; look at its report when that has ended."),
+        OnboardingReportOutcome.RunsUnclear => Problem(http, StatusCodes.Status409Conflict, "Conflict", ImportBatchStageRuns.RunsUnclearCode,
+            "The batch's stage runs are not clear, or there are too many of them, so its last validation cannot be told."),
+        _ => Problem(http, StatusCodes.Status503ServiceUnavailable, "Service Unavailable", ReportUnavailableCode,
+            "The report could not be read. Try again later."),
     };
 
     private static async Task<IResult> ListMatchPairsAsync(

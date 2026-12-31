@@ -1,0 +1,36 @@
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
+using Spaarke.Scheduling;
+using Sprk.Bff.Api.Services.Rules.Sweeps.RenewalCheck;
+
+namespace Sprk.Bff.Api.Infrastructure.DI;
+
+// The RenewalCheck area of the docketing rules engine (spaarke-rules-engine-r1 task 405l): the daily renewal check, an ADR-036 IScheduledJob (never a hand-rolled timer, ADR-052),
+// every 15 minutes UTC under the host's lease. Registered here only (ADR-010).
+//
+// MODE (ADR-018). Rules:RenewalCheck:Mode is Off (the default: a tick reads and writes nothing), ReportOnly or Raise. ReportOnly writes sprk_renewalcheck and nothing else. Raise is
+// the same until tasks 405m and 405o give it something to raise. The settings are validated at startup.
+//
+// The attempts of a period that is planned again are task 405s's: until then the source is the one that knows none.
+//
+// Placement (CLAUDE.md section 10): the BFF. The scheduler, its lease, the Dataverse identity whose rows the check recognises, the planner and the rule store live here.
+public static partial class RulesModule
+{
+    static partial void AddRenewalCheck(IServiceCollection services)
+    {
+        services.AddOptions<RenewalCheckOptions>()
+            .BindConfiguration(RenewalCheckOptions.SectionName)
+            .ValidateOnStart();
+        services.AddSingleton<IValidateOptions<RenewalCheckOptions>, RenewalCheckOptionsValidator>();
+
+        services.TryAddSingleton(TimeProvider.System);
+        services.TryAddSingleton(new RenewalAttemptSource());
+
+        services.AddScoped<RenewalCheckStore>();
+        services.AddScoped<RenewalCheckIdentity>();
+        services.AddScoped<RenewalCheckReader>();
+        services.AddScoped<RenewalCheckService>();
+        services.AddScoped<RenewalCheckSweep>();
+        services.AddScheduledJob<RenewalCheckJob>(RenewalCheckJob.DefaultCronSchedule);
+    }
+}

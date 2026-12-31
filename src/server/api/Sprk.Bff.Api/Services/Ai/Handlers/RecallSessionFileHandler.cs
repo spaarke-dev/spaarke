@@ -216,7 +216,7 @@ public sealed partial class RecallSessionFileHandler : IToolHandler
     /// <summary>8K-token cap on full_text scope output (rough char approximation: 4 chars/token = 32K chars).</summary>
     internal const int FullTextMaxChars = 32_000;
 
-    /// <summary>Passages asked for by full_text. More than the 8K-token cap has room for, so the cut answer of a file with up to this many passages has its start. A "*" search has no order: for a longer file the start can be missing (#5043).</summary>
+    /// <summary>Passages asked for by full_text. More than the 8K-token cap has room for, so the cut answer of a file with up to this many passages has its start. They come in file order, so a longer file has its start too.</summary>
     internal const int FullTextTopK = 100;
 
     /// <summary>Char count returned alongside summary when full_text truncates (architecture §9.2).</summary>
@@ -837,7 +837,8 @@ public sealed partial class RecallSessionFileHandler : IToolHandler
             UseSemanticRanking = false,
             UseVectorSearch = false,
             UseKeywordSearch = true,
-            ReportEachResult = false
+            ReportEachResult = false,
+            OrderByChunkIndex = true // the file's start, when it has more chunks than TopK
         };
 
         // File-scoped filter via SearchDocumentIdsCsv + FR-B02 lazy re-index (same as HandleRagSearchAsync).

@@ -252,6 +252,9 @@ public class EngineRightStampGuardTests
         "Services/Rules/Recalculation/RecalculationService.cs",
         "Services/Rules/Recalculation/RollbackService.cs",
         "Services/Rules/Timeline/ActualEventReader.cs", // task 405ad (uac-r2 2026-12-26): in the one method TimelineFilter names: finds rows by the stamp for rights the caller was resolved for; the check follows; never writes
+        "Services/Rules/Sweeps/RenewalCheck/RenewalCheckReader.cs", // task 405l: finds the Tasks of a page of rights by the stamp (the query's filter; the check follows), never writes it
+        "Services/Rules/Sweeps/RenewalCheck/RenewalCheckReader.Runs.cs", // task 405l: a query's filter for the right's Actions, whose ids lead to runs; never writes it
+        "Services/Rules/Sweeps/RenewalCheck/RenewalCheckReader.Completions.cs", // task 405l: a query's filter for the Actions of a page of rights (the check follows); never writes it
     ];
 
     /// <summary>

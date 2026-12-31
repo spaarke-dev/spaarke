@@ -1096,6 +1096,29 @@ public partial class CommunicationPostSendTests
         (await mayName("sprk_matter", Guid.NewGuid(), CancellationToken.None)).Should().BeFalse("the row was filed elsewhere since");
     }
 
+    /// <summary>#4953: the question for the thread's name (the second one) has a time limit: the send answers, and the job names no record.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task DeferredSend_WhoseThreadNameQuestionDoesNotEnd_Succeeds_QueuesTheJob_AndNamesNoRecord(bool stopsWithItsToken)
+    {
+        var h = Build();
+        var rights = new Sprk.Bff.Api.Tests.Api.Communication.RecordingProbe { HangsFromQuestion = 2, StopsWithItsToken = stopsWithItsToken };
+        rights.Grant("sprk_matters", MatterId, AccessRights.Read | AccessRights.AppendTo);
+        var context = UserContext();
+        context.Request.Headers.Authorization = "Bearer caller-token";
+        context.RequestServices = new ServiceCollection().AddSingleton<CallerRecordAccessProbe>(rights).BuildServiceProvider();
+
+        var response = await h.Sut.SendAsync(AssignTaskShape(defer: true), context).WaitAsync(TimeSpan.FromSeconds(30));
+
+        response.CommunicationId.Should().NotBeNull();
+        rights.Calls.Should().HaveCount(2, "the precondition: the question for the thread's name is the one that does not end");
+        await h.Handler().ProcessAsync(h.PostSendJobs.Should().ContainSingle().Subject, CancellationToken.None);
+        var mayName = h.ThreadCalls.Should().ContainSingle().Subject.SenderMayNameRecord;
+        mayName.Should().NotBeNull("a person sent it");
+        (await mayName!("sprk_matter", MatterId, CancellationToken.None)).Should().BeFalse("no answer in time gives the neutral name");
+    }
+
     [Fact]
     public async Task DeferredSend_ByTheServerForNoPerson_TheJobNamesTheThreadAsBefore()
     {

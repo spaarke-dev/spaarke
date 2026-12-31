@@ -521,3 +521,8 @@ Every entry above has a GitHub issue, or says that it was fixed in scope (D-021-
 ## D-090-2: a failure to save outbound attachments as documents gives the user no warning (pre-existing) → #5013
 ## D-090-3: shared event, playbook, briefing and filter code logs whole exceptions → #5014
 - D-036-2 (#3320) decided at the close: the interface stays; `StubEventsCapability` is its test double. Closed.
+
+## After the close review: #5051 (reopened work, owner "Yes fix it first", 2026-12-30)
+- #5051: playbooks with an AI analysis node always failed from Copilot and REST execute; fixed in scope (decision D-5051-run-document).
+## D-5051-1: other analysis paths analyse the "could not be read" sentence as the document (pre-existing) → #5064
+## D-5051-2: Deliver To Index with source `content` always fails without a document (pre-existing; no dev playbook uses it) → #5070

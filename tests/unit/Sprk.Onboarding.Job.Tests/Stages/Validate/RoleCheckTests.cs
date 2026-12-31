@@ -26,6 +26,20 @@ public sealed class RoleCheckTests
         List<string> Lines(string list) => [.. result.Content[list]!["entries"]!.AsArray().Select(entry => string.Join(' ', entry!.AsObject().Select(member => member.Value!.GetValue<string>())))];
     }
 
+    /// <summary>The section of a world with an unplanned role, another team and a question without an answer; the same at every call.</summary>
+    internal static async Task<JsonObject> SectionWithFindingsAsync()
+    {
+        var world = new RoleWorld();
+        var copy = new Guid("00000000-0000-0000-0000-0000000000c9");
+        world.Roles.Add((copy, new Guid("00000000-0000-0000-0000-0000000000c8"), "Sample unplanned role"));
+        world.Holds[copy] = [];
+        world.OwnRoles.Add(copy);
+        world.Teams.Add(new Guid("00000000-0000-0000-0000-0000000000d9"));
+        world.Fails.Add("contact");
+        var check = new RoleCheck(world.Dataverse, new SdkColumnReadPermissionSource(world.Dataverse));
+        return (await check.CheckAsync(null!, _ => throw new InvalidOperationException("The check judges no row."), CancellationToken.None)).Content;
+    }
+
     private async Task GapsAsync(params string[] gaps)
     {
         var (state, found, unread, blocks) = await CheckAsync();

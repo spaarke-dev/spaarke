@@ -1,11 +1,16 @@
 using System.Text.RegularExpressions;
+using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
+using Spaarke.Rules.Data;
+using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.Ip.Renewals;
 using Sprk.Bff.Api.Services.RecordCreation;
 using Sprk.Bff.Api.Services.Rules.Closures;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
+using Sprk.Bff.Api.Services.Rules.Sweeps.RenewalCheck;
 using Xunit;
 
 namespace Spaarke.ArchTests;
@@ -23,7 +28,7 @@ namespace Spaarke.ArchTests;
 /// <item><c>IpRenewalDecisionRules</c> and <c>IpRenewalDecisionWriter</c> (W5): write.</item>
 /// <item><c>IpRenewalPeriodWriter</c> (W3): <c>sprk_outcome</c> only, at create (paid by another channel).</item>
 /// <item><c>IpRenewalRules</c>: classification (refused on every generic update).</item>
-/// <item><c>IpFactSource</c>: reads.</item>
+/// <item><c>IpFactRows</c> (Spaarke.Rules.Data): the outcome and the paid date, for the renewal fact <c>IpFactSource</c> reads. <c>IpFactSource</c> names none itself.</item>
 /// <item><c>RecordTableRules.Ip.cs</c>: the writer-only and mapping-protected sets.</item>
 /// <item><c>IpRenewalRowReader.cs</c> (rules-engine task 405b): reads <c>sprk_outcome</c>, <c>sprk_paidon</c> and <c>sprk_decidedon</c> of one period's own row, never writes them.
 /// Task 405n: also <c>sprk_decision</c>, <c>sprk_decisionactor</c> and <c>sprk_pipeline</c>, to tell which outcome a row holds and who decided it (a
@@ -34,7 +39,8 @@ namespace Spaarke.ArchTests;
 /// </list>
 /// Enforced by: this guard (ArchTests, Stop hook and CI), with must-fire controls (a new file naming a column, in each form; W3 naming a second
 /// W5 column; the engine's reader naming an eighth column, or one of its seven in anything but a read; a type outside its listed callers that reads the row, or takes
-/// one of its dates or its zone) and must-not-fire controls (a file that names the columns of another table; a comment; the real tree). Also pinned: all eight
+/// one of its dates or its zone; a type other than the daily check's reader that calls the read made for the check, or a type outside the check that takes a date, a rule
+/// or the zone of one of its rows) and must-not-fire controls (a file that names the columns of another table; a comment; the real tree). Also pinned: all eight
 /// are in the renewal's <c>WriterOnlyColumns</c> and <c>MappingProtectedColumns</c> (uac-r2 U5).
 /// </remarks>
 public sealed class IpRenewalW5ColumnGuardTests
@@ -50,7 +56,6 @@ public sealed class IpRenewalW5ColumnGuardTests
         // (IpRenewalPeriodWriterCallerGuardTests pins what W3 writes).
         ["src/server/api/Sprk.Bff.Api/Services/Ip/Renewals/IpRenewalPeriodWriter.cs"] = new HashSet<string>(StringComparer.Ordinal) { "sprk_outcome", "sprk_decision" },
         ["src/server/api/Sprk.Bff.Api/Services/Ip/Renewals/IpRenewalRules.cs"] = All(),
-        ["src/server/api/Sprk.Bff.Api/Services/Ip/IpFactSource.cs"] = All(),
         ["src/server/api/Sprk.Bff.Api/Services/RecordCreation/RecordTableRules.Ip.cs"] = All(),
         // Rules-engine task 405b (uac-r2 rulings of 2026-12-22, items 3 and 6): how one period ended and when it was paid or decided, from IP's own row of that right
         // and period, for the close of a renewal Task, for IP's completion raise and for a period the plan says is paid by another channel. A read; the write stays W5's (IpRenewalDecisionWriterCallerGuardTests).
@@ -65,6 +70,8 @@ public sealed class IpRenewalW5ColumnGuardTests
         ["src/server/api/Sprk.Bff.Api/Services/Ip/Renewals/IpRenewalCloseAvailability.cs"] = All(),
         // The history of a right is judged by the outcome of its rows: the library declares that column and asks for it, and names no other.
         [RulesDataLibrary.Folder + "IpRenewalRowColumns.cs"] = new HashSet<string>(StringComparer.Ordinal) { "sprk_outcome" },
+        // The renewal fact: the outcome and the paid date of a row that was read, and the list a reader asks for them with.
+        [RulesDataLibrary.Folder + "IpFactRows.cs"] = new HashSet<string>(StringComparer.Ordinal) { "sprk_outcome", "sprk_paidon" },
         [RulesDataLibrary.Folder + "IpRenewalHistorySource.cs"] = new HashSet<string>(StringComparer.Ordinal) { "sprk_outcome" },
     };
 
@@ -257,10 +264,53 @@ public sealed class IpRenewalW5ColumnGuardTests
         Assert.Equal(fires ? [$"{Reader} may only read the W5-only column {column}"] : [], problems);
     }
 
+    /// <summary>
+    /// The BFF types that may take the renewal fact's columns or the fact itself from <c>IpFactRows</c>, or that list from <c>IpFactSource</c>: it gives the outcome and
+    /// the paid date without a name in the text (uac-r2, 2026-12-31). A new one goes to uac-r2 with its line.
+    /// </summary>
+    internal static readonly IReadOnlyDictionary<string, string> RenewalFactUsers = new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+        ["IpFactSource"] = "reads the facts of a right",
+    };
+
+    private static readonly IReadOnlySet<string> RenewalFactParts = new HashSet<string>(StringComparer.Ordinal)
+    {
+        $"{typeof(IpFactRows).FullName}::{nameof(IpFactRows.RenewalColumns)}",
+        $"{typeof(IpFactRows).FullName}::{nameof(IpFactRows.RenewalOf)}",
+        $"{typeof(IpFactSource).FullName}::{nameof(IpFactSource.RenewalColumns)}",
+    };
+
+    /// <summary>"Type: part" for every outermost type of a compiled file that uses one of <see cref="RenewalFactParts"/>: a call, a method kept as a delegate, or a field.</summary>
+    private static List<string> RenewalFactUsesIn(string path) =>
+        IlCallScan.FileUses(path).Where(u => u.Target is not null).Select(u => (u.Method, Part: $"{u.Target!.Type}::{u.Target.Member}"))
+            .Concat(IlCallScan.FileLoads(path).Where(l => l.OpCode == "ldsfld").Select(l => (l.Method, Part: l.Value)))
+            .Where(u => RenewalFactParts.Contains(u.Part))
+            .Select(u => $"{u.Method.Split("::")[0].Split('+', '/')[0].Split('.')[^1]}: {u.Part.Split('.')[^1]}")
+            .Distinct().Order(StringComparer.Ordinal).ToList();
+
+    [Fact(DisplayName = "IP renewal W5: only the listed types take the renewal fact's columns, or the fact, from Spaarke.Rules.Data")]
+    public void OnlyTheListedTypes_TakeTheRenewalFact()
+    {
+        var users = RenewalFactUsesIn(typeof(Program).Assembly.Location).Select(u => u.Split(':')[0]).Distinct();
+
+        Assert.Equal(RenewalFactUsers.Keys.Order(StringComparer.Ordinal), users.Order(StringComparer.Ordinal));
+    }
+
+    [Fact(DisplayName = "IP renewal W5 controls: a taker of either list of the renewal's columns, and one of the fact (called or kept as a delegate), fire; one of another fact does not")]
+    public void TheRenewalFactPin_MustFireAndMustNotFire() =>
+        Assert.Equal(
+            new[]
+            {
+                "RenewalFactControlColumns: IpFactRows::RenewalColumns", "RenewalFactControlDelegate: IpFactRows::RenewalOf",
+                "RenewalFactControlOf: IpFactRows::RenewalOf", "RenewalFactControlSourceColumns: IpFactSource::RenewalColumns",
+            },
+            RenewalFactUsesIn(typeof(IpRenewalW5ColumnGuardTests).Assembly.Location).Where(u => u.StartsWith("RenewalFactControl", StringComparison.Ordinal)));
+
     /// <summary>The types that may read a period's row (task 405n: the renewal comparison and its guard), and the ones among them that may take more of it than
     /// <see cref="ForEveryReader"/>.</summary>
     private static readonly Type[] RowReaders =
-            [typeof(ClosureService), typeof(IpRenewalCompletionIntake), typeof(RaiseRenewalHandler), typeof(RenewalInputsReader), typeof(RenewalRightGuard)],
+            [typeof(ClosureService), typeof(IpRenewalCompletionIntake), typeof(RaiseRenewalHandler), typeof(RenewalInputsReader), typeof(RenewalRightGuard),
+             typeof(RenewalCheckReader)],
         DateReaders = [typeof(IpRenewalCompletionIntake)];
 
     /// <summary>What each reader may take from the row: never a date or the zone.</summary>
@@ -276,17 +326,55 @@ public sealed class IpRenewalW5ColumnGuardTests
                 : null)
             .OfType<string>().Distinct().Order(StringComparer.Ordinal).ToList();
 
-    [Fact(DisplayName = "Rules-engine tasks 405b and 405n: only the close, IP's completion intake, the RaiseRenewal handler and the renewal comparison read a period's row through the engine's reader, and only the intake takes a date or the office zone from it")]
+    /// <summary>What any type may take from a row of the daily check's read: which period it is and how it ended. A date, a rule and the zone stay in the check.</summary>
+    private static readonly string[] OfACheckRowForEveryone = ["get_Id", "get_Period", "get_PeriodsCovered", "get_Trusted", "get_Outcome", "get_StoredOutcome"];
+
+    /// <summary>
+    /// The outermost types that call the read made for the daily check without being its reader, or that are outside the check's namespace and take more of one of its rows than
+    /// <see cref="OfACheckRowForEveryone"/> (task 405l).
+    /// </summary>
+    private static List<string> CheckReadUsesOutside(IEnumerable<Type> types) =>
+        IlCallScan.MethodReferences(types.ToArray())
+            .Select(r => (Caller: IlCallScan.Outermost(r.Caller), r.Target))
+            .Where(r => r.Caller != typeof(IpRenewalPeriodRow) && r.Caller != typeof(IpRenewalRowReader))
+            .Select(r => r.Target.DeclaringType == typeof(IpRenewalRowReader) && r.Target.Name == nameof(IpRenewalRowReader.ReadForCheckAsync) && r.Caller != typeof(RenewalCheckReader)
+                    ? $"{r.Caller.Name}: the check's rows"
+                : r.Target.DeclaringType == typeof(IpRenewalPeriodRow) && !OfACheckRowForEveryone.Contains(r.Target.Name) && r.Caller.Namespace != typeof(RenewalCheckReader).Namespace
+                    ? $"{r.Caller.Name}: {r.Target.Name}"
+                : null)
+            .OfType<string>().Distinct().Order(StringComparer.Ordinal).ToList();
+
+    [Fact(DisplayName = "Rules-engine tasks 405b, 405n and 405l: only the listed types read a period's row through the engine's reader; of one period's read only the intake takes a date or the office zone; the read made for the daily check is called by its reader alone, and a date, a rule or the zone of its rows stays in the check")]
     public void OnlyTheListedCallers_ReadThePeriodsRow()
     {
         var types = typeof(Program).Assembly.GetTypes();
 
         Assert.Empty(ReaderUsesOutside(types));
+        Assert.Empty(CheckReadUsesOutside(types));
 
         // The scan sees every allowed caller, so an empty answer is not a blind one.
         var callers = IlCallScan.MethodReferences(types).Where(r => r.Target.DeclaringType == typeof(IpRenewalRowReader)).Select(r => IlCallScan.Outermost(r.Caller))
             .Where(c => c != typeof(IpRenewalRowReader)).ToHashSet();
         Assert.True(callers.SetEquals(RowReaders), "Callers found: " + string.Join(", ", callers.Select(c => c.Name)));
+
+        // The same for the check's read and for what the check takes from its rows.
+        var ofTheCheck = IlCallScan.MethodReferences(types).Where(r => r.Target.DeclaringType == typeof(IpRenewalRowReader) && r.Target.Name == nameof(IpRenewalRowReader.ReadForCheckAsync))
+            .Select(r => IlCallScan.Outermost(r.Caller)).ToHashSet();
+        Assert.Equal([typeof(RenewalCheckReader)], ofTheCheck);
+        Assert.Contains(IlCallScan.MethodReferences(IlCallScan.WithNested(typeof(RenewalCheckReader))),
+            r => r.Target.DeclaringType == typeof(IpRenewalPeriodRow) && r.Target.Name == "get_DueDate");
+    }
+
+    [Fact(DisplayName = "Rules-engine task 405l controls: another caller of the daily check's read, and a taker of a date, a rule, the zone or every value of one of its rows, fire; a taker of the period and its outcome does not")]
+    public void TheCheckReadPin_MustFireAndMustNotFire()
+    {
+        Assert.Equal(new[] { "CheckRowControlRead: the check's rows" }, CheckReadUsesOutside(IlCallScan.WithNested(typeof(CheckRowControlRead))));
+        Assert.Equal(
+            new[] { "CheckRowControlDates: get_DueDate", "CheckRowControlDates: get_HasOfficeZone", "CheckRowControlDates: get_OfficeZoneInvalid",
+                "CheckRowControlDates: get_RuleKey", "CheckRowControlDates: get_RuleVersion" },
+            CheckReadUsesOutside(IlCallScan.WithNested(typeof(CheckRowControlDates))));
+        Assert.Equal(new[] { "CheckRowControlEveryValue: Deconstruct" }, CheckReadUsesOutside(IlCallScan.WithNested(typeof(CheckRowControlEveryValue))));
+        Assert.Empty(CheckReadUsesOutside(IlCallScan.WithNested(typeof(CheckRowControlPeriod))));
     }
 
     [Fact(DisplayName = "Rules-engine task 405b controls: another reader of the row, in an async method or as a delegate, and a taker of each date, of the zone or of every value fire; a reader of the state and the outcome does not")]
@@ -364,4 +452,63 @@ internal static class RenewalRowControlEveryValue
 internal static class RenewalRowControlState
 {
     internal static bool Run(IpRenewalRowRead row) => row.State == IpRenewalRowState.Found && row.Outcome is null;
+}
+
+/// <summary>MUST FIRE: the columns of the renewal fact, for a query of its own.</summary>
+internal static class RenewalFactControlColumns
+{
+    internal static ColumnSet Run() => new([.. IpFactRows.RenewalColumns]);
+}
+
+/// <summary>MUST FIRE: the same list through the fact source.</summary>
+internal static class RenewalFactControlSourceColumns
+{
+    internal static int Run() => IpFactSource.RenewalColumns.Count;
+}
+
+/// <summary>MUST FIRE: the fact of a row it was handed.</summary>
+internal static class RenewalFactControlOf
+{
+    internal static DateOnly? Run(Entity row) => IpFactRows.RenewalOf(row).PaidOn;
+}
+
+/// <summary>MUST FIRE: the function kept as a delegate.</summary>
+internal static class RenewalFactControlDelegate
+{
+    internal static Func<Entity, object> Run() => IpFactRows.RenewalOf;
+}
+
+/// <summary>MUST NOT FIRE: another fact, with its columns.</summary>
+internal static class RenewalFactControlOffice
+{
+    internal static (int Columns, string? Code) Run(Entity row) => (IpFactRows.OfficeColumns.Count, IpFactRows.OfficeOf(row).St3Code);
+}
+
+/// <summary>MUST FIRE: the read made for the daily check, from another type.</summary>
+internal static class CheckRowControlRead
+{
+    internal static async Task<int> Run(IGenericEntityService dataverse, Guid right, CancellationToken ct) =>
+        (await IpRenewalRowReader.ReadForCheckAsync(dataverse, right, ct).ConfigureAwait(false)).AtPeriods.Count;
+}
+
+/// <summary>MUST FIRE: the date, the rule and the zone of a row of the check's read.</summary>
+internal static class CheckRowControlDates
+{
+    internal static object?[] Run(IpRenewalPeriodRow row) => [row.DueDate, row.RuleKey, row.RuleVersion, row.HasOfficeZone, row.OfficeZoneInvalid];
+}
+
+/// <summary>MUST FIRE: every value of a row of the check's read, by deconstruction.</summary>
+internal static class CheckRowControlEveryValue
+{
+    internal static int Run(IpRenewalPeriodRow row)
+    {
+        var (_, period, _, _, _, _) = row;
+        return period;
+    }
+}
+
+/// <summary>MUST NOT FIRE: which period a row is of and how it ended.</summary>
+internal static class CheckRowControlPeriod
+{
+    internal static object?[] Run(IpRenewalPeriodRow row) => [row.Id, row.Period, row.PeriodsCovered, row.Trusted, row.Outcome, row.StoredOutcome];
 }
