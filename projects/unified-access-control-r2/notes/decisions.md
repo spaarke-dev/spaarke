@@ -4231,3 +4231,5 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-31: PR 5130 AGREED at 4283074a795689890b9f511d751ec21201937fae (master merged in, only that merge is new); landed SHA awaited.
 
 - 2026-12-31: PR 5131 (a summary names its file) AGREED at c906e139a54a10ba286f3823170c85b00fa208f1 when all checks are green; landed SHA awaited. The next small PR about file names comes to uac-r2.
+
+- 2026-12-31: PR 5129 landed 5e105d2b37762fb8899b19f1ddc53defa953d4bd, tree as agreed. Not live; goes with build 127.
