@@ -96,7 +96,8 @@ public static class MemoryGovernanceEndpoints
             .Produces<MemoryListResponse>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status403Forbidden)
-            .ProducesProblem(StatusCodes.Status500InternalServerError);
+            .ProducesProblem(StatusCodes.Status500InternalServerError)
+            .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
 
         group.MapPost("/user/seed", SeedUserMemoryAsync)
             .WithName("SeedUserMemory")
@@ -104,11 +105,11 @@ public static class MemoryGovernanceEndpoints
             .WithDescription("User-initiated write of ONE User-scope MemoryItem keyed by the SERVER-RESOLVED caller systemuserid (never from the body). Upsert-by-(factType,key): re-seeding updates rather than duplicates. The caller can only seed their OWN memory. A text that is not passed for saving gives 422 and nothing is stored; 503 means that there was no answer yet.")
             .Produces<MemoryItemDto>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status422UnprocessableEntity)
-            .ProducesProblem(StatusCodes.Status503ServiceUnavailable)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status403Forbidden)
-            .ProducesProblem(StatusCodes.Status500InternalServerError);
+            .ProducesProblem(StatusCodes.Status500InternalServerError)
+            .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
 
         group.MapDelete("/user/{itemId}", DeleteUserMemoryItemAsync)
             .WithName("DeleteUserMemoryItem")
@@ -118,16 +119,18 @@ public static class MemoryGovernanceEndpoints
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status403Forbidden)
-            .ProducesProblem(StatusCodes.Status500InternalServerError);
+            .ProducesProblem(StatusCodes.Status500InternalServerError)
+            .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
 
         group.MapDelete("/user", EraseUserMemoryAsync)
             .WithName("EraseUserMemory")
-            .WithSummary("Erase ALL of the caller's User-scope memory (GDPR Art. 17).")
-            .WithDescription("Hard-deletes every User-scope MemoryItem in the caller's subject partition. Emits a Tier-2 audit event (identifiers + count only).")
+            .WithSummary("Erase ALL of the caller's User-scope memory and pins (GDPR Art. 17).")
+            .WithDescription("Hard-deletes every User-scope MemoryItem in the caller's subject partition and every pin that the caller owns. Emits a Tier-2 audit event (identifiers + count only).")
             .Produces(StatusCodes.Status204NoContent)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status403Forbidden)
-            .ProducesProblem(StatusCodes.Status500InternalServerError);
+            .ProducesProblem(StatusCodes.Status500InternalServerError)
+            .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
 
         // GET /records/{entityLogicalName}/{id:guid} RETIRED by unified-access-control-r2 task 166 — see the
         // class summary. Do not re-add it without a per-record caller check.
@@ -150,10 +153,10 @@ public static class MemoryGovernanceEndpoints
             return oidProblem!;
         }
 
-        var subject = await authorizer.ResolveCallerUserSubjectAsync(httpContext.User, ct);
+        var (subject, subjectProblem) = await ResolveSubjectAsync(httpContext, authorizer, logger, ct);
         if (subject is null)
         {
-            return NotADataverseUser();
+            return subjectProblem!;
         }
 
         var items = await store.GetForUserAsync(subject.Value.ToString(), ct);
@@ -205,10 +208,10 @@ public static class MemoryGovernanceEndpoints
         // SERVER-RESOLVED subject — the caller's OWN canonical systemuserid (resolved from the token oid,
         // never from the request body). A caller can therefore only ever seed their OWN user memory;
         // cross-user seeding is impossible by construction (mirrors the task-052 authZ discipline).
-        var subject = await authorizer.ResolveCallerUserSubjectAsync(httpContext.User, ct);
+        var (subject, subjectProblem) = await ResolveSubjectAsync(httpContext, authorizer, logger, ct);
         if (subject is null)
         {
-            return NotADataverseUser();
+            return subjectProblem!;
         }
 
         var subjectKey = subject.Value.ToString();
@@ -276,10 +279,10 @@ public static class MemoryGovernanceEndpoints
             return problem!;
         }
 
-        var subject = await authorizer.ResolveCallerUserSubjectAsync(httpContext.User, ct);
+        var (subject, subjectProblem) = await ResolveSubjectAsync(httpContext, authorizer, logger, ct);
         if (subject is null)
         {
-            return NotADataverseUser();
+            return subjectProblem!;
         }
 
         var subjectKey = subject.Value.ToString();
@@ -300,6 +303,7 @@ public static class MemoryGovernanceEndpoints
     internal static async Task<IResult> EraseUserMemoryAsync(
         HttpContext httpContext,
         IMemoryItemStore store,
+        IPinnedContextRepository pins,
         IMemoryAccessAuthorizer authorizer,
         IAuditLogService auditLog,
         ILogger<MemoryListResponse> logger,
@@ -310,17 +314,30 @@ public static class MemoryGovernanceEndpoints
             return problem!;
         }
 
-        var subject = await authorizer.ResolveCallerUserSubjectAsync(httpContext.User, ct);
+        if (string.IsNullOrWhiteSpace(tenantId))
+        {
+            return Results.Problem(statusCode: StatusCodes.Status401Unauthorized, title: "Unauthorized",
+                detail: "Tenant identity ('tid' claim) not found in authentication token.");
+        }
+
+        var (subject, subjectProblem) = await ResolveSubjectAsync(httpContext, authorizer, logger, ct);
         if (subject is null)
         {
-            return NotADataverseUser();
+            return subjectProblem!;
         }
 
         var subjectKey = subject.Value.ToString();
 
         // Capture the affected ids BEFORE erasure so the audit trail records identifiers + count (NFR-07).
         var existing = await store.GetForUserAsync(subjectKey, ct);
-        var itemIds = existing.Select(i => i.Id).ToList();
+        // Pins are kept in another store, under the Entra object id.
+        var ownPins = await pins.GetByUserAsync(tenantId, oid, ct);
+        var itemIds = existing.Select(i => i.Id).Concat(ownPins.Select(p => p.Id)).ToList();
+
+        foreach (var pin in ownPins)
+        {
+            await pins.DeleteAsync(tenantId, PinnedMemoryEndpoints.PinIdOf(pin), ct);
+        }
 
         await store.EraseSubjectAsync(subjectKey, ct);
 
@@ -334,6 +351,25 @@ public static class MemoryGovernanceEndpoints
     // =========================================================================
     // Helpers
     // =========================================================================
+
+    /// <summary>The caller's key, or what the caller is told: there is none, or there was no answer. Nothing is read or written without it.</summary>
+    private static async Task<(Guid? Subject, IResult? Problem)> ResolveSubjectAsync(
+        HttpContext httpContext, IMemoryAccessAuthorizer authorizer, ILogger logger, CancellationToken ct)
+    {
+        try
+        {
+            var subject = await authorizer.ResolveCallerUserSubjectAsync(httpContext.User, ct);
+            return subject is null ? (null, NotADataverseUser()) : (subject, null);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            logger.LogWarning(ex, "[MEMORY-GOV] the caller could not be resolved");
+            return (null, Results.Problem(
+                statusCode: StatusCodes.Status503ServiceUnavailable,
+                title: "Service Unavailable",
+                detail: "Your memory is not available right now. Try again shortly."));
+        }
+    }
 
     private static bool TryGetOid(HttpContext httpContext, out string oid, out IResult? problem)
         => TryGetTenantAndOid(httpContext, out _, out oid, out problem);

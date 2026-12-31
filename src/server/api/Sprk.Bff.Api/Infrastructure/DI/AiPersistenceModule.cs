@@ -151,7 +151,7 @@ public static class AiPersistenceModule
             Sprk.Bff.Api.Services.Ai.PublicContracts.PreferenceMemoryCapture>();
 
         // AIR2-052: memory-governance subject port (FR-B-03). Thin seam over the existing
-        // NotificationService (AAD oid → systemuserid). Its record-read half (an entity-type privilege
+        // ISystemUserIdentityResolver (AAD oid → systemuserid). Its record-read half (an entity-type privilege
         // check over IDataversePrivilegeChecker) was deleted with GET /api/memory/records by
         // unified-access-control-r2 task 166. Scoped: the dependency is a Singleton, so Scoped is safe;
         // per-request usage from the governance endpoints.

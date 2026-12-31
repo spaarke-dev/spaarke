@@ -283,6 +283,8 @@ public class MemoryGovernanceEndpointsTests
     public async Task EraseUserMemory_ErasesEntireSubject_AndAuditsCount()
     {
         // Arrange — two items exist; erase-all is the GDPR Art. 17 path
+        var pins = new Mock<IPinnedContextRepository>();
+        pins.Setup(p => p.GetByUserAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync([]);
         var store = new Mock<IMemoryItemStore>();
         store.Setup(s => s.GetForUserAsync(SystemUserId.ToString(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new[] { UserItem(key: "A"), UserItem(key: "B") });
@@ -298,7 +300,7 @@ public class MemoryGovernanceEndpointsTests
 
         // Act
         var result = await MemoryGovernanceEndpoints.EraseUserMemoryAsync(
-            Ctx(), store.Object, authorizer.Object, audit.Object, NullLogger<MemoryListResponse>.Instance, default);
+            Ctx(), store.Object, pins.Object, authorizer.Object, audit.Object, NullLogger<MemoryListResponse>.Instance, default);
 
         // Assert
         result.Should().BeOfType<NoContent>();
