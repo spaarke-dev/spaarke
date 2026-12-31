@@ -160,9 +160,9 @@ public static class PinnedMemoryEndpoints
     internal const string TextRefusedCode = "memory.text-not-saved";
     internal const string TextNotCheckedCode = "memory.text-not-saved-now";
     internal const string ConversationEmptyCode = "memory.conversation-empty";
-    internal const string ConversationNotReadCode = "memory.conversation-not-read";
-    internal const string ConversationEmptyDetail = "There is no conversation to save yet.";
-    internal const string ConversationNotReadDetail = "The messages of this conversation could not be read, so nothing was saved.";
+    internal const string ConversationNotStoredYetCode = "memory.conversation-not-stored-yet";
+    internal const string ConversationEmptyDetail = "No messages of this conversation are stored that can be saved, so nothing was saved.";
+    internal const string ConversationNotStoredYetDetail = "The last answer is still being stored, so nothing was saved. Try again shortly.";
 
     /// <summary>Supported pinType wire strings (kebab-case, mirrors <see cref="PinType"/> JSON discriminators).</summary>
     internal static readonly HashSet<string> SupportedPinTypes = new(StringComparer.OrdinalIgnoreCase)
@@ -337,10 +337,13 @@ public static class PinnedMemoryEndpoints
         // A conversation is named by its session, which must be the caller's own. Both access answers (session, matter) come before
         // anything is built, checked or stored.
         ChatSession? conversation = null;
+        var lastTurnIsBeingStored = false;
         if (request!.SessionId is { } sessionId)
         {
             try
             {
+                // Asked before the session is read: a turn that is stored in between is then in the session or still marked.
+                lastTurnIsBeingStored = await sessionManager.IsTurnBeingStoredAsync(tenantId, sessionId, ct);
                 conversation = await SessionOwnershipFilterExtensions.FindOwnedSessionAsync(
                     httpContext, sessionManager, tenantId, sessionId, userId, reportReadFaults: true);
             }
@@ -367,13 +370,18 @@ public static class PinnedMemoryEndpoints
         var content = request.Content;
         if (conversation is not null)
         {
+            if (lastTurnIsBeingStored)
+            {
+                return NotSaved(httpContext, StatusCodes.Status503ServiceUnavailable, ConversationNotStoredYetCode, ConversationNotStoredYetDetail);
+            }
+
             content = ConversationPinText.From(conversation.Messages);
             if (content.Length == 0)
             {
-                // A session that was used after it was created but holds no message is one whose messages are gone.
-                return conversation.Messages.Count == 0 && conversation.LastActivity > conversation.CreatedAt
-                    ? NotSaved(httpContext, StatusCodes.Status503ServiceUnavailable, ConversationNotReadCode, ConversationNotReadDetail)
-                    : NotSaved(httpContext, StatusCodes.Status422UnprocessableEntity, ConversationEmptyCode, ConversationEmptyDetail);
+                // The stored session does not say whether it never had messages or lost them, so the answer does not either.
+                logger.LogInformation(
+                    "[PINNED-MEMORY] create: nothing to save in session={SessionId} messages={Count}", conversation.SessionId, conversation.Messages.Count);
+                return NotSaved(httpContext, StatusCodes.Status422UnprocessableEntity, ConversationEmptyCode, ConversationEmptyDetail);
             }
         }
 

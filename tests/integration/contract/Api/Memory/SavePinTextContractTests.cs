@@ -168,10 +168,12 @@ public partial class MemoryRecordAndPinAuthorizationContractTests
 
         host.Sessions.Session = OwnConversation(Message(ChatMessageRole.User, "Question", unanswered: true));
         var unansweredOnly = await host.SendAsync(Post(SessionBody(matterId)));
-        host.Sessions.Session = OwnConversation() with { LastActivity = Created };
-        var neverUsed = await host.SendAsync(Post(SessionBody(matterId)));
+        host.Sessions.Session = OwnConversation(Message(ChatMessageRole.System, "matter marker"));
+        var systemOnly = await host.SendAsync(Post(SessionBody(matterId)));
+        host.Sessions.Session = OwnConversation();
+        var withoutMessages = await host.SendAsync(Post(SessionBody(matterId)));
 
-        foreach (var response in new[] { unansweredOnly, neverUsed })
+        foreach (var response in new[] { unansweredOnly, systemOnly, withoutMessages })
         {
             response.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
             (await CodeOf(response)).Should().Be(PinnedMemoryEndpoints.ConversationEmptyCode);
@@ -181,16 +183,18 @@ public partial class MemoryRecordAndPinAuthorizationContractTests
     }
 
     [Fact]
-    public async Task CreatePin_FromAUsedSessionWithoutItsMessages_SaysThatTheyCouldNotBeRead()
+    public async Task CreatePin_WhileTheLastTurnIsBeingStored_Is503_AndTheMarkIsAskedBeforeTheSession()
     {
         var (host, matterId) = await HostWithMatterAsync();
         await using var _ = host;
-        host.Sessions.Session = OwnConversation();
+        host.Sessions.Session = OwnConversation(Message(ChatMessageRole.User, "Question"));
+        host.Sessions.TurnIsBeingStored = true;
 
         var response = await host.SendAsync(Post(SessionBody(matterId)));
 
         response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
-        (await CodeOf(response)).Should().Be(PinnedMemoryEndpoints.ConversationNotReadCode);
+        (await CodeOf(response)).Should().Be(PinnedMemoryEndpoints.ConversationNotStoredYetCode);
+        host.Sessions.SessionReadsBeforeTheMark.Should().Be(0);
         host.Store.Should().BeEmpty();
     }
 
@@ -286,6 +290,17 @@ public partial class MemoryRecordAndPinAuthorizationContractTests
         public Exception? Fault { get; set; }
 
         public List<(string TenantId, string SessionId)> Asked { get; } = [];
+
+        public bool TurnIsBeingStored { get; set; }
+
+        /// <summary>Null until the mark was asked.</summary>
+        public int? SessionReadsBeforeTheMark { get; private set; }
+
+        internal override Task<bool> IsTurnBeingStoredAsync(string tenantId, string sessionId, CancellationToken ct)
+        {
+            SessionReadsBeforeTheMark ??= Asked.Count;
+            return Task.FromResult(TurnIsBeingStored);
+        }
 
         internal override Task<ChatSession?> GetSessionReportingFaultsAsync(
             string tenantId, string sessionId, CancellationToken ct = default)

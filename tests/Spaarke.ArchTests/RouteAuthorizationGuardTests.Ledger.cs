@@ -3386,11 +3386,11 @@ public partial class RouteAuthorizationGuardTests
             + "secure-matter refusal (:274); only then the app-only pair write, conditional on the version read (:321)."),
         new HandlerDecision("POST /api/memory/pins", "CreatePinAsync", "CallerRecordAccessProbe", Array.Empty<string>(),
             "Task 166 (sweep S-43): the matter a pin names is checked AppendTo (memory.pin_matter) AS THE CALLER through "
-            + "CallerRecordAccessProbe before the repository write (PinnedMemoryEndpoints.cs:361, :808); unknown and "
-            + "forbidden matters are the same 403; a pin with no matter is private to the caller. With a sessionId the caller's own session is found first (:344)."),
+            + "CallerRecordAccessProbe before the repository write (PinnedMemoryEndpoints.cs:364, :816); unknown and "
+            + "forbidden matters are the same 403; a pin with no matter is private to the caller. With a sessionId the caller's own session is found first (:347)."),
         new HandlerDecision("PUT /api/memory/pins/{pinId}", "UpdatePinAsync", "CallerRecordAccessProbe", Array.Empty<string>(),
-            "Task 166 (sweep S-68): another user's pin is answered exactly as an unknown one (PinnedMemoryEndpoints.cs:491, "
-            + ":502), then the NEW matter is checked AppendTo as the caller through CallerRecordAccessProbe (:507)."),
+            "Task 166 (sweep S-68): another user's pin is answered exactly as an unknown one (PinnedMemoryEndpoints.cs:499, "
+            + ":510), then the NEW matter is checked AppendTo as the caller through CallerRecordAccessProbe (:515)."),
         new HandlerDecision("POST /api/v1/documents", "CreateDocumentAsync", "CallerRecordAccessProbe", Array.Empty<string>(),
             "Task 166 (the former Pending UNOWNED-NEW waiver): before the app-only write (DataverseDocumentsEndpoints.cs:977) "
             + "AuthorizeDocumentCreateAsync (:932, :1060) asks the caller's Create on sprk_document AS THE CALLER through "

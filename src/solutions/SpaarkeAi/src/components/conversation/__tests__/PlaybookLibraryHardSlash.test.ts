@@ -70,6 +70,7 @@ function makeMinimalCtx(): PlaybookCtxBundle {
 
   const ctx: ExecutorContext = {
     bffBaseUrl: 'https://bff.test',
+    confirm: () => true,
     authenticatedFetch: async () => {
       fetchCalls++;
       return new Response('{}', { status: 200 }) as OkResponse;
@@ -185,6 +186,7 @@ describe('R7 task 094 — /playbooks failure isolation', () => {
   it('degrades to failed-unknown if host openLibraryModal throws', async () => {
     const ctx: ExecutorContext = {
       bffBaseUrl: 'https://bff.test',
+      confirm: () => true,
       authenticatedFetch: async () => new Response('{}', { status: 200 }) as OkResponse,
       sessionId: 'session-1',
       paneEventBus: {
