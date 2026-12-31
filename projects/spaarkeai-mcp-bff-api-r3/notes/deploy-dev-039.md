@@ -57,4 +57,10 @@ Browser note: in a background tab the form's Next button did not react; with the
 
 Server log for the session (00:00-00:22Z): one 413 (the refused create), no 5xx, one Redis timeout exception (`EXPIRE`, over 5 s) that failed no request.
 
-**Status: 039 is closed** with two gaps, both stated above: `resources/list` was not read on DEV, and #4961's 429 case was not provoked live.
+## Five create windows at once, 2026-12-31 00:31-00:35Z (build 118)
+
+- 60 MCP calls answered, then 20 refused with 429 (00:31:50-00:32:23Z). No 5xx. All five pre-fill jobs finished with 4 fields each at 00:32:01-00:32:05Z.
+- Every form went on asking, but gave up at 55 s with "Reading the files is taking too long". So PR 5029 was not enough for #4961; the second fix is in the close-out PR (`boundedPoll.ts`).
+- All five drafts were cancelled; no record was made.
+
+**Status: 039 is closed** with one gap: `resources/list` was not read on DEV.

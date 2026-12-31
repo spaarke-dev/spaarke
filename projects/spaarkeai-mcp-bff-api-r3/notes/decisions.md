@@ -221,3 +221,12 @@ The owner chose "Add the limit". PR 5025 (`fe9f303b24`): two requests over 4 MiB
 mcp-r2, as owner of the Ask tools: "Api/Mcp/** on master is fine", no change needed before close. It read the source diff of PR 5025 (`fe9f303b24`) and the file list of PR 5029; it ran no tests, did not check DEV and did not re-review the record tools or earlier PRs. Not an owner approval.
 
 Known limit it named: `spaarke_send_email` has no cap of its own on the message body and a send may take up to 5 minutes, so a send over 4 MiB would hold one of the two large-request places that long, and its 408/429 text talks about files. No real case is known. Add it to "Known limits" when `McpLargeBodyLimit.cs` or the MCP architecture document is next edited.
+
+## Close-out review — known limits (2026-12-30)
+
+Final code review: no security, cross-user, double-write or data-loss defect. Two findings fixed (the record card's wait, #4961; a wrong comment). ADR check: no violation. Accepted as they are:
+
+- Save (`spaarke_save_record_changes`) with about 30 MB was not timed; the owner's acceptance of more than 30 s covers Create only.
+- If the first read of a new window fails, the window ends with an error and the user asks again.
+- Not checked again in this review: refusal of secured columns (FR-08b), theme and keyboard use (FR-09), the DEV columns (FR-14). They rest on the tests and checks of their own tasks.
+- The wizards' browser-console lines: filed as #5054.
