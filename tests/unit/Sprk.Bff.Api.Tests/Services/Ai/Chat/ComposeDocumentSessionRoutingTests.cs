@@ -114,6 +114,23 @@ public class ComposeDocumentSessionRoutingTests
         (result!.ToString() == BindingCapabilityTool.DocumentOfAnotherRecord).Should().Be(!dispatched);
     }
 
+    /// <summary>There is a document to ask about and no request to ask it for.</summary>
+    [Fact]
+    public async Task InvokeAsync_ComposeDispositionBinding_DispatchesNothing_WithoutARequest()
+    {
+        var (chatSessionId, documentSessionId) = (Guid.NewGuid().ToString("N"), Guid.NewGuid().ToString("N"));
+        await SeedSessionAsync(documentSessionId, activeDocument: null, documentId: Guid.NewGuid().ToString("D"));
+        await SeedSessionAsync(chatSessionId, new ActiveDocumentIdentity(
+            Source: ActiveDocumentIdentity.SourceComposeDirect, SessionFileId: "file-1", DocumentSessionId: documentSessionId));
+        var dispatcher = new RecordingDispatchOrchestrator();
+
+        var result = await CreateTool(chatSessionId, dispatcher, BindingDisposition.Compose)
+            .InvokeAsync(new AIFunctionArguments { ["revisionIntent"] = "improve-clarity" });
+
+        dispatcher.DispatchCount.Should().Be(0);
+        result!.ToString().Should().Be(BindingCapabilityTool.DocumentNotAvailable);
+    }
+
     [Theory]
     [InlineData(false)] // no session under the registered id
     [InlineData(true)] // the read of it throws
@@ -226,13 +243,13 @@ public class ComposeDocumentSessionRoutingTests
     // Helpers
     // =========================================================================
 
-    private async Task SeedSessionAsync(string sessionId, ActiveDocumentIdentity? activeDocument, string? owner = null, ChatHostContext? host = null)
+    private async Task SeedSessionAsync(string sessionId, ActiveDocumentIdentity? activeDocument, string? owner = null, ChatHostContext? host = null, string? documentId = null)
     {
         var now = DateTimeOffset.UtcNow;
         var session = new ChatSession(
             SessionId: sessionId,
             TenantId: TenantId,
-            DocumentId: null,
+            DocumentId: documentId,
             PlaybookId: null,
             CreatedAt: now,
             LastActivity: now,

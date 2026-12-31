@@ -636,12 +636,12 @@ public sealed class BindingCapabilityTool : AIFunction
     /// <summary>What the model is told when the open document belongs to a conversation about another record.</summary>
     internal const string DocumentOfAnotherRecord =
         "Nothing was done: the document that is open was opened for another record than the one this conversation is about now. "
-        + "Tell the user this, and that opening or uploading the document again in this conversation makes it available here.";
+        + "Tell the user this, and that closing the tab of the document and then opening it again in this conversation makes it available here.";
 
     /// <summary>What the model is told when the open document cannot be used now, whatever the cause.</summary>
     internal const string DocumentNotAvailable =
         "Nothing was done: the document that is open is not available to this conversation right now. "
-        + "Tell the user this, and that they can try again or open the document again.";
+        + "Tell the user this, and that they can try again, or close the tab of the document and open it again.";
 
     /// <summary>The document session, or null when there is none under the id or it could not be read.</summary>
     private async Task<ChatSession?> ReadDocumentSessionAsync(
@@ -668,12 +668,12 @@ public sealed class BindingCapabilityTool : AIFunction
         }
     }
 
-    private static bool IsSameRecord(ChatHostContext record, ChatHostContext? other) =>
-        other is not null
-        && string.Equals(record.EntityType, other.EntityType, StringComparison.OrdinalIgnoreCase)
-        && (Guid.TryParse(record.EntityId, out var a) && Guid.TryParse(other.EntityId, out var b)
-            ? a == b
-            : string.Equals(record.EntityId, other.EntityId, StringComparison.OrdinalIgnoreCase));
+    /// <summary>The same record as the authorization filter reads the two: it knows the spellings of one type.</summary>
+    private static bool IsSameRecord(ChatHostContext record, ChatHostContext? other)
+    {
+        var (a, b) = (AiAuthorizationFilter.Classify(record), AiAuthorizationFilter.Classify(other));
+        return a.RecordId != Guid.Empty && a == b;
+    }
 
     /// <summary>Yields <paramref name="sessionId"/> then its GUID "N"/"D" normalizations (when parseable).</summary>
     private static IEnumerable<string> EnumerateSessionIdForms(string sessionId)

@@ -1104,12 +1104,12 @@ public sealed class ReopenedSessionContentContractTests : IAsyncLifetime
             DocumentId = state == "no document" ? null : state.StartsWith("drive item", StringComparison.Ordinal) ? item : document.ToString("D"),
             DocumentDriveId = state.StartsWith("drive item", StringComparison.Ordinal) ? "b!drive" : null,
             AdditionalDocumentIds = state.StartsWith("additional", StringComparison.Ordinal) ? [additional.ToString("D")] : null,
-            HostContext = state == "the same record" ? new ChatHostContext("sprk_matter", matter.ToString("D")) : null,
+            HostContext = state == "the same record" ? new ChatHostContext("matter", matter.ToString("D")) : null,
             Outputs = [Summary("sum@t1") with { DocumentRef = SessionLedger.NoDocument }],
         });
         await LedgerAsync(session => session with
         {
-            HostContext = state == "the same record" ? new ChatHostContext("matter", matter.ToString("B").ToUpperInvariant()) : session.HostContext,
+            HostContext = state == "the same record" ? new ChatHostContext("sprk_matter", matter.ToString("B").ToUpperInvariant()) : session.HostContext,
             ActiveDocument = new ActiveDocumentIdentity(ActiveDocumentIdentity.SourceComposeDirect, SessionFileId: "file-1", DocumentSessionId: documentSession),
         });
         if (state == "drive item readable")
