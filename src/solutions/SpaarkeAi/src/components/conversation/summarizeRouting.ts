@@ -159,7 +159,7 @@ export function buildFileConfirmationMessage(filenames: readonly string[]): stri
  * only (not in BFF chat history), same as the other local-message helpers. Pure / total.
  */
 export function buildComposeAttachedToAssistantMessage(fileName: string | undefined): string {
-  const name = fileName && fileName.trim().length > 0 ? fileName.trim() : "your document";
+  const name = fileName && fileName.trim().length > 0 ? escapeMarkdown(fileName) : "your document";
   return (
     `I've added **${name}** to our conversation. You can now ask me to summarize, ` +
     `review, or answer questions about it here — or keep editing it in the Compose tab.`
@@ -201,7 +201,7 @@ export function makeLocalAssistantMessage(content: string): IChatMessage {
  * A file name or a note as plain words in markdown: on one line, and never a link. Besides the markdown characters,
  * `:`, `@` and the dot of `www.` are escaped, which is where GFM makes a link of a URL or an address by itself.
  */
-const escapeMarkdown = (text: string): string =>
+export const escapeMarkdown = (text: string): string =>
   text
     .replace(/[\s\p{Cc}]+/gu, ' ')
     .trim()
@@ -265,7 +265,7 @@ export function makeComposeEditControlsMessage(
  * CLIENT-RENDERED only (not in BFF chat history), same as the other local-message helpers.
  */
 export function makeSavedToDmsMessage(fileName: string | undefined, documentId: string): IChatMessage {
-  const name = fileName && fileName.trim().length > 0 ? fileName.trim() : "your document";
+  const name = fileName && fileName.trim().length > 0 ? escapeMarkdown(fileName) : "your document";
   return {
     role: "Assistant",
     content: `Saved '${name}' to the DMS.`,

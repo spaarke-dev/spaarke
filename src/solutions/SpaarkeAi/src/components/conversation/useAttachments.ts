@@ -37,6 +37,7 @@ import {
   buildMultiFileSummarizeInterjection,
   makeLocalAssistantMessage,
   makeFileStatusMessage,
+  escapeMarkdown,
 } from "./summarizeRouting";
 
 const READY_CONFIRMATION_DEBOUNCE_MS = 250;
@@ -45,7 +46,7 @@ const PROMOTE_RETRY_DELAY_MS = 1000;
 
 /** Tells the user which of the attached files are not in the conversation. */
 export function buildFilesNotAddedMessage(filenames: string[], noRoom: boolean): string {
-  const names = filenames.map((name) => `"${name}"`).join(", ");
+  const names = filenames.map((name) => `"${escapeMarkdown(name)}"`).join(", ");
   return noRoom
     ? `I couldn't add ${names} — this conversation already holds as many files as it can.`
     : `I couldn't add ${names} to this conversation. You can try attaching ${filenames.length === 1 ? "it" : "them"} again.`;
@@ -583,7 +584,7 @@ export function useAttachments(deps: AttachmentsDeps): AttachmentsController {
             }
             inject(
               makeLocalAssistantMessage(
-                `I started a new session but couldn't attach "${filename}" — you can try attaching it again here.`
+                `I started a new session but couldn't attach "${escapeMarkdown(filename)}" — you can try attaching it again here.`
               )
             );
             return false;
@@ -617,7 +618,7 @@ export function useAttachments(deps: AttachmentsDeps): AttachmentsController {
           }
           inject(
             makeLocalAssistantMessage(
-              `I started a new session but couldn't attach "${filename}" — you can try attaching it again here.`
+              `I started a new session but couldn't attach "${escapeMarkdown(filename)}" — you can try attaching it again here.`
             )
           );
           return false;
