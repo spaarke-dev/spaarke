@@ -85,8 +85,12 @@ internal static partial class RecordTableRules
             TableServerOwnedColumns = Columns([.. SecureRootAccessColumns]),
             // Task 024 (FR-15): a user may type the family's number when creating it (it must be unique: the key refuses a held
             // one), so the display number is fixed after create instead of writer-only; its key copy and the alias stay the server's.
-            WriterOnlyColumns = Columns([IpReferenceNumberAllocator.NormColumn, IpReferenceNumberAllocator.AliasColumn, .. landing, .. renewalInstruction]),
-            MappingProtectedColumns = Columns(["ownerid", .. referenceNumber, .. SecureRootAccessColumns, .. landing, .. renewalInstruction]),
+            // The first filing right is chosen through the typed key-field change (IpKeyFieldChange), which checks that the right belongs to the
+            // family: refused to every generic create and update and never mapped.
+            WriterOnlyColumns = Columns(
+                [IpReferenceNumberAllocator.NormColumn, IpReferenceNumberAllocator.AliasColumn, .. landing, .. renewalInstruction, IpKeyFieldChange.FirstFilingColumn]),
+            MappingProtectedColumns = Columns(
+                ["ownerid", .. referenceNumber, .. SecureRootAccessColumns, .. landing, .. renewalInstruction, IpKeyFieldChange.FirstFilingColumn]),
             FixedAfterCreateColumns = Columns([IpIdentity.IpTypeColumn, IpReferenceNumberAllocator.NumberColumn]),
             PreWriteRules = [IpReferenceNumberAllocator.Rule],
         };
