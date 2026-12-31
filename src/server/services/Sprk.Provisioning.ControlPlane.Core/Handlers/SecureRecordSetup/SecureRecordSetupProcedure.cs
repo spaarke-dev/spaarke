@@ -2013,19 +2013,13 @@ public sealed class SecureRecordSetupProcedure
             problems.Add($"BFF runtime user {runtimeUser} does not hold '{OntologyServiceRoleName}' ({ontologyRoleId}) after it was assigned");
         }
         // S32 verify: the read half again. What it refuses now appeared during the run; a membership still missing is a write
-        // not yet visible (Resumable).
+        // not yet visible (Resumable), returned below, after the checks that quarantine.
         var monitoringFlagAfter = await MonitoringFlagProfilesSetup.ReadAsync(dv, t, bffApplicationUsers, writerUser,
             request.ApplicationIds, ct).ConfigureAwait(false);
         if (monitoringFlagAfter.Refusal is { } monitoringFlagAfterRefusal)
         {
             return Refuse(monitoringFlagAfterRefusal.Class, monitoringFlagAfterRefusal.Code,
                 monitoringFlagAfterRefusal.Diagnostic + " (Re-read after the writes.)");
-        }
-        if (monitoringFlagAfter.Missing.Count > 0)
-        {
-            return Refuse(FailureClass.Resumable, SecureRecordSetupRejectionCodes.MonitoringFlagNotConfigured,
-                string.Join("; ", monitoringFlagAfter.Missing.Select(m => $"application user {m.UserId} is not a member of '{m.ProfileName}'")) +
-                " after the writes.");
         }
         // S24 verify. A missing role or membership is a write not yet visible (Resumable). Anything MORE than that appeared
         // between the read and now, and nothing here removes it (QuarantineRequired, like the read half).
@@ -2089,6 +2083,12 @@ public sealed class SecureRecordSetupProcedure
                 : "Something added it between the read and the re-read (H7b never adds this unit's team to a profile).";
             return Refuse(FailureClass.QuarantineRequired, SecureRecordSetupRejectionCodes.ExternalCollaboratorsTeamHoldsProfile,
                 $"The {externalVerifyAccess} after the writes. {cause} {ExternalCollaboratorsTeamRemedy} Nothing is removed here.");
+        }
+        if (monitoringFlagAfter.Missing.Count > 0)
+        {
+            return Refuse(FailureClass.Resumable, SecureRecordSetupRejectionCodes.MonitoringFlagNotConfigured,
+                string.Join("; ", monitoringFlagAfter.Missing.Select(m => $"application user {m.UserId} is not a member of '{m.ProfileName}'")) +
+                " after the writes.");
         }
         // S30 verify: the unit H7b read or created is the one Dataverse finds by name, and its team and role have the codified
         // shape. Declared privileges not yet visible are a write still applying (Resumable); any other gap appeared between the

@@ -12,7 +12,7 @@
 //
 // ReadAsync runs in phase 1, before H7b's first write, and refuses:
 //   * a profile that is missing or found twice, a table without the secured column, a missing right (Resumable: import the
-//     SpaarkeMaster release that ships them);
+//     SpaarkeMaster release that ships them, by hand where the run is already past H6);
 //   * a right a profile holds beyond the table above, on this column or any other, and another profile that may create or
 //     update the column (QuarantineRequired);
 //   * an expected application user that is not found by its APPLICATION ID, is found twice, or is not the user H10 recorded;
@@ -71,7 +71,9 @@ internal static class MonitoringFlagProfilesSetup
     private static readonly ProfileRule StampRule = new(StampProfileName, StampTables, Allowed, 0);
 
     private const string PackageRemedy =
-        "The column, the three profiles and their rights ship in SpaarkeMaster: import the release that holds them (H6), then resume.";
+        "The column, the three profiles and their rights ship in the first SpaarkeMaster release after 1.6.0.0: a new run imports " +
+        "it at H6 once it is published; in an environment already past H6 (a resume does not re-run a completed H6), import it by " +
+        "hand with " + SecureRecordSetupProcedure.SpaarkeMasterImportScript + " -EnvironmentUrl <org> -PackageType managed, then resume.";
 
     /// <summary>Reads everything S32 needs. No write.</summary>
     public static async Task<MonitoringFlagRead> ReadAsync(
@@ -191,8 +193,8 @@ internal static class MonitoringFlagProfilesSetup
         ISecureRecordSetupDataverse dv, SecureRecordSetupTarget t, ProfileRule rule, Guid profileId, CancellationToken ct)
     {
         var held = await dv.ListProfileFieldPermissionsAsync(t, profileId, ct).ConfigureAwait(false);
-        var more = held.Where(p =>
-                !Same(p.AttributeName, Column) || !rule.Tables.Any(table => Same(table, p.EntityName))
+        var more = held.Where(p => (p.CanRead | p.CanCreate | p.CanUpdate | p.CanReadUnmasked) != 0)   // a row of zeros grants nothing
+            .Where(p => !Same(p.AttributeName, Column) || !rule.Tables.Any(table => Same(table, p.EntityName))
                 || p.CanReadUnmasked != 0
                 || (p.CanCreate != 0 && rule.Create == 0) || (p.CanUpdate != 0 && rule.Update == 0))
             .Select(p => $"{p.EntityName}.{p.AttributeName} read/create/update/unmasked={p.CanRead}/{p.CanCreate}/{p.CanUpdate}/{p.CanReadUnmasked}")

@@ -128,6 +128,9 @@ public sealed class FakeSecureRecordSetupDataverse : ISecureRecordSetupDataverse
     /// <summary>Optional fault: thrown by every member whose name the predicate accepts.</summary>
     internal Func<string, Exception?>? Fault { get; set; }
 
+    /// <summary>Optional fault for ONE profile's member list: ("users" or "teams", profile id).</summary>
+    internal Func<string, Guid, Exception?>? ProfileMembersFault { get; set; }
+
     /// <summary>Optional: runs after each recorded write - a change another actor makes between the read and the re-read.</summary>
     internal Action<string>? OnWrite { get; set; }
 
@@ -843,12 +846,20 @@ public sealed class FakeSecureRecordSetupDataverse : ISecureRecordSetupDataverse
     public Task<IReadOnlyList<Guid>> ListProfileTeamsAsync(SecureRecordSetupTarget target, Guid profileId, CancellationToken cancellationToken)
     {
         Read(nameof(ListProfileTeamsAsync));
+        if (ProfileMembersFault?.Invoke("teams", profileId) is { } ex)
+        {
+            throw ex;
+        }
         return Task.FromResult<IReadOnlyList<Guid>>(ProfileTeams[profileId].ToArray());
     }
 
     public Task<IReadOnlyList<SecureSetupProfileUser>> ListProfileUsersAsync(SecureRecordSetupTarget target, Guid profileId, CancellationToken cancellationToken)
     {
         Read(nameof(ListProfileUsersAsync));
+        if (ProfileMembersFault?.Invoke("users", profileId) is { } ex)
+        {
+            throw ex;
+        }
         return Task.FromResult<IReadOnlyList<SecureSetupProfileUser>>(ProfileUsers[profileId]
             .Select(u => new SecureSetupProfileUser(u, UserApplicationId.GetValueOrDefault(u))).ToArray());
     }

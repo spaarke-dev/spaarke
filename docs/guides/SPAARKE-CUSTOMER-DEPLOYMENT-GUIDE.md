@@ -2923,7 +2923,9 @@ no solution import can create. Since T256, **H7b creates it on every run**, afte
 
   Expected users are matched by application id. H7b never removes a member. Before writing anything it refuses:
   - `secure_setup.monitoring_flag_profiles_incomplete` (Resumable) when a profile, the secured column or a right is missing:
-    import the SpaarkeMaster release that ships them (H6), then resume;
+    a new run imports the SpaarkeMaster release that ships them at H6. A resume does not re-run a completed H6: there, import
+    it by hand with `scripts/solution-authoring/Import-SpaarkeMasterPackage.ps1 -EnvironmentUrl <org> -PackageType managed`
+    (owner OK), then resume;
   - `secure_setup.monitoring_flag_user_unresolved` (Resumable) when an expected application user is missing, found twice, or
     not the one H10 recorded;
   - `secure_setup.monitoring_flag_stamp_has_member` (Resumable) when the Stamp profile has any member: an import window seems
@@ -2932,6 +2934,9 @@ no solution import can create. Since T256, **H7b creates it on every run**, afte
     profile, user or team;
   - `secure_setup.monitoring_flag_profile_grants_more` (QuarantineRequired) when one of the profiles grants more than the
     table above, or another profile may create or update the column.
+
+  S32 is checked before S24's rules on teams and other profiles, so for a member of one of these three profiles its codes are
+  the ones reported.
 
   A membership that is not visible after the writes is `secure_setup.monitoring_flag_not_configured` (Resumable).
   **Deploy a control plane with procedure version 20 only after a SpaarkeMaster release with the three profiles is

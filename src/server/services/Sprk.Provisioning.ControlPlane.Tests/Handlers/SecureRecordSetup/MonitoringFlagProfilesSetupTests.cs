@@ -208,6 +208,15 @@ public sealed class MonitoringFlagProfilesSetupTests
     }
 
     [Fact]
+    public async Task APermissionRowThatGrantsNothing_IsNotMore()
+    {
+        var dv = NewEnv();
+        dv.ExtraProfilePermissions.Add((dv.MonitoringStampProfileId, new("sprk_todo", Column, 0, 0, 0, 0)));
+
+        (await RunAsync(dv)).Should().BeOfType<SecureRecordSetupOutcome.Applied>();
+    }
+
+    [Fact]
     public async Task AStampProfileThatMayUpdate_IsQuarantined()
     {
         var dv = NewEnv();
@@ -239,7 +248,8 @@ public sealed class MonitoringFlagProfilesSetupTests
         dv.Profiles.Remove(profile);
 
         (await RefusesWithoutWritingAsync(dv, SecureRecordSetupRejectionCodes.MonitoringFlagProfilesIncomplete, FailureClass.Resumable))
-            .Should().Contain($"'{profile}': found 0").And.Contain("SpaarkeMaster");
+            .Should().Contain($"'{profile}': found 0").And.Contain(SecureRecordSetupProcedure.SpaarkeMasterImportScript,
+                "a resume does not re-run a completed H6");
     }
 
     [Theory]
@@ -280,6 +290,19 @@ public sealed class MonitoringFlagProfilesSetupTests
 
         refused.RejectionCode.Should().Be(SecureRecordSetupRejectionCodes.MonitoringFlagNotConfigured);
         refused.Class.Should().Be(FailureClass.Resumable);
+    }
+
+    [Fact]
+    public async Task AStrayMemberOfAnOntologyWriterProfile_IsReportedBeforeAMembershipNotYetVisible()
+    {
+        var dv = NewEnv();
+        dv.ProfileAssociationsIgnored.Add(dv.MonitoringWriterProfileId);
+        dv.OnWrite = _ => dv.ProfileUsers[dv.OntologyWriterFirmReasonProfileId].Add(Guid.Parse("77777777-0000-0000-0000-000000000001"));
+
+        var refused = (await RunAsync(dv)).Should().BeOfType<SecureRecordSetupOutcome.Refused>().Subject;
+
+        refused.RejectionCode.Should().Be(SecureRecordSetupRejectionCodes.OntologyWriterNotConfigured);
+        refused.Class.Should().Be(FailureClass.QuarantineRequired);
     }
 
     [Fact]

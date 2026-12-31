@@ -787,11 +787,32 @@ public sealed class H7bSecureRecordSetupHandlerTests
     }
 
     [Theory]
-    [InlineData("ListProfileUsersAsync")]
-    [InlineData("ListProfileTeamsAsync")]
+    [InlineData("users", "Spaarke Monitoring Flag Reader")]
+    [InlineData("users", "Spaarke Monitoring Flag Writer")]
+    [InlineData("users", "Spaarke Onboarding Monitoring Flag Stamp")]
+    [InlineData("teams", "Spaarke Monitoring Flag Reader")]
+    [InlineData("teams", "Spaarke Monitoring Flag Writer")]
+    [InlineData("teams", "Spaarke Onboarding Monitoring Flag Stamp")]
+    public async Task S32_AMemberListThatCannotBeRead_StopsTheStep_AndWritesNothing(string kind, string profileName)
+    {
+        // Only this profile's list fails, so S24's reads of the same kind before it succeed.
+        var dv = FakeSecureRecordSetupDataverse.NewEnvironment(Set);
+        var profile = dv.Profiles[profileName].Single();
+        dv.ProfileMembersFault = (k, id) => k == kind && id == profile
+            ? new SecureRecordSetupDataverseException(SecureRecordSetupFaultKind.Other, "partial read") : null;
+
+        var result = await BuildHandler(new FakeRepository(BuildRun(dv)), dv).HandleAsync(Envelope(), CancellationToken.None);
+
+        var failure = result.Should().BeOfType<HandlerResult.Failure>().Subject;
+        failure.Class.Should().Be(FailureClass.Resumable);
+        failure.Diagnostic.Should().Contain("partial read");
+        dv.Writes.Should().BeEmpty();
+    }
+
+    [Theory]
     [InlineData("ListProfileFieldPermissionsAsync")]
     [InlineData("FindApplicationUsersAsync")]
-    public async Task S32_AMemberListOrRightThatCannotBeRead_StopsTheStep_AndWritesNothing(string member)
+    public async Task S32_ARightOrApplicationUserThatCannotBeRead_StopsTheStep_AndWritesNothing(string member)
     {
         var dv = FakeSecureRecordSetupDataverse.NewEnvironment(Set);
         dv.Fault = m => m == member
