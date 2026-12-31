@@ -102,20 +102,21 @@ BeforeAll {
     }
 
     $script:T = 'sprk_renewalcheck'
-    $script:Ids = @('rightid', 'designitemid', 'taskid', 'findingtaskid', 'ackby', 'replacedcreator', 'replacedmodifier', 'rightposition', 'taskposition',
+    $script:Ids = @('rightid', 'designitemid', 'taskid', 'findingtaskid', 'findingassignee', 'findingasked', 'ackby', 'replacedcreator', 'replacedmodifier', 'rightposition', 'taskposition',
         'actionposition', 'oldestuncheckedright')
     $script:Codes = [ordered]@{
-        slot = 100; findingcode = 64; member = 32; checkstate = 64; reasoncode = 100; fingerprint = 32; cancelfingerprint = 32; replacedversion = 32
+        slot = 100; findingcode = 64; member = 32; checkstate = 64; reasoncode = 100; fingerprint = 32; replacedversion = 32
         replacedstate = 64; replacedfinding = 64; release = 100; officecode = 20
     }
-    $script:Wholes = @('period', 'throughperiod', 'storedthroughperiod', 'expectedthroughperiod', 'passesseen', 'fingerprintplanner', 'cancelfingerprintplanner',
+    $script:Wholes = @('period', 'throughperiod', 'storedthroughperiod', 'expectedthroughperiod', 'passesseen', 'fingerprintplanner',
         'attempts', 'findinggeneration', 'noticesdue', 'noticessent', 'ackperiod', 'countplanned', 'countequal', 'counttostart', 'counttoshow',
         'countcouldnotplan', 'countcouldnotcheck', 'countnorule', 'countignored', 'countreplaced', 'countnative', 'countacknowledged', 'countsealmismatch',
-        'countbeforeseal', 'countnoseal', 'countsealduesoon', 'countsealnoperiod')
-    $script:DateOnlys = @('duedate', 'storeddate', 'ackgracedate', 'sealearliestdue')
+        'countbeforeseal', 'countnoseal', 'countsealduesoon', 'countsealnoperiod', 'countfindingmade', 'countfindingreopened', 'countfindingclosed', 'countfindingnotown', 'countfindingnoowner',
+        'countfindingnotdone', 'countlinesquiet', 'countassigneenone', 'countassigneerefused', 'countassigneenotanswered')
+    $script:DateOnlys = @('duedate', 'storeddate', 'ackgracedate', 'quietuntil', 'sealearliestdue')
     $script:DateTimes = @('firstseenon', 'lastattempton', 'ackon', 'passstartedon', 'passendedon', 'rightwalkdoneon', 'taskwalkdoneon', 'actionwalkdoneon')
     $script:Choices = [ordered]@{
-        kind      = 'Slot', 'Finding', 'Accepted date', 'Task finding', 'Run state', 'Office count', 'Identity alert'
+        kind      = 'Slot', 'Finding', 'Accepted date', 'Task finding', 'Run state', 'Office count', 'Identity alert', 'Finding Task', 'Finding line'
         sealcheck = 'Not checked', 'Checked'
         sealalert = 'Not raised', 'Raised'
         mode      = 'Off', 'Report only', 'Raise'

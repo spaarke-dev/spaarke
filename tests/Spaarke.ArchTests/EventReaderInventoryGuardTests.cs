@@ -136,6 +136,7 @@ public sealed class EventReaderInventoryGuardTests
         ["api/Sprk.Bff.Api/Services/Rules/Recalculation/RollbackService.cs"] = (EventReading.OwnCondition, 1, "held changes made from an Action; a candidate names none"),
         ["api/Sprk.Bff.Api/Services/Rules/Sweeps/Miss/MissNotifier.cs"] = (EventReading.NamesOnly, 1, "a notice's link to its Task"),
         ["api/Sprk.Bff.Api/Services/Rules/Sweeps/Miss/MissQuery.cs"] = (EventReading.OwnCondition, 3, "rows with a rule key and a due date; a candidate has neither"),
+        ["api/Sprk.Bff.Api/Services/Rules/Sweeps/RenewalCheck/Findings/RenewalFindingTasks.cs"] = (EventReading.OneById, 6, "the one Task of a right that lists its findings, by its computed id"),
         ["api/Sprk.Bff.Api/Services/Rules/Sweeps/RenewalCheck/RenewalCheckReader.cs"] = (EventReading.EngineCheck, 2, "rows with a rule key and a renewal member, which a candidate has not; the Tasks a run names, by id; Actions, whose ids alone are used; and the open rows with a rule key or a member key, neither of which a candidate has"),
         ["api/Sprk.Bff.Api/Services/Rules/Sweeps/Reminder/ReminderNotifier.cs"] = (EventReading.NamesOnly, 1, "a notice's link to its Task"),
         ["api/Sprk.Bff.Api/Services/Rules/Sweeps/Reminder/ReminderPlanner.cs"] = (EventReading.OwnCondition, 2, "rows with a rule key; a candidate has none"),
