@@ -44,8 +44,8 @@ interface MemoryItemDto {
   factType: string;
   key: string;
   value: string;
-  source: string; // "user" (stated) | "ai-derived" (learned) | …
-  confidence: number;
+  source?: string | null; // "user" (stated) | "ai-derived" (learned) | …
+  confidence?: number | null;
   createdAt: string;
 }
 
@@ -132,7 +132,7 @@ const useStyles = makeStyles({
   actionsRow: { justifyContent: "space-between" },
 });
 
-function isStated(source: string): boolean {
+function isStated(source: string | null | undefined): boolean {
   return (source ?? "").toLowerCase() === "user";
 }
 
@@ -151,7 +151,7 @@ export const MemoryDialog: React.FC<MemoryDialogProps> = ({ open, onClose, authe
   const loadPinCount = React.useCallback(async (): Promise<number | null> => {
     try {
       const res = await authenticatedFetch(`${bffBaseUrl}/api/memory/pins`, { method: "GET" });
-      const body = (await res.json()) as { items?: unknown[] };
+      const body = (await res.json()) as { items?: unknown[] } | null;
       return Array.isArray(body?.items) ? body.items.length : null;
     } catch {
       return null;
@@ -164,7 +164,7 @@ export const MemoryDialog: React.FC<MemoryDialogProps> = ({ open, onClose, authe
     const pins = loadPinCount();
     try {
       const res = await authenticatedFetch(`${bffBaseUrl}/api/memory/user`, { method: "GET" });
-      const body = (await res.json()) as MemoryListResponse;
+      const body = (await res.json()) as Partial<MemoryListResponse> | null;
       setItems(Array.isArray(body?.items) ? body.items : []);
     } catch {
       setError("Couldn't load your memory right now. Please try again.");

@@ -359,7 +359,7 @@ public static class MemoryGovernanceEndpoints
         }
 
         await auditLog.LogInteractionAsync(
-            MemoryAuditEvents.Build(MemoryAuditEvents.ActionErase, tenantId, oid, subjectKey, itemIds), ct);
+            MemoryAuditEvents.Build(MemoryAuditEvents.ActionErase, tenantId, oid, subjectKey, itemIds), CancellationToken.None);
 
         logger.LogInformation("[MEMORY-GOV] user erase subject={Subject} count={Count}", subjectKey, itemIds.Count);
         return Results.NoContent();
