@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using MimeKit;
+using Sprk.Bff.Api.Services.Email;
 
 namespace Sprk.Bff.Api.Services.Office;
 
@@ -20,7 +21,7 @@ internal static class EmlMimeParts
     /// As <see cref="Read"/>, with each part's decoded bytes (for the submission job's staging). DEF-052: when <paramref name="maxPartBytes"/>
     /// is given, a part whose decoded size is over it is not decoded to the end: its decode stops there and it comes back with <c>Oversize</c>
     /// true, empty content and an empty <see cref="EmlPart.Sha256"/> (the default, no limit, is exactly the read the save has always made).
-    /// This only avoids the decoded copy: <see cref="MimeMessage.Load(Stream, CancellationToken)"/> still holds the parsed <c>.eml</c>. A part
+    /// This only avoids the decoded copy: <see cref="MimeMessage.Load(ParserOptions, Stream, CancellationToken)"/> still holds the parsed <c>.eml</c>. A part
     /// of exactly <paramref name="maxPartBytes"/> bytes is read.
     /// </summary>
     public static IReadOnlyList<(EmlPart Part, byte[] Content, bool Oversize)> ReadWithContent(
@@ -28,7 +29,7 @@ internal static class EmlMimeParts
     {
         ArgumentNullException.ThrowIfNull(eml);
         // MimeKit throws FormatException (ParseException derives from it) for a stream that is not a MIME message.
-        var message = MimeMessage.Load(eml, ct);
+        var message = MimeMessage.Load(EmailParsing.MimeOptions, eml, ct);
 
         var parts = new List<(EmlPart, byte[], bool)>();
         var ordinal = 0;

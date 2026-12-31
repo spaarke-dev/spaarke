@@ -9,6 +9,7 @@ alwaysApply: false
 # widget-design
 
 > **Category**: Development
+> **Last Reviewed**: 2026-12-30
 > **Last Updated**: 2026-11-25 (spaarkeai-mcp-bff-api-r1 task 051: implemented conventions)
 
 ---
@@ -38,14 +39,15 @@ The first shipped widget is `ui://spaarke/decisions.html` (source `src/client/wi
 | Rule | What the code does |
 |---|---|
 | **URI** `ui://spaarke/{widget}.html` | `DecisionsWidgetResource.Uri` (`src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/DecisionsWidgetResource.cs`); a model-visible tool points at it with `_meta.ui.resourceUri` |
-| **Source folder** `src/client/widgets/{skill-name}/` (folder = the skill name, e.g. `spaarke-decisions`) | One Vite build per widget into a single self-contained `dist/index.html` (no `<script src>`, no stylesheet `<link>`) |
+| **Source folder** `src/client/widgets/{skill-name}/` (e.g. `spaarke-decisions`; the skill name when the widget has a skill) | One Vite build per widget into a single self-contained `dist/index.html` (no `<script src>`, no stylesheet `<link>`) |
 | **Served by the BFF, not a separate package** | `dist/index.html` is an `EmbeddedResource` of `Sprk.Bff.Api.csproj`, returned by `resources/read` as `text/html;profile=mcp-app`. Build the widget before the BFF publish, or the BFF serves no widget (it logs one startup warning) |
 | **Size: aim < 1 MB, fail > 3 MB** | `src/client/widgets/spaarke-decisions/scripts/check-bundle-size.mjs` (warns above 1 MiB, fails above 3 MiB) runs in the widget's `npm run build`. Measured in Phase 0 (`projects/spaarkeai-mcp-bff-api-r1/notes/phase0-results.md`): in-widget init (script start → connected) stays flat at 9–80 ms from 1 to 6 MB, but the visible paint comes later as size grows (Chat: 3 MB drawn by ~15 s after send, 6 MB by ~23 s; Cowork 6 MB by ~28 s). The decisions widget is 1.54 MB (MCP SDK ~524 KB, Fluent ~404 KB, the email composer's editor ~254 KB) |
 | **No network origins** | `_meta.ui.csp` is an empty object; the widget fetches nothing and holds no token |
-| **Host bridge only** | `@modelcontextprotocol/ext-apps` (`useApp`, `app.callServerTool`, `app.openLink`, `app.ontoolresult`, `app.onhostcontextchanged`), wrapped in `src/mcp/mcpHost.ts`. All data comes through **app-only** tools via `callServerTool` |
-| **Shims return a real `Response`** | Shared services that take a `fetch` (`createWorklistService`, `createDecisionWizardService`) get one built on `callServerTool` that wraps the tool result in a `Response` and passes `reasonCode` through (`src/mcp/mcpFetch.ts`). Reuse the shared components and services; never fork them |
+| **Host bridge only** | `@modelcontextprotocol/ext-apps` (`useApp`, `app.callServerTool`, `app.openLink`, `app.ontoolresult`, `app.onhostcontextchanged`), wrapped in the shared `src/client/widgets/shared/mcp/` (`useMcpHost`, not the sample's `useMcpApp`). All data comes through **app-only** tools via `callServerTool` |
+| **Shims return a real `Response`** | Shared services that take a `fetch` (`createWorklistService`, `createDecisionWizardService`) get one built on `callServerTool` that wraps the tool result in a `Response` and passes `reasonCode` through (`src/client/widgets/shared/mcp/mcpFetch.ts`). Reuse the shared components and services; never fork them |
 | **Theme from the host only** | `hostContext.theme` (`src/theme/`), Fluent v9 semantic tokens; nothing stored |
-| **No browser storage** | The sandbox blocks `localStorage`/`sessionStorage`/cookies; the build scans `dist` and fails on storage use |
+| **No browser storage** | The sandbox blocks `localStorage`/`sessionStorage`/cookies; `src/__tests__/widgetSurface.test.ts` in each widget fails on storage use |
+| **Waiting on a job** | Poll with `startBoundedPoll` (`src/client/widgets/shared/mcp/boundedPoll.ts`), never a new loop: it bounds each read and outlasts the caller's one-minute call limit (#4961). Record widgets to copy: `spaarke-record-create`, `spaarke-record-card` |
 | **Host differences** | Cowork paints the widget after the text answer, and a later widget in the same task can collapse an earlier frame. Copilot Chat gives this widget no host fullscreen, so the review opens inline, maximized |
 
 ---

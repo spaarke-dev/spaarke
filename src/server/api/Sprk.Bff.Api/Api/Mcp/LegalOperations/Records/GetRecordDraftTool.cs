@@ -61,7 +61,7 @@ internal sealed class GetRecordDraftTool : McpToolDefinition
     /// <summary>An unknown, expired, another caller's or another tenant's draft: one answer.</summary>
     internal static McpToolError NotFound { get; } = new(
         RecordDraftStore.NotFoundReasonCode,
-        "No draft with that id was found for the signed-in user. Drafts last 4 hours; start the create again.",
+        "No draft with that id was found for the signed-in user. A draft ends when it is created, cancelled or 4 hours old. Check Spaarke for the record before starting the create again.",
         StatusCodes.Status404NotFound);
 
     /// <summary>The draft store could not be read (the cache faulted).</summary>
