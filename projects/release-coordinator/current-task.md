@@ -66,17 +66,17 @@ Imported 00:38Z, stored definitions right; NOT live in the app. The server's app
 | Other web resources | No single commit; full read-back of 301 on 2026-12-23 ~19:00Z | Restore points, `drift-20261223T1900Z` |
 | PCF | 24 controls, own versions; newest from `e25dd1a715` (2026-12-26): CommunicationActions 1.3.36, CommunicationConversationPanel 1.18.21, CommunicationMessageActions 1.0.15, SemanticSearchControl 1.1.103; CommunicationTimeline 1.0.17 from `aee6f64718`; FormWizardHost 1.0.2 from `4b9813e656` (2026-12-28 11:52Z) | Previous solution version; live files `pcf\*-build102-round` |
 
-## Open for the owner (survey of the sessions, 2026-12-31 01:48Z; next check compares with it)
+## Open for the owner (survey of the sessions, 2026-12-31 03:47Z; next check compares with it)
 
 The owner answers in the session that asked. Test data on dev: allowed inside the limits of root `CLAUDE.md` section 6. Security details stay in the session that asked: this file is public.
 
 **Asked and waiting, newest first**
 
-2. specialist-legal-agents `local_4b9e6f54-af11-4f41-854e-60f66968649b`: NEW: make Reasoning the default model for contract reviews in the firm profile on dev (its answers: "yes, use Reasoning" or "keep Standard"; its results are in that session).
+1. uac-r2 `local_94feedd9-4df1-43b0-b64b-8f530ca3626a`: NEW: switch on submitting requests through Copilot on dev (yes for dev only, or no). Would follow after the locks, IP's repeat and 120; restarts the server (recommend yes for dev only).
+2. specialist-legal-agents `local_4b9e6f54-af11-4f41-854e-60f66968649b`: Reasoning answered yes. NEW: when a clause meets the acceptable fallback of the playbook, accept the whole clause or only the term that the fallback names (\"whole clause\" / \"only that term\", as it works now; a legal choice, no recommendation).
 3. admin monitoring `local_734d80f5-4971-40eb-881a-328cd02b2d29`: scripts answered yes. Next there: name the administrator group, give people the role.
 4. rre-408b `local_864c1c8b-d082-4476-ab70-226d6b6a85c0`: OK the texts of the screen for closing a Task and four timeline labels (asked about 19:23Z; only the owner can judge them).
-5. ebilling `local_30cf05b5-ae55-4588-9fbb-b39b1093d5f6` or ontology `local_b4304758-3423-4111-9df5-9f6286f31743` (one answer is enough): NEW: fix #5028 now, "try again" instead of a refusal when the server can't confirm who someone is (recommend yes).
-5b. ebilling, same session: NEW: sign in as a test user in the browser pane, so that it can check one billing decision on build 119 (#5045); not urgent, holds nothing up. It makes no decisions with the owner's account.
+5b. ebilling `local_30cf05b5-ae55-4588-9fbb-b39b1093d5f6` (the owner: "I will later", do not ask again; #5028 answered yes, being fixed there and in ontology): sign in as a test user in the browser pane, so that it can check one billing decision on build 119 (#5045); not urgent, holds nothing up. It makes no decisions with the owner's account.
 5a. spa-r4 `local_4f22de38-eff7-4c25-942f-5c42fcb0ec97`: NEW: widen the Due and Added columns in the portal's Events list, one settings record on dev and a small PR (recommend yes). The two earlier questions are answered (21:30Z).
 6. provisioning `local_c07833dc-a83d-4b31-af51-ec9ad3fd594f`, for the ACME cut: the look at Invoice Review, Procedures and Financials on dev. Also there: is the matter suggested for the test e-mail the right one? Optional: the name of an ordinary ACME user for the save test. Later: the control plane deploy with #4945.
 7. code-reuse `local_3dd16224-8038-4d8d-a0bc-81c2570fc793`: six sign-in steps in an incognito window (needed before library 2.2.0 goes anywhere else, ACME included), then the go for 2.2.0. The sign-in screen for the older pages: answered ("Add the screen"), being built.
@@ -93,9 +93,9 @@ The owner answers in the session that asked. Test data on dev: allowed inside th
 
 **Expected later:** ci-self-hosting `local_2bd1e4d1-f78e-4e18-93de-aeb33d98fc82`: runs the approved test alert on ACME on 2026-12-31 after 12:05 PM Eastern; app and session must be open. uac-r2: data-onboarding's three batch columns. rules-engine: gitleaks (a yes there, install not seen).
 
-**Working or waiting for tests:** data-onboarding (#5034 merged), rre-408b, rre-414 (#5048), code-reuse, messaging, ebilling (#5047). word-add-in, uac-r2, rules-engine and ci-self-hosting have nothing open. mcp-r3 waits for the end of my watch of 118. ai-consolidation's #5021 waits for RQST-0035.
+**Working or waiting for tests:** rules-engine (#5072), rre-414 (#5061), rre-408b, data-onboarding (slice 4), messaging (#5066), ebilling (#5065, also needs a new `sprk_invoicereviewpage`), ontology (its part of #5028), ai-consolidation (#5075), mcp-r2 (#5074), uac-r2 (locks, #5073), IP (waits for the locks). mcp-r3 waits for the end of the watch of 120.
 
-**Messages sent this check (01:48Z):** none needed.
+**Messages sent this check (03:50Z):** messaging (#5066 is clean) and specialist-legal-agents (#5063 is clean).
 
 ## Pull request
 
