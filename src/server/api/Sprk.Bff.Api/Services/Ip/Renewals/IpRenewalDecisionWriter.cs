@@ -894,7 +894,7 @@ internal sealed partial class IpRenewalDecisionWriter
     /// <summary>The right's lasting reinstatement, read under the lease; one that is not used is logged.</summary>
     private async Task<IpLastingReinstatement> ReinstatementAsync(Guid rightId, CancellationToken ct)
     {
-        var reinstatement = (await _reinstatements.ReadAsync([rightId], _reinstatements.NewIdentities(), ct).ConfigureAwait(false))[rightId];
+        var reinstatement = (await _reinstatements.ReadAsync([rightId], _reinstatements.NewIdentities(), IpReinstatementReader.EveryRecord, ct).ConfigureAwait(false))[rightId];
         IpReinstatementReader.LogNotUsed(_logger, rightId, reinstatement);
         return reinstatement;
     }

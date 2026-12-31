@@ -32,7 +32,6 @@ public class DirectCreateRestampGuardTests
 
     private const string NoCreateRecognised = "(no create is recognised in this file)";
     private const string SharedClient = "the shared Dataverse client: the step after the create is its caller's";
-    private const string IncomingEmail = "own change, tracked in the messaging project (#5023)";
     private const string Analysis = "an analysis filed directly under a core record, or that names only a document it analyses, which is not a stamp "
         + "source for it: it has no stamp to copy";
     private const string InquiryReplyFile = "InquiryReplyTodoCreator.cs";
@@ -56,9 +55,7 @@ public class DirectCreateRestampGuardTests
         new("CommunicationService.cs", "CreateEmailDocumentAsync", "creates sprk_document, through EmailDocumentFilingMirror.CreateFiling"),
         new("IncomingCommunicationProcessor.cs", "CreateEmailDocumentAsync", "creates sprk_document, through EmailDocumentFilingMirror.CreateFiling"),
 
-        // Rows with no stamp to copy, and the writers that are a change of their own.
-        new("EmailUploadCaptureService.cs", "CaptureWithOutcomeAsync", IncomingEmail),
-        new("IncomingCommunicationProcessor.cs", "CreateCommunicationRecordAsync", IncomingEmail),
+        // Rows with no stamp to copy.
         new("AnalysisEndpoints.cs", "PromoteSession", Analysis),
         new("AnalysisResultPersistence.cs", "StoreDocumentProfileOutputsAsync", Analysis),
         new("NdaIntakeHarness.cs", "RecordAnalysisAsync", Analysis),
@@ -127,6 +124,8 @@ public class DirectCreateRestampGuardTests
     [InlineData("TaskActionCore.cs", 1)]
     [InlineData("IpCreatingActionWriter.cs", 1)]
     [InlineData("IpWizardLinkWriter.cs", 1)]
+    [InlineData("EmailUploadCaptureService.cs", 1)]
+    [InlineData("IncomingCommunicationProcessor.cs", 1)]
     public void MustFire_OnEachWriter_WhenItsStepIsTakenOut(string file, int members)
     {
         var files = new Dictionary<string, string>(RecordOwnerAssignmentCensusTests.ServerFiles());

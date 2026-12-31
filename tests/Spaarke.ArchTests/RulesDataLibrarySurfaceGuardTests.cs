@@ -155,6 +155,7 @@ public sealed class RulesDataLibrarySurfaceGuardTests
         ["System.Text.Json.Nodes.JsonValue"] = "Create",
         ["System.Text.StringBuilder"] = ".ctor Append",
         ["System.Threading.CancellationToken"] = "get_IsCancellationRequested",
+        ["System.Threading.Tasks.Task"] = "FromResult",
         ["System.Threading.Tasks.Task`1"] = "ConfigureAwait",
         ["System.Type"] = "GetTypeFromHandle op_Equality",
         ["System.ValueTuple`2"] = ".ctor",

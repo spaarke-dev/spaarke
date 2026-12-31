@@ -60,6 +60,12 @@ public enum SubmissionPersistStatus
     SubmissionMissing,
 
     /// <summary>
+    /// #5041: another delivery ended the submission (Accepted, Rejected or Failed) while the outcome was evaluated: nothing was written. The
+    /// caller writes no status and tells nobody; the delivery that ended it did.
+    /// </summary>
+    AlreadyFinal,
+
+    /// <summary>
     /// ebilling-r1 task 094 (procedure-and-file-model 9.1 step 4): the Submit Invoice source changed since the job staged its copy (its live
     /// row version is not the staged one, or the commit's guard on it failed). Nothing was committed and the staged copy was deleted; the
     /// caller stages the new version and persists once more (<see cref="SubmissionEvaluationOutcome.StagedFiles"/>).

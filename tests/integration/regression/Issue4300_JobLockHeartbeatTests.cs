@@ -98,6 +98,24 @@ public class Issue4300_JobLockHeartbeatTests
     }
 
     [Fact]
+    public async Task ASubmissionsFailure_IsRecordedWhileTheLockIsStillRenewed()
+    {
+        var time = new BeatTime();
+        var redis = new LockRedis(time);
+        var submission = new SubmissionTests.Rig().HappyPath();
+        submission.Processor.Script = (_, _) => throw new TimeoutException();
+        var renewingDuringTheWrite = -1;
+        submission.BeforeWrite = () => renewingDuringTheWrite = time.BeatsArmed;
+
+        await submission.Build(redis.NewInstance(), time).ProcessAsync(SubmissionTests.FinalJob(), CancellationToken.None);
+
+        submission.StatusWrites.Last().Status.Should().Be((int)InvoiceSubmissionStatus.Failed);
+        renewingDuringTheWrite.Should().Be(1, "the write runs under the lock, so the lock is kept young until it is done");
+        time.BeatsArmed.Should().Be(0);
+        redis.Commands[^1].Should().Be(LockRedis.Remove);
+    }
+
+    [Fact]
     public async Task APostSendRunThatOutlivesItsStoppingHost_KeepsItsLock_UntilItIsDone()
     {
         var rig = await Rig.CreateAsync("CommunicationPostSend");
