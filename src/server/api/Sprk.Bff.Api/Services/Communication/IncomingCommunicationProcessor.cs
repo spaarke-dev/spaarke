@@ -53,6 +53,7 @@ public sealed class IncomingCommunicationProcessor
     private readonly IThreadResolver? _threadResolver;
     private readonly CommunicationParticipantIndexer? _participantIndexer;
     private readonly CommunicationArrivedProducer? _arrivedProducer;
+    private readonly Sprk.Bff.Api.Services.Dataverse.CoreAncestorAfterWriteRestamp? _restamp;
     private readonly CommunicationOptions _options;
     private readonly ITextExtractor _textExtractor;
     private readonly AttachmentMatchOptions _attachmentMatchOptions;
@@ -101,8 +102,10 @@ public sealed class IncomingCommunicationProcessor
         IThreadResolver? threadResolver = null,
         CommunicationParticipantIndexer? participantIndexer = null,
         CommunicationArrivedProducer? arrivedProducer = null,
-        Sprk.Bff.Api.Services.Communication.Tracking.ITrackingTokenSigner? trackingTokenSigner = null)
+        Sprk.Bff.Api.Services.Communication.Tracking.ITrackingTokenSigner? trackingTokenSigner = null,
+        Sprk.Bff.Api.Services.Dataverse.CoreAncestorAfterWriteRestamp? restamp = null)
     {
+        _restamp = restamp;
         _trackingTokenSigner = trackingTokenSigner;
         _ownership = ownership ?? throw new ArgumentNullException(nameof(ownership));
         _graphClientFactory = graphClientFactory;
@@ -1477,8 +1480,17 @@ public sealed class IncomingCommunicationProcessor
         // null/blank internet-message-id (headerless capture) creates unguarded — the key excludes nulls, so
         // multiple such rows are permitted. Replaces the prior _genericEntityService.CreateAsync; both live in
         // DataverseServiceClientImpl over the same ServiceClient, so no create behavior is lost.
-        return await _communicationService.CreateCommunicationRaceProofAsync(
+        var created = await _communicationService.CreateCommunicationRaceProofAsync(
             communication, message.InternetMessageId, ct);
+
+        // #5023: the shared after-create step (as in CommunicationService), for a row this call created. It never throws.
+        if (!created.WasDuplicate && _restamp is not null)
+        {
+            await _restamp.RestampAfterCreateAsync(
+                "sprk_communication", created.Id, communication.Attributes.Keys.ToArray(), _logger, "Incoming email");
+        }
+
+        return created;
     }
 
     /// <summary>
