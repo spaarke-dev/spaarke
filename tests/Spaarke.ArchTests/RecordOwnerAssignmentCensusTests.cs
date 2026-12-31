@@ -3417,7 +3417,7 @@ public partial class RecordOwnerAssignmentCensusTests
                                + "inherited flag. The row's right and family are fixed (ParseChange refuses both; FixedAfterCreateColumns), "
                                + "so the PATCH files the row under nothing and decides no owner; the owner lookups name who holds the right.",
         ["IpKeyFieldChange.cs"] = "spaarke-ip-module-r1: the caller's own version-conditional PATCH of a right's or family's other key fields (office, numbers, IP type and "
-                                  + "the like: scalars and lookups to reference rows). It names neither the family, its stamp nor the parent right: those are the application's "
+                                  + "the like: scalars and lookups to reference rows; a family's first filing right is a citation, OwnershipParents.IsCitation). It names neither the family, its stamp nor the parent right: those are the application's "
                                   + "write inside the ONE reparent (IpKeyFieldChange.ParentMove.cs, an UnscannedWriter). So it files nothing and decides no owner.",
         ["DataverseSearchDataHandler.cs"] = "POSTs to the Dataverse search action (searchquery) — a READ; writes no row.",
         ["InquiryDispositionService.cs"] = "Ontology task 071 (D-111): the caller's own PATCHes of scalar columns only (the inquiry's "

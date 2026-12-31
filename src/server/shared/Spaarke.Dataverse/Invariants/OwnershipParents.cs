@@ -97,6 +97,10 @@ public static class OwnershipParents
             // SecureChildLineage leaves the lookup out too.
             ("sprk_ipfamily", "sprk_matterid"),
             ("sprk_ipright", "sprk_matterid"),
+            // spaarke-ip-module-r1: a family's first filing right is a cross-reference, never filing. The right is filed under the family, not
+            // the family under the right: the family is a root, and the pointer gives no access and decides no owner. SecureChildLineage and
+            // RecordFamilyEdges leave the lookup out too.
+            ("sprk_ipfamily", "sprk_firstfilingrightid"),
             // spaarke-ip-module-r1 task 051 (uac-r2 K2, 2026-12-10, task 050 review): a design item's representation document (the
             // drawing or photograph) is a citation, never filing: the item is owned like its right even when the document it cites is
             // secure. SecureChildLineage leaves the lookup out too.

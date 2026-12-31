@@ -201,6 +201,7 @@ public sealed partial class RecordCreationServicePipelineSeamTests
     [InlineData("sprk_ipfamily", "sprk_renewalinstruction")]
     [InlineData("sprk_ipfamily", "sprk_renewalservicestartdate")]
     [InlineData("sprk_ipfamily", "sprk_renewalinstructionseton")]
+    [InlineData("sprk_ipfamily", "sprk_firstfilingrightid")]
     [InlineData("sprk_ipright", "sprk_renewalinstruction")]
     [InlineData("sprk_ipright", "sprk_renewalservicestartdate")]
     [InlineData("sprk_ipright", "sprk_renewalinstructionseton")]
@@ -238,6 +239,10 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         RecordTableRules.RefuseWriterOnlyColumns(table, ["sprk_RenewalInstructionSetBy@odata.bind"]).Should().NotBeNull();
 
     [Fact]
+    public void TheCreateSideCheck_NamesTheFirstFilingRight_AsACallerBindsIt() =>
+        RecordTableRules.RefuseWriterOnlyColumns("sprk_ipfamily", ["sprk_FirstFilingRightId@odata.bind"]).Should().NotBeNull();
+
+    [Fact]
     public void TheFamilysRegistryEntry_LetsACallerTypeTheNumberAtCreate_NeverChangeIt_AndKeepsTheKeyCopyAndAliasTheServers()
     {
         var family = RecordTableRules.Get(IpFamilyInvariant.FamilyTable);
@@ -245,8 +250,9 @@ public sealed partial class RecordCreationServicePipelineSeamTests
 
         // Task 029d: plus onboarding's landing columns, which are the import writer's on every IP table (the number itself stays typable).
         // Task 064a (uac-r2 review 1, F4): plus the renewal instruction columns, which only 064c's typed instruction path writes.
+        // Plus the first filing right, which only the typed key-field change writes.
         family.WriterOnlyColumns.Should().BeEquivalentTo(
-            ["sprk_referencenumbernorm", "sprk_referencenumberalias", .. Spaarke.Dataverse.Ip.IpLanding.Columns,
+            ["sprk_referencenumbernorm", "sprk_referencenumberalias", "sprk_firstfilingrightid", .. Spaarke.Dataverse.Ip.IpLanding.Columns,
              .. Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalDecisionWriter.InstructionColumns]);
         family.FixedAfterCreateColumns.Should().Contain("sprk_referencenumber", "an update cannot change the number (FR-15)");
         right.WriterOnlyColumns.Should().Contain(["sprk_referencenumber", "sprk_referencenumbernorm", "sprk_referencenumberalias"]);

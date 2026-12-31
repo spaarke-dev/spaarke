@@ -404,6 +404,27 @@ public class SecureChildLineageTests
     }
 
     /// <summary>
+    /// spaarke-ip-module-r1: a family's first filing right is a cross-reference. The right is filed under the family, never the family under the right: the
+    /// pointer is no parent of the family, no lineage lookup and no filing edge, so the right decides neither the family's owner nor its isolation.
+    /// Must not fire: the right stays filed under its family.
+    /// </summary>
+    [Fact]
+    public void AFamilysFirstFilingRight_IsACitation_NotAParent()
+    {
+        var family = new Microsoft.Xrm.Sdk.Entity("sprk_ipfamily", Guid.NewGuid())
+        {
+            ["sprk_firstfilingrightid"] = new Microsoft.Xrm.Sdk.EntityReference("sprk_ipright", Guid.NewGuid()),
+        };
+
+        RecordOwnershipResolver.IsOwnershipParent("sprk_ipright").Should().BeTrue("the right is a parent table, which is why the lookup must be declared a citation");
+        RecordOwnershipResolver.IsCitation("sprk_ipfamily", "sprk_firstfilingrightid").Should().BeTrue();
+        RecordOwnershipContext.ParentsOf(family).Should().BeEmpty();
+        SecureChildLineage.Children.Should().NotContainKey("sprk_ipfamily", "a family is a root");
+        RecordFamilyEdges.All.Should().NotContain(e => e.ChildTable == "sprk_ipfamily" || e.LookupColumn == "sprk_firstfilingrightid");
+        RecordOwnershipResolver.IsCitation("sprk_ipright", "sprk_familyid").Should().BeFalse("the family is the right's filing parent");
+    }
+
+    /// <summary>
     /// spaarke-ip-module-r1 task 060b (owner decision 2026-12-11): a renewal's invoice CITES an invoice and files nothing. Must fire:
     /// the invoice is an ownership-parent table that many renewals share, so read as a parent it would file the renewal under the
     /// invoice's matter and pull an ordinary right's renewal into a Secure invoice's isolation. Must not fire: the right and the family

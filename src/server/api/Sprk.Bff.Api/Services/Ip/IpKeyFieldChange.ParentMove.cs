@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
 using Spaarke.Dataverse;
@@ -50,11 +51,8 @@ internal static partial class IpKeyFieldChange
     /// <summary>The same for a change of the family, which is about the right itself.</summary>
     internal const string FamilyAdministratorDetail = "Please ask your administrator to check this IP right.";
 
-    /// <summary>The column of the pointer from a family to its first filing right.</summary>
-    private const string FirstFilingColumn = "sprk_firstfilingrightid";
-
     /// <summary>One change of a right's parent or family, as <see cref="ApplyAsync"/> has decided it.</summary>
-    /// <param name="Requests">The application's transaction, the right's row first.</param>
+    /// <param name="Requests">The application's transaction, the right's row first; with another family, the family the right leaves is among them.</param>
     /// <param name="Column">What moves: the parent or the family.</param>
     /// <param name="Target">The new parent or family; <c>null</c>: the parent is cleared.</param>
     /// <param name="Earlier">The parent or family the right had; <c>null</c>: none.</param>
@@ -97,29 +95,43 @@ internal static partial class IpKeyFieldChange
     /// <see cref="IpErrorCodes.FirstFilingOfFamily"/>, or 500 <see cref="IpErrorCodes.CheckFailed"/> when the family was not read. Nothing has been written. The family is
     /// read as the application, after the person's own rights, Read on that family among them (<see cref="CallerMayMakeChangeAsync"/>).
     /// </summary>
-    /// <remarks>The check goes by the family as it is read here. A first filing right that is chosen at the same moment can name the right after it; that is accepted.</remarks>
+    /// <remarks>The move is tied to the family as it is read here: <paramref name="beside"/> gets that family with the version of this same read and
+    /// its first filing right as read, for <see cref="ApplyAsync"/> to write back in the move's transaction on that version. So the move and a first
+    /// filing right that is chosen at the same moment (<see cref="FirstFilingChoiceRefusalAsync"/>) are never both saved, and of two moves out of one family at the
+    /// same moment one is saved: the other is answered like any version conflict.</remarks>
     private static async Task<IResult?> FirstFilingRefusalAsync(
-        Guid id, Guid earlier, IGenericEntityService entities, ILogger logger, string traceId, CancellationToken ct)
+        Guid id, Guid earlier, List<Entity> beside, IGenericEntityService entities, ILogger logger, string traceId, CancellationToken ct)
     {
         Entity? family = null;
         var fault = "no row";
         try
         {
-            family = await entities.RetrieveAsync(IpFamilyInvariant.FamilyTable, earlier, [FirstFilingColumn], ct).ConfigureAwait(false);
+            family = await entities.RetrieveAsync(IpFamilyInvariant.FamilyTable, earlier, [FirstFilingColumn, VersionColumn], ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             fault = ex.GetType().Name;
         }
 
-        if (family is null)
+        if (family is null || ApplicationVersionOf(family) is not { } version)
         {
+            if (family is not null)
+                fault = "no version";
             logger.LogWarning("[IP-KEY-CHANGE] {Id}: the family the right is in was not read ({ExceptionType}); nothing was changed (traceId={TraceId})", id, fault, traceId);
             return Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed, "A check could not be completed, so nothing was changed.", traceId);
         }
 
-        if (family.GetAttributeValue<EntityReference>(FirstFilingColumn)?.Id != id)
+        var firstFiling = family.GetAttributeValue<EntityReference>(FirstFilingColumn)?.Id;
+        if (firstFiling != id)
+        {
+            beside.Add(new Entity(IpFamilyInvariant.FamilyTable, earlier)
+            {
+                RowVersion = version.ToString(CultureInfo.InvariantCulture),
+                [FirstFilingColumn] = firstFiling is { } named ? new EntityReference(IpFamilyInvariant.RightTable, named) : null,
+            });
             return null;
+        }
+
         logger.LogWarning("[IP-KEY-CHANGE] {Id} refused: {Code} (traceId={TraceId})", id, IpErrorCodes.FirstFilingOfFamily, traceId);
         return Problem(StatusCodes.Status409Conflict, IpErrorCodes.FirstFilingOfFamily, FirstFilingOfFamilyDetail, traceId);
     }
