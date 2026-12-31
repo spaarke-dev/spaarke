@@ -94,7 +94,10 @@ public sealed class InvoiceSubmissionProcessingJobHandler : IJobHandler
     /// <summary>Task 095c-4: the code of a firm that changed again while the job re-evaluated. Transient.</summary>
     internal const string FirmChangedCode = SubmissionReasonCodes.FirmChanged;
 
-    private static readonly string[] StatusColumns = ["sprk_processingstatus", InvoiceSubmissionPersister.SubmissionInvoice, "versionnumber"];
+    private static readonly string[] StatusColumns =
+    [
+        "sprk_processingstatus", InvoiceSubmissionPersister.SubmissionInvoice, InvoiceSubmissionPersister.SubmissionReasonCode, "versionnumber",
+    ];
 
     /// <summary>#5041: how many times the submission is read, at most, for one status write that finds it changed.</summary>
     internal const int StatusWriteReads = 5;
@@ -277,12 +280,9 @@ public sealed class InvoiceSubmissionProcessingJobHandler : IJobHandler
 
         // Task 094 (uac-r2 condition 3, "complete or held"): a submission the commit gate Failed may still hold rows of its commit. Its
         // redelivery finishes the compensation (idempotent; nothing left is a no-op) and does nothing else.
-        if (status == (int)InvoiceSubmissionStatus.Failed
-            && row.GetAttributeValue<string>(InvoiceSubmissionPersister.SubmissionReasonCode) is { } failedCode
-            && SubmissionCommitGate.UndoReasonCodes.Contains(failedCode))
+        if (await FinishUndoAsync(job, submissionId, row, stopwatch, ct).ConfigureAwait(false) is { } undo)
         {
-            return await CompensatedAsync(job, submissionId, failedCode, await _gate.CompensateAsync(submissionId, ct).ConfigureAwait(false), stopwatch, ct)
-                .ConfigureAwait(false);
+            return undo;
         }
 
         // Terminal comes FIRST. The after-steps write Accepted / Rejected LAST, so a terminal status means complete; Failed is terminal too.
@@ -448,7 +448,7 @@ public sealed class InvoiceSubmissionProcessingJobHandler : IJobHandler
                         // #5041: the delivery that ended it told the submitter.
                         _logger.LogWarning("Invoice submission job {JobId}: submission {SubmissionId} was ended by another delivery while this one worked; nothing persisted",
                             job.JobId, submissionId);
-                        return Done(job, stopwatch);
+                        return await EndedByAnotherAsync(job, submissionId, stopwatch, ct).ConfigureAwait(false);
 
                     case SubmissionPersistStatus.ReEvaluate:
                         current = persisted.CurrentSubmission
@@ -492,7 +492,12 @@ public sealed class InvoiceSubmissionProcessingJobHandler : IJobHandler
                 // reviewer, an earlier run or the job decided and nothing was written now.
                 // Review F4 (POML 095b: "refused: ... no invoice link"): an Accepted outcome links the invoice it created; a rule refusal or a
                 // held (Blocked) one links the SUBMISSION, where its reason is, not the invoice it left behind.
-                if (!result.AlreadyTerminal && result.TerminalStatus is { } written)
+                if (result.AlreadyTerminal)
+                {
+                    return await EndedByAnotherAsync(job, submissionId, stopwatch, ct).ConfigureAwait(false);
+                }
+
+                if (result.TerminalStatus is { } written)
                 {
                     var accepted = written == InvoiceSubmissionStatus.Accepted;
                     await NotifySubmitterAsync(
@@ -572,7 +577,12 @@ public sealed class InvoiceSubmissionProcessingJobHandler : IJobHandler
     /// </summary>
     private async Task<JobOutcome> FailAsync(JobContract job, Guid submissionId, string reasonCode, bool linked, Stopwatch stopwatch, CancellationToken ct)
     {
-        var written = linked ? StatusWrite.Linked : await WriteStatusAsync(submissionId, FailedFields(reasonCode), ct).ConfigureAwait(false);
+        if (linked)
+        {
+            return await LeaveLinkedSubmissionAsync(job, submissionId, reasonCode, stopwatch, ct).ConfigureAwait(false);
+        }
+
+        var written = await WriteStatusAsync(submissionId, FailedFields(reasonCode), ct).ConfigureAwait(false);
         if (written != StatusWrite.Written)
         {
             return await NotWrittenAsync(job, submissionId, reasonCode, written, stopwatch, ct).ConfigureAwait(false);
@@ -583,20 +593,43 @@ public sealed class InvoiceSubmissionProcessingJobHandler : IJobHandler
         return JobOutcome.Poisoned(job.JobId, JobType, reasonCode, job.Attempt, stopwatch.Elapsed);
     }
 
-    /// <summary>#5041: this run's end was not written, because another delivery ended, linked or removed the submission first. A linked one is
-    /// left as <see cref="LeaveLinkedSubmissionAsync"/> says; otherwise nothing is left to do, and nobody is told a second time.</summary>
+    /// <summary>#5041: this run's end was not written, because another delivery ended, linked or removed the submission first. A linked one may
+    /// still be in that delivery's after-steps, so it is a retry (step 0 resumes it); the final delivery leaves it as
+    /// <see cref="LeaveLinkedSubmissionAsync"/> says. Nobody is told a second time.</summary>
     private async Task<JobOutcome> NotWrittenAsync(
         JobContract job, Guid submissionId, string reasonCode, StatusWrite written, Stopwatch stopwatch, CancellationToken ct)
     {
         if (written == StatusWrite.Linked)
         {
-            return await LeaveLinkedSubmissionAsync(job, submissionId, reasonCode, stopwatch, ct).ConfigureAwait(false);
+            return job.IsFinalDelivery
+                ? await LeaveLinkedSubmissionAsync(job, submissionId, reasonCode, stopwatch, ct).ConfigureAwait(false)
+                : JobOutcome.Failure(job.JobId, JobType, reasonCode, job.Attempt, stopwatch.Elapsed);
         }
 
         _logger.LogWarning("Invoice submission job {JobId}: submission {SubmissionId} was ended by another delivery ({State}); this run's {ReasonCode} is not written",
             job.JobId, submissionId, written, reasonCode);
-        return Done(job, stopwatch);
+        return await EndedByAnotherAsync(job, submissionId, stopwatch, ct).ConfigureAwait(false);
     }
+
+    /// <summary>#5041: another delivery ended the submission and told the submitter. Nothing is left to do, unless the commit gate Failed it and
+    /// the undo is not finished (<see cref="FinishUndoAsync"/>).</summary>
+    private async Task<JobOutcome> EndedByAnotherAsync(JobContract job, Guid submissionId, Stopwatch stopwatch, CancellationToken ct) =>
+        await ReadSubmissionAsync(submissionId, StatusColumns, ct).ConfigureAwait(false) is { } row
+        && await FinishUndoAsync(job, submissionId, row, stopwatch, ct).ConfigureAwait(false) is { } undo
+            ? undo
+            : Done(job, stopwatch);
+
+    /// <summary>
+    /// The one rule for a submission found final: Failed by the commit gate (<see cref="SubmissionCommitGate.UndoReasonCodes"/>) may still hold
+    /// rows of its commit, so the compensation is finished (idempotent; nothing left is a no-op). Null for any other submission.
+    /// </summary>
+    private async Task<JobOutcome?> FinishUndoAsync(JobContract job, Guid submissionId, Entity row, Stopwatch stopwatch, CancellationToken ct) =>
+        row.GetAttributeValue<OptionSetValue>(InvoiceSubmissionPersister.SubmissionStatus)?.Value == (int)InvoiceSubmissionStatus.Failed
+        && row.GetAttributeValue<string>(InvoiceSubmissionPersister.SubmissionReasonCode) is { } failedCode
+        && SubmissionCommitGate.UndoReasonCodes.Contains(failedCode)
+            ? await CompensatedAsync(job, submissionId, failedCode, await _gate.CompensateAsync(submissionId, ct).ConfigureAwait(false), stopwatch, ct)
+                .ConfigureAwait(false)
+            : null;
 
     /// <summary>
     /// ebilling-r1 task 094 (procedure-and-file-model 9.1 step 5): the commit gate undid the commit and wrote Failed with
@@ -695,6 +728,11 @@ public sealed class InvoiceSubmissionProcessingJobHandler : IJobHandler
                     // R3 (D-133): it stays Processing for good (the message is dead-lettered), so the administrator is told. Not a status write.
                     await AdminAttentionText.NoteAsync(_entities, submissionId, null, AdminAttentionText.StoppedNote(reasonCode), _logger, ct)
                         .ConfigureAwait(false);
+                }
+                else if (await ReadSubmissionAsync(submissionId, StatusColumns, ct).ConfigureAwait(false) is { } row
+                    && await FinishUndoAsync(job, submissionId, row, stopwatch, ct).ConfigureAwait(false) is { } undo)
+                {
+                    return undo;
                 }
             }
         }

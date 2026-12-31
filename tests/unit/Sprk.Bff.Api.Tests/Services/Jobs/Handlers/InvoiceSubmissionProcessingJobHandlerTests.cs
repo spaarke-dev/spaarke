@@ -754,6 +754,114 @@ public sealed class InvoiceSubmissionProcessingJobHandlerTests
         rig.Bell.Created.Should().BeEmpty();
     }
 
+    /// <summary>The places where a run finds that another delivery ended the submission meanwhile.</summary>
+    private static Rig EndedMeanwhile(string found, Action<Rig> end)
+    {
+        var rig = new Rig().HappyPath();
+        rig.Persister.Script.Clear();
+        var outcome = rig.Processor.Script!;
+        switch (found)
+        {
+            case "at the commit":
+                rig.Persister.Script.Add(_ =>
+                {
+                    end(rig);
+                    return Task.FromResult(Persist(SubmissionPersistStatus.AlreadyFinal, null));
+                });
+                break;
+            case "by the resume":
+                rig.Persister.Script.Add(_ => Task.FromResult(Persist(SubmissionPersistStatus.Resumed, InvoiceId)));
+                rig.After.Resume = () =>
+                {
+                    end(rig);
+                    return Task.FromResult(AfterResult(SubmissionAfterStepsStatus.Completed) with { AlreadyTerminal = true });
+                };
+                break;
+            case "by its own Failed":
+                rig.Processor.Script = (_, _) =>
+                {
+                    end(rig);
+                    return Task.FromResult(Outcome(SubmissionEvaluationKind.Failed, "invoice.read.failed"));
+                };
+                break;
+            case "by its own fault":
+                rig.Processor.Script = (_, _) =>
+                {
+                    end(rig);
+                    throw new TimeoutException();
+                };
+                break;
+        }
+
+        return rig;
+    }
+
+    private static void EndedAs(Rig rig, int status, string? code, Guid? invoice)
+    {
+        rig.Row["sprk_processingstatus"] = new OptionSetValue(status);
+        rig.Row["sprk_outcomereasoncode"] = code;
+        rig.Row[InvoiceSubmissionPersister.SubmissionInvoice] = invoice is { } id ? new EntityReference("sprk_invoice", id) : null;
+        rig.Version++;
+    }
+
+    [Theory(DisplayName = "#5041 F2: another delivery's commit was undone and the undo is held: the run that finds it never ends Completed; the next delivery finishes the undo, the final one leaves the operator note")]
+    [InlineData("at the commit", false)]
+    [InlineData("at the commit", true)]
+    [InlineData("by the resume", false)]
+    [InlineData("by the resume", true)]
+    [InlineData("by its own Failed", false)]
+    [InlineData("by its own Failed", true)]
+    [InlineData("by its own fault", true)]
+    public async Task EndedMeanwhile_WithAHeldUndo_IsNotDone(string found, bool finalDelivery)
+    {
+        var rig = EndedMeanwhile(found, r => EndedAs(r, Failed, SubmissionReasonCodes.FileUnservable, InvoiceId));
+        rig.Gate.Compensate = () => Task.FromResult(false);
+
+        var outcome = await rig.Build().ProcessAsync(finalDelivery ? FinalJob() : Job(), CancellationToken.None);
+
+        (outcome.Status, outcome.ErrorMessage).Should().Be((finalDelivery ? JobStatus.Poisoned : JobStatus.Failed, SubmissionReasonCodes.UndoHeld));
+        rig.Gate.HeldNotes.Should().HaveCount(finalDelivery ? 1 : 0);
+
+        rig.Gate.Compensate = () => Task.FromResult(true);
+        (await rig.Build().ProcessAsync(Job(), CancellationToken.None)).Status.Should().Be(JobStatus.Completed);
+
+        rig.Gate.CompensateCalls.Should().HaveCount(2);
+        rig.StatusWrites.Should().ContainSingle().Which.Status.Should().Be(Processing);
+        rig.Bell.Created.Should().BeEmpty("the delivery whose gate failed told the submitter");
+    }
+
+    [Theory(DisplayName = "#5041 F2 control: ended meanwhile with no undo left to finish, the run ends Completed and compensates nothing")]
+    [InlineData("at the commit", Failed)]
+    [InlineData("at the commit", Rejected)]
+    [InlineData("by the resume", Failed)]
+    [InlineData("by the resume", Rejected)]
+    [InlineData("by its own Failed", Failed)]
+    [InlineData("by its own Failed", Rejected)]
+    public async Task EndedMeanwhile_WithNoUndo_IsDone(string found, int status)
+    {
+        var rig = EndedMeanwhile(found, r => EndedAs(r, status, SubmissionReasonCodes.ProcessingFailed, null));
+
+        (await rig.Build().ProcessAsync(Job(), CancellationToken.None)).Status.Should().Be(JobStatus.Completed);
+
+        rig.Gate.CompensateCalls.Should().BeEmpty();
+        rig.Bell.Created.Should().BeEmpty();
+    }
+
+    [Theory(DisplayName = "#5041: another delivery linked the invoice before this run's own Failed: a retry resumes it, and only the final delivery notes that processing stopped")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task LinkedMeanwhile_IsRetried_UntilTheFinalDelivery(bool finalDelivery)
+    {
+        var rig = EndedMeanwhile("by its own Failed", r => EndedAs(r, Processing, null, InvoiceId));
+
+        var outcome = await rig.Build().ProcessAsync(finalDelivery ? FinalJob() : Job(), CancellationToken.None);
+
+        outcome.Status.Should().Be(finalDelivery ? JobStatus.Poisoned : JobStatus.Failed);
+        rig.Writes.Count(w => w.ContainsKey("sprk_adminattention")).Should().Be(finalDelivery ? 1 : 0);
+        rig.StatusWrites.Should().ContainSingle().Which.Status.Should().Be(Processing);
+        rig.Bell.Created.Should().BeEmpty();
+    }
+
     [Fact(DisplayName = "#5041: Failed written between step 0's read and the Processing write stays: nothing is evaluated and nobody is told again")]
     public async Task ProcessingWrite_NeverReopensASubmissionThatWasJustFailed()
     {
