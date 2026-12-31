@@ -464,17 +464,18 @@ public class TextExtractorServiceTests
     }
 
     [Fact]
-    public async Task ExtractAsync_MsgFile_FromAStreamThatCannotSeek_KeepsTheSizeLimit()
+    public async Task ExtractAsync_MsgFile_FromAStreamThatCannotSeek_StopsReadingAtTheSizeLimit()
     {
         var options = Options.Create(new DocumentIntelligenceOptions { MaxFileSizeBytes = 100 });
         var service = new TextExtractorService(options, _loggerMock.Object, CreateNoOpCache());
-        using var msg = CreateMsgStream((1, "to@example.com"));
-        using var stream = new ForwardOnlyStream(msg);
+        using var large = new MemoryStream(new byte[1024 * 1024]);
+        using var stream = new ForwardOnlyStream(large);
 
         var result = await service.ExtractAsync(stream, "stored.msg");
 
         result.Success.Should().BeFalse();
         result.ErrorMessage.Should().Contain("exceeds maximum allowed");
+        large.Position.Should().BeLessThan(large.Length, "the rest of the file is not read");
     }
 
     /// <summary>Reads forward only, as a download does.</summary>

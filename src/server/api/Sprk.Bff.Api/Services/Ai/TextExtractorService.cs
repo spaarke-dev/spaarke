@@ -506,7 +506,21 @@ public class TextExtractorService : ITextExtractor
             using var buffered = extension == ".msg" && !fileStream.CanSeek ? new MemoryStream() : null;
             if (buffered is not null)
             {
-                await fileStream.CopyToAsync(buffered, cancellationToken);
+                // A download has no length to check first, so the size limit is checked while it is read.
+                var chunk = new byte[81920];
+                int read;
+                while ((read = await fileStream.ReadAsync(chunk, cancellationToken)) > 0)
+                {
+                    if (buffered.Length + read > _options.MaxFileSizeBytes)
+                    {
+                        return TextExtractionResult.Failed(
+                            $"File size exceeds maximum allowed ({_options.MaxFileSizeBytes / (1024.0 * 1024.0):F1}MB).",
+                            TextExtractionMethod.Email);
+                    }
+
+                    buffered.Write(chunk, 0, read);
+                }
+
                 buffered.Position = 0;
                 fileStream = buffered;
             }
