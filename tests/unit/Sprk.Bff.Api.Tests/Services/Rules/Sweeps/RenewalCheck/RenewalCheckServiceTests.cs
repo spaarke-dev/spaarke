@@ -900,6 +900,54 @@ public sealed class RenewalCheckServiceTests
         page.Counts.SealMismatch.Should().Be(1);
     }
 
+    [Fact(DisplayName = "405o (uac-r2): a verified Task that a trusted run names with another period is the Task its own stamps say: it stays with its own period and member, and the run's period is not given a Task")]
+    public async Task AVerifiedTaskThatARunNamesElsewhere_StaysWhereItIs()
+    {
+        var world = await World.CreateAsync();
+        var tasks = await world.AddPeriodAsync(change: (member, r) =>
+        {
+            if (member == RenewalMembers.Due)
+                r[EventStateColumns.DueDate] = World.DueDate.PlusDays(-7).ToDateTimeUnspecified(); // a difference, so that the runs are read
+        });
+        world.Stored.AddAction();
+        world.Stored.AddRun(period: 2, intents: [(RenewalMembers.Due, nameof(IntentState.Applied), null, tasks.Due.Id)]);
+
+        var page = await world.PassAsync();
+
+        world.Stored.RunReads.Should().NotBeEmpty("the test's premise");
+        var right = page.Rights.Single();
+        Said(right).Should().Equal(Of(Codes.OtherDueDate, 1));
+        right.Findings.Single().RowIds.Should().Equal(tasks.Due.Id);
+        (Fee(world, right).ToStart, page.UnplacedTasks.Count).Should().Be((false, 0));
+        (await world.RowsAsync()).Slot(World.Key(world.Slot))!.LastTaskId.Should().Be(tasks.Due.Id);
+    }
+
+    [Theory(DisplayName = "405o (uac-r2): what a trusted run planned a Task as replaces the period, member and rule of a Task that is not verified, and none of them of a verified one")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void WhatARunPlanned_NeverReplacesAVerifiedTasksOwn(bool verified)
+    {
+        var row = new RenewalTaskRow
+        {
+            Id = Guid.NewGuid(),
+            Slot = "slot",
+            Period = 1,
+            Member = RenewalMembers.Due,
+            RuleKey = "RULE-A",
+            AppCreated = true,
+            Seal = verified ? RenewalTaskSeal.Verified : RenewalTaskSeal.Mismatch,
+            State = RenewalTaskState.Open,
+            Outcome = null,
+            DueDate = World.DueDate,
+            DueDateSetByPerson = false,
+        };
+        var runs = new RenewalCheckRuns { PlannedAs = new Dictionary<Guid, RenewalPlannedTask> { [row.Id] = new("another slot", 2, RenewalMembers.Grace, "RULE-B") } };
+
+        var told = runs.WithPlan([new RenewalCheckTask(row, Rights.RightA, null, null, null)]).Single().Row;
+
+        told.Should().Be(verified ? row : row with { Slot = "another slot", Period = 2, Member = RenewalMembers.Grace, RuleKey = "RULE-B" });
+    }
+
     [Theory(DisplayName = "405l: a changed Task that no trusted run places is given by its id with no right, and its period is not said to be absent")]
     [InlineData("no run")]
     [InlineData("a run that does not name it")]

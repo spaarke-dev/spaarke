@@ -3203,11 +3203,15 @@ public sealed class DecisionRecordWriter
     /// <c>ExecuteTransaction</c> on the writer identity's connection: both land or neither does. After it commits, a Secure-team record's owner
     /// is read back (<see cref="VerifySecureOwnerAsync"/>, never throws). Which identity runs the transaction, and the caller's access check
     /// before it, are the IP stage change's to decide (slice B); this method is only the Decision Record's side of the one write.
+    /// <para>A duplicate record or a moved version can be the answer to this close's own transaction, which the Dataverse client can send
+    /// once more by itself. After either, this close's stored Decision Record decides (<see cref="IpCloseRecordStoredAsync"/>): when it is
+    /// there, the close is saved and this method goes on as after any commit.</para>
     /// </summary>
-    /// <exception cref="DecisionRecordRefusedException">Nothing was written: <see cref="DecisionRecordRefusalReason.IpCloseAlreadyRecorded"/>
-    /// (the derived id is taken: this change is already recorded), <see cref="DecisionRecordRefusalReason.IpCloseRightChanged"/> (the right's
-    /// version moved), <see cref="DecisionRecordRefusalReason.DataverseAccessDenied"/>, or <see cref="DecisionRecordRefusalReason.CreateFailed"/>
-    /// (after a timeout the transaction may have committed).</exception>
+    /// <exception cref="DecisionRecordRefusedException">This close's record is not stored, or is not known to be:
+    /// <see cref="DecisionRecordRefusalReason.IpCloseAlreadyRecorded"/> (the derived id is taken),
+    /// <see cref="DecisionRecordRefusalReason.IpCloseRightChanged"/> (the right's version moved),
+    /// <see cref="DecisionRecordRefusalReason.DataverseAccessDenied"/>, or <see cref="DecisionRecordRefusalReason.CreateFailed"/>
+    /// (after a timeout, or after a refusal whose stored record could not be read, the transaction may have committed).</exception>
     internal async Task CommitIpCloseAsync(IpCloseDecisionRecord record, UpdateRequest rightUpdate, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(record);
@@ -3277,8 +3281,27 @@ public sealed class DecisionRecordWriter
                             "Dataverse refused the IP close for lack of a privilege; nothing was written.", innerException: ex)
                         : new DecisionRecordRefusedException(DecisionRecordRefusalReason.CreateFailed,
                             "The IP close transaction failed; the right and its record may not have been written.", innerException: ex);
-            LogRefusal(record.RecordId, refusal);
-            throw refusal;
+
+            var stored = refusal.Reason is DecisionRecordRefusalReason.IpCloseAlreadyRecorded or DecisionRecordRefusalReason.IpCloseRightChanged
+                ? await IpCloseRecordStoredAsync(record).ConfigureAwait(false)
+                : false;
+            if (stored is null)
+            {
+                // The inner fault says that the outcome is not known, so the refusal is not answered as one.
+                refusal = new DecisionRecordRefusedException(DecisionRecordRefusalReason.CreateFailed,
+                    "The IP close transaction was refused, and whether it is stored could not be read.",
+                    innerException: Ip.IpProcessingJobStore.NotKnownWhetherStored());
+            }
+
+            if (stored is not true)
+            {
+                LogRefusal(record.RecordId, refusal);
+                throw refusal;
+            }
+
+            _logger.LogWarning(
+                "Decision Record {RecordId}: the close of IP right {RightId} ended in a fault ({ExceptionType}) and is stored | Code: {Code}",
+                record.RecordId, rightUpdate.Target.Id, ex.GetType().Name, Ip.IpProcessingJobStore.LandedAfterFaultCode);
         }
 
         // #4948: directly after the commit, before the owner read-back.
@@ -3291,6 +3314,44 @@ public sealed class DecisionRecordWriter
         }
 
         _logger.LogInformation("Decision Record {RecordId} written with the close of IP right {RightId}.", record.RecordId, rightUpdate.Target.Id);
+    }
+
+    /// <summary>
+    /// Whether THIS close's Decision Record is stored: the row at the record's id, created by the writer (<see cref="WriterCreatedRecord"/>), with
+    /// the decider and the action code of <see cref="IpCloseDecisionRecord.Create"/>. The transaction is atomic, so that record says that the close
+    /// was saved, whatever the right holds by now. <c>false</c>: it is not there, or the record to create names no decider or no action code.
+    /// <c>null</c>: not read within <see cref="Ip.IpProcessingJobStore.MaxLandingRead"/>. Read as the application, as every other query of this class, with no request token.
+    /// Never throws.
+    /// </summary>
+    private async Task<bool?> IpCloseRecordStoredAsync(IpCloseDecisionRecord record)
+    {
+        // Both are conditions of the read, so without either there is nothing that would tell this close's record from another.
+        if (record.Create.GetAttributeValue<EntityReference>("sprk_confirmedby") is not { Id: var decider } || decider == Guid.Empty
+            || record.Create.GetAttributeValue<string>("sprk_actioncode") is not { Length: > 0 } actionCode)
+        {
+            return false;
+        }
+
+        try
+        {
+            using var time = new CancellationTokenSource(Ip.IpProcessingJobStore.MaxLandingRead, _timeProvider);
+            // No NoLock: only a committed row says that the close is saved.
+            var query = new QueryExpression(Table) { ColumnSet = new ColumnSet(false), TopCount = 1 };
+            query.Criteria.AddCondition($"{Table}id", ConditionOperator.Equal, record.RecordId);
+            query.Criteria.AddCondition("sprk_confirmedby", ConditionOperator.Equal, decider);
+            query.Criteria.AddCondition("sprk_actioncode", ConditionOperator.Equal, actionCode);
+            // Each wait ends at the limit, also where the call itself does not end with its token.
+            WriterCreatedRecord.AddConditions(query.Criteria, await WriterUserIdAsync(time.Token).WaitAsync(time.Token).ConfigureAwait(false));
+            var rows = await _entities.RetrieveMultipleAsync(query, time.Token).WaitAsync(time.Token).ConfigureAwait(false)
+                       ?? throw new InvalidOperationException("The read was not answered.");
+            return rows.Entities.Count > 0;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning("Decision Record {RecordId}: whether it is stored is not known, it was not read ({ExceptionType}).",
+                record.RecordId, ex.GetType().Name);
+            return null;
+        }
     }
 
     /// <summary>The request parameters an IP close's update may carry: its target and the version condition (what the stage route builds).</summary>

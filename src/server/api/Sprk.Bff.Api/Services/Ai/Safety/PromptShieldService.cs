@@ -86,13 +86,22 @@ public sealed class PromptShieldService : IPromptShieldService
     internal static readonly TimeSpan DocumentCallTimeout = TimeSpan.FromSeconds(2);
 
     /// <summary>
+    /// Least time limit of a typed message alone until one scan has completed in this process. The first scan is slower than the
+    /// ones after it (dev, 17 to 31 December 2026: 10 first scans, 32 later ones).
+    /// </summary>
+    internal static readonly TimeSpan FirstScanTimeout = TimeSpan.FromSeconds(2);
+
+    /// <summary>
     /// The most calls that one scan makes. A scan of this size is 6% of what the service allows in 10 seconds (1,000 calls, S0).
     /// </summary>
     internal const int MaxCalls = 64;
 
     internal const int MaxCallsAtOnce = 8;
 
-    /// <summary>Hard deadline for a scan of a typed message alone that is one call. See <see cref="DefaultTimeoutMs"/>.</summary>
+    /// <summary>
+    /// Hard deadline for a scan of a typed message alone that is one call, once a scan has completed (<see cref="FirstScanTimeout"/>).
+    /// See <see cref="DefaultTimeoutMs"/>.
+    /// </summary>
     private readonly TimeSpan _callTimeout;
 
     private static readonly JsonSerializerOptions SerializerOptions = new(JsonSerializerDefaults.Web);
@@ -175,7 +184,10 @@ public sealed class PromptShieldService : IPromptShieldService
             return LongScanTimeout;
         }
 
-        return calls[0].Documents.Count > 0 && _callTimeout < DocumentCallTimeout ? DocumentCallTimeout : _callTimeout;
+        var least = calls[0].Documents.Count > 0 ? DocumentCallTimeout
+            : _telemetry.HasCompletedScan ? TimeSpan.Zero
+            : FirstScanTimeout;
+        return _callTimeout < least ? least : _callTimeout;
     }
 
     private void LogComplete(PromptShieldResult result, int docCount, int parts, long chars) =>

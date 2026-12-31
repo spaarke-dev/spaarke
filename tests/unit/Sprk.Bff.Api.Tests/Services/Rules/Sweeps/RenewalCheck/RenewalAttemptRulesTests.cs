@@ -1,0 +1,133 @@
+using FluentAssertions;
+using Sprk.Bff.Api.Services.Ip.Renewals;
+using Sprk.Bff.Api.Services.Rules.Evaluation;
+using Sprk.Bff.Api.Services.Rules.Execution.Core;
+using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
+using Sprk.Bff.Api.Services.Rules.Sweeps.RenewalCheck;
+using Xunit;
+
+namespace Sprk.Bff.Api.Tests.Services.Rules.Sweeps.RenewalCheck;
+
+/// <summary>Task 405o: when a refused renewal period is attempted again, by its code, and how the attempts are counted.</summary>
+public class RenewalAttemptRulesTests
+{
+    private static readonly Guid Action = Guid.Parse("405a0000-0000-4000-8000-000000000001");
+    private static readonly Guid Right = Guid.Parse("405a0000-0000-4000-8000-000000000002");
+    private static readonly RenewalCheckPassKey Key = RenewalCheckPassKey.Of(8, 1, "0123456789abcdef0123456789abcdef", 1)!;
+
+    [Theory(DisplayName = "405o: a passing refusal is attempted again on a later day, three real attempts at most, and is shown from its first repeat")]
+    [InlineData(IpRenewalPeriodRules.BusyCode)]
+    [InlineData(IpRenewalPeriodRules.LeaseLostCode)]
+    [InlineData(IpRenewalPeriodRules.ChangedCode)]
+    [InlineData(IpRenewalPeriodRules.StandingPendingCode)]
+    [InlineData(IpRenewalPeriodRules.UnavailableCode)]
+    [InlineData(IpRenewalPeriodRules.ReinstatementUnavailableCode)]
+    [InlineData(ExecutorCodes.RenewalLeaseUnavailable)]
+    [InlineData(ExecutorCodes.RenewalInputsUnavailable)]
+    [InlineData(ExecutorCodes.PeriodTasksUnread)]
+    [InlineData(ExecutorCodes.ClaimFault)]
+    [InlineData(EvaluateActionJobHandler.FamilyUnreadableCode)]
+    [InlineData(PlanExecutor.OfficeZoneCalendarsUnavailableCode)]
+    [InlineData(RaiseRenewalHandler.Codes.RowUnavailable)]
+    [InlineData(RaiseRenewalHandler.Codes.MistakeUnavailable)]
+    public void APassingRefusal(string code)
+    {
+        RenewalAttemptRules.NextOf(code).Should().Be(RenewalNextAttempt.OnceADay);
+        Enumerable.Range(1, 4).Select(real => RenewalAttemptRules.MayRepeat(code, real)).Should().Equal(true, true, false, false);
+        Enumerable.Range(1, 4).Select(real => RenewalAttemptRules.IsShown(code, real)).Should().Equal(false, true, true, true);
+    }
+
+    [Theory(DisplayName = "405o: a refusal that waits for something is not repeated for the same fingerprint")]
+    [InlineData(IpRenewalPeriodRules.RightClosedCode, nameof(RenewalNextAttempt.WhenTheRightIsOpen), false)]
+    [InlineData(EvaluateActionJobHandler.SubjectInactiveCode, nameof(RenewalNextAttempt.WhenTheRightIsOpen), false)]
+    [InlineData(IpRenewalPeriodRules.PeriodNotOpenCode, nameof(RenewalNextAttempt.WhenTheInputsChange), false)]
+    [InlineData(IpRenewalPeriodRules.ScopeOffCode, nameof(RenewalNextAttempt.WhenTheScopeChanges), false)]
+    [InlineData(IpRenewalPeriodRules.OwnerUnresolvedCode, nameof(RenewalNextAttempt.WhenTheFindingIsCompleted), true)]
+    public void ARefusalThatWaits(string code, string next, bool shown)
+    {
+        RenewalAttemptRules.NextOf(code).ToString().Should().Be(next);
+        RenewalAttemptRules.MayRepeat(code, 1).Should().BeFalse();
+        RenewalAttemptRules.IsShown(code, 1).Should().Be(shown);
+    }
+
+    [Theory(DisplayName = "405o: a refusal that stays is for a person, and so is a code the table does not name, a warning, and no code")]
+    [InlineData(IpRenewalPeriodRules.RightUnavailableCode, true)]
+    [InlineData(IpRenewalPeriodRules.PeriodRecordedCode, true)]
+    [InlineData(IpRenewalPeriodRules.AfterAbandonCode, true)]
+    [InlineData(IpRenewalPeriodRules.IdForeignCode, true)]
+    [InlineData(IpRenewalPeriodRules.PayloadInvalidCode, true)]
+    [InlineData(IpRenewalPeriodRules.DesignItemUnsupportedCode, true)]
+    [InlineData(ExecutorCodes.ClaimHolderUnverified, true)]
+    [InlineData(ExecutorCodes.HandlerFault, false)]
+    [InlineData(ExecutorCodes.PeriodDecisionMomentMissing, false)]
+    [InlineData(IpRenewalPeriodRules.ClosedPeriodReplannedCode, false)]
+    [InlineData("ip_renewal.a_code_of_a_later_version", false)]
+    [InlineData("IP_RENEWAL.BUSY", false)]
+    [InlineData(null, false)]
+    public void ARefusalForAPerson(string? code, bool named)
+    {
+        RenewalAttemptRules.NextOf(code).Should().Be(RenewalNextAttempt.ByAPerson);
+        (code is not null && RenewalAttemptRules.ByCode.ContainsKey(code)).Should().Be(named);
+        RenewalAttemptRules.MayRepeat(code, 1).Should().BeFalse();
+        RenewalAttemptRules.IsShown(code, 1).Should().BeTrue();
+    }
+
+    [Fact(DisplayName = "405o: passes that applied nothing use a number and are no real attempts; the next number is one above the highest, and after the ninth there is none")]
+    public void TheCount()
+    {
+        RenewalAttemptRules.Count([]).Should().Be(new RenewalAttemptCount(0, 0));
+        RenewalAttemptRules.Count([]).Next.Should().Be(1);
+
+        var afterThreeOfNothing = RenewalAttemptRules.Count([(1, true), (2, true), (3, true), (4, false)]);
+        (afterThreeOfNothing.Real, afterThreeOfNothing.Next).Should().Be((1, 5), "the refusal of the fourth pass is real attempt 1");
+        RenewalAttemptRules.MayRepeat(IpRenewalPeriodRules.BusyCode, afterThreeOfNothing.Real).Should().BeTrue();
+
+        RenewalAttemptRules.Count([(5, false), (2, true)]).Should().Be(new RenewalAttemptCount(5, 1), "a number is not used again when a lower one has no run");
+        RenewalAttemptRules.Count([(8, true)]).Next.Should().Be(9);
+        RenewalAttemptRules.Count([(9, true)]).Next.Should().BeNull();
+    }
+
+    [Theory(DisplayName = "405o: a pass applied nothing only when its own trusted, finished run says so with the code of that; everything else is a real attempt")]
+    [InlineData("as it ends", true)]
+    [InlineData("no code", false)]
+    [InlineData("another code", false)]
+    [InlineData("another state", false)]
+    [InlineData("nothing executed", false)]
+    [InlineData("not finished", false)]
+    [InlineData("a person changed the row", false)]
+    [InlineData("a run of another attempt", false)]
+    [InlineData("a run of another Action", false)]
+    [InlineData("a run of another right", false)]
+    public void APassThatAppliedNothing(string run, bool nothing)
+    {
+        const string State = EvaluateActionJobHandler.NothingToExecute;
+        const string Code = EvaluateActionJobHandler.CheckPassNotCurrentCode;
+        var passKey = Key.ToString();
+        var (action, right) = (run == "a run of another Action" ? Guid.NewGuid() : Action, run == "a run of another right" ? Guid.NewGuid() : Right);
+        if (run == "a run of another attempt")
+            passKey = RenewalCheckPassKey.Of(Key.Planner, Key.Period, Key.Fingerprint, 2)!.ToString();
+        var status = run == "not finished" ? RulesRunStatus.InProgress : RulesRunStatus.CompletedWithDiagnostics;
+        var state = new RulesRunState
+        {
+            RunId = RunRecorder.RunIdFor(action, right, passKey),
+            ActionEventId = action,
+            RightId = right,
+            PassKey = passKey,
+            Status = status,
+            Execution = run switch
+            {
+                "no code" => new RunExecution(State),
+                "another code" => new RunExecution(State, "rules.run.another"),
+                "another state" => new RunExecution(nameof(PlanExecutionState.Executed), Code),
+                "nothing executed" => null,
+                _ => new RunExecution(State, Code),
+            },
+        };
+
+        RenewalAttemptRules.AppliedNothing(
+            new StoredRun(status, state, "1", run == "a person changed the row" ? RunIntegrity.Unverified : RunIntegrity.Intact), Action, Right, Key).Should().Be(nothing);
+    }
+
+    [Fact(DisplayName = "405o: the code of a pass that is not current is its own, and fits the run's column")]
+    public void TheCode() => EvaluateActionJobHandler.CheckPassNotCurrentCode.Should().Be("rules.run.check_pass_not_current").And.Match(c => c.Length <= 50);
+}

@@ -3,6 +3,7 @@ using FluentAssertions;
 using Sprk.Bff.Api.Services.Jobs;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Interactive;
+using Sprk.Bff.Api.Services.Rules.Sweeps.RenewalCheck;
 using Sprk.Bff.Api.Tests.Shared.RulesFacts;
 using Xunit;
 
@@ -62,5 +63,48 @@ public class ReservedPassKeyTests
 
         refused.Should().Throw<ArgumentException>();
         accepted.Should().NotThrow();
+    }
+
+    private const string CheckKey = "rnwchk8:p001:0123456789abcdef0123456789abcdef:1";
+
+    [Theory(DisplayName = "405o producer side: CreateJob refuses every key that starts as one of the renewal check, readable or not")]
+    [InlineData(CheckKey)]
+    [InlineData("rnwchk")]
+    [InlineData("rnwchk-something-else")]
+    public void CreateJob_refuses_a_key_of_the_renewal_check(string passKey)
+    {
+        var refused = () => EvaluateActionJobHandler.CreateJob(new EvaluateActionPayload(EvaluationRig.ActionId, Guid.NewGuid(), PassKey: passKey), "corr");
+
+        refused.Should().Throw<ArgumentException>();
+    }
+
+    [Fact(DisplayName = "405o producer side: the renewal check's own factory writes the key, and the job is that of the key's run")]
+    public void CreateCheckPassJob_writes_the_key()
+    {
+        var (right, family) = (Guid.NewGuid(), Guid.NewGuid());
+
+        var job = EvaluateActionJobHandler.CreateCheckPassJob(EvaluationRig.ActionId, right, family, RenewalCheckPassKey.TryParse(CheckKey)!, "corr");
+
+        job.Payload!.Deserialize<EvaluateActionPayload>(new JsonSerializerOptions(JsonSerializerDefaults.Web)).Should().Be(new EvaluateActionPayload(EvaluationRig.ActionId, right, family, CheckKey));
+        (job.JobType, job.CorrelationId, job.MaxAttempts).Should().Be((EvaluateActionJobHandler.JobTypeName, "corr", JobContract.MaxDeliveryCount));
+        job.IdempotencyKey.Should().Be(RunRecorder.KeyFor(RunRecorder.RunIdFor(EvaluationRig.ActionId, right, CheckKey)));
+    }
+
+    [Theory(DisplayName = "405o must-fire: a delivered job whose key starts as one of the renewal check and is none is poisoned with the reserved code, and no run row is written")]
+    [InlineData("rnwchk")]
+    [InlineData("rnwchk:p001:0123456789abcdef0123456789abcdef:1")]
+    [InlineData("rnwchk8:p001:0123456789ABCDEF0123456789ABCDEF:1")]
+    [InlineData("rnwchk8:p001:0123456789abcdef0123456789abcdef:0")]
+    [InlineData("rnwchk100:p001:0123456789abcdef0123456789abcdef:1")]
+    [InlineData("rnwchk8 p001")]
+    public async Task Unreadable_check_keys_are_refused_finally(string passKey)
+    {
+        var rig = await EvaluationRig.CreateAsync();
+        rig.Rows.AddAction(EvaluationRig.ActionId, "ZZ.NO.SUCH.TRIGGER", BaseDate);
+
+        var outcome = await rig.Handler().ProcessAsync(JobWithPassKey(rig, passKey), CancellationToken.None);
+
+        (outcome.Status, outcome.ErrorMessage).Should().Be((JobStatus.Poisoned, EvaluateActionJobHandler.PassKeyReservedCode));
+        rig.Rows.Runs.Should().BeEmpty("a refused job never opens or shares a run row");
     }
 }

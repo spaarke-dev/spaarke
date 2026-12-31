@@ -34,7 +34,7 @@ Columns written only by the BFF are marked **BFF**. Required levels: only the pr
 |---|---|---|---|---|
 | Name | `sprk_name` | Text (400), required | User | Title or mark |
 | IP Type | `sprk_iptype` | Choice (global `sprk_iptype`), required | User | Patent, Utility model, Design, Trademark, SPC |
-| First Filing Right | `sprk_firstfilingrightid` | Lookup to `sprk_ipright` | BFF | The owner's "parent" application. Delete: remove link |
+| First Filing Right | `sprk_firstfilingrightid` | Lookup to `sprk_ipright` | BFF | The owner's "parent" application: one of the family's own rights, or empty. Set as the caller through the typed key-field change (`PATCH /api/ip/sprk_ipfamily/{id}/key-fields`); every generic create, update and mapping is refused. A cross-reference: it files nothing, gives no access and decides no owner. Delete: remove link |
 | Earliest Priority Date | `sprk_earliestprioritydate` | Date | BFF / user | Earliest priority date across the family |
 | Client | `sprk_clientid` | Lookup to `sprk_organization` | User | Inherited by rights |
 | Matter | `sprk_matterid` | Lookup to `sprk_matter` | User | Optional; set by hand or by choosing an existing matter (FR-28). Never created automatically in R1 |
