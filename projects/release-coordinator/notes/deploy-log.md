@@ -9,7 +9,8 @@ Newest first. One section per deploy or rollback: date, surface, commit, who ask
 - **Gates:** full tests SUCCESS (run 52890625800, 15 "Passed!", 0 "Failed!"), three ArchTests parts and BFF seam tests green; AGREE of uac-r2, rules-engine (with rre-414) and IP; 247 setting names unchanged, `OnboardingAdmin:*`, both IP switches and the Copilot door absent; start checks 04:30:47Z: 0 active, 0 writes in 10 minutes, 0 file moves; queues 0 again 04:32:45Z.
 - **onboarding look PASS:** stage start without a token = 401 (04:34Z).
 - **Way back:** server 119 `c3f30e53a5` alone (snapshot `C:/wtbffe-4bd8b74469/deploy/rollback/wwwroot-20261231T033855Z`), nothing to count, the IP locks stay, the page may stay (old one: `sprk_ipadministration-20261230T051152Z.html`); ask uac-r2 first unless dev is down; same start rule.
-- **Looks open:** IP, messaging, ebilling, mcp-r3.
+- **messaging, archived emails PASS on the server** (3 existing test emails, each file returned with 200, text right). The email page itself shows the stored text, because its archive lookup names a missing column (#3487, older than this build). Not seen live: the after-create step of #5056 (no email arrived or saved since).
+- **Looks open:** IP, messaging (a new incoming email, a new save from Outlook), ebilling, mcp-r3.
 - **Watch:** running, 04:32Z to 05:04Z.
 
 ## 2026-12-31: Two IP column locks on dev (by uac-r2)
