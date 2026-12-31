@@ -954,11 +954,12 @@ public sealed partial class SignalWriter
     /// resolves the owner the write would give it (task 143: <see cref="SignalCoreRecord.NoCoreOwner"/>, the resolver's team in
     /// D-134's order), so the job compares and re-owns on the same answer; a job-raised Signal names no person.
     /// </summary>
+    /// <param name="recordTypes">Data-onboarding task 041: the catalog rows already read, by core table; read once per table when given.</param>
     /// <exception cref="SignalWriterEscalationException">The core record cannot be derived, or a no-core item's owner cannot be
     /// resolved (<see cref="OntologyWriterFailureReason.NoCoreOwnerUnresolved"/>) or is refused
     /// (<see cref="OntologyWriterFailureReason.OwnerRefused"/>): the writer's refusal.</exception>
     internal async Task<SignalCoreRecord> DeriveCoreRecordAsync(
-        string subjectEntityLogicalName, Guid subjectId, int lane, CancellationToken ct = default)
+        string subjectEntityLogicalName, Guid subjectId, int lane, CancellationToken ct = default, Dictionary<string, Guid>? recordTypes = null)
     {
         var subjectEntity = RequireSubjectEntity(subjectEntityLogicalName);
         if (subjectId == Guid.Empty)
@@ -967,7 +968,12 @@ public sealed partial class SignalWriter
         var core = await ResolveCoreAsync(subjectEntity, subjectId, lane, ct).ConfigureAwait(false);
         if (core.Entity is not null)
         {
-            var typeRefId = await ResolveRecordTypeRefIdAsync(core.Entity, ct).ConfigureAwait(false);
+            if (recordTypes is null || !recordTypes.TryGetValue(core.Entity, out var typeRefId))
+            {
+                typeRefId = await ResolveRecordTypeRefIdAsync(core.Entity, ct).ConfigureAwait(false);
+                recordTypes?.Add(core.Entity, typeRefId);
+            }
+
             return new SignalCoreRecord(core.Entity, core.Id, typeRefId, null);
         }
 

@@ -474,6 +474,7 @@ public sealed class SignalEvaluator
         var pinnedFacts = ReadPinnedFacts(clauses, anchor);
 
         var hits = new List<SignalHit>(candidates.Count);
+        var recordTypes = everyWitness ? new Dictionary<string, Guid>(StringComparer.Ordinal) : null; // a baseline pass can have very many hits
         foreach (var row in candidates)
         {
             SignalCoreRecord? core = null;
@@ -481,7 +482,7 @@ public sealed class SignalEvaluator
             SignalWriterEscalationException? refusalCause = null;
             try
             {
-                core = await _writer.DeriveCoreRecordAsync(subject, row.Id, policy.Lane, ct).ConfigureAwait(false);
+                core = await _writer.DeriveCoreRecordAsync(subject, row.Id, policy.Lane, ct, recordTypes).ConfigureAwait(false);
             }
             catch (SignalWriterEscalationException ex)
             {

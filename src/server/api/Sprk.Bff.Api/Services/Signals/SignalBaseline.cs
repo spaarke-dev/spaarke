@@ -1,5 +1,6 @@
 using System.Globalization;
 using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Metadata;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
 using Spaarke.Dataverse.Bulk;
@@ -18,11 +19,14 @@ namespace Sprk.Bff.Api.Services.Signals;
 /// <para><b>What it writes.</b> A Signal that is closed as Baselined from the start, for each hit that is not live: no Work Item, no Decision
 /// Record. It changes no other Signal, and it neither moves the batch nor touches the flag.</para>
 /// <para><b>Live.</b> Decide lane: the subject is live and, when the hit has dated witnesses, at least one of them is. Do lane and Threshold: the
-/// subject alone. A row outside the scope is live. A Do item due before today (UTC) is baselined and listed; one due today or later stays live
-/// where the trigger policy says so.</para>
+/// subject alone. A row outside the scope is live. A Do item whose subject is not live is baselined: listed too when it was due before today
+/// (UTC), left to raise when it is due today or later and the trigger policy says so.</para>
 /// <para><b>Lease.</b> The nightly run holds no lease per policy, only the scheduler's lease of its job for the whole run. The pass takes that
-/// same lease, so the two never run together; a scheduled run that falls due meanwhile is skipped by the scheduler. Event triggers and the
-/// re-evaluation after a publish take no lease: the key of a Signal's episode decides between them and a pass.</para>
+/// same lease and renews it as the scheduler does (<see cref="ScheduledJobLeaseHold"/>), so the two never run together; a scheduled run that
+/// falls due meanwhile is skipped by the scheduler. Event triggers and the re-evaluation after a publish take no lease: the key of a Signal's
+/// episode decides between them and a pass.</para>
+/// <para><b>Codes.</b> A trigger policy does not say which column of a reference table its codes are, so a policy with a rule that tests a
+/// code on a lookup column is refused (<see cref="CodeColumnNotComparable"/>). A choice compares as its option number, a text trimmed.</para>
 /// <para><b>No registration.</b> Nothing calls it yet; the first caller (task 045) registers it.</para>
 /// <para>§11: <i>Existing</i> - <see cref="SignalReevaluationJob"/> evaluates every policy, but with no batch or record of its own and it raises.
 /// <i>Extension</i> - a scheduled job may not depend on the lease (Enforced by: <c>WorkloadPlacementGuardTests</c>), and which hits are live is a
@@ -39,6 +43,10 @@ public sealed class SignalBaseline
     /// <summary>The policy, its hash as the caller has it and the hash stored on the batch are not all the same.</summary>
     public const string TriggerPolicyChanged = "trigger_policy_changed";
 
+    /// <summary>A rule of the trigger policy tests a code on a lookup column, or on a column whose metadata does not say that it is a choice or
+    /// a text.</summary>
+    public const string CodeColumnNotComparable = "code_column_not_comparable";
+
     /// <summary>The enabled policies could not be read to the end.</summary>
     public const string PoliciesIncomplete = "policies_incomplete";
 
@@ -48,8 +56,21 @@ public sealed class SignalBaseline
     /// <summary>The lease could not be asked for.</summary>
     public const string LeaseUnavailable = "lease_unavailable";
 
-    /// <summary>How long the lease lives when its holder dies. Renewed before a write, a third of this at the latest after the last time.</summary>
-    internal static readonly TimeSpan LeaseDuration = TimeSpan.FromMinutes(15);
+    /// <summary>The call ran longer than <see cref="MaxDuration"/>.</summary>
+    public const string RanTooLong = "ran_too_long";
+
+    /// <summary>How long the lease lives when its holder dies; renewed every third of it (the scheduler's own default).</summary>
+    internal static readonly TimeSpan LeaseDuration = TimeSpan.FromMinutes(2);
+
+    /// <summary>The longest a call may keep the nightly run from starting (the scheduler's own default for a run).</summary>
+    internal static readonly TimeSpan MaxDuration = TimeSpan.FromHours(2);
+
+    /// <summary>The types of column whose value is its own code.</summary>
+    private static readonly IReadOnlySet<string> ComparableTypes = new HashSet<string>(StringComparer.Ordinal)
+    {
+        nameof(AttributeTypeCode.Picklist), nameof(AttributeTypeCode.State), nameof(AttributeTypeCode.Status),
+        nameof(AttributeTypeCode.String), nameof(AttributeTypeCode.Memo),
+    };
 
     private readonly SignalReevaluationJob _job;
     private readonly SignalEvaluator _evaluator;
@@ -79,26 +100,23 @@ public sealed class SignalBaseline
     /// <param name="policy">The batch's trigger policy.</param>
     /// <param name="policyHash">The hash the caller works with; it must be the policy's and the one stored on the batch.</param>
     /// <param name="cursor">Null to start; otherwise <see cref="SignalBaselineResult.Cursor"/> of the call before.</param>
-    /// <param name="cap">The most Signals this call writes, from 1.</param>
-    /// <param name="codeColumns">For each code column of the policy that is a lookup: the column of the table it refers to that holds the
-    /// code, as the batch's mapping version names it (the code list's match column). A lookup value without an entry fails the pass.</param>
+    /// <param name="cap">The most Signals this call writes, from 1. Hits the writer refuses do not count toward it.</param>
     /// <exception cref="SignalEvaluationRefusedException">The run's reads are not proven; nothing was written.</exception>
     public Task<SignalBaselineResult> BaselineBatchAsync(
-        ImportTriggerPolicy policy, string policyHash, Guid batchId, string? cursor, int cap,
-        IReadOnlyDictionary<(string Table, string Column), string> codeColumns, CancellationToken ct = default)
+        ImportTriggerPolicy policy, string policyHash, Guid batchId, string? cursor, int cap, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(policy);
         ArgumentException.ThrowIfNullOrWhiteSpace(policyHash);
         ArgumentOutOfRangeException.ThrowIfLessThan(cap, 1);
-        ArgumentNullException.ThrowIfNull(codeColumns);
         if (batchId == Guid.Empty) throw new ArgumentException("batchId must not be Guid.Empty.", nameof(batchId));
 
-        return UnderLeaseAsync(async held =>
+        return UnderLeaseAsync(cursor, async (hold, token) =>
         {
-            var batch = await _batches.ReadAsync(batchId, extraColumns: null, ct).ConfigureAwait(false);
+            var batch = await _batches.ReadAsync(batchId, extraColumns: null, token).ConfigureAwait(false);
             var refusal = batch is null ? BatchNotFound
                 : batch.Status != ImportBatchStatus.Baselining ? BatchNotBaselining
                 : !IsHash(policy.Hash, policyHash) || !IsHash(batch.TriggerPolicyHash, policyHash) ? TriggerPolicyChanged
+                : !await CodesAreComparableAsync(policy, token).ConfigureAwait(false) ? CodeColumnNotComparable
                 : null;
             if (refusal is not null)
             {
@@ -106,13 +124,14 @@ public sealed class SignalBaseline
                 return new SignalBaselineResult(SignalBaselineOutcome.Refused, refusal);
             }
 
-            var run = await _evaluator.BeginRunAsync(ct, alsoCounted: batchId).ConfigureAwait(false);
-            var scope = new BatchScope(_entities, held, policy, batchId, codeColumns, Today());
-            var result = await PassAsync(run, scope, cursor, cap, ct).ConfigureAwait(false);
+            var run = await _evaluator.BeginRunAsync(token, alsoCounted: batchId).ConfigureAwait(false);
+            var scope = new BatchScope(_entities, hold, policy, batchId, Today());
+            var result = await PassAsync(run, scope, cursor, cap, token).ConfigureAwait(false);
             _logger.LogInformation(
                 "Baseline pass of import batch {ImportBatchId}: {Outcome} {Reason} {PolicyCode}; baselined={Baselined} willRaise={WillRaise} " +
-                "refused={Refused} pastDue={PastDue}.",
-                batchId, result.Outcome, result.Reason, result.PolicyCode, result.Baselined, result.WillRaise, result.Refused, result.PastDue.Count);
+                "refused={Refused} pastDue={PastDue} passedOver={PassedOver}.",
+                batchId, result.Outcome, result.Reason, result.PolicyCode, result.Baselined, result.WillRaise, result.Refused, result.PastDue.Count,
+                result.PassedOver.Count);
             return result;
         }, ct);
     }
@@ -129,18 +148,18 @@ public sealed class SignalBaseline
         if (!SignalEvaluator.HasFlag(table)) throw new ArgumentException($"'{table}' has no Don't Monitor flag.", nameof(table));
         if (id == Guid.Empty) throw new ArgumentException("id must not be Guid.Empty.", nameof(id));
 
-        return UnderLeaseAsync(async held =>
+        return UnderLeaseAsync(cursor: null, async (hold, token) =>
         {
             var record = (Table: table, Id: id);
-            var run = await _evaluator.BeginRunAsync(ct, despiteFlag: record).ConfigureAwait(false);
+            var run = await _evaluator.BeginRunAsync(token, despiteFlag: record).ConfigureAwait(false);
             // Its conditions count already, so its new ones are real work and not a starting point.
-            var leftOut = await _evaluator.LeftOutAsync(run, table, [id], dueColumn: null, ct).ConfigureAwait(false);
+            var leftOut = await _evaluator.LeftOutAsync(run, table, [id], dueColumn: null, token).ConfigureAwait(false);
             if (!leftOut.Any(row => row.Verdict == SignalGuardVerdict.Flagged))
             {
                 return new SignalBaselineResult(SignalBaselineOutcome.Completed);
             }
 
-            var result = await PassAsync(run, new RecordScope(_evaluator, held, record, Today()), cursor: null, int.MaxValue, ct).ConfigureAwait(false);
+            var result = await PassAsync(run, new RecordScope(_evaluator, hold, record, Today()), cursor: null, int.MaxValue, token).ConfigureAwait(false);
             _logger.LogInformation(
                 "Baseline pass of {Table} {RecordId}: {Outcome} {Reason} {PolicyCode}; baselined={Baselined} willRaise={WillRaise} refused={Refused}.",
                 table, id, result.Outcome, result.Reason, result.PolicyCode, result.Baselined, result.WillRaise, result.Refused);
@@ -152,6 +171,33 @@ public sealed class SignalBaseline
 
     private static bool IsHash(string? stored, string asked) => string.Equals(stored?.Trim(), asked.Trim(), StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>Whether each column that a rule of <paramref name="policy"/> tests a code on is a choice or a text, by the table's metadata. A
+    /// code column that no rule tests is not asked about.</summary>
+    private async Task<bool> CodesAreComparableAsync(ImportTriggerPolicy policy, CancellationToken ct)
+    {
+        foreach (var (table, rules) in policy.Tables)
+        {
+            var tested = TestedColumns(policy, table, rules.LiveWhen.Concat(rules.DontMonitorWhen))
+                .Where(c => c.Value != TriggerPolicyColumnKind.Date).Select(c => c.Key).ToList();
+            if (tested.Count == 0) continue;
+            var columns = await _entities.GetColumnMetadataAsync(table, ct).ConfigureAwait(false);
+            if (!tested.All(c => columns.GetValueOrDefault(c)?.AttributeType is { } type && ComparableTypes.Contains(type)))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>The columns of <paramref name="table"/> that <paramref name="rules"/> test, with their kinds.</summary>
+    private static IReadOnlyDictionary<string, TriggerPolicyColumnKind> TestedColumns(
+        ImportTriggerPolicy policy, string table, IEnumerable<TriggerPolicyRule> rules) =>
+        rules.SelectMany(rule => rule.When)
+            .Select(predicate => predicate.Column ?? policy.Columns.StatusColumnOf(table)!) // a parsed policy has a status column where a rule tests one
+            .Distinct(StringComparer.Ordinal)
+            .ToDictionary(column => column, column => policy.Columns.ColumnsOf(table)![column], StringComparer.Ordinal);
+
     /// <summary>The policies in the order of their codes, from <paramref name="cursor"/> on. It stops at the first that fails, so nobody confirms
     /// a count that leaves one out.</summary>
     private Task<SignalBaselineResult> PassAsync(SignalEvaluationRun run, Scope scope, string? cursor, int cap, CancellationToken ct) =>
@@ -160,46 +206,53 @@ public sealed class SignalBaseline
             var enabled = await _job.ReadEnabledPoliciesAsync(token).ConfigureAwait(false);
             if (!enabled.IsComplete)
             {
-                return new SignalBaselineResult(SignalBaselineOutcome.Failed, PoliciesIncomplete);
+                return new SignalBaselineResult(SignalBaselineOutcome.Failed, PoliciesIncomplete) { Cursor = cursor };
             }
 
             var total = new SignalBaselineResult(SignalBaselineOutcome.Completed);
             var pastDue = new List<SignalBaselineItem>();
+            var passedOver = new List<string>();
             foreach (var policy in enabled.Policies.Where(p => cursor is null || StringComparer.OrdinalIgnoreCase.Compare(p.Code, cursor) >= 0))
             {
-                token.ThrowIfCancellationRequested();
                 scope.PastDue.Clear();
                 var part = await _job.BaselinePolicyAsync(policy, run, scope, cap - total.Baselined, token).ConfigureAwait(false);
-                total = total with { Baselined = total.Baselined + part.Baselined, Refused = total.Refused + part.Refused };
-                if (scope.LeaseLost)
+                // What is written is not met again; everything else of a policy that is not done is, so it is counted when it is done.
+                total = total with { Baselined = total.Baselined + part.Baselined, PastDue = pastDue, PassedOver = passedOver };
+                var goOnHere = total with { Cursor = policy.Code };
+                if (scope.IsLeaseLost)
                 {
-                    return total with { Outcome = SignalBaselineOutcome.Busy, PolicyCode = policy.Code, Cursor = policy.Code, PastDue = pastDue };
+                    return Stopped(scope.Hold, goOnHere with { PolicyCode = policy.Code });
                 }
 
                 switch (part.State)
                 {
                     case PolicyBaselineState.Failed:
-                        return total with
-                        {
-                            Outcome = SignalBaselineOutcome.Failed, Reason = PolicyFailed, PolicyCode = policy.Code, Cursor = policy.Code, PastDue = pastDue,
-                        };
+                        return goOnHere with { Outcome = SignalBaselineOutcome.Failed, Reason = PolicyFailed, PolicyCode = policy.Code };
                     case PolicyBaselineState.More:
-                        // The refused hits of this policy are met again, so they are counted when it is done.
-                        return total with
-                        {
-                            Outcome = SignalBaselineOutcome.More, Refused = total.Refused - part.Refused, Cursor = policy.Code, PastDue = pastDue,
-                        };
+                        return goOnHere with { Outcome = SignalBaselineOutcome.More };
+                    case PolicyBaselineState.NotEvaluated:
+                        passedOver.Add(policy.Code);
+                        break;
                     case PolicyBaselineState.Done:
-                        total = total with { WillRaise = total.WillRaise + part.WillRaise };
-                        pastDue.AddRange(scope.PastDue.Select(row => new SignalBaselineItem(policy.Code, row.Table, row.Id)));
+                        total = total with { WillRaise = total.WillRaise + part.WillRaise, Refused = total.Refused + part.Refused };
+                        pastDue.AddRange(scope.PastDue.Where(row => part.BaselinedSubjects.Contains(row.Id))
+                            .Select(row => new SignalBaselineItem(policy.Code, row.Table, row.Id)));
                         break;
                 }
             }
 
-            return total with { PastDue = pastDue };
+            return total;
         }, ct);
 
-    private async Task<SignalBaselineResult> UnderLeaseAsync(Func<HeldLease, Task<SignalBaselineResult>> pass, CancellationToken ct)
+    /// <summary>How a call ends whose hold cancelled it: another evaluation has the lease, or may have it, or the call ran too long.</summary>
+    private static SignalBaselineResult Stopped(ScheduledJobLeaseHold hold, SignalBaselineResult soFar) => hold.RanTooLong
+        ? soFar with { Outcome = SignalBaselineOutcome.Failed, Reason = RanTooLong }
+        : soFar with { Outcome = SignalBaselineOutcome.Busy };
+
+    /// <param name="cursor">Where the call was to start, returned when it ends before its first policy.</param>
+    /// <param name="pass">The work; its token is cancelled when the lease is lost.</param>
+    private async Task<SignalBaselineResult> UnderLeaseAsync(
+        string? cursor, Func<ScheduledJobLeaseHold, CancellationToken, Task<SignalBaselineResult>> pass, CancellationToken ct)
     {
         ScheduledJobLeaseGrant grant;
         try
@@ -209,64 +262,42 @@ public sealed class SignalBaseline
         catch (ScheduledJobLeaseUnavailableException ex)
         {
             _logger.LogError(ex, "Baseline pass: the lease of the Signal evaluation could not be asked for; nothing was evaluated.");
-            return new SignalBaselineResult(SignalBaselineOutcome.Failed, LeaseUnavailable);
+            return new SignalBaselineResult(SignalBaselineOutcome.Failed, LeaseUnavailable) { Cursor = cursor };
         }
 
+        var busy = new SignalBaselineResult(SignalBaselineOutcome.Busy) { Cursor = cursor };
         if (grant is not { Status: ScheduledJobLeaseStatus.Granted, Token: { } token })
         {
-            return new SignalBaselineResult(SignalBaselineOutcome.Busy);
+            return busy;
         }
 
+        await using var hold = new ScheduledJobLeaseHold(
+            _lease, SignalReevaluationJob.JobIdConstant, token, LeaseDuration, MaxDuration, _time, _logger);
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct, hold.LostToken);
         try
         {
-            return await pass(new HeldLease(_lease, token, _time)).ConfigureAwait(false);
+            return await pass(hold, stop.Token).ConfigureAwait(false);
         }
-        finally
+        catch (Exception ex) when (hold.IsLost && !ct.IsCancellationRequested && ex is not SignalEvaluationRefusedException)
         {
-            try
-            {
-                await _lease.ReleaseAsync(SignalReevaluationJob.JobIdConstant, token, CancellationToken.None).ConfigureAwait(false);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Baseline pass: the lease could not be released; it expires within {Duration}.", LeaseDuration);
-            }
+            return Stopped(hold, busy); // before its first policy: PassAsync answers for the rest
         }
     }
 
-    private sealed class HeldLease(IScheduledJobLease lease, string token, TimeProvider time)
+    private abstract class Scope(ScheduledJobLeaseHold hold, DateTime today) : ISignalBaselineScope
     {
-        private DateTimeOffset _confirmed = time.GetUtcNow();
-
-        public bool Lost { get; private set; }
-
-        public async Task KeepAsync(CancellationToken ct)
-        {
-            if (!Lost && time.GetUtcNow() - _confirmed < LeaseDuration / 3) return;
-            var asked = time.GetUtcNow();
-            if (Lost || !await lease.RenewAsync(SignalReevaluationJob.JobIdConstant, token, LeaseDuration, ct).ConfigureAwait(false))
-            {
-                Lost = true;
-                throw new InvalidOperationException("The lease of the Signal evaluation was lost; the baseline pass writes nothing more.");
-            }
-
-            _confirmed = asked;
-        }
-    }
-
-    private abstract class Scope(HeldLease lease, DateTime today) : ISignalBaselineScope
-    {
-        /// <summary>The past-due Do items of the policy asked about last.</summary>
+        /// <summary>The Do items of the policy asked about last that are not live and were due before today.</summary>
         public HashSet<(string Table, Guid Id)> PastDue { get; } = new();
 
-        public bool LeaseLost => lease.Lost;
+        public ScheduledJobLeaseHold Hold => hold;
 
-        public Task BeforeWriteAsync(CancellationToken ct) => lease.KeepAsync(ct);
+        public bool IsLeaseLost => hold.IsLost;
 
         public abstract Task<IReadOnlyList<Guid>?> SubjectsAsync(SignalEvaluationPolicy policy, CancellationToken ct);
 
         public async Task<IReadOnlySet<Guid>> NotLiveAsync(SignalEvaluationPolicy policy, IReadOnlyList<SignalHit> hits, CancellationToken ct)
         {
+            var isDoLane = policy.Lane == SignalWriter.LaneDo;
             var notLive = new HashSet<Guid>();
             var undecided = new List<SignalHit>();
             foreach (var table in hits.GroupBy(h => h.SubjectEntity, StringComparer.Ordinal))
@@ -274,25 +305,17 @@ public sealed class SignalBaseline
                 var own = await RowsOfScopeAsync(table.Key, table.Select(h => h.SubjectId), ct).ConfigureAwait(false);
                 foreach (var hit in table)
                 {
-                    var isOwn = own.TryGetValue(hit.SubjectId, out var isLive);
-                    if (policy.Lane == SignalWriter.LaneDo)
+                    if (own.TryGetValue(hit.SubjectId, out var isLive) && !isLive)
                     {
-                        if (!isOwn) continue;
-                        if (hit.DueDate is { } past && past < today)
+                        if (isDoLane && hit.DueDate is { } due)
                         {
-                            notLive.Add(hit.SubjectId);
-                            PastDue.Add((hit.SubjectEntity, hit.SubjectId));
+                            if (due < today) PastDue.Add((hit.SubjectEntity, hit.SubjectId));
+                            else if (OpenFutureDoItemsAreLive(hit.SubjectEntity)) continue;
                         }
-                        else if (!isLive && !(hit.DueDate is not null && OpenFutureDoItemsAreLive(hit.SubjectEntity)))
-                        {
-                            notLive.Add(hit.SubjectId);
-                        }
-                    }
-                    else if (isOwn && !isLive)
-                    {
+
                         notLive.Add(hit.SubjectId);
                     }
-                    else if (hit.Witnesses.Any(w => w.Date is not null))
+                    else if (!isDoLane && hit.Witnesses.Any(w => w.Date is not null))
                     {
                         undecided.Add(hit);
                     }
@@ -320,7 +343,7 @@ public sealed class SignalBaseline
     }
 
     /// <summary>One flagged record: it is not live, wherever it counts.</summary>
-    private sealed class RecordScope(SignalEvaluator evaluator, HeldLease lease, (string Table, Guid Id) record, DateTime today) : Scope(lease, today)
+    private sealed class RecordScope(SignalEvaluator evaluator, ScheduledJobLeaseHold hold, (string Table, Guid Id) record, DateTime today) : Scope(hold, today)
     {
         public override async Task<IReadOnlyList<Guid>?> SubjectsAsync(SignalEvaluationPolicy policy, CancellationToken ct) =>
             await evaluator.SubjectsDependingOnAsync(policy, record, ct).ConfigureAwait(false);
@@ -335,12 +358,10 @@ public sealed class SignalBaseline
 
     /// <summary>The rows of one batch, judged by its trigger policy.</summary>
     private sealed class BatchScope(
-        IGenericEntityService entities, HeldLease lease, ImportTriggerPolicy policy, Guid batchId,
-        IReadOnlyDictionary<(string Table, string Column), string> codeColumns, DateTime today) : Scope(lease, today)
+        IGenericEntityService entities, ScheduledJobLeaseHold hold, ImportTriggerPolicy policy, Guid batchId, DateTime today) : Scope(hold, today)
     {
         // A row's answer does not change within a pass.
         private readonly Dictionary<(string Table, Guid Id), bool?> _live = new();
-        private readonly Dictionary<(string Table, string Column, Guid Id), string?> _codes = new();
 
         public override Task<IReadOnlyList<Guid>?> SubjectsAsync(SignalEvaluationPolicy signalPolicy, CancellationToken ct) =>
             Task.FromResult<IReadOnlyList<Guid>?>(null);
@@ -355,22 +376,17 @@ public sealed class SignalBaseline
                 return new Dictionary<Guid, bool>(); // an import writes no row of it
             }
 
-            var columns = policy.Columns.ColumnsOf(table);
+            // Only what a live rule tests. Without one nothing is tested, and the policy's default answers.
+            var columns = policy.Tables.TryGetValue(table, out var rules)
+                ? TestedColumns(policy, table, rules.LiveWhen)
+                : new Dictionary<string, TriggerPolicyColumnKind>();
             foreach (var chunk in asked.Where(id => !_live.ContainsKey((table, id))).Chunk(SignalEvaluator.PageSize))
             {
-                var rows = await ReadAsync(table, chunk, [LandingColumns.ImportBatch, .. columns?.Keys ?? []], ct).ConfigureAwait(false);
-                var own = rows.Where(row => row.GetAttributeValue<EntityReference>(LandingColumns.ImportBatch)?.Id == batchId).ToList();
-                foreach (var row in rows) _live[(table, row.Id)] = null;
-                if (columns is null)
+                foreach (var row in await ReadAsync(table, chunk, [LandingColumns.ImportBatch, .. columns.Keys], ct).ConfigureAwait(false))
                 {
-                    foreach (var row in own) _live[(table, row.Id)] = false; // the policy's default for a table it does not name
-                    continue;
-                }
-
-                await ReadCodesAsync(table, own, columns, ct).ConfigureAwait(false);
-                foreach (var row in own)
-                {
-                    _live[(table, row.Id)] = policy.IsLive(table, FactsOf(table, row, columns)).IsLive;
+                    _live[(table, row.Id)] = row.GetAttributeValue<EntityReference>(LandingColumns.ImportBatch)?.Id == batchId
+                        ? policy.IsLive(table, FactsOf(table, row, columns)).IsLive
+                        : null;
                 }
             }
 
@@ -389,32 +405,6 @@ public sealed class SignalBaseline
             }
 
             return rows;
-        }
-
-        /// <summary>The codes of the rows the lookups name, only those.</summary>
-        private async Task ReadCodesAsync(
-            string table, IReadOnlyList<Entity> rows, IReadOnlyDictionary<string, TriggerPolicyColumnKind> columns, CancellationToken ct)
-        {
-            foreach (var column in columns.Where(c => c.Value == TriggerPolicyColumnKind.Code).Select(c => c.Key))
-            {
-                foreach (var target in rows.Select(r => r.GetAttributeValue<object>(column)).OfType<EntityReference>()
-                    .GroupBy(r => r.LogicalName, StringComparer.Ordinal))
-                {
-                    if (!codeColumns.TryGetValue((table, column), out var codeColumn) || string.IsNullOrWhiteSpace(codeColumn))
-                    {
-                        throw new InvalidOperationException($"Which column of {target.Key} holds the code of {table}.{column} is not known.");
-                    }
-
-                    var missing = target.Select(r => r.Id).Distinct().Where(id => !_codes.ContainsKey((target.Key, codeColumn, id)));
-                    foreach (var chunk in missing.Chunk(SignalEvaluator.PageSize))
-                    {
-                        foreach (var row in await ReadAsync(target.Key, chunk, [codeColumn], ct).ConfigureAwait(false))
-                        {
-                            _codes[(target.Key, codeColumn, row.Id)] = TextOf(row.GetAttributeValue<object>(codeColumn), target.Key, codeColumn);
-                        }
-                    }
-                }
-            }
         }
 
         private RowFacts FactsOf(string table, Entity row, IReadOnlyDictionary<string, TriggerPolicyColumnKind> columns)
@@ -439,9 +429,7 @@ public sealed class SignalBaseline
                         };
                         break;
                     default:
-                        codes[column] = value is EntityReference target
-                            ? _codes[(target.LogicalName, codeColumns[(table, column)], target.Id)]
-                            : TextOf(value, table, column);
+                        codes[column] = TextOf(value, table, column);
                         break;
                 }
             }
@@ -473,7 +461,7 @@ public enum SignalBaselineOutcome
     /// <summary>The cap was reached: call again with <see cref="SignalBaselineResult.Cursor"/>.</summary>
     More,
 
-    /// <summary>A Signal evaluation holds the lease, or took it over: try again later.</summary>
+    /// <summary>A Signal evaluation holds the lease, or the pass could not keep it: try again later.</summary>
     Busy,
 
     /// <summary>The batch is not one this pass may run for; nothing was evaluated.</summary>
@@ -483,25 +471,34 @@ public enum SignalBaselineOutcome
     Failed,
 }
 
-/// <summary>What one call of <see cref="SignalBaseline"/> did. The counts and the list are this call's own: a policy that is not done is in
-/// neither <see cref="WillRaise"/> nor <see cref="PastDue"/> yet.</summary>
+/// <summary>What one call of <see cref="SignalBaseline"/> did. The counts and the lists are this call's own, so those of the calls of one pass add
+/// up: a policy that is not done is in <see cref="Baselined"/> only.</summary>
 /// <param name="Reason">Why it was refused or failed: a constant of <see cref="SignalBaseline"/>.</param>
 public sealed record SignalBaselineResult(SignalBaselineOutcome Outcome, string? Reason = null)
 {
     /// <summary>The Signals written as Baselined.</summary>
     public int Baselined { get; init; }
 
-    /// <summary>The live hits that raise a Signal once the rows count, at most: a suppression in force is not taken off.</summary>
+    /// <summary>At most how many of the hits raise a Signal once the rows count: the live ones, also while a mute or a quiet window holds them back
+    /// or when their core record is refused, and those that are not live but whose evidence is dated after the pass, or whose open Signal is of
+    /// another core record. The hits in <see cref="Refused"/> come on top.</summary>
     public int WillRaise { get; init; }
 
-    /// <summary>Hits that are not live but that the writer refused to write a Signal for (no owner or core record, also when reading it failed).
-    /// They are not baselined and raise as soon as it accepts them, so a caller repeats the pass, or shows them, before it goes on.</summary>
+    /// <summary>Hits that are not live but that the writer refused to write a Signal for (no owner or core record, or a rule text that cannot be
+    /// filled in). They are not baselined and raise as soon as it accepts them, so a caller repeats the pass, or shows them, before it goes
+    /// on. A read that fails is no refusal: it ends the pass as <see cref="SignalBaselineOutcome.Failed"/>.</summary>
     public int Refused { get; init; }
 
-    /// <summary>The Do items that were past due and are baselined, to be checked by a person.</summary>
+    /// <summary>The Do items that were past due, whose subject is not live and whose latest Signal is Baselined, to be checked by a
+    /// person.</summary>
     public IReadOnlyList<SignalBaselineItem> PastDue { get; init; } = Array.Empty<SignalBaselineItem>();
 
-    /// <summary>Where the next call goes on; null when it is complete or was refused.</summary>
+    /// <summary>The codes of the enabled policies that no pass evaluates in this environment: their scope, or a table or column that it does not
+    /// have. They raise nothing.</summary>
+    public IReadOnlyList<string> PassedOver { get; init; } = Array.Empty<string>();
+
+    /// <summary>Where the next call goes on; null when it is complete or was refused. A call that ended before its first policy returns the
+    /// cursor it was given, so it is null too when that call was to start from the beginning.</summary>
     public string? Cursor { get; init; }
 
     /// <summary>The policy the pass stopped at, when it did not complete.</summary>

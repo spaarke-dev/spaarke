@@ -2,6 +2,7 @@ using System.ServiceModel;
 using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse.Onboarding;
 using Spaarke.Scheduling;
 using Sprk.Bff.Api.Services.Signals;
@@ -20,12 +21,11 @@ public partial class SignalReevaluationJobTests
     private const string LiveCommunications = """{"name":"recent","when":[{"date":"sprk_receiveddate","onOrAfter":"2026-10-01"}]}""";
     private const string LiveEvents = """{"name":"open","when":[{"statusIn":["659490001"]}]}""";
     private const string NoLiveEvents = """{"name":"other","when":[{"statusIn":["5"]}]}""";
-    private const string LiveTypes = """{"name":"litigation","when":[{"code":"sprk_mattertype","in":["LIT"]}]}""";
+    private const string LiveTypes = """{"liveWhen":[{"name":"litigation","when":[{"code":"sprk_mattertype","in":["LIT","7"]}]}]}""";
+    private const string StampedTypes = """{"dontMonitorWhen":[{"name":"watch","when":[{"code":"sprk_mattertype","notIn":["LIT"]}]}]}""";
 
-    private static readonly Guid TypeRowId = Guid.Parse("04100000-0000-4000-8000-0000000000c1");
     private static readonly DateTime Old = new(2026, 9, 20, 9, 0, 0, DateTimeKind.Utc);
     private static readonly DateTime Recent = new(2026, 10, 5, 9, 0, 0, DateTimeKind.Utc);
-    private static readonly Dictionary<(string, string), string> MatterTypeCode = new() { [("sprk_matter", "sprk_mattertype")] = "sprk_mattertypecode" };
 
     private static ImportTriggerPolicy TriggerPolicy(params (string Table, string LiveWhen, bool OpenFuture)[] tables) => ImportTriggerPolicy.Parse(
         """
@@ -57,9 +57,92 @@ public partial class SignalReevaluationJobTests
     }
 
     private static Task<SignalBaselineResult> BatchPassAsync(
-        Harness h, ImportTriggerPolicy policy, Guid batch, string? cursor = null, int cap = 100, IScheduledJobLease? lease = null,
-        Dictionary<(string, string), string>? codes = null) =>
-        BaselineOf(h, lease).BaselineBatchAsync(policy, policy.Hash, batch, cursor, cap, codes ?? new());
+        Harness h, ImportTriggerPolicy policy, Guid batch, string? cursor = null, int cap = 100, IScheduledJobLease? lease = null) =>
+        BaselineOf(h, lease).BaselineBatchAsync(policy, policy.Hash, batch, cursor, cap);
+
+    /// <summary>The calls of one pass, from the start until one names no cursor.</summary>
+    private static async Task<List<SignalBaselineResult>> WholePassAsync(Harness h, ImportTriggerPolicy policy, Guid batch, int cap)
+    {
+        var calls = new List<SignalBaselineResult>();
+        do
+        {
+            calls.Add(await BatchPassAsync(h, policy, batch, calls.LastOrDefault()?.Cursor, cap));
+        }
+        while (calls[^1].Cursor is not null && calls.Count < 10);
+        return calls;
+    }
+
+    private static int OpenSignals(Harness h) =>
+        h.Org.Rows.Values.Count(r => r.GetAttributeValue<OptionSetValue>("sprk_signalstatus")!.Value == SignalWriter.SignalStatusOpen);
+
+    /// <summary>A lease that expires by the test's clock, as the distributed one does, and that another holder can take.</summary>
+    private sealed class ExpiringLease(TimeProvider clock) : IScheduledJobLease
+    {
+        private readonly object _gate = new();
+        private (string Token, DateTimeOffset Until)? _held;
+        private int _renewals;
+
+        public bool IsDistributed => true;
+        public bool Unavailable { get; set; }
+        public int Renewals => Volatile.Read(ref _renewals);
+
+        public void TakeOver() { lock (_gate) _held = ("another", DateTimeOffset.MaxValue); }
+
+        public Task<ScheduledJobLeaseGrant> TryAcquireAsync(string jobId, DateTimeOffset? occurrenceUtc, TimeSpan duration, CancellationToken cancellationToken)
+        {
+            if (Unavailable) throw new ScheduledJobLeaseUnavailableException("The store is down.");
+            lock (_gate)
+            {
+                if (_held is { } held && held.Until > clock.GetUtcNow()) return Task.FromResult(ScheduledJobLeaseGrant.Held);
+                _held = (Guid.NewGuid().ToString("N"), clock.GetUtcNow() + duration);
+                return Task.FromResult(ScheduledJobLeaseGrant.Granted(_held.Value.Token));
+            }
+        }
+
+        public Task<bool> RenewAsync(string jobId, string token, TimeSpan duration, CancellationToken cancellationToken)
+        {
+            lock (_gate)
+            {
+                if (_held is not { } held || held.Token != token || held.Until <= clock.GetUtcNow()) return Task.FromResult(false);
+                _held = (token, clock.GetUtcNow() + duration);
+            }
+
+            Interlocked.Increment(ref _renewals);
+            return Task.FromResult(true);
+        }
+
+        public Task ReleaseAsync(string jobId, string token, CancellationToken cancellationToken)
+        {
+            lock (_gate)
+            {
+                if (_held?.Token == token) _held = null;
+            }
+
+            return Task.CompletedTask;
+        }
+    }
+
+    /// <summary>Moves the clock on by <paramref name="step"/> until <paramref name="reached"/>. The renewals run beside the pass, so each step
+    /// gives them a moment.</summary>
+    private static void AdvanceUntil(Harness h, TimeSpan step, Func<bool> reached)
+    {
+        for (var i = 0; i < 20; i++)
+        {
+            Thread.Sleep(10); // the next renewal is waiting for the clock by now
+            h.Clock.Advance(step);
+            if (SpinWait.SpinUntil(reached, TimeSpan.FromSeconds(1))) return;
+        }
+
+        throw new InvalidOperationException("The renewals did not do what the test waits for.");
+    }
+
+    private static readonly TimeSpan RenewalStep = SignalBaseline.LeaseDuration / 3;
+
+    private static void LoseLease(Harness h, ExpiringLease lease)
+    {
+        lease.TakeOver();
+        AdvanceUntil(h, RenewalStep, () => h.Sysadmin.LastFetchToken.IsCancellationRequested);
+    }
 
     private static async Task ReleaseAndRunAsync(Harness h, Guid batch)
     {
@@ -133,7 +216,7 @@ public partial class SignalReevaluationJobTests
         var h = new Harness();
         var batch = BaseliningBatch(h, MattersAndCommunications, hash: "abc");
 
-        (await BaselineOf(h).BaselineBatchAsync(MattersAndCommunications, "abc", batch, null, 1, MatterTypeCode)).Reason
+        (await BaselineOf(h).BaselineBatchAsync(MattersAndCommunications, "abc", batch, null, 1)).Reason
             .Should().Be(SignalBaseline.TriggerPolicyChanged, "the caller's hash is the stored one, but not this policy's");
         (await BatchPassAsync(h, MattersAndCommunications, Guid.NewGuid())).Reason.Should().Be(SignalBaseline.BatchNotFound);
     }
@@ -158,25 +241,111 @@ public partial class SignalReevaluationJobTests
     }
 
     [Fact]
-    public async Task Baseline_ThatLosesItsLease_WritesNothingMore()
+    public async Task Baseline_AnEvaluationLongerThanTheLease_KeepsItAndCompletes()
     {
         var (h, batch) = WithBatchMatter(live: false, (Old, true));
-        var lease = new ProcessLocalScheduledJobLease();
-        h.Sysadmin.FetchFaultOn = table =>
+        var lease = new ExpiringLease(h.Clock);
+        var others = new List<ScheduledJobLeaseStatus>();
+        h.Sysadmin.FetchFaultOn = _ =>
         {
-            h.Clock.Advance(TimeSpan.FromHours(1)); // the evaluation outlives the lease, and another holder has it now
-            HolderOf(lease).Clear();
+            for (var i = 0; i < 6; i++) // twice the lease's duration
+            {
+                var before = lease.Renewals;
+                AdvanceUntil(h, RenewalStep, () => lease.Renewals > before);
+                others.Add(lease.TryAcquireAsync(SignalReevaluationJob.JobIdConstant, null, RenewalStep, default).Result.Status);
+            }
+
             return null;
         };
 
-        var result = await BatchPassAsync(h, MattersAndCommunications, batch, lease: lease);
+        (await BatchPassAsync(h, MattersAndCommunications, batch, lease: lease)).Should()
+            .BeEquivalentTo(new SignalBaselineResult(SignalBaselineOutcome.Completed) { Baselined = 1 });
 
-        result.Outcome.Should().Be(SignalBaselineOutcome.Busy);
-        result.Cursor.Should().Be(PolicyCode);
+        others.Should().NotBeEmpty().And.OnlyContain(s => s == ScheduledJobLeaseStatus.HeldElsewhere);
+        (await lease.TryAcquireAsync(SignalReevaluationJob.JobIdConstant, null, RenewalStep, default)).Status
+            .Should().Be(ScheduledJobLeaseStatus.Granted, "it is given back");
+    }
+
+    [Fact]
+    public async Task Baseline_ThatLosesItsLease_WritesNothingMore()
+    {
+        var (h, batch) = WithBatchMatter(live: false, (Old, true));
+        var lease = new ExpiringLease(h.Clock);
+        h.Sysadmin.FetchFaultOn = _ =>
+        {
+            if (!h.Sysadmin.LastFetchToken.IsCancellationRequested) LoseLease(h, lease);
+            return null;
+        };
+
+        (await BatchPassAsync(h, MattersAndCommunications, batch, lease: lease)).Should().BeEquivalentTo(
+            new SignalBaselineResult(SignalBaselineOutcome.Busy) { Cursor = PolicyCode, PolicyCode = PolicyCode });
+
         ShouldHaveWrittenNothing(h);
+        (await lease.TryAcquireAsync(SignalReevaluationJob.JobIdConstant, null, RenewalStep, default)).Status
+            .Should().Be(ScheduledJobLeaseStatus.HeldElsewhere, "the lease of the other holder is not released");
+    }
 
-        static Dictionary<string, string> HolderOf(ProcessLocalScheduledJobLease l) => (Dictionary<string, string>)typeof(ProcessLocalScheduledJobLease)
-            .GetField("_holders", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(l)!;
+    [Fact]
+    public async Task Baseline_ThatLosesItsLeaseBetweenTwoWrites_StopsThere_AndTheCallsAddUp()
+    {
+        var (h, batch) = WithNotLiveMatters(refused: [0], count: 3);
+        var lease = new ExpiringLease(h.Clock);
+        h.Org.CreateFaultFor = _ =>
+        {
+            LoseLease(h, lease); // while the first Signal is created
+            return null;
+        };
+
+        var busy = await BatchPassAsync(h, MattersAndCommunications, batch, lease: lease);
+        busy.Should().BeEquivalentTo(new SignalBaselineResult(SignalBaselineOutcome.Busy) { Baselined = 1, Cursor = PolicyCode, PolicyCode = PolicyCode },
+            "the refused hit is met again, so it is not counted yet");
+        h.Org.Rows.Should().ContainSingle();
+
+        h.Org.CreateFaultFor = null;
+        (await BatchPassAsync(h, MattersAndCommunications, batch, busy.Cursor)).Should()
+            .BeEquivalentTo(new SignalBaselineResult(SignalBaselineOutcome.Completed) { Baselined = 1, Refused = 1 });
+    }
+
+    [Fact]
+    public async Task Baseline_ThatRunsTooLong_Fails()
+    {
+        var (h, batch) = WithBatchMatter(live: false, (Old, true));
+        h.Sysadmin.FetchFaultOn = _ =>
+        {
+            if (!h.Sysadmin.LastFetchToken.IsCancellationRequested)
+                AdvanceUntil(h, SignalBaseline.MaxDuration, () => h.Sysadmin.LastFetchToken.IsCancellationRequested);
+            return null;
+        };
+
+        (await BatchPassAsync(h, MattersAndCommunications, batch, lease: new ExpiringLease(h.Clock))).Should().BeEquivalentTo(
+            new SignalBaselineResult(SignalBaselineOutcome.Failed, SignalBaseline.RanTooLong) { Cursor = PolicyCode, PolicyCode = PolicyCode });
+        ShouldHaveWrittenNothing(h);
+    }
+
+    [Theory]
+    [InlineData("busy", SignalBaselineOutcome.Busy, null)]
+    [InlineData("no lease store", SignalBaselineOutcome.Failed, SignalBaseline.LeaseUnavailable)]
+    [InlineData("policies", SignalBaselineOutcome.Failed, SignalBaseline.PoliciesIncomplete)]
+    [InlineData("lost first", SignalBaselineOutcome.Busy, null)]
+    public async Task Baseline_ThatEndsBeforeItsFirstPolicy_ReturnsTheCursorItWasGiven(string what, SignalBaselineOutcome outcome, string? reason)
+    {
+        var (h, batch) = WithBatchMatter(live: false, (Old, true));
+        var lease = new ExpiringLease(h.Clock) { Unavailable = what == "no lease store" };
+        if (what == "busy") lease.TakeOver();
+        h.Sysadmin.FaultOn = query =>
+        {
+            if (query.EntityName != "sprk_policy") return null;
+            if (what == "policies") return new TimeoutException("Dataverse timed out.");
+            if (what != "lost first") return null;
+            lease.TakeOver();
+            AdvanceUntil(h, RenewalStep, () => h.Sysadmin.LastQueryToken.IsCancellationRequested);
+            throw new OperationCanceledException(h.Sysadmin.LastQueryToken);
+        };
+
+        (await BatchPassAsync(h, MattersAndCommunications, batch, cursor: "B-RULE", lease: lease)).Should()
+            .BeEquivalentTo(new SignalBaselineResult(outcome, reason) { Cursor = "B-RULE" });
+
+        ShouldHaveWrittenNothing(h);
     }
 
     [Theory]
@@ -212,7 +381,6 @@ public partial class SignalReevaluationJobTests
         h.Org.Updates.Should().BeEmpty();
         h.Org.ConditionalUpdates.Should().BeEmpty();
         h.Org.DecisionRecordRows.Should().BeEmpty();
-        h.Rollup.Calls.Should().BeEmpty();
 
         await ReleaseAndRunAsync(h, batch);
         h.Org.Rows.Should().ContainSingle();
@@ -237,20 +405,23 @@ public partial class SignalReevaluationJobTests
         h.Org.Rows.Values.Should().ContainSingle().Which.GetAttributeValue<OptionSetValue>("sprk_signalstatus")!.Value.Should().Be(SignalWriter.SignalStatusOpen);
     }
 
-    [Fact]
-    public async Task Baseline_Repeated_WritesNothingMore_AlsoForEvidenceDatedInTheFuture()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)] // it is newer than any baseline: written once, and it raises all the same
+    public async Task Baseline_Repeated_WritesNothingMore_AlsoForEvidenceDatedInTheFuture(bool future)
     {
-        foreach (var received in new[] { Old, RunAt.UtcDateTime.AddDays(3) })
-        {
-            var (h, batch) = WithBatchMatter(live: false, (received, true));
-            (await BatchPassAsync(h, MattersAndCommunications, batch)).Baselined.Should().Be(1);
-            h.Clock.Advance(TimeSpan.FromMinutes(5));
+        var (h, batch) = WithBatchMatter(live: false, (future ? RunAt.UtcDateTime.AddDays(3) : Old, true));
+        var willRaise = future ? 1 : 0;
+        (await BatchPassAsync(h, MattersAndCommunications, batch)).Should()
+            .BeEquivalentTo(new SignalBaselineResult(SignalBaselineOutcome.Completed) { Baselined = 1, WillRaise = willRaise });
+        h.Clock.Advance(TimeSpan.FromMinutes(5));
 
-            (await BatchPassAsync(h, MattersAndCommunications, batch)).Should()
-                .BeEquivalentTo(new SignalBaselineResult(SignalBaselineOutcome.Completed));
+        (await BatchPassAsync(h, MattersAndCommunications, batch)).Should()
+            .BeEquivalentTo(new SignalBaselineResult(SignalBaselineOutcome.Completed) { WillRaise = willRaise });
 
-            h.Org.Rows.Should().ContainSingle();
-        }
+        h.Org.Rows.Should().ContainSingle();
+        await ReleaseAndRunAsync(h, batch);
+        OpenSignals(h).Should().Be(willRaise);
     }
 
     [Fact]
@@ -282,6 +453,50 @@ public partial class SignalReevaluationJobTests
 
         h.Org.Updates.Should().BeEmpty("no stamp is changed");
         h.Org.ConditionalUpdates.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(21, 20)]
+    [InlineData(3, null)]
+    public async Task Baseline_ALiveHitThatIsMutedOrInItsQuietWindow_IsInTheUpperBound(int dismissedDaysAgo, int? mutedForDays)
+    {
+        var (h, batch) = WithBatchMatter(live: true, (Recent, true));
+        h.Org.SeedSignal(Key(PolicyCode, "sprk_matter", MatterId, 1), SignalWriter.SignalStatusResolved, SignalWriter.ResolutionDismissed,
+            resolvedOn: RunAt.UtcDateTime.AddDays(-dismissedDaysAgo), coreId: MatterId,
+            suppressedUntil: mutedForDays is { } days ? RunAt.UtcDateTime.AddDays(days) : null,
+            policyId: h.Sysadmin.PolicyIdOf(PolicyCode), versionId: h.Sysadmin.CurrentVersionOf(PolicyCode));
+
+        (await BatchPassAsync(h, MattersAndCommunications, batch)).Should()
+            .BeEquivalentTo(new SignalBaselineResult(SignalBaselineOutcome.Completed) { WillRaise = 1 });
+    }
+
+    [Theory]
+    [InlineData(LiveEvents, 1, 0)]   // live: it raises as soon as the writer accepts it
+    [InlineData(NoLiveEvents, 0, 1)]
+    public async Task Baseline_AHitWithoutAnOwner_IsRefused_OrInTheUpperBoundWhenItIsLive(string liveWhen, int willRaise, int refused)
+    {
+        var (h, batch, policy) = WithBatchEvent(due: null, liveWhen);
+        h.Ownership.AnswerFor[EventId] = Ownership.RecordOwnerResolution.Refused(Ownership.RecordOwnerRefusal.NoOwnerSource, "test refusal");
+
+        (await BatchPassAsync(h, policy, batch)).Should()
+            .BeEquivalentTo(new SignalBaselineResult(SignalBaselineOutcome.Completed) { WillRaise = willRaise, Refused = refused });
+        ShouldHaveWrittenNothing(h);
+    }
+
+    [Fact]
+    public async Task Baseline_AnOpenSignalOfAnotherCoreRecord_GetsNoSecondEpisode()
+    {
+        var (h, batch, policy) = WithBatchEvent(due: null, NoLiveEvents);
+        h.Org.SeedSignal(Key(EventPolicyCode, "sprk_event", EventId, 1), SignalWriter.SignalStatusOpen, coreId: OtherMatterId,
+            policyId: h.Sysadmin.PolicyIdOf(EventPolicyCode), versionId: h.Sysadmin.CurrentVersionOf(EventPolicyCode));
+
+        (await BatchPassAsync(h, policy, batch)).Should()
+            .BeEquivalentTo(new SignalBaselineResult(SignalBaselineOutcome.Completed) { WillRaise = 1 }, "the next run replaces the open one");
+
+        ShouldHaveWrittenNothing(h);
+        await ReleaseAndRunAsync(h, batch);
+        h.Org.Rows.Should().HaveCount(2);
+        OpenSignals(h).Should().Be(1);
     }
 
     [Fact]
@@ -319,17 +534,119 @@ public partial class SignalReevaluationJobTests
         h.Org.ConditionalUpdates.Should().BeEmpty();
     }
 
-    [Fact]
-    public async Task Baseline_AHitTheWriterRefuses_IsCounted_AndTheOthersAreBaselined()
+    /// <summary>Matters of the batch, none of them live, in the order they are met; those at the places in <paramref name="refused"/> have no
+    /// owner.</summary>
+    private static (Harness H, Guid Batch) WithNotLiveMatters(int[] refused, int count)
     {
-        var (h, batch) = WithBatchMatter(live: false, (Old, true));
-        h.WithMatterHit(OtherMatterId);
-        h.Ownership.AnswerFor[OtherMatterId] = Ownership.RecordOwnerResolution.Refused(Ownership.RecordOwnerRefusal.NoOwnerSource, "test refusal");
-        InBatch(SubjectOf(h, OtherMatterId), batch, live: false);
+        var h = new Harness().WithPathBPolicy();
+        var batch = BaseliningBatch(h, MattersAndCommunications);
+        for (var i = 0; i < count; i++)
+        {
+            var matter = Guid.NewGuid();
+            h.WithMatterHit(matter);
+            h.Sysadmin.Stub(new Entity("sprk_matter", matter) { ["owningbusinessunit"] = new EntityReference("businessunit", BusinessUnitId) });
+            InBatch(SubjectOf(h, matter), batch, live: false);
+            if (refused.Contains(i))
+            {
+                h.Ownership.AnswerFor[matter] = Ownership.RecordOwnerResolution.Refused(Ownership.RecordOwnerRefusal.NoOwnerSource, "test refusal");
+            }
+        }
 
-        (await BatchPassAsync(h, MattersAndCommunications, batch)).Should()
-            .BeEquivalentTo(new SignalBaselineResult(SignalBaselineOutcome.Completed) { Baselined = 1, Refused = 1 });
+        return (h, batch);
     }
+
+    [Theory]
+    [InlineData(new[] { 0 }, 2, 1)]       // the refused hit is met first
+    [InlineData(new[] { 0, 1, 2 }, 4, 1)] // more refused hits than the cap
+    [InlineData(new[] { 1, 2, 3 }, 4, 2)]
+    [InlineData(new[] { 0, 1, 2 }, 3, 1)] // nothing else
+    public async Task Baseline_HitsTheWriterRefuses_AreCounted_AndDoNotUseUpTheCap(int[] refused, int count, int expectedCalls)
+    {
+        var (h, batch) = WithNotLiveMatters(refused, count);
+
+        var calls = await WholePassAsync(h, MattersAndCommunications, batch, cap: 1);
+
+        calls.Should().HaveCount(expectedCalls);
+        calls[^1].Outcome.Should().Be(SignalBaselineOutcome.Completed);
+        (calls.Sum(c => c.Baselined), calls.Sum(c => c.Refused)).Should().Be((count - refused.Length, refused.Length));
+        h.Org.Rows.Should().HaveCount(count - refused.Length);
+    }
+
+    [Theory]
+    [InlineData(LiveEvents)]
+    [InlineData(NoLiveEvents)]
+    public async Task Baseline_ACoreRecordThatCannotBeRead_IsAFailure_AndNothingIsPlanned(string liveWhen)
+    {
+        var (h, batch, policy) = WithBatchEvent(due: null, liveWhen);
+        h.Sysadmin.RetrieveFaultFor = (table, _) => table == "sprk_event" ? new TimeoutException("Dataverse timed out.") : null;
+
+        (await BatchPassAsync(h, policy, batch)).Should().BeEquivalentTo(new SignalBaselineResult(SignalBaselineOutcome.Failed, SignalBaseline.PolicyFailed)
+        {
+            PolicyCode = EventPolicyCode,
+            Cursor = EventPolicyCode,
+        });
+        h.Org.CreateCalls.Should().Be(0);
+
+        h.Sysadmin.RetrieveFaultFor = null;
+        var again = await BatchPassAsync(h, policy, batch);
+        (again.Outcome, again.Baselined + again.WillRaise).Should().Be((SignalBaselineOutcome.Completed, 1), "control: the read is answered");
+    }
+
+    [Fact]
+    public async Task Baseline_ACoreRecordThatCannotBeReadWhenItIsWritten_IsAFailure()
+    {
+        var (h, batch, policy) = WithBatchEvent(due: null, NoLiveEvents);
+        h.Sysadmin.FaultOn = query =>
+        {
+            // The facts are read after the evaluation and before the first write.
+            if (query.ColumnSet.Columns.Contains(SignalGuardTerms.BatchColumn) && !query.ColumnSet.Columns.Contains(SignalGuardTerms.FlagColumn))
+                h.Sysadmin.RetrieveFaultFor = (table, _) => table == "sprk_event" ? new TimeoutException("Dataverse timed out.") : null;
+            return null;
+        };
+
+        (await BatchPassAsync(h, policy, batch)).Should().BeEquivalentTo(new SignalBaselineResult(SignalBaselineOutcome.Failed, SignalBaseline.PolicyFailed)
+        {
+            PolicyCode = EventPolicyCode,
+            Cursor = EventPolicyCode,
+        });
+        h.Sysadmin.FactReads.Should().NotBeEmpty("precondition: it was planned");
+        h.Org.CreateCalls.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Baseline_ASignalWhoseOwnerCannotBeReadBack_IsCounted_AndThePassStops()
+    {
+        var (h, batch) = WithNotLiveMatters(refused: [0], count: 3);
+        h.Org.RetrieveFault = new TimeoutException("Dataverse timed out.");
+
+        var failed = await BatchPassAsync(h, MattersAndCommunications, batch);
+        (failed.Outcome, failed.Baselined, failed.Refused).Should().Be((SignalBaselineOutcome.Failed, 1, 0));
+
+        h.Org.RetrieveFault = null;
+        (await BatchPassAsync(h, MattersAndCommunications, batch, failed.Cursor)).Should()
+            .BeEquivalentTo(new SignalBaselineResult(SignalBaselineOutcome.Completed) { Baselined = 1, Refused = 1 }, "the calls add up");
+        h.Org.Rows.Should().HaveCount(2);
+    }
+
+    [Fact]
+    public async Task Baseline_ReadsTheRecordTypeOfTheCoreRecordsOnce()
+    {
+        var (h, batch) = WithBatchMatter(live: true, (Recent, true));
+        h.WithMatterHit(OtherMatterId);
+        InBatch(SubjectOf(h, OtherMatterId), batch, live: true);
+        var reads = 0;
+        h.Sysadmin.FaultOn = query =>
+        {
+            if (query.EntityName == "sprk_recordtype_ref" && query.ColumnSet.Columns is ["sprk_recordtype_refid"]) reads++;
+            return null;
+        };
+
+        (await BatchPassAsync(h, MattersAndCommunications, batch)).WillRaise.Should().Be(2);
+
+        reads.Should().Be(1);
+    }
+
+    // ── Which policies ──────────────────────────────────────────────
 
     [Fact]
     public async Task Baseline_APolicyThisEnvironmentCannotEvaluate_IsPassedOver_AndAnInvalidOneIsNot()
@@ -339,11 +656,55 @@ public partial class SignalReevaluationJobTests
         h.Sysadmin.FetchFaultOn = table => table == "sprk_todo" ? MissingColumnFault("sprk_todo", "sprk_duedate") : null;
 
         (await BatchPassAsync(h, MattersAndCommunications, batch)).Should()
-            .BeEquivalentTo(new SignalBaselineResult(SignalBaselineOutcome.Completed) { Baselined = 1 });
+            .BeEquivalentTo(new SignalBaselineResult(SignalBaselineOutcome.Completed) { Baselined = 1, PassedOver = ["A-TODO"] });
 
         h.Sysadmin.AddPolicy("B-INVALID", SignalWriter.LaneDo, true, "{}", "x");
-        var failed = await BatchPassAsync(h, MattersAndCommunications, batch);
-        (failed.Outcome, failed.PolicyCode).Should().Be((SignalBaselineOutcome.Failed, "B-INVALID"));
+        (await BatchPassAsync(h, MattersAndCommunications, batch)).Should().BeEquivalentTo(
+            new SignalBaselineResult(SignalBaselineOutcome.Failed, SignalBaseline.PolicyFailed)
+            {
+                PolicyCode = "B-INVALID",
+                Cursor = "B-INVALID",
+                PassedOver = ["A-TODO"],
+            });
+    }
+
+    [Fact]
+    public async Task Baseline_APolicyWhoseScopeNoPassEvaluates_IsPassedOver()
+    {
+        var (h, batch) = WithBatchMatter(live: false, (Old, true));
+        h.Sysadmin.AddPolicy("A-TENANT", SignalWriter.LaneDecide, true, PathBBody, PathBTemplate, tenant: "contoso");
+        h.Sysadmin.AddPolicy("B-TODO", SignalWriter.LaneDo, true, TodoOverdueBody, "This To Do is past its due date.");
+        h.Sysadmin.SetMatterScope("B-TODO", MatterId); // a matter scope on a rule that is not about matters
+
+        (await BatchPassAsync(h, MattersAndCommunications, batch)).Should()
+            .BeEquivalentTo(new SignalBaselineResult(SignalBaselineOutcome.Completed) { Baselined = 1, PassedOver = ["A-TENANT", "B-TODO"] });
+        h.Org.CreatedPayloads.Should().ContainSingle().Which.GetAttributeValue<string>("sprk_dedupekey").Should().StartWith(PolicyCode + "|");
+    }
+
+    [Fact]
+    public async Task Baseline_APolicyWithoutAVersionInForce_FailsThePass()
+    {
+        var (h, batch) = WithBatchMatter(live: false, (Old, true));
+        h.Sysadmin.SetCurrentVersionInForceTo(PolicyCode, RunAt.UtcDateTime.AddDays(-1));
+
+        (await BatchPassAsync(h, MattersAndCommunications, batch)).Should().BeEquivalentTo(
+            new SignalBaselineResult(SignalBaselineOutcome.Failed, SignalBaseline.PolicyFailed) { PolicyCode = PolicyCode, Cursor = PolicyCode });
+        ShouldHaveWrittenNothing(h);
+    }
+
+    [Fact]
+    public async Task Baseline_APolicyLimitedToAMatter_IsBaselinedForThatMatterOnly()
+    {
+        var (h, batch) = WithBatchMatter(live: false, (Old, true));
+        h.WithMatterHit(OtherMatterId);
+        InBatch(SubjectOf(h, OtherMatterId), batch, live: false);
+        h.Sysadmin.SetMatterScope(PolicyCode, MatterId);
+
+        (await BatchPassAsync(h, MattersAndCommunications, batch)).Baselined.Should().Be(1);
+        h.Org.Rows.Values.Single().GetAttributeValue<string>("sprk_dedupekey").Should().Be(Key(PolicyCode, "sprk_matter", MatterId, 1));
+
+        h.Sysadmin.SetMatterScope(PolicyCode, null);
+        (await BatchPassAsync(h, MattersAndCommunications, batch)).Baselined.Should().Be(1, "control: without the scope the other matter is one too");
     }
 
     // ── Live ──────────────────────────────────────────────────────
@@ -416,7 +777,8 @@ public partial class SignalReevaluationJobTests
 
         result.Should().BeEquivalentTo(new SignalBaselineResult(SignalBaselineOutcome.Failed, SignalBaseline.PolicyFailed)
         {
-            PolicyCode = PolicyCode, Cursor = PolicyCode,
+            PolicyCode = PolicyCode,
+            Cursor = PolicyCode,
         });
         ShouldHaveWrittenNothing(h);
     }
@@ -427,8 +789,9 @@ public partial class SignalReevaluationJobTests
     [InlineData(0, NoLiveEvents, true, false)]   // due today is not past due
     [InlineData(3, NoLiveEvents, false, true)]   // the policy says the future ones are not live either
     [InlineData(null, NoLiveEvents, true, true)] // no date: nothing in the future
-    [InlineData(-1, NoLiveEvents, true, true)]
-    [InlineData(-1, LiveEvents, true, true)]     // past due
+    [InlineData(-1, NoLiveEvents, true, true)]   // past due
+    [InlineData(-1, LiveEvents, true, false)]    // past due, but its subject is live
+    [InlineData(-1, LiveEvents, false, false)]
     public async Task Baseline_InTheDoLane_FollowsTheSubjectAndItsDueDate(int? dueInDays, string liveWhen, bool openFuture, bool baselined)
     {
         DateTime? due = dueInDays is { } days ? RunAt.UtcDateTime.Date.AddDays(days) : null;
@@ -437,12 +800,55 @@ public partial class SignalReevaluationJobTests
         var result = await BatchPassAsync(h, policy, batch);
 
         (result.Baselined, result.WillRaise).Should().Be(baselined ? (1, 0) : (0, 1));
-        result.PastDue.Should().BeEquivalentTo(dueInDays < 0 ? new[] { new SignalBaselineItem(EventPolicyCode, "sprk_event", EventId) } : []);
-        if (!baselined) return;
+        result.PastDue.Should().BeEquivalentTo(baselined && dueInDays < 0 ? new[] { new SignalBaselineItem(EventPolicyCode, "sprk_event", EventId) } : []);
+        if (baselined) h.Org.CreatedPayloads.Single().GetAttributeValue<DateTime?>("sprk_duedate").Should().Be(due);
 
-        h.Org.CreatedPayloads.Single().GetAttributeValue<DateTime?>("sprk_duedate").Should().Be(due);
         await ReleaseAndRunAsync(h, batch);
         h.Org.Rows.Should().ContainSingle();
+        OpenSignals(h).Should().Be(baselined ? 0 : 1);
+    }
+
+    [Fact]
+    public async Task Baseline_WithTheDeltaPreset_BaselinesNothing()
+    {
+        var delta = TriggerPolicyPresets.Delta(MattersAndCommunications.Columns);
+        var (h, batch, _) = WithBatchEvent(RunAt.UtcDateTime.Date.AddDays(-30), LiveEvents);
+        h.Sysadmin.Stub(new Entity(ImportBatchStore.EntityName, batch) { [ImportBatchStore.TriggerPolicyHashColumn] = delta.Hash });
+        h.WithPathBPolicy().WithMatterHit(MatterId);
+        InBatch(SubjectOf(h, MatterId), batch, live: false);
+        h.Sysadmin.WitnessRows["sprk_communication"].Clear();
+        AddCommunication(h, MatterId, Old, batch);
+
+        (await BatchPassAsync(h, delta, batch)).Should().BeEquivalentTo(new SignalBaselineResult(SignalBaselineOutcome.Completed) { WillRaise = 2 });
+        ShouldHaveWrittenNothing(h);
+    }
+
+    [Theory]
+    [InlineData("baselined before", true)]
+    [InlineData("open", false)]
+    [InlineData("refused", false)]
+    [InlineData("baselined before, moved and refused", false)]
+    public async Task Baseline_ListsAPastDueItemOnlyWhenItIsBaselined(string what, bool listed)
+    {
+        var due = RunAt.UtcDateTime.Date.AddDays(-1);
+        var (h, batch, policy) = WithBatchEvent(due, NoLiveEvents);
+        if (what.StartsWith("baselined before", StringComparison.Ordinal)) (await BatchPassAsync(h, policy, batch)).Baselined.Should().Be(1);
+        if (what.EndsWith("moved and refused", StringComparison.Ordinal)) SubjectOf(h, EventId)["sprk_duedate"] = due.AddDays(-1);
+        if (what.EndsWith("refused", StringComparison.Ordinal))
+        {
+            h.Ownership.AnswerFor[EventId] = Ownership.RecordOwnerResolution.Refused(Ownership.RecordOwnerRefusal.NoOwnerSource, "test refusal");
+        }
+
+        if (what == "open")
+        {
+            h.Org.SeedSignal(Key(EventPolicyCode, "sprk_event", EventId, 1), SignalWriter.SignalStatusOpen, due: due,
+                policyId: h.Sysadmin.PolicyIdOf(EventPolicyCode), versionId: h.Sysadmin.CurrentVersionOf(EventPolicyCode));
+        }
+
+        var result = await BatchPassAsync(h, policy, batch);
+
+        (result.Outcome, result.Baselined).Should().Be((SignalBaselineOutcome.Completed, 0));
+        result.PastDue.Should().HaveCount(listed ? 1 : 0);
     }
 
     [Theory]
@@ -457,9 +863,11 @@ public partial class SignalReevaluationJobTests
         var result = await BatchPassAsync(h, MattersAndCommunications, batch);
 
         (result.Baselined, result.WillRaise).Should().Be(live ? (0, 1) : (1, 0));
+        h.Rollup.Calls.Should().BeEmpty("a pass recalculates no finance roll-up");
         await ReleaseAndRunAsync(h, batch);
-        h.Org.Rows.Values.Count(r => r.GetAttributeValue<OptionSetValue>("sprk_signalstatus")!.Value == SignalWriter.SignalStatusOpen).Should().Be(live ? 1 : 0);
+        OpenSignals(h).Should().Be(live ? 1 : 0);
         h.Org.Rows.Should().ContainSingle();
+        h.Rollup.Calls.Should().HaveCount(live ? 1 : 0, "control: the run that raises the Signal does");
     }
 
     [Fact]
@@ -475,59 +883,82 @@ public partial class SignalReevaluationJobTests
     // ── The policy's facts ────────────────────────────────────────────────
 
     [Theory]
-    [InlineData(" LIT ", true)]
-    [InlineData("lit", false)]
-    [InlineData("TAX", false)]
-    [InlineData("  ", false)]
-    [InlineData(null, false)]
-    public async Task Baseline_ACodeLookup_IsComparedThroughItsMatchColumn(string? code, bool live)
+    [InlineData("String", " LIT ", true)]
+    [InlineData("Memo", "LIT", true)]
+    [InlineData("String", "lit", false)]
+    [InlineData("String", "  ", false)]
+    [InlineData("Picklist", 7, true)]
+    [InlineData("Picklist", 8, false)]
+    [InlineData("Picklist", null, false)]
+    public async Task Baseline_ACodeOfAChoiceOrAText_IsCompared(string type, object? value, bool live)
     {
-        var (h, batch, policy) = WithTypedMatter();
-        h.Sysadmin.CodeRows.Add(new Entity("sprk_mattertype_ref", TypeRowId) { ["sprk_mattertypecode"] = code });
-        h.Sysadmin.CodeRows.Add(new Entity("sprk_mattertype_ref", Guid.NewGuid()) { ["sprk_mattertypecode"] = "LIT" });
+        var (h, batch, policy) = WithTypedMatter(LiveTypes, type);
+        SubjectOf(h, MatterId)["sprk_mattertype"] = value is int option ? new OptionSetValue(option) : value;
 
-        var result = await BatchPassAsync(h, policy, batch, codes: MatterTypeCode);
+        var result = await BatchPassAsync(h, policy, batch);
 
         (result.Baselined, result.WillRaise).Should().Be(live ? (0, 1) : (1, 0));
-        h.Sysadmin.FactReads.Where(q => q.EntityName == "sprk_mattertype_ref").Should().ContainSingle()
-            .Which.Criteria.Conditions.Single().Values.Should().Equal(TypeRowId);
-    }
-
-    [Fact]
-    public async Task Baseline_ALookupThatIsEmpty_IsAMissingCode_AndNeedsNoMatchColumn()
-    {
-        var (h, batch, policy) = WithTypedMatter();
-        SubjectOf(h, MatterId).Attributes.Remove("sprk_mattertype");
-
-        (await BatchPassAsync(h, policy, batch)).Baselined.Should().Be(1);
     }
 
     [Theory]
-    [InlineData("no match column")]
-    [InlineData("code row not returned")]
+    [InlineData(LiveTypes, "Lookup")]
+    [InlineData(LiveTypes, "Customer")]
+    [InlineData(LiveTypes, null)]      // the metadata does not say
+    [InlineData(LiveTypes, "missing")] // nor does it know the column
+    [InlineData(StampedTypes, "Lookup")]
+    public async Task Baseline_APolicyWithARuleThatTestsACodeOnALookup_IsRefused(string rules, string? type)
+    {
+        var (h, batch, policy) = WithTypedMatter(rules, type);
+        SubjectOf(h, MatterId).Attributes.Remove("sprk_mattertype"); // no row says that it is one
+
+        (await BatchPassAsync(h, policy, batch)).Should()
+            .BeEquivalentTo(new SignalBaselineResult(SignalBaselineOutcome.Refused, SignalBaseline.CodeColumnNotComparable));
+
+        ShouldHaveWrittenNothing(h);
+        h.Sysadmin.Fetches.Should().BeEmpty("nothing is evaluated");
+        h.Sysadmin.Guard.Proof.Should().Be(0, "no run begins");
+    }
+
+    [Fact]
+    public async Task Baseline_ACodeLookupThatNoRuleTests_IsNotRead()
+    {
+        var (h, batch, policy) = WithTypedMatter("""{"liveWhen":[{"name":"open","when":[{"statusIn":["1"]}]}]}""", "Lookup");
+        SubjectOf(h, MatterId)["sprk_mattertype"] = new EntityReference("sprk_mattertype_ref", Guid.NewGuid());
+
+        (await BatchPassAsync(h, policy, batch)).Should().BeEquivalentTo(new SignalBaselineResult(SignalBaselineOutcome.Completed) { WillRaise = 1 });
+
+        h.Sysadmin.FactReads.Should().ContainSingle().Which.ColumnSet.Columns.Should()
+            .BeEquivalentTo(SignalGuardTerms.BatchColumn, "sprk_matterstatus");
+    }
+
+    [Theory]
     [InlineData("subject not returned")]
     [InlineData("another type of value")]
     public async Task Baseline_AFactThatCannotBeDetermined_FailsThePolicy(string what)
     {
-        var (h, batch, policy) = WithTypedMatter();
-        h.Sysadmin.CodeRows.Add(new Entity("sprk_mattertype_ref", TypeRowId) { ["sprk_mattertypecode"] = "TAX" });
-        if (what == "code row not returned") h.Sysadmin.FactsWithheld.Add(TypeRowId);
+        var (h, batch, policy) = WithTypedMatter(LiveTypes, "String");
         if (what == "subject not returned") h.Sysadmin.FactsWithheld.Add(MatterId);
         if (what == "another type of value") SubjectOf(h, MatterId)["sprk_mattertype"] = 7;
 
-        var result = await BatchPassAsync(h, policy, batch, codes: what == "no match column" ? null : MatterTypeCode);
+        var result = await BatchPassAsync(h, policy, batch);
 
         (result.Outcome, result.Reason, result.PolicyCode).Should().Be((SignalBaselineOutcome.Failed, SignalBaseline.PolicyFailed, PolicyCode));
         ShouldHaveWrittenNothing(h);
     }
 
-    private static (Harness H, Guid Batch, ImportTriggerPolicy Policy) WithTypedMatter()
+    /// <summary>A batch whose policy has the rules given for matters, and whose matter type column has the type given.</summary>
+    private static (Harness H, Guid Batch, ImportTriggerPolicy Policy) WithTypedMatter(string rules, string? type)
     {
-        var policy = TriggerPolicy(("sprk_matter", LiveTypes, true));
+        var policy = ImportTriggerPolicy.Parse($$"""
+            {"schemaVersion":1,"default":"baseline",
+             "columns":{"sprk_matter":{"sprk_matterstatus":"status","sprk_mattertype":"code"} },"tables":{"sprk_matter":{{rules}} } }
+            """);
         var h = new Harness().WithThresholdPolicy().WithMatterUtilization(MatterId, 95m, "MAT-1");
+        var types = h.Sysadmin.Guard.ColumnTypes;
+        if (type == "missing") types.Remove(("sprk_matter", "sprk_mattertype"));
+        else types[("sprk_matter", "sprk_mattertype")] = type;
         var batch = BaseliningBatch(h, policy);
         InBatch(SubjectOf(h, MatterId), batch, live: true);
-        SubjectOf(h, MatterId)["sprk_mattertype"] = new EntityReference("sprk_mattertype_ref", TypeRowId);
         return (h, batch, policy);
     }
 
@@ -542,14 +973,7 @@ public partial class SignalReevaluationJobTests
         h.WithMatterHit(OtherMatterId);
         InBatch(SubjectOf(h, OtherMatterId), batch, live: false);
 
-        var calls = new List<SignalBaselineResult>();
-        string? cursor = null;
-        do
-        {
-            calls.Add(await BatchPassAsync(h, MattersAndCommunications, batch, cursor, cap: 1));
-            cursor = calls[^1].Cursor;
-        }
-        while (cursor is not null && calls.Count < 10);
+        var calls = await WholePassAsync(h, MattersAndCommunications, batch, cap: 1);
 
         calls.Select(c => (c.Outcome, c.Baselined, c.Cursor)).Should().Equal(
             (SignalBaselineOutcome.More, 1, "B-RULE"),
@@ -641,6 +1065,21 @@ public partial class SignalReevaluationJobTests
 
         h.Org.Updates.Should().BeEmpty();
         h.Org.ConditionalUpdates.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)] // the record is outside the matter the policy is limited to
+    public async Task BaselineRecord_KeepsToThePolicysMatter(bool own)
+    {
+        var h = new Harness().WithPathBPolicy().WithMatterHit(MatterId).WithMatterHit(OtherMatterId);
+        h.Sysadmin.SetMatterScope(PolicyCode, own ? MatterId : OtherMatterId);
+        SubjectOf(h, MatterId)[SignalGuardTerms.FlagColumn] = true;
+
+        (await BaselineOf(h).BaselineRecordAsync("sprk_matter", MatterId)).Baselined.Should().Be(own ? 1 : 0);
+
+        h.Org.Rows.Values.Select(r => r.GetAttributeValue<string>("sprk_dedupekey")).Should()
+            .BeEquivalentTo(own ? new[] { Key(PolicyCode, "sprk_matter", MatterId, 1) } : []);
     }
 
     [Fact]

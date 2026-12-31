@@ -628,6 +628,8 @@ public sealed class SignalReevaluationJob : IScheduledJob
     /// hits are planned without either: what would raise later is baselined now.</para>
     /// <para><b>Repeating.</b> A subject whose latest Signal is Baselined is planned again only when the condition moved since. A witness dated
     /// after this moment stays newer than any baseline, so it is no reason to write another.</para>
+    /// <para><b>A read that fails is no refusal.</b> When a hit's core record or owner could not be read, the policy fails and nothing more is
+    /// written. The writer marks that case with an inner exception (<see cref="SignalHit.CoreRefusalCause"/>); an answer of "none" has none.</para>
     /// <para>§11: <i>Existing</i> - <see cref="EvaluatePolicyAsync"/> evaluates, plans and writes one policy. <i>Extension</i> - it also closes and
     /// raises, which a baseline pass must not; the two share <see cref="PrepareAsync"/>, the evaluator, the planner and the writer. <i>Cost of doing
     /// nothing</i> - releasing a batch, or clearing a record's flag, raises a Signal for every old condition.</para>
@@ -642,9 +644,9 @@ public sealed class SignalReevaluationJob : IScheduledJob
         }
 
         var baselined = 0;
-        var refused = 0;
         try
         {
+            ct.ThrowIfCancellationRequested();
             var counts = new RunCounts();
             if (await PrepareAsync(policy, counts, ct).ConfigureAwait(false) is not var (spec, matterScope))
             {
@@ -660,7 +662,6 @@ public sealed class SignalReevaluationJob : IScheduledJob
 
             var hits = new List<SignalHit>();
             var existing = new List<ExistingSignal>();
-            var quietWindowDays = PredicateCompiler.DefaultQuietWindowDays;
             foreach (var subject in subjects is null ? new Guid?[] { null } : subjects.Select(id => (Guid?)id))
             {
                 var evaluation = await _evaluator.EvaluateWithWitnessesAsync(spec, subject, run, ct).ConfigureAwait(false);
@@ -674,7 +675,6 @@ public sealed class SignalReevaluationJob : IScheduledJob
                     throw new InvalidOperationException($"Policy {policy.Code}: the evaluation of one subject returned another.");
                 }
 
-                quietWindowDays = evaluation.QuietWindowDays;
                 if (evaluation.Hits.Count == 0) continue;
                 hits.AddRange(evaluation.Hits);
                 existing.AddRange((await ReadPolicySignalsAsync(
@@ -682,53 +682,93 @@ public sealed class SignalReevaluationJob : IScheduledJob
                     .Select(s => s with { SuppressedUntil = null }));
             }
 
+            if (hits.FirstOrDefault(h => h.CoreRefusalCause?.InnerException is not null) is { } unread)
+            {
+                throw new InvalidOperationException(
+                    $"The core record or owner of {unread.SubjectEntity} {unread.SubjectId:D} could not be read.", unread.CoreRefusalCause);
+            }
+
             var notLive = await scope.NotLiveAsync(spec, hits, ct).ConfigureAwait(false);
             var isThreshold = RuleBodySchemaValidator.TryParseRuleType(spec.RuleType, out var ruleType) && ruleType == RuleType.Threshold;
             var now = _timeProvider.GetUtcNow();
             var live = SignalEpisodePlanner.Plan(
-                spec.Lane, quietWindowDays, now, hits.Where(h => !notLive.Contains(h.SubjectId)).ToList(), existing, isThreshold: isThreshold);
+                spec.Lane, quietWindowDays: 0, now, hits.Where(h => !notLive.Contains(h.SubjectId)).ToList(), existing, isThreshold: isThreshold);
             var plan = SignalEpisodePlanner.Plan(
                 spec.Lane, quietWindowDays: 0, now, hits.Where(h => notLive.Contains(h.SubjectId)).ToList(), existing, isThreshold: isThreshold);
             LogRefusedCores(policy, plan);
-            refused += plan.RefusedHits.Count;
+            var refused = plan.RefusedHits.Count;
+
+            // Newer than any baseline, so it raises once its rows count, baselined or not.
+            bool RaisesAnyway(SignalHit hit) => spec.Lane == SignalWriter.LaneDecide && SignalEpisodePlanner.HasEvidenceAfter(hit, now.UtcDateTime);
+            // At most: every live hit that can raise now or after a mute or quiet window, and the hits that are not live but raise all the same.
+            var willRaise = live.Creates.Count + live.RefusedHits.Count
+                + plan.Creates.Count(c => c.ReplacesSignalId is not null || RaisesAnyway(c.Hit));
 
             var alreadyBaselined = existing.GroupBy(s => s.SubjectId).Select(g => g.MaxBy(s => s.Episode)!)
                 .Where(s => s.IsResolved && s.Resolution == SignalWriter.ResolutionBaselined).Select(s => s.SubjectId).ToHashSet();
             var creates = plan.Creates
                 .Where(c => c.ReplacesSignalId is null // an open Signal of another core record is not this pass's to close
-                    && !(spec.Lane == SignalWriter.LaneDecide && alreadyBaselined.Contains(c.Hit.SubjectId)
-                        && SignalEpisodePlanner.HasEvidenceAfter(c.Hit, now.UtcDateTime)))
+                    && !(alreadyBaselined.Contains(c.Hit.SubjectId) && RaisesAnyway(c.Hit)))
                 .ToList();
-            var writes = creates.Take(cap).ToList();
-            // Task 145 (D-123): the same filter as every other create.
-            var evidence = await _suppression.EvidenceWithinPartitionAsync(policy.Code, writes.Select(c => c.Hit).ToList(), ct).ConfigureAwait(false);
-            foreach (var create in writes)
-            {
-                await scope.BeforeWriteAsync(ct).ConfigureAwait(false);
-                var hit = create.Hit with { Evidence = evidence[(create.Hit.SubjectEntity, create.Hit.SubjectId)] };
-                SignalWriteResult result;
-                try
-                {
-                    result = await _writer.WriteAsync(BuildRequest(policy, spec, hit, create.Episode) with { Baselined = true }, ct).ConfigureAwait(false);
-                }
-                catch (Exception ex) when (ex is SignalWriterEscalationException or SignalSentenceTemplateException or ArgumentException)
-                {
-                    // The writer's own refusal of this hit, which every pass would meet now. Counted, so the caller knows of it.
-                    refused++;
-                    _logger.LogWarning(
-                        "Policy {PolicyCode}: {SubjectEntity} {SubjectId} could not be baselined ({ExceptionType}).",
-                        policy.Code, hit.SubjectEntity, hit.SubjectId, ex.GetType().Name);
-                    continue;
-                }
+            var baselinedSubjects = alreadyBaselined
+                .Except(creates.Select(c => c.Hit.SubjectId)).Except(plan.RefusedHits.Select(h => h.SubjectId)).ToHashSet();
 
-                if (result.IsSkipped) refused++;
-                else if (result.Created) baselined++;
-                else return new PolicyBaseline(PolicyBaselineState.Failed, baselined, 0, refused); // its Signals changed since they were read
+            // The cap counts what is written, so refused hits never use it up. A batch is never larger than what may still be written.
+            var next = 0;
+            while (next < creates.Count && baselined < cap)
+            {
+                var batch = creates.GetRange(next, Math.Min(creates.Count - next, cap - baselined));
+                next += batch.Count;
+                // Task 145 (D-123): the same filter as every other create.
+                var evidence = await _suppression.EvidenceWithinPartitionAsync(policy.Code, batch.Select(c => c.Hit).ToList(), ct).ConfigureAwait(false);
+                foreach (var create in batch)
+                {
+                    ct.ThrowIfCancellationRequested(); // the lease may be lost
+                    var hit = create.Hit with { Evidence = evidence[(create.Hit.SubjectEntity, create.Hit.SubjectId)] };
+                    SignalWriteResult result;
+                    try
+                    {
+                        result = await _writer.WriteAsync(BuildRequest(policy, spec, hit, create.Episode) with { Baselined = true }, ct).ConfigureAwait(false);
+                    }
+                    catch (SignalWriterEscalationException ex) when (ex.Reason == OntologyWriterFailureReason.OwnerReadBackFailed)
+                    {
+                        baselined++; // it is written; only reading its owner back failed
+                        throw;
+                    }
+                    catch (Exception ex) when (
+                        ex is SignalWriterEscalationException { InnerException: null } or SignalSentenceTemplateException or ArgumentException)
+                    {
+                        // The writer's own refusal of this hit, which every pass would meet now. Counted, so the caller knows of it.
+                        refused++;
+                        _logger.LogWarning(
+                            "Policy {PolicyCode}: {SubjectEntity} {SubjectId} could not be baselined ({ExceptionType}).",
+                            policy.Code, hit.SubjectEntity, hit.SubjectId, ex.GetType().Name);
+                        continue;
+                    }
+
+                    if (result.IsSkipped)
+                    {
+                        refused++;
+                    }
+                    else if (result.Created)
+                    {
+                        baselined++;
+                        baselinedSubjects.Add(hit.SubjectId);
+                    }
+                    else
+                    {
+                        return new PolicyBaseline(PolicyBaselineState.Failed, baselined); // its Signals changed since they were read
+                    }
+                }
             }
 
-            return creates.Count > writes.Count
-                ? new PolicyBaseline(PolicyBaselineState.More, baselined, 0, refused)
-                : new PolicyBaseline(PolicyBaselineState.Done, baselined, live.Creates.Count, refused);
+            return next < creates.Count
+                ? new PolicyBaseline(PolicyBaselineState.More, baselined)
+                : new PolicyBaseline(PolicyBaselineState.Done, baselined, willRaise, refused) { BaselinedSubjects = baselinedSubjects };
+        }
+        catch (Exception ex) when (scope.IsLeaseLost && ex is not SignalEvaluationRefusedException)
+        {
+            return new PolicyBaseline(PolicyBaselineState.Failed, baselined); // the caller asks the scope why
         }
         catch (SignalPolicyUnevaluableException unevaluable)
         {
@@ -743,7 +783,7 @@ public sealed class SignalReevaluationJob : IScheduledJob
             _logger.LogError(OntologyWriterEvents.EvaluatorPolicyFailed, ex,
                 "Policy {PolicyCode} could not be baselined ({ExceptionType}); {Baselined} Signal(s) were written before it stopped.",
                 policy.Code, ex.GetType().Name, baselined);
-            return new PolicyBaseline(PolicyBaselineState.Failed, baselined, 0, refused);
+            return new PolicyBaseline(PolicyBaselineState.Failed, baselined);
         }
     }
 
@@ -2435,8 +2475,8 @@ internal interface ISignalBaselineScope
     /// <summary>The subjects of <paramref name="hits"/> that are not live. A fact that cannot be determined throws, and nothing is planned.</summary>
     Task<IReadOnlySet<Guid>> NotLiveAsync(SignalEvaluationPolicy policy, IReadOnlyList<SignalHit> hits, CancellationToken ct);
 
-    /// <summary>Asked before each write; throws when the pass may not write any more.</summary>
-    Task BeforeWriteAsync(CancellationToken ct);
+    /// <summary>True once the pass no longer holds its lease; its token is cancelled then, so nothing more is written.</summary>
+    bool IsLeaseLost { get; }
 }
 
 /// <summary>How one policy's part of a baseline pass ended.</summary>
@@ -2455,10 +2495,17 @@ internal enum PolicyBaselineState
     Failed,
 }
 
-/// <param name="WillRaise">The live hits the planner would raise; known only when <see cref="PolicyBaselineState.Done"/>.</param>
+/// <param name="Baselined">The Signals written, whatever the state.</param>
+/// <param name="WillRaise">At most how many of the hits raise a Signal once the rows count; known only when
+/// <see cref="PolicyBaselineState.Done"/>.</param>
 /// <param name="Refused">Hits that are not live and that the writer refused to write a Signal for (no core record or owner, a sentence that
-/// cannot be rendered). They raise as soon as the writer accepts them.</param>
-internal sealed record PolicyBaseline(PolicyBaselineState State, int Baselined = 0, int WillRaise = 0, int Refused = 0);
+/// cannot be rendered); known only when <see cref="PolicyBaselineState.Done"/>. They raise as soon as the writer accepts them.</param>
+internal sealed record PolicyBaseline(PolicyBaselineState State, int Baselined = 0, int WillRaise = 0, int Refused = 0)
+{
+    /// <summary>The hits that are not live whose latest Signal is Baselined now, written by this pass or before it; filled only when
+    /// <see cref="PolicyBaselineState.Done"/>.</summary>
+    public IReadOnlySet<Guid> BaselinedSubjects { get; init; } = new HashSet<Guid>();
+}
 
 /// <summary>One existing <c>sprk_signal</c> of a policy, as the planner needs it (task 031). <c>Partition</c> (#1661, D-123): the Signal's
 /// secure-family partition, set by <see cref="SignalSuppressionService.ReconcileAsync"/> for every Signal of a record that carries a live

@@ -58,33 +58,45 @@ Built 2026-12-31. Nothing calls it yet; 045 calls `BaselineBatchAsync`, 046 `Bas
 
 ### What it does
 
-- **Batch.** Refuses unless the batch is in Baselining and the policy's own hash, the caller's hash and the hash on the batch are the same. Evaluates the enabled policies in the order of their codes with that one batch counting, and writes a Baselined Signal for each hit that is not live: status, resolution, `sprk_resolvedon` and `sprk_lastevaluated` (equal) in the one create. No Work Item, no Decision Record, no roll-up, no change to any other Signal.
+- **Batch.** Refuses unless the batch is in Baselining and the policy's own hash, the caller's hash and the hash on the batch are the same, and no rule tests a code on a lookup column (below). Evaluates the enabled policies in the order of their codes with that one batch counting, and writes a Baselined Signal for each hit that is not live: status, resolution, `sprk_resolvedon` and `sprk_lastevaluated` (equal) in the one create. No Work Item, no Decision Record, no roll-up, no change to any other Signal.
 - **Record.** The run counts that one flagged id, as a subject and inside `exists`; the batch and history terms still hold for it. Only the subjects that depend on it are evaluated: the record itself, and the record each `exists` clause over its table joins it to. A record that is not flagged is left alone, because its conditions count already. The flag stays; 046 clears it.
-- **Live.** Decide lane: the subject is live and, when the hit has dated witnesses, at least one of those is. Do lane and Threshold: the subject alone. A row outside the scope is live. A Do item due today (UTC) or later stays live where `OpenFutureDoLaneLive` says so. A Do item due before today is baselined and listed, also when the trigger policy makes its subject live.
+- **Live.** Decide lane: the subject is live and, when the hit has dated witnesses, at least one of those is. Do lane and Threshold: the subject alone. A row outside the scope is live. A Do item whose subject is not live still stays live when it is due today (UTC) or later and `OpenFutureDoLaneLive` says so; when it was due before today it is baselined and listed. A past-due item whose subject is live raises and is not listed.
 - **Witnesses** come in `SignalHit.Witnesses`, every page, with an empty date as null. `Evidence` is unchanged.
-- **Facts.** Read by id, only for the hits and their dated witnesses. A choice compares as its option number, a text trimmed, a lookup through the match column of the row it names. Blank is a missing code. A row that does not come back, a lookup without a match column, or another type of value fails the policy.
-- **Result.** `Completed`, `More` (cap reached), `Busy`, `Refused` or `Failed`, with the counts and the past-due list (policy code, table, id) of this call only. A policy that is not done is in neither the will-raise count nor the list, so the calls of one pass add up. The cursor is the code of the policy to go on with. A pass stops at the first policy that fails.
+- **Facts.** Read by id, only for the hits and their dated witnesses, and only the columns a live rule tests. A choice compares as its option number, a text trimmed. Blank is a missing code. A row that does not come back, or another type of value, fails the policy.
+- **Codes on a lookup column.** The stored trigger policy does not say which column of a reference table its codes are. A policy with a rule that tests a code (`code` or `statusIn`, in `liveWhen` or `dontMonitorWhen`) on a column that is not a choice, state, status or text by the table's metadata is therefore refused as `code_column_not_comparable`, before anything is evaluated; also when the metadata does not give the type. A code column that no rule tests refuses nothing. The design that replaces this is below.
+- **Result.** `Completed`, `More` (cap reached), `Busy`, `Refused` or `Failed`, with this call's counts, its past-due list (policy code, table, id) and the codes of the policies passed over. A policy that is not done adds only the Signals written, whatever stopped it, so the calls of one pass add up. The cursor is the code of the policy to go on with; a call that ends before its first policy returns the cursor it was given. A pass stops at the first policy that fails.
+- **Past-due list.** Only items whose latest Signal is Baselined, by this pass or an earlier one: not an item with an open Signal, and not a refused one.
+- **Cap.** It counts the Signals written. Hits the writer refuses do not use it up.
 - **Repeating** writes nothing twice.
 
 ### Decisions
 
-- **Lease.** The nightly run holds no lease per policy; the scheduler holds one lease for the job, for the whole run. The pass takes that same lease, renews it before a write, and stops as `Busy` when it is lost. A scheduled run that falls due meanwhile is skipped by the scheduler, not postponed. Event triggers and the re-evaluation after a publish take no lease; when one of them writes the same episode first, the pass leaves that Signal as it is and stops, and the next call goes on.
+- **Lease.** The nightly run holds no lease per policy; the scheduler holds one lease for the job, for the whole run. The pass takes that same lease and renews it in the background as the scheduler does (`ScheduledJobLeaseHold`, now public), also during a long evaluation. When the lease is lost it is cancelled, writes nothing more and ends as `Busy`. A call that runs longer than two hours, the scheduler's own default for a run, ends as `Failed` (`ran_too_long`). A scheduled run that falls due meanwhile is skipped by the scheduler, not postponed. Event triggers and the re-evaluation after a publish take no lease; when one of them writes the same episode first, the pass leaves that Signal as it is and stops, and the next call goes on.
 - **No mute and no quiet window** for the hits that are not live: both only delay a raise, so without this the Signal would come later.
-- **Will-raise is an upper bound**: a suppression in force is not taken off.
-- **Refused** counts the hits the writer refuses (no owner or core record, also when reading it failed). They are not baselined and raise later, so the caller repeats the pass or shows them before it goes on.
-- A policy that no pass evaluates (tenant scope, a matter scope on another table, a column this environment does not have) is passed over. A policy without a version in force, or with an invalid rule, fails the pass.
+- **Will-raise is an upper bound.** It counts the live hits, also those that a mute, a quiet window or a refused core record holds back now, and the hits that are not live but raise all the same: with evidence dated after the pass, or with an open Signal of another core record, which the next run replaces. The refused hits that are not live come on top, in `Refused`.
+- **Refused** counts the hits that are not live and that the writer refuses for good (no owner or core record, a rule text that cannot be filled in). They are not baselined and raise as soon as the writer accepts them, so the caller repeats the pass or shows them before it goes on. A core record or owner whose read fails is no refusal: the policy fails, and nothing more is planned or written.
+- A policy that no pass evaluates (tenant scope, a matter scope on another table, a column this environment does not have) is passed over, and its code is in the result (`PassedOver`). A policy without a version in force, or with an invalid rule, fails the pass.
+
+### Codes on lookup columns: the agreed design
+
+Agreed with the rules owner; needed before 045 runs a batch whose policy tests such a column.
+
+- The trigger policy keeps the text of the match column as its code.
+- Validation resolves each code to exactly one row of the reference table and stores the spelling of that table. A code that matches none, or more than one, is an error there.
+- The reference table and the match column go into the stored policy, so the approved hash covers them. They are added only when a rule tests such a column; the hash of any other policy stays as it is.
+- Every user of the policy compares that text; the import, which compares record ids today (`PolicyStep.MonitoringOf`), is changed with it.
+- The pass resolves each code again and fails when one no longer names exactly one row.
 
 ### Known limits
 
-- A witness dated after the pass is newer than any baseline and raises once its row counts. It is baselined once, not at every call.
+- A witness dated after the pass is newer than any baseline and raises once its row counts. It is baselined once, not at every call, and it is in the will-raise count.
+- A hit whose clause has only witnesses without a date is judged by its subject alone. Clearing a flag can therefore raise an old condition.
+- Clearing a flag after the batch pass but before the release adds hits the pass did not see. The pass is needed again before the release (045, 046).
+- Each policy is read when its turn comes. A version published between two calls of one pass is used from then on; the policies done before it are not evaluated again.
+- More than 100,000 hits or Signals for one policy: the read stops there and the policy fails.
+- **Reads per hit.** The core record and the owner are derived for every hit, live or not, and again for each Signal written: a few reads each. The record type of a core table is read once per evaluation, no longer per hit; the write still reads it.
 - A date is compared by its stored UTC day; the import compares the day the source shows. A row on the cutoff day can differ.
-- A column that is empty and one the BFF may not read look the same. The policy's columns are not checked for field security.
-
-### Open questions
-
-1. Where the caller gets the match column of each code lookup. It is in the mapping version, which only the onboarding staging holds, and `OnboardingStagedReportReader` has three fixed reads. Built: a required input (`codeColumns`).
-2. The import compares a reference lookup by its record id (`PolicyStep.MonitoringOf`), the pass by its match column. Until both use one form, the counts the approver saw can differ from the pass.
-3. Whether a past-due Do item of a live subject is baselined (built) or raises.
+- A column the BFF cannot read counts as empty.
 
 ### Component justification (CLAUDE.md section 11)
 
@@ -93,4 +105,5 @@ Built 2026-12-31. Nothing calls it yet; 045 calls `BaselineBatchAsync`, 046 `Bas
 | `SignalBaseline` with `SignalBaselineResult`, `SignalBaselineOutcome`, `SignalBaselineItem` | `SignalReevaluationJob` evaluates every policy, but raises | A scheduled job may not depend on the lease (`WorkloadPlacementGuardTests`), and which hits are live is a question of the import; the evaluation, planning and writing are the job's (`BaselinePolicyAsync`) | A release or a cleared flag raises a Signal for every old condition |
 | `SignalWitness`, `SignalHit.Witnesses` | `SignalHit.Evidence` holds the latest row per clause and is stored on the Signal | A property on the hit, filled only for a baseline pass | A clause with one old and one new row is judged by one of them |
 | `SignalWriteRequest.Baselined` | `SignalWriter.WriteAsync` creates open Signals | A property on the request | Create and then close leaves open Signals behind when it stops halfway |
-| `despiteFlag` on `BeginRunAsync` | `alsoCounted`, the same for a batch | A second optional argument; `SignalBaselineRunGuardTests` allows both in `SignalBaseline` only | The flagged record stays hidden from its own pass and raises when the flag is cleared |
+| `ScheduledJobLeaseHold` made public | The scheduler's own renewal, internal until now | Reused as it is; only its visibility changed | A second renewal in the BFF, or a lease that expires during a long evaluation |
+| `despiteFlag` on `BeginRunAsync` | `alsoCounted`, the same for a batch | A second optional argument; `SignalBaselineRunGuardTests` allows both in `SignalBaseline` only, and the setting of `Baselined` in the pass only | The flagged record stays hidden from its own pass and raises when the flag is cleared |

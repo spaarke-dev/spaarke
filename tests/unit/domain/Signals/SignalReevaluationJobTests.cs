@@ -3089,10 +3089,13 @@ public partial class SignalReevaluationJobTests
         {
             ["sprk_communication"] = new(),
         };
-        /// <summary>Data-onboarding task 041: the rows a code lookup names, the reads by id a baseline pass sent, and the rows it is not given.</summary>
-        public List<Entity> CodeRows { get; } = new();
+        /// <summary>Data-onboarding task 041: the reads by id a baseline pass sent, and the rows it is not given.</summary>
         public List<QueryExpression> FactReads { get; } = new();
         public HashSet<Guid> FactsWithheld { get; } = new();
+
+        /// <summary>Data-onboarding task 041: the token of the evaluator's last read, for a test that waits until the run is stopped.</summary>
+        public CancellationToken LastFetchToken { get; private set; }
+        public CancellationToken LastQueryToken { get; private set; }
 
         /// <summary>Data-onboarding task 041: the witness read answered in pages of this size; null: in one.</summary>
         public int? WitnessPageSize { get; set; }
@@ -3367,6 +3370,7 @@ public partial class SignalReevaluationJobTests
 
         public Task<EntityCollection> RetrieveMultipleAsync(QueryExpression query, CancellationToken ct = default)
         {
+            LastQueryToken = ct;
             if (FaultOn?.Invoke(query) is { } fault) throw fault;
             if (Guard.Answer(query, table => (SubjectRows.GetValueOrDefault(table) ?? []).Concat(WitnessRows.GetValueOrDefault(table) ?? [])) is { } guarded) return Task.FromResult(guarded);
             if (query.EntityName is "sprk_invoice" or "sprk_invoiceapproval"
@@ -3375,13 +3379,12 @@ public partial class SignalReevaluationJobTests
                 return Task.FromResult(Spend.Answer(query)); // task 165b-4: counted spend's row and keyed reads
             }
 
-            // Data-onboarding task 041: the baseline pass's reads by id (rows with their batch, and the rows their code lookups name).
+            // Data-onboarding task 041: the baseline pass's reads by id (rows with their batch).
             if (query.Criteria.Conditions is [{ Operator: ConditionOperator.In } byRowId] && byRowId.AttributeName == query.EntityName + "id"
-                && (CodeRows.Any(r => r.LogicalName == query.EntityName) || query.ColumnSet.Columns.Contains(SignalGuardTerms.BatchColumn)))
+                && query.ColumnSet.Columns.Contains(SignalGuardTerms.BatchColumn))
             {
                 FactReads.Add(query);
-                return Task.FromResult(new EntityCollection(CodeRows
-                    .Concat(SubjectRows.GetValueOrDefault(query.EntityName) ?? [])
+                return Task.FromResult(new EntityCollection((SubjectRows.GetValueOrDefault(query.EntityName) ?? [])
                     .Concat(WitnessRows.GetValueOrDefault(query.EntityName) ?? [])
                     .Where(r => r.LogicalName == query.EntityName && byRowId.Values.Contains(r.Id) && !FactsWithheld.Contains(r.Id))
                     .Select(r => Project(query, r)).ToList()));
@@ -3787,6 +3790,7 @@ public partial class SignalReevaluationJobTests
         {
             var entity = XElement.Parse(fetch.Query).Element("entity")!;
             var name = entity.Attribute("name")!.Value;
+            LastFetchToken = ct;
             if (FetchFaultOn?.Invoke(name) is { } fetchFault) throw fetchFault;
             if (name is "sprk_invoice" or "sprk_budget") return Task.FromResult(Aggregate(name, entity, fetch.Query));
             Fetches.Add(fetch.Query);
