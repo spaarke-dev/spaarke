@@ -9,7 +9,7 @@ namespace Sprk.Bff.Api.Services.Ai.Safety;
 ///   - Indirect injection attacks embedded in retrieved documents (documentAttack)
 ///
 /// Implementation contract:
-///   - MUST complete in under 100ms (P95) to stay within streaming first-token latency budget.
+///   - MUST end within its own time limit, because the first token waits for it (<see cref="PromptShieldService"/>).
 ///   - MUST fail-open on service unavailability (HTTP 429, 5xx, timeout): log warning and allow.
 ///   - MUST NOT log prompt content or document text (ADR-015: Tier 1 log = identifiers + outcome only).
 /// </summary>

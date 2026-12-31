@@ -16,7 +16,7 @@ namespace Sprk.Bff.Api.Services.Ai.Chat.Middleware;
 /// <list type="number">
 ///   <item>Resets the shared per-turn <see cref="SafetyPerimeterSignal"/>.</item>
 ///   <item>Runs <see cref="IPromptShieldService.ScanAsync"/> over the user message (+ any turn-scoped
-///   citation excerpts). The service enforces its own 100 ms hard deadline and fails open internally
+///   citation excerpts). The service enforces its own time limits and fails open internally
 ///   — this middleware adds NO new timeout.</item>
 ///   <item>If an injection is DETECTED → HARD BLOCK: yields one coherent assistant message through the
 ///   normal token channel and <c>yield break</c>s, so the inner agent (LLM + tool loop) never runs.</item>
@@ -75,6 +75,7 @@ public sealed class PromptShieldChatMiddleware : ISprkChatAgent
     private readonly SafetyPerimeterSignal _signal;
     private readonly string _sessionId;
     private readonly ILogger _logger;
+    private readonly ChatTurnScanInput? _turnInput;
 
     /// <param name="inner">The wrapped agent (rest of the middleware pipeline + core agent).</param>
     /// <param name="rootServices">ROOT provider — a fresh scope is created per turn (never a captured Scoped dep).</param>
@@ -86,13 +87,15 @@ public sealed class PromptShieldChatMiddleware : ISprkChatAgent
         IServiceProvider rootServices,
         SafetyPerimeterSignal signal,
         string sessionId,
-        ILogger logger)
+        ILogger logger,
+        ChatTurnScanInput? turnInput = null)
     {
         _inner = inner ?? throw new ArgumentNullException(nameof(inner));
         _rootServices = rootServices ?? throw new ArgumentNullException(nameof(rootServices));
         _signal = signal ?? throw new ArgumentNullException(nameof(signal));
         _sessionId = sessionId ?? throw new ArgumentNullException(nameof(sessionId));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _turnInput = turnInput;
     }
 
     /// <summary>
@@ -190,8 +193,11 @@ public sealed class PromptShieldChatMiddleware : ISprkChatAgent
                 return null;
             }
 
-            var docs = ExtractSourceDocuments();
-            var request = new PromptShieldRequest(message, docs.Count > 0 ? docs : null);
+            // The parts belong to one composed message. For any other message the whole text is the prompt: never less is scanned.
+            var parts = _turnInput?.ComposedMessage == message ? _turnInput : null;
+            var docs = new List<string>(parts?.Documents ?? []);
+            docs.AddRange(ExtractSourceDocuments());
+            var request = new PromptShieldRequest(parts?.TypedMessage ?? message, docs.Count > 0 ? docs : null);
             return await shield.ScanAsync(request, ct).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)

@@ -90,6 +90,8 @@ public sealed class RulesDataLibraryBoundaryGuardTests
         ["IpReinstatementReader..ctor(writerIdentity)"] = "a delegate (Delegates)",
         ["IpReinstatementRecord.ReadAsync(writerIdentity)"] = "a delegate (Delegates)",
         ["ApplicationDecisionRecord.ChangedByTheBffAsync(changer)"] = "the last writer a stored record names",
+        ["IpFactAssembly.JudgeHistories(me)"] = "the application's own identity, handed on to IpRenewalHistory.Judge",
+        ["IpFactAssembly.JudgeHistories(creators)"] = "what each creator of the rows is, handed on to IpRenewalHistory.Judge",
         ["IpRenewalHistory.Judge(me)"] = "the application's own identity, which a row's creator is compared with",
         ["IpRenewalHistory.Judge(creators)"] = "what each creator of the rows is",
         ["IpRenewalHistory.KindOf(me)"] = "the application's own identity",
