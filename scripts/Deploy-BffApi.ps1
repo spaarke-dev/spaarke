@@ -54,6 +54,11 @@
     process has ended. They are asked again for up to 3 minutes more.
     Default: 30
 
+.PARAMETER BeforeStop
+    With -StopFirst: path of a .ps1 that runs right before the stop command, after every other check. It may wait (for a
+    moment without users or jobs) and it decides: exit 0 stops the app; any other exit code, or an error, ends the deploy
+    with nothing stopped or deployed.
+
 .PARAMETER HealthCheckPath
     Path for health check verification (appended to App Service URL).
     Default: /healthz
@@ -122,6 +127,8 @@ param(
     [ValidateRange(0, 600)]
     [int]$StopWaitSeconds = 30,
 
+    [string]$BeforeStop,
+
     [string]$HealthCheckPath = "/healthz",
 
     [bool]$RollbackOnFailure = $true,
@@ -149,6 +156,11 @@ if ($Environment -ne 'dev' -and -not ($PSBoundParameters.ContainsKey('ResourceGr
 
 if ($StopFirst -and $UseSlotDeploy) {
     Write-Host "ERROR: -StopFirst and -UseSlotDeploy exclude each other: a slot deploy starts the new version beside the old one." -ForegroundColor Red
+    exit 2
+}
+
+if ($BeforeStop -and -not ($StopFirst -and $BeforeStop -like '*.ps1' -and (Test-Path -LiteralPath $BeforeStop -PathType Leaf))) {
+    Write-Host "ERROR: -BeforeStop needs -StopFirst and the path of an existing .ps1 file." -ForegroundColor Red
     exit 2
 }
 
@@ -770,6 +782,13 @@ if ($UseSlotDeploy) {
         $instances = Get-InstanceCount
     } catch {
         throw "$($_.Exception.Message). Nothing was stopped."
+    }
+
+    if ($BeforeStop) {
+        Write-Host "  Running $BeforeStop, which decides about the stop..." -ForegroundColor Gray
+        $global:LASTEXITCODE = 0
+        try { & $BeforeStop | Out-Host } catch { throw "-BeforeStop failed: $($_.Exception.Message). Nothing was stopped or deployed." }
+        if ($LASTEXITCODE -ne 0) { throw "-BeforeStop said no (exit $LASTEXITCODE). Nothing was stopped or deployed." }
     }
 
     $downSince = [System.Diagnostics.Stopwatch]::StartNew()
