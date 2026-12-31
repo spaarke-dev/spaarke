@@ -4221,3 +4221,5 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-31: PR 5129 AGREED at b91648cb5082f7fa7a4ba02931fc987d8bc3c7e7 (fix diff read; their independent pass counts as the second). Merges when all checks are green. The Console with its text goes live before or together with the server; PRs 5124 and 5129 in one build.
 
 - 2026-12-31: landed as agreed (trees checked): PR 5126 2968fdbee1e4ac67aaa9f233c7b99a7bf287a022, PR 5125 51cd699170b0a2a554f9d59d6f90fe82a33b018f; not live yet. PR 5129 AGREED at cd3b2554c037b3215d8678e226bb8e589a8b6824 (replaces b91648cb50: types, a clean merge, one lint exception removed).
+
+- 2026-12-31: review of PR 5130 (rules 408b-2, choice of Tasks) started at 6257124c9fa37d6d3af6d321abec69e8000c201b; no verdict yet.
