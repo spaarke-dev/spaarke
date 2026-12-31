@@ -3,6 +3,8 @@ using System.Security.Claims;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Http;
 using Xunit;
+using static Spaarke.Rules.Data.IpFactAssembly;
+using FactsAlias = Spaarke.Rules.Data.IpFactAssembly;
 
 namespace Spaarke.ArchTests;
 
@@ -21,6 +23,8 @@ namespace Spaarke.ArchTests;
 /// (<see cref="RulesDataLibrary.SettableMembers"/>); a positional property is listed once, as the parameter of its constructor.</item>
 /// <item><b>Who checks every right's reinstatement records is listed</b> (<see cref="EveryRecordCallers"/>): each caller that names
 /// <c>IpReinstatementReader.EveryRecord</c>, with its condition and its reason. <b>Known limit.</b> A function of the caller's own that returns every right is not seen.</item>
+/// <item><b>Who has renewal histories judged is listed</b> (<see cref="JudgeCallers"/>): each caller of <c>IpFactAssembly.JudgeHistories</c>, with the reinstatements it passes and why a
+/// right without an answer is right there.</item>
 /// <item><b>It reaches no BFF, no AI, no Graph and no ASP.NET Core</b>, directly or through what it references (ADR-052).</item>
 /// </list>
 /// <para>Enforced by: this guard (CI and the Stop hook), with must-fire controls (a class that takes, holds and returns each, a new delegate and a new id of a
@@ -50,10 +54,12 @@ public sealed class RulesDataLibraryBoundaryGuardTests
         ["IpReinstatementReader..ctor(writerIdentity)"] = "the identity that writes Decision Records (DecisionRecordUpdateGuardTests pins what the BFF hands in)",
         ["IpReinstatementReader.ReadAsync(mayCheck)"] = "the caller's own answer to which rights' records may be checked, asked before a record is read by its id",
         ["IpReinstatementRecord.ReadAsync(writerIdentity)"] = "the identity that writes Decision Records",
+        ["IpFactPageReader..ctor(secureOwnerTeam)"] = "which team owns the restricted records, asked at the start of a page and again before its results are stored; it throws when that cannot be told",
         ["IpRenewalHistory.LastPaid(paidOn)"] = "which date of the caller's row says when it was paid",
     };
 
     private const string Services = "src/server/api/Sprk.Bff.Api/Services/";
+    private const string Library = "src/server/shared/Spaarke.Rules.Data/";
     private const string Always = "IpReinstatementReader.EveryRecord";
 
     /// <summary>Every place that asks for every right's records ("file: what it passes") and why. Exact: a new one fails. A read whose answer goes to a person
@@ -66,6 +72,7 @@ public sealed class RulesDataLibraryBoundaryGuardTests
         // A caller of IpRenewalPeriodWriter.WouldCreateAsync (none today) makes this reason untrue: that change corrects it, and uac-r2 reviews it.
         [Services + "Ip/Renewals/IpRenewalPeriodWriter.cs: " + Always] = "W3, in the background evaluation only (a person's commit with a renewal part is refused): judges what may be written; hands on a code",
         [Services + "Rules/Execution/Outcomes/Ip/IpRenewalRowReader.cs: " + Always] = "the engine's judgement of what may be written, in a background run and for a person's action; hands on a code, the period's state or a comparison, no record",
+        [Library + "IpFactPageReader.cs: " + Always] = "reads as a background application, for no person, and only rights that were found ordinary before; every answer goes into the judgement of the history",
     };
 
     /// <summary>"file: argument" of every use of the choice in <paramref name="code"/> (path → comment-free code): the text from the comma before it, spaces made one.</summary>
@@ -73,6 +80,32 @@ public sealed class RulesDataLibraryBoundaryGuardTests
         code.SelectMany(f => Regex.Matches(f.Value, @"\bEveryRecord\b", RegexOptions.CultureInvariant).Select(m =>
             $"{f.Key}: {Regex.Replace(f.Value[(f.Value.LastIndexOf(',', m.Index) + 1)..(m.Index + m.Length)], @"\s+", " ", RegexOptions.CultureInvariant).Trim()}"))
             .Order(StringComparer.Ordinal).ToList();
+
+    /// <summary>Every place that has the renewal histories of rights judged ("file: the last argument", the reinstatements it judges with) and why each right has an answer there or
+    /// is rightly without one: <c>IpFactAssembly.JudgeHistories</c> takes a right without an answer for one whose history was not judged. Exact: a third caller goes to uac-r2.</summary>
+    private static readonly IReadOnlyDictionary<string, string> JudgeCallers = new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+        [Services + "Ip/IpFactSource.cs: reinstatements"] = "one right, for a person or the background system: a right without an answer has a history the person may not read in full",
+        [Library + "IpFactPageReader.cs: reinstatements"] = "a page of rights, for no person: a right with an owner without an answer was taken out before, as not read",
+    };
+
+    private const string Judge = "JudgeHistories";
+
+    /// <summary>"file: last argument" of every use of the judgement in <paramref name="code"/>, whatever stands before its name; one that is not a call there is "not called here".</summary>
+    private static List<string> JudgeUses(IReadOnlyDictionary<string, string> code) =>
+        code.SelectMany(f => Regex.Matches(f.Value, $@"\b{Judge}\b(?<call>\s*\()?", RegexOptions.CultureInvariant).Select(m =>
+            $"{f.Key}: {(m.Groups["call"].Success ? RulesDataLibrarySurfaceGuardTests.ArgumentAt(f.Value, m.Index + m.Length, 4) : "not called here")}"))
+            .Order(StringComparer.Ordinal).ToList();
+
+    private static List<string> JudgeCallerTypes(IEnumerable<Type> types) =>
+        IlCallScan.MethodReferences(types)
+            .Where(r => r.Target.DeclaringType == typeof(IpFactAssembly) && r.Target.Name == Judge)
+            .Select(r => IlCallScan.Outermost(r.Caller).Name).Distinct().Order(StringComparer.Ordinal).ToList();
+
+    /// <summary>The server's source and the library's, without the file that declares what is looked for.</summary>
+    private static Dictionary<string, string> CodeWithout(string declaredIn) =>
+        SourceScan.ServerSourceFiles().Select(f => (Path: f, Name: SourceScan.Relative(f).Replace('\\', '/'))).Where(f => f.Name != Library + declaredIn)
+            .ToDictionary(f => f.Name, f => SourceScan.CodeText(SourceScan.ReadLines(f.Path)), StringComparer.Ordinal);
 
     private static List<string> EveryRecordCallerTypes(IEnumerable<Type> types) =>
         IlCallScan.MethodReferences(types)
@@ -90,6 +123,7 @@ public sealed class RulesDataLibraryBoundaryGuardTests
         ["IpReinstatementReader..ctor(writerIdentity)"] = "a delegate (Delegates)",
         ["IpReinstatementRecord.ReadAsync(writerIdentity)"] = "a delegate (Delegates)",
         ["ApplicationDecisionRecord.ChangedByTheBffAsync(changer)"] = "the last writer a stored record names",
+        ["IpFactPageReader..ctor(me)"] = "the BFF's application user, whose renewal rows count; stated by the caller, never the identity that reads",
         ["IpFactAssembly.JudgeHistories(me)"] = "the application's own identity, handed on to IpRenewalHistory.Judge",
         ["IpFactAssembly.JudgeHistories(creators)"] = "what each creator of the rows is, handed on to IpRenewalHistory.Judge",
         ["IpRenewalHistory.Judge(me)"] = "the application's own identity, which a row's creator is compared with",
@@ -175,14 +209,42 @@ public sealed class RulesDataLibraryBoundaryGuardTests
     [Fact(DisplayName = "414c: every caller that has all reinstatement records checked is listed with its condition and its reason")]
     public void EveryRecord_HasListedCallersOnly()
     {
-        var code = SourceScan.ServerSourceFiles().Where(f => !RulesDataLibrary.IsSource(f))
-            .ToDictionary(f => SourceScan.Relative(f).Replace('\\', '/'), f => SourceScan.CodeText(SourceScan.ReadLines(f)), StringComparer.Ordinal);
+        var code = CodeWithout("IpReinstatementReader.cs");
         Assert.Equal(EveryRecordCallers.Keys.Order(StringComparer.Ordinal), EveryRecordUses(code));
         Assert.All(EveryRecordCallers, e => Assert.False(string.IsNullOrWhiteSpace(e.Value), e.Key));
 
         // The compiled code knows no other caller, inside the library either.
         Assert.Equal(EveryRecordCallers.Keys.Select(k => Path.GetFileNameWithoutExtension(k.Split(':')[0])).Order(StringComparer.Ordinal),
             EveryRecordCallerTypes(typeof(Program).Assembly.GetTypes().Concat(RulesDataLibrary.Types)));
+    }
+
+    [Fact(DisplayName = "414c: every caller that has renewal histories judged is listed with the reinstatements it passes and its reason")]
+    public void JudgeHistories_HasListedCallersOnly()
+    {
+        Assert.Equal(JudgeCallers.Keys.Order(StringComparer.Ordinal), JudgeUses(CodeWithout("IpFactAssembly.cs")));
+        Assert.All(JudgeCallers, e => Assert.False(string.IsNullOrWhiteSpace(e.Value), e.Key));
+        Assert.Equal(JudgeCallers.Keys.Select(k => Path.GetFileNameWithoutExtension(k.Split(':')[0])).Order(StringComparer.Ordinal),
+            JudgeCallerTypes(typeof(Program).Assembly.GetTypes().Concat(RulesDataLibrary.Types)));
+    }
+
+    [Fact(DisplayName = "414c control: a third caller of the judgement, other reinstatements, a method kept as a delegate, a using static and an alias fire; a comment does not")]
+    public void JudgeHistories_Controls()
+    {
+        static List<string> Of(string file, string code) =>
+            JudgeUses(new Dictionary<string, string>(StringComparer.Ordinal) { [Services + file] = SourceScan.CodeText(code.Split('\n')) });
+
+        foreach (var before in new[] { "IpFactAssembly.", "", "Facts." })
+        {
+            var added = Assert.Single(Of("Ip/NewReader.cs", $"var h = {before}JudgeHistories(owners, rows, me, creators,\n    reinstatements);"));
+            Assert.Equal(Services + "Ip/NewReader.cs: reinstatements", added);
+            Assert.False(JudgeCallers.ContainsKey(added));
+        }
+
+        Assert.False(JudgeCallers.ContainsKey(Assert.Single(Of("Ip/IpFactSource.cs", "IpFactAssembly.JudgeHistories(owners, rows, me, creators, Filled(reinstatements));"))));
+        Assert.Equal([Services + "Ip/IpFactSource.cs: not called here"], Of("Ip/IpFactSource.cs", "var judge = IpFactAssembly.JudgeHistories;"));
+        Assert.Empty(Of("Ip/NewReader.cs", "// IpFactAssembly.JudgeHistories(a, b, c, d, e)"));
+
+        Assert.Equal([nameof(RulesDataJudges), nameof(RulesDataKeepsTheJudge)], JudgeCallerTypes(typeof(RulesDataJudges).Assembly.GetTypes()));
     }
 
     [Fact(DisplayName = "414c control: a sixth caller, a second use and a dropped condition fire, also in compiled code; a comment and a filter of the caller's own do not")]
@@ -253,6 +315,25 @@ public sealed class RulesDataLibraryBoundaryGuardTests
         "System.Memory", "System.Runtime", "System.Security.Cryptography", "System.ServiceModel.Primitives", "System.Text.Json", "System.Xml.XDocument",
     ];
 
+    /// <summary>"file: count" for every use of the start proof with another source of the user's permissions.</summary>
+    internal static List<string> ProofsWithAnotherSource(IEnumerable<(string File, string Code)> files) =>
+        files.Select(f => (f.File, Count: Regex.Matches(f.Code, @"\bProveWithAsync\b").Count)).Where(f => f.Count > 0).Select(f => $"{f.File}: {f.Count}").ToList();
+
+    [Fact(DisplayName = "414c: the start proof takes the user's permissions from the connection it proves; no code of src/server gives it another source")]
+    public void TheStartProof_AsksTheConnectionItProves() =>
+        Assert.Equal(["src/server/shared/Spaarke.Rules.Data/IpFactReadProof.cs: 2"], // ProveAsync, which makes the source over its own connection, and the method
+            ProofsWithAnotherSource(SourceScan.ServerSourceFiles().Select(f => (SourceScan.Relative(f).Replace('\\', '/'), SourceScan.CodeText(SourceScan.ReadLines(f))))));
+
+    [Fact(DisplayName = "414c control: a proof with another source fires, also when the method is kept as a delegate; a comment and the run's own proof do not")]
+    public void Control_AProofWithAnotherSourceFires()
+    {
+        static List<string> In(params string[] lines) => ProofsWithAnotherSource([("New.cs", SourceScan.CodeText(lines))]);
+
+        Assert.Single(In("await IpFactReadProof.ProveWithAsync(entities, new SdkColumnReadPermissionSource(other), ct);"));
+        Assert.Single(In("var prove = IpFactReadProof.ProveWithAsync;"));
+        Assert.Empty(In("// ProveWithAsync is for tests", "await IpFactReadProof.ProveAsync(entities, ct);"));
+    }
+
     [Fact(DisplayName = "414c: Spaarke.Rules.Data references exactly the listed assemblies")]
     public void ItReferencesOnlyTheListedAssemblies() =>
         Assert.Equal(DirectReferences, AssemblyReferenceWalk.ReferencesOf(RulesDataLibrary.Name).Order(StringComparer.Ordinal));
@@ -305,6 +386,19 @@ internal sealed class RulesDataTakesACaller(ClaimsPrincipal user)
     internal static bool Read(Func<HttpContext, bool> ask) => ask(new DefaultHttpContext());
 
     internal static string? Facts(Sprk.Bff.Api.Services.Rules.Facts.FactCaller caller) => caller.ToString();
+}
+
+/// <summary>MUST FIRE: has histories judged through a <c>using static</c>.</summary>
+internal static class RulesDataJudges
+{
+    internal static object Of(IReadOnlyDictionary<Guid, IpLastingReinstatement> given) =>
+        JudgeHistories([], [], Guid.Empty, new Dictionary<Guid, IpRenewalCreatorKind>(), given);
+}
+
+/// <summary>MUST FIRE: keeps the judgement as a delegate, through an alias.</summary>
+internal static class RulesDataKeepsTheJudge
+{
+    internal static Delegate Of() => FactsAlias.JudgeHistories;
 }
 
 /// <summary>MUST FIRE: takes a person's id, in four spellings, and a delegate.</summary>

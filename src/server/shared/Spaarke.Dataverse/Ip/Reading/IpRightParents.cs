@@ -51,7 +51,7 @@ public sealed class IpRightParents
         [SecureColumn, OwningTeamColumn, OwningUserColumn, RecordColumnSets.AccessPermissionColumn, .. FilingLookups.Select(l => l.Column)];
 
     /// <summary>What is read of a family: its flag, its owner and its Access Permission.</summary>
-    internal static IReadOnlyList<string> FamilyColumns { get; } =
+    public static IReadOnlyList<string> FamilyColumns { get; } =
         [SecureColumn, OwningTeamColumn, OwningUserColumn, RecordColumnSets.AccessPermissionColumn];
 
     /// <summary>The records read; null for one that did not come back.</summary>
