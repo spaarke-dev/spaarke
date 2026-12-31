@@ -11,7 +11,8 @@ Newest first. One section per deploy or rollback: date, surface, commit, who ask
 - **Read-back** 12:17:00Z: exact commit, on master, healthz and healthz/dataverse 200, api/me anonymous 401. The first try at 12:16:16Z stopped on `git fetch` ("incorrect old value provided": another session fetched at the same second), not on the server. Queues 0 active, dead letters unchanged.
 - **Way back:** server 123 `74fdbe80a6` alone, stop-first (snapshot `C:/wtbffe-cfea77076e/deploy/rollback/wwwroot-20261231T113125Z`); nothing to count, IP locks stay.
 - **Watch 12:13Z to 12:47Z PASSED:** 59 requests, 0 with 5xx, 0 exceptions, one process start, no lock fault, no file move. First completed runs: `secure-child-share-reconciliation` 12:17:10Z, `secure-child-reconciliation` 12:20:04Z; 16 of 16 and 9 of 9 runs good. The switched-off rules jobs run with 0 items in a few ms. Queues 0 active and dead letters unchanged at 12:52:44Z. Intake's 401s are its expired sign-in.
-- **IP PASS** (12:54Z to 12:59Z): a right of the family is taken as first filing right, one of another family is refused with nothing changed, clearing works; facts of a right with a parent complete; its rows deleted. Not tried: a screen (none yet). Open look: rules-engine (#5095).
+- **IP PASS** (12:54Z to 12:59Z): a right of the family is taken as first filing right, one of another family is refused with nothing changed, clearing works; facts of a right with a parent complete; its rows deleted. Not tried: a screen (none yet).
+- **rules-engine PASS** (13:01Z, #5095): own test Tasks due today and tomorrow are under Upcoming, not under Overdue; read through the server's route, not on the Console screen; all three test Tasks deleted. A new Task shows after up to 2 minutes (cached list, as before). No look open.
 
 ## 2026-12-31 — Dev build 123: LIVE
 
