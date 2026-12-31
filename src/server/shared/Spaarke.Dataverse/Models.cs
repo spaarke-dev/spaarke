@@ -1439,7 +1439,11 @@ public sealed record TablePrivilege(Guid Id, string Name, string Right);
 /// <param name="Depth">How far it reaches.</param>
 /// <param name="IsFiltered">True when it reaches the records of a filter only, so its depth does not say what it reaches.</param>
 /// <param name="Unit">For a user, the business unit from which the depth counts; empty when Dataverse names none.</param>
-public sealed record HeldPrivilege(Guid Id, Microsoft.Crm.Sdk.Messages.PrivilegeDepth Depth, bool IsFiltered, Guid Unit);
+public sealed record HeldPrivilege(Guid Id, Microsoft.Crm.Sdk.Messages.PrivilegeDepth Depth, bool IsFiltered, Guid Unit)
+{
+    /// <summary>Whether it reaches every row of its table: the whole organisation, without a filter. A depth the platform does not name does not.</summary>
+    public bool ReachesEveryRow => !IsFiltered && Depth == Microsoft.Crm.Sdk.Messages.PrivilegeDepth.Global;
+}
 
 /// <summary>
 /// A one-to-many relationship of a table along which an Assign (an <c>ownerid</c> write) cascades to the child rows
