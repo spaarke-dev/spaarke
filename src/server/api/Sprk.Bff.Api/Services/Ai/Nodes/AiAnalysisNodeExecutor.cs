@@ -6,6 +6,7 @@ using Sprk.Bff.Api.Models.Ai.RecordSearch;
 using Sprk.Bff.Api.Services.Ai.Insights.Composition;
 using Sprk.Bff.Api.Services.Ai.RecordSearch;
 using Sprk.Bff.Api.Services.Ai.Schemas;
+using Sprk.Bff.Api.Services.Ai.Sessions;
 
 namespace Sprk.Bff.Api.Services.Ai.Nodes;
 
@@ -914,7 +915,7 @@ public sealed class AiAnalysisNodeExecutor : INodeExecutor
         {
             sb.AppendLine();
             sb.Append("### Reference: ");
-            sb.AppendLine(result.KnowledgeSourceName);
+            sb.AppendLine(ModelFileName.IfNamed(result.KnowledgeSourceName));
             sb.AppendLine(result.Content);
         }
 
@@ -1340,7 +1341,7 @@ public sealed class AiAnalysisNodeExecutor : INodeExecutor
         {
             sb.AppendLine();
             sb.Append("### Document: ");
-            sb.AppendLine(result.DocumentName);
+            sb.AppendLine(ModelFileName.Of(result.DocumentName));
             sb.AppendLine(result.Content);
         }
 

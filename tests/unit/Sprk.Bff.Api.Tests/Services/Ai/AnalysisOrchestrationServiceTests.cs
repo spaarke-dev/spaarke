@@ -14,6 +14,7 @@ using Sprk.Bff.Api.Models.Ai;
 using Sprk.Bff.Api.Services.Ai;
 using Sprk.Bff.Api.Services.Ai.Export;
 using Xunit;
+using static Sprk.Bff.Api.Tests.Services.Ai.Sessions.ModelFileNameTests;
 
 namespace Sprk.Bff.Api.Tests.Services.Ai;
 
@@ -107,6 +108,41 @@ public class AnalysisOrchestrationServiceTests
             ragProcessor,
             resultPersistence,
             _loggerMock.Object);
+    }
+
+    [Fact]
+    public async Task KnowledgeAndUnreadDocumentTexts_NameTheDocumentInOneForm()
+    {
+        var rag = new Mock<IRagService>();
+        rag.Setup(r => r.SearchAsync(It.IsAny<string>(), It.IsAny<RagSearchOptions>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new RagSearchResponse
+            {
+                Results = [new RagSearchResult { Id = "c1", DocumentId = Guid.NewGuid().ToString(), DocumentName = Name, Content = "Text." }],
+            });
+        var httpContext = new DefaultHttpContext
+        {
+            User = new System.Security.Claims.ClaimsPrincipal(
+                new System.Security.Claims.ClaimsIdentity([new System.Security.Claims.Claim("tid", "t1")], "test")),
+        };
+        var accessor = new HttpContextAccessor { HttpContext = httpContext };
+        var processor = new AnalysisRagProcessor(
+            rag.Object, new RagQueryBuilder(), Mock.Of<Sprk.Bff.Api.Infrastructure.Cache.ITenantCache>(), accessor,
+            PermitAllRetrievalAccessTrim.Instance, Options.Create(new AnalysisOptions()), Mock.Of<ILogger<AnalysisRagProcessor>>());
+        var loader = new AnalysisDocumentLoader(
+            _dataverseServiceMock.Object, _dataverseServiceMock.Object, Mock.Of<ISpeFileOperations>(),
+            TestRecordContainerResolver.ForBusinessUnitContainers(c => true), Mock.Of<ITextExtractor>(),
+            Mock.Of<Sprk.Bff.Api.Infrastructure.Cache.ITenantCache>(), accessor, Mock.Of<ILogger<AnalysisDocumentLoader>>());
+
+        var knowledge = await processor.ProcessRagKnowledgeAsync(
+            [new AnalysisKnowledge { Id = Guid.NewGuid(), Name = "Leases", Type = KnowledgeType.RagIndex }],
+            new Sprk.Bff.Api.Models.Ai.DocumentAnalysisResult { Summary = "A lease." }, "caller", CancellationToken.None);
+        var unread = await loader.ExtractDocumentTextAsync(
+            new DocumentEntity { Id = Guid.NewGuid().ToString(), Name = Name }, CancellationToken.None);
+
+        var content = knowledge.Should().ContainSingle().Subject.Content;
+        ShouldNameTheFileThisWay(content);
+        content.Should().Contain($"### {Shown} (Relevance:");
+        unread.Should().StartWith($"[Document: {Shown}]");
     }
 
     private static AnalysisExecuteRequest CreateRequest(Guid? documentId = null, Guid? actionId = null) => new()

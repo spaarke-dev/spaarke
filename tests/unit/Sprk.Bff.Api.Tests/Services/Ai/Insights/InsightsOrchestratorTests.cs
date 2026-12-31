@@ -15,6 +15,7 @@ using Sprk.Bff.Api.Services.Ai.Insights.Nodes;
 using Sprk.Bff.Api.Services.Ai.Insights.Routing;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
 using Xunit;
+using static Sprk.Bff.Api.Tests.Services.Ai.Sessions.ModelFileNameTests;
 using ExecutorType = Sprk.Bff.Api.Services.Ai.Nodes.ExecutorType;
 
 namespace Sprk.Bff.Api.Tests.Services.Ai.Insights;
@@ -1191,5 +1192,54 @@ public class InsightsOrchestratorTests
 
         result.Results.Should().BeEmpty();
         JsonSerializer.Serialize(result).Should().NotContain(secret).And.NotContain("Restricted.docx");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GroundedPrompt_NamesTheDocumentInOneForm(bool streaming)
+    {
+        _ragServiceMock
+            .Setup(r => r.SearchAsync(It.IsAny<string>(), It.IsAny<RagSearchOptions>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new RagSearchResponse
+            {
+                Query = "q",
+                Results = [new RagSearchResult { Id = "c1", DocumentId = Guid.NewGuid().ToString(), DocumentName = Name, Content = "Text.", Score = 0.9 }],
+                TotalCount = 1,
+            });
+        var prompts = new List<string>();
+        _openAiMock
+            .Setup(o => o.GetCompletionAsync(It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<int?>(), It.IsAny<CancellationToken>()))
+            .Callback((string prompt, string? _, int? _, CancellationToken _) => prompts.Add(prompt))
+            .ReturnsAsync("Answer [1].");
+        _openAiMock
+            .Setup(o => o.StreamCompletionAsync(It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<int?>(), It.IsAny<CancellationToken>()))
+            .Callback((string prompt, string? _, int? _, CancellationToken _) => prompts.Add(prompt))
+            .Returns(NoTokens());
+
+        if (streaming)
+        {
+            var request = new AssistantQueryFacadeRequest(
+                Query: "what is the rent?", ParentEntityType: "matter", ParentEntityId: Guid.NewGuid().ToString(),
+                Subject: $"matter:{Guid.NewGuid()}", ForceMode: "rag", ConversationId: null, PreviousTurnSummary: null,
+                TenantId: TenantId, CallerOid: "caller-oid", CallerPrincipal: new System.Security.Claims.ClaimsPrincipal());
+            await foreach (var _ in CreateSut().AssistantQueryStreamAsync(request)) { }
+        }
+        else
+        {
+            await CreateSut().SearchAsync(new InsightsSearchFacadeRequest(
+                Query: "q", ParentEntityType: "sprk_matter", ParentEntityId: Guid.NewGuid().ToString(), ArtifactType: null,
+                Predicate: null, TopK: 10, TenantId: TenantId, CallerPrincipal: new System.Security.Claims.ClaimsPrincipal()));
+        }
+
+        var sent = prompts.First();
+        ShouldNameTheFileThisWay(sent);
+        sent.Should().Contain($"[1] {Shown} — Text.");
+    }
+
+    private static async IAsyncEnumerable<string> NoTokens()
+    {
+        await Task.CompletedTask;
+        yield break;
     }
 }

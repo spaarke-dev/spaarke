@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Text;
 
@@ -40,6 +41,10 @@ internal static class ModelFileName
 
         return clean.Length <= MaxLength ? clean : Shorten(clean);
     }
+
+    /// <summary><see cref="Of"/> for a name that is there; a blank one stays as it is, so it still counts as no name.</summary>
+    [return: NotNullIfNotNull(nameof(fileName))]
+    public static string? IfNamed(string? fileName) => string.IsNullOrWhiteSpace(fileName) ? fileName : Of(fileName);
 
     /// <summary>Whether the model means this file by <paramref name="name"/>: the name as it is, or as the model was given it.</summary>
     public static bool Matches(string fileName, string name) =>
