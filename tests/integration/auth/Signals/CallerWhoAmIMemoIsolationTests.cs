@@ -125,16 +125,18 @@ public sealed class CallerWhoAmIMemoIsolationTests
         probe.WhoAmIsFor("app-only-dv").Should().Be(1);
     }
 
-    /// <summary>#5028: only Dataverse's refusal of the person is "nobody"; everything else that names nobody is "not answered".</summary>
+    /// <summary>#5028: only Dataverse's word that the person is no user is "nobody"; every other failure is "not answered". The plain question
+    /// still gives null for all of them.</summary>
     [Theory]
-    [InlineData(HttpStatusCode.Unauthorized, "", CallerIdentityState.Nobody)]
     [InlineData(HttpStatusCode.Forbidden, "", CallerIdentityState.Nobody)]
+    [InlineData(HttpStatusCode.NotFound, "", CallerIdentityState.Nobody)]
+    [InlineData(HttpStatusCode.Unauthorized, "", CallerIdentityState.NotAnswered)]
     [InlineData(HttpStatusCode.TooManyRequests, "", CallerIdentityState.NotAnswered)]
     [InlineData(HttpStatusCode.InternalServerError, "", CallerIdentityState.NotAnswered)]
     [InlineData(HttpStatusCode.ServiceUnavailable, "", CallerIdentityState.NotAnswered)]
     [InlineData(HttpStatusCode.OK, "{}", CallerIdentityState.NotAnswered)]
     [InlineData(HttpStatusCode.OK, "not json", CallerIdentityState.NotAnswered)]
-    [InlineData(HttpStatusCode.OK, "{\"UserId\":\"00000000-0000-0000-0000-000000000000\"}", CallerIdentityState.NotAnswered)]
+    [InlineData(HttpStatusCode.OK, "{\"UserId\":\"00000000-0000-0000-0000-000000000000\"}", CallerIdentityState.Nobody)]
     public async Task TheThreeStateIdentity_TellsNobodyFromNotAnswered_AndNeitherCarriesAnIdOrIsRemembered(
         HttpStatusCode status, string body, CallerIdentityState expected)
     {
@@ -147,11 +149,14 @@ public sealed class CallerWhoAmIMemoIsolationTests
             answer.State.Should().Be(expected);
             answer.SystemUserId.Should().BeNull();
 
+            probe.FailNextWhoAmI = (status, body);
+            (await probe.GetCallerSystemUserIdAsync("alice")).Should().BeNull("the plain question keeps one answer for every failure");
+
             (await probe.GetCallerIdentityAsync("alice")).Should().Be(CallerIdentityAnswer.Known(Alice));
             (await probe.GetCallerSystemUserIdAsync("alice")).Should().Be(Alice);
         });
 
-        probe.WhoAmIsFor("alice-dv").Should().Be(2, "the failure is not remembered, and the success is shared by both questions");
+        probe.WhoAmIsFor("alice-dv").Should().Be(3, "neither failure is remembered, and the success is shared by both questions");
     }
 
     [Theory]
@@ -164,6 +169,16 @@ public sealed class CallerWhoAmIMemoIsolationTests
         (await probe.GetCallerIdentityAsync(token)).Should().Be(CallerIdentityAnswer.Nobody);
 
         probe.WhoAmIsFor($"{token}-dv").Should().Be(0);
+    }
+
+    [Fact]
+    public async Task TheThreeStateIdentity_WhenTheServerCannotAsk_IsNotAnswered()
+    {
+        var unconfigured = new WireProbe(string.Empty);
+
+        (await unconfigured.GetCallerIdentityAsync("alice")).Should().Be(CallerIdentityAnswer.NotAnswered);
+
+        unconfigured.WhoAmIsFor("alice-dv").Should().Be(0);
     }
 
     [Fact]
@@ -181,7 +196,7 @@ public sealed class CallerWhoAmIMemoIsolationTests
     public void AnIdentityAnswer_DefaultsToNotAnswered_AndNeverCarriesAnEmptyId()
     {
         default(CallerIdentityAnswer).State.Should().Be(CallerIdentityState.NotAnswered);
-        CallerIdentityAnswer.Known(Guid.Empty).Should().Be(CallerIdentityAnswer.NotAnswered);
+        CallerIdentityAnswer.Known(Guid.Empty).Should().Be(CallerIdentityAnswer.Nobody);
     }
 
     [Theory]

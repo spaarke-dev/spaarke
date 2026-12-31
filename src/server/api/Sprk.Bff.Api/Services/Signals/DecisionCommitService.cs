@@ -1038,6 +1038,7 @@ public sealed class DecisionCommitService
         var signals = first.Signals.Where(s => closedAlready.Contains(s.SignalId)).Concat(closed).ToList();
         var warnings = signals.Where(x => x.Warning is not null).Select(x => x.Warning!).ToList();
         warnings.AddRange(await SuppressAfterRepairAsync(resolution, rows, closed).ConfigureAwait(false));
+        warnings.AddRange(OtherWarnings().Except(warnings).ToList());
         var updated = first with { Signals = signals, Warnings = warnings };
         await TrySetLedgerAsync(tenantId, ledgerKey, prior with { ReviewStart = reviewStart, Outcome = updated }, OutcomeTtl, CancellationToken.None).ConfigureAwait(false);
         return updated with { Replayed = true };
@@ -1049,8 +1050,16 @@ public sealed class DecisionCommitService
             var kept = first.Signals.Where(s => closedAlready.Contains(s.SignalId))
                 .Concat(open.Select(id => new DecisionCommitSignal(id, Unchanged, code)))
                 .ToList();
-            return first with { Replayed = true, Signals = kept, Warnings = kept.Where(x => x.Warning is not null).Select(x => x.Warning!).ToList() };
+            return first with
+            {
+                Replayed = true,
+                Signals = kept,
+                Warnings = [.. kept.Where(x => x.Warning is not null).Select(x => x.Warning!), .. OtherWarnings()],
+            };
         }
+
+        // The first run's warnings that are not about an item's close (a step, a follow-up, an email): a repair changes none of them.
+        IEnumerable<string> OtherWarnings() => first.Warnings.Except(first.Signals.Select(s => s.Warning).OfType<string>());
     }
 
     /// <summary>Task 205 (DI-146): how many Signals of one decision are closed at the same time. Each close is still its own
@@ -1461,7 +1470,7 @@ public sealed class DecisionCommitService
             }
             catch (CallerCheckNotAnsweredException)
             {
-                _logger.LogWarning("Decision commit: Dataverse did not answer the preflight rights check of {Code} for review {ReviewId}; refusing.", step.Def.Code, reviewId);
+                _logger.LogWarning("Decision commit: Dataverse did not answer the preflight check of the caller for {Code} for review {ReviewId}; refusing.", step.Def.Code, reviewId);
                 return AccessNotChecked(reviewId, nothingDone, step.Def.Code);
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)

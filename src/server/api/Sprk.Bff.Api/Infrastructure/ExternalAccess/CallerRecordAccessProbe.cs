@@ -30,10 +30,10 @@ public enum CallerPrivilegeAnswer
 /// <summary>How <see cref="CallerRecordAccessProbe.GetCallerIdentityAsync"/> was answered. The default is the one that decides nothing.</summary>
 public enum CallerIdentityState
 {
-    /// <summary>No answer: a throttle, a 5xx, a failed token exchange, an unreadable body, any fault. Refuse, and say "try again".</summary>
+    /// <summary>No answer: a throttle, a 5xx, a failed token exchange, a 401 (the token, not the person), an unreadable body, any fault. Refuse, and say "try again".</summary>
     NotAnswered = 0,
 
-    /// <summary>Answered: the request carries no caller token, or Dataverse refuses its person (401 or 403: no enabled user there).</summary>
+    /// <summary>Answered: the request carries no caller token, or Dataverse says its person is no user there (403, 404, or an empty id).</summary>
     Nobody = 1,
 
     /// <summary>Answered: the caller is <see cref="CallerIdentityAnswer.SystemUserId"/>.</summary>
@@ -57,9 +57,9 @@ public readonly record struct CallerIdentityAnswer
     /// <summary>Answered: nobody.</summary>
     public static CallerIdentityAnswer Nobody => new(CallerIdentityState.Nobody, null);
 
-    /// <summary>Answered with an id. An empty id names nobody we can act for and is no answer either.</summary>
+    /// <summary>Answered with an id. An empty id is <see cref="Nobody"/>.</summary>
     public static CallerIdentityAnswer Known(Guid systemUserId) =>
-        systemUserId == Guid.Empty ? NotAnswered : new(CallerIdentityState.Known, systemUserId);
+        systemUserId == Guid.Empty ? Nobody : new(CallerIdentityState.Known, systemUserId);
 }
 
 /// <summary>
@@ -615,7 +615,10 @@ public class CallerRecordAccessProbe
     public virtual async Task<CallerIdentityAnswer> GetCallerIdentityAsync(string? callerBearerToken, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(callerBearerToken))
+        {
+            _logger.LogWarning("[{Marker}] Cannot ask who the caller is: the request carries no token.", FallbackMarker);
             return CallerIdentityAnswer.Nobody;
+        }
 
         if (!OboAvailable || string.IsNullOrEmpty(_environmentUrl))
         {
@@ -1113,8 +1116,8 @@ public class CallerRecordAccessProbe
     protected virtual async Task<Guid?> ResolveCallerSystemUserIdAsync(string dataverseToken, CancellationToken ct) =>
         (await AskWhoAmIAsync(dataverseToken, ct).ConfigureAwait(false)).SystemUserId;
 
-    /// <summary>The one body of <see cref="ResolveCallerSystemUserIdAsync"/> and <see cref="GetCallerIdentityAsync"/>. A 401 or 403 is
-    /// Dataverse's answer that the token's person is no user there; every other failure is no answer.</summary>
+    /// <summary>The one body of <see cref="ResolveCallerSystemUserIdAsync"/> and <see cref="GetCallerIdentityAsync"/>. A 403, a 404 or
+    /// an empty id is Dataverse's answer that the token's person is no user there; every other failure is no answer (uac-r2, #5028).</summary>
     private async Task<CallerIdentityAnswer> AskWhoAmIAsync(string dataverseToken, CancellationToken ct)
     {
         if (CallerWhoAmIMemo.TryGetUserId(CallerWhoAmIMemo.CurrentRequest, _environmentUrl, dataverseToken, out var knownCaller))
@@ -1130,7 +1133,7 @@ public class CallerRecordAccessProbe
                     "[{Marker}] WhoAmI returned {StatusCode} for the delegation check. Denying.",
                     FallbackMarker, (int)status);
 
-                return status is System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden
+                return status is System.Net.HttpStatusCode.Forbidden or System.Net.HttpStatusCode.NotFound
                     ? CallerIdentityAnswer.Nobody
                     : CallerIdentityAnswer.NotAnswered;
             }
@@ -1139,9 +1142,14 @@ public class CallerRecordAccessProbe
 
             if (document.RootElement.TryGetProperty("UserId", out var userId) &&
                 userId.ValueKind == JsonValueKind.String &&
-                Guid.TryParse(userId.GetString(), out var systemUserId) &&
-                systemUserId != Guid.Empty)
+                Guid.TryParse(userId.GetString(), out var systemUserId))
             {
+                if (systemUserId == Guid.Empty)
+                {
+                    _logger.LogWarning("[{Marker}] WhoAmI succeeded but carried an empty UserId. Denying.", FallbackMarker);
+                    return CallerIdentityAnswer.Nobody;
+                }
+
                 // Re-read at the point of use: the request may have ended during the await (the memo then no-ops).
                 CallerWhoAmIMemo.Remember(CallerWhoAmIMemo.CurrentRequest, _environmentUrl, dataverseToken, document.RootElement);
                 return CallerIdentityAnswer.Known(systemUserId);
