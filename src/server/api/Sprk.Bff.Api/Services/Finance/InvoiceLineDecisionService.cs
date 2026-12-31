@@ -112,7 +112,7 @@ public static class LineDecisionCodes
     public const string OwnerUnresolved = "ebilling.decision.owner_unresolved";
     public const string Unavailable = "ebilling.decision.unavailable";
 
-    /// <summary>503 (#5004): the caller's rights to close the lines' Signals could not be asked; this attempt wrote nothing. The Invoice Review
+    /// <summary>503 (#5004, #5028): who the caller is, or the caller's rights to close the lines' Signals, could not be asked; this attempt wrote nothing. The Invoice Review
     /// page reads it as an ordinary refusal: its form stays open, and it is never "saved in part".</summary>
     public const string CheckUnavailable = "ebilling.decision.check_unavailable";
     public const string Incomplete = "ebilling.decision.incomplete";

@@ -103,7 +103,7 @@ public static class AssignFirmCodes
     /// <summary>503: a read, the lock or the apply failed with nothing changed, or the apply's outcome is unknown (repeat: the stored decision decides).</summary>
     public const string Unavailable = "ebilling.assign_firm.unavailable";
 
-    /// <summary>503 (#5004): the caller's rights could not be asked; this attempt wrote nothing. Not a missing right: the same request can be sent again.</summary>
+    /// <summary>503 (#5004, #5028): who the caller is, or the caller's rights, could not be asked; this attempt wrote nothing. Not a missing right: the same request can be sent again.</summary>
     public const string CheckUnavailable = "ebilling.assign_firm.check_unavailable";
 
     /// <summary>503 (095d-1c): the firm was set but its Decision Record was not written (or got no answer); repeat the request to finish it.

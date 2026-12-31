@@ -199,12 +199,26 @@ public sealed class InvoiceApprovalEndpointsAuthorizationContractTests
     {
         await using var host = await Host.StartAsync();
         host.GrantAll();
-        host.Probe.CallerSystemUserId = null;
+        host.Probe.CallerSystemUserId = null; // the test filter lets the call pass; the real one may answer first (#5067)
 
         var response = await host.SendAsync("POST", "approve");
 
         response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
         (await ReasonCode(response)).Should().Be("ebilling.decider.unresolved");
+        host.World.Entities.Invocations.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "#5028: an approve whose 'who is the caller' question Dataverse did not answer is 503 try again, and nothing is read")]
+    public async Task Approve_WhenTheIdentityIsNotAnswered_Returns503_AndReadsNothing()
+    {
+        await using var host = await Host.StartAsync();
+        host.GrantAll();
+        host.Probe.IdentityNotAnswered = true;
+
+        var response = await host.SendAsync("POST", "approve");
+
+        response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        (await ErrorCode(response)).Should().Be(InvoiceApprovalCodes.CheckUnavailable);
         host.World.Entities.Invocations.Should().BeEmpty();
     }
 

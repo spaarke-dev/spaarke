@@ -23,7 +23,7 @@ namespace Sprk.Bff.Api.Api.Finance;
 /// uniform; 409 (not In Review, held, no or ambiguous approval portion, unknown or already-decided approval, approval changed or claimed by
 /// another approver, another decision in progress, transition refused, or <c>ebilling.blocked.other_decision_pending</c> while an Override of the
 /// invoice's own submission is recorded but not released, ISS-031); 500 (no single core record, a decision the writer refuses); 503
-/// <c>ebilling.disabled</c>, <c>ebilling.invoice.decision_check_unavailable</c> (Dataverse did not answer the rights to close the Signals, #5004;
+/// <c>ebilling.disabled</c>, <c>ebilling.invoice.decision_check_unavailable</c> (Dataverse did not answer who the caller is, #5028, or the rights to close the Signals, #5004;
 /// this call changed nothing), <c>ebilling.invoice.decision_unavailable</c> (nothing changed) or <c>ebilling.invoice.decision_incomplete</c>
 /// (repeat the call to finish).</para>
 /// </remarks>
@@ -92,10 +92,12 @@ public static class InvoiceRejectReturnEndpoints
         EbillingNotificationEnqueuer? notifications, CancellationToken ct)
     {
         // The decider is the caller (never request input); an unproven identity is refused before anything is read or written.
-        if (await PlaybookAuthorizationFilter.ResolveCallerSystemUserIdAsync(httpContext, ct) is not { } caller)
+        var (caller, unidentified) = await FinanceCaller.IdentifyAsync(
+            httpContext, InvoiceRejectReturnCodes.DeciderUnresolved, "Your user could not be identified, so the decision was not recorded.",
+            InvoiceRejectReturnCodes.CheckUnavailable, ct);
+        if (unidentified is not null)
         {
-            return ProblemDetailsHelper.Forbidden(
-                InvoiceRejectReturnCodes.DeciderUnresolved, "Your user could not be identified, so the decision was not recorded.", httpContext.TraceIdentifier);
+            return unidentified;
         }
 
         // Task 132 (EB-D-258): a reviewer-confirmed notice the firm screen refuses (or that is too long) would be dropped by the job with the decision

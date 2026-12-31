@@ -190,3 +190,11 @@ A server with #4972 (`9480c4d9ca`) must be live in an environment before an onbo
 ## To come: `sprk_dontmonitor` (data-onboarding, 2026-12-31, not built yet)
 
 - A later server build stops ALL Signal evaluation in an environment that lacks the column `sprk_dontmonitor` and its three field-security profiles. The schema script and its `-Verify` must pass in that environment first, dev included (schema and field security: the owner's go). data-onboarding names the build before it merges.
+
+## From #5072 (`dcd904ea3e`, rules-engine 405l, 2026-12-31)
+
+- `Rules:RenewalCheck:Mode` stays absent in every environment (default Off: a tick reads and writes nothing). Setting it, and creating its table `sprk_renewalcheck` with `scripts/rules/Deploy-RenewalCheckTable.ps1`, are steps of their own on the owner's go.
+
+## Saved .msg files (uac-r2, #5084, 2026-12-31)
+
+- Before #5084 a .msg that comes from storage is not read: no text for index, profile and intake. Want it in the ACME cut. After it is live in an environment other than dev: count the documents with a .msg file name first; indexing or profiling them again is its own step with its own go. Dev has none.
