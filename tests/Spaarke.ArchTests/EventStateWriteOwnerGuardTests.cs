@@ -90,7 +90,7 @@ public sealed class EventStateWriteOwnerGuardTests
                 ["src/server/api/Sprk.Bff.Api/Services/Rules/Sweeps/Reminder/ReminderStore.cs"] =
                     (5, "sprk_docketreminder's own due date (the date a reminder was for, a key column; task 412) and its own statecode and statuscode (a snooze that ends undelivered is made inactive; a row a person sets again is made active, #4473), not sprk_event: the file names sprk_event only as the row's Task."),
                 ["src/server/api/Sprk.Bff.Api/Services/Signals/SignalWriter.cs"] =
-                    (2, "sprk_signal's due date (the subject's date it last saw), not sprk_event."),
+                    (3, "sprk_signal's due date (the subject's date it last saw, or that it closed Baselined on), not sprk_event."),
                 ["src/server/api/Sprk.Bff.Api/Services/Workspace/TodoGenerationService.cs"] =
                     (5, "sprk_todo's create and settle (status, statecode, due date), not sprk_event."),
                 ["src/server/shared/Spaarke.Dataverse/DataverseServiceClientImpl.cs"] =

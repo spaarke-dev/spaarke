@@ -105,6 +105,7 @@ public class SignalGuardTermsGuardTests
     [InlineData("public Task A() => S().RetrieveMultipleAsync(q, ct);")]
     [InlineData("public async Task A() { var r = new RetrieveRequest(); await S().ExecuteAsync(r, ct); }")]
     [InlineData("public async Task A() { await SignalEvaluationRun.BeforeWriteAsync(ct).ConfigureAwait(false); await S().UpdateAsync(e, ct); }")]
+    [InlineData("static ServiceClient A() { var c = OntologyWriterCredentialFactory.Create(configuration); return Build(c); }")]
     public void TheWriteScanDoesNotFire(string method) => Assert.Empty(WritesWithoutTheProof($"class C {{ {method} }}"));
 
     /// <summary>The methods that send a write with no awaited proof as an earlier statement of their own body.</summary>
@@ -117,6 +118,7 @@ public class SignalGuardTermsGuardTests
                 var readsOnly = requests.Length > 0 && requests.All(ReadRequests.Contains);
                 var write = method.DescendantNodes().OfType<InvocationExpressionSyntax>().FirstOrDefault(call =>
                     call.Expression is MemberAccessExpressionSyntax { Name.Identifier.ValueText: var name }
+                    && call.Expression.ToString() != "OntologyWriterCredentialFactory.Create" // builds the connection, sends nothing
                     && (WriteCall.IsMatch(name) || (name is "Execute" or "ExecuteAsync" && !readsOnly)));
                 return write is not null && method.Body?.Statements.Any(s =>
                     s.Span.End <= write.SpanStart

@@ -157,7 +157,13 @@ internal sealed class SignalGuardAnswers
         {
             var ids = query.Criteria.Conditions.Single(c => c.Operator == ConditionOperator.In).Values.Cast<Guid>().ToHashSet();
             LeftOutAsked.AddRange(ids);
-            return new EntityCollection(rows(query.EntityName).Where(r => ids.Contains(r.Id)).ToList());
+            // Only the columns the query asks for, as Dataverse answers.
+            return new EntityCollection(rows(query.EntityName).Where(r => ids.Contains(r.Id)).Select(r =>
+            {
+                var answer = new Entity(r.LogicalName, r.Id);
+                foreach (var column in query.ColumnSet.Columns.Where(r.Contains)) answer[column] = r[column];
+                return answer;
+            }).ToList());
         }
 
         return null;
