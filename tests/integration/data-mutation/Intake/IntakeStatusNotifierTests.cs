@@ -675,6 +675,93 @@ public class IntakeStatusNotifierTests
         Texts(bed).Should().Equal("Your report was received and sent to docketing for review. Nothing is docketed until a person confirms it.");
     }
 
+    /// <summary>
+    /// Owner 2026-12-31: a Front Door or email requester is always told that their report went to docketing; the other doors need the opt-in.
+    /// MUTATION: asking the opt-in alone sends nothing in the first four cases; leaving out the channel emails the last three.
+    /// </summary>
+    [Theory]
+    [InlineData(IntakeChannels.FrontDoor, false, 1)]
+    [InlineData(IntakeChannels.FrontDoor, null, 1)]
+    [InlineData(IntakeChannels.Email, false, 1)]
+    [InlineData(IntakeChannels.Email, null, 1)]
+    [InlineData(IntakeChannels.Console, false, 0)]
+    [InlineData(IntakeChannels.Copilot, false, 0)]
+    [InlineData(null, false, 0)]
+    public async Task ARunWithNothingToReturn_WithoutTheOptIn_IsEmailedOnceForFrontDoorAndEmailOnly(int? channel, bool? optIn, int emails)
+    {
+        var bed = OnChannel(channel, optIn);
+        var runId = await bed.CreateRunAsync("return-pass");
+
+        for (var write = 0; write < 2; write++)
+        {
+            await bed.Store.WriteRequestStageAsync(IntakeRunTestBed.RequestId, runId, IntakeRequestStages.Returned, makeCurrentRun: true, IntakeStatusCycles.ReturnNothing, CancellationToken.None);
+        }
+
+        Texts(bed).Should().Equal(Enumerable.Repeat(IntakeDoorReturnBase.NothingToReturnText, emails));
+        Sent(bed).Should().NotContain(s => s.Communication.To!.Single() != IntakeStatusTestRig.RequesterAddress);
+        Failures(bed, runId).Should().BeEmpty();
+    }
+
+    /// <summary>Every other change still needs the opt-in, on the same two doors. MUTATION: leaving out the cycle emails all of these.</summary>
+    [Theory]
+    [InlineData(IntakeRequestStages.InReview, IntakeStatusCycles.Receive)]
+    [InlineData(IntakeRequestStages.NeedsTriage, IntakeStatusCycles.Triage)]
+    [InlineData(IntakeRequestStages.AwaitingApproval, IntakeStatusCycles.Approve)]
+    [InlineData(IntakeRequestStages.Returned, IntakeStatusCycles.Return)]
+    [InlineData(IntakeRequestStages.Returned, IntakeStatusCycles.ReturnWithoutDocuments)]
+    public async Task EveryOtherChange_WithoutTheOptIn_IsNotEmailed(int stage, string cycleKey)
+    {
+        foreach (var channel in new[] { IntakeChannels.FrontDoor, IntakeChannels.Email })
+        {
+            var bed = OnChannel(channel, optIn: false);
+            var runId = await bed.CreateRunAsync("return-pass");
+
+            await bed.Store.WriteRequestStageAsync(IntakeRunTestBed.RequestId, runId, stage, makeCurrentRun: true, cycleKey, CancellationToken.None);
+
+            Sent(bed).Should().BeEmpty();
+        }
+    }
+
+    [Fact]
+    public async Task ARunWithNothingToReturn_IsNotEmailed_WhenStatusEmailsAreOff()
+    {
+        var bed = OnChannel(IntakeChannels.FrontDoor, optIn: false, enabled: false);
+        var runId = await bed.CreateRunAsync("return-pass");
+
+        await bed.Store.WriteRequestStageAsync(IntakeRunTestBed.RequestId, runId, IntakeRequestStages.Returned, makeCurrentRun: true, IntakeStatusCycles.ReturnNothing, CancellationToken.None);
+
+        Sent(bed).Should().BeEmpty();
+    }
+
+    /// <summary>
+    /// The second read before a resend asks the same question as the first. MUTATION: asking the opt-in alone there, or not reading the
+    /// channel, loses the email.
+    /// </summary>
+    [Fact]
+    public async Task ARunWithNothingToReturn_WithoutTheOptIn_IsSentAsANewMessage_WhenItsReplyWasNotSent()
+    {
+        var bed = OnChannel(IntakeChannels.Email, optIn: false);
+        SeedParent(bed, _ => { });
+        var replies = FailReplies(bed, "GRAPH_SEND_FAILED", EmailChannelSender.SendOutcomeNotSent);
+        var runId = await bed.CreateRunAsync("return-pass");
+
+        await bed.Store.WriteRequestStageAsync(IntakeRunTestBed.RequestId, runId, IntakeRequestStages.Returned, makeCurrentRun: true, IntakeStatusCycles.ReturnNothing, CancellationToken.None);
+
+        replies.Should().ContainSingle();
+        Texts(bed).Should().Equal(IntakeDoorReturnBase.NothingToReturnText);
+        Failures(bed, runId).Should().BeEmpty();
+    }
+
+    private static IntakeRunTestBed OnChannel(int? channel, bool? optIn, bool enabled = true)
+    {
+        var bed = OptedIn(enabled);
+        var request = bed.Dataverse.Get(IntakeRunStore.RequestEntity, IntakeRunTestBed.RequestId);
+        request[IntakeRunStore.RequestChannel] = channel is { } value ? new OptionSetValue(value) : null;
+        request[IntakeStatusNotifier.RequestSendEmailUpdates] = optIn;
+        bed.Dataverse.Seed(request);
+        return bed;
+    }
+
     // ── Review F1-3: a write that leaves the stage as it was does not email, and neither does its redelivery ──
 
     [Fact]

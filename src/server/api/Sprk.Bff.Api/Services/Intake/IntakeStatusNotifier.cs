@@ -37,7 +37,8 @@ public static class IntakeStatusCycles
     public const string ReturnWithoutDocuments = "return-without-documents";
 
     /// <summary>The Return and Record stages moved the request to Returned, and the run had nothing to return
-    /// (<see cref="IntakePersistedOutputs.NothingToReturn"/>). The email says so, in every channel: no door sends a message of its own.</summary>
+    /// (<see cref="IntakePersistedOutputs.NothingToReturn"/>). The email says so, in every channel: no door sends a message of its own.
+    /// A Front Door or email requester gets it without the opt-in (<see cref="IntakeStatusNotifier"/>).</summary>
     public const string ReturnNothing = "return-nothing";
 
     /// <summary>A rejection moved the request back to In review. A run is rejected at most once (the rejection ends it), so the run id is the cycle.</summary>
@@ -50,7 +51,7 @@ public sealed record IntakeStageChange(Guid RequestId, Guid RunId, int Stage, st
 /// <summary>What <see cref="IntakeStatusNotifier.OnStageChangedAsync"/> did.</summary>
 public enum IntakeStatusEmailOutcome
 {
-    /// <summary>Nothing to send: the kill switch is off, the request has not opted in, or the stage has no email.</summary>
+    /// <summary>Nothing to send: the kill switch is off, the request has not opted in (and the email needs it), or the stage has no email.</summary>
     NotSent = 0,
 
     /// <summary>One email was handed to the shared-mailbox send.</summary>
@@ -71,6 +72,9 @@ public enum IntakeStatusEmailOutcome
 /// mailbox, app-only, threaded, and only when the request's "send email updates" is on and the kill switch is on.
 /// </summary>
 /// <remarks>
+/// <para><b>The one email without the opt-in (owner 2026-12-31).</b> A Front Door or email request whose run had nothing to return
+/// (<see cref="IntakeStatusCycles.ReturnNothing"/>) is always answered: no other message tells that requester their report was processed.
+/// The kill switch, the recipient, the marker and the fixed text apply to it as to every other.</para>
 /// <para><b>Who calls it.</b> Only <see cref="IntakeRunStore"/>, from ONE private helper after each successful request-stage write (the
 /// store is the single owner of the stage, ADR-002). It is never called inside a transaction. A source-scan test pins this.</para>
 /// <para><b>Marker before send (ADR-004).</b> The marker <c>intake-status:{runId}:{stage}:{cycleKey}</c> is claimed atomically BEFORE the
@@ -180,7 +184,7 @@ public class IntakeStatusNotifier
             return Fail(change, Codes.Unavailable, "the request could not be read", ex);
         }
 
-        if (request.GetAttributeValue<bool?>(RequestSendEmailUpdates) != true)
+        if (!MayEmail(request, change))
         {
             return (IntakeStatusEmailOutcome.NotSent, null);
         }
@@ -269,8 +273,8 @@ public class IntakeStatusNotifier
                 // The failed reply can take half a minute, so the opt-in and the address are read again: no email when updates were turned off
                 // meanwhile, and none to an address that is no longer the one read before.
                 var now = await _entities.RetrieveAsync(
-                    IntakeRunStore.RequestEntity, change.RequestId, [RequestSendEmailUpdates, RequestRequestedBy], ct).ConfigureAwait(false);
-                if (now.GetAttributeValue<bool?>(RequestSendEmailUpdates) != true)
+                    IntakeRunStore.RequestEntity, change.RequestId, [RequestSendEmailUpdates, IntakeRunStore.RequestChannel, RequestRequestedBy], ct).ConfigureAwait(false);
+                if (!MayEmail(now, change))
                 {
                     return (IntakeStatusEmailOutcome.NotSent, null);
                 }
@@ -303,6 +307,12 @@ public class IntakeStatusNotifier
             change.RequestId, change.RunId, change.Stage, parent is null ? "new thread" : "threaded");
         return (IntakeStatusEmailOutcome.Sent, null);
     }
+
+    /// <summary>Whether this change is emailed: the requester opted in, or it is the answer a Front Door or email requester always gets.</summary>
+    private static bool MayEmail(Entity request, IntakeStageChange change) =>
+        request.GetAttributeValue<bool?>(RequestSendEmailUpdates) == true
+        || (change is { Stage: IntakeRequestStages.Returned, CycleKey: IntakeStatusCycles.ReturnNothing }
+            && request.GetAttributeValue<OptionSetValue>(IntakeRunStore.RequestChannel)?.Value is IntakeChannels.FrontDoor or IntakeChannels.Email);
 
     /// <summary>
     /// Claims the marker of a transition WITHOUT sending: used when a write left the request's stage unchanged (a new run's Receive writing
