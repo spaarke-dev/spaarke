@@ -519,11 +519,11 @@ public sealed class DecisionCommitService
 
         /// <summary>Resolved by the SYSTEM (not a person) at or after <paramref name="since"/>. Task 191 fix round 2: with
         /// <paramref name="clearedSince"/> (an unfinished review being finished, its own start), a ConditionCleared closure at or after
-        /// THAT time also counts; Superseded and PolicyRetired never reach past <paramref name="since"/> (the plan-read window).</summary>
+        /// THAT time also counts; the other system closures never reach past <paramref name="since"/> (the plan-read window).</summary>
         public bool SystemClosedSince(DateTimeOffset since, DateTimeOffset? clearedSince = null) =>
             Status == SignalWriter.SignalStatusResolved
             && ResolvedOn is { } on
-            && ((Resolution is SignalWriter.ResolutionConditionCleared or SignalWriter.ResolutionSuperseded or SignalWriter.ResolutionPolicyRetired
+            && ((Resolution is { } resolution && SignalWriter.SystemResolutions.Contains(resolution)
                  && DateTime.SpecifyKind(on, DateTimeKind.Utc) >= since.UtcDateTime)
                 || (clearedSince is { } cleared && Resolution == SignalWriter.ResolutionConditionCleared
                     && DateTime.SpecifyKind(on, DateTimeKind.Utc) >= cleared.UtcDateTime));

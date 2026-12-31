@@ -8,7 +8,7 @@ namespace Sprk.Bff.Api.Services.Ai.Memory;
 /// can only ever reach their OWN User-scope memory.
 ///
 /// <para>
-/// This is a thin PORT over existing BFF machinery (<c>NotificationService.ResolveSystemUserIdAsync</c>),
+/// This is a thin PORT over existing BFF machinery (<c>ISystemUserIdentityResolver</c>),
 /// extracted as a testable seam (ADR-010 — interface allowed when a testing seam is needed) so the
 /// endpoint's user-subject resolution is unit-testable without a live Dataverse. It does NOT introduce a
 /// new permission store.
@@ -28,7 +28,7 @@ public interface IMemoryAccessAuthorizer
     /// Resolves the caller's canonical USER-scope memory subject key — the Dataverse
     /// <c>systemuserid</c> (operator ruling 2026-07-09 (c)) — from the token's AAD <c>oid</c> claim
     /// via the existing ADR-028 one-hop cross-reference. Returns <see langword="null"/> when the
-    /// caller has no <c>oid</c> claim or no matching Dataverse user.
+    /// caller has no <c>oid</c> claim or no matching Dataverse user. Throws when the lookup got no answer.
     /// </summary>
     Task<Guid?> ResolveCallerUserSubjectAsync(ClaimsPrincipal caller, CancellationToken ct);
 }

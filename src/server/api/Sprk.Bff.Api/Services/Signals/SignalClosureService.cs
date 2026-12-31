@@ -154,6 +154,39 @@ public class SignalClosureService
     }
 
     /// <summary>
+    /// Data-onboarding task 041: closes the open Signals in <paramref name="existing"/> whose subject is in <paramref name="subjects"/> (a
+    /// record that is not monitored, or a migrated history event) as <c>Baselined</c>, without a Decision Record, and returns the list with
+    /// each of them shown as closed. Asked before <see cref="SupersedeInPassAsync"/>, so whether a new version was published first makes no
+    /// difference.
+    /// </summary>
+    /// <param name="dueDates">The current date of each subject whose Signal carries one and is raised again by a changed one (the Do lane): the
+    /// close writes it, or empties the column when it is null, so the condition is compared with the date it was closed on.</param>
+    internal async Task<(IReadOnlyList<ExistingSignal> Existing, SignalClosureOutcome Outcome, IReadOnlySet<Guid> NotClosed)> BaselineInPassAsync(
+        string policyCode, IReadOnlySet<(string, Guid)> subjects, IReadOnlyDictionary<(string, Guid), DateTime?> dueDates,
+        IReadOnlyList<ExistingSignal> existing, CancellationToken ct)
+    {
+        var open = existing.Where(s => s.IsOpen && subjects.Contains((s.SubjectEntity, s.SubjectId))).ToList();
+        if (open.Count == 0) return (existing, SignalClosureOutcome.None, new HashSet<Guid>());
+
+        var closedIds = new HashSet<Guid>();
+        var outcome = await CloseAsync(policyCode, open, SignalWriter.ResolutionBaselined, ct, closedIds, dueDates).ConfigureAwait(false);
+        var now = _timeProvider.GetUtcNow().UtcDateTime;
+        var updated = existing
+            .Select(s => closedIds.Contains(s.Id)
+                ? s with
+                {
+                    Status = SignalWriter.SignalStatusResolved,
+                    Resolution = SignalWriter.ResolutionBaselined,
+                    ResolvedOn = now,
+                    LastEvaluated = now,
+                    DueDate = dueDates.TryGetValue((s.SubjectEntity, s.SubjectId), out var due) ? due : s.DueDate,
+                }
+                : s)
+            .ToList();
+        return (updated, outcome, open.Where(s => !closedIds.Contains(s.Id)).Select(s => s.Id).ToHashSet());
+    }
+
+    /// <summary>
     /// The job's Off/Retired step: for every policy that is Off (<c>sprk_enabled = No</c>) or Inactive (Retired), closes its open
     /// Signals as <c>PolicyRetired</c>. Idempotent: a policy with no open Signal writes nothing (D-61). The Signals keep their
     /// policy, subject and episode, so switching an Ontology policy On again re-raises from them (D-32). A Billing-domain policy closes
@@ -740,14 +773,17 @@ public class SignalClosureService
         signal.IsOpen && signal.PolicyVersionId is { } cited && cited != currentVersionId;
 
     private async Task<SignalClosureOutcome> CloseAsync(
-        string policyCode, IReadOnlyList<ExistingSignal> signals, int resolution, CancellationToken ct, HashSet<Guid>? closedIds = null)
+        string policyCode, IReadOnlyList<ExistingSignal> signals, int resolution, CancellationToken ct, HashSet<Guid>? closedIds = null,
+        IReadOnlyDictionary<(string, Guid), DateTime?>? dueDates = null)
     {
         int closed = 0, changed = 0, failed = 0, denied = 0;
         foreach (var signal in signals)
         {
             try
             {
-                var outcome = await _writer.CloseAsync(signal.Id, signal.RowVersion, resolution, policyCode, ct).ConfigureAwait(false);
+                DateTime? due = null;
+                var withDueDate = dueDates?.TryGetValue((signal.SubjectEntity, signal.SubjectId), out due) == true;
+                var outcome = await _writer.CloseAsync(signal.Id, signal.RowVersion, resolution, policyCode, ct, withDueDate, due).ConfigureAwait(false);
                 if (outcome == SignalCloseOutcome.Closed)
                 {
                     closed++;

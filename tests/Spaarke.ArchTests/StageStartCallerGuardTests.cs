@@ -42,6 +42,8 @@ public class StageStartCallerGuardTests
     private static readonly string[] StatusColumnFiles =
     [
         "src/server/api/Sprk.Bff.Api/Services/Onboarding/OnboardingBatchCreateService.cs",
+        // Task 041: reads which batches are Released, for the Signal rules; it writes no batch.
+        "src/server/api/Sprk.Bff.Api/Services/Signals/SignalEvaluationRun.cs",
         "src/server/shared/Spaarke.Dataverse/Bulk/BulkRecordWriter.cs",
         "src/server/shared/Spaarke.Dataverse/Bulk/BulkWriteResult.cs",
         "src/server/shared/Spaarke.Dataverse/Onboarding/ImportBatchSecuredColumns.cs",

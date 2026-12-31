@@ -84,7 +84,7 @@ public sealed class PromptShieldChatMiddleware : ISprkChatAgent
 
     /// <summary>What is said of an attached text that can be checked by itself, but not in one message with the others.</summary>
     internal static string LeftOutTogetherNote(string fileName) =>
-        $"\"{fileName}\" is too long to go into one message together with the rest, so this answer does not use it. Ask about it in a message of its own.";
+        $"\"{ModelFileName.Of(fileName)}\" is too long to go into one message together with the rest, so this answer does not use it. Ask about it in a message of its own.";
 
     /// <summary>Marks the update that ends a turn without an answer (<see cref="IsUnansweredTurn"/>).</summary>
     private const string UnansweredTurnKey = "spaarke.turn.unanswered";

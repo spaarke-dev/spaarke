@@ -471,6 +471,10 @@ public static class OntologyWriterFailureReason
     /// (for example a Dataverse timeout). Logged by the job and counted here once.</summary>
     public const string WriteFailed = "write_failed";
 
+    /// <summary>Data-onboarding task 041: a run of Signal evaluation was refused
+    /// (<see cref="Sprk.Bff.Api.Services.Signals.SignalEvaluationRefusedException"/>). Counted once per refused run.</summary>
+    public const string EvaluationRefused = "evaluation_refused";
+
     // ── sprk_policyversion validation sub-reasons (task 022 rework, review finding #7) ─────────────────────
     // Replaces the single bucket "policy_version_rule_body_invalid" with bounded, mutually-exclusive
     // sub-reasons so an alert/dashboard can distinguish "nobody has authored a Threshold policy's schema yet"

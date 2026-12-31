@@ -159,7 +159,7 @@ export function buildFileConfirmationMessage(filenames: readonly string[]): stri
  * only (not in BFF chat history), same as the other local-message helpers. Pure / total.
  */
 export function buildComposeAttachedToAssistantMessage(fileName: string | undefined): string {
-  const name = fileName && fileName.trim().length > 0 ? fileName.trim() : "your document";
+  const name = fileName && fileName.trim().length > 0 ? escapeMarkdown(fileName) : "your document";
   return (
     `I've added **${name}** to our conversation. You can now ask me to summarize, ` +
     `review, or answer questions about it here — or keep editing it in the Compose tab.`
@@ -195,6 +195,30 @@ export function makeLocalAssistantMessage(content: string): IChatMessage {
     timestamp: new Date().toISOString(),
     metadata: { responseType: "markdown" },
   };
+}
+
+/**
+ * A file name or a note as plain words in markdown: on one line, and never a link. Besides the markdown characters,
+ * `:`, `@` and the dot of `www.` are escaped, which is where GFM makes a link of a URL or an address by itself.
+ */
+export const escapeMarkdown = (text: string): string =>
+  text
+    .replace(/[\s\p{Cc}]+/gu, ' ')
+    .trim()
+    .replace(/[\\`*_[\]<>~|&:@]|(?<=www)\./gi, '\\$&');
+
+/**
+ * The transcript text of a dispatched result: a summary is headed by the files it was made from, and each note about
+ * the session's files follows as its own paragraph.
+ */
+export function addSourceFileLines(
+  markdown: string,
+  run: { consumerType?: string; sourceFiles?: ReadonlyArray<string>; fileNotes?: ReadonlyArray<string> }
+): string {
+  const names = run.consumerType === 'chat-summarize' ? (run.sourceFiles ?? []) : [];
+  const heading =
+    names.length > 0 ? `Summary of ${names.map(name => `**${escapeMarkdown(name)}**`).join(', ')}` : '';
+  return [heading, markdown, ...(run.fileNotes ?? []).map(escapeMarkdown)].filter(Boolean).join('\n\n');
 }
 
 /**
@@ -241,7 +265,7 @@ export function makeComposeEditControlsMessage(
  * CLIENT-RENDERED only (not in BFF chat history), same as the other local-message helpers.
  */
 export function makeSavedToDmsMessage(fileName: string | undefined, documentId: string): IChatMessage {
-  const name = fileName && fileName.trim().length > 0 ? fileName.trim() : "your document";
+  const name = fileName && fileName.trim().length > 0 ? escapeMarkdown(fileName) : "your document";
   return {
     role: "Assistant",
     content: `Saved '${name}' to the DMS.`,

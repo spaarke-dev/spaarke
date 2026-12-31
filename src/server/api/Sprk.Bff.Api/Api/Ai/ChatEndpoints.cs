@@ -3517,7 +3517,7 @@ public static class ChatEndpoints
         if (attachments.Count > 0)
         {
             sb.Append("[Attached files: ")
-              .Append(string.Join(", ", attachments.Select(a => a.Filename)))
+              .Append(string.Join(", ", attachments.Select(a => ModelFileName.Of(a.Filename))))
               .AppendLine("]");
             sb.AppendLine();
         }
@@ -3525,7 +3525,7 @@ public static class ChatEndpoints
         if (leftOutFileNames.Count > 0)
         {
             sb.Append("[Attached files whose text is NOT in this message, because it could not be checked in full: ")
-              .Append(string.Join(", ", leftOutFileNames))
+              .Append(string.Join(", ", leftOutFileNames.Select(ModelFileName.Of)))
               .AppendLine(". The user has been told. Do not answer as if you had read these files, unless you read them with a tool.]");
             sb.AppendLine();
         }
@@ -3533,7 +3533,7 @@ public static class ChatEndpoints
         for (var i = 0; i < attachments.Count; i++)
         {
             var att = attachments[i];
-            sb.Append("--- Attachment: ").Append(att.Filename).Append(" (").Append(att.ContentType).AppendLine(") ---");
+            sb.Append("--- Attachment: ").Append(ModelFileName.Of(att.Filename)).Append(" (").Append(att.ContentType).AppendLine(") ---");
             sb.AppendLine(att.TextContent);
             sb.AppendLine();
         }
@@ -3556,7 +3556,7 @@ public static class ChatEndpoints
         var used = all.Where((_, i) => leftOut?.Contains(i) != true).ToList();
         var leftOutFiles = all.Where((_, i) => leftOut?.Contains(i) == true)
             .Select(a => new LeftOutFile(a.Filename, ChatTurnScanInput.FitsOneScan(typedMessage, [DocumentOf(a)]))).ToList();
-        var leftOutNames = leftOutFiles.Select(f => f.Name).ToList();
+        var leftOutNames = leftOutFiles.Select(f => ModelFileName.Of(f.Name)).ToList();
 
         var documents = used.Select(DocumentOf).ToList();
         if (leftOutNames.Count > 0)
@@ -3578,7 +3578,7 @@ public static class ChatEndpoints
             Without = leftOut is null ? places => BuildTurnScanInput(typedMessage, attachments, answered, places) : null,
         };
 
-        static string DocumentOf(ChatMessageAttachment file) => $"{file.Filename}\n{file.TextContent}";
+        static string DocumentOf(ChatMessageAttachment file) => $"{ModelFileName.Of(file.Filename)}\n{file.TextContent}";
     }
 
     /// <summary>
