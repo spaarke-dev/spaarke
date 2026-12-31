@@ -4202,3 +4202,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-31, PR 5120: AGREE moved to 07266258a11c713a2c22c4773a6f55e844099c7c (two test files on top), by reading; same merge conditions, checks on this head.
 - 2026-12-31, look on PRs 5108 and 5116 on dev build 126: accepted. Next PR of consolidation-r1 agreed in shape with conditions by message: an attached text that could not be checked in full is left out of the message, and the user is told.
 - 2026-12-31, PR 5121 landed 748107c0c47243e5e295b393e00e38f3fa9546a6; landed check passed (same tree as the agreed head merged).
+- 2026-12-31, PR 5122 landed 7c6b6e63e610f3f69791c95e37dc5842d6b2adfa; landed check passed. One Opus pass on 7d70f925c9; its fixes (3c213be873) were covered by my own read. #5123 before docketing and the email door are both on.
