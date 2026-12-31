@@ -1,4 +1,5 @@
 using Sprk.Bff.Api.Models;
+using Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner;
 using Sprk.Bff.Api.Services.Jobs;
 
 namespace Sprk.Bff.Api.Services.Intake;
@@ -419,25 +420,21 @@ public class IntakeRunStarter
             }
 
             var claimOwner = IntakeRunStore.ClaimOwner(Guid.NewGuid());
-            var claimed = await _store.TryClaimAsync(run, claimOwner, budget.Token).ConfigureAwait(false);
-            if (claimed is null)
+            // As a delivery does after a refused claim (#3688): a refusal on the row version alone is not proof that a delivery took the run
+            // (a concurrent submit's hold may have claimed it, failed its write and released). One re-read and at most one retry, never a
+            // loop; a run that no longer awaits its first send, or that a live claim holds, is accounted for.
+            var claim = await DurableRunDelivery.ClaimWithOneRetryAsync(
+                run,
+                r => _store.TryClaimAsync(r, claimOwner, budget.Token),
+                mayReread: true,
+                () => _store.ReadRunAsync(runId, budget.Token),
+                fresh => IsThisSubmits(fresh) && AwaitsItsFirstSend(pass, fresh, requestId) && !_store.IsClaimedByAnother(fresh, claimOwner)).ConfigureAwait(false);
+            if (claim.Reread && (claim.Fresh is null || !IsThisSubmits(claim.Fresh)))
             {
-                // As the orchestrator does after a refused claim (#3688): a refusal on the row version alone is not proof that a delivery
-                // took the run (a concurrent submit's hold may have claimed it, failed its write and released). One re-read and at most one
-                // retry, never a loop; a run that no longer awaits its first send, or that a live claim holds, is accounted for.
-                var fresh = await _store.ReadRunAsync(runId, budget.Token).ConfigureAwait(false);
-                if (fresh is null || !IsThisSubmits(fresh))
-                {
-                    return false;
-                }
-
-                if (AwaitsItsFirstSend(pass, fresh, requestId) && !_store.IsClaimedByAnother(fresh, claimOwner))
-                {
-                    claimed = await _store.TryClaimAsync(fresh, claimOwner, budget.Token).ConfigureAwait(false);
-                }
+                return false;
             }
 
-            if (claimed is null)
+            if (claim.State is null)
             {
                 _logger.LogInformation("{Door} submit: run {RunId} was not claimed for the hold (a delivery or another submit holds it, or it changed); not held", pass.Label, runId);
                 return true;

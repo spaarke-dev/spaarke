@@ -313,6 +313,7 @@ public sealed class EventRulesService : IEventRulesService
                     request.TenantId, request.SessionId, targetFile.FileId);
                 fetchError = $"Automatic analysis could not read \"{targetFile.FileName}\". You can retry on demand.";
             }
+            fetchError ??= text.LeftOutNote;
             if (fetchError is null && string.IsNullOrWhiteSpace(text.ExtractedText))
             {
                 fetchError = $"\"{targetFile.FileName}\" contained no readable text, so automatic analysis skipped it.";

@@ -13,6 +13,7 @@ using Spaarke.Dataverse;
 using Sprk.Bff.Api.Api.Mcp.LegalOperations.Intake;
 using Sprk.Bff.Api.Models;
 using Sprk.Bff.Api.Services.Intake;
+using Sprk.Bff.Api.Services.Intake.Harnesses;
 using Sprk.Bff.Api.Tests.Integration.DataMutation.Intake;
 using Xunit;
 using static Sprk.Bff.Api.Tests.Api.Mcp.Intake.RequestStatusToolHost;
@@ -192,12 +193,14 @@ public sealed class GetRequestStatusToolContractTests
     [InlineData("returned", "returned.", "completed on 2026-11-27.", "Returned")]
     [InlineData("passed to the team", "waiting for the team to sort it.", "passed to the team, not reviewed automatically, on 2026-11-27.", "PassedToTeam")]
     [InlineData("passed to the team, sorted", "in review.", "passed to the team, not reviewed automatically, on 2026-11-27.", "PassedToTeam")]
+    [InlineData("partly passed to the team", "waiting for the team to sort it.", "processed, with the rest passed to the team, on 2026-11-27.", "PartlyPassedToTeam")]
     public async Task TheText_SaysWhereTheRequestReallyIs(string state, string request, string run, string? outcome)
     {
         var bed = state.StartsWith("passed", StringComparison.Ordinal)
             ? await new IntakeApprovalTestBed().NeedsTriageAsync()
+            : state is "partly passed to the team" ? await PartlyPassedAsync()
             : await new IntakeApprovalTestBed().AwaitingApprovalAsync();
-        if (state is not "awaiting approval" && !state.StartsWith("passed", StringComparison.Ordinal))
+        if (state is not ("awaiting approval" or "partly passed to the team") && !state.StartsWith("passed", StringComparison.Ordinal))
         {
             bed.Run.Approve(bed.RunId);
         }
@@ -231,6 +234,13 @@ public sealed class GetRequestStatusToolContractTests
         var body = OnlyRun(BodyOf(result));
         (body.TryGetProperty("outcome", out var value) ? value.GetString() : null).Should().Be(outcome);
         result.GetRawText().Should().NotContain("intake.some_hold");
+    }
+
+    private static async Task<IntakeApprovalTestBed> PartlyPassedAsync()
+    {
+        var bed = new IntakeApprovalTestBed();
+        bed.Run.Harness.ResultOf = (_, _) => new IntakeHarnessPersistResult { ApprovalRequired = false, UnplacedItems = [new(1, IntakeUnplacedReasons.NoOfficeDate)] };
+        return await bed.AwaitingApprovalAsync();
     }
 
     [Theory]

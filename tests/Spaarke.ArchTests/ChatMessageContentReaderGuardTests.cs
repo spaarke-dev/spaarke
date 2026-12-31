@@ -24,6 +24,7 @@ public sealed class ChatMessageContentReaderGuardTests
     {
         "Sprk.Bff.Api.Api.Ai.ChatEndpoints",
         "Sprk.Bff.Api.Services.Ai.Chat.ChatHistoryManager",
+        "Sprk.Bff.Api.Services.Ai.Memory.ConversationPinText",
         "Sprk.Bff.Api.Services.Ai.Memory.MemoryCompositionService",
         "Sprk.Bff.Api.Services.Ai.Memory.SummarizationCompressionService",
         "Sprk.Bff.Api.Services.Ai.Sessions.SessionRestoreService",

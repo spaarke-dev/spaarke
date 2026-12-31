@@ -71,8 +71,8 @@
     "RUNNER-RESOLUTION: value=label" prints the final options.
 
 .PARAMETER SignalWorld
-    What the resolution choice holds: Five (the values in use), Present (and 100000005 "Baselined"), Taken (100000005 "Archived"),
-    Elsewhere ("Baselined" at 100000006), Global (the choice is a global one), Missing (no such column), LosesOption (the insert is accepted, but
+    What the resolution choice holds: Five (the values in use), Present (and 100000005 "Closed - before monitoring"), Taken (100000005 "Archived"),
+    Elsewhere ("Closed - before monitoring" at 100000006), Global (the choice is a global one), Missing (no such column), LosesOption (the insert is accepted, but
     100000004 is gone afterwards), PublishStops (Five, and the first run's publish is refused after the insert).
     "RUNNER-RUN-n-PUBLISHED: tables" says which tables each run published.
 
@@ -176,7 +176,7 @@ $global:FakeAttrs = @{
 }
 $global:FakeSignalWorld = $SignalWorld
 if ($SignalWorld -ne 'Missing') {
-    $global:FakeAttrs['sprk_signal.sprk_resolutiontype'] = @{ Type = 'Picklist'; Global = ($SignalWorld -eq 'Global'); Options = @('Acted', 'Dismissed', 'Condition Cleared', 'Superseded', 'Policy Retired') + $(if ($SignalWorld -eq 'Present') { @('Baselined') } elseif ($SignalWorld -eq 'Taken') { @('Archived') } else { @() }) }
+    $global:FakeAttrs['sprk_signal.sprk_resolutiontype'] = @{ Type = 'Picklist'; Global = ($SignalWorld -eq 'Global'); Options = @('Acted', 'Dismissed', 'Condition Cleared', 'Superseded', 'Policy Retired') + $(if ($SignalWorld -eq 'Present') { @('Closed - before monitoring') } elseif ($SignalWorld -eq 'Taken') { @('Archived') } else { @() }) }
 }
 foreach ($c in $personCols) { $global:FakeAttrs["$b.$c"] = @{ Type = 'Lookup'; Target = 'systemuser'; Delete = 'RemoveLink'; Secured = $true } }
 
@@ -270,7 +270,7 @@ foreach ($k in @($global:FakeAttrs.Keys)) {
     $a.OptionList = [System.Collections.Generic.List[object]]::new()
     foreach ($l in $a.Options) { $a.OptionList.Add([pscustomobject]@{ Value = $n++; Label = $l }) }
 }
-if ($SignalWorld -eq 'Elsewhere') { $global:FakeAttrs['sprk_signal.sprk_resolutiontype'].OptionList.Add([pscustomobject]@{ Value = 100000006; Label = 'Baselined' }) }
+if ($SignalWorld -eq 'Elsewhere') { $global:FakeAttrs['sprk_signal.sprk_resolutiontype'].OptionList.Add([pscustomobject]@{ Value = 100000006; Label = 'Closed - before monitoring' }) }
 if ($Scenario -eq 'BaseliningTaken') { $global:FakeAttrs["$b.sprk_batchstatus"].OptionList.Add([pscustomobject]@{ Value = 100000010; Label = 'Archived' }) }
 if ($Scenario -eq 'BaseliningElsewhere') { $global:FakeAttrs["$b.sprk_batchstatus"].OptionList.Add([pscustomobject]@{ Value = 100000011; Label = 'Baselining' }) }
 
@@ -307,6 +307,7 @@ function global:Invoke-RestMethod {
             $a = $global:FakeAttrs["$($json.EntityLogicalName).$($json.AttributeLogicalName)"]
             if (-not $a -or -not $a.OptionList) { throw "FAKE: InsertOptionValue on a column the world does not hold as a local choice" }
             $a.OptionList.Add([pscustomobject]@{ Value = [int]$json.Value; Label = [string]$json.Label.LocalizedLabels[0].Label })
+            if ($json.EntityLogicalName -eq 'sprk_signal') { Write-Host "RUNNER-OPTIONDESCRIPTION: $($json.Description.LocalizedLabels[0].Label)" }
             if ($global:FakeSignalWorld -eq 'LosesOption' -and $json.EntityLogicalName -eq 'sprk_signal') { [void]$a.OptionList.RemoveAll([Predicate[object]] { param($x) $x.Value -eq 100000004 }) }
         }
         # A lookup column PUT (the script GETs the lookup, changes IsSecured or IsAuditEnabled and PUTs the whole column back).

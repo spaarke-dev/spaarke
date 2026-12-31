@@ -42,7 +42,13 @@ public enum SessionFileRehydrationOutcome
     Unavailable,
 
     /// <summary>Bytes were found but could not be turned back into indexed content. Logged with the cause.</summary>
-    Failed
+    Failed,
+
+    /// <summary>
+    /// The text may not be used (<see cref="SessionFileTextCheck"/>); <see cref="SessionFileRehydrationResult.Use"/> says why.
+    /// Nothing was indexed and no text is returned.
+    /// </summary>
+    LeftOut
 }
 
 /// <summary>
@@ -109,6 +115,9 @@ public sealed record SessionFileRehydrationResult(
     string? ExtractedText,
     int ChunkCount)
 {
+    /// <summary>Why the text is left out, for <see cref="SessionFileRehydrationOutcome.LeftOut"/>.</summary>
+    public SessionFileUse Use { get; init; }
+
     internal static SessionFileRehydrationResult Nothing(SessionFileRehydrationOutcome outcome)
         => new(outcome, null, 0);
 }
@@ -307,12 +316,43 @@ public sealed class SessionFileRehydrationService
     /// The manifest entry. Only <see cref="ChatSessionFile.FileId"/> and
     /// <see cref="ChatSessionFile.FileName"/> are used; the file NAME never reaches a log line here.
     /// </param>
+    /// <param name="mayUseText">
+    /// Whether the text that was read may be used (<see cref="SessionFileTextCheck.MayUseAsync"/>). Asked before the text is
+    /// indexed or returned.
+    /// </param>
+    /// <param name="textAlreadyRead">The stored text when the request read it before (<see cref="SessionFileTextCheck.StoredTextOf"/>).</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <remarks>
     /// Never throws for an expected miss - every terminal state is a
     /// <see cref="SessionFileRehydrationOutcome"/>. Cancellation still propagates.
     /// </remarks>
     public async Task<SessionFileRehydrationResult> RehydrateAsync(
+        string tenantId,
+        string sessionId,
+        ChatSessionFile file,
+        Func<string, CancellationToken, Task<SessionFileUse>> mayUseText,
+        string? textAlreadyRead,
+        CancellationToken cancellationToken = default)
+    {
+        var read = textAlreadyRead is null
+            ? await ReadStoredTextAsync(tenantId, sessionId, file, cancellationToken).ConfigureAwait(false)
+            : new SessionFileRehydrationResult(SessionFileRehydrationOutcome.TextOnly, textAlreadyRead, 0);
+        if (read.ExtractedText is not { } text)
+        {
+            return read;
+        }
+
+        var use = await mayUseText(text, cancellationToken).ConfigureAwait(false);
+        return use == SessionFileUse.Allowed
+            ? await IndexAsync(tenantId, sessionId, file, text, cancellationToken).ConfigureAwait(false)
+            : SessionFileRehydrationResult.Nothing(SessionFileRehydrationOutcome.LeftOut) with { Use = use };
+    }
+
+    /// <summary>
+    /// The text of the stored copy, not indexed (<see cref="SessionFileRehydrationOutcome.TextOnly"/>), for
+    /// <see cref="SessionFileTextCheck"/>. Everything else reads through <see cref="RehydrateAsync"/>.
+    /// </summary>
+    internal async Task<SessionFileRehydrationResult> ReadStoredTextAsync(
         string tenantId,
         string sessionId,
         ChatSessionFile file,
@@ -403,8 +443,12 @@ public sealed class SessionFileRehydrationService
             return SessionFileRehydrationResult.Nothing(SessionFileRehydrationOutcome.Failed);
         }
 
-        var recoveredText = extraction.Text!;
+        return new SessionFileRehydrationResult(SessionFileRehydrationOutcome.TextOnly, extraction.Text!, 0);
+    }
 
+    private async Task<SessionFileRehydrationResult> IndexAsync(
+        string tenantId, string sessionId, ChatSessionFile file, string recoveredText, CancellationToken cancellationToken)
+    {
         if (_indexingPipeline is null)
         {
             _logger.LogInformation(
@@ -440,8 +484,8 @@ public sealed class SessionFileRehydrationService
 
             _logger.LogInformation(
                 "Session-file rehydration re-indexed from the durable copy. TenantId={TenantId}, SessionId={SessionId}, " +
-                "FileId={FileId}, SizeBytes={SizeBytes}, ChunkCount={ChunkCount}, DurationMs={DurationMs}",
-                tenantId, sessionId, file.FileId, sizeBytes, chunkCount, indexed.DurationMs);
+                "FileId={FileId}, ChunkCount={ChunkCount}, DurationMs={DurationMs}",
+                tenantId, sessionId, file.FileId, chunkCount, indexed.DurationMs);
 
             return new SessionFileRehydrationResult(
                 SessionFileRehydrationOutcome.Reindexed, recoveredText, chunkCount);

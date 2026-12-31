@@ -329,10 +329,19 @@ public sealed class GridOverviewHandler : IToolHandler
                     ToolErrorCodes.ValidationFailed, startedAt);
             }
 
+            if (ToolExcludedTables.AreNamedIn(finalFetchXml))
+            {
+                return Error(tool, ToolExcludedTables.RefusalMessage, DataverseUserClientErrorCodes.AccessDenied, startedAt);
+            }
+
             // The FetchXML ROOT entity is authoritative for execution: the Web API requires the
             // entity-set in the path to match the fetch root, and citations name the row's table.
             // The config column is a fallback for a headerless/edge FetchXML only.
             var targetEntity = !string.IsNullOrWhiteSpace(fetchEntityName) ? fetchEntityName! : entityLogicalName;
+            if (ToolExcludedTables.Contains(targetEntity))
+            {
+                return Error(tool, ToolExcludedTables.RefusalMessage, DataverseUserClientErrorCodes.AccessDenied, startedAt);
+            }
             if (string.IsNullOrWhiteSpace(targetEntity))
             {
                 return Error(tool,

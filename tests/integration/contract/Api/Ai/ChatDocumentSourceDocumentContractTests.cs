@@ -14,6 +14,7 @@ using Sprk.Bff.Api.Models.Ai;
 using Sprk.Bff.Api.Models.Ai.Chat;
 using Sprk.Bff.Api.Services.Ai;
 using Sprk.Bff.Api.Services.Ai.Sessions;
+using Sprk.Bff.Api.Tests.TestSupport;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Api.Ai;
@@ -397,12 +398,99 @@ public class ChatDocumentSourceDocumentContractTests : IClassFixture<ChatDocumen
         {
             SourceDocumentId = Item,
             ContentHash = Sha256(Lease),
+            TextCheck = new SessionFileCheck(Sha256(Lease), SessionFileCheckState.Refused),
         };
 
         var json = JsonSerializer.Serialize(SessionPersistenceService.MapToStored([file]));
         var restored = SessionPersistenceService.MapFromStored(JsonSerializer.Deserialize<List<StoredUploadedFile>>(json)!);
 
         restored.Should().ContainSingle().Which.Should().BeEquivalentTo(file);
+    }
+
+    [Fact]
+    public async Task ARefusedText_GoesToNoStore_AndTheFileStaysInTheSession()
+    {
+        _fx.FileCheck = new FakeFileCheck();
+
+        var fileId = (await SendAsync(Lease + FakeFileCheck.Marker, source: null)).DocumentId;
+
+        var entry = Files().Should().ContainSingle().Subject;
+        entry.IsNotUsable.Should().BeTrue();
+        entry.ExtractedText.Should().BeNull();
+        _chunks.Should().BeEmpty();
+        _fx.CacheWrites.Select(w => w.Resource).Should().NotContain("doc-upload-text").And.Contain("doc-upload-binary");
+        (await DurableTextAsync(fileId)).Should().NotBeNull();
+    }
+
+    [Fact]
+    public async Task ATextThatPassed_IsStoredWithItsResult_AndNotCheckedAgainWhenItIsSentAgain()
+    {
+        _fx.FileCheck = new FakeFileCheck();
+
+        await SendAsync(Lease, Item);
+        await SendAsync(Lease, Item);
+
+        _fx.FileCheck.Checked.Should().Equal(Lease);
+        var entry = Files().Should().ContainSingle().Subject;
+        entry.TextCheck.Should().Be(new SessionFileCheck(Sha256(Lease), SessionFileCheckState.Passed));
+        entry.ExtractedText.Should().Be(Lease);
+    }
+
+    [Fact]
+    public async Task OtherTextOfTheSameDocument_IsCheckedAnew()
+    {
+        _fx.FileCheck = new FakeFileCheck();
+        await SendAsync(Lease, Item);
+
+        await SendAsync(AmendedLease + FakeFileCheck.Marker, Item);
+
+        Files().Should().ContainSingle().Which.IsNotUsable.Should().BeTrue();
+        _chunks.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ADocumentThatIsRefusedWhenItIsSentAgain_LosesWhatWasMadeFromItsText()
+    {
+        await SendAsync(Lease + FakeFileCheck.Marker, Item);
+        Change(entry => entry with { ClassifiedDocType = "lease", SummaryText = "A lease." });
+        _chunks.Should().NotBeEmpty();
+        _fx.FileCheck = new FakeFileCheck();
+
+        await SendAsync(Lease + FakeFileCheck.Marker, Item);
+
+        Files().Should().ContainSingle().Which.Should().Match<ChatSessionFile>(f =>
+            f.IsNotUsable && f.ExtractedText == null && f.SummaryText == null && f.ClassifiedDocType == null);
+        _chunks.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ATextWithoutAnAnswerOfTheCheck_IsStoredWithoutAResult()
+    {
+        _fx.FileCheck = new FakeFileCheck { Answer = Sprk.Bff.Api.Services.Ai.Safety.PromptShieldResult.FailOpen(1) };
+
+        await SendAsync(Lease, source: null);
+
+        var entry = Files().Should().ContainSingle().Subject;
+        entry.ExtractedText.Should().Be(Lease);
+        entry.TextCheck.Should().BeNull();
+        entry.IsNotUsable.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task ATextThatCouldNotBeCheckedInFull_IsStoredNowhere_AndIsNotCheckedAgain()
+    {
+        var check = new FakeFileCheck { Answer = Sprk.Bff.Api.Services.Ai.Safety.PromptShieldResult.FailOpenInputNotAccepted(1) };
+        _fx.FileCheck = check;
+
+        await SendAsync(Lease, source: "doc-1");
+        await SendAsync(Lease, source: "doc-1");
+
+        var entry = Files().Should().ContainSingle().Subject;
+        entry.TextCheck!.State.Should().Be(SessionFileCheckState.NotInFull);
+        entry.IsNotUsable.Should().BeTrue();
+        entry.ExtractedText.Should().BeNull();
+        _chunks.Should().BeEmpty();
+        check.Checked.Should().ContainSingle();
     }
 
     private sealed record Sent(string DocumentId, bool AlreadyInSession, JsonElement Body);

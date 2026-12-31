@@ -1154,6 +1154,11 @@ internal sealed partial class DataverseCreateRecordHandler : IToolHandler
                 error = $"'{tablename}' is not a valid table logical name.";
                 return false;
             }
+            if (ToolExcludedTables.Contains(tablename))
+            {
+                error = ToolExcludedTables.RefusalMessage;
+                return false;
+            }
 
             if (!doc.RootElement.TryGetProperty("item", out var itemProp) || itemProp.ValueKind != JsonValueKind.Object)
             {

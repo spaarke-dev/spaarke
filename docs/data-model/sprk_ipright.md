@@ -118,6 +118,7 @@ Printed as the office prints them, and normalised (`IpNumberNormalizer`, one sha
 | Kind of Mark | `sprk_kindofmark` | Choice (local) | Individual, Collective, Certification |
 | Register | `sprk_register` | Text (50) | Where the office has more than one |
 | Entity Size | `sprk_entitysize` | Choice (local) | Large, Small, Micro |
+| Priority Claim | `sprk_priorityclaim` | Choice (local) | Priority claimed, No priority claimed. No default: empty means not known. Whether the right claims an earlier filing date (priority or benefit). Audited. Set on create or import, then changed only through `PATCH /api/ip/sprk_ipright/{id}/key-fields` (null clears it); every generic update and every field mapping refuses it |
 | Language | `sprk_languagecode` | Text (10) | ISO 639-1 |
 | Claims Count | `sprk_claimscount` | Whole number (0 to 100,000) | A number only; claim text is never stored |
 | Receiving Office | `sprk_receivingofficeid` | Lookup to `sprk_countryregion_ref` | PCT |

@@ -378,6 +378,24 @@ describe('PinnedMemoryListWidget — delete flow (POML test #6)', () => {
 describe('PinnedMemoryListWidget — server detail on a thrown failure', () => {
   const lengthCap = 'Title must be 200 characters or fewer.';
 
+  it.each([422, 503])('Create: a text that was not saved (%i) stays in the dialog', async status => {
+    const user = userEvent.setup();
+    mockAuthenticatedFetch.mockResolvedValueOnce(jsonResponse(200, { items: [SIX_PINS[0]], count: 1 }));
+    renderWithTheme(<PinnedMemoryListWidget data={{}} widgetType="pinned-memory-list" />);
+    await screen.findByTestId('pinned-memory-groups');
+
+    const detail = 'The sentence of the server.';
+    mockAuthenticatedFetch.mockRejectedValueOnce(new ApiError(detail, status, { title: 'Not saved', status, detail }));
+    await user.click(screen.getByTestId('pinned-memory-create-button'));
+    fireEvent.change(screen.getByTestId('pinned-memory-edit-title'), { target: { value: 'A title' } });
+    fireEvent.change(screen.getByTestId('pinned-memory-edit-content'), { target: { value: 'Some content' } });
+    await user.click(dialogButton('Create pin'));
+
+    expect(await screen.findByText(detail)).toBeInTheDocument();
+    expect(screen.getByTestId('pinned-memory-edit-title')).toHaveValue('A title');
+    expect(screen.getByTestId('pinned-memory-edit-content')).toHaveValue('Some content');
+  });
+
   it('Create: shows the ProblemDetails detail in the dialog', async () => {
     const user = userEvent.setup();
     mockAuthenticatedFetch.mockResolvedValueOnce(jsonResponse(200, { items: [SIX_PINS[0]], count: 1 }));

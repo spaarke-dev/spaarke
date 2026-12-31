@@ -1680,4 +1680,41 @@ public sealed class DataverseSearchDataHandlerTests : TypedToolHandlerTestFixtur
         services.AddToolFramework(configuration);
         return services;
     }
+
+    [Fact(DisplayName = "search_data: a scope of only chat tables makes no search")]
+    public async Task ExecuteChatAsync_AScopeOfOnlyChatTables_MakesNoSearch()
+    {
+        var result = await CreateHandler().ExecuteChatAsync(
+            BuildChatInvocationContext(toolArgumentsJson: """{"query":"contoso","scope":"sprk_aichatmessage, SPRK_AIChatSummary"}"""),
+            BuildSearchTool(), CancellationToken.None);
+
+        result.Success.Should().BeTrue(result.ErrorMessage);
+        ResultIds(result).Should().BeEmpty();
+        _dataverse.Invocations.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "search_data: a mixed scope searches the other tables only")]
+    public async Task ExecuteChatAsync_AMixedScope_SearchesTheOtherTablesOnly()
+    {
+        string? sent = null;
+        _dataverse
+            .Setup(d => d.PostAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Callback((string _, string body, CancellationToken _) => sent = body)
+            .ReturnsAsync(DataverseUserResponse.Ok(200, ParseJson("""{"value":[]}""")));
+
+        await CreateHandler().ExecuteChatAsync(
+            BuildChatInvocationContext(toolArgumentsJson: """{"query":"contoso","scope":"sprk_aichatmessage, sprk_matter"}"""),
+            BuildSearchTool(), CancellationToken.None);
+
+        sent.Should().Contain("sprk_matter").And.NotContain("sprk_aichatmessage");
+    }
+
+    [Fact(DisplayName = "search_data: without a scope, hits of the chat tables are left out")]
+    public async Task ExecuteChatAsync_WithoutAScope_ChatTableHitsAreLeftOut()
+    {
+        var matter = Guid.NewGuid();
+        ArrangeLineageHits(("sprk_aichatmessage", Guid.NewGuid()), ("sprk_matter", matter), ("sprk_aichatsummary", Guid.NewGuid()));
+
+        ResultIds(await SearchAsync()).Should().Equal(matter.ToString("D"));
+    }
 }

@@ -52,6 +52,9 @@ public sealed record SessionFileText
 
     /// <summary>Total chunks resolved across all files (observability).</summary>
     public int ChunkCount { get; init; }
+
+    /// <summary>What to tell the person when there is no text because the assistant does not use these files; else null.</summary>
+    public string? LeftOutNote { get; init; }
 }
 
 /// <summary>
@@ -77,6 +80,7 @@ public sealed class SessionFileTextSource : ISessionFileTextSource
     private const string RetrieveAllQuery = "the";
 
     private readonly IRagService _ragService;
+    private readonly SessionFileTextCheck _textCheck;
     private readonly ILogger<SessionFileTextSource> _logger;
 
     // spaarkeai-compose-r8 FR-B02 (task 061) — lazy re-index from the durable byte copy. OPTIONAL with a
@@ -87,10 +91,12 @@ public sealed class SessionFileTextSource : ISessionFileTextSource
 
     public SessionFileTextSource(
         IRagService ragService,
+        SessionFileTextCheck textCheck,
         ILogger<SessionFileTextSource> logger,
         SessionFileRehydrationService? rehydration = null)
     {
         _ragService = ragService;
+        _textCheck = textCheck;
         _logger = logger;
         _rehydration = rehydration;
     }
@@ -110,6 +116,44 @@ public sealed class SessionFileTextSource : ISessionFileTextSource
             return new SessionFileText { DisplayName = "session-files-empty" };
         }
 
+        // Before any text is read: from the entry, the index or the stored copy.
+        files = await _textCheck.EnsureCheckedAsync(tenantId, sessionId, files, cancellationToken).ConfigureAwait(false);
+        var leftOut = files.Where(f => SessionFileTextCheck.UseOf(f) != SessionFileUse.Allowed).ToList();
+        if (leftOut.Count == 0)
+        {
+            return await ReadUsableFilesAsync(tenantId, sessionId, files, cancellationToken).ConfigureAwait(false);
+        }
+
+        var usable = files.Except(leftOut).ToList();
+        var text = usable.Count == 0
+            ? new SessionFileText { DisplayName = files[0].FileName }
+            : await ReadUsableFilesAsync(tenantId, sessionId, usable, cancellationToken).ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(text.ExtractedText))
+        {
+            return text with { LeftOutNote = NoteFor(leftOut.Select(f => (f.FileName, SessionFileTextCheck.UseOf(f)))) };
+        }
+
+        // Named in the text, so a summary never leaves a file out in silence.
+        var head = usable.Count == 1 ? $"=== File: {usable[0].FileName} ===\n" : string.Empty;
+        var left = string.Concat(leftOut.Select(f => $"\n\n=== File: {f.FileName} ===\n{LeftOutFileText(SessionFileTextCheck.UseOf(f))}"));
+        return text with { ExtractedText = head + text.ExtractedText + left, DisplayName = "session-files-combined" };
+    }
+
+    /// <summary>Stands in a combined text for a file the assistant does not use.</summary>
+    private static string LeftOutFileText(SessionFileUse why) => why switch
+    {
+        SessionFileUse.NotReached => "[This file was not read this time and is not part of this answer. Say so to the user.]",
+        SessionFileUse.NotInFull =>
+            "[The text of this file could not be checked in full, so it is not part of this answer. Say so to the user.]",
+        _ => "[The assistant cannot use the content of this file.]",
+    };
+
+    private static string NoteFor(IEnumerable<(string FileName, SessionFileUse Why)> leftOut) =>
+        string.Join(" ", leftOut.Select(f => SessionFileTextCheck.LeftOutNote(f.FileName, f.Why)));
+
+    private async Task<SessionFileText> ReadUsableFilesAsync(
+        string tenantId, string sessionId, IReadOnlyList<ChatSessionFile> files, CancellationToken cancellationToken)
+    {
         // R7 Wave 12.3 Phase 12.3a UAT fix (2026-07-03): PREFER inline ExtractedText.
         // At upload time ChatDocumentEndpoints now persists the extracted text on each
         // ChatSessionFile record (same text fed into the RAG indexing pipeline). Reading
@@ -249,6 +293,7 @@ public sealed class SessionFileTextSource : ISessionFileTextSource
         CancellationToken cancellationToken)
     {
         var read = new List<ChatSessionFile>(files.Count);
+        var leftOut = new List<(string FileName, SessionFileUse Why)>();
         foreach (var file in files)
         {
             var text = file.ExtractedText;
@@ -259,7 +304,13 @@ public sealed class SessionFileTextSource : ISessionFileTextSource
             }
             if (string.IsNullOrWhiteSpace(text))
             {
-                text = await TryRehydrateTextAsync(tenantId, sessionId, file, cancellationToken).ConfigureAwait(false);
+                var rebuilt = await TryRehydrateAsync(tenantId, sessionId, file, cancellationToken).ConfigureAwait(false);
+                text = rebuilt?.ExtractedText;
+                if (rebuilt?.Outcome == SessionFileRehydrationOutcome.LeftOut)
+                {
+                    leftOut.Add((file.FileName, rebuilt.Use));
+                    text = files.Count > 1 ? LeftOutFileText(rebuilt.Use) : null;
+                }
             }
             read.Add(file with { ExtractedText = text });
         }
@@ -268,6 +319,10 @@ public sealed class SessionFileTextSource : ISessionFileTextSource
         _logger.LogInformation(
             "SessionFileTextSource: read {FileCount} file(s) one by one, {ChunkCount} chunks, {UnreadableCount} without text. SessionId={SessionId}",
             files.Count, chunks.Count, unreadable, sessionId);
+        if (leftOut.Count > 0 && unreadable + (files.Count > 1 ? leftOut.Count : 0) == read.Count)
+        {
+            return new SessionFileText { DisplayName = files[0].FileName, LeftOutNote = NoteFor(leftOut) };
+        }
         if (unreadable == read.Count)
         {
             return new SessionFileText { DisplayName = files[0].FileName };
@@ -285,8 +340,8 @@ public sealed class SessionFileTextSource : ISessionFileTextSource
         };
     }
 
-    /// <summary>Rebuilds one file from its durable byte copy (FR-B02) and returns its text; null when that is not possible.</summary>
-    private async Task<string?> TryRehydrateTextAsync(
+    /// <summary>Rebuilds one file from its durable byte copy (FR-B02); null when that is not possible.</summary>
+    private async Task<SessionFileRehydrationResult?> TryRehydrateAsync(
         string tenantId, string sessionId, ChatSessionFile file, CancellationToken cancellationToken)
     {
         if (_rehydration is null || !_rehydration.IsAvailable)
@@ -296,14 +351,18 @@ public sealed class SessionFileTextSource : ISessionFileTextSource
 
         try
         {
-            var result = await _rehydration.RehydrateAsync(tenantId, sessionId, file, cancellationToken).ConfigureAwait(false);
+            var result = await _rehydration.RehydrateAsync(
+                tenantId, sessionId, file,
+                (text, ct) => _textCheck.MayUseAsync(tenantId, sessionId, file, text, ct),
+                _textCheck.StoredTextOf(file.FileId),
+                cancellationToken).ConfigureAwait(false);
             if (string.IsNullOrWhiteSpace(result.ExtractedText))
             {
                 _logger.LogInformation(
                     "SessionFileTextSource: no durable text recovered for FileId={FileId}. Outcome={Outcome}",
                     file.FileId, result.Outcome);
             }
-            return result.ExtractedText;
+            return result;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

@@ -199,20 +199,7 @@ public static class SessionOwnershipFilterExtensions
                 // ADR-019: ProblemDetails with a stable errorCode + correlationId, so a client can
                 // tell THIS 404 from any other on the route, and the response can be joined to the
                 // log line above. See NotFoundOrNotOwnedErrorCode for what this supersedes.
-                return Results.Problem(
-                    statusCode: 404,
-                    title: "Not Found",
-                    // ADR-019: no identifier in the detail string. Asserted by
-                    // DispatchSessionEndpointContractTests — an echoed id both leaks into logs and
-                    // sinks that were never scoped for it, and, here specifically, would hand the
-                    // caller back confirmation of the very id they were probing with.
-                    detail: "The chat session was not found.",
-                    type: "https://tools.ietf.org/html/rfc7231#section-6.5.4",
-                    extensions: new Dictionary<string, object?>
-                    {
-                        ["errorCode"] = NotFoundOrNotOwnedErrorCode,
-                        ["correlationId"] = httpContext.TraceIdentifier
-                    });
+                return SessionNotFoundOrNotOwned(httpContext);
             }
 
             // Owned by the caller — allow. The session just read is shared with the filters after this one
@@ -222,6 +209,23 @@ public static class SessionOwnershipFilterExtensions
             return null;
         }
     }
+
+    /// <summary>The one 404 of a session that is missing, unowned or someone else's.</summary>
+    internal static IResult SessionNotFoundOrNotOwned(HttpContext httpContext) =>
+        Results.Problem(
+            statusCode: StatusCodes.Status404NotFound,
+            title: "Not Found",
+            // ADR-019: no identifier in the detail string. Asserted by
+            // DispatchSessionEndpointContractTests — an echoed id both leaks into logs and
+            // sinks that were never scoped for it, and, here specifically, would hand the
+            // caller back confirmation of the very id they were probing with.
+            detail: "The chat session was not found.",
+            type: "https://tools.ietf.org/html/rfc7231#section-6.5.4",
+            extensions: new Dictionary<string, object?>
+            {
+                ["errorCode"] = NotFoundOrNotOwnedErrorCode,
+                ["correlationId"] = httpContext.TraceIdentifier
+            });
 
     /// <summary>The 503 of a session route whose stored session could not be read: whether the session exists is not known.</summary>
     internal static IResult SessionStoreUnavailable(HttpContext httpContext) =>
