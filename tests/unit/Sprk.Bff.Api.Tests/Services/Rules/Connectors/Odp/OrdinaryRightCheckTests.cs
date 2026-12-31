@@ -416,7 +416,7 @@ public sealed class OrdinaryRightCheckTests
         var helper = UpdateFieldHandler.RestrictedColumns(lineage);
         helper.Should().BeEquivalentTo([InheritedAccessPermission.Column, .. lineage.Lookups.Keys]);
         world.Rows.Mock.Invocations.Select(i => i.Arguments[0]).OfType<QueryExpression>().First(q => q.EntityName == "sprk_ipright")
-            .ColumnSet.Columns.Should().Contain(helper).And.OnlyHaveUniqueItems();
+            .ColumnSet.Columns.Should().Contain(helper).And.Contain(lineage.LineageColumns, "the secure-root walk reads them").And.OnlyHaveUniqueItems();
     }
 
     [Theory]

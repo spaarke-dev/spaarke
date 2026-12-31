@@ -21,9 +21,8 @@ internal sealed class OrdinaryRightCheck
 {
     private const string RightTable = IpRightParents.RightTable;
 
-    /// <summary>The columns of a right <see cref="ClearedAsync"/> needs: those of its chain and what the secure-root walk reads.</summary>
-    internal static readonly string[] Columns =
-        [.. OrdinaryIpRightChain.Columns.Union(SecureChildLineage.Children[RightTable].LineageColumns)];
+    /// <summary>The columns of a right <see cref="ClearedAsync"/> needs: those of its chain, which hold what the secure-root walk reads of it (held by a test).</summary>
+    internal static readonly string[] Columns = [.. OrdinaryIpRightChain.Columns];
 
     private readonly IGenericEntityService _entities;
     private readonly SecureChildShareSynchronizer _shares;

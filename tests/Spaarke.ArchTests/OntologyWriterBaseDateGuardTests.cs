@@ -9,6 +9,7 @@ using Mono.Cecil;
 using Mono.Cecil.Cil;
 using Spaarke.Dataverse;
 using Spaarke.Dataverse.Ip;
+using Spaarke.Dataverse.Ip.Reading;
 using Spaarke.Dataverse.Ip.Registration;
 using Sprk.Bff.Api.Infrastructure.Auth;
 using Sprk.Bff.Api.Services.Ip;
@@ -42,7 +43,9 @@ namespace Spaarke.ArchTests;
 /// <para><b>The two maps of a record's parents</b> (<see cref="ParentMaps"/>) name the parent of a right among the parent lookups of every table: the
 /// writer's types ask them which records a Signal or a decision belongs to. The rows of a right that such a walk reads are read with the application's
 /// client, because the maps' types do not have the writer's (<see cref="TheParentMapsAreKeptApart"/>) and what the writer's client returns is a Signal or
-/// a Decision Record (<see cref="Reads"/>). The parent column in these two maps alone is therefore no reader; any other of the four columns there is.</para>
+/// a Decision Record (<see cref="Reads"/>). The parent column in these two maps alone is therefore no reader; any other of the four columns there is.
+/// <c>SecureChildLineage</c> takes the column from <see cref="IpRightParents.FilingLookups"/>, the one definition: a map that takes it from there counts
+/// as naming it, and every other use of that type is a reader of the parent.</para>
 /// <para><b>Maintenance.</b> When one of these types needs a base date, do not list it here: give the Ontology writer Read on the columns in its own
 /// profile and take it back into the <c>-Verify</c> questions, with uac-r2's agreement. A new read of another table goes on <see cref="Reads"/>.</para>
 /// </remarks>
@@ -270,8 +273,11 @@ public class OntologyWriterBaseDateGuardTests
     /// <summary>The shared rules and reads of the dates, and the shared lists that hold them, by name, so that a name that moves away from its column
     /// still counts.</summary>
     private static bool IsSharedReader(MethodReference method) =>
-        method.DeclaringType.Name is nameof(IpBaseDateRequiredCheck) or nameof(IpBaseDateMap)
+        method.DeclaringType.Name is nameof(IpBaseDateRequiredCheck) or nameof(IpBaseDateMap) || IsOfTheParentReader(method)
         || method.DeclaringType.Name == nameof(IpFilingTypeReader) && method.Name == nameof(IpFilingTypeReader.ReadParentRightAsync);
+
+    /// <summary>A member of the type that defines and reads what a right is filed under.</summary>
+    private static bool IsOfTheParentReader(MethodReference method) => Outermost(method.DeclaringType) == typeof(IpRightParents).FullName;
 
     /// <summary>The calls that lead from the types on <paramref name="holders"/> to a method that names a date or belongs to a shared rule that reads one,
     /// each as the way there. A closure, an async body and a method handed on as a delegate count as called where they are named; a static list counts
@@ -279,11 +285,12 @@ public class OntologyWriterBaseDateGuardTests
     internal static List<string> PathsToTheDates(IReadOnlyList<ModuleDefinition> modules, IReadOnlySet<string> holders, IReadOnlySet<string>? parentMaps = null)
     {
         var bodies = Bodies(modules);
-        bool InAParentMap(string initializer, string text) =>
-            text == IpClassification.ParentColumn && (parentMaps ?? ParentMaps).Contains(initializer[..^"::.cctor".Length]);
+        bool IsAParentMap(string initializer) => (parentMaps ?? ParentMaps).Contains(initializer[..^"::.cctor".Length]);
+        bool InAParentMap(string initializer, string text) => text == IpClassification.ParentColumn && IsAParentMap(initializer);
         var listTypes = bodies.Where(m => m.Key.EndsWith("::.cctor", StringComparison.Ordinal))
             .Where(m => CodeOf(m).Any(i => i.Operand is string text && Dates.IsMatch(text) && !InAParentMap(m.Key, text)
-                || i.Operand is MethodReference { DeclaringType.Name: nameof(IpBaseDateMap) }))
+                || i.Operand is MethodReference { DeclaringType.Name: nameof(IpBaseDateMap) }
+                || i.Operand is MethodReference used && IsOfTheParentReader(used) && !IsAParentMap(m.Key)))
             .Select(m => m.Key[..^"::.cctor".Length]).ToHashSet(StringComparer.Ordinal);
 
         bool Names(Instruction i) => i.Operand switch
@@ -447,6 +454,9 @@ public class OntologyWriterBaseDateGuardTests
     [InlineData(nameof(OntologyWriterDateFixtures.NamesTheFilingType), true)]
     [InlineData(nameof(OntologyWriterDateFixtures.NamesTheParentInASelect), true)]
     [InlineData(nameof(OntologyWriterDateFixtures.BindsTheParent), true)]
+    [InlineData(nameof(OntologyWriterDateFixtures.UsesTheSharedParentLookups), true)]
+    [InlineData(nameof(OntologyWriterDateFixtures.UsesTheColumnsOfTheChain), true)]
+    [InlineData(nameof(OntologyWriterDateFixtures.UsesAListMadeFromTheParentLookups), true)]
     [InlineData(nameof(OntologyWriterDateFixtures.NamesAnotherLookup), false)]
     [InlineData(nameof(OntologyWriterDateFixtures.ReadsOtherDates), false)]
     [InlineData(nameof(OntologyWriterDateFixtures.RunsAnotherSharedRead), false)]
@@ -550,6 +560,12 @@ internal static class OntologyWriterDateFixtures
 
     internal static ColumnSet UsesItsOwnList() => new(OntologyWriterDateListFixture.Columns);
 
+    internal static ColumnSet UsesTheSharedParentLookups() => new([.. IpRightParents.FilingLookups.Select(l => l.Column)]);
+
+    internal static ColumnSet UsesTheColumnsOfTheChain() => new([.. OrdinaryIpRightChain.Columns]);
+
+    internal static ColumnSet UsesAListMadeFromTheParentLookups() => new(OntologyWriterParentListFixture.Columns);
+
     internal static object RunsTheSharedCheck() => IpBaseDateRequiredCheck.Instance;
 
     internal static async Task<bool> RunsTheSharedRead(IpRecordLookup read, Guid id, CancellationToken ct)
@@ -588,4 +604,10 @@ internal static class OntologyWriterDateReaderFixture
     internal static bool HasDate(Entity right) => right.Contains("sprk_filingdate");
 
     internal static bool HasEntryDate(Entity right) => right.Contains("sprk_nationalphaseentrydate");
+}
+
+/// <summary>MUST FIRE where it is read: a static list that takes the parent from the shared definition and does not name it.</summary>
+internal static class OntologyWriterParentListFixture
+{
+    internal static readonly string[] Columns = [.. IpRightParents.FilingLookups.Select(l => l.Column)];
 }
