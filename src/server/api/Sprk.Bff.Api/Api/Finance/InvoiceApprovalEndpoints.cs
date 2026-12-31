@@ -27,7 +27,7 @@ namespace Sprk.Bff.Api.Api.Finance;
 /// uniform; 409 (lines open with counts, held, not In Review, no or ambiguous approval portion, unknown approval status, already decided,
 /// approval changed or claimed by another approver, another person's unrecorded line decision, another decision in progress, a correction
 /// that did not finish (<c>ebilling.approval.corrections_pending</c>), totals or transition refused); 500 (no single core record, a decision the writer refuses); 503 <c>ebilling.disabled</c>,
-/// <c>ebilling.approval.check_unavailable</c> (Dataverse did not answer the rights to close the Signals, #5004; this call changed nothing),
+/// <c>ebilling.approval.check_unavailable</c> (Dataverse did not answer who the caller is, #5028, or the rights to close the Signals, #5004; this call changed nothing),
 /// <c>ebilling.approval.unavailable</c> (nothing changed) or <c>ebilling.approval.incomplete</c> (approve again to finish).</para>
 /// </remarks>
 public static class InvoiceApprovalEndpoints
@@ -175,7 +175,7 @@ public static class InvoiceApprovalEndpoints
 
     private static async Task<IResult> GetApproval(Guid invoiceId, InvoiceApprovalService service, HttpContext httpContext, CancellationToken ct)
     {
-        // An unproven identity is simply "not eligible" here (canApprove false); approve refuses it with 403.
+        // An unproven identity is simply "not eligible" here (canApprove false); approve refuses it (403, or 503 when Dataverse did not answer).
         var caller = await PlaybookAuthorizationFilter.ResolveCallerSystemUserIdAsync(httpContext, ct);
         InvoiceApprovalStateDto? state;
         try

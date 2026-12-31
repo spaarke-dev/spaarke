@@ -139,7 +139,7 @@ public static class InvoiceAdjustmentEndpoints
 
     /// <summary>The caller's <c>systemuserid</c> from the caller's own token, or the answer to return (<see cref="FinanceCaller"/>).</summary>
     private static Task<(Guid SystemUserId, IResult? Refusal)> ReviewerAsync(HttpContext httpContext, CancellationToken ct) =>
-        FinanceCaller.IdentifyAsync(httpContext, AdjustmentCodes.ReviewerUnresolved, "Your user could not be identified, so the change was not made.", LineDecisionCodes.CheckUnavailable, ct);
+        FinanceCaller.IdentifyAsync(httpContext, AdjustmentCodes.ReviewerUnresolved, "Your user could not be identified, so the change was not made.", AdjustmentCodes.CheckUnavailable, ct);
 
     private static IResult ToResult(AdjustmentResult result, HttpContext httpContext) => result.IsApplied
         ? TypedResults.Ok(new AdjustmentResponse(result.Adjustment, result.RemovedLineId, result.Totals, result.AlreadyApplied))

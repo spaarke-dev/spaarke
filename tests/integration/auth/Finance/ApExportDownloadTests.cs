@@ -70,8 +70,13 @@ public sealed class ApExportDownloadTests
         host.World.Probe.IdentityNotAnswered = notAnswered;
         host.World.Probe.CallerSystemUserId = null; // the test filter lets the call pass; the real one may answer first (#5067)
 
+        host.World.Dataverse.Log.Clear();
+        host.World.Gateway.Calls.Clear();
+
         var response = await host.SendAsync(HttpMethod.Get, Url(batchId, "csv"));
 
+        host.World.Dataverse.Log.Should().BeEmpty();
+        host.World.Gateway.Calls.Should().BeEmpty("the file is not read");
         response.StatusCode.Should().Be(status);
         System.Text.Json.Nodes.JsonNode.Parse(await response.Content.ReadAsStringAsync())![member]!.GetValue<string>().Should().Be(code);
     }

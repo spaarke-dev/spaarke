@@ -64,7 +64,7 @@ namespace Sprk.Bff.Api.Api.Finance;
 ///   <item>500 <c>assignment.write_failed</c>; task 084h-2: 500 <c>assignment.decision_unrecordable</c> when the change's Decision Record
 ///   would be refused, before anything is written. A change that committed keeps its 2xx; its <c>decisionRecord</c> says Recorded,
 ///   Queued or NotRecorded.</item>
-///   <item>503 <c>assignment.read_failed</c>: a Dataverse read before the write faulted, and nothing was written.</item>
+///   <item>503 <c>assignment.read_failed</c>: a Dataverse read before the write faulted, or Dataverse did not answer who the caller is (#5028), and nothing was written.</item>
 ///   </list></item>
 /// </list></para>
 /// </remarks>

@@ -28,7 +28,7 @@ namespace Sprk.Bff.Api.Api.Finance;
 /// (never regenerated), through the same download pipeline as 090's file route (<see cref="StoredFileEndpoints.StreamServableAsync"/>), as an attachment
 /// named <c>ap-export-{batchId}.{format}</c>. Needs Read on the batch (uniform 404 otherwise), the right 090's route already asks for the same bytes.
 /// 400 <c>ebilling.export.invalid_format</c>; 404 <c>ebilling.export.file_not_available</c> (no such file on this batch, or the batch did not complete);
-/// 409 <c>file_scan_pending</c>; 503 <c>file_store_unavailable</c>.</para>
+/// 409 <c>file_scan_pending</c>; 503 <c>file_store_unavailable</c>, or <c>ebilling.export.unavailable</c> when Dataverse did not answer who the caller is (#5028).</para>
 /// <para><b>Mark Paid (151a).</b> <c>POST invoices/{invoiceId}/mark-paid</c> moves Sent to AP to Paid through <see cref="IInvoiceLifecycleService"/>
 /// only. The invoice needs the decide right and <c>finance.read</c> (<see cref="ApExportAuthorization.PaymentRouteTargets"/>; uniform 404 otherwise).
 /// Any other current status, including Paid, is 409 with the lifecycle's own reason code (<c>invoice.transition_not_allowed</c>) and
