@@ -4141,3 +4141,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-31: rules 414 c2b, PR 5086: AGREE at ac9df7f15c57b5b42405db5247a66a5449121deb, green checks.
 - 2026-12-31: PR 5084 (mine) landed 5b3e41f0cd; PR 5086 (414 c2b) landed c79b409984, checked. 414 c2a: guard entry for IpRightParents.FilingLookups YES; the start proof covers every column of the chain.
 - 2026-12-31: dev build 122 = 5b3e41f0cd76077a91b35dafbf022cbc006858c8 AGREED (server, then sprk_invoicereviewpage; back = server 121, then page 4597199b0e6e). Trial of -StopFirst with it agreed with conditions, if PR 5081 is on master in time.
+- 2026-12-31: PR 5081 landed e2cd3a1e6c (checked). PR 5089 (IP, first filing right of a family, #4958) AGREED at 9a7362e773f8c81526080c3beb92e8b125618b00; the count per environment runs before the choice is offered.
