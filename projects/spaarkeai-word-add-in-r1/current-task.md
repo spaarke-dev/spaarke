@@ -12,6 +12,8 @@
 
 Test records of this check, kept on MAT-000132 unless the owner says delete: documents aac30cb9 (email), c0c30cb9, c3c30cb9, job row a2c30cb9 (all `-c004-f211-b017-002248359bb2`) and the email's communication record. Marked test records on dev need no approval (root CLAUDE.md section 6 on master, owner 2026-12-24); check environment and ownership first.
 
+Also kept on MAT-000132: one email saved 2026-12-31 04:51Z at messaging-r4's request (their PR 5056, dev build 120): communication 40273fce, document 4e273fce, job row 49273fce (all `-d504-f211-b015-6045bdd5f95c`). messaging-r4 checks them by reading only.
+
 ### #4857 in short
 - Attachment details are in the one create. A refused AI job is retried; an add finishes only what its record (`{key}:add-remainder` in the cache) says is left. A ticked attachment that is not in the stored email is named as not added.
 - Documents left half filled by older builds are not repaired.
