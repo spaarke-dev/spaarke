@@ -498,7 +498,7 @@ public sealed class DoLanePolicySeamTests : IClassFixture<SignalWriterSeamTests.
             Microsoft.Extensions.DependencyInjection.IServiceScopeFactory>(
             Microsoft.Extensions.DependencyInjection.ServiceCollectionContainerBuilderExtensions.BuildServiceProvider(services));
         var writer = new SignalWriter(
-            writerClient, sysadmin, coreAncestors, recordTypes, ownership, scopes, TimeProvider.System, NullLogger<SignalWriter>.Instance);
+            writerClient, sysadmin, coreAncestors, recordTypes, ownership, scopes, TimeProvider.System, NullLogger<SignalWriter>.Instance, new Sprk.Bff.Api.Services.Dataverse.CoreAncestorAfterWriteRestamp(new Sprk.Bff.Api.Services.Dataverse.CoreAncestorRestamper(sysadmin, coreAncestors, NullLogger<Sprk.Bff.Api.Services.Dataverse.CoreAncestorRestamper>.Instance)));
 
         var schema = new RuleBodySchemaValidator();
         var validator = new PolicyVersionValidator(schema, new PredicateCompiler(schema, TimeProvider.System), NullLogger<PolicyVersionValidator>.Instance);

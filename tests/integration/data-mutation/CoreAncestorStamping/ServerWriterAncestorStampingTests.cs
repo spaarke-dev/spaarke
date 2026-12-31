@@ -119,7 +119,7 @@ public class ServerWriterAncestorStampingTests
             new Sprk.Bff.Api.Tests.TestInfrastructure.RecordOwnershipResolverDouble(),
             Sprk.Bff.Api.Tests.TestInfrastructure.IdentityNormalizationFixtures.NoLinkedContact(),
             Moq.Mock.Of<Spaarke.Dataverse.ICommunicationDataverseService>(),
-            NullLogger.Instance);
+            NullLogger.Instance, new Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping.StampWorld().AfterWriteRestamp);
 
         var id = await core.CreateAsync(
             new TaskActionInput("Follow up", null, null, CommunicationId, "sprk_communication", null),
@@ -150,7 +150,7 @@ public class ServerWriterAncestorStampingTests
             new Sprk.Bff.Api.Tests.TestInfrastructure.RecordOwnershipResolverDouble(),
             Sprk.Bff.Api.Tests.TestInfrastructure.IdentityNormalizationFixtures.NoLinkedContact(),
             recordTypes.Object,
-            NullLogger.Instance);
+            NullLogger.Instance, new Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping.StampWorld().AfterWriteRestamp);
 
         var id = await core.CreateAsync(
             new TaskActionInput("Follow up", null, null, CommunicationId, "sprk_communication", null),
@@ -185,7 +185,7 @@ public class ServerWriterAncestorStampingTests
                 new Sprk.Bff.Api.Tests.TestInfrastructure.RecordOwnershipResolverDouble(),
                 Sprk.Bff.Api.Tests.TestInfrastructure.IdentityNormalizationFixtures.NoLinkedContact(),
                 recordTypes.Object,
-                NullLogger.Instance)
+                NullLogger.Instance, new Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping.StampWorld().AfterWriteRestamp)
             .CreateAsync(new TaskActionInput("Follow up", null, null, CommunicationId, "sprk_communication", null), CancellationToken.None);
 
         id.Should().Be(Guid.Empty, "every caller already reads Guid.Empty as 'not created' (422, retry, or a logged degrade)");
@@ -213,7 +213,7 @@ public class ServerWriterAncestorStampingTests
                 new Sprk.Bff.Api.Tests.TestInfrastructure.RecordOwnershipResolverDouble(),
                 Sprk.Bff.Api.Tests.TestInfrastructure.IdentityNormalizationFixtures.NoLinkedContact(),
                 recordTypes.Object,
-                NullLogger.Instance)
+                NullLogger.Instance, new Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping.StampWorld().AfterWriteRestamp)
             .CreateAsync(new TaskActionInput("Follow up", null, null, CommunicationId, "sprk_communication", null), cts.Token);
 
         await act.Should().ThrowAsync<OperationCanceledException>();
@@ -336,7 +336,7 @@ public class ServerWriterAncestorStampingTests
                 new Sprk.Bff.Api.Tests.TestInfrastructure.RecordOwnershipResolverDouble(),
                 Sprk.Bff.Api.Tests.TestInfrastructure.IdentityNormalizationFixtures.NoLinkedContact(),
                 recordTypes.Object,
-                NullLogger.Instance)
+                NullLogger.Instance, new Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping.StampWorld().AfterWriteRestamp)
             .CreateAsync(
                 new TaskActionInput("Review the type", null, null, recordTypeRowId, "sprk_recordtype_ref", null),
                 CancellationToken.None);
@@ -391,7 +391,7 @@ public class ServerWriterAncestorStampingTests
                 new Sprk.Bff.Api.Tests.TestInfrastructure.RecordOwnershipResolverDouble(),
                 Sprk.Bff.Api.Tests.TestInfrastructure.IdentityNormalizationFixtures.NoLinkedContact(),
                 recordTypes.Object,
-                NullLogger.Instance)
+                NullLogger.Instance, new Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping.StampWorld().AfterWriteRestamp)
             .CreateAsync(
                 new TaskActionInput("Follow up", null, null, CommunicationId, "sprk_communication", null),
                 cts.Token);
@@ -412,7 +412,8 @@ public class ServerWriterAncestorStampingTests
         new Sprk.Bff.Api.Tests.TestInfrastructure.RecordOwnershipResolverDouble(),
         Sprk.Bff.Api.Tests.TestInfrastructure.IdentityNormalizationFixtures.NoLinkedContact(),
         Mock.Of<ICommunicationDataverseService>(),
-        NullLogger.Instance);
+        NullLogger.Instance,
+        new Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping.StampWorld().AfterWriteRestamp);
 
     [Fact]
     public async Task CreateTask_WhenAncestorDerivationFails_ReturnsEmptyAndNeverCreatesTheEvent()
@@ -422,7 +423,7 @@ public class ServerWriterAncestorStampingTests
         var core = new TaskActionCore(
             entityService.Object, CoreAncestorResolverFixtures.Failing(),
             new Sprk.Bff.Api.Tests.TestInfrastructure.RecordOwnershipResolverDouble(),
-            Sprk.Bff.Api.Tests.TestInfrastructure.IdentityNormalizationFixtures.NoLinkedContact(), Moq.Mock.Of<Spaarke.Dataverse.ICommunicationDataverseService>(), NullLogger.Instance);
+            Sprk.Bff.Api.Tests.TestInfrastructure.IdentityNormalizationFixtures.NoLinkedContact(), Moq.Mock.Of<Spaarke.Dataverse.ICommunicationDataverseService>(), NullLogger.Instance, new Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping.StampWorld().AfterWriteRestamp);
 
         var id = await core.CreateAsync(
             new TaskActionInput("Follow up", null, null, CommunicationId, "sprk_communication", null),

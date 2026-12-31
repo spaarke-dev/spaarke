@@ -8,13 +8,13 @@
 //   (3) Cost of doing nothing — each reader would spell its own copy of the rule, and a copy that drops createdonbehalfby counts a row created
 //       on the writer's behalf by another identity as the server's.
 //
-// Placement (bff-extensions.md): BFF, Services/Signals, next to DecisionRecordWriter.CreatedByColumn. Pure (no I/O, no DI registration).
+// Placement: Spaarke.Rules.Data, next to DecisionRecordRow.CreatedByColumn (moved from the BFF, spaarke-rules-engine-r1 task 414c). Pure (no I/O, no DI registration).
 
 using System.Globalization;
 using System.Xml.Linq;
 using Microsoft.Xrm.Sdk.Query;
 
-namespace Sprk.Bff.Api.Services.Signals;
+namespace Spaarke.Rules.Data;
 
 /// <summary>
 /// The one rule for "a row the BFF writer identity created": <c>createdby</c> is in the writer allow-list AND <c>createdonbehalfby</c> is empty.
@@ -22,7 +22,7 @@ namespace Sprk.Bff.Api.Services.Signals;
 /// </summary>
 /// <remarks>
 /// <para><b>The allow-list.</b> One id today: the BFF writer identity, the <c>systemuserid</c> that
-/// <see cref="OntologyWriterDataverseClient.GetWriterUserIdAsync"/> reads (WhoAmI on the writer's own connection, app-only, cached). Callers
+/// <c>OntologyWriterDataverseClient.GetWriterUserIdAsync</c> reads (WhoAmI on the writer's own connection, app-only, cached). Callers
 /// pass that id in; a fault reading it propagates and the caller fails its decision closed. <see cref="Guid.Empty"/> is refused here (an
 /// <see cref="ArgumentException"/>), so an unknown writer never becomes a filter that matches nothing and reads as "no record".</para>
 /// <para><b>Forms.</b> A <see cref="QueryExpression"/> form (<see cref="AddConditions(FilterExpression, Guid)"/> on a query's criteria, or
@@ -40,7 +40,7 @@ public static class WriterCreatedRecord
     {
         ArgumentNullException.ThrowIfNull(criteria);
         var writer = Allowed(writerUserId);
-        criteria.AddCondition(DecisionRecordWriter.CreatedByColumn, ConditionOperator.Equal, writer);
+        criteria.AddCondition(DecisionRecordRow.CreatedByColumn, ConditionOperator.Equal, writer);
         criteria.AddCondition(CreatedOnBehalfByColumn, ConditionOperator.Null);
     }
 
@@ -56,7 +56,7 @@ public static class WriterCreatedRecord
     {
         var writer = Allowed(writerUserId);
         return new XElement("filter", new XAttribute("type", "and"),
-            new XElement("condition", new XAttribute("attribute", DecisionRecordWriter.CreatedByColumn), new XAttribute("operator", "eq"),
+            new XElement("condition", new XAttribute("attribute", DecisionRecordRow.CreatedByColumn), new XAttribute("operator", "eq"),
                 new XAttribute("value", writer.ToString("D", CultureInfo.InvariantCulture))),
             new XElement("condition", new XAttribute("attribute", CreatedOnBehalfByColumn), new XAttribute("operator", "null")));
     }

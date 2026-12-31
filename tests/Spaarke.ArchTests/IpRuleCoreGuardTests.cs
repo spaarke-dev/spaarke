@@ -162,7 +162,7 @@ public sealed class IpRuleCoreGuardTests
     {
         var bff = Path.Combine(SourceScan.RepoRoot, "src", "server", "api", "Sprk.Bff.Api") + Path.DirectorySeparatorChar;
         return SourceScan.ServerSourceFiles()
-            .Where(f => f.StartsWith(bff, StringComparison.OrdinalIgnoreCase))
+            .Where(f => f.StartsWith(bff, StringComparison.OrdinalIgnoreCase) || RulesDataLibrary.IsSource(f)) // the library holds IP code that was the BFF's
             .Select(f => (SourceScan.Relative(f), SourceScan.ReadLines(f)));
     }
 
@@ -175,6 +175,7 @@ public sealed class IpRuleCoreGuardTests
 
         var files = BffSourceFiles().ToList();
         Assert.Contains(files, f => f.Name.EndsWith("IpErrorCodes.cs", StringComparison.Ordinal));
+        Assert.Contains(files, f => f.Name.EndsWith("IpReinstatementReader.cs", StringComparison.Ordinal));
 
         var uses = LiteralCodeUses(files, codes).ToList();
         Assert.True(uses.Count == 0,

@@ -291,6 +291,7 @@ public class EventWriterOnlyColumnsRefusalOnlyGuardTests
         "Spaarke.Core",
         "Spaarke.Dataverse",
         "Spaarke.Rules",
+        "Spaarke.Rules.Data",
         "Spaarke.Scheduling",
         "Sprk.Bff.Api",
         "Sprk.Onboarding.Job",

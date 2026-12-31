@@ -34,7 +34,7 @@ public class IpPeriodCloseCallerGuardTests
 {
     private const string Ct = "System.Threading.CancellationToken";
     private const string RecordWriter = "Sprk.Bff.Api.Services.Signals.DecisionRecordWriter";
-    private const string Identities = "Sprk.Bff.Api.Services.Signals.ApplicationRecordIdentities";
+    private const string Identities = "Spaarke.Rules.Data.ApplicationRecordIdentities";
     private const string Renewals = "Sprk.Bff.Api.Services.Ip.Renewals.";
     private const string Fixtures = "Spaarke.ArchTests.IpPeriodCloseGuardControlFixtures";
 

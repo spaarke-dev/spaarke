@@ -157,8 +157,7 @@ public sealed class BillingExportClaimWriterOnlyGuardTests
     [Fact(DisplayName = "165d U4: only the reviewed types name the AP export claim's column (a new writer must be reviewed first)")]
     public void OnlyTheReviewedTypesNameTheColumn()
     {
-        var naming = TypesNamingTheColumn(typeof(Program).Assembly.GetTypes().Concat(typeof(IGenericEntityService).Assembly.GetTypes())
-            .Concat(OnboardingJobHostAssembly.Value.GetTypes()));
+        var naming = TypesNamingTheColumn(ColumnScanTypes());
 
         var unreviewed = naming.Except(Reviewed).Select(t => t.FullName).Order(StringComparer.Ordinal).ToList();
         var stale = Reviewed.Except(naming).Select(t => t.FullName).Order(StringComparer.Ordinal).ToList();
@@ -302,6 +301,13 @@ public sealed class BillingExportClaimWriterOnlyGuardTests
             .Concat(AskersOf(all, typeof(RecordTableRules), nameof(RecordTableRules.RefuseWriterOnlyColumns)))
             .ToHashSet();
     }
+
+    /// <summary>The BFF, its data layer, the onboarding job and the library <c>Spaarke.Rules.Data</c>.</summary>
+    private static IEnumerable<Type> ColumnScanTypes() => typeof(Program).Assembly.GetTypes().Concat(typeof(IGenericEntityService).Assembly.GetTypes())
+        .Concat(OnboardingJobHostAssembly.Value.GetTypes()).Concat(RulesDataLibrary.Types);
+
+    [Fact(DisplayName = "414c control: the column scan reads the library Spaarke.Rules.Data too")]
+    public void TheLibrary_IsScanned() => Assert.Contains(typeof(IpRenewalHistorySource), ColumnScanTypes());
 
     private static HashSet<Type> TypesNamingTheColumn(IEnumerable<Type> types) =>
         IlCallScan.StringLoads(types)

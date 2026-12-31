@@ -28,7 +28,8 @@ public partial class SignalWriterTests
             new Ownership.CoreAncestorResolver(sysadmin, (_, _) => throw new TimeoutException("metadata unavailable"),
                 NullLogger<Ownership.CoreAncestorResolver>.Instance),
             new RecordTypeCatalogStub(RecordTypeCatalogStub.SpaarkeDev1),
-            new FakeOwnershipResolver(), Scopes(), new FakeTimeProvider(FirstRun), NullLogger<SignalWriter>.Instance);
+            new FakeOwnershipResolver(), Scopes(), new FakeTimeProvider(FirstRun), NullLogger<SignalWriter>.Instance,
+            new Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping.StampWorld().AfterWriteRestamp);
 
     [Fact(DisplayName = "049 F2: a transient core-ancestor fault (the row read) is thrown with the fault as the inner exception; unresolved; nothing written")]
     public async Task WriteAsync_TransientRowReadFault_ThrowsWithAnInnerException()

@@ -204,6 +204,10 @@ public class SubmissionSourceEmailLinkNotFilingGuardTests
         // Code that moved from the BFF to the shared library (data-onboarding task 015 slice 4d-2). A missing one fails the read.
         foreach (var file in MovedSharedFiles)
             yield return (file, File.ReadAllText(Path.Combine(SourceScan.RepoRoot, file.Replace('/', Path.DirectorySeparatorChar))));
+
+        // Task 414c: the library that holds code of the BFF.
+        foreach (var file in RulesDataLibrary.SourceFiles())
+            yield return (SourceScan.Relative(file).Replace('\\', '/'), File.ReadAllText(file));
     }
 
     private static readonly string[] MovedSharedFiles =
@@ -226,6 +230,7 @@ public class SubmissionSourceEmailLinkNotFilingGuardTests
             "Api/Filters/FinanceAuthorizationFilter.cs",
             "Services/Dataverse/CoreAncestorResolver.cs",
             "src/server/shared/Spaarke.Dataverse/CoreAncestorTaxonomy.cs",
+            RulesDataLibrary.Folder + "IpRenewalHistorySource.cs",
         })
         {
             Assert.Contains(files, f => f.RelativePath == protectedFile);

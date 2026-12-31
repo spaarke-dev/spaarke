@@ -9,3 +9,6 @@
 // that would require touching every consumer (currently ~16 files in production + tests).
 
 global using IAnalysisToolHandler = Sprk.Bff.Api.Services.Ai.IToolHandler;
+
+// spaarke-rules-engine-r1 task 414c: the types that moved from Services/Ip and Services/Signals to the library are used by their short names, as before.
+global using Spaarke.Rules.Data;

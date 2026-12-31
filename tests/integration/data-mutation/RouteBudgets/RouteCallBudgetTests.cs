@@ -119,8 +119,12 @@ public sealed class RouteCallBudgetTests : IClassFixture<CommunicationRecordAuth
         // own host is never built, so the class starts one BFF host, not two.
         var dataverseService = RegisteredDefault.Of<IDataverseService>(services);
 
+        var entities = profile.Wrap(_host.Entities.Object, "app-only entities (IGenericEntityService)");
         services.RemoveAll<IGenericEntityService>();
-        services.AddSingleton(profile.Wrap(_host.Entities.Object, "app-only entities (IGenericEntityService)"));
+        services.AddSingleton(entities);
+        // The core-ancestor derivation of a row this request created reads through the same service, so it is counted too (#4948).
+        services.RemoveAll<CoreAncestorResolver>();
+        services.AddSingleton(_host.CoreAncestors(entities));
         services.RemoveAll<IDataverseService>();
         services.AddSingleton(sp => profile.Wrap(dataverseService(sp), "app-only Dataverse (IDataverseService)"));
         services.RemoveAll<IDocumentDataverseService>();

@@ -26,7 +26,7 @@ BeforeAll {
     # Each table's Read privilege name, as the config files declare it (metadata agrees with them here), and a stable id.
     $global:SetCustomerOwnerTeamsTest_Privileges = @{}
     $global:SetCustomerOwnerTeamsTest_PrivilegeIds = @{}
-    foreach ($file in 'restricted-content-owner-role.json', 'customer-configuration-owner-role.json', 'billing-rule-readers-role.json', 'direct-message-owner-role.json') {
+    foreach ($file in 'restricted-content-owner-role.json', 'customer-configuration-owner-role.json', 'billing-rule-readers-role.json', 'ip-owner-role.json', 'direct-message-owner-role.json') {
         $config = Get-Content -LiteralPath (Join-Path $script:RepoRoot 'config' $file) -Raw | ConvertFrom-Json
         foreach ($t in @($config.tables)) {
             $global:SetCustomerOwnerTeamsTest_Privileges[$t.logicalName] = $t.privilegeName
@@ -35,6 +35,9 @@ BeforeAll {
     }
     $global:SetCustomerOwnerTeamsTest_RestrictedTeamName = (Get-Content -LiteralPath (Join-Path $script:RepoRoot 'config' 'restricted-content-owner-role.json') -Raw |
             ConvertFrom-Json).teamName
+    # spaarke-ip-module-r1 task 038: the IP owner team's declared file.
+    $script:IpConfig = Get-Content -LiteralPath (Join-Path $script:RepoRoot 'config' 'ip-owner-role.json') -Raw | ConvertFrom-Json
+    $global:SetCustomerOwnerTeamsTest_IpTeamName = $script:IpConfig.teamName
     $script:DirectConfig = Get-Content -LiteralPath (Join-Path $script:RepoRoot 'config' 'direct-message-owner-role.json') -Raw | ConvertFrom-Json
     $global:SetCustomerOwnerTeamsTest_DirectTeamName = $script:DirectConfig.teamName
     $global:SetCustomerOwnerTeamsTest_DirectRoleName = $script:DirectConfig.roleName
@@ -222,6 +225,74 @@ Describe 'Set-CustomerOwnerTeams.ps1 (mocked Dataverse, no writes)' {
         $r = Invoke-Script @{ EnvironmentUrl = $script:Url; CustomerBusinessUnitName = 'Customer One' }
         $r.ExitCode | Should -Be 1
         $r.Output | Should -Match 'TEAM PLACE: .* sits in the Secure Record business unit'
+    }
+
+    Context 'The IP owner team (spaarke-ip-module-r1 task 038)' {
+        It 'the IP owner file is declared, and its shape is fixed: a memberless team, Read at Basic, the customer unit, no assignment' {
+            $script = Get-Content -LiteralPath $script:Script -Raw
+            $script | Should -Match "(?s)\`$DeclaredRoleFiles\s*=\s*@\([^)]*'ip-owner-role\.json'"
+            $script:IpConfig.teamName | Should -Be 'Spaarke IP Record Owners'
+            $script:IpConfig.roleName | Should -Be 'IP Record Owner'
+            $script:IpConfig.access | Should -Be 'Read'
+            $script:IpConfig.depth | Should -Be 'Basic'
+            $script:IpConfig.businessUnit | Should -Be 'customer'
+            $script:IpConfig.PSObject.Properties.Name | Should -Not -Contain 'assignment'
+            @($script:IpConfig.tables).Count | Should -Be 10
+        }
+
+        It 'must fire: -Verify reports a member of the IP owner team as drift and exits 1' {
+            $global:SetCustomerOwnerTeamsTest_WithTeam = $true
+            $global:SetCustomerOwnerTeamsTest_TeamName = $global:SetCustomerOwnerTeamsTest_IpTeamName
+            $global:SetCustomerOwnerTeamsTest_Members = 1
+            $r = Invoke-Script @{ EnvironmentUrl = $script:Url; CustomerBusinessUnitName = 'Customer One'; Verify = $true }
+            $r.ExitCode | Should -Be 1
+            $r.Output | Should -Match "TEAM MEMBERS: '$([regex]::Escape($global:SetCustomerOwnerTeamsTest_IpTeamName))' has 1 member"
+        }
+
+        It 'must not fire: a memberless IP owner team in the customer unit reports no member and no IP placement drift' {
+            $global:SetCustomerOwnerTeamsTest_WithTeam = $true
+            $global:SetCustomerOwnerTeamsTest_TeamName = $global:SetCustomerOwnerTeamsTest_IpTeamName
+            $r = Invoke-Script @{ EnvironmentUrl = $script:Url; CustomerBusinessUnitName = 'Customer One'; Verify = $true }
+            $r.Output | Should -Not -Match "TEAM MEMBERS: '$([regex]::Escape($global:SetCustomerOwnerTeamsTest_IpTeamName))'"
+            $r.Output | Should -Not -Match 'IP TEAM PLACE'
+        }
+
+        It 'must fire: an IP owner team below Secure Record fails the shared IP placement rule (Test-IpOwnerTeamPlacement) and is an owner decision' {
+            $below = '00000000-0000-4000-8000-0000000000b5'
+            $global:SetCustomerOwnerTeamsTest_ExtraUnits = @([pscustomobject]@{ businessunitid = $below; name = 'Below Secure'; _parentbusinessunitid_value = $global:SetCustomerOwnerTeamsTest_SecureId })
+            $global:SetCustomerOwnerTeamsTest_WithTeam = $true
+            $global:SetCustomerOwnerTeamsTest_TeamName = $global:SetCustomerOwnerTeamsTest_IpTeamName
+            $global:SetCustomerOwnerTeamsTest_TeamUnitId = $below
+            $r = Invoke-Script @{ EnvironmentUrl = $script:Url; CustomerBusinessUnitName = 'Customer One' }
+            $r.ExitCode | Should -Be 1
+            $r.Output | Should -Match "IP TEAM PLACE: '$([regex]::Escape($global:SetCustomerOwnerTeamsTest_IpTeamName))' in unit $below fails the IP placement rule"
+            $r.Output | Should -Match 'OWNER DECISION NEEDED'
+        }
+
+        It 'must fire: an IP owner team in a unit that cannot be placed is an owner decision by the IP rule alone, and -Apply and -Verify refuse it too' {
+            $unknown = '00000000-0000-4000-8000-0000000000b6'   # no such unit in the business-unit list
+            $global:SetCustomerOwnerTeamsTest_WithTeam = $true
+            $global:SetCustomerOwnerTeamsTest_TeamName = $global:SetCustomerOwnerTeamsTest_IpTeamName
+            $global:SetCustomerOwnerTeamsTest_TeamUnitId = $unknown
+            $a = @{ EnvironmentUrl = $script:Url; CustomerBusinessUnitName = 'Customer One'; ConfigPaths = @(Join-Path $script:RepoRoot 'config' 'ip-owner-role.json') }
+            foreach ($mode in @{}, @{ Apply = $true }, @{ Verify = $true }) {
+                $r = Invoke-Script ($a + $mode)
+                $r.ExitCode | Should -Be 1
+                $r.Output | Should -Match "IP TEAM PLACE: .* in unit $unknown fails the IP placement rule"
+                $r.Output | Should -Not -Match 'DRIFT       : TEAM PLACE'
+                $r.Output | Should -Match $(if ($mode.Verify) { 'VERIFY FAIL' } elseif ($mode.Apply) { 'Refused: the drift above is an owner decision\. Nothing was written\.' } else { 'OWNER DECISION NEEDED: 1 finding' })
+            }
+        }
+
+        It 'must not fire: the restricted-content team below Secure Record is TEAM PLACE drift only, never the IP rule' {
+            $below = '00000000-0000-4000-8000-0000000000b5'
+            $global:SetCustomerOwnerTeamsTest_ExtraUnits = @([pscustomobject]@{ businessunitid = $below; name = 'Below Secure'; _parentbusinessunitid_value = $global:SetCustomerOwnerTeamsTest_SecureId })
+            $global:SetCustomerOwnerTeamsTest_WithTeam = $true
+            $global:SetCustomerOwnerTeamsTest_TeamUnitId = $below
+            $r = Invoke-Script @{ EnvironmentUrl = $script:Url; CustomerBusinessUnitName = 'Customer One' }
+            $r.Output | Should -Match 'TEAM PLACE: '
+            $r.Output | Should -Not -Match 'IP TEAM PLACE'
+        }
     }
 
     It 'Customer mode reads only the customer files: it never plans the Direct team' {
@@ -1310,5 +1381,203 @@ Describe 'Set-CustomerOwnerTeams.ps1: the directly assigned Billing Rule Reader 
             $r.Output | Should -Match ([regex]::Escape($b.Message))
             $r.Output | Should -Not -Match 'Environment :'
         }
+    }
+}
+
+# spaarke-ip-module-r1 task 038: the whole script over one in-memory environment that the writes change, so a run, a second run
+# and -Verify each read what the run before left behind.
+Describe 'Set-CustomerOwnerTeams.ps1: the IP owner team from an empty and from an existing environment (stateful mock)' {
+    BeforeAll {
+        $script:IpPath = Join-Path $script:RepoRoot 'config' 'ip-owner-role.json'
+        $script:OtherPaths = @('restricted-content-owner-role.json', 'customer-configuration-owner-role.json', 'billing-rule-readers-role.json' |
+                ForEach-Object { Join-Path $script:RepoRoot 'config' $_ })
+        $script:OtherNames = @($script:OtherPaths | ForEach-Object { $c = Get-Content -LiteralPath $_ -Raw | ConvertFrom-Json; $c.teamName; $c.roleName } | Where-Object { $_ })
+        function Invoke-Customer([string[]]$ConfigPaths, [switch]$Apply, [switch]$Verify) {
+            $a = @{ EnvironmentUrl = $script:Url; CustomerBusinessUnitName = 'Customer One' }
+            if ($ConfigPaths) { $a.ConfigPaths = $ConfigPaths }
+            if ($Apply) { $a.Apply = $true }
+            if ($Verify) { $a.Verify = $true }
+            Invoke-Script $a
+        }
+        # The numbered steps of the printed plan.
+        function Get-PlanLine([string]$Output) { @($Output -split "`r?`n" | Where-Object { $_ -match '^\s+\d+\. ' } | ForEach-Object { $_.Trim() }) }
+        function Get-Write { @($global:SetCustomerOwnerTeamsTest_Env.Writes) }
+    }
+
+    BeforeEach {
+        $global:LASTEXITCODE = 0
+        $global:SetCustomerOwnerTeamsTest_Env = @{
+            Org     = '<OrgSettings><IsAuditEnabled>true</IsAuditEnabled></OrgSettings>'
+            Units   = @(
+                [pscustomobject]@{ businessunitid = $global:SetCustomerOwnerTeamsTest_RootId; name = 'Spaarke'; _parentbusinessunitid_value = $null }
+                [pscustomobject]@{ businessunitid = $global:SetCustomerOwnerTeamsTest_SecureId; name = 'Secure Record'; _parentbusinessunitid_value = $global:SetCustomerOwnerTeamsTest_RootId }
+                [pscustomobject]@{ businessunitid = $global:SetCustomerOwnerTeamsTest_CustomerId; name = 'Customer One'; _parentbusinessunitid_value = $global:SetCustomerOwnerTeamsTest_RootId }
+            )
+            Teams   = [System.Collections.Generic.List[object]]::new()   # teamid, name, teamtype, isdefault, unit, Members, Roles
+            Roles   = [System.Collections.Generic.List[object]]::new()   # roleid, name, isinherited, unit, parent
+            Held    = @{}                                                # root role id -> its privileges
+            Reads   = [System.Collections.Generic.List[string]]::new()
+            Writes  = [System.Collections.Generic.List[string]]::new()   # "Method path | team or role it changes"
+        }
+        Mock az { 'test-token' }
+        Mock Invoke-RestMethod {
+            $e = $global:SetCustomerOwnerTeamsTest_Env
+            $path = ([uri]::UnescapeDataString([string]$Uri) -split '/api/data/v9\.2/')[-1]
+            $body = if ($null -ne $Body) { [Text.Encoding]::UTF8.GetString($Body) | ConvertFrom-Json } else { $null }
+            $filterName = if ($path -match "name eq '((?:[^']|'')*)'") { $Matches[1] -replace "''", "'" } else { $null }
+            $team = if ($path -match '^teams\(([^)]+)\)') { $id = $Matches[1]; $e.Teams | Where-Object { $_.teamid -eq $id } } else { $null }
+            $role = if ($path -match '^roles\(([^)]+)\)') { $id = $Matches[1]; $e.Roles | Where-Object { $_.roleid -eq $id } } else { $null }
+            if ($Method -ne 'Get') {
+                $what = if ($team) { $team.name } elseif ($role) { $role.name } elseif ($body.name) { $body.name } else { 'the organization' }
+                $e.Writes.Add("$Method $path | $what")
+                if ($path -match '^organizations\(') { $e.Org = $body.orgdborgsettings; return $null }
+                if ($path -eq 'teams') {
+                    $unit = [regex]::Match($body.'businessunitid@odata.bind', '\(([^)]+)\)').Groups[1].Value
+                    # Dataverse makes the caller a member of a team it creates.
+                    $e.Teams.Add([pscustomobject]@{ teamid = [guid]::NewGuid().ToString(); name = $body.name; teamtype = $body.teamtype; isdefault = $false; _businessunitid_value = $unit; Members = @('caller'); Roles = @() })
+                    return $null
+                }
+                if ($path -eq 'roles') {
+                    # The root role and, as Dataverse does, one copy in every child unit; the platform adds a privilege.
+                    $rootRole = [guid]::NewGuid().ToString()
+                    foreach ($u in $e.Units) {
+                        $rid = if ($u._parentbusinessunitid_value) { [guid]::NewGuid().ToString() } else { $rootRole }
+                        $e.Roles.Add([pscustomobject]@{ roleid = $rid; name = $body.name; isinherited = $body.isinherited; _businessunitid_value = $u.businessunitid; _parentrootroleid_value = $rootRole })
+                    }
+                    $e.Held[$rootRole] = @([pscustomobject]@{ PrivilegeId = '00000000-0000-4000-8000-0000000000aa'; PrivilegeName = 'prvReadSdkMessage'; Depth = 'Basic' })
+                    return $null
+                }
+                if ($path -match 'RemoveMembersTeam$') { $team.Members = @(); return $null }
+                if ($path -match 'AddPrivilegesRole$') {
+                    $e.Held[$role.roleid] = @($e.Held[$role.roleid]) + @($body.Privileges | ForEach-Object { [pscustomobject]@{ PrivilegeId = $_.PrivilegeId; PrivilegeName = $_.PrivilegeName; Depth = $_.Depth } })
+                    return $null
+                }
+                if ($path -match 'RemovePrivilegeRole$') { $e.Held[$role.roleid] = @($e.Held[$role.roleid] | Where-Object { [string]$_.PrivilegeId -ne [string]$body.Privilege.privilegeid }); return $null }
+                if ($path -match '^teams\([^)]+\)/teamroles_association/\$ref$') { $team.Roles += [regex]::Match($body.'@odata.id', 'roles\(([^)]+)\)$').Groups[1].Value; return $null }
+                throw "Test: unexpected write ($Method $path)."
+            }
+            $e.Reads.Add($path)
+            if ($path -eq 'WhoAmI') { return [pscustomobject]@{ UserId = 'caller' } }
+            if ($path -match '^organizations\?') { return @{ value = @([pscustomobject]@{ organizationid = $global:SetCustomerOwnerTeamsTest_OrgId; name = 'test'; orgdborgsettings = $e.Org }) } }
+            if ($path -match '^businessunits\?') { return @{ value = @($e.Units | Where-Object { $null -eq $filterName -or $_.name -eq $filterName }) } }
+            if ($path -match "^EntityDefinitions\(LogicalName='([^']+)'\)/Privileges") {
+                return @{ value = @([pscustomobject]@{ PrivilegeType = 'Read'; Name = $global:SetCustomerOwnerTeamsTest_Privileges[$Matches[1]]; PrivilegeId = $global:SetCustomerOwnerTeamsTest_PrivilegeIds[$Matches[1]] }) }
+            }
+            if ($path -match '^teams\?') { return @{ value = @($e.Teams | Where-Object { $_.name -eq $filterName }) } }
+            if ($path -match '^teams\([^)]+\)/teammembership_association') { return @{ value = @($team.Members | ForEach-Object { [pscustomobject]@{ systemuserid = $_; fullname = $_ } }) } }
+            if ($path -match '^teams\([^)]+\)/teamroles_association') { return @{ value = @($e.Roles | Where-Object { $team.Roles -contains $_.roleid }) } }
+            if ($path -match '^roles\([^)]+\)/teamroles_association') { $id = $role.roleid; return @{ value = @($e.Teams | Where-Object { $_.Roles -contains $id }) } }
+            if ($path -match '^roles\([^)]+\)/systemuserroles_association') { return @{ value = @() } }
+            if ($path -match '^RetrieveRolePrivilegesRole.*@p=(.+)$') { return @{ RolePrivileges = @($e.Held[$Matches[1]]) } }
+            if ($path -match '^roles\?.*_parentrootroleid_value eq (\S+)$') { $id = $Matches[1]; return @{ value = @($e.Roles | Where-Object { $_._parentrootroleid_value -eq $id }) } }
+            if ($path -match '^roles\?.*_businessunitid_value eq (\S+)$') { $id = $Matches[1]; return @{ value = @($e.Roles | Where-Object { $_.name -eq $filterName -and $_._businessunitid_value -eq $id }) } }
+            throw "Test: unexpected read $path"
+        }
+    }
+
+    It 'a dry run with -ConfigPaths = the IP file plans the IP team and role only, reads no other declared name, and writes nothing' {
+        $r = Invoke-Customer -ConfigPaths $script:IpPath
+        $r.ExitCode | Should -Be 0 -Because $r.Output
+        $plan = Get-PlanLine $r.Output
+        $plan.Count | Should -Be 6
+        foreach ($line in $plan) { $line | Should -Match "'(Spaarke IP Record Owners|IP Record Owner)'" }
+        $r.Output | Should -Not -Match 'ORG-WIDE WRITE'
+        foreach ($name in $script:OtherNames) {
+            $r.Output | Should -Not -Match ([regex]::Escape($name))
+            @($global:SetCustomerOwnerTeamsTest_Env.Reads | Where-Object { $_ -match [regex]::Escape("'$name'") }).Count | Should -Be 0
+        }
+        Get-Write | Should -BeNullOrEmpty
+    }
+
+    It 'a full dry run names every other planned write: each team, each role and the org setting on its own line' {
+        $r = Invoke-Customer
+        $r.ExitCode | Should -Be 0 -Because $r.Output
+        $plan = Get-PlanLine $r.Output
+        @($plan | Where-Object { $_ -match 'ORG-WIDE WRITE, its own step: set EnableOwnershipAcrossBusinessUnits' }).Count | Should -Be 1
+        foreach ($name in $script:OtherNames + @('Spaarke IP Record Owners', 'IP Record Owner')) {
+            @($plan | Where-Object { $_ -match "^\d+\. create the (Owner team|role) '$([regex]::Escape($name))'" }).Count | Should -Be 1 -Because $name
+        }
+        # No step without a name: each is the org setting, a declared team or role, or the note on assigning the billing role later.
+        $named = 'ORG-WIDE WRITE|per billing admin, later|' + ((@($script:OtherNames) + @('Spaarke IP Record Owners', 'IP Record Owner') | ForEach-Object { [regex]::Escape("'$_'") }) -join '|')
+        foreach ($line in $plan) { $line | Should -Match $named }
+        Get-Write | Should -BeNullOrEmpty
+    }
+
+    It '-Apply with the IP file creates one memberless team in the customer unit and one role, Read at Basic on its ten tables; a second run and -Verify change nothing' {
+        $r = Invoke-Customer -ConfigPaths $script:IpPath -Apply
+        $r.ExitCode | Should -Be 0 -Because $r.Output
+        $e = $global:SetCustomerOwnerTeamsTest_Env
+        $e.Teams.Count | Should -Be 1
+        $team = $e.Teams[0]
+        $team.name | Should -Be 'Spaarke IP Record Owners'
+        $team.teamtype | Should -Be 0
+        $team._businessunitid_value | Should -Be $global:SetCustomerOwnerTeamsTest_CustomerId
+        @($team.Members).Count | Should -Be 0
+        @($e.Roles | ForEach-Object name | Select-Object -Unique) | Should -Be @('IP Record Owner')
+        $rootRole = @($e.Roles | Where-Object { $_._businessunitid_value -eq $global:SetCustomerOwnerTeamsTest_RootId })
+        $rootRole.Count | Should -Be 1
+        $copy = @($e.Roles | Where-Object { $_._businessunitid_value -eq $global:SetCustomerOwnerTeamsTest_CustomerId })[0]
+        @($team.Roles) | Should -Be @($copy.roleid) -Because 'the team holds its unit''s copy only, never the root role'
+        $held = @($e.Held[$rootRole[0].roleid])
+        @($held | ForEach-Object Depth | Select-Object -Unique) | Should -Be @('Basic')
+        @($held | ForEach-Object PrivilegeName | Sort-Object) | Should -Be @($script:IpConfig.tables | ForEach-Object privilegeName | Sort-Object)
+        # Every write is a team or role write that names the IP team or role: no org setting, no other team, no record.
+        foreach ($w in Get-Write) { $w | Should -Match '^Post (teams|roles)(\([^|]*)? \| (Spaarke IP Record Owners|IP Record Owner)$' }
+
+        $e.Writes.Clear()
+        $again = Invoke-Customer -ConfigPaths $script:IpPath -Apply
+        $again.ExitCode | Should -Be 0 -Because $again.Output
+        $again.Output | Should -Match 'Nothing to do\.'
+        $verify = Invoke-Customer -ConfigPaths $script:IpPath -Verify
+        $verify.ExitCode | Should -Be 0 -Because $verify.Output
+        Get-Write | Should -BeNullOrEmpty
+    }
+
+    It 'must fire: a unit with every other declared team fails -Verify until the IP team exists; the run then writes the IP team and role only' {
+        (Invoke-Customer -ConfigPaths $script:OtherPaths -Apply).ExitCode | Should -Be 0
+        (Invoke-Customer -ConfigPaths $script:OtherPaths -Verify).ExitCode | Should -Be 0
+        $global:SetCustomerOwnerTeamsTest_Env.Writes.Clear()
+
+        $before = Invoke-Customer -Verify
+        $before.ExitCode | Should -Be 1
+        $before.Output | Should -Match "TEAM MISSING: no team named 'Spaarke IP Record Owners' in Customer One"
+        $before.Output | Should -Match "ROLE MISSING: no role named 'IP Record Owner'"
+        $before.Output | Should -Match 'VERIFY FAIL: 2 drift finding'
+
+        $plan = Get-PlanLine (Invoke-Customer).Output
+        $plan.Count | Should -Be 6
+        foreach ($line in $plan) { $line | Should -Match "'(Spaarke IP Record Owners|IP Record Owner)'" }
+
+        $apply = Invoke-Customer -Apply
+        $apply.ExitCode | Should -Be 0 -Because $apply.Output
+        @(Get-Write).Count | Should -BeGreaterThan 0
+        foreach ($w in Get-Write) { $w | Should -Match '\| (Spaarke IP Record Owners|IP Record Owner)$' }
+        (Invoke-Customer -Verify).ExitCode | Should -Be 0
+    }
+
+    It 'must fire: -Verify reports the IP role held by a team of another name' {
+        (Invoke-Customer -ConfigPaths $script:IpPath -Apply).ExitCode | Should -Be 0
+        $e = $global:SetCustomerOwnerTeamsTest_Env
+        $copy = @($e.Roles | Where-Object { $_._businessunitid_value -eq $global:SetCustomerOwnerTeamsTest_CustomerId })[0]
+        $e.Teams.Add([pscustomobject]@{ teamid = [guid]::NewGuid().ToString(); name = 'Another Team'; teamtype = 0; isdefault = $false; _businessunitid_value = $global:SetCustomerOwnerTeamsTest_CustomerId; Members = @(); Roles = @($copy.roleid) })
+        $r = Invoke-Customer -ConfigPaths $script:IpPath -Verify
+        $r.ExitCode | Should -Be 1
+        $r.Output | Should -Match "ROLE ASSIGNED ELSEWHERE: .*Another Team"
+    }
+
+    It '-Apply asserts the IP placement rule for the IP file before the first write of the run' {
+        $errors = $null; $tokens = $null
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile($script:Script, [ref]$tokens, [ref]$errors)
+        $command = { param($name) @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq $name }, $true)) }
+        $assert = & $command 'Assert-IpOwnerTeamPlacement'
+        $assert.Count | Should -Be 1
+        $assert[0].Extent.Text | Should -Be 'Assert-IpOwnerTeamPlacement -Units $units -TeamBusinessUnitId $customerId -SecureBusinessUnitId $secureId'
+        $loop = $assert[0].Parent.Parent.Parent
+        $loop | Should -BeOfType ([System.Management.Automation.Language.ForEachStatementAst])
+        $loop.Condition.Extent.Text | Should -Match '\$_\.Def\.File -eq \$IpOwnerRoleFile'
+        # The writes of the run, outside the function bodies: the org PATCH, then the teams, then the roles.
+        $writes = @((& $command 'Invoke-DvPatch') + (& $command 'Invoke-ApplyTeam') + (& $command 'Invoke-ApplyRole') | Where-Object { $p = $_.Parent; while ($p -and $p -isnot [System.Management.Automation.Language.FunctionDefinitionAst]) { $p = $p.Parent }; -not $p })
+        $writes.Count | Should -Be 3
+        foreach ($w in $writes) { $w.Extent.StartOffset | Should -BeGreaterThan $assert[0].Extent.StartOffset }
     }
 }

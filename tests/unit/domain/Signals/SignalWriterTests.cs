@@ -1840,7 +1840,7 @@ public partial class SignalWriterTests
             new Ownership.CoreAncestorResolver(sysadmin, StampColumnProbe, NullLogger<Ownership.CoreAncestorResolver>.Instance),
             sysadmin,
             new RecordTypeCatalogStub(RecordTypeCatalogStub.SpaarkeDev1), new FakeTimeProvider(FirstRun), NullLogger<DecisionRecordWriter>.Instance,
-            new Sprk.Bff.Api.Tests.Services.Signals.GateSharingWorld().Sharing);
+            new Sprk.Bff.Api.Tests.Services.Signals.GateSharingWorld().Sharing, new Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping.StampWorld().AfterWriteRestamp);
         var review = new DecisionRecordRequest(Guid.NewGuid(), PolicyVersionId,
             filed ? new DecisionRecordCore("sprk_matter", MatterId, Guid.NewGuid()) : null,
             new Sprk.Bff.Api.Services.Signals.Actions.DecisionRecordRef("sprk_todo", TodoId), TestInfrastructure.OwnershipDirectory.CallerUserId,
@@ -2378,12 +2378,13 @@ public partial class SignalWriterTests
     internal static SignalWriter Build(
         FakeOrganizationService writerOrg, FakeSysadminClient sysadmin, FakeTimeProvider clock, ILogger<SignalWriter>? logger = null,
         Ownership.IRecordOwnershipResolver? ownership = null, RecordTypeCatalogStub? recordTypes = null,
-        AssignedAccessTestDoubles.FakeAssignedAccessStore? links = null) =>
+        AssignedAccessTestDoubles.FakeAssignedAccessStore? links = null, Ownership.CoreAncestorAfterWriteRestamp? restamp = null) =>
         new(new OntologyWriterDataverseClient(() => writerOrg, NullLogger<OntologyWriterDataverseClient>.Instance),
             sysadmin,
             new Ownership.CoreAncestorResolver(sysadmin, StampColumnProbe, NullLogger<Ownership.CoreAncestorResolver>.Instance),
             recordTypes ?? new RecordTypeCatalogStub(RecordTypeCatalogStub.SpaarkeDev1),
-            ownership ?? new FakeOwnershipResolver(), Scopes(links), clock, logger ?? NullLogger<SignalWriter>.Instance);
+            ownership ?? new FakeOwnershipResolver(), Scopes(links), clock, logger ?? NullLogger<SignalWriter>.Instance,
+            restamp ?? new Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping.StampWorld().AfterWriteRestamp);
 
     /// <summary>Task 143: the scope the writer resolves its two SCOPED services from, as the host registers them — the D-134
     /// read of who the Assigned To represents (<see cref="ContactUserRepresentation"/> over the link store; default: nobody
@@ -2605,6 +2606,9 @@ public partial class SignalWriterTests
             [DefaultTeamId] = BusinessUnitId,
         };
 
+        /// <summary>#4948: called with each row this fake stored on a create.</summary>
+        public Action<Entity>? OnCreated { get; set; }
+
         /// <summary>Every create payload exactly as the writer sent it (before this fake derives owner columns).</summary>
         public readonly List<Entity> CreatedPayloads = new();
 
@@ -2677,6 +2681,7 @@ public partial class SignalWriterTests
                 _byDedupeKey[dedupeKey] = id;
             }
 
+            OnCreated?.Invoke(entity);
             return Task.FromResult(id);
         }
 
