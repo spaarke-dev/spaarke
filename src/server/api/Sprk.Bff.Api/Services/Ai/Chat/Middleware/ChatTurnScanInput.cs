@@ -63,5 +63,5 @@ public sealed record ChatTurnScanInput(string ComposedMessage, string TypedMessa
 
 /// <summary>An attached file whose text was left out.</summary>
 /// <param name="Name">Its name.</param>
-/// <param name="FitsAlone">Its text fits in a scan with the typed message alone: it was too long only together with the rest.</param>
+/// <param name="FitsAlone">Its text fits in a scan with the typed message alone.</param>
 public sealed record LeftOutFile(string Name, bool FitsAlone);

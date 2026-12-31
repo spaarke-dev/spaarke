@@ -264,6 +264,24 @@ public class PromptShieldChatMiddlewareTests
         run.Inner.Received.Should().Contain("bbb").And.NotContain("aaa");
     }
 
+    [Fact]
+    public async Task SendMessageAsync_DoesNotCallAShortFileTooLong_WhenItsTextIsNotAccepted()
+    {
+        var run = await RunAsync("typed", [File("a.txt", "short NOT-ACCEPTED")]);
+
+        run.Text.Should().Be(SessionFileTextCheck.NotInFullNote("a.txt") + "\n\nanswer");
+        run.Inner.Received.Should().NotContain("NOT-ACCEPTED");
+    }
+
+    [Fact]
+    public async Task SendMessageAsync_DoesNotCallAShortMessageTooLong_WhenItIsNotAccepted()
+    {
+        var run = await RunAsync("typed NOT-ACCEPTED", [File("a.txt", "short")]);
+
+        run.Text.Should().Be(PromptShieldChatMiddleware.MessageNotCheckedMessage);
+        run.Inner.Received.Should().BeNull();
+    }
+
     public static TheoryData<PromptShieldResult> NoAnswer => new() { PromptShieldResult.FailOpen(1), PromptShieldResult.FailOpenAuthRefused(1) };
 
     [Theory]
@@ -349,7 +367,7 @@ public class PromptShieldChatMiddlewareTests
         public string Text => string.Concat(Updates.Select(u => u.Text));
     }
 
-    /// <summary>One turn as the endpoint composes it, over a shield with the limit of the real one that finds the word ATTACK.</summary>
+    /// <summary>One turn as the endpoint composes it, over a shield with the limit of the real one that finds the word ATTACK and does not accept the word NOT-ACCEPTED.</summary>
     private static async Task<Run> RunAsync(
         string typed, IReadOnlyList<ChatMessageAttachment> files, PendingInvocation? answered = null, PromptShieldResult? rest = null)
     {
@@ -362,7 +380,8 @@ public class PromptShieldChatMiddlewareTests
                   var calls = PromptShieldCallPlan.Build(request);
                   return calls.Take(PromptShieldService.MaxCalls).Any(c => (c.Prompt + string.Concat(c.Documents.Select(d => d.Text))).Contains("ATTACK"))
                           ? Blocked
-                      : calls.Count > PromptShieldService.MaxCalls ? PromptShieldResult.FailOpenInputNotAccepted(1)
+                      : calls.Count > PromptShieldService.MaxCalls || calls.Any(c => (c.Prompt + string.Concat(c.Documents.Select(d => d.Text))).Contains("NOT-ACCEPTED"))
+                          ? PromptShieldResult.FailOpenInputNotAccepted(1)
                       : rest ?? PromptShieldResult.Safe(1);
               });
         var turn = ChatEndpoints.BuildTurnScanInput(typed, files, answered);

@@ -78,6 +78,10 @@ public sealed class PromptShieldChatMiddleware : ISprkChatAgent
     internal const string MessageTooLongMessage =
         "Your message is too long to be checked, so it was not answered. Please send a shorter message.";
 
+    /// <summary>What is said when the message has a length that can be checked and was not accepted for the check.</summary>
+    internal const string MessageNotCheckedMessage =
+        "Your message could not be checked, so it was not answered. Please change it or try again.";
+
     /// <summary>What is said of an attached text that can be checked by itself, but not in one message with the others.</summary>
     internal static string LeftOutTogetherNote(string fileName) =>
         $"\"{fileName}\" is too long to go into one message together with the rest, so this answer does not use it. Ask about it in a message of its own.";
@@ -157,6 +161,7 @@ public sealed class PromptShieldChatMiddleware : ISprkChatAgent
         var turn = _turnInput?.ComposedMessage == message ? _turnInput : new ChatTurnScanInput(message, message, []);
         var shieldResult = await ScanAsync(turn, cancellationToken).ConfigureAwait(false);
 
+        var fitsOneScan = ChatTurnScanInput.FitsOneScan(turn.TypedMessage, turn.Documents);
         if (shieldResult is { InputNotAccepted: true })
         {
             // Attached text that was not scanned in full is not used. What is left has to pass a scan of its own.
@@ -188,7 +193,8 @@ public sealed class PromptShieldChatMiddleware : ISprkChatAgent
         {
             _logger.LogWarning(
                 "[F-8][prompt-shield] message not scanned in full — turn not answered, session={SessionId}", _sessionId);
-            yield return UnansweredUpdate(MessageTooLongMessage);
+            yield return UnansweredUpdate(
+                ChatTurnScanInput.FitsOneScan(turn.TypedMessage, turn.Documents) ? MessageNotCheckedMessage : MessageTooLongMessage);
             yield break;
         }
 
@@ -215,7 +221,7 @@ public sealed class PromptShieldChatMiddleware : ISprkChatAgent
                 _sessionId, turn.FileNames.Count + turn.LeftOutFiles.Count, turn.LeftOutFiles.Count);
 
             // Said here and not left to the model.
-            yield return TextUpdate(string.Join(" ", turn.LeftOutFiles.Select(f => f.FitsAlone ? LeftOutTogetherNote(f.Name) : SessionFileTextCheck.NotInFullNote(f.Name))) + "\n\n");
+            yield return TextUpdate(string.Join(" ", turn.LeftOutFiles.Select(f => f.FitsAlone && !fitsOneScan ? LeftOutTogetherNote(f.Name) : SessionFileTextCheck.NotInFullNote(f.Name))) + "\n\n");
         }
 
         // Pass every token through UNCHANGED (the middleware never mutates the inner stream).
