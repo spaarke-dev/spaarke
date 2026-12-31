@@ -944,3 +944,7 @@ In an environment without the IP tables the job's run counts as failed, while th
 ## DEF-71 (#4980): the answer after a conflict on a sent write
 
 `IpStageChange.WriteStageAsync` and `IpAdminService.ChangeFilingTypeAsync` read the record again after a version conflict before they answer, as the family, parent, base-date and key-field routes do.
+
+## DEF-72 (#5057): on create, a question about a named lookup without an answer
+
+It should be a fault (503), not "not found"; nothing is written in either case. The shared check belongs to unified-access-control-r2, which builds it; the rule of `IpCallerQuestions` moves there and that class goes. Do not widen or copy the class before that.
