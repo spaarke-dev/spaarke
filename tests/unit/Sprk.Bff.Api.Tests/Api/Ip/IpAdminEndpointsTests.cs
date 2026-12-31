@@ -102,6 +102,11 @@ public class IpAdminEndpointsTests : SharedHostTest<IpAdminEndpointsTests.AdminH
     private Exception? _writeFault;
     private readonly CapturingLogger _log = new();
 
+    /// <summary>The application's reads of the filing type's columns after a conflict, and what the row answers: nothing of what was sent, unless a test
+    /// says otherwise.</summary>
+    private readonly List<string[]> _filingTypeReads = [];
+    private Func<Task<Entity>> _filingTypeNow = () => Task.FromResult(new Entity("sprk_ipfilingtype_ref", FilingType));
+
     public IpAdminEndpointsTests(AdminHostFixture factory) : base(factory)
     {
         _factory = factory;
@@ -109,6 +114,12 @@ public class IpAdminEndpointsTests : SharedHostTest<IpAdminEndpointsTests.AdminH
             .Returns((Microsoft.Xrm.Sdk.Query.QueryExpression q, CancellationToken ct) => _store.QueryAsync(q, ct));
         _entities.Setup(e => e.RetrieveAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
             .Returns((string table, Guid id, string[] _, CancellationToken ct) => _store.RecordAsync(table, id, [], ct)!);
+        _entities.Setup(e => e.RetrieveAsync("sprk_ipfilingtype_ref", FilingType, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .Returns((string _, Guid _, string[] columns, CancellationToken _) =>
+            {
+                _filingTypeReads.Add(columns);
+                return _filingTypeNow();
+            });
         _entities.Setup(e => e.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((Entity entity, CancellationToken _) =>
             {
@@ -409,6 +420,87 @@ public class IpAdminEndpointsTests : SharedHostTest<IpAdminEndpointsTests.AdminH
         var result = await ChangeFilingType(new { sprk_ishidden = true });
 
         Problem(result, StatusCodes.Status409Conflict, IpErrorCodes.ChangeConflict);
+    }
+
+    /// <summary>The write is answered with a version conflict, and the row then holds <paramref name="held"/> (#4980: the client can send a write once
+    /// more by itself).</summary>
+    private void TheWriteConflictsAndTheRowHolds(params (string Column, object Value)[] held)
+    {
+        _writeFault = new System.Data.DBConcurrencyException("ConcurrencyVersionMismatch");
+        var row = new Entity("sprk_ipfilingtype_ref", FilingType);
+        foreach (var (column, value) in held)
+            row[column] = value;
+        _filingTypeNow = () => Task.FromResult(row);
+    }
+
+    [Fact]
+    public async Task Conflict_TheRowHoldsTheChange_Is204_AndIsLoggedAsSaved()
+    {
+        TheWriteConflictsAndTheRowHolds(("sprk_firmnameoverride", "Ours"), ("sprk_ishidden", true));
+
+        var result = await ChangeFilingType(new { sprk_firmnameoverride = "Ours", sprk_ishidden = true });
+
+        result.Should().BeOfType<NoContent>();
+        _filingTypeReads.Should().ContainSingle().Which.Should().BeEquivalentTo("sprk_firmnameoverride", "sprk_ishidden");
+        _log.Lines.Should().ContainSingle(l => l.Contains("changed sprk_firmnameoverride,sprk_ishidden")).Which.Should().Contain(Admin.ToString());
+        _log.Lines.Should().ContainSingle(l => l.Contains(IpProcessingJobStore.LandedAfterFaultCode));
+        _log.Lines.Should().NotContain(l => l.Contains("refused at the write") || l.Contains("Ours"));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    public async Task Conflict_AnEmptiedTextHeldAsNoText_Is204(string? stored)
+    {
+        TheWriteConflictsAndTheRowHolds(stored is null ? [] : [("sprk_firmnameoverride", stored), ("sprk_firmsuffixoverride", stored)]);
+
+        (await ChangeFilingType(new { sprk_firmnameoverride = "   ", sprk_firmsuffixoverride = (string?)null })).Should().BeOfType<NoContent>();
+
+        _filingTypeReads.Should().ContainSingle();
+    }
+
+    [Theory]
+    [InlineData("another name")]
+    [InlineData("the name in another case")]
+    [InlineData("another hidden flag")]
+    [InlineData("a suffix the change empties")]
+    public async Task Conflict_TheRowHoldsSomethingElse_Is409_ChangeConflict(string held)
+    {
+        (string, object)[] row =
+        [
+            ("sprk_firmnameoverride", held switch { "another name" => "Theirs", "the name in another case" => "ours", _ => "Ours" }),
+            ("sprk_ishidden", held != "another hidden flag"),
+            .. held == "a suffix the change empties" ? new[] { ("sprk_firmsuffixoverride", (object)"K2") } : [],
+        ];
+        TheWriteConflictsAndTheRowHolds(row);
+
+        var result = await ChangeFilingType(new { sprk_firmnameoverride = "Ours", sprk_ishidden = true, sprk_firmsuffixoverride = (string?)null });
+
+        Problem(result, StatusCodes.Status409Conflict, IpErrorCodes.ChangeConflict);
+        _filingTypeReads.Should().ContainSingle();
+        _log.Lines.Should().NotContain(l => l.Contains(": changed "));
+    }
+
+    [Fact]
+    public async Task Conflict_TheRowCannotBeRead_Is500NotConfirmed()
+    {
+        TheWriteConflictsAndTheRowHolds();
+        _filingTypeNow = () => Task.FromException<Entity>(new TimeoutException("no answer"));
+
+        var result = await ChangeFilingType(new { sprk_ishidden = true });
+
+        Problem(result, StatusCodes.Status500InternalServerError, IpErrorCodes.SaveNotConfirmed).ProblemDetails.Detail.Should().Be(
+            "The change could not be confirmed. Reload the filing type to see whether it was saved before trying again.");
+        _log.Lines.Should().ContainSingle(l => l.Contains("was not confirmed")).Which.Should().Contain(Admin.ToString()).And.Contain("sprk_ishidden");
+        _log.Lines.Should().NotContain(l => l.Contains(": changed "));
+    }
+
+    [Fact]
+    public async Task ASaveWithoutAConflict_DoesNotReadTheRowAgain()
+    {
+        (await ChangeFilingType(new { sprk_ishidden = true })).Should().BeOfType<NoContent>();
+
+        _filingTypeReads.Should().BeEmpty();
     }
 
     [Fact]

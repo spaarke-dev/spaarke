@@ -270,7 +270,7 @@ internal static partial class IpStageChange
 
         // The checks are done: a caller who disconnects stops neither the write nor what follows it (the log of who did it, the raise).
         var reopens = Reopens(stored, derived);
-        var (notWritten, outcomeUnknown) = await WriteStageAsync(write!, entities, logger, traceId, CancellationToken.None).ConfigureAwait(false);
+        var (notWritten, outcomeUnknown) = await WriteStageAsync(write!, entities, clock ?? TimeProvider.System, logger, traceId, CancellationToken.None).ConfigureAwait(false);
         if (notWritten is not null)
         {
             // Rules-engine task 405d: a reopen that may have been saved is signalled all the same; the answer stays what it is.
@@ -597,12 +597,13 @@ internal static partial class IpStageChange
 
     /// <summary>
     /// The ONE application write of a routine stage change: exactly the checked columns, in one update, conditional on the version read before the
-    /// check. <c>null</c> when it committed; a version that moved is 409 <see cref="IpErrorCodes.ChangeConflict"/>; any other failure (the right
-    /// deleted in between, Dataverse throttling, no answer) is 500 <see cref="IpErrorCodes.SaveNotConfirmed"/>: this one update's fault does not say
-    /// whether it was saved (<c>OutcomeUnknown</c>).
+    /// check. <c>null</c> when it committed. After a version conflict the stored right decides (<see cref="IpProcessingJobStore.HeldAfterConflictAsync"/>):
+    /// when it holds every column written, the write is saved (<c>null</c>); when it does not, 409 <see cref="IpErrorCodes.ChangeConflict"/>. A right that
+    /// could not be read then, and any other failure (the right deleted in between, Dataverse throttling, no answer), is 500
+    /// <see cref="IpErrorCodes.SaveNotConfirmed"/>: whether it was saved is not known (<c>OutcomeUnknown</c>).
     /// </summary>
     private static async Task<(IResult? NotWritten, bool OutcomeUnknown)> WriteStageAsync(
-        CheckedWrite write, IGenericEntityService entities, ILogger logger, string traceId, CancellationToken ct)
+        CheckedWrite write, IGenericEntityService entities, TimeProvider clock, ILogger logger, string traceId, CancellationToken ct)
     {
         var id = write.Right.RightId;
         try
@@ -613,15 +614,29 @@ internal static partial class IpStageChange
         }
         catch (Exception ex) when (ex is DBConcurrencyException || SignalWriter.IsConcurrencyVersionMismatch(ex))
         {
-            logger.LogWarning("[IP-STAGE-CHANGE] {Id} refused at the write: {Code} (traceId={TraceId})", id, IpErrorCodes.ChangeConflict, traceId);
-            return (IpKeyFieldChange.Problem(StatusCodes.Status409Conflict, IpErrorCodes.ChangeConflict,
-                "The record changed while this change was being checked, so nothing was changed. Reload it and try again.", traceId), false);
+            switch (await IpProcessingJobStore.HeldAfterConflictAsync(
+                ex, entities, IpFamilyInvariant.RightTable, id, write.Fields, clock, logger, "[IP-STAGE-CHANGE]", traceId).ConfigureAwait(false))
+            {
+                case true:
+                    return (null, false);
+                case false:
+                    logger.LogWarning("[IP-STAGE-CHANGE] {Id} refused at the write: {Code} (traceId={TraceId})", id, IpErrorCodes.ChangeConflict, traceId);
+                    return (IpKeyFieldChange.Problem(StatusCodes.Status409Conflict, IpErrorCodes.ChangeConflict,
+                        "The record changed while this change was being checked, so nothing was changed. Reload it and try again.", traceId), false);
+                default:
+                    return (NotConfirmed(ex), true);
+            }
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            logger.LogError("[IP-STAGE-CHANGE] {Id}: the write faulted ({ExceptionType}) (traceId={TraceId})", id, ex.GetType().Name, traceId);
-            return (IpKeyFieldChange.Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.SaveNotConfirmed,
-                "The change could not be confirmed. Reload the record to see whether it was saved before trying again.", traceId), true);
+            return (NotConfirmed(ex), true);
+        }
+
+        IResult NotConfirmed(Exception failure)
+        {
+            logger.LogError("[IP-STAGE-CHANGE] {Id}: the write faulted ({ExceptionType}) (traceId={TraceId})", id, failure.GetType().Name, traceId);
+            return IpKeyFieldChange.Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.SaveNotConfirmed,
+                "The change could not be confirmed. Reload the record to see whether it was saved before trying again.", traceId);
         }
     }
 
