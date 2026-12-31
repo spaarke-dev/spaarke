@@ -4263,3 +4263,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-31: PR 5137 landed 308ee96cd4, tree equal to the agreed head. A build with it needs the column `sprk_priorityclaim` in its environment first (dev has it).
 - 2026-12-31: PR 5140 landed 96dc4b052f, tree equal to the agreed head. Dev build 127 (072bb1ce06) starts at the first free slot from 23:12Z; script fix 4775d1c938.
 - 2026-12-31T23:31:53Z: dev build 127 = 072bb1ce0676451d2655c51d7616a59259cbfa1e live, server then Console a2956b212e53, stop-first, down 155 s, no job cut, stored facts 0 (Release coordinator). Watch until 00:03Z; first Signal evaluation 02:30Z.
+- 2026-12-31, looks on dev build 127 (consolidation-r1): PR 5131 passed; PRs 5129 and 5121 in part, the "yes" halves need the owner; 5126 open. The time measured for long texts is accepted. Issue #5143 (page) comes at a full SHA.
