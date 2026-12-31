@@ -41,7 +41,7 @@ internal sealed record IpFactPageToStore(IReadOnlyList<IpFactPageItem> Items, IR
 /// without that fact.</para>
 /// <para><b>Between (2) and (4) a record can change.</b> A fact row that names a right or a family that was not cleared leaves its right out. One that names a cleared right
 /// that was not read makes its right not read; the next run reads it. Whose links count for <c>priorityClaim</c> is chosen again from the facts that (4) read.</para>
-/// <para><b>The ends of those links</b> are cleared like every other end, and their rows are not read. One that is not ordinary leaves the right out.</para>
+/// <para><b>The ends of those links</b> are cleared like every other end, and no fact of them is read. One that is not ordinary leaves the right out.</para>
 /// <para><b>Before a result is stored</b> the caller asks <see cref="StillOrdinaryAsync"/>.</para>
 /// <para><b>Nothing is an empty answer by accident.</b> Every query is read to its end (<see cref="WholeRead"/>). What was not read throws, and the page is tried again.</para>
 /// <para><b>Logs</b> carry ids and codes, and nothing of the rights left out. No number of a page is logged: with the others it tells how many were left out, which is for a whole run only.</para>

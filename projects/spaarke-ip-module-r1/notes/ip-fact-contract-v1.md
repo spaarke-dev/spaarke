@@ -250,8 +250,8 @@ What the engine does with it is the engine's (rules engine R6): `OFF` plans noth
 
 | The document's right | Answers |
 |---|---|
-| On `PCT_NATIONAL_PHASE` or `PCT_REGIONAL_PHASE` | its direct parent, when that is a PCT application (`WO-PAT-PCT`) |
-| On `VALIDATION` or `UNITARY` | its direct parent, when that is a European patent; when that patent is itself on `PCT_REGIONAL_PHASE`, the direct parent of the patent, when that is a PCT application |
+| On `PCT_NATIONAL_PHASE` or `REGIONAL_PCT_PHASE` | its direct parent, when that is a PCT application (`WO-PAT-PCT`) |
+| On `VALIDATION` or `UNITARY` | its direct parent, when that is a European patent; when that patent is itself on `REGIONAL_PCT_PHASE`, the direct parent of the patent, when that is a PCT application |
 | On any other route | the right itself |
 
 When there is no such parent, when it is of another type, or when a right on the way was not read for this reader, `code` is null and is not named in `unavailableFacts`. No other right answers in its place: not the document's right, and not the European patent.

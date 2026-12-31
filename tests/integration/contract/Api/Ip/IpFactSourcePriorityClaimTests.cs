@@ -164,7 +164,7 @@ public class IpFactSourcePriorityClaimTests
         hidden.GetRawText().Should().Be((await PersonAsync(Stated, notReadable: Earlier)).GetRawText());
         probe.AppOnlyCalls.Count(c => c.RecordId == Earlier).Should().Be(1);
         scenario.World.Questions.SelectMany(q => q.Named).Should().NotContain(Earlier);
-        log.Text.Should().NotContain(Earlier.ToString("D")).And.NotContain(Pct.ToString("D"));
+        log.Text.Should().Contain(Open.ToString("D"), "must fire: the read is logged").And.NotContain(Earlier.ToString("D")).And.NotContain(Pct.ToString("D"));
     }
 
     /// <summary>The PCT application two steps up, and the one directly above a right on a phase route.</summary>
@@ -192,6 +192,26 @@ public class IpFactSourcePriorityClaimTests
         probe.AppOnlyCalls.Count(c => c.RecordId == Pct).Should().Be(1);
         probe.AppOnlyCalls.Should().NotContain(c => c.RecordId == Earlier);
         scenario.World.Questions.SelectMany(q => q.Named).Should().NotContain(Pct);
+    }
+
+    [Fact]
+    public async Task AsAPerson_AEuropeanPatentTheyCantRead_GivesNoAnswer_AlsoWhenItAndThePctApplicationStateAClaim()
+    {
+        static void Mutate(IpFactsScenario s)
+        {
+            Claim(s.World);
+            State(s.World, 100000000);
+            s.World.Row(RightTable, Patent)["sprk_priorityclaim"] = Opt(100000000);
+        }
+
+        var scenario = Build(Mutate);
+
+        var hidden = await ReadAsync(scenario, UserCaller(), Probe(scenario, notReadable: Patent));
+
+        Answer(await ApplicationAsync(Mutate)).Should().Be(("CLAIMED", false), "must fire: the same rows give the application the answer");
+        Answer(hidden).Should().Be((null, false));
+        hidden.GetRawText().Should().Be((await PersonAsync(s => { Mutate(s); s.World.Remove(RightTable, Patent); })).GetRawText());
+        scenario.World.Questions.SelectMany(q => q.Named).Should().NotContain(Patent).And.NotContain(Pct);
     }
 
     [Fact]

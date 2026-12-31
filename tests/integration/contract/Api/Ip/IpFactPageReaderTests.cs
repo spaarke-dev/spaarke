@@ -342,6 +342,12 @@ public class IpFactPageReaderTests
         },
     };
 
+    /// <summary>The ways that step 1 leaves out: nothing of such a right is asked for but its restriction columns.</summary>
+    private static readonly IReadOnlySet<string> LeftOutByItsChain = new HashSet<string>
+    {
+        "the right itself", "its family", "the family its stamp names", "its parent", "the parent of its parent",
+    };
+
     public static TheoryData<string, string> RestrictedWays()
     {
         var data = new TheoryData<string, string>();
@@ -375,8 +381,8 @@ public class IpFactPageReaderTests
         page.Items.Select(i => i.RightId).Should().Equal(Alone);
         AssertNoFactAsked(w, restricted.Id);
         w.Questions.Where(q => q.Rows.Contains(Open)).SelectMany(q => q.Columns).Should().BeSubsetOf(
-            way == "the right itself" ? RestrictionColumns : [.. RestrictionColumns, "sprk_filingtypeid"],
-            "the right that is left out is not read either, but for the filing type that says whose links count for priorityClaim");
+            LeftOutByItsChain.Contains(way) ? RestrictionColumns : [.. RestrictionColumns, "sprk_filingtypeid"],
+            "the right that is left out is not read either; one whose own chain is ordinary only for the filing type that says whose links count for priorityClaim");
         log.Text.Should().NotContain(Open.ToString("D")).And.NotContain(restricted.Id.ToString("D"));
         page.Items[0].Document.GetRawText().Should().Be(await OfTheFactSourceAsync(scenario, Alone));
     }
