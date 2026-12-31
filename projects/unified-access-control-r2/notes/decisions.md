@@ -4122,3 +4122,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-31: onboarding PR 5077 (042 slice 4) landed e73c2d24c4fdf0c29a564f682266c66b1417e951 (checked). Next from onboarding: the script PR for `sprk_dontmonitor` (columns, -Verify, write refusal), full SHA after one Opus pass.
 - 2026-12-31: dev build 120 = 4bd8b744690a3dd15dc8dca5b988256571af66b5 live since 04:33:47Z, page `sprk_ipadministration` 04:34:11Z.
 - 2026-12-31: rules 405l PR 5072: AGREE carried to 9ecd2e03834033f578acc41de72739f7095003c2 (one fix commit read), conditions unchanged.
+- 2026-12-31: rules 405l PR 5072 landed dcd904ea3e8ff848c82aa4d54d4c2300b6474027 (checked). Its live steps on dev each need the owner's go here.
