@@ -4213,3 +4213,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-31, PR 5120 landed e2a60d2f2c6b4b82ff01d311fce0ce4f82015630, tree checked.
 - 2026-12-31, PR 5118 (provisioning): AGREE moved to f2772e018a732b320b2afc73f3d5243f8db5cfcc; conditions as before (published SpaarkeMaster release, green checks, first run a dry run).
 - 2026-12-31, PR 5125: AGREE at e82d7de84574a7d06cd628559735b525b9c9dfb5; merges after PR 5126.
+- 2026-12-31, PR 5128 (rules 405m M1): AGREE moved to 4928afe4592ab98625da58321432e41d5fcb4723.
