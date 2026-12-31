@@ -51,12 +51,14 @@ public static class AiAuthorizationFilterExtensions
 /// <remarks>
 /// <para>Follows ADR-008: Use endpoint filters for resource-level authorization.
 /// Uses IAiAuthorizationService for FullUAC authorization via RetrievePrincipalAccess.</para>
-/// <para><b>The chat-context evaluation</b> (unified-access-control-r2 task 164; owner rounds 9 and 16): on the four
+/// <para><b>The chat-context evaluation</b> (unified-access-control-r2 task 164; owner rounds 9 and 16): on the six
 /// routes that bind a chat request DTO — <c>POST /api/ai/chat/sessions</c> (<see cref="ChatCreateSessionRequest"/>),
 /// <c>PATCH /api/ai/chat/sessions/{sessionId}/context</c> (<see cref="ChatSwitchContextRequest"/>),
-/// <c>POST /api/ai/chat/sessions/{sessionId}/messages</c> (<see cref="ChatSendMessageRequest"/>) and
-/// <c>POST /api/ai/chat/sessions/{sessionId}/dispatch</c> (<see cref="DispatchSessionRequest"/>) — every record the session is, or is about to be,
-/// pointed at is authorized AS THE CALLER before the handler runs, because the turn reads it app-only afterwards (the
+/// <c>POST /api/ai/chat/sessions/{sessionId}/messages</c> (<see cref="ChatSendMessageRequest"/>),
+/// <c>POST /api/ai/chat/sessions/{sessionId}/dispatch</c> (<see cref="DispatchSessionRequest"/>),
+/// <c>POST /api/ai/chat/sessions/{sessionId}/summarize</c> (<see cref="SummarizeSessionRequest"/>) and
+/// <c>POST /api/ai/chat/sessions/{sessionId}/gates/{gateId}/resolve</c> (<see cref="GateResolveRequest"/>) — every record the
+/// session is, or is about to be, pointed at is authorized AS THE CALLER before the handler runs, because the turn reads it app-only afterwards (the
 /// document summary, the playbook definition, record memory and pinned context). The ids come from the BODY (create,
 /// PATCH, the per-turn document) and from the STORED session (every turn re-authorizes what the session carries, so a
 /// pre-fix session and a revoked caller are both refused).</para>
@@ -101,6 +103,8 @@ public class AiAuthorizationFilter : IEndpointFilter
         typeof(ChatSwitchContextRequest),
         typeof(ChatSendMessageRequest),
         typeof(DispatchSessionRequest),
+        typeof(SummarizeSessionRequest),
+        typeof(GateResolveRequest),
     ];
 
     public AiAuthorizationFilter(IAiAuthorizationService authorizationService, ILogger<AiAuthorizationFilter>? logger = null)
@@ -412,7 +416,8 @@ public class AiAuthorizationFilter : IEndpointFilter
 
                     break;
 
-                case DispatchSessionRequest:
+                case DispatchSessionRequest or SummarizeSessionRequest or GateResolveRequest:
+                case null when dtoType == typeof(SummarizeSessionRequest): // the body of this route is optional
                     storedSession = await ReadRouteSessionAsync(httpContext);
                     if (storedSession is null)
                     {
