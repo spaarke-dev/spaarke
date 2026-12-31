@@ -283,6 +283,53 @@ public static class IpProcessingJobStore
         ExceptionDispatchInfo.Throw(failure);
     }
 
+    /// <summary>
+    /// After <paramref name="conflict"/>, a version conflict on an update that this call sent: whether row <paramref name="id"/> holds everything the update gives it.
+    /// The Dataverse client sends a write once more by itself, so the conflict can come from this update. <c>true</c>: it is saved, and the caller goes on as after any
+    /// other write. <c>false</c>: it is not. <c>null</c>: the row could not be read within <see cref="MaxLandingRead"/>. Read as the application, the columns written
+    /// only, with nobody's token. Never throws. For the stage change and the filing-type change. <c>false</c> says what the row holds now, not that
+    /// the write was never stored.
+    /// </summary>
+    /// <param name="written">The columns as they were sent; <see cref="DBNull.Value"/> is an empty column.</param>
+    internal static async Task<bool?> HeldAfterConflictAsync(
+        Exception conflict, IGenericEntityService entities, string table, Guid id, IReadOnlyDictionary<string, object> written, TimeProvider clock, ILogger logger,
+        string logTag, string traceId)
+    {
+        bool held;
+        try
+        {
+            using var time = new CancellationTokenSource(MaxLandingRead, clock);
+            // The wait ends at the limit, also where the read itself does not end with its token.
+            var row = await entities.RetrieveAsync(table, id, [.. written.Keys], time.Token).WaitAsync(time.Token).ConfigureAwait(false)
+                ?? throw new InvalidOperationException("The row was not answered.");
+            held = written.All(w => Holds(row.GetAttributeValue<object>(w.Key), w.Value));
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning("{Tag} {Id}: whether the change is stored is not known, the row was not read ({ExceptionType}) (traceId={TraceId})",
+                logTag, id, ex.GetType().Name, traceId);
+            return null;
+        }
+
+        if (held)
+        {
+            logger.LogWarning("{Tag} {Id}: the write ended in a fault ({ExceptionType}) and the row holds what it gives | Code: {Code} (traceId={TraceId})",
+                logTag, id, conflict.GetType().Name, LandedAfterFaultCode, traceId);
+        }
+
+        return held;
+
+        // By meaning: a lookup as read carries a name that the one written does not have, and an empty text can be read as none.
+        static bool Holds(object? stored, object sent) => sent switch
+        {
+            DBNull => stored is null or "",
+            EntityReference reference => stored is EntityReference other && other.Id == reference.Id && other.LogicalName == reference.LogicalName,
+            OptionSetValue option => stored is OptionSetValue other && other.Value == option.Value,
+            string text => string.Equals(stored as string ?? string.Empty, text, StringComparison.Ordinal),
+            _ => sent.Equals(stored),
+        };
+    }
+
     /// <summary>Whether <paramref name="failure"/> says that a write was refused: a version conflict, a taken key, or a fault that names the refused request.</summary>
     internal static bool SaysRefused(Exception failure) =>
         failure is DBConcurrencyException || SignalWriter.IsConcurrencyVersionMismatch(failure)
