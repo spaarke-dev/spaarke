@@ -32,11 +32,13 @@ namespace Sprk.Bff.Api.Services.Ai.PublicContracts;
 public sealed class ComposeMemoryCapture : IComposeMemoryCapture
 {
     private readonly IMemoryItemStore _store;
+    private readonly SavedTextCheck _textCheck;
     private readonly ILogger<ComposeMemoryCapture> _logger;
 
-    public ComposeMemoryCapture(IMemoryItemStore store, ILogger<ComposeMemoryCapture> logger)
+    public ComposeMemoryCapture(IMemoryItemStore store, SavedTextCheck textCheck, ILogger<ComposeMemoryCapture> logger)
     {
         _store = store ?? throw new ArgumentNullException(nameof(store));
+        _textCheck = textCheck ?? throw new ArgumentNullException(nameof(textCheck));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
@@ -62,7 +64,15 @@ public sealed class ComposeMemoryCapture : IComposeMemoryCapture
 
         try
         {
-            foreach (var insight in insights)
+            var allowed = await SelectAllowedAsync(insights, ct).ConfigureAwait(false);
+            if (allowed.Count < insights.Count)
+            {
+                _logger.LogInformation(
+                    "Compose memory-capture: {NotStored} of {Total} insight(s) were not passed for saving and are skipped.",
+                    insights.Count - allowed.Count, insights.Count);
+            }
+
+            foreach (var insight in allowed)
             {
                 ct.ThrowIfCancellationRequested();
 
@@ -133,6 +143,43 @@ public sealed class ComposeMemoryCapture : IComposeMemoryCapture
             captured, insights.Count, subjectType, subjectId, provenance.SessionId);
 
         return ComposeMemoryCaptureOutcome.Captured(captured);
+    }
+
+    /// <summary>How long the checks of single insights may take together: the person's save waits for this capture.</summary>
+    private static readonly TimeSpan SingleChecksLimit = TimeSpan.FromSeconds(5);
+
+    private const int SingleChecksAtOnce = 8;
+
+    /// <summary>
+    /// The insights that may be saved. All of them are checked in one text; only when that one is refused, each by itself, so that
+    /// one insight does not drop the others. An insight without an answer is left out: the next save brings it again.
+    /// </summary>
+    private async Task<IReadOnlyList<ComposeInsight>> SelectAllowedAsync(IReadOnlyList<ComposeInsight> insights, CancellationToken ct)
+    {
+        var all = string.Join('\n', insights.Select(i => $"{i.Key}\n{i.Value}"));
+        var together = await _textCheck.CheckAsync(string.Empty, all, ct).ConfigureAwait(false);
+        if (together != SavedTextUse.Refused)
+        {
+            return together == SavedTextUse.Allowed ? insights : [];
+        }
+
+        var isAllowed = new bool[insights.Count];
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        limit.CancelAfter(SingleChecksLimit);
+        try
+        {
+            await Parallel.ForEachAsync(
+                Enumerable.Range(0, insights.Count),
+                new ParallelOptions { MaxDegreeOfParallelism = SingleChecksAtOnce, CancellationToken = limit.Token },
+                async (i, token) => isAllowed[i] = await _textCheck.CheckAsync(insights[i].Key, insights[i].Value, token)
+                    .ConfigureAwait(false) == SavedTextUse.Allowed).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            // The time is up: what has no answer by now is left out.
+        }
+
+        return insights.Where((_, i) => isAllowed[i]).ToList();
     }
 
     /// <summary>The store default (<see cref="MemoryFact.Confidence"/> = 1.0) when an insight carries none.</summary>

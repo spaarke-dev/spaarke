@@ -2,6 +2,12 @@ using System.Diagnostics;
 using System.Diagnostics.Metrics;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Spaarke.Core.Auth;
+using Sprk.Bff.Api.Api.Filters;
+using Sprk.Bff.Api.Api.Memory;
+using Sprk.Bff.Api.Infrastructure.Auth;
+using Sprk.Bff.Api.Infrastructure.ExternalAccess;
+using Sprk.Bff.Api.Services.Ai.Chat;
 using Sprk.Bff.Api.Services.Ai.Memory;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
 
@@ -80,9 +86,6 @@ public sealed class MemoryWriteHandler : IToolHandler
     /// <summary>Scope discriminator wire value: per-user memory.</summary>
     internal const string ScopeUser = "user";
 
-    /// <summary>Default record subjectType applied when the LLM omits subjectType/subjectId (falls back to the host matter context).</summary>
-    internal const string DefaultRecordSubjectType = "matter";
-
     /// <summary>Structured payload status discriminator returned on a successful capture.</summary>
     internal const string StatusCaptured = "captured";
 
@@ -119,16 +122,42 @@ public sealed class MemoryWriteHandler : IToolHandler
         unit: "{item}",
         description: "Number of memory items captured via memory.write (AI-initiated, FR-B-08).");
 
+    /// <summary>What is said when the person's right on the record was not confirmed: the same for no right and an unknown record.</summary>
+    internal const string RecordNotAllowedDetail = "You do not have permission to store facts on this record. Nothing was stored.";
+
+    /// <summary>What is said when the question about the person's right on the record got no answer.</summary>
+    internal const string RecordNotAnsweredDetail = "This fact could not be stored on the record right now. Try again shortly.";
+
+    /// <summary>What is said when the chat is not about a record that keeps facts.</summary>
+    internal const string NoRecordDetail =
+        "This conversation is not about a record that keeps facts, so nothing was stored.";
+
+    /// <summary>What is said when the arguments name another record than the one of the chat.</summary>
+    internal const string OtherRecordDetail =
+        "Facts are stored only on the record this conversation is about. Nothing was stored.";
+
     private readonly IMemoryItemStore _memoryItemStore;
+    private readonly ChatSessionManager _sessionManager;
+    private readonly CallerRecordAccessProbe _accessProbe;
+    private readonly IHttpContextAccessor _requests;
+    private readonly SavedTextCheck _textCheck;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<MemoryWriteHandler> _logger;
 
     public MemoryWriteHandler(
         IMemoryItemStore memoryItemStore,
+        ChatSessionManager sessionManager,
+        CallerRecordAccessProbe accessProbe,
+        IHttpContextAccessor requests,
+        SavedTextCheck textCheck,
         TimeProvider timeProvider,
         ILogger<MemoryWriteHandler> logger)
     {
         _memoryItemStore = memoryItemStore ?? throw new ArgumentNullException(nameof(memoryItemStore));
+        _sessionManager = sessionManager ?? throw new ArgumentNullException(nameof(sessionManager));
+        _accessProbe = accessProbe ?? throw new ArgumentNullException(nameof(accessProbe));
+        _requests = requests ?? throw new ArgumentNullException(nameof(requests));
+        _textCheck = textCheck ?? throw new ArgumentNullException(nameof(textCheck));
         _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
@@ -253,20 +282,39 @@ public sealed class MemoryWriteHandler : IToolHandler
 
         if (string.Equals(args.Scope, ScopeRecord, StringComparison.OrdinalIgnoreCase))
         {
-            subjectType = string.IsNullOrWhiteSpace(args.SubjectType)
-                ? (context.MatterId is { } m ? DefaultRecordSubjectType : null)
-                : args.SubjectType;
-            subjectId = string.IsNullOrWhiteSpace(args.SubjectId)
-                ? context.MatterId?.ToString()
-                : args.SubjectId;
-
-            if (string.IsNullOrWhiteSpace(subjectType) || string.IsNullOrWhiteSpace(subjectId))
+            // The subject is the record of the stored chat, never an id or a type from the arguments. It is read from the session,
+            // because a call that was confirmed later carries no record in its context.
+            var host = (await _sessionManager
+                .GetSessionAsync(context.TenantId, context.ChatSessionId.ToString("N"), cancellationToken).ConfigureAwait(false))?.HostContext;
+            if (host is null
+                || !SemanticSearchAuthorizationFilter.TryResolveAuthorizableEntitySet(host.EntityType?.Trim(), out var entitySet)
+                || !Guid.TryParse(host.EntityId?.Trim(), out var recordId) || recordId == Guid.Empty)
             {
-                return Fail(tool, startedAt,
-                    "Record-scope memory needs a subject: supply subjectType + subjectId, or invoke within a record workspace " +
-                    "so the record in context can be used. Nothing was captured.",
-                    ToolErrorCodes.ValidationFailed);
+                return Fail(tool, startedAt, NoRecordDetail, ToolErrorCodes.ValidationFailed);
             }
+
+            if (NamesAnotherRecord(args, entitySet, recordId))
+            {
+                return Fail(tool, startedAt, OtherRecordDetail, ToolErrorCodes.ValidationFailed);
+            }
+
+            // Asked as the person, on every write: a fact on a record costs the same right as a pin on it.
+            var rights = await _accessProbe.GetCallerRightsForAuthorizationGateOrUnknownAsync(
+                _requests.HttpContext is { } http ? TokenHelper.ExtractBearerTokenOrNull(http) : null,
+                entitySet, recordId, cancellationToken).ConfigureAwait(false);
+            if (rights is null)
+            {
+                return Fail(tool, startedAt, RecordNotAnsweredDetail, ToolErrorCodes.DependencyUnavailable);
+            }
+
+            if (!OperationAccessPolicy.HasRequiredRights(rights.Value, PinnedMemoryEndpoints.PinMatterOperation))
+            {
+                return Fail(tool, startedAt, RecordNotAllowedDetail, ToolErrorCodes.ValidationFailed);
+            }
+
+            // As the chat names it, so that the reader of the record's facts finds it under the same key.
+            subjectType = host.EntityType!.Trim();
+            subjectId = host.EntityId!.Trim();
         }
         else
         {
@@ -279,6 +327,14 @@ public sealed class MemoryWriteHandler : IToolHandler
                     "Nothing was captured.",
                     ToolErrorCodes.ValidationFailed);
             }
+        }
+
+        var use = await _textCheck.CheckAsync(args.Key, args.Value, cancellationToken).ConfigureAwait(false);
+        if (use != SavedTextUse.Allowed)
+        {
+            return use == SavedTextUse.Refused
+                ? Fail(tool, startedAt, SavedTextCheck.RefusedDetail, ToolErrorCodes.InvalidContent)
+                : Fail(tool, startedAt, SavedTextCheck.NoAnswerDetail, ToolErrorCodes.DependencyUnavailable);
         }
 
         var fact = new MemoryFact
@@ -389,6 +445,12 @@ public sealed class MemoryWriteHandler : IToolHandler
             Metadata = new Dictionary<string, object?> { [ToolResultMetadataKeys.UserSummary] = userSummary },
         };
     }
+
+    /// <summary>Whether the arguments name a record, or a kind of record, other than the one of the chat.</summary>
+    private static bool NamesAnotherRecord(ParsedArgs args, string entitySet, Guid recordId) =>
+        (args.SubjectType is { } type
+            && !(SemanticSearchAuthorizationFilter.TryResolveAuthorizableEntitySet(type.Trim(), out var named) && named == entitySet))
+        || (args.SubjectId is { } id && !(Guid.TryParse(id.Trim(), out var namedId) && namedId == recordId));
 
     // ── Helpers ──────────────────────────────────────────────────────────────────────
 

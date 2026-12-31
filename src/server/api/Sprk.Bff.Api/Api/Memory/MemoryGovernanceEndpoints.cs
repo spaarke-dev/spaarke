@@ -101,8 +101,10 @@ public static class MemoryGovernanceEndpoints
         group.MapPost("/user/seed", SeedUserMemoryAsync)
             .WithName("SeedUserMemory")
             .WithSummary("Seed one User-scope MemoryItem (source=user) for the caller (FR-F3).")
-            .WithDescription("User-initiated write of ONE User-scope MemoryItem keyed by the SERVER-RESOLVED caller systemuserid (never from the body). Upsert-by-(factType,key): re-seeding updates rather than duplicates. The caller can only seed their OWN memory.")
+            .WithDescription("User-initiated write of ONE User-scope MemoryItem keyed by the SERVER-RESOLVED caller systemuserid (never from the body). Upsert-by-(factType,key): re-seeding updates rather than duplicates. The caller can only seed their OWN memory. A text that is not passed for saving gives 422 and nothing is stored; 503 means that there was no answer yet.")
             .Produces<MemoryItemDto>(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status422UnprocessableEntity)
+            .ProducesProblem(StatusCodes.Status503ServiceUnavailable)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status403Forbidden)
@@ -168,6 +170,7 @@ public static class MemoryGovernanceEndpoints
         HttpContext httpContext,
         IMemoryItemStore store,
         IMemoryAccessAuthorizer authorizer,
+        SavedTextCheck textCheck,
         ILogger<MemoryListResponse> logger,
         CancellationToken ct)
     {
@@ -232,6 +235,11 @@ public static class MemoryGovernanceEndpoints
             DeletionPolicy = "user-erasable",
             RetentionClass = "tier-3-user-owned",
         };
+
+        if (await PinnedMemoryEndpoints.RefuseTextAsync(textCheck, item.Fact.Key, item.Fact.Value, httpContext, logger, ct) is { } textRefused)
+        {
+            return textRefused;
+        }
 
         // Upsert-by-(scope,Type,Key) supersession at the store chokepoint → a re-submitted questionnaire
         // UPDATES the same seed fact rather than accumulating duplicates. The store ALSO emits the Tier-2
