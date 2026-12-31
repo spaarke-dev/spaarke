@@ -311,6 +311,54 @@ public static class ExpectedRenewal
         return [ByScope(context.Facts, null) is { Status: ExpectedRenewalStatus.CouldNotPlan } notKnown ? notKnown : Nothing(null, ExpectedRenewalCodes.NoRule)];
     }
 
+    /// <summary>
+    /// The dates the rules give one named period of a right, from the facts of the right itself (task 405m). What is recorded about its renewals is left out: the periods that are
+    /// recorded, paid, open, not payable or left behind by a reinstatement, the parent's payments, the standing instruction and the renewal scope. So the answer is the same
+    /// whatever becomes of the period. Null when the rules plan no such period, or cannot plan it.
+    /// </summary>
+    /// <remarks>§11: (1) Existing: <see cref="For"/>, which is asked here with the period as the open one. (2) Extension: <see cref="For"/> answers what is expected now, and that
+    /// follows the record. (3) Cost of doing nothing: a date that is shown for a period would change, or go, when something is recorded about the period.</remarks>
+    /// <param name="context">As for <see cref="For"/>.</param>
+    /// <param name="period">The period. One inside a payment for several terms gives that payment.</param>
+    public static ExpectedRenewalResult? OfPeriod(ProjectionContext context, int period)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        var instruction = CyclePlanner.InstructionLevels[0];
+        KeyValuePair<string, FactValue>[] asked =
+        [
+            new(CyclePlanner.OpenPeriodFact, FactValue.OfInteger(period)),
+            new(CyclePlanner.LastRecordedFact, FactValue.Null),
+            new(CyclePlanner.LastPaidFact, FactValue.Null),
+            new(CyclePlanner.ParentPaidFact, FactValue.Null),
+            new(CyclePlanner.ScopeFact, FactValue.OfText(CyclePlanner.ScopeEngineManagedCode)),
+            new(instruction.Code, FactValue.OfText(StandingInstruction.AskCode)),
+            new(instruction.Source, FactValue.OfText(InstructionWalk.DefaultSource)),
+            new(instruction.FromPeriod, FactValue.Null),
+            new(instruction.ServiceStart, FactValue.Null),
+        ];
+        var ofTheRight = context.Facts.Names
+            .Where(name => !IsOfTheRecord(name))
+            .Select(name => KeyValuePair.Create(name, context.Facts.TryGet(name, out var value) ? value : FactValue.Null));
+        var results = For(new ProjectionContext
+        {
+            Facts = FactSnapshot.Create(ofTheRight.Concat(asked), context.Facts.Links),
+            Rules = context.Rules,
+            Calendars = context.Calendars,
+            Parameters = context.Parameters,
+            Settings = context.Settings,
+            AsOf = context.AsOf,
+            CalendarKnownAt = context.CalendarKnownAt,
+            Catalog = context.Catalog,
+        });
+        return results.FirstOrDefault(r => r is { Status: ExpectedRenewalStatus.Planned, Period: { } first } && first <= period && period <= (r.ThroughPeriod ?? first));
+    }
+
+    /// <summary>The fact says what is recorded about the renewals of the right or of its parent, what was instructed for them, or whether they are managed.</summary>
+    private static bool IsOfTheRecord(string fact) =>
+        fact is CyclePlanner.RenewalFact or CyclePlanner.UnavailableFact or CyclePlanner.ScopeFact or CyclePlanner.ParentPaidFact
+        || fact.StartsWith(CyclePlanner.RenewalFact + ".", StringComparison.Ordinal)
+        || CyclePlanner.InstructionLevels.Any(level => fact == level.Holder || fact == level.Code || fact == level.FromPeriod || fact == level.Source || fact == level.ServiceStart);
+
     /// <summary>What the right's renewal scope alone decides; null when it is one that is planned, or missing (the planner then names it).</summary>
     private static ExpectedRenewalResult? ByScope(FactSnapshot facts, string? slot) =>
         !facts.TryGet(CyclePlanner.ScopeFact, out var stored) ? null : stored.Text switch

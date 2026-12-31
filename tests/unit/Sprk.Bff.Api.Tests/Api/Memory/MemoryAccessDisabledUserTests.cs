@@ -2,23 +2,25 @@ using System.Security.Claims;
 using FluentAssertions;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.HttpResults;
+using Microsoft.Extensions.Caching.Distributed;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Api.Memory;
-using Sprk.Bff.Api.Services;
+using Sprk.Bff.Api.Infrastructure.Cache;
 using Sprk.Bff.Api.Services.Ai.Audit;
 using Sprk.Bff.Api.Services.Ai.Memory;
+using Sprk.Bff.Api.Services.Identity;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Api.Memory;
 
 /// <summary>
 /// Issue #1576 — a Dataverse-DISABLED user is nobody to the AI-memory governance routes. The production
-/// <see cref="MemoryAccessAuthorizer"/> over the production <see cref="NotificationService"/> resolves the caller; only
-/// the Dataverse read (<see cref="IGenericEntityService"/>) is substituted, by a fake that evaluates the query's
+/// <see cref="MemoryAccessAuthorizer"/> over the production <see cref="SystemUserIdentityResolver"/> resolves the caller; only
+/// the Dataverse read (<see cref="IDataverseService"/>) is substituted, by a fake that evaluates the query's
 /// equality conditions against systemuser rows the way Dataverse would.
 /// </summary>
 public sealed class MemoryAccessDisabledUserTests
@@ -72,7 +74,7 @@ public sealed class MemoryAccessDisabledUserTests
             (Id: DisabledUser, Oid: DisabledOid, Disabled: true),
         };
 
-        var entities = new Mock<IGenericEntityService>();
+        var entities = new Mock<IDataverseService>();
         entities
             .Setup(e => e.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((QueryExpression query, CancellationToken _) =>
@@ -85,7 +87,9 @@ public sealed class MemoryAccessDisabledUserTests
                 return new EntityCollection(matches.Select(r => new Entity("systemuser", r.Id)).ToList());
             });
 
-        return new MemoryAccessAuthorizer(new NotificationService(entities.Object, NullLogger<NotificationService>.Instance));
+        return new MemoryAccessAuthorizer(new SystemUserIdentityResolver(
+            entities.Object, Mock.Of<IDistributedCache>(), NullLogger<SystemUserIdentityResolver>.Instance,
+            Mock.Of<ITenantCache>(), new HttpContextAccessor()));
     }
 
     private static HttpContext Ctx(Guid oid)

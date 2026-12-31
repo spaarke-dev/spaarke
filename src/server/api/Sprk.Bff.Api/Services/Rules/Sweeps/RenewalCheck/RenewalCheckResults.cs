@@ -1,6 +1,7 @@
 using NodaTime;
 using Spaarke.Rules.Bundles;
 using Sprk.Bff.Api.Services.Rules.Facts;
+using Sprk.Bff.Api.Services.Rules.Sweeps.RenewalCheck.Findings;
 
 namespace Sprk.Bff.Api.Services.Rules.Sweeps.RenewalCheck;
 
@@ -103,7 +104,14 @@ internal sealed record RenewalOwnFinding(string Code)
 /// <param name="Caller">The background run to read the facts as.</param>
 /// <param name="PassStartedOn">When the pass started, not the tick: two sightings count when their passes started far enough apart.</param>
 internal sealed record RenewalCheckTick(
-    CompiledRuleIndex Release, RenewalIdentityAnswer Identity, RenewalTaskSealCheck Seal, FactCaller Caller, DateTimeOffset PassStartedOn);
+    CompiledRuleIndex Release, RenewalIdentityAnswer Identity, RenewalTaskSealCheck Seal, FactCaller Caller, DateTimeOffset PassStartedOn)
+{
+    /// <summary>Keeps the Task that shows a right's findings; null: nothing is shown to anybody, and only <c>sprk_renewalcheck</c> is written.</summary>
+    public RenewalFindingTasks? FindingTasks { get; init; }
+
+    /// <summary>The alert about missing seals is open and stands for those findings (<see cref="RenewalFindingRow.IsShownByItself"/>).</summary>
+    public bool MissingSealAlertOpen { get; init; }
+}
 
 /// <summary>What one page gave. Ids, codes, dates and counts only.</summary>
 internal sealed record RenewalPageResult

@@ -174,15 +174,18 @@ public sealed class ManagePinnedContextHandler : IToolHandler
     internal const int MaxContentLength = 1000;
 
     private readonly IPinnedContextRepository _pinnedContextRepository;
+    private readonly SavedTextCheck _textCheck;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<ManagePinnedContextHandler> _logger;
 
     public ManagePinnedContextHandler(
         IPinnedContextRepository pinnedContextRepository,
+        SavedTextCheck textCheck,
         TimeProvider timeProvider,
         ILogger<ManagePinnedContextHandler> logger)
     {
         _pinnedContextRepository = pinnedContextRepository ?? throw new ArgumentNullException(nameof(pinnedContextRepository));
+        _textCheck = textCheck ?? throw new ArgumentNullException(nameof(textCheck));
         _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
@@ -480,6 +483,17 @@ public sealed class ManagePinnedContextHandler : IToolHandler
             UpdatedAt = startedAt,
             CreatedBy = context.UserId!
         };
+
+        var use = await _textCheck.CheckAsync(pin.Title, pin.Content, cancellationToken).ConfigureAwait(false);
+        if (use != SavedTextUse.Allowed)
+        {
+            var isRefused = use == SavedTextUse.Refused;
+            return ToolResult.Error(
+                HandlerId, tool.Id, tool.Name,
+                isRefused ? SavedTextCheck.RefusedDetail : SavedTextCheck.NoAnswerDetail,
+                isRefused ? ToolErrorCodes.InvalidContent : ToolErrorCodes.DependencyUnavailable,
+                new ToolExecutionMetadata { StartedAt = startedAt, CompletedAt = _timeProvider.GetUtcNow() });
+        }
 
         await _pinnedContextRepository.CreateAsync(pin, cancellationToken).ConfigureAwait(false);
 

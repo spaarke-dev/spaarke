@@ -125,6 +125,10 @@ internal sealed class IpReinstatementReader
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
+    /// <summary>Whether this reader sends its queries over <paramref name="entities"/>, the same object: a run that proved one connection reads over no other.</summary>
+    /// <remarks>A check for the construction of what uses this reader. It says nothing about who may read.</remarks>
+    internal bool ReadsOver(IGenericEntityService entities) => ReferenceEquals(_entities, entities);
+
     /// <summary>The identities the trust check compares with, for one read or one batch of reads (<see cref="ReadAsync"/>).</summary>
     internal ApplicationRecordIdentities NewIdentities() => new(_entities, _writerIdentity, _bffApplicationIds);
 

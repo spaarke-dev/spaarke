@@ -867,7 +867,7 @@ public static class PinnedMemoryEndpoints
     /// The check of a pin's title and text before it is stored: <see langword="null"/> to store it, else the answer to return.
     /// Every create and update goes through it, after the access answers.
     /// </summary>
-    private static async Task<IResult?> RefuseTextAsync(
+    internal static async Task<IResult?> RefuseTextAsync(
         SavedTextCheck textCheck, string title, string content, HttpContext httpContext, ILogger logger, CancellationToken ct)
     {
         var use = await textCheck.CheckAsync(title, content, ct);
@@ -944,15 +944,8 @@ public static class PinnedMemoryEndpoints
 
     internal static PinDto ToDto(PinnedContextItem pin)
     {
-        // The wire id is the {pinId} portion of the Cosmos document id, NOT the full doc id.
-        // Recovered via prefix stripping; mirrors ManagePinnedContextHandler.ExtractPinIdFromDocumentId.
-        var prefix = $"{PinnedContextRepository.IdPrefix}_{pin.TenantId}_";
-        var wireId = pin.Id.StartsWith(prefix, StringComparison.Ordinal)
-            ? pin.Id.Substring(prefix.Length)
-            : pin.Id;
-
         return new PinDto(
-            PinId: wireId,
+            PinId: PinIdOf(pin),
             PinType: PinTypeToWire(pin.PinType),
             Title: pin.Title,
             Content: pin.Content,
@@ -960,6 +953,16 @@ public static class PinnedMemoryEndpoints
             CreatedAt: pin.CreatedAt,
             UpdatedAt: pin.UpdatedAt,
             CreatedBy: pin.CreatedBy);
+    }
+
+    /// <summary>
+    /// The {pinId} portion of the Cosmos document id, which the routes and the repository take. Recovered via prefix stripping;
+    /// mirrors ManagePinnedContextHandler.ExtractPinIdFromDocumentId.
+    /// </summary>
+    internal static string PinIdOf(PinnedContextItem pin)
+    {
+        var prefix = $"{PinnedContextRepository.IdPrefix}_{pin.TenantId}_";
+        return pin.Id.StartsWith(prefix, StringComparison.Ordinal) ? pin.Id[prefix.Length..] : pin.Id;
     }
 }
 
